@@ -1,8 +1,8 @@
 //! Background ingest and deletion worker for managed knowledge bases.
 
 use super::{
-	ChunkConfig, DocumentStatus, ManagedVector, ModelTargets, RagConfig, RagConnection, RagError, TextChunk, VectorStore, check_embedding_allowed, check_search_language, chunk_document, has_headings,
-	embed_batch,
+	ChunkConfig, DocumentStatus, ManagedVector, ModelTargets, OcrBilling, OcrPlan, RagConfig, RagConnection, RagError, TextChunk, VectorStore, check_embedding_allowed, check_search_language, chunk_document,
+	embed_batch, has_headings,
 };
 use crate::types::{FileError, FileStorage, JobState};
 use crate::utils::extract::{self, DocumentKind};
@@ -249,6 +249,7 @@ async fn claim_pending(pool: &PgPool) -> Result<Option<ClaimedDocument>, sqlx::E
 
 struct IngestTarget<'a> {
 	config: RagConfig,
+	targets: ModelTargets,
 	connection: RagConnection,
 	embedding: super::EmbeddingSettings,
 	billing_user: Uuid,
@@ -280,6 +281,7 @@ async fn prepare_ingest_target<'a>(state: &'a JobState, doc: &ClaimedDocument) -
 		.map_err(|_| "store_failed")?;
 	Ok(IngestTarget {
 		config,
+		targets,
 		connection,
 		embedding,
 		billing_user,
@@ -306,7 +308,7 @@ async fn ingest_document(state: &JobState, doc: &ClaimedDocument) -> Result<(), 
 }
 
 async fn index_fresh_document(state: &JobState, doc: &ClaimedDocument, target: &IngestTarget<'_>) -> Result<(), &'static str> {
-	let text = extract_or_reuse_text(state, doc).await?;
+	let text = extract_or_reuse_text(state, doc, target).await?;
 	let config = ChunkConfig {
 		headings: has_headings(&doc.filename, &doc.mime_type),
 		pages: doc.mime_type == DocumentKind::Pdf.mime_type(),
@@ -380,18 +382,67 @@ async fn write_vectors(pool: &PgPool, target: &WrittenVectors<'_>, rows: Vec<Man
 	finalize_ready(pool, target).await.map_err(|_| "store_failed")
 }
 
-async fn extract_or_reuse_text(state: &JobState, doc: &ClaimedDocument) -> Result<String, &'static str> {
+async fn extract_or_reuse_text(state: &JobState, doc: &ClaimedDocument, target: &IngestTarget<'_>) -> Result<String, &'static str> {
 	let Some(bytes) = &doc.source_bytes else {
 		return doc.text.clone().filter(|text| !text.trim().is_empty()).ok_or("empty");
 	};
-	let kind = DocumentKind::from_mime(&doc.mime_type).ok_or("extract_failed")?;
-	let text = extract::extract(kind, bytes).await.map_err(|error| error.reason())?;
-	let pages = if kind == DocumentKind::Pdf { extract::page_count(&text) } else { None };
+	let text = read_document(state, doc, target, bytes).await?;
+	let pages = if doc.mime_type == DocumentKind::Pdf.mime_type() { extract::page_count(&text) } else { None };
 	store_text(state, doc, &text, pages).await.map_err(|error| match error {
 		FileError::QuotaExceeded => "quota_exceeded",
 		_ => "store_failed",
 	})?;
 	Ok(text)
+}
+
+async fn read_document(state: &JobState, doc: &ClaimedDocument, target: &IngestTarget<'_>, bytes: &[u8]) -> Result<String, &'static str> {
+	let plan = OcrPlan::load(&state.db, &target.config, &target.targets).await.map_err(|_| "store_failed")?;
+	let reader = plan.zip(doc.uploaded_by);
+	if doc.mime_type.starts_with("image/") {
+		let (plan, user_id) = reader.ok_or("ocr_unavailable")?;
+		let text = plan.read_image(OcrBilling { state, user_id: &user_id }, &doc.mime_type, bytes).await.map_err(ocr_error)?;
+		return extract::checked_text(&text).map_err(|error| error.reason());
+	}
+	let kind = DocumentKind::from_mime(&doc.mime_type).ok_or("extract_failed")?;
+	let Some((plan, user_id)) = reader.filter(|_| kind == DocumentKind::Pdf) else {
+		return extract::extract(kind, bytes).await.map_err(|error| error.reason());
+	};
+	read_pdf(&plan, OcrBilling { state, user_id: &user_id }, &doc.id, bytes).await
+}
+
+async fn read_pdf(plan: &OcrPlan, billing: OcrBilling<'_>, document_id: &Uuid, bytes: &[u8]) -> Result<String, &'static str> {
+	let mut pages = extract::pdf_pages(bytes).await.map_err(|error| error.reason())?;
+	let wanted = plan.pages_to_read(&pages);
+	let failure = if wanted.is_empty() {
+		None
+	} else {
+		match plan.read_pdf_pages(billing, bytes, &wanted).await {
+			Ok(read) => {
+				for (page, text) in read {
+					if let Some(slot) = pages.get_mut(page.saturating_sub(1) as usize) {
+						*slot = text.replace('\0', "");
+					}
+				}
+				None
+			}
+			Err(error) => {
+				tracing::warn!(%document_id, %error, "[JOBS] OCR failed; keeping the extracted text");
+				Some(ocr_error(error))
+			}
+		}
+	};
+	match extract::checked_text(&extract::join_pages(&pages)) {
+		Err(FileError::Empty) => Err(failure.unwrap_or("empty")),
+		other => other.map_err(|error| error.reason()),
+	}
+}
+
+fn ocr_error(error: RagError) -> &'static str {
+	match error {
+		RagError::BudgetExceeded => "budget_exceeded",
+		RagError::Database(_) => "store_failed",
+		_ => "ocr_failed",
+	}
 }
 
 async fn store_text(state: &JobState, doc: &ClaimedDocument, text: &str, pages: Option<i32>) -> Result<(), FileError> {

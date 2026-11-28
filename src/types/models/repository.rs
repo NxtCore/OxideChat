@@ -365,6 +365,17 @@ impl Model {
 					AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'RERANK'
 					AND NOT (COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'EMBEDDINGS' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS')
 				)
+				OR (
+					$6 = 'document_reader'
+					AND (
+						COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'OCR'
+						OR (
+							EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.input_modalities, m.input_modalities, '[]'::jsonb)) AS input(value) WHERE LOWER(input.value) = 'image')
+							AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb)) AS output(value) WHERE LOWER(output.value) = 'text')
+							AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE']
+						)
+					)
+				)
 			)
 			ORDER BY m.display_name, p.name
 			LIMIT $1 OFFSET $2
@@ -897,6 +908,7 @@ impl ModelPricing {
 			input_characters: priced(rates.per_character, units.characters),
 			requests: units.requests,
 			searches: clamp(priced(rates.per_search, u64::from(units.searches))),
+			pages: clamp(priced(rates.per_page, u64::from(units.pages))),
 			..Default::default()
 		};
 		Ok(omniference::catalog::compute_cost(Some(&pricing), &usage, now, None)

@@ -1,5 +1,5 @@
 use super::{
-	ChunkConfig, ChunkingSettings, ConnectionEmbedding, ConnectionKind, ConnectionMode, ConnectionResponse, ENV_PGVECTOR_URL, EmbeddingSettings, ModelTargets, RagConfig,
+	ChunkConfig, ChunkingSettings, DEFAULT_OCR_PROMPT, OcrSettings, OcrSetup, ConnectionEmbedding, ConnectionKind, ConnectionMode, ConnectionResponse, ENV_PGVECTOR_URL, EmbeddingSettings, ModelTargets, RagConfig,
 	RagConnection, RagDefaults, RagError, RagSetupResponse, ReindexEstimateResponse, ReindexProgress, RerankerSettings, SaveConnectionRequest, UpdateRagSetupRequest,
 	check_embedding_allowed, estimate_embedding_cost,
 };
@@ -51,7 +51,8 @@ impl RagConfig {
 	pub async fn get(pool: &PgPool) -> Result<Self, sqlx::Error> {
 		sqlx::query_as!(
 			Self,
-			"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent FROM rag_config"
+			r#"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent,
+			   ocr_mode AS "ocr_mode: super::OcrMode", ocr_model_id, ocr_system_prompt FROM rag_config"#
 		)
 		.fetch_one(pool)
 		.await
@@ -96,8 +97,19 @@ impl RagConfig {
 		.fetch_one(&mut *tx)
 		.await
 		.map_err(|error| RagError::foreign_key_or(error, RagError::NotFound))?;
+		if let Some(ocr) = &request.ocr {
+			let prompt = ocr.system_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty() && *prompt != DEFAULT_OCR_PROMPT);
+			sqlx::query("UPDATE rag_config SET ocr_mode = $1, ocr_model_id = $2, ocr_system_prompt = $3")
+				.bind(ocr.mode)
+				.bind(ocr.model_id)
+				.bind(prompt)
+				.execute(&mut *tx)
+				.await
+				.map_err(|error| RagError::foreign_key_or(error, RagError::ModelUnavailable))?;
+		}
 		let chunking = serde_json::json!({ "chunk_size": chunk_size, "overlap_percent": overlap_percent });
-		let metadata = serde_json::json!({ "reranker": request.reranker, "defaults": request.defaults, "chunking": chunking });
+		let ocr = request.ocr.as_ref().map(|ocr| serde_json::json!({ "mode": ocr.mode, "model_id": ocr.model_id, "custom_prompt": ocr.system_prompt.is_some() }));
+		let metadata = serde_json::json!({ "reranker": request.reranker, "defaults": request.defaults, "chunking": chunking, "ocr": ocr });
 		AuditLog::write(
 			&mut tx,
 			AuditEntry {
@@ -142,6 +154,14 @@ impl RagConfig {
 			chunking: ChunkingSettings {
 				chunk_size: u32::try_from(config.chunk_size).unwrap_or(400),
 				overlap_percent: u32::try_from(config.chunk_overlap_percent).unwrap_or(15),
+			},
+			ocr: OcrSetup {
+				settings: OcrSettings {
+					mode: config.ocr_mode,
+					model_id: config.ocr_model_id,
+					system_prompt: config.ocr_system_prompt,
+				},
+				default_system_prompt: DEFAULT_OCR_PROMPT,
 			},
 		})
 	}

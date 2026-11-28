@@ -1,6 +1,9 @@
 import {test, expect, Api} from './support/fixtures';
 import {uniqueName} from './support/gateway';
 import {AUTH_FILES, LLM, MEMBER, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
+import {createSyncedProvider} from './support/providers';
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 const CONNECTION = 'E2E managed pgvector';
 const BASE = 'E2E managed handbook';
@@ -111,6 +114,33 @@ test.describe('managed knowledge bases', () => {
 		await page.getByTestId('knowledge-search-run').click();
 		const hits = page.getByTestId('knowledge-search-hit');
 		await expect(hits.first()).toContainText('Rail tickets are booked through the internal travel desk');
+	});
+
+	test('images are refused without document reading and read by its model once it is set up', async ({page, api, t, allowErrors}) => {
+		test.skip(!pgvectorReady || !baseId || !LLM.isMock, 'requires an indexed managed base and the local mock LLM');
+		allowErrors(/400/);
+		const scan = {name: 'scan.png', mimeType: 'image/png', buffer: PNG};
+		const settings = {reranker: {model_id: null, top_n: 6}, defaults: {connection_id: connectionId}, chunking: {chunk_size: 400, overlap_percent: 15}};
+
+		await page.goto(`/settings/knowledge/${baseId}?tab=documents`);
+		await page.getByTestId('knowledge-documents-input').setInputFiles(scan);
+		await expect(page.getByText(t('rag.error.ocr_unavailable'))).toBeVisible();
+
+		const {providerId, model} = await createSyncedProvider(api, uniqueName('Reader'));
+		try {
+			await api.patch(`/api/v1/admin/models/${model.id}`, {input_modalities: ['TEXT', 'IMAGE']});
+			await api.put('/api/v1/admin/rag', {...settings, ocr: {mode: 'fallback', model_id: model.id}});
+			await page.getByTestId('knowledge-documents-input').setInputFiles(scan);
+			await expect(page.getByTestId('knowledge-document-status-scan.png')).toContainText(t('knowledge.documents.status.ready'), {timeout: 30_000});
+			await page.getByTestId('knowledge-document-text-scan.png').click();
+			await expect(page.getByTestId('knowledge-document-text')).toContainText('Mock reply: Transcribe this image.');
+			await page.keyboard.press('Escape');
+		} finally {
+			const docs: {id: string; filename: string}[] = await api.get(`/api/v1/knowledge-bases/${baseId}/documents`);
+			for (const doc of docs.filter(item => item.filename === scan.name)) await api.delete(`/api/v1/knowledge-bases/${baseId}/documents/${doc.id}`);
+			await api.put('/api/v1/admin/rag', {...settings, ocr: {mode: 'off', model_id: null}});
+			await api.delete(`/api/v1/admin/providers/${providerId}`);
+		}
 	});
 
 	test('per-document limit access hides restricted documents from other users', async ({page, browser, baseURL}) => {

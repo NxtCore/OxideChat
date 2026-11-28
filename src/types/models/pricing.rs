@@ -52,6 +52,10 @@ pub struct PriceRates {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(optional))]
 	pub per_search: Option<f64>,
+	/// USD per document page read (OCR).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub per_page: Option<f64>,
 }
 
 /// Rates that apply once the prompt has at least `min_context_tokens` input tokens.
@@ -216,13 +220,17 @@ impl PriceRates {
 			per_character: self.per_character.or(below.per_character),
 			per_request: self.per_request.or(below.per_request),
 			per_search: self.per_search.or(below.per_search),
+			per_page: self.per_page.or(below.per_page),
 		}
 	}
 
-	/// Whether any per-unit rate (audio second, character, request, search) is above zero.
+	/// Whether any per-unit rate (audio second, character, request, search, page) is above zero.
 	#[must_use]
 	pub fn charges_per_unit(&self) -> bool {
-		[self.per_audio_second, self.per_character, self.per_request, self.per_search].into_iter().flatten().any(|rate| rate > 0.0)
+		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page]
+			.into_iter()
+			.flatten()
+			.any(|rate| rate > 0.0)
 	}
 }
 

@@ -7,6 +7,7 @@ mod ingest;
 mod knowledge_bases;
 mod model_access;
 mod models;
+mod ocr;
 mod repository;
 mod requests;
 mod responses;
@@ -23,6 +24,7 @@ pub use ingest::*;
 pub use knowledge_bases::*;
 pub use model_access::*;
 pub use models::*;
+pub use ocr::*;
 pub use requests::*;
 pub use responses::*;
 pub use retrieval::*;
@@ -53,6 +55,18 @@ pub enum ConnectionKind {
 pub enum ConnectionMode {
 	Managed,
 	ReadOnly,
+}
+
+/// When uploads are read by the OCR model: never, only for PDF pages without text (and images), or for every PDF page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum OcrMode {
+	#[default]
+	Off,
+	Fallback,
+	Always,
 }
 
 /// Who owns a managed knowledge base; external knowledge bases are always `installation`.
@@ -120,6 +134,10 @@ pub struct RagConfig {
 	pub default_connection_id: Option<Uuid>,
 	pub chunk_size: i32,
 	pub chunk_overlap_percent: i32,
+	pub ocr_mode: OcrMode,
+	pub ocr_model_id: Option<Uuid>,
+	/// `None` uses [`DEFAULT_OCR_PROMPT`].
+	pub ocr_system_prompt: Option<String>,
 }
 
 /// Why knowledge settings or a connection could not be saved; `reason()` is translated as `rag.error.<reason>`.
@@ -145,6 +163,16 @@ pub enum RagError {
 	NotEmbeddingModel,
 	#[error("not a reranking model")]
 	NotRerankingModel,
+	#[error("not an OCR model or a chat model that reads images")]
+	NotOcrModel,
+	#[error("document reading needs a model")]
+	OcrModelRequired,
+	#[error("invalid document reading instructions")]
+	InvalidOcrPrompt,
+	#[error("images can only be read while document reading is set up and allowed")]
+	OcrUnavailable,
+	#[error("document reading failed: {0}")]
+	OcrFailed(String),
 	#[error("the model or its provider is missing or disabled")]
 	ModelUnavailable,
 	#[error("the test embedding failed: {0}")]
@@ -264,6 +292,11 @@ impl RagError {
 			Self::InvalidDimensions => "invalid_dimensions",
 			Self::NotEmbeddingModel => "not_embedding_model",
 			Self::NotRerankingModel => "not_reranking_model",
+			Self::NotOcrModel => "not_ocr_model",
+			Self::OcrModelRequired => "ocr_model_required",
+			Self::InvalidOcrPrompt => "invalid_ocr_prompt",
+			Self::OcrUnavailable => "ocr_unavailable",
+			Self::OcrFailed(_) => "ocr_failed",
 			Self::ModelUnavailable => "model_unavailable",
 			Self::EmbeddingFailed(_) => "embedding_failed",
 			Self::DimensionsMismatch => "dimensions_mismatch",

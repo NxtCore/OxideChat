@@ -105,6 +105,7 @@ pub(crate) mod validation {
 			reranker: RerankerSettings { model_id: None, top_n, min_score: None },
 			defaults: RagDefaults { connection_id: None },
 			chunking: None,
+			ocr: None,
 		};
 		assert!(setup(1).validate().is_ok());
 		assert!(setup(50).validate().is_ok());
@@ -241,6 +242,7 @@ mod connections {
 			reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
 			defaults: RagDefaults { connection_id },
 			chunking: None,
+			ocr: None,
 		};
 
 		assert!(matches!(
@@ -1617,7 +1619,7 @@ mod chunker_and_extract {
 	use crate::types::rag::{ChunkConfig, chunk_document, has_headings, normalize_vector, sha256_hex, split_embedding_batches};
 	use crate::utils::extract::{self, DocumentKind};
 
-	fn sample_pdf(pages: &[&str]) -> Vec<u8> {
+	pub(super) fn sample_pdf(pages: &[&str]) -> Vec<u8> {
 		let mut objects: Vec<String> = Vec::new();
 		let mut kids = Vec::new();
 		let font_id = 3 + pages.len() * 2;
@@ -1826,6 +1828,93 @@ mod chunker_and_extract {
 }
 
 #[cfg(test)]
+mod ocr {
+	use super::chunker_and_extract::sample_pdf;
+	use crate::types::models::PriceSheet;
+	use crate::types::rag::{OcrMode, OcrReader, OcrSettings, RagError, RerankerSettings, RagDefaults, UpdateRagSetupRequest, assign_pages, pages_to_read};
+	use crate::utils::extract;
+
+	fn pages(texts: &[&str]) -> Vec<String> {
+		texts.iter().map(|text| (*text).to_owned()).collect()
+	}
+
+	#[test]
+	fn pages_split_and_join_at_their_markers() {
+		let text = "<!-- page 1 -->\nFirst\n\n<!-- page 2 could not be read -->\n\n<!-- page 3 -->\nThird\nmore";
+		let split = extract::split_pages(text);
+		assert_eq!(split, pages(&["First", "", "Third\nmore"]));
+		assert_eq!(extract::join_pages(&split), "<!-- page 1 -->\nFirst\n\n<!-- page 2 -->\n\n\n<!-- page 3 -->\nThird\nmore");
+		assert!(matches!(extract::checked_text("<!-- page 1 -->\n\n<!-- page 2 -->\n"), Err(crate::types::FileError::Empty)));
+		assert_eq!(extract::checked_text(" <!-- page 1 -->\nx ").ok().as_deref(), Some("<!-- page 1 -->\nx"));
+	}
+
+	#[test]
+	fn images_are_recognized_by_extension_and_content() {
+		assert_eq!(extract::image_mime("scan.PNG", b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+		assert_eq!(extract::image_mime("scan.jpg", &[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
+		assert_eq!(extract::image_mime("scan.webp", b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+		assert_eq!(extract::image_mime("scan.gif", b"GIF89a.."), Some("image/gif"));
+		assert_eq!(extract::image_mime("scan.png", b"GIF89a.."), None);
+		assert_eq!(extract::image_mime("scan.svg", b"<svg/>"), None);
+	}
+
+	#[test]
+	fn fallback_reads_only_pages_without_text_and_always_reads_every_page() {
+		let doc = pages(&["A full page of extracted text that is long enough.", "", "  12  ", "Another page with plenty of readable text in it."]);
+		let pdf = OcrReader::Vision { pdf: true };
+		assert_eq!(pages_to_read(OcrMode::Fallback, pdf, &doc), vec![2, 3]);
+		assert_eq!(pages_to_read(OcrMode::Always, OcrReader::Ocr, &doc), vec![1, 2, 3, 4]);
+		assert!(pages_to_read(OcrMode::Always, OcrReader::Vision { pdf: false }, &doc).is_empty());
+		assert!(pages_to_read(OcrMode::Off, OcrReader::Ocr, &doc).is_empty());
+	}
+
+	#[test]
+	fn vision_replies_are_assigned_to_the_pages_of_their_batch() {
+		let read = assign_pages("<!-- page 4 -->\n# Four\n\n<!-- page 5 -->\nFive\n<!-- page 9 -->\nnot asked", &[4, 5]);
+		assert_eq!(read.get(&4).map(String::as_str), Some("# Four"));
+		assert_eq!(read.get(&5).map(String::as_str), Some("Five\n<!-- page 9 -->\nnot asked"));
+		let unmarked = assign_pages("Just text", &[7]);
+		assert_eq!(unmarked.get(&7).map(String::as_str), Some("Just text"));
+		assert!(assign_pages("", &[1]).is_empty());
+	}
+
+	#[test]
+	fn a_pdf_is_cut_to_the_pages_asked_for() {
+		let pdf = sample_pdf(&["Hello page one", "Hello page two", "Hello page three"]);
+		let cut = extract::cut_pdf(&pdf, &[3, 1]).expect("cut");
+		let text = extract::parse(extract::DocumentKind::Pdf, &cut).expect("text");
+		let split = extract::split_pages(&text);
+		assert_eq!(split.len(), 2, "{text}");
+		assert!(split.iter().any(|page| page.contains("page three")) && split.iter().any(|page| page.contains("page one")), "{text}");
+		assert!(!text.contains("page two"), "{text}");
+		assert!(extract::cut_pdf(&pdf, &[0]).is_none());
+		assert!(extract::cut_pdf(&pdf, &[4]).is_none());
+	}
+
+	#[test]
+	fn reading_needs_a_model_and_bounded_instructions() {
+		let request = |mode, model_id, system_prompt| UpdateRagSetupRequest {
+			reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
+			defaults: RagDefaults { connection_id: None },
+			chunking: None,
+			ocr: Some(OcrSettings { mode, model_id, system_prompt }),
+		};
+		assert!(matches!(request(OcrMode::Fallback, None, None).validate(), Err(RagError::OcrModelRequired)));
+		assert!(request(OcrMode::Off, None, None).validate().is_ok());
+		let model = Some(uuid::Uuid::new_v4());
+		assert!(request(OcrMode::Always, model, Some("x".repeat(8000))).validate().is_ok());
+		assert!(matches!(request(OcrMode::Always, model, Some("x".repeat(8001))).validate(), Err(RagError::InvalidOcrPrompt)));
+	}
+
+	#[test]
+	fn page_rates_reach_the_engine_and_count_as_charging() {
+		let sheet: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "per_page": 0.002})).expect("sheet");
+		assert!(sheet.rates.charges_per_unit());
+		assert_eq!(sheet.to_engine().and_then(|pricing| pricing.per_page), Some(0.002));
+	}
+}
+
+#[cfg(test)]
 mod managed {
 	use super::validation::request;
 	use crate::tests::gateway::support::job_state;
@@ -1887,6 +1976,7 @@ mod managed {
 				connection_id: Some(connection.id),
 			},
 			chunking: Some(ChunkingSettings::default()),
+			ocr: None,
 		};
 		RagConfig::save(pool, admin, &update).await?;
 		Ok((connection, provider, model))

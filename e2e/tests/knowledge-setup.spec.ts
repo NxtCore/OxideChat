@@ -2,6 +2,7 @@ import type {Page} from '@playwright/test';
 import {test, expect, type Api} from './support/fixtures';
 import {uniqueName} from './support/gateway';
 import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
+import {createSyncedProvider} from './support/providers';
 
 const MANAGED = 'E2E main store';
 const QDRANT = 'E2E qdrant';
@@ -132,6 +133,40 @@ test.describe('knowledge setup', () => {
 			expect((await api.get('/api/v1/base')).rag).toEqual({enabled: false});
 		} finally {
 			await api.delete(`/api/v1/admin/tools/${tool.id}`);
+		}
+	});
+
+	test('document reading is set up through the save bar', async ({page, api, t}) => {
+		const {providerId, model} = await createSyncedProvider(api, uniqueName('Reader'));
+		try {
+			await api.patch(`/api/v1/admin/models/${model.id}`, {input_modalities: ['TEXT', 'IMAGE']});
+			await page.goto('/settings/tools/knowledge');
+			await expect(page.getByTestId('knowledge-ocr-prompt')).toBeHidden();
+			await page.getByTestId('knowledge-ocr-mode').click();
+			await page.getByTestId('knowledge-ocr-mode-fallback').click();
+
+			const listRequest = page.waitForRequest(request => /\/api\/v1\/admin\/models\?/.test(request.url()));
+			await page.getByRole('button', {name: t('settings.knowledge_setup.ocr_model_none')}).click();
+			expect(new URL((await listRequest).url()).searchParams.get('type')).toBe('document_reader');
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(model.displayName);
+			await page.getByText(model.displayName, {exact: true}).last().click();
+
+			const prompt = page.getByTestId('knowledge-ocr-prompt');
+			await expect(prompt).toHaveValue(/<!-- page N -->/);
+			await expect(page.getByTestId('knowledge-ocr-prompt-reset')).toBeHidden();
+			await prompt.fill('Transcribe every word.');
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+			expect((await api.get('/api/v1/admin/rag')).ocr).toMatchObject({mode: 'fallback', model_id: model.id, system_prompt: 'Transcribe every word.'});
+
+			await page.getByTestId('knowledge-ocr-prompt-reset').click();
+			await expect(prompt).toHaveValue(/<!-- page N -->/);
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+			expect((await api.get('/api/v1/admin/rag')).ocr).toMatchObject({mode: 'fallback', system_prompt: null});
+		} finally {
+			await api.put('/api/v1/admin/rag', {reranker: {model_id: null, top_n: 6}, defaults: {connection_id: null}, ocr: {mode: 'off', model_id: null}});
+			await api.delete(`/api/v1/admin/providers/${providerId}`);
 		}
 	});
 
