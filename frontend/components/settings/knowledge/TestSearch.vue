@@ -52,7 +52,7 @@
 					<span v-else-if="hit.title" class="font-medium text-foreground">{{ hit.title }}</span>
 					<span v-if="hit.section" class="text-muted-foreground">› {{ hit.section }}</span>
 					<span v-if="hit.page" class="text-xs text-muted-foreground">{{ t('page', {page: String(hit.page)}) }}</span>
-					<span class="ml-auto font-mono text-xs text-muted-foreground" :title="t('score')">{{ hit.score.toFixed(3) }}</span>
+					<span v-if="hit.score != null" class="ml-auto font-mono text-xs text-muted-foreground" :title="t('score')">{{ hit.score.toFixed(3) }}</span>
 				</div>
 				<p class="line-clamp-4 whitespace-pre-line text-sm text-muted-foreground">{{ hit.text }}</p>
 			</li>

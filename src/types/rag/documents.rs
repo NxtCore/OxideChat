@@ -1,7 +1,7 @@
 //! Uploaded documents of managed knowledge bases, per-user upload quotas and per-document "Limit access" labels.
 
 use super::{
-	DocumentStatus, KnowledgeActor, KnowledgeBase, ModelTargets, RagConfig, RagConnection, RagDocumentResponse, RagError, VectorStore, check_embedding_allowed, sha256_hex,
+	DocumentStatus, KnowledgeActor, KnowledgeBase, ModelTargets, RagConfig, RagConnection, RagDocumentResponse, RagDocumentTextResponse, RagError, VectorStore, check_embedding_allowed, sha256_hex,
 };
 use crate::logging::AuditLog;
 use crate::types::{AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, JobState, ReplaceAssignmentsRequest};
@@ -93,6 +93,28 @@ impl RagDocument {
 		.bind(labels)
 		.fetch_all(pool)
 		.await
+	}
+
+	/// The extracted text of a document `actor` may see, under the rule of [`Self::visible_to`].
+	///
+	/// # Errors
+	///
+	/// Returns `NotManaged`, `NotFound` for a missing document or one the actor's labels do not grant, or a database error.
+	pub async fn text(pool: &PgPool, actor: &KnowledgeActor, base: &KnowledgeBase, document_id: &Uuid) -> Result<RagDocumentTextResponse, RagError> {
+		if !base.is_managed() {
+			return Err(RagError::NotManaged);
+		}
+		let labels = if actor.can_edit(base) { None } else { Some(user_identity_labels(pool, &actor.user_id).await?) };
+		sqlx::query_as::<_, RagDocumentTextResponse>(
+			"SELECT filename, text FROM rag_documents
+			 WHERE knowledge_base_id = $1 AND id = $2 AND status <> 'deleting' AND ($3::text[] IS NULL OR access IS NULL OR access && $3)",
+		)
+		.bind(base.id)
+		.bind(document_id)
+		.bind(labels)
+		.fetch_optional(pool)
+		.await?
+		.ok_or(RagError::NotFound)
 	}
 
 	/// Loads one document of a managed knowledge base.

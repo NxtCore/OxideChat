@@ -183,6 +183,15 @@ pub struct RagDocumentResponse {
 	pub updated_at: DateTime<Utc>,
 }
 
+/// The text extracted from an uploaded document, as it was chunked and embedded.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RagDocumentTextResponse {
+	pub filename: String,
+	/// None until the document was extracted.
+	pub text: Option<String>,
+}
+
 /// The connection a knowledge base reads, for knowledge admins.
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

@@ -266,6 +266,13 @@ pub async fn delete_document(State(state): State<Arc<JobState>>, auth: AuthUser,
 	json_ok(serde_json::json!({ "deleting": true }))
 }
 
+/// GET /api/v1/knowledge-bases/{id}/documents/{doc_id}/text
+pub async fn document_text(State(state): State<Arc<JobState>>, auth: AuthUser, Path((id, doc_id)): Path<(Uuid, Uuid)>) -> Result<Response, AppError> {
+	let actor = actor(&state, &auth).await?;
+	let base = find(&state, &actor, &id).await?;
+	json_ok(RagDocument::text(&state.db, &actor, &base, &doc_id).await?)
+}
+
 /// POST /api/v1/knowledge-bases/{id}/documents/{doc_id}/retry
 pub async fn retry_document(State(state): State<Arc<JobState>>, auth: AuthUser, Path((id, doc_id)): Path<(Uuid, Uuid)>) -> Result<Response, AppError> {
 	let actor = actor(&state, &auth).await?;

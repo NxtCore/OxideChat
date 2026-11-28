@@ -101,6 +101,10 @@ test.describe('managed knowledge bases', () => {
 		await expect(page.getByTestId('knowledge-document-handbook.md')).toBeVisible();
 		await expect(page.getByTestId('knowledge-document-status-handbook.md')).toContainText(t('knowledge.documents.status.ready'), {timeout: 30_000});
 
+		await page.getByTestId('knowledge-document-text-handbook.md').click();
+		await expect(page.getByTestId('knowledge-document-text')).toContainText('Rail tickets are booked through the internal travel desk');
+		await page.keyboard.press('Escape');
+
 		await page.getByTestId('knowledge-tab-search').click();
 		await page.getByTestId('knowledge-search-query').fill('How are rail tickets booked?');
 		await page.getByTestId('knowledge-search-run').click();

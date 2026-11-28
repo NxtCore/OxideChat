@@ -4,6 +4,7 @@ use super::{
 	ConnectionKind, ConnectionMode, EmbeddingSettings, ExternalView, KnowledgeBaseConnection, KnowledgeBaseResponse, KnowledgeHit, KnowledgeScope, KnowledgeScopeTeam,
 	KnowledgeScopesResponse, KnowledgeSearchResponse, ManagedSearch, RagConfig, RagConnection, RagError, SaveKnowledgeBaseRequest, StoreError, VectorStore,
 	check_search_language, embed, probe_embedding,
+	retrieval::{CANDIDATES, Candidate, per_document, rerank_candidates},
 };
 use crate::logging::AuditLog;
 use crate::types::consts::{ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, SETTINGS_KNOWLEDGE_EDIT};
@@ -14,9 +15,6 @@ use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 const AUDIT_TARGET: &str = "knowledge_base";
-
-/// Hits a test search returns.
-pub const TEST_SEARCH_HITS: u32 = 8;
 
 const FTS_TIMEOUT_MS: &str = "1500ms";
 const MANAGED_RRF_K: f64 = 60.0;
@@ -287,7 +285,8 @@ pub async fn hybrid_search_managed(state: &JobState, params: &ManagedHybridQuery
 	let vector_rows = verify_managed_chunks(&state.db, &params.base.id, &vector_ids, params.labels)
 		.await
 		.map_err(|_| StoreError::Unreachable)?;
-	Ok(merge_managed_hits(vector_rows, fts_rows, params.limit as usize))
+	let similarity: HashMap<Uuid, f64> = vector_ids.into_iter().collect();
+	Ok(merge_managed_hits(vector_rows, fts_rows, &similarity, params.limit as usize))
 }
 
 async fn fts_search_managed(pool: &PgPool, params: &ManagedHybridQuery<'_>, language: &'static str) -> Vec<ChunkRow> {
@@ -380,7 +379,7 @@ pub async fn test_verified_chunk_ids(pool: &PgPool, kb_id: &Uuid, ids: &[Uuid], 
 		.collect())
 }
 
-fn merge_managed_hits(vector_rows: Vec<ChunkRow>, fts_rows: Vec<ChunkRow>, limit: usize) -> Vec<ManagedHit> {
+fn merge_managed_hits(vector_rows: Vec<ChunkRow>, fts_rows: Vec<ChunkRow>, similarity: &HashMap<Uuid, f64>, limit: usize) -> Vec<ManagedHit> {
 	let mut scores: HashMap<Uuid, (f64, ChunkRow)> = HashMap::new();
 	for list in [vector_rows, fts_rows] {
 		for (rank, row) in list.into_iter().enumerate() {
@@ -395,7 +394,7 @@ fn merge_managed_hits(vector_rows: Vec<ChunkRow>, fts_rows: Vec<ChunkRow>, limit
 	ranked.sort_by(|a, b| b.1.0.total_cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
 	let mut per_doc: HashMap<Uuid, usize> = HashMap::new();
 	let mut hits = Vec::with_capacity(limit.min(ranked.len()));
-	for (_, (score, row)) in ranked {
+	for (_, (_, row)) in ranked {
 		let count = per_doc.entry(row.document_id).or_insert(0);
 		*count += 1;
 		if *count > 3 {
@@ -409,7 +408,7 @@ fn merge_managed_hits(vector_rows: Vec<ChunkRow>, fts_rows: Vec<ChunkRow>, limit
 				url: None,
 				section: row.heading_path,
 				page: row.page,
-				score,
+				score: similarity.get(&row.id).copied(),
 			},
 		});
 		if hits.len() >= limit {
@@ -1058,22 +1057,42 @@ impl KnowledgeBase {
 			|| (self.scope == KnowledgeScope::Team && kind == AssignmentKind::Team && id.is_some() && id == self.team_id)
 	}
 
-	/// Searches the knowledge base for `query` with the access `labels` of whoever the search is for, billing the query embedding to `user_id` as `rag_query`.
+	/// Searches the knowledge base for `query` with the access `labels` of whoever the search is for, the way a chat does:
+	/// the candidates are reranked when a reranker is configured. Query embedding and reranking are billed to `user_id` as `rag_query`.
 	///
 	/// A store that cannot be reached (or is re-indexing) is reported in the response, not as an error.
 	///
 	/// # Errors
 	///
-	/// Returns why the query could not be embedded, or a database error.
+	/// Returns why the query could not be embedded, a used-up budget, or a database error.
 	pub async fn search(&self, state: &JobState, user_id: &Uuid, query: &str, labels: &[String]) -> Result<KnowledgeSearchResponse, RagError> {
+		let candidates = match self.search_candidates(state, user_id, query, labels).await? {
+			Ok(candidates) => per_document(candidates),
+			Err(error) => {
+				return Ok(KnowledgeSearchResponse {
+					error: Some(error),
+					..Default::default()
+				});
+			}
+		};
+		let ranked = rerank_candidates(state, user_id, query, candidates, &[]).await?;
+		Ok(KnowledgeSearchResponse {
+			hits: ranked.into_iter().map(|candidate| candidate.hit).collect(),
+			..Default::default()
+		})
+	}
+
+	async fn search_candidates(&self, state: &JobState, user_id: &Uuid, query: &str, labels: &[String]) -> Result<Result<Vec<Candidate>, StoreError>, RagError> {
 		let connection = RagConnection::find(&state.db, &self.connection_id).await?.ok_or(RagError::NotFound)?;
+		let candidate = |document_id: Option<Uuid>, hit: KnowledgeHit| Candidate {
+			knowledge_base: self.id,
+			knowledge_base_name: self.name.clone(),
+			document_id,
+			hit,
+		};
 		if self.is_managed() {
 			if connection.is_reindexing(&state.db).await? {
-				return Ok(KnowledgeSearchResponse {
-					error: Some(StoreError::Reindexing),
-					hits: Vec::new(),
-					access: None,
-				});
+				return Ok(Err(StoreError::Reindexing));
 			}
 			let settings = connection.embedding_settings().ok_or(RagError::ConnectionNotReady)?;
 			let vector = embed(state, user_id, &settings, query, "rag_query").await?;
@@ -1082,40 +1101,26 @@ impl KnowledgeBase {
 				connection: &connection,
 				query,
 				vector: &vector,
-				limit: TEST_SEARCH_HITS,
+				limit: CANDIDATES,
 				labels,
 			};
-			return Ok(match hybrid_search_managed(state, &params).await {
-				Ok(hits) => KnowledgeSearchResponse {
-					error: None,
-					hits: hits.into_iter().map(|item| item.hit).collect(),
-					access: None,
-				},
-				Err(error) => KnowledgeSearchResponse {
-					error: Some(error),
-					hits: Vec::new(),
-					access: None,
-				},
-			});
+			let hits = hybrid_search_managed(state, &params).await;
+			return Ok(hits.map(|hits| hits.into_iter().map(|item| candidate(Some(item.document_id), item.hit)).collect()));
 		}
 		let view = self.external_view().ok_or(RagError::NotFound)?;
 		let vector = embed(state, user_id, &view.embedding, query, "rag_query").await?;
-		let result = match VectorStore::connect(&connection, &state.db, None).await {
-			Ok(store) => store.search(view, &vector, TEST_SEARCH_HITS, labels).await,
-			Err(error) => Err(error),
+		let store = match VectorStore::connect(&connection, &state.db, None).await {
+			Ok(store) => store,
+			Err(error) => return Ok(Err(error)),
 		};
-		Ok(match result {
-			Ok(records) => KnowledgeSearchResponse {
-				error: None,
-				hits: records.iter().filter_map(|(payload, score)| view.hit(payload, *score)).collect(),
-				access: None,
-			},
-			Err(error) => KnowledgeSearchResponse {
-				error: Some(error),
-				hits: Vec::new(),
-				access: None,
-			},
-		})
+		let records = store.search(view, &vector, CANDIDATES, labels).await;
+		Ok(records.map(|records| {
+			records
+				.iter()
+				.filter_map(|(payload, score)| view.hit(payload, *score))
+				.map(|hit| candidate(None, hit))
+				.collect()
+		}))
 	}
 
 	/// The embedding settings for this knowledge base: the external view's or the managed connection's.

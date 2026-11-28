@@ -203,12 +203,12 @@ pub async fn estimate_embedding_cost(pool: &PgPool, model_id: &Uuid, total_token
 	Ok(cost.to_string().parse::<f64>().ok())
 }
 
-/// Sorts `documents` by relevance to `query` with the reranker `model_id`, billed to `user_id` as `rag_query`; returns document indexes, most relevant first.
+/// Sorts `documents` by relevance to `query` with the reranker `model_id`, billed to `user_id` as `rag_query`; returns document indexes with their relevance, most relevant first.
 ///
 /// # Errors
 ///
 /// Returns why the model cannot be used, the budget refused it or the provider failed.
-pub async fn rerank(state: &JobState, user_id: &Uuid, model_id: &Uuid, query: &str, documents: &[&str]) -> Result<Vec<usize>, RagError> {
+pub async fn rerank(state: &JobState, user_id: &Uuid, model_id: &Uuid, query: &str, documents: &[&str]) -> Result<Vec<(usize, f64)>, RagError> {
 	let (model, provider) = load(&state.db, model_id, "reranking", RagError::NotRerankingModel).await?;
 	let bytes = query.len() + documents.iter().map(|document| document.len()).sum::<usize>();
 	let (admission, metadata) = reserve(state, user_id, &model, knowledge_estimate(bytes as u64, MediaKind::Rerank), "rag_query").await?;
@@ -225,7 +225,7 @@ pub async fn rerank(state: &JobState, user_id: &Uuid, model_id: &Uuid, query: &s
 	drop(admission);
 	let mut results = response.results;
 	results.sort_by(|a, b| b.relevance_score.total_cmp(&a.relevance_score));
-	Ok(results.into_iter().filter_map(|result| usize::try_from(result.index).ok()).collect())
+	Ok(results.into_iter().filter_map(|result| Some((usize::try_from(result.index).ok()?, result.relevance_score))).collect())
 }
 
 async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, estimate: TokenEstimate, request_type: &str) -> Result<(BudgetAdmission, BTreeMap<String, String>), RagError> {

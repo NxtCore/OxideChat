@@ -114,6 +114,7 @@ pub struct RagConnection {
 pub struct RagConfig {
 	pub reranker_model_id: Option<Uuid>,
 	pub reranker_top_n: i32,
+	pub reranker_min_score: Option<f64>,
 	pub default_connection_id: Option<Uuid>,
 	pub chunk_size: i32,
 	pub chunk_overlap_percent: i32,

@@ -7,4 +7,8 @@ export type RerankerSettings = { model_id: string | null,
 /**
  * Hits kept after reranking.
  */
-top_n: number, };
+top_n: number, 
+/**
+ * Hits the reranker scores below this are dropped; the scale is the reranker model's own.
+ */
+min_score: number | null, };

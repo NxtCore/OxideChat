@@ -64,9 +64,20 @@
 					</p>
 				</div>
 
-				<div v-if="canEdit" class="flex items-center gap-2">
+				<div class="flex items-center gap-2">
 					<ShadButton
-						v-if="doc.status === 'failed' && doc.can_retry"
+						v-if="doc.status !== 'deleting'"
+						variant="ghost"
+						size="icon"
+						:aria-label="t('view_text')"
+						:title="t('view_text')"
+						:data-testid="`knowledge-document-text-${doc.filename}`"
+						@click="openText(doc)"
+					>
+						<Eye class="h-4 w-4 text-muted-foreground" />
+					</ShadButton>
+					<ShadButton
+						v-if="canEdit && doc.status === 'failed' && doc.can_retry"
 						variant="outline"
 						size="sm"
 						:data-testid="`knowledge-document-retry-${doc.filename}`"
@@ -76,7 +87,7 @@
 						{{ t('retry') }}
 					</ShadButton>
 					<ShadButton
-						v-if="doc.status !== 'deleting'"
+						v-if="canEdit && doc.status !== 'deleting'"
 						variant="outline"
 						size="sm"
 						:data-testid="`knowledge-document-access-${doc.filename}`"
@@ -86,7 +97,7 @@
 						{{ t('limit_access') }}
 					</ShadButton>
 					<ShadButton
-						v-if="doc.status !== 'deleting'"
+						v-if="canEdit && doc.status !== 'deleting'"
 						variant="ghost"
 						size="icon"
 						:aria-label="store.getTranslation('common.delete')"
@@ -120,11 +131,30 @@
 				/>
 			</ShadDialogContent>
 		</ShadDialog>
+
+		<ShadDialog :open="textDoc !== null" @update:open="open => !open && (textDoc = null)">
+			<ShadDialogContent class="sm:max-w-3xl">
+				<ShadDialogHeader>
+					<ShadDialogTitle>{{ textDoc?.filename }}</ShadDialogTitle>
+					<ShadDialogDescription>{{ t('text_description') }}</ShadDialogDescription>
+				</ShadDialogHeader>
+				<div v-if="textLoading" class="flex items-center justify-center py-8 text-muted-foreground">
+					<Loader2 class="h-5 w-5 animate-spin" />
+				</div>
+				<pre
+					v-else-if="documentText"
+					class="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted p-3 font-mono text-xs text-foreground"
+					data-testid="knowledge-document-text"
+					>{{ documentText }}</pre
+				>
+				<p v-else class="py-6 text-center text-sm text-muted-foreground" data-testid="knowledge-document-text-empty">{{ t('text_empty') }}</p>
+			</ShadDialogContent>
+		</ShadDialog>
 	</div>
 </template>
 
 <script setup lang="ts">
-import {FileText, Loader2, Lock, RotateCw, Trash2, Upload} from 'lucide-vue-next';
+import {Eye, FileText, Loader2, Lock, RotateCw, Trash2, Upload} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {AssignmentOption, AssignmentTarget} from '~/types/assignments';
 import type {DocumentStatus} from '~/types/generated/DocumentStatus';
@@ -140,6 +170,9 @@ const uploading = ref(false);
 const dragging = ref(false);
 const documents = ref<RagDocumentResponse[]>([]);
 const accessDoc = ref<RagDocumentResponse | null>(null);
+const textDoc = ref<RagDocumentResponse | null>(null);
+const textLoading = ref(false);
+const documentText = ref('');
 
 const {data: accessData, load: loadAccess, replace: replaceAccess} = useAssignments();
 const {teams, roles, users, searchUsers, load: loadOptions} = useAssignmentOptions();
@@ -242,6 +275,20 @@ async function remove(doc: RagDocumentResponse) {
 		await refresh(true);
 	} catch (error: any) {
 		store.toast(t('delete_error'), {type: 'error', description: ragErrorMessage(error, '')});
+	}
+}
+
+async function openText(doc: RagDocumentResponse) {
+	textDoc.value = doc;
+	documentText.value = '';
+	textLoading.value = true;
+	try {
+		documentText.value = (await knowledgeDocumentText(props.id, doc.id)).text ?? '';
+	} catch (error: any) {
+		textDoc.value = null;
+		store.toast(t('text_error'), {type: 'error', description: ragErrorMessage(error, '')});
+	} finally {
+		textLoading.value = false;
 	}
 }
 

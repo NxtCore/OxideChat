@@ -140,7 +140,7 @@ impl ExternalView {
 			url: read(&self.fields.url).filter(|url| url.starts_with("https://") || url.starts_with("http://")),
 			section: read(&self.fields.section),
 			page: None,
-			score,
+			score: Some(score),
 		})
 	}
 }
@@ -179,8 +179,9 @@ pub struct KnowledgeHit {
 	/// 1-based page number for managed PDFs.
 	#[serde(default)]
 	pub page: Option<i32>,
-	/// Higher is closer; only comparable within one knowledge base.
-	pub score: f64,
+	/// The reranker's relevance when one ranked the hit, else the vector similarity (higher is closer, only comparable
+	/// within one knowledge base); none for a keyword-only match.
+	pub score: Option<f64>,
 }
 
 /// The value at a dotted `path` as text; strings, numbers and booleans only.

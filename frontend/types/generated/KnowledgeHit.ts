@@ -9,6 +9,7 @@ export type KnowledgeHit = { text: string, title: string | null, url: string | n
  */
 page: number | null, 
 /**
- * Higher is closer; only comparable within one knowledge base.
+ * The reranker's relevance when one ranked the hit, else the vector similarity (higher is closer, only comparable
+ * within one knowledge base); none for a keyword-only match.
  */
-score: number, };
+score: number | null, };

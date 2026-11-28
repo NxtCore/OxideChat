@@ -102,7 +102,7 @@ mod validation {
 	#[test]
 	fn top_n_is_bounded() {
 		let setup = |top_n| UpdateRagSetupRequest {
-			reranker: RerankerSettings { model_id: None, top_n },
+			reranker: RerankerSettings { model_id: None, top_n, min_score: None },
 			defaults: RagDefaults { connection_id: None },
 			chunking: None,
 			quotas: None,
@@ -239,7 +239,7 @@ mod connections {
 		let external = read_only(&pool, &actor).await?;
 		let managed = RagConnection::create(&pool, &actor, &request(ConnectionKind::Pgvector, ConnectionMode::Managed, None, None), None).await?;
 		let setup = |connection_id| UpdateRagSetupRequest {
-			reranker: RerankerSettings { model_id: None, top_n: 6 },
+			reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
 			defaults: RagDefaults { connection_id },
 			chunking: None,
 			quotas: None,
@@ -252,6 +252,12 @@ mod connections {
 		assert!(matches!(RagConfig::save(&pool, &actor, &setup(Some(Uuid::new_v4()))).await, Err(RagError::NotFound)));
 		RagConfig::save(&pool, &actor, &setup(Some(managed.id))).await?;
 		assert_eq!(RagConfig::get(&pool).await?.default_connection_id, Some(managed.id));
+
+		let mut with_threshold = setup(Some(managed.id));
+		with_threshold.reranker.min_score = Some(0.3);
+		RagConfig::save(&pool, &actor, &with_threshold).await?;
+		assert_eq!(RagConfig::get(&pool).await?.reranker_min_score, Some(0.3));
+		assert_eq!(RagConfig::setup(&pool).await?.reranker.min_score, Some(0.3));
 
 		assert!(RagConnection::delete(&pool, &actor, &managed.id).await?);
 		assert_eq!(RagConfig::get(&pool).await?.default_connection_id, None);
@@ -1018,7 +1024,7 @@ mod retrieval {
 				url: url.map(str::to_string),
 				section: None,
 				page: None,
-				score: 0.0,
+				score: None,
 			},
 		}
 	}
@@ -1819,7 +1825,7 @@ mod managed {
 		let connection = RagConnection::create(pool, admin, &req, Some(3)).await?;
 		assert_eq!(RagConfig::get(pool).await?.default_connection_id, Some(connection.id), "the first managed connection becomes the default storage");
 		let update = UpdateRagSetupRequest {
-			reranker: RerankerSettings { model_id: None, top_n: 6 },
+			reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
 			defaults: RagDefaults {
 				connection_id: Some(connection.id),
 			},
@@ -1943,7 +1949,7 @@ mod managed {
 			&pool,
 			&admin_id,
 			&UpdateRagSetupRequest {
-				reranker: RerankerSettings { model_id: None, top_n: 6 },
+				reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
 				defaults: RagDefaults { connection_id: Some(conn.id) },
 				chunking: Some(ChunkingSettings::default()),
 				quotas: Some(UploadQuotaSettings {
@@ -1962,7 +1968,7 @@ mod managed {
 			&pool,
 			&admin_id,
 			&UpdateRagSetupRequest {
-				reranker: RerankerSettings { model_id: None, top_n: 6 },
+				reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
 				defaults: RagDefaults { connection_id: Some(conn.id) },
 				chunking: Some(ChunkingSettings::default()),
 				quotas: Some(UploadQuotaSettings {
@@ -2255,6 +2261,10 @@ mod managed {
 		assert_eq!(seen, ["open.md"], "a viewer must not see documents limited to others");
 		assert!(matches!(RagDocument::assignments(&pool, &member, &as_member, &secret.id).await, Err(RagError::Forbidden)));
 		assert_eq!(RagDocument::visible_to(&pool, &admin, &kb).await?.len(), 2);
+		sqlx::query("UPDATE rag_documents SET text = filename").execute(&pool).await?;
+		assert_eq!(RagDocument::text(&pool, &member, &as_member, &open.id).await?.text.as_deref(), Some("open.md"));
+		assert!(matches!(RagDocument::text(&pool, &member, &as_member, &secret.id).await, Err(RagError::NotFound)));
+		assert_eq!(RagDocument::text(&pool, &admin, &kb, &secret.id).await?.text.as_deref(), Some("secret.md"));
 
 		sqlx::query("UPDATE rag_documents SET status = 'failed', index_generation = $2 WHERE id = $1")
 			.bind(open.id)
@@ -2266,7 +2276,7 @@ mod managed {
 		assert!(RagConnection::reindex_progress_map(&pool).await?.is_empty());
 
 		let quotas = UpdateRagSetupRequest {
-			reranker: RerankerSettings { model_id: None, top_n: 6 },
+			reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
 			defaults: RagDefaults { connection_id: Some(conn.id) },
 			chunking: Some(ChunkingSettings::default()),
 			quotas: Some(UploadQuotaSettings {

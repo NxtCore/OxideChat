@@ -210,11 +210,8 @@ pub fn parse(kind: DocumentKind, input: &[u8]) -> Option<String> {
 }
 
 fn pdf_text(input: &[u8]) -> Option<String> {
-	let mut doc = pdf_extract::Document::load_mem(input).ok()?;
-	if doc.is_encrypted() {
-		doc.decrypt("").ok()?;
-	}
-	let pages: Vec<Option<String>> = doc.get_pages().into_keys().map(|number| pdf_page_text(&doc, number)).collect();
+	let doc = pdf_oxide::PdfDocument::from_bytes(input.to_vec()).ok()?;
+	let pages: Vec<Option<String>> = (0..doc.page_count().ok()?).map(|page| doc.extract_text(page).ok().map(|text| text.replace('\0', ""))).collect();
 	if pages.iter().flatten().all(|page| page.trim().is_empty()) {
 		return Some(String::new());
 	}
@@ -227,12 +224,6 @@ fn pdf_text(input: &[u8]) -> Option<String> {
 		})
 		.collect();
 	Some(marked.join("\n\n"))
-}
-
-fn pdf_page_text(doc: &pdf_extract::Document, number: u32) -> Option<String> {
-	let mut text = String::new();
-	pdf_extract::output_doc_page(doc, &mut pdf_extract::PlainTextOutput::new(&mut text), number).ok()?;
-	Some(text.replace('\0', ""))
 }
 
 #[cfg(target_os = "linux")]

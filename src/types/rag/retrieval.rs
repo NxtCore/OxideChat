@@ -14,7 +14,7 @@ pub const KNOWLEDGE_TOOL: &str = "knowledge_search";
 /// `builtin_id` of the tool row that turns the knowledge tool on for a turn.
 pub const KNOWLEDGE_BUILTIN: &str = "knowledge";
 
-const CANDIDATES: u32 = 20;
+pub(super) const CANDIDATES: u32 = 20;
 const KEEP_WITHOUT_RERANK: usize = 8;
 const MAX_PER_DOCUMENT: usize = 3;
 const MAX_RESULT_CHARS: usize = 16_000;
@@ -370,7 +370,15 @@ async fn reranker_allowed(state: &JobState, model_id: &Uuid, candidates: &[Candi
 	Ok(ModelTargets::allow_outright(&state.db, &targets, model_id).await?)
 }
 
-async fn rerank_candidates(state: &JobState, user_id: &Uuid, query: &str, candidates: Vec<Candidate>, chat_targets: &[ModelTargets]) -> Result<Vec<Candidate>, RagError> {
+/// What the reranker reads for a candidate: its title and section before the excerpt, the way chunks are embedded.
+fn rerank_document(candidate: &Candidate) -> String {
+	let text = cut(&candidate.hit.text, MAX_EXCERPT_CHARS);
+	let label: Vec<&str> = [candidate.hit.title.as_deref(), candidate.hit.section.as_deref()].into_iter().filter_map(present).collect();
+	if label.is_empty() { text.into_owned() } else { format!("{}\n\n{text}", label.join(" › ")) }
+}
+
+/// Reranks the merged candidates down to the configured `top_n`, dropping those below the configured minimum score, or keeps the first [`KEEP_WITHOUT_RERANK`] without a usable reranker.
+pub(super) async fn rerank_candidates(state: &JobState, user_id: &Uuid, query: &str, candidates: Vec<Candidate>, chat_targets: &[ModelTargets]) -> Result<Vec<Candidate>, RagError> {
 	let config = RagConfig::get(&state.db).await?;
 	let Some(model_id) = config.reranker_model_id.filter(|_| candidates.len() > 1) else {
 		return Ok(candidates.into_iter().take(KEEP_WITHOUT_RERANK).collect());
@@ -379,8 +387,8 @@ async fn rerank_candidates(state: &JobState, user_id: &Uuid, query: &str, candid
 		return Ok(candidates.into_iter().take(KEEP_WITHOUT_RERANK).collect());
 	}
 	let top_n = usize::try_from(config.reranker_top_n).unwrap_or(KEEP_WITHOUT_RERANK);
-	let excerpts: Vec<std::borrow::Cow<'_, str>> = candidates.iter().map(|candidate| cut(&candidate.hit.text, MAX_EXCERPT_CHARS)).collect();
-	let documents: Vec<&str> = excerpts.iter().map(AsRef::as_ref).collect();
+	let excerpts: Vec<String> = candidates.iter().map(rerank_document).collect();
+	let documents: Vec<&str> = excerpts.iter().map(String::as_str).collect();
 	let ranked = rerank(state, user_id, &model_id, query, &documents).await;
 	drop(documents);
 	drop(excerpts);
@@ -388,14 +396,21 @@ async fn rerank_candidates(state: &JobState, user_id: &Uuid, query: &str, candid
 		Ok(order) => {
 			let mut seen = HashSet::new();
 			let mut slots: Vec<Option<Candidate>> = candidates.into_iter().map(Some).collect();
-			let ranked: Vec<Candidate> = order
+			let mut ranked: Vec<Candidate> = order
 				.into_iter()
-				.filter(|index| seen.insert(*index))
-				.filter_map(|index| slots.get_mut(index)?.take())
+				.filter(|(index, _)| seen.insert(*index))
+				.filter_map(|(index, score)| {
+					let mut candidate = slots.get_mut(index)?.take()?;
+					candidate.hit.score = Some(score);
+					Some(candidate)
+				})
 				.take(top_n)
 				.collect();
 			if ranked.is_empty() {
 				return Ok(slots.into_iter().flatten().take(top_n).collect());
+			}
+			if let Some(min_score) = config.reranker_min_score {
+				ranked.retain(|candidate| candidate.hit.score.is_some_and(|score| score >= min_score));
 			}
 			Ok(ranked)
 		}

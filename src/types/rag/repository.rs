@@ -50,7 +50,7 @@ impl RagConfig {
 	/// Returns a database error when the query fails.
 	pub async fn get(pool: &PgPool) -> Result<Self, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
-			"SELECT reranker_model_id, reranker_top_n, default_connection_id, chunk_size, chunk_overlap_percent, max_uploads_per_hour, storage_quota_mb FROM rag_config",
+			"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent, max_uploads_per_hour, storage_quota_mb FROM rag_config",
 		)
 		.fetch_one(pool)
 		.await
@@ -91,7 +91,7 @@ impl RagConfig {
 		let mut tx = pool.begin().await?;
 		sqlx::query(
 			"UPDATE rag_config SET reranker_model_id = $1, reranker_top_n = $2, default_connection_id = $3,
-			 chunk_size = $4, chunk_overlap_percent = $5, max_uploads_per_hour = $6, storage_quota_mb = $7, updated_at = NOW()",
+			 chunk_size = $4, chunk_overlap_percent = $5, max_uploads_per_hour = $6, storage_quota_mb = $7, reranker_min_score = $8, updated_at = NOW()",
 		)
 		.bind(request.reranker.model_id)
 		.bind(to_i32(Some(request.reranker.top_n)))
@@ -100,6 +100,7 @@ impl RagConfig {
 		.bind(to_i32(Some(chunking.overlap_percent)))
 		.bind(to_i32(Some(quotas.max_uploads_per_hour)))
 		.bind(to_i32(quotas.storage_quota_mb))
+		.bind(request.reranker.min_score)
 		.execute(&mut *tx)
 		.await
 		.map_err(|error| RagError::foreign_key_or(error, RagError::NotFound))?;
@@ -140,6 +141,7 @@ impl RagConfig {
 			reranker: RerankerSettings {
 				model_id: config.reranker_model_id,
 				top_n: u32::try_from(config.reranker_top_n).unwrap_or(1),
+				min_score: config.reranker_min_score,
 			},
 			defaults: RagDefaults {
 				connection_id: config.default_connection_id,

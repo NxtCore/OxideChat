@@ -79,6 +79,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		)
 		.route("/api/v1/knowledge-bases/{id}/documents/{doc_id}", delete(knowledge::delete_document))
 		.route("/api/v1/knowledge-bases/{id}/documents/{doc_id}/retry", post(knowledge::retry_document))
+		.route("/api/v1/knowledge-bases/{id}/documents/{doc_id}/text", get(knowledge::document_text))
 		.route(
 			"/api/v1/knowledge-bases/{id}/documents/{doc_id}/assignments",
 			get(knowledge::get_document_assignments).put(knowledge::replace_document_assignments),

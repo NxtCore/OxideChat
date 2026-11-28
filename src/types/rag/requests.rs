@@ -91,12 +91,15 @@ pub struct UpdateRagSetupRequest {
 }
 
 /// Optional model that sorts search hits by relevance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RerankerSettings {
 	pub model_id: Option<Uuid>,
 	/// Hits kept after reranking.
 	pub top_n: u32,
+	/// Hits the reranker scores below this are dropped; the scale is the reranker model's own.
+	#[serde(default)]
+	pub min_score: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

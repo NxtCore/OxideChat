@@ -10,6 +10,7 @@ import type {KnowledgeSearchResponse} from '~/types/generated/KnowledgeSearchRes
 import type {ModelAccessResponse} from '~/types/generated/ModelAccessResponse';
 import type {ModelTargets} from '~/types/generated/ModelTargets';
 import type {RagDocumentResponse} from '~/types/generated/RagDocumentResponse';
+import type {RagDocumentTextResponse} from '~/types/generated/RagDocumentTextResponse';
 import type {RagSetupResponse} from '~/types/generated/RagSetupResponse';
 import type {ReindexEstimateResponse} from '~/types/generated/ReindexEstimateResponse';
 import type {SaveKnowledgeBaseRequest} from '~/types/generated/SaveKnowledgeBaseRequest';
@@ -87,5 +88,7 @@ export const uploadKnowledgeDocument = (id: string, file: File) =>
 export const deleteKnowledgeDocument = (id: string, docId: string) => useNuxtApp().$customFetch(`${knowledgeBase}/${id}/documents/${docId}`, {method: 'DELETE'});
 
 export const retryKnowledgeDocument = (id: string, docId: string) => useNuxtApp().$customFetch<RagDocumentResponse>(`${knowledgeBase}/${id}/documents/${docId}/retry`, {method: 'POST'});
+
+export const knowledgeDocumentText = (id: string, docId: string) => useNuxtApp().$customFetch<RagDocumentTextResponse>(`${knowledgeBase}/${id}/documents/${docId}/text`);
 
 export const documentAssignmentsPath = (id: string, docId: string) => `${knowledgeBase}/${id}/documents/${docId}/assignments`;

@@ -124,7 +124,7 @@ mod tests {
 	fn export_rag(cfg: &Config) -> Result<(), Box<dyn Error>> {
 		use crate::types::rag::{
 			AccessLabelsResponse, ChunkingSettings, ConnectionTestResponse, DocumentStatus, InspectRequest, InspectResponse, KnowledgeBaseResponse, KnowledgeScope,
-			KnowledgeScopeTeam, KnowledgeScopesResponse, KnowledgeSearchRequest, KnowledgeSearchResponse, ModelAccessResponse, ModelTargets, RagDocumentResponse,
+			KnowledgeScopeTeam, KnowledgeScopesResponse, KnowledgeSearchRequest, KnowledgeSearchResponse, ModelAccessResponse, ModelTargets, RagDocumentResponse, RagDocumentTextResponse,
 			RagSetupResponse, ReindexEstimateRequest, ReindexEstimateResponse, ReindexProgress, SaveConnectionRequest, SaveKnowledgeBaseRequest, UpdateRagSetupRequest,
 			UploadQuotaSettings,
 		};
@@ -144,6 +144,7 @@ mod tests {
 		SaveKnowledgeBaseRequest::export_all(cfg)?;
 		DocumentStatus::export_all(cfg)?;
 		RagDocumentResponse::export_all(cfg)?;
+		RagDocumentTextResponse::export_all(cfg)?;
 		InspectRequest::export_all(cfg)?;
 		InspectResponse::export_all(cfg)?;
 		KnowledgeSearchRequest::export_all(cfg)?;
