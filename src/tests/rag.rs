@@ -1971,6 +1971,78 @@ mod managed {
 		install_kb.replace_assignments(&pool, &admin, &share_team).await?;
 		let as_member = KnowledgeBase::find(&pool, &plain_member, &install_id).await?.ok_or("member sees shared install kb")?;
 		assert!(as_member.editor);
+
+		// A team admin saving with a stale handle must not restore everyone or user shares removed by a knowledge admin.
+		let second_team: Uuid = sqlx::query_scalar("INSERT INTO teams (name) VALUES ('Design') RETURNING id").fetch_one(&pool).await?;
+		sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES ($1, $2, 'admin')")
+			.bind(second_team)
+			.bind(team_admin_id)
+			.execute(&pool)
+			.await?;
+		let team_admin = KnowledgeActor::for_user(&pool, team_admin_id, &[SETTINGS_KNOWLEDGE_EDIT.to_string()]).await?;
+		let guest_id = create_user(&pool).await?;
+		let admin_team_kb = KnowledgeBase::find(&pool, &admin, &team_kb_id).await?.ok_or("missing")?;
+		admin_team_kb
+			.replace_assignments(
+				&pool,
+				&admin,
+				&ReplaceAssignmentsRequest {
+					targets: vec![
+						AssignmentRef {
+							kind: AssignmentKind::Everyone,
+							id: None,
+							role: None,
+						},
+						AssignmentRef {
+							kind: AssignmentKind::User,
+							id: Some(guest_id),
+							role: Some(AssignmentRole::Viewer),
+						},
+					],
+				},
+			)
+			.await?;
+		let stale_team_kb = KnowledgeBase::find(&pool, &team_admin, &team_kb_id).await?.ok_or("missing")?;
+		assert!(stale_team_kb.shared_with_everyone);
+		admin_team_kb.replace_assignments(&pool, &admin, &ReplaceAssignmentsRequest { targets: Vec::new() }).await?;
+
+		assert!(matches!(
+			stale_team_kb
+				.replace_assignments(
+					&pool,
+					&team_admin,
+					&ReplaceAssignmentsRequest {
+						targets: vec![AssignmentRef {
+							kind: AssignmentKind::User,
+							id: Some(guest_id),
+							role: Some(AssignmentRole::Viewer),
+						}],
+					},
+				)
+				.await,
+			Err(RagError::InvalidAssignment)
+		));
+		stale_team_kb
+			.replace_assignments(
+				&pool,
+				&team_admin,
+				&ReplaceAssignmentsRequest {
+					targets: vec![AssignmentRef {
+						kind: AssignmentKind::Team,
+						id: Some(second_team),
+						role: Some(AssignmentRole::Viewer),
+					}],
+				},
+			)
+			.await?;
+		let refreshed = KnowledgeBase::find(&pool, &admin, &team_kb_id).await?.ok_or("missing")?;
+		assert!(!refreshed.shared_with_everyone, "stale team-admin save must not reopen everyone access");
+		let assignments = refreshed.assignments(&pool, &admin).await?;
+		assert!(
+			!assignments.targets.iter().any(|t| t.kind == AssignmentKind::User && t.id == Some(guest_id)),
+			"stale team-admin save must not restore a removed user share"
+		);
+		assert!(assignments.targets.iter().any(|t| t.kind == AssignmentKind::Team && t.id == Some(second_team)));
 		Ok(())
 	}
 

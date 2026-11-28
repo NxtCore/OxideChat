@@ -235,6 +235,15 @@ async fn audit(tx: &mut Transaction<'_, Postgres>, event: &str, actor_id: &Uuid,
 	.await
 }
 
+fn share_kind(kind: AssignmentKind) -> Option<&'static str> {
+	match kind {
+		AssignmentKind::Team => Some("team"),
+		AssignmentKind::Role => Some("role"),
+		AssignmentKind::User => Some("user"),
+		AssignmentKind::Key | AssignmentKind::Everyone => None,
+	}
+}
+
 fn view_metadata(name: &str, view: &ExternalView) -> serde_json::Value {
 	serde_json::json!({ "name": name, "connection_id": view.connection_id, "collection": view.collection, "filter": view.filter, "embedding_model_id": view.embedding.model_id })
 }
@@ -1008,7 +1017,15 @@ impl KnowledgeBase {
 		if allowed_kinds.is_empty() {
 			return Err(RagError::Forbidden);
 		}
-		let kept = self.shares_beyond(pool, actor).await?;
+		let mut tx = pool.begin().await?;
+		let Some(current_everyone): Option<bool> = sqlx::query_scalar("SELECT shared_with_everyone FROM knowledge_bases WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
+			.bind(self.id)
+			.fetch_optional(&mut *tx)
+			.await?
+		else {
+			return Err(RagError::NotFound);
+		};
+		let kept = self.shares_beyond(&mut *tx, actor).await?;
 		let filtered: Vec<_> = request
 			.targets
 			.iter()
@@ -1016,7 +1033,7 @@ impl KnowledgeBase {
 			.filter(|target| {
 				actor.manage
 					|| match target.kind {
-						AssignmentKind::Everyone => !self.shared_with_everyone,
+						AssignmentKind::Everyone => !current_everyone,
 						kind => !kept.iter().any(|(kept_kind, id, _)| *kept_kind == kind && Some(*id) == target.id),
 					}
 			})
@@ -1035,32 +1052,58 @@ impl KnowledgeBase {
 		{
 			return Err(RagError::Forbidden);
 		}
-		let shared_with_everyone = if actor.manage { everyone.count() > 0 } else { self.shared_with_everyone };
-		let share_kind = |kind: AssignmentKind| match kind {
-			AssignmentKind::Team => Some("team"),
-			AssignmentKind::Role => Some("role"),
-			AssignmentKind::User => Some("user"),
-			AssignmentKind::Key | AssignmentKind::Everyone => None,
-		};
-		let shares: BTreeMap<(&str, Uuid), &str> = check_req
+		let shared_with_everyone = if actor.manage { everyone.count() > 0 } else { current_everyone };
+		let controlled: BTreeMap<(&str, Uuid), &str> = check_req
 			.targets
 			.iter()
 			.filter_map(|target| Some(((share_kind(target.kind)?, target.id?), target.role.unwrap_or(AssignmentRole::Viewer).as_str())))
+			.collect();
+		self.write_shares(&mut tx, actor, shared_with_everyone, &controlled).await?;
+		let all_shares: BTreeMap<(&str, Uuid), &str> = controlled
+			.into_iter()
 			.chain(kept.iter().filter_map(|(kind, id, role)| Some(((share_kind(*kind)?, *id), role.as_str()))))
 			.collect();
-		let kinds: Vec<&str> = shares.keys().map(|(kind, _)| *kind).collect();
-		let ids: Vec<Uuid> = shares.keys().map(|(_, id)| *id).collect();
-		let roles: Vec<&str> = shares.values().copied().collect();
-		let mut tx = pool.begin().await?;
-		sqlx::query("UPDATE knowledge_bases SET shared_with_everyone = $2, updated_at = NOW() WHERE id = $1")
-			.bind(self.id)
-			.bind(shared_with_everyone)
-			.execute(&mut *tx)
-			.await?;
-		sqlx::query("DELETE FROM knowledge_base_shares WHERE knowledge_base_id = $1")
-			.bind(self.id)
-			.execute(&mut *tx)
-			.await?;
+		let targets: Vec<serde_json::Value> = all_shares
+			.into_iter()
+			.map(|((kind, id), role)| serde_json::json!({ "kind": kind, "id": id, "role": role }))
+			.collect();
+		let metadata = serde_json::json!({ "name": self.name, "everyone": shared_with_everyone, "targets": targets });
+		audit(&mut tx, "knowledge_base_sharing_updated", &actor.user_id, &self.id, metadata).await?;
+		tx.commit().await?;
+		Ok(())
+	}
+
+	async fn write_shares(
+		&self,
+		tx: &mut Transaction<'_, Postgres>,
+		actor: &KnowledgeActor,
+		shared_with_everyone: bool,
+		controlled: &BTreeMap<(&str, Uuid), &str>,
+	) -> Result<(), RagError> {
+		if actor.manage {
+			sqlx::query("UPDATE knowledge_bases SET shared_with_everyone = $2, updated_at = NOW() WHERE id = $1")
+				.bind(self.id)
+				.bind(shared_with_everyone)
+				.execute(&mut **tx)
+				.await?;
+			sqlx::query("DELETE FROM knowledge_base_shares WHERE knowledge_base_id = $1")
+				.bind(self.id)
+				.execute(&mut **tx)
+				.await?;
+		} else {
+			sqlx::query("UPDATE knowledge_bases SET updated_at = NOW() WHERE id = $1")
+				.bind(self.id)
+				.execute(&mut **tx)
+				.await?;
+			sqlx::query("DELETE FROM knowledge_base_shares WHERE knowledge_base_id = $1 AND team_id = ANY($2)")
+				.bind(self.id)
+				.bind(&actor.admin_team_ids)
+				.execute(&mut **tx)
+				.await?;
+		}
+		let kinds: Vec<&str> = controlled.keys().map(|(kind, _)| *kind).collect();
+		let ids: Vec<Uuid> = controlled.keys().map(|(_, id)| *id).collect();
+		let roles: Vec<&str> = controlled.values().copied().collect();
 		sqlx::query(
 			"INSERT INTO knowledge_base_shares (knowledge_base_id, user_id, team_id, role_id, role)
 			 SELECT $1, CASE WHEN kind = 'user' THEN id END, CASE WHEN kind = 'team' THEN id END, CASE WHEN kind = 'role' THEN id END, role
@@ -1070,22 +1113,13 @@ impl KnowledgeBase {
 		.bind(&kinds)
 		.bind(&ids)
 		.bind(&roles)
-		.execute(&mut *tx)
+		.execute(&mut **tx)
 		.await
 		.map_err(|error| RagError::foreign_key_or(error, RagError::InvalidAssignment))?;
-		let targets: Vec<serde_json::Value> = kinds
-			.iter()
-			.zip(&ids)
-			.zip(&roles)
-			.map(|((kind, id), role)| serde_json::json!({ "kind": kind, "id": id, "role": role }))
-			.collect();
-		let metadata = serde_json::json!({ "name": self.name, "everyone": shared_with_everyone, "targets": targets });
-		audit(&mut tx, "knowledge_base_sharing_updated", &actor.user_id, &self.id, metadata).await?;
-		tx.commit().await?;
 		Ok(())
 	}
 
-	async fn shares_beyond(&self, pool: &PgPool, actor: &KnowledgeActor) -> Result<Vec<(AssignmentKind, Uuid, String)>, sqlx::Error> {
+	async fn shares_beyond<'e>(&self, executor: impl PgExecutor<'e>, actor: &KnowledgeActor) -> Result<Vec<(AssignmentKind, Uuid, String)>, sqlx::Error> {
 		if actor.manage {
 			return Ok(Vec::new());
 		}
@@ -1095,7 +1129,7 @@ impl KnowledgeBase {
 			 FROM knowledge_base_shares WHERE knowledge_base_id = $1",
 		)
 		.bind(self.id)
-		.fetch_all(pool)
+		.fetch_all(executor)
 		.await?;
 		Ok(rows
 			.into_iter()
