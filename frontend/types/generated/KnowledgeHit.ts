@@ -5,6 +5,11 @@
  */
 export type KnowledgeHit = { text: string, title: string | null, url: string | null, section: string | null, 
 /**
- * Higher is closer; only comparable within one knowledge base.
+ * 1-based page number for managed PDFs.
  */
-score: number, };
+page: number | null, 
+/**
+ * The reranker's relevance when one ranked the hit, else the vector similarity (higher is closer, only comparable
+ * within one knowledge base); none for a keyword-only match.
+ */
+score: number | null, };

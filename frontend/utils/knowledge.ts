@@ -1,5 +1,33 @@
 import type {ExternalView} from '~/types/generated/ExternalView';
 
+export const SEARCH_LANGUAGES = [
+	'simple',
+	'english',
+	'german',
+	'french',
+	'spanish',
+	'italian',
+	'portuguese',
+	'dutch',
+	'swedish',
+	'norwegian',
+	'danish',
+	'finnish',
+	'russian',
+	'turkish',
+	'hungarian',
+	'romanian',
+	'greek',
+	'arabic',
+	'indonesian',
+	'irish',
+	'lithuanian',
+	'nepali',
+	'serbian',
+	'tamil',
+	'yiddish',
+] as const;
+
 export function emptyView(): ExternalView {
 	return {
 		connection_id: '',

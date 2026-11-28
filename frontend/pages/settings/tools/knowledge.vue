@@ -40,6 +40,20 @@
 				<SettingsRow v-if="form.reranker.model_id" :label="store.getTranslation('settings.knowledge_setup.top_n')">
 					<ShadInput v-model.number="form.reranker.top_n" type="number" min="1" max="50" class="w-24" :disabled="!canEdit || settingsForm.saving" data-testid="knowledge-top-n" />
 				</SettingsRow>
+
+				<SettingsRow v-if="form.reranker.model_id" :label="store.getTranslation('settings.knowledge_setup.min_score')" :hint="store.getTranslation('settings.knowledge_setup.min_score_hint')">
+					<ShadInput v-model="minScore" type="number" step="0.05" class="w-24" :disabled="!canEdit || settingsForm.saving" data-testid="knowledge-min-score" />
+				</SettingsRow>
+			</div>
+
+			<div class="mt-6 rounded-lg border border-border bg-card p-6">
+				<h3 class="mb-4 text-sm font-semibold text-foreground">{{ store.getTranslation('settings.knowledge_setup.chunking_title') }}</h3>
+				<SettingsRow :label="store.getTranslation('settings.knowledge_setup.chunk_size')" :hint="store.getTranslation('settings.knowledge_setup.chunk_size_hint')">
+					<ShadInput v-model.number="form.chunking.chunk_size" type="number" min="100" max="2000" class="w-28" :disabled="!canEdit || settingsForm.saving" data-testid="knowledge-chunk-size" />
+				</SettingsRow>
+				<SettingsRow :label="store.getTranslation('settings.knowledge_setup.chunk_overlap')" :hint="store.getTranslation('settings.knowledge_setup.chunk_overlap_hint')">
+					<ShadInput v-model.number="form.chunking.overlap_percent" type="number" min="0" max="50" class="w-28" :disabled="!canEdit || settingsForm.saving" data-testid="knowledge-chunk-overlap" />
+				</SettingsRow>
 			</div>
 
 			<div v-if="setup.connections.length === 0" class="mt-6 rounded-lg border border-border bg-card p-6" data-testid="knowledge-setup-steps">
@@ -57,20 +71,30 @@
 <script setup lang="ts">
 import {ADMIN_RAG_EDIT} from '~/types/generated/permissions';
 import {ArrowLeft} from 'lucide-vue-next';
-import {computed, onMounted, reactive, ref} from 'vue';
+import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue';
 import {useMainStore} from '@/stores';
 import DefaultModelPicker from '~/components/settings/DefaultModelPicker.vue';
 import type {RagSetupResponse} from '~/types/generated/RagSetupResponse';
 
 const NONE = 'none';
+const SECTIONS = ['reranker', 'defaults', 'chunking'] as const;
 
 const store = useMainStore();
 const canEdit = computed(() => store.hasPermission(ADMIN_RAG_EDIT));
 const setup = ref<RagSetupResponse | null>(null);
 
 const form = reactive({
-	reranker: {model_id: null as string | null, top_n: 6},
+	reranker: {model_id: null as string | null, top_n: 6, min_score: null as number | null},
 	defaults: {connection_id: null as string | null},
+	chunking: {chunk_size: 400, overlap_percent: 15},
+});
+
+const minScore = computed({
+	get: () => (form.reranker.min_score === null ? '' : String(form.reranker.min_score)),
+	set: (value: string) => {
+		const trimmed = String(value).trim();
+		form.reranker.min_score = trimmed === '' ? null : Number(trimmed);
+	},
 });
 
 const managedConnections = computed(() => setup.value?.connections.filter(connection => connection.mode === 'managed') ?? []);
@@ -82,16 +106,25 @@ const defaultConnection = computed({
 function fill(value: RagSetupResponse) {
 	form.reranker = {...value.reranker};
 	form.defaults = {...value.defaults};
+	form.chunking = {...value.chunking};
 }
 
 function apply(value: RagSetupResponse) {
-	const dirty = settingsForm.isDirty;
+	const previous = setup.value;
+	const edited = JSON.parse(JSON.stringify(form)) as typeof form;
 	setup.value = value;
-	if (form.defaults.connection_id && !value.connections.some(connection => connection.id === form.defaults.connection_id)) form.defaults.connection_id = null;
-	if (!dirty) {
-		fill(value);
-		settingsForm.markSaved();
+	fill(value);
+	settingsForm.markSaved();
+	if (previous) {
+		for (const section of SECTIONS) {
+			const mine = edited[section] as Record<string, unknown>;
+			const server = previous[section] as Record<string, unknown>;
+			for (const key of Object.keys(mine)) {
+				if (mine[key] !== server[key]) (form[section] as Record<string, unknown>)[key] = mine[key];
+			}
+		}
 	}
+	if (form.defaults.connection_id && !value.connections.some(connection => connection.id === form.defaults.connection_id)) form.defaults.connection_id = null;
 }
 
 const settingsForm = useSettingsForm({
@@ -100,7 +133,13 @@ const settingsForm = useSettingsForm({
 	canEdit: () => canEdit.value,
 	savedKey: 'settings.knowledge_setup.save_success',
 	errorKey: 'settings.knowledge_setup.save_error',
-	validate: () => (Number.isInteger(form.reranker.top_n) && form.reranker.top_n >= 1 && form.reranker.top_n <= 50 ? null : 'rag.error.invalid_top_n'),
+	validate: () => {
+		if (!Number.isInteger(form.reranker.top_n) || form.reranker.top_n < 1 || form.reranker.top_n > 50) return 'rag.error.invalid_top_n';
+		if (form.reranker.min_score !== null && !Number.isFinite(form.reranker.min_score)) return 'rag.error.invalid_min_score';
+		if (!Number.isInteger(form.chunking.chunk_size) || form.chunking.chunk_size < 100 || form.chunking.chunk_size > 2000) return 'rag.error.invalid_chunking';
+		if (!Number.isInteger(form.chunking.overlap_percent) || form.chunking.overlap_percent < 0 || form.chunking.overlap_percent > 50) return 'rag.error.invalid_chunking';
+		return null;
+	},
 	save: async () => {
 		try {
 			setup.value = await saveRagSetup(form);
@@ -110,12 +149,34 @@ const settingsForm = useSettingsForm({
 	},
 });
 
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let unmounted = false;
+
+async function poll() {
+	if (settingsForm.saving) return;
+	const value = await ragSetup().catch(() => null);
+	if (value && !unmounted && !settingsForm.saving) apply(value);
+}
+
+watch(
+	() => setup.value?.connections.some(connection => connection.reindexing) ?? false,
+	reindexing => {
+		if (reindexing && !pollTimer && !unmounted) pollTimer = setInterval(() => void poll(), 3000);
+		else if (!reindexing && pollTimer) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+	},
+);
+
+onBeforeUnmount(() => {
+	unmounted = true;
+	if (pollTimer) clearInterval(pollTimer);
+});
+
 onMounted(async () => {
 	try {
-		const value = await ragSetup();
-		setup.value = value;
-		fill(value);
-		settingsForm.markSaved();
+		apply(await ragSetup());
 	} catch (error: any) {
 		store.toast(store.getTranslation('settings.knowledge_setup.load_error'), {type: 'error', description: ragErrorMessage(error, '')});
 	}
