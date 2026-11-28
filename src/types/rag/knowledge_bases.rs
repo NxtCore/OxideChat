@@ -158,6 +158,12 @@ impl KnowledgeActor {
 		self.can_manage(kb) || kb.usable
 	}
 
+	/// Whether the actor may add or remove a share with this target; shares it may not touch are kept as they are.
+	#[must_use]
+	pub fn controls_share(&self, kind: AssignmentKind, id: &Uuid) -> bool {
+		self.manage || (kind == AssignmentKind::Team && self.admin_team_ids.contains(id))
+	}
+
 	/// Target kinds the actor may share `kb` with.
 	#[must_use]
 	pub fn share_kinds(&self, kb: &KnowledgeBase) -> Vec<AssignmentKind> {
@@ -931,13 +937,20 @@ impl KnowledgeBase {
 			owner: false,
 			role: None,
 		});
-		let shares = rows.into_iter().map(|(kind, id, label, role)| AssignmentTarget {
-			kind: AssignmentKind::from_stored(&kind),
-			id: Some(id),
-			label,
-			inherited: false,
-			owner: false,
-			role: Some(AssignmentRole::from_stored(&role)),
+		let everyone = everyone.map(|target| AssignmentTarget {
+			inherited: !actor.manage,
+			..target
+		});
+		let shares = rows.into_iter().map(|(kind, id, label, role)| {
+			let kind = AssignmentKind::from_stored(&kind);
+			AssignmentTarget {
+				kind,
+				id: Some(id),
+				label,
+				inherited: !actor.controls_share(kind, &id),
+				owner: false,
+				role: Some(AssignmentRole::from_stored(&role)),
+			}
 		});
 		Ok(AssignmentsResponse {
 			kinds: actor.share_kinds(self),
@@ -982,10 +995,18 @@ impl KnowledgeBase {
 		if allowed_kinds.is_empty() {
 			return Err(RagError::Forbidden);
 		}
+		let kept = self.shares_beyond(pool, actor).await?;
 		let filtered: Vec<_> = request
 			.targets
 			.iter()
 			.filter(|target| !self.is_owner_ref(target.kind, target.id))
+			.filter(|target| {
+				actor.manage
+					|| match target.kind {
+						AssignmentKind::Everyone => !self.shared_with_everyone,
+						kind => !kept.iter().any(|(kept_kind, id, _)| *kept_kind == kind && Some(*id) == target.id),
+					}
+			})
 			.cloned()
 			.collect();
 		let check_req = ReplaceAssignmentsRequest { targets: filtered };
@@ -1001,19 +1022,18 @@ impl KnowledgeBase {
 		{
 			return Err(RagError::Forbidden);
 		}
-		let shared_with_everyone = everyone.count() > 0;
+		let shared_with_everyone = if actor.manage { everyone.count() > 0 } else { self.shared_with_everyone };
+		let share_kind = |kind: AssignmentKind| match kind {
+			AssignmentKind::Team => Some("team"),
+			AssignmentKind::Role => Some("role"),
+			AssignmentKind::User => Some("user"),
+			AssignmentKind::Key | AssignmentKind::Everyone => None,
+		};
 		let shares: BTreeMap<(&str, Uuid), &str> = check_req
 			.targets
 			.iter()
-			.filter_map(|target| {
-				let kind = match target.kind {
-					AssignmentKind::Team => "team",
-					AssignmentKind::Role => "role",
-					AssignmentKind::User => "user",
-					AssignmentKind::Key | AssignmentKind::Everyone => return None,
-				};
-				Some(((kind, target.id?), target.role.unwrap_or(AssignmentRole::Viewer).as_str()))
-			})
+			.filter_map(|target| Some(((share_kind(target.kind)?, target.id?), target.role.unwrap_or(AssignmentRole::Viewer).as_str())))
+			.chain(kept.iter().filter_map(|(kind, id, role)| Some(((share_kind(*kind)?, *id), role.as_str()))))
 			.collect();
 		let kinds: Vec<&str> = shares.keys().map(|(kind, _)| *kind).collect();
 		let ids: Vec<Uuid> = shares.keys().map(|(_, id)| *id).collect();
@@ -1050,6 +1070,25 @@ impl KnowledgeBase {
 		audit(&mut tx, "knowledge_base_sharing_updated", &actor.user_id, &self.id, metadata).await?;
 		tx.commit().await?;
 		Ok(())
+	}
+
+	async fn shares_beyond(&self, pool: &PgPool, actor: &KnowledgeActor) -> Result<Vec<(AssignmentKind, Uuid, String)>, sqlx::Error> {
+		if actor.manage {
+			return Ok(Vec::new());
+		}
+		let rows: Vec<(String, Uuid, String)> = sqlx::query_as(
+			"SELECT CASE WHEN team_id IS NOT NULL THEN 'team' WHEN role_id IS NOT NULL THEN 'role' ELSE 'user' END,
+			        COALESCE(team_id, role_id, user_id), role
+			 FROM knowledge_base_shares WHERE knowledge_base_id = $1",
+		)
+		.bind(self.id)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows
+			.into_iter()
+			.map(|(kind, id, role)| (AssignmentKind::from_stored(&kind), id, role))
+			.filter(|(kind, id, _)| !actor.controls_share(*kind, id))
+			.collect())
 	}
 
 	fn is_owner_ref(&self, kind: AssignmentKind, id: Option<Uuid>) -> bool {

@@ -172,6 +172,13 @@ impl RagDocument {
 			.bind(format!("rag_documents:{}", actor.user_id))
 			.execute(&mut *tx)
 			.await?;
+		let live: Option<Uuid> = sqlx::query_scalar("SELECT id FROM knowledge_bases WHERE id = $1 AND deleted_at IS NULL FOR SHARE")
+			.bind(base.id)
+			.fetch_optional(&mut *tx)
+			.await?;
+		if live.is_none() {
+			return Err(RagError::NotFound);
+		}
 		check_quotas(&mut tx, &config, &actor.user_id, bytes.len()).await?;
 		let doc = sqlx::query_as::<_, Self>(
 			"INSERT INTO rag_documents (knowledge_base_id, filename, mime_type, size_bytes, sha256, source_bytes, index_generation, uploaded_by)
@@ -327,7 +334,14 @@ impl RagDocument {
 		let roles = request.ids(AssignmentKind::Role);
 		validate_targets_exist(&state.db, &users, &teams, &roles).await?;
 		let labels = encode_access_labels(&users, &teams, &roles);
-		let stored: Option<&[String]> = (!labels.is_empty()).then_some(labels.as_slice());
+		Self::store_access(state, actor, base, document_id, &labels).await
+	}
+
+	async fn store_access(state: &JobState, actor: &KnowledgeActor, base: &KnowledgeBase, document_id: &Uuid, labels: &[String]) -> Result<(), RagError> {
+		let stored: Option<&[String]> = (!labels.is_empty()).then_some(labels);
+		let connection = RagConnection::find(&state.db, &base.connection_id).await?.ok_or(RagError::NotFound)?;
+		let env_url = RagConfig::get(&state.db).await?.env_url_for(&connection);
+		let store = VectorStore::connect(&connection, &state.db, env_url.as_deref()).await?;
 
 		let mut tx = state.db.begin().await?;
 		let filename: Option<String> = sqlx::query_scalar(
@@ -359,12 +373,9 @@ impl RagDocument {
 			},
 		)
 		.await?;
-		tx.commit().await?;
-
-		let connection = RagConnection::find(&state.db, &base.connection_id).await?.ok_or(RagError::NotFound)?;
-		let env_url = RagConfig::get(&state.db).await?.env_url_for(&connection);
-		let store = VectorStore::connect(&connection, &state.db, env_url.as_deref()).await?;
 		store.update_managed_access(&connection.id, document_id, stored).await?;
+		tx.commit().await?;
+		reapply_access(&store, &connection.id, document_id, stored).await;
 		Ok(())
 	}
 
@@ -387,6 +398,12 @@ impl RagDocument {
 			created_at: self.created_at,
 			updated_at: self.updated_at,
 		}
+	}
+}
+
+async fn reapply_access(store: &VectorStore<'_>, connection_id: &Uuid, document_id: &Uuid, access: Option<&[String]>) {
+	if let Err(error) = store.update_managed_access(connection_id, document_id, access).await {
+		tracing::warn!(%document_id, ?error, "document access could not be applied again after commit");
 	}
 }
 

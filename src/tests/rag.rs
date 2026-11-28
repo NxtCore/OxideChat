@@ -916,36 +916,52 @@ mod pgvector {
 			.upsert_managed(
 				&conn_id,
 				1,
-				&[
-					ManagedVector {
-						chunk_id: c_open,
-						knowledge_base_id: kb_a,
-						document_id: doc_open,
-						access: None,
-						embedding: vec![1.0, 0.0, 0.0],
-					},
-					ManagedVector {
-						chunk_id: c_hr,
-						knowledge_base_id: kb_a,
-						document_id: doc_hr,
-						access: Some(vec!["team:hr".to_string()]),
-						embedding: vec![0.9, 0.1, 0.0],
-					},
-					ManagedVector {
-						chunk_id: c_locked,
-						knowledge_base_id: kb_a,
-						document_id: doc_locked,
-						access: Some(Vec::new()),
-						embedding: vec![1.0, 0.0, 0.0],
-					},
-					ManagedVector {
-						chunk_id: c_other,
-						knowledge_base_id: kb_b,
-						document_id: doc_other_kb,
-						access: None,
-						embedding: vec![1.0, 0.0, 0.0],
-					},
-				],
+				None,
+				vec![ManagedVector {
+					chunk_id: c_open,
+					knowledge_base_id: kb_a,
+					document_id: doc_open,
+					embedding: vec![1.0, 0.0, 0.0],
+				}],
+			)
+			.await?;
+		store
+			.upsert_managed(
+				&conn_id,
+				1,
+				Some(&["team:hr".to_string()][..]),
+				vec![ManagedVector {
+					chunk_id: c_hr,
+					knowledge_base_id: kb_a,
+					document_id: doc_hr,
+					embedding: vec![0.9, 0.1, 0.0],
+				}],
+			)
+			.await?;
+		store
+			.upsert_managed(
+				&conn_id,
+				1,
+				Some(&[][..]),
+				vec![ManagedVector {
+					chunk_id: c_locked,
+					knowledge_base_id: kb_a,
+					document_id: doc_locked,
+					embedding: vec![1.0, 0.0, 0.0],
+				}],
+			)
+			.await?;
+		store
+			.upsert_managed(
+				&conn_id,
+				1,
+				None,
+				vec![ManagedVector {
+					chunk_id: c_other,
+					knowledge_base_id: kb_b,
+					document_id: doc_other_kb,
+					embedding: vec![1.0, 0.0, 0.0],
+				}],
 			)
 			.await?;
 
@@ -1716,6 +1732,7 @@ mod chunker_and_extract {
 			target_tokens: 50,
 			overlap_percent: 0,
 			headings: false,
+			pages: false,
 		};
 		let chunks = chunk_document(&csv, small);
 		assert!(chunks.len() > 1);

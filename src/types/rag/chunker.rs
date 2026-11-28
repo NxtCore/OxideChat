@@ -20,6 +20,8 @@ pub struct ChunkConfig {
 	pub overlap_percent: usize,
 	/// Whether `#` lines are headings; off for code and data files, where they are comments.
 	pub headings: bool,
+	/// Whether `<!-- page N -->` lines are page markers; only extracted PDFs write them.
+	pub pages: bool,
 }
 
 impl Default for ChunkConfig {
@@ -28,6 +30,7 @@ impl Default for ChunkConfig {
 			target_tokens: DEFAULT_CHUNK_TOKENS,
 			overlap_percent: DEFAULT_OVERLAP_PERCENT,
 			headings: true,
+			pages: true,
 		}
 	}
 }
@@ -45,6 +48,7 @@ impl ChunkConfig {
 			target_tokens: self.target_tokens.clamp(50, 4000),
 			overlap_percent: self.overlap_percent.min(50),
 			headings: self.headings,
+			pages: self.pages,
 		}
 	}
 
@@ -91,7 +95,7 @@ enum Block {
 #[must_use]
 pub fn chunk_document(text: &str, config: ChunkConfig) -> Vec<TextChunk> {
 	let config = config.normalized();
-	let blocks = parse_blocks(text, config.headings);
+	let blocks = parse_blocks(text, config.headings, config.pages);
 	let mut state = ChunkBuilder::new(config);
 	for block in blocks {
 		state.push_block(block);
@@ -310,7 +314,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 	hex
 }
 
-fn parse_blocks(text: &str, headings: bool) -> Vec<Block> {
+fn parse_blocks(text: &str, headings: bool, pages: bool) -> Vec<Block> {
 	let lines: Vec<&str> = text.lines().collect();
 	let mut blocks = Vec::new();
 	let mut index = 0;
@@ -322,7 +326,7 @@ fn parse_blocks(text: &str, headings: bool) -> Vec<Block> {
 	while index < lines.len() {
 		let line = lines[index];
 		let trimmed = line.trim();
-		if let Some(page) = parse_page_marker(trimmed) {
+		if let Some(page) = parse_page_marker(trimmed).filter(|_| pages) {
 			flush_paragraph(&mut blocks, &mut paragraph, &mut para_page);
 			current_page = Some(page);
 			index += 1;

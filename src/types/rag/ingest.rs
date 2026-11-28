@@ -18,6 +18,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(15);
 
 const HEARTBEAT: Duration = Duration::from_secs(60);
 
+const INGEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
 #[derive(Debug, sqlx::FromRow)]
 struct ClaimedDocument {
 	id: Uuid,
@@ -31,7 +33,6 @@ struct ClaimedDocument {
 	uploaded_by: Option<Uuid>,
 	reindex_by: Option<Uuid>,
 	connection_id: Uuid,
-	search_language: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -89,7 +90,7 @@ pub async fn process_one(state: &JobState) -> Result<bool, sqlx::Error> {
 }
 
 async fn run_claimed(state: &JobState, doc: &ClaimedDocument) {
-	let work = AssertUnwindSafe(ingest_document(state, doc)).catch_unwind();
+	let work = AssertUnwindSafe(tokio::time::timeout(INGEST_TIMEOUT, ingest_document(state, doc))).catch_unwind();
 	tokio::pin!(work);
 	let mut beat = tokio::time::interval(HEARTBEAT);
 	let outcome = loop {
@@ -100,15 +101,23 @@ async fn run_claimed(state: &JobState, doc: &ClaimedDocument) {
 			}
 		}
 	};
-	let reason = match outcome {
-		Ok(Ok(())) => return,
-		Ok(Err(reason)) => reason,
-		Err(_) => {
-			tracing::error!(document_id = %doc.id, "[JOBS] RAG ingest panicked on a document");
-			"extract_failed"
-		}
+	let Some(reason) = failure_reason(doc, outcome) else {
+		return;
 	};
 	let _ = mark_failed(&state.db, doc, reason).await;
+}
+
+fn failure_reason(doc: &ClaimedDocument, outcome: std::thread::Result<Result<Result<(), &'static str>, tokio::time::error::Elapsed>>) -> Option<&'static str> {
+	let (reason, aborted) = match outcome {
+		Ok(Ok(Ok(()))) => return None,
+		Ok(Ok(Err(reason))) => (reason, None),
+		Ok(Err(_)) => ("timed_out", Some("timed out")),
+		Err(_) => ("extract_failed", Some("panicked")),
+	};
+	if let Some(aborted) = aborted {
+		tracing::error!(document_id = %doc.id, aborted, "[JOBS] RAG ingest aborted a document");
+	}
+	Some(reason)
 }
 
 async fn heartbeat(pool: &PgPool, doc: &ClaimedDocument) -> Result<(), sqlx::Error> {
@@ -206,7 +215,7 @@ async fn claim_pending(pool: &PgPool) -> Result<Option<ClaimedDocument>, sqlx::E
 	let mut tx = pool.begin().await?;
 	let mut row: Option<ClaimedDocument> = sqlx::query_as(
 		"SELECT d.id, d.knowledge_base_id, d.filename, d.mime_type, d.text, d.source_bytes, d.index_generation, d.locked_at,
-		        d.uploaded_by, d.reindex_by, kb.connection_id, kb.search_language
+		        d.uploaded_by, d.reindex_by, kb.connection_id
 		 FROM rag_documents d
 		 JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
 		 WHERE d.status = 'pending' AND kb.deleted_at IS NULL
@@ -290,6 +299,7 @@ async fn index_fresh_document(state: &JobState, doc: &ClaimedDocument, target: &
 	let text = extract_or_reuse_text(&state.db, doc).await?;
 	let config = ChunkConfig {
 		headings: has_headings(&doc.filename, &doc.mime_type),
+		pages: doc.mime_type == DocumentKind::Pdf.mime_type(),
 		..target.config.chunk_config()
 	};
 	let chunks = chunk_document(&text, config);
@@ -300,9 +310,7 @@ async fn index_fresh_document(state: &JobState, doc: &ClaimedDocument, target: &
 	let vectors = embed_batch(state, &target.billing_user, &target.embedding, &inputs, "rag_ingest")
 		.await
 		.map_err(rag_doc_error)?;
-	let language = check_search_language(&doc.search_language).unwrap_or("simple");
-
-	let Some((chunk_ids, latest_access)) = store_chunks(&state.db, doc, &chunks, language).await.map_err(|_| "store_failed")? else {
+	let Some((chunk_ids, latest_access)) = store_chunks(&state.db, doc, &chunks).await.map_err(|_| "store_failed")? else {
 		return Ok(());
 	};
 	let total_tokens: i32 = chunks.iter().map(|chunk| chunk.token_count).fold(0i32, i32::saturating_add);
@@ -314,17 +322,52 @@ async fn index_fresh_document(state: &JobState, doc: &ClaimedDocument, target: &
 			chunk_id,
 			knowledge_base_id: doc.knowledge_base_id,
 			document_id: doc.id,
-			access: latest_access.clone(),
 			embedding,
 		})
 		.collect();
+	let written = WrittenVectors {
+		doc,
+		connection: &target.connection,
+		store: &target.store,
+		chunk_count,
+		token_count: total_tokens,
+	};
+	write_vectors(&state.db, &written, rows, latest_access).await
+}
+
+struct WrittenVectors<'a> {
+	doc: &'a ClaimedDocument,
+	connection: &'a RagConnection,
+	store: &'a VectorStore<'a>,
+	chunk_count: i32,
+	token_count: i32,
+}
+
+async fn write_vectors(pool: &PgPool, target: &WrittenVectors<'_>, rows: Vec<ManagedVector>, access: Option<Vec<String>>) -> Result<(), &'static str> {
 	target
 		.store
-		.upsert_managed(&target.connection.id, target.connection.index_generation, &rows)
+		.upsert_managed(&target.connection.id, target.connection.index_generation, access.as_deref(), rows)
 		.await
 		.map_err(|_| "store_failed")?;
-
-	finalize_ready(&state.db, doc, chunk_count, total_tokens, target.connection.index_generation)
+	let current: Option<(DocumentStatus, Option<Vec<String>>)> = sqlx::query_as("SELECT status, access FROM rag_documents WHERE id = $1")
+		.bind(target.doc.id)
+		.fetch_optional(pool)
+		.await
+		.map_err(|_| "store_failed")?;
+	match current {
+		None | Some((DocumentStatus::Deleting, _)) => {
+			return target.store.delete_managed_document(&target.connection.id, &target.doc.id).await.map_err(|_| "store_failed");
+		}
+		Some((_, latest)) if latest != access => {
+			target
+				.store
+				.update_managed_access(&target.connection.id, &target.doc.id, latest.as_deref())
+				.await
+				.map_err(|_| "store_failed")?;
+		}
+		Some(_) => {}
+	}
+	finalize_ready(pool, target.doc, target.chunk_count, target.token_count, target.connection.index_generation)
 		.await
 		.map_err(|_| "store_failed")
 }
@@ -388,59 +431,63 @@ async fn reindex_existing_chunks(state: &JobState, ctx: &ReindexContext<'_>, chu
 			chunk_id: chunk.id,
 			knowledge_base_id: ctx.doc.knowledge_base_id,
 			document_id: ctx.doc.id,
-			access: access.clone(),
 			embedding,
 		})
 		.collect();
-	ctx.store
-		.upsert_managed(&ctx.connection.id, ctx.connection.index_generation, &rows)
-		.await
-		.map_err(|_| "store_failed")?;
-	let total_tokens: i32 = chunks.iter().map(|chunk| chunk.token_count).fold(0i32, i32::saturating_add);
-	let chunk_count = i32::try_from(chunks.len()).unwrap_or(i32::MAX);
-	finalize_ready(&state.db, ctx.doc, chunk_count, total_tokens, ctx.connection.index_generation)
-		.await
-		.map_err(|_| "store_failed")
+	let written = WrittenVectors {
+		doc: ctx.doc,
+		connection: ctx.connection,
+		store: ctx.store,
+		chunk_count: i32::try_from(chunks.len()).unwrap_or(i32::MAX),
+		token_count: chunks.iter().map(|chunk| chunk.token_count).fold(0i32, i32::saturating_add),
+	};
+	write_vectors(&state.db, &written, rows, access).await
 }
 
-async fn store_chunks(
-	pool: &PgPool,
-	doc: &ClaimedDocument,
-	chunks: &[TextChunk],
-	language: &'static str,
-) -> Result<Option<(Vec<Uuid>, Option<Vec<String>>)>, sqlx::Error> {
+async fn store_chunks(pool: &PgPool, doc: &ClaimedDocument, chunks: &[TextChunk]) -> Result<Option<(Vec<Uuid>, Option<Vec<String>>)>, sqlx::Error> {
 	let mut tx = pool.begin().await?;
-	let current: Option<(DocumentStatus, Option<Vec<String>>)> = sqlx::query_as("SELECT status, access FROM rag_documents WHERE id = $1 AND locked_at = $2 FOR UPDATE")
-		.bind(doc.id)
-		.bind(doc.locked_at)
-		.fetch_optional(&mut *tx)
-		.await?;
-	let Some((DocumentStatus::Processing, access)) = current else {
+	let current: Option<(DocumentStatus, Option<Vec<String>>, String)> = sqlx::query_as(
+		"SELECT d.status, d.access, kb.search_language
+		 FROM rag_documents d JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
+		 WHERE d.id = $1 AND d.locked_at = $2
+		 FOR UPDATE OF d FOR SHARE OF kb",
+	)
+	.bind(doc.id)
+	.bind(doc.locked_at)
+	.fetch_optional(&mut *tx)
+	.await?;
+	let Some((DocumentStatus::Processing, access, language)) = current else {
 		return Ok(None);
 	};
+	let language = check_search_language(&language).unwrap_or("simple");
 	sqlx::query("DELETE FROM rag_chunks WHERE document_id = $1").bind(doc.id).execute(&mut *tx).await?;
-	let mut ids = Vec::with_capacity(chunks.len());
-	for chunk in chunks {
-		let id: Uuid = sqlx::query_scalar(
-			"INSERT INTO rag_chunks (document_id, knowledge_base_id, ordinal, heading_path, page, content, content_hash, token_count, search, access)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_tsvector($9::regconfig, $6), $10)
-			 RETURNING id",
-		)
-		.bind(doc.id)
-		.bind(doc.knowledge_base_id)
-		.bind(chunk.ordinal)
-		.bind(&chunk.heading_path)
-		.bind(chunk.page)
-		.bind(&chunk.content)
-		.bind(&chunk.content_hash)
-		.bind(chunk.token_count)
-		.bind(language)
-		.bind(access.as_deref())
-		.fetch_one(&mut *tx)
-		.await?;
-		ids.push(id);
-	}
+	let ordinals: Vec<i32> = chunks.iter().map(|chunk| chunk.ordinal).collect();
+	let headings: Vec<Option<&str>> = chunks.iter().map(|chunk| chunk.heading_path.as_deref()).collect();
+	let pages: Vec<Option<i32>> = chunks.iter().map(|chunk| chunk.page).collect();
+	let contents: Vec<&str> = chunks.iter().map(|chunk| chunk.content.as_str()).collect();
+	let hashes: Vec<&str> = chunks.iter().map(|chunk| chunk.content_hash.as_str()).collect();
+	let tokens: Vec<i32> = chunks.iter().map(|chunk| chunk.token_count).collect();
+	let inserted: Vec<(i32, Uuid)> = sqlx::query_as(
+		"INSERT INTO rag_chunks (document_id, knowledge_base_id, ordinal, heading_path, page, content, content_hash, token_count, search, access)
+		 SELECT $1, $2, c.ordinal, c.heading_path, c.page, c.content, c.content_hash, c.token_count, to_tsvector($9::regconfig, c.content), $10
+		 FROM UNNEST($3::int4[], $4::text[], $5::int4[], $6::text[], $7::text[], $8::int4[]) AS c(ordinal, heading_path, page, content, content_hash, token_count)
+		 RETURNING ordinal, id",
+	)
+	.bind(doc.id)
+	.bind(doc.knowledge_base_id)
+	.bind(&ordinals)
+	.bind(&headings)
+	.bind(&pages)
+	.bind(&contents)
+	.bind(&hashes)
+	.bind(&tokens)
+	.bind(language)
+	.bind(access.as_deref())
+	.fetch_all(&mut *tx)
+	.await?;
 	tx.commit().await?;
+	let by_ordinal: std::collections::HashMap<i32, Uuid> = inserted.into_iter().collect();
+	let ids = ordinals.iter().filter_map(|ordinal| by_ordinal.get(ordinal).copied()).collect();
 	Ok(Some((ids, access)))
 }
 

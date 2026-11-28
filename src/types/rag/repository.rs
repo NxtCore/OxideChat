@@ -61,6 +61,7 @@ impl RagConfig {
 	pub fn chunk_config(&self) -> ChunkConfig {
 		ChunkConfig {
 			headings: true,
+			pages: true,
 			target_tokens: usize::try_from(self.chunk_size).unwrap_or(super::DEFAULT_CHUNK_TOKENS),
 			overlap_percent: usize::try_from(self.chunk_overlap_percent).unwrap_or(super::DEFAULT_OVERLAP_PERCENT),
 		}
@@ -345,7 +346,8 @@ impl RagConnection {
 		sqlx::query(
 			"UPDATE rag_documents d SET status = 'pending', reindex_by = $2, error = NULL, locked_at = NULL, updated_at = NOW()
 			 FROM knowledge_bases kb
-			 WHERE d.knowledge_base_id = kb.id AND kb.connection_id = $1 AND kb.deleted_at IS NULL AND d.status <> 'deleting'",
+			 WHERE d.knowledge_base_id = kb.id AND kb.connection_id = $1 AND kb.deleted_at IS NULL AND d.status <> 'deleting'
+			   AND (d.status <> 'failed' OR d.text IS NOT NULL OR d.source_bytes IS NOT NULL)",
 		)
 		.bind(self.id)
 		.bind(actor_id)

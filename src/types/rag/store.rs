@@ -66,7 +66,6 @@ pub struct ManagedVector {
 	pub chunk_id: Uuid,
 	pub knowledge_base_id: Uuid,
 	pub document_id: Uuid,
-	pub access: Option<Vec<String>>,
 	pub embedding: Vec<f32>,
 }
 
@@ -454,7 +453,10 @@ impl<'a> VectorStore<'a> {
 		if !(1..=super::MAX_DIMENSIONS).contains(&dimensions) {
 			return Err(StoreError::BadResponse);
 		}
-		timed(sqlx::query("CREATE EXTENSION IF NOT EXISTS vector").execute(pool.as_ref())).await?;
+		let mut tx = timed(pool.begin()).await?;
+		timed(sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('oxidechat_rag_managed_ddl', 0))").execute(&mut *tx)).await?;
+		timed(sqlx::query("CREATE EXTENSION IF NOT EXISTS vector").execute(&mut *tx)).await?;
+		timed(tx.commit()).await?;
 		self.health().await?;
 		let table = managed_table_name(connection_id, generation);
 		let statements = [
@@ -472,9 +474,12 @@ impl<'a> VectorStore<'a> {
 			format!("CREATE INDEX IF NOT EXISTS idx_{table}_access ON {table} USING GIN (access)"),
 			format!("CREATE INDEX IF NOT EXISTS idx_{table}_hnsw ON {table} USING hnsw (embedding halfvec_cosine_ops)"),
 		];
+		let mut tx = timed(pool.begin()).await?;
+		timed(sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('oxidechat_rag_managed_ddl', 0))").execute(&mut *tx)).await?;
 		for sql in statements {
-			timed(sqlx::query(AssertSqlSafe(sql)).execute(pool.as_ref())).await?;
+			timed(sqlx::query(AssertSqlSafe(sql)).execute(&mut *tx)).await?;
 		}
+		timed(tx.commit()).await?;
 		Ok(())
 	}
 
@@ -483,41 +488,50 @@ impl<'a> VectorStore<'a> {
 	/// # Errors
 	///
 	/// Returns a `StoreError` when any vector is invalid or the database write fails.
-	pub async fn upsert_managed(&self, connection_id: &Uuid, generation: i32, rows: &[ManagedVector]) -> Result<(), StoreError> {
+	pub async fn upsert_managed(&self, connection_id: &Uuid, generation: i32, access: Option<&[String]>, rows: Vec<ManagedVector>) -> Result<(), StoreError> {
 		let Self::Pgvector(pool) = self else {
 			return Err(StoreError::BadResponse);
 		};
 		if rows.is_empty() {
 			return Ok(());
 		}
-		let table = managed_table_name(connection_id, generation);
-		let sql = format!(
-			"INSERT INTO {table} (chunk_id, knowledge_base_id, document_id, access, embedding)
-			 VALUES ($1, $2, $3, $4, $5::real[]::vector::halfvec)
-			 ON CONFLICT (chunk_id) DO UPDATE SET access = EXCLUDED.access, embedding = EXCLUDED.embedding"
-		);
-		let mut documents: Vec<Uuid> = rows.iter().map(|row| row.document_id).collect();
-		documents.sort_unstable();
-		documents.dedup();
-		let mut tx = timed(pool.begin()).await?;
-		let clear = format!("DELETE FROM {table} WHERE document_id = ANY($1)");
-		timed(sqlx::query(AssertSqlSafe(clear)).bind(&documents).execute(&mut *tx)).await?;
-		for row in rows {
-			let mut vector = row.embedding.clone();
-			if !super::normalize_vector(&mut vector) {
+		let mut chunk_ids = Vec::with_capacity(rows.len());
+		let mut base_ids = Vec::with_capacity(rows.len());
+		let mut document_ids = Vec::with_capacity(rows.len());
+		let mut embeddings = Vec::with_capacity(rows.len());
+		for mut row in rows {
+			if !super::normalize_vector(&mut row.embedding) {
 				return Err(StoreError::BadResponse);
 			}
-			timed(
-				sqlx::query(AssertSqlSafe(sql.clone()))
-					.bind(row.chunk_id)
-					.bind(row.knowledge_base_id)
-					.bind(row.document_id)
-					.bind(row.access.as_deref())
-					.bind(&vector)
-					.execute(&mut *tx),
-			)
-			.await?;
+			let values: Vec<String> = row.embedding.iter().map(f32::to_string).collect();
+			chunk_ids.push(row.chunk_id);
+			base_ids.push(row.knowledge_base_id);
+			document_ids.push(row.document_id);
+			embeddings.push(format!("[{}]", values.join(",")));
 		}
+		let mut documents = document_ids.clone();
+		documents.sort_unstable();
+		documents.dedup();
+		let table = managed_table_name(connection_id, generation);
+		let clear = format!("DELETE FROM {table} WHERE document_id = ANY($1)");
+		let insert = format!(
+			"INSERT INTO {table} (chunk_id, knowledge_base_id, document_id, access, embedding)
+			 SELECT v.chunk_id, v.knowledge_base_id, v.document_id, $4, v.embedding::vector::halfvec
+			 FROM UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $5::text[]) AS v(chunk_id, knowledge_base_id, document_id, embedding)
+			 ON CONFLICT (chunk_id) DO UPDATE SET access = EXCLUDED.access, embedding = EXCLUDED.embedding"
+		);
+		let mut tx = timed(pool.begin()).await?;
+		timed(sqlx::query(AssertSqlSafe(clear)).bind(&documents).execute(&mut *tx)).await?;
+		timed(
+			sqlx::query(AssertSqlSafe(insert))
+				.bind(&chunk_ids)
+				.bind(&base_ids)
+				.bind(&document_ids)
+				.bind(access)
+				.bind(&embeddings)
+				.execute(&mut *tx),
+		)
+		.await?;
 		timed(tx.commit()).await?;
 		Ok(())
 	}
