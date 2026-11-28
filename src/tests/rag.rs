@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod validation {
+pub(crate) mod validation {
 	use crate::types::rag::{
 		ConnectionKind, ConnectionMode, EmbeddingSettings, RagDefaults, RagError, RerankerSettings, SaveConnectionRequest, UpdateRagSetupRequest, parse_version,
 	};
@@ -105,7 +105,6 @@ mod validation {
 			reranker: RerankerSettings { model_id: None, top_n, min_score: None },
 			defaults: RagDefaults { connection_id: None },
 			chunking: None,
-			quotas: None,
 		};
 		assert!(setup(1).validate().is_ok());
 		assert!(setup(50).validate().is_ok());
@@ -242,7 +241,6 @@ mod connections {
 			reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
 			defaults: RagDefaults { connection_id },
 			chunking: None,
-			quotas: None,
 		};
 
 		assert!(matches!(
@@ -1736,9 +1734,50 @@ mod chunker_and_extract {
 		};
 		let chunks = chunk_document(&csv, small);
 		assert!(chunks.len() > 1);
-		for chunk in &chunks {
-			assert!(chunk.content.lines().all(|line| rows.iter().any(|row| row == line)), "rows stay on their own lines: {:?}", chunk.content);
-		}
+		let lines: Vec<&str> = chunks.iter().flat_map(|chunk| chunk.content.lines()).collect();
+		assert_eq!(lines, rows, "every row once, whole and in order");
+	}
+
+	#[test]
+	fn chunker_bounds_oversized_tables_and_keeps_header_only_tables() {
+		let config = ChunkConfig {
+			target_tokens: 50,
+			overlap_percent: 0,
+			..ChunkConfig::default()
+		};
+		let header = format!("| {} |\n| --- |", "h".repeat(256 * 1024));
+		let rows: Vec<String> = (0..4096).map(|row| format!("| {row} |")).collect();
+		let doc = format!("{header}\n{}", rows.join("\n"));
+		let chunks = chunk_document(&doc, config);
+		let total: usize = chunks.iter().map(|chunk| chunk.content.len()).sum();
+		assert!(total <= doc.len() * 2, "table output must stay bounded: {total} bytes");
+		assert!(chunks.iter().all(|chunk| chunk.token_count <= 50));
+
+		let long_row = format!("| {} |", "r".repeat(2000));
+		let doc = format!("| A |\n| --- |\n| short |\n{long_row}");
+		let chunks = chunk_document(&doc, config);
+		assert!(chunks.iter().all(|chunk| chunk.token_count <= 50));
+		assert!(chunks.iter().any(|chunk| chunk.content.contains("| short |")));
+
+		let wide = format!("| {} |\n| --- |", "x ".repeat(400));
+		let chunks = chunk_document(&wide, config);
+		assert!(!chunks.is_empty(), "a header-only table must not be dropped");
+		let kept: usize = chunks.iter().map(|chunk| chunk.content.matches('x').count()).sum();
+		assert_eq!(kept, 400);
+	}
+
+	#[test]
+	fn chunker_keeps_hashes_inside_headings_and_nested_fences() {
+		let chunks = chunk_document("# C#\n\nAbout C sharp.\n\n## Title ##\n\nBody.", ChunkConfig::default());
+		let paths: Vec<_> = chunks.iter().filter_map(|chunk| chunk.heading_path.as_deref()).collect();
+		assert!(paths.contains(&"C#"), "{paths:?}");
+		assert!(paths.contains(&"C# › Title"), "{paths:?}");
+
+		let doc = "# Guide\n\n````markdown\n```\n# not a heading\n```\n````\n\nAfter.";
+		let chunks = chunk_document(doc, ChunkConfig::default());
+		assert_eq!(chunks.len(), 1);
+		assert_eq!(chunks[0].heading_path.as_deref(), Some("Guide"));
+		assert!(chunks[0].content.contains("# not a heading"));
 	}
 
 	#[test]
@@ -1791,10 +1830,10 @@ mod managed {
 	use super::validation::request;
 	use crate::tests::gateway::support::job_state;
 	use crate::tests::support::{TestResult, create_user, insert_user};
-	use crate::types::consts::{ADMIN_RAG_EDIT, SETTINGS_KNOWLEDGE_EDIT};
+	use crate::types::consts::{ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, SETTINGS_KNOWLEDGE_EDIT};
 	use crate::types::rag::{
 		ChunkingSettings, ConnectionKind, ConnectionMode, DocumentStatus, EmbeddingSettings, KnowledgeActor, KnowledgeBase, KnowledgeScope, ModelTargets, RagConfig,
-		RagConnection, RagDefaults, RagDocument, RagError, RerankerSettings, SaveKnowledgeBaseRequest, UpdateRagSetupRequest, UploadQuotaSettings, test_fts_chunk_ids,
+		RagConnection, RagDefaults, RagDocument, RagError, RerankerSettings, SaveKnowledgeBaseRequest, UpdateRagSetupRequest, test_fts_chunk_ids,
 		test_verified_chunk_ids, user_identity_labels,
 	};
 	use crate::types::{AssignmentKind, AssignmentRef, AssignmentRole, ReplaceAssignmentsRequest, User};
@@ -1833,6 +1872,7 @@ mod managed {
 
 	async fn setup_managed_connection(pool: &PgPool, admin: &Uuid) -> TestResult<(RagConnection, Uuid, Uuid)> {
 		crate::utils::encryption::init_for_test([0x42; 32])?;
+		crate::config::Config::init(pool).await?;
 		let (provider, model) = embed_model(pool, "OPENAI", "text-embed").await?;
 		let mut req = request(ConnectionKind::Pgvector, ConnectionMode::Managed, None, None);
 		req.embedding = Some(EmbeddingSettings {
@@ -1847,7 +1887,6 @@ mod managed {
 				connection_id: Some(connection.id),
 			},
 			chunking: Some(ChunkingSettings::default()),
-			quotas: Some(UploadQuotaSettings::default()),
 		};
 		RagConfig::save(pool, admin, &update).await?;
 		Ok((connection, provider, model))
@@ -1936,7 +1975,7 @@ mod managed {
 	}
 
 	#[sqlx::test]
-	async fn document_upload_checks_quotas_rate_limits_and_model_access(pool: PgPool) -> TestResult {
+	async fn document_upload_checks_rate_limits_and_model_access(pool: PgPool) -> TestResult {
 		let admin_id = create_user(&pool).await?;
 		let admin = KnowledgeActor::for_user(&pool, admin_id, &[ADMIN_RAG_EDIT.to_string()]).await?;
 		let (conn, _, _) = setup_managed_connection(&pool, &admin_id).await?;
@@ -1961,45 +2000,30 @@ mod managed {
 		let uploaded = RagDocument::upload(&state, &admin, &kb, "guide.md", b"# Hello\nWorld").await?;
 		assert_eq!(uploaded.status, DocumentStatus::Pending);
 		assert_eq!(uploaded.filename, "guide.md");
+		let (source, data): (Option<String>, Option<Vec<u8>>) = sqlx::query_as("SELECT f.source, f.data FROM rag_documents d JOIN files f ON f.id = d.file_id WHERE d.id = $1")
+			.bind(uploaded.id)
+			.fetch_one(&pool)
+			.await?;
+		assert_eq!(source.as_deref(), Some(crate::types::files::KNOWLEDGE_SOURCE), "the upload is stored as a shared file");
+		assert_eq!(data.as_deref(), Some(&b"# Hello\nWorld"[..]));
 
-		RagConfig::save(
-			&pool,
-			&admin_id,
-			&UpdateRagSetupRequest {
-				reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
-				defaults: RagDefaults { connection_id: Some(conn.id) },
-				chunking: Some(ChunkingSettings::default()),
-				quotas: Some(UploadQuotaSettings {
-					max_uploads_per_hour: 1,
-					storage_quota_mb: Some(100),
-				}),
-			},
-		)
-		.await?;
-		assert!(matches!(
-			RagDocument::upload(&state, &admin, &kb, "second.md", b"hello").await,
-			Err(RagError::RateLimited)
-		));
+		sqlx::query("INSERT INTO files (user_id, kind, source, mime_type, size_bytes) SELECT $1, 'image', 'upload', 'image/png', 1 FROM generate_series(2, $2)")
+			.bind(admin_id)
+			.bind(i32::try_from(crate::types::UPLOADS_PER_HOUR)?)
+			.execute(&pool)
+			.await?;
+		assert!(
+			matches!(RagDocument::upload(&state, &admin, &kb, "second.md", b"hello").await, Err(RagError::RateLimited)),
+			"knowledge uploads share the hourly file limit"
+		);
+		sqlx::query("DELETE FROM files WHERE user_id = $1 AND source = 'upload'").bind(admin_id).execute(&pool).await?;
 
-		RagConfig::save(
-			&pool,
-			&admin_id,
-			&UpdateRagSetupRequest {
-				reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
-				defaults: RagDefaults { connection_id: Some(conn.id) },
-				chunking: Some(ChunkingSettings::default()),
-				quotas: Some(UploadQuotaSettings {
-					max_uploads_per_hour: 100,
-					storage_quota_mb: Some(1),
-				}),
-			},
-		)
-		.await?;
-		let oversized = vec![b'a'; 1_100_000];
-		assert!(matches!(
-			RagDocument::upload(&state, &admin, &kb, "big.txt", &oversized).await,
-			Err(RagError::StorageQuotaExceeded)
-		));
+		let mut moved = crate::tests::rag::validation::request(ConnectionKind::Pgvector, ConnectionMode::Managed, Some("postgres://db.example.com/rag"), Some("secret"));
+		moved.embedding = conn.embedding_settings();
+		assert!(
+			matches!(conn.update(&pool, &admin_id, &moved, None).await, Err(RagError::ConnectionHasDocuments)),
+			"stored vectors cannot be moved to another database by changing the address"
+		);
 
 		let (other_provider, _) = embed_model(&pool, "ANTHROPIC", "other").await?;
 		sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id, provider_id) VALUES ($1, $2)")
@@ -2072,7 +2096,11 @@ mod managed {
 		let member_labels = user_identity_labels(&pool, &member_id).await?;
 		let outsider_labels = user_identity_labels(&pool, &outsider_id).await?;
 
-		assert_eq!(test_fts_chunk_ids(&pool, &kb, &conn, "vacation", &member_labels).await.len(), 2);
+		let mut member_hits = test_fts_chunk_ids(&pool, &kb, &conn, "vacation", &member_labels).await;
+		member_hits.sort_unstable();
+		let mut expected = vec![chunk_ids[0], chunk_ids[1]];
+		expected.sort_unstable();
+		assert_eq!(member_hits, expected);
 		assert_eq!(test_fts_chunk_ids(&pool, &kb, &conn, "vacation", &outsider_labels).await, [chunk_ids[0]]);
 		assert_eq!(
 			test_verified_chunk_ids(&pool, &kb.id, &chunk_ids, &member_labels).await?,
@@ -2276,9 +2304,15 @@ mod managed {
 		let as_member = KnowledgeBase::find(&pool, &member, &kb_id).await?.ok_or("member sees team kb")?;
 		let seen: Vec<String> = RagDocument::visible_to(&pool, &member, &as_member).await?.into_iter().map(|doc| doc.filename).collect();
 		assert_eq!(seen, ["open.md"], "a viewer must not see documents limited to others");
+		assert_eq!(as_member.to_response(&member).document_count, 1, "the count leaves out documents limited to others");
+		let viewer_id = insert_user(&pool, "rag_viewer").await?;
+		let viewer = KnowledgeActor::for_user(&pool, viewer_id, &[ADMIN_RAG_VIEW.to_string()]).await?;
+		let as_viewer = KnowledgeBase::find(&pool, &viewer, &kb_id).await?.ok_or("knowledge viewers see every base")?;
+		assert!(matches!(RagDocument::visible_to(&pool, &viewer, &as_viewer).await, Err(RagError::Forbidden)));
+		assert!(matches!(RagDocument::text(&pool, &viewer, &as_viewer, &open.id).await, Err(RagError::Forbidden)));
 		assert!(matches!(RagDocument::assignments(&pool, &member, &as_member, &secret.id).await, Err(RagError::Forbidden)));
 		assert_eq!(RagDocument::visible_to(&pool, &admin, &kb).await?.len(), 2);
-		sqlx::query("UPDATE rag_documents SET text = filename").execute(&pool).await?;
+		sqlx::query("UPDATE files SET text = filename, token_count = 1 WHERE source = 'knowledge'").execute(&pool).await?;
 		assert_eq!(RagDocument::text(&pool, &member, &as_member, &open.id).await?.text.as_deref(), Some("open.md"));
 		assert!(matches!(RagDocument::text(&pool, &member, &as_member, &secret.id).await, Err(RagError::NotFound)));
 		assert_eq!(RagDocument::text(&pool, &admin, &kb, &secret.id).await?.text.as_deref(), Some("secret.md"));
@@ -2292,21 +2326,6 @@ mod managed {
 		assert!(!conn.is_reindexing(&pool).await?, "a failed document must not block search");
 		assert!(RagConnection::reindex_progress_map(&pool).await?.is_empty());
 
-		let quotas = UpdateRagSetupRequest {
-			reranker: RerankerSettings { model_id: None, top_n: 6, min_score: None },
-			defaults: RagDefaults { connection_id: Some(conn.id) },
-			chunking: Some(ChunkingSettings::default()),
-			quotas: Some(UploadQuotaSettings {
-				max_uploads_per_hour: 2,
-				storage_quota_mb: Some(100),
-			}),
-		};
-		RagConfig::save(&pool, &admin_id, &quotas).await?;
-		sqlx::query("DELETE FROM rag_documents WHERE id = $1").bind(open.id).execute(&pool).await?;
-		assert!(
-			matches!(RagDocument::upload(&state, &admin, &kb, "again.md", b"again").await, Err(RagError::RateLimited)),
-			"a deleted upload still counts towards the hourly limit"
-		);
 
 		let team = crate::types::Team::find_by_id(&pool, &team_id).await?.ok_or("team")?;
 		assert!(team.delete(&pool).await?, "a team that owns a knowledge base can be deleted");

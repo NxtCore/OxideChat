@@ -15,7 +15,9 @@ mod store;
 mod view;
 
 pub use access::*;
-pub use chunker::{ChunkConfig, DEFAULT_CHUNK_TOKENS, DEFAULT_OVERLAP_PERCENT, TextChunk, chunk_document, has_headings, sha256_hex};
+pub use chunker::{ChunkConfig, DEFAULT_CHUNK_TOKENS, DEFAULT_OVERLAP_PERCENT, TextChunk, chunk_document, has_headings};
+#[cfg(test)]
+pub use chunker::sha256_hex;
 pub use documents::*;
 pub use ingest::*;
 pub use knowledge_bases::*;
@@ -118,8 +120,6 @@ pub struct RagConfig {
 	pub default_connection_id: Option<Uuid>,
 	pub chunk_size: i32,
 	pub chunk_overlap_percent: i32,
-	pub max_uploads_per_hour: i32,
-	pub storage_quota_mb: Option<i32>,
 }
 
 /// Why knowledge settings or a connection could not be saved; `reason()` is translated as `rag.error.<reason>`.
@@ -199,8 +199,6 @@ pub enum RagError {
 	InvalidLanguage,
 	#[error("invalid chunking settings")]
 	InvalidChunking,
-	#[error("invalid upload quota settings")]
-	InvalidQuotas,
 	#[error("unsupported file type")]
 	UnsupportedFile,
 	#[error("file exceeds 25 MiB limit")]
@@ -221,10 +219,24 @@ pub enum RagError {
 	Forbidden,
 	#[error("the secret must be entered again for a new host")]
 	SecretRequiredForNewHost,
+	#[error("the address cannot change while documents are stored on the connection")]
+	ConnectionHasDocuments,
 	#[error("connection not found")]
 	NotFound,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
+}
+
+impl From<crate::types::FileError> for RagError {
+	fn from(error: crate::types::FileError) -> Self {
+		use crate::types::FileError;
+		match error {
+			FileError::RateLimited => Self::RateLimited,
+			FileError::QuotaExceeded => Self::StorageQuotaExceeded,
+			FileError::Database(error) => Self::Database(error),
+			_ => Self::UnsupportedFile,
+		}
+	}
 }
 
 impl RagError {
@@ -279,7 +291,6 @@ impl RagError {
 			Self::InvalidScope => "invalid_scope",
 			Self::InvalidLanguage => "invalid_language",
 			Self::InvalidChunking => "invalid_chunking",
-			Self::InvalidQuotas => "invalid_quotas",
 			Self::UnsupportedFile => "unsupported_file",
 			Self::FileTooLarge => "file_too_large",
 			Self::EmptyFile => "empty_file",
@@ -290,6 +301,7 @@ impl RagError {
 			Self::ConnectionModelConflict(_) => "connection_model_conflict",
 			Self::Forbidden => "forbidden",
 			Self::SecretRequiredForNewHost => "secret_required_for_new_host",
+			Self::ConnectionHasDocuments => "connection_has_documents",
 			Self::NotFound => "not_found",
 			Self::Database(_) => "database",
 		}

@@ -20,6 +20,7 @@
 			<Upload v-else class="mb-2 h-6 w-6 text-primary" />
 			<p class="text-sm font-medium text-foreground">{{ uploading ? t('uploading') : t('drop_title') }}</p>
 			<p class="mt-1 text-xs text-muted-foreground">{{ t('drop_hint') }}</p>
+			<ShadButton variant="outline" size="sm" class="mt-3" :disabled="uploading" data-testid="knowledge-documents-browse" @click.stop="fileInput?.click()">{{ t('browse') }}</ShadButton>
 		</div>
 
 		<div v-if="loading" class="flex items-center justify-center py-8 text-muted-foreground">
@@ -179,12 +180,15 @@ const {teams, roles, users, searchUsers, load: loadOptions} = useAssignmentOptio
 const accessOptions = computed<AssignmentOption[]>(() => [...teams.value, ...roles.value, ...users.value]);
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let unmounted = false;
+let textRequest = 0;
 
 function needsPolling() {
 	return documents.value.some(doc => doc.status === 'pending' || doc.status === 'processing' || doc.status === 'deleting');
 }
 
 function syncPolling() {
+	if (unmounted) return;
 	if (needsPolling() && !pollTimer) {
 		pollTimer = setInterval(() => void refresh(true), 2000);
 	} else if (!needsPolling() && pollTimer) {
@@ -279,16 +283,19 @@ async function remove(doc: RagDocumentResponse) {
 }
 
 async function openText(doc: RagDocumentResponse) {
+	const request = ++textRequest;
 	textDoc.value = doc;
 	documentText.value = '';
 	textLoading.value = true;
 	try {
-		documentText.value = (await knowledgeDocumentText(props.id, doc.id)).text ?? '';
+		const text = (await knowledgeDocumentText(props.id, doc.id)).text ?? '';
+		if (request === textRequest) documentText.value = text;
 	} catch (error: any) {
+		if (request !== textRequest) return;
 		textDoc.value = null;
 		store.toast(t('text_error'), {type: 'error', description: ragErrorMessage(error, '')});
 	} finally {
-		textLoading.value = false;
+		if (request === textRequest) textLoading.value = false;
 	}
 }
 
@@ -310,6 +317,7 @@ async function saveAccess(targets: AssignmentTarget[]) {
 onMounted(() => void refresh());
 
 onBeforeUnmount(() => {
+	unmounted = true;
 	if (pollTimer) clearInterval(pollTimer);
 });
 </script>

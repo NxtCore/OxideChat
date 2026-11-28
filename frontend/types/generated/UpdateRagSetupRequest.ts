@@ -2,9 +2,8 @@
 import type { ChunkingSettings } from "./ChunkingSettings";
 import type { RagDefaults } from "./RagDefaults";
 import type { RerankerSettings } from "./RerankerSettings";
-import type { UploadQuotaSettings } from "./UploadQuotaSettings";
 
 /**
  * Saves the installation's knowledge settings; `GET` returns the same objects.
  */
-export type UpdateRagSetupRequest = { reranker: RerankerSettings, defaults: RagDefaults, chunking?: ChunkingSettings, quotas?: UploadQuotaSettings, };
+export type UpdateRagSetupRequest = { reranker: RerankerSettings, defaults: RagDefaults, chunking?: ChunkingSettings, };

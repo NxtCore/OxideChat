@@ -22,23 +22,6 @@ impl Default for ChunkingSettings {
 	}
 }
 
-/// Per-user upload rate and storage limits for managed documents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct UploadQuotaSettings {
-	pub max_uploads_per_hour: u32,
-	pub storage_quota_mb: Option<u32>,
-}
-
-impl Default for UploadQuotaSettings {
-	fn default() -> Self {
-		Self {
-			max_uploads_per_hour: 60,
-			storage_quota_mb: None,
-		}
-	}
-}
-
 /// Asks for chunk count, cost estimate and model-restriction conflicts before changing a managed connection's embedding model.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -85,9 +68,6 @@ pub struct UpdateRagSetupRequest {
 	#[serde(default)]
 	#[cfg_attr(test, ts(optional))]
 	pub chunking: Option<ChunkingSettings>,
-	#[serde(default)]
-	#[cfg_attr(test, ts(optional))]
-	pub quotas: Option<UploadQuotaSettings>,
 }
 
 /// Optional model that sorts search hits by relevance.
@@ -285,7 +265,7 @@ impl UpdateRagSetupRequest {
 	///
 	/// # Errors
 	///
-	/// Returns `InvalidTopN`, `InvalidChunking` or `InvalidQuotas`.
+	/// Returns `InvalidTopN` or `InvalidChunking`.
 	pub fn validate(&self) -> Result<(), RagError> {
 		if self.reranker.top_n < 1 || self.reranker.top_n > 50 {
 			return Err(RagError::InvalidTopN);
@@ -294,11 +274,6 @@ impl UpdateRagSetupRequest {
 			&& (!(100..=2000).contains(&chunking.chunk_size) || chunking.overlap_percent > 50)
 		{
 			return Err(RagError::InvalidChunking);
-		}
-		if let Some(quotas) = self.quotas
-			&& (!(1..=10_000).contains(&quotas.max_uploads_per_hour) || quotas.storage_quota_mb.is_some_and(|mb| mb == 0))
-		{
-			return Err(RagError::InvalidQuotas);
 		}
 		Ok(())
 	}

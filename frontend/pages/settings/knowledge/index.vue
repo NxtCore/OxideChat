@@ -96,6 +96,7 @@ function subtitle(base: KnowledgeBaseResponse): string {
 }
 
 onMounted(async () => {
+	const initialTab = activeTab.value;
 	const [scopeResult] = await Promise.all([knowledgeScopes().catch(() => null), knowledgeStore.ensure()]);
 	scopes.value = scopeResult;
 	if (!knowledgeStore.loaded) {
@@ -103,7 +104,7 @@ onMounted(async () => {
 		store.toast(t('load_error'), {type: 'error'});
 		return;
 	}
-	if (!canViewAll.value) {
+	if (!canViewAll.value && activeTab.value === initialTab) {
 		activeTab.value = mineBases.value.length > 0 ? 'mine' : sharedBases.value.length > 0 ? 'shared' : 'mine';
 	}
 });

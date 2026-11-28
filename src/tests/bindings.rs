@@ -126,13 +126,11 @@ mod tests {
 			AccessLabelsResponse, ChunkingSettings, ConnectionTestResponse, DocumentStatus, InspectRequest, InspectResponse, KnowledgeBaseResponse, KnowledgeScope,
 			KnowledgeScopeTeam, KnowledgeScopesResponse, KnowledgeSearchRequest, KnowledgeSearchResponse, ModelAccessResponse, ModelTargets, RagDocumentResponse, RagDocumentTextResponse,
 			RagSetupResponse, ReindexEstimateRequest, ReindexEstimateResponse, ReindexProgress, SaveConnectionRequest, SaveKnowledgeBaseRequest, UpdateRagSetupRequest,
-			UploadQuotaSettings,
 		};
 		RagSetupResponse::export_all(cfg)?;
 		SaveConnectionRequest::export_all(cfg)?;
 		UpdateRagSetupRequest::export_all(cfg)?;
 		ChunkingSettings::export_all(cfg)?;
-		UploadQuotaSettings::export_all(cfg)?;
 		ReindexProgress::export_all(cfg)?;
 		ReindexEstimateRequest::export_all(cfg)?;
 		ReindexEstimateResponse::export_all(cfg)?;

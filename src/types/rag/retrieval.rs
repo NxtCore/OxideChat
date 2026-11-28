@@ -380,7 +380,7 @@ fn rerank_document(candidate: &Candidate) -> String {
 /// Reranks the merged candidates down to the configured `top_n`, dropping those below the configured minimum score, or keeps the first [`KEEP_WITHOUT_RERANK`] without a usable reranker.
 pub(super) async fn rerank_candidates(state: &JobState, user_id: &Uuid, query: &str, candidates: Vec<Candidate>, chat_targets: &[ModelTargets]) -> Result<Vec<Candidate>, RagError> {
 	let config = RagConfig::get(&state.db).await?;
-	let Some(model_id) = config.reranker_model_id.filter(|_| candidates.len() > 1) else {
+	let Some(model_id) = config.reranker_model_id.filter(|_| candidates.len() > 1 || (!candidates.is_empty() && config.reranker_min_score.is_some())) else {
 		return Ok(candidates.into_iter().take(KEEP_WITHOUT_RERANK).collect());
 	};
 	if !reranker_allowed(state, &model_id, &candidates, chat_targets).await? {

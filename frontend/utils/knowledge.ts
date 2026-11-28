@@ -15,6 +15,17 @@ export const SEARCH_LANGUAGES = [
 	'finnish',
 	'russian',
 	'turkish',
+	'hungarian',
+	'romanian',
+	'greek',
+	'arabic',
+	'indonesian',
+	'irish',
+	'lithuanian',
+	'nepali',
+	'serbian',
+	'tamil',
+	'yiddish',
 ] as const;
 
 export function emptyView(): ExternalView {

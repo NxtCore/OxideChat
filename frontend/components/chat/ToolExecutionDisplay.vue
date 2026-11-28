@@ -145,7 +145,7 @@ function isValidImageProtocol(url: string): boolean {
 	return false;
 }
 
-type KnowledgeSource = {n: number; knowledge_base: string; title: string | null; section: string | null; url: string | null; text: string};
+type KnowledgeSource = {n: number; knowledge_base: string; title: string | null; section: string | null; url: string | null; text: string; page: number | null};
 
 const knowledgeSources = computed<KnowledgeSource[]>(() => {
 	if (props.name !== 'knowledge_search' || !props.output) return [];
@@ -163,6 +163,7 @@ const knowledgeSources = computed<KnowledgeSource[]>(() => {
 				section: text(source.section),
 				url: url && /^https?:\/\//i.test(url) ? url : null,
 				text: text(source.text) ?? '',
+				page: typeof source.page === 'number' ? source.page : null,
 			};
 		});
 });

@@ -3,9 +3,8 @@ import type { ChunkingSettings } from "./ChunkingSettings";
 import type { ConnectionResponse } from "./ConnectionResponse";
 import type { RagDefaults } from "./RagDefaults";
 import type { RerankerSettings } from "./RerankerSettings";
-import type { UploadQuotaSettings } from "./UploadQuotaSettings";
 
 /**
  * Everything the knowledge setup page shows.
  */
-export type RagSetupResponse = { connections: Array<ConnectionResponse>, reranker: RerankerSettings, defaults: RagDefaults, chunking: ChunkingSettings, quotas: UploadQuotaSettings, };
+export type RagSetupResponse = { connections: Array<ConnectionResponse>, reranker: RerankerSettings, defaults: RagDefaults, chunking: ChunkingSettings, };

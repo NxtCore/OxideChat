@@ -198,7 +198,8 @@ async fn embed_one_batch(state: &JobState, user_id: &Uuid, target: &BatchEmbedTa
 ///
 /// Returns a database error when pricing cannot be read.
 pub async fn estimate_embedding_cost(pool: &PgPool, model_id: &Uuid, total_tokens: u64) -> Result<Option<f64>, sqlx::Error> {
-	let estimate = knowledge_estimate(total_tokens.saturating_mul(4), MediaKind::Embeddings);
+	let mut estimate = knowledge_estimate(0, MediaKind::Embeddings);
+	estimate.input = total_tokens;
 	let cost = ModelPricing::estimate_cost(pool, model_id, estimate).await?;
 	Ok(cost.to_string().parse::<f64>().ok())
 }

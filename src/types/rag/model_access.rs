@@ -308,7 +308,7 @@ impl KnowledgeBase {
 		let embedding_model_id: Option<Option<Uuid>> = sqlx::query_scalar(
 			"SELECT COALESCE((kb.view->'embedding'->>'model_id')::uuid, c.embedding_model_id)
 			 FROM knowledge_bases kb JOIN rag_connections c ON c.id = kb.connection_id
-			 WHERE kb.id = $1 AND kb.deleted_at IS NULL FOR UPDATE OF kb",
+			 WHERE kb.id = $1 AND kb.deleted_at IS NULL FOR UPDATE OF kb FOR SHARE OF c",
 		)
 		.bind(self.id)
 		.fetch_optional(&mut *tx)

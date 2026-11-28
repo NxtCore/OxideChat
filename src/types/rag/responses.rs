@@ -1,6 +1,5 @@
 use super::{
 	ChunkingSettings, ConnectionKind, ConnectionMode, Distance, DocumentStatus, ExternalView, KnowledgeHit, KnowledgeScope, RagDefaults, RerankerSettings, StoreError,
-	UploadQuotaSettings,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -14,7 +13,6 @@ pub struct RagSetupResponse {
 	pub reranker: RerankerSettings,
 	pub defaults: RagDefaults,
 	pub chunking: ChunkingSettings,
-	pub quotas: UploadQuotaSettings,
 }
 
 /// Progress of an active re-index on a managed connection.

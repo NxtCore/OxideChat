@@ -25,6 +25,11 @@ macro_rules! columns {
 		 t.name::text AS team_name, kb.search_language, kb.view, kb.shared_with_everyone,
 		 c.name AS connection_name, c.kind AS connection_kind, c.mode AS connection_mode,
 		 (SELECT COUNT(*)::bigint FROM rag_documents d WHERE d.knowledge_base_id = kb.id AND d.status <> 'deleting') AS document_count,
+		 (SELECT COUNT(*)::bigint FROM rag_documents d WHERE d.knowledge_base_id = kb.id AND d.status <> 'deleting' AND (d.access IS NULL OR d.access && (
+			ARRAY['user:' || $1::text]
+			|| ARRAY(SELECT 'team:' || team_id::text FROM team_members WHERE user_id = $1)
+			|| ARRAY(SELECT 'role:' || role_id::text FROM user_roles WHERE user_id = $1)
+		 ))) AS visible_document_count,
 		 EXISTS (SELECT 1 FROM knowledge_base_shares s WHERE s.knowledge_base_id = kb.id AND s.role = 'editor' AND (
 			s.user_id = $1
 			OR s.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
@@ -77,6 +82,8 @@ pub struct KnowledgeBase {
 	pub connection_kind: ConnectionKind,
 	pub connection_mode: ConnectionMode,
 	pub document_count: i64,
+	/// Documents whose access labels the viewer holds, the count shown to anyone who cannot edit the base.
+	pub visible_document_count: i64,
 	pub editor: bool,
 	/// Shared with or owned by the viewer, so they may search it; knowledge admins see others too.
 	pub usable: bool,
@@ -308,9 +315,10 @@ async fn fts_search_managed(pool: &PgPool, params: &ManagedHybridQuery<'_>, lang
 		return Vec::new();
 	}
 	match sqlx::query_as::<_, ChunkRow>(
-		"SELECT c.id, c.document_id, d.filename, c.heading_path, c.page, c.content
+		"SELECT c.id, c.document_id, f.filename, c.heading_path, c.page, c.content
 		 FROM rag_chunks c
 		 JOIN rag_documents d ON d.id = c.document_id
+		 JOIN files f ON f.id = d.file_id
 		 WHERE c.knowledge_base_id = $1
 		   AND d.status = 'ready'
 		   AND (c.access IS NULL OR c.access && $4::text[])
@@ -340,9 +348,10 @@ async fn verify_managed_chunks(pool: &PgPool, kb_id: &Uuid, ranked: &[(Uuid, f64
 	}
 	let ids: Vec<Uuid> = ranked.iter().map(|(id, _)| *id).collect();
 	let rows: Vec<ChunkRow> = sqlx::query_as(
-		"SELECT c.id, c.document_id, d.filename, c.heading_path, c.page, c.content
+		"SELECT c.id, c.document_id, f.filename, c.heading_path, c.page, c.content
 		 FROM rag_chunks c
 		 JOIN rag_documents d ON d.id = c.document_id
+		 JOIN files f ON f.id = d.file_id
 		 WHERE c.id = ANY($1)
 		   AND c.knowledge_base_id = $2
 		   AND d.status = 'ready'
@@ -563,8 +572,12 @@ impl KnowledgeBase {
 	///
 	/// Returns a database error when a query fails.
 	pub async fn attach_to_chat(pool: &PgPool, user_id: &Uuid, chat_id: &Uuid, ids: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
-		let allowed: Vec<Uuid> = Self::accessible(pool, user_id, ids).await?.into_iter().map(|base| base.id).collect();
 		let mut tx = pool.begin().await?;
+		let live: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM knowledge_bases WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR SHARE")
+			.bind(ids)
+			.fetch_all(&mut *tx)
+			.await?;
+		let allowed: Vec<Uuid> = Self::accessible(&mut *tx, user_id, &live).await?.into_iter().map(|base| base.id).collect();
 		sqlx::query("DELETE FROM chat_knowledge_bases WHERE chat_id = $1")
 			.bind(chat_id)
 			.execute(&mut *tx)
@@ -720,7 +733,7 @@ impl KnowledgeBase {
 		let stored: Option<(Option<Json<ExternalView>>, String, Option<Uuid>)> = sqlx::query_as(
 			"SELECT kb.view, kb.search_language, c.embedding_model_id
 			 FROM knowledge_bases kb JOIN rag_connections c ON c.id = kb.connection_id
-			 WHERE kb.id = $1 AND kb.deleted_at IS NULL FOR UPDATE OF kb",
+			 WHERE kb.id = $1 AND kb.deleted_at IS NULL FOR UPDATE OF kb FOR SHARE OF c",
 		)
 		.bind(self.id)
 		.fetch_optional(&mut *tx)
@@ -838,7 +851,7 @@ impl KnowledgeBase {
 			sqlx::query("DELETE FROM knowledge_base_shares WHERE knowledge_base_id = $1").bind(self.id).execute(&mut *tx).await?;
 			sqlx::query("DELETE FROM chat_knowledge_bases WHERE knowledge_base_id = $1").bind(self.id).execute(&mut *tx).await?;
 			sqlx::query("DELETE FROM preset_knowledge_bases WHERE knowledge_base_id = $1").bind(self.id).execute(&mut *tx).await?;
-			sqlx::query("UPDATE rag_documents SET status = 'deleting', source_bytes = NULL, locked_at = NULL, updated_at = NOW() WHERE knowledge_base_id = $1")
+			sqlx::query("UPDATE rag_documents SET status = 'deleting', locked_at = NULL, updated_at = NOW() WHERE knowledge_base_id = $1")
 				.bind(self.id)
 				.execute(&mut *tx)
 				.await?;
@@ -890,7 +903,7 @@ impl KnowledgeBase {
 		sqlx::query("DELETE FROM chat_knowledge_bases WHERE knowledge_base_id = ANY($1)").bind(ids).execute(&mut **tx).await?;
 		sqlx::query("DELETE FROM preset_knowledge_bases WHERE knowledge_base_id = ANY($1)").bind(ids).execute(&mut **tx).await?;
 		let marked = sqlx::query(
-			"UPDATE rag_documents SET status = 'deleting', source_bytes = NULL, locked_at = NULL, updated_at = NOW()
+			"UPDATE rag_documents SET status = 'deleting', locked_at = NULL, updated_at = NOW()
 			 WHERE knowledge_base_id = ANY($1)",
 		)
 		.bind(ids)
@@ -1185,7 +1198,7 @@ impl KnowledgeBase {
 			team_name: self.team_name.clone(),
 			owned: actor.owns(self),
 			search_language: self.search_language.clone(),
-			document_count: u32::try_from(self.document_count).unwrap_or(u32::MAX),
+			document_count: u32::try_from(if actor.can_edit(self) { self.document_count } else { self.visible_document_count }).unwrap_or(u32::MAX),
 			can_edit: actor.can_edit(self),
 			can_manage: actor.can_manage(self),
 			usable: self.usable,

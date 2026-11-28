@@ -183,20 +183,38 @@ impl ChunkBuilder {
 			self.buffer_page = None;
 			self.buffer_heading = None;
 		}
-		let mut part = header.to_owned();
+		let target = self.config.target_tokens;
+		let restart = if estimate_tokens(header) * 2 <= target { header } else { "" };
+		if restart.is_empty() {
+			self.emit_split(header, page);
+		}
+		let mut part = restart.to_owned();
 		let mut has_rows = false;
 		for row in rows {
-			let candidate_tokens = estimate_tokens(&part) + estimate_tokens(row) + 1;
-			if has_rows && candidate_tokens > self.config.target_tokens {
+			let oversized = estimate_tokens(row) > target;
+			if has_rows && (oversized || estimate_tokens(&part) + estimate_tokens(row) + 1 > target) {
 				self.emit_raw(&part, page);
-				part = header.to_owned();
+				part = restart.to_owned();
+				has_rows = false;
 			}
-			part.push('\n');
+			if oversized {
+				self.emit_split(row, page);
+				continue;
+			}
+			if !part.is_empty() {
+				part.push('\n');
+			}
 			part.push_str(row);
 			has_rows = true;
 		}
 		if has_rows {
 			self.emit_raw(&part, page);
+		}
+	}
+
+	fn emit_split(&mut self, text: &str, page: Option<i32>) {
+		for piece in hard_split(text, self.config.target_tokens) {
+			self.emit_raw(&piece, page);
 		}
 	}
 
@@ -321,7 +339,7 @@ fn parse_blocks(text: &str, headings: bool, pages: bool) -> Vec<Block> {
 	let mut current_page = None;
 	let mut paragraph = Vec::new();
 	let mut para_page = None;
-	let mut in_fence = false;
+	let mut in_fence: Option<(u8, usize)> = None;
 
 	while index < lines.len() {
 		let line = lines[index];
@@ -332,8 +350,8 @@ fn parse_blocks(text: &str, headings: bool, pages: bool) -> Vec<Block> {
 			index += 1;
 			continue;
 		}
-		if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-			in_fence = !in_fence;
+		if let Some(fence) = parse_fence(trimmed).filter(|fence| fence_toggles(in_fence, *fence, trimmed)) {
+			in_fence = if in_fence.is_some() { None } else { Some(fence) };
 			if paragraph.is_empty() {
 				para_page = current_page;
 			}
@@ -341,7 +359,7 @@ fn parse_blocks(text: &str, headings: bool, pages: bool) -> Vec<Block> {
 			index += 1;
 			continue;
 		}
-		if !in_fence {
+		if in_fence.is_none() {
 			if let Some((level, title)) = parse_heading(trimmed).filter(|_| headings) {
 				flush_paragraph(&mut blocks, &mut paragraph, &mut para_page);
 				blocks.push(Block::Heading {
@@ -393,8 +411,19 @@ fn parse_heading(line: &str) -> Option<(usize, &str)> {
 		return None;
 	}
 	let rest = line[hashes..].strip_prefix(' ')?.trim();
-	let title = rest.trim_end_matches('#').trim();
+	let without_closing = rest.trim_end_matches('#');
+	let title = if without_closing.is_empty() || without_closing.ends_with(char::is_whitespace) { without_closing.trim() } else { rest };
 	(!title.is_empty()).then_some((hashes, title))
+}
+
+fn parse_fence(line: &str) -> Option<(u8, usize)> {
+	let marker = line.bytes().next().filter(|byte| matches!(byte, b'`' | b'~'))?;
+	let length = line.bytes().take_while(|byte| *byte == marker).count();
+	(length >= 3).then_some((marker, length))
+}
+
+fn fence_toggles(open: Option<(u8, usize)>, (marker, length): (u8, usize), line: &str) -> bool {
+	open.is_none_or(|(open_marker, open_length)| marker == open_marker && length >= open_length && line[length..].trim().is_empty())
 }
 
 fn is_table_start(lines: &[&str], index: usize) -> bool {

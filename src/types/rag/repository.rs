@@ -1,7 +1,7 @@
 use super::{
 	ChunkConfig, ChunkingSettings, ConnectionEmbedding, ConnectionKind, ConnectionMode, ConnectionResponse, ENV_PGVECTOR_URL, EmbeddingSettings, ModelTargets, RagConfig,
 	RagConnection, RagDefaults, RagError, RagSetupResponse, ReindexEstimateResponse, ReindexProgress, RerankerSettings, SaveConnectionRequest, UpdateRagSetupRequest,
-	UploadQuotaSettings, check_embedding_allowed, estimate_embedding_cost,
+	check_embedding_allowed, estimate_embedding_cost,
 };
 use crate::logging::AuditLog;
 use crate::types::AuditEntry;
@@ -49,8 +49,9 @@ impl RagConfig {
 	///
 	/// Returns a database error when the query fails.
 	pub async fn get(pool: &PgPool) -> Result<Self, sqlx::Error> {
-		sqlx::query_as::<_, Self>(
-			"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent, max_uploads_per_hour, storage_quota_mb FROM rag_config",
+		sqlx::query_as!(
+			Self,
+			"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent FROM rag_config"
 		)
 		.fetch_one(pool)
 		.await
@@ -71,7 +72,7 @@ impl RagConfig {
 	///
 	/// # Errors
 	///
-	/// Returns `InvalidTopN`, `InvalidChunking`, `InvalidQuotas`, `DefaultNotManaged`, `NotFound` for an unknown connection, or a database error.
+	/// Returns `InvalidTopN`, `InvalidChunking`, `DefaultNotManaged`, `NotFound` for an unknown connection, or a database error.
 	pub async fn save(pool: &PgPool, actor_id: &Uuid, request: &UpdateRagSetupRequest) -> Result<(), RagError> {
 		request.validate()?;
 		if let Some(id) = &request.defaults.connection_id {
@@ -80,32 +81,23 @@ impl RagConfig {
 				return Err(RagError::DefaultNotManaged);
 			}
 		}
-		let current = Self::get(pool).await?;
-		let chunking = request.chunking.unwrap_or(ChunkingSettings {
-			chunk_size: u32::try_from(current.chunk_size).unwrap_or(400),
-			overlap_percent: u32::try_from(current.chunk_overlap_percent).unwrap_or(15),
-		});
-		let quotas = request.quotas.unwrap_or(UploadQuotaSettings {
-			max_uploads_per_hour: u32::try_from(current.max_uploads_per_hour).unwrap_or(60),
-			storage_quota_mb: current.storage_quota_mb.and_then(|value| u32::try_from(value).ok()),
-		});
 		let mut tx = pool.begin().await?;
-		sqlx::query(
+		let (chunk_size, overlap_percent): (i32, i32) = sqlx::query_as(
 			"UPDATE rag_config SET reranker_model_id = $1, reranker_top_n = $2, default_connection_id = $3,
-			 chunk_size = $4, chunk_overlap_percent = $5, max_uploads_per_hour = $6, storage_quota_mb = $7, reranker_min_score = $8, updated_at = NOW()",
+			 chunk_size = COALESCE($4, chunk_size), chunk_overlap_percent = COALESCE($5, chunk_overlap_percent), reranker_min_score = $6, updated_at = NOW()
+			 RETURNING chunk_size, chunk_overlap_percent",
 		)
 		.bind(request.reranker.model_id)
 		.bind(to_i32(Some(request.reranker.top_n)))
 		.bind(request.defaults.connection_id)
-		.bind(to_i32(Some(chunking.chunk_size)))
-		.bind(to_i32(Some(chunking.overlap_percent)))
-		.bind(to_i32(Some(quotas.max_uploads_per_hour)))
-		.bind(to_i32(quotas.storage_quota_mb))
+		.bind(to_i32(request.chunking.map(|chunking| chunking.chunk_size)))
+		.bind(to_i32(request.chunking.map(|chunking| chunking.overlap_percent)))
 		.bind(request.reranker.min_score)
-		.execute(&mut *tx)
+		.fetch_one(&mut *tx)
 		.await
 		.map_err(|error| RagError::foreign_key_or(error, RagError::NotFound))?;
-		let metadata = serde_json::json!({ "reranker": request.reranker, "defaults": request.defaults, "chunking": chunking, "quotas": quotas });
+		let chunking = serde_json::json!({ "chunk_size": chunk_size, "overlap_percent": overlap_percent });
+		let metadata = serde_json::json!({ "reranker": request.reranker, "defaults": request.defaults, "chunking": chunking });
 		AuditLog::write(
 			&mut tx,
 			AuditEntry {
@@ -150,10 +142,6 @@ impl RagConfig {
 			chunking: ChunkingSettings {
 				chunk_size: u32::try_from(config.chunk_size).unwrap_or(400),
 				overlap_percent: u32::try_from(config.chunk_overlap_percent).unwrap_or(15),
-			},
-			quotas: UploadQuotaSettings {
-				max_uploads_per_hour: u32::try_from(config.max_uploads_per_hour).unwrap_or(60),
-				storage_quota_mb: config.storage_quota_mb.and_then(|value| u32::try_from(value).ok()),
 			},
 		})
 	}
@@ -256,6 +244,9 @@ impl RagConnection {
 		if current.redirects_secret(request) {
 			return Err(RagError::SecretRequiredForNewHost);
 		}
+		if current.mode == ConnectionMode::Managed && current.url.as_deref() != request.url() && current.stores_documents(&mut tx).await? {
+			return Err(RagError::ConnectionHasDocuments);
+		}
 		let (vector_size, reindex) = current.next_index(request, vector_size);
 		current.check_managed_model_conflicts(&mut tx, request.embedding.as_ref()).await?;
 		let connection = self.apply_update(&mut tx, request, new_secret, (vector_size, reindex)).await?;
@@ -339,6 +330,15 @@ impl RagConnection {
 		Ok(())
 	}
 
+	async fn stores_documents(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar(
+			"SELECT EXISTS (SELECT 1 FROM rag_documents d JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id WHERE kb.connection_id = $1)",
+		)
+		.bind(self.id)
+		.fetch_one(&mut **tx)
+		.await
+	}
+
 	async fn queue_reindex(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, actor_id: &Uuid) -> Result<(), sqlx::Error> {
 		if self.mode != ConnectionMode::Managed || self.embedding_model_id.is_none() {
 			return Ok(());
@@ -347,7 +347,7 @@ impl RagConnection {
 			"UPDATE rag_documents d SET status = 'pending', reindex_by = $2, error = NULL, locked_at = NULL, updated_at = NOW()
 			 FROM knowledge_bases kb
 			 WHERE d.knowledge_base_id = kb.id AND kb.connection_id = $1 AND kb.deleted_at IS NULL AND d.status <> 'deleting'
-			   AND (d.status <> 'failed' OR d.text IS NOT NULL OR d.source_bytes IS NOT NULL)",
+			   AND (d.status <> 'failed' OR EXISTS (SELECT 1 FROM files f WHERE f.id = d.file_id AND (f.text IS NOT NULL OR f.data IS NOT NULL)))",
 		)
 		.bind(self.id)
 		.bind(actor_id)
@@ -446,10 +446,13 @@ impl RagConnection {
 		let targets = ModelTargets::load(&mut *conn, &ids).await?;
 		let mut conflicts = Vec::new();
 		for (id, name) in bases {
-			if let Some(target) = targets.get(&id)
-				&& matches!(check_embedding_allowed(&mut *conn, target, embedding_model_id).await, Err(RagError::EmbeddingModelNotAllowed))
-			{
-				conflicts.push(name);
+			let Some(target) = targets.get(&id) else {
+				continue;
+			};
+			match check_embedding_allowed(&mut *conn, target, embedding_model_id).await {
+				Ok(()) => {}
+				Err(RagError::EmbeddingModelNotAllowed) => conflicts.push(name),
+				Err(error) => return Err(error),
 			}
 		}
 		Ok(conflicts)
@@ -528,8 +531,10 @@ impl RagConnection {
 		.bind(self.id)
 		.fetch_one(pool)
 		.await?;
-		let mut conn = pool.acquire().await?;
-		let conflicting_knowledge_bases = Self::conflicting_knowledge_bases(&mut conn, &self.id, &embedding.model_id).await?;
+		let conflicting_knowledge_bases = {
+			let mut conn = pool.acquire().await?;
+			Self::conflicting_knowledge_bases(&mut conn, &self.id, &embedding.model_id).await?
+		};
 		let tokens = u64::try_from(total_tokens).unwrap_or(0);
 		let estimated_cost_usd = estimate_embedding_cost(pool, &embedding.model_id, tokens).await?;
 		Ok(ReindexEstimateResponse {

@@ -23,9 +23,9 @@ async function embeddingModel(api: Api): Promise<Embed> {
 	return {providerId: provider.id, modelId: embed.id, name: embed.display_name};
 }
 
-async function knowledgeTool(api: Api): Promise<string> {
+async function knowledgeTool(api: Api): Promise<{id: string; created: boolean}> {
 	const existing = (await api.get('/api/v1/admin/tools')).find((tool: {name: string}) => tool.name === 'knowledge_search');
-	if (existing) return existing.id;
+	if (existing) return {id: existing.id, created: false};
 	const tool = await api.post('/api/v1/admin/tools', {
 		name: 'knowledge_search',
 		display_name: 'Knowledge Search',
@@ -33,7 +33,7 @@ async function knowledgeTool(api: Api): Promise<string> {
 		source_config: {builtin_id: 'knowledge'},
 		functions: [{name: 'knowledge_search', input_schema: {type: 'object', properties: {query: {type: 'string'}}, required: ['query']}}],
 	});
-	return tool.id;
+	return {id: tool.id, created: true};
 }
 
 test.describe.configure({mode: 'serial'});
@@ -42,14 +42,15 @@ test.describe('managed knowledge bases', () => {
 	let embed: Embed;
 	let connectionId: string;
 	let baseId: string;
-	let toolId: string;
+	let createdToolId: string | null = null;
 	let pgvectorReady = false;
 
 	test.beforeAll(async ({browser, baseURL}) => {
 		const context = await browser.newContext({baseURL, storageState: AUTH_FILES.admin});
 		const api = new Api(context.request);
 		embed = await embeddingModel(api);
-		toolId = await knowledgeTool(api);
+		const tool = await knowledgeTool(api);
+		if (tool.created) createdToolId = tool.id;
 		const setup = await api.post('/api/v1/admin/rag/connections', {
 			name: CONNECTION,
 			kind: 'pgvector',
@@ -60,12 +61,12 @@ test.describe('managed knowledge bases', () => {
 		});
 		connectionId = setup.connections.find((item: {name: string}) => item.name === CONNECTION).id;
 		const health = await api.post(`/api/v1/admin/rag/connections/${connectionId}/test`);
+		if (!health.ok && !['extension_missing', 'extension_too_old'].includes(health.error)) throw new Error(`managed connection test failed: ${JSON.stringify(health)}`);
 		pgvectorReady = Boolean(health.ok);
 		await api.put('/api/v1/admin/rag', {
 			reranker: {model_id: null, top_n: 6},
 			defaults: {connection_id: connectionId},
 			chunking: {chunk_size: 400, overlap_percent: 15},
-			quotas: {max_uploads_per_hour: 60, storage_quota_mb: 100},
 		});
 		await context.close();
 	});
@@ -78,7 +79,7 @@ test.describe('managed knowledge bases', () => {
 			if (base.name === BASE) await api.delete(`/api/v1/knowledge-bases/${base.id}`);
 		}
 		if (connectionId) await api.request.delete(`/api/v1/admin/rag/connections/${connectionId}`);
-		if (toolId) await api.request.delete(`/api/v1/admin/tools/${toolId}`);
+		if (createdToolId) await api.request.delete(`/api/v1/admin/tools/${createdToolId}`);
 		if (embed?.providerId) await api.request.delete(`/api/v1/admin/providers/${embed.providerId}`);
 		await context.close();
 	});
@@ -140,32 +141,26 @@ test.describe('managed knowledge bases', () => {
 		}
 	});
 
-	test('attaching a managed knowledge base in chat returns cited answers', async ({browser, baseURL, t, seed}) => {
+	test('attaching a managed knowledge base in chat returns cited answers', async ({page, t, seed}) => {
 		test.skip(!pgvectorReady || !baseId || !LLM.isMock, 'requires pgvector and local mock LLM');
 
-		const adminContext = await browser.newContext({baseURL, storageState: AUTH_FILES.admin});
-		try {
-			const page = await adminContext.newPage();
-			await page.goto('/');
-			await page.getByTestId('model-selector').click();
-			const search = page.getByPlaceholder(t('chat.model_selector.search_models'));
-			await search.fill(seed.model.displayName);
-			await page.getByText(seed.model.displayName, {exact: true}).last().click();
-			await expect(search).toBeHidden();
+		await page.goto('/');
+		await page.getByTestId('model-selector').click();
+		const search = page.getByPlaceholder(t('chat.model_selector.search_models'));
+		await search.fill(seed.model.displayName);
+		await page.getByText(seed.model.displayName, {exact: true}).last().click();
+		await expect(search).toBeHidden();
 
-			await page.getByTestId('composer-settings').click();
-			await page.getByTestId(`composer-knowledge-${BASE}`).click();
-			await page.keyboard.press('Escape');
+		await page.getByTestId('composer-settings').click();
+		await page.getByTestId(`composer-knowledge-${BASE}`).click();
+		await page.keyboard.press('Escape');
 
-			const composer = page.locator('textarea').first();
-			await composer.fill('How are rail tickets booked?');
-			await composer.press('Enter');
-			await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}/);
-			const reply = page.locator('[data-testid="message"][data-role="assistant"]').first();
-			await expect(reply).toContainText('Rail tickets are booked through the internal travel desk', {timeout: 60_000});
-			await expect(page.getByTestId('knowledge-source-chip').first()).toContainText('handbook.md');
-		} finally {
-			await adminContext.close();
-		}
+		const composer = page.locator('textarea').first();
+		await composer.fill('How are rail tickets booked?');
+		await composer.press('Enter');
+		await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}/);
+		const reply = page.locator('[data-testid="message"][data-role="assistant"]').first();
+		await expect(reply).toContainText('Rail tickets are booked through the internal travel desk', {timeout: 60_000});
+		await expect(page.getByTestId('knowledge-source-chip').first()).toContainText('handbook.md');
 	});
 });

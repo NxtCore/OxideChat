@@ -146,7 +146,7 @@ const createKind = ref<'managed' | 'external'>('managed');
 const canAdminManage = computed(() => store.hasPermission(ADMIN_RAG_EDIT));
 const managedScopes = computed(() => Boolean(scopes.value && (scopes.value.personal || scopes.value.teams.length > 0 || scopes.value.installation)));
 const canCreateManaged = computed(() => Boolean(scopes.value?.managed_available) && managedScopes.value);
-const canCreateExternal = computed(() => Boolean(scopes.value?.external));
+const canCreateExternal = computed(() => (scopes.value ? scopes.value.external : canAdminManage.value));
 const isManaged = computed(() => (isNew ? createKind.value === 'managed' : base.value?.mode === 'managed'));
 
 const scopeOptions = computed<KnowledgeScope[]>(() => {

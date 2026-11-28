@@ -18,6 +18,9 @@ pub const IMAGE_UPLOAD_SOURCE: &str = "upload";
 /// The `source` of an image uploaded as an icon, which every signed-in user may see.
 pub const ICON_SOURCE: &str = "icon";
 
+/// The `source` of a document uploaded to a managed knowledge base; its text is stored once the ingest worker extracted it.
+pub const KNOWLEDGE_SOURCE: &str = "knowledge";
+
 /// Most files one user may upload per hour.
 pub const UPLOADS_PER_HOUR: i64 = 60;
 
@@ -179,7 +182,7 @@ impl FileStorage {
 	pub async fn check_rate(connection: &mut PgConnection, user_id: &Uuid) -> Result<(), FileError> {
 		let recent: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE user_id = $1 AND source = ANY($2) AND created_at > NOW() - INTERVAL '1 hour'")
 			.bind(user_id)
-			.bind([CHAT_ATTACHMENT_SOURCE, IMAGE_UPLOAD_SOURCE, ICON_SOURCE])
+			.bind([CHAT_ATTACHMENT_SOURCE, IMAGE_UPLOAD_SOURCE, ICON_SOURCE, KNOWLEDGE_SOURCE])
 			.fetch_one(&mut *connection)
 			.await?;
 		if recent >= UPLOADS_PER_HOUR {
@@ -195,16 +198,46 @@ impl FileStorage {
 	///
 	/// Returns [`FileError::RateLimited`], [`FileError::QuotaExceeded`] or a database error.
 	pub async fn begin_store<'a>(pool: &'a PgPool, user_id: &Uuid, incoming: usize) -> Result<Transaction<'a, Postgres>, FileError> {
-		let mut tx = pool.begin().await?;
-		sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-			.bind(format!("files:{user_id}"))
-			.execute(&mut *tx)
-			.await?;
+		let mut tx = Self::begin_locked(pool, user_id).await?;
 		Self::check_rate(&mut tx, user_id).await?;
 		let storage = Config::get().storage();
 		if storage.quota_mb.is_some() && !storage.allows_upload(Self::used_bytes(&mut *tx, user_id).await?, incoming) {
 			return Err(FileError::QuotaExceeded);
 		}
+		Ok(tx)
+	}
+
+	/// Starts the transaction that replaces a stored file's kept bytes with its extracted text of `text_bytes`,
+	/// refusing text that does not fit the storage quota an admin set.
+	///
+	/// # Errors
+	///
+	/// Returns [`FileError::QuotaExceeded`] or a database error.
+	pub async fn begin_extracted<'a>(pool: &'a PgPool, user_id: &Uuid, file_id: &Uuid, text_bytes: usize) -> Result<Transaction<'a, Postgres>, FileError> {
+		let mut tx = Self::begin_locked(pool, user_id).await?;
+		let storage = Config::get().storage();
+		if storage.quota_mb.is_some() {
+			let own: i64 = sqlx::query_scalar(
+				"SELECT (CASE WHEN data IS NOT NULL OR file_path IS NOT NULL THEN size_bytes ELSE 0 END + COALESCE(octet_length(text), 0))::bigint FROM files WHERE id = $1",
+			)
+			.bind(file_id)
+			.fetch_optional(&mut *tx)
+			.await?
+			.unwrap_or(0);
+			let others = Self::used_bytes(&mut *tx, user_id).await?.saturating_sub(own);
+			if !storage.allows_upload(others, text_bytes) {
+				return Err(FileError::QuotaExceeded);
+			}
+		}
+		Ok(tx)
+	}
+
+	async fn begin_locked<'a>(pool: &'a PgPool, user_id: &Uuid) -> Result<Transaction<'a, Postgres>, FileError> {
+		let mut tx = pool.begin().await?;
+		sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+			.bind(format!("files:{user_id}"))
+			.execute(&mut *tx)
+			.await?;
 		Ok(tx)
 	}
 

@@ -4,7 +4,7 @@ use super::{
 	ChunkConfig, DocumentStatus, ManagedVector, ModelTargets, RagConfig, RagConnection, RagError, TextChunk, VectorStore, check_embedding_allowed, check_search_language, chunk_document, has_headings,
 	embed_batch,
 };
-use crate::types::JobState;
+use crate::types::{FileError, FileStorage, JobState};
 use crate::utils::extract::{self, DocumentKind};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
@@ -24,6 +24,7 @@ const INGEST_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 struct ClaimedDocument {
 	id: Uuid,
 	knowledge_base_id: Uuid,
+	file_id: Uuid,
 	filename: String,
 	mime_type: String,
 	text: Option<String>,
@@ -105,6 +106,7 @@ async fn run_claimed(state: &JobState, doc: &ClaimedDocument) {
 		return;
 	};
 	let _ = mark_failed(&state.db, doc, reason).await;
+	drop_finished_generations(state, &doc.connection_id).await;
 }
 
 fn failure_reason(doc: &ClaimedDocument, outcome: std::thread::Result<Result<Result<(), &'static str>, tokio::time::error::Elapsed>>) -> Option<&'static str> {
@@ -143,8 +145,9 @@ async fn reap_stuck_and_cleanup(pool: &PgPool) -> Result<(), sqlx::Error> {
 	.execute(pool)
 	.await?;
 	sqlx::query(
-		"UPDATE rag_documents SET source_bytes = NULL, updated_at = NOW()
-		 WHERE status = 'failed' AND source_bytes IS NOT NULL AND updated_at < NOW() - INTERVAL '7 days'",
+		"UPDATE files f SET data = NULL
+		 FROM rag_documents d
+		 WHERE d.file_id = f.id AND d.status = 'failed' AND f.data IS NOT NULL AND d.updated_at < NOW() - INTERVAL '7 days'",
 	)
 	.execute(pool)
 	.await?;
@@ -179,7 +182,9 @@ async fn process_deleting(state: &JobState, doc: &DeletingDocument) {
 
 async fn finish_deleting(state: &JobState, doc: &DeletingDocument) -> Result<(), String> {
 	delete_document_vectors(state, doc).await?;
-	remove_deleted_document(&state.db, doc).await.map_err(|error| error.to_string())
+	remove_deleted_document(&state.db, doc).await.map_err(|error| error.to_string())?;
+	drop_finished_generations(state, &doc.connection_id).await;
+	Ok(())
 }
 
 async fn delete_document_vectors(state: &JobState, doc: &DeletingDocument) -> Result<(), String> {
@@ -199,7 +204,11 @@ async fn delete_document_vectors(state: &JobState, doc: &DeletingDocument) -> Re
 
 async fn remove_deleted_document(pool: &PgPool, doc: &DeletingDocument) -> Result<(), sqlx::Error> {
 	let mut tx = pool.begin().await?;
-	sqlx::query("DELETE FROM rag_documents WHERE id = $1").bind(doc.id).execute(&mut *tx).await?;
+	let file_id: Option<Uuid> = sqlx::query_scalar("DELETE FROM rag_documents WHERE id = $1 RETURNING file_id")
+		.bind(doc.id)
+		.fetch_optional(&mut *tx)
+		.await?;
+	sqlx::query("DELETE FROM files WHERE id = $1").bind(file_id).execute(&mut *tx).await?;
 	sqlx::query(
 		"DELETE FROM knowledge_bases kb
 		 WHERE kb.id = $1 AND kb.deleted_at IS NOT NULL
@@ -214,9 +223,10 @@ async fn remove_deleted_document(pool: &PgPool, doc: &DeletingDocument) -> Resul
 async fn claim_pending(pool: &PgPool) -> Result<Option<ClaimedDocument>, sqlx::Error> {
 	let mut tx = pool.begin().await?;
 	let mut row: Option<ClaimedDocument> = sqlx::query_as(
-		"SELECT d.id, d.knowledge_base_id, d.filename, d.mime_type, d.text, d.source_bytes, d.index_generation, d.locked_at,
-		        d.uploaded_by, d.reindex_by, kb.connection_id
+		"SELECT d.id, d.knowledge_base_id, d.file_id, f.filename, f.mime_type, f.text, f.data AS source_bytes, d.index_generation, d.locked_at,
+		        f.user_id AS uploaded_by, d.reindex_by, kb.connection_id
 		 FROM rag_documents d
+		 JOIN files f ON f.id = d.file_id
 		 JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id
 		 WHERE d.status = 'pending' AND kb.deleted_at IS NULL
 		 ORDER BY d.created_at ASC, d.id ASC
@@ -291,12 +301,12 @@ async fn ingest_document(state: &JobState, doc: &ClaimedDocument) -> Result<(), 
 	} else {
 		index_fresh_document(state, doc, &target).await?;
 	}
-	cleanup_old_tables(state, &target.connection.id, &target.store).await;
+	drop_finished_generations(state, &target.connection.id).await;
 	Ok(())
 }
 
 async fn index_fresh_document(state: &JobState, doc: &ClaimedDocument, target: &IngestTarget<'_>) -> Result<(), &'static str> {
-	let text = extract_or_reuse_text(&state.db, doc).await?;
+	let text = extract_or_reuse_text(state, doc).await?;
 	let config = ChunkConfig {
 		headings: has_headings(&doc.filename, &doc.mime_type),
 		pages: doc.mime_type == DocumentKind::Pdf.mime_type(),
@@ -367,28 +377,45 @@ async fn write_vectors(pool: &PgPool, target: &WrittenVectors<'_>, rows: Vec<Man
 		}
 		Some(_) => {}
 	}
-	finalize_ready(pool, target.doc, target.chunk_count, target.token_count, target.connection.index_generation)
-		.await
-		.map_err(|_| "store_failed")
+	finalize_ready(pool, target).await.map_err(|_| "store_failed")
 }
 
-async fn extract_or_reuse_text(pool: &PgPool, doc: &ClaimedDocument) -> Result<String, &'static str> {
-	if let Some(bytes) = &doc.source_bytes {
-		let kind = DocumentKind::from_mime(&doc.mime_type).ok_or("extract_failed")?;
-		let text = extract::extract(kind, bytes).await.map_err(|error| error.reason())?;
-		let pages = if kind == DocumentKind::Pdf { extract::page_count(&text) } else { None };
-		sqlx::query("UPDATE rag_documents SET text = $2, page_count = $3, source_bytes = NULL, updated_at = NOW() WHERE id = $1 AND locked_at = $4")
-			.bind(doc.id)
-			.bind(&text)
-			.bind(pages)
-			.bind(doc.locked_at)
-			.execute(pool)
-			.await
-			.map_err(|_| "store_failed")?;
-		Ok(text)
-	} else {
-		doc.text.clone().filter(|text| !text.trim().is_empty()).ok_or("empty")
+async fn extract_or_reuse_text(state: &JobState, doc: &ClaimedDocument) -> Result<String, &'static str> {
+	let Some(bytes) = &doc.source_bytes else {
+		return doc.text.clone().filter(|text| !text.trim().is_empty()).ok_or("empty");
+	};
+	let kind = DocumentKind::from_mime(&doc.mime_type).ok_or("extract_failed")?;
+	let text = extract::extract(kind, bytes).await.map_err(|error| error.reason())?;
+	let pages = if kind == DocumentKind::Pdf { extract::page_count(&text) } else { None };
+	store_text(state, doc, &text, pages).await.map_err(|error| match error {
+		FileError::QuotaExceeded => "quota_exceeded",
+		_ => "store_failed",
+	})?;
+	Ok(text)
+}
+
+async fn store_text(state: &JobState, doc: &ClaimedDocument, text: &str, pages: Option<i32>) -> Result<(), FileError> {
+	let mut tx = match &doc.uploaded_by {
+		Some(user_id) => FileStorage::begin_extracted(&state.db, user_id, &doc.file_id, text.len()).await?,
+		None => state.db.begin().await?,
+	};
+	let claimed = sqlx::query("UPDATE rag_documents SET page_count = $2, updated_at = NOW() WHERE id = $1 AND locked_at = $3")
+		.bind(doc.id)
+		.bind(pages)
+		.bind(doc.locked_at)
+		.execute(&mut *tx)
+		.await?;
+	if claimed.rows_affected() == 0 {
+		return Err(FileError::Storage("claim lost".to_owned()));
 	}
+	sqlx::query("UPDATE files SET text = $2, token_count = $3, data = NULL WHERE id = $1")
+		.bind(doc.file_id)
+		.bind(text)
+		.bind(crate::types::estimate_tokens(text))
+		.execute(&mut *tx)
+		.await?;
+	tx.commit().await?;
+	Ok(())
 }
 
 async fn load_existing_chunks(pool: &PgPool, document_id: &Uuid) -> Result<Vec<ExistingChunk>, sqlx::Error> {
@@ -491,17 +518,17 @@ async fn store_chunks(pool: &PgPool, doc: &ClaimedDocument, chunks: &[TextChunk]
 	Ok(Some((ids, access)))
 }
 
-async fn finalize_ready(pool: &PgPool, doc: &ClaimedDocument, chunk_count: i32, token_count: i32, generation: i32) -> Result<(), sqlx::Error> {
+async fn finalize_ready(pool: &PgPool, written: &WrittenVectors<'_>) -> Result<(), sqlx::Error> {
 	sqlx::query(
 		"UPDATE rag_documents
 		 SET status = 'ready', chunk_count = $2, token_count = $3, index_generation = $4, reindex_by = NULL, locked_at = NULL, error = NULL, updated_at = NOW()
 		 WHERE id = $1 AND status = 'processing' AND locked_at = $5",
 	)
-	.bind(doc.id)
-	.bind(chunk_count)
-	.bind(token_count)
-	.bind(generation)
-	.bind(doc.locked_at)
+	.bind(written.doc.id)
+	.bind(written.chunk_count)
+	.bind(written.token_count)
+	.bind(written.connection.index_generation)
+	.bind(written.doc.locked_at)
 	.execute(pool)
 	.await?;
 	Ok(())
@@ -520,11 +547,18 @@ async fn mark_failed(pool: &PgPool, doc: &ClaimedDocument, reason: &'static str)
 	Ok(())
 }
 
-async fn cleanup_old_tables(state: &JobState, connection_id: &Uuid, store: &VectorStore<'_>) {
+async fn drop_finished_generations(state: &JobState, connection_id: &Uuid) {
 	let Ok(Some(connection)) = RagConnection::find(&state.db, connection_id).await else {
 		return;
 	};
-	if matches!(connection.is_reindexing(&state.db).await, Ok(false)) {
+	if !matches!(connection.is_reindexing(&state.db).await, Ok(false)) {
+		return;
+	}
+	let Ok(config) = RagConfig::get(&state.db).await else {
+		return;
+	};
+	let env_url = config.env_url_for(&connection);
+	if let Ok(store) = VectorStore::connect(&connection, &state.db, env_url.as_deref()).await {
 		let _ = store.drop_old_managed_tables(&connection.id, connection.index_generation).await;
 	}
 }

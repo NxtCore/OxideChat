@@ -360,7 +360,7 @@ CREATE TABLE IF NOT EXISTS files (
     text TEXT,  -- Extracted text of a document, or the caption of an image
     token_count BIGINT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CHECK (kind <> 'document' OR (filename IS NOT NULL AND text IS NOT NULL AND token_count IS NOT NULL))
+    CHECK (kind <> 'document' OR (filename IS NOT NULL AND ((text IS NOT NULL AND token_count IS NOT NULL) OR source = 'knowledge')))
 );
 
 CREATE INDEX IF NOT EXISTS idx_files_user_id ON files(user_id);
@@ -1028,8 +1028,6 @@ CREATE TABLE IF NOT EXISTS rag_config (
     default_connection_id UUID REFERENCES rag_connections(id) ON DELETE SET NULL,
     chunk_size INTEGER NOT NULL DEFAULT 400 CHECK (chunk_size BETWEEN 100 AND 2000),
     chunk_overlap_percent INTEGER NOT NULL DEFAULT 15 CHECK (chunk_overlap_percent BETWEEN 0 AND 50),
-    max_uploads_per_hour INTEGER NOT NULL DEFAULT 60 CHECK (max_uploads_per_hour BETWEEN 1 AND 10000),
-    storage_quota_mb INTEGER CHECK (storage_quota_mb IS NULL OR storage_quota_mb >= 1),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -1068,16 +1066,12 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_bases_owner ON knowledge_bases(owner_id
 CREATE INDEX IF NOT EXISTS idx_knowledge_bases_team ON knowledge_bases(team_id) WHERE team_id IS NOT NULL;
 
 -- Uploaded documents of managed knowledge bases. Deleting a knowledge base or user marks documents 'deleting'
--- so the ingest worker removes their vectors from the vector store before removing the rows.
+-- so the ingest worker removes their vectors from the vector store before removing the rows. The file itself (name, original
+-- bytes until they are extracted or a failed upload expires, extracted text) is a files row with source 'knowledge'.
 CREATE TABLE IF NOT EXISTS rag_documents (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     knowledge_base_id UUID NOT NULL REFERENCES knowledge_bases(id) ON DELETE RESTRICT,
-    filename TEXT NOT NULL CHECK (char_length(btrim(filename)) BETWEEN 1 AND 255),
-    mime_type TEXT NOT NULL,
-    size_bytes BIGINT NOT NULL CHECK (size_bytes >= 0),
-    sha256 TEXT NOT NULL,
-    text TEXT,
-    source_bytes BYTEA,
+    file_id UUID NOT NULL UNIQUE REFERENCES files(id) ON DELETE RESTRICT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'ready', 'failed', 'deleting')),
     error TEXT,
     locked_at TIMESTAMPTZ,
@@ -1085,7 +1079,6 @@ CREATE TABLE IF NOT EXISTS rag_documents (
     chunk_count INTEGER NOT NULL DEFAULT 0,
     token_count INTEGER NOT NULL DEFAULT 0,
     index_generation INTEGER NOT NULL DEFAULT 0,
-    uploaded_by UUID REFERENCES users(id) ON DELETE SET NULL,
     reindex_by UUID REFERENCES users(id) ON DELETE SET NULL,
     access TEXT[],
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -1094,8 +1087,6 @@ CREATE TABLE IF NOT EXISTS rag_documents (
 
 CREATE INDEX IF NOT EXISTS idx_rag_documents_kb ON rag_documents(knowledge_base_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_rag_documents_work ON rag_documents(status, locked_at) WHERE status IN ('pending', 'processing', 'deleting');
-CREATE INDEX IF NOT EXISTS idx_rag_documents_uploader ON rag_documents(uploaded_by, created_at DESC) WHERE uploaded_by IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_rag_documents_failed_bytes ON rag_documents(updated_at) WHERE source_bytes IS NOT NULL AND status = 'failed';
 
 -- Text chunks of managed documents, with full-text search index and per-document access copied from rag_documents.
 CREATE TABLE IF NOT EXISTS rag_chunks (
@@ -5596,6 +5587,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'rag.error.store_failed', 'Der Vektorspeicher konnte nicht gelesen werden. Teste die Verbindung unter Wissen einrichten.'),
     ('en', 'rag.error.connection_in_use', 'Knowledge bases still use this connection. Delete them first.'),
     ('de', 'rag.error.connection_in_use', 'Wissensdatenbanken nutzen diese Verbindung noch. Lösche sie zuerst.'),
+    ('en', 'rag.error.connection_has_documents', 'Documents are stored on this connection, so its address cannot change. Delete the documents first or add a new connection.'),
+    ('de', 'rag.error.connection_has_documents', 'Auf dieser Verbindung sind Dokumente gespeichert, daher kann ihre Adresse nicht geändert werden. Lösche zuerst die Dokumente oder lege eine neue Verbindung an.'),
     ('en', 'rag.error.invalid_assignment', 'Knowledge bases can be shared with users, teams, roles or everyone, and everyone only as viewers.'),
     ('de', 'rag.error.invalid_assignment', 'Wissensdatenbanken lassen sich mit Nutzern, Teams, Rollen oder allen teilen, mit allen nur als Betrachter.'),
     ('en', 'rag.error.invalid_query', 'Enter a query of at most 2000 characters.'),
@@ -5778,8 +5771,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'rag.error.invalid_language', 'Wähle eine unterstützte Suchsprache.'),
     ('en', 'rag.error.invalid_chunking', 'Chunk size must be 100 to 2000 tokens and overlap 0 to 50 percent.'),
     ('de', 'rag.error.invalid_chunking', 'Die Chunk-Größe muss 100 bis 2000 Tokens und die Überlappung 0 bis 50 Prozent betragen.'),
-    ('en', 'rag.error.invalid_quotas', 'Uploads per hour must be 1 to 10000 and storage quota at least 1 MB.'),
-    ('de', 'rag.error.invalid_quotas', 'Uploads pro Stunde müssen zwischen 1 und 10000 liegen und das Speicherkontingent mindestens 1 MB betragen.'),
     ('en', 'rag.error.unsupported_file', 'This file type is not supported. Upload text, Markdown, HTML, CSV, JSON, code or PDF files.'),
     ('de', 'rag.error.unsupported_file', 'Dieser Dateityp wird nicht unterstützt. Lade Text-, Markdown-, HTML-, CSV-, JSON-, Code- oder PDF-Dateien hoch.'),
     ('en', 'rag.error.file_too_large', 'Files may be at most 25 MB.'),
@@ -5788,8 +5779,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'rag.error.empty_file', 'Die Datei ist leer oder enthält keinen lesbaren Text.'),
     ('en', 'rag.error.rate_limited', 'Upload limit reached for this hour. Try again later.'),
     ('de', 'rag.error.rate_limited', 'Upload-Limit für diese Stunde erreicht. Bitte später erneut versuchen.'),
-    ('en', 'rag.error.storage_quota_exceeded', 'Your knowledge storage quota is full. Delete old documents or ask an administrator to raise the quota.'),
-    ('de', 'rag.error.storage_quota_exceeded', 'Dein Speicherkontingent für Wissen ist voll. Lösche alte Dokumente oder bitte einen Administrator um mehr Speicher.'),
+    ('en', 'rag.error.storage_quota_exceeded', 'Your storage quota is full. Delete old files or documents, or ask an administrator to raise the quota.'),
+    ('de', 'rag.error.storage_quota_exceeded', 'Dein Speicherkontingent ist voll. Lösche alte Dateien oder Dokumente oder bitte einen Administrator um mehr Speicher.'),
+    ('en', 'rag.doc_error.quota_exceeded', 'The extracted text does not fit your storage quota. Free up space, then retry.'),
+    ('de', 'rag.doc_error.quota_exceeded', 'Der extrahierte Text passt nicht in dein Speicherkontingent. Gib Speicher frei und versuche es erneut.'),
     ('en', 'rag.error.invalid_filename', 'The filename must be 1 to 255 characters.'),
     ('de', 'rag.error.invalid_filename', 'Der Dateiname muss 1 bis 255 Zeichen lang sein.'),
     ('en', 'rag.error.cannot_retry', 'Only failed documents whose content is still stored can be retried.'),
@@ -5818,8 +5811,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'rag.doc_error.store_failed', 'Vektoren konnten nicht in die Speicherverbindung geschrieben werden.'),
     ('en', 'rag.doc_error.connection_not_ready', 'The storage connection has no embedding model configured.'),
     ('de', 'rag.doc_error.connection_not_ready', 'Für die Speicherverbindung ist kein Embedding-Modell eingerichtet.'),
-    ('en', 'settings.knowledge_setup.chunking_title', 'Chunking and upload limits'),
-    ('de', 'settings.knowledge_setup.chunking_title', 'Chunking und Upload-Grenzen'),
+    ('en', 'settings.knowledge_setup.chunking_title', 'Chunking'),
+    ('de', 'settings.knowledge_setup.chunking_title', 'Chunking'),
     ('en', 'settings.knowledge_setup.chunk_size', 'Chunk size (tokens)'),
     ('de', 'settings.knowledge_setup.chunk_size', 'Chunk-Größe (Tokens)'),
     ('en', 'settings.knowledge_setup.chunk_size_hint', 'Target size of each indexed passage (100 to 2000 tokens).'),
@@ -5828,12 +5821,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.knowledge_setup.chunk_overlap', 'Chunk-Überlappung (%)'),
     ('en', 'settings.knowledge_setup.chunk_overlap_hint', 'Overlap between neighboring passages (0 to 50%).'),
     ('de', 'settings.knowledge_setup.chunk_overlap_hint', 'Überlappung zwischen benachbarten Abschnitten (0 bis 50 %).'),
-    ('en', 'settings.knowledge_setup.max_uploads_per_hour', 'Uploads per user per hour'),
-    ('de', 'settings.knowledge_setup.max_uploads_per_hour', 'Uploads pro Person pro Stunde'),
-    ('en', 'settings.knowledge_setup.storage_quota_mb', 'Knowledge storage per user (MB)'),
-    ('de', 'settings.knowledge_setup.storage_quota_mb', 'Wissensspeicher pro Person (MB)'),
-    ('en', 'settings.knowledge_setup.storage_quota_hint', 'Leave empty for unlimited storage.'),
-    ('de', 'settings.knowledge_setup.storage_quota_hint', 'Leer lassen für unbegrenzten Speicher.'),
     ('en', 'settings.knowledge_setup.connections.reindexing', 'Re-indexing ({done}/{total})'),
     ('de', 'settings.knowledge_setup.connections.reindexing', 'Neuindexierung ({done}/{total})'),
     ('en', 'settings.knowledge_setup.connections.reindex_confirm_title', 'Re-index stored knowledge?'),
@@ -5884,6 +5871,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'knowledge.documents.drop_title', 'Dateien hier ablegen oder zum Hochladen klicken'),
     ('en', 'knowledge.documents.drop_hint', 'Supports TXT, MD, HTML, CSV, JSON, code and PDF up to 25 MB.'),
     ('de', 'knowledge.documents.drop_hint', 'Unterstützt TXT, MD, HTML, CSV, JSON, Code und PDF bis 25 MB.'),
+    ('en', 'knowledge.documents.browse', 'Choose files'),
+    ('de', 'knowledge.documents.browse', 'Dateien auswählen'),
     ('en', 'knowledge.documents.uploading', 'Uploading…'),
     ('de', 'knowledge.documents.uploading', 'Wird hochgeladen…'),
     ('en', 'knowledge.documents.empty', 'No documents uploaded yet.'),

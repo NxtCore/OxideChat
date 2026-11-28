@@ -1,18 +1,27 @@
-//! Uploaded documents of managed knowledge bases, per-user upload quotas and per-document "Limit access" labels.
+//! Uploaded documents of managed knowledge bases, stored as `files` rows under the shared upload limits, and per-document "Limit access" labels.
 
 use super::{
-	DocumentStatus, KnowledgeActor, KnowledgeBase, ModelTargets, RagConfig, RagConnection, RagDocumentResponse, RagDocumentTextResponse, RagError, VectorStore, check_embedding_allowed, sha256_hex,
+	DocumentStatus, KnowledgeActor, KnowledgeBase, ModelTargets, RagConfig, RagConnection, RagDocumentResponse, RagDocumentTextResponse, RagError, VectorStore, check_embedding_allowed,
 };
 use crate::logging::AuditLog;
-use crate::types::{AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, JobState, ReplaceAssignmentsRequest};
+use crate::types::files::KNOWLEDGE_SOURCE;
+use crate::types::{AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, FileStorage, JobState, ReplaceAssignmentsRequest};
 use crate::utils::extract::{DocumentKind, MAX_UPLOAD_BYTES};
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 const AUDIT_TARGET: &str = "rag_document";
 
-/// A stored row of `rag_documents` without its `source_bytes` or `text` payloads.
+macro_rules! document_columns {
+	() => {
+		"d.id, d.knowledge_base_id, f.filename, f.mime_type, f.size_bytes, d.status, d.error, d.page_count, d.chunk_count, d.token_count, d.access,
+		 (d.status = 'failed' AND (f.data IS NOT NULL OR f.text IS NOT NULL)) AS can_retry,
+		 d.created_at, d.updated_at"
+	};
+}
+
+/// A stored row of `rag_documents` with the name, type and size of its `files` row, without the file's bytes or text.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RagDocument {
 	pub id: Uuid,
@@ -66,11 +75,9 @@ impl RagDocument {
 	///
 	/// # Errors
 	///
-	/// Returns `NotManaged` or a database error.
+	/// Returns `NotManaged`, `Forbidden` for a base the actor may neither search nor edit, or a database error.
 	pub async fn visible_to(pool: &PgPool, actor: &KnowledgeActor, base: &KnowledgeBase) -> Result<Vec<Self>, RagError> {
-		if !base.is_managed() {
-			return Err(RagError::NotManaged);
-		}
+		check_readable(actor, base)?;
 		let labels = if actor.can_edit(base) { None } else { Some(user_identity_labels(pool, &actor.user_id).await?) };
 		Ok(Self::list(pool, &base.id, labels.as_deref()).await?)
 	}
@@ -81,14 +88,13 @@ impl RagDocument {
 	///
 	/// Returns a database error when the query fails.
 	pub async fn list(pool: &PgPool, knowledge_base_id: &Uuid, labels: Option<&[String]>) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Self>(
-			"SELECT id, knowledge_base_id, filename, mime_type, size_bytes, status, error, page_count, chunk_count, token_count, access,
-			        (status = 'failed' AND (source_bytes IS NOT NULL OR text IS NOT NULL)) AS can_retry,
-			        created_at, updated_at
-			 FROM rag_documents
-			 WHERE knowledge_base_id = $1 AND status <> 'deleting' AND ($2::text[] IS NULL OR access IS NULL OR access && $2)
-			 ORDER BY created_at DESC, id DESC",
-		)
+		sqlx::query_as::<_, Self>(concat!(
+			"SELECT ",
+			document_columns!(),
+			" FROM rag_documents d JOIN files f ON f.id = d.file_id
+			 WHERE d.knowledge_base_id = $1 AND d.status <> 'deleting' AND ($2::text[] IS NULL OR d.access IS NULL OR d.access && $2)
+			 ORDER BY d.created_at DESC, d.id DESC"
+		))
 		.bind(knowledge_base_id)
 		.bind(labels)
 		.fetch_all(pool)
@@ -99,15 +105,13 @@ impl RagDocument {
 	///
 	/// # Errors
 	///
-	/// Returns `NotManaged`, `NotFound` for a missing document or one the actor's labels do not grant, or a database error.
+	/// Returns `NotManaged`, `Forbidden` like [`Self::visible_to`], `NotFound` for a missing document or one the actor's labels do not grant, or a database error.
 	pub async fn text(pool: &PgPool, actor: &KnowledgeActor, base: &KnowledgeBase, document_id: &Uuid) -> Result<RagDocumentTextResponse, RagError> {
-		if !base.is_managed() {
-			return Err(RagError::NotManaged);
-		}
+		check_readable(actor, base)?;
 		let labels = if actor.can_edit(base) { None } else { Some(user_identity_labels(pool, &actor.user_id).await?) };
 		sqlx::query_as::<_, RagDocumentTextResponse>(
-			"SELECT filename, text FROM rag_documents
-			 WHERE knowledge_base_id = $1 AND id = $2 AND status <> 'deleting' AND ($3::text[] IS NULL OR access IS NULL OR access && $3)",
+			"SELECT f.filename, f.text FROM rag_documents d JOIN files f ON f.id = d.file_id
+			 WHERE d.knowledge_base_id = $1 AND d.id = $2 AND d.status <> 'deleting' AND ($3::text[] IS NULL OR d.access IS NULL OR d.access && $3)",
 		)
 		.bind(base.id)
 		.bind(document_id)
@@ -123,20 +127,18 @@ impl RagDocument {
 	///
 	/// Returns a database error when the query fails.
 	pub async fn find(pool: &PgPool, knowledge_base_id: &Uuid, document_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Self>(
-			"SELECT id, knowledge_base_id, filename, mime_type, size_bytes, status, error, page_count, chunk_count, token_count, access,
-			        (status = 'failed' AND (source_bytes IS NOT NULL OR text IS NOT NULL)) AS can_retry,
-			        created_at, updated_at
-			 FROM rag_documents
-			 WHERE knowledge_base_id = $1 AND id = $2",
-		)
+		sqlx::query_as::<_, Self>(concat!(
+			"SELECT ",
+			document_columns!(),
+			" FROM rag_documents d JOIN files f ON f.id = d.file_id WHERE d.knowledge_base_id = $1 AND d.id = $2"
+		))
 		.bind(knowledge_base_id)
 		.bind(document_id)
 		.fetch_optional(pool)
 		.await
 	}
 
-	/// Stores raw uploaded bytes for background extraction, chunking and embedding after checking type, size, quotas and model access.
+	/// Stores the uploaded file for background extraction, chunking and embedding after checking type, size, the shared upload limits and model access.
 	///
 	/// # Errors
 	///
@@ -163,15 +165,9 @@ impl RagDocument {
 		}
 		let targets = ModelTargets::load(&state.db, &[base.id]).await?.remove(&base.id).unwrap_or_default();
 		check_embedding_allowed(&state.db, &targets, &embedding.model_id).await?;
-		let config = RagConfig::get(&state.db).await?;
 
-		let hash = sha256_hex(bytes);
 		let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
-		let mut tx = state.db.begin().await?;
-		sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-			.bind(format!("rag_documents:{}", actor.user_id))
-			.execute(&mut *tx)
-			.await?;
+		let mut tx = FileStorage::begin_store(&state.db, &actor.user_id, bytes.len()).await?;
 		let live: Option<Uuid> = sqlx::query_scalar("SELECT id FROM knowledge_bases WHERE id = $1 AND deleted_at IS NULL FOR SHARE")
 			.bind(base.id)
 			.fetch_optional(&mut *tx)
@@ -179,21 +175,25 @@ impl RagDocument {
 		if live.is_none() {
 			return Err(RagError::NotFound);
 		}
-		check_quotas(&mut tx, &config, &actor.user_id, bytes.len()).await?;
-		let doc = sqlx::query_as::<_, Self>(
-			"INSERT INTO rag_documents (knowledge_base_id, filename, mime_type, size_bytes, sha256, source_bytes, index_generation, uploaded_by)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-			 RETURNING id, knowledge_base_id, filename, mime_type, size_bytes, status, error, page_count, chunk_count, token_count, access,
-			           FALSE AS can_retry, created_at, updated_at",
+		let file_id: Uuid = sqlx::query_scalar(
+			"INSERT INTO files (user_id, kind, source, filename, mime_type, size_bytes, data) VALUES ($1, 'document', $2, $3, $4, $5, $6) RETURNING id",
 		)
-		.bind(base.id)
+		.bind(actor.user_id)
+		.bind(KNOWLEDGE_SOURCE)
 		.bind(filename)
 		.bind(kind.mime_type())
 		.bind(size)
-		.bind(&hash)
 		.bind(bytes)
+		.fetch_one(&mut *tx)
+		.await?;
+		let doc = sqlx::query_as::<_, Self>(concat!(
+			"WITH d AS (INSERT INTO rag_documents (knowledge_base_id, file_id, index_generation) VALUES ($1, $2, $3) RETURNING *) SELECT ",
+			document_columns!(),
+			" FROM d JOIN files f ON f.id = d.file_id"
+		))
+		.bind(base.id)
+		.bind(file_id)
 		.bind(connection.index_generation)
-		.bind(actor.user_id)
 		.fetch_one(&mut *tx)
 		.await?;
 		AuditLog::write(
@@ -226,9 +226,9 @@ impl RagDocument {
 		}
 		let mut tx = state.db.begin().await?;
 		let filename: Option<String> = sqlx::query_scalar(
-			"UPDATE rag_documents SET status = 'deleting', source_bytes = NULL, locked_at = NULL, updated_at = NOW()
+			"UPDATE rag_documents SET status = 'deleting', locked_at = NULL, updated_at = NOW()
 			 WHERE id = $1 AND knowledge_base_id = $2
-			 RETURNING filename",
+			 RETURNING (SELECT filename FROM files WHERE id = rag_documents.file_id)",
 		)
 		.bind(document_id)
 		.bind(base.id)
@@ -253,7 +253,7 @@ impl RagDocument {
 		Ok(())
 	}
 
-	/// Re-queues a failed document whose source bytes or extracted text are still stored.
+	/// Re-queues a failed document whose original bytes or extracted text are still stored.
 	///
 	/// # Errors
 	///
@@ -269,19 +269,20 @@ impl RagDocument {
 		if !existing.can_retry {
 			return Err(RagError::CannotRetry);
 		}
-		let updated = sqlx::query_as::<_, Self>(
-			"UPDATE rag_documents SET status = 'pending', error = NULL, locked_at = NULL, updated_at = NOW()
-			 WHERE id = $1 AND knowledge_base_id = $2 AND status = 'failed' AND (source_bytes IS NOT NULL OR text IS NOT NULL)
-			 RETURNING id, knowledge_base_id, filename, mime_type, size_bytes, status, error, page_count, chunk_count, token_count, access,
-			           FALSE AS can_retry, created_at, updated_at",
+		let updated = sqlx::query(
+			"UPDATE rag_documents d SET status = 'pending', error = NULL, locked_at = NULL, updated_at = NOW()
+			 FROM files f
+			 WHERE d.id = $1 AND d.knowledge_base_id = $2 AND d.status = 'failed' AND f.id = d.file_id AND (f.data IS NOT NULL OR f.text IS NOT NULL)",
 		)
 		.bind(document_id)
 		.bind(base.id)
-		.fetch_optional(&mut *state.db.acquire().await?)
-		.await?
-		.ok_or(RagError::CannotRetry)?;
+		.execute(&state.db)
+		.await?;
+		if updated.rows_affected() == 0 {
+			return Err(RagError::CannotRetry);
+		}
 		state.rag_ingest_notify.notify_one();
-		Ok(updated)
+		Self::find(&state.db, &base.id, document_id).await?.ok_or(RagError::NotFound)
 	}
 
 	/// Per-document "Limit access" targets in the shared assignment shape; empty means inheriting the knowledge base.
@@ -347,7 +348,7 @@ impl RagDocument {
 		let filename: Option<String> = sqlx::query_scalar(
 			"UPDATE rag_documents SET access = $3, updated_at = NOW()
 			 WHERE id = $1 AND knowledge_base_id = $2 AND status <> 'deleting'
-			 RETURNING filename",
+			 RETURNING (SELECT filename FROM files WHERE id = rag_documents.file_id)",
 		)
 		.bind(document_id)
 		.bind(base.id)
@@ -415,27 +416,12 @@ fn sanitize_filename(raw: &str) -> Result<&str, RagError> {
 	Ok(name)
 }
 
-async fn check_quotas(tx: &mut PgConnection, config: &RagConfig, user_id: &Uuid, upload_bytes: usize) -> Result<(), RagError> {
-	let recent: i64 =
-		sqlx::query_scalar("SELECT COUNT(*)::bigint FROM audit_logs WHERE actor_id = $1 AND event = 'rag_document_uploaded' AND created_at > NOW() - INTERVAL '1 hour'")
-			.bind(user_id)
-			.fetch_one(&mut *tx)
-			.await?;
-	if recent >= i64::from(config.max_uploads_per_hour) {
-		return Err(RagError::RateLimited);
+fn check_readable(actor: &KnowledgeActor, base: &KnowledgeBase) -> Result<(), RagError> {
+	if !base.is_managed() {
+		return Err(RagError::NotManaged);
 	}
-	if let Some(quota_mb) = config.storage_quota_mb {
-		let quota_bytes = i64::from(quota_mb).saturating_mul(1024 * 1024);
-		let used: i64 = sqlx::query_scalar(
-			"SELECT COALESCE(SUM(GREATEST(COALESCE(octet_length(text), 0), COALESCE(octet_length(source_bytes), 0))), 0)::bigint
-			 FROM rag_documents WHERE uploaded_by = $1 AND status <> 'deleting'",
-		)
-		.bind(user_id)
-		.fetch_one(&mut *tx)
-		.await?;
-		if used.saturating_add(i64::try_from(upload_bytes).unwrap_or(i64::MAX)) > quota_bytes {
-			return Err(RagError::StorageQuotaExceeded);
-		}
+	if !actor.can_search(base) && !actor.can_edit(base) {
+		return Err(RagError::Forbidden);
 	}
 	Ok(())
 }
