@@ -71,6 +71,13 @@ test.describe('OpenAI gateway: non-chat models', () => {
 					cost: (MEDIA_USAGE.decisionTokens * 5) / 1e6,
 				},
 				{
+					path: '/systemone',
+					type: 'gateway.systemone',
+					send: () => call(page.request, '/systemone', {data: {model: ids['mock-decide'], state: 'Is rust a metal oxide?', questions: {oxide: {type: 'noul', instructions: 'Answer yes or no.'}}}}),
+					cost: (MEDIA_USAGE.decisionTokens * 5) / 1e6,
+					check: async response => expect((await response.json()).answers.oxide).toMatchObject({type: 'noul', noul: 0.9}),
+				},
+				{
 					path: '/images/generations',
 					type: 'gateway.image_generations',
 					send: () => call(page.request, '/images/generations', {data: {model: ids['mock-image'], prompt: 'a rusty gear'}}),

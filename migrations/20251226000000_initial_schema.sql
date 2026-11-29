@@ -149,7 +149,8 @@ DO $$ BEGIN
         'GOOGLE',
         'CUSTOM',
         'CORTECS',
-        'MISTRAL'
+        'MISTRAL',
+        'SYSTEM_ONE'
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
@@ -1984,6 +1985,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.openrouter_description', 'Greift auf eine Vielzahl von Modellen über OpenRouter zu'),
     ('de', 'settings.providers.cortecs_description', 'Europäische Inferenz für offene Modelle über Cortecs'),
     ('de', 'settings.providers.mistral_description', 'Greift auf Mistral Large, Codestral und andere Mistral-Modelle zu'),
+    ('de', 'settings.providers.system_one_description', 'Entscheidungsmodelle über einen System-One-Server wie TypeSafe oder einen eigenen'),
     ('de', 'settings.providers.save_error', 'Fehler beim Speichern der Anbieterkonfiguration'),
     ('de', 'settings.providers.save_success', 'Anbieterkonfiguration erfolgreich gespeichert'),
     ('de', 'settings.providers.syncing_provider', 'Synchronisiere Modelle'),
@@ -2902,6 +2904,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.openrouter_description', 'Access a wide variety of models through OpenRouter'),
     ('en', 'settings.providers.cortecs_description', 'European inference for open models through Cortecs'),
     ('en', 'settings.providers.mistral_description', 'Access Mistral Large, Codestral and other Mistral models'),
+    ('en', 'settings.providers.system_one_description', 'Decision models from a System One server such as TypeSafe or your own'),
     ('en', 'settings.providers.save_error', 'Failed to save provider configuration'),
     ('en', 'settings.providers.save_success', 'Provider configuration saved successfully'),
     ('en', 'settings.providers.syncing_provider', 'Syncing models'),

@@ -1,4 +1,4 @@
-//! Non-chat gateway inference: embeddings, rerank, decisions, images and audio.
+//! Non-chat gateway inference: embeddings, rerank, decisions (OpenAI and System One), images and audio.
 
 use super::{AdmittedInference, admit_inference, error_response, run_skin, translation};
 use crate::types::{GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaKind};

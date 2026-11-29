@@ -1200,6 +1200,7 @@ mod http {
 			("/openai/v1/embeddings", json_request(&json!({"model": "absent/model", "input": "hello"}))),
 			("/openai/v1/rerank", json_request(&json!({"model": "absent/model", "query": "q", "documents": ["a"]}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
+			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
 			("/openai/v1/audio/speech", json_request(&json!({"model": "absent/model", "input": "hi", "voice": "alloy"}))),
 			("/openai/v1/audio/transcriptions", audio_form("absent/model", 16)),
@@ -1218,6 +1219,7 @@ mod http {
 				"gateway.image_generations Some(404) absent/model",
 				"gateway.rerank Some(404) absent/model",
 				"gateway.speech Some(404) absent/model",
+				"gateway.systemone Some(404) absent/model",
 				"gateway.transcriptions Some(404) absent/model",
 				"gateway.translations Some(404) absent/model",
 			]

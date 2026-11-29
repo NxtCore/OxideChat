@@ -92,6 +92,7 @@ impl GatewayRoute {
 	pub const EMBEDDINGS: Self = Self::inference("/embeddings", "gateway.embeddings");
 	pub const RERANK: Self = Self::inference("/rerank", "gateway.rerank");
 	pub const DECISIONS: Self = Self::inference("/decisions", "gateway.decisions");
+	pub const SYSTEMONE: Self = Self::inference("/systemone", "gateway.systemone");
 	pub const IMAGE_GENERATIONS: Self = Self::inference("/images/generations", "gateway.image_generations");
 	pub const IMAGE_EDITS: Self = Self::inference("/images/edits", "gateway.image_edits");
 	pub const TRANSCRIPTIONS: Self = Self::inference("/audio/transcriptions", "gateway.transcriptions");
@@ -99,12 +100,13 @@ impl GatewayRoute {
 	pub const SPEECH: Self = Self::inference("/audio/speech", "gateway.speech");
 	pub const MESSAGES: Self = Self::inference("/messages", "gateway.messages");
 	/// Every inference route, used to name the route of a request rejected before its handler ran.
-	pub const INFERENCE: [Self; 11] = [
+	pub const INFERENCE: [Self; 12] = [
 		Self::CHAT,
 		Self::RESPONSES,
 		Self::EMBEDDINGS,
 		Self::RERANK,
 		Self::DECISIONS,
+		Self::SYSTEMONE,
 		Self::IMAGE_GENERATIONS,
 		Self::IMAGE_EDITS,
 		Self::TRANSCRIPTIONS,
