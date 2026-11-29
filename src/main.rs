@@ -21,7 +21,8 @@ use std::sync::Arc;
 fn main() {
 	let mut args = std::env::args().skip(1);
 	if args.next().as_deref() == Some(utils::extract::SUBCOMMAND) {
-		std::process::exit(utils::extract::child_main(args.next().as_deref()));
+		let kind = args.next();
+		std::process::exit(utils::extract::child_main(kind.as_deref(), args.next().as_deref()));
 	}
 	match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
 		Ok(runtime) => runtime.block_on(serve()),

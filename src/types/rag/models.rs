@@ -20,7 +20,20 @@ const EMBED_BATCH_MAX_INPUTS: usize = 64;
 const EMBED_BATCH_MAX_TOKENS: usize = 16_000;
 const EMBED_IN_FLIGHT_PER_DOC: usize = 2;
 
-async fn load(pool: &PgPool, model_id: &Uuid, expected_type: &str, wrong_type: RagError) -> Result<(Model, Provider), RagError> {
+/// An enabled model with its provider, its Omniference model type and its input modalities (codes such as `IMAGE`, `FILE`).
+pub(super) struct ModelKind {
+	pub model: Model,
+	pub provider: Provider,
+	pub model_type: &'static str,
+	pub input_modalities: Vec<String>,
+}
+
+/// Loads an enabled model with what kind of requests it serves.
+///
+/// # Errors
+///
+/// Returns `ModelUnavailable` or a database error.
+pub(super) async fn model_kind(pool: &PgPool, model_id: &Uuid) -> Result<ModelKind, RagError> {
 	let model = Model::find_by_id(pool, model_id).await?.ok_or(RagError::ModelUnavailable)?;
 	let provider = Provider::find_for_admin(pool, &model.provider_id).await?.ok_or(RagError::ModelUnavailable)?;
 	if !model.is_enabled || !provider.is_enabled {
@@ -28,7 +41,8 @@ async fn load(pool: &PgPool, model_id: &Uuid, expected_type: &str, wrong_type: R
 	}
 	let kind = sqlx::query!(
 		r#"SELECT COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb) AS "capabilities!: Json<Vec<String>>",
-		   COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb) AS "output_modalities!: Json<Vec<String>>"
+		   COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb) AS "output_modalities!: Json<Vec<String>>",
+		   COALESCE(mc.input_modalities, m.input_modalities, '[]'::jsonb) AS "input_modalities!: Json<Vec<String>>"
 		   FROM models m LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL
 		   WHERE m.id = $1"#,
 		model.id
@@ -36,10 +50,20 @@ async fn load(pool: &PgPool, model_id: &Uuid, expected_type: &str, wrong_type: R
 	.fetch_optional(pool)
 	.await?
 	.ok_or(RagError::ModelUnavailable)?;
-	if model_type(&kind.capabilities.0, &kind.output_modalities.0) != expected_type {
+	Ok(ModelKind {
+		model_type: model_type(&kind.capabilities.0, &kind.output_modalities.0),
+		input_modalities: kind.input_modalities.0.iter().map(|code| code.to_ascii_uppercase()).collect(),
+		model,
+		provider,
+	})
+}
+
+async fn load(pool: &PgPool, model_id: &Uuid, expected_type: &str, wrong_type: RagError) -> Result<(Model, Provider), RagError> {
+	let kind = model_kind(pool, model_id).await?;
+	if kind.model_type != expected_type {
 		return Err(wrong_type);
 	}
-	Ok((model, provider))
+	Ok((kind.model, kind.provider))
 }
 
 /// Checks that `model_id` is an enabled reranking model.
@@ -229,7 +253,7 @@ pub async fn rerank(state: &JobState, user_id: &Uuid, model_id: &Uuid, query: &s
 	Ok(results.into_iter().filter_map(|result| Some((usize::try_from(result.index).ok()?, result.relevance_score))).collect())
 }
 
-async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, estimate: TokenEstimate, request_type: &str) -> Result<(BudgetAdmission, BTreeMap<String, String>), RagError> {
+pub(super) async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, estimate: TokenEstimate, request_type: &str) -> Result<(BudgetAdmission, BTreeMap<String, String>), RagError> {
 	let admission = match state
 		.budget_ledger
 		.reserve_for_model(&state.db, BudgetSubject::user(*user_id), &model.id, estimate)
@@ -251,7 +275,7 @@ async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, estimate: Toke
 	Ok((admission, metadata))
 }
 
-async fn model_ref(model: &Model, provider: &Provider) -> Result<ModelRef, RagError> {
+pub(super) async fn model_ref(model: &Model, provider: &Provider) -> Result<ModelRef, RagError> {
 	let engine = crate::ai::get();
 	let registered = engine.get_provider(&provider.name).await;
 	let provider_config = match registered {

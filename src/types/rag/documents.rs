@@ -1,12 +1,12 @@
 //! Uploaded documents of managed knowledge bases, stored as `files` rows under the shared upload limits, and per-document "Limit access" labels.
 
 use super::{
-	DocumentStatus, KnowledgeActor, KnowledgeBase, ModelTargets, RagConfig, RagConnection, RagDocumentResponse, RagDocumentTextResponse, RagError, VectorStore, check_embedding_allowed,
+	DocumentStatus, KnowledgeActor, KnowledgeBase, ModelTargets, OcrPlan, RagConfig, RagConnection, RagDocumentResponse, RagDocumentTextResponse, RagError, VectorStore, check_embedding_allowed,
 };
 use crate::logging::AuditLog;
 use crate::types::files::KNOWLEDGE_SOURCE;
 use crate::types::{AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, FileStorage, JobState, ReplaceAssignmentsRequest};
-use crate::utils::extract::{DocumentKind, MAX_UPLOAD_BYTES};
+use crate::utils::extract::{self, DocumentKind, MAX_UPLOAD_BYTES};
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -157,7 +157,8 @@ impl RagDocument {
 		if bytes.len() > MAX_UPLOAD_BYTES {
 			return Err(RagError::FileTooLarge);
 		}
-		let kind = DocumentKind::detect(filename, bytes).ok_or(RagError::UnsupportedFile)?;
+		let detected = DocumentKind::detect(filename, bytes).map(DocumentKind::mime_type);
+		let mime_type = detected.or_else(|| extract::image_mime(filename, bytes)).ok_or(RagError::UnsupportedFile)?;
 		let connection = RagConnection::find(&state.db, &base.connection_id).await?.ok_or(RagError::NotFound)?;
 		let embedding = connection.embedding_settings().ok_or(RagError::ConnectionNotReady)?;
 		if connection.vector_size.is_none() {
@@ -165,6 +166,12 @@ impl RagDocument {
 		}
 		let targets = ModelTargets::load(&state.db, &[base.id]).await?.remove(&base.id).unwrap_or_default();
 		check_embedding_allowed(&state.db, &targets, &embedding.model_id).await?;
+		if detected.is_none() {
+			let config = RagConfig::get(&state.db).await?;
+			if OcrPlan::load(&state.db, &config, &base.id).await?.is_none() {
+				return Err(RagError::OcrUnavailable);
+			}
+		}
 
 		let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
 		let mut tx = FileStorage::begin_store(&state.db, &actor.user_id, bytes.len()).await?;
@@ -181,7 +188,7 @@ impl RagDocument {
 		.bind(actor.user_id)
 		.bind(KNOWLEDGE_SOURCE)
 		.bind(filename)
-		.bind(kind.mime_type())
+		.bind(mime_type)
 		.bind(size)
 		.bind(bytes)
 		.fetch_one(&mut *tx)

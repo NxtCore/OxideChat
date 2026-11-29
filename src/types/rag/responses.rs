@@ -1,5 +1,5 @@
 use super::{
-	ChunkingSettings, ConnectionKind, ConnectionMode, Distance, DocumentStatus, ExternalView, KnowledgeHit, KnowledgeScope, RagDefaults, RerankerSettings, StoreError,
+	ChunkingSettings, ConnectionKind, ConnectionMode, Distance, DocumentStatus, ExternalView, KnowledgeHit, KnowledgeScope, OcrSettings, RagDefaults, RerankerSettings, StoreError,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -13,6 +13,16 @@ pub struct RagSetupResponse {
 	pub reranker: RerankerSettings,
 	pub defaults: RagDefaults,
 	pub chunking: ChunkingSettings,
+	pub ocr: OcrSetup,
+}
+
+/// Document reading settings with the instructions "Reset to default" restores.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OcrSetup {
+	#[serde(flatten)]
+	pub settings: OcrSettings,
+	pub default_system_prompt: &'static str,
 }
 
 /// Progress of an active re-index on a managed connection.

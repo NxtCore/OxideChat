@@ -1,4 +1,4 @@
-use super::{ConnectionKind, ConnectionMode, ExternalView, KnowledgeScope, ModelTargets, RagError, check_search_language};
+use super::{ConnectionKind, ConnectionMode, ExternalView, KnowledgeScope, ModelTargets, OcrMode, RagError, check_search_language};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -68,7 +68,26 @@ pub struct UpdateRagSetupRequest {
 	#[serde(default)]
 	#[cfg_attr(test, ts(optional))]
 	pub chunking: Option<ChunkingSettings>,
+	/// `None` keeps the stored document reading settings.
+	#[serde(default)]
+	#[cfg_attr(test, ts(optional))]
+	pub ocr: Option<OcrSettings>,
 }
+
+/// Document reading (OCR) for knowledge uploads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OcrSettings {
+	pub mode: OcrMode,
+	/// An OCR model, or a chat model that takes images (and PDFs, for PDF pages).
+	pub model_id: Option<Uuid>,
+	/// Instructions for chat models; `None` uses the default ones. OCR models take none.
+	#[serde(default)]
+	pub system_prompt: Option<String>,
+}
+
+/// Longest custom instructions for document reading.
+pub const MAX_OCR_PROMPT_CHARS: usize = 8000;
 
 /// Optional model that sorts search hits by relevance.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -274,6 +293,14 @@ impl UpdateRagSetupRequest {
 			&& (!(100..=2000).contains(&chunking.chunk_size) || chunking.overlap_percent > 50)
 		{
 			return Err(RagError::InvalidChunking);
+		}
+		if let Some(ocr) = &self.ocr {
+			if ocr.mode != OcrMode::Off && ocr.model_id.is_none() {
+				return Err(RagError::OcrModelRequired);
+			}
+			if ocr.system_prompt.as_ref().is_some_and(|prompt| prompt.chars().count() > MAX_OCR_PROMPT_CHARS) {
+				return Err(RagError::InvalidOcrPrompt);
+			}
 		}
 		Ok(())
 	}

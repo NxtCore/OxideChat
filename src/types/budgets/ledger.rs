@@ -84,6 +84,8 @@ pub struct UnitEstimate {
 	pub characters: u64,
 	pub requests: u32,
 	pub searches: u32,
+	/// Document pages read by OCR.
+	pub pages: u32,
 }
 
 impl TokenEstimate {
@@ -100,6 +102,7 @@ impl TokenEstimate {
 				characters: 0,
 				requests: 0,
 				searches: 0,
+				pages: 0,
 			},
 		}
 	}

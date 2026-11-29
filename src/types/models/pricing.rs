@@ -52,6 +52,10 @@ pub struct PriceRates {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(optional))]
 	pub per_search: Option<f64>,
+	/// USD per document page read (OCR).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub per_page: Option<f64>,
 }
 
 /// Rates that apply once the prompt has at least `min_context_tokens` input tokens.
@@ -216,13 +220,17 @@ impl PriceRates {
 			per_character: self.per_character.or(below.per_character),
 			per_request: self.per_request.or(below.per_request),
 			per_search: self.per_search.or(below.per_search),
+			per_page: self.per_page.or(below.per_page),
 		}
 	}
 
-	/// Whether any per-unit rate (audio second, character, request, search) is above zero.
+	/// Whether any per-unit rate (audio second, character, request, search, page) is above zero.
 	#[must_use]
 	pub fn charges_per_unit(&self) -> bool {
-		[self.per_audio_second, self.per_character, self.per_request, self.per_search].into_iter().flatten().any(|rate| rate > 0.0)
+		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page]
+			.into_iter()
+			.flatten()
+			.any(|rate| rate > 0.0)
 	}
 }
 
@@ -308,17 +316,28 @@ impl PriceSheet {
 		validate_windows(self.windows.as_deref().unwrap_or_default())
 	}
 
+	/// Base rates, then context tiers, service tiers with their own tiers, and time windows.
+	fn layers(&self) -> impl Iterator<Item = &PriceRates> {
+		let services = self.service_tiers.iter().flat_map(|services| services.values()).flat_map(|service| std::iter::once(&service.rates).chain(service.tiers.iter().map(|tier| &tier.rates)));
+		std::iter::once(&self.rates)
+			.chain(self.tiers.iter().flatten().map(|tier| &tier.rates))
+			.chain(services)
+			.chain(self.windows.iter().flatten().map(|window| &window.rates))
+	}
+
+	/// Whether any layer of this price charges for reasoning or per unit; token ranges are in `summary`.
+	#[must_use]
+	pub fn charges_beyond_tokens(&self) -> bool {
+		self.layers().any(|rates| rates.reasoning.is_some_and(|rate| rate > 0.0) || rates.charges_per_unit())
+	}
+
 	/// Input and output ranges and the special rates of this price, or `None` without base rates.
 	#[must_use]
 	pub fn summary(&self) -> Option<PriceSummary> {
 		let services = self.service_tiers.clone().unwrap_or_default();
 		let tiers = self.tiers.as_deref().unwrap_or_default();
 		let windows = self.windows.as_deref().unwrap_or_default();
-		let layers: Vec<&PriceRates> = std::iter::once(&self.rates)
-			.chain(tiers.iter().map(|tier| &tier.rates))
-			.chain(services.values().flat_map(|service| std::iter::once(&service.rates).chain(service.tiers.iter().map(|tier| &tier.rates))))
-			.chain(windows.iter().map(|window| &window.rates))
-			.collect();
+		let layers: Vec<&PriceRates> = self.layers().collect();
 		let range = |pick: fn(&PriceRates) -> Option<f64>| -> Option<PriceRange> {
 			let values: Vec<f64> = layers.iter().filter_map(|rates| pick(rates)).collect();
 			pick(&self.rates)?;

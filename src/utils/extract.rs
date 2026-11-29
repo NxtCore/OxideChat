@@ -22,6 +22,10 @@ pub const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
 /// The command-line argument that starts the extraction child process.
 pub const SUBCOMMAND: &str = "extract";
 
+const PDF_PAGES_ARG: &str = "pdf-pages";
+
+const MAX_SUBSET_BYTES: usize = 2 * MAX_UPLOAD_BYTES;
+
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_CONCURRENT_CHILDREN: usize = 4;
@@ -96,16 +100,93 @@ impl DocumentKind {
 pub async fn extract(kind: DocumentKind, bytes: &[u8]) -> Result<String, FileError> {
 	let text = match kind {
 		DocumentKind::Text => decode_text(bytes)?,
-		DocumentKind::Html | DocumentKind::Pdf => run_child(kind, bytes).await?,
+		DocumentKind::Html | DocumentKind::Pdf => run_child(kind.arg(), bytes).await?,
 	};
+	checked_text(&text)
+}
+
+/// The text with its surrounding whitespace trimmed, refused when it holds nothing but page markers or is too long.
+///
+/// # Errors
+///
+/// Returns `Empty` or `TextTooLong`.
+pub fn checked_text(text: &str) -> Result<String, FileError> {
 	let text = text.trim();
-	if text.is_empty() {
+	if text.lines().all(|line| line.trim().is_empty() || is_page_line(line)) {
 		return Err(FileError::Empty);
 	}
 	if text.len() > MAX_TEXT_BYTES {
 		return Err(FileError::TextTooLong);
 	}
 	Ok(text.to_owned())
+}
+
+/// The text of every page of a PDF, also of pages without any; page `i + 1` is at index `i`.
+///
+/// # Errors
+///
+/// Returns an [`FileError`] when the PDF cannot be parsed in time or yields too much text.
+pub async fn pdf_pages(bytes: &[u8]) -> Result<Vec<String>, FileError> {
+	Ok(split_pages(&run_child(DocumentKind::Pdf.arg(), bytes).await?))
+}
+
+/// A PDF with only the 1-based `pages` of `bytes`, in that order, cut in the child process.
+///
+/// # Errors
+///
+/// Returns an [`FileError`] when the PDF cannot be read or cut in time.
+pub async fn pdf_subset(bytes: &[u8], pages: &[u32]) -> Result<Vec<u8>, FileError> {
+	let list = pages.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+	run_child_bytes(&[PDF_PAGES_ARG, &list], bytes, MAX_SUBSET_BYTES).await
+}
+
+/// Splits extracted PDF text at its page marker lines; text before the first marker is dropped.
+#[must_use]
+pub fn split_pages(text: &str) -> Vec<String> {
+	let mut pages: Vec<String> = Vec::new();
+	for line in text.lines() {
+		if is_page_line(line) {
+			pages.push(String::new());
+		} else if let Some(page) = pages.last_mut() {
+			page.push_str(line);
+			page.push('\n');
+		}
+	}
+	pages.iter().map(|page| page.trim().to_owned()).collect()
+}
+
+/// Page texts marked with `<!-- page N -->` the way PDF extraction marks them.
+#[must_use]
+pub fn join_pages(pages: &[String]) -> String {
+	pages
+		.iter()
+		.enumerate()
+		.map(|(index, page)| format!("<!-- page {} -->\n{}", index + 1, escape_markers(page.trim())))
+		.collect::<Vec<_>>()
+		.join("\n\n")
+}
+
+/// Page text whose own lines that look like page markers are escaped, so only the marker lines written here split pages.
+fn escape_markers(text: &str) -> String {
+	text.lines().map(|line| if is_page_line(line) { format!("\\{line}") } else { line.to_owned() }).collect::<Vec<_>>().join("\n")
+}
+
+fn is_page_line(line: &str) -> bool {
+	let line = line.trim();
+	line.starts_with("<!-- page ") && line.ends_with("-->")
+}
+
+/// The media type of a PNG, JPEG, WebP or GIF image, judged by its extension and its first bytes.
+#[must_use]
+pub fn image_mime(filename: &str, bytes: &[u8]) -> Option<&'static str> {
+	let extension = Path::new(filename).extension()?.to_str()?.to_ascii_lowercase();
+	match extension.as_str() {
+		"png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n").then_some("image/png"),
+		"jpg" | "jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]).then_some("image/jpeg"),
+		"webp" => (bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP").then_some("image/webp"),
+		"gif" => (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")).then_some("image/gif"),
+		_ => None,
+	}
 }
 
 /// The highest `<!-- page N -->` marker in extracted text.
@@ -130,7 +211,12 @@ fn decode_text(bytes: &[u8]) -> Result<String, FileError> {
 	Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
-async fn run_child(kind: DocumentKind, bytes: &[u8]) -> Result<String, FileError> {
+async fn run_child(arg: &str, bytes: &[u8]) -> Result<String, FileError> {
+	let output = run_child_bytes(&[arg], bytes, MAX_TEXT_BYTES).await?;
+	String::from_utf8(output).map_err(|_| FileError::ExtractFailed)
+}
+
+async fn run_child_bytes(args: &[&str], bytes: &[u8], limit: usize) -> Result<Vec<u8>, FileError> {
 	let _slot = tokio::time::timeout(TIMEOUT, CHILD_SLOTS.acquire())
 		.await
 		.map_err(|_| FileError::Busy)?
@@ -141,7 +227,7 @@ async fn run_child(kind: DocumentKind, bytes: &[u8]) -> Result<String, FileError
 	})?;
 	let mut child = Command::new(exe)
 		.arg(SUBCOMMAND)
-		.arg(kind.arg())
+		.args(args)
 		.env_clear()
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
@@ -161,40 +247,57 @@ async fn run_child(kind: DocumentKind, bytes: &[u8]) -> Result<String, FileError
 			drop(stdin);
 		};
 		let mut output = Vec::new();
-		let mut limited = stdout.take(MAX_TEXT_BYTES as u64 + 1);
+		let mut limited = stdout.take(limit as u64 + 1);
 		let read = limited.read_to_end(&mut output);
 		let ((), read) = tokio::join!(write, read);
 		read.map_err(|_| FileError::ExtractFailed)?;
-		if output.len() > MAX_TEXT_BYTES {
+		if output.len() > limit {
 			return Err(FileError::TextTooLong);
 		}
 		let status = child.wait().await.map_err(|_| FileError::ExtractFailed)?;
 		if !status.success() {
 			return Err(FileError::ExtractFailed);
 		}
-		String::from_utf8(output).map_err(|_| FileError::ExtractFailed)
+		Ok(output)
 	};
 	tokio::time::timeout(TIMEOUT, work).await.map_err(|_| FileError::TimedOut)?
 }
 
-/// Entry point of the extraction child process: reads the file from stdin and writes its text to stdout.
+/// Entry point of the extraction child process: reads the file from stdin and writes its text (or, for `pdf-pages`, the cut PDF) to stdout.
 #[must_use]
-pub fn child_main(kind: Option<&str>) -> i32 {
+pub fn child_main(kind: Option<&str>, pages: Option<&str>) -> i32 {
 	limit_memory();
-	let Some(kind) = kind.and_then(DocumentKind::from_arg) else {
-		return 2;
-	};
 	let mut input = Vec::new();
 	if std::io::stdin().take(MAX_UPLOAD_BYTES as u64 + 1).read_to_end(&mut input).is_err() || input.len() > MAX_UPLOAD_BYTES {
 		return 1;
 	}
-	let Some(text) = parse(kind, &input) else {
+	let output = match kind {
+		Some(PDF_PAGES_ARG) => pages.and_then(|pages| subset(&input, pages)),
+		_ => match kind.and_then(DocumentKind::from_arg) {
+			Some(kind) => parse(kind, &input).map(String::into_bytes),
+			None => return 2,
+		},
+	};
+	let Some(output) = output else {
 		return 1;
 	};
-	match std::io::stdout().lock().write_all(text.as_bytes()) {
+	match std::io::stdout().lock().write_all(&output) {
 		Ok(()) => 0,
 		Err(_) => 1,
 	}
+}
+
+fn subset(input: &[u8], pages: &str) -> Option<Vec<u8>> {
+	let pages: Vec<u32> = pages.split(',').map(|page| page.parse().ok()).collect::<Option<_>>()?;
+	cut_pdf(input, &pages)
+}
+
+/// A PDF with only the 1-based `pages` of `input`, in the current process; only the child process calls this.
+#[must_use]
+pub fn cut_pdf(input: &[u8], pages: &[u32]) -> Option<Vec<u8>> {
+	let pages: Vec<usize> = pages.iter().map(|page| usize::try_from(*page).ok()?.checked_sub(1)).collect::<Option<_>>()?;
+	let mut editor = pdf_oxide::editor::DocumentEditor::from_bytes(input.to_vec()).ok()?;
+	editor.extract_pages_to_bytes(&pages).ok()
 }
 
 /// Parses a file in the current process; only the child process calls this for HTML and PDF.
@@ -212,14 +315,11 @@ pub fn parse(kind: DocumentKind, input: &[u8]) -> Option<String> {
 fn pdf_text(input: &[u8]) -> Option<String> {
 	let doc = pdf_oxide::PdfDocument::from_bytes(input.to_vec()).ok()?;
 	let pages: Vec<Option<String>> = (0..doc.page_count().ok()?).map(|page| doc.extract_text(page).ok().map(|text| text.replace('\0', ""))).collect();
-	if pages.iter().flatten().all(|page| page.trim().is_empty()) {
-		return Some(String::new());
-	}
 	let marked: Vec<String> = pages
 		.iter()
 		.enumerate()
 		.map(|(index, page)| match page {
-			Some(page) => format!("<!-- page {} -->\n{}", index + 1, page.trim()),
+			Some(page) => format!("<!-- page {} -->\n{}", index + 1, escape_markers(page.trim())),
 			None => format!("<!-- page {} could not be read -->", index + 1),
 		})
 		.collect();

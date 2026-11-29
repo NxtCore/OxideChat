@@ -20,4 +20,8 @@ per_request?: number,
 /**
  * USD per search (rerank).
  */
-per_search?: number, };
+per_search?: number, 
+/**
+ * USD per document page read (OCR).
+ */
+per_page?: number, };

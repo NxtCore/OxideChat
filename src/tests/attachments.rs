@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod extraction {
 	use crate::types::FileError;
-	use crate::utils::extract::{DocumentKind, extract, parse};
+	use crate::utils::extract::{DocumentKind, checked_text, extract, parse};
 
 	const PDF: &[u8] = include_bytes!("fixtures/two_pages.pdf");
 
@@ -49,7 +49,9 @@ mod extraction {
 
 	#[test]
 	fn a_pdf_without_text_is_empty() -> Result<(), Box<dyn std::error::Error>> {
-		assert_eq!(parse(DocumentKind::Pdf, &blank_pdf()?).as_deref(), Some(""));
+		let text = parse(DocumentKind::Pdf, &blank_pdf()?).unwrap_or_default();
+		assert_eq!(text.trim(), "<!-- page 1 -->");
+		assert!(matches!(checked_text(&text), Err(FileError::Empty)));
 		Ok(())
 	}
 

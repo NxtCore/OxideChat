@@ -1,5 +1,5 @@
 use super::{
-	ChunkConfig, ChunkingSettings, ConnectionEmbedding, ConnectionKind, ConnectionMode, ConnectionResponse, ENV_PGVECTOR_URL, EmbeddingSettings, ModelTargets, RagConfig,
+	ChunkConfig, ChunkingSettings, DEFAULT_OCR_PROMPT, OcrSettings, OcrSetup, ConnectionEmbedding, ConnectionKind, ConnectionMode, ConnectionResponse, ENV_PGVECTOR_URL, EmbeddingSettings, ModelTargets, RagConfig,
 	RagConnection, RagDefaults, RagError, RagSetupResponse, ReindexEstimateResponse, ReindexProgress, RerankerSettings, SaveConnectionRequest, UpdateRagSetupRequest,
 	check_embedding_allowed, estimate_embedding_cost,
 };
@@ -21,6 +21,15 @@ fn protect(secret: Option<&str>) -> Result<Option<String>, RagError> {
 		.filter(|secret| !secret.is_empty())
 		.map(|secret| encrypt_api_key(secret).map_err(|error| RagError::Database(sqlx::Error::Protocol(error.to_string()))))
 		.transpose()
+}
+
+async fn save_ocr(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, ocr: &OcrSettings) -> Result<(), RagError> {
+	let prompt = ocr.system_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty() && *prompt != DEFAULT_OCR_PROMPT);
+	sqlx::query!("UPDATE rag_config SET ocr_mode = $1, ocr_model_id = $2, ocr_system_prompt = $3", ocr.mode as _, ocr.model_id, prompt)
+		.execute(&mut **tx)
+		.await
+		.map_err(|error| RagError::foreign_key_or(error, RagError::ModelUnavailable))?;
+	Ok(())
 }
 
 fn to_i32(value: Option<u32>) -> Option<i32> {
@@ -51,7 +60,8 @@ impl RagConfig {
 	pub async fn get(pool: &PgPool) -> Result<Self, sqlx::Error> {
 		sqlx::query_as!(
 			Self,
-			"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent FROM rag_config"
+			r#"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent,
+			   ocr_mode AS "ocr_mode: super::OcrMode", ocr_model_id, ocr_system_prompt FROM rag_config"#
 		)
 		.fetch_one(pool)
 		.await
@@ -82,22 +92,27 @@ impl RagConfig {
 			}
 		}
 		let mut tx = pool.begin().await?;
-		let (chunk_size, overlap_percent): (i32, i32) = sqlx::query_as(
+		let saved = sqlx::query!(
 			"UPDATE rag_config SET reranker_model_id = $1, reranker_top_n = $2, default_connection_id = $3,
 			 chunk_size = COALESCE($4, chunk_size), chunk_overlap_percent = COALESCE($5, chunk_overlap_percent), reranker_min_score = $6, updated_at = NOW()
 			 RETURNING chunk_size, chunk_overlap_percent",
+			request.reranker.model_id,
+			to_i32(Some(request.reranker.top_n)),
+			request.defaults.connection_id,
+			to_i32(request.chunking.map(|chunking| chunking.chunk_size)),
+			to_i32(request.chunking.map(|chunking| chunking.overlap_percent)),
+			request.reranker.min_score,
 		)
-		.bind(request.reranker.model_id)
-		.bind(to_i32(Some(request.reranker.top_n)))
-		.bind(request.defaults.connection_id)
-		.bind(to_i32(request.chunking.map(|chunking| chunking.chunk_size)))
-		.bind(to_i32(request.chunking.map(|chunking| chunking.overlap_percent)))
-		.bind(request.reranker.min_score)
 		.fetch_one(&mut *tx)
 		.await
 		.map_err(|error| RagError::foreign_key_or(error, RagError::NotFound))?;
+		let (chunk_size, overlap_percent) = (saved.chunk_size, saved.chunk_overlap_percent);
+		if let Some(ocr) = &request.ocr {
+			save_ocr(&mut tx, ocr).await?;
+		}
 		let chunking = serde_json::json!({ "chunk_size": chunk_size, "overlap_percent": overlap_percent });
-		let metadata = serde_json::json!({ "reranker": request.reranker, "defaults": request.defaults, "chunking": chunking });
+		let ocr = request.ocr.as_ref().map(|ocr| serde_json::json!({ "mode": ocr.mode, "model_id": ocr.model_id, "custom_prompt": ocr.system_prompt.is_some() }));
+		let metadata = serde_json::json!({ "reranker": request.reranker, "defaults": request.defaults, "chunking": chunking, "ocr": ocr });
 		AuditLog::write(
 			&mut tx,
 			AuditEntry {
@@ -142,6 +157,14 @@ impl RagConfig {
 			chunking: ChunkingSettings {
 				chunk_size: u32::try_from(config.chunk_size).unwrap_or(400),
 				overlap_percent: u32::try_from(config.chunk_overlap_percent).unwrap_or(15),
+			},
+			ocr: OcrSetup {
+				settings: OcrSettings {
+					mode: config.ocr_mode,
+					model_id: config.ocr_model_id,
+					system_prompt: config.ocr_system_prompt,
+				},
+				default_system_prompt: DEFAULT_OCR_PROMPT,
 			},
 		})
 	}
