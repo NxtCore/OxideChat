@@ -2,9 +2,9 @@ import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {LLM} from './support/constants';
+import {KIND_CHAT_PROTOCOL} from '../../frontend/types/generated/protocols';
 
-const OWN_PROTOCOL: Record<string, string> = {OPENAI: 'responses', OPENROUTER: 'responses', CORTECS: 'responses', OPENAI_COMPAT: 'chat', MISTRAL: 'responses', ANTHROPIC: 'messages'};
-const own = OWN_PROTOCOL[LLM.kind];
+const own = KIND_CHAT_PROTOCOL[LLM.kind]!;
 const extra = own === 'messages' ? 'chat' : 'messages';
 
 async function openProvider(page: Page, t: (key: string) => string, providerName: string) {

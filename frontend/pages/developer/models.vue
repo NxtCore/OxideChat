@@ -145,7 +145,7 @@ import {ArrowDown, ArrowUp, Copy, Eye, FlaskConical, Image, Search, Sparkles, Wr
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';
 import type {DeveloperModel} from '~/types/developer';
-import {CHAT_PROTOCOLS} from '~/utils/developer';
+import {CHAT_PROTOCOLS} from '~/types/generated/protocols';
 
 type SortColumn = 'name' | 'type' | 'provider' | 'context' | 'input' | 'output';
 

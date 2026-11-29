@@ -38,6 +38,9 @@ impl ProviderKind {
 	/// Omniference's adapter for the kind maps onto the provider's own routing fields.
 	pub const UPSTREAM_ROUTING: &[Self] = &[Self::Openrouter, Self::Cortecs];
 
+	/// Every kind, for the generated frontend constants.
+	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral];
+
 	/// Whether requests to this kind can be routed to a chosen upstream provider.
 	#[must_use]
 	pub fn routes_upstream(&self) -> bool {

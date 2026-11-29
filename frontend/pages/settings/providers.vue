@@ -384,7 +384,7 @@ import type {TestProviderResponse} from '~/types/generated/TestProviderResponse'
 import type {ExchangeRate} from '~/types/generated/ExchangeRate';
 import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
 import type {ChatProtocol} from '~/types/generated/ChatProtocol';
-import {CHAT_PROTOCOLS, KIND_CHAT_PROTOCOL, UPSTREAM_PATHS} from '~/utils/developer';
+import {CHAT_PROTOCOLS, KIND_CHAT_PROTOCOL, UPSTREAM_PATHS} from '~/types/generated/protocols';
 
 interface ProviderConfig {
 	kind: string;

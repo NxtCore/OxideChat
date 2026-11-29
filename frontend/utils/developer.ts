@@ -45,27 +45,6 @@ export const GATEWAY_ENDPOINTS = [
 	},
 ] as const;
 
-export const CHAT_PROTOCOLS: ChatProtocol[] = ['chat', 'responses', 'messages'];
-
-/** The chat protocol each provider kind speaks itself (Omniference's `ProviderKind::chat_protocol`); null for kinds with an API of their own. */
-export const KIND_CHAT_PROTOCOL: Record<string, ChatProtocol | null> = {
-	OPENAI: 'responses',
-	OPENROUTER: 'responses',
-	CORTECS: 'responses',
-	OPENAI_COMPAT: 'chat',
-	MISTRAL: 'responses',
-	ANTHROPIC: 'messages',
-	GOOGLE: null,
-	CUSTOM: null,
-};
-
-/** The path Omniference appends to a provider's base URL for each chat protocol. */
-export const UPSTREAM_PATHS: Record<ChatProtocol, string> = {
-	chat: '/v1/chat/completions',
-	responses: '/v1/responses',
-	messages: '/v1/messages',
-};
-
 /** The gateway route that takes requests in `protocol`, e.g. `POST /anthropic/v1/messages`. */
 export function gatewayRoute(protocol: ChatProtocol): string {
 	for (const endpoint of GATEWAY_ENDPOINTS) {
