@@ -367,6 +367,8 @@ impl Model {
 				)
 				OR (
 					$6 = 'document_reader'
+					AND COALESCE(m.is_enabled, false)
+					AND COALESCE(p.is_enabled, false)
 					AND (
 						COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'OCR'
 						OR (
@@ -880,8 +882,7 @@ impl ModelPricing {
 		let Some(effective) = self.effective.as_ref() else {
 			return false;
 		};
-		let reasoning = effective.price.rates.reasoning.is_some_and(|rate| rate > 0.0);
-		reasoning || effective.price.rates.charges_per_unit() || effective.summary.as_ref().is_some_and(|summary| positive(&summary.input) || positive(&summary.output))
+		effective.price.charges_beyond_tokens() || effective.summary.as_ref().is_some_and(|summary| positive(&summary.input) || positive(&summary.output))
 	}
 
 	/// Prices an estimate for a model at the current time, at the context tier the estimated prompt

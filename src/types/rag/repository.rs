@@ -23,6 +23,15 @@ fn protect(secret: Option<&str>) -> Result<Option<String>, RagError> {
 		.transpose()
 }
 
+async fn save_ocr(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, ocr: &OcrSettings) -> Result<(), RagError> {
+	let prompt = ocr.system_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty() && *prompt != DEFAULT_OCR_PROMPT);
+	sqlx::query!("UPDATE rag_config SET ocr_mode = $1, ocr_model_id = $2, ocr_system_prompt = $3", ocr.mode as _, ocr.model_id, prompt)
+		.execute(&mut **tx)
+		.await
+		.map_err(|error| RagError::foreign_key_or(error, RagError::ModelUnavailable))?;
+	Ok(())
+}
+
 fn to_i32(value: Option<u32>) -> Option<i32> {
 	value.and_then(|value| i32::try_from(value).ok())
 }
@@ -83,29 +92,23 @@ impl RagConfig {
 			}
 		}
 		let mut tx = pool.begin().await?;
-		let (chunk_size, overlap_percent): (i32, i32) = sqlx::query_as(
+		let saved = sqlx::query!(
 			"UPDATE rag_config SET reranker_model_id = $1, reranker_top_n = $2, default_connection_id = $3,
 			 chunk_size = COALESCE($4, chunk_size), chunk_overlap_percent = COALESCE($5, chunk_overlap_percent), reranker_min_score = $6, updated_at = NOW()
 			 RETURNING chunk_size, chunk_overlap_percent",
+			request.reranker.model_id,
+			to_i32(Some(request.reranker.top_n)),
+			request.defaults.connection_id,
+			to_i32(request.chunking.map(|chunking| chunking.chunk_size)),
+			to_i32(request.chunking.map(|chunking| chunking.overlap_percent)),
+			request.reranker.min_score,
 		)
-		.bind(request.reranker.model_id)
-		.bind(to_i32(Some(request.reranker.top_n)))
-		.bind(request.defaults.connection_id)
-		.bind(to_i32(request.chunking.map(|chunking| chunking.chunk_size)))
-		.bind(to_i32(request.chunking.map(|chunking| chunking.overlap_percent)))
-		.bind(request.reranker.min_score)
 		.fetch_one(&mut *tx)
 		.await
 		.map_err(|error| RagError::foreign_key_or(error, RagError::NotFound))?;
+		let (chunk_size, overlap_percent) = (saved.chunk_size, saved.chunk_overlap_percent);
 		if let Some(ocr) = &request.ocr {
-			let prompt = ocr.system_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty() && *prompt != DEFAULT_OCR_PROMPT);
-			sqlx::query("UPDATE rag_config SET ocr_mode = $1, ocr_model_id = $2, ocr_system_prompt = $3")
-				.bind(ocr.mode)
-				.bind(ocr.model_id)
-				.bind(prompt)
-				.execute(&mut *tx)
-				.await
-				.map_err(|error| RagError::foreign_key_or(error, RagError::ModelUnavailable))?;
+			save_ocr(&mut tx, ocr).await?;
 		}
 		let chunking = serde_json::json!({ "chunk_size": chunk_size, "overlap_percent": overlap_percent });
 		let ocr = request.ocr.as_ref().map(|ocr| serde_json::json!({ "mode": ocr.mode, "model_id": ocr.model_id, "custom_prompt": ocr.system_prompt.is_some() }));

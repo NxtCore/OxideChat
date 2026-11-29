@@ -161,9 +161,14 @@ pub fn join_pages(pages: &[String]) -> String {
 	pages
 		.iter()
 		.enumerate()
-		.map(|(index, page)| format!("<!-- page {} -->\n{}", index + 1, page.trim()))
+		.map(|(index, page)| format!("<!-- page {} -->\n{}", index + 1, escape_markers(page.trim())))
 		.collect::<Vec<_>>()
 		.join("\n\n")
+}
+
+/// Page text whose own lines that look like page markers are escaped, so only the marker lines written here split pages.
+fn escape_markers(text: &str) -> String {
+	text.lines().map(|line| if is_page_line(line) { format!("\\{line}") } else { line.to_owned() }).collect::<Vec<_>>().join("\n")
 }
 
 fn is_page_line(line: &str) -> bool {
@@ -314,7 +319,7 @@ fn pdf_text(input: &[u8]) -> Option<String> {
 		.iter()
 		.enumerate()
 		.map(|(index, page)| match page {
-			Some(page) => format!("<!-- page {} -->\n{}", index + 1, page.trim()),
+			Some(page) => format!("<!-- page {} -->\n{}", index + 1, escape_markers(page.trim())),
 			None => format!("<!-- page {} could not be read -->", index + 1),
 		})
 		.collect();

@@ -168,7 +168,7 @@ impl RagDocument {
 		check_embedding_allowed(&state.db, &targets, &embedding.model_id).await?;
 		if detected.is_none() {
 			let config = RagConfig::get(&state.db).await?;
-			if OcrPlan::load(&state.db, &config, &targets).await?.is_none() {
+			if OcrPlan::load(&state.db, &config, &base.id).await?.is_none() {
 				return Err(RagError::OcrUnavailable);
 			}
 		}

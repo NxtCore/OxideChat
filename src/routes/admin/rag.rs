@@ -2,7 +2,7 @@
 
 use crate::types::consts::{ADMIN_RAG_EDIT, ADMIN_RAG_VIEW};
 use crate::types::rag::{
-	ConnectionMode, ConnectionTestResponse, InspectRequest, InspectResponse, RagConfig, RagConnection, RagError, ReindexEstimateRequest, SaveConnectionRequest, StoreError,
+	ConnectionMode, ConnectionTestResponse, InspectRequest, InspectResponse, OcrMode, RagConfig, RagConnection, RagError, ReindexEstimateRequest, SaveConnectionRequest, StoreError,
 	UpdateRagSetupRequest, VectorStore, check_ocr_model, check_reranker, probe_embedding,
 };
 use crate::types::{AppError, AuthUser, JobState, User, json_ok};
@@ -37,7 +37,7 @@ pub async fn update_setup(State(state): State<Arc<JobState>>, auth: AuthUser, Js
 	if let Some(model_id) = &req.reranker.model_id {
 		check_reranker(&state.db, model_id).await?;
 	}
-	if let Some(model_id) = req.ocr.as_ref().and_then(|ocr| ocr.model_id.as_ref()) {
+	if let Some(model_id) = req.ocr.as_ref().filter(|ocr| ocr.mode != OcrMode::Off).and_then(|ocr| ocr.model_id.as_ref()) {
 		check_ocr_model(&state.db, model_id).await?;
 	}
 	RagConfig::save(&state.db, &auth.id, &req).await?;

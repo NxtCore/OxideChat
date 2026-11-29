@@ -75,15 +75,16 @@ pub struct OcrPlan {
 	pub reader: OcrReader,
 	kind: ModelKind,
 	prompt: String,
+	knowledge_base_id: Uuid,
 }
 
 impl OcrPlan {
-	/// The reader for a knowledge base with model restriction `targets`; `None` while OCR is off, its model is gone or not allowed.
+	/// The reader for a knowledge base; `None` while OCR is off, its model is gone or not allowed by the base's model restriction.
 	///
 	/// # Errors
 	///
 	/// Returns a database error.
-	pub async fn load(pool: &PgPool, config: &RagConfig, targets: &ModelTargets) -> Result<Option<Self>, sqlx::Error> {
+	pub async fn load(pool: &PgPool, config: &RagConfig, knowledge_base_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
 		let Some(model_id) = config.ocr_model_id.filter(|_| config.ocr_mode != OcrMode::Off) else {
 			return Ok(None);
 		};
@@ -95,7 +96,7 @@ impl OcrPlan {
 		let Some(reader) = OcrReader::of(&kind) else {
 			return Ok(None);
 		};
-		if !ModelTargets::allow_outright(pool, std::slice::from_ref(targets), &model_id).await? {
+		if !allowed(pool, knowledge_base_id, &model_id).await? {
 			return Ok(None);
 		}
 		Ok(Some(Self {
@@ -103,7 +104,12 @@ impl OcrPlan {
 			reader,
 			kind,
 			prompt: config.ocr_system_prompt.clone().unwrap_or_else(|| DEFAULT_OCR_PROMPT.to_owned()),
+			knowledge_base_id: *knowledge_base_id,
 		}))
+	}
+
+	async fn check_allowed(&self, pool: &PgPool) -> Result<(), RagError> {
+		if allowed(pool, &self.knowledge_base_id, &self.kind.model.id).await? { Ok(()) } else { Err(RagError::OcrUnavailable) }
 	}
 
 	/// Reads an image as Markdown, billed to `user_id` as `rag_ocr`.
@@ -117,7 +123,11 @@ impl OcrPlan {
 			OcrReader::Ocr => self.ocr(billing, OcrDocument::Image { url }, None, 1).await?.into_values().collect::<Vec<_>>().join("\n\n"),
 			OcrReader::Vision { .. } => {
 				let part = ContentPart::ImageUrl { url, mime: Some(mime.to_owned()) };
-				self.vision(billing, part, "Transcribe this image.", 1).await?.0
+				let (text, cut_off) = self.vision(billing, part, "Transcribe this image.", 1).await?;
+				if cut_off {
+					return Err(RagError::OcrFailed("cut_off".to_owned()));
+				}
+				text
 			}
 		};
 		let text = text.replace('\0', "");
@@ -130,25 +140,27 @@ impl OcrPlan {
 		pages_to_read(self.mode, self.reader, pages)
 	}
 
-	/// Reads the 1-based `pages` of a PDF, billed to `user_id` as `rag_ocr`; returns the Markdown of each page read.
-	///
-	/// # Errors
-	///
-	/// Returns why the budget, the provider or the PDF cutter refused it.
-	pub async fn read_pdf_pages(&self, billing: OcrBilling<'_>, bytes: &[u8], pages: &[u32]) -> Result<BTreeMap<u32, String>, RagError> {
+	/// Reads the 1-based `pages` of a PDF, billed to `user_id` as `rag_ocr`; returns the Markdown of each page read, and why reading stopped early,
+	/// when the budget, the provider or the PDF cutter refused a batch (the pages read before it are kept).
+	pub async fn read_pdf_pages(&self, billing: OcrBilling<'_>, bytes: &[u8], pages: &[u32]) -> (BTreeMap<u32, String>, Option<RagError>) {
 		match self.reader {
 			OcrReader::Ocr => {
 				let url = format!("data:application/pdf;base64,{}", BASE64.encode(bytes));
 				let zero_based = pages.iter().map(|page| page.saturating_sub(1)).collect();
-				let read = self.ocr(billing, OcrDocument::Document { url }, Some(zero_based), pages.len()).await?;
-				Ok(read.into_iter().map(|(index, text)| (index + 1, text)).filter(|(page, _)| pages.contains(page)).collect())
+				match self.ocr(billing, OcrDocument::Document { url }, Some(zero_based), pages.len()).await {
+					Ok(read) => (read.into_iter().map(|(index, text)| (index + 1, text)).filter(|(page, _)| pages.contains(page)).collect(), None),
+					Err(error) => (BTreeMap::new(), Some(error)),
+				}
 			}
 			OcrReader::Vision { .. } => {
 				let mut read = BTreeMap::new();
 				for batch in pages.chunks(VISION_BATCH_PAGES) {
-					read.extend(self.vision_pages(billing, bytes, batch, true).await?);
+					match self.vision_pages(billing, bytes, batch, true).await {
+						Ok(batch) => read.extend(batch),
+						Err(error) => return (read, Some(error)),
+					}
 				}
-				Ok(read)
+				(read, None)
 			}
 		}
 	}
@@ -169,6 +181,9 @@ impl OcrPlan {
 			read.extend(Box::pin(self.vision_pages(billing, bytes, second, false)).await?);
 			return Ok(read);
 		}
+		if cut_off {
+			return Err(RagError::OcrFailed("cut_off".to_owned()));
+		}
 		Ok(assign_pages(&text, batch))
 	}
 
@@ -181,6 +196,7 @@ impl OcrPlan {
 			},
 			..TokenEstimate::text(0, 0)
 		};
+		self.check_allowed(&billing.state.db).await?;
 		let (admission, metadata) = reserve(billing.state, billing.user_id, &self.kind.model, estimate, "rag_ocr").await?;
 		let request = OcrRequestIR {
 			model: model_ref(&self.kind.model, &self.kind.provider).await?,
@@ -197,7 +213,9 @@ impl OcrPlan {
 	async fn vision(&self, billing: OcrBilling<'_>, part: ContentPart, instruction: &str, pages: usize) -> Result<(String, bool), RagError> {
 		let pages = pages as u64;
 		let input = TokenEstimate::input_for_bytes((self.prompt.len() + instruction.len()) as u64).saturating_add(pages.saturating_mul(VISION_INPUT_TOKENS_PER_PAGE));
-		let estimate = TokenEstimate::text(input, pages.saturating_mul(VISION_OUTPUT_TOKENS_PER_PAGE));
+		let mut estimate = TokenEstimate::text(input, pages.saturating_mul(VISION_OUTPUT_TOKENS_PER_PAGE));
+		estimate.units.requests = 1;
+		self.check_allowed(&billing.state.db).await?;
 		let (admission, metadata) = reserve(billing.state, billing.user_id, &self.kind.model, estimate, "rag_ocr").await?;
 		let mut ir = ChatRequestIR {
 			model: model_ref(&self.kind.model, &self.kind.provider).await?,
@@ -234,6 +252,11 @@ impl OcrPlan {
 		drop(admission);
 		Ok((text, cut_off))
 	}
+}
+
+async fn allowed(pool: &PgPool, knowledge_base_id: &Uuid, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+	let targets = ModelTargets::load(pool, std::slice::from_ref(knowledge_base_id)).await?.remove(knowledge_base_id).unwrap_or_default();
+	ModelTargets::allow_outright(pool, std::slice::from_ref(&targets), model_id).await
 }
 
 /// The 1-based PDF pages `reader` reads in `mode`: every page in `always` mode, else those with almost no text; none for a model that cannot take PDFs.

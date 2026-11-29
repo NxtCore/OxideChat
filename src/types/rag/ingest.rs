@@ -249,7 +249,6 @@ async fn claim_pending(pool: &PgPool) -> Result<Option<ClaimedDocument>, sqlx::E
 
 struct IngestTarget<'a> {
 	config: RagConfig,
-	targets: ModelTargets,
 	connection: RagConnection,
 	embedding: super::EmbeddingSettings,
 	billing_user: Uuid,
@@ -281,7 +280,6 @@ async fn prepare_ingest_target<'a>(state: &'a JobState, doc: &ClaimedDocument) -
 		.map_err(|_| "store_failed")?;
 	Ok(IngestTarget {
 		config,
-		targets,
 		connection,
 		embedding,
 		billing_user,
@@ -396,7 +394,7 @@ async fn extract_or_reuse_text(state: &JobState, doc: &ClaimedDocument, target: 
 }
 
 async fn read_document(state: &JobState, doc: &ClaimedDocument, target: &IngestTarget<'_>, bytes: &[u8]) -> Result<String, &'static str> {
-	let plan = OcrPlan::load(&state.db, &target.config, &target.targets).await.map_err(|_| "store_failed")?;
+	let plan = OcrPlan::load(&state.db, &target.config, &doc.knowledge_base_id).await.map_err(|_| "store_failed")?;
 	let reader = plan.zip(doc.uploaded_by);
 	if doc.mime_type.starts_with("image/") {
 		let (plan, user_id) = reader.ok_or("ocr_unavailable")?;
@@ -413,24 +411,19 @@ async fn read_document(state: &JobState, doc: &ClaimedDocument, target: &IngestT
 async fn read_pdf(plan: &OcrPlan, billing: OcrBilling<'_>, document_id: &Uuid, bytes: &[u8]) -> Result<String, &'static str> {
 	let mut pages = extract::pdf_pages(bytes).await.map_err(|error| error.reason())?;
 	let wanted = plan.pages_to_read(&pages);
-	let failure = if wanted.is_empty() {
-		None
-	} else {
-		match plan.read_pdf_pages(billing, bytes, &wanted).await {
-			Ok(read) => {
-				for (page, text) in read {
-					if let Some(slot) = pages.get_mut(page.saturating_sub(1) as usize) {
-						*slot = text.replace('\0', "");
-					}
-				}
-				None
-			}
-			Err(error) => {
-				tracing::warn!(%document_id, %error, "[JOBS] OCR failed; keeping the extracted text");
-				Some(ocr_error(error))
-			}
+	let (read, error) = if wanted.is_empty() { Default::default() } else { plan.read_pdf_pages(billing, bytes, &wanted).await };
+	for (page, text) in read {
+		let text = text.replace('\0', "");
+		if !text.trim().is_empty()
+			&& let Some(slot) = pages.get_mut(page.saturating_sub(1) as usize)
+		{
+			*slot = text;
 		}
-	};
+	}
+	let failure = error.map(|error| {
+		tracing::warn!(%document_id, %error, "[JOBS] OCR failed; keeping the extracted text");
+		ocr_error(error)
+	});
 	match extract::checked_text(&extract::join_pages(&pages)) {
 		Err(FileError::Empty) => Err(failure.unwrap_or("empty")),
 		other => other.map_err(|error| error.reason()),
@@ -440,6 +433,7 @@ async fn read_pdf(plan: &OcrPlan, billing: OcrBilling<'_>, document_id: &Uuid, b
 fn ocr_error(error: RagError) -> &'static str {
 	match error {
 		RagError::BudgetExceeded => "budget_exceeded",
+		RagError::OcrUnavailable => "ocr_unavailable",
 		RagError::Database(_) => "store_failed",
 		_ => "ocr_failed",
 	}

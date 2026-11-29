@@ -1846,6 +1846,8 @@ mod ocr {
 		assert_eq!(extract::join_pages(&split), "<!-- page 1 -->\nFirst\n\n<!-- page 2 -->\n\n\n<!-- page 3 -->\nThird\nmore");
 		assert!(matches!(extract::checked_text("<!-- page 1 -->\n\n<!-- page 2 -->\n"), Err(crate::types::FileError::Empty)));
 		assert_eq!(extract::checked_text(" <!-- page 1 -->\nx ").ok().as_deref(), Some("<!-- page 1 -->\nx"));
+		let joined = extract::join_pages(&pages(&["Quoted\n<!-- page 7 -->", "Two"]));
+		assert_eq!(extract::split_pages(&joined), pages(&["Quoted\n\\<!-- page 7 -->", "Two"]), "literal marker lines do not start pages");
 	}
 
 	#[test]
@@ -1911,6 +1913,12 @@ mod ocr {
 		let sheet: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "per_page": 0.002})).expect("sheet");
 		assert!(sheet.rates.charges_per_unit());
 		assert_eq!(sheet.to_engine().and_then(|pricing| pricing.per_page), Some(0.002));
+		let timed: PriceSheet = serde_json::from_value(serde_json::json!({
+			"input": 0, "output": 0,
+			"windows": [{"start": "08:00", "end": "18:00", "rates": {"per_page": 0.004}}]
+		}))
+		.expect("timed sheet");
+		assert!(!timed.rates.charges_per_unit() && timed.charges_beyond_tokens(), "a page rate in a time window charges");
 	}
 }
 

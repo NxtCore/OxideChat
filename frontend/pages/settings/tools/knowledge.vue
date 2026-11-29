@@ -186,7 +186,9 @@ const settingsForm = useSettingsForm({
 	},
 	save: async () => {
 		try {
-			setup.value = await saveRagSetup(form);
+			const saved = await saveRagSetup(form);
+			setup.value = saved;
+			fill(saved);
 		} catch (error: any) {
 			throw new Error(ragErrorMessage(error, ''));
 		}
