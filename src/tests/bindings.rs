@@ -43,7 +43,7 @@ mod tests {
 			AnalyticsRow,
 			ApiKeyAnalyticsRow,
 			AssignmentKind,
-			AssignmentRef,
+			AssignmentRef, GuardRule, GuardRuleInput, GuardTestRequest, GuardTestResponse,
 			AssignmentRole,
 			AssignmentTarget,
 			AssignmentsResponse,

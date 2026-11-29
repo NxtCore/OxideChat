@@ -6082,3 +6082,104 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'chat.errors.context_too_large', 'This chat with its attached files is about {tokens} tokens, more than the model''s context window of {limit}. Remove a file or use a knowledge base instead.'),
     ('de', 'chat.errors.context_too_large', 'Dieser Chat ist mit den angehängten Dateien etwa {tokens} Tokens lang, mehr als das Kontextfenster des Modells von {limit}. Entferne eine Datei oder nutze stattdessen eine Wissensdatenbank.')
 ON CONFLICT (language, key_path) DO NOTHING;
+
+
+-- ============= Guardrails =============
+
+-- A rule checks prompts before they reach a model; see src/types/guard.
+CREATE TABLE IF NOT EXISTS guard_rules (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    description TEXT,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    mode TEXT NOT NULL DEFAULT 'monitor' CHECK (mode IN ('enforce', 'monitor')),
+    priority INTEGER NOT NULL DEFAULT 0,
+    triggers JSONB NOT NULL,
+    action JSONB NOT NULL,
+    on_error TEXT NOT NULL CHECK (on_error IN ('allow', 'block')),
+    timeout_ms INTEGER NOT NULL DEFAULT 3000 CHECK (timeout_ms BETWEEN 100 AND 30000),
+    applies_to TEXT[] NOT NULL DEFAULT '{web_chat,gateway}',
+    show_reason_to_user BOOLEAN NOT NULL DEFAULT true,
+    -- Responses ('output') are prepared for but not checked in v1.
+    stage TEXT NOT NULL DEFAULT 'input' CHECK (stage IN ('input')),
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Who a rule applies to; a row without any target is everyone.
+CREATE TABLE IF NOT EXISTS guard_rule_assignments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rule_id UUID NOT NULL REFERENCES guard_rules(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    team_id UUID REFERENCES teams(id) ON DELETE CASCADE,
+    api_key_id UUID REFERENCES gateway_api_keys(id) ON DELETE CASCADE,
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT guard_rule_assignments_one_target CHECK (num_nonnulls(user_id, team_id, api_key_id) <= 1)
+);
+CREATE INDEX IF NOT EXISTS idx_guard_rule_assignments_rule ON guard_rule_assignments(rule_id);
+
+-- One row per rule checked on a request. Never holds prompt text.
+CREATE TABLE IF NOT EXISTS guard_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    request_id UUID,
+    chat_id UUID,
+    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    team_id UUID REFERENCES teams(id) ON DELETE SET NULL,
+    api_key_id UUID REFERENCES gateway_api_keys(id) ON DELETE SET NULL,
+    rule_id UUID REFERENCES guard_rules(id) ON DELETE SET NULL,
+    rule_version INTEGER NOT NULL,
+    trigger_type TEXT NOT NULL,
+    score DOUBLE PRECISION,
+    label TEXT,
+    reason TEXT,
+    action TEXT NOT NULL,
+    matched BOOLEAN NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('enforce', 'monitor')),
+    stage TEXT NOT NULL,
+    original_model_id UUID,
+    classifier_model_id UUID,
+    latency_ms INTEGER NOT NULL,
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_guard_events_created_at ON guard_events(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_guard_events_rule ON guard_events(rule_id, created_at DESC);
+
+INSERT INTO permissions (name, description) VALUES
+    ('admin.guard.view', 'View guardrail rules'),
+    ('admin.guard.edit', 'Create, change and delete guardrail rules'),
+    ('admin.guard.test', 'Test guardrail rules against sample prompts'),
+    ('admin.guard.events.view', 'View guardrail events')
+ON CONFLICT (name) DO NOTHING;
+
+INSERT INTO i18n_translations (language, key_path, value) VALUES
+    ('en', 'roles.group.admin_guard', 'Guardrails'),
+    ('de', 'roles.group.admin_guard', 'Guardrails'),
+    ('en', 'roles.permission.admin.guard.view', 'View guardrail rules'),
+    ('de', 'roles.permission.admin.guard.view', 'Guardrail-Regeln ansehen'),
+    ('en', 'roles.permission.admin.guard.edit', 'Create, change and delete guardrail rules'),
+    ('de', 'roles.permission.admin.guard.edit', 'Guardrail-Regeln anlegen, ändern und löschen'),
+    ('en', 'roles.permission.admin.guard.test', 'Test guardrail rules against sample prompts'),
+    ('de', 'roles.permission.admin.guard.test', 'Guardrail-Regeln mit Beispiel-Prompts testen'),
+    ('en', 'roles.permission.admin.guard.events.view', 'View guardrail events'),
+    ('de', 'roles.permission.admin.guard.events.view', 'Guardrail-Ereignisse ansehen'),
+    ('en', 'guard.blocked', 'This message was blocked by a security rule.'),
+    ('de', 'guard.blocked', 'Diese Nachricht wurde durch eine Sicherheitsregel blockiert.'),
+    ('en', 'guard.blocked_reason', 'Reason: {reason}'),
+    ('de', 'guard.blocked_reason', 'Begründung: {reason}'),
+    ('en', 'guard.error.invalid_name', 'The rule needs a name.'),
+    ('de', 'guard.error.invalid_name', 'Die Regel braucht einen Namen.'),
+    ('en', 'guard.error.no_trigger', 'The rule needs at least one trigger.'),
+    ('de', 'guard.error.no_trigger', 'Die Regel braucht mindestens einen Auslöser.'),
+    ('en', 'guard.error.threshold_range', 'The threshold must be between 0 and 1.'),
+    ('de', 'guard.error.threshold_range', 'Der Schwellwert muss zwischen 0 und 1 liegen.'),
+    ('en', 'guard.error.timeout_range', 'The timeout must be between 100 and 30000 ms.'),
+    ('de', 'guard.error.timeout_range', 'Der Timeout muss zwischen 100 und 30000 ms liegen.'),
+    ('en', 'guard.error.invalid_policy', 'The policy needs a description.'),
+    ('de', 'guard.error.invalid_policy', 'Die Richtlinie braucht eine Beschreibung.'),
+    ('en', 'guard.error.invalid_source', 'The rule must apply to the web chat, the gateway or both.'),
+    ('de', 'guard.error.invalid_source', 'Die Regel muss für den Web-Chat, das Gateway oder beide gelten.'),
+    ('en', 'guard.error.model_unavailable', 'The check model is missing, turned off, or neither a chat nor a decision model.'),
+    ('de', 'guard.error.model_unavailable', 'Das Prüf-Modell fehlt, ist deaktiviert oder ist weder ein Chat- noch ein Decision-Modell.')
+ON CONFLICT (language, key_path) DO NOTHING;

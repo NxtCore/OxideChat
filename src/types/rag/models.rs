@@ -21,7 +21,7 @@ const EMBED_BATCH_MAX_TOKENS: usize = 16_000;
 const EMBED_IN_FLIGHT_PER_DOC: usize = 2;
 
 /// An enabled model with its provider, its Omniference model type and its input modalities (codes such as `IMAGE`, `FILE`).
-pub(super) struct ModelKind {
+pub(crate) struct ModelKind {
 	pub model: Model,
 	pub provider: Provider,
 	pub model_type: &'static str,
@@ -33,7 +33,7 @@ pub(super) struct ModelKind {
 /// # Errors
 ///
 /// Returns `ModelUnavailable` or a database error.
-pub(super) async fn model_kind(pool: &PgPool, model_id: &Uuid) -> Result<ModelKind, RagError> {
+pub(crate) async fn model_kind(pool: &PgPool, model_id: &Uuid) -> Result<ModelKind, RagError> {
 	let model = Model::find_by_id(pool, model_id).await?.ok_or(RagError::ModelUnavailable)?;
 	let provider = Provider::find_for_admin(pool, &model.provider_id).await?.ok_or(RagError::ModelUnavailable)?;
 	if !model.is_enabled || !provider.is_enabled {
@@ -253,7 +253,7 @@ pub async fn rerank(state: &JobState, user_id: &Uuid, model_id: &Uuid, query: &s
 	Ok(results.into_iter().filter_map(|result| Some((usize::try_from(result.index).ok()?, result.relevance_score))).collect())
 }
 
-pub(super) async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, estimate: TokenEstimate, request_type: &str) -> Result<(BudgetAdmission, BTreeMap<String, String>), RagError> {
+pub(crate) async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, estimate: TokenEstimate, request_type: &str) -> Result<(BudgetAdmission, BTreeMap<String, String>), RagError> {
 	let admission = match state
 		.budget_ledger
 		.reserve_for_model(&state.db, BudgetSubject::user(*user_id), &model.id, estimate)
@@ -275,7 +275,7 @@ pub(super) async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, est
 	Ok((admission, metadata))
 }
 
-pub(super) async fn model_ref(model: &Model, provider: &Provider) -> Result<ModelRef, RagError> {
+pub(crate) async fn model_ref(model: &Model, provider: &Provider) -> Result<ModelRef, RagError> {
 	let engine = crate::ai::get();
 	let registered = engine.get_provider(&provider.name).await;
 	let provider_config = match registered {
