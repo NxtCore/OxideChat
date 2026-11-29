@@ -396,6 +396,7 @@ interface ProviderConfig {
 	isPreConfigured: boolean;
 	keyFormat?: string;
 	defaultReportedCost?: ProviderReportedCost;
+	defaultProtocols?: ChatProtocol[];
 	regions?: {key: string; baseUrl: string}[];
 }
 
@@ -586,6 +587,7 @@ const providers: ProviderConfig[] = [
 		defaultBaseUrl: 'https://openrouter.ai/api',
 		isPreConfigured: true,
 		keyFormat: 'sk-or-v1-',
+		defaultProtocols: ['chat', 'messages'],
 	},
 	{
 		kind: 'OPENAI',
@@ -596,6 +598,7 @@ const providers: ProviderConfig[] = [
 		defaultBaseUrl: 'https://api.openai.com',
 		isPreConfigured: true,
 		keyFormat: 'sk-proj-',
+		defaultProtocols: ['chat'],
 	},
 	{
 		kind: 'ANTHROPIC',
@@ -625,6 +628,7 @@ const providers: ProviderConfig[] = [
 		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.mistral.ai',
 		isPreConfigured: true,
+		defaultProtocols: ['responses'],
 		regions: [
 			{key: 'global', baseUrl: 'https://api.mistral.ai'},
 			{key: 'eu', baseUrl: 'https://api.eu.mistral.ai'},
@@ -640,6 +644,7 @@ const providers: ProviderConfig[] = [
 		defaultBaseUrl: 'https://api.cortecs.ai',
 		isPreConfigured: true,
 		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
+		defaultProtocols: ['chat', 'messages'],
 	},
 ];
 
@@ -689,7 +694,7 @@ function openConfigDialog(item: any) {
 		configForm.baseUrl = item.template?.defaultBaseUrl || '';
 		configForm.isEnabled = true;
 		applyReportedCost(item.template?.defaultReportedCost ?? null);
-		configForm.protocols = [];
+		configForm.protocols = [...(item.template?.defaultProtocols ?? [])];
 		configForm.existingProvider = null;
 	}
 
