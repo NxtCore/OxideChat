@@ -191,6 +191,41 @@
 								<ShadInput id="base-url" v-model="configForm.baseUrl" type="text" :placeholder="selectedProvider?.defaultBaseUrl || 'https://api.example.com'" />
 							</div>
 
+							<div v-if="ownProtocol !== undefined" class="space-y-2">
+								<ShadLabel>{{ store.getTranslation('settings.providers.protocols') }}</ShadLabel>
+								<ShadDropdownMenu>
+									<ShadDropdownMenuTrigger as-child>
+										<ShadButton variant="outline" class="h-auto min-h-9 w-full justify-between font-normal" data-testid="provider-protocols">
+											<span class="flex flex-wrap gap-1">
+												<ShadBadge v-for="protocol in nativeProtocols" :key="protocol" variant="secondary">{{ store.getTranslation(`developer.protocol.${protocol}`) }}</ShadBadge>
+												<span v-if="!nativeProtocols.length" class="text-muted-foreground">{{ store.getTranslation('settings.providers.protocols_none') }}</span>
+											</span>
+											<ChevronDown class="h-4 w-4 shrink-0 opacity-50" />
+										</ShadButton>
+									</ShadDropdownMenuTrigger>
+									<ShadDropdownMenuContent class="w-(--reka-dropdown-menu-trigger-width)" align="start">
+										<ShadDropdownMenuCheckboxItem
+											v-for="protocol in CHAT_PROTOCOLS"
+											:key="protocol"
+											:model-value="nativeProtocols.includes(protocol)"
+											:disabled="protocol === ownProtocol"
+											:data-testid="`provider-protocol-${protocol}`"
+											@select.prevent
+											@update:model-value="checked => toggleProtocol(protocol, checked === true)"
+										>
+											<span class="flex min-w-0 flex-col">
+												<span>
+													{{ store.getTranslation(`developer.protocol.${protocol}`) }}
+													<span v-if="protocol === ownProtocol" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own') }}</span>
+												</span>
+												<span class="truncate font-mono text-xs text-muted-foreground">{{ upstreamUrl(protocol) }}</span>
+											</span>
+										</ShadDropdownMenuCheckboxItem>
+									</ShadDropdownMenuContent>
+								</ShadDropdownMenu>
+								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.protocols_hint') }}</p>
+							</div>
+
 							<div class="space-y-2">
 								<ShadLabel>{{ store.getTranslation('settings.providers.reported_cost') }}</ShadLabel>
 								<ShadSelect v-model="configForm.reportedUnit">
@@ -338,7 +373,7 @@
 
 <script setup lang="ts">
 import {ref, reactive, onMounted, computed, watch} from 'vue';
-import {Sparkles, Cpu, Zap, Server, Plus, Settings2, Loader2, BrainCircuit, Globe, AudioWaveform, Trash2, RotateCw, PlugZap} from 'lucide-vue-next';
+import {Sparkles, Cpu, Zap, Server, Plus, Settings2, Loader2, BrainCircuit, Globe, AudioWaveform, Trash2, RotateCw, PlugZap, ChevronDown} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';
 import {sanitizeSvg} from '@/composables/useMarkdown';
@@ -348,6 +383,8 @@ import type {ProviderResponse as ConfiguredProvider} from '~/types/chat';
 import type {TestProviderResponse} from '~/types/generated/TestProviderResponse';
 import type {ExchangeRate} from '~/types/generated/ExchangeRate';
 import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
+import type {ChatProtocol} from '~/types/generated/ChatProtocol';
+import {CHAT_PROTOCOLS, KIND_CHAT_PROTOCOL, UPSTREAM_PATHS} from '~/types/generated/protocols';
 
 interface ProviderConfig {
 	kind: string;
@@ -359,6 +396,7 @@ interface ProviderConfig {
 	isPreConfigured: boolean;
 	keyFormat?: string;
 	defaultReportedCost?: ProviderReportedCost;
+	defaultProtocols?: ChatProtocol[];
 	regions?: {key: string; baseUrl: string}[];
 }
 
@@ -522,8 +560,22 @@ const configForm = reactive({
 	reportedCredit: '',
 	reportedSource: '',
 	reportedScale: '',
+	protocols: [] as ChatProtocol[],
 	existingProvider: null as ConfiguredProvider | null,
 });
+
+const ownProtocol = computed(() => (selectedProviderKind.value ? KIND_CHAT_PROTOCOL[selectedProviderKind.value] : undefined));
+const nativeProtocols = computed(() => CHAT_PROTOCOLS.filter(protocol => protocol === ownProtocol.value || configForm.protocols.includes(protocol)));
+
+function toggleProtocol(protocol: ChatProtocol, checked: boolean) {
+	const rest = configForm.protocols.filter(entry => entry !== protocol);
+	configForm.protocols = checked ? [...rest, protocol] : rest;
+}
+
+function upstreamUrl(protocol: ChatProtocol): string {
+	const base = (configForm.baseUrl || selectedProvider.value?.defaultBaseUrl || '').replace(/\/+$/, '');
+	return `${base}${UPSTREAM_PATHS[protocol]}`;
+}
 
 const providers: ProviderConfig[] = [
 	{
@@ -535,6 +587,7 @@ const providers: ProviderConfig[] = [
 		defaultBaseUrl: 'https://openrouter.ai/api',
 		isPreConfigured: true,
 		keyFormat: 'sk-or-v1-',
+		defaultProtocols: ['chat', 'messages'],
 	},
 	{
 		kind: 'OPENAI',
@@ -545,6 +598,7 @@ const providers: ProviderConfig[] = [
 		defaultBaseUrl: 'https://api.openai.com',
 		isPreConfigured: true,
 		keyFormat: 'sk-proj-',
+		defaultProtocols: ['chat'],
 	},
 	{
 		kind: 'ANTHROPIC',
@@ -574,6 +628,7 @@ const providers: ProviderConfig[] = [
 		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.mistral.ai',
 		isPreConfigured: true,
+		defaultProtocols: ['chat'],
 		regions: [
 			{key: 'global', baseUrl: 'https://api.mistral.ai'},
 			{key: 'eu', baseUrl: 'https://api.eu.mistral.ai'},
@@ -589,6 +644,7 @@ const providers: ProviderConfig[] = [
 		defaultBaseUrl: 'https://api.cortecs.ai',
 		isPreConfigured: true,
 		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
+		defaultProtocols: ['chat', 'messages'],
 	},
 ];
 
@@ -630,6 +686,7 @@ function openConfigDialog(item: any) {
 		configForm.baseUrl = item.base_url;
 		configForm.isEnabled = item.is_enabled;
 		applyReportedCost(item.reported_cost ?? null);
+		configForm.protocols = [...(item.protocols ?? [])];
 		configForm.existingProvider = item;
 	} else {
 		configForm.name = item.name;
@@ -637,6 +694,7 @@ function openConfigDialog(item: any) {
 		configForm.baseUrl = item.template?.defaultBaseUrl || '';
 		configForm.isEnabled = true;
 		applyReportedCost(item.template?.defaultReportedCost ?? null);
+		configForm.protocols = [...(item.template?.defaultProtocols ?? [])];
 		configForm.existingProvider = null;
 	}
 
@@ -796,6 +854,7 @@ function addCustomProvider() {
 	configForm.apiKey = '';
 	configForm.baseUrl = '';
 	configForm.isEnabled = true;
+	configForm.protocols = [];
 	configForm.existingProvider = null;
 	dialogOpen.value = true;
 }
@@ -882,6 +941,7 @@ async function saveConfig() {
 			base_url: configForm.baseUrl || selectedProvider.value.defaultBaseUrl || '',
 			is_enabled: configForm.isEnabled,
 			reported_cost: reportedCost,
+			protocols: configForm.protocols.filter(protocol => protocol !== ownProtocol.value),
 		};
 
 		if (configForm.apiKey) {

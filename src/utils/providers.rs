@@ -33,6 +33,7 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 			extra_headers,
 			timeout: None,
 			reported_cost: None,
+			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 		},
 		enabled: true,
 		catalog_provider_slug: provider.kind.catalog_slug(),

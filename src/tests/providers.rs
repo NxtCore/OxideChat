@@ -115,6 +115,7 @@ mod secret_redirect {
 			extra_headers: Json(headers),
 			is_enabled: true,
 			reported_cost: None,
+			protocols: Json(Vec::new()),
 			created_at: chrono::Utc::now(),
 			updated_at: chrono::Utc::now(),
 		}

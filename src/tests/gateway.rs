@@ -134,6 +134,7 @@ pub mod support {
 					extra_headers: BTreeMap::new(),
 					timeout: None,
 					reported_cost: None,
+					protocols: Vec::new(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,
