@@ -30,7 +30,7 @@ test.describe('admin settings', () => {
 		await page.getByTestId('provider-card-MISTRAL').getByRole('button').first().click();
 		await expect(page.getByRole('dialog').getByTestId('provider-region')).toContainText(t('settings.providers.region_global'));
 		await expect(page.getByRole('dialog').getByTestId('provider-reported-cost-source')).toHaveCount(0);
-		await expect(page.getByRole('dialog').getByTestId('provider-protocols')).toContainText(t('developer.protocol.responses'));
+		await expect(page.getByRole('dialog').getByTestId('provider-protocols')).toContainText(t('developer.protocol.chat'));
 		await page.getByRole('dialog').getByTestId('provider-region').click();
 		await page.getByRole('option', {name: t('settings.providers.region_eu')}).click();
 		await page.getByRole('dialog').locator('#api-key').fill('e2e-mistral-key');

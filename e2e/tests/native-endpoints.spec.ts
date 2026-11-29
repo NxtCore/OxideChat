@@ -3,7 +3,7 @@ import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {LLM} from './support/constants';
 
-const OWN_PROTOCOL: Record<string, string> = {OPENAI: 'responses', OPENROUTER: 'responses', CORTECS: 'responses', OPENAI_COMPAT: 'chat', MISTRAL: 'chat', ANTHROPIC: 'messages'};
+const OWN_PROTOCOL: Record<string, string> = {OPENAI: 'responses', OPENROUTER: 'responses', CORTECS: 'responses', OPENAI_COMPAT: 'chat', MISTRAL: 'responses', ANTHROPIC: 'messages'};
 const own = OWN_PROTOCOL[LLM.kind];
 const extra = own === 'messages' ? 'chat' : 'messages';
 

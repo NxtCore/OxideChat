@@ -48,12 +48,12 @@ impl ProviderKind {
 	pub fn to_omni_kind(&self) -> OmniProviderKind {
 		match self {
 			Self::Openai => OmniProviderKind::OpenAI,
-			Self::OpenaiCompat | Self::Mistral => OmniProviderKind::OpenAICompat,
+			Self::OpenaiCompat => OmniProviderKind::OpenAICompat,
 			Self::Anthropic => OmniProviderKind::Anthropic,
 			Self::Google => OmniProviderKind::Google,
 			Self::Openrouter => OmniProviderKind::OpenRouter,
 			Self::Custom => OmniProviderKind::Custom("CUSTOM".to_string()),
-			Self::Cortecs => OmniProviderKind::OpenAI,
+			Self::Cortecs | Self::Mistral => OmniProviderKind::OpenAI,
 		}
 	}
 

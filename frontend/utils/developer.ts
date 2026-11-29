@@ -53,7 +53,7 @@ export const KIND_CHAT_PROTOCOL: Record<string, ChatProtocol | null> = {
 	OPENROUTER: 'responses',
 	CORTECS: 'responses',
 	OPENAI_COMPAT: 'chat',
-	MISTRAL: 'chat',
+	MISTRAL: 'responses',
 	ANTHROPIC: 'messages',
 	GOOGLE: null,
 	CUSTOM: null,

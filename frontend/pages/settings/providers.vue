@@ -628,7 +628,7 @@ const providers: ProviderConfig[] = [
 		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.mistral.ai',
 		isPreConfigured: true,
-		defaultProtocols: ['responses'],
+		defaultProtocols: ['chat'],
 		regions: [
 			{key: 'global', baseUrl: 'https://api.mistral.ai'},
 			{key: 'eu', baseUrl: 'https://api.eu.mistral.ai'},
