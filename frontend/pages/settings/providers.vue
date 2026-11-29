@@ -854,6 +854,7 @@ function addCustomProvider() {
 	configForm.apiKey = '';
 	configForm.baseUrl = '';
 	configForm.isEnabled = true;
+	configForm.protocols = [];
 	configForm.existingProvider = null;
 	dialogOpen.value = true;
 }
