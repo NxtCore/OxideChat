@@ -1,4 +1,4 @@
-use super::ProviderKind;
+use super::{ChatProtocol, ProviderKind};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -20,6 +20,8 @@ pub struct CreateProviderRequest {
 	pub is_enabled: bool,
 	#[serde(default)]
 	pub reported_cost: Option<ProviderReportedCost>,
+	#[serde(default)]
+	pub protocols: Vec<ChatProtocol>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,6 +34,7 @@ pub struct UpdateProviderRequest {
 	pub is_enabled: Option<bool>,
 	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
 	pub reported_cost: Option<Option<ProviderReportedCost>>,
+	pub protocols: Option<Vec<ChatProtocol>>,
 }
 
 /// The unit a provider reports its request cost in.

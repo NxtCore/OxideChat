@@ -19,6 +19,8 @@ pub struct ProviderResponse {
 	pub extra_headers: Value,
 	pub is_enabled: bool,
 	pub reported_cost: Option<super::ProviderReportedCost>,
+	/// Chat protocols served natively besides the kind's own.
+	pub protocols: Vec<super::ChatProtocol>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -66,6 +68,7 @@ impl From<Provider> for ProviderResponse {
 			extra_headers: mask_object_values(&provider.extra_headers.0),
 			is_enabled: provider.is_enabled,
 			reported_cost: provider.reported_cost.map(|cost| cost.0),
+			protocols: provider.protocols.0,
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,
 		}

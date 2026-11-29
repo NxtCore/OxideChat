@@ -1,4 +1,5 @@
 import type {DeveloperKey, DeveloperRequestLog, KeyStatus} from '~/types/developer';
+import type {ChatProtocol} from '~/types/generated/ChatProtocol';
 
 export function keyStatus(key: DeveloperKey): KeyStatus {
 	if (key.revoked_at) return 'revoked';
@@ -19,8 +20,8 @@ export const GATEWAY_ENDPOINTS = [
 		path: '/openai/v1',
 		hint: null,
 		routes: [
-			{method: 'POST', path: '/chat/completions', type: 'chat'},
-			{method: 'POST', path: '/responses', type: 'chat'},
+			{method: 'POST', path: '/chat/completions', type: 'chat', protocol: 'chat'},
+			{method: 'POST', path: '/responses', type: 'chat', protocol: 'responses'},
 			{method: 'POST', path: '/embeddings', type: 'embedding'},
 			{method: 'POST', path: '/rerank', type: 'reranking'},
 			{method: 'POST', path: '/decisions', type: 'decision'},
@@ -38,11 +39,41 @@ export const GATEWAY_ENDPOINTS = [
 		path: '/anthropic/v1',
 		hint: 'developer.endpoints.anthropic_hint',
 		routes: [
-			{method: 'POST', path: '/messages', type: 'chat'},
+			{method: 'POST', path: '/messages', type: 'chat', protocol: 'messages'},
 			{method: 'GET', path: '/models', type: null},
 		],
 	},
 ] as const;
+
+export const CHAT_PROTOCOLS: ChatProtocol[] = ['chat', 'responses', 'messages'];
+
+/** The chat protocol each provider kind speaks itself (Omniference's `ProviderKind::chat_protocol`); null for kinds with an API of their own. */
+export const KIND_CHAT_PROTOCOL: Record<string, ChatProtocol | null> = {
+	OPENAI: 'responses',
+	OPENROUTER: 'responses',
+	CORTECS: 'responses',
+	OPENAI_COMPAT: 'chat',
+	MISTRAL: 'chat',
+	ANTHROPIC: 'messages',
+	GOOGLE: null,
+	CUSTOM: null,
+};
+
+/** The path Omniference appends to a provider's base URL for each chat protocol. */
+export const UPSTREAM_PATHS: Record<ChatProtocol, string> = {
+	chat: '/v1/chat/completions',
+	responses: '/v1/responses',
+	messages: '/v1/messages',
+};
+
+/** The gateway route that takes requests in `protocol`, e.g. `POST /anthropic/v1/messages`. */
+export function gatewayRoute(protocol: ChatProtocol): string {
+	for (const endpoint of GATEWAY_ENDPOINTS) {
+		const route = endpoint.routes.find(entry => 'protocol' in entry && entry.protocol === protocol);
+		if (route) return `${route.method} ${endpoint.path}${route.path}`;
+	}
+	return protocol;
+}
 
 export function routesForType(type: string): string[] {
 	return GATEWAY_ENDPOINTS.flatMap(endpoint => endpoint.routes.filter(route => route.type === type).map(route => `${route.method} ${endpoint.path}${route.path}`));

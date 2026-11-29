@@ -32,6 +32,15 @@
 							<ShadSelectItem v-for="type in types" :key="type" :value="type">{{ typeLabel(type) }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
+					<ShadSelect v-if="hasRoutes" v-model="nativeFilter">
+						<ShadSelectTrigger class="w-full md:w-52" data-testid="model-native-filter" :aria-label="store.getTranslation('developer.models.native_filter_label')"><ShadSelectValue /></ShadSelectTrigger>
+						<ShadSelectContent>
+							<ShadSelectItem value="all">{{ store.getTranslation('developer.models.native_filter_all') }}</ShadSelectItem>
+							<ShadSelectItem v-for="protocol in CHAT_PROTOCOLS" :key="protocol" :value="protocol">
+								{{ store.getTranslation('developer.models.native_filter', {protocol: store.getTranslation(`developer.protocol.${protocol}`)}) }}
+							</ShadSelectItem>
+						</ShadSelectContent>
+					</ShadSelect>
 					<ShadSelect v-if="providers.length > 1" v-model="providerFilter">
 						<ShadSelectTrigger class="w-full md:w-44" :aria-label="store.getTranslation('developer.models.provider')"><ShadSelectValue /></ShadSelectTrigger>
 						<ShadSelectContent>
@@ -77,6 +86,7 @@
 									<component :is="sortDescending ? ArrowDown : ArrowUp" v-if="sortBy === column.id" class="h-3 w-3" />
 								</button>
 							</th>
+							<th v-if="hasRoutes" class="px-3 py-2 font-medium">{{ store.getTranslation('developer.models.routes') }}</th>
 							<th class="px-3 py-2 font-medium">{{ store.getTranslation('developer.models.features') }}</th>
 							<th class="px-3 py-2" />
 						</tr>
@@ -100,6 +110,9 @@
 									{{ model.price ? formatRange(model.price.output) : formatPrice(model.price_output) }}
 									<PricingSpecialRates :summary="model.price" />
 								</span>
+							</td>
+							<td v-if="hasRoutes" class="px-3 py-2">
+								<DeveloperModelRoutes :routes="model.routes" />
 							</td>
 							<td class="px-3 py-2">
 								<div class="flex gap-1.5 text-muted-foreground">
@@ -132,6 +145,7 @@ import {ArrowDown, ArrowUp, Copy, Eye, FlaskConical, Image, Search, Sparkles, Wr
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';
 import type {DeveloperModel} from '~/types/developer';
+import {CHAT_PROTOCOLS} from '~/utils/developer';
 
 type SortColumn = 'name' | 'type' | 'provider' | 'context' | 'input' | 'output';
 
@@ -158,6 +172,7 @@ const query = ref('');
 const providerFilter = ref('all');
 const teamFilter = ref('all');
 const typeFilter = ref('all');
+const nativeFilter = ref('all');
 const active = ref(new Set<string>());
 const sortBy = ref<SortColumn>('name');
 const sortDescending = ref(false);
@@ -167,6 +182,8 @@ const types = computed(() => [...new Set(developer.models.map(model => model.typ
 function typeLabel(type: string): string {
 	return store.getTranslation(`developer.model_type.${type}`);
 }
+
+const hasRoutes = computed(() => developer.models.some(model => model.routes.length > 0));
 
 const providers = computed(() => [...new Set(developer.models.map(model => model.provider))].sort((a, b) => a.localeCompare(b)));
 
@@ -191,6 +208,7 @@ const visible = computed(() => {
 		.filter(model => !needle || `${model.display_name} ${model.id}`.toLowerCase().includes(needle))
 		.filter(model => typeFilter.value === 'all' || model.type === typeFilter.value)
 		.filter(model => providerFilter.value === 'all' || model.provider === providerFilter.value)
+		.filter(model => nativeFilter.value === 'all' || model.routes.some(route => route.native && route.inbound === nativeFilter.value))
 		.filter(model => teamFilter.value === 'all' || model.team_ids.includes(teamFilter.value))
 		.filter(model => features.every(feature => feature.matches(model)))
 		.sort((a, b) => {

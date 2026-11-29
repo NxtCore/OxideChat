@@ -7,7 +7,7 @@ use crate::types::consts::{ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW};
 use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
 use crate::types::models::Model;
 use crate::types::providers::{
-	CreateProviderRequest, Provider, ProviderResponse, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
+	ChatProtocol, CreateProviderRequest, Provider, ProviderResponse, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
 };
 
 use crate::utils::encryption::{decrypt_api_key, encrypt_api_key};
@@ -61,7 +61,8 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
-	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled)
+	let protocols = ChatProtocol::normalized(req.protocols);
+	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols)
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	if req.reported_cost.is_some() {
@@ -113,6 +114,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		api_key.as_deref().map(Some),
 		req.extra_headers.as_ref(),
 		req.is_enabled,
+		req.protocols.clone().map(ChatProtocol::normalized).as_deref(),
 	)
 	.await?
 	.ok_or(ErrorCode::NotFound)?;
@@ -178,6 +180,7 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 			extra_headers,
 			timeout: None,
 			reported_cost: None,
+			protocols: Vec::new(),
 		},
 		enabled: true,
 		catalog_provider_slug: provider.kind.catalog_slug(),
@@ -212,6 +215,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 			extra_headers,
 			timeout: None,
 			reported_cost: None,
+			protocols: Vec::new(),
 		},
 		enabled: true,
 		catalog_provider_slug: req.kind.catalog_slug(),

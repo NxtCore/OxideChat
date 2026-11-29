@@ -487,6 +487,7 @@ mod limits {
 #[cfg(test)]
 mod teams {
 	use super::support::*;
+	use crate::types::providers::ChatProtocol;
 	use crate::types::*;
 	use sqlx::PgPool;
 
@@ -524,7 +525,7 @@ mod teams {
 		let open_team = create_team(&pool, user_id, true).await?;
 		let closed_team = create_team(&pool, user_id, false).await?;
 		let foreign_team = create_team(&pool, other, true).await?;
-		let provider_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO providers (kind, name, base_url, is_enabled) VALUES ('OPENAI', 'Acme', 'https://example.com', true) RETURNING id")
+		let provider_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO providers (kind, name, base_url, is_enabled, protocols) VALUES ('OPENAI', 'Acme', 'https://example.com', true, '[\"messages\"]') RETURNING id")
 			.fetch_one(&pool)
 			.await?;
 		let fast_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO models (provider_id, model_id, display_name, capabilities, context_length, is_enabled) VALUES ($1, 'fast', 'Fast One', '[\"TOOLS\"]', 8000, true) RETURNING id")
@@ -555,6 +556,15 @@ mod teams {
 		assert_eq!(fast.team_ids.len(), 2);
 		assert!(fast.team_ids.contains(&open_team) && fast.team_ids.contains(&closed_team));
 		assert!(!fast.team_ids.contains(&foreign_team));
+		let routes: Vec<(ChatProtocol, Option<ChatProtocol>, bool)> = fast.routes.iter().map(|route| (route.inbound, route.outbound, route.native)).collect();
+		assert_eq!(
+			routes,
+			vec![
+				(ChatProtocol::Chat, Some(ChatProtocol::Responses), false),
+				(ChatProtocol::Responses, Some(ChatProtocol::Responses), true),
+				(ChatProtocol::Messages, Some(ChatProtocol::Messages), true),
+			]
+		);
 
 		let plain = &models[1];
 		assert_eq!(plain.team_ids, vec![open_team]);

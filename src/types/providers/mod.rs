@@ -12,6 +12,7 @@ mod responses;
 mod rows;
 
 pub use omniference::types::ProviderKind as OmniProviderKind;
+use omniference::types::Protocol as OmniProtocol;
 use rust_decimal::Decimal;
 pub use requests::*;
 pub use responses::*;
@@ -67,6 +68,70 @@ impl ProviderKind {
 	}
 }
 
+/// A chat protocol a provider may serve natively besides its kind's own, so gateway requests in it are forwarded unchanged.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum ChatProtocol {
+	Chat,
+	Responses,
+	Messages,
+}
+
+impl ChatProtocol {
+	#[must_use]
+	pub fn to_omni(self) -> OmniProtocol {
+		match self {
+			Self::Chat => OmniProtocol::Chat,
+			Self::Responses => OmniProtocol::Responses,
+			Self::Messages => OmniProtocol::Messages,
+		}
+	}
+
+	#[must_use]
+	pub fn from_omni(protocol: OmniProtocol) -> Self {
+		match protocol {
+			OmniProtocol::Chat => Self::Chat,
+			OmniProtocol::Responses => Self::Responses,
+			OmniProtocol::Messages => Self::Messages,
+		}
+	}
+
+	/// The protocols sorted and without duplicates, as they are stored.
+	#[must_use]
+	pub fn normalized(mut protocols: Vec<Self>) -> Vec<Self> {
+		protocols.sort_unstable();
+		protocols.dedup();
+		protocols
+	}
+}
+
+/// How a gateway request in one chat protocol reaches a provider: forwarded unchanged (`native`) or converted to
+/// `outbound` (`None`: the provider's own API, such as Gemini).
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ChatRouteResponse {
+	pub inbound: ChatProtocol,
+	pub outbound: Option<ChatProtocol>,
+	pub native: bool,
+}
+
+impl ChatRouteResponse {
+	/// What Omniference's router does with each chat protocol for a provider of `kind` that lists `protocols`.
+	#[must_use]
+	pub fn all(kind: &ProviderKind, protocols: &[ChatProtocol]) -> Vec<Self> {
+		let protocols: Vec<OmniProtocol> = protocols.iter().map(|protocol| protocol.to_omni()).collect();
+		omniference::router::ChatRoute::all_for(&kind.to_omni_kind(), &protocols)
+			.into_iter()
+			.map(|route| Self {
+				inbound: ChatProtocol::from_omni(route.inbound),
+				outbound: route.outbound.map(ChatProtocol::from_omni),
+				native: route.native,
+			})
+			.collect()
+	}
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Provider {
 	pub id: Uuid,
@@ -78,6 +143,7 @@ pub struct Provider {
 	pub extra_headers: Json<Value>,
 	pub is_enabled: bool,
 	pub reported_cost: Option<Json<ProviderReportedCost>>,
+	pub protocols: Json<Vec<ChatProtocol>>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
