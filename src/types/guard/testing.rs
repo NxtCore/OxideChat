@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 use uuid::Uuid;
 
+/// How many check requests an admin's tests may send per minute; a test sends one per rule and trigger.
+const TEST_CHECKS_PER_MINUTE: i64 = 60;
+
 /// A message of the simulated conversation.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -122,8 +125,9 @@ impl GuardTestRequest {
 	///
 	/// # Errors
 	///
-	/// When a draft is invalid or the rules cannot be loaded.
+	/// When a draft is invalid, the rules cannot be loaded or the admin sent too many checks in the last minute.
 	pub async fn run(&self, state: &JobState, admin_id: &Uuid) -> Result<GuardTestResponse, GuardError> {
+		check_rate(&state.db, admin_id).await?;
 		let rules = self.rules(state).await?;
 		let Some(prompt) = prompt_text(&self.messages(), self.source).filter(|_| !rules.is_empty()) else {
 			return Ok(GuardTestResponse {
@@ -149,6 +153,7 @@ impl GuardTestRequest {
 			&GuardBilling {
 				subject: &billed,
 				request_type: "guard_test",
+				event_id: None,
 			},
 		)
 		.await;
@@ -164,4 +169,17 @@ impl GuardTestRequest {
 		};
 		Ok(GuardTestResponse { outcome, results, latency_ms })
 	}
+}
+
+/// Refuses a test while the admin's checks of the last minute reach [`TEST_CHECKS_PER_MINUTE`], counted from their recorded usage.
+async fn check_rate(pool: &sqlx::PgPool, admin_id: &Uuid) -> Result<(), GuardError> {
+	let recent: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM usage_events WHERE user_id = $1 AND request_type = 'guard_test' AND created_at > NOW() - INTERVAL '1 minute'")
+			.bind(admin_id)
+			.fetch_one(pool)
+			.await?;
+	if recent >= TEST_CHECKS_PER_MINUTE {
+		return Err(GuardError::RateLimited);
+	}
+	Ok(())
 }

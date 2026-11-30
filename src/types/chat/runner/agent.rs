@@ -246,7 +246,10 @@ impl AgentRun {
 		})
 	}
 
-	fn chat_failed(&self, error: &impl std::fmt::Display) -> StreamData {
+	fn chat_failed(&self, error: &omniference::adapter::InferenceError) -> StreamData {
+		if let omniference::adapter::InferenceError::Forbidden { code, message } = error {
+			return error_event(code, message.clone());
+		}
 		tracing::error!(%error, iteration = self.iteration, "failed to start chat iteration");
 		error_event("chat_error", crate::i18n::I18n::get().translate("chat.errors.request_failed", &None))
 	}

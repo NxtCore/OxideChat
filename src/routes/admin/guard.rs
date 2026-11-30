@@ -1,9 +1,11 @@
-use crate::types::consts::{ADMIN_GUARD_EDIT, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW};
-use crate::types::{AppError, AuthUser, GuardError, GuardRule, GuardRuleInput, GuardTestRequest, JobState, ReplaceAssignmentsRequest, json_ok};
+use crate::types::consts::{ADMIN_GUARD_EDIT, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW};
+use crate::types::{
+	AppError, AuthUser, GuardError, GuardEvent, GuardEventQuery, GuardRule, GuardRuleInput, GuardTestRequest, JobState, ReplaceAssignmentsRequest, json_ok,
+};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
-	extract::{Path, State},
+	extract::{Path, Query, State},
 	http::StatusCode,
 	response::{IntoResponse, Response},
 };
@@ -16,7 +18,7 @@ async fn find(state: &JobState, id: &Uuid) -> Result<GuardRule, AppError> {
 
 pub async fn list_rules(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_GUARD_VIEW).await?;
-	json_ok(GuardRule::list(&state.db).await?)
+	json_ok(GuardRule::list_with_stats(&state.db).await?)
 }
 
 pub async fn get_rule(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
@@ -71,4 +73,9 @@ pub async fn replace_assignments(
 pub async fn test_rules(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<GuardTestRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_GUARD_TEST).await?;
 	json_ok(req.run(&state, &auth.id).await?)
+}
+
+pub async fn list_events(State(state): State<Arc<JobState>>, auth: AuthUser, Query(query): Query<GuardEventQuery>) -> Result<Response, AppError> {
+	auth.require(&state.db, ADMIN_GUARD_EVENTS_VIEW).await?;
+	json_ok(GuardEvent::list(&state.db, &query).await?)
 }

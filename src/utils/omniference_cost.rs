@@ -1,7 +1,8 @@
 use crate::types::models::Model;
 use crate::types::{
-	BUDGET_RESERVATION_METADATA_KEY, Budget, PRESET_METADATA_KEY, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY,
-	RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord, RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
+	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
+	REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord, RequestLogStatus,
+	STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
 };
 use chrono::{DateTime, Utc};
 use omniference::catalog::UsageBreakdown;
@@ -71,6 +72,7 @@ impl OxideCostSink {
 			output_tokens,
 			reasoning_tokens,
 			cost_total: Decimal::ZERO,
+			guard_event_id: metadata_uuid(record, crate::types::GUARD_EVENT_METADATA_KEY),
 		};
 		usage.cost_total = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
 		let cost_total = usage.cost_total;
@@ -261,6 +263,9 @@ fn request_outcome(finalization: CostFinalization) -> (RequestLogStatus, Option<
 }
 
 fn latency_ms(record: &CostRecord, finished_at: DateTime<Utc>) -> Option<i32> {
-	let started_at = record.metadata.get(STARTED_AT_METADATA_KEY).and_then(|value| RequestLogContext::parse_started_at(value))?;
+	let started_at = record
+		.metadata
+		.get(STARTED_AT_METADATA_KEY)
+		.and_then(|value| RequestLogContext::parse_started_at(value))?;
 	Some(RequestLogContext::latency_between(started_at, finished_at))
 }

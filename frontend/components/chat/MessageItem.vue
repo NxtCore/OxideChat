@@ -182,6 +182,18 @@
 				</div>
 			</div>
 
+			<div
+				v-else-if="message.guard_blocked"
+				class="flex max-w-3xl items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+				data-testid="message-guard-blocked"
+			>
+				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" />
+				<div class="space-y-0.5">
+					<p class="font-medium">{{ store.getTranslation('chat.guard_blocked_title') }}</p>
+					<p>{{ message.guard_blocked }}</p>
+				</div>
+			</div>
+
 			<!-- Assistant message content -->
 			<div
 				v-else-if="!isUser && !hasInterleavedParts && (message.content || !isStreaming)"
@@ -217,7 +229,7 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText} from 'lucide-vue-next';
+import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX} from 'lucide-vue-next';
 import MessageActions from './MessageActions.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';

@@ -335,7 +335,7 @@ impl PresetActor {
 			AssignmentKind::Team => self.can_manage_scope(PresetScope::Team, team_id),
 			AssignmentKind::User => self.installation_admin && self.view_users,
 			AssignmentKind::Everyone => self.installation_admin,
-			AssignmentKind::Role | AssignmentKind::Key => false,
+			AssignmentKind::Role | AssignmentKind::Key | AssignmentKind::Model | AssignmentKind::Preset => false,
 		}
 	}
 

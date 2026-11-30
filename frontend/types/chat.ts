@@ -115,6 +115,8 @@ export interface ChatMessage {
 	fork_index: number;
 	sibling_count: number;
 	arena_round_id?: string | null;
+	/** Set on the placeholder of a turn a guardrail refused: the message the user sees. */
+	guard_blocked?: string | null;
 }
 
 export interface ChatWithMessages {

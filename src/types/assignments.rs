@@ -1,4 +1,5 @@
-//! The shared shape for assigning something (a budget, a model, a preset) to users, teams, roles or keys.
+//! The shared shape for assigning something (a budget, a model, a preset) to users, teams, roles or keys, and for
+//! guard rules also to models and presets.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -30,7 +31,9 @@ impl ReplaceAssignmentsRequest {
 	/// Whether every target is of an allowed kind and carries an ID exactly when its kind needs one.
 	#[must_use]
 	pub fn is_valid_for(&self, kinds: &[AssignmentKind]) -> bool {
-		self.targets.iter().all(|target| kinds.contains(&target.kind) && target.id.is_some() != (target.kind == AssignmentKind::Everyone))
+		self.targets
+			.iter()
+			.all(|target| kinds.contains(&target.kind) && target.id.is_some() != (target.kind == AssignmentKind::Everyone))
 	}
 
 	/// The distinct IDs of all targets of `kind`.
@@ -80,6 +83,10 @@ pub enum AssignmentKind {
 	Team,
 	Role,
 	Key,
+	/// A model: the thing applies to requests that go to it.
+	Model,
+	/// A preset: the thing applies to requests made through it.
+	Preset,
 	Everyone,
 }
 
@@ -91,6 +98,8 @@ impl AssignmentKind {
 			"team" => Self::Team,
 			"role" => Self::Role,
 			"key" => Self::Key,
+			"model" => Self::Model,
+			"preset" => Self::Preset,
 			"everyone" => Self::Everyone,
 			_ => Self::User,
 		}

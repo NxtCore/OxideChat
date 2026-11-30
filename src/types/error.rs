@@ -1,8 +1,8 @@
 //! Handler error type shared by all routes.
 
-use crate::types::models::PriceSheetError;
 use crate::types::files::FileError;
 use crate::types::guard::GuardError;
+use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
 use crate::types::{ArenaError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
@@ -116,6 +116,7 @@ impl AppError {
 			Self::File(FileError::Busy | FileError::QuotaExceeded | FileError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::File(_) => ErrorCode::ValidationFailed,
 			Self::Guard(GuardError::NotFound) => ErrorCode::NotFound,
+			Self::Guard(GuardError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::Guard(GuardError::Database(_)) => ErrorCode::InternalError,
 			Self::Guard(_) => ErrorCode::ValidationFailed,
 		}
@@ -146,11 +147,9 @@ impl IntoResponse for AppError {
 		}
 		match &self {
 			Self::Pricing(error) if code == ErrorCode::ValidationFailed => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
-			Self::Rag(RagError::ConnectionModelConflict(names)) => {
-				ErrorBuilder::new(code)
-					.details(serde_json::json!({ "reason": "connection_model_conflict", "knowledge_bases": names }))
-					.build()
-			}
+			Self::Rag(RagError::ConnectionModelConflict(names)) => ErrorBuilder::new(code)
+				.details(serde_json::json!({ "reason": "connection_model_conflict", "knowledge_bases": names }))
+				.build(),
 			Self::Rag(error) if matches!(code, ErrorCode::ValidationFailed | ErrorCode::TooManyRequests) => {
 				ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build()
 			}

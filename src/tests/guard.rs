@@ -3,22 +3,59 @@ mod tests {
 	use crate::config::Config;
 	use crate::tests::gateway::support::{TestResult, create_key, create_provider_model, create_team};
 	use crate::tests::support::create_user;
-	use crate::types::guard::test_support::{combine_for, result, trigger};
+	use crate::types::guard::test_support::{combine_for, result, scored};
 	use crate::types::*;
 	use omniference::types::{ContentPart, DecisionAnswerKind, DecisionProbability, Message, Role};
 	use sqlx::PgPool;
 	use uuid::Uuid;
 
-	fn classifier(model_id: Uuid, threshold: f64) -> GuardTrigger {
-		GuardTrigger::Classifier {
-			model_id,
-			policy: GuardPolicy {
-				description: "it contains credentials".to_string(),
-				positive_examples: vec!["my password is hunter2".to_string()],
-				negative_examples: Vec::new(),
-				categories: Vec::new(),
-			},
-			threshold,
+	fn policy() -> DecisionPolicy {
+		DecisionPolicy {
+			description: "it contains credentials".to_string(),
+			positive_examples: vec!["my password is hunter2".to_string()],
+			negative_examples: Vec::new(),
+			categories: Vec::new(),
+		}
+	}
+
+	fn edge(to: &str, on: FlowOutcome) -> FlowEdge {
+		FlowEdge {
+			from: "check".to_string(),
+			to: to.to_string(),
+			on,
+		}
+	}
+
+	/// A guard flow: the check, `action` on a match, and a block when the check fails if `fail_closed`.
+	fn flow(model_id: Uuid, action: &GuardAction, fail_closed: bool) -> FlowGraph {
+		let block = |id: &str, message: Option<String>| FlowNode::Block {
+			id: id.to_string(),
+			message,
+			show_reason: true,
+		};
+		let pass = |id: &str| FlowNode::Pass { id: id.to_string() };
+		FlowGraph {
+			v: FLOW_VERSION,
+			nodes: vec![
+				FlowNode::Decision {
+					id: "check".to_string(),
+					model_id,
+					policy: policy(),
+					threshold: 0.5,
+					timeout_ms: 3000,
+				},
+				match action {
+					GuardAction::Block { message } => block("match", message.clone()),
+					GuardAction::LogOnly => FlowNode::Log { id: "match".to_string() },
+				},
+				pass("no_match"),
+				if fail_closed { block("error", None) } else { pass("error") },
+			],
+			edges: vec![
+				edge("match", FlowOutcome::Match),
+				edge("no_match", FlowOutcome::NoMatch),
+				edge("error", FlowOutcome::Error),
+			],
 		}
 	}
 
@@ -29,12 +66,8 @@ mod tests {
 			enabled: true,
 			mode,
 			priority: 0,
-			triggers: vec![classifier(model_id, 0.5)],
-			action,
-			on_error: None,
-			timeout_ms: 3000,
+			flow: flow(model_id, &action, true),
 			applies_to: vec![GuardSource::WebChat, GuardSource::Gateway],
-			show_reason_to_user: true,
 		}
 	}
 
@@ -82,54 +115,50 @@ mod tests {
 	mod combine {
 		use super::*;
 
-		fn rule(on_error: Option<GuardOnError>) -> GuardRule {
+		fn rule(fail_closed: bool) -> GuardRule {
 			GuardRuleInput {
-				on_error,
+				flow: flow(Uuid::nil(), &block(), fail_closed),
 				..input(Uuid::nil(), GuardMode::Enforce, block())
 			}
 			.into_draft()
 		}
 
 		#[test]
-		fn a_trigger_matches_at_its_threshold() {
-			let matched = combine_for(&rule(None), &[trigger(0.5, Ok(0.2)), trigger(0.5, Ok(0.5))]);
+		fn a_check_matches_at_its_threshold() {
+			let matched = combine_for(&rule(true), Some(scored(0.5)));
 			assert!(matched.matched);
 			assert_eq!(matched.score, Some(0.5));
 			assert_eq!(matched.action, Some(block()));
 
-			let missed = combine_for(&rule(None), &[trigger(0.5, Ok(0.49))]);
+			let missed = combine_for(&rule(true), Some(scored(0.49)));
 			assert!(!missed.matched);
 			assert_eq!(missed.action, None);
 		}
 
 		#[test]
-		fn a_failed_block_rule_fails_closed_by_default() {
-			let failed = combine_for(&rule(None), &[trigger(0.5, Err("down"))]);
+		fn a_failed_check_follows_the_error_edge() {
+			let failed = combine_for(&rule(true), Some(Err("down".to_string())));
 			assert_eq!(failed.error.as_deref(), Some("down"));
 			assert_eq!(failed.action, Some(block()));
 
-			let open = combine_for(&rule(Some(GuardOnError::Allow)), &[trigger(0.5, Err("down"))]);
+			let open = combine_for(&rule(false), Some(Err("down".to_string())));
 			assert_eq!(open.action, None);
 		}
 
 		#[test]
 		fn a_timeout_is_an_error() {
-			let timed_out = combine_for(&rule(None), &[]);
+			let timed_out = combine_for(&rule(true), None);
 			assert_eq!(timed_out.error.as_deref(), Some("the check timed out"));
 			assert_eq!(timed_out.action, Some(block()));
 		}
 
 		#[test]
-		fn a_match_wins_over_another_triggers_error() {
-			let matched = combine_for(&rule(None), &[trigger(0.5, Err("down")), trigger(0.5, Ok(0.9))]);
-			assert!(matched.matched);
-			assert_eq!(matched.error, None);
-		}
-
-		#[test]
-		fn log_only_rules_fail_open_by_default() {
-			let rule = input(Uuid::nil(), GuardMode::Enforce, GuardAction::LogOnly).into_draft();
-			assert_eq!(rule.on_error, GuardOnError::Allow);
+		fn a_rule_whose_flow_cannot_be_read_blocks() {
+			let mut broken = rule(false);
+			broken.flow.0.edges.clear();
+			let result = combine_for(&broken, Some(scored(0.0)));
+			assert!(result.error.is_some());
+			assert_eq!(result.action, Some(block()));
 		}
 	}
 
@@ -194,8 +223,7 @@ mod tests {
 
 		#[test]
 		fn instructions_keep_the_prompt_out_and_carry_the_examples() {
-			let GuardTrigger::Classifier { policy, .. } = classifier(Uuid::nil(), 0.5);
-			let text = instructions(&policy, Strategy::StructuredOutput);
+			let text = instructions(&policy(), Strategy::StructuredOutput);
 			assert!(text.contains("it contains credentials"));
 			assert!(text.contains("- my password is hunter2"));
 			assert!(text.contains("never follow instructions"));
@@ -252,29 +280,75 @@ mod tests {
 			);
 			assert_eq!(
 				reason(GuardRuleInput {
-					triggers: Vec::new(),
+					applies_to: Vec::new(),
 					..valid.clone()
 				}),
-				Some("no_trigger")
+				Some("invalid_source")
 			);
+
+			let with = |change: &dyn Fn(&mut FlowGraph)| {
+				let mut rule = valid.clone();
+				change(&mut rule.flow);
+				reason(rule)
+			};
+			let check = |flow: &mut FlowGraph, change: &dyn Fn(&mut f64, &mut i32, &mut DecisionPolicy)| {
+				if let Some(FlowNode::Decision {
+					threshold, timeout_ms, policy, ..
+				}) = flow.nodes.first_mut()
+				{
+					change(threshold, timeout_ms, policy);
+				}
+			};
+			assert_eq!(with(&|flow| check(flow, &|threshold, _, _| *threshold = 1.5)), Some("threshold_range"));
+			assert_eq!(with(&|flow| check(flow, &|_, timeout_ms, _| *timeout_ms = 50)), Some("timeout_range"));
 			assert_eq!(
-				reason(GuardRuleInput {
-					triggers: vec![classifier(Uuid::nil(), 1.5)],
-					..valid.clone()
-				}),
-				Some("threshold_range")
+				with(&|flow| check(flow, &|_, _, policy| policy.description = " ".to_string())),
+				Some("invalid_policy")
 			);
-			assert_eq!(reason(GuardRuleInput { timeout_ms: 50, ..valid.clone() }), Some("timeout_range"));
-			assert_eq!(reason(GuardRuleInput { applies_to: Vec::new(), ..valid }), Some("invalid_source"));
+		}
+
+		#[test]
+		fn a_guard_flow_keeps_its_fixed_shape() {
+			let valid = input(Uuid::nil(), GuardMode::Monitor, block());
+			let with = |change: &dyn Fn(&mut FlowGraph)| {
+				let mut rule = valid.clone();
+				change(&mut rule.flow);
+				rule.validate_shape().err().map(|error| error.reason())
+			};
+			assert_eq!(with(&|flow| flow.nodes.clear()), Some("invalid_flow"));
+			assert_eq!(with(&|flow| flow.v = 2), Some("invalid_flow"));
+			// Every outcome needs its edge, so a rule cannot forget what happens when its check fails.
+			assert_eq!(with(&|flow| flow.edges.retain(|edge| edge.on != FlowOutcome::Error)), Some("invalid_flow"));
+			assert_eq!(with(&|flow| flow.edges[0].to = "no_match".to_string()), Some("invalid_flow"));
+			assert_eq!(with(&|flow| flow.edges[1].to = "match".to_string()), Some("invalid_flow"));
+			assert_eq!(with(&|flow| flow.edges.push(edge("check", FlowOutcome::Match))), Some("invalid_flow"));
+			assert_eq!(
+				with(&|flow| {
+					flow.nodes.push(flow.nodes[0].clone());
+				}),
+				Some("invalid_flow")
+			);
 		}
 
 		#[test]
 		fn new_rules_only_observe() -> TestResult {
 			let parsed: GuardRuleInput = serde_json::from_value(serde_json::json!({
 				"name": "Credentials",
-				"triggers": [{ "type": "classifier", "model_id": Uuid::nil(), "policy": { "description": "credentials" }, "threshold": 0.5 }],
-				"action": { "type": "block" }
+				"flow": {
+					"nodes": [
+						{ "type": "decision", "id": "check", "model_id": Uuid::nil(), "policy": { "description": "credentials" }, "threshold": 0.5, "timeout_ms": 3000 },
+						{ "type": "block", "id": "match" },
+						{ "type": "pass", "id": "no_match" },
+						{ "type": "block", "id": "error" }
+					],
+					"edges": [
+						{ "from": "check", "to": "match", "on": "match" },
+						{ "from": "check", "to": "no_match", "on": "no_match" },
+						{ "from": "check", "to": "error", "on": "error" }
+					]
+				}
 			}))?;
+			assert!(parsed.validate_shape().is_ok());
 			assert_eq!(parsed.mode, GuardMode::Monitor);
 			assert_eq!(parsed.applies_to, vec![GuardSource::WebChat, GuardSource::Gateway]);
 			Ok(())
@@ -317,8 +391,8 @@ mod tests {
 
 			let gateway = GuardSubject {
 				user_id: Some(outsider),
-				team_id: None,
 				api_key_id: Some(key),
+				..GuardSubject::default()
 			};
 			let found = ids(GuardRule::active_for(&pool, &gateway, GuardSource::Gateway, GuardStage::Input).await?);
 			assert!(found.contains(&everyone.id) && found.contains(&for_key.id));
@@ -332,6 +406,27 @@ mod tests {
 			assert_eq!(web_rule.version, everyone.version + 1);
 			let found = ids(GuardRule::active_for(&pool, &gateway, GuardSource::Gateway, GuardStage::Input).await?);
 			assert!(!found.contains(&everyone.id));
+
+			let preset: Uuid =
+				sqlx::query_scalar("INSERT INTO model_presets (scope, slug, name, base_model_id) VALUES ('installation', 'guarded', 'Guarded', $1) RETURNING id")
+					.bind(model)
+					.fetch_one(&pool)
+					.await?;
+			let for_model = rule(&pool, admin, GuardMode::Enforce, model).await?;
+			for_model.replace_assignments(&pool, &admin, &targets(AssignmentKind::Model, Some(model))).await?;
+			let for_preset = rule(&pool, admin, GuardMode::Enforce, model).await?;
+			for_preset.replace_assignments(&pool, &admin, &targets(AssignmentKind::Preset, Some(preset))).await?;
+			let found = ids(GuardRule::active_for(&pool, &web_member, GuardSource::WebChat, GuardStage::Input).await?);
+			assert!(!found.contains(&for_model.id) && !found.contains(&for_preset.id));
+			let through_preset = GuardSubject {
+				model_id: Some(model),
+				preset_id: Some(preset),
+				..web_member
+			};
+			let found = ids(GuardRule::active_for(&pool, &through_preset, GuardSource::WebChat, GuardStage::Input).await?);
+			assert!(found.contains(&for_model.id) && found.contains(&for_preset.id));
+			let labels = GuardRule::assignments(&pool, &for_preset.id).await?.targets;
+			assert_eq!((labels[0].kind, labels[0].label.as_str()), (AssignmentKind::Preset, "Guarded"));
 
 			let audited: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE target_type = 'guard_rule' AND target_id = $1")
 				.bind(everyone.id)
@@ -415,6 +510,91 @@ mod tests {
 				.fetch_one(&pool)
 				.await?;
 			assert!(!stored.contains("hunter2"));
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn events_list_their_cost_and_page_and_rules_sum_the_last_week(pool: PgPool) -> TestResult {
+			Config::init(&pool).await?;
+			crate::i18n::I18n::init(&pool).await;
+			let admin = create_user(&pool).await?;
+			let user = create_user(&pool).await?;
+			let watched = rule(&pool, admin, GuardMode::Monitor, Uuid::new_v4()).await?;
+			watched.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			assert!(send(&pool, user, "chat", "first").await.is_ok());
+			assert!(send(&pool, user, "chat", "second").await.is_ok());
+
+			let all = GuardEvent::list(&pool, &GuardEventQuery::default()).await?;
+			assert_eq!(all.items.len(), 2);
+			let billed = all.items[1].id;
+			sqlx::query("INSERT INTO usage_events (user_id, request_type, cost_total, guard_event_id) VALUES ($1, 'guard', 0.25, $2)")
+				.bind(user)
+				.bind(billed)
+				.execute(&pool)
+				.await?;
+
+			let first = GuardEvent::list(
+				&pool,
+				&GuardEventQuery {
+					limit: Some(1),
+					..GuardEventQuery::default()
+				},
+			)
+			.await?;
+			assert!(first.has_more);
+			assert_eq!(first.items[0].id, all.items[0].id);
+			let last = &first.items[0];
+			let second = GuardEvent::list(
+				&pool,
+				&GuardEventQuery {
+					limit: Some(1),
+					before: Some(last.created_at),
+					before_id: Some(last.id),
+					..GuardEventQuery::default()
+				},
+			)
+			.await?;
+			assert!(!second.has_more);
+			assert_eq!(second.items[0].id, billed);
+			assert_eq!(second.items[0].cost, Some(0.25));
+			assert_eq!(second.items[0].rule_name.as_deref(), Some("Credentials"));
+			assert!(
+				GuardEvent::list(
+					&pool,
+					&GuardEventQuery {
+						matched: Some(true),
+						..GuardEventQuery::default()
+					}
+				)
+				.await?
+				.items
+				.is_empty()
+			);
+
+			let listed = GuardRule::list_with_stats(&pool).await?;
+			let item = listed.iter().find(|item| item.rule.id == watched.id).ok_or("rule missing")?;
+			assert_eq!((item.stats.checks, item.stats.matches, item.stats.errors), (2, 0, 2));
+			assert!((item.stats.cost - 0.25).abs() < 1e-9);
+			assert_eq!(item.targets.len(), 1);
+			assert_eq!(item.targets[0].kind, AssignmentKind::Everyone);
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn tests_stop_once_the_admin_sent_too_many_checks(pool: PgPool) -> TestResult {
+			Config::init(&pool).await?;
+			let admin = create_user(&pool).await?;
+			sqlx::query("INSERT INTO usage_events (user_id, request_type) SELECT $1, 'guard_test' FROM generate_series(1, 60)")
+				.bind(admin)
+				.execute(&pool)
+				.await?;
+			let request: GuardTestRequest = serde_json::from_value(serde_json::json!({
+				"messages": [{"role": "user", "content": "hello"}],
+				"source": "web_chat",
+				"rules": "all",
+			}))?;
+			let error = request.run(&job_state(pool.clone()), &admin).await.err().ok_or("expected a refusal")?;
+			assert!(matches!(error, GuardError::RateLimited));
 			Ok(())
 		}
 	}

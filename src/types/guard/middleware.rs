@@ -14,7 +14,7 @@ use uuid::Uuid;
 const UNCHECKED_REQUEST_TYPES: [&str; 3] = ["guard", "guard_test", "title"];
 
 /// Checks every chat request (web chat with its tool steps, `/chat/completions`, `/responses`, `/anthropic/v1/messages`)
-/// against the guard rules of its subject before it reaches a model, and refuses it with `guard_blocked` when an enforced
+/// against the guard rules of its subject, model and preset before it reaches a model, and refuses it with `guard_blocked` when an enforced
 /// block rule matches. Registered before [`crate::types::ProviderRoutingMiddleware`].
 pub struct GuardMiddleware {
 	state: Arc<JobState>,
@@ -49,6 +49,7 @@ impl GuardMiddleware {
 		let billing = GuardBilling {
 			subject: &subject,
 			request_type: "guard",
+			event_id: None,
 		};
 		let results = evaluate(&self.state, &rules, &prompt, &billing).await;
 		if let Err(error) = record(pool, &rules, &results, &subject, &request.metadata).await {
@@ -68,6 +69,8 @@ pub fn subject_of(metadata: &BTreeMap<String, String>) -> GuardSubject {
 		user_id: uuid("oxide_user_id"),
 		team_id: uuid("oxide_team_id"),
 		api_key_id: uuid("oxide_api_key_id"),
+		model_id: uuid("oxide_model_id"),
+		preset_id: uuid(crate::types::presets::PRESET_METADATA_KEY),
 	}
 }
 

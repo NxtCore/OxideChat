@@ -48,6 +48,21 @@
 							<span>{{ effectivePlaceholder }}</span>
 						</div>
 
+						<template v-if="matchingPresets.length > 0">
+							<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('presets.picker.section') }}</p>
+							<div
+								v-for="preset in matchingPresets"
+								:key="preset.id"
+								class="flex cursor-pointer items-center gap-3 border-b border-border/50 px-3 py-2 transition-colors hover:bg-accent/50"
+								data-testid="picker-preset"
+								@click="selectPreset(preset.id)"
+							>
+								<Wand2 class="h-5 w-5 shrink-0 text-primary" />
+								<span class="text-sm font-medium">{{ preset.name }}</span>
+							</div>
+							<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('presets.picker.models_section') }}</p>
+						</template>
+
 						<div v-if="pickerLoading" class="flex items-center justify-center py-8 text-muted-foreground">
 							<Loader2 class="h-5 w-5 animate-spin" />
 						</div>
@@ -127,7 +142,7 @@
 
 <script setup lang="ts">
 import {ref, computed, watch, onUnmounted} from 'vue';
-import {Bot, ChevronDown, Check, Loader2, Search, X} from 'lucide-vue-next';
+import {Bot, ChevronDown, Check, Loader2, Search, Wand2, X} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useModelPicker} from '~/composables/useModelPicker';
 import {sanitizeSvg} from '~/composables/useMarkdown';
@@ -143,7 +158,10 @@ const props = withDefaults(defineProps<{
 	placeholder?: string;
 	valueMode?: 'model_id' | 'uuid';
 	params?: Record<string, string>;
+	/** Presets offered above the models; picking one emits `preset` instead of a model. */
+	presets?: {id: string; name: string}[];
 }>(), {
+	presets: () => [],
 	params: undefined,
 	endpoint: modelsPath,
 	providerEndpoint: undefined,
@@ -156,6 +174,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
 	'update:modelValue': [value: string | null];
 	selected: [model: ModelList | null];
+	preset: [id: string];
 }>();
 
 const store = useMainStore();
@@ -244,6 +263,13 @@ function teardownObserver() {
 }
 
 onUnmounted(teardownObserver);
+
+const matchingPresets = computed(() => props.presets.filter(preset => preset.name.toLowerCase().includes(pickerSearch.value.trim().toLowerCase())));
+
+function selectPreset(id: string) {
+	emit('preset', id);
+	isOpen.value = false;
+}
 
 function selectModel(model: ModelList | null) {
 	emit('update:modelValue', model ? modelValueFor(model) : null);

@@ -3,4 +3,4 @@
 /**
  * What something can be assigned to.
  */
-export type AssignmentKind = "user" | "team" | "role" | "key" | "everyone";
+export type AssignmentKind = "user" | "team" | "role" | "key" | "model" | "preset" | "everyone";

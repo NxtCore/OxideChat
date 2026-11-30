@@ -35,6 +35,7 @@ pub mod chat;
 pub mod error;
 pub mod exchange_rates;
 pub mod files;
+pub mod flow;
 pub mod gateway;
 pub mod guard;
 pub mod i18n;
@@ -65,6 +66,8 @@ pub use budgets::*;
 pub use chat::*;
 pub use error::*;
 pub use files::*;
+#[cfg(test)]
+pub use flow::*;
 pub use gateway::*;
 pub use guard::*;
 pub use i18n::*;

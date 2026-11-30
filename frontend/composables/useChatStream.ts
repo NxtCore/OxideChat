@@ -230,6 +230,11 @@ export function useChatStream() {
 				break;
 			}
 			case 'error':
+				if (data.code === 'guard_blocked') {
+					if (msg) msg.guard_blocked = data.message;
+					chatStore.isStreaming = false;
+					break;
+				}
 				useMainStore().toast(data.message, {type: 'error'});
 				console.error('Stream error:', data.code, data.message);
 				if (msg) msg.content = `Error: ${data.message}`;

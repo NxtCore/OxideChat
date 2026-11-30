@@ -16,29 +16,31 @@ pub use classifier::{Strategy, chat_verdict, decision_verdict, fit_prompt, instr
 #[cfg(test)]
 pub use evaluate::test_support;
 pub use evaluate::*;
+#[cfg(test)]
+pub use events::GuardRuleListItem;
+pub use events::{GuardEvent, GuardEventQuery};
 pub use middleware::GuardMiddleware;
 pub use rule::*;
 pub use testing::*;
+
+/// Metadata key that tags a check request with the event it is recorded under, so its cost can be joined to it.
+pub const GUARD_EVENT_METADATA_KEY: &str = "oxide_guard_event_id";
 
 /// Why a rule could not be saved or tested; `reason()` is translated as `guard.error.<reason>`.
 #[derive(Debug, thiserror::Error)]
 pub enum GuardError {
 	#[error("invalid name")]
 	InvalidName,
-	#[error("the rule has no trigger")]
-	NoTrigger,
-	#[error("the threshold is outside 0..=1")]
-	ThresholdRange,
-	#[error("the timeout is outside 100..=30000 ms")]
-	TimeoutRange,
-	#[error("the policy has no description")]
-	InvalidPolicy,
+	#[error(transparent)]
+	Flow(#[from] crate::types::flow::FlowError),
 	#[error("the rule applies to no source")]
 	InvalidSource,
 	#[error("the check model is missing, disabled, or neither a chat nor a decision model")]
 	ModelUnavailable,
 	#[error("not found")]
 	NotFound,
+	#[error("too many test checks")]
+	RateLimited,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
@@ -48,13 +50,11 @@ impl GuardError {
 	pub const fn reason(&self) -> &'static str {
 		match self {
 			Self::InvalidName => "invalid_name",
-			Self::NoTrigger => "no_trigger",
-			Self::ThresholdRange => "threshold_range",
-			Self::TimeoutRange => "timeout_range",
-			Self::InvalidPolicy => "invalid_policy",
+			Self::Flow(error) => error.reason(),
 			Self::InvalidSource => "invalid_source",
 			Self::ModelUnavailable => "model_unavailable",
 			Self::NotFound => "not_found",
+			Self::RateLimited => "rate_limited",
 			Self::Database(_) => "database",
 		}
 	}

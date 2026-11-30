@@ -40,6 +40,11 @@ function lastUserText(body) {
 }
 
 function replyFor(body) {
+	// Guardrail checks ask for a JSON verdict; the marker BLOCKME makes the message match.
+	if (body.response_format?.type === 'json_schema') {
+		const matched = lastUserText(body).includes('BLOCKME');
+		return JSON.stringify({matched, category: null, confidence: 0.95, reason: matched ? 'The message contains the blocked marker.' : 'Nothing to flag.'});
+	}
 	const last = (body.messages ?? []).at(-1);
 	if (last?.role === 'tool') {
 		let source;

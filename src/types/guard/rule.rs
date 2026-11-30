@@ -2,12 +2,14 @@
 
 use super::GuardError;
 use crate::logging::AuditLog;
+use crate::types::flow::{DecisionPolicy, FlowError, FlowGraph, FlowLimits, FlowNode, FlowNodeKind, FlowOutcome};
 use crate::types::{AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, ReplaceAssignmentsRequest};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 pub const AUDIT_GUARD_RULE_TARGET: &str = "guard_rule";
@@ -27,10 +29,7 @@ pub enum GuardMode {
 }
 
 /// What a rule does when its check fails or times out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[sqlx(type_name = "text", rename_all = "snake_case")]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuardOnError {
 	Allow,
 	Block,
@@ -74,38 +73,6 @@ impl GuardStage {
 	}
 }
 
-/// The admin's description of what a rule catches; it becomes the check model's instructions.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct GuardPolicy {
-	pub description: String,
-	#[serde(default)]
-	pub positive_examples: Vec<String>,
-	#[serde(default)]
-	pub negative_examples: Vec<String>,
-	/// When set, the check also names which of these categories matched.
-	#[serde(default)]
-	pub categories: Vec<String>,
-}
-
-/// Checks a prompt and scores how well it matches (0–1).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum GuardTrigger {
-	/// A decision model or a chat model with structured output judges the prompt against the policy.
-	Classifier { model_id: Uuid, policy: GuardPolicy, threshold: f64 },
-}
-
-impl GuardTrigger {
-	#[must_use]
-	pub const fn kind(&self) -> &'static str {
-		match self {
-			Self::Classifier { .. } => "classifier",
-		}
-	}
-}
-
 /// What happens when a rule matches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -144,11 +111,71 @@ const fn yes() -> bool {
 const fn monitor() -> GuardMode {
 	GuardMode::Monitor
 }
-const fn default_timeout() -> i32 {
-	3000
-}
 fn all_sources() -> Vec<GuardSource> {
 	vec![GuardSource::WebChat, GuardSource::Gateway]
+}
+
+/// What a guard rule's flow may hold: one check, and a block, log or pass step after each of its outcomes.
+pub const GUARD_FLOW_LIMITS: FlowLimits = FlowLimits {
+	kinds: &[FlowNodeKind::Decision, FlowNodeKind::Block, FlowNodeKind::Log, FlowNodeKind::Pass],
+	max_decisions: 1,
+};
+
+/// A rule's flow read as what the rule does: the check, the action on a match and what happens when the check fails.
+#[derive(Debug, Clone)]
+pub struct GuardCheck<'a> {
+	pub model_id: Uuid,
+	pub policy: &'a DecisionPolicy,
+	pub threshold: f64,
+	pub timeout_ms: i32,
+	pub action: GuardAction,
+	/// Whether a blocked user sees the check's reason.
+	pub show_reason: bool,
+	pub on_error: GuardOnError,
+}
+
+impl<'a> GuardCheck<'a> {
+	/// Reads a guard flow: a check that leads to a block or log step on a match, a pass step otherwise, and a block
+	/// or pass step when it fails.
+	///
+	/// # Errors
+	///
+	/// When the flow is invalid or has another shape.
+	pub fn of(flow: &'a FlowGraph) -> Result<Self, FlowError> {
+		flow.validate(&GUARD_FLOW_LIMITS)?;
+		let Some(FlowNode::Decision {
+			id,
+			model_id,
+			policy,
+			threshold,
+			timeout_ms,
+		}) = flow.entry()
+		else {
+			return Err(FlowError::Shape);
+		};
+		let (action, show_reason) = match flow.next(id, FlowOutcome::Match) {
+			Some(FlowNode::Block { message, show_reason, .. }) => (GuardAction::Block { message: message.clone() }, *show_reason),
+			Some(FlowNode::Log { .. }) => (GuardAction::LogOnly, false),
+			_ => return Err(FlowError::Shape),
+		};
+		if !matches!(flow.next(id, FlowOutcome::NoMatch), Some(FlowNode::Pass { .. })) {
+			return Err(FlowError::Shape);
+		}
+		let on_error = match flow.next(id, FlowOutcome::Error) {
+			Some(FlowNode::Block { .. }) => GuardOnError::Block,
+			Some(FlowNode::Pass { .. }) => GuardOnError::Allow,
+			_ => return Err(FlowError::Shape),
+		};
+		Ok(Self {
+			model_id: *model_id,
+			policy,
+			threshold: *threshold,
+			timeout_ms: *timeout_ms,
+			action,
+			show_reason,
+			on_error,
+		})
+	}
 }
 
 /// The editable part of a rule: the body of a create or update, and an unsaved draft to test.
@@ -166,70 +193,37 @@ pub struct GuardRuleInput {
 	pub mode: GuardMode,
 	#[serde(default)]
 	pub priority: i32,
-	/// Any one matching trigger makes the rule match.
-	pub triggers: Vec<GuardTrigger>,
-	pub action: GuardAction,
-	/// Defaults to block for block rules (fail closed) and allow otherwise.
-	#[serde(default)]
-	#[cfg_attr(test, ts(optional))]
-	pub on_error: Option<GuardOnError>,
-	#[serde(default = "default_timeout")]
-	pub timeout_ms: i32,
+	/// The check and what follows each of its outcomes, within [`GUARD_FLOW_LIMITS`].
+	pub flow: FlowGraph,
 	#[serde(default = "all_sources")]
 	pub applies_to: Vec<GuardSource>,
-	#[serde(default = "yes")]
-	pub show_reason_to_user: bool,
 }
 
 impl GuardRuleInput {
-	/// Checks everything that needs no database; models are checked by [`GuardRuleInput::validate`].
+	/// Checks everything that needs no database; the check model is checked by [`GuardRuleInput::validate`].
 	///
 	/// # Errors
 	///
 	/// Returns the first problem found.
-	pub fn validate_shape(&self) -> Result<(), GuardError> {
+	pub fn validate_shape(&self) -> Result<GuardCheck<'_>, GuardError> {
 		if self.name.trim().is_empty() {
 			return Err(GuardError::InvalidName);
-		}
-		if self.triggers.is_empty() {
-			return Err(GuardError::NoTrigger);
-		}
-		if !(100..=30_000).contains(&self.timeout_ms) {
-			return Err(GuardError::TimeoutRange);
 		}
 		if self.applies_to.is_empty() {
 			return Err(GuardError::InvalidSource);
 		}
-		for trigger in &self.triggers {
-			let GuardTrigger::Classifier { policy, threshold, .. } = trigger;
-			if !(0.0..=1.0).contains(threshold) {
-				return Err(GuardError::ThresholdRange);
-			}
-			if policy.description.trim().is_empty() {
-				return Err(GuardError::InvalidPolicy);
-			}
-		}
-		Ok(())
+		Ok(GuardCheck::of(&self.flow)?)
 	}
 
-	/// Checks the rule and that every check model can be used.
+	/// Checks the rule and that its check model can be used.
 	///
 	/// # Errors
 	///
 	/// Returns the first problem found.
 	pub async fn validate(&self, pool: &PgPool) -> Result<(), GuardError> {
-		self.validate_shape()?;
-		for GuardTrigger::Classifier { model_id, .. } in &self.triggers {
-			super::classifier::strategy_for(pool, model_id).await?;
-		}
+		let check = self.validate_shape()?;
+		super::classifier::strategy_for(pool, &check.model_id).await?;
 		Ok(())
-	}
-
-	fn on_error_or_default(&self) -> GuardOnError {
-		self.on_error.unwrap_or(match self.action {
-			GuardAction::Block { .. } => GuardOnError::Block,
-			GuardAction::LogOnly => GuardOnError::Allow,
-		})
 	}
 
 	/// The rule this draft would be once saved, for testing it unsaved.
@@ -238,17 +232,13 @@ impl GuardRuleInput {
 		let now = Utc::now();
 		GuardRule {
 			id: Uuid::nil(),
-			on_error: self.on_error_or_default(),
 			name: self.name,
 			description: self.description,
 			enabled: self.enabled,
 			mode: self.mode,
 			priority: self.priority,
-			triggers: Json(self.triggers),
-			action: Json(self.action),
-			timeout_ms: self.timeout_ms,
+			flow: Json(self.flow),
 			applies_to: self.applies_to,
-			show_reason_to_user: self.show_reason_to_user,
 			stage: GuardStage::Input,
 			version: 0,
 			created_at: now,
@@ -266,14 +256,9 @@ pub struct GuardRule {
 	pub enabled: bool,
 	pub mode: GuardMode,
 	pub priority: i32,
-	#[cfg_attr(test, ts(as = "Vec<GuardTrigger>"))]
-	pub triggers: Json<Vec<GuardTrigger>>,
-	#[cfg_attr(test, ts(as = "GuardAction"))]
-	pub action: Json<GuardAction>,
-	pub on_error: GuardOnError,
-	pub timeout_ms: i32,
+	#[cfg_attr(test, ts(as = "FlowGraph"))]
+	pub flow: Json<FlowGraph>,
 	pub applies_to: Vec<GuardSource>,
-	pub show_reason_to_user: bool,
 	pub stage: GuardStage,
 	/// Bumped on every change, so an event names the rule as it was.
 	pub version: i32,
@@ -281,7 +266,19 @@ pub struct GuardRule {
 	pub updated_at: DateTime<Utc>,
 }
 
-/// Who a request is for; web chat has a user, a gateway request a key, its team and usually its owner.
+impl GuardRule {
+	/// What the rule does, read from its flow.
+	///
+	/// # Errors
+	///
+	/// When the stored flow is not a guard flow; the rule then counts as failed and blocks.
+	pub fn check(&self) -> Result<GuardCheck<'_>, FlowError> {
+		GuardCheck::of(&self.flow.0)
+	}
+}
+
+/// Who a request is for and what it goes to; web chat has a user, a gateway request a key, its team and usually its
+/// owner, and both name the model and, when one is used, the preset.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct GuardSubject {
@@ -294,16 +291,29 @@ pub struct GuardSubject {
 	#[serde(default)]
 	#[cfg_attr(test, ts(optional))]
 	pub api_key_id: Option<Uuid>,
+	#[serde(default)]
+	#[cfg_attr(test, ts(optional))]
+	pub model_id: Option<Uuid>,
+	#[serde(default)]
+	#[cfg_attr(test, ts(optional))]
+	pub preset_id: Option<Uuid>,
 }
 
 macro_rules! rule_columns {
 	() => {
-		"id, name, description, enabled, mode, priority, triggers, action, on_error, timeout_ms, applies_to, show_reason_to_user, stage, version, created_at, updated_at"
+		"id, name, description, enabled, mode, priority, flow, applies_to, stage, version, created_at, updated_at"
 	};
 }
 
 impl GuardRule {
-	pub const ASSIGNMENT_KINDS: [AssignmentKind; 4] = [AssignmentKind::Everyone, AssignmentKind::Team, AssignmentKind::User, AssignmentKind::Key];
+	pub const ASSIGNMENT_KINDS: [AssignmentKind; 6] = [
+		AssignmentKind::Everyone,
+		AssignmentKind::Team,
+		AssignmentKind::User,
+		AssignmentKind::Key,
+		AssignmentKind::Model,
+		AssignmentKind::Preset,
+	];
 
 	/// Every rule, highest priority first.
 	///
@@ -342,8 +352,9 @@ impl GuardRule {
 		.await
 	}
 
-	/// The enabled rules of `stage` for requests from `source` that apply to `subject`, highest priority first.
-	/// Without a team, a user's rules include those of all their teams.
+	/// The enabled rules of `stage` for requests from `source` that apply to `subject`, highest priority first: those
+	/// assigned to everyone, to its user, team or key, or to its model or preset. Without a team, a user's rules
+	/// include those of all their teams.
 	///
 	/// # Errors
 	///
@@ -358,9 +369,11 @@ impl GuardRule {
 			  AND EXISTS (
 			    SELECT 1 FROM guard_rule_assignments a
 			    WHERE a.rule_id = r.id AND (
-			      num_nonnulls(a.user_id, a.team_id, a.api_key_id) = 0
+			      num_nonnulls(a.user_id, a.team_id, a.api_key_id, a.model_id, a.preset_id) = 0
 			      OR a.user_id = $3
 			      OR a.api_key_id = $5
+			      OR a.model_id = $6
+			      OR a.preset_id = $7
 			      OR a.team_id = $4
 			      OR ($4 IS NULL AND a.team_id IN (SELECT team_id FROM team_members WHERE user_id = $3))
 			    )
@@ -373,6 +386,8 @@ impl GuardRule {
 		.bind(subject.user_id)
 		.bind(subject.team_id)
 		.bind(subject.api_key_id)
+		.bind(subject.model_id)
+		.bind(subject.preset_id)
 		.fetch_all(pool)
 		.await
 	}
@@ -397,8 +412,8 @@ impl GuardRule {
 		let mut tx = pool.begin().await?;
 		let rule: Self = sqlx::query_as(concat!(
 			r#"
-			INSERT INTO guard_rules (name, description, enabled, mode, priority, triggers, action, on_error, timeout_ms, applies_to, show_reason_to_user)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			INSERT INTO guard_rules (name, description, enabled, mode, priority, flow, applies_to)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			RETURNING "#,
 			rule_columns!(),
 			r#"
@@ -409,12 +424,8 @@ impl GuardRule {
 		.bind(input.enabled)
 		.bind(input.mode)
 		.bind(input.priority)
-		.bind(Json(&input.triggers))
-		.bind(Json(&input.action))
-		.bind(input.on_error_or_default())
-		.bind(input.timeout_ms)
+		.bind(Json(&input.flow))
 		.bind(&input.applies_to)
-		.bind(input.show_reason_to_user)
 		.fetch_one(&mut *tx)
 		.await?;
 		Self::audit(&mut tx, EVENT_GUARD_RULE_CREATED, actor_id, &rule.id, json!({ "after": rule })).await?;
@@ -432,8 +443,8 @@ impl GuardRule {
 		let rule: Self = sqlx::query_as(concat!(
 			r#"
 			UPDATE guard_rules
-			SET name = $2, description = $3, enabled = $4, mode = $5, priority = $6, triggers = $7, action = $8,
-			    on_error = $9, timeout_ms = $10, applies_to = $11, show_reason_to_user = $12, version = version + 1, updated_at = NOW()
+			SET name = $2, description = $3, enabled = $4, mode = $5, priority = $6, flow = $7, applies_to = $8,
+			    version = version + 1, updated_at = NOW()
 			WHERE id = $1
 			RETURNING "#,
 			rule_columns!(),
@@ -446,12 +457,8 @@ impl GuardRule {
 		.bind(input.enabled)
 		.bind(input.mode)
 		.bind(input.priority)
-		.bind(Json(&input.triggers))
-		.bind(Json(&input.action))
-		.bind(input.on_error_or_default())
-		.bind(input.timeout_ms)
+		.bind(Json(&input.flow))
 		.bind(&input.applies_to)
-		.bind(input.show_reason_to_user)
 		.fetch_one(&mut *tx)
 		.await?;
 		Self::audit(&mut tx, EVENT_GUARD_RULE_UPDATED, actor_id, &rule.id, json!({ "before": self, "after": rule })).await?;
@@ -471,45 +478,58 @@ impl GuardRule {
 		tx.commit().await
 	}
 
-	/// Who the rule applies to, oldest first.
+	/// Who and what the rule applies to, oldest first.
 	///
 	/// # Errors
 	///
 	/// Returns the database error when the query fails.
 	pub async fn assignments(pool: &PgPool, rule_id: &Uuid) -> Result<AssignmentsResponse, sqlx::Error> {
-		let rows: Vec<(String, Option<Uuid>, Option<String>)> = sqlx::query_as(
-			r#"
-			SELECT CASE WHEN a.team_id IS NOT NULL THEN 'team' WHEN a.user_id IS NOT NULL THEN 'user'
-			            WHEN a.api_key_id IS NOT NULL THEN 'key' ELSE 'everyone' END,
-			       COALESCE(a.team_id, a.user_id, a.api_key_id),
-			       COALESCE(t.name, u.username, u.email, k.name)
-			FROM guard_rule_assignments a
-			LEFT JOIN teams t ON t.id = a.team_id
-			LEFT JOIN users u ON u.id = a.user_id
-			LEFT JOIN gateway_api_keys k ON k.id = a.api_key_id
-			WHERE a.rule_id = $1
-			ORDER BY a.assigned_at
-			"#,
-		)
-		.bind(rule_id)
-		.fetch_all(pool)
-		.await?;
 		Ok(AssignmentsResponse {
 			kinds: Self::ASSIGNMENT_KINDS.to_vec(),
 			single: false,
 			roles: Vec::new(),
-			targets: rows
-				.into_iter()
-				.map(|(kind, id, label)| AssignmentTarget {
-					kind: AssignmentKind::from_stored(&kind),
-					id,
-					label: label.unwrap_or_default(),
-					inherited: false,
-					owner: false,
-					role: None,
-				})
-				.collect(),
+			targets: Self::targets_of(pool, std::slice::from_ref(rule_id)).await?.remove(rule_id).unwrap_or_default(),
 		})
+	}
+
+	/// Who each of the given rules applies to, oldest first; rules without targets are left out.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the query fails.
+	pub async fn targets_of(pool: &PgPool, rule_ids: &[Uuid]) -> Result<HashMap<Uuid, Vec<AssignmentTarget>>, sqlx::Error> {
+		let rows: Vec<(Uuid, String, Option<Uuid>, Option<String>)> = sqlx::query_as(
+			r#"
+			SELECT a.rule_id, CASE WHEN a.team_id IS NOT NULL THEN 'team' WHEN a.user_id IS NOT NULL THEN 'user'
+			            WHEN a.api_key_id IS NOT NULL THEN 'key' WHEN a.model_id IS NOT NULL THEN 'model'
+			            WHEN a.preset_id IS NOT NULL THEN 'preset' ELSE 'everyone' END,
+			       COALESCE(a.team_id, a.user_id, a.api_key_id, a.model_id, a.preset_id),
+			       COALESCE(t.name, u.username, u.email, k.name, m.display_name, p.name)
+			FROM guard_rule_assignments a
+			LEFT JOIN teams t ON t.id = a.team_id
+			LEFT JOIN users u ON u.id = a.user_id
+			LEFT JOIN gateway_api_keys k ON k.id = a.api_key_id
+			LEFT JOIN models m ON m.id = a.model_id
+			LEFT JOIN model_presets p ON p.id = a.preset_id
+			WHERE a.rule_id = ANY($1)
+			ORDER BY a.assigned_at
+			"#,
+		)
+		.bind(rule_ids)
+		.fetch_all(pool)
+		.await?;
+		let mut targets: HashMap<Uuid, Vec<AssignmentTarget>> = HashMap::new();
+		for (rule_id, kind, id, label) in rows {
+			targets.entry(rule_id).or_default().push(AssignmentTarget {
+				kind: AssignmentKind::from_stored(&kind),
+				id,
+				label: label.unwrap_or_default(),
+				inherited: false,
+				owner: false,
+				role: None,
+			});
+		}
+		Ok(targets)
 	}
 
 	/// Makes the request's targets the rule's only targets and audits the change in one transaction.
@@ -520,6 +540,7 @@ impl GuardRule {
 	pub async fn replace_assignments(&self, pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<(), sqlx::Error> {
 		let everyone = req.targets.iter().any(|target| target.kind == AssignmentKind::Everyone);
 		let (teams, users, keys) = (req.ids(AssignmentKind::Team), req.ids(AssignmentKind::User), req.ids(AssignmentKind::Key));
+		let (models, presets) = (req.ids(AssignmentKind::Model), req.ids(AssignmentKind::Preset));
 		let mut tx = pool.begin().await?;
 		sqlx::query("DELETE FROM guard_rule_assignments WHERE rule_id = $1")
 			.bind(self.id)
@@ -546,7 +567,18 @@ impl GuardRule {
 			.bind(&keys)
 			.execute(&mut *tx)
 			.await?;
-		let metadata = json!({ "after": { "everyone": everyone, "team_ids": teams, "user_ids": users, "api_key_ids": keys } });
+		sqlx::query("INSERT INTO guard_rule_assignments (rule_id, model_id) SELECT $1, unnest($2::uuid[])")
+			.bind(self.id)
+			.bind(&models)
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("INSERT INTO guard_rule_assignments (rule_id, preset_id) SELECT $1, unnest($2::uuid[])")
+			.bind(self.id)
+			.bind(&presets)
+			.execute(&mut *tx)
+			.await?;
+		let metadata =
+			json!({ "after": { "everyone": everyone, "team_ids": teams, "user_ids": users, "api_key_ids": keys, "model_ids": models, "preset_ids": presets } });
 		Self::audit(&mut tx, EVENT_GUARD_RULE_ASSIGNMENTS_UPDATED, actor_id, &self.id, metadata).await?;
 		tx.commit().await
 	}

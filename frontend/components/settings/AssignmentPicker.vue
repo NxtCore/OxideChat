@@ -161,7 +161,7 @@
 </template>
 
 <script setup lang="ts">
-import {Building2, Check, Globe, Info, KeyRound, Plus, Shield, User, X} from 'lucide-vue-next';
+import {Box, Building2, Check, Globe, Info, KeyRound, Plus, Shield, SlidersHorizontal, User, X} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {AssignmentKind, AssignmentOption, AssignmentRole, AssignmentTarget} from '~/types/assignments';
 
@@ -188,7 +188,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{'update:modelValue': [targets: AssignmentTarget[]]; search: [term: string]}>();
 
-const ICONS: Record<AssignmentKind, unknown> = {user: User, team: Building2, role: Shield, key: KeyRound, everyone: Globe};
+const ICONS: Record<AssignmentKind, unknown> = {user: User, team: Building2, role: Shield, key: KeyRound, model: Box, preset: SlidersHorizontal, everyone: Globe};
 
 const store = useMainStore();
 const t = (key: string, args?: Record<string, string>) => store.getTranslation(`assignments.${key}`, args);
@@ -216,13 +216,13 @@ const optionGroups = computed(() =>
 );
 
 const assignedGroups = computed(() =>
-	(['everyone', 'role', 'team', 'user', 'key'] as AssignmentKind[])
+	(['everyone', 'role', 'team', 'user', 'key', 'model', 'preset'] as AssignmentKind[])
 		.map(kind => ({kind, targets: props.modelValue.filter(target => target.kind === kind).sort((a, b) => Number(a.inherited) - Number(b.inherited))}))
 		.sort((a, b) => Number(b.targets.some(target => target.owner)) - Number(a.targets.some(target => target.owner)))
 		.filter(group => group.targets.length > 0),
 );
 
-const KIND_ORDER: AssignmentKind[] = ['user', 'team', 'role', 'key', 'everyone'];
+const KIND_ORDER: AssignmentKind[] = ['user', 'team', 'role', 'key', 'model', 'preset', 'everyone'];
 type ChoiceGroup = {kind: AssignmentKind; options: AssignmentOption[]};
 
 const current = computed(() => props.modelValue[0] ?? null);

@@ -1,0 +1,97 @@
+import {useMainStore} from '~/stores';
+import type {GuardRuleInput} from '~/types/generated/GuardRuleInput';
+import type {GuardRule} from '~/types/generated/GuardRule';
+import type {GuardSource} from '~/types/generated/GuardSource';
+import type {FlowGraph} from '~/types/generated/FlowGraph';
+import type {FlowNode} from '~/types/generated/FlowNode';
+import type {FlowOutcome} from '~/types/generated/FlowOutcome';
+
+export const GUARD_TEMPLATES = ['credentials', 'internal', 'dangerous', 'personal_data'] as const;
+export type GuardTemplate = (typeof GUARD_TEMPLATES)[number];
+
+export const GUARD_SOURCES: GuardSource[] = ['web_chat', 'gateway'];
+
+/** Sensitivity levels and the threshold each sets: the more sensitive, the lower the score that counts as a match. */
+export const GUARD_SENSITIVITY = {low: 0.8, medium: 0.6, high: 0.4} as const;
+export type GuardSensitivity = keyof typeof GUARD_SENSITIVITY;
+
+export function sensitivityOf(threshold: number): GuardSensitivity | null {
+	return (Object.entries(GUARD_SENSITIVITY).find(([, value]) => Math.abs(value - threshold) < 1e-9)?.[0] as GuardSensitivity) ?? null;
+}
+
+/** The translated reason a rule could not be saved or tested, else the server's message. */
+export function guardErrorMessage(error: any, fallback: string): string {
+	const reason = error?.data?.errors?.[0]?.details?.reason ?? error?.data?.details?.reason;
+	return reason ? useMainStore().getTranslation(`guard.error.${reason}`) : errorMessage(error, fallback);
+}
+
+export type GuardDecisionNode = Extract<FlowNode, {type: 'decision'}>;
+
+/** A rule's check: the one decision step of its flow. */
+export function guardCheck(rule: {flow: FlowGraph}): GuardDecisionNode {
+	return rule.flow.nodes.find(node => node.type === 'decision') as GuardDecisionNode;
+}
+
+/** The step that follows the check's outcome `on`. */
+export function guardNode(rule: {flow: FlowGraph}, on: FlowOutcome): FlowNode | undefined {
+	return flowNext(rule.flow, guardCheck(rule).id, on);
+}
+
+/** Swaps the step that follows the check's outcome `on` for another kind, keeping its place in the flow. */
+export function setGuardNode(rule: {flow: FlowGraph}, on: FlowOutcome, kind: 'block' | 'log' | 'pass') {
+	const id = guardNode(rule, on)?.id;
+	const next: FlowNode = kind === 'block' ? {type: 'block', id: id ?? on, message: null, show_reason: true} : {type: kind, id: id ?? on};
+	rule.flow.nodes = rule.flow.nodes.map(node => (node.id === id ? next : node));
+}
+
+/** A new rule: observing only, blocking on a match and when its check fails once enforced. */
+export function emptyGuardRule(): GuardRuleInput {
+	return {
+		name: '',
+		description: undefined,
+		enabled: true,
+		mode: 'monitor',
+		priority: 0,
+		flow: {
+			v: 1,
+			nodes: [
+				{
+					type: 'decision',
+					id: 'check',
+					model_id: '',
+					policy: {description: '', positive_examples: [], negative_examples: [], categories: []},
+					threshold: GUARD_SENSITIVITY.medium,
+					timeout_ms: 3000,
+				},
+				{type: 'block', id: 'match', message: null, show_reason: true},
+				{type: 'pass', id: 'no_match'},
+				{type: 'block', id: 'error', message: null, show_reason: true},
+			],
+			edges: [
+				{from: 'check', to: 'match', on: 'match'},
+				{from: 'check', to: 'no_match', on: 'no_match'},
+				{from: 'check', to: 'error', on: 'error'},
+			],
+		},
+		applies_to: [...GUARD_SOURCES],
+	};
+}
+
+export function guardRuleToInput(rule: GuardRule): GuardRuleInput {
+	return {
+		name: rule.name,
+		description: rule.description ?? undefined,
+		enabled: rule.enabled,
+		mode: rule.mode,
+		priority: rule.priority,
+		flow: JSON.parse(JSON.stringify(rule.flow)),
+		applies_to: [...rule.applies_to],
+	};
+}
+
+/** The first line of a rule's policy, to name what it catches in one sentence. */
+export function guardPolicySummary(rule: Pick<GuardRule, 'flow' | 'name'>): string {
+	const description = guardCheck(rule)?.policy.description.trim() ?? '';
+	const first = description.split(/\n|(?<=\.)\s/)[0]?.replace(/\.$/, '') ?? '';
+	return first.length > 0 && first.length <= 80 ? first : rule.name;
+}

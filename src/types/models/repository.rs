@@ -366,6 +366,13 @@ impl Model {
 					AND NOT (COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'EMBEDDINGS' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS')
 				)
 				OR (
+					$6 = 'guard'
+					AND COALESCE(m.is_enabled, false)
+					AND COALESCE(p.is_enabled, false)
+					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE', 'OCR']
+					AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS'
+				)
+				OR (
 					$6 = 'document_reader'
 					AND COALESCE(m.is_enabled, false)
 					AND COALESCE(p.is_enabled, false)
