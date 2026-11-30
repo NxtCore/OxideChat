@@ -1,7 +1,10 @@
-import type {Ref} from 'vue';
+import type {Ref, UnwrapNestedRefs} from 'vue';
 import type {ModelList, PaginatedResponse, ProviderTab} from '~/types/chat';
 
 export type ModelFilter = 'all' | 'favorites' | 'presets' | 'arenas' | string;
+
+/** A picker's state as `ModelPickerPopover` takes it: `reactive(useModelPicker(...))`. */
+export type ModelPickerState = UnwrapNestedRefs<ReturnType<typeof useModelPicker<ModelList>>>;
 
 export function useModelPicker<T = ModelList>(options: {endpoint?: string; providerEndpoint?: string; params?: Record<string, string>} = {}) {
 	const {$customFetch} = useNuxtApp();
