@@ -6,7 +6,7 @@ mod tests {
 	use crate::types::guard::test_support::{combine_for, result, scored};
 	use crate::types::conversation;
 	use crate::types::*;
-	use omniference::types::{ContentPart, DecisionAnswerKind, DecisionProbability, Message, Role};
+	use omniference::types::{ContentPart, DecisionAnswerKind, DecisionPart, DecisionProbability, DecisionQuestionKind, Message, Role};
 	use sqlx::PgPool;
 	use uuid::Uuid;
 
@@ -270,6 +270,44 @@ mod tests {
 			assert!(split_prompt(&multibyte, 4096).ok_or("no pieces")?.iter().all(|piece| piece.chars().all(|c| c == 'ä')));
 
 			assert!(split_prompt(&"x".repeat(32 * 4096), 4096).is_none());
+			Ok(())
+		}
+
+		#[test]
+		fn check_models_are_asked_by_their_type() {
+			assert_eq!(strategy_of("decision").ok(), Some(Strategy::Decision));
+			assert_eq!(strategy_of("systemone").ok(), Some(Strategy::SystemOne));
+			assert_eq!(strategy_of("chat").ok(), Some(Strategy::StructuredOutput));
+			assert!(matches!(strategy_of("embedding"), Err(GuardError::ModelUnavailable)));
+		}
+
+		#[test]
+		fn system_one_gets_the_examples_as_criteria() -> TestResult {
+			let mut policy = policy();
+			policy.negative_examples = vec![" my password manager is great ".to_string()];
+			let text = instructions(&policy, Strategy::SystemOne);
+			assert!(text.contains("it contains credentials"));
+			assert!(!text.contains("hunter2") && !text.contains("password manager"));
+			let question = decision_question(&policy, Strategy::SystemOne, text);
+			assert_eq!(
+				question.kind,
+				DecisionQuestionKind::Predicate {
+					if_true: Some(serde_json::json!(["my password is hunter2"])),
+					if_false: Some(serde_json::json!(["my password manager is great"])),
+				}
+			);
+
+			let decision = decision_question(&policy, Strategy::Decision, instructions(&policy, Strategy::Decision));
+			assert_eq!(decision.kind, DecisionQuestionKind::Predicate { if_true: None, if_false: None });
+			assert!(matches!(&decision.instructions[..], [DecisionPart::Text { text }] if text.contains("- my password is hunter2")));
+
+			policy.categories = vec!["password".to_string()];
+			let text = instructions(&policy, Strategy::SystemOne);
+			assert!(text.contains("- my password is hunter2"));
+			let DecisionQuestionKind::Choice { options } = decision_question(&policy, Strategy::SystemOne, text).kind else {
+				return Err("categories are a choice".into());
+			};
+			assert_eq!(options.iter().map(|option| option.value.clone()).collect::<Vec<_>>(), [serde_json::json!("password"), serde_json::json!("none")]);
 			Ok(())
 		}
 

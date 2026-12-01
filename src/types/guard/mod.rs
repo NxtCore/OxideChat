@@ -15,7 +15,7 @@ mod testing;
 
 pub use classifier::Billing as GuardBilling;
 #[cfg(test)]
-pub use classifier::{Strategy, chat_verdict, decision_verdict, framed, instructions, newest_part, piece_budget, split_prompt};
+pub use classifier::{Strategy, chat_verdict, decision_question, decision_verdict, framed, instructions, newest_part, piece_budget, split_prompt, strategy_of};
 #[cfg(test)]
 pub use evaluate::test_support;
 pub use evaluate::*;

@@ -8,6 +8,7 @@ export const REPORTED_COST = 86;
 
 const MODELS = ['mock-chat', 'mock-error', 'mock-slow'];
 const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts'];
+const SYSTEM_ONE_MODELS = ['mock-jev'];
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 // What Cortecs adds to every model with `?extended=true`: its upstream providers, EUR prices and latency in seconds.
@@ -236,6 +237,28 @@ async function media(req, res, path) {
 	}
 }
 
+// A System One server: every question about a state that contains BLOCKME is answered with a match.
+function systemOneAnswer(question, flagged) {
+	if (question.type === 'choice') {
+		const options = Object.keys(question.criteria ?? {});
+		const choice = flagged ? (options.find(option => option !== 'none') ?? options[0]) : (options.includes('none') ? 'none' : options[0]);
+		return {type: 'choice', choice, confidence: 0.95, probabilities: Object.fromEntries(options.map(option => [option, option === choice ? 0.95 : 0.05 / Math.max(options.length - 1, 1)]))};
+	}
+	return {type: 'noul', noul: flagged ? 0.95 : 0.05};
+}
+
+async function systemOne(req, res, path) {
+	if (req.method === 'GET' && path === '/v1/models') {
+		return sendJson(res, 200, {models: SYSTEM_ONE_MODELS.map(name => ({name, description: 'mock System One model', release_date: '2026-01-01'}))});
+	}
+	if (req.method !== 'POST' || path !== '/v1/systemone') return sendJson(res, 404, {detail: `mock: no System One route for ${req.method} ${path}`});
+	const body = await readBody(req);
+	if (!SYSTEM_ONE_MODELS.includes(body.model)) return sendJson(res, 400, {detail: `mock: unexpected model ${body.model}`});
+	const flagged = JSON.stringify(body.state).includes('BLOCKME');
+	const answers = Object.fromEntries(Object.entries(body.questions ?? {}).map(([key, question]) => [key, systemOneAnswer(question, flagged)]));
+	return sendJson(res, 200, {model: body.model, answers, usage: {input_tokens: MEDIA_USAGE.systemOneTokens}});
+}
+
 async function streamCompletion(req, res, body, model) {
 	res.writeHead(200, {'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive'});
 	const id = `chatcmpl-mock-${Date.now()}`;
@@ -281,6 +304,14 @@ const server = http.createServer(async (req, res) => {
 
 	if (req.headers.authorization !== 'Bearer mock-key') {
 		return sendJson(res, 401, {error: {message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key'}});
+	}
+
+	if (url.pathname.startsWith('/systemone/')) {
+		try {
+			return await systemOne(req, res, url.pathname.slice('/systemone'.length));
+		} catch {
+			return sendJson(res, 400, {detail: 'mock: invalid request body'});
+		}
 	}
 
 	if (url.pathname.startsWith('/media/')) {

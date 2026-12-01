@@ -149,7 +149,8 @@ DO $$ BEGIN
         'GOOGLE',
         'CUSTOM',
         'CORTECS',
-        'MISTRAL'
+        'MISTRAL',
+        'SYSTEM_ONE'
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
@@ -1991,6 +1992,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.openrouter_description', 'Greift auf eine Vielzahl von Modellen über OpenRouter zu'),
     ('de', 'settings.providers.cortecs_description', 'Europäische Inferenz für offene Modelle über Cortecs'),
     ('de', 'settings.providers.mistral_description', 'Greift auf Mistral Large, Codestral und andere Mistral-Modelle zu'),
+    ('de', 'settings.providers.systemone_description', 'Decision-Modelle wie Jev über einen System-One-Server (TypeSafe oder selbst gehostet)'),
     ('de', 'settings.providers.save_error', 'Fehler beim Speichern der Anbieterkonfiguration'),
     ('de', 'settings.providers.save_success', 'Anbieterkonfiguration erfolgreich gespeichert'),
     ('de', 'settings.providers.syncing_provider', 'Synchronisiere Modelle'),
@@ -2909,6 +2911,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.openrouter_description', 'Access a wide variety of models through OpenRouter'),
     ('en', 'settings.providers.cortecs_description', 'European inference for open models through Cortecs'),
     ('en', 'settings.providers.mistral_description', 'Access Mistral Large, Codestral and other Mistral models'),
+    ('en', 'settings.providers.systemone_description', 'Decision models such as Jev from a System One server (TypeSafe or self-hosted)'),
     ('en', 'settings.providers.save_error', 'Failed to save provider configuration'),
     ('en', 'settings.providers.save_success', 'Provider configuration saved successfully'),
     ('en', 'settings.providers.syncing_provider', 'Syncing models'),
@@ -6376,6 +6379,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'guard.settings.test.strategy.decision', 'Geprüft von einem Decision-Modell'),
     ('en', 'guard.settings.test.strategy.structured_output', 'Checked by a chat model with structured output'),
     ('de', 'guard.settings.test.strategy.structured_output', 'Geprüft von einem Chat-Modell mit Structured Output'),
+    ('en', 'guard.settings.test.strategy.system_one', 'Checked by a System One model'),
+    ('de', 'guard.settings.test.strategy.system_one', 'Geprüft von einem System-One-Modell'),
     ('en', 'guard.settings.events.filter_rule', 'Rule'),
     ('de', 'guard.settings.events.filter_rule', 'Regel'),
     ('en', 'guard.settings.events.filter_result', 'Result'),

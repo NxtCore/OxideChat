@@ -12,6 +12,7 @@ export const KIND_CHAT_PROTOCOL: Record<string, ChatProtocol | null> = {
 	CUSTOM: null,
 	CORTECS: 'responses',
 	MISTRAL: 'responses',
+	SYSTEM_ONE: null,
 };
 
 /** The path Omniference appends to a provider's base URL for each chat protocol. */

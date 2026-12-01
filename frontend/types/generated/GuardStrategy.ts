@@ -3,4 +3,4 @@
 /**
  * How a check model is asked, which follows from its model type.
  */
-export type GuardStrategy = "decision" | "structured_output";
+export type GuardStrategy = "decision" | "system_one" | "structured_output";

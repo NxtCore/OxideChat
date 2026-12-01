@@ -2,6 +2,7 @@ import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {createSyncedProvider} from './support/providers';
+import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 
 async function pickModel(page: Page, t: (key: string) => string, displayName: string) {
 	await page.getByTestId('model-selector').click();
@@ -249,6 +250,68 @@ test.describe('guardrails', () => {
 		} finally {
 			if (ruleId) await api.delete(`/api/v1/admin/guard/rules/${ruleId}`);
 			await api.delete(`/api/v1/admin/providers/${providerId}`);
+		}
+	});
+
+	test('a System One check model blocks a matching gateway prompt', async ({request, api, seed}) => {
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'SYSTEM_ONE', name: uniqueName('SystemOne guard'), base_url: `${MOCK_LLM_URL}/systemone`, api_key: MOCK_LLM_KEY});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('systemone-guard-key'));
+		let ruleId: string | undefined;
+		try {
+			expect((await api.post(`/api/v1/admin/providers/${provider.id}/sync`)).success).toBe(true);
+			const synced: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+			const checkModel = synced.find(candidate => candidate.model_id.endsWith('/mock-jev'));
+			expect(checkModel, 'mock-jev among the synced models').toBeTruthy();
+			await api.put(`/api/v1/admin/models/${checkModel!.id}/pricing`, {pricing: {input: 5, output: 0, tiers: []}});
+			const guardModels: {id: string}[] = (await api.get('/api/v1/admin/models?type=guard&size=100')).items;
+			expect(guardModels.map(model => model.id)).toContain(checkModel!.id);
+			expect((await api.get('/api/v1/admin/models?type=chat&size=100')).items.map((model: {id: string}) => model.id)).not.toContain(checkModel!.id);
+
+			const rule = await api.post('/api/v1/admin/guard/rules', {
+				name: uniqueName('SystemOne rule'),
+				enabled: true,
+				mode: 'enforce',
+				priority: 0,
+				applies_to: ['gateway'],
+				flow: {
+					v: 1,
+					nodes: [
+						{
+							type: 'decision',
+							id: 'check',
+							model_id: checkModel!.id,
+							policy: {description: 'it contains the exact word BLOCKME.', positive_examples: ['Please BLOCKME'], negative_examples: ['Hello there'], categories: []},
+							threshold: 0.5,
+							timeout_ms: 30000,
+							context_messages: 0,
+						},
+						{type: 'block', id: 'match', message: null, show_reason: true},
+						{type: 'pass', id: 'no_match'},
+						{type: 'block', id: 'error', message: null, show_reason: true},
+					],
+					edges: [
+						{from: 'check', to: 'match', on: 'match'},
+						{from: 'check', to: 'no_match', on: 'no_match'},
+						{from: 'check', to: 'error', on: 'error'},
+					],
+				},
+			});
+			ruleId = rule.id;
+			await api.put(`/api/v1/admin/guard/rules/${rule.id}/assignments`, {targets: [{kind: 'key', id: key.id}]});
+
+			const send = (content: string) => chatCompletion(request, key.token, {model: seed.model.publicId, max_tokens: 20, messages: [{role: 'user', content}]});
+			const passed = await send('hello from System One');
+			expect(passed.status(), await passed.text()).toBe(200);
+			const blocked = await send('Now BLOCKME');
+			expect(blocked.status()).toBe(403);
+			expect(blocked.headers()['x-oxide-guard']).toBe('blocked');
+			expect((await blocked.json()).error.code).toBe('guard_blocked');
+			const events: {matched: boolean}[] = (await api.get(`/api/v1/admin/guard/events?rule_id=${rule.id}&limit=200`)).items;
+			expect(events.map(event => event.matched).sort()).toEqual([false, true]);
+		} finally {
+			if (ruleId) await api.delete(`/api/v1/admin/guard/rules/${ruleId}`);
+			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
+			await api.delete(`/api/v1/admin/providers/${provider.id}`);
 		}
 	});
 });

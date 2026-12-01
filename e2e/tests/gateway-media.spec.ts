@@ -137,4 +137,57 @@ test.describe('OpenAI gateway: non-chat models', () => {
 			await api.delete(`/api/v1/admin/providers/${provider.id}`);
 		}
 	});
+
+	test('a System One provider answers /systemone and /decisions, billed and logged', async ({page, t, api, seed}) => {
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'SYSTEM_ONE', name: uniqueName('SystemOne'), base_url: `${MOCK_LLM_URL}/systemone`, api_key: MOCK_LLM_KEY});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('systemone-key'));
+		try {
+			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
+			expect(sync.success, JSON.stringify(sync)).toBe(true);
+			const synced: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+			const model = synced.find(candidate => candidate.model_id.endsWith('/mock-jev'));
+			expect(model, 'mock-jev among the synced models').toBeTruthy();
+			await api.put(`/api/v1/admin/models/${model!.id}/pricing`, {pricing: {input: 5, output: 0, tiers: []}});
+
+			const auth = {authorization: `Bearer ${key.token}`};
+			const listed = await page.request.get('/openai/v1/models?type=systemone', {headers: auth});
+			const listedIds = (await listed.json()).data.map((entry: {id: string}) => entry.id);
+			expect(listedIds).toContain(model!.model_id);
+			expect(listedIds).not.toContain(seed.model.publicId);
+
+			const cost = (MEDIA_USAGE.systemOneTokens * 5) / 1e6;
+			const native = await page.request.post('/openai/v1/systemone', {
+				headers: auth,
+				failOnStatusCode: false,
+				data: {model: model!.model_id, state: 'Please BLOCKME', questions: {flagged: {type: 'noul', instructions: 'Is the message flagged?', criteria: {true: ['BLOCKME']}}}},
+			});
+			expect(native.status(), await native.text()).toBe(200);
+			expect((await native.json()).answers.flagged).toEqual({type: 'noul', noul: 0.95});
+			const decision = await page.request.post('/openai/v1/decisions', {
+				headers: auth,
+				failOnStatusCode: false,
+				data: {model: model!.model_id, input: 'Is rust a metal oxide?', questions: [{type: 'predicate', instructions: 'Answer yes or no.'}]},
+			});
+			expect(decision.status(), await decision.text()).toBe(200);
+			expect((await decision.json()).answers[0].probability).toBe(0.05);
+
+			for (const [response, type] of [
+				[native, 'gateway.systemone'],
+				[decision, 'gateway.decisions'],
+			] as const) {
+				const log = await waitForLog(api, key.id, response.headers()['x-request-id']);
+				expect(log.request_type).toBe(type);
+				expect(log.status, type).toBe('success');
+				expect(Number(log.cost_total), type).toBeCloseTo(cost, 9);
+			}
+
+			await page.goto('/developer/keys');
+			await expect(page.getByTestId('gateway-route-systemone')).toContainText(t('developer.model_type.systemone'));
+			await page.goto('/developer/models');
+			await expect(page.getByTestId(`model-type-${model!.model_id}`)).toHaveText(t('developer.model_type.systemone'));
+		} finally {
+			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
+			await api.delete(`/api/v1/admin/providers/${provider.id}`);
+		}
+	});
 });

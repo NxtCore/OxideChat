@@ -6,7 +6,7 @@ use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIRerankSkin, SkinErrorHandler};
+use omniference::skins::{OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIRerankSkin, SkinErrorHandler, SystemOneSkin};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -140,6 +140,18 @@ pub async fn decisions(
 	let route = GatewayRoute::DECISIONS;
 	let scope = media_scope(&state, &context, log, route, false);
 	run_json(&state, scope, (route, MediaKind::Decision), body, OpenAIDecisionsSkin::handle_decisions).await
+}
+
+/// Runs an authorized System One decision request.
+pub async fn systemone(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::SYSTEMONE;
+	let scope = media_scope(&state, &context, log, route, false);
+	run_json(&state, scope, (route, MediaKind::Decision), body, SystemOneSkin::handle_systemone).await
 }
 
 /// Runs an authorized OpenAI-compatible image generation request.
