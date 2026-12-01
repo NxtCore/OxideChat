@@ -226,14 +226,6 @@
 								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.protocols_hint') }}</p>
 							</div>
 
-							<div class="flex items-start justify-between gap-4 rounded-lg border border-border p-3">
-								<div class="space-y-1">
-									<ShadLabel for="provider-trusted">{{ store.getTranslation('settings.providers.trusted') }}</ShadLabel>
-									<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.trusted_hint') }}</p>
-								</div>
-								<ShadSwitch id="provider-trusted" v-model="configForm.trusted" data-testid="provider-trusted" />
-							</div>
-
 							<div class="space-y-2">
 								<ShadLabel>{{ store.getTranslation('settings.providers.reported_cost') }}</ShadLabel>
 								<ShadSelect v-model="configForm.reportedUnit">
@@ -569,7 +561,6 @@ const configForm = reactive({
 	reportedSource: '',
 	reportedScale: '',
 	protocols: [] as ChatProtocol[],
-	trusted: false,
 	existingProvider: null as ConfiguredProvider | null,
 });
 
@@ -696,7 +687,6 @@ function openConfigDialog(item: any) {
 		configForm.isEnabled = item.is_enabled;
 		applyReportedCost(item.reported_cost ?? null);
 		configForm.protocols = [...(item.protocols ?? [])];
-		configForm.trusted = item.trusted ?? false;
 		configForm.existingProvider = item;
 	} else {
 		configForm.name = item.name;
@@ -705,7 +695,6 @@ function openConfigDialog(item: any) {
 		configForm.isEnabled = true;
 		applyReportedCost(item.template?.defaultReportedCost ?? null);
 		configForm.protocols = [...(item.template?.defaultProtocols ?? [])];
-		configForm.trusted = false;
 		configForm.existingProvider = null;
 	}
 
@@ -866,7 +855,6 @@ function addCustomProvider() {
 	configForm.baseUrl = '';
 	configForm.isEnabled = true;
 	configForm.protocols = [];
-	configForm.trusted = false;
 	configForm.existingProvider = null;
 	dialogOpen.value = true;
 }
@@ -954,7 +942,6 @@ async function saveConfig() {
 			is_enabled: configForm.isEnabled,
 			reported_cost: reportedCost,
 			protocols: configForm.protocols.filter(protocol => protocol !== ownProtocol.value),
-			trusted: configForm.trusted,
 		};
 
 		if (configForm.apiKey) {

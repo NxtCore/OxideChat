@@ -218,7 +218,7 @@
 									:selected-model-endpoint="adminModelsPath"
 									value-mode="uuid"
 									:placeholder="t('route_model_none')"
-									:params="{type: 'reroute'}"
+									:params="{type: 'chat'}"
 								/>
 								<p class="text-xs text-muted-foreground">{{ t('route_model_hint') }}</p>
 							</div>

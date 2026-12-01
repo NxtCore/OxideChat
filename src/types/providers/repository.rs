@@ -15,7 +15,7 @@ impl Provider {
 	pub async fn list_for_admin(pool: &sqlx::PgPool) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
-			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, trusted, created_at, updated_at
+			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, created_at, updated_at
 			FROM providers
 			WHERE owner_id IS NULL
 			ORDER BY name
@@ -28,7 +28,7 @@ impl Provider {
 	pub async fn list_enabled_system(pool: &sqlx::PgPool) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
-			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, trusted, created_at, updated_at
+			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, created_at, updated_at
 			FROM providers
 			WHERE owner_id IS NULL AND is_enabled = true
 			ORDER BY name
@@ -41,7 +41,7 @@ impl Provider {
 	pub async fn find_for_admin(pool: &sqlx::PgPool, id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
-			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, trusted, created_at, updated_at
+			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, created_at, updated_at
 			FROM providers
 			WHERE id = $1 AND owner_id IS NULL
 			"#,
@@ -61,14 +61,13 @@ impl Provider {
 		extra_headers: &serde_json::Value,
 		is_enabled: bool,
 		protocols: &[super::ChatProtocol],
-		trusted: bool,
 	) -> Result<Self, sqlx::Error> {
 		let protected_headers = encrypt_object_values(extra_headers, None).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
 		sqlx::query_as::<_, Self>(
 			r#"
-			INSERT INTO providers (owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, protocols, trusted)
-			VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8)
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, trusted, created_at, updated_at
+			INSERT INTO providers (owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, protocols)
+			VALUES (NULL, $1, $2, $3, $4, $5, $6, $7)
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, created_at, updated_at
 			"#,
 		)
 		.bind(kind)
@@ -78,7 +77,6 @@ impl Provider {
 		.bind(&protected_headers)
 		.bind(is_enabled)
 		.bind(sqlx::types::Json(protocols))
-		.bind(trusted)
 		.fetch_one(pool)
 		.await
 	}
@@ -289,7 +287,7 @@ impl Provider {
 
 	pub async fn list_enabled_billing_connections(pool: &PgPool) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
-			r#"SELECT p.id, p.owner_id, p.kind, p.name, p.base_url, p.api_key, p.extra_headers, p.is_enabled, p.reported_cost, p.protocols, p.trusted, p.created_at, p.updated_at
+			r#"SELECT p.id, p.owner_id, p.kind, p.name, p.base_url, p.api_key, p.extra_headers, p.is_enabled, p.reported_cost, p.protocols, p.created_at, p.updated_at
 			   FROM providers p
 			   LEFT JOIN provider_billing_connections c ON c.provider_id=p.id
 			   WHERE p.owner_id IS NULL

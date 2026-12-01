@@ -35,7 +35,7 @@ enum Outcome {
 
 /// Checks every chat request (web chat with its tool steps, `/chat/completions`, `/responses`, `/anthropic/v1/messages`)
 /// against the guard rules of its subject, model and preset before it reaches a model. An enforced block rule refuses it
-/// with `guard_blocked`; an enforced reroute rule sends it to a trusted model and pins a web chat there, so its later
+/// with `guard_blocked`; an enforced reroute rule sends it to the rule's model and pins a web chat there, so its later
 /// turns, tool steps and title follow. Registered before [`crate::types::ProviderRoutingMiddleware`], which then
 /// applies the allowlists of the model the request is actually sent to.
 pub struct GuardMiddleware {

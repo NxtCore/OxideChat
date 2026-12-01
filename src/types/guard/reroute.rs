@@ -1,4 +1,4 @@
-//! Rerouting: a matching rule sends the request to a chat model of a trusted provider instead.
+//! Rerouting: a matching rule sends the request to a chat model chosen by the rule instead.
 
 use super::GuardError;
 use crate::types::rag::{ModelKind, RagError, model_kind, model_ref};
@@ -12,19 +12,19 @@ pub const ROUTED_FROM_METADATA_KEY: &str = "oxide_routed_from_model_id";
 async fn target(pool: &PgPool, model_id: &Uuid) -> Result<ModelKind, GuardError> {
 	let kind = model_kind(pool, model_id).await.map_err(|error| match error {
 		RagError::Database(error) => GuardError::Database(error),
-		_ => GuardError::UntrustedModel,
+		_ => GuardError::RouteModelUnavailable,
 	})?;
-	if kind.model_type != "chat" || !kind.provider.trusted {
-		return Err(GuardError::UntrustedModel);
+	if kind.model_type != "chat" {
+		return Err(GuardError::RouteModelUnavailable);
 	}
 	Ok(kind)
 }
 
-/// Checks that requests may be rerouted to `model_id`: an enabled chat model of an enabled, trusted provider.
+/// Checks that requests may be rerouted to `model_id`: an enabled chat model of an enabled provider.
 ///
 /// # Errors
 ///
-/// `UntrustedModel` otherwise, or the database error.
+/// `RouteModelUnavailable` otherwise, or the database error.
 pub async fn check_target(pool: &PgPool, model_id: &Uuid) -> Result<(), GuardError> {
 	target(pool, model_id).await.map(|_| ())
 }
@@ -35,10 +35,10 @@ pub async fn check_target(pool: &PgPool, model_id: &Uuid) -> Result<(), GuardErr
 ///
 /// # Errors
 ///
-/// `UntrustedModel` when the target can no longer be used, or the database error.
+/// `RouteModelUnavailable` when the target can no longer be used, or the database error.
 pub async fn reroute(pool: &PgPool, request: &mut ChatRequestIR, model_id: &Uuid) -> Result<(), GuardError> {
 	let kind = target(pool, model_id).await?;
-	request.model = model_ref(&kind.model, &kind.provider).await.map_err(|_| GuardError::UntrustedModel)?;
+	request.model = model_ref(&kind.model, &kind.provider).await.map_err(|_| GuardError::RouteModelUnavailable)?;
 	if let Some(original) = request.metadata.insert("oxide_model_id".to_string(), kind.model.id.to_string()) {
 		request.metadata.entry(ROUTED_FROM_METADATA_KEY.to_string()).or_insert(original);
 	}

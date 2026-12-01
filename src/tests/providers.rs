@@ -106,7 +106,6 @@ mod secret_redirect {
 
 	fn provider(api_key: Option<&str>, headers: serde_json::Value) -> Provider {
 		Provider {
-			trusted: false,
 			id: Uuid::new_v4(),
 			owner_id: None,
 			kind: ProviderKind::Openai,

@@ -22,8 +22,6 @@ pub struct CreateProviderRequest {
 	pub reported_cost: Option<ProviderReportedCost>,
 	#[serde(default)]
 	pub protocols: Vec<ChatProtocol>,
-	#[serde(default)]
-	pub trusted: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -37,7 +35,6 @@ pub struct UpdateProviderRequest {
 	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
 	pub reported_cost: Option<Option<ProviderReportedCost>>,
 	pub protocols: Option<Vec<ChatProtocol>>,
-	pub trusted: Option<bool>,
 }
 
 /// The unit a provider reports its request cost in.

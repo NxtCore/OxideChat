@@ -54,8 +54,8 @@ pub enum GuardError {
 	RateLimited,
 	#[error("events must be kept between 1 and 3650 days")]
 	RetentionRange,
-	#[error("a reroute target must be an enabled chat model of a trusted provider")]
-	UntrustedModel,
+	#[error("a reroute target must be an enabled chat model")]
+	RouteModelUnavailable,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
@@ -71,7 +71,7 @@ impl GuardError {
 			Self::NotFound => "not_found",
 			Self::RateLimited => "rate_limited",
 			Self::RetentionRange => "retention_range",
-			Self::UntrustedModel => "untrusted_model",
+			Self::RouteModelUnavailable => "route_model_unavailable",
 			Self::Database(_) => "database",
 		}
 	}

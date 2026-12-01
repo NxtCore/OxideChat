@@ -86,7 +86,7 @@ pub enum GuardAction {
 		message: Option<String>,
 	},
 	LogOnly,
-	/// Sends the request to `model_id` instead, a model of a trusted provider.
+	/// Sends the request to `model_id` instead.
 	Reroute { model_id: Uuid },
 }
 

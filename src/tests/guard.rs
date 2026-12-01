@@ -373,17 +373,14 @@ mod tests {
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
-		async fn rules_only_reroute_to_chat_models_of_trusted_providers(pool: PgPool) -> TestResult {
-			let (provider, model) = create_provider_model(&pool, "Reroute Provider", "safe").await?;
+		async fn rules_only_reroute_to_enabled_chat_models(pool: PgPool) -> TestResult {
+			let (_, model) = create_provider_model(&pool, "Reroute Provider", "safe").await?;
 			let (_, check) = create_provider_model(&pool, "Check Provider", "check").await?;
 			let rule = input(check, GuardMode::Enforce, GuardAction::Reroute { model_id: model });
-			assert!(matches!(rule.validate(&pool).await, Err(GuardError::UntrustedModel)));
-
-			sqlx::query("UPDATE providers SET trusted = true WHERE id = $1").bind(provider).execute(&pool).await?;
 			rule.validate(&pool).await?;
 
 			sqlx::query("UPDATE models SET is_enabled = false WHERE id = $1").bind(model).execute(&pool).await?;
-			assert!(matches!(rule.validate(&pool).await, Err(GuardError::UntrustedModel)));
+			assert!(matches!(rule.validate(&pool).await, Err(GuardError::RouteModelUnavailable)));
 			Ok(())
 		}
 
