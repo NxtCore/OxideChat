@@ -215,6 +215,9 @@ pub async fn patch_model(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 	if let Some(v) = req.is_featured {
 		config_fields.push(ModelConfigPatchField::IsFeatured(v));
 	}
+	if let Some(v) = req.subagent {
+		config_fields.push(ModelConfigPatchField::Subagent(v));
+	}
 	if let Some(v) = req.is_default {
 		config_fields.push(ModelConfigPatchField::IsDefault(v));
 	}

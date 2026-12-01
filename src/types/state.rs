@@ -4,9 +4,10 @@ use crate::types::{BudgetLedger, GatewayLimiter};
 use crate::utils::login_limit::LoginRateLimiter;
 use crate::utils::tools::McpConnectionPool;
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::{RwLock, oneshot};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 type PendingSenders = HashMap<(Uuid, String), oneshot::Sender<serde_json::Value>>;
@@ -98,6 +99,78 @@ impl ClientToolPending {
 	}
 }
 
+type TurnEntries = HashMap<Uuid, (Uuid, CancellationToken)>;
+
+/// The chat turns streaming right now, by chat ID, with the token that stops each one.
+#[derive(Clone, Default)]
+pub struct RunningTurns(Arc<RwLock<TurnEntries>>);
+
+impl std::fmt::Debug for RunningTurns {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("RunningTurns").finish()
+	}
+}
+
+/// A registered turn; dropping it removes the registration, unless a later turn of the same chat replaced it.
+pub struct RunningTurn {
+	turns: RunningTurns,
+	chat_id: Uuid,
+	turn_id: Uuid,
+}
+
+impl Drop for RunningTurn {
+	fn drop(&mut self) {
+		let (chat_id, turn_id) = (self.chat_id, self.turn_id);
+		let remove = move |map: &mut TurnEntries| {
+			if map.get(&chat_id).is_some_and(|(id, _)| *id == turn_id) {
+				map.remove(&chat_id);
+			}
+		};
+		if let Ok(mut map) = self.turns.0.try_write() {
+			remove(&mut map);
+		} else if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+			let turns = self.turns.clone();
+			runtime.spawn(async move { remove(&mut *turns.0.write().await) });
+		}
+	}
+}
+
+impl RunningTurns {
+	/// Registers a turn of `chat_id` that `token` stops. An `exclusive` turn is refused with `None` while another
+	/// turn of the chat runs; otherwise it replaces that one's registration.
+	pub async fn start(&self, chat_id: Uuid, token: CancellationToken, exclusive: bool) -> Option<RunningTurn> {
+		let mut map = self.0.write().await;
+		if exclusive && map.contains_key(&chat_id) {
+			return None;
+		}
+		let turn_id = Uuid::new_v4();
+		map.insert(chat_id, (turn_id, token));
+		Some(RunningTurn { turns: self.clone(), chat_id, turn_id })
+	}
+
+	/// Stops the running turn of `chat_id`; `false` when none runs.
+	pub async fn stop(&self, chat_id: &Uuid) -> bool {
+		match self.0.read().await.get(chat_id) {
+			Some((_, token)) => {
+				token.cancel();
+				true
+			}
+			None => false,
+		}
+	}
+
+	/// Whether a turn of `chat_id` runs right now.
+	pub async fn is_running(&self, chat_id: &Uuid) -> bool {
+		self.0.read().await.contains_key(chat_id)
+	}
+
+	/// The chats among `ids` with a running turn.
+	pub async fn running_among(&self, ids: &[Uuid]) -> HashSet<Uuid> {
+		let map = self.0.read().await;
+		ids.iter().copied().filter(|id| map.contains_key(id)).collect()
+	}
+}
+
 /// Shared application state containing the database pool and shared caches.
 #[derive(Clone, Debug)]
 pub struct JobState {
@@ -111,4 +184,6 @@ pub struct JobState {
 	pub client_tool_pending: ClientToolPending,
 	/// Wakes the managed knowledge ingest worker when documents are uploaded, retried or deleted.
 	pub rag_ingest_notify: Arc<tokio::sync::Notify>,
+	/// Chat turns streaming right now, so they can be stopped and their subagents shown as running.
+	pub running_turns: RunningTurns,
 }

@@ -1,4 +1,4 @@
-use crate::types::{AppError, ArenaRound, AuthUser, BaseType, Chat, ChatListParams, ChatMessageResponse, ChatSampling, ChatResponse, ChatWithMessagesResponse, CreateChatRequest, JobState, Message, Page, PageQuery, UpdateChatRequest, json_ok};
+use crate::types::{AppError, ArenaRound, AuthUser, BaseType, Chat, ChatListParams, ChatMessageResponse, ChatSampling, ChatResponse, ChatWithMessagesResponse, CreateChatRequest, JobState, Message, Page, PageQuery, ParentChat, SubagentSummary, UpdateChatRequest, json_ok};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
@@ -21,6 +21,8 @@ fn chat_response_with_stats(chat: &Chat, message_count: i64, last_message_at: Op
 		branched_from_chat_id: chat.branched_from_chat_id,
 		branched_from_message_id: chat.branched_from_message_id,
 		sampling: chat.sampling.0.clone(),
+		subagent: chat.subagent_info(true),
+		subagent_model_id: chat.subagent_model_id,
 		message_count,
 		last_message_at,
 		created_at: chat.created_at,
@@ -67,7 +69,13 @@ pub async fn create_chat(State(state): State<Arc<JobState>>, user: AuthUser, Jso
 pub async fn get_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	let chat = Chat::find_by_id_and_user(&state.db, &id, &user.id).await?.ok_or(ErrorCode::NotFound)?;
 	let messages = Message::list_active_by_chat(&state.db, &id).await?;
-	let chat_response = build_chat_response(&state.db, &chat).await?;
+	let mut chat_response = build_chat_response(&state.db, &chat).await?;
+	chat_response.subagent = chat.subagent_info(state.running_turns.is_running(&id).await);
+	let parent = match chat.parent_chat_id {
+		Some(parent_id) => Chat::find_by_id_and_user(&state.db, &parent_id, &user.id).await?.map(|parent| ParentChat { id: parent.id, title: parent.title }),
+		None => None,
+	};
+	let subagents = subagent_summaries(&state, parent.as_ref().map_or(id, |parent| parent.id)).await?;
 	let messages = ChatMessageResponse::list_for(&state.db, &id, messages).await?;
 	let pending_arena_round = match ArenaRound::pending_for_chat(&state.db, &id).await? {
 		Some(round) => Some(round.to_response(&state.db).await?),
@@ -78,7 +86,15 @@ pub async fn get_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(i
 		messages,
 		pending_arena_round,
 		knowledge_base_ids: crate::types::rag::KnowledgeBase::chat_ids(&state.db, &id).await?,
+		subagents,
+		parent,
 	})
+}
+
+async fn subagent_summaries(state: &JobState, parent_chat_id: Uuid) -> Result<Vec<SubagentSummary>, sqlx::Error> {
+	let ids = Chat::subagent_ids(&state.db, &parent_chat_id).await?;
+	let live = state.running_turns.running_among(&ids).await;
+	Chat::subagents(&state.db, &parent_chat_id, &live).await
 }
 
 /// PATCH /api/v1/chats/:id

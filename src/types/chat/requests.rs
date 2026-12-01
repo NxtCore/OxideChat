@@ -128,6 +128,7 @@ pub struct UpdateGlobalConfigRequest {
 	pub language: Option<Language>,
 	pub instance: Option<UpdateInstanceRequest>,
 	pub title_generation: Option<TitleGeneration>,
+	pub subagents: Option<crate::types::SubagentSettings>,
 	pub registration: Option<Registration>,
 	pub storage: Option<StorageSettings>,
 	pub attachments: Option<AttachmentSettings>,

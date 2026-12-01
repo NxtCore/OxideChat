@@ -42,6 +42,7 @@ pub struct PresetResponse {
 	pub disabled_by_admin: bool,
 	pub mode: PresetMode,
 	pub arena: PresetArena,
+	pub subagent: bool,
 	pub has_gateway_usage: bool,
 	pub can_edit: bool,
 	/// Whether the viewer may delete the preset and change who it is shared with.
@@ -194,6 +195,7 @@ impl PresetResponse {
 			disabled_by_admin: preset.disabled_by_admin,
 			mode: if is_arena { PresetMode::Arena } else { PresetMode::Standard },
 			arena: preset.arena.0,
+			subagent: preset.subagent,
 			has_gateway_usage: false,
 			can_edit,
 			can_manage,

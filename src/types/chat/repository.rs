@@ -21,7 +21,7 @@ impl Workspace {
 			LEFT JOIN (
 				SELECT workspace_id, COUNT(*) AS chat_count
 				FROM chats
-				WHERE is_archived = false
+				WHERE is_archived = false AND parent_chat_id IS NULL
 				GROUP BY workspace_id
 			) c ON w.id = c.workspace_id
 			WHERE w.user_id = $1
@@ -43,7 +43,7 @@ impl Workspace {
 			LEFT JOIN (
 				SELECT workspace_id, COUNT(*) AS chat_count
 				FROM chats
-				WHERE is_archived = false
+				WHERE is_archived = false AND parent_chat_id IS NULL
 				GROUP BY workspace_id
 			) c ON w.id = c.workspace_id
 			WHERE w.id = $1 AND w.user_id = $2
@@ -99,7 +99,7 @@ impl Chat {
 				sqlx::query_as::<_, Chat>(
 					r#"
 					SELECT * FROM chats
-					WHERE user_id = $1 AND workspace_id = $2
+					WHERE user_id = $1 AND workspace_id = $2 AND parent_chat_id IS NULL
 					ORDER BY is_pinned DESC, updated_at DESC
 					LIMIT $3 OFFSET $4
 					"#,
@@ -114,7 +114,7 @@ impl Chat {
 				sqlx::query_as::<_, Chat>(
 					r#"
 					SELECT * FROM chats
-					WHERE user_id = $1
+					WHERE user_id = $1 AND parent_chat_id IS NULL
 					ORDER BY is_pinned DESC, updated_at DESC
 					LIMIT $2 OFFSET $3
 					"#,
@@ -129,7 +129,7 @@ impl Chat {
 			sqlx::query_as::<_, Chat>(
 				r#"
 				SELECT * FROM chats
-				WHERE user_id = $1 AND workspace_id = $2 AND is_archived = false
+				WHERE user_id = $1 AND workspace_id = $2 AND is_archived = false AND parent_chat_id IS NULL
 				ORDER BY is_pinned DESC, updated_at DESC
 				LIMIT $3 OFFSET $4
 				"#,
@@ -144,7 +144,7 @@ impl Chat {
 			sqlx::query_as::<_, Chat>(
 				r#"
 				SELECT * FROM chats
-				WHERE user_id = $1 AND is_archived = false
+				WHERE user_id = $1 AND is_archived = false AND parent_chat_id IS NULL
 				ORDER BY is_pinned DESC, updated_at DESC
 				LIMIT $2 OFFSET $3
 				"#,

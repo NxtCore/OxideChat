@@ -436,6 +436,7 @@ impl Model {
 				sys_mc.extra_settings AS "extra_settings: Json<Value>",
 				COALESCE(sys_mc.is_public, false) AS "is_public!",
 				COALESCE(sys_mc.is_featured, false) AS "is_featured!",
+				COALESCE(sys_mc.subagent, false) AS "subagent!",
 				COALESCE(sys_mc.is_default, false) AS "is_default!",
 				COALESCE(sys_mc.is_favorite, false) AS "is_favorite!",
 				sys_mc.category,

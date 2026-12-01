@@ -150,6 +150,8 @@ pub async fn branch_from_message(State(state): State<Arc<JobState>>, user: AuthU
 		branched_from_chat_id: new_chat.branched_from_chat_id,
 		branched_from_message_id: new_chat.branched_from_message_id,
 		sampling: new_chat.sampling.0,
+		subagent: None,
+		subagent_model_id: new_chat.subagent_model_id,
 		message_count,
 		last_message_at,
 		created_at: new_chat.created_at,

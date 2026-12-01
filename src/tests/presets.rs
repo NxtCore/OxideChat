@@ -56,6 +56,7 @@ pub(crate) mod validation {
 			starters: Vec::new(),
 			prompt_visible: true,
 			is_enabled: true,
+			subagent: false,
 			mode: None,
 			arena: None,
 			knowledge_base_ids: None,

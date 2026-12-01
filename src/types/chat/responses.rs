@@ -67,6 +67,12 @@ pub struct ChatResponse {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub branched_from_message_id: Option<Uuid>,
 	pub sampling: ChatSampling,
+	/// Set when this chat is a subagent of another one.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub subagent: Option<super::SubagentInfo>,
+	/// The model this chat's subagents run on, when the user fixed one.
+	pub subagent_model_id: Option<Uuid>,
 	pub message_count: i64,
 	pub last_message_at: Option<DateTime<Utc>>,
 	pub created_at: DateTime<Utc>,
@@ -81,6 +87,10 @@ pub struct ChatWithMessagesResponse {
 	pub pending_arena_round: Option<crate::types::ArenaRoundResponse>,
 	/// Knowledge bases attached to the chat.
 	pub knowledge_base_ids: Vec<Uuid>,
+	/// The subagents this chat started on its active fork; for a subagent chat, those of its main chat.
+	pub subagents: Vec<super::SubagentSummary>,
+	/// The main chat of a subagent chat.
+	pub parent: Option<super::ParentChat>,
 }
 
 #[derive(Debug, Serialize, Clone)]

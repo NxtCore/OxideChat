@@ -247,6 +247,8 @@ CREATE TABLE IF NOT EXISTS model_configs (
     sampling JSONB DEFAULT '{}',
 
     enabled_tools JSONB DEFAULT '[]',
+    -- Whether the chat model may start this model as a subagent
+    subagent BOOLEAN NOT NULL DEFAULT false,
 
     is_public BOOLEAN DEFAULT false,
     is_featured BOOLEAN DEFAULT false,
@@ -306,9 +308,20 @@ CREATE TABLE IF NOT EXISTS chats (
     branched_from_chat_id UUID REFERENCES chats(id) ON DELETE SET NULL,
     branched_from_message_id UUID,
     sampling JSONB NOT NULL DEFAULT '{}',
+    -- A subagent chat belongs to the chat that started it and goes with it (src/types/chat/runner/subagents.rs)
+    parent_chat_id UUID REFERENCES chats(id) ON DELETE CASCADE,
+    -- The main reply that started the subagent; deleting that fork deletes it
+    parent_message_id UUID,
+    subagent_status VARCHAR(12) CONSTRAINT chats_subagent_status_check CHECK (subagent_status IN ('running', 'done', 'failed', 'cancelled')),
+    subagent_agent VARCHAR(255),
+    -- The model subagents of this chat run on, when the user fixed one
+    subagent_model_id UUID REFERENCES models(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT chats_subagent_check CHECK ((parent_chat_id IS NULL) = (subagent_status IS NULL))
 );
+
+CREATE INDEX IF NOT EXISTS idx_chats_parent ON chats(parent_chat_id) WHERE parent_chat_id IS NOT NULL;
 
 -- Messages
 CREATE TABLE IF NOT EXISTS messages (
@@ -343,6 +356,15 @@ DO $$ BEGIN
         ALTER TABLE chats
             ADD CONSTRAINT chats_branched_from_message_id_fkey
             FOREIGN KEY (branched_from_message_id) REFERENCES messages(id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chats_parent_message_id_fkey'
+          AND conrelid = 'chats'::regclass
+    ) THEN
+        ALTER TABLE chats
+            ADD CONSTRAINT chats_parent_message_id_fkey
+            FOREIGN KEY (parent_message_id) REFERENCES messages(id) ON DELETE CASCADE;
     END IF;
 END $$;
 
@@ -837,6 +859,8 @@ CREATE TABLE IF NOT EXISTS model_presets (
     shared_with_everyone BOOLEAN NOT NULL DEFAULT false,
     mode VARCHAR(10) NOT NULL DEFAULT 'standard' CONSTRAINT model_presets_mode_check CHECK (mode IN ('standard', 'arena')),
     arena JSONB NOT NULL DEFAULT '{}',
+    -- Whether the chat model may start this preset as a subagent
+    subagent BOOLEAN NOT NULL DEFAULT false CONSTRAINT model_presets_subagent_check CHECK (NOT subagent OR mode = 'standard'),
     created_by UUID REFERENCES users(id) ON DELETE SET NULL,
     deleted_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
