@@ -9,6 +9,7 @@ mod events;
 mod gateway;
 mod middleware;
 mod rule;
+mod settings;
 mod testing;
 
 pub use classifier::Billing as GuardBilling;
@@ -25,6 +26,7 @@ pub use gateway::bundle;
 pub use gateway::{GuardVerdict, evaluate_gateway};
 pub use middleware::GuardMiddleware;
 pub use rule::*;
+pub use settings::*;
 pub use testing::*;
 
 /// Response header that tells a gateway client a guard rule acted on its request (`blocked`).
@@ -48,6 +50,8 @@ pub enum GuardError {
 	NotFound,
 	#[error("too many test checks")]
 	RateLimited,
+	#[error("events must be kept between 1 and 3650 days")]
+	RetentionRange,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
@@ -62,6 +66,7 @@ impl GuardError {
 			Self::ModelUnavailable => "model_unavailable",
 			Self::NotFound => "not_found",
 			Self::RateLimited => "rate_limited",
+			Self::RetentionRange => "retention_range",
 			Self::Database(_) => "database",
 		}
 	}

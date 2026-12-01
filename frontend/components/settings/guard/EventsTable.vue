@@ -37,7 +37,20 @@
 			</ShadButton>
 		</div>
 
-		<p class="text-xs text-muted-foreground">{{ t('privacy_note') }}</p>
+		<div class="flex flex-wrap items-end justify-between gap-3">
+			<p class="text-xs text-muted-foreground">{{ t('privacy_note') }}</p>
+			<form v-if="settings" class="flex items-end gap-2" data-testid="guard-retention" @submit.prevent="saveRetention">
+				<div class="space-y-1.5">
+					<ShadLabel for="guard-retention-days">{{ t('retention') }}</ShadLabel>
+					<div class="flex items-center gap-2">
+						<ShadInput id="guard-retention-days" v-model.number="retentionDays" type="number" min="1" max="3650" class="w-24" :disabled="!canEdit" data-testid="guard-retention-days" />
+						<span class="text-sm text-muted-foreground">{{ t('retention_days') }}</span>
+					</div>
+				</div>
+				<ShadButton v-if="canEdit" type="submit" variant="outline" :disabled="savingRetention || retentionDays === settings.retention_days" data-testid="guard-retention-save">{{ t('retention_save') }}</ShadButton>
+			</form>
+		</div>
+		<p v-if="settings" class="-mt-2 text-xs text-muted-foreground">{{ t('retention_hint') }}</p>
 
 		<div v-if="events.length === 0 && !loading" class="rounded-xl border border-dashed border-border px-6 py-12 text-center text-sm text-muted-foreground" data-testid="guard-events-empty">
 			{{ t('empty') }}
@@ -88,7 +101,8 @@
 import {RefreshCw} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useGuardStore} from '~/stores/guardStore';
-import {ADMIN_GUARD_VIEW} from '~/types/generated/permissions';
+import {ADMIN_GUARD_EDIT, ADMIN_GUARD_VIEW} from '~/types/generated/permissions';
+import type {GuardSettings} from '~/types/generated/GuardSettings';
 import type {GuardEvent} from '~/types/generated/GuardEvent';
 import type {Page} from '~/types/generated/Page';
 
@@ -106,6 +120,28 @@ const filters = reactive({rule_id: props.ruleId ?? 'any', matched: 'any', mode: 
 const events = ref<GuardEvent[]>([]);
 const hasMore = ref(false);
 const loading = ref(false);
+const canEdit = computed(() => store.hasPermission(ADMIN_GUARD_EDIT));
+const settings = ref<GuardSettings | null>(null);
+const retentionDays = ref(0);
+const savingRetention = ref(false);
+
+async function loadSettings() {
+	settings.value = await useNuxtApp().$customFetch<GuardSettings>('/api/v1/admin/guard/settings');
+	retentionDays.value = settings.value.retention_days;
+}
+
+async function saveRetention() {
+	savingRetention.value = true;
+	try {
+		settings.value = await useNuxtApp().$customFetch<GuardSettings>('/api/v1/admin/guard/settings', {method: 'PUT', body: {retention_days: retentionDays.value}});
+		retentionDays.value = settings.value.retention_days;
+		store.toast(store.getTranslation('guard.settings.events.retention_saved', {days: String(settings.value.retention_days)}), {type: 'success'});
+	} catch (e: any) {
+		store.toast(t('retention_error'), {type: 'error', description: errorMessage(e, '')});
+	} finally {
+		savingRetention.value = false;
+	}
+}
 
 async function load(more: boolean) {
 	loading.value = true;
@@ -129,5 +165,6 @@ watch(filters, () => load(false));
 onMounted(() => {
 	if (canViewRules.value) guardStore.ensureRules().catch(() => {});
 	load(false);
+	loadSettings().catch(() => {});
 });
 </script>

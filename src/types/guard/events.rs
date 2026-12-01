@@ -187,6 +187,19 @@ pub struct GuardEvent {
 }
 
 impl GuardEvent {
+	/// Deletes events older than `retention_days`.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the delete fails.
+	pub async fn prune(pool: &PgPool, retention_days: u16) -> Result<u64, sqlx::Error> {
+		Ok(sqlx::query("DELETE FROM guard_events WHERE created_at < NOW() - make_interval(days => $1)")
+			.bind(i32::from(retention_days))
+			.execute(pool)
+			.await?
+			.rows_affected())
+	}
+
 	/// Whether an enforced rule blocked the request with this ID.
 	///
 	/// # Errors

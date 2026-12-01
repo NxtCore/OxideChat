@@ -165,4 +165,24 @@ test.describe('guardrails', () => {
 			await api.delete(`/api/v1/admin/guard/rules/${rule.id}`);
 		}
 	});
+
+	test('admins set how long events are kept on the events tab', async ({page, t, api}) => {
+		try {
+			await page.goto('/settings/guardrails?tab=events');
+			const days = page.getByTestId('guard-retention-days');
+			await expect(days).toHaveValue('90');
+			await expect(page.getByTestId('guard-retention-save')).toBeDisabled();
+			await days.fill('30');
+			await page.getByTestId('guard-retention-save').click();
+			await expect(page.getByText(t('guard.settings.events.retention_saved', {days: 30})).first()).toBeVisible();
+			expect((await api.get('/api/v1/admin/guard/settings')).retention_days).toBe(30);
+
+			const refused = await api.request.fetch('/api/v1/admin/guard/settings', {method: 'PUT', data: {retention_days: 0}});
+			expect(refused.status()).toBe(400);
+			expect((await refused.json()).errors[0].details.reason).toBe('retention_range');
+			expect((await api.get('/api/v1/admin/guard/settings')).retention_days).toBe(30);
+		} finally {
+			await api.put('/api/v1/admin/guard/settings', {retention_days: 90});
+		}
+	});
 });

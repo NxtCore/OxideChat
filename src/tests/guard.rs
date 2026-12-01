@@ -333,6 +333,39 @@ mod tests {
 			Ok(())
 		}
 
+		#[test]
+		fn events_are_kept_between_one_day_and_ten_years() {
+			assert_eq!(GuardSettings::default().retention_days, 90);
+			for days in [1, 90, 3650] {
+				assert!(GuardSettings { retention_days: days }.validate().is_ok());
+			}
+			for days in [0, 3651] {
+				assert!(matches!(GuardSettings { retention_days: days }.validate(), Err(GuardError::RetentionRange)));
+			}
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn events_older_than_the_retention_are_pruned(pool: PgPool) -> TestResult {
+			let admin = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Prune Provider", "check").await?;
+			let rule = GuardRule::create(&pool, &admin, &input(model, GuardMode::Enforce, block())).await?;
+			for age in ["1 day", "40 days"] {
+				sqlx::query(
+					"INSERT INTO guard_events (rule_id, rule_version, trigger_type, action, matched, mode, stage, latency_ms, created_at)
+					 VALUES ($1, 1, 'classifier', 'none', false, 'enforce', 'input', 0, NOW() - $2::interval)",
+				)
+				.bind(rule.id)
+				.bind(age)
+				.execute(&pool)
+				.await?;
+			}
+			assert_eq!(GuardEvent::prune(&pool, 30).await?, 1);
+			assert_eq!(GuardEvent::prune(&pool, 30).await?, 0);
+			let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM guard_events").fetch_one(&pool).await?;
+			assert_eq!(left, 1);
+			Ok(())
+		}
+
 		#[sqlx::test(migrations = "./migrations")]
 		async fn a_request_counts_as_blocked_only_by_an_enforced_block(pool: PgPool) -> TestResult {
 			let admin = create_user(&pool).await?;

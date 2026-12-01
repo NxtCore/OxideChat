@@ -3,7 +3,8 @@
 //! Contains scheduled tasks like session cleanup and provider model sync that run periodically.
 
 use crate::types::ChatAttachment;
-use crate::types::guard::GuardVerdict;
+use crate::config::Config;
+use crate::types::guard::{GuardEvent, GuardVerdict};
 use crate::types::providers::Provider;
 use crate::types::request_logs::RequestLog;
 use crate::types::tools::McpServer;
@@ -20,7 +21,7 @@ const PROVIDER_SYNC_INTERVAL_SECS: u64 = 500; // 5 minutes
 const PROVIDER_BILLING_INTERVAL_SECS: u64 = 900; // 15 minutes
 const REQUEST_LOG_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 const ATTACHMENT_CLEANUP_INTERVAL_SECS: u64 = 3600; // 1 hour
-const GUARD_VERDICT_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
+const GUARD_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 /// The ECB publishes reference rates once per banking day.
 const EXCHANGE_RATE_INTERVAL_SECS: u64 = 21600; // 6 hours
 /// How often to reap idle MCP clients and health-check system servers.
@@ -44,7 +45,7 @@ pub async fn start_job_scheduler(state: Arc<super::JobState>) {
 		tokio::spawn(crate::types::rag::rag_ingest_worker(Arc::clone(&state))),
 		tokio::spawn(crate::types::rag::rag_ingest_worker(Arc::clone(&state))),
 		tokio::spawn(attachment_cleanup_job(Arc::clone(&state))),
-		tokio::spawn(guard_verdict_prune_job(Arc::clone(&state))),
+		tokio::spawn(guard_prune_job(Arc::clone(&state))),
 	];
 
 	for handle in handles {
@@ -174,14 +175,20 @@ async fn request_log_prune_job(state: Arc<super::JobState>) {
 	}
 }
 
-/// Deletes expired gateway guard verdicts once per hour.
-async fn guard_verdict_prune_job(state: Arc<super::JobState>) {
+/// Deletes expired gateway guard verdicts and guard events past their retention once per hour.
+async fn guard_prune_job(state: Arc<super::JobState>) {
 	loop {
-		if let Err(error) = GuardVerdict::prune(&state.db).await {
-			tracing::error!(%error, "guard verdict prune failed");
+		if let Err(error) = prune_guard(&state.db).await {
+			tracing::error!(%error, "guard prune failed");
 		}
-		tokio::time::sleep(Duration::from_secs(GUARD_VERDICT_PRUNE_INTERVAL_SECS)).await;
+		tokio::time::sleep(Duration::from_secs(GUARD_PRUNE_INTERVAL_SECS)).await;
 	}
+}
+
+async fn prune_guard(pool: &PgPool) -> Result<(), sqlx::Error> {
+	GuardVerdict::prune(pool).await?;
+	GuardEvent::prune(pool, Config::get().guard().retention_days).await?;
+	Ok(())
 }
 
 /// Deletes chat attachments no message refers to once per hour.

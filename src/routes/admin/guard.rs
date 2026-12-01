@@ -1,6 +1,7 @@
+use crate::config::Config;
 use crate::types::consts::{ADMIN_GUARD_EDIT, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW};
 use crate::types::{
-	AppError, AuthUser, GuardError, GuardEvent, GuardEventQuery, GuardRule, GuardRuleInput, GuardTestRequest, JobState, ReplaceAssignmentsRequest, json_ok,
+	AppError, AuthUser, GuardError, GuardEvent, GuardEventQuery, GuardRule, GuardRuleInput, GuardSettings, GuardTestRequest, JobState, ReplaceAssignmentsRequest, json_ok,
 };
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
@@ -78,4 +79,16 @@ pub async fn test_rules(State(state): State<Arc<JobState>>, auth: AuthUser, Json
 pub async fn list_events(State(state): State<Arc<JobState>>, auth: AuthUser, Query(query): Query<GuardEventQuery>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_GUARD_EVENTS_VIEW).await?;
 	json_ok(GuardEvent::list(&state.db, &query).await?)
+}
+
+pub async fn get_settings(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
+	auth.require(&state.db, ADMIN_GUARD_EVENTS_VIEW).await?;
+	json_ok(Config::get().guard())
+}
+
+pub async fn update_settings(State(state): State<Arc<JobState>>, auth: AuthUser, Json(settings): Json<GuardSettings>) -> Result<Response, AppError> {
+	auth.require(&state.db, ADMIN_GUARD_EDIT).await?;
+	settings.validate()?;
+	Config::get().set_guard(&state.db, settings).await?;
+	json_ok(Config::get().guard())
 }
