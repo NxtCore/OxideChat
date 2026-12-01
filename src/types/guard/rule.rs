@@ -33,6 +33,8 @@ pub enum GuardMode {
 pub enum GuardOnError {
 	Allow,
 	Block,
+	/// Sends the request to this model, as a match would.
+	Reroute(Uuid),
 }
 
 /// Where a request came from.
@@ -84,6 +86,8 @@ pub enum GuardAction {
 		message: Option<String>,
 	},
 	LogOnly,
+	/// Sends the request to `model_id` instead, a model of a trusted provider.
+	Reroute { model_id: Uuid },
 }
 
 impl GuardAction {
@@ -92,6 +96,7 @@ impl GuardAction {
 		match self {
 			Self::Block { .. } => "block",
 			Self::LogOnly => "log_only",
+			Self::Reroute { .. } => "reroute",
 		}
 	}
 
@@ -100,6 +105,7 @@ impl GuardAction {
 	pub const fn severity(&self) -> u8 {
 		match self {
 			Self::Block { .. } => 2,
+			Self::Reroute { .. } => 1,
 			Self::LogOnly => 0,
 		}
 	}
@@ -115,9 +121,9 @@ fn all_sources() -> Vec<GuardSource> {
 	vec![GuardSource::WebChat, GuardSource::Gateway]
 }
 
-/// What a guard rule's flow may hold: one check, and a block, log or pass step after each of its outcomes.
+/// What a guard rule's flow may hold: one check, and a block, log, reroute or pass step after each of its outcomes.
 pub const GUARD_FLOW_LIMITS: FlowLimits = FlowLimits {
-	kinds: &[FlowNodeKind::Decision, FlowNodeKind::Block, FlowNodeKind::Log, FlowNodeKind::Pass],
+	kinds: &[FlowNodeKind::Decision, FlowNodeKind::Block, FlowNodeKind::Log, FlowNodeKind::Pass, FlowNodeKind::Route],
 	max_decisions: 1,
 };
 
@@ -137,8 +143,21 @@ pub struct GuardCheck<'a> {
 }
 
 impl<'a> GuardCheck<'a> {
-	/// Reads a guard flow: a check that leads to a block or log step on a match, a pass step otherwise, and a block
-	/// or pass step when it fails.
+	/// The models this rule may send requests to, on a match or when its check fails.
+	pub fn reroute_targets(&self) -> impl Iterator<Item = Uuid> {
+		let on_match = match self.action {
+			GuardAction::Reroute { model_id } => Some(model_id),
+			_ => None,
+		};
+		let on_error = match self.on_error {
+			GuardOnError::Reroute(model_id) => Some(model_id),
+			_ => None,
+		};
+		on_match.into_iter().chain(on_error)
+	}
+
+	/// Reads a guard flow: a check that leads to a block, log or reroute step on a match, a pass step otherwise, and
+	/// a block, pass or reroute step when it fails.
 	///
 	/// # Errors
 	///
@@ -159,6 +178,7 @@ impl<'a> GuardCheck<'a> {
 		let (action, show_reason) = match flow.next(id, FlowOutcome::Match) {
 			Some(FlowNode::Block { message, show_reason, .. }) => (GuardAction::Block { message: message.clone() }, *show_reason),
 			Some(FlowNode::Log { .. }) => (GuardAction::LogOnly, false),
+			Some(FlowNode::Route { model_id, .. }) => (GuardAction::Reroute { model_id: *model_id }, false),
 			_ => return Err(FlowError::Shape),
 		};
 		if !matches!(flow.next(id, FlowOutcome::NoMatch), Some(FlowNode::Pass { .. })) {
@@ -167,6 +187,7 @@ impl<'a> GuardCheck<'a> {
 		let on_error = match flow.next(id, FlowOutcome::Error) {
 			Some(FlowNode::Block { .. }) => GuardOnError::Block,
 			Some(FlowNode::Pass { .. }) => GuardOnError::Allow,
+			Some(FlowNode::Route { model_id, .. }) => GuardOnError::Reroute(*model_id),
 			_ => return Err(FlowError::Shape),
 		};
 		Ok(Self {
@@ -227,6 +248,9 @@ impl GuardRuleInput {
 	pub async fn validate(&self, pool: &PgPool) -> Result<(), GuardError> {
 		let check = self.validate_shape()?;
 		super::classifier::strategy_for(pool, &check.model_id).await?;
+		for model_id in check.reroute_targets() {
+			super::reroute::check_target(pool, &model_id).await?;
+		}
 		Ok(())
 	}
 

@@ -37,11 +37,19 @@ export function guardNode(rule: {flow: FlowGraph}, on: FlowOutcome): FlowNode | 
 	return flowNext(rule.flow, guardCheck(rule).id, on);
 }
 
-/** Swaps the step that follows the check's outcome `on` for another kind, keeping its place in the flow. */
-export function setGuardNode(rule: {flow: FlowGraph}, on: FlowOutcome, kind: 'block' | 'log' | 'pass') {
-	const id = guardNode(rule, on)?.id;
-	const next: FlowNode = kind === 'block' ? {type: 'block', id: id ?? on, message: null, show_reason: true} : {type: kind, id: id ?? on};
+/** Swaps the step that follows the check's outcome `on` for another kind, keeping its place in the flow; a reroute step
+ * sends requests to `modelId`. */
+export function setGuardNode(rule: {flow: FlowGraph}, on: FlowOutcome, kind: 'block' | 'log' | 'pass' | 'route', modelId = '') {
+	const id = guardNode(rule, on)?.id ?? on;
+	const next: FlowNode =
+		kind === 'block' ? {type: 'block', id, message: null, show_reason: true} : kind === 'route' ? {type: 'route', id, model_id: modelId} : {type: kind, id};
 	rule.flow.nodes = rule.flow.nodes.map(node => (node.id === id ? next : node));
+}
+
+/** What a rule does on a match: block, reroute or only log. */
+export function guardActionOf(rule: {flow: FlowGraph}): 'block' | 'reroute' | 'log_only' {
+	const type = guardNode(rule, 'match')?.type;
+	return type === 'block' ? 'block' : type === 'route' ? 'reroute' : 'log_only';
 }
 
 /** A new rule: observing only, blocking on a match and when its check fails once enforced. */

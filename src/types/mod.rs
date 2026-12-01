@@ -52,6 +52,7 @@ pub mod provider_routing;
 pub mod providers;
 pub mod rag;
 pub mod request_logs;
+pub mod route_pins;
 pub mod roles;
 pub mod state;
 pub mod teams;

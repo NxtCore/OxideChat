@@ -35,6 +35,7 @@ const nodes = computed<FlowCanvasNode[]>(() => {
 	const [match, noMatch, error] = [guardNode(rule, 'match'), guardNode(rule, 'no_match'), guardNode(rule, 'error')];
 	const level = sensitivityOf(check.threshold);
 	const blocks = match?.type === 'block';
+	const action = guardActionOf(rule);
 	return [
 		{
 			id: 'source',
@@ -63,9 +64,10 @@ const nodes = computed<FlowCanvasNode[]>(() => {
 			...at(match?.id),
 			badge: t('then_badge'),
 			tone: blocks ? 'danger' : undefined,
-			title: editor(blocks ? 'action_block' : 'action_log_only'),
-			subtitle: match?.type === 'block' ? match.message || store.getTranslation('guard.blocked') : t('log_subtitle'),
-			note: rule.mode === 'monitor' && blocks ? t('monitor_note') : undefined,
+			title: editor(`action_${action}`),
+			subtitle: match?.type === 'block' ? match.message || store.getTranslation('guard.blocked') : t(action === 'reroute' ? 'route_subtitle' : 'log_subtitle'),
+			warning: match?.type === 'route' && !match.model_id ? t('no_route_model') : undefined,
+			note: rule.mode === 'monitor' && action !== 'log_only' ? t('monitor_note') : undefined,
 			editable: true,
 		},
 		{
@@ -73,7 +75,7 @@ const nodes = computed<FlowCanvasNode[]>(() => {
 			...at(error?.id),
 			badge: t('error_badge'),
 			tone: 'danger',
-			title: editor(error?.type === 'block' ? 'on_error_block' : 'on_error_allow'),
+			title: editor(error?.type === 'block' ? 'on_error_block' : error?.type === 'route' ? 'on_error_reroute' : 'on_error_allow'),
 			subtitle: t('timeout', {ms: String(check.timeout_ms)}),
 			editable: true,
 		},

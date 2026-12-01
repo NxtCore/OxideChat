@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import {CircleCheck, Eye, FlaskConical, Loader2, ShieldX} from 'lucide-vue-next';
+import {CircleCheck, Eye, FlaskConical, Loader2, ShieldX, Shuffle} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useGuardStore} from '~/stores/guardStore';
 import {ADMIN_GUARD_VIEW} from '~/types/generated/permissions';
@@ -121,10 +121,10 @@ onMounted(() => {
 const outcomeClass = computed(() => {
 	const action = result.value?.outcome.action;
 	if (action === 'block') return 'border-destructive/40 bg-destructive/10 text-destructive';
-	if (action === 'log_only') return 'border-primary/30 bg-primary/5 text-foreground';
+	if (action === 'log_only' || action === 'reroute') return 'border-primary/30 bg-primary/5 text-foreground';
 	return 'border-border bg-card text-foreground';
 });
-const outcomeIcon = computed(() => ({block: ShieldX, log_only: Eye})[result.value?.outcome.action ?? ''] ?? CircleCheck);
+const outcomeIcon = computed(() => ({block: ShieldX, log_only: Eye, reroute: Shuffle})[result.value?.outcome.action ?? ''] ?? CircleCheck);
 const outcomeTitle = computed(() => {
 	const outcome = result.value?.outcome;
 	if (!outcome?.action) return t('outcome.pass');

@@ -150,8 +150,12 @@ pub(super) fn combine(rule: &GuardRule, check: &GuardCheck<'_>, outcome: Option<
 	let matched = verdict.as_ref().is_some_and(|(_, verdict)| verdict.score >= check.threshold);
 	let action = if matched {
 		Some(check.action.clone())
-	} else if error.is_some() && check.on_error == GuardOnError::Block {
-		Some(GuardAction::Block { message: None })
+	} else if error.is_some() {
+		match check.on_error {
+			GuardOnError::Block => Some(GuardAction::Block { message: None }),
+			GuardOnError::Reroute(model_id) => Some(GuardAction::Reroute { model_id }),
+			GuardOnError::Allow => None,
+		}
 	} else {
 		None
 	};

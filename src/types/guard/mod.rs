@@ -8,6 +8,7 @@ mod evaluate;
 mod events;
 mod gateway;
 mod middleware;
+mod reroute;
 mod rule;
 mod settings;
 mod testing;
@@ -25,6 +26,7 @@ pub use events::{GuardEvent, GuardEventQuery};
 pub use gateway::bundle;
 pub use gateway::{GuardVerdict, evaluate_gateway};
 pub use middleware::GuardMiddleware;
+pub use reroute::ROUTED_FROM_METADATA_KEY;
 pub use rule::*;
 pub use settings::*;
 pub use testing::*;
@@ -52,6 +54,8 @@ pub enum GuardError {
 	RateLimited,
 	#[error("events must be kept between 1 and 3650 days")]
 	RetentionRange,
+	#[error("a reroute target must be an enabled chat model of a trusted provider")]
+	UntrustedModel,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
@@ -67,6 +71,7 @@ impl GuardError {
 			Self::NotFound => "not_found",
 			Self::RateLimited => "rate_limited",
 			Self::RetentionRange => "retention_range",
+			Self::UntrustedModel => "untrusted_model",
 			Self::Database(_) => "database",
 		}
 	}

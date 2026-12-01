@@ -175,6 +175,7 @@
 							<p class="text-xs text-muted-foreground">
 								{{ log.request_type }}<template v-if="log.streaming"> · {{ store.getTranslation('developer.logs.streaming') }}</template>
 							</p>
+							<p v-if="log.routed_from_model_id" class="text-xs text-primary" data-testid="log-rerouted">{{ store.getTranslation('developer.logs.rerouted') }}</p>
 						</td>
 						<td class="max-w-[140px] truncate px-4 py-3 text-muted-foreground" :title="log.provider ?? ''">{{ log.provider || '–' }}</td>
 						<td class="max-w-[140px] truncate px-4 py-3 text-muted-foreground" :title="keyName(log.api_key_id)">{{ keyName(log.api_key_id) }}</td>

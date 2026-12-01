@@ -7,4 +7,8 @@ export type ProviderResponse = { id: string, owner_id: string | null, kind: Prov
 /**
  * Chat protocols served natively besides the kind's own.
  */
-protocols: Array<ChatProtocol>, created_at: string, updated_at: string, };
+protocols: Array<ChatProtocol>, 
+/**
+ * An admin marked the provider as keeping data under their control (self-hosted or under contract).
+ */
+trusted: boolean, created_at: string, updated_at: string, };

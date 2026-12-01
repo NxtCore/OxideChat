@@ -1,3 +1,4 @@
+use crate::types::guard::ROUTED_FROM_METADATA_KEY;
 use crate::types::models::Model;
 use crate::types::{
 	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
@@ -114,6 +115,9 @@ impl OxideCostSink {
 			},
 		)
 		.await?;
+		if let (Some(request_id), Some(from)) = (metadata_uuid(record, REQUEST_ID_METADATA_KEY), metadata_uuid(record, ROUTED_FROM_METADATA_KEY)) {
+			RequestLog::mark_rerouted(&self.state.db, &request_id, &from).await?;
+		}
 		Ok(())
 	}
 }

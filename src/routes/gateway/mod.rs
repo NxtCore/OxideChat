@@ -1,6 +1,8 @@
 use crate::ai;
 use crate::i18n::I18n;
 use crate::types::guard::{GUARD_HEADER, GuardEvent};
+
+const GUARD_BLOCKED: &str = "blocked";
 use crate::utils::gateway_limits::{self, limit_error_response};
 use crate::types::{
 	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayModel, GatewayModelAccessError, GatewayRequestScope, GatewayRoute,
@@ -116,23 +118,31 @@ where
 	let metadata = request_metadata(&run, &inference);
 	let skin_context = SkinContext::with_service(ai::get().service().clone());
 	let mut response = handler(State(skin_context), Some(Extension(metadata)), body).await;
-	let blocked = guard_blocked(&run.scope, response.status()).await;
-	if blocked {
-		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static("blocked"));
+	let guard_action = guard_action(&run.scope, response.status()).await;
+	if let Some(action) = guard_action {
+		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(action));
 	}
+	let blocked = guard_action == Some(GUARD_BLOCKED);
 	log_upstream_failure(&run.scope, &inference, response.status(), blocked).await;
 	inference.finish(response, &run.scope)
 }
 
-/// Whether a refusal came from a guard rule, which records its events before refusing.
-async fn guard_blocked(scope: &GatewayRequestScope<'_>, status: StatusCode) -> bool {
-	if status != StatusCode::FORBIDDEN {
-		return false;
+/// What a guard rule did to the request, from the events it records before acting: `blocked` for a refusal,
+/// `rerouted` for an answer from another model.
+async fn guard_action(scope: &GatewayRequestScope<'_>, status: StatusCode) -> Option<&'static str> {
+	let (action, value) = match status {
+		StatusCode::FORBIDDEN => ("block", GUARD_BLOCKED),
+		status if status.is_success() => ("reroute", "rerouted"),
+		_ => return None,
+	};
+	match GuardEvent::enforced(scope.db, &scope.log.request_id, action).await {
+		Ok(true) => Some(value),
+		Ok(false) => None,
+		Err(error) => {
+			tracing::error!(%error, "failed to look up guard events");
+			None
+		}
 	}
-	GuardEvent::blocked(scope.db, &scope.log.request_id).await.unwrap_or_else(|error| {
-		tracing::error!(%error, "failed to look up guard events");
-		false
-	})
 }
 
 /// Runs an authorized `OpenAI` responses request.

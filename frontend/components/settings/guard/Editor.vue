@@ -206,8 +206,21 @@
 									:hint="t(`action_${action}_hint`)"
 									:selected="actionType === action"
 									:data-testid="`guard-action-${action}`"
-									@click="setGuardNode(form, 'match', action === 'block' ? 'block' : 'log')"
+									@click="chooseAction(action)"
 								/>
+							</div>
+							<div v-if="matchNode?.type === 'route'" class="space-y-1.5" data-testid="guard-route-model">
+								<ShadLabel>{{ t('route_model') }}</ShadLabel>
+								<DefaultModelPicker
+									v-model="matchNode.model_id"
+									:disabled="!canEdit"
+									:endpoint="adminModelsPath"
+									:selected-model-endpoint="adminModelsPath"
+									value-mode="uuid"
+									:placeholder="t('route_model_none')"
+									:params="{type: 'reroute'}"
+								/>
+								<p class="text-xs text-muted-foreground">{{ t('route_model_hint') }}</p>
 							</div>
 							<template v-if="actionType === 'block'">
 								<div class="space-y-1.5">
@@ -251,7 +264,15 @@
 							<p class="text-sm text-muted-foreground">{{ t('on_error_hint') }}</p>
 							<div class="grid gap-2">
 								<SettingsGuardChoiceCard :title="t('on_error_block')" :hint="t('on_error_block_hint')" :selected="errorBlocks" data-testid="guard-on-error-block" @click="setGuardNode(form, 'error', 'block')" />
-								<SettingsGuardChoiceCard :title="t('on_error_allow')" :hint="t('on_error_allow_hint')" :selected="!errorBlocks" data-testid="guard-on-error-allow" @click="setGuardNode(form, 'error', 'pass')" />
+								<SettingsGuardChoiceCard :title="t('on_error_allow')" :hint="t('on_error_allow_hint')" :selected="errorType === 'pass'" data-testid="guard-on-error-allow" @click="setGuardNode(form, 'error', 'pass')" />
+								<SettingsGuardChoiceCard
+									v-if="matchNode?.type === 'route'"
+									:title="t('on_error_reroute')"
+									:hint="t('on_error_reroute_hint')"
+									:selected="errorType === 'route'"
+									data-testid="guard-on-error-reroute"
+									@click="setGuardNode(form, 'error', 'route', matchNode.model_id)"
+								/>
 							</div>
 							<div class="space-y-1.5">
 								<ShadLabel>{{ t('timeout') }}</ShadLabel>
@@ -323,7 +344,7 @@ import type {GuardRuleInput} from '~/types/generated/GuardRuleInput';
 import type {GuardSource} from '~/types/generated/GuardSource';
 import type {GuardTestResponse} from '~/types/generated/GuardTestResponse';
 
-const ACTIONS = ['block', 'log_only'] as const;
+const ACTIONS = ['block', 'reroute', 'log_only'] as const;
 const MODES = ['monitor', 'enforce'] as const;
 const TEMPLATE_CHOICES = [...GUARD_TEMPLATES, 'custom'] as const;
 type TemplateChoice = (typeof TEMPLATE_CHOICES)[number];
@@ -370,7 +391,12 @@ const appliedTemplate = ref<TemplateChoice | null>(null);
 const form = reactive<GuardRuleInput>(emptyGuardRule());
 const check = computed(() => guardCheck(form));
 const matchNode = computed(() => guardNode(form, 'match'));
-const actionType = computed(() => (matchNode.value?.type === 'block' ? 'block' : 'log_only'));
+const actionType = computed(() => guardActionOf(form));
+
+function chooseAction(action: (typeof ACTIONS)[number]) {
+	setGuardNode(form, 'match', action === 'block' ? 'block' : action === 'reroute' ? 'route' : 'log');
+	if (action !== 'reroute' && guardNode(form, 'error')?.type === 'route') setGuardNode(form, 'error', 'block');
+}
 const blockMessage = computed({
 	get: () => (matchNode.value?.type === 'block' ? (matchNode.value.message ?? '') : ''),
 	set: value => {
@@ -383,7 +409,15 @@ const showReason = computed({
 		if (matchNode.value?.type === 'block') matchNode.value.show_reason = value;
 	},
 });
-const errorBlocks = computed(() => guardNode(form, 'error')?.type === 'block');
+const errorType = computed(() => guardNode(form, 'error')?.type);
+const errorBlocks = computed(() => errorType.value === 'block');
+watch(
+	() => (matchNode.value?.type === 'route' ? matchNode.value.model_id : null),
+	modelId => {
+		const error = guardNode(form, 'error');
+		if (modelId !== null && error?.type === 'route') error.model_id = modelId;
+	},
+);
 
 const lines = (value: string) => value.split('\n').map(line => line.trim()).filter(Boolean);
 const templateText = (template: TemplateChoice, key: string) =>

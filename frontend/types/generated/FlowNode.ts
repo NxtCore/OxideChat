@@ -8,4 +8,4 @@ export type FlowNode = { "type": "decision", id: string, model_id: string, polic
 /**
  * How many earlier messages the model sees to understand the newest one; only the newest is judged.
  */
-context_messages: number, } | { "type": "block", id: string, message: string | null, show_reason: boolean, } | { "type": "log", id: string, } | { "type": "pass", id: string, };
+context_messages: number, } | { "type": "block", id: string, message: string | null, show_reason: boolean, } | { "type": "log", id: string, } | { "type": "pass", id: string, } | { "type": "route", id: string, model_id: string, };

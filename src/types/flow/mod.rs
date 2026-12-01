@@ -67,6 +67,8 @@ pub enum FlowNode {
 	Log { id: String },
 	/// Lets the request through.
 	Pass { id: String },
+	/// Sends the request to another model instead, and keeps the conversation there.
+	Route { id: String, model_id: Uuid },
 }
 
 /// A node's type without its settings, to say which ones a use allows.
@@ -76,13 +78,14 @@ pub enum FlowNodeKind {
 	Block,
 	Log,
 	Pass,
+	Route,
 }
 
 impl FlowNode {
 	#[must_use]
 	pub fn id(&self) -> &str {
 		match self {
-			Self::Decision { id, .. } | Self::Block { id, .. } | Self::Log { id } | Self::Pass { id } => id,
+			Self::Decision { id, .. } | Self::Block { id, .. } | Self::Log { id } | Self::Pass { id } | Self::Route { id, .. } => id,
 		}
 	}
 
@@ -93,6 +96,7 @@ impl FlowNode {
 			Self::Block { .. } => FlowNodeKind::Block,
 			Self::Log { .. } => FlowNodeKind::Log,
 			Self::Pass { .. } => FlowNodeKind::Pass,
+			Self::Route { .. } => FlowNodeKind::Route,
 		}
 	}
 }

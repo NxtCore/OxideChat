@@ -3,4 +3,4 @@
 /**
  * What happens when a rule matches.
  */
-export type GuardAction = { "type": "block", message: string | null, } | { "type": "log_only" };
+export type GuardAction = { "type": "block", message: string | null, } | { "type": "log_only" } | { "type": "reroute", model_id: string, };

@@ -99,7 +99,7 @@ function targetsText(rule: GuardRuleListItem) {
 }
 
 function sentence(rule: GuardRuleListItem) {
-	const template = store.getTranslation(`guard.settings.sentence.${guardNode(rule, 'match')?.type === 'block' ? 'block' : 'log_only'}`);
+	const template = store.getTranslation(`guard.settings.sentence.${guardActionOf(rule)}`);
 	const args: Record<string, string> = {
 		policy: guardPolicySummary(rule),
 		targets: targetsText(rule),

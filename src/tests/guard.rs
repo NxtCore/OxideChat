@@ -49,6 +49,10 @@ mod tests {
 				match action {
 					GuardAction::Block { message } => block("match", message.clone()),
 					GuardAction::LogOnly => FlowNode::Log { id: "match".to_string() },
+					GuardAction::Reroute { model_id } => FlowNode::Route {
+						id: "match".to_string(),
+						model_id: *model_id,
+					},
 				},
 				pass("no_match"),
 				if fail_closed { block("error", None) } else { pass("error") },
@@ -101,6 +105,18 @@ mod tests {
 		}
 
 		#[test]
+		fn block_beats_reroute_and_reroute_beats_log_only() {
+			let reroute = GuardAction::Reroute { model_id: Uuid::new_v4() };
+			let results = [
+				result(GuardMode::Enforce, Some(GuardAction::LogOnly)),
+				result(GuardMode::Enforce, Some(reroute.clone())),
+				result(GuardMode::Enforce, Some(block())),
+			];
+			assert_eq!(decide(&results, false), Some(2));
+			assert_eq!(decide(&results[..2], false), Some(1));
+		}
+
+		#[test]
 		fn equal_severity_keeps_the_higher_priority_rule() {
 			let results = [result(GuardMode::Enforce, Some(block())), result(GuardMode::Enforce, Some(block()))];
 			assert_eq!(decide(&results, false), Some(0));
@@ -145,6 +161,29 @@ mod tests {
 
 			let open = combine_for(&rule(false), Some(Err("down".to_string())));
 			assert_eq!(open.action, None);
+		}
+
+		#[test]
+		fn a_reroute_rule_reroutes_on_a_match_and_when_its_check_fails() -> TestResult {
+			let target = Uuid::new_v4();
+			let reroute = GuardAction::Reroute { model_id: target };
+			let mut graph = flow(Uuid::nil(), &reroute, false);
+			if let Some(node) = graph.nodes.iter_mut().find(|node| node.id() == "error") {
+				*node = FlowNode::Route {
+					id: "error".to_string(),
+					model_id: target,
+				};
+			}
+			let rule = GuardRuleInput {
+				flow: graph,
+				..input(Uuid::nil(), GuardMode::Enforce, reroute.clone())
+			};
+			assert_eq!(rule.validate_shape()?.reroute_targets().collect::<Vec<_>>(), [target, target]);
+			let rule = rule.into_draft();
+			assert_eq!(combine_for(&rule, Some(scored(0.9))).action, Some(reroute.clone()));
+			assert_eq!(combine_for(&rule, Some(Err("down".to_string()))).action, Some(reroute));
+			assert_eq!(combine_for(&rule, Some(scored(0.1))).action, None);
+			Ok(())
 		}
 
 		#[test]
@@ -333,6 +372,46 @@ mod tests {
 			Ok(())
 		}
 
+		#[sqlx::test(migrations = "./migrations")]
+		async fn rules_only_reroute_to_chat_models_of_trusted_providers(pool: PgPool) -> TestResult {
+			let (provider, model) = create_provider_model(&pool, "Reroute Provider", "safe").await?;
+			let (_, check) = create_provider_model(&pool, "Check Provider", "check").await?;
+			let rule = input(check, GuardMode::Enforce, GuardAction::Reroute { model_id: model });
+			assert!(matches!(rule.validate(&pool).await, Err(GuardError::UntrustedModel)));
+
+			sqlx::query("UPDATE providers SET trusted = true WHERE id = $1").bind(provider).execute(&pool).await?;
+			rule.validate(&pool).await?;
+
+			sqlx::query("UPDATE models SET is_enabled = false WHERE id = $1").bind(model).execute(&pool).await?;
+			assert!(matches!(rule.validate(&pool).await, Err(GuardError::UntrustedModel)));
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn a_chat_stays_pinned_to_the_model_it_was_rerouted_to(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Pin Provider", "safe").await?;
+			let (_, other) = create_provider_model(&pool, "Other Provider", "other").await?;
+			let chat = Chat::create(&pool, &user, None, Some("pinned")).await?;
+			assert!(crate::types::route_pins::RoutePin::guard_for_chat(&pool, &chat.id).await?.is_none());
+
+			crate::types::route_pins::RoutePin::pin_chat(&pool, &chat.id, &model, None).await?;
+			crate::types::route_pins::RoutePin::pin_chat(&pool, &chat.id, &other, None).await?;
+			let pin = crate::types::route_pins::RoutePin::guard_for_chat(&pool, &chat.id).await?.ok_or("no pin")?;
+			assert_eq!(pin.model_id, Some(other));
+
+			let message = crate::types::Message::create_user_message(&pool, &chat.id, "hi", None, &ReasoningDetails::default()).await?;
+			let routed = crate::types::Message::note_route(&pool, &chat.id, &message.id).await?.ok_or("not routed")?;
+			assert_eq!(routed.id, other);
+			let listed = crate::types::Message::routed_models(&pool, &[message.id]).await?;
+			assert_eq!(listed.get(&message.id).map(|model| model.id), Some(other));
+
+			sqlx::query("DELETE FROM models WHERE id = $1").bind(other).execute(&pool).await?;
+			let pin = crate::types::route_pins::RoutePin::guard_for_chat(&pool, &chat.id).await?.ok_or("pin removed with its model")?;
+			assert_eq!(pin.model_id, None);
+			Ok(())
+		}
+
 		#[test]
 		fn events_are_kept_between_one_day_and_ten_years() {
 			assert_eq!(GuardSettings::default().retention_days, 90);
@@ -384,10 +463,10 @@ mod tests {
 				.execute(&pool)
 				.await?;
 			}
-			assert!(GuardEvent::blocked(&pool, &blocked).await?);
-			assert!(!GuardEvent::blocked(&pool, &monitored).await?);
-			assert!(!GuardEvent::blocked(&pool, &passed).await?);
-			assert!(!GuardEvent::blocked(&pool, &Uuid::new_v4()).await?);
+			assert!(GuardEvent::enforced(&pool, &blocked, "block").await?);
+			assert!(!GuardEvent::enforced(&pool, &monitored, "block").await?);
+			assert!(!GuardEvent::enforced(&pool, &passed, "block").await?);
+			assert!(!GuardEvent::enforced(&pool, &Uuid::new_v4(), "block").await?);
 			Ok(())
 		}
 	}

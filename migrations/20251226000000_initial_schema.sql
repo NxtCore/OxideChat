@@ -166,6 +166,7 @@ CREATE TABLE IF NOT EXISTS providers (
     is_enabled BOOLEAN DEFAULT true,
     reported_cost JSONB,  -- how the provider reports request cost (unit, currency, credit value, field); NULL = token pricing
     protocols JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(protocols) = 'array'),  -- chat protocols served natively besides the kind's own (chat, responses, messages)
+    trusted BOOLEAN NOT NULL DEFAULT false,  -- an admin's statement that data sent here stays under their control (self-hosted or under contract)
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(owner_id, name),
@@ -314,7 +315,9 @@ CREATE TABLE IF NOT EXISTS messages (
     cost_details JSONB DEFAULT '{}',
     usage_details JSONB DEFAULT '{}',
     reasoning_details JSONB DEFAULT '{}',
-    request_settings JSONB NOT NULL DEFAULT '{}'
+    request_settings JSONB NOT NULL DEFAULT '{}',
+    -- The model a guard rule sent this answer to instead of model_id (src/types/route_pins.rs).
+    routed_model_id UUID REFERENCES models(id) ON DELETE SET NULL
 );
 
 -- Add the chats -> messages FK idempotently (messages table is created above in the same migration).
@@ -917,6 +920,8 @@ CREATE TABLE IF NOT EXISTS gateway_request_logs (
     output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
     reasoning_tokens INTEGER NOT NULL DEFAULT 0 CHECK (reasoning_tokens >= 0),
     cost_total NUMERIC(12,6) NOT NULL DEFAULT 0 CHECK (cost_total >= 0),
+    -- The model the client asked for when a guard rule rerouted the request to model_id.
+    routed_from_model_id UUID REFERENCES models(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -1467,6 +1472,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.reported_cost', 'Gemeldete Kosten'),
     ('de', 'settings.providers.reported_cost_hint', 'Die Kosten aus den Antworten dieses Anbieters statt der Tokenpreise verwenden.'),
     ('de', 'settings.providers.protocols', 'Native Endpunkte'),
+    ('de', 'settings.providers.trusted', 'Vertrauenswürdig'),
+    ('de', 'settings.providers.trusted_hint', 'Daten bleiben unter eurer Kontrolle, weil der Anbieter selbst betrieben oder vertraglich abgesichert ist. Guardrails können nur an Modelle vertrauenswürdiger Anbieter umleiten, und Prüf-Modelle anderer Anbieter zeigen eine Warnung.'),
     ('de', 'settings.providers.protocols_hint', 'Gateway-Anfragen in diesen Protokollen gehen unverändert an den Anbieter. Alle anderen werden in das eigene Protokoll des Anbieters umgewandelt.'),
     ('de', 'settings.providers.protocols_own', 'eigenes Protokoll'),
     ('de', 'settings.providers.protocols_none', 'Nur die eigene API des Anbieters'),
@@ -2385,6 +2392,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.reported_cost', 'Reported cost'),
     ('en', 'settings.providers.reported_cost_hint', 'Use the cost this provider puts in its responses instead of token prices.'),
     ('en', 'settings.providers.protocols', 'Native endpoints'),
+    ('en', 'settings.providers.trusted', 'Trusted'),
+    ('en', 'settings.providers.trusted_hint', 'Data stays under your control because the provider is self-hosted or covered by a contract. Guardrails can only reroute to models of trusted providers, and check models of other providers show a warning.'),
     ('en', 'settings.providers.protocols_hint', 'Gateway requests in these protocols go to the provider unchanged. All others are converted to the provider''s own protocol.'),
     ('en', 'settings.providers.protocols_own', 'own protocol'),
     ('en', 'settings.providers.protocols_none', 'Only the provider''s own API'),
@@ -6159,6 +6168,19 @@ CREATE INDEX IF NOT EXISTS idx_guard_events_created_at ON guard_events(created_a
 CREATE INDEX IF NOT EXISTS idx_guard_events_rule ON guard_events(rule_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_guard_events_request ON guard_events(request_id) WHERE request_id IS NOT NULL;
 
+-- Keeps a conversation on one model: a guard reroute pins a web chat to the model it sent it to (src/types/route_pins.rs).
+CREATE TABLE IF NOT EXISTS route_pins (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    chat_id UUID NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL CHECK (reason IN ('guard')),
+    -- NULL once the model is deleted: the chat is then refused rather than sent back to its first model.
+    model_id UUID REFERENCES models(id) ON DELETE SET NULL,
+    rule_id UUID REFERENCES guard_rules(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (chat_id, reason)
+);
+
 -- What a rule found on a gateway message (a pass) or a bundle of messages (a match), so a client resending its
 -- conversation is not checked again: a hash of the text, never the text. Reused per key until it expires.
 CREATE TABLE IF NOT EXISTS guard_verdicts (
@@ -6215,8 +6237,40 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'guard.error.model_unavailable', 'Das Prüf-Modell fehlt, ist deaktiviert oder ist weder ein Chat- noch ein Decision-Modell.'),
     ('en', 'settings.tabs.guardrails', 'Guardrails'),
     ('de', 'settings.tabs.guardrails', 'Guardrails'),
+    ('en', 'chat.guard_routed', 'Answered by {model} because of a security rule'),
+    ('de', 'chat.guard_routed', 'Wegen einer Sicherheitsregel von {model} beantwortet'),
+    ('en', 'guard.settings.sentence.reroute', 'When a message matches {policy}, it is answered by a trusted model instead, and the chat stays there. Applies to {targets} in the {sources}.'),
+    ('de', 'guard.settings.sentence.reroute', 'Wenn eine Nachricht {policy} entspricht, beantwortet sie stattdessen ein vertrauenswürdiges Modell, und der Chat bleibt dort. Gilt für {targets} im {sources}.'),
+    ('en', 'guard.settings.test.outcome.reroute', 'Would be answered by a trusted model because of „{rule}“'),
+    ('de', 'guard.settings.test.outcome.reroute', 'Würde wegen „{rule}“ von einem vertrauenswürdigen Modell beantwortet'),
+    ('en', 'guard.settings.events.action.reroute', 'Rerouted'),
+    ('de', 'guard.settings.events.action.reroute', 'Umgeleitet'),
+    ('en', 'guard.settings.editor.action_reroute', 'Reroute'),
+    ('de', 'guard.settings.editor.action_reroute', 'Umleiten'),
+    ('en', 'guard.settings.editor.action_reroute_hint', 'A model of a trusted provider answers instead. A web chat stays with it, since its history now holds the message.'),
+    ('de', 'guard.settings.editor.action_reroute_hint', 'Stattdessen antwortet ein Modell eines vertrauenswürdigen Anbieters. Ein Web-Chat bleibt dort, weil die Nachricht nun im Verlauf steht.'),
+    ('en', 'guard.settings.editor.route_model', 'Answer with'),
+    ('de', 'guard.settings.editor.route_model', 'Antworten mit'),
+    ('en', 'guard.settings.editor.route_model_none', 'Pick a model'),
+    ('de', 'guard.settings.editor.route_model_none', 'Modell wählen'),
+    ('en', 'guard.settings.editor.route_model_hint', 'Only chat models of providers marked as trusted are listed.'),
+    ('de', 'guard.settings.editor.route_model_hint', 'Es stehen nur Chat-Modelle von Anbietern zur Wahl, die als vertrauenswürdig markiert sind.'),
+    ('en', 'guard.settings.editor.on_error_reroute', 'Reroute'),
+    ('de', 'guard.settings.editor.on_error_reroute', 'Umleiten'),
+    ('en', 'guard.settings.editor.on_error_reroute_hint', 'The trusted model answers, as on a match.'),
+    ('de', 'guard.settings.editor.on_error_reroute_hint', 'Das vertrauenswürdige Modell antwortet, wie bei einem Treffer.'),
+    ('en', 'guard.settings.flow.route_subtitle', 'Answered by a trusted model'),
+    ('de', 'guard.settings.flow.route_subtitle', 'Antwort von einem vertrauenswürdigen Modell'),
+    ('en', 'guard.settings.flow.no_route_model', 'Pick a model to answer with'),
+    ('de', 'guard.settings.flow.no_route_model', 'Modell für die Antwort wählen'),
+    ('en', 'developer.logs.rerouted', 'Rerouted by a guardrail'),
+    ('de', 'developer.logs.rerouted', 'Von einer Guardrail umgeleitet'),
     ('en', 'chat.guard_blocked_title', 'Blocked by a security rule'),
     ('de', 'chat.guard_blocked_title', 'Von einer Sicherheitsregel blockiert'),
+    ('en', 'guard.error.untrusted_model', 'Requests can only be rerouted to an enabled chat model of a trusted provider.'),
+    ('de', 'guard.error.untrusted_model', 'Anfragen lassen sich nur an ein aktives Chat-Modell eines vertrauenswürdigen Anbieters umleiten.'),
+    ('en', 'guard.reroute_unavailable', 'This conversation is only answered by a model a security rule chose, and that model is not available right now.'),
+    ('de', 'guard.reroute_unavailable', 'Dieses Gespräch beantwortet nur ein Modell, das eine Sicherheitsregel gewählt hat, und dieses Modell ist gerade nicht verfügbar.'),
     ('en', 'guard.error.retention_range', 'Events must be kept between 1 and 3650 days.'),
     ('de', 'guard.error.retention_range', 'Ereignisse müssen zwischen 1 und 3650 Tagen aufbewahrt werden.'),
     ('en', 'guard.settings.events.retention', 'Keep events for'),

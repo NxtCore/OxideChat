@@ -107,7 +107,7 @@ import type {GuardEvent} from '~/types/generated/GuardEvent';
 import type {Page} from '~/types/generated/Page';
 
 const COLUMNS = ['time', 'rule', 'subject', 'score', 'action', 'reason', 'model', 'latency', 'cost'] as const;
-const ACTION_CLASSES: Record<string, string> = {block: 'bg-destructive/10 text-destructive', log_only: 'bg-primary/10 text-primary'};
+const ACTION_CLASSES: Record<string, string> = {block: 'bg-destructive/10 text-destructive', log_only: 'bg-primary/10 text-primary', reroute: 'bg-primary/10 text-primary'};
 
 const props = defineProps<{ruleId?: string}>();
 

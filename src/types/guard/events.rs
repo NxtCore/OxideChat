@@ -200,14 +200,15 @@ impl GuardEvent {
 			.rows_affected())
 	}
 
-	/// Whether an enforced rule blocked the request with this ID.
+	/// Whether an enforced rule took `action` (`block`, `reroute`) on the request with this ID.
 	///
 	/// # Errors
 	///
 	/// Returns the database error when the query fails.
-	pub async fn blocked(pool: &PgPool, request_id: &Uuid) -> Result<bool, sqlx::Error> {
-		sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM guard_events WHERE request_id = $1 AND action = 'block' AND mode = 'enforce')")
+	pub async fn enforced(pool: &PgPool, request_id: &Uuid, action: &str) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM guard_events WHERE request_id = $1 AND action = $2 AND mode = 'enforce')")
 			.bind(request_id)
+			.bind(action)
 			.fetch_one(pool)
 			.await
 	}

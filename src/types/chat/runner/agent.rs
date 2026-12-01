@@ -602,7 +602,12 @@ impl AgentRun {
 			&& let Err(error) = ToolExecution::create_for_message_batch(&self.state.db, &msg.id, &self.all_tool_executions).await {
 				tracing::error!(%error, message_id = %msg.id, "failed to save tool executions");
 			}
-		let message: ChatMessageResponse = msg.into();
+		let routed = Message::note_route(&self.state.db, &self.chat_id, &msg.id).await.unwrap_or_else(|error| {
+			tracing::error!(%error, message_id = %msg.id, "failed to note a guard route");
+			None
+		});
+		let mut message: ChatMessageResponse = msg.into();
+		message.routed_model = routed;
 		StreamData::Done { message }
 	}
 }

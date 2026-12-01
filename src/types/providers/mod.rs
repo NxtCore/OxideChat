@@ -147,6 +147,8 @@ pub struct Provider {
 	pub is_enabled: bool,
 	pub reported_cost: Option<Json<ProviderReportedCost>>,
 	pub protocols: Json<Vec<ChatProtocol>>,
+	/// Data sent here stays under the installation's control; guard checks and reroutes may only use such providers.
+	pub trusted: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

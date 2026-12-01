@@ -1,6 +1,7 @@
 import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
+import {createSyncedProvider} from './support/providers';
 
 async function pickModel(page: Page, t: (key: string) => string, displayName: string) {
 	await page.getByTestId('model-selector').click();
@@ -183,6 +184,76 @@ test.describe('guardrails', () => {
 			expect((await api.get('/api/v1/admin/guard/settings')).retention_days).toBe(30);
 		} finally {
 			await api.put('/api/v1/admin/guard/settings', {retention_days: 90});
+		}
+	});
+
+	test('a reroute rule answers with a trusted model, keeps the chat there and marks gateway requests', async ({page, t, api, seed, request}) => {
+		const safeName = uniqueName('Safe model');
+		const {providerId, model: safe} = await createSyncedProvider(api, uniqueName('Trusted'));
+		await api.patch(`/api/v1/admin/models/${safe.id}`, {display_name: safeName});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('reroute-key'));
+		let ruleId: string | undefined;
+		try {
+			await api.put(`/api/v1/admin/providers/${providerId}`, {trusted: true});
+			expect((await api.get(`/api/v1/admin/providers/${providerId}`)).trusted).toBe(true);
+			const targets: {id: string}[] = (await api.get('/api/v1/admin/models?type=reroute&size=100')).items;
+			expect(targets.map(model => model.id)).toContain(safe.id);
+			expect(targets.map(model => model.id)).not.toContain(seed.model.id);
+
+			await page.goto('/settings/guardrails/new');
+			await expect(page.getByTestId('guard-panel-check')).toBeVisible();
+			await page.getByTestId('guard-template-credentials').click();
+			await page.getByTestId('guard-rule-name').fill(uniqueName('Reroute rule'));
+			await page.getByTestId('guard-policy-edit').click();
+			await page.getByTestId('guard-policy').fill('it contains the exact word BLOCKME.');
+			await page.getByTestId('guard-check-model').getByRole('button').first().click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).last().fill(seed.model.displayName);
+			await page.getByText(seed.model.displayName, {exact: true}).last().click();
+
+			await page.getByTestId('flow-edit-match').click();
+			await page.getByTestId('guard-action-reroute').click();
+			await page.getByTestId('guard-route-model').getByRole('button').first().click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).last().fill(safeName);
+			await page.getByText(safeName, {exact: true}).last().click();
+			await page.getByTestId('guard-mode-enforce').click();
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page).toHaveURL(/\/settings\/guardrails\/[0-9a-f-]{36}\?step=source$/);
+			ruleId = new URL(page.url()).pathname.split('/').pop();
+			const saved = await api.get(`/api/v1/admin/guard/rules/${ruleId}`);
+			expect(saved.flow.nodes.find((node: {id: string}) => node.id === 'match')).toMatchObject({type: 'route', model_id: safe.id});
+			await api.put(`/api/v1/admin/guard/rules/${ruleId}/assignments`, {
+				targets: [
+					{kind: 'user', id: seed.adminId},
+					{kind: 'key', id: key.id},
+				],
+			});
+
+			await page.goto('/');
+			await pickModel(page, t, seed.model.displayName);
+			const composer = page.locator('textarea').first();
+			await composer.fill('Hello BLOCKME');
+			await composer.press('Enter');
+			const chips = page.getByTestId('message-guard-routed');
+			await expect(chips).toHaveCount(1, {timeout: 60_000});
+			await expect(chips.first()).toContainText(safeName);
+			await composer.fill('A harmless follow-up');
+			await composer.press('Enter');
+			await expect(chips).toHaveCount(2, {timeout: 60_000});
+
+			const routed = await chatCompletion(request, key.token, {model: seed.model.publicId, max_tokens: 20, messages: [{role: 'user', content: 'Gateway BLOCKME'}]});
+			expect(routed.status(), await routed.text()).toBe(200);
+			expect(routed.headers()['x-oxide-guard']).toBe('rerouted');
+			const log = await waitForLog(api, key.id, routed.headers()['x-request-id']);
+			expect(log.model_id).toBe(safe.id);
+			expect(log.routed_from_model_id).toBe(seed.model.id);
+			expect(log.public_model_id).toBe(seed.model.publicId);
+
+			const plain = await chatCompletion(request, key.token, {model: seed.model.publicId, max_tokens: 20, messages: [{role: 'user', content: 'Nothing to see'}]});
+			expect(plain.status()).toBe(200);
+			expect(plain.headers()['x-oxide-guard']).toBeUndefined();
+		} finally {
+			if (ruleId) await api.delete(`/api/v1/admin/guard/rules/${ruleId}`);
+			await api.delete(`/api/v1/admin/providers/${providerId}`);
 		}
 	});
 });

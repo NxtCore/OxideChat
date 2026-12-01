@@ -197,6 +197,7 @@ pub struct RequestLog {
 	pub latency_ms: Option<i32>,
 	pub finish_reason: Option<String>,
 	pub time_to_first_token_ms: Option<i32>,
+	pub routed_from_model_id: Option<Uuid>,
 }
 
 pub struct RequestLogRecord<'a> {
@@ -323,6 +324,8 @@ pub struct RequestLogResponse {
 	pub latency_ms: Option<i32>,
 	pub finish_reason: Option<String>,
 	pub time_to_first_token_ms: Option<i32>,
+	/// The model the client asked for, when a guard rule sent the request to `model_id` instead.
+	pub routed_from_model_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -371,6 +374,7 @@ impl RequestLog {
 			latency_ms: self.latency_ms,
 			finish_reason: self.finish_reason.clone(),
 			time_to_first_token_ms: self.time_to_first_token_ms,
+			routed_from_model_id: self.routed_from_model_id,
 		}
 	}
 }

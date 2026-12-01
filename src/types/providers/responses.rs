@@ -21,6 +21,8 @@ pub struct ProviderResponse {
 	pub reported_cost: Option<super::ProviderReportedCost>,
 	/// Chat protocols served natively besides the kind's own.
 	pub protocols: Vec<super::ChatProtocol>,
+	/// An admin marked the provider as keeping data under their control (self-hosted or under contract).
+	pub trusted: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -69,6 +71,7 @@ impl From<Provider> for ProviderResponse {
 			is_enabled: provider.is_enabled,
 			reported_cost: provider.reported_cost.map(|cost| cost.0),
 			protocols: provider.protocols.0,
+			trusted: provider.trusted,
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,
 		}

@@ -1,4 +1,8 @@
 use super::events::record;
+use super::reroute::reroute;
+use crate::i18n::I18n;
+use crate::types::rag::KNOWLEDGE_CHAT_METADATA_KEY;
+use crate::types::route_pins::RoutePin;
 use super::{
 	GuardAction, GuardBilling, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
 	guard_prompt,
@@ -17,12 +21,23 @@ use uuid::Uuid;
 /// The rules that checked something on a request, with what each found.
 type Checked = (Vec<GuardRule>, Vec<GuardRuleResult>);
 
-/// Requests that are never checked: the checks themselves and chat titles.
-const UNCHECKED_REQUEST_TYPES: [&str; 3] = ["guard", "guard_test", "title"];
+/// Requests that are never checked or rerouted: the checks themselves.
+const UNCHECKED_REQUEST_TYPES: [&str; 2] = ["guard", "guard_test"];
+
+/// What the middleware does with a request.
+enum Outcome {
+	Pass,
+	Block(AdapterError),
+	/// Send it to `model_id` (`None`: a pinned model that was deleted, so refuse it); `pin` names the chat and rule
+	/// when a rule rerouted a web chat that is not pinned there yet.
+	Reroute { model_id: Option<Uuid>, pin: Option<(Uuid, Uuid)> },
+}
 
 /// Checks every chat request (web chat with its tool steps, `/chat/completions`, `/responses`, `/anthropic/v1/messages`)
-/// against the guard rules of its subject, model and preset before it reaches a model, and refuses it with `guard_blocked` when an enforced
-/// block rule matches. Registered before [`crate::types::ProviderRoutingMiddleware`].
+/// against the guard rules of its subject, model and preset before it reaches a model. An enforced block rule refuses it
+/// with `guard_blocked`; an enforced reroute rule sends it to a trusted model and pins a web chat there, so its later
+/// turns, tool steps and title follow. Registered before [`crate::types::ProviderRoutingMiddleware`], which then
+/// applies the allowlists of the model the request is actually sent to.
 pub struct GuardMiddleware {
 	state: Arc<JobState>,
 }
@@ -33,11 +48,16 @@ impl GuardMiddleware {
 		Self { state }
 	}
 
-	/// The block error when an enforced rule refuses the request.
-	async fn check(&self, request: &ChatRequestIR) -> anyhow::Result<Option<AdapterError>> {
+	/// What happens to the request: an enforced rule's block or reroute, else a web chat's pin.
+	async fn check(&self, request: &ChatRequestIR) -> anyhow::Result<Outcome> {
 		let request_type = request.metadata.get("oxide_request_type").map_or("gateway", String::as_str);
 		if UNCHECKED_REQUEST_TYPES.contains(&request_type) {
-			return Ok(None);
+			return Ok(Outcome::Pass);
+		}
+		let chat_id = request.metadata.get(KNOWLEDGE_CHAT_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok());
+		let pin = self.pinned(chat_id.as_ref()).await?;
+		if request_type == "title" {
+			return Ok(pin);
 		}
 		let source = if request_type.starts_with("gateway") {
 			GuardSource::Gateway
@@ -50,14 +70,43 @@ impl GuardMiddleware {
 			GuardSource::Gateway => self.check_gateway(request, &subject).await?,
 		};
 		let Some((rules, results)) = checked else {
-			return Ok(None);
+			return Ok(pin);
 		};
 		if let Err(error) = record(&self.state.db, &rules, &results, &subject, &request.metadata).await {
 			tracing::error!(%error, "failed to record guard events");
 		}
-		Ok(decide(&results, false)
-			.filter(|index| matches!(results[*index].action, Some(GuardAction::Block { .. })))
-			.map(|index| blocked(block_message(&rules[index], &results[index]))))
+		Ok(outcome(&rules, &results, chat_id, pin))
+	}
+
+	/// A web chat's pin as a reroute; nothing for other requests.
+	async fn pinned(&self, chat_id: Option<&Uuid>) -> anyhow::Result<Outcome> {
+		let pinned = match chat_id {
+			Some(chat_id) => RoutePin::guard_for_chat(&self.state.db, chat_id).await?,
+			None => None,
+		};
+		Ok(pinned.map_or(Outcome::Pass, |pin| Outcome::Reroute { model_id: pin.model_id, pin: None }))
+	}
+
+	/// Sends the request to the rule's or the pin's model, and pins a web chat that a rule rerouted. A pin whose model
+	/// is gone or can no longer be used refuses the request instead of sending it back to its first model.
+	async fn reroute(&self, request: &mut ChatRequestIR, model_id: Option<Uuid>, pin: Option<(Uuid, Uuid)>) -> Result<(), AdapterError> {
+		let pool = &self.state.db;
+		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
+		let model_id = model_id.ok_or_else(unavailable)?;
+		if let Err(error) = reroute(pool, request, &model_id).await {
+			tracing::error!(%error, %model_id, "guard reroute failed");
+			return Err(unavailable());
+		}
+		if let Some((chat_id, rule_id)) = pin {
+			self.pin(&chat_id, &model_id, &rule_id).await;
+		}
+		Ok(())
+	}
+
+	async fn pin(&self, chat_id: &Uuid, model_id: &Uuid, rule_id: &Uuid) {
+		if let Err(error) = RoutePin::pin_chat(&self.state.db, chat_id, model_id, Some(rule_id).filter(|id| !id.is_nil())).await {
+			tracing::error!(%error, %chat_id, "failed to pin a rerouted chat");
+		}
 	}
 
 	/// The new user message, checked by every rule.
@@ -101,6 +150,18 @@ pub fn subject_of(metadata: &BTreeMap<String, String>) -> GuardSubject {
 	}
 }
 
+/// The winning enforced rule's block or reroute, else `otherwise` (a web chat's pin, or passing).
+fn outcome(rules: &[GuardRule], results: &[GuardRuleResult], chat_id: Option<Uuid>, otherwise: Outcome) -> Outcome {
+	match decide(results, false).map(|index| (index, results[index].action.as_ref())) {
+		Some((index, Some(GuardAction::Block { .. }))) => Outcome::Block(blocked(block_message(&rules[index], &results[index]))),
+		Some((index, Some(GuardAction::Reroute { model_id }))) => Outcome::Reroute {
+			model_id: Some(*model_id),
+			pin: chat_id.map(|chat_id| (chat_id, rules[index].id)),
+		},
+		_ => otherwise,
+	}
+}
+
 /// Live checks are billed to the request's subject as `guard`.
 const fn billing(subject: &GuardSubject) -> GuardBilling<'_> {
 	GuardBilling {
@@ -120,9 +181,11 @@ fn blocked(message: String) -> AdapterError {
 
 #[async_trait]
 impl Middleware for GuardMiddleware {
-	async fn handle(&self, request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
-		if let Some(error) = self.check(&request).await? {
-			return Err(error.into());
+	async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
+		match self.check(&request).await? {
+			Outcome::Pass => {}
+			Outcome::Block(error) => return Err(error.into()),
+			Outcome::Reroute { model_id, pin } => self.reroute(&mut request, model_id, pin).await?,
 		}
 		next.handle(request, cancel).await
 	}

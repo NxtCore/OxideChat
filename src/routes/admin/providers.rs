@@ -62,7 +62,7 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 	}
 
 	let protocols = ChatProtocol::normalized(req.protocols);
-	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols)
+	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols, req.trusted)
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	if req.reported_cost.is_some() {
@@ -115,6 +115,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		req.extra_headers.as_ref(),
 		req.is_enabled,
 		req.protocols.clone().map(ChatProtocol::normalized).as_deref(),
+		req.trusted,
 	)
 	.await?
 	.ok_or(ErrorCode::NotFound)?;

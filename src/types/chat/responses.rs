@@ -106,6 +106,16 @@ pub struct ChatMessageResponse {
 	pub sibling_count: i32,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub arena_round_id: Option<Uuid>,
+	/// The model a guard rule sent this answer to instead of the chosen one.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub routed_model: Option<RoutedModel>,
+}
+
+/// The model a guard rule answered with, shown on the message.
+#[derive(Debug, Serialize, Clone, sqlx::FromRow)]
+pub struct RoutedModel {
+	pub id: Uuid,
+	pub name: String,
 }
 
 impl From<Message> for ChatMessageResponse {
@@ -130,6 +140,7 @@ impl From<Message> for ChatMessageResponse {
 			fork_index: m.fork_index,
 			sibling_count: 1,
 			arena_round_id: m.arena_round_id,
+			routed_model: None,
 		}
 	}
 }
@@ -146,6 +157,7 @@ impl ChatMessageResponse {
 		let model_keys = Model::model_keys_by_ids(pool, &model_ids).await?;
 		let sibling_counts = Message::sibling_counts_for_chat(pool, chat_id).await?;
 		let mut tool_executions = Message::tool_executions_for_messages(pool, &message_ids).await?;
+		let mut routed = Message::routed_models(pool, &message_ids).await?;
 
 		Ok(messages
 			.into_iter()
@@ -158,6 +170,7 @@ impl ChatMessageResponse {
 					response.model_key = response.model_id.and_then(|model_id| model_keys.get(&model_id).cloned());
 				}
 				response.tool_calls = tool_executions.remove(&msg_id).filter(|tools| !tools.is_empty());
+				response.routed_model = routed.remove(&msg_id);
 				response.sibling_count = sibling_counts.get(&(parent_id, role)).copied().unwrap_or(1) as i32;
 				response
 			})

@@ -211,6 +211,10 @@
 				<span v-if="modelDisplayName" class="text-xs text-muted-foreground">
 					{{ modelDisplayName }}
 				</span>
+				<span v-if="message.routed_model" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary" data-testid="message-guard-routed">
+					<Shuffle class="h-3 w-3" />
+					{{ store.getTranslation('chat.guard_routed', {model: message.routed_model.name}) }}
+				</span>
 				<MessageActions
 					:message="message"
 					:model-name="modelDisplayName || undefined"
@@ -229,7 +233,7 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX} from 'lucide-vue-next';
+import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle} from 'lucide-vue-next';
 import MessageActions from './MessageActions.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';
