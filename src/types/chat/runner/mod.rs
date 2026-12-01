@@ -1,6 +1,6 @@
 pub(crate) mod agent;
 mod arena;
-mod history;
+pub(crate) mod history;
 pub(crate) mod prepare;
 pub(crate) mod request;
 pub(crate) mod title;

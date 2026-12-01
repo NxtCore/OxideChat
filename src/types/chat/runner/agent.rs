@@ -143,7 +143,7 @@ fn add_cost(total: &mut Option<f64>, cost: Option<f64>) {
 	}
 }
 
-fn prompt_bytes(messages: &[OmniMessage]) -> u64 {
+pub(crate) fn prompt_bytes(messages: &[OmniMessage]) -> u64 {
 	let part_bytes = |part: &ContentPart| match part {
 		ContentPart::Text(text) => text.len(),
 		ContentPart::ToolCall { arguments, .. } => arguments.len(),
@@ -246,7 +246,21 @@ impl AgentRun {
 		})
 	}
 
-	fn chat_failed(&self, error: &impl std::fmt::Display) -> StreamData {
+	async fn block_user_message(&self, error: &omniference::adapter::InferenceError, user_message_id: Option<Uuid>) {
+		let (omniference::adapter::InferenceError::Forbidden { code, .. }, Some(id)) = (error, user_message_id) else {
+			return;
+		};
+		if code == "guard_blocked"
+			&& let Err(error) = Message::mark_guard_blocked(&self.state.db, &id).await
+		{
+			tracing::error!(%error, message_id = %id, "failed to mark a blocked message");
+		}
+	}
+
+	fn chat_failed(&self, error: &omniference::adapter::InferenceError) -> StreamData {
+		if let omniference::adapter::InferenceError::Forbidden { code, message } = error {
+			return error_event(code, message.clone());
+		}
 		tracing::error!(%error, iteration = self.iteration, "failed to start chat iteration");
 		error_event("chat_error", crate::i18n::I18n::get().translate("chat.errors.request_failed", &None))
 	}
@@ -599,7 +613,12 @@ impl AgentRun {
 			&& let Err(error) = ToolExecution::create_for_message_batch(&self.state.db, &msg.id, &self.all_tool_executions).await {
 				tracing::error!(%error, message_id = %msg.id, "failed to save tool executions");
 			}
-		let message: ChatMessageResponse = msg.into();
+		let routed = Message::note_route(&self.state.db, &self.chat_id, &msg.id).await.unwrap_or_else(|error| {
+			tracing::error!(%error, message_id = %msg.id, "failed to note a guard route");
+			None
+		});
+		let mut message: ChatMessageResponse = msg.into();
+		message.routed_model = routed;
 		StreamData::Done { message }
 	}
 }
@@ -621,6 +640,7 @@ pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: 
 		}
 
 		let engine = ai::get();
+		let user_message_id = turn.user_message.as_ref().map(|m| m.id);
 		let mut run = AgentRun::new(state, turn, start_time);
 
 		'agentic_loop: loop {
@@ -637,6 +657,7 @@ pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: 
 			let mut upstream = match engine.chat(request).await {
 				Ok(upstream) => upstream,
 				Err(error) => {
+					run.block_user_message(&error, user_message_id).await;
 					yield run.chat_failed(&error);
 					if let Some(done) = run.save_partial().await {
 						yield done;

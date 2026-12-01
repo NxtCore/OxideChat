@@ -1,5 +1,8 @@
 use crate::ai;
 use crate::i18n::I18n;
+use crate::types::guard::{GUARD_HEADER, GuardEvent};
+
+const GUARD_BLOCKED: &str = "blocked";
 use crate::utils::gateway_limits::{self, limit_error_response};
 use crate::types::{
 	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayModel, GatewayModelAccessError, GatewayRequestScope, GatewayRoute,
@@ -114,9 +117,32 @@ where
 {
 	let metadata = request_metadata(&run, &inference);
 	let skin_context = SkinContext::with_service(ai::get().service().clone());
-	let response = handler(State(skin_context), Some(Extension(metadata)), body).await;
-	log_upstream_failure(&run.scope, &inference, response.status()).await;
+	let mut response = handler(State(skin_context), Some(Extension(metadata)), body).await;
+	let guard_action = guard_action(&run.scope, response.status()).await;
+	if let Some(action) = guard_action {
+		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(action));
+	}
+	let blocked = guard_action == Some(GUARD_BLOCKED);
+	log_upstream_failure(&run.scope, &inference, response.status(), blocked).await;
 	inference.finish(response, &run.scope)
+}
+
+/// What a guard rule did to the request, from the events it records before acting: `blocked` for a refusal (also a
+/// reroute whose model could not take it), `rerouted` for an answer from another model.
+async fn guard_action(scope: &GatewayRequestScope<'_>, status: StatusCode) -> Option<&'static str> {
+	let (actions, value): (&[&str], _) = match status {
+		StatusCode::FORBIDDEN => (&["block", "reroute"], GUARD_BLOCKED),
+		status if status.is_success() => (&["reroute"], "rerouted"),
+		_ => return None,
+	};
+	match GuardEvent::enforced(scope.db, &scope.log.request_id, actions).await {
+		Ok(true) => Some(value),
+		Ok(false) => None,
+		Err(error) => {
+			tracing::error!(%error, "failed to look up guard events");
+			None
+		}
+	}
 }
 
 /// Runs an authorized `OpenAI` responses request.
@@ -142,15 +168,17 @@ pub async fn run_responses(request: OpenAIResponsesRequestPayload, inference: Ga
 	run_skin(inference, run, SkinAwareJson(raw_request), OpenAIResponsesSkin::handle_responses).await
 }
 
-/// Records every failed upstream response, including passed-through client errors, as a request log row.
-async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, inference: &GatewayInference, status: StatusCode) {
+/// Records every failed upstream response, including passed-through client errors and guard blocks, as a request log row.
+async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, inference: &GatewayInference, status: StatusCode, blocked: bool) {
 	if !status.is_client_error() && !status.is_server_error() {
 		return;
 	}
 	let context = scope.context;
-	tracing::error!(status = status.as_u16(), key_id = %context.key_id, team_id = %context.team_id, usage_type = scope.usage_type, "gateway inference request failed upstream");
+	if !blocked {
+		tracing::error!(status = status.as_u16(), key_id = %context.key_id, team_id = %context.team_id, usage_type = scope.usage_type, "gateway inference request failed upstream");
+	}
 	let failure = RequestLogFailure {
-		category: RequestLogErrorCategory::Upstream,
+		category: if blocked { RequestLogErrorCategory::Guard } else { RequestLogErrorCategory::Upstream },
 		status_code: Some(i32::from(status.as_u16())),
 	};
 	RequestLog::log_failure(scope.db, &scope.inference_trace(inference), failure).await;

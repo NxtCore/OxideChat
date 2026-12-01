@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::rows::{SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
 use super::{
-	Chat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -267,13 +267,13 @@ impl Message {
 			r#"
 			SELECT (
 				SELECT COALESCE(SUM(octet_length(content) + octet_length(COALESCE(content_parts::text, ''))), 0)
-				FROM messages WHERE chat_id = $1 AND is_active_fork = true
+				FROM messages WHERE chat_id = $1 AND is_active_fork = true AND NOT guard_blocked
 			)::bigint, (
 				SELECT COALESCE(SUM(octet_length(a.text)), 0)
 				FROM messages m
 				CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.content_parts) = 'array' THEN m.content_parts ELSE '[]'::jsonb END) AS part
 				JOIN files a ON a.id = (part->>'attachment_id')::uuid AND a.source = $2 AND a.user_id = (SELECT user_id FROM chats WHERE id = $1)
-				WHERE m.chat_id = $1 AND m.is_active_fork = true AND m.role = 'user' AND part->>'type' = 'file'
+				WHERE m.chat_id = $1 AND m.is_active_fork = true AND NOT m.guard_blocked AND m.role = 'user' AND part->>'type' = 'file'
 			)::bigint
 			"#,
 		)
@@ -286,6 +286,15 @@ impl Message {
 			total: u64::try_from(messages).unwrap_or(0).saturating_add(attached),
 			attached,
 		})
+	}
+
+	/// Marks a user message a guard rule refused, so it stays visible but leaves the history sent to models.
+	///
+	/// # Errors
+	/// Returns an error when the message cannot be updated.
+	pub async fn mark_guard_blocked(pool: &PgPool, id: &Uuid) -> Result<(), sqlx::Error> {
+		sqlx::query("UPDATE messages SET guard_blocked = TRUE WHERE id = $1").bind(id).execute(pool).await?;
+		Ok(())
 	}
 
 	pub async fn list_active_by_chat(pool: &PgPool, chat_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {
@@ -474,6 +483,41 @@ impl Message {
 		.await?;
 
 		Ok(rows.into_iter().map(|r| ((r.parent_id, r.role), r.count)).collect())
+	}
+
+	/// The models guard rules answered these messages with, by message.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the query fails.
+	pub async fn routed_models(pool: &PgPool, message_ids: &[Uuid]) -> Result<HashMap<Uuid, RoutedModel>, sqlx::Error> {
+		let rows = sqlx::query!(
+			r#"SELECT m.id AS message_id, r.id, r.display_name AS name FROM messages m JOIN models r ON r.id = m.routed_model_id WHERE m.id = ANY($1)"#,
+			message_ids
+		)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows.into_iter().map(|row| (row.message_id, RoutedModel { id: row.id, name: row.name })).collect())
+	}
+
+	/// Marks an answer of a chat that a guard rule pinned to another model as answered by that model.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the update fails.
+	pub async fn note_route(pool: &PgPool, chat_id: &Uuid, message_id: &Uuid) -> Result<Option<RoutedModel>, sqlx::Error> {
+		sqlx::query_as!(
+			RoutedModel,
+			r#"UPDATE messages m SET routed_model_id = p.model_id
+			 FROM route_pins p JOIN models r ON r.id = p.model_id
+			 WHERE m.id = $2 AND p.chat_id = $1 AND p.reason = $3
+			 RETURNING r.id AS "id!", r.display_name AS "name!""#,
+			chat_id,
+			message_id,
+			crate::types::route_pins::PIN_REASON_GUARD
+		)
+		.fetch_optional(pool)
+		.await
 	}
 
 	pub async fn tool_executions_for_messages(pool: &PgPool, message_ids: &[Uuid]) -> Result<HashMap<Uuid, Vec<ToolExecutionResponse>>, sqlx::Error> {

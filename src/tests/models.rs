@@ -131,6 +131,24 @@ mod tests {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn the_chat_picker_lists_only_chat_models(pool: PgPool) {
+		let user_id = create_user(&pool, "picker").await;
+		let chat_provider = create_provider(&pool, "Chat Provider", true).await;
+		let embed_provider = create_provider(&pool, "Embedding Provider", true).await;
+		create_model(&pool, chat_provider, "chat-model", "Chat Model", true).await;
+		let system_one = create_model(&pool, chat_provider, "system-one", "System One", true).await;
+		let embedding = create_model(&pool, embed_provider, "embed-model", "Embed Model", true).await;
+		for (id, capabilities) in [(system_one, json!(["SYSTEM_ONE", "DECISION"])), (embedding, json!(["EMBEDDINGS"]))] {
+			sqlx::query("UPDATE models SET capabilities = $2 WHERE id = $1").bind(id).bind(capabilities).execute(&pool).await.unwrap();
+		}
+
+		let models = Model::list_for_user(&pool, ModelViewer { user_id: &user_id }, &paged(1, 10), false, None, false, None).await.unwrap();
+		assert_eq!(models.items.iter().map(|model| model.model_id.as_str()).collect::<Vec<_>>(), vec!["chat-model"]);
+		let providers = Model::list_providers_for_user(&pool, ModelViewer { user_id: &user_id }).await.unwrap();
+		assert_eq!(providers.iter().map(|provider| provider.id).collect::<Vec<_>>(), vec![chat_provider]);
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn show_disabled_controls_model_and_provider_filtering(pool: PgPool) {
 		let user_id = create_user(&pool, "disabled").await;
 		let enabled_provider_id = create_provider(&pool, "Enabled Provider", true).await;
@@ -194,6 +212,28 @@ mod tests {
 		let text_only = ModelListParams { output_only: Some("text".to_string()), ..ModelListParams::default() };
 		let names: Vec<String> = Model::list_for_admin(&pool, &paged(1, 10), &text_only).await.unwrap().items.into_iter().map(|m| m.display_name).collect();
 		assert_eq!(names, ["Text A", "Text B"]);
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn admin_list_separates_chat_and_check_models(pool: PgPool) {
+		let provider_id = create_provider(&pool, "Typed Provider", true).await;
+		create_model(&pool, provider_id, "chat", "Chat", true).await;
+		for (model_id, name, capabilities) in [
+			("decision", "Decision", r#"["DECISION"]"#),
+			("image", "Image", r#"["IMAGE_GENERATION"]"#),
+			("embedding", "Embedding", r#"["EMBEDDINGS"]"#),
+		] {
+			let id = create_model(&pool, provider_id, model_id, name, true).await;
+			sqlx::query("UPDATE models SET capabilities = $2::jsonb WHERE id = $1").bind(id).bind(capabilities).execute(&pool).await.unwrap();
+		}
+
+		let names = |model_type: &str| {
+			let params = ModelListParams { model_type: Some(model_type.to_string()), ..ModelListParams::default() };
+			let pool = &pool;
+			async move { Model::list_for_admin(pool, &paged(1, 10), &params).await.unwrap().items.into_iter().map(|m| m.display_name).collect::<Vec<_>>() }
+		};
+		assert_eq!(names("chat").await, ["Chat"]);
+		assert_eq!(names("guard").await, ["Chat", "Decision"]);
 	}
 
 	#[sqlx::test(migrations = "./migrations")]

@@ -6,7 +6,7 @@
 //! - Supports reloading configuration at runtime
 
 use crate::i18n::Language;
-use crate::types::{AttachmentSettings, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest};
+use crate::types::{AttachmentSettings, GuardSettings, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest};
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
 use std::sync::{Arc, OnceLock};
@@ -43,6 +43,8 @@ pub struct ConfigValues {
 	pub storage: StorageSettings,
 	/// Whether original PDFs are kept and sent to models that read them; off by default.
 	pub attachments: AttachmentSettings,
+	/// How long guard events are kept.
+	pub guard: GuardSettings,
 }
 
 impl Default for ConfigValues {
@@ -58,6 +60,7 @@ impl Default for ConfigValues {
 			registration: Registration::default(),
 			storage: StorageSettings::default(),
 			attachments: AttachmentSettings::default(),
+			guard: GuardSettings::default(),
 		}
 	}
 }
@@ -175,6 +178,21 @@ impl Config {
 		self.values.load().attachments
 	}
 
+	/// Get the guard settings.
+	#[must_use]
+	pub fn guard(&self) -> GuardSettings {
+		self.values.load().guard
+	}
+
+	/// Stores the guard settings and reloads config.
+	///
+	/// # Errors
+	/// Returns an error if the database write fails.
+	pub async fn set_guard(&self, pool: &PgPool, settings: GuardSettings) -> Result<(), sqlx::Error> {
+		Self::upsert_config(pool, "guard_event_retention_days", &settings.retention_days.to_string()).await?;
+		self.reload(pool).await
+	}
+
 	/// Store the given settings in one transaction and reload config.
 	///
 	/// # Errors
@@ -287,6 +305,7 @@ impl Config {
 				"registration_enabled" => values.registration.enabled = row.value == "true",
 				"attachments_native_pdf" => values.attachments.native_pdf = row.value == "true",
 				"storage_quota_mb" => values.storage.quota_mb = row.value.parse().ok(),
+				"guard_event_retention_days" => values.guard.retention_days = row.value.parse().unwrap_or(values.guard.retention_days),
 				"title_model_id" => values.title_generation.model_id = Uuid::parse_str(&row.value).ok(),
 				_ => {} // Ignore unknown config keys for forward compatibility
 			}

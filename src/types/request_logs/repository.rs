@@ -51,7 +51,7 @@ impl RequestLog {
 				preset_id = COALESCE(gateway_request_logs.preset_id, EXCLUDED.preset_id)
 			RETURNING id, user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
 			          input_tokens, output_tokens, reasoning_tokens, cost_total, created_at, request_id, provider,
-			          error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms
+			          error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id
 			"#,
 		)
 		.bind(params.user_id)
@@ -110,6 +110,18 @@ impl RequestLog {
 			},
 		)
 		.await
+	}
+
+	/// Notes that a guard rule sent the request to another model than `from`, the one the client asked for.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the row cannot be updated.
+	pub async fn mark_rerouted(pool: &PgPool, request_id: &Uuid, from: &Uuid) -> Result<(), sqlx::Error> {
+		sqlx::query!("UPDATE gateway_request_logs SET routed_from_model_id = $2 WHERE request_id = $1", request_id, from)
+			.execute(pool)
+			.await?;
+		Ok(())
 	}
 
 	/// Stores a failed request's log row; storage problems are logged and never fail the request.
@@ -317,7 +329,7 @@ impl RequestLog {
 	const SELECT: &str = r#"
 		SELECT id, user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
 		       input_tokens, output_tokens, reasoning_tokens, cost_total, created_at, request_id, provider,
-		       error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms
+		       error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id
 		FROM gateway_request_logs
 		WHERE ($1::uuid IS NULL OR user_id = $1)
 		  AND ($2::uuid IS NULL OR team_id = $2)

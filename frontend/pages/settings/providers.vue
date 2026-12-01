@@ -191,7 +191,7 @@
 								<ShadInput id="base-url" v-model="configForm.baseUrl" type="text" :placeholder="selectedProvider?.defaultBaseUrl || 'https://api.example.com'" />
 							</div>
 
-							<div v-if="ownProtocol !== undefined" class="space-y-2">
+							<div v-if="ownProtocol !== undefined && selectedProviderKind !== 'SYSTEM_ONE'" class="space-y-2">
 								<ShadLabel>{{ store.getTranslation('settings.providers.protocols') }}</ShadLabel>
 								<ShadDropdownMenu>
 									<ShadDropdownMenuTrigger as-child>
@@ -645,6 +645,14 @@ const providers: ProviderConfig[] = [
 		isPreConfigured: true,
 		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
 		defaultProtocols: ['chat', 'messages'],
+	},
+	{
+		kind: 'SYSTEM_ONE',
+		name: 'System One',
+		description: store.getTranslation('settings.providers.systemone_description'),
+		icon: iconsStore.getProviderIcon('typesafe'),
+		brandColor: '#fff',
+		isPreConfigured: false,
 	},
 ];
 

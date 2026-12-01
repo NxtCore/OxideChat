@@ -3,6 +3,7 @@ pub mod budgets;
 pub mod catalog;
 pub mod config;
 pub mod gateway;
+pub mod guard;
 pub mod i18n;
 pub mod mcp;
 pub mod models;
@@ -82,6 +83,13 @@ pub fn router() -> Router<Arc<JobState>> {
 			"/api/v1/admin/budgets/{id}/assignments",
 			get(budgets::get_budget_assignments).put(budgets::replace_budget_assignments),
 		)
+		// Admin Guardrails
+		.route("/api/v1/admin/guard/rules", get(guard::list_rules).post(guard::create_rule))
+		.route("/api/v1/admin/guard/rules/{id}", get(guard::get_rule).put(guard::update_rule).delete(guard::delete_rule))
+		.route("/api/v1/admin/guard/rules/{id}/assignments", get(guard::get_assignments).put(guard::replace_assignments))
+		.route("/api/v1/admin/guard/test", post(guard::test_rules))
+		.route("/api/v1/admin/guard/events", get(guard::list_events))
+		.route("/api/v1/admin/guard/settings", get(guard::get_settings).put(guard::update_settings))
 		.route("/api/v1/admin/analytics", get(analytics::get_analytics))
 		.route("/api/v1/admin/gateway/keys", get(gateway::list_keys))
 		.route("/api/v1/admin/gateway/keys/{id}", get(gateway::get_key))

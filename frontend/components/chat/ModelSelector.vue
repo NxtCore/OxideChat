@@ -1,58 +1,21 @@
 <template>
-	<Popover v-model:open="isOpen">
-		<PopoverTrigger as-child>
+	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="emptyText" @select="selectModel">
+		<template #trigger>
 			<button
 				data-testid="model-selector"
 				:title="fullName"
 				:aria-label="fullName"
 				:class="cn('flex min-w-0 items-center gap-2 px-2 py-1 rounded-md hover:bg-accent transition-colors', props.class)"
 			>
-				<img
-					v-if="modelStore.selectedModel?.icon"
-					:src="modelStore.selectedModel?.icon"
-					class="h-4 w-4 mt-0.5 shrink-0 flex items-center justify-center rounded-md bg-muted overflow-hidden"
-				/>
-				<Swords v-else-if="isArena(modelStore.selectedModel?.preset)" class="h-4 w-4 shrink-0 text-primary" data-testid="model-selector-arena" />
-				<Wand2 v-else-if="modelStore.selectedModel?.preset" class="h-4 w-4 shrink-0 text-primary" />
-				<div
-					v-else-if="iconStore.getProviderIcon(modelStore.selectedModel?.provider.name, modelStore.selectedModel?.model_id)?.type === 'svg'"
-					class="h-4 w-4 shrink-0 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full [&>svg]:display-block"
-					v-html="providerIconHtml(modelStore.selectedModel?.provider.name, modelStore.selectedModel?.model_id)"
-				/>
-				<div
-					v-else-if="iconStore.getProviderIcon(modelStore.selectedModel?.provider.name, modelStore.selectedModel?.model_id)?.type === 'png'"
-					class="h-4 w-4 shrink-0 flex items-center justify-center"
-				>
-					<img :src="iconStore.getProviderIcon(modelStore.selectedModel?.provider.name, modelStore.selectedModel?.model_id)?.icon" alt="Provider icon" />
-				</div>
+				<Swords v-if="!selected?.icon && isArena(selected?.preset)" class="h-4 w-4 shrink-0 text-primary" data-testid="model-selector-arena" />
+				<Wand2 v-else-if="!selected?.icon && selected?.preset" class="h-4 w-4 shrink-0 text-primary" />
+				<ModelIcon v-else :icon="selected?.icon" :provider="selected?.provider.name" :model-id="selected?.model_id" size="h-4 w-4" :fallback="false" />
 				<span class="min-w-0 truncate text-xs font-medium" data-testid="model-selector-label">{{ shortName }}</span>
 				<ChevronDown class="h-3 w-3 shrink-0 text-muted-foreground" />
 			</button>
-		</PopoverTrigger>
-		<PopoverContent class="w-130 max-w-[calc(100vw-1rem)] p-0 overflow-hidden" align="start" :side-offset="8">
-			<div class="flex h-100">
-				<div class="flex-1 flex flex-col overflow-hidden">
-					<div class="p-2 border-b border-border flex items-center gap-2">
-						<div class="relative flex-1">
-							<Search class="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-							<ShadInput
-								:model-value="pickerSearch"
-								type="text"
-								:placeholder="store.getTranslation('chat.model_selector.search_models')"
-								class="pl-8 h-8 text-sm"
-								@update:model-value="pickerOnSearch($event)"
-							/>
-						</div>
-						<button class="p-1.5 rounded-md hover:bg-accent text-muted-foreground">
-							<Filter class="h-4 w-4" />
-						</button>
-					</div>
+		</template>
 
-					<div ref="scrollContainer" class="flex-1 overflow-y-auto">
-						<div v-if="pickerLoading" class="flex items-center justify-center py-8 text-muted-foreground">
-							<Loader2 class="h-5 w-5 animate-spin" />
-						</div>
-						<template v-else>
+		<template #before-models="{activeRow, setActiveRow}">
 							<template v-for="(section, sectionIndex) in presetSections" :key="section.key">
 								<p v-if="showSectionHeaders" class="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
 									{{ store.getTranslation(section.label) }}
@@ -65,8 +28,8 @@
 									class="px-3 py-2 transition-colors border-b border-border/50"
 									:class="isPresetBlocked(preset) ? 'opacity-50 cursor-not-allowed' : 'hover:bg-accent/50 cursor-pointer'"
 									@click="selectPreset(preset)"
-									@pointerenter="activeRow = preset.key"
-									@focusin="activeRow = preset.key"
+									@pointerenter="setActiveRow(preset.key)"
+									@focusin="setActiveRow(preset.key)"
 								>
 									<div class="flex items-start gap-3">
 										<img v-if="preset.icon" :src="preset.icon" class="h-5 w-5 mt-0.5 rounded-md bg-muted object-cover" alt="" />
@@ -114,121 +77,58 @@
 										</div>
 									</div>
 								</div>
-								<p v-if="showSectionHeaders && pickerModels.length > 0 && sectionIndex === presetSections.length - 1" class="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+								<p v-if="showSectionHeaders && picker.models.length > 0 && sectionIndex === presetSections.length - 1" class="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">
 									{{ store.getTranslation('presets.picker.models_section') }}
 								</p>
 							</template>
-							<div v-if="pickerFilter === 'presets' && visiblePresets.length === 0" class="p-4 text-center text-sm text-muted-foreground">
-								{{ store.getTranslation('presets.picker.empty') }}
-							</div>
-							<div v-else-if="!presetOnlyFilter && pickerModels.length === 0 && presetSections.length === 0" class="p-4 text-center text-sm text-muted-foreground">
-								{{ store.getTranslation('chat.model_selector.no_models') }}
-							</div>
-							<div
-								v-for="model in pickerModels"
-								:key="model.id"
-								data-testid="picker-model"
-								class="px-3 py-2 transition-colors border-b border-border/50 last:border-0"
-								:class="model.budget_blocked ? 'opacity-50 cursor-not-allowed' : 'hover:bg-accent/50 cursor-pointer'"
-								@click="selectModel(model)"
-								@pointerenter="activeRow = model.id"
-								@focusin="activeRow = model.id"
-							>
-								<div class="flex items-start gap-3">
-									<img v-if="model.icon" :src="model.icon" class="h-5 w-5 mt-0.5 flex items-center justify-center rounded-md bg-muted overflow-hidden" />
-									<div
-										v-else-if="iconStore.getProviderIcon(model.provider.name, model?.model_id)?.type === 'svg'"
-										class="h-5 w-5 mt-0.5 flex items-center justify-center text-muted-foreground [&>svg]:h-full [&>svg]:w-full"
-										v-html="providerIconHtml(model.provider.name, model?.model_id)"
-									/>
-									<div
-										v-else-if="iconStore.getProviderIcon(model.provider.name, model?.model_id)?.type === 'png'"
-										class="h-5 w-5 mt-0.5 flex items-center justify-center"
-									>
-										<img :src="iconStore.getProviderIcon(model.provider.name, model?.model_id)?.icon" alt="Provider icon" />
-									</div>
-									<Bot v-else class="h-5 w-5 mt-0.5 text-muted-foreground" />
+		</template>
 
-									<div class="flex-1 min-w-0">
-										<div class="flex items-center gap-2 flex-wrap">
-											<span class="font-medium text-sm">{{ model.display_name }}</span>
-											<span
-												v-for="cap in getDisplayCapabilities(model)"
-												:key="cap"
-												class="px-1.5 py-0.5 text-xs rounded bg-accent text-accent-foreground"
-											>
-												{{ cap }}
-											</span>
-										</div>
-										<p class="text-xs text-muted-foreground mt-0.5 truncate">
-											{{ model.model_id }}
-										</p>
-										<p v-if="model.budget_blocked" class="text-xs text-destructive mt-1">
-											{{ store.getTranslation('settings.budgets.reached') }}
-										</p>
-									</div>
-
-									<div class="flex items-center gap-1 ml-2">
+		<template #model-actions="{model, active}">
 										<div v-if="model.capabilities.length > 0" class="p-1 gap-1 rounded-4xl bg-muted">
-											<RowTooltip v-if="model.capabilities.includes('TOOLS')" :active="activeRow === model.id" :text="store.getTranslation('chat.model_selector.tool_calling')">
+											<RowTooltip v-if="model.capabilities.includes('TOOLS')" :active="active" :text="store.getTranslation('chat.model_selector.tool_calling')">
 												<button class="rounded p-1">
 													<Wrench class="h-4 w-4" />
 												</button>
 											</RowTooltip>
-											<RowTooltip v-if="modelStore.hasReasoningCapability(model)" :active="activeRow === model.id" :text="store.getTranslation('chat.model_selector.reasoning_capable')">
+											<RowTooltip v-if="modelStore.hasReasoningCapability(model)" :active="active" :text="store.getTranslation('chat.model_selector.reasoning_capable')">
 												<button class="p-1 text-muted-foreground">
 													<Sparkles class="h-4 w-4" />
 												</button>
 											</RowTooltip>
-											<RowTooltip v-if="modelStore.hasVisionCapability(model)" :active="activeRow === model.id" :text="store.getTranslation('chat.model_selector.vision_capable')">
+											<RowTooltip v-if="modelStore.hasVisionCapability(model)" :active="active" :text="store.getTranslation('chat.model_selector.vision_capable')">
 												<button class="p-1 text-muted-foreground">
 													<Eye class="h-4 w-4" />
 												</button>
 											</RowTooltip>
 										</div>
-										<RowTooltip :active="activeRow === model.id" :text="store.getTranslation('chat.model_selector.toggle_default')">
+										<RowTooltip :active="active" :text="store.getTranslation('chat.model_selector.toggle_default')">
 											<button class="p-1 rounded hover:bg-accent text-muted-foreground" @click.stop="toggleDefault(model)">
 												<Bookmark v-if="isDefaultModel(model)" class="h-4 w-4 fill-primary stroke-primary" />
 												<Bookmark v-else class="h-4 w-4" />
 											</button>
 										</RowTooltip>
-										<RowTooltip :active="activeRow === model.id" :text="store.getTranslation('chat.model_selector.toggle_favorite')">
+										<RowTooltip :active="active" :text="store.getTranslation('chat.model_selector.toggle_favorite')">
 											<button class="p-1 rounded hover:bg-accent text-muted-foreground" @click.stop="toggleFavorite(model)">
 												<Star v-if="modelStore.isFavoriteModel(model)" class="h-4 w-4 fill-primary stroke-primary" />
 												<Star v-else class="h-4 w-4" />
 											</button>
 										</RowTooltip>
-									</div>
-								</div>
-							</div>
+		</template>
 
-							<div ref="sentinel" class="h-1 flex items-center justify-center py-2">
-								<Loader2 v-if="pickerLoadingMore" class="h-4 w-4 animate-spin text-muted-foreground" />
-							</div>
-						</template>
-					</div>
-
-					<div class="flex items-center gap-2 p-2 border-t border-border overflow-x-auto">
+		<template #tabs="{tabClass}">
 						<button
 							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
-							:class="pickerFilter === 'all' ? 'bg-primary/20 text-primary' : 'hover:bg-accent text-muted-foreground'"
-							@click="pickerSelectFilter('all')"
+							:class="tabClass('favorites')"
+							@click="picker.selectFilter('favorites')"
 						>
-							<Bot class="h-5 w-5" />
-						</button>
-						<button
-							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
-							:class="pickerFilter === 'favorites' ? 'bg-primary/20 text-primary' : 'hover:bg-accent text-muted-foreground'"
-							@click="pickerSelectFilter('favorites')"
-						>
-							<Star class="h-5 w-5" :class="pickerFilter === 'favorites' ? 'fill-primary' : ''" />
+							<Star class="h-5 w-5" :class="picker.selectedFilter === 'favorites' ? 'fill-primary' : ''" />
 						</button>
 						<button
 							data-testid="picker-presets-tab"
 							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
-							:class="pickerFilter === 'presets' ? 'bg-primary/20 text-primary' : 'hover:bg-accent text-muted-foreground'"
+							:class="tabClass('presets')"
 							:title="store.getTranslation('presets.picker.tab')"
-							@click="pickerSelectFilter('presets')"
+							@click="picker.selectFilter('presets')"
 						>
 							<Wand2 class="h-5 w-5" />
 						</button>
@@ -236,32 +136,15 @@
 							v-if="arenaCount > 0"
 							data-testid="picker-arenas-tab"
 							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
-							:class="pickerFilter === 'arenas' ? 'bg-primary/20 text-primary' : 'hover:bg-accent text-muted-foreground'"
+							:class="tabClass('arenas')"
 							:title="store.getTranslation('presets.arena.picker_section')"
-							@click="pickerSelectFilter('arenas')"
+							@click="picker.selectFilter('arenas')"
 						>
 							<Swords class="h-5 w-5" />
 						</button>
-						<div class="shrink-0 w-px h-6 bg-border" />
-						<button
-							v-for="provider in pickerProviders"
-							:key="provider.id"
-							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
-							:class="pickerFilter === provider.id ? 'bg-primary/20 text-primary' : 'hover:bg-accent text-muted-foreground'"
-							:title="provider.name"
-							@click="pickerSelectFilter(provider.id)"
-						>
-							<div
-								v-if="iconStore.getProviderIcon(provider.name)?.type === 'svg'"
-								class="h-5 w-5 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full"
-								v-html="providerIconHtml(provider.name)"
-							/>
-							<div v-else-if="iconStore.getProviderIcon(provider.name)?.type === 'png'" class="h-5 w-5 flex items-center justify-center">
-								<img :src="iconStore.getProviderIcon(provider.name)?.icon" alt="Provider icon" />
-							</div>
-							<Bot v-else class="h-5 w-5" />
-						</button>
-						<div class="flex-1" />
+		</template>
+
+		<template #footer-end>
 						<button
 							v-if="canCreatePresets"
 							type="button"
@@ -273,11 +156,8 @@
 							<BookmarkPlus class="h-3.5 w-3.5" />
 							{{ store.getTranslation('presets.menu.save_as') }}
 						</button>
-					</div>
-				</div>
-			</div>
-		</PopoverContent>
-	</Popover>
+		</template>
+	</ModelPickerPopover>
 
 	<ShadDialog :open="!!instructionsPreset" @update:open="open => !open && (instructionsPreset = null)">
 		<ShadDialogContent class="max-w-2xl">
@@ -291,7 +171,9 @@
 </template>
 
 <script setup lang="ts">
-import {Bot, Star, Bookmark, BookmarkPlus, ChevronDown, Search, Filter, Wrench, Sparkles, Eye, Loader2, Pencil, ScrollText, Wand2, Gauge, Swords} from 'lucide-vue-next';
+import {Star, Bookmark, BookmarkPlus, ChevronDown, Wrench, Sparkles, Eye, Pencil, ScrollText, Wand2, Gauge, Swords} from 'lucide-vue-next';
+import ModelIcon from '~/components/ModelIcon.vue';
+import ModelPickerPopover from '~/components/ModelPickerPopover.vue';
 import type {ModelList, UpdatePreferencesRequest} from '~/types/chat';
 import type {PresetResponse} from '~/types/presets';
 import {usePresetStore} from '~/stores/presetStore';
@@ -300,9 +182,7 @@ import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 import {useMainStore} from '~/stores';
 import {useModelPicker} from '~/composables/useModelPicker';
-import {sanitizeSvg} from '~/composables/useMarkdown';
 import {cn} from '~/lib/utils';
-import {Popover, PopoverContent, PopoverTrigger} from '~/components/ui/popover';
 import RowTooltip from './RowTooltip.vue';
 
 const props = defineProps<{
@@ -313,21 +193,9 @@ const chatStore = useChatStore();
 const modelStore = useModelStore();
 const presetStore = usePresetStore();
 const preferencesStore = usePreferencesStore();
-const iconStore = useIconsStore();
 const store = useMainStore();
 
-const sanitizedIcons = new Map<string, string>();
-
-function providerIconHtml(providerName: string | undefined, modelId?: string): string {
-	const icon = iconStore.getProviderIcon(providerName, modelId);
-	if (icon?.type !== 'svg') return '';
-	let html = sanitizedIcons.get(icon.icon);
-	if (html === undefined) {
-		html = sanitizeSvg(icon.icon);
-		sanitizedIcons.set(icon.icon, html);
-	}
-	return html;
-}
+const selected = computed(() => modelStore.selectedModel);
 const fullName = computed(() => modelStore.selectedModel?.display_name || store.getTranslation('chat.model_selector.select_model'));
 const shortName = computed(() => {
 	const model = modelStore.selectedModel;
@@ -336,25 +204,7 @@ const shortName = computed(() => {
 });
 
 const isOpen = ref(false);
-const activeRow = ref<string | null>(null);
-const {
-	models: pickerModels,
-	providers: pickerProviders,
-	loading: pickerLoading,
-	loadingMore: pickerLoadingMore,
-	searchQuery: pickerSearch,
-	selectedFilter: pickerFilter,
-	canLoadMore: pickerCanLoadMore,
-	loadMore: pickerLoadMore,
-	onSearchInput: pickerOnSearch,
-	clearSearch: pickerClearSearch,
-	selectFilter: pickerSelectFilter,
-	init: pickerInit,
-} = useModelPicker();
-
-const scrollContainer = ref<HTMLElement | null>(null);
-const sentinel = ref<HTMLElement | null>(null);
-let observer: IntersectionObserver | null = null;
+const picker = reactive(useModelPicker());
 
 const activeChatId = computed(() => chatStore.activeChat?.id);
 
@@ -366,41 +216,11 @@ watch(isOpen, async (open) => {
 		presetStore.ensurePresets();
 		if (!pickerLoaded) {
 			pickerLoaded = true;
-			await pickerInit();
+			await picker.init();
 		}
 	} else {
-		activeRow.value = null;
-		if (pickerClearSearch()) pickerLoaded = false;
+		if (picker.clearSearch()) pickerLoaded = false;
 	}
-});
-
-watch(sentinel, element => (element ? setupObserver() : teardownObserver()));
-
-function setupObserver() {
-	teardownObserver();
-	if (!sentinel.value || !scrollContainer.value) return;
-	observer = new IntersectionObserver(
-		(entries) => {
-			for (const entry of entries) {
-				if (entry.isIntersecting && pickerCanLoadMore.value) {
-					pickerLoadMore();
-				}
-			}
-		},
-		{root: scrollContainer.value, rootMargin: '50px'},
-	);
-	observer.observe(sentinel.value);
-}
-
-function teardownObserver() {
-	if (observer) {
-		observer.disconnect();
-		observer = null;
-	}
-}
-
-onUnmounted(() => {
-	teardownObserver();
 });
 
 const {canCreate: canCreatePresets, openSettings, saveAsPreset} = usePresetActions();
@@ -422,9 +242,9 @@ function showInstructions(preset: PresetResponse) {
 }
 
 function matchingPresets(own: string, arenas: boolean): PresetResponse[] {
-	const filter = pickerFilter.value;
+	const filter = picker.selectedFilter;
 	if (filter !== 'all' && filter !== own && filter !== 'favorites') return [];
-	const needle = pickerSearch.value.trim().toLowerCase();
+	const needle = picker.searchQuery.trim().toLowerCase();
 	return presetStore.presets.filter(preset => {
 		if (isArena(preset) !== arenas) return false;
 		if (filter === 'favorites' && !isFavoriteKey(preset.key)) return false;
@@ -441,7 +261,12 @@ const presetSections = computed(() =>
 	].filter(section => section.items.length > 0),
 );
 const arenaCount = computed(() => presetStore.presets.filter(isArena).length);
-const presetOnlyFilter = computed(() => pickerFilter.value === 'presets' || pickerFilter.value === 'arenas');
+const presetOnlyFilter = computed(() => picker.selectedFilter === 'presets' || picker.selectedFilter === 'arenas');
+const emptyText = computed(() => {
+	if (picker.selectedFilter === 'presets' && visiblePresets.value.length === 0) return store.getTranslation('presets.picker.empty');
+	if (!presetOnlyFilter.value && picker.models.length === 0 && presetSections.value.length === 0) return store.getTranslation('chat.model_selector.no_models');
+	return null;
+});
 
 const showSectionHeaders = computed(() => !presetOnlyFilter.value);
 
@@ -495,14 +320,6 @@ async function toggleDefaultKey(key: string) {
 	await preferencesStore.updatePreferences({default_model_key: isDefaultKey(key) ? null : key, default_provider_slug: null});
 }
 
-function getDisplayCapabilities(model: ModelList): string[] {
-	const caps: string[] = [];
-	if (model.context_length) {
-		caps.push(`${Math.round(model.context_length / 1000)}k`);
-	}
-	return caps;
-}
-
 function selectModel(model: ModelList) {
 	if (model.budget_blocked) {
 		store.toast(store.getTranslation('settings.budgets.reached'), {type: 'warning'});
@@ -514,8 +331,8 @@ function selectModel(model: ModelList) {
 
 function toggleFavorite(model: ModelList) {
 	const newVal = !model.is_favorite;
-	const idx = pickerModels.value.findIndex(m => m.id === model.id);
-	if (idx !== -1) pickerModels.value[idx] = {...pickerModels.value[idx], is_favorite: newVal};
+	const idx = picker.models.findIndex(m => m.id === model.id);
+	if (idx !== -1) picker.models[idx] = {...picker.models[idx]!, is_favorite: newVal};
 	modelStore.toggleFavoriteModel(model.id);
 }
 

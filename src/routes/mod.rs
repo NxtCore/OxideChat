@@ -39,6 +39,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.route("/embeddings", post(public::openai::embeddings))
 		.route("/rerank", post(public::openai::rerank))
 		.route("/decisions", post(public::openai::decisions))
+		.route("/systemone", post(public::openai::systemone))
 		.route("/images/generations", post(public::openai::image_generations))
 		.route("/audio/speech", post(public::openai::speech))
 		.merge(upload_router)

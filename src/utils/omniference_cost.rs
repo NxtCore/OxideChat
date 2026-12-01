@@ -1,7 +1,9 @@
+use crate::types::guard::ROUTED_FROM_METADATA_KEY;
 use crate::types::models::Model;
 use crate::types::{
-	BUDGET_RESERVATION_METADATA_KEY, Budget, PRESET_METADATA_KEY, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY,
-	RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord, RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
+	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
+	REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord, RequestLogStatus,
+	STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
 };
 use chrono::{DateTime, Utc};
 use omniference::catalog::UsageBreakdown;
@@ -17,7 +19,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
 /// Persists usage from the asynchronous cost queue for gateway and web chat requests; request logs
-/// are written for requests made with an API key.
+/// are written for gateway requests (an API key and a request ID), not for the checks or tools they start.
 pub struct OxideCostSink {
 	state: Arc<JobState>,
 }
@@ -71,6 +73,7 @@ impl OxideCostSink {
 			output_tokens,
 			reasoning_tokens,
 			cost_total: Decimal::ZERO,
+			guard_event_id: metadata_uuid(record, crate::types::GUARD_EVENT_METADATA_KEY),
 		};
 		usage.cost_total = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
 		let cost_total = usage.cost_total;
@@ -78,7 +81,8 @@ impl OxideCostSink {
 			self.state.budget_ledger.reconcile(id, cost_total);
 		}
 		UsageEvent::record(&self.state.db, usage).await?;
-		if api_key_id.is_none() {
+		let request_id = metadata_uuid(record, REQUEST_ID_METADATA_KEY);
+		if api_key_id.is_none() || request_id.is_none() {
 			return Ok(());
 		}
 		let (status, error_category) = request_outcome(record.finalization);
@@ -98,7 +102,7 @@ impl OxideCostSink {
 				output_tokens,
 				reasoning_tokens,
 				cost_total,
-				request_id: metadata_uuid(record, REQUEST_ID_METADATA_KEY),
+				request_id,
 				provider: Some(record.provider.as_str()),
 				error_category,
 				streaming,
@@ -112,6 +116,11 @@ impl OxideCostSink {
 			},
 		)
 		.await?;
+		if let (Some(request_id), Some(from)) = (request_id, metadata_uuid(record, ROUTED_FROM_METADATA_KEY))
+			&& let Err(error) = RequestLog::mark_rerouted(&self.state.db, &request_id, &from).await
+		{
+			tracing::warn!(%error, %request_id, "failed to mark a rerouted request log");
+		}
 		Ok(())
 	}
 }
@@ -261,6 +270,9 @@ fn request_outcome(finalization: CostFinalization) -> (RequestLogStatus, Option<
 }
 
 fn latency_ms(record: &CostRecord, finished_at: DateTime<Utc>) -> Option<i32> {
-	let started_at = record.metadata.get(STARTED_AT_METADATA_KEY).and_then(|value| RequestLogContext::parse_started_at(value))?;
+	let started_at = record
+		.metadata
+		.get(STARTED_AT_METADATA_KEY)
+		.and_then(|value| RequestLogContext::parse_started_at(value))?;
 	Some(RequestLogContext::latency_between(started_at, finished_at))
 }

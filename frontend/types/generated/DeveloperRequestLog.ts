@@ -3,4 +3,8 @@
 /**
  * A request log as shown to its owner; never includes request content.
  */
-export type DeveloperRequestLog = { id: string, user_id: string | null, team_id: string | null, api_key_id: string | null, model_id: string | null, public_model_id: string, request_type: string, status: string, status_code: number | null, input_tokens: number, output_tokens: number, reasoning_tokens: number, cost_total: string, created_at: string, request_id: string | null, provider: string | null, error_category: string | null, streaming: boolean, latency_ms: number | null, finish_reason: string | null, time_to_first_token_ms: number | null, };
+export type DeveloperRequestLog = { id: string, user_id: string | null, team_id: string | null, api_key_id: string | null, model_id: string | null, public_model_id: string, request_type: string, status: string, status_code: number | null, input_tokens: number, output_tokens: number, reasoning_tokens: number, cost_total: string, created_at: string, request_id: string | null, provider: string | null, error_category: string | null, streaming: boolean, latency_ms: number | null, finish_reason: string | null, time_to_first_token_ms: number | null, 
+/**
+ * The model the client asked for, when a guard rule sent the request to `model_id` instead.
+ */
+routed_from_model_id: string | null, };

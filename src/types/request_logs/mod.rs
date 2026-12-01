@@ -93,6 +93,8 @@ pub enum RequestLogErrorCategory {
 	RateLimit,
 	Auth,
 	ModelAccess,
+	/// A guard rule refused the request.
+	Guard,
 	Internal,
 }
 
@@ -107,6 +109,7 @@ impl RequestLogErrorCategory {
 			Self::RateLimit => "rate_limit",
 			Self::Auth => "auth",
 			Self::ModelAccess => "model_access",
+			Self::Guard => "guard",
 			Self::Internal => "internal",
 		}
 	}
@@ -121,6 +124,7 @@ impl RequestLogErrorCategory {
 			"rate_limit" => Some(Self::RateLimit),
 			"auth" => Some(Self::Auth),
 			"model_access" => Some(Self::ModelAccess),
+			"guard" => Some(Self::Guard),
 			"internal" => Some(Self::Internal),
 			_ => None,
 		}
@@ -193,6 +197,7 @@ pub struct RequestLog {
 	pub latency_ms: Option<i32>,
 	pub finish_reason: Option<String>,
 	pub time_to_first_token_ms: Option<i32>,
+	pub routed_from_model_id: Option<Uuid>,
 }
 
 pub struct RequestLogRecord<'a> {
@@ -319,6 +324,8 @@ pub struct RequestLogResponse {
 	pub latency_ms: Option<i32>,
 	pub finish_reason: Option<String>,
 	pub time_to_first_token_ms: Option<i32>,
+	/// The model the client asked for, when a guard rule sent the request to `model_id` instead.
+	pub routed_from_model_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -367,6 +374,7 @@ impl RequestLog {
 			latency_ms: self.latency_ms,
 			finish_reason: self.finish_reason.clone(),
 			time_to_first_token_ms: self.time_to_first_token_ms,
+			routed_from_model_id: self.routed_from_model_id,
 		}
 	}
 }

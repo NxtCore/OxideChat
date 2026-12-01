@@ -1,7 +1,8 @@
 //! Handler error type shared by all routes.
 
-use crate::types::models::PriceSheetError;
 use crate::types::files::FileError;
+use crate::types::guard::GuardError;
+use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
 use crate::types::{ArenaError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
@@ -47,6 +48,9 @@ pub enum AppError {
 	/// A file could not be stored.
 	#[error(transparent)]
 	File(#[from] FileError),
+	/// A guard rule could not be saved, found or tested.
+	#[error(transparent)]
+	Guard(#[from] GuardError),
 }
 
 /// Returns true when the database rejected a statement because of a unique constraint.
@@ -111,6 +115,11 @@ impl AppError {
 			Self::File(FileError::Database(_) | FileError::Storage(_)) => ErrorCode::InternalError,
 			Self::File(FileError::Busy | FileError::QuotaExceeded | FileError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::File(_) => ErrorCode::ValidationFailed,
+			Self::Guard(GuardError::NotFound) => ErrorCode::NotFound,
+			Self::Guard(GuardError::Conflict) => ErrorCode::GuardRuleChanged,
+			Self::Guard(GuardError::RateLimited) => ErrorCode::TooManyRequests,
+			Self::Guard(GuardError::Database(_)) => ErrorCode::InternalError,
+			Self::Guard(_) => ErrorCode::ValidationFailed,
 		}
 	}
 }
@@ -139,14 +148,13 @@ impl IntoResponse for AppError {
 		}
 		match &self {
 			Self::Pricing(error) if code == ErrorCode::ValidationFailed => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
-			Self::Rag(RagError::ConnectionModelConflict(names)) => {
-				ErrorBuilder::new(code)
-					.details(serde_json::json!({ "reason": "connection_model_conflict", "knowledge_bases": names }))
-					.build()
-			}
+			Self::Rag(RagError::ConnectionModelConflict(names)) => ErrorBuilder::new(code)
+				.details(serde_json::json!({ "reason": "connection_model_conflict", "knowledge_bases": names }))
+				.build(),
 			Self::Rag(error) if matches!(code, ErrorCode::ValidationFailed | ErrorCode::TooManyRequests) => {
 				ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build()
 			}
+			Self::Guard(error) if error.has_reason() => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
 			Self::File(error) if code != ErrorCode::InternalError => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
 			_ => ErrorBuilder::new(code).build(),
 		}

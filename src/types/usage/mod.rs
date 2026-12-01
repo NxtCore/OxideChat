@@ -5,7 +5,6 @@ use uuid::Uuid;
 
 mod repository;
 
-
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct UsageEvent {
 	pub id: Uuid,
@@ -34,6 +33,8 @@ pub struct UsageEventRecord<'a> {
 	pub output_tokens: i32,
 	pub reasoning_tokens: i32,
 	pub cost_total: Decimal,
+	/// The guard event a check request belongs to.
+	pub guard_event_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

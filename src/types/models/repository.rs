@@ -189,6 +189,7 @@ impl Model {
 				$7::UUID IS NULL
 				OR p.id = $7
 			)
+			AND model_serves_chat(COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb))
 			AND EXISTS (
 				SELECT 1
 				FROM team_members tm
@@ -276,10 +277,12 @@ impl Model {
 			SELECT DISTINCT p.id, p.name
 			FROM providers p
 			JOIN models m ON m.provider_id = p.id
+			LEFT JOIN model_configs sys_mc ON sys_mc.model_id = m.id AND sys_mc.owner_id IS NULL
 			WHERE (
 				COALESCE(m.is_enabled, false) = TRUE
 				AND COALESCE(p.is_enabled, false) = TRUE
 			)
+			AND model_serves_chat(COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb))
 			AND EXISTS (
 				SELECT 1
 				FROM team_members tm
@@ -364,6 +367,15 @@ impl Model {
 					$6 = 'reranking'
 					AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'RERANK'
 					AND NOT (COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'EMBEDDINGS' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS')
+				)
+				OR ($6 = 'chat' AND COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false) AND model_serves_chat(COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb)))
+				OR (
+					$6 = 'guard'
+					AND COALESCE(m.is_enabled, false)
+					AND COALESCE(p.is_enabled, false)
+					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR']
+					AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS'
+					AND NOT ((COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'IMAGE_GENERATION' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE') AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'DECISION' AND NOT (COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'TEXT' AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['TOOLS', 'REASONING']))
 				)
 				OR (
 					$6 = 'document_reader'

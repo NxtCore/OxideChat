@@ -25,6 +25,7 @@ export const GATEWAY_ENDPOINTS = [
 			{method: 'POST', path: '/embeddings', type: 'embedding'},
 			{method: 'POST', path: '/rerank', type: 'reranking'},
 			{method: 'POST', path: '/decisions', type: 'decision'},
+			{method: 'POST', path: '/systemone', type: 'systemone'},
 			{method: 'POST', path: '/images/generations', type: 'image'},
 			{method: 'POST', path: '/images/edits', type: 'image'},
 			{method: 'POST', path: '/audio/transcriptions', type: 'transcription'},

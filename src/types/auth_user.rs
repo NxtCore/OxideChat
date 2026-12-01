@@ -37,6 +37,20 @@ impl AuthUser {
 		}
 	}
 
+	/// Checks that the user holds at least one of `permissions`.
+	///
+	/// # Errors
+	///
+	/// Returns `InsufficientPermissions` when all are missing and a server error when the lookup fails.
+	pub async fn require_any(&self, pool: &PgPool, permissions: &[&str]) -> Result<(), AppError> {
+		let held = self.0.permissions(pool).await?;
+		if permissions.iter().any(|permission| held.iter().any(|held| User::permission_matches(held, permission))) {
+			Ok(())
+		} else {
+			Err(ErrorCode::InsufficientPermissions.into())
+		}
+	}
+
 	/// The user as a [`RoleActor`] holding `permissions`, as returned by [`AuthUser::require_permissions`].
 	#[must_use]
 	pub fn role_actor<'a>(&'a self, permissions: &'a [String]) -> RoleActor<'a> {

@@ -41,28 +41,30 @@ impl UsageEvent {
 	where
 		E: sqlx::Executor<'e, Database = Postgres>,
 	{
-		sqlx::query_as::<_, Self>(
+		sqlx::query_as!(
+			Self,
 			r#"
 			INSERT INTO usage_events (
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 			RETURNING id, user_id, team_id, api_key_id, model_id, provider_id, request_type,
 			          input_tokens, output_tokens, reasoning_tokens, cost_total, created_at
 			"#,
+			params.user_id,
+			params.team_id,
+			params.api_key_id,
+			params.model_id,
+			params.provider_id,
+			params.request_type,
+			params.input_tokens,
+			params.output_tokens,
+			params.reasoning_tokens,
+			params.cost_total,
+			params.preset_id,
+			params.guard_event_id
 		)
-		.bind(params.user_id)
-		.bind(params.team_id)
-		.bind(params.api_key_id)
-		.bind(params.model_id)
-		.bind(params.provider_id)
-		.bind(params.request_type)
-		.bind(params.input_tokens)
-		.bind(params.output_tokens)
-		.bind(params.reasoning_tokens)
-		.bind(params.cost_total)
-		.bind(params.preset_id)
 		.fetch_one(executor)
 		.await
 	}

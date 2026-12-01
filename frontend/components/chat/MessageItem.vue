@@ -182,6 +182,27 @@
 				</div>
 			</div>
 
+			<div
+				v-if="isUser && message.blocked"
+				class="flex max-w-3xl items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+				data-testid="message-guard-blocked"
+			>
+				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" />
+				<p class="font-medium">{{ store.getTranslation('chat.guard_blocked_title') }}</p>
+			</div>
+
+			<div
+				v-else-if="message.guard_blocked"
+				class="flex max-w-3xl items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+				data-testid="message-guard-blocked"
+			>
+				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" />
+				<div class="space-y-0.5">
+					<p class="font-medium">{{ store.getTranslation('chat.guard_blocked_title') }}</p>
+					<p>{{ message.guard_blocked }}</p>
+				</div>
+			</div>
+
 			<!-- Assistant message content -->
 			<div
 				v-else-if="!isUser && !hasInterleavedParts && (message.content || !isStreaming)"
@@ -198,6 +219,10 @@
 			<div v-if="!isUser && !isStreaming && !blind" class="flex items-center gap-3 mt-1">
 				<span v-if="modelDisplayName" class="text-xs text-muted-foreground">
 					{{ modelDisplayName }}
+				</span>
+				<span v-if="message.routed_model" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary" data-testid="message-guard-routed">
+					<Shuffle class="h-3 w-3" />
+					{{ store.getTranslation('chat.guard_routed', {model: message.routed_model.name}) }}
 				</span>
 				<MessageActions
 					:message="message"
@@ -217,7 +242,7 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText} from 'lucide-vue-next';
+import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle} from 'lucide-vue-next';
 import MessageActions from './MessageActions.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';

@@ -183,7 +183,8 @@ async fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessageP
 }
 
 /// The chat history as model messages; with `native_pdf` kept original PDFs replace their text.
-pub(super) async fn get_omni_messages(db: &PgPool, user_id: Uuid, messages: Vec<Message>, (vision, native_pdf): (bool, bool)) -> Result<Vec<OmniMessage>, sqlx::Error> {
+pub(crate) async fn get_omni_messages(db: &PgPool, user_id: Uuid, mut messages: Vec<Message>, (vision, native_pdf): (bool, bool)) -> Result<Vec<OmniMessage>, sqlx::Error> {
+	messages.retain(|m| !m.guard_blocked);
 	let hydrated_image_ids = if vision { recent_image_ids(&messages) } else { HashSet::new() };
 	let ids = attachment_ids(&messages);
 	let attachments = ChatAttachment::find_for_user(db, &user_id, &ids).await?;

@@ -30,6 +30,7 @@ pub enum ProviderKind {
 	Custom,
 	Cortecs,
 	Mistral,
+	SystemOne,
 }
 
 impl ProviderKind {
@@ -39,7 +40,7 @@ impl ProviderKind {
 	pub const UPSTREAM_ROUTING: &[Self] = &[Self::Openrouter, Self::Cortecs];
 
 	/// Every kind, for the generated frontend constants.
-	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral];
+	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral, Self::SystemOne];
 
 	/// Whether requests to this kind can be routed to a chosen upstream provider.
 	#[must_use]
@@ -57,6 +58,7 @@ impl ProviderKind {
 			Self::Openrouter => OmniProviderKind::OpenRouter,
 			Self::Custom => OmniProviderKind::Custom("CUSTOM".to_string()),
 			Self::Cortecs | Self::Mistral => OmniProviderKind::OpenAI,
+			Self::SystemOne => OmniProviderKind::SystemOne,
 		}
 	}
 

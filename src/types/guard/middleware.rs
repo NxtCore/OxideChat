@@ -1,0 +1,234 @@
+use super::events::record;
+use super::reroute::reroute;
+use crate::i18n::I18n;
+use crate::types::rag::KNOWLEDGE_CHAT_METADATA_KEY;
+use crate::types::route_pins::RoutePin;
+use super::{
+	GuardAction, GuardBilling, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
+	guard_prompt,
+};
+use super::classifier::budget_subject;
+use crate::types::chat::runner::agent::prompt_bytes;
+use crate::types::chat::runner::prepare::output_estimate;
+use crate::types::conversation::message_texts;
+use crate::types::models::Model;
+use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, JobState, TokenEstimate};
+use futures_util::StreamExt;
+use async_trait::async_trait;
+use omniference::adapter::AdapterError;
+use omniference::middleware::{ChatStream, Middleware, RequestHandler};
+use omniference::types::ChatRequestIR;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+/// The rules that checked something on a request, with what each found.
+type Checked = (Vec<GuardRule>, Vec<GuardRuleResult>);
+
+/// Requests that are never checked or rerouted: the checks themselves, and document reading for knowledge uploads,
+/// whose text is no prompt.
+const UNCHECKED_REQUEST_TYPES: [&str; 3] = ["guard", "guard_test", "rag_ocr"];
+
+/// What the middleware does with a request.
+enum Outcome {
+	Pass,
+	Block(AdapterError),
+	/// Send it to `model_id` (`None`: a pinned model that was deleted, so refuse it); `pin` names the chat and rule
+	/// when a rule rerouted a web chat that is not pinned there yet.
+	Reroute { model_id: Option<Uuid>, pin: Option<(Uuid, Uuid)> },
+}
+
+/// Checks every chat request (web chat with its tool steps, `/chat/completions`, `/responses`, `/anthropic/v1/messages`)
+/// against the guard rules of its subject, model and preset before it reaches a model. An enforced block rule refuses it
+/// with `guard_blocked`; an enforced reroute rule sends it to the rule's model and pins a web chat there, so its later
+/// turns, tool steps and title follow. Registered before [`crate::types::ProviderRoutingMiddleware`], which then
+/// applies the allowlists of the model the request is actually sent to.
+pub struct GuardMiddleware {
+	state: Arc<JobState>,
+}
+
+impl GuardMiddleware {
+	#[must_use]
+	pub fn new(state: Arc<JobState>) -> Self {
+		Self { state }
+	}
+
+	/// What happens to the request: an enforced rule's block or reroute, else a web chat's pin.
+	async fn check(&self, request: &ChatRequestIR) -> anyhow::Result<Outcome> {
+		let request_type = request.metadata.get("oxide_request_type").map_or("gateway", String::as_str);
+		if UNCHECKED_REQUEST_TYPES.contains(&request_type) {
+			return Ok(Outcome::Pass);
+		}
+		let chat_id = request.metadata.get(KNOWLEDGE_CHAT_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok());
+		let pin = self.pinned(chat_id.as_ref()).await?;
+		if request_type == "title" {
+			return Ok(pin);
+		}
+		let source = if request_type.starts_with("gateway") {
+			GuardSource::Gateway
+		} else {
+			GuardSource::WebChat
+		};
+		let subject = subject_of(&request.metadata);
+		let billing = billing(&subject, chat_id);
+		let checked = match source {
+			GuardSource::WebChat => self.check_web_chat(request, &subject, &billing).await?,
+			GuardSource::Gateway => self.check_gateway(request, &subject, &billing).await?,
+		};
+		let Some((rules, results)) = checked else {
+			return Ok(pin);
+		};
+		if let Err(error) = record(&self.state.db, &rules, &results, &subject, &request.metadata).await {
+			tracing::error!(%error, "failed to record guard events");
+		}
+		Ok(outcome(&rules, &results, chat_id, pin))
+	}
+
+	/// A web chat's pin as a reroute; nothing for other requests.
+	async fn pinned(&self, chat_id: Option<&Uuid>) -> anyhow::Result<Outcome> {
+		let pinned = match chat_id {
+			Some(chat_id) => RoutePin::guard_for_chat(&self.state.db, chat_id).await?,
+			None => None,
+		};
+		Ok(pinned.map_or(Outcome::Pass, |pin| Outcome::Reroute { model_id: pin.model_id, pin: None }))
+	}
+
+	/// Sends the request to the rule's or the pin's model, and pins a web chat that a rule rerouted. A pin whose model
+	/// is gone or can no longer be used refuses the request instead of sending it back to its first model, and so does
+	/// a pin that cannot be stored, since the chat's next turn would go back there. The returned admission must live
+	/// until the request ends.
+	async fn reroute(&self, request: &mut ChatRequestIR, model_id: Option<Uuid>, pin: Option<(Uuid, Uuid)>) -> Result<BudgetAdmission, AdapterError> {
+		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
+		let model_id = model_id.ok_or_else(unavailable)?;
+		let model = reroute(&self.state.db, request, &model_id).await.map_err(|error| {
+			tracing::error!(%error, %model_id, "guard reroute failed");
+			unavailable()
+		})?;
+		if let Some((chat_id, rule_id)) = pin {
+			self.pin(&chat_id, &model_id, &rule_id).await.map_err(|_| unavailable())?;
+		}
+		self.reserve(request, &model).await
+	}
+
+	/// Reserves the rerouted request on its subject's budget for the model it now goes to, through the same ledger as
+	/// every request. The reservation it came with was priced for the first model, or skipped when that one is free,
+	/// and is refunded once its holder drops it, since the cost record now settles this one.
+	async fn reserve(&self, request: &mut ChatRequestIR, model: &Model) -> Result<BudgetAdmission, AdapterError> {
+		let Some(subject) = budget_subject(&subject_of(&request.metadata)) else {
+			return Ok(BudgetAdmission::default());
+		};
+		let output = request.sampling.max_tokens.map_or_else(|| output_estimate(model), u64::from);
+		let estimate = TokenEstimate::text(TokenEstimate::input_for_bytes(prompt_bytes(&request.messages)), output);
+		let admission = self.state.budget_ledger.reserve_for_model(&self.state.db, subject, &model.id, estimate).await.map_err(|error| match error {
+			BudgetError::Exceeded => AdapterError::Forbidden {
+				code: "budget_exceeded".to_string(),
+				message: I18n::get().translate("gateway.errors.budget_exceeded", &None),
+			},
+			error => {
+				tracing::error!(%error, "failed to reserve a rerouted request");
+				blocked(I18n::get().translate("guard.reroute_unavailable", &None))
+			}
+		})?;
+		match &admission.reservation {
+			Some(reservation) => request.metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), reservation.id.to_string()),
+			None => request.metadata.remove(BUDGET_RESERVATION_METADATA_KEY),
+		};
+		Ok(admission)
+	}
+
+	async fn pin(&self, chat_id: &Uuid, model_id: &Uuid, rule_id: &Uuid) -> Result<(), sqlx::Error> {
+		RoutePin::pin_chat(&self.state.db, chat_id, model_id, Some(rule_id).filter(|id| !id.is_nil()))
+			.await
+			.inspect_err(|error| tracing::error!(%error, %chat_id, "failed to pin a rerouted chat"))
+	}
+
+	/// The new user message, checked by every rule.
+	async fn check_web_chat(&self, request: &ChatRequestIR, subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+		let Some(prompt) = guard_prompt(&request.messages) else {
+			return Ok(None);
+		};
+		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::WebChat, GuardStage::Input).await?;
+		if rules.is_empty() {
+			return Ok(None);
+		}
+		let results = evaluate(&self.state, &rules, &prompt, billing).await;
+		Ok(Some((rules, results)))
+	}
+
+	/// Every message the key's earlier requests did not already pass.
+	async fn check_gateway(&self, request: &ChatRequestIR, subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+		let units = message_texts(&request.messages);
+		if units.is_empty() {
+			return Ok(None);
+		}
+		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::Gateway, GuardStage::Input).await?;
+		if rules.is_empty() {
+			return Ok(None);
+		}
+		let results = evaluate_gateway(&self.state, &rules, &units, billing, subject.api_key_id).await;
+		Ok(Some(rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip()))
+	}
+}
+
+/// The subject from the request's `oxide_*` metadata.
+#[must_use]
+pub fn subject_of(metadata: &BTreeMap<String, String>) -> GuardSubject {
+	let uuid = |key: &str| metadata.get(key).and_then(|value| Uuid::parse_str(value).ok());
+	GuardSubject {
+		user_id: uuid("oxide_user_id"),
+		team_id: uuid("oxide_team_id"),
+		api_key_id: uuid("oxide_api_key_id"),
+		model_id: uuid("oxide_model_id"),
+		preset_id: uuid(crate::types::presets::PRESET_METADATA_KEY),
+	}
+}
+
+/// The winning enforced rule's block or reroute, else `otherwise` (a web chat's pin, or passing).
+fn outcome(rules: &[GuardRule], results: &[GuardRuleResult], chat_id: Option<Uuid>, otherwise: Outcome) -> Outcome {
+	match decide(results, false).map(|index| (index, results[index].action.as_ref())) {
+		Some((index, Some(GuardAction::Block { .. }))) => Outcome::Block(blocked(block_message(&rules[index], &results[index]))),
+		Some((index, Some(GuardAction::Reroute { model_id }))) => Outcome::Reroute {
+			model_id: Some(*model_id),
+			pin: chat_id.map(|chat_id| (chat_id, rules[index].id)),
+		},
+		_ => otherwise,
+	}
+}
+
+/// Live checks are billed to the request's subject as `guard`.
+const fn billing(subject: &GuardSubject, chat_id: Option<Uuid>) -> GuardBilling<'_> {
+	GuardBilling {
+		subject,
+		request_type: "guard",
+		event_id: None,
+		chat_id,
+	}
+}
+
+/// A refused request: an HTTP 403 `guard_blocked`, like `knowledge_model_not_allowed`.
+fn blocked(message: String) -> AdapterError {
+	AdapterError::Forbidden {
+		code: "guard_blocked".to_string(),
+		message,
+	}
+}
+
+#[async_trait]
+impl Middleware for GuardMiddleware {
+	async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
+		let admission = match self.check(&request).await? {
+			Outcome::Pass => return next.handle(request, cancel).await,
+			Outcome::Block(error) => return Err(error.into()),
+			Outcome::Reroute { .. } if request.metadata.get("oxide_request_type").is_some_and(|kind| kind == "arena") => {
+				return Err(blocked(I18n::get().translate("guard.reroute_arena", &None)).into());
+			}
+			Outcome::Reroute { model_id, pin } => self.reroute(&mut request, model_id, pin).await?,
+		};
+		let stream = next.handle(request, cancel).await?;
+		Ok(Box::new(stream.map(move |event| {
+			let _held = &admission;
+			event
+		})))
+	}
+}
