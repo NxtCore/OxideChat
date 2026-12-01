@@ -192,6 +192,8 @@ CREATE TABLE IF NOT EXISTS models (
     context_length INTEGER,
     max_tokens INTEGER,
     is_enabled BOOLEAN DEFAULT true,
+    display_name_edited BOOLEAN NOT NULL DEFAULT false,
+    disabled_by_admin BOOLEAN NOT NULL DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(provider_id, model_id),
