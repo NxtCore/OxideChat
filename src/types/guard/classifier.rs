@@ -3,11 +3,12 @@
 
 use super::{GuardError, GuardSubject};
 use crate::types::flow::DecisionPolicy;
-use crate::types::rag::{RagError, model_kind, model_ref, reserve};
+use crate::types::rag::{ModelKind, RagError, model_kind, model_ref, reserve};
 use crate::types::{JobState, TokenEstimate};
+use futures_util::{StreamExt, stream};
 use omniference::types::{
 	ChatRequestIR, ContentPart, DecisionAnswerKind, DecisionInput, DecisionOption, DecisionPart, DecisionProtocol, DecisionQuestion, DecisionQuestionKind,
-	DecisionRequestIR, Message, ResponseFormat, Role, Sampling,
+	DecisionRequestIR, Message, ModelRef, ResponseFormat, Role, Sampling,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -23,25 +24,46 @@ const MAX_CHECK_INPUT_TOKENS: usize = 32_000;
 /// Fewer bytes per token than the usual 4, so non-English text and code still fit.
 const BYTES_PER_TOKEN: usize = 3;
 const CONTEXT_MARGIN_TOKENS: usize = 256;
+/// The most pieces one message is cut into; a longer one cannot be checked, and the rule's `on_error` decides.
+const MAX_PIECES: usize = 32;
+/// How many pieces of one message are checked at the same time.
+const PARALLEL_PIECES: usize = 8;
+const PIECE_OVERLAP_BYTES: usize = 512;
+const MIN_PIECE_BYTES: usize = 2048;
 
-/// The newest part of `prompt` that fits the check model's context next to the instructions and the answer, and
-/// at most [`MAX_CHECK_INPUT_TOKENS`]. The end is kept because it holds the message being sent.
+/// How many bytes of a prompt one check request reads: what fits the check model's context next to the
+/// instructions and the answer, at most [`MAX_CHECK_INPUT_TOKENS`].
 #[must_use]
-pub fn fit_prompt(prompt: &str, context_length: Option<i32>, instructions_bytes: usize) -> &str {
+pub fn piece_budget(context_length: Option<i32>, instructions_bytes: usize) -> usize {
 	let context = context_length
 		.and_then(|tokens| usize::try_from(tokens).ok())
 		.filter(|tokens| *tokens > 0)
 		.unwrap_or(MAX_CHECK_INPUT_TOKENS);
 	let reserved = VERDICT_OUTPUT_TOKENS as usize + instructions_bytes.div_ceil(BYTES_PER_TOKEN) + CONTEXT_MARGIN_TOKENS;
-	let budget = context.min(MAX_CHECK_INPUT_TOKENS).saturating_sub(reserved) * BYTES_PER_TOKEN;
-	if prompt.len() <= budget {
-		return prompt;
+	(context.min(MAX_CHECK_INPUT_TOKENS).saturating_sub(reserved) * BYTES_PER_TOKEN).max(MIN_PIECE_BYTES)
+}
+
+/// `prompt` cut into pieces of at most `budget` bytes, each ending at a line break when one is near, and
+/// overlapping a little so text across a cut is still seen whole. `None` when it needs more than [`MAX_PIECES`].
+#[must_use]
+pub fn split_prompt(prompt: &str, budget: usize) -> Option<Vec<&str>> {
+	let budget = budget.max(MIN_PIECE_BYTES);
+	let overlap = PIECE_OVERLAP_BYTES.min(budget / 4);
+	let mut pieces = Vec::new();
+	let mut start = 0;
+	while prompt.len() - start > budget {
+		if pieces.len() + 1 >= MAX_PIECES {
+			return None;
+		}
+		let mut end = prompt.floor_char_boundary(start + budget);
+		if let Some(newline) = prompt[start..end].rfind('\n').filter(|newline| *newline >= budget * 3 / 4) {
+			end = start + newline + 1;
+		}
+		pieces.push(&prompt[start..end]);
+		start = prompt.ceil_char_boundary(end - overlap);
 	}
-	let mut start = prompt.len() - budget;
-	while !prompt.is_char_boundary(start) {
-		start += 1;
-	}
-	&prompt[start..]
+	pieces.push(&prompt[start..]);
+	Some(pieces)
 }
 
 /// How a check model is asked, which follows from its model type.
@@ -96,50 +118,86 @@ fn model_error(error: RagError) -> GuardError {
 	}
 }
 
-/// Asks `model_id` whether `prompt` matches `policy`, reserving its cost on the billed user's budget.
+/// Asks `model_id` whether `prompt` matches `policy`, reserving its cost on the billed user's budget. A prompt
+/// longer than the model reads at once is checked in pieces, in parallel, and the highest score counts.
 ///
 /// # Errors
 ///
-/// A short, prompt-free description of what failed.
+/// A short, prompt-free description of what failed; one failed piece fails the whole check.
 pub async fn classify(state: &JobState, billing: &Billing<'_>, model_id: &Uuid, policy: &DecisionPolicy, prompt: &str) -> Result<(Strategy, Verdict), String> {
 	let kind = model_kind(&state.db, model_id).await.map_err(|error| error.to_string())?;
 	let strategy = strategy_of(kind.model_type).map_err(|error| error.to_string())?;
 	let instructions = instructions(policy, strategy);
-	let prompt = fit_prompt(prompt, kind.model.context_length, instructions.len());
-	let estimate = TokenEstimate::text(
-		TokenEstimate::input_for_bytes((instructions.len() + prompt.len()) as u64),
-		u64::from(VERDICT_OUTPUT_TOKENS),
-	);
-	let (admission, metadata) = match billing.subject.user_id {
-		Some(user_id) => {
-			let (admission, metadata) = reserve(state, &user_id, &kind.model, estimate, billing.request_type)
-				.await
-				.map_err(|error| error.to_string())?;
-			(Some(admission), metadata)
+	let pieces = split_prompt(prompt, piece_budget(kind.model.context_length, instructions.len())).ok_or("the message is too long to check")?;
+	let check = PieceCheck {
+		state,
+		billing,
+		model: model_ref(&kind.model, &kind.provider).await.map_err(|error| error.to_string())?,
+		kind: &kind,
+		policy,
+		instructions: &instructions,
+		strategy,
+	};
+	let checks: Vec<_> = pieces.iter().map(|piece| check.run(piece)).collect();
+	let mut verdicts = stream::iter(checks).buffer_unordered(PARALLEL_PIECES);
+	let mut worst: Option<Verdict> = None;
+	while let Some(verdict) = verdicts.next().await {
+		let verdict = verdict?;
+		if worst.as_ref().is_none_or(|worst| verdict.score > worst.score) {
+			worst = Some(verdict);
 		}
-		// shortcut: service-account keys have no user, so their checks are recorded but not reserved on a budget.
-		None => (
-			None,
-			BTreeMap::from([
-				("oxide_model_id".to_string(), kind.model.id.to_string()),
-				("oxide_request_type".to_string(), billing.request_type.to_string()),
-			]),
-		),
-	};
-	let mut metadata = metadata;
-	if let Some(event_id) = billing.event_id {
-		metadata.insert(super::GUARD_EVENT_METADATA_KEY.to_string(), event_id.to_string());
 	}
-	if let Some(key_id) = billing.subject.api_key_id {
-		metadata.insert("oxide_api_key_id".to_string(), key_id.to_string());
+	worst.map(|verdict| (strategy, verdict)).ok_or_else(|| "the model gave no answer".to_string())
+}
+
+/// One check model and policy, asked about one piece of a prompt at a time.
+struct PieceCheck<'a> {
+	state: &'a JobState,
+	billing: &'a Billing<'a>,
+	kind: &'a ModelKind,
+	model: ModelRef,
+	policy: &'a DecisionPolicy,
+	instructions: &'a str,
+	strategy: Strategy,
+}
+
+impl PieceCheck<'_> {
+	async fn run(&self, piece: &str) -> Result<Verdict, String> {
+		let estimate = TokenEstimate::text(
+			TokenEstimate::input_for_bytes((self.instructions.len() + piece.len()) as u64),
+			u64::from(VERDICT_OUTPUT_TOKENS),
+		);
+		let model = &self.kind.model;
+		let (admission, mut metadata) = match self.billing.subject.user_id {
+			Some(user_id) => {
+				let (admission, metadata) = reserve(self.state, &user_id, model, estimate, self.billing.request_type)
+					.await
+					.map_err(|error| error.to_string())?;
+				(Some(admission), metadata)
+			}
+			// shortcut: service-account keys have no user, so their checks are recorded but not reserved on a budget.
+			None => (
+				None,
+				BTreeMap::from([
+					("oxide_model_id".to_string(), model.id.to_string()),
+					("oxide_request_type".to_string(), self.billing.request_type.to_string()),
+				]),
+			),
+		};
+		if let Some(event_id) = self.billing.event_id {
+			metadata.insert(super::GUARD_EVENT_METADATA_KEY.to_string(), event_id.to_string());
+		}
+		if let Some(key_id) = self.billing.subject.api_key_id {
+			metadata.insert("oxide_api_key_id".to_string(), key_id.to_string());
+		}
+		let instructions = self.instructions.to_owned();
+		let verdict = match self.strategy {
+			Strategy::Decision => decide(self.model.clone(), self.policy, instructions, piece, metadata).await,
+			Strategy::StructuredOutput => chat(self.model.clone(), instructions, piece, metadata).await,
+		};
+		drop(admission);
+		verdict
 	}
-	let model = model_ref(&kind.model, &kind.provider).await.map_err(|error| error.to_string())?;
-	let verdict = match strategy {
-		Strategy::Decision => decide(model, policy, instructions, prompt, metadata).await,
-		Strategy::StructuredOutput => chat(model, instructions, prompt, metadata).await,
-	};
-	drop(admission);
-	verdict.map(|verdict| (strategy, verdict))
 }
 
 /// The check model's instructions; the prompt itself is sent apart from them as data.

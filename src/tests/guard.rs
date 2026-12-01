@@ -205,20 +205,31 @@ mod tests {
 		}
 
 		#[test]
-		fn long_prompts_keep_their_newest_part_within_the_context() {
-			assert_eq!(fit_prompt("short", Some(4096), 100), "short");
+		fn a_piece_fits_the_check_models_context() {
+			assert_eq!(piece_budget(Some(4000), 300), (4000 - 300 - 100 - 256) * 3);
+			assert_eq!(piece_budget(None, 0), piece_budget(Some(1_000_000), 0));
+			assert!(piece_budget(None, 0) <= 32_000 * 3);
+			assert_eq!(piece_budget(Some(100), 10_000), 2048);
+		}
 
-			let huge = format!("old{}new", "x".repeat(10_000_000));
-			let small = fit_prompt(&huge, Some(1000), 300);
-			assert!(small.ends_with("new") && small.len() <= (1000 - 300 - 100 - 256) * 3);
+		#[test]
+		fn long_prompts_are_checked_in_overlapping_pieces() -> TestResult {
+			assert_eq!(split_prompt("short", 4096), Some(vec!["short"]));
 
-			let unknown = fit_prompt(&huge, None, 0);
-			assert!(unknown.len() <= 32_000 * 3);
-			let large_context = fit_prompt(&huge, Some(1_000_000), 0);
-			assert_eq!(large_context.len(), unknown.len());
+			let long = format!("start{}end", "x".repeat(20_000));
+			let pieces = split_prompt(&long, 4096).ok_or("no pieces")?;
+			assert!(pieces.len() > 1 && pieces.iter().all(|piece| piece.len() <= 4096));
+			assert!(pieces[0].starts_with("start") && pieces.last().is_some_and(|piece| piece.ends_with("end")));
+			assert!(pieces.windows(2).all(|pair| pair[1].starts_with(&pair[0][pair[0].len() - 512..])));
 
-			let multibyte = "ä".repeat(5000);
-			assert!(fit_prompt(&multibyte, Some(1000), 0).chars().all(|c| c == 'ä'));
+			let lines = format!("{}\n{}", "a".repeat(3500), "b".repeat(3000));
+			assert!(split_prompt(&lines, 4096).ok_or("no pieces")?[0].ends_with("a\n"));
+
+			let multibyte = "ä".repeat(10_000);
+			assert!(split_prompt(&multibyte, 4096).ok_or("no pieces")?.iter().all(|piece| piece.chars().all(|c| c == 'ä')));
+
+			assert!(split_prompt(&"x".repeat(32 * 4096), 4096).is_none());
+			Ok(())
 		}
 
 		#[test]

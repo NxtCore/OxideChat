@@ -10,7 +10,7 @@ pub struct ModelListParams {
 	/// Only models whose every output modality is this one, e.g. `text`.
 	pub output_only: Option<String>,
 	/// Only `embedding` or `reranking` models, `document_reader`: OCR models and chat models that take images, or `guard`:
-	/// enabled chat and decision models that can check prompts; other types match nothing.
+	/// enabled chat and decision models that can check prompts, or `chat`: enabled chat models; other types match nothing.
 	#[serde(rename = "type")]
 	pub model_type: Option<String>,
 }

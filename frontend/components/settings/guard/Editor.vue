@@ -103,7 +103,7 @@
 										:endpoint="adminModelsPath"
 										value-mode="uuid"
 										:placeholder="t('targets_model_add')"
-										:params="{type: 'guard'}"
+										:params="{type: 'chat'}"
 										:presets="presets.map(preset => ({id: preset.id ?? '', name: preset.label}))"
 										@update:model-value="addTarget('model', $event)"
 										@preset="addTarget('preset', $event)"

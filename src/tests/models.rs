@@ -197,6 +197,28 @@ mod tests {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn admin_list_separates_chat_and_check_models(pool: PgPool) {
+		let provider_id = create_provider(&pool, "Typed Provider", true).await;
+		create_model(&pool, provider_id, "chat", "Chat", true).await;
+		for (model_id, name, capabilities) in [
+			("decision", "Decision", r#"["DECISION"]"#),
+			("image", "Image", r#"["IMAGE_GENERATION"]"#),
+			("embedding", "Embedding", r#"["EMBEDDINGS"]"#),
+		] {
+			let id = create_model(&pool, provider_id, model_id, name, true).await;
+			sqlx::query("UPDATE models SET capabilities = $2::jsonb WHERE id = $1").bind(id).bind(capabilities).execute(&pool).await.unwrap();
+		}
+
+		let names = |model_type: &str| {
+			let params = ModelListParams { model_type: Some(model_type.to_string()), ..ModelListParams::default() };
+			let pool = &pool;
+			async move { Model::list_for_admin(pool, &paged(1, 10), &params).await.unwrap().items.into_iter().map(|m| m.display_name).collect::<Vec<_>>() }
+		};
+		assert_eq!(names("chat").await, ["Chat"]);
+		assert_eq!(names("guard").await, ["Chat", "Decision"]);
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn pagination_uses_extra_row_for_has_more(pool: PgPool) {
 		let provider_id = create_provider(&pool, "Pagination Provider", true).await;
 		create_model(&pool, provider_id, "page-a", "Page A", true).await;
