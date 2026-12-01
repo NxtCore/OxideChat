@@ -1,6 +1,7 @@
 //! Asks a check model whether a prompt matches a policy: decision and System One models answer a predicate or choice
 //! question, chat models answer with structured output that also gives a reason.
 
+use super::evaluate::{CheckOutcome, strongest};
 use super::{GuardCheck, GuardError, GuardPrompt, GuardSubject};
 use crate::types::flow::{DecisionPolicy, NONE_CATEGORY};
 use crate::types::rag::{ModelKind, RagError, chat_allows_model, model_kind, model_ref};
@@ -158,6 +159,7 @@ pub struct Classifier<'a> {
 	policy: &'a DecisionPolicy,
 	instructions: String,
 	context_messages: usize,
+	threshold: f64,
 	strategy: Strategy,
 	budget: usize,
 }
@@ -190,6 +192,7 @@ impl<'a> Classifier<'a> {
 			policy: check.policy,
 			instructions,
 			context_messages: check.context_messages,
+			threshold: check.threshold,
 			strategy,
 			budget,
 		})
@@ -207,29 +210,27 @@ impl<'a> Classifier<'a> {
 	///
 	/// # Errors
 	///
-	/// A short, prompt-free description of what failed; one failed piece fails the whole check.
+	/// A short, prompt-free description of what failed; one failed piece fails the whole check unless another matched.
 	pub async fn classify(&self, prompt: &GuardPrompt) -> Result<(Strategy, Verdict), String> {
 		let context = prompt.context(self.context_messages);
 		let context = newest_part(&context, self.budget / 4);
 		let pieces = split_prompt(&prompt.text, self.budget - context.len()).ok_or("the message is too long to check")?;
 		let checks: Vec<_> = pieces.iter().map(|piece| self.run(context, piece)).collect();
-		let mut verdicts = stream::iter(checks).buffer_unordered(PARALLEL_PIECES);
-		let mut worst: Option<Verdict> = None;
-		while let Some(verdict) = verdicts.next().await {
-			let verdict = verdict?;
-			if worst.as_ref().is_none_or(|worst| verdict.score > worst.score) {
-				worst = Some(verdict);
-			}
-		}
-		worst.map(|verdict| (self.strategy, verdict)).ok_or_else(|| "the model gave no answer".to_string())
+		let answers: Vec<CheckOutcome> = stream::iter(checks)
+			.buffer_unordered(PARALLEL_PIECES)
+			.map(|verdict| verdict.map(|verdict| (self.strategy, verdict)))
+			.collect()
+			.await;
+		strongest(&answers, self.threshold)
 	}
 
 	async fn run(&self, context: &str, piece: &str) -> Result<Verdict, String> {
 		let piece = framed(context, piece);
-		let estimate = TokenEstimate::text(
+		let mut estimate = TokenEstimate::text(
 			TokenEstimate::input_for_bytes((self.instructions.len() + piece.len()) as u64),
 			u64::from(VERDICT_OUTPUT_TOKENS),
 		);
+		estimate.units.requests = 1;
 		let (admission, metadata) = reserve(self.state, &self.billing, &self.kind.model, estimate).await?;
 		let instructions = self.instructions.clone();
 		let verdict = match self.strategy {

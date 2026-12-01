@@ -22,11 +22,26 @@ impl RoutePin {
 	///
 	/// Returns the database error when the query fails.
 	pub async fn guard_for_chat(pool: &PgPool, chat_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as("SELECT model_id FROM route_pins WHERE chat_id = $1 AND reason = $2")
-			.bind(chat_id)
-			.bind(PIN_REASON_GUARD)
+		sqlx::query_as!(Self, "SELECT model_id FROM route_pins WHERE chat_id = $1 AND reason = $2", chat_id, PIN_REASON_GUARD)
 			.fetch_optional(pool)
 			.await
+	}
+
+	/// Gives a branched chat the pin of the chat it was branched from, since it holds the same history.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the row cannot be copied.
+	pub async fn copy_chat(pool: &PgPool, from_chat_id: &Uuid, to_chat_id: &Uuid) -> Result<(), sqlx::Error> {
+		sqlx::query!(
+			"INSERT INTO route_pins (chat_id, reason, model_id, rule_id) SELECT $2, reason, model_id, rule_id FROM route_pins WHERE chat_id = $1
+			 ON CONFLICT (chat_id, reason) DO NOTHING",
+			from_chat_id,
+			to_chat_id
+		)
+		.execute(pool)
+		.await?;
+		Ok(())
 	}
 
 	/// Pins the chat to `model_id` because `rule_id` rerouted it; a later reroute moves the pin.
@@ -35,14 +50,14 @@ impl RoutePin {
 	///
 	/// Returns the database error when the row cannot be stored.
 	pub async fn pin_chat(pool: &PgPool, chat_id: &Uuid, model_id: &Uuid, rule_id: Option<&Uuid>) -> Result<(), sqlx::Error> {
-		sqlx::query(
+		sqlx::query!(
 			"INSERT INTO route_pins (chat_id, reason, model_id, rule_id) VALUES ($1, $2, $3, $4)
 			 ON CONFLICT (chat_id, reason) DO UPDATE SET model_id = EXCLUDED.model_id, rule_id = EXCLUDED.rule_id, updated_at = NOW()",
+			chat_id,
+			PIN_REASON_GUARD,
+			model_id,
+			rule_id as Option<&Uuid>
 		)
-		.bind(chat_id)
-		.bind(PIN_REASON_GUARD)
-		.bind(model_id)
-		.bind(rule_id)
 		.execute(pool)
 		.await?;
 		Ok(())

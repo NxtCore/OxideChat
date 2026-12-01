@@ -491,13 +491,13 @@ impl Message {
 	///
 	/// Returns the database error when the query fails.
 	pub async fn routed_models(pool: &PgPool, message_ids: &[Uuid]) -> Result<HashMap<Uuid, RoutedModel>, sqlx::Error> {
-		let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-			"SELECT m.id, r.id, r.display_name FROM messages m JOIN models r ON r.id = m.routed_model_id WHERE m.id = ANY($1)",
+		let rows = sqlx::query!(
+			r#"SELECT m.id AS message_id, r.id, r.display_name AS name FROM messages m JOIN models r ON r.id = m.routed_model_id WHERE m.id = ANY($1)"#,
+			message_ids
 		)
-		.bind(message_ids)
 		.fetch_all(pool)
 		.await?;
-		Ok(rows.into_iter().map(|(message_id, id, name)| (message_id, RoutedModel { id, name })).collect())
+		Ok(rows.into_iter().map(|row| (row.message_id, RoutedModel { id: row.id, name: row.name })).collect())
 	}
 
 	/// Marks an answer of a chat that a guard rule pinned to another model as answered by that model.
@@ -506,15 +506,16 @@ impl Message {
 	///
 	/// Returns the database error when the update fails.
 	pub async fn note_route(pool: &PgPool, chat_id: &Uuid, message_id: &Uuid) -> Result<Option<RoutedModel>, sqlx::Error> {
-		sqlx::query_as(
-			"UPDATE messages m SET routed_model_id = p.model_id
+		sqlx::query_as!(
+			RoutedModel,
+			r#"UPDATE messages m SET routed_model_id = p.model_id
 			 FROM route_pins p JOIN models r ON r.id = p.model_id
 			 WHERE m.id = $2 AND p.chat_id = $1 AND p.reason = $3
-			 RETURNING r.id, r.display_name AS name",
+			 RETURNING r.id AS "id!", r.display_name AS "name!""#,
+			chat_id,
+			message_id,
+			crate::types::route_pins::PIN_REASON_GUARD
 		)
-		.bind(chat_id)
-		.bind(message_id)
-		.bind(crate::types::route_pins::PIN_REASON_GUARD)
 		.fetch_optional(pool)
 		.await
 	}

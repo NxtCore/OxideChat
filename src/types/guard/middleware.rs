@@ -90,7 +90,8 @@ impl GuardMiddleware {
 	}
 
 	/// Sends the request to the rule's or the pin's model, and pins a web chat that a rule rerouted. A pin whose model
-	/// is gone or can no longer be used refuses the request instead of sending it back to its first model.
+	/// is gone or can no longer be used refuses the request instead of sending it back to its first model, and so does
+	/// a pin that cannot be stored, since the chat's next turn would go back there.
 	async fn reroute(&self, request: &mut ChatRequestIR, model_id: Option<Uuid>, pin: Option<(Uuid, Uuid)>) -> Result<(), AdapterError> {
 		let pool = &self.state.db;
 		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
@@ -100,15 +101,15 @@ impl GuardMiddleware {
 			return Err(unavailable());
 		}
 		if let Some((chat_id, rule_id)) = pin {
-			self.pin(&chat_id, &model_id, &rule_id).await;
+			self.pin(&chat_id, &model_id, &rule_id).await.map_err(|_| unavailable())?;
 		}
 		Ok(())
 	}
 
-	async fn pin(&self, chat_id: &Uuid, model_id: &Uuid, rule_id: &Uuid) {
-		if let Err(error) = RoutePin::pin_chat(&self.state.db, chat_id, model_id, Some(rule_id).filter(|id| !id.is_nil())).await {
-			tracing::error!(%error, %chat_id, "failed to pin a rerouted chat");
-		}
+	async fn pin(&self, chat_id: &Uuid, model_id: &Uuid, rule_id: &Uuid) -> Result<(), sqlx::Error> {
+		RoutePin::pin_chat(&self.state.db, chat_id, model_id, Some(rule_id).filter(|id| !id.is_nil()))
+			.await
+			.inspect_err(|error| tracing::error!(%error, %chat_id, "failed to pin a rerouted chat"))
 	}
 
 	/// The new user message, checked by every rule.

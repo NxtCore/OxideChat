@@ -265,16 +265,16 @@ impl GuardEvent {
 			.rows_affected())
 	}
 
-	/// Whether an enforced rule took `action` (`block`, `reroute`) on the request with this ID.
+	/// Whether an enforced rule took one of `actions` (`block`, `reroute`) on the request with this ID.
 	///
 	/// # Errors
 	///
 	/// Returns the database error when the query fails.
-	pub async fn enforced(pool: &PgPool, request_id: &Uuid, action: &str) -> Result<bool, sqlx::Error> {
+	pub async fn enforced(pool: &PgPool, request_id: &Uuid, actions: &[&str]) -> Result<bool, sqlx::Error> {
 		let found = sqlx::query_scalar!(
-			r#"SELECT EXISTS (SELECT 1 FROM guard_events WHERE request_id = $1 AND action = $2 AND mode = 'enforce') AS "found!""#,
+			r#"SELECT EXISTS (SELECT 1 FROM guard_events WHERE request_id = $1 AND action = ANY($2) AND mode = 'enforce') AS "found!""#,
 			request_id,
-			action
+			actions as &[&str]
 		)
 		.fetch_one(pool)
 		.await?;

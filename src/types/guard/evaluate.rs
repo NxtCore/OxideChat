@@ -98,6 +98,25 @@ pub async fn evaluate(state: &JobState, rules: &[GuardRule], prompt: &GuardPromp
 /// What the check model answered; an error when the check failed.
 pub type CheckOutcome = Result<(Strategy, Verdict), String>;
 
+/// The highest scoring of several answers on one check. A failed answer fails the check, unless another one already
+/// reaches `threshold`: that match is acted on whatever the rest would have said.
+pub fn strongest<'o>(answers: impl IntoIterator<Item = &'o CheckOutcome>, threshold: f64) -> CheckOutcome {
+	let mut best: Option<&(Strategy, Verdict)> = None;
+	let mut failed: Option<&String> = None;
+	for answer in answers {
+		match answer {
+			Ok(answer) if best.is_none_or(|best| answer.1.score > best.1.score) => best = Some(answer),
+			Ok(_) => {}
+			Err(error) => failed = failed.or(Some(error)),
+		}
+	}
+	match (best, failed) {
+		(Some(best), _) if best.1.score >= threshold => Ok(best.clone()),
+		(_, Some(error)) => Err(error.clone()),
+		(best, None) => best.cloned().ok_or_else(|| "the model gave no answer".to_string()),
+	}
+}
+
 async fn evaluate_rule(state: &JobState, rule: &GuardRule, prompt: &GuardPrompt, billing: &Billing<'_>) -> GuardRuleResult {
 	let started = Instant::now();
 	let event_id = Uuid::new_v4();

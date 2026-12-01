@@ -127,15 +127,15 @@ where
 	inference.finish(response, &run.scope)
 }
 
-/// What a guard rule did to the request, from the events it records before acting: `blocked` for a refusal,
-/// `rerouted` for an answer from another model.
+/// What a guard rule did to the request, from the events it records before acting: `blocked` for a refusal (also a
+/// reroute whose model could not take it), `rerouted` for an answer from another model.
 async fn guard_action(scope: &GatewayRequestScope<'_>, status: StatusCode) -> Option<&'static str> {
-	let (action, value) = match status {
-		StatusCode::FORBIDDEN => ("block", GUARD_BLOCKED),
-		status if status.is_success() => ("reroute", "rerouted"),
+	let (actions, value): (&[&str], _) = match status {
+		StatusCode::FORBIDDEN => (&["block", "reroute"], GUARD_BLOCKED),
+		status if status.is_success() => (&["reroute"], "rerouted"),
 		_ => return None,
 	};
-	match GuardEvent::enforced(scope.db, &scope.log.request_id, action).await {
+	match GuardEvent::enforced(scope.db, &scope.log.request_id, actions).await {
 		Ok(true) => Some(value),
 		Ok(false) => None,
 		Err(error) => {

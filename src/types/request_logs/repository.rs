@@ -118,9 +118,7 @@ impl RequestLog {
 	///
 	/// Returns an error when the row cannot be updated.
 	pub async fn mark_rerouted(pool: &PgPool, request_id: &Uuid, from: &Uuid) -> Result<(), sqlx::Error> {
-		sqlx::query("UPDATE gateway_request_logs SET routed_from_model_id = $2 WHERE request_id = $1")
-			.bind(request_id)
-			.bind(from)
+		sqlx::query!("UPDATE gateway_request_logs SET routed_from_model_id = $2 WHERE request_id = $1", request_id, from)
 			.execute(pool)
 			.await?;
 		Ok(())

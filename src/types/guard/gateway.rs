@@ -3,7 +3,7 @@
 //! [`crate::types::conversation`] (hashes and scores, never text).
 
 use super::classifier::{Billing, Classifier, Strategy, Verdict};
-use super::evaluate::{CheckOutcome, combine, invalid};
+use super::evaluate::{CheckOutcome, combine, invalid, strongest};
 use super::events::{REASON_MAX_CHARS, clip};
 use super::{GuardCheck, GuardPrompt, GuardRule, GuardRuleResult};
 use crate::types::JobState;
@@ -13,7 +13,7 @@ use chrono::Utc;
 use futures_util::future::join_all;
 use futures_util::{StreamExt, stream};
 use sqlx::{PgPool, Postgres, QueryBuilder};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -27,6 +27,7 @@ const STORE_CHUNK_ROWS: usize = 1000;
 type Stored = HashMap<(Uuid, i32, MessageHash), GuardVerdict>;
 
 /// `indices` grouped in order into bundles of at most `limit` bytes of text; a longer message is a bundle of its own.
+/// A bundle never skips a message, so the messages it leaves out (already passed) stay its context.
 #[must_use]
 pub fn bundle(units: &[String], indices: &[usize], limit: usize) -> Vec<Vec<usize>> {
 	let mut bundles: Vec<Vec<usize>> = Vec::new();
@@ -34,7 +35,7 @@ pub fn bundle(units: &[String], indices: &[usize], limit: usize) -> Vec<Vec<usiz
 	for &index in indices {
 		let bytes = units[index].len() + 2;
 		match bundles.last_mut() {
-			Some(last) if size + bytes <= limit => {
+			Some(last) if size + bytes <= limit && last.last().is_some_and(|previous| previous + 1 == index) => {
 				last.push(index);
 				size += bytes;
 			}
@@ -67,24 +68,28 @@ impl GuardVerdict {
 	///
 	/// Returns the database error when the query fails.
 	pub async fn load(pool: &PgPool, key_id: &Uuid, rule_ids: &[Uuid], hashes: &[Vec<u8>]) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as(
+		sqlx::query_as!(
+			Self,
 			"SELECT rule_id, rule_version, hash, matched, score, label, reason FROM guard_verdicts
 			 WHERE api_key_id = $1 AND rule_id = ANY($2) AND hash = ANY($3) AND expires_at > NOW()",
+			key_id,
+			rule_ids,
+			hashes
 		)
-		.bind(key_id)
-		.bind(rule_ids)
-		.bind(hashes)
 		.fetch_all(pool)
 		.await
 	}
 
-	/// Stores `verdicts` for the key, replacing earlier ones under the same hash, for [`VERDICT_HOURS`].
+	/// Stores `verdicts` for the key, replacing earlier ones under the same hash, for [`VERDICT_HOURS`]. Repeated
+	/// messages give the same verdict twice, which one insert may not write twice, so only the first is kept.
 	///
 	/// # Errors
 	///
 	/// Returns the database error when the rows cannot be stored.
 	pub async fn store(pool: &PgPool, key_id: &Uuid, verdicts: &[Self]) -> Result<(), sqlx::Error> {
 		let expires_at = Utc::now() + chrono::Duration::hours(VERDICT_HOURS);
+		let mut seen = HashSet::new();
+		let verdicts: Vec<&Self> = verdicts.iter().filter(|verdict| seen.insert((verdict.rule_id, verdict.rule_version, verdict.hash.as_slice()))).collect();
 		for chunk in verdicts.chunks(STORE_CHUNK_ROWS) {
 			let mut query: QueryBuilder<Postgres> =
 				QueryBuilder::new("INSERT INTO guard_verdicts (api_key_id, rule_id, rule_version, hash, matched, score, label, reason, expires_at) ");
@@ -114,7 +119,7 @@ impl GuardVerdict {
 	///
 	/// Returns the database error when the delete fails.
 	pub async fn prune(pool: &PgPool) -> Result<u64, sqlx::Error> {
-		Ok(sqlx::query("DELETE FROM guard_verdicts WHERE expires_at <= NOW()").execute(pool).await?.rows_affected())
+		Ok(sqlx::query!("DELETE FROM guard_verdicts WHERE expires_at <= NOW()").execute(pool).await?.rows_affected())
 	}
 }
 
@@ -228,7 +233,10 @@ impl<'a> RulePlan<'a> {
 		let timeout = Duration::from_millis(u64::try_from(check.timeout_ms).unwrap_or(3000));
 		let checked = tokio::time::timeout(timeout, check_bundles(state, billing, check, units, &unchecked)).await.ok();
 		let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-		let outcome = checked.as_ref().map(|checked| checked.clone().and_then(|bundles| worst(&bundles)));
+		let outcome = checked.as_ref().map(|checked| match checked {
+			Ok(bundles) => strongest(bundles.iter().map(|(_, outcome)| outcome), check.threshold),
+			Err(error) => Err(error.clone()),
+		});
 		let verdicts = checked.and_then(Result::ok).map(|bundles| self.verdicts(check, &bundles)).unwrap_or_default();
 		let result = GuardRuleResult {
 			event_id,
@@ -275,18 +283,6 @@ impl<'a> RulePlan<'a> {
 			})
 			.collect()
 	}
-}
-
-/// The highest score of all bundles; one failed bundle fails the check.
-fn worst(bundles: &[BundleOutcome]) -> CheckOutcome {
-	let mut worst: Option<&(Strategy, Verdict)> = None;
-	for (_, outcome) in bundles {
-		let answer = outcome.as_ref().map_err(Clone::clone)?;
-		if worst.is_none_or(|worst| answer.1.score > worst.1.score) {
-			worst = Some(answer);
-		}
-	}
-	worst.cloned().ok_or_else(|| "the model gave no answer".to_string())
 }
 
 async fn check_bundles(state: &JobState, billing: Billing<'_>, check: &GuardCheck<'_>, units: &[String], unchecked: &[usize]) -> Result<Vec<BundleOutcome>, String> {

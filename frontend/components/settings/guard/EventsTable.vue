@@ -39,7 +39,7 @@
 
 		<div class="flex flex-wrap items-end justify-between gap-3">
 			<p class="text-xs text-muted-foreground">{{ t('privacy_note') }}</p>
-			<form v-if="settings" class="flex items-end gap-2" data-testid="guard-retention" @submit.prevent="saveRetention">
+			<form v-if="settings && !ruleId" class="flex items-end gap-2" data-testid="guard-retention" @submit.prevent="saveRetention">
 				<div class="space-y-1.5">
 					<ShadLabel for="guard-retention-days">{{ t('retention') }}</ShadLabel>
 					<div class="flex items-center gap-2">
@@ -50,7 +50,7 @@
 				<ShadButton v-if="canEdit" type="submit" variant="outline" :disabled="savingRetention || retentionDays === settings.retention_days" data-testid="guard-retention-save">{{ t('retention_save') }}</ShadButton>
 			</form>
 		</div>
-		<p v-if="settings" class="-mt-2 text-xs text-muted-foreground">{{ t('retention_hint') }}</p>
+		<p v-if="settings && !ruleId" class="-mt-2 text-xs text-muted-foreground">{{ t('retention_hint') }}</p>
 
 		<div v-if="events.length === 0 && !loading" class="rounded-xl border border-dashed border-border px-6 py-12 text-center text-sm text-muted-foreground" data-testid="guard-events-empty">
 			{{ t('empty') }}
@@ -171,6 +171,6 @@ watch(filters, () => load(false));
 onMounted(() => {
 	if (canViewRules.value) guardStore.ensureRules().catch(() => {});
 	load(false);
-	loadSettings().catch(() => {});
+	if (!props.ruleId) loadSettings().catch(() => {});
 });
 </script>

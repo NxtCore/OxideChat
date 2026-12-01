@@ -409,8 +409,19 @@ mod tests {
 		fn messages_are_bundled_in_order_up_to_the_limit() {
 			let texts = units(&["aaaa", "bbbb", "cccc", &"x".repeat(20), "dd"]);
 			assert_eq!(bundle(&texts, &[0, 1, 2, 3, 4], 12), vec![vec![0, 1], vec![2], vec![3], vec![4]]);
-			assert_eq!(bundle(&texts, &[0, 2, 4], 100), vec![vec![0, 2, 4]]);
+			assert_eq!(bundle(&texts, &[0, 2, 4], 100), vec![vec![0], vec![2], vec![4]]);
+			assert_eq!(bundle(&texts, &[0, 1, 4], 100), vec![vec![0, 1], vec![4]]);
 			assert!(bundle(&texts, &[], 100).is_empty());
+		}
+
+		#[test]
+		fn a_match_wins_over_a_failed_answer() {
+			let score = |outcome: CheckOutcome| outcome.map(|(_, verdict)| verdict.score);
+			let failed: CheckOutcome = Err("timeout".to_string());
+			assert_eq!(score(strongest(&[scored(0.2), failed.clone(), scored(0.9)], 0.5)), Ok(0.9));
+			assert_eq!(score(strongest(&[scored(0.2), failed.clone()], 0.5)), Err("timeout".to_string()));
+			assert_eq!(score(strongest(&[scored(0.2), scored(0.4)], 0.5)), Ok(0.4));
+			assert!(strongest(&[], 0.5).is_err());
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
@@ -469,6 +480,10 @@ mod tests {
 			crate::types::route_pins::RoutePin::pin_chat(&pool, &chat.id, &other, None).await?;
 			let pin = crate::types::route_pins::RoutePin::guard_for_chat(&pool, &chat.id).await?.ok_or("no pin")?;
 			assert_eq!(pin.model_id, Some(other));
+			let branch = Chat::create(&pool, &user, None, Some("branch")).await?;
+			crate::types::route_pins::RoutePin::copy_chat(&pool, &chat.id, &branch.id).await?;
+			let copied = crate::types::route_pins::RoutePin::guard_for_chat(&pool, &branch.id).await?.ok_or("branch lost the pin")?;
+			assert_eq!(copied.model_id, Some(other));
 
 			let message = crate::types::Message::create_user_message(&pool, &chat.id, "hi", None, &ReasoningDetails::default()).await?;
 			let routed = crate::types::Message::note_route(&pool, &chat.id, &message.id).await?.ok_or("not routed")?;
@@ -533,10 +548,10 @@ mod tests {
 				.execute(&pool)
 				.await?;
 			}
-			assert!(GuardEvent::enforced(&pool, &blocked, "block").await?);
-			assert!(!GuardEvent::enforced(&pool, &monitored, "block").await?);
-			assert!(!GuardEvent::enforced(&pool, &passed, "block").await?);
-			assert!(!GuardEvent::enforced(&pool, &Uuid::new_v4(), "block").await?);
+			assert!(GuardEvent::enforced(&pool, &blocked, &["block"]).await?);
+			assert!(!GuardEvent::enforced(&pool, &monitored, &["block"]).await?);
+			assert!(!GuardEvent::enforced(&pool, &passed, &["block"]).await?);
+			assert!(!GuardEvent::enforced(&pool, &Uuid::new_v4(), &["block"]).await?);
 			Ok(())
 		}
 	}
