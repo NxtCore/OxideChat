@@ -93,6 +93,8 @@ pub enum RequestLogErrorCategory {
 	RateLimit,
 	Auth,
 	ModelAccess,
+	/// A guard rule refused the request.
+	Guard,
 	Internal,
 }
 
@@ -107,6 +109,7 @@ impl RequestLogErrorCategory {
 			Self::RateLimit => "rate_limit",
 			Self::Auth => "auth",
 			Self::ModelAccess => "model_access",
+			Self::Guard => "guard",
 			Self::Internal => "internal",
 		}
 	}
@@ -121,6 +124,7 @@ impl RequestLogErrorCategory {
 			"rate_limit" => Some(Self::RateLimit),
 			"auth" => Some(Self::Auth),
 			"model_access" => Some(Self::ModelAccess),
+			"guard" => Some(Self::Guard),
 			"internal" => Some(Self::Internal),
 			_ => None,
 		}

@@ -1,6 +1,10 @@
 use super::events::record;
-use super::{GuardAction, GuardBilling, GuardRule, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, guard_prompt};
+use super::{
+	GuardAction, GuardBilling, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
+	guard_prompt,
+};
 use crate::types::JobState;
+use crate::types::conversation::message_texts;
 use async_trait::async_trait;
 use omniference::adapter::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
@@ -9,6 +13,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+/// The rules that checked something on a request, with what each found.
+type Checked = (Vec<GuardRule>, Vec<GuardRuleResult>);
 
 /// Requests that are never checked: the checks themselves and chat titles.
 const UNCHECKED_REQUEST_TYPES: [&str; 3] = ["guard", "guard_test", "title"];
@@ -37,27 +44,47 @@ impl GuardMiddleware {
 		} else {
 			GuardSource::WebChat
 		};
-		let Some(prompt) = guard_prompt(&request.messages, source) else {
-			return Ok(None);
-		};
 		let subject = subject_of(&request.metadata);
-		let pool = &self.state.db;
-		let rules = GuardRule::active_for(pool, &subject, source, GuardStage::Input).await?;
-		if rules.is_empty() {
-			return Ok(None);
-		}
-		let billing = GuardBilling {
-			subject: &subject,
-			request_type: "guard",
-			event_id: None,
+		let checked = match source {
+			GuardSource::WebChat => self.check_web_chat(request, &subject).await?,
+			GuardSource::Gateway => self.check_gateway(request, &subject).await?,
 		};
-		let results = evaluate(&self.state, &rules, &prompt, &billing).await;
-		if let Err(error) = record(pool, &rules, &results, &subject, &request.metadata).await {
+		let Some((rules, results)) = checked else {
+			return Ok(None);
+		};
+		if let Err(error) = record(&self.state.db, &rules, &results, &subject, &request.metadata).await {
 			tracing::error!(%error, "failed to record guard events");
 		}
 		Ok(decide(&results, false)
 			.filter(|index| matches!(results[*index].action, Some(GuardAction::Block { .. })))
 			.map(|index| blocked(block_message(&rules[index], &results[index]))))
+	}
+
+	/// The new user message, checked by every rule.
+	async fn check_web_chat(&self, request: &ChatRequestIR, subject: &GuardSubject) -> anyhow::Result<Option<Checked>> {
+		let Some(prompt) = guard_prompt(&request.messages) else {
+			return Ok(None);
+		};
+		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::WebChat, GuardStage::Input).await?;
+		if rules.is_empty() {
+			return Ok(None);
+		}
+		let results = evaluate(&self.state, &rules, &prompt, &billing(subject)).await;
+		Ok(Some((rules, results)))
+	}
+
+	/// Every message the key's earlier requests did not already pass.
+	async fn check_gateway(&self, request: &ChatRequestIR, subject: &GuardSubject) -> anyhow::Result<Option<Checked>> {
+		let units = message_texts(&request.messages);
+		if units.is_empty() {
+			return Ok(None);
+		}
+		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::Gateway, GuardStage::Input).await?;
+		if rules.is_empty() {
+			return Ok(None);
+		}
+		let results = evaluate_gateway(&self.state, &rules, &units, &billing(subject), subject.api_key_id).await;
+		Ok(Some(rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip()))
 	}
 }
 
@@ -71,6 +98,15 @@ pub fn subject_of(metadata: &BTreeMap<String, String>) -> GuardSubject {
 		api_key_id: uuid("oxide_api_key_id"),
 		model_id: uuid("oxide_model_id"),
 		preset_id: uuid(crate::types::presets::PRESET_METADATA_KEY),
+	}
+}
+
+/// Live checks are billed to the request's subject as `guard`.
+const fn billing(subject: &GuardSubject) -> GuardBilling<'_> {
+	GuardBilling {
+		subject,
+		request_type: "guard",
+		event_id: None,
 	}
 }
 

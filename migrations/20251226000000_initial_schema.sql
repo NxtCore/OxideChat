@@ -3490,6 +3490,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.logs.category_rate_limit', 'Rate limited'),
     ('en', 'developer.logs.category_auth', 'Authentication'),
     ('en', 'developer.logs.category_model_access', 'Model access'),
+    ('en', 'developer.logs.category_guard', 'Blocked by a guardrail'),
     ('en', 'developer.logs.copy_request_id', 'Copy request ID'),
     ('en', 'developer.logs.request_id_copied', 'Request ID copied'),
     ('en', 'developer.logs.request_id_copy_error', 'Could not copy the request ID'),
@@ -3505,6 +3506,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.logs.category_rate_limit', 'Ratenbegrenzt'),
     ('de', 'developer.logs.category_auth', 'Authentifizierung'),
     ('de', 'developer.logs.category_model_access', 'Modellzugriff'),
+    ('de', 'developer.logs.category_guard', 'Von einer Guardrail blockiert'),
     ('de', 'developer.logs.copy_request_id', 'Anfrage-ID kopieren'),
     ('de', 'developer.logs.request_id_copied', 'Anfrage-ID kopiert'),
     ('de', 'developer.logs.request_id_copy_error', 'Anfrage-ID konnte nicht kopiert werden'),
@@ -6155,6 +6157,23 @@ CREATE TABLE IF NOT EXISTS guard_events (
 );
 CREATE INDEX IF NOT EXISTS idx_guard_events_created_at ON guard_events(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_guard_events_rule ON guard_events(rule_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_guard_events_request ON guard_events(request_id) WHERE request_id IS NOT NULL;
+
+-- What a rule found on a gateway message (a pass) or a bundle of messages (a match), so a client resending its
+-- conversation is not checked again: a hash of the text, never the text. Reused per key until it expires.
+CREATE TABLE IF NOT EXISTS guard_verdicts (
+    api_key_id UUID NOT NULL REFERENCES gateway_api_keys(id) ON DELETE CASCADE,
+    rule_id UUID NOT NULL REFERENCES guard_rules(id) ON DELETE CASCADE,
+    rule_version INTEGER NOT NULL,
+    hash BYTEA NOT NULL CHECK (octet_length(hash) = 32),
+    matched BOOLEAN NOT NULL,
+    score DOUBLE PRECISION,
+    label TEXT,
+    reason TEXT,
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (api_key_id, rule_id, rule_version, hash)
+);
+CREATE INDEX IF NOT EXISTS idx_guard_verdicts_expires ON guard_verdicts(expires_at);
 
 INSERT INTO permissions (name, description) VALUES
     ('admin.guard.view', 'View guardrail rules'),

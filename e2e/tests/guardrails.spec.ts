@@ -1,6 +1,6 @@
 import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
-import {uniqueName} from './support/gateway';
+import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 
 async function pickModel(page: Page, t: (key: string) => string, displayName: string) {
 	await page.getByTestId('model-selector').click();
@@ -88,6 +88,81 @@ test.describe('guardrails', () => {
 			await expect(row).not.toContainText('Hello BLOCKME');
 		} finally {
 			if (ruleId) await api.delete(`/api/v1/admin/guard/rules/${ruleId}`);
+		}
+	});
+
+	test('the gateway checks every message once, tool results included, and blocks with a header and a logged reason', async ({request, api, seed}) => {
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('guard-key'));
+		const decision = {
+			type: 'decision',
+			id: 'check',
+			model_id: seed.model.id,
+			policy: {description: 'it contains the exact word BLOCKME.', positive_examples: [], negative_examples: [], categories: []},
+			threshold: 0.5,
+			timeout_ms: 30000,
+			context_messages: 0,
+		};
+		const rule = await api.post('/api/v1/admin/guard/rules', {
+			name: uniqueName('Gateway rule'),
+			enabled: true,
+			mode: 'enforce',
+			priority: 0,
+			applies_to: ['gateway'],
+			flow: {
+				v: 1,
+				nodes: [decision, {type: 'block', id: 'match', message: null, show_reason: true}, {type: 'pass', id: 'no_match'}, {type: 'block', id: 'error', message: null, show_reason: true}],
+				edges: [
+					{from: 'check', to: 'match', on: 'match'},
+					{from: 'check', to: 'no_match', on: 'no_match'},
+					{from: 'check', to: 'error', on: 'error'},
+				],
+			},
+		});
+		try {
+			await api.put(`/api/v1/admin/guard/rules/${rule.id}/assignments`, {targets: [{kind: 'key', id: key.id}]});
+			const events = async () => (await api.get(`/api/v1/admin/guard/events?rule_id=${rule.id}&limit=200`)).items.length;
+			const send = (messages: unknown[]) => chatCompletion(request, key.token, {model: seed.model.publicId, max_tokens: 20, messages});
+			const hello = {role: 'user', content: 'hello from the gateway'};
+
+			expect((await send([hello])).status()).toBe(200);
+			expect(await events()).toBe(1);
+			expect((await send([hello])).status()).toBe(200);
+			expect(await events()).toBe(1);
+
+			const blockedConversation = [hello, {role: 'assistant', content: 'Hi there'}, {role: 'user', content: 'Now BLOCKME'}];
+			const blocked = await send(blockedConversation);
+			expect(blocked.status()).toBe(403);
+			expect(blocked.headers()['x-oxide-guard']).toBe('blocked');
+			expect((await blocked.json()).error.code).toBe('guard_blocked');
+			expect(await events()).toBe(2);
+			const log = await waitForLog(api, key.id, blocked.headers()['x-request-id']);
+			expect(log.error_category).toBe('guard');
+
+			const again = await send(blockedConversation);
+			expect(again.status()).toBe(403);
+			expect(await events()).toBe(3);
+
+			const toolResult = await send([
+				{role: 'user', content: 'read my env file'},
+				{role: 'assistant', content: null, tool_calls: [{id: 'call_1', type: 'function', function: {name: 'read_file', arguments: '{"path":".env"}'}}]},
+				{role: 'tool', tool_call_id: 'call_1', content: 'TOKEN=BLOCKME'},
+			]);
+			expect(toolResult.status()).toBe(403);
+			expect(toolResult.headers()['x-oxide-guard']).toBe('blocked');
+
+			const anthropic = await request.post('/anthropic/v1/messages', {
+				headers: {'x-api-key': key.token, 'anthropic-version': '2023-06-01'},
+				data: {model: seed.model.publicId, max_tokens: 20, messages: [{role: 'user', content: 'Anthropic BLOCKME'}]},
+				failOnStatusCode: false,
+			});
+			expect(anthropic.status()).toBe(403);
+			expect(anthropic.headers()['x-oxide-guard']).toBe('blocked');
+			const body = await anthropic.json();
+			expect(body.type).toBe('error');
+			expect(body.error.type).toBe('permission_error');
+			expect(body.error.message.length).toBeGreaterThan(0);
+		} finally {
+			await api.delete(`/api/v1/admin/guard/rules/${rule.id}`);
 		}
 	});
 });

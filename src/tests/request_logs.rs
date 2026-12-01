@@ -288,13 +288,14 @@ mod categories {
 	use sqlx::PgPool;
 	use uuid::Uuid;
 
-	const ALL: [RequestLogErrorCategory; 7] = [
+	const ALL: [RequestLogErrorCategory; 8] = [
 		RequestLogErrorCategory::Upstream,
 		RequestLogErrorCategory::Interrupted,
 		RequestLogErrorCategory::Budget,
 		RequestLogErrorCategory::RateLimit,
 		RequestLogErrorCategory::Auth,
 		RequestLogErrorCategory::ModelAccess,
+		RequestLogErrorCategory::Guard,
 		RequestLogErrorCategory::Internal,
 	];
 

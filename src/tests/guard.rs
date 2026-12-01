@@ -4,6 +4,7 @@ mod tests {
 	use crate::tests::gateway::support::{TestResult, create_key, create_provider_model, create_team};
 	use crate::tests::support::create_user;
 	use crate::types::guard::test_support::{combine_for, result, scored};
+	use crate::types::conversation;
 	use crate::types::*;
 	use omniference::types::{ContentPart, DecisionAnswerKind, DecisionProbability, Message, Role};
 	use sqlx::PgPool;
@@ -257,7 +258,7 @@ mod tests {
 
 		#[test]
 		fn web_chat_checks_the_new_user_message_with_the_conversation_as_context() -> TestResult {
-			let prompt = guard_prompt(&conversation(), GuardSource::WebChat).ok_or("no prompt")?;
+			let prompt = guard_prompt(&conversation()).ok_or("no prompt")?;
 			assert_eq!(prompt.text, "new");
 			assert_eq!(prompt.context, ["User: old", "Assistant: answer"]);
 			assert_eq!(prompt.context(1), "Assistant: answer");
@@ -265,23 +266,14 @@ mod tests {
 			assert_eq!(prompt.context(0), "");
 
 			let long: Vec<Message> = (0..30).map(|index| text(Role::User, &index.to_string())).collect();
-			assert_eq!(guard_prompt(&long, GuardSource::WebChat).ok_or("no prompt")?.context.len(), 10);
+			assert_eq!(guard_prompt(&long).ok_or("no prompt")?.context.len(), 10);
 			Ok(())
 		}
 
 		#[test]
-		fn tool_steps_are_not_checked_again() {
+		fn web_chat_tool_steps_are_not_checked_again() {
 			let messages = [text(Role::User, "question"), text(Role::Tool, "tool result")];
-			assert_eq!(guard_prompt(&messages, GuardSource::WebChat), None);
-			assert_eq!(guard_prompt(&messages, GuardSource::Gateway), None);
-		}
-
-		#[test]
-		fn gateway_checks_all_system_and_user_text() -> TestResult {
-			let prompt = guard_prompt(&conversation(), GuardSource::Gateway).ok_or("no prompt")?;
-			assert_eq!(prompt.text, "sys\n\nold\n\nnew");
-			assert!(prompt.context.is_empty());
-			Ok(())
+			assert_eq!(guard_prompt(&messages), None);
 		}
 
 		#[test]
@@ -291,6 +283,79 @@ mod tests {
 			assert_eq!(newest_part("old new", 3), "new");
 			assert_eq!(newest_part("short", 10), "short");
 			assert_eq!(newest_part("äöü", 3), "ü");
+		}
+	}
+
+	mod gateway {
+		use super::*;
+
+		fn units(texts: &[&str]) -> Vec<String> {
+			texts.iter().map(ToString::to_string).collect()
+		}
+
+		#[test]
+		fn messages_are_bundled_in_order_up_to_the_limit() {
+			let texts = units(&["aaaa", "bbbb", "cccc", &"x".repeat(20), "dd"]);
+			assert_eq!(bundle(&texts, &[0, 1, 2, 3, 4], 12), vec![vec![0, 1], vec![2], vec![3], vec![4]]);
+			assert_eq!(bundle(&texts, &[0, 2, 4], 100), vec![vec![0, 2, 4]]);
+			assert!(bundle(&texts, &[], 100).is_empty());
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn verdicts_are_stored_per_key_and_rule_version_until_they_expire(pool: PgPool) -> TestResult {
+			let admin = create_user(&pool).await?;
+			let team = create_team(&pool, admin, "Verdict Team", true).await?;
+			let (key, _) = create_key(&pool, admin, team, serde_json::json!(["inference:write"])).await?;
+			let (other_key, _) = create_key(&pool, admin, team, serde_json::json!(["inference:write"])).await?;
+			let (_, model) = create_provider_model(&pool, "Verdict Provider", "check").await?;
+			let rule = GuardRule::create(&pool, &admin, &input(model, GuardMode::Enforce, block())).await?;
+			let hash = conversation::message_hash(&units(&["User: hi"]), 0, 0).to_vec();
+			let verdict = GuardVerdict {
+				rule_id: rule.id,
+				rule_version: rule.version,
+				hash: hash.clone(),
+				matched: true,
+				score: Some(0.9),
+				label: Some("credentials".to_string()),
+				reason: Some("it holds a key".to_string()),
+			};
+			GuardVerdict::store(&pool, &key, std::slice::from_ref(&verdict)).await?;
+			GuardVerdict::store(&pool, &key, &[GuardVerdict { matched: false, ..verdict }]).await?;
+
+			let loaded = GuardVerdict::load(&pool, &key, &[rule.id], std::slice::from_ref(&hash)).await?;
+			assert_eq!(loaded.len(), 1);
+			assert!(!loaded[0].matched);
+			assert!(GuardVerdict::load(&pool, &other_key, &[rule.id], std::slice::from_ref(&hash)).await?.is_empty());
+
+			sqlx::query("UPDATE guard_verdicts SET expires_at = NOW() - INTERVAL '1 second'").execute(&pool).await?;
+			assert!(GuardVerdict::load(&pool, &key, &[rule.id], &[hash]).await?.is_empty());
+			assert_eq!(GuardVerdict::prune(&pool).await?, 1);
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn a_request_counts_as_blocked_only_by_an_enforced_block(pool: PgPool) -> TestResult {
+			let admin = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Blocked Provider", "check").await?;
+			let rule = GuardRule::create(&pool, &admin, &input(model, GuardMode::Enforce, block())).await?;
+			let (blocked, monitored, passed) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+			for (request_id, action, mode) in [(blocked, "block", "enforce"), (monitored, "block", "monitor"), (passed, "none", "enforce")] {
+				sqlx::query(
+					"INSERT INTO guard_events (request_id, rule_id, rule_version, trigger_type, action, matched, mode, stage, latency_ms)
+					 VALUES ($1, $2, 1, 'classifier', $3, true, $4, 'input', 0)",
+				)
+				.bind(request_id)
+				.bind(rule.id)
+				.bind(action)
+				.bind(mode)
+				.execute(&pool)
+				.await?;
+			}
+			assert!(GuardEvent::blocked(&pool, &blocked).await?);
+			assert!(!GuardEvent::blocked(&pool, &monitored).await?);
+			assert!(!GuardEvent::blocked(&pool, &passed).await?);
+			assert!(!GuardEvent::blocked(&pool, &Uuid::new_v4()).await?);
+			Ok(())
 		}
 	}
 

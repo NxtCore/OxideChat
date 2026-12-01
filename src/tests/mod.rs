@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod chat_runner;
 pub mod chats;
 pub mod config;
+pub mod conversation;
 pub mod developer_keys;
 pub mod encryption;
 pub mod exchange_rates;

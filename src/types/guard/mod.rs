@@ -1,11 +1,12 @@
 //! Guardrails: rules that check prompts before they reach a model and block or only log them.
 //!
-//! [`GuardMiddleware`] runs every chat request (web chat and gateway) through [`evaluate`] and refuses blocked ones
-//! with `guard_blocked`; the admin test endpoint runs the same evaluation without acting on it.
+//! [`GuardMiddleware`] runs every chat request through [`evaluate`] (web chat) or [`evaluate_gateway`] (gateway) and
+//! refuses blocked ones with `guard_blocked`; the admin test endpoint runs the same evaluation without acting on it.
 
 mod classifier;
 mod evaluate;
 mod events;
+mod gateway;
 mod middleware;
 mod rule;
 mod testing;
@@ -19,9 +20,15 @@ pub use evaluate::*;
 #[cfg(test)]
 pub use events::GuardRuleListItem;
 pub use events::{GuardEvent, GuardEventQuery};
+#[cfg(test)]
+pub use gateway::bundle;
+pub use gateway::{GuardVerdict, evaluate_gateway};
 pub use middleware::GuardMiddleware;
 pub use rule::*;
 pub use testing::*;
+
+/// Response header that tells a gateway client a guard rule acted on its request (`blocked`).
+pub const GUARD_HEADER: &str = "x-oxide-guard";
 
 /// Metadata key that tags a check request with the event it is recorded under, so its cost can be joined to it.
 pub const GUARD_EVENT_METADATA_KEY: &str = "oxide_guard_event_id";

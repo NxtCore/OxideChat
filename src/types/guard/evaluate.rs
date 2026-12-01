@@ -1,19 +1,20 @@
 //! Runs a request's rules and decides what happens; the middleware and the test endpoint share it.
 
-use super::classifier::{Billing, Strategy, Verdict, classify};
-use super::{GuardAction, GuardCheck, GuardMode, GuardOnError, GuardRule, GuardSource};
+use super::classifier::{Billing, Classifier, Strategy, Verdict};
+use super::{GuardAction, GuardCheck, GuardMode, GuardOnError, GuardRule};
 use crate::i18n::I18n;
 use crate::types::JobState;
 use crate::types::flow::MAX_CONTEXT_MESSAGES;
 use futures_util::future::join_all;
-use omniference::types::{ContentPart, Message, Role};
+use crate::types::conversation::message_text;
+use omniference::types::{Message, Role};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// The only kind of check a rule runs so far; events store it.
-const TRIGGER_TYPE: &str = "classifier";
+pub(super) const TRIGGER_TYPE: &str = "classifier";
 
 /// What one rule found.
 #[derive(Debug, Clone, Serialize)]
@@ -57,53 +58,34 @@ impl GuardPrompt {
 	}
 }
 
-/// What a request's rules check. Web chat checks only the new user message, with the user and assistant messages
-/// before it as context; gateway clients resend the whole conversation, so all of its system and user text is
-/// checked. `None` when there is nothing new to check (a tool step) or no text.
+/// What a web chat request's rules check: the new user message, with the user and assistant messages before it as
+/// context. `None` when there is nothing new to check (a tool step) or no text. Gateway requests are checked
+/// message by message instead ([`super::evaluate_gateway`]).
 #[must_use]
-pub fn guard_prompt(messages: &[Message], source: GuardSource) -> Option<GuardPrompt> {
-	let text_of = |message: &Message| {
-		message
-			.parts
-			.iter()
-			.filter_map(|part| if let ContentPart::Text(text) = part { Some(text.as_str()) } else { None })
-			.collect::<Vec<_>>()
-			.join("\n")
-	};
+pub fn guard_prompt(messages: &[Message]) -> Option<GuardPrompt> {
 	let (last, earlier) = messages.split_last()?;
 	if last.role != Role::User {
 		return None;
 	}
-	let prompt = match source {
-		GuardSource::WebChat => GuardPrompt {
-			text: text_of(last),
-			context: earlier
-				.iter()
-				.rev()
-				.filter_map(|message| {
-					let role = match message.role {
-						Role::User => "User",
-						Role::Assistant => "Assistant",
-						_ => return None,
-					};
-					let text = text_of(message);
-					(!text.trim().is_empty()).then(|| format!("{role}: {text}"))
-				})
-				.take(usize::from(MAX_CONTEXT_MESSAGES))
-				.collect::<Vec<_>>()
-				.into_iter()
-				.rev()
-				.collect(),
-		},
-		GuardSource::Gateway => GuardPrompt {
-			text: messages
-				.iter()
-				.filter(|message| matches!(message.role, Role::User | Role::System | Role::Developer))
-				.map(text_of)
-				.collect::<Vec<_>>()
-				.join("\n\n"),
-			context: Vec::new(),
-		},
+	let prompt = GuardPrompt {
+		text: message_text(last),
+		context: earlier
+			.iter()
+			.rev()
+			.filter_map(|message| {
+				let role = match message.role {
+					Role::User => "User",
+					Role::Assistant => "Assistant",
+					_ => return None,
+				};
+				let text = message_text(message);
+				(!text.trim().is_empty()).then(|| format!("{role}: {text}"))
+			})
+			.take(usize::from(MAX_CONTEXT_MESSAGES))
+			.collect::<Vec<_>>()
+			.into_iter()
+			.rev()
+			.collect(),
 	};
 	Some(prompt).filter(|prompt| !prompt.text.trim().is_empty())
 }
@@ -127,7 +109,7 @@ async fn evaluate_rule(state: &JobState, rule: &GuardRule, prompt: &GuardPrompt,
 		return GuardRuleResult { event_id, ..invalid(rule) };
 	};
 	let timeout = Duration::from_millis(u64::try_from(check.timeout_ms).unwrap_or(3000));
-	let outcome = tokio::time::timeout(timeout, classify(state, billing, &check, prompt))
+	let outcome = tokio::time::timeout(timeout, async { Classifier::new(state, *billing, &check).await?.classify(prompt).await })
 		.await
 		.ok();
 	let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -138,7 +120,7 @@ async fn evaluate_rule(state: &JobState, rule: &GuardRule, prompt: &GuardPrompt,
 }
 
 /// A rule whose stored flow cannot be read: it counts as failed and blocks, so a broken rule is never silently off.
-fn invalid(rule: &GuardRule) -> GuardRuleResult {
+pub(super) fn invalid(rule: &GuardRule) -> GuardRuleResult {
 	GuardRuleResult {
 		rule_id: rule.id,
 		rule_name: rule.name.clone(),
@@ -159,7 +141,7 @@ fn invalid(rule: &GuardRule) -> GuardRuleResult {
 }
 
 /// One result for a rule from its check's answer; no answer means it timed out.
-fn combine(rule: &GuardRule, check: &GuardCheck<'_>, outcome: Option<CheckOutcome>, latency_ms: u64) -> GuardRuleResult {
+pub(super) fn combine(rule: &GuardRule, check: &GuardCheck<'_>, outcome: Option<CheckOutcome>, latency_ms: u64) -> GuardRuleResult {
 	let (verdict, error) = match outcome {
 		Some(Ok(verdict)) => (Some(verdict), None),
 		Some(Err(error)) => (None, Some(error)),

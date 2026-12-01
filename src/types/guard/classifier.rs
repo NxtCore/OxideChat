@@ -3,8 +3,9 @@
 
 use super::{GuardCheck, GuardError, GuardPrompt, GuardSubject};
 use crate::types::flow::DecisionPolicy;
-use crate::types::rag::{ModelKind, RagError, model_kind, model_ref, reserve};
-use crate::types::{JobState, TokenEstimate};
+use crate::types::rag::{ModelKind, RagError, model_kind, model_ref};
+use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate};
+use crate::types::models::Model;
 use futures_util::{StreamExt, stream};
 use omniference::types::{
 	ChatRequestIR, ContentPart, DecisionAnswerKind, DecisionInput, DecisionOption, DecisionPart, DecisionProtocol, DecisionQuestion, DecisionQuestionKind,
@@ -137,86 +138,81 @@ fn model_error(error: RagError) -> GuardError {
 	}
 }
 
-/// Asks the check's model whether `prompt` matches its policy, reserving its cost on the billed user's budget. The
-/// check's earlier messages come along as context, cut to a quarter of what the model reads at once; a prompt
-/// longer than the rest is checked in pieces, in parallel, and the highest score counts.
-///
-/// # Errors
-///
-/// A short, prompt-free description of what failed; one failed piece fails the whole check.
-pub async fn classify(state: &JobState, billing: &Billing<'_>, check: &GuardCheck<'_>, prompt: &GuardPrompt) -> Result<(Strategy, Verdict), String> {
-	let kind = model_kind(&state.db, &check.model_id).await.map_err(|error| error.to_string())?;
-	let strategy = strategy_of(kind.model_type).map_err(|error| error.to_string())?;
-	let instructions = instructions(check.policy, strategy);
-	let budget = piece_budget(kind.model.context_length, instructions.len());
-	let context = prompt.context(check.context_messages);
-	let context = newest_part(&context, budget / 4);
-	let pieces = split_prompt(&prompt.text, budget - context.len()).ok_or("the message is too long to check")?;
-	let check = PieceCheck {
-		state,
-		billing,
-		model: model_ref(&kind.model, &kind.provider).await.map_err(|error| error.to_string())?,
-		kind: &kind,
-		policy: check.policy,
-		instructions: &instructions,
-		context,
-		strategy,
-	};
-	let checks: Vec<_> = pieces.iter().map(|piece| check.run(piece)).collect();
-	let mut verdicts = stream::iter(checks).buffer_unordered(PARALLEL_PIECES);
-	let mut worst: Option<Verdict> = None;
-	while let Some(verdict) = verdicts.next().await {
-		let verdict = verdict?;
-		if worst.as_ref().is_none_or(|worst| verdict.score > worst.score) {
-			worst = Some(verdict);
-		}
-	}
-	worst.map(|verdict| (strategy, verdict)).ok_or_else(|| "the model gave no answer".to_string())
-}
-
-/// One check model and policy, asked about one piece of a prompt at a time.
-struct PieceCheck<'a> {
+/// A check model ready to judge prompts against one policy: its strategy, instructions and how much it reads at once.
+pub struct Classifier<'a> {
 	state: &'a JobState,
-	billing: &'a Billing<'a>,
-	kind: &'a ModelKind,
+	billing: Billing<'a>,
+	kind: ModelKind,
 	model: ModelRef,
 	policy: &'a DecisionPolicy,
-	instructions: &'a str,
-	context: &'a str,
+	instructions: String,
+	context_messages: usize,
 	strategy: Strategy,
+	budget: usize,
 }
 
-impl PieceCheck<'_> {
-	async fn run(&self, piece: &str) -> Result<Verdict, String> {
-		let piece = framed(self.context, piece);
+impl<'a> Classifier<'a> {
+	/// Loads the check's model, billed as `billing` says.
+	///
+	/// # Errors
+	///
+	/// A short description when the model is missing, disabled or of another type.
+	pub async fn new(state: &'a JobState, billing: Billing<'a>, check: &GuardCheck<'a>) -> Result<Self, String> {
+		let kind = model_kind(&state.db, &check.model_id).await.map_err(|error| error.to_string())?;
+		let strategy = strategy_of(kind.model_type).map_err(|error| error.to_string())?;
+		let instructions = instructions(check.policy, strategy);
+		let budget = piece_budget(kind.model.context_length, instructions.len());
+		let model = model_ref(&kind.model, &kind.provider).await.map_err(|error| error.to_string())?;
+		Ok(Self {
+			state,
+			billing,
+			kind,
+			model,
+			policy: check.policy,
+			instructions,
+			context_messages: check.context_messages,
+			strategy,
+			budget,
+		})
+	}
+
+	/// How many bytes of messages one check request judges next to the most context it takes.
+	#[must_use]
+	pub const fn bundle_bytes(&self) -> usize {
+		self.budget - self.budget / 4
+	}
+
+	/// Asks whether `prompt` matches the policy. The check's earlier messages come along as context, cut to a quarter
+	/// of what the model reads at once; a prompt longer than the rest is checked in pieces, in parallel, and the highest
+	/// score counts.
+	///
+	/// # Errors
+	///
+	/// A short, prompt-free description of what failed; one failed piece fails the whole check.
+	pub async fn classify(&self, prompt: &GuardPrompt) -> Result<(Strategy, Verdict), String> {
+		let context = prompt.context(self.context_messages);
+		let context = newest_part(&context, self.budget / 4);
+		let pieces = split_prompt(&prompt.text, self.budget - context.len()).ok_or("the message is too long to check")?;
+		let checks: Vec<_> = pieces.iter().map(|piece| self.run(context, piece)).collect();
+		let mut verdicts = stream::iter(checks).buffer_unordered(PARALLEL_PIECES);
+		let mut worst: Option<Verdict> = None;
+		while let Some(verdict) = verdicts.next().await {
+			let verdict = verdict?;
+			if worst.as_ref().is_none_or(|worst| verdict.score > worst.score) {
+				worst = Some(verdict);
+			}
+		}
+		worst.map(|verdict| (self.strategy, verdict)).ok_or_else(|| "the model gave no answer".to_string())
+	}
+
+	async fn run(&self, context: &str, piece: &str) -> Result<Verdict, String> {
+		let piece = framed(context, piece);
 		let estimate = TokenEstimate::text(
 			TokenEstimate::input_for_bytes((self.instructions.len() + piece.len()) as u64),
 			u64::from(VERDICT_OUTPUT_TOKENS),
 		);
-		let model = &self.kind.model;
-		let (admission, mut metadata) = match self.billing.subject.user_id {
-			Some(user_id) => {
-				let (admission, metadata) = reserve(self.state, &user_id, model, estimate, self.billing.request_type)
-					.await
-					.map_err(|error| error.to_string())?;
-				(Some(admission), metadata)
-			}
-			// shortcut: service-account keys have no user, so their checks are recorded but not reserved on a budget.
-			None => (
-				None,
-				BTreeMap::from([
-					("oxide_model_id".to_string(), model.id.to_string()),
-					("oxide_request_type".to_string(), self.billing.request_type.to_string()),
-				]),
-			),
-		};
-		if let Some(event_id) = self.billing.event_id {
-			metadata.insert(super::GUARD_EVENT_METADATA_KEY.to_string(), event_id.to_string());
-		}
-		if let Some(key_id) = self.billing.subject.api_key_id {
-			metadata.insert("oxide_api_key_id".to_string(), key_id.to_string());
-		}
-		let instructions = self.instructions.to_owned();
+		let (admission, metadata) = reserve(self.state, &self.billing, &self.kind.model, estimate).await?;
+		let instructions = self.instructions.clone();
 		let verdict = match self.strategy {
 			Strategy::Decision => decide(self.model.clone(), self.policy, instructions, &piece, metadata).await,
 			Strategy::StructuredOutput => chat(self.model.clone(), instructions, &piece, metadata).await,
@@ -224,6 +220,48 @@ impl PieceCheck<'_> {
 		drop(admission);
 		verdict
 	}
+}
+
+/// The budget a check is reserved on: the user's (with their key's when a key sent the request), or for a
+/// service-account key the key's and its team's pooled budgets.
+fn budget_subject(subject: &GuardSubject) -> Option<BudgetSubject> {
+	match (subject.user_id, subject.api_key_id, subject.team_id) {
+		(Some(user_id), Some(key_id), _) => Some(BudgetSubject::user_key(user_id, key_id)),
+		(Some(user_id), None, _) => Some(BudgetSubject::user(user_id)),
+		(None, Some(key_id), Some(team_id)) => Some(BudgetSubject::service_key(team_id, key_id)),
+		_ => None,
+	}
+}
+
+/// Reserves one check request's estimated cost and returns the metadata that records its usage.
+async fn reserve(state: &JobState, billing: &Billing<'_>, model: &Model, estimate: TokenEstimate) -> Result<(Option<BudgetAdmission>, BTreeMap<String, String>), String> {
+	let subject = billing.subject;
+	let admission = match budget_subject(subject) {
+		Some(budget) => Some(
+			state
+				.budget_ledger
+				.reserve_for_model(&state.db, budget, &model.id, estimate)
+				.await
+				.map_err(|error| match error {
+					BudgetError::Exceeded => "the budget is used up".to_string(),
+					error => error.to_string(),
+				})?,
+		),
+		None => None,
+	};
+	let mut metadata = BTreeMap::from([
+		("oxide_model_id".to_string(), model.id.to_string()),
+		("oxide_request_type".to_string(), billing.request_type.to_string()),
+	]);
+	let ids = [
+		("oxide_user_id", subject.user_id),
+		("oxide_api_key_id", subject.api_key_id),
+		("oxide_team_id", subject.team_id),
+		(super::GUARD_EVENT_METADATA_KEY, billing.event_id),
+		(BUDGET_RESERVATION_METADATA_KEY, admission.as_ref().and_then(|admission| admission.reservation.as_ref()).map(|reservation| reservation.id)),
+	];
+	metadata.extend(ids.into_iter().filter_map(|(key, id)| Some((key.to_string(), id?.to_string()))));
+	Ok((admission, metadata))
 }
 
 /// The check model's instructions; the prompt itself is sent apart from them as data.

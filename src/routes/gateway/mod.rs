@@ -1,5 +1,6 @@
 use crate::ai;
 use crate::i18n::I18n;
+use crate::types::guard::{GUARD_HEADER, GuardEvent};
 use crate::utils::gateway_limits::{self, limit_error_response};
 use crate::types::{
 	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayModel, GatewayModelAccessError, GatewayRequestScope, GatewayRoute,
@@ -114,9 +115,24 @@ where
 {
 	let metadata = request_metadata(&run, &inference);
 	let skin_context = SkinContext::with_service(ai::get().service().clone());
-	let response = handler(State(skin_context), Some(Extension(metadata)), body).await;
-	log_upstream_failure(&run.scope, &inference, response.status()).await;
+	let mut response = handler(State(skin_context), Some(Extension(metadata)), body).await;
+	let blocked = guard_blocked(&run.scope, response.status()).await;
+	if blocked {
+		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static("blocked"));
+	}
+	log_upstream_failure(&run.scope, &inference, response.status(), blocked).await;
 	inference.finish(response, &run.scope)
+}
+
+/// Whether a refusal came from a guard rule, which records its events before refusing.
+async fn guard_blocked(scope: &GatewayRequestScope<'_>, status: StatusCode) -> bool {
+	if status != StatusCode::FORBIDDEN {
+		return false;
+	}
+	GuardEvent::blocked(scope.db, &scope.log.request_id).await.unwrap_or_else(|error| {
+		tracing::error!(%error, "failed to look up guard events");
+		false
+	})
 }
 
 /// Runs an authorized `OpenAI` responses request.
@@ -142,15 +158,17 @@ pub async fn run_responses(request: OpenAIResponsesRequestPayload, inference: Ga
 	run_skin(inference, run, SkinAwareJson(raw_request), OpenAIResponsesSkin::handle_responses).await
 }
 
-/// Records every failed upstream response, including passed-through client errors, as a request log row.
-async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, inference: &GatewayInference, status: StatusCode) {
+/// Records every failed upstream response, including passed-through client errors and guard blocks, as a request log row.
+async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, inference: &GatewayInference, status: StatusCode, blocked: bool) {
 	if !status.is_client_error() && !status.is_server_error() {
 		return;
 	}
 	let context = scope.context;
-	tracing::error!(status = status.as_u16(), key_id = %context.key_id, team_id = %context.team_id, usage_type = scope.usage_type, "gateway inference request failed upstream");
+	if !blocked {
+		tracing::error!(status = status.as_u16(), key_id = %context.key_id, team_id = %context.team_id, usage_type = scope.usage_type, "gateway inference request failed upstream");
+	}
 	let failure = RequestLogFailure {
-		category: RequestLogErrorCategory::Upstream,
+		category: if blocked { RequestLogErrorCategory::Guard } else { RequestLogErrorCategory::Upstream },
 		status_code: Some(i32::from(status.as_u16())),
 	};
 	RequestLog::log_failure(scope.db, &scope.inference_trace(inference), failure).await;

@@ -1,7 +1,11 @@
 //! The test endpoint: the same evaluation as live requests, billed to the admin, without acting on the result.
 
-use super::{GuardBilling, GuardError, GuardRule, GuardRuleInput, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, guard_prompt};
+use super::{
+	GuardBilling, GuardError, GuardRule, GuardRuleInput, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
+	guard_prompt,
+};
 use crate::types::JobState;
+use crate::types::conversation::message_texts;
 use omniference::types::{ContentPart, Message, Role};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -129,34 +133,27 @@ impl GuardTestRequest {
 	pub async fn run(&self, state: &JobState, admin_id: &Uuid) -> Result<GuardTestResponse, GuardError> {
 		check_rate(&state.db, admin_id).await?;
 		let rules = self.rules(state).await?;
-		let Some(prompt) = guard_prompt(&self.messages(), self.source).filter(|_| !rules.is_empty()) else {
-			return Ok(GuardTestResponse {
-				outcome: GuardTestOutcome {
-					action: None,
-					rule_id: None,
-					rule_name: None,
-					message: None,
-				},
-				results: Vec::new(),
-				latency_ms: 0,
-			});
-		};
 		let billed = GuardSubject {
 			user_id: Some(*admin_id),
 			..GuardSubject::default()
 		};
+		let billing = GuardBilling {
+			subject: &billed,
+			request_type: "guard_test",
+			event_id: None,
+		};
+		let messages = self.messages();
 		let started = Instant::now();
-		let results = evaluate(
-			state,
-			&rules,
-			&prompt,
-			&GuardBilling {
-				subject: &billed,
-				request_type: "guard_test",
-				event_id: None,
+		let results = match self.source {
+			GuardSource::WebChat => match guard_prompt(&messages) {
+				Some(prompt) if !rules.is_empty() => evaluate(state, &rules, &prompt, &billing).await,
+				_ => Vec::new(),
 			},
-		)
-		.await;
+			GuardSource::Gateway => {
+				let units = message_texts(&messages);
+				evaluate_gateway(state, &rules, &units, &billing, None).await.into_iter().flatten().collect()
+			}
+		};
 		let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
 		let winner = decide(&results, self.include_monitor);
 		let outcome = GuardTestOutcome {

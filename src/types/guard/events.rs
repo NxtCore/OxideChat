@@ -9,7 +9,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
-const REASON_MAX_CHARS: usize = 300;
+pub(super) const REASON_MAX_CHARS: usize = 300;
 
 /// The first `max` characters of `text`.
 #[must_use]
@@ -187,6 +187,18 @@ pub struct GuardEvent {
 }
 
 impl GuardEvent {
+	/// Whether an enforced rule blocked the request with this ID.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the query fails.
+	pub async fn blocked(pool: &PgPool, request_id: &Uuid) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM guard_events WHERE request_id = $1 AND action = 'block' AND mode = 'enforce')")
+			.bind(request_id)
+			.fetch_one(pool)
+			.await
+	}
+
 	/// The newest events matching `query`, one page at a time.
 	///
 	/// # Errors

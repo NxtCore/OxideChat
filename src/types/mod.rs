@@ -32,6 +32,7 @@ pub mod base;
 pub mod budgets;
 pub mod catalog;
 pub mod chat;
+pub mod conversation;
 pub mod error;
 pub mod exchange_rates;
 pub mod files;
