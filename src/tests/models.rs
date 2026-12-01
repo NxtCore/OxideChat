@@ -131,6 +131,24 @@ mod tests {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn the_chat_picker_lists_only_chat_models(pool: PgPool) {
+		let user_id = create_user(&pool, "picker").await;
+		let chat_provider = create_provider(&pool, "Chat Provider", true).await;
+		let embed_provider = create_provider(&pool, "Embedding Provider", true).await;
+		create_model(&pool, chat_provider, "chat-model", "Chat Model", true).await;
+		let system_one = create_model(&pool, chat_provider, "system-one", "System One", true).await;
+		let embedding = create_model(&pool, embed_provider, "embed-model", "Embed Model", true).await;
+		for (id, capabilities) in [(system_one, json!(["SYSTEM_ONE", "DECISION"])), (embedding, json!(["EMBEDDINGS"]))] {
+			sqlx::query("UPDATE models SET capabilities = $2 WHERE id = $1").bind(id).bind(capabilities).execute(&pool).await.unwrap();
+		}
+
+		let models = Model::list_for_user(&pool, ModelViewer { user_id: &user_id }, &paged(1, 10), false, None, false, None).await.unwrap();
+		assert_eq!(models.items.iter().map(|model| model.model_id.as_str()).collect::<Vec<_>>(), vec!["chat-model"]);
+		let providers = Model::list_providers_for_user(&pool, ModelViewer { user_id: &user_id }).await.unwrap();
+		assert_eq!(providers.iter().map(|provider| provider.id).collect::<Vec<_>>(), vec![chat_provider]);
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn show_disabled_controls_model_and_provider_filtering(pool: PgPool) {
 		let user_id = create_user(&pool, "disabled").await;
 		let enabled_provider_id = create_provider(&pool, "Enabled Provider", true).await;
