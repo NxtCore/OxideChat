@@ -183,6 +183,15 @@
 			</div>
 
 			<div
+				v-if="isUser && message.blocked"
+				class="flex max-w-3xl items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+				data-testid="message-guard-blocked"
+			>
+				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" />
+				<p class="font-medium">{{ store.getTranslation('chat.guard_blocked_title') }}</p>
+			</div>
+
+			<div
 				v-else-if="message.guard_blocked"
 				class="flex max-w-3xl items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
 				data-testid="message-guard-blocked"

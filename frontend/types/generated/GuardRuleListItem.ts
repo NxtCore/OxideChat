@@ -13,8 +13,14 @@ export type GuardRuleListItem = { stats: GuardRuleStats,
 /**
  * Who the rule applies to.
  */
-targets: Array<AssignmentTarget>, id: string, name: string, description: string | null, enabled: boolean, mode: GuardMode, priority: number, flow: FlowGraph, applies_to: Array<GuardSource>, stage: GuardStage, 
+targets: Array<AssignmentTarget>, id: string, name: string, description: string | null, enabled: boolean, mode: GuardMode, priority: number, 
 /**
- * Bumped on every change, so an event names the rule as it was.
+ * A stored flow that cannot be read comes back as an empty one, so the rule counts as failed instead of failing
+ * every request it applies to.
+ */
+flow: FlowGraph, applies_to: Array<GuardSource>, stage: GuardStage, 
+/**
+ * Bumped on every change of its settings, so an event names the rule as it was; assignment changes are audited
+ * on their own and keep the version.
  */
 version: number, created_at: string, updated_at: string, };

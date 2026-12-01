@@ -14,4 +14,8 @@ mode: GuardMode, priority: number,
 /**
  * The check and what follows each of its outcomes, within [`GUARD_FLOW_LIMITS`].
  */
-flow: FlowGraph, applies_to: Array<GuardSource>, };
+flow: FlowGraph, applies_to: Array<GuardSource>, 
+/**
+ * The version the change was made on; an update is refused once the rule changed since.
+ */
+version?: number, };

@@ -155,6 +155,7 @@ pub struct Message {
 	pub parent_id: Option<Uuid>,
 	pub fork_index: i32,
 	pub arena_round_id: Option<Uuid>,
+	pub guard_blocked: bool,
 }
 
 pub struct StreamingUserMessageCreate<'a> {

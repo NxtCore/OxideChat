@@ -77,7 +77,7 @@
 							<span v-if="event.label" class="mt-1 inline-block rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{{ event.label }}</span>
 						</ShadTableCell>
 						<ShadTableCell>
-							<span class="rounded-full px-2 py-0.5 text-xs" :class="ACTION_CLASSES[event.action] ?? 'bg-muted text-muted-foreground'" data-testid="guard-event-action">{{ t(`action.${event.action}`) }}</span>
+							<span class="rounded-full px-2 py-0.5 text-xs" :class="wouldAct(event) ? 'bg-muted text-muted-foreground' : (ACTION_CLASSES[event.action] ?? 'bg-muted text-muted-foreground')" data-testid="guard-event-action">{{ t(wouldAct(event) ? `action_would.${event.action}` : `action.${event.action}`) }}</span>
 						</ShadTableCell>
 						<ShadTableCell class="max-w-72 text-xs text-muted-foreground">
 							<span v-if="event.error" class="text-destructive">{{ event.error }}</span>
@@ -143,7 +143,12 @@ async function saveRetention() {
 	}
 }
 
+const wouldAct = (event: GuardEvent) => event.mode === 'monitor' && event.action !== 'none';
+
+let requestCounter = 0;
+
 async function load(more: boolean) {
+	const request = ++requestCounter;
 	loading.value = true;
 	const last = more ? events.value.at(-1) : undefined;
 	const query = {
@@ -152,12 +157,13 @@ async function load(more: boolean) {
 	};
 	try {
 		const page = await useNuxtApp().$customFetch<Page<GuardEvent>>('/api/v1/admin/guard/events', {query});
+		if (request !== requestCounter) return;
 		events.value = more ? [...events.value, ...page.items] : page.items;
 		hasMore.value = page.has_more;
 	} catch (e: any) {
-		store.toast(t('load_error'), {type: 'error', description: errorMessage(e, '')});
+		if (request === requestCounter) store.toast(t('load_error'), {type: 'error', description: errorMessage(e, '')});
 	} finally {
-		loading.value = false;
+		if (request === requestCounter) loading.value = false;
 	}
 }
 

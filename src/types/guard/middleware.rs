@@ -21,8 +21,9 @@ use uuid::Uuid;
 /// The rules that checked something on a request, with what each found.
 type Checked = (Vec<GuardRule>, Vec<GuardRuleResult>);
 
-/// Requests that are never checked or rerouted: the checks themselves.
-const UNCHECKED_REQUEST_TYPES: [&str; 2] = ["guard", "guard_test"];
+/// Requests that are never checked or rerouted: the checks themselves, and document reading for knowledge uploads,
+/// whose text is no prompt.
+const UNCHECKED_REQUEST_TYPES: [&str; 3] = ["guard", "guard_test", "rag_ocr"];
 
 /// What the middleware does with a request.
 enum Outcome {
@@ -65,9 +66,10 @@ impl GuardMiddleware {
 			GuardSource::WebChat
 		};
 		let subject = subject_of(&request.metadata);
+		let billing = billing(&subject, chat_id);
 		let checked = match source {
-			GuardSource::WebChat => self.check_web_chat(request, &subject).await?,
-			GuardSource::Gateway => self.check_gateway(request, &subject).await?,
+			GuardSource::WebChat => self.check_web_chat(request, &subject, &billing).await?,
+			GuardSource::Gateway => self.check_gateway(request, &subject, &billing).await?,
 		};
 		let Some((rules, results)) = checked else {
 			return Ok(pin);
@@ -110,7 +112,7 @@ impl GuardMiddleware {
 	}
 
 	/// The new user message, checked by every rule.
-	async fn check_web_chat(&self, request: &ChatRequestIR, subject: &GuardSubject) -> anyhow::Result<Option<Checked>> {
+	async fn check_web_chat(&self, request: &ChatRequestIR, subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
 		let Some(prompt) = guard_prompt(&request.messages) else {
 			return Ok(None);
 		};
@@ -118,12 +120,12 @@ impl GuardMiddleware {
 		if rules.is_empty() {
 			return Ok(None);
 		}
-		let results = evaluate(&self.state, &rules, &prompt, &billing(subject)).await;
+		let results = evaluate(&self.state, &rules, &prompt, billing).await;
 		Ok(Some((rules, results)))
 	}
 
 	/// Every message the key's earlier requests did not already pass.
-	async fn check_gateway(&self, request: &ChatRequestIR, subject: &GuardSubject) -> anyhow::Result<Option<Checked>> {
+	async fn check_gateway(&self, request: &ChatRequestIR, subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
 		let units = message_texts(&request.messages);
 		if units.is_empty() {
 			return Ok(None);
@@ -132,7 +134,7 @@ impl GuardMiddleware {
 		if rules.is_empty() {
 			return Ok(None);
 		}
-		let results = evaluate_gateway(&self.state, &rules, &units, &billing(subject), subject.api_key_id).await;
+		let results = evaluate_gateway(&self.state, &rules, &units, billing, subject.api_key_id).await;
 		Ok(Some(rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip()))
 	}
 }
@@ -163,11 +165,12 @@ fn outcome(rules: &[GuardRule], results: &[GuardRuleResult], chat_id: Option<Uui
 }
 
 /// Live checks are billed to the request's subject as `guard`.
-const fn billing(subject: &GuardSubject) -> GuardBilling<'_> {
+const fn billing(subject: &GuardSubject, chat_id: Option<Uuid>) -> GuardBilling<'_> {
 	GuardBilling {
 		subject,
 		request_type: "guard",
 		event_id: None,
+		chat_id,
 	}
 }
 

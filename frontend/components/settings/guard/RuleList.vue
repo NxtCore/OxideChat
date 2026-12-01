@@ -113,10 +113,17 @@ function sentence(rule: GuardRuleListItem) {
 
 async function setEnabled(rule: GuardRuleListItem, enabled: boolean) {
 	try {
-		await guardStore.updateRule(rule.id, {...guardRuleToInput(rule), enabled});
+		const saved = await guardStore.updateRule(rule.id, {...guardRuleToInput(rule), enabled});
 		rule.enabled = enabled;
+		rule.version = saved.version;
 		store.toast(t(enabled ? 'enabled_toast' : 'disabled_toast'), {type: 'success'});
 	} catch (e: any) {
+		if (guardErrorReason(e) === 'conflict') {
+			store.toast(store.getTranslation('guard.error.conflict'), {type: 'error'});
+			guardStore.stale = true;
+			guardStore.ensureRules().catch(() => {});
+			return;
+		}
 		store.toast(t('save_error'), {type: 'error', description: errorMessage(e, '')});
 	}
 }

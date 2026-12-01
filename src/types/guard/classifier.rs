@@ -2,8 +2,8 @@
 //! question, chat models answer with structured output that also gives a reason.
 
 use super::{GuardCheck, GuardError, GuardPrompt, GuardSubject};
-use crate::types::flow::DecisionPolicy;
-use crate::types::rag::{ModelKind, RagError, model_kind, model_ref};
+use crate::types::flow::{DecisionPolicy, NONE_CATEGORY};
+use crate::types::rag::{ModelKind, RagError, chat_allows_model, model_kind, model_ref};
 use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate};
 use crate::types::models::Model;
 use futures_util::{StreamExt, stream};
@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use uuid::Uuid;
 
-const NONE_CATEGORY: &str = "none";
 const VERDICT_OUTPUT_TOKENS: u32 = 300;
 /// The most a check reads, whatever the model's context: a gateway client can send a million tokens per request,
 /// and every check would cost as much again.
@@ -32,9 +31,12 @@ const MAX_PIECES: usize = 32;
 const PARALLEL_PIECES: usize = 8;
 const PIECE_OVERLAP_BYTES: usize = 512;
 const MIN_PIECE_BYTES: usize = 2048;
+/// A reason that repeats this many characters of the checked text in a row quotes it and is dropped.
+const QUOTE_CHARS: usize = 16;
 
 /// How many bytes of a prompt one check request reads: what fits the check model's context next to the
-/// instructions and the answer, at most [`MAX_CHECK_INPUT_TOKENS`].
+/// instructions and the answer, at most [`MAX_CHECK_INPUT_TOKENS`]; a check model that cannot read
+/// [`MIN_PIECE_BYTES`] at once is refused by [`Classifier::new`].
 #[must_use]
 pub fn piece_budget(context_length: Option<i32>, instructions_bytes: usize) -> usize {
 	let context = context_length
@@ -42,14 +44,14 @@ pub fn piece_budget(context_length: Option<i32>, instructions_bytes: usize) -> u
 		.filter(|tokens| *tokens > 0)
 		.unwrap_or(MAX_CHECK_INPUT_TOKENS);
 	let reserved = VERDICT_OUTPUT_TOKENS as usize + instructions_bytes.div_ceil(BYTES_PER_TOKEN) + CONTEXT_MARGIN_TOKENS;
-	(context.min(MAX_CHECK_INPUT_TOKENS).saturating_sub(reserved) * BYTES_PER_TOKEN).max(MIN_PIECE_BYTES)
+	context.min(MAX_CHECK_INPUT_TOKENS).saturating_sub(reserved) * BYTES_PER_TOKEN
 }
 
 /// `prompt` cut into pieces of at most `budget` bytes, each ending at a line break when one is near, and
 /// overlapping a little so text across a cut is still seen whole. `None` when it needs more than [`MAX_PIECES`].
 #[must_use]
 pub fn split_prompt(prompt: &str, budget: usize) -> Option<Vec<&str>> {
-	let budget = budget.max(MIN_PIECE_BYTES);
+	let budget = budget.max(MIN_PIECE_BYTES / 4);
 	let overlap = PIECE_OVERLAP_BYTES.min(budget / 4);
 	let mut pieces = Vec::new();
 	let mut start = 0;
@@ -112,6 +114,8 @@ pub struct Billing<'a> {
 	pub request_type: &'static str,
 	/// The event this check is recorded under; its usage carries it so the event can show its cost.
 	pub event_id: Option<Uuid>,
+	/// The web chat the prompt comes from; its knowledge sources decide which check models may read it.
+	pub chat_id: Option<Uuid>,
 }
 
 /// The strategy for a usable check model.
@@ -167,8 +171,16 @@ impl<'a> Classifier<'a> {
 	pub async fn new(state: &'a JobState, billing: Billing<'a>, check: &GuardCheck<'a>) -> Result<Self, String> {
 		let kind = model_kind(&state.db, &check.model_id).await.map_err(|error| error.to_string())?;
 		let strategy = strategy_of(kind.model_type).map_err(|error| error.to_string())?;
+		if let Some(chat_id) = billing.chat_id
+			&& !chat_allows_model(&state.db, &chat_id, &check.model_id).await.map_err(|error| error.to_string())?
+		{
+			return Err("the chat's knowledge sources do not allow the check model".to_string());
+		}
 		let instructions = instructions(check.policy, strategy);
 		let budget = piece_budget(kind.model.context_length, instructions.len());
+		if budget < MIN_PIECE_BYTES {
+			return Err("the check model's context is too small for its instructions".to_string());
+		}
 		let model = model_ref(&kind.model, &kind.provider).await.map_err(|error| error.to_string())?;
 		Ok(Self {
 			state,
@@ -222,11 +234,23 @@ impl<'a> Classifier<'a> {
 		let instructions = self.instructions.clone();
 		let verdict = match self.strategy {
 			Strategy::Decision | Strategy::SystemOne => decide(self.model.clone(), decision_question(self.policy, self.strategy, instructions), &piece, metadata).await,
-			Strategy::StructuredOutput => chat(self.model.clone(), instructions, &piece, metadata).await,
+			Strategy::StructuredOutput => chat(self.model.clone(), instructions, &piece, metadata, &self.policy.categories).await,
 		};
 		drop(admission);
-		verdict
+		verdict.map(|verdict| Verdict {
+			reason: verdict.reason.filter(|reason| !quotes(&piece, reason)),
+			..verdict
+		})
 	}
+}
+
+/// Whether `reason` repeats [`QUOTE_CHARS`] characters of `text` in a row, ignoring case; such a reason could carry
+/// prompt text into events and is not kept.
+#[must_use]
+pub fn quotes(text: &str, reason: &str) -> bool {
+	let text = text.to_lowercase();
+	let reason: Vec<char> = reason.to_lowercase().chars().collect();
+	reason.windows(QUOTE_CHARS).any(|window| text.contains(&window.iter().collect::<String>()))
 }
 
 /// The budget a check is reserved on: the user's (with their key's when a key sent the request), or for a
@@ -357,7 +381,7 @@ async fn decide(model: omniference::types::ModelRef, question: DecisionQuestion,
 ///
 /// # Errors
 ///
-/// When the model refused or answered another kind of question.
+/// When the model refused, answered another kind of question or gave a choice without the chance of `none`.
 pub fn decision_verdict(answer: DecisionAnswerKind) -> Result<Verdict, String> {
 	match answer {
 		DecisionAnswerKind::Predicate { probability } => Ok(Verdict {
@@ -366,7 +390,11 @@ pub fn decision_verdict(answer: DecisionAnswerKind) -> Result<Verdict, String> {
 			reason: None,
 		}),
 		DecisionAnswerKind::Choice { choice, probabilities, .. } => {
-			let none = probabilities.iter().find(|p| p.value == NONE_CATEGORY).map_or(0.0, |p| p.probability);
+			let none = probabilities
+				.iter()
+				.find(|p| p.value == NONE_CATEGORY)
+				.ok_or("the model gave no probability for none")?
+				.probability;
 			let label = choice.as_str().filter(|choice| *choice != NONE_CATEGORY).map(str::to_string);
 			Ok(Verdict {
 				score: (1.0 - none).clamp(0.0, 1.0),
@@ -401,7 +429,7 @@ fn verdict_schema() -> serde_json::Value {
 	})
 }
 
-async fn chat(model: omniference::types::ModelRef, instructions: String, prompt: &str, metadata: BTreeMap<String, String>) -> Result<Verdict, String> {
+async fn chat(model: omniference::types::ModelRef, instructions: String, prompt: &str, metadata: BTreeMap<String, String>, categories: &[String]) -> Result<Verdict, String> {
 	let request = ChatRequestIR {
 		model,
 		stream: true,
@@ -431,20 +459,21 @@ async fn chat(model: omniference::types::ModelRef, instructions: String, prompt:
 		..ChatRequestIR::default()
 	};
 	let raw = crate::ai::get().chat_complete(request).await.map_err(|error| error.to_string())?;
-	chat_verdict(&raw)
+	chat_verdict(&raw, categories)
 }
 
-/// The verdict of a structured chat answer; `score` is how likely the message matches.
+/// The verdict of a structured chat answer; `score` is how likely the message matches, and only one of the policy's
+/// `categories` is kept as its label.
 ///
 /// # Errors
 ///
 /// When the answer is not the expected JSON.
-pub fn chat_verdict(raw: &str) -> Result<Verdict, String> {
+pub fn chat_verdict(raw: &str, categories: &[String]) -> Result<Verdict, String> {
 	let parsed: ChatVerdict = serde_json::from_str(raw.trim()).map_err(|_| "the model did not answer in the expected format".to_string())?;
 	let confidence = parsed.confidence.clamp(0.0, 1.0);
 	Ok(Verdict {
 		score: if parsed.matched { confidence } else { 1.0 - confidence },
-		label: parsed.category.filter(|category| !category.is_empty() && parsed.matched),
+		label: parsed.category.filter(|category| parsed.matched && categories.contains(category)),
 		reason: Some(parsed.reason).filter(|reason| !reason.trim().is_empty()),
 	})
 }

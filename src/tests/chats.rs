@@ -229,3 +229,39 @@ mod branch_workspace {
 		Ok(())
 	}
 }
+
+#[cfg(test)]
+mod guard_blocked_history {
+	use crate::tests::support::{TestResult, create_user};
+	use crate::types::chat::runner::history::get_omni_messages;
+	use crate::types::*;
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_blocked_user_message_stays_listed_but_leaves_the_history(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let chat = Chat::create(&pool, &user_id, None, Some("Guarded")).await?;
+		let mut ids = Vec::new();
+		for text in ["secret", "hello"] {
+			let id: Uuid = sqlx::query_scalar("INSERT INTO messages (chat_id, role, content) VALUES ($1, 'user', $2) RETURNING id")
+				.bind(chat.id)
+				.bind(text)
+				.fetch_one(&pool)
+				.await?;
+			ids.push(id);
+		}
+		let before = Message::active_prompt_bytes(&pool, &chat.id).await?.total;
+		Message::mark_guard_blocked(&pool, &ids[0]).await?;
+
+		let listed = Message::list_active_by_chat(&pool, &chat.id).await?;
+		assert_eq!(listed.len(), 2);
+		assert!(listed.iter().any(|m| m.guard_blocked && m.id == ids[0]));
+		assert!(ChatMessageResponse::from(listed[0].clone()).blocked);
+
+		let history = get_omni_messages(&pool, user_id, listed, (false, false)).await?;
+		assert_eq!(history.len(), 1);
+		assert!(Message::active_prompt_bytes(&pool, &chat.id).await?.total < before);
+		Ok(())
+	}
+}

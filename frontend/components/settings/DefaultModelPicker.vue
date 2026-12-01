@@ -26,16 +26,17 @@
 
 		<template v-if="matchingPresets.length > 0" #before-models>
 			<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('presets.picker.section') }}</p>
-			<div
+			<button
 				v-for="preset in matchingPresets"
 				:key="preset.id"
-				class="flex cursor-pointer items-center gap-3 border-b border-border/50 px-3 py-2 transition-colors hover:bg-accent/50"
+				type="button"
+				class="flex w-full cursor-pointer items-center gap-3 border-b border-border/50 px-3 py-2 text-left transition-colors hover:bg-accent/50"
 				data-testid="picker-preset"
 				@click="selectPreset(preset.id)"
 			>
 				<Wand2 class="h-5 w-5 shrink-0 text-primary" />
 				<span class="text-sm font-medium">{{ preset.name }}</span>
-			</div>
+			</button>
 			<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('presets.picker.models_section') }}</p>
 		</template>
 	</ModelPickerPopover>

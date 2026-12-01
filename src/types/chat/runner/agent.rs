@@ -246,6 +246,17 @@ impl AgentRun {
 		})
 	}
 
+	async fn block_user_message(&self, error: &omniference::adapter::InferenceError, user_message_id: Option<Uuid>) {
+		let (omniference::adapter::InferenceError::Forbidden { code, .. }, Some(id)) = (error, user_message_id) else {
+			return;
+		};
+		if code == "guard_blocked"
+			&& let Err(error) = Message::mark_guard_blocked(&self.state.db, &id).await
+		{
+			tracing::error!(%error, message_id = %id, "failed to mark a blocked message");
+		}
+	}
+
 	fn chat_failed(&self, error: &omniference::adapter::InferenceError) -> StreamData {
 		if let omniference::adapter::InferenceError::Forbidden { code, message } = error {
 			return error_event(code, message.clone());
@@ -629,6 +640,7 @@ pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: 
 		}
 
 		let engine = ai::get();
+		let user_message_id = turn.user_message.as_ref().map(|m| m.id);
 		let mut run = AgentRun::new(state, turn, start_time);
 
 		'agentic_loop: loop {
@@ -645,6 +657,7 @@ pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: 
 			let mut upstream = match engine.chat(request).await {
 				Ok(upstream) => upstream,
 				Err(error) => {
+					run.block_user_message(&error, user_message_id).await;
 					yield run.chat_failed(&error);
 					if let Some(done) = run.save_partial().await {
 						yield done;

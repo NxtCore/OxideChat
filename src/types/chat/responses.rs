@@ -109,6 +109,8 @@ pub struct ChatMessageResponse {
 	/// The model a guard rule sent this answer to instead of the chosen one.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub routed_model: Option<RoutedModel>,
+	/// A guard rule refused this user message; it is shown but never sent to a model.
+	pub blocked: bool,
 }
 
 /// The model a guard rule answered with, shown on the message.
@@ -141,6 +143,7 @@ impl From<Message> for ChatMessageResponse {
 			sibling_count: 1,
 			arena_round_id: m.arena_round_id,
 			routed_model: None,
+			blocked: m.guard_blocked,
 		}
 	}
 }

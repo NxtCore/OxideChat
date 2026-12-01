@@ -10,15 +10,22 @@ export const useGuardStore = defineStore('guard', {
 		rules: [] as GuardRuleListItem[],
 		loaded: false,
 		stale: false,
+		loadedAt: 0,
 	}),
 
 	actions: {
 		async ensureRules() {
-			if (this.loaded && !this.stale) return;
+			if (this.loaded && !this.stale && Date.now() - this.loadedAt < 60_000) return;
 			await inflight('guard-rules', async () => {
-				this.rules = await useNuxtApp().$customFetch<GuardRuleListItem[]>(rulesPath);
-				this.loaded = true;
 				this.stale = false;
+				try {
+					this.rules = await useNuxtApp().$customFetch<GuardRuleListItem[]>(rulesPath);
+					this.loaded = true;
+					this.loadedAt = Date.now();
+				} catch (e) {
+					this.stale = true;
+					throw e;
+				}
 			});
 		},
 

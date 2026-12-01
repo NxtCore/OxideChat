@@ -267,13 +267,13 @@ impl Message {
 			r#"
 			SELECT (
 				SELECT COALESCE(SUM(octet_length(content) + octet_length(COALESCE(content_parts::text, ''))), 0)
-				FROM messages WHERE chat_id = $1 AND is_active_fork = true
+				FROM messages WHERE chat_id = $1 AND is_active_fork = true AND NOT guard_blocked
 			)::bigint, (
 				SELECT COALESCE(SUM(octet_length(a.text)), 0)
 				FROM messages m
 				CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.content_parts) = 'array' THEN m.content_parts ELSE '[]'::jsonb END) AS part
 				JOIN files a ON a.id = (part->>'attachment_id')::uuid AND a.source = $2 AND a.user_id = (SELECT user_id FROM chats WHERE id = $1)
-				WHERE m.chat_id = $1 AND m.is_active_fork = true AND m.role = 'user' AND part->>'type' = 'file'
+				WHERE m.chat_id = $1 AND m.is_active_fork = true AND NOT m.guard_blocked AND m.role = 'user' AND part->>'type' = 'file'
 			)::bigint
 			"#,
 		)
@@ -286,6 +286,15 @@ impl Message {
 			total: u64::try_from(messages).unwrap_or(0).saturating_add(attached),
 			attached,
 		})
+	}
+
+	/// Marks a user message a guard rule refused, so it stays visible but leaves the history sent to models.
+	///
+	/// # Errors
+	/// Returns an error when the message cannot be updated.
+	pub async fn mark_guard_blocked(pool: &PgPool, id: &Uuid) -> Result<(), sqlx::Error> {
+		sqlx::query("UPDATE messages SET guard_blocked = TRUE WHERE id = $1").bind(id).execute(pool).await?;
+		Ok(())
 	}
 
 	pub async fn list_active_by_chat(pool: &PgPool, chat_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {

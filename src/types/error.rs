@@ -116,6 +116,7 @@ impl AppError {
 			Self::File(FileError::Busy | FileError::QuotaExceeded | FileError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::File(_) => ErrorCode::ValidationFailed,
 			Self::Guard(GuardError::NotFound) => ErrorCode::NotFound,
+			Self::Guard(GuardError::Conflict) => ErrorCode::GuardRuleChanged,
 			Self::Guard(GuardError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::Guard(GuardError::Database(_)) => ErrorCode::InternalError,
 			Self::Guard(_) => ErrorCode::ValidationFailed,
@@ -153,7 +154,7 @@ impl IntoResponse for AppError {
 			Self::Rag(error) if matches!(code, ErrorCode::ValidationFailed | ErrorCode::TooManyRequests) => {
 				ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build()
 			}
-			Self::Guard(error) if code == ErrorCode::ValidationFailed => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
+			Self::Guard(error) if error.has_reason() => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
 			Self::File(error) if code != ErrorCode::InternalError => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
 			_ => ErrorBuilder::new(code).build(),
 		}

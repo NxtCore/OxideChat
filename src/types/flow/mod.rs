@@ -32,6 +32,9 @@ pub struct DecisionPolicy {
 	pub categories: Vec<String>,
 }
 
+/// The answer a decision with categories gives when none matched; no category may take its name.
+pub const NONE_CATEGORY: &str = "none";
+
 /// The most earlier messages a decision reads as context.
 pub const MAX_CONTEXT_MESSAGES: u8 = 10;
 
@@ -251,7 +254,7 @@ impl FlowNode {
 		if !(100..=30_000).contains(timeout_ms) {
 			return Err(FlowError::TimeoutRange);
 		}
-		if policy.description.trim().is_empty() {
+		if policy.description.trim().is_empty() || policy.categories.iter().any(|category| category.trim().eq_ignore_ascii_case(NONE_CATEGORY)) {
 			return Err(FlowError::InvalidPolicy);
 		}
 		if *context_messages > MAX_CONTEXT_MESSAGES {

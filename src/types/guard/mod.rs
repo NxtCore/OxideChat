@@ -8,28 +8,31 @@ mod evaluate;
 mod events;
 mod gateway;
 mod middleware;
+mod patch;
+mod repository;
+mod requests;
 mod reroute;
+mod responses;
+mod rows;
 mod rule;
 mod settings;
 mod testing;
 
 pub use classifier::Billing as GuardBilling;
 #[cfg(test)]
-pub use classifier::{Strategy, chat_verdict, decision_question, decision_verdict, framed, instructions, newest_part, piece_budget, split_prompt, strategy_of};
+pub use classifier::{Strategy, chat_verdict, decision_question, decision_verdict, framed, instructions, newest_part, piece_budget, quotes, split_prompt, strategy_of};
 #[cfg(test)]
 pub use evaluate::test_support;
 pub use evaluate::*;
-#[cfg(test)]
-pub use events::GuardRuleListItem;
-pub use events::{GuardEvent, GuardEventQuery};
 #[cfg(test)]
 pub use gateway::bundle;
 pub use gateway::{GuardVerdict, evaluate_gateway};
 pub use middleware::GuardMiddleware;
 pub use reroute::ROUTED_FROM_METADATA_KEY;
+pub use requests::*;
+pub use responses::*;
 pub use rule::*;
 pub use settings::*;
-pub use testing::*;
 
 /// Response header that tells a gateway client a guard rule acted on its request (`blocked`).
 pub const GUARD_HEADER: &str = "x-oxide-guard";
@@ -50,6 +53,8 @@ pub enum GuardError {
 	ModelUnavailable,
 	#[error("not found")]
 	NotFound,
+	#[error("the rule changed since it was loaded")]
+	Conflict,
 	#[error("too many test checks")]
 	RateLimited,
 	#[error("events must be kept between 1 and 3650 days")]
@@ -61,6 +66,12 @@ pub enum GuardError {
 }
 
 impl GuardError {
+	/// Whether the error response carries `reason()` for the client to translate.
+	#[must_use]
+	pub const fn has_reason(&self) -> bool {
+		!matches!(self, Self::NotFound | Self::RateLimited | Self::Database(_))
+	}
+
 	#[must_use]
 	pub const fn reason(&self) -> &'static str {
 		match self {
@@ -69,6 +80,7 @@ impl GuardError {
 			Self::InvalidSource => "invalid_source",
 			Self::ModelUnavailable => "model_unavailable",
 			Self::NotFound => "not_found",
+			Self::Conflict => "conflict",
 			Self::RateLimited => "rate_limited",
 			Self::RetentionRange => "retention_range",
 			Self::RouteModelUnavailable => "route_model_unavailable",

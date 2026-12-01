@@ -19,9 +19,14 @@ export function sensitivityOf(threshold: number): GuardSensitivity | null {
 	return (Object.entries(GUARD_SENSITIVITY).find(([, value]) => Math.abs(value - threshold) < 1e-9)?.[0] as GuardSensitivity) ?? null;
 }
 
+/** The reason the server gave for refusing a rule change, if any. */
+export function guardErrorReason(error: any): string | undefined {
+	return error?.data?.errors?.[0]?.details?.reason ?? error?.data?.details?.reason;
+}
+
 /** The translated reason a rule could not be saved or tested, else the server's message. */
 export function guardErrorMessage(error: any, fallback: string): string {
-	const reason = error?.data?.errors?.[0]?.details?.reason ?? error?.data?.details?.reason;
+	const reason = guardErrorReason(error);
 	return reason ? useMainStore().getTranslation(`guard.error.${reason}`) : errorMessage(error, fallback);
 }
 
@@ -34,15 +39,34 @@ export function guardCheck(rule: {flow: FlowGraph}): GuardDecisionNode {
 
 /** The step that follows the check's outcome `on`. */
 export function guardNode(rule: {flow: FlowGraph}, on: FlowOutcome): FlowNode | undefined {
-	return flowNext(rule.flow, guardCheck(rule).id, on);
+	const check = guardCheck(rule);
+	return check ? flowNext(rule.flow, check.id, on) : undefined;
 }
 
 /** Swaps the step that follows the check's outcome `on` for another kind, keeping its place in the flow; a reroute step
  * sends requests to `modelId`. */
 export function setGuardNode(rule: {flow: FlowGraph}, on: FlowOutcome, kind: 'block' | 'log' | 'pass' | 'route', modelId = '') {
-	const id = guardNode(rule, on)?.id ?? on;
+	const check = guardCheck(rule);
+	const current = guardNode(rule, on);
+	if (!check) return;
+	if (current?.type === kind) {
+		if (current.type === 'route' && modelId) current.model_id = modelId;
+		return;
+	}
+	let id = current?.id ?? on;
+	const shared = !current || rule.flow.edges.filter(edge => edge.to === current.id).length > 1;
+	if (shared) {
+		for (let n = 2; rule.flow.nodes.some(node => node.id === id); n++) id = `${on}_${n}`;
+	}
 	const next: FlowNode =
 		kind === 'block' ? {type: 'block', id, message: null, show_reason: true} : kind === 'route' ? {type: 'route', id, model_id: modelId} : {type: kind, id};
+	if (shared) {
+		rule.flow.nodes.push(next);
+		const edge = rule.flow.edges.find(edge => edge.from === check.id && edge.on === on);
+		if (edge) edge.to = id;
+		else rule.flow.edges.push({from: check.id, to: id, on});
+		return;
+	}
 	rule.flow.nodes = rule.flow.nodes.map(node => (node.id === id ? next : node));
 }
 
@@ -95,6 +119,7 @@ export function guardRuleToInput(rule: GuardRule): GuardRuleInput {
 		priority: rule.priority,
 		flow: JSON.parse(JSON.stringify(rule.flow)),
 		applies_to: [...rule.applies_to],
+		version: rule.version,
 	};
 }
 

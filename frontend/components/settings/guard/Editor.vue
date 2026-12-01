@@ -530,9 +530,16 @@ onMounted(async () => {
 	try {
 		Object.assign(form, guardRuleToInput(await useNuxtApp().$customFetch<GuardRule>(`/api/v1/admin/guard/rules/${ruleId}`)));
 		settingsForm.markSaved();
-		await Promise.all([loadAssignments(assignmentPath), ...(canEdit.value ? [loadOptions(), loadPresets()] : [])]);
+		if (!guardCheck(form)) notFound.value = true;
 	} catch {
 		notFound.value = true;
+		loading.value = false;
+		return;
+	}
+	try {
+		await Promise.all([loadAssignments(assignmentPath), ...(canEdit.value ? [loadOptions(), loadPresets()] : [])]);
+	} catch (e: any) {
+		store.toast(store.getTranslation('guard.settings.load_error'), {type: 'error', description: errorMessage(e, '')});
 	} finally {
 		loading.value = false;
 	}

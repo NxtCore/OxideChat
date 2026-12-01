@@ -117,6 +117,8 @@ export interface ChatMessage {
 	arena_round_id?: string | null;
 	/** Set on the placeholder of a turn a guardrail refused: the message the user sees. */
 	guard_blocked?: string | null;
+	/** A guardrail refused this user message after it was stored. */
+	blocked?: boolean;
 	/** The model a guardrail sent this answer to instead of the chosen one. */
 	routed_model?: {id: string; name: string} | null;
 }

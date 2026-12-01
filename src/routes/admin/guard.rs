@@ -1,7 +1,7 @@
 use crate::config::Config;
 use crate::types::consts::{ADMIN_GUARD_EDIT, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW};
 use crate::types::{
-	AppError, AuthUser, GuardError, GuardEvent, GuardEventQuery, GuardRule, GuardRuleInput, GuardSettings, GuardTestRequest, JobState, ReplaceAssignmentsRequest, json_ok,
+	AppError, AuthUser, GuardError, GuardEvent, GuardEventQuery, GuardRule, GuardRuleInput, GuardSettings, GuardTestRequest, JobState, PageQuery, ReplaceAssignmentsRequest, json_ok,
 };
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
@@ -37,8 +37,7 @@ pub async fn create_rule(State(state): State<Arc<JobState>>, auth: AuthUser, Jso
 pub async fn update_rule(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>, Json(input): Json<GuardRuleInput>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_GUARD_EDIT).await?;
 	input.validate(&state.db).await?;
-	let rule = find(&state, &id).await?;
-	json_ok(rule.update(&state.db, &auth.id, &input).await?)
+	json_ok(GuardRule::update(&state.db, &id, &auth.id, &input).await?)
 }
 
 pub async fn delete_rule(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
@@ -76,9 +75,14 @@ pub async fn test_rules(State(state): State<Arc<JobState>>, auth: AuthUser, Json
 	json_ok(req.run(&state, &auth.id).await?)
 }
 
-pub async fn list_events(State(state): State<Arc<JobState>>, auth: AuthUser, Query(query): Query<GuardEventQuery>) -> Result<Response, AppError> {
+pub async fn list_events(
+	State(state): State<Arc<JobState>>,
+	auth: AuthUser,
+	Query(filter): Query<GuardEventQuery>,
+	Query(page): Query<PageQuery>,
+) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_GUARD_EVENTS_VIEW).await?;
-	json_ok(GuardEvent::list(&state.db, &query).await?)
+	json_ok(GuardEvent::list(&state.db, &filter, &page).await?)
 }
 
 pub async fn get_settings(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {

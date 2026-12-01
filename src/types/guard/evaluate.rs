@@ -152,7 +152,7 @@ pub(super) fn combine(rule: &GuardRule, check: &GuardCheck<'_>, outcome: Option<
 		Some(check.action.clone())
 	} else if error.is_some() {
 		match check.on_error {
-			GuardOnError::Block => Some(GuardAction::Block { message: None }),
+			GuardOnError::Block(ref message) => Some(GuardAction::Block { message: message.clone() }),
 			GuardOnError::Reroute(model_id) => Some(GuardAction::Reroute { model_id }),
 			GuardOnError::Allow => None,
 		}

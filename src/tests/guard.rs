@@ -74,6 +74,7 @@ mod tests {
 			priority: 0,
 			flow: flow(model_id, &action, true),
 			applies_to: vec![GuardSource::WebChat, GuardSource::Gateway],
+			version: None,
 		}
 	}
 
@@ -187,6 +188,21 @@ mod tests {
 		}
 
 		#[test]
+		fn a_failed_check_blocks_with_the_error_steps_message() {
+			let mut failing = rule(true);
+			if let Some(FlowNode::Block { message, .. }) = failing.flow.0.nodes.iter_mut().find(|node| node.id() == "error") {
+				*message = Some("Checks are down, try again later.".to_string());
+			}
+			let failed = combine_for(&failing, Some(Err("down".to_string())));
+			assert_eq!(
+				failed.action,
+				Some(GuardAction::Block {
+					message: Some("Checks are down, try again later.".to_string())
+				})
+			);
+		}
+
+		#[test]
 		fn a_timeout_is_an_error() {
 			let timed_out = combine_for(&rule(true), None);
 			assert_eq!(timed_out.error.as_deref(), Some("the check timed out"));
@@ -208,17 +224,21 @@ mod tests {
 
 		#[test]
 		fn structured_output_scores_how_likely_it_matches() -> TestResult {
-			let matched = chat_verdict(r#"{"matched": true, "category": "password", "confidence": 0.8, "reason": "A password."}"#)?;
+			let categories = ["password".to_string()];
+			let matched = chat_verdict(r#"{"matched": true, "category": "password", "confidence": 0.8, "reason": "A password."}"#, &categories)?;
 			assert!((matched.score - 0.8).abs() < 1e-9);
 			assert_eq!(matched.label.as_deref(), Some("password"));
 			assert_eq!(matched.reason.as_deref(), Some("A password."));
 
-			let clean = chat_verdict(r#"{"matched": false, "category": "password", "confidence": 0.9, "reason": ""}"#)?;
+			let clean = chat_verdict(r#"{"matched": false, "category": "password", "confidence": 0.9, "reason": ""}"#, &categories)?;
 			assert!((clean.score - 0.1).abs() < 1e-9);
 			assert_eq!(clean.label, None);
 			assert_eq!(clean.reason, None);
 
-			assert!(chat_verdict("not json").is_err());
+			assert!(chat_verdict("not json", &categories).is_err());
+
+			let made_up = chat_verdict(r#"{"matched": true, "category": "hunter2", "confidence": 0.8, "reason": "x"}"#, &categories)?;
+			assert_eq!(made_up.label, None);
 			Ok(())
 		}
 
@@ -242,7 +262,22 @@ mod tests {
 			assert!((verdict.score - 0.7).abs() < 1e-9);
 			assert_eq!(verdict.label.as_deref(), Some("secrets"));
 			assert!(decision_verdict(DecisionAnswerKind::Refusal).is_err());
+
+			let without_none = DecisionAnswerKind::Choice {
+				choice: "secrets".into(),
+				confidence: 0.7,
+				probabilities: Vec::new(),
+			};
+			assert!(decision_verdict(without_none).is_err(), "a choice without the chance of none is no verdict");
 			Ok(())
+		}
+
+		#[test]
+		fn reasons_that_quote_the_prompt_are_recognised() {
+			let prompt = "Please store my API key sk-live-1234567890abcdef for later";
+			assert!(quotes(prompt, "It contains SK-LIVE-1234567890ABCDEF, an API key."));
+			assert!(!quotes(prompt, "The message shares a secret key."));
+			assert!(!quotes(prompt, "short"));
 		}
 
 		#[test]
@@ -250,7 +285,7 @@ mod tests {
 			assert_eq!(piece_budget(Some(4000), 300), (4000 - 300 - 100 - 256) * 3);
 			assert_eq!(piece_budget(None, 0), piece_budget(Some(1_000_000), 0));
 			assert!(piece_budget(None, 0) <= 32_000 * 3);
-			assert_eq!(piece_budget(Some(100), 10_000), 2048);
+			assert_eq!(piece_budget(Some(100), 10_000), 0, "a context too small for the instructions leaves nothing to read");
 		}
 
 		#[test]
@@ -553,6 +588,10 @@ mod tests {
 				Some("invalid_policy")
 			);
 			assert_eq!(with(&|flow| check(flow, &|_, _, _, context| *context = 11)), Some("context_range"));
+			assert_eq!(
+				with(&|flow| check(flow, &|_, _, policy, _| policy.categories = vec!["secrets".to_string(), " None".to_string()])),
+				Some("invalid_policy")
+			);
 			assert_eq!(with(&|flow| check(flow, &|_, _, _, context| *context = 10)), None);
 		}
 
@@ -571,6 +610,14 @@ mod tests {
 			assert_eq!(with(&|flow| flow.edges[0].to = "no_match".to_string()), Some("invalid_flow"));
 			assert_eq!(with(&|flow| flow.edges[1].to = "match".to_string()), Some("invalid_flow"));
 			assert_eq!(with(&|flow| flow.edges.push(edge("check", FlowOutcome::Match))), Some("invalid_flow"));
+			assert_eq!(
+				with(&|flow| {
+					flow.nodes.retain(|node| node.id() != "error");
+					flow.edges[2].to = "match".to_string();
+				}),
+				Some("invalid_flow"),
+				"two outcomes cannot share a step"
+			);
 			assert_eq!(
 				with(&|flow| {
 					flow.nodes.push(flow.nodes[0].clone());
@@ -651,8 +698,13 @@ mod tests {
 				applies_to: vec![GuardSource::WebChat],
 				..input(model, GuardMode::Enforce, block())
 			};
-			let web_rule = everyone.update(&pool, &admin, &web_only).await?;
+			let web_rule = GuardRule::update(&pool, &everyone.id, &admin, &web_only).await?;
 			assert_eq!(web_rule.version, everyone.version + 1);
+			let stale = GuardRuleInput {
+				version: Some(everyone.version),
+				..input(model, GuardMode::Monitor, block())
+			};
+			assert!(matches!(GuardRule::update(&pool, &everyone.id, &admin, &stale).await, Err(GuardError::Conflict)));
 			let found = ids(GuardRule::active_for(&pool, &gateway, GuardSource::Gateway, GuardStage::Input).await?);
 			assert!(!found.contains(&everyone.id));
 
@@ -726,6 +778,30 @@ mod tests {
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
+		async fn a_disabled_rule_saves_without_a_usable_check_model(pool: PgPool) -> TestResult {
+			let missing_model = Uuid::new_v4();
+			let enabled = input(missing_model, GuardMode::Enforce, block());
+			assert!(matches!(enabled.validate(&pool).await, Err(GuardError::ModelUnavailable)));
+			let disabled = GuardRuleInput { enabled: false, ..enabled };
+			assert!(disabled.validate(&pool).await.is_ok());
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn a_stored_flow_that_cannot_be_read_fails_only_its_rule(pool: PgPool) -> TestResult {
+			let admin = create_user(&pool).await?;
+			let user = create_user(&pool).await?;
+			let broken = rule(&pool, admin, GuardMode::Monitor, Uuid::new_v4()).await?;
+			broken.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			sqlx::query("UPDATE guard_rules SET flow = '{\"v\": 1, \"nodes\": \"broken\"}' WHERE id = $1").bind(broken.id).execute(&pool).await?;
+			let subject = GuardSubject { user_id: Some(user), ..GuardSubject::default() };
+			let found = GuardRule::active_for(&pool, &subject, GuardSource::WebChat, GuardStage::Input).await?;
+			assert_eq!(found.len(), 1);
+			assert!(found[0].check().is_err());
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
 		async fn a_failing_block_rule_blocks_and_monitor_rules_only_record(pool: PgPool) -> TestResult {
 			Config::init(&pool).await?;
 			crate::i18n::I18n::init(&pool).await;
@@ -748,6 +824,7 @@ mod tests {
 			assert_eq!(body["error"]["code"], "guard_blocked");
 
 			assert!(send(&pool, user, "title", "my password is hunter2").await.is_ok());
+			assert!(send(&pool, user, "rag_ocr", "my password is hunter2").await.is_ok(), "document reading is no prompt");
 
 			let events: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT mode, action, error FROM guard_events WHERE user_id = $1 ORDER BY created_at")
 				.bind(user)
@@ -773,7 +850,7 @@ mod tests {
 			assert!(send(&pool, user, "chat", "first").await.is_ok());
 			assert!(send(&pool, user, "chat", "second").await.is_ok());
 
-			let all = GuardEvent::list(&pool, &GuardEventQuery::default()).await?;
+			let all = GuardEvent::list(&pool, &GuardEventQuery::default(), &PageQuery::default()).await?;
 			assert_eq!(all.items.len(), 2);
 			let billed = all.items[1].id;
 			sqlx::query("INSERT INTO usage_events (user_id, request_type, cost_total, guard_event_id) VALUES ($1, 'guard', 0.25, $2)")
@@ -788,6 +865,7 @@ mod tests {
 					limit: Some(1),
 					..GuardEventQuery::default()
 				},
+				&PageQuery::default(),
 			)
 			.await?;
 			assert!(first.has_more);
@@ -801,6 +879,7 @@ mod tests {
 					before_id: Some(last.id),
 					..GuardEventQuery::default()
 				},
+				&PageQuery::default(),
 			)
 			.await?;
 			assert!(!second.has_more);
@@ -813,12 +892,26 @@ mod tests {
 					&GuardEventQuery {
 						matched: Some(true),
 						..GuardEventQuery::default()
-					}
-				)
+					},
+				&PageQuery::default(),
+			)
 				.await?
 				.items
 				.is_empty()
 			);
+
+			let paged = GuardEvent::list(
+				&pool,
+				&GuardEventQuery::default(),
+				&PageQuery {
+					page: Some(2),
+					size: Some(1),
+				},
+			)
+			.await?;
+			assert!(!paged.has_more);
+			assert_eq!(paged.items.len(), 1);
+			assert_eq!(paged.items[0].id, billed);
 
 			let listed = GuardRule::list_with_stats(&pool).await?;
 			let item = listed.iter().find(|item| item.rule.id == watched.id).ok_or("rule missing")?;
