@@ -190,12 +190,12 @@ test.describe('guardrails', () => {
 	test('a reroute rule answers with a trusted model, keeps the chat there and marks gateway requests', async ({page, t, api, seed, request}) => {
 		const safeName = uniqueName('Safe model');
 		const {providerId, model: safe} = await createSyncedProvider(api, uniqueName('Trusted'));
-		await api.patch(`/api/v1/admin/models/${safe.id}`, {display_name: safeName});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('reroute-key'));
 		let ruleId: string | undefined;
 		try {
 			await api.put(`/api/v1/admin/providers/${providerId}`, {trusted: true});
 			expect((await api.get(`/api/v1/admin/providers/${providerId}`)).trusted).toBe(true);
+			await api.patch(`/api/v1/admin/models/${safe.id}`, {display_name: safeName});
 			const targets: {id: string}[] = (await api.get('/api/v1/admin/models?type=reroute&size=100')).items;
 			expect(targets.map(model => model.id)).toContain(safe.id);
 			expect(targets.map(model => model.id)).not.toContain(seed.model.id);
