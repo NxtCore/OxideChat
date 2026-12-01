@@ -13,9 +13,11 @@
 			</ShadTabsList>
 		</ShadTabs>
 
-		<SettingsGuardRuleList v-if="currentTab === 'rules'" />
-		<SettingsGuardTestPanel v-else-if="currentTab === 'test'" />
-		<SettingsGuardEventsTable v-else-if="currentTab === 'events'" />
+		<KeepAlive>
+			<SettingsGuardRuleList v-if="currentTab === 'rules'" />
+			<SettingsGuardTestPanel v-else-if="currentTab === 'test'" />
+			<SettingsGuardEventsTable v-else-if="currentTab === 'events'" />
+		</KeepAlive>
 	</SettingsPage>
 </template>
 

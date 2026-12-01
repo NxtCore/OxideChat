@@ -498,12 +498,12 @@ mod tests {
 		}
 
 		#[test]
-		fn events_are_kept_between_one_day_and_ten_years() {
+		fn events_are_kept_between_a_week_and_ten_years() {
 			assert_eq!(GuardSettings::default().retention_days, 90);
-			for days in [1, 90, 3650] {
+			for days in [7, 90, 3650] {
 				assert!(GuardSettings { retention_days: days }.validate().is_ok());
 			}
-			for days in [0, 3651] {
+			for days in [0, 6, 3651] {
 				assert!(matches!(GuardSettings { retention_days: days }.validate(), Err(GuardError::RetentionRange)));
 			}
 		}

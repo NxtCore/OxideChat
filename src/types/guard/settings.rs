@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 /// How many days events are kept when an admin never set it.
 pub const DEFAULT_GUARD_RETENTION_DAYS: u16 = 90;
+/// At least a week, since rule statistics cover the last seven days.
+const MIN_GUARD_RETENTION_DAYS: u16 = 7;
 const MAX_GUARD_RETENTION_DAYS: u16 = 3650;
 
 /// Body and response of `/api/v1/admin/guard/settings`.
@@ -24,13 +26,13 @@ impl Default for GuardSettings {
 }
 
 impl GuardSettings {
-	/// Checks that events are kept between one day and ten years.
+	/// Checks that events are kept between a week and ten years.
 	///
 	/// # Errors
 	///
 	/// `RetentionRange` otherwise.
 	pub const fn validate(&self) -> Result<(), GuardError> {
-		if self.retention_days == 0 || self.retention_days > MAX_GUARD_RETENTION_DAYS {
+		if self.retention_days < MIN_GUARD_RETENTION_DAYS || self.retention_days > MAX_GUARD_RETENTION_DAYS {
 			return Err(GuardError::RetentionRange);
 		}
 		Ok(())

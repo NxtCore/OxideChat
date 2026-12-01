@@ -2737,7 +2737,9 @@ dependencies = [
 
 [[package]]
 name = "omniference"
-version = "0.11.0"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c8d0ed0e5d588c36217b5229d3eecf9a40302d4698778d8c6828ed5587c8fc3d"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -4357,7 +4359,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

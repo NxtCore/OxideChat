@@ -1,6 +1,7 @@
 //! Rerouting: a matching rule sends the request to a chat model chosen by the rule instead.
 
 use super::GuardError;
+use crate::types::models::Model;
 use crate::types::rag::{ModelKind, RagError, model_kind, model_ref};
 use omniference::types::ChatRequestIR;
 use sqlx::PgPool;
@@ -36,7 +37,7 @@ pub async fn check_target(pool: &PgPool, model_id: &Uuid) -> Result<(), GuardErr
 /// # Errors
 ///
 /// `RouteModelUnavailable` when the target can no longer be used, or the database error.
-pub async fn reroute(pool: &PgPool, request: &mut ChatRequestIR, model_id: &Uuid) -> Result<(), GuardError> {
+pub async fn reroute(pool: &PgPool, request: &mut ChatRequestIR, model_id: &Uuid) -> Result<Model, GuardError> {
 	let kind = target(pool, model_id).await?;
 	request.model = model_ref(&kind.model, &kind.provider).await.map_err(|_| GuardError::RouteModelUnavailable)?;
 	if let Some(original) = request.metadata.insert("oxide_model_id".to_string(), kind.model.id.to_string()) {
@@ -46,5 +47,5 @@ pub async fn reroute(pool: &PgPool, request: &mut ChatRequestIR, model_id: &Uuid
 	request.openai_responses_request = None;
 	request.anthropic_messages_request = None;
 	request.provider_routing = None;
-	Ok(())
+	Ok(kind.model)
 }

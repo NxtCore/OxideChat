@@ -143,7 +143,7 @@ fn add_cost(total: &mut Option<f64>, cost: Option<f64>) {
 	}
 }
 
-fn prompt_bytes(messages: &[OmniMessage]) -> u64 {
+pub(crate) fn prompt_bytes(messages: &[OmniMessage]) -> u64 {
 	let part_bytes = |part: &ContentPart| match part {
 		ContentPart::Text(text) => text.len(),
 		ContentPart::ToolCall { arguments, .. } => arguments.len(),

@@ -256,7 +256,7 @@ pub fn quotes(text: &str, reason: &str) -> bool {
 
 /// The budget a check is reserved on: the user's (with their key's when a key sent the request), or for a
 /// service-account key the key's and its team's pooled budgets.
-fn budget_subject(subject: &GuardSubject) -> Option<BudgetSubject> {
+pub(super) fn budget_subject(subject: &GuardSubject) -> Option<BudgetSubject> {
 	match (subject.user_id, subject.api_key_id, subject.team_id) {
 		(Some(user_id), Some(key_id), _) => Some(BudgetSubject::user_key(user_id, key_id)),
 		(Some(user_id), None, _) => Some(BudgetSubject::user(user_id)),

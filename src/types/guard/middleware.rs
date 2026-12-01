@@ -7,8 +7,13 @@ use super::{
 	GuardAction, GuardBilling, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
 	guard_prompt,
 };
-use crate::types::JobState;
+use super::classifier::budget_subject;
+use crate::types::chat::runner::agent::prompt_bytes;
+use crate::types::chat::runner::prepare::output_estimate;
 use crate::types::conversation::message_texts;
+use crate::types::models::Model;
+use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, JobState, TokenEstimate};
+use futures_util::StreamExt;
 use async_trait::async_trait;
 use omniference::adapter::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
@@ -91,19 +96,45 @@ impl GuardMiddleware {
 
 	/// Sends the request to the rule's or the pin's model, and pins a web chat that a rule rerouted. A pin whose model
 	/// is gone or can no longer be used refuses the request instead of sending it back to its first model, and so does
-	/// a pin that cannot be stored, since the chat's next turn would go back there.
-	async fn reroute(&self, request: &mut ChatRequestIR, model_id: Option<Uuid>, pin: Option<(Uuid, Uuid)>) -> Result<(), AdapterError> {
-		let pool = &self.state.db;
+	/// a pin that cannot be stored, since the chat's next turn would go back there. The returned admission must live
+	/// until the request ends.
+	async fn reroute(&self, request: &mut ChatRequestIR, model_id: Option<Uuid>, pin: Option<(Uuid, Uuid)>) -> Result<BudgetAdmission, AdapterError> {
 		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
 		let model_id = model_id.ok_or_else(unavailable)?;
-		if let Err(error) = reroute(pool, request, &model_id).await {
+		let model = reroute(&self.state.db, request, &model_id).await.map_err(|error| {
 			tracing::error!(%error, %model_id, "guard reroute failed");
-			return Err(unavailable());
-		}
+			unavailable()
+		})?;
 		if let Some((chat_id, rule_id)) = pin {
 			self.pin(&chat_id, &model_id, &rule_id).await.map_err(|_| unavailable())?;
 		}
-		Ok(())
+		self.reserve(request, &model).await
+	}
+
+	/// Reserves the rerouted request on its subject's budget for the model it now goes to, through the same ledger as
+	/// every request. The reservation it came with was priced for the first model, or skipped when that one is free,
+	/// and is refunded once its holder drops it, since the cost record now settles this one.
+	async fn reserve(&self, request: &mut ChatRequestIR, model: &Model) -> Result<BudgetAdmission, AdapterError> {
+		let Some(subject) = budget_subject(&subject_of(&request.metadata)) else {
+			return Ok(BudgetAdmission::default());
+		};
+		let output = request.sampling.max_tokens.map_or_else(|| output_estimate(model), u64::from);
+		let estimate = TokenEstimate::text(TokenEstimate::input_for_bytes(prompt_bytes(&request.messages)), output);
+		let admission = self.state.budget_ledger.reserve_for_model(&self.state.db, subject, &model.id, estimate).await.map_err(|error| match error {
+			BudgetError::Exceeded => AdapterError::Forbidden {
+				code: "budget_exceeded".to_string(),
+				message: I18n::get().translate("gateway.errors.budget_exceeded", &None),
+			},
+			error => {
+				tracing::error!(%error, "failed to reserve a rerouted request");
+				blocked(I18n::get().translate("guard.reroute_unavailable", &None))
+			}
+		})?;
+		match &admission.reservation {
+			Some(reservation) => request.metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), reservation.id.to_string()),
+			None => request.metadata.remove(BUDGET_RESERVATION_METADATA_KEY),
+		};
+		Ok(admission)
 	}
 
 	async fn pin(&self, chat_id: &Uuid, model_id: &Uuid, rule_id: &Uuid) -> Result<(), sqlx::Error> {
@@ -186,11 +217,18 @@ fn blocked(message: String) -> AdapterError {
 #[async_trait]
 impl Middleware for GuardMiddleware {
 	async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
-		match self.check(&request).await? {
-			Outcome::Pass => {}
+		let admission = match self.check(&request).await? {
+			Outcome::Pass => return next.handle(request, cancel).await,
 			Outcome::Block(error) => return Err(error.into()),
+			Outcome::Reroute { .. } if request.metadata.get("oxide_request_type").is_some_and(|kind| kind == "arena") => {
+				return Err(blocked(I18n::get().translate("guard.reroute_arena", &None)).into());
+			}
 			Outcome::Reroute { model_id, pin } => self.reroute(&mut request, model_id, pin).await?,
-		}
-		next.handle(request, cancel).await
+		};
+		let stream = next.handle(request, cancel).await?;
+		Ok(Box::new(stream.map(move |event| {
+			let _held = &admission;
+			event
+		})))
 	}
 }

@@ -176,7 +176,7 @@ async fn resolve_model(db: &PgPool, user_id: &Uuid, key: &str) -> Result<(Model,
 	Ok((model, Some(preset)))
 }
 
-pub(super) fn output_estimate(model: &Model) -> u64 {
+pub(crate) fn output_estimate(model: &Model) -> u64 {
 	model.max_tokens.and_then(|tokens| u64::try_from(tokens).ok()).filter(|tokens| *tokens > 0).unwrap_or(DEFAULT_OUTPUT_ESTIMATE)
 }
 

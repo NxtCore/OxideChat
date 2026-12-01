@@ -43,7 +43,7 @@
 				<div class="space-y-1.5">
 					<ShadLabel for="guard-retention-days">{{ t('retention') }}</ShadLabel>
 					<div class="flex items-center gap-2">
-						<ShadInput id="guard-retention-days" v-model.number="retentionDays" type="number" min="1" max="3650" class="w-24" :disabled="!canEdit" data-testid="guard-retention-days" />
+						<ShadInput id="guard-retention-days" v-model.number="retentionDays" type="number" min="7" max="3650" class="w-24" :disabled="!canEdit" data-testid="guard-retention-days" />
 						<span class="text-sm text-muted-foreground">{{ t('retention_days') }}</span>
 					</div>
 				</div>
