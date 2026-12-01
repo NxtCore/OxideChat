@@ -1,6 +1,6 @@
 //! The test endpoint: the same evaluation as live requests, billed to the admin, without acting on the result.
 
-use super::{GuardBilling, GuardError, GuardRule, GuardRuleInput, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, prompt_text};
+use super::{GuardBilling, GuardError, GuardRule, GuardRuleInput, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, guard_prompt};
 use crate::types::JobState;
 use omniference::types::{ContentPart, Message, Role};
 use serde::{Deserialize, Serialize};
@@ -129,7 +129,7 @@ impl GuardTestRequest {
 	pub async fn run(&self, state: &JobState, admin_id: &Uuid) -> Result<GuardTestResponse, GuardError> {
 		check_rate(&state.db, admin_id).await?;
 		let rules = self.rules(state).await?;
-		let Some(prompt) = prompt_text(&self.messages(), self.source).filter(|_| !rules.is_empty()) else {
+		let Some(prompt) = guard_prompt(&self.messages(), self.source).filter(|_| !rules.is_empty()) else {
 			return Ok(GuardTestResponse {
 				outcome: GuardTestOutcome {
 					action: None,

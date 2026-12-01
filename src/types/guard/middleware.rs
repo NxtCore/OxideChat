@@ -1,5 +1,5 @@
 use super::events::record;
-use super::{GuardAction, GuardBilling, GuardRule, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, prompt_text};
+use super::{GuardAction, GuardBilling, GuardRule, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, guard_prompt};
 use crate::types::JobState;
 use async_trait::async_trait;
 use omniference::adapter::AdapterError;
@@ -37,7 +37,7 @@ impl GuardMiddleware {
 		} else {
 			GuardSource::WebChat
 		};
-		let Some(prompt) = prompt_text(&request.messages, source) else {
+		let Some(prompt) = guard_prompt(&request.messages, source) else {
 			return Ok(None);
 		};
 		let subject = subject_of(&request.metadata);

@@ -4,4 +4,8 @@ import type { DecisionPolicy } from "./DecisionPolicy";
 /**
  * One step of a flow.
  */
-export type FlowNode = { "type": "decision", id: string, model_id: string, policy: DecisionPolicy, threshold: number, timeout_ms: number, } | { "type": "block", id: string, message: string | null, show_reason: boolean, } | { "type": "log", id: string, } | { "type": "pass", id: string, };
+export type FlowNode = { "type": "decision", id: string, model_id: string, policy: DecisionPolicy, threshold: number, timeout_ms: number, 
+/**
+ * How many earlier messages the model sees to understand the newest one; only the newest is judged.
+ */
+context_messages: number, } | { "type": "block", id: string, message: string | null, show_reason: boolean, } | { "type": "log", id: string, } | { "type": "pass", id: string, };

@@ -4,6 +4,7 @@ use super::classifier::{Billing, Strategy, Verdict, classify};
 use super::{GuardAction, GuardCheck, GuardMode, GuardOnError, GuardRule, GuardSource};
 use crate::i18n::I18n;
 use crate::types::JobState;
+use crate::types::flow::MAX_CONTEXT_MESSAGES;
 use futures_util::future::join_all;
 use omniference::types::{ContentPart, Message, Role};
 use serde::Serialize;
@@ -41,11 +42,26 @@ pub struct GuardRuleResult {
 	pub event_id: Uuid,
 }
 
-/// The text a rule checks. Web chat sends only the new user message; gateway clients resend the whole
-/// conversation, so all of its system and user text is checked. `None` when there is nothing new to check
-/// (a tool step) or no text.
+/// What a rule checks: the new text, and the messages before it as context, oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuardPrompt {
+	pub text: String,
+	pub context: Vec<String>,
+}
+
+impl GuardPrompt {
+	/// The last `count` context messages as one text.
+	#[must_use]
+	pub fn context(&self, count: usize) -> String {
+		self.context[self.context.len().saturating_sub(count)..].join("\n\n")
+	}
+}
+
+/// What a request's rules check. Web chat checks only the new user message, with the user and assistant messages
+/// before it as context; gateway clients resend the whole conversation, so all of its system and user text is
+/// checked. `None` when there is nothing new to check (a tool step) or no text.
 #[must_use]
-pub fn prompt_text(messages: &[Message], source: GuardSource) -> Option<String> {
+pub fn guard_prompt(messages: &[Message], source: GuardSource) -> Option<GuardPrompt> {
 	let text_of = |message: &Message| {
 		message
 			.parts
@@ -54,32 +70,53 @@ pub fn prompt_text(messages: &[Message], source: GuardSource) -> Option<String> 
 			.collect::<Vec<_>>()
 			.join("\n")
 	};
-	let text = match source {
-		GuardSource::WebChat => messages.last().filter(|message| message.role == Role::User).map(text_of)?,
-		GuardSource::Gateway => {
-			if messages.last().is_none_or(|message| message.role != Role::User) {
-				return None;
-			}
-			messages
+	let (last, earlier) = messages.split_last()?;
+	if last.role != Role::User {
+		return None;
+	}
+	let prompt = match source {
+		GuardSource::WebChat => GuardPrompt {
+			text: text_of(last),
+			context: earlier
+				.iter()
+				.rev()
+				.filter_map(|message| {
+					let role = match message.role {
+						Role::User => "User",
+						Role::Assistant => "Assistant",
+						_ => return None,
+					};
+					let text = text_of(message);
+					(!text.trim().is_empty()).then(|| format!("{role}: {text}"))
+				})
+				.take(usize::from(MAX_CONTEXT_MESSAGES))
+				.collect::<Vec<_>>()
+				.into_iter()
+				.rev()
+				.collect(),
+		},
+		GuardSource::Gateway => GuardPrompt {
+			text: messages
 				.iter()
 				.filter(|message| matches!(message.role, Role::User | Role::System | Role::Developer))
 				.map(text_of)
 				.collect::<Vec<_>>()
-				.join("\n\n")
-		}
+				.join("\n\n"),
+			context: Vec::new(),
+		},
 	};
-	Some(text).filter(|text| !text.trim().is_empty())
+	Some(prompt).filter(|prompt| !prompt.text.trim().is_empty())
 }
 
 /// Checks `prompt` with every rule in parallel; results are in the order of `rules`.
-pub async fn evaluate(state: &JobState, rules: &[GuardRule], prompt: &str, billing: &Billing<'_>) -> Vec<GuardRuleResult> {
+pub async fn evaluate(state: &JobState, rules: &[GuardRule], prompt: &GuardPrompt, billing: &Billing<'_>) -> Vec<GuardRuleResult> {
 	join_all(rules.iter().map(|rule| evaluate_rule(state, rule, prompt, billing))).await
 }
 
 /// What the check model answered; an error when the check failed.
 pub type CheckOutcome = Result<(Strategy, Verdict), String>;
 
-async fn evaluate_rule(state: &JobState, rule: &GuardRule, prompt: &str, billing: &Billing<'_>) -> GuardRuleResult {
+async fn evaluate_rule(state: &JobState, rule: &GuardRule, prompt: &GuardPrompt, billing: &Billing<'_>) -> GuardRuleResult {
 	let started = Instant::now();
 	let event_id = Uuid::new_v4();
 	let billing = &Billing {
@@ -90,7 +127,7 @@ async fn evaluate_rule(state: &JobState, rule: &GuardRule, prompt: &str, billing
 		return GuardRuleResult { event_id, ..invalid(rule) };
 	};
 	let timeout = Duration::from_millis(u64::try_from(check.timeout_ms).unwrap_or(3000));
-	let outcome = tokio::time::timeout(timeout, classify(state, billing, &check.model_id, check.policy, prompt))
+	let outcome = tokio::time::timeout(timeout, classify(state, billing, &check, prompt))
 		.await
 		.ok();
 	let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);

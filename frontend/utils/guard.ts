@@ -62,6 +62,7 @@ export function emptyGuardRule(): GuardRuleInput {
 					policy: {description: '', positive_examples: [], negative_examples: [], categories: []},
 					threshold: GUARD_SENSITIVITY.medium,
 					timeout_ms: 3000,
+					context_messages: 3,
 				},
 				{type: 'block', id: 'match', message: null, show_reason: true},
 				{type: 'pass', id: 'no_match'},

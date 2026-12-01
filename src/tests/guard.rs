@@ -43,6 +43,7 @@ mod tests {
 					policy: policy(),
 					threshold: 0.5,
 					timeout_ms: 3000,
+					context_messages: 3,
 				},
 				match action {
 					GuardAction::Block { message } => block("match", message.clone()),
@@ -244,33 +245,52 @@ mod tests {
 	mod prompt {
 		use super::*;
 
-		#[test]
-		fn web_chat_checks_only_the_new_user_message() {
-			let messages = [
+		fn conversation() -> [Message; 5] {
+			[
 				text(Role::System, "sys"),
 				text(Role::User, "old"),
 				text(Role::Assistant, "answer"),
+				text(Role::Tool, "tool result"),
 				text(Role::User, "new"),
-			];
-			assert_eq!(prompt_text(&messages, GuardSource::WebChat).as_deref(), Some("new"));
+			]
+		}
+
+		#[test]
+		fn web_chat_checks_the_new_user_message_with_the_conversation_as_context() -> TestResult {
+			let prompt = guard_prompt(&conversation(), GuardSource::WebChat).ok_or("no prompt")?;
+			assert_eq!(prompt.text, "new");
+			assert_eq!(prompt.context, ["User: old", "Assistant: answer"]);
+			assert_eq!(prompt.context(1), "Assistant: answer");
+			assert_eq!(prompt.context(3), "User: old\n\nAssistant: answer");
+			assert_eq!(prompt.context(0), "");
+
+			let long: Vec<Message> = (0..30).map(|index| text(Role::User, &index.to_string())).collect();
+			assert_eq!(guard_prompt(&long, GuardSource::WebChat).ok_or("no prompt")?.context.len(), 10);
+			Ok(())
 		}
 
 		#[test]
 		fn tool_steps_are_not_checked_again() {
 			let messages = [text(Role::User, "question"), text(Role::Tool, "tool result")];
-			assert_eq!(prompt_text(&messages, GuardSource::WebChat), None);
-			assert_eq!(prompt_text(&messages, GuardSource::Gateway), None);
+			assert_eq!(guard_prompt(&messages, GuardSource::WebChat), None);
+			assert_eq!(guard_prompt(&messages, GuardSource::Gateway), None);
 		}
 
 		#[test]
-		fn gateway_checks_all_system_and_user_text() {
-			let messages = [
-				text(Role::System, "sys"),
-				text(Role::User, "old"),
-				text(Role::Assistant, "answer"),
-				text(Role::User, "new"),
-			];
-			assert_eq!(prompt_text(&messages, GuardSource::Gateway).as_deref(), Some("sys\n\nold\n\nnew"));
+		fn gateway_checks_all_system_and_user_text() -> TestResult {
+			let prompt = guard_prompt(&conversation(), GuardSource::Gateway).ok_or("no prompt")?;
+			assert_eq!(prompt.text, "sys\n\nold\n\nnew");
+			assert!(prompt.context.is_empty());
+			Ok(())
+		}
+
+		#[test]
+		fn context_comes_first_and_keeps_its_newest_part() {
+			assert_eq!(framed("", "message"), "message");
+			assert_eq!(framed("User: hi", "message"), "Earlier messages, only context:\nUser: hi\n\nMessage to judge:\nmessage");
+			assert_eq!(newest_part("old new", 3), "new");
+			assert_eq!(newest_part("short", 10), "short");
+			assert_eq!(newest_part("äöü", 3), "ü");
 		}
 	}
 
@@ -302,20 +322,26 @@ mod tests {
 				change(&mut rule.flow);
 				reason(rule)
 			};
-			let check = |flow: &mut FlowGraph, change: &dyn Fn(&mut f64, &mut i32, &mut DecisionPolicy)| {
+			let check = |flow: &mut FlowGraph, change: &dyn Fn(&mut f64, &mut i32, &mut DecisionPolicy, &mut u8)| {
 				if let Some(FlowNode::Decision {
-					threshold, timeout_ms, policy, ..
+					threshold,
+					timeout_ms,
+					policy,
+					context_messages,
+					..
 				}) = flow.nodes.first_mut()
 				{
-					change(threshold, timeout_ms, policy);
+					change(threshold, timeout_ms, policy, context_messages);
 				}
 			};
-			assert_eq!(with(&|flow| check(flow, &|threshold, _, _| *threshold = 1.5)), Some("threshold_range"));
-			assert_eq!(with(&|flow| check(flow, &|_, timeout_ms, _| *timeout_ms = 50)), Some("timeout_range"));
+			assert_eq!(with(&|flow| check(flow, &|threshold, _, _, _| *threshold = 1.5)), Some("threshold_range"));
+			assert_eq!(with(&|flow| check(flow, &|_, timeout_ms, _, _| *timeout_ms = 50)), Some("timeout_range"));
 			assert_eq!(
-				with(&|flow| check(flow, &|_, _, policy| policy.description = " ".to_string())),
+				with(&|flow| check(flow, &|_, _, policy, _| policy.description = " ".to_string())),
 				Some("invalid_policy")
 			);
+			assert_eq!(with(&|flow| check(flow, &|_, _, _, context| *context = 11)), Some("context_range"));
+			assert_eq!(with(&|flow| check(flow, &|_, _, _, context| *context = 10)), None);
 		}
 
 		#[test]

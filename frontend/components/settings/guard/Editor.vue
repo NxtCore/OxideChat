@@ -170,6 +170,11 @@
 									</div>
 								</div>
 								<div class="space-y-1.5">
+									<ShadLabel>{{ t('context_messages') }}</ShadLabel>
+									<ShadInput v-model.number="check.context_messages" type="number" min="0" max="10" class="w-32" data-testid="guard-context-messages" />
+									<p class="text-xs text-muted-foreground">{{ t('context_messages_hint') }}</p>
+								</div>
+								<div class="space-y-1.5">
 									<ShadLabel>{{ t('check_model') }}</ShadLabel>
 									<div data-testid="guard-check-model">
 										<DefaultModelPicker

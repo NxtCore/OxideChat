@@ -32,6 +32,13 @@ pub struct DecisionPolicy {
 	pub categories: Vec<String>,
 }
 
+/// The most earlier messages a decision reads as context.
+pub const MAX_CONTEXT_MESSAGES: u8 = 10;
+
+const fn default_context_messages() -> u8 {
+	3
+}
+
 /// One step of a flow.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -44,6 +51,9 @@ pub enum FlowNode {
 		policy: DecisionPolicy,
 		threshold: f64,
 		timeout_ms: i32,
+		/// How many earlier messages the model sees to understand the newest one; only the newest is judged.
+		#[serde(default = "default_context_messages")]
+		context_messages: u8,
 	},
 	/// Refuses the request; `message` replaces the default block message.
 	Block {
@@ -136,6 +146,8 @@ pub enum FlowError {
 	TimeoutRange,
 	#[error("the policy has no description")]
 	InvalidPolicy,
+	#[error("more earlier messages than a check reads")]
+	ContextRange,
 }
 
 impl FlowError {
@@ -146,6 +158,7 @@ impl FlowError {
 			Self::ThresholdRange => "threshold_range",
 			Self::TimeoutRange => "timeout_range",
 			Self::InvalidPolicy => "invalid_policy",
+			Self::ContextRange => "context_range",
 		}
 	}
 }
@@ -219,7 +232,11 @@ impl FlowGraph {
 impl FlowNode {
 	fn validate(&self) -> Result<(), FlowError> {
 		let Self::Decision {
-			policy, threshold, timeout_ms, ..
+			policy,
+			threshold,
+			timeout_ms,
+			context_messages,
+			..
 		} = self
 		else {
 			return Ok(());
@@ -232,6 +249,9 @@ impl FlowNode {
 		}
 		if policy.description.trim().is_empty() {
 			return Err(FlowError::InvalidPolicy);
+		}
+		if *context_messages > MAX_CONTEXT_MESSAGES {
+			return Err(FlowError::ContextRange);
 		}
 		Ok(())
 	}

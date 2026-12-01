@@ -34,6 +34,8 @@ test.describe('guardrails', () => {
 			await page.getByPlaceholder(t('chat.model_selector.search_models')).last().fill(seed.model.displayName);
 			await page.getByText(seed.model.displayName, {exact: true}).last().click();
 			await expect(page.getByTestId('flow-node-check')).toContainText('BLOCKME');
+			await expect(page.getByTestId('guard-context-messages')).toHaveValue('3');
+			await page.getByTestId('guard-context-messages').fill('5');
 
 			await page.getByTestId('guard-test-toggle').click();
 			await page.getByTestId('guard-test-prompt').fill('Please BLOCKME right now');
@@ -48,6 +50,7 @@ test.describe('guardrails', () => {
 			const created = await api.get(`/api/v1/admin/guard/rules/${ruleId}`);
 			expect(created.mode).toBe('monitor');
 			expect(created.flow.nodes.map((node: {type: string}) => node.type)).toEqual(['decision', 'block', 'pass', 'block']);
+			expect(created.flow.nodes[0].context_messages).toBe(5);
 			await expect(page.getByTestId('guard-targets')).toBeVisible();
 
 			await page.getByTestId('guard-target-model').getByRole('button').first().click();

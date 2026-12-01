@@ -128,6 +128,8 @@ pub struct GuardCheck<'a> {
 	pub policy: &'a DecisionPolicy,
 	pub threshold: f64,
 	pub timeout_ms: i32,
+	/// How many earlier messages come along as context.
+	pub context_messages: usize,
 	pub action: GuardAction,
 	/// Whether a blocked user sees the check's reason.
 	pub show_reason: bool,
@@ -149,6 +151,7 @@ impl<'a> GuardCheck<'a> {
 			policy,
 			threshold,
 			timeout_ms,
+			context_messages,
 		}) = flow.entry()
 		else {
 			return Err(FlowError::Shape);
@@ -171,6 +174,7 @@ impl<'a> GuardCheck<'a> {
 			policy,
 			threshold: *threshold,
 			timeout_ms: *timeout_ms,
+			context_messages: usize::from(*context_messages),
 			action,
 			show_reason,
 			on_error,
