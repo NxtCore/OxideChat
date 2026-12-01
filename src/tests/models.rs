@@ -504,6 +504,46 @@ mod tests {
 		assert!(reloaded.is_enabled);
 	}
 
+	#[sqlx::test(migrations = "./migrations")]
+	async fn sync_keeps_names_and_disabled_state_set_by_admins(pool: PgPool) {
+		let provider_id = create_provider(&pool, "Sync Provider", true).await;
+		let renamed = create_model(&pool, provider_id, "renamed", "Renamed", true).await;
+		let disabled = create_model(&pool, provider_id, "disabled", "Disabled", true).await;
+		let mut tx = pool.begin().await.unwrap();
+		Model::patch(&mut tx, &renamed, Some("Admin Name"), None).await.unwrap();
+		Model::patch(&mut tx, &disabled, None, Some(false)).await.unwrap();
+		tx.commit().await.unwrap();
+
+		let discovered: Vec<ModelSyncInput> = ["renamed", "disabled"]
+			.into_iter()
+			.map(|id| ModelSyncInput {
+				provider_id,
+				model_id: id.to_string(),
+				display_name: "Upstream Name".to_string(),
+				capabilities: json!([]),
+				input_modalities: json!(["TEXT"]),
+				output_modalities: json!(["TEXT"]),
+				context_length: None,
+				max_tokens: None,
+			})
+			.collect();
+		Model::sync_provider_models(&pool, &provider_id, &discovered).await.unwrap();
+
+		let renamed = Model::find_by_id(&pool, &renamed).await.unwrap().unwrap();
+		assert_eq!(renamed.display_name, "Admin Name");
+		assert!(renamed.is_enabled);
+		let model = Model::find_by_id(&pool, &disabled).await.unwrap().unwrap();
+		assert_eq!(model.display_name, "Upstream Name");
+		assert!(!model.is_enabled);
+
+		let mut tx = pool.begin().await.unwrap();
+		Model::patch(&mut tx, &disabled, None, Some(true)).await.unwrap();
+		tx.commit().await.unwrap();
+		Model::sync_provider_models(&pool, &provider_id, &[]).await.unwrap();
+		Model::sync_provider_models(&pool, &provider_id, &discovered).await.unwrap();
+		assert!(Model::find_by_id(&pool, &disabled).await.unwrap().unwrap().is_enabled);
+	}
+
 	async fn patch_icon(state: &std::sync::Arc<crate::types::JobState>, user: &crate::types::User, model_id: Uuid, icon: &str) -> axum::response::Response {
 		use axum::extract::{Path, State};
 		use axum::response::IntoResponse;

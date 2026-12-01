@@ -84,6 +84,13 @@ impl Model {
 			return Self::find_by_id_on_connection(conn, id).await;
 		}
 
+		sqlx::query("UPDATE models SET display_name_edited = display_name_edited OR $2, disabled_by_admin = COALESCE(NOT $3, disabled_by_admin) WHERE id = $1")
+			.bind(id)
+			.bind(display_name.is_some())
+			.bind(is_enabled)
+			.execute(&mut *conn)
+			.await?;
+
 		sqlx::query_as!(
 			Model,
 			r#"

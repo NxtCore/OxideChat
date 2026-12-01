@@ -624,13 +624,13 @@ impl Model {
 		sqlx::query(
 			r#"
 			UPDATE models AS m SET
-				display_name = u.display_name,
+				display_name = CASE WHEN m.display_name_edited THEN m.display_name ELSE u.display_name END,
 				capabilities = u.capabilities,
 				input_modalities = u.input_modalities,
 				output_modalities = u.output_modalities,
 				context_length = u.context_length,
 				max_tokens = u.max_tokens,
-				is_enabled = true,
+				is_enabled = NOT m.disabled_by_admin,
 				updated_at = NOW()
 			FROM (
 				SELECT * FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::jsonb[], $5::jsonb[], $6::jsonb[], $7::int[], $8::int[])
