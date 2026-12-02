@@ -30,7 +30,6 @@ pub enum ProviderKind {
 	Custom,
 	Cortecs,
 	Mistral,
-	SystemOne,
 }
 
 impl ProviderKind {
@@ -40,7 +39,7 @@ impl ProviderKind {
 	pub const UPSTREAM_ROUTING: &[Self] = &[Self::Openrouter, Self::Cortecs];
 
 	/// Every kind, for the generated frontend constants.
-	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral, Self::SystemOne];
+	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral];
 
 	/// Whether requests to this kind can be routed to a chosen upstream provider.
 	#[must_use]
@@ -58,7 +57,6 @@ impl ProviderKind {
 			Self::Openrouter => OmniProviderKind::OpenRouter,
 			Self::Custom => OmniProviderKind::Custom("CUSTOM".to_string()),
 			Self::Cortecs | Self::Mistral => OmniProviderKind::OpenAI,
-			Self::SystemOne => OmniProviderKind::SystemOne,
 		}
 	}
 
@@ -73,7 +71,8 @@ impl ProviderKind {
 	}
 }
 
-/// A chat protocol a provider may serve natively besides its kind's own, so gateway requests in it are forwarded unchanged.
+/// A protocol a provider may serve natively besides its kind's own: a chat protocol, whose gateway requests are then
+/// forwarded unchanged, or a decision protocol (`decisions`, `systemone`), which the provider then answers.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -81,6 +80,9 @@ pub enum ChatProtocol {
 	Chat,
 	Responses,
 	Messages,
+	Decisions,
+	#[serde(rename = "systemone")]
+	SystemOne,
 }
 
 impl ChatProtocol {
@@ -90,6 +92,8 @@ impl ChatProtocol {
 			Self::Chat => OmniProtocol::Chat,
 			Self::Responses => OmniProtocol::Responses,
 			Self::Messages => OmniProtocol::Messages,
+			Self::Decisions => OmniProtocol::Decisions,
+			Self::SystemOne => OmniProtocol::SystemOne,
 		}
 	}
 
@@ -99,6 +103,8 @@ impl ChatProtocol {
 			OmniProtocol::Chat => Self::Chat,
 			OmniProtocol::Responses => Self::Responses,
 			OmniProtocol::Messages => Self::Messages,
+			OmniProtocol::Decisions => Self::Decisions,
+			OmniProtocol::SystemOne => Self::SystemOne,
 		}
 	}
 

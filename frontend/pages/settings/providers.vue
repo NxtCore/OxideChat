@@ -191,7 +191,7 @@
 								<ShadInput id="base-url" v-model="configForm.baseUrl" type="text" :placeholder="selectedProvider?.defaultBaseUrl || 'https://api.example.com'" />
 							</div>
 
-							<div v-if="ownProtocol !== undefined && selectedProviderKind !== 'SYSTEM_ONE'" class="space-y-2">
+							<div v-if="ownProtocol !== undefined" class="space-y-2">
 								<ShadLabel>{{ store.getTranslation('settings.providers.protocols') }}</ShadLabel>
 								<ShadDropdownMenu>
 									<ShadDropdownMenuTrigger as-child>
@@ -205,10 +205,10 @@
 									</ShadDropdownMenuTrigger>
 									<ShadDropdownMenuContent class="w-(--reka-dropdown-menu-trigger-width)" align="start">
 										<ShadDropdownMenuCheckboxItem
-											v-for="protocol in CHAT_PROTOCOLS"
+											v-for="protocol in ALL_PROTOCOLS"
 											:key="protocol"
 											:model-value="nativeProtocols.includes(protocol)"
-											:disabled="protocol === ownProtocol"
+											:disabled="ownProtocols.includes(protocol)"
 											:data-testid="`provider-protocol-${protocol}`"
 											@select.prevent
 											@update:model-value="checked => toggleProtocol(protocol, checked === true)"
@@ -216,7 +216,7 @@
 											<span class="flex min-w-0 flex-col">
 												<span>
 													{{ store.getTranslation(`developer.protocol.${protocol}`) }}
-													<span v-if="protocol === ownProtocol" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own') }}</span>
+													<span v-if="ownProtocols.includes(protocol)" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own') }}</span>
 												</span>
 												<span class="truncate font-mono text-xs text-muted-foreground">{{ upstreamUrl(protocol) }}</span>
 											</span>
@@ -384,7 +384,7 @@ import type {TestProviderResponse} from '~/types/generated/TestProviderResponse'
 import type {ExchangeRate} from '~/types/generated/ExchangeRate';
 import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
 import type {ChatProtocol} from '~/types/generated/ChatProtocol';
-import {CHAT_PROTOCOLS, KIND_CHAT_PROTOCOL, UPSTREAM_PATHS} from '~/types/generated/protocols';
+import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_DECISION_PROTOCOL, UPSTREAM_PATHS} from '~/types/generated/protocols';
 
 interface ProviderConfig {
 	kind: string;
@@ -564,8 +564,10 @@ const configForm = reactive({
 	existingProvider: null as ConfiguredProvider | null,
 });
 
+const ALL_PROTOCOLS = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS];
 const ownProtocol = computed(() => (selectedProviderKind.value ? KIND_CHAT_PROTOCOL[selectedProviderKind.value] : undefined));
-const nativeProtocols = computed(() => CHAT_PROTOCOLS.filter(protocol => protocol === ownProtocol.value || configForm.protocols.includes(protocol)));
+const ownProtocols = computed(() => [ownProtocol.value, selectedProviderKind.value ? KIND_DECISION_PROTOCOL[selectedProviderKind.value] : null].filter((protocol): protocol is ChatProtocol => !!protocol));
+const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || configForm.protocols.includes(protocol)));
 
 function toggleProtocol(protocol: ChatProtocol, checked: boolean) {
 	const rest = configForm.protocols.filter(entry => entry !== protocol);
@@ -645,14 +647,6 @@ const providers: ProviderConfig[] = [
 		isPreConfigured: true,
 		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
 		defaultProtocols: ['chat', 'messages'],
-	},
-	{
-		kind: 'SYSTEM_ONE',
-		name: 'System One',
-		description: store.getTranslation('settings.providers.systemone_description'),
-		icon: iconsStore.getProviderIcon('typesafe'),
-		brandColor: '#fff',
-		isPreConfigured: false,
 	},
 ];
 
@@ -949,7 +943,7 @@ async function saveConfig() {
 			base_url: configForm.baseUrl || selectedProvider.value.defaultBaseUrl || '',
 			is_enabled: configForm.isEnabled,
 			reported_cost: reportedCost,
-			protocols: configForm.protocols.filter(protocol => protocol !== ownProtocol.value),
+			protocols: configForm.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
 		};
 
 		if (configForm.apiKey) {

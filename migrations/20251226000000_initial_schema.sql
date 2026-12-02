@@ -149,8 +149,7 @@ DO $$ BEGIN
         'GOOGLE',
         'CUSTOM',
         'CORTECS',
-        'MISTRAL',
-        'SYSTEM_ONE'
+        'MISTRAL'
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
@@ -166,7 +165,7 @@ CREATE TABLE IF NOT EXISTS providers (
     extra_headers JSONB DEFAULT '{}',
     is_enabled BOOLEAN DEFAULT true,
     reported_cost JSONB,  -- how the provider reports request cost (unit, currency, credit value, field); NULL = token pricing
-    protocols JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(protocols) = 'array'),  -- chat protocols served natively besides the kind's own (chat, responses, messages)
+    protocols JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(protocols) = 'array'),  -- protocols served natively besides the kind's own (chat, responses, messages, decisions, systemone)
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(owner_id, name),
@@ -2017,7 +2016,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.openrouter_description', 'Greift auf eine Vielzahl von Modellen über OpenRouter zu'),
     ('de', 'settings.providers.cortecs_description', 'Europäische Inferenz für offene Modelle über Cortecs'),
     ('de', 'settings.providers.mistral_description', 'Greift auf Mistral Large, Codestral und andere Mistral-Modelle zu'),
-    ('de', 'settings.providers.systemone_description', 'Decision-Modelle wie Jev über einen System-One-Server (TypeSafe oder selbst gehostet)'),
     ('de', 'settings.providers.save_error', 'Fehler beim Speichern der Anbieterkonfiguration'),
     ('de', 'settings.providers.save_success', 'Anbieterkonfiguration erfolgreich gespeichert'),
     ('de', 'settings.providers.syncing_provider', 'Synchronisiere Modelle'),
@@ -2948,7 +2946,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.openrouter_description', 'Access a wide variety of models through OpenRouter'),
     ('en', 'settings.providers.cortecs_description', 'European inference for open models through Cortecs'),
     ('en', 'settings.providers.mistral_description', 'Access Mistral Large, Codestral and other Mistral models'),
-    ('en', 'settings.providers.systemone_description', 'Decision models such as Jev from a System One server (TypeSafe or self-hosted)'),
     ('en', 'settings.providers.save_error', 'Failed to save provider configuration'),
     ('en', 'settings.providers.save_success', 'Provider configuration saved successfully'),
     ('en', 'settings.providers.syncing_provider', 'Syncing models'),
@@ -3584,6 +3581,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.protocol.chat', 'Chat Completions'),
     ('en', 'developer.protocol.responses', 'Responses'),
     ('en', 'developer.protocol.messages', 'Anthropic Messages'),
+    ('en', 'developer.protocol.decisions', 'OpenAI Decisions'),
+    ('en', 'developer.protocol.systemone', 'System One'),
     ('en', 'developer.models.filter_reasoning', 'Reasoning'),
     ('en', 'developer.models.filter_vision', 'Vision'),
     ('en', 'developer.models.filter_image', 'Image output'),
@@ -3664,6 +3663,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.protocol.chat', 'Chat Completions'),
     ('de', 'developer.protocol.responses', 'Responses'),
     ('de', 'developer.protocol.messages', 'Anthropic Messages'),
+    ('de', 'developer.protocol.decisions', 'OpenAI Decisions'),
+    ('de', 'developer.protocol.systemone', 'System One'),
     ('de', 'developer.models.filter_reasoning', 'Reasoning'),
     ('de', 'developer.models.filter_vision', 'Bildeingabe'),
     ('de', 'developer.models.filter_image', 'Bildausgabe'),
