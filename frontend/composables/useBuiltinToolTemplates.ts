@@ -128,6 +128,7 @@ export function useBuiltinToolTemplates() {
 			source_kind: 'BUILTIN',
 			icon: Bot,
 			source_config: {builtin_id: 'agents'},
+			can_test: false,
 			functions: [
 				{
 					name: 'spawn_agent',
@@ -144,6 +145,7 @@ export function useBuiltinToolTemplates() {
 			source_kind: 'BUILTIN',
 			icon: BookOpen,
 			source_config: {builtin_id: 'knowledge'},
+			can_test: false,
 			functions: [
 				{
 					name: KNOWLEDGE_TOOL_NAME,

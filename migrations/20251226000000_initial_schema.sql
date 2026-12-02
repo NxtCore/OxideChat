@@ -510,6 +510,8 @@ CREATE TABLE IF NOT EXISTS tools (
 
     -- Permissions
     is_enabled BOOLEAN DEFAULT true,
+    -- Whether the admin test can run it; false for builtins only the chat runner handles (knowledge, agents)
+    can_test BOOLEAN NOT NULL DEFAULT true,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

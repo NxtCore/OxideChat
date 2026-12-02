@@ -48,11 +48,14 @@ pub struct ToolResponse {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub system_prompt: Option<String>,
 	pub has_user_settings: bool,
+	/// Whether the admin test can run it (`tools.can_test`).
+	pub can_test: bool,
 	pub mcp_server_id: Option<Uuid>,
 	pub mcp_server_name: Option<String>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
+
 
 impl ToolResponse {
 	#[must_use]
@@ -77,6 +80,7 @@ impl ToolResponse {
 			is_enabled: t.is_enabled,
 			system_prompt: t.system_prompt,
 			has_user_settings: false,
+			can_test: t.can_test,
 			mcp_server_id,
 			mcp_server_name: None,
 			created_at: t.created_at,
@@ -102,6 +106,7 @@ impl From<Tool> for ToolResponse {
 			is_enabled: t.is_enabled,
 			system_prompt: t.system_prompt,
 			has_user_settings: false,
+			can_test: t.can_test,
 			mcp_server_id,
 			mcp_server_name: None,
 			created_at: t.created_at,

@@ -32,9 +32,9 @@ impl Tool {
 			INSERT INTO tools (
 				owner_id, name, display_name, description, icon,
 				source_kind, source_config, input_schema, settings_schema,
-				is_enabled, system_prompt
+				is_enabled, system_prompt, can_test
 			)
-			VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			RETURNING *
 			"#,
 		)
@@ -48,6 +48,7 @@ impl Tool {
 		.bind(&request.settings_schema)
 		.bind(request.is_enabled)
 		.bind(&request.system_prompt)
+		.bind(request.can_test)
 		.fetch_one(&mut *tx)
 		.await?;
 
@@ -411,7 +412,7 @@ impl Tool {
 		sqlx::query_as::<_, Tool>(
 			r#"
 			SELECT id, owner_id, name, display_name, description, icon, source_kind,
-			       source_config, input_schema, settings_schema, is_enabled, system_prompt, created_at, updated_at
+			       source_config, input_schema, settings_schema, is_enabled, can_test, system_prompt, created_at, updated_at
 			FROM tools
 			WHERE id = ANY($1) AND is_enabled = true AND (owner_id = $2 OR owner_id IS NULL)
 			"#,
@@ -470,7 +471,7 @@ impl Tool {
 		sqlx::query_as::<_, Tool>(
 			r#"
 			SELECT id, owner_id, name, display_name, description, icon, source_kind,
-			       source_config, input_schema, settings_schema, is_enabled, system_prompt, created_at, updated_at
+			       source_config, input_schema, settings_schema, is_enabled, can_test, system_prompt, created_at, updated_at
 			FROM tools
 			WHERE name = $1 AND is_enabled = true AND (owner_id = $2 OR owner_id IS NULL)
 			ORDER BY owner_id NULLS LAST
@@ -501,7 +502,7 @@ impl Tool {
 		sqlx::query_as::<_, Tool>(
 			r#"
 			SELECT id, owner_id, name, display_name, description, icon, source_kind,
-			       source_config, input_schema, settings_schema, is_enabled, system_prompt, created_at, updated_at
+			       source_config, input_schema, settings_schema, is_enabled, can_test, system_prompt, created_at, updated_at
 			FROM tools
 			WHERE is_enabled = true AND (owner_id = $1 OR owner_id IS NULL)
 			ORDER BY created_at DESC

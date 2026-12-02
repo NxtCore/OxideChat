@@ -79,7 +79,7 @@
 								<ShadButton v-if="isKnowledgeTool(tool) && store.hasPermission(ADMIN_RAG_VIEW)" variant="outline" size="sm" class="gap-2" :title="store.getTranslation('settings.tabs.knowledge_setup')" data-testid="tool-knowledge-setup" @click="navigateTo('/settings/tools/knowledge')">
 									<Library class="h-4 w-4" />
 								</ShadButton>
-								<ShadButton v-else-if="!isKnowledgeTool(tool)" variant="outline" size="sm" class="gap-2" @click="testTool(tool)">
+								<ShadButton v-else-if="tool.can_test" variant="outline" size="sm" class="gap-2" @click="testTool(tool)">
 									<Play class="h-4 w-4" />
 								</ShadButton>
 								<ShadSwitch :modelValue="tool.is_enabled" @update:modelValue="(val: boolean) => toggleTool(tool, val)" />
@@ -235,6 +235,7 @@ async function configureTemplate(template: any) {
 			})),
 			settings_schema: template.settings_schema,
 			is_enabled: true,
+			can_test: template.can_test ?? true,
 		};
 
 		const created = (await saveAdminTool(undefined, body)) as Tool;
