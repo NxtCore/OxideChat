@@ -316,6 +316,8 @@ CREATE TABLE IF NOT EXISTS chats (
     subagent_agent VARCHAR(255),
     -- The model subagents of this chat run on, when the user fixed one
     subagent_model_id UUID REFERENCES models(id) ON DELETE SET NULL,
+    -- What the user and a subagent said in turns the user drove, until the main chat's next turn reads it
+    subagent_note TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     CONSTRAINT chats_subagent_check CHECK ((parent_chat_id IS NULL) = (subagent_status IS NULL))
@@ -6816,6 +6818,12 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'subagents.status.cancelled', 'Gestoppt'),
     ('en', 'subagents.status.interrupted', 'Interrupted'),
     ('de', 'subagents.status.interrupted', 'Unterbrochen'),
+    ('en', 'subagents.status.user_chat', 'Talked with you'),
+    ('de', 'subagents.status.user_chat', 'Hat mit dir gesprochen'),
+    ('en', 'subagents.task', 'Task'),
+    ('de', 'subagents.task', 'Aufgabe'),
+    ('en', 'subagents.started_from', 'Started from'),
+    ('de', 'subagents.started_from', 'Gestartet aus'),
     ('en', 'subagents.card.agent', 'Subagent'),
     ('de', 'subagents.card.agent', 'Subagent'),
     ('en', 'subagents.card.cancel', 'Stop'),

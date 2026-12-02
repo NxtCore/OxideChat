@@ -3,7 +3,8 @@
 		<nav v-if="chatStore.parentChat" class="mx-auto w-full max-w-4xl px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
 			<ShadBreadcrumb>
 				<ShadBreadcrumbList>
-					<ShadBreadcrumbLink :to="`/chats/${chatStore.parentChat.id}`" class="flex items-center gap-1" data-testid="subagent-back">
+					<span>{{ store.getTranslation('subagents.started_from') }}</span>
+					<ShadBreadcrumbLink :to="`/chats/${chatStore.parentChat.id}`" class="flex items-center gap-1 underline underline-offset-2" data-testid="subagent-back">
 						<ArrowLeft class="h-3.5 w-3.5" />
 						{{ chatStore.parentChat.title || store.getTranslation('chat.list.new_chat') }}
 					</ShadBreadcrumbLink>

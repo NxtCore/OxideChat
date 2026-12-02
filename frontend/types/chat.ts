@@ -14,6 +14,7 @@ export type {ParentChat, SubagentStatus, SubagentSummary};
 export interface SubagentLive {
 	status: SubagentStatus;
 	agent: string;
+	modelId: string;
 	task: string;
 	/** The tool it runs, or `writing` while it streams text. */
 	activity: string | null;

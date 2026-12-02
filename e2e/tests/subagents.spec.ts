@@ -86,6 +86,7 @@ test.describe('subagents', () => {
 		await page.reload();
 		await expect(cards(page)).toHaveCount(2);
 		await expect(cards(page).filter({hasText: 'Fast task'})).toHaveAttribute('data-status', 'done');
+		await expect(page.getByTestId('subagent-result').first()).toBeVisible();
 		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'cancelled');
 		await expect(page.getByText('Mock summary: Mock reply: Fast task')).toBeVisible();
 	});

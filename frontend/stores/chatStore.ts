@@ -83,6 +83,11 @@ export const useChatStore = defineStore('chat', {
 			};
 		},
 
+		/** The model a subagent runs on. */
+		subagentModelId() {
+			return (agentId: string): string | null => this.subagentLive[agentId]?.modelId ?? this.subagents.find(agent => agent.id === agentId)?.model_id ?? null;
+		},
+
 		currentSampling(): ChatSampling {
 			return this.activeChat?.sampling ?? this.draftSampling;
 		},

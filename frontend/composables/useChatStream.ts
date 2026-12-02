@@ -235,6 +235,12 @@ export function useChatStream() {
 				break;
 			case 'subagent':
 				return subagentEvent(data.agent_id, data.event);
+			case 'agent_result':
+				if (msg) {
+					if (!msg.content_parts) msg.content_parts = [];
+					msg.content_parts.push({type: 'agent_result', agent_id: data.agent_id, agent: data.agent, status: data.status, result: data.result});
+				}
+				break;
 			case 'subagent_done': {
 				const live = chatStore.subagentLive[data.agent_id];
 				if (live) {
@@ -268,6 +274,7 @@ export function useChatStream() {
 		chatStore.subagentLive[data.agent_id] = {
 			status: 'running',
 			agent: data.agent,
+			modelId: data.model_id,
 			task: data.task,
 			activity: null,
 			result: null,
@@ -277,13 +284,14 @@ export function useChatStream() {
 		const listed = chatStore.subagents.find(agent => agent.id === data.agent_id);
 		if (listed) {
 			listed.status = 'running';
+			listed.model_id = data.model_id;
 			listed.finished_at = null;
 		} else if (chatStore.activeChat?.id === chatId) {
 			chatStore.subagents.push({
 				id: data.agent_id,
 				title: data.task.slice(0, 80),
 				agent: data.agent,
-				model_id: null,
+				model_id: data.model_id,
 				status: 'running',
 				created_at: new Date().toISOString(),
 				finished_at: null,

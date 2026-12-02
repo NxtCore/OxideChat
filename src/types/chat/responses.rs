@@ -337,6 +337,7 @@ pub enum StreamData {
 	/// A subagent started, or continued, working on `task` in chat `agent_id`.
 	SubagentStarted {
 		agent_id: Uuid,
+		model_id: Uuid,
 		tool_call_id: String,
 		agent: String,
 		task: String,
@@ -350,5 +351,12 @@ pub enum StreamData {
 	SubagentDone {
 		agent_id: Uuid,
 		status: super::SubagentStatus,
+	},
+	/// A subagent's result handed to the model at this point of the reply (stored as `MessagePart::AgentResult`).
+	AgentResult {
+		agent_id: Uuid,
+		agent: String,
+		status: super::SubagentStatus,
+		result: String,
 	},
 }

@@ -1,4 +1,3 @@
-use super::history::tool_message_name;
 use super::prepare::{PreparedTurn, TurnRole};
 use super::subagents::{AgentEvent, AgentResult, Subagents, TurnOutcome, agent_result_message, is_agent_tool};
 use super::title::{TitleJob, first_user_text, generate_title};
@@ -524,7 +523,7 @@ impl AgentRun {
 		}
 	}
 
-	fn add_agent_results(&mut self, results: Vec<AgentResult>) {
+	pub(crate) fn add_agent_results(&mut self, results: Vec<AgentResult>) {
 		for AgentResult { agent_id, agent, status, result } in results {
 			self.current_messages.push(agent_result_message(&agent_id, &agent, status.as_str(), &result));
 			self.assistant_message_parts.push(MessagePart::AgentResult {
@@ -598,7 +597,7 @@ impl AgentRun {
 			self.current_messages.push(OmniMessage {
 				role: Role::Tool,
 				parts: vec![ContentPart::Text(result_text)],
-				name: Some(tool_message_name(&exec.tool_name, &exec.call_id)),
+				name: Some(exec.call_id.clone()),
 			});
 			self.assistant_message_parts.push(MessagePart::ToolResult { tool_call_id: exec.call_id.clone() });
 
@@ -688,6 +687,7 @@ impl AgentRun {
 /// client disconnects and the stream is dropped mid-request.
 pub fn stream_turn(state: Arc<JobState>, turn: PreparedTurn, start_time: Instant) -> impl Stream<Item = Result<Event, Infallible>> {
 	let subagent_chat = (turn.role == TurnRole::SubagentChat).then_some((turn.chat_id, turn.cancel.clone()));
+	let asked = turn.user_message.as_ref().map(|message| message.content.clone()).unwrap_or_default();
 	async_stream::stream! {
 		let mut events = Box::pin(turn_events(Arc::clone(&state), turn, start_time));
 		let mut outcome = TurnOutcome::default();
@@ -695,10 +695,16 @@ pub fn stream_turn(state: Arc<JobState>, turn: PreparedTurn, start_time: Instant
 			outcome.observe(&event);
 			yield sse(event);
 		}
-		if let Some((chat_id, cancel)) = subagent_chat
-			&& let Err(error) = crate::types::Chat::set_subagent_status(&state.db, &chat_id, outcome.status(cancel.is_cancelled())).await
-		{
-			tracing::error!(%error, "failed to store a subagent's status");
+		if let Some((chat_id, cancel)) = subagent_chat {
+			if let Err(error) = crate::types::Chat::set_subagent_status(&state.db, &chat_id, outcome.status(cancel.is_cancelled())).await {
+				tracing::error!(%error, "failed to store a subagent's status");
+			}
+			let reply = outcome.result();
+			if !reply.is_empty()
+				&& let Err(error) = crate::types::Chat::add_subagent_note(&state.db, &chat_id, &format!("User: {asked}\n\nSubagent: {reply}")).await
+			{
+				tracing::error!(%error, "failed to note a subagent turn for its main chat");
+			}
 		}
 	}
 }
@@ -735,6 +741,16 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 		let cancel = turn.cancel.clone();
 		let mut agents = turn.agents.take().map(|setup| Subagents::new(Arc::clone(&state), setup, cancel.clone()));
 		let mut run = AgentRun::new(state, turn, start_time);
+		let notes = agents.as_mut().map(Subagents::take_notes).unwrap_or_default();
+		for note in &notes {
+			yield StreamData::AgentResult {
+				agent_id: note.agent_id,
+				agent: note.agent.clone(),
+				status: note.status,
+				result: note.result.clone(),
+			};
+		}
+		run.add_agent_results(notes);
 		let mut stopped = false;
 
 		'agentic_loop: loop {
@@ -846,6 +862,14 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 								yield agents.on_event(event).await;
 							}
 							results = agents.take_finished();
+						}
+						for result in &results {
+							yield StreamData::AgentResult {
+								agent_id: result.agent_id,
+								agent: result.agent.clone(),
+								status: result.status,
+								result: result.result.clone(),
+							};
 						}
 						match run.finish_iteration(results).await {
 							Finish::Continue => continue 'agentic_loop,

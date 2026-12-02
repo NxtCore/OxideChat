@@ -9,7 +9,7 @@
 		@keydown.enter="open"
 	>
 		<div class="flex items-center gap-2">
-			<Bot class="h-4 w-4 shrink-0 text-primary" />
+			<ModelIcon :icon="model?.icon" :provider="model?.provider?.name" :model-id="model?.model_id" size="h-4 w-4" />
 			<span class="truncate font-medium" data-testid="subagent-card-agent">{{ agent }}</span>
 			<span class="flex items-center gap-1 text-xs" :class="subagentStatusClass(status)" data-testid="subagent-card-status">
 				<Loader2 v-if="status === 'running'" class="h-3 w-3 animate-spin" />
@@ -32,12 +32,14 @@
 		<p v-if="status === 'running' && live?.activity" class="text-xs text-muted-foreground" data-testid="subagent-card-activity">
 			{{ live.activity === 'writing' ? store.getTranslation('subagents.card.writing') : store.getTranslation('subagents.card.using_tool', {tool: live.activity}) }}
 		</p>
-		<p v-if="result" class="line-clamp-3 whitespace-pre-wrap border-t border-border pt-1.5 text-xs text-foreground" data-testid="subagent-card-result">{{ result }}</p>
+		<p v-if="error" class="line-clamp-3 whitespace-pre-wrap border-t border-border pt-1.5 text-xs text-destructive" data-testid="subagent-card-result">{{ error }}</p>
 	</div>
 </template>
 
 <script setup lang="ts">
-import {ArrowUpRight, Bot, Loader2} from 'lucide-vue-next';
+import {ArrowUpRight, Loader2} from 'lucide-vue-next';
+import ModelIcon from '~/components/ModelIcon.vue';
+import {useModelStore} from '~/stores/modelStore';
 import {useNow} from '@vueuse/core';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
@@ -73,6 +75,11 @@ const output = computed(() => parse(props.output));
 const agentId = computed<string | null>(() => output.value.agent_id ?? input.value.agent_id ?? null);
 const live = computed(() => (agentId.value ? chatStore.subagentLive[agentId.value] : undefined));
 const summary = computed(() => chatStore.subagents.find(agent => agent.id === agentId.value));
+const modelStore = useModelStore();
+const model = computed(() => {
+	const id = agentId.value ? chatStore.subagentModelId(agentId.value) : null;
+	return id ? modelStore.models.find(entry => entry.id === id) : undefined;
+});
 const agent = computed(() => live.value?.agent ?? output.value.agent ?? summary.value?.agent ?? store.getTranslation('subagents.card.agent'));
 const task = computed(() => input.value.task ?? input.value.message ?? live.value?.task ?? '');
 const status = computed<SubagentStatus | null>(() => {
@@ -80,7 +87,6 @@ const status = computed<SubagentStatus | null>(() => {
 	if (!agentId.value) return 'running';
 	return live.value?.status ?? props.savedResult?.status ?? chatStore.subagentStatus(agentId.value);
 });
-const result = computed(() => props.error ?? props.savedResult?.result ?? live.value?.result ?? null);
 const elapsed = computed(() => {
 	if (live.value) return formatElapsed(live.value.startedAt, live.value.finishedAt ?? now.value.getTime());
 	if (summary.value?.finished_at) return formatElapsed(Date.parse(summary.value.created_at), Date.parse(summary.value.finished_at));

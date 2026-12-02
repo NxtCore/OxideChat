@@ -3,4 +3,4 @@
 /**
  * Where a subagent chat stands. `interrupted` is never stored: it is a `running` chat whose turn is no longer live.
  */
-export type SubagentStatus = "running" | "done" | "failed" | "cancelled" | "interrupted";
+export type SubagentStatus = "running" | "done" | "failed" | "cancelled" | "interrupted" | "user_chat";
