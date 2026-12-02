@@ -423,9 +423,11 @@ export function useChatStream() {
 					}
 				}
 			}
-			if (chatStore.streamingChatId === chatId) chatStore.streamingChatId = null;
+			// A stream that ends without `done` or `error`, such as a stopped turn that had written nothing, leaves its placeholder behind.
+			const unfinished = chatStore.streamingChatId === chatId;
+			if (unfinished) chatStore.streamingChatId = null;
 			const refused = restoreUnsavedDraft(userMessageId, streamingMessageId, content, parts);
-			if (!refused && chatStore.messages.some(m => m.id === streamingMessageId) && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
+			if (unfinished && !refused && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
 			return refused;
 		} catch (e) {
 			console.error('Failed to stream:', e);
