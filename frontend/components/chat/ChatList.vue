@@ -14,28 +14,24 @@
 			<template v-else>
 				<template v-if="chatStore.pinnedChats.length > 0">
 					<div class="mb-2 px-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('chat.list.pinned') }}</div>
-					<ChatListItem
-						v-for="chat in chatStore.pinnedChats"
-						:key="chat.id"
-						:chat="chat"
-						:active="chat.id === chatStore.activeChat?.id"
-						@click="selectChat(chat)"
-						@contextmenu="showContextMenu($event, chat)"
-					/>
+					<template v-for="chat in chatStore.pinnedChats" :key="chat.id">
+						<ChatListItem :chat="chat" :active="chat.id === chatStore.activeChat?.id" @click="selectChat(chat)" @contextmenu="showContextMenu($event, chat)" />
+						<template v-if="chat.id === lineageId">
+							<SubagentListItem v-for="agent in chatStore.subagents" :key="agent.id" :agent="agent" :active="agent.id === chatStore.activeChat?.id" />
+						</template>
+					</template>
 				</template>
 
 				<template v-for="(group, index) in groupedChats" :key="group.label">
 					<div class="mb-2 px-2 text-xs font-medium text-muted-foreground" :class="{'mt-4': index > 0 || chatStore.pinnedChats.length > 0}">
 						{{ store.getTranslation('chat.list.' + group.label.replace(/\s+/g, '_').toLowerCase()) }}
 					</div>
-					<ChatListItem
-						v-for="chat in group.chats"
-						:key="chat.id"
-						:chat="chat"
-						:active="chat.id === chatStore.activeChat?.id"
-						@click="selectChat(chat)"
-						@contextmenu="showContextMenu($event, chat)"
-					/>
+					<template v-for="chat in group.chats" :key="chat.id">
+						<ChatListItem :chat="chat" :active="chat.id === chatStore.activeChat?.id" @click="selectChat(chat)" @contextmenu="showContextMenu($event, chat)" />
+						<template v-if="chat.id === lineageId">
+							<SubagentListItem v-for="agent in chatStore.subagents" :key="agent.id" :agent="agent" :active="agent.id === chatStore.activeChat?.id" />
+						</template>
+					</template>
 				</template>
 			</template>
 		</div>
@@ -48,6 +44,7 @@
 import {Plus} from 'lucide-vue-next';
 import ChatListItem from './ChatListItem.vue';
 import ChatContextMenu from './ChatContextMenu.vue';
+import SubagentListItem from './SubagentListItem.vue';
 import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useMainStore} from '~/stores';
@@ -60,6 +57,9 @@ const chatStore = useChatStore();
 const store = useMainStore();
 
 const contextMenuChat = ref<Chat | null>(null);
+
+/** The main chat whose subagents are listed under it: the open chat, or the main chat of an open subagent. */
+const lineageId = computed(() => chatStore.parentChat?.id ?? chatStore.activeChat?.id ?? null);
 const contextMenuPosition = ref({x: 0, y: 0});
 
 interface ChatGroup {

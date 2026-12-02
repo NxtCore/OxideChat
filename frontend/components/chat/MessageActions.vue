@@ -58,7 +58,7 @@
 			</ShadTooltipContent>
 		</ShadTooltip>
 
-		<ShadTooltip>
+		<ShadTooltip v-if="!chatStore.activeChat?.subagent">
 			<ShadTooltipTrigger as-child>
 				<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" data-testid="message-action-branch" @click="handleBranch">
 					<GitBranch class="h-3.5 w-3.5" />

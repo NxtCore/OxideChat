@@ -1,8 +1,11 @@
-import {BookOpen, Globe, Sparkles} from 'lucide-vue-next';
+import {BookOpen, Bot, Globe, Sparkles} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 
 /** Name of the builtin tool row that turns knowledge search on; the model calls it under this name. */
 export const KNOWLEDGE_TOOL_NAME = 'knowledge_search';
+
+/** Name of the builtin tool row that lets chat models start subagents; the runner offers `spawn_agent` and friends while it is on. */
+export const AGENTS_TOOL_NAME = 'agents';
 
 export function useBuiltinToolTemplates() {
 	const store = useMainStore();
@@ -117,6 +120,22 @@ export function useBuiltinToolTemplates() {
 					},
 				},
 			},
+		},
+		{
+			name: AGENTS_TOOL_NAME,
+			display_name: store.getTranslation('settings.tools.agents.display_name'),
+			description: store.getTranslation('settings.tools.agents.description'),
+			source_kind: 'BUILTIN',
+			icon: Bot,
+			source_config: {builtin_id: 'agents'},
+			functions: [
+				{
+					name: 'spawn_agent',
+					description: store.getTranslation('settings.tools.agents.spawn'),
+					input_schema: {type: 'object', properties: {task: {type: 'string'}}, required: ['task']},
+				},
+			],
+			settings_schema: null,
 		},
 		{
 			name: KNOWLEDGE_TOOL_NAME,

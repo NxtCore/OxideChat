@@ -48,6 +48,14 @@
 				<ShadSwitch v-model:model-value="form.is_enabled" />
 			</div>
 
+			<div class="flex items-center justify-between rounded-lg border border-border p-3">
+				<div class="space-y-0.5">
+					<ShadLabel>{{ store.getTranslation('subagents.model_config.toggle') }}</ShadLabel>
+					<p class="text-xs text-muted-foreground">{{ store.getTranslation('subagents.model_config.toggle_description') }}</p>
+				</div>
+				<ShadSwitch v-model:model-value="form.subagent" data-testid="model-subagent" />
+			</div>
+
 			<div class="space-y-1.5">
 				<ShadLabel>
 					{{ store.getTranslation('settings.models.editor.change_icon') }}

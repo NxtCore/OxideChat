@@ -1,10 +1,26 @@
 import type {ArenaRoundResponse} from './generated/ArenaRoundResponse';
 import type {Chat} from './generated/Chat';
+import type {ParentChat} from './generated/ParentChat';
+import type {SubagentStatus} from './generated/SubagentStatus';
+import type {SubagentSummary} from './generated/SubagentSummary';
 import type {CreateMcpServerRequest as GeneratedCreateMcpServerRequest} from './generated/CreateMcpServerRequest';
 import type {CreateWorkspaceRequest as GeneratedCreateWorkspaceRequest} from './generated/CreateWorkspaceRequest';
 import type {ThemeCssVars} from './generated/ThemeCssVars';
 
 export type {Chat} from './generated/Chat';
+export type {ParentChat, SubagentStatus, SubagentSummary};
+
+/** What the open tab saw of a subagent while it ran. */
+export interface SubagentLive {
+	status: SubagentStatus;
+	agent: string;
+	task: string;
+	/** The tool it runs, or `writing` while it streams text. */
+	activity: string | null;
+	result: string | null;
+	startedAt: number;
+	finishedAt: number | null;
+}
 export type {ChatSampling} from './generated/ChatSampling';
 export type {Base} from './generated/Base';
 export type {Role} from './generated/Role';
@@ -73,7 +89,8 @@ export type ChatMessageContentPart =
 	| {type: 'image'; image_id: string}
 	| {type: 'file'; attachment_id: string; filename: string}
 	| {type: 'tool_call'; id: string; name: string; arguments: string}
-	| {type: 'tool_result'; tool_call_id: string};
+	| {type: 'tool_result'; tool_call_id: string}
+	| {type: 'agent_result'; agent_id: string; agent: string; status: SubagentStatus; result: string};
 
 export interface ChatMessage {
 	id: string;
@@ -128,6 +145,10 @@ export interface ChatWithMessages {
 	messages: ChatMessage[];
 	pending_arena_round: ArenaRoundResponse | null;
 	knowledge_base_ids?: string[];
+	/** The subagents of the chat's active fork; for a subagent chat, those of its main chat. */
+	subagents: SubagentSummary[];
+	/** The main chat of a subagent chat. */
+	parent: ParentChat | null;
 }
 
 export interface ArenaCandidate {

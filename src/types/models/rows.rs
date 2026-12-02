@@ -40,6 +40,7 @@ pub(super) struct ModelListPublicRow {
 	pub icon: Option<String>,
 	pub description: Option<String>,
 	pub is_favorite: bool,
+	pub subagent: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -117,6 +118,7 @@ impl From<ModelListPublicRow> for ModelListPublic {
 			icon: row.icon,
 			description: row.description,
 			is_favorite: row.is_favorite,
+			subagent: row.subagent,
 			budget_blocked: false,
 		}
 	}

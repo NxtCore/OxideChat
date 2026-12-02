@@ -20,6 +20,12 @@ async fn require_chat(state: &JobState, chat_id: &Uuid, user: &AuthUser) -> Resu
 	}
 }
 
+/// Refuses to edit, fork or branch a subagent chat, which only goes on with new messages.
+async fn require_main_chat(state: &JobState, chat_id: &Uuid, user: &AuthUser) -> Result<Chat, AppError> {
+	let chat = Chat::find_by_id_and_user(&state.db, chat_id, &user.id).await?.ok_or(ErrorCode::NotFound)?;
+	if chat.is_subagent() { Err(ErrorCode::SubagentReadOnly.into()) } else { Ok(chat) }
+}
+
 async fn find_message(state: &JobState, chat_id: &Uuid, message_id: &Uuid) -> Result<Message, AppError> {
 	Ok(Message::find_by_id_and_chat(&state.db, message_id, chat_id).await?.ok_or(ErrorCode::NotFound)?)
 }
@@ -57,7 +63,7 @@ pub async fn send_message(State(state): State<Arc<JobState>>, user: AuthUser, Pa
 
 /// POST /`api/v1/chats/:chat_id/messages/:message_id/edit`
 pub async fn edit_message(State(state): State<Arc<JobState>>, user: AuthUser, Path((chat_id, message_id)): Path<(Uuid, Uuid)>, Json(req): Json<EditMessageRequest>) -> Result<Response, AppError> {
-	require_chat(&state, &chat_id, &user).await?;
+	require_main_chat(&state, &chat_id, &user).await?;
 	let original = find_message(&state, &chat_id, &message_id).await?;
 	let new_message = Message::create_fork(&state.db, &chat_id, &original, &req.content).await?;
 	let _ = Chat::touch(&state.db, &chat_id).await;
@@ -107,7 +113,7 @@ pub async fn delete_fork(State(state): State<Arc<JobState>>, user: AuthUser, Pat
 
 /// POST /`api/v1/chats/:chat_id/messages/:message_id/branch`
 pub async fn branch_from_message(State(state): State<Arc<JobState>>, user: AuthUser, Path((chat_id, message_id)): Path<(Uuid, Uuid)>, Json(req): Json<BranchFromMessageRequest>) -> Result<Response, AppError> {
-	let source_chat = Chat::find_by_id_and_user(&state.db, &chat_id, &user.id).await?.ok_or(ErrorCode::NotFound)?;
+	let source_chat = require_main_chat(&state, &chat_id, &user).await?;
 	let source_message = find_message(&state, &chat_id, &message_id).await?;
 	if let Some(workspace_id) = &req.workspace_id
 		&& !Chat::verify_workspace_belongs_to_user(&state.db, workspace_id, &user.id).await?

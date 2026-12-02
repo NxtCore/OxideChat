@@ -33,6 +33,18 @@
 				<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.provider_selector.title') }}</span>
 				<ProviderSelector class="h-8" />
 			</div>
+			<div v-if="subagentModelVisible" role="group" :aria-label="store.getTranslation('subagents.model.label')" class="flex items-center justify-between gap-3 px-1" data-testid="composer-subagent-model">
+				<span class="text-xs text-muted-foreground">{{ store.getTranslation('subagents.model.label') }}</span>
+				<ShadSelect :model-value="chatStore.activeChat?.subagent_model_id ?? AUTO" @update:model-value="setSubagentModel">
+					<ShadSelectTrigger class="h-8 max-w-40 text-xs" data-testid="composer-subagent-model-trigger">
+						<ShadSelectValue />
+					</ShadSelectTrigger>
+					<ShadSelectContent>
+						<ShadSelectItem :value="AUTO">{{ store.getTranslation('subagents.model.auto') }}</ShadSelectItem>
+						<ShadSelectItem v-for="model in subagentModels" :key="model.id" :value="model.id" :data-testid="`subagent-model-${model.model_id}`">{{ model.display_name }}</ShadSelectItem>
+					</ShadSelectContent>
+				</ShadSelect>
+			</div>
 			<div v-if="knowledgeVisible" role="group" :aria-label="store.getTranslation('chat.composer.knowledge')" class="space-y-0.5 px-1 pt-1" data-testid="composer-knowledge">
 				<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.composer.knowledge') }}</span>
 				<label
@@ -65,7 +77,7 @@ import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
-import {KNOWLEDGE_TOOL_NAME} from '~/composables/useBuiltinToolTemplates';
+import {AGENTS_TOOL_NAME, KNOWLEDGE_TOOL_NAME} from '~/composables/useBuiltinToolTemplates';
 import type {KnowledgeBaseResponse} from '~/types/generated/KnowledgeBaseResponse';
 import {baseModelId} from '~/utils/presets';
 import ReasoningSelector from './ReasoningSelector.vue';
@@ -99,6 +111,25 @@ function toggleKnowledge(id: string) {
 	if (tool && knowledgeStore.selected.includes(id) && !modelStore.enabledTools.includes(tool.id)) modelStore.toggleTool(tool.id);
 }
 
+const AUTO = 'auto';
+const subagentModels = computed(() => modelStore.models.filter(model => model.subagent));
+/** The subagent model belongs to a saved main chat while the agents tool is on. */
+const subagentModelVisible = computed(
+	() => !!chatStore.activeChat && !chatStore.activeChat.subagent && subagentModels.value.length > 0 && preferencesStore.userTools.some(tool => tool.source_kind === 'BUILTIN' && tool.name === AGENTS_TOOL_NAME),
+);
+const subagentModelName = computed(() => {
+	const id = chatStore.activeChat?.subagent_model_id;
+	return id ? (modelStore.models.find(model => model.id === id)?.display_name ?? null) : null;
+});
+
+async function setSubagentModel(value: unknown) {
+	try {
+		await chatStore.setSubagentModel(value === AUTO || typeof value !== 'string' ? null : value);
+	} catch {
+		store.toast(store.getTranslation('subagents.model.save_failed'), {type: 'error'});
+	}
+}
+
 const effortKeys: Record<string, string> = {minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'extra_high'};
 
 const showReasoning = computed(() => !modelStore.selectedModel?.level && modelStore.hasConfigurableReasoningCapability(modelStore.selectedModel));
@@ -120,6 +151,7 @@ const chips = computed(() => {
 	}
 	if (modelStore.providerSelectorVisible && modelStore.selectedProviderName) list.push({key: 'provider', label: modelStore.selectedProviderName});
 	const attached = knowledgeStore.usable.filter(base => knowledgeStore.selected.includes(base.id) && knowledgeAllowed(base)).length;
+	if (subagentModelVisible.value && subagentModelName.value) list.push({key: 'subagent-model', label: store.getTranslation('subagents.model.chip', {model: subagentModelName.value})});
 	if (knowledgeVisible.value && attached > 0) list.push({key: 'knowledge', label: store.getTranslation('chat.composer.knowledge_chip', {count: attached})});
 	return list;
 });

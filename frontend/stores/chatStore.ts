@@ -4,7 +4,7 @@ import {useModelStore} from './modelStore';
 import {usePreferencesStore} from './preferencesStore';
 import {useKnowledgeStore} from './knowledgeStore';
 import type {ArenaRoundResponse} from '~/types/presets';
-import type {ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse} from '~/types/chat';
+import type {ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
 
 interface ChatState {
 	chats: Chat[];
@@ -14,7 +14,15 @@ interface ChatState {
 	messages: ChatMessage[];
 	messagesLoading: boolean;
 
-	isStreaming: boolean;
+	/** The chat whose turn this tab streams; the stream goes on while another chat, such as one of its subagents, is open. */
+	streamingChatId: string | null;
+
+	/** Subagents of the open chat's active fork; for a subagent chat, those of its main chat. */
+	subagents: SubagentSummary[];
+	/** The main chat of the open subagent chat. */
+	parentChat: ParentChat | null;
+	/** Live state of the subagents a stream in this tab started, by agent ID. */
+	subagentLive: Record<string, SubagentLive>;
 
 	/** The arena round shown under the last user message; blind until one answer is picked. */
 	arenaRound: ArenaRoundState | null;
@@ -37,7 +45,11 @@ export const useChatStore = defineStore('chat', {
 		messages: [],
 		messagesLoading: false,
 
-		isStreaming: false,
+		streamingChatId: null,
+
+		subagents: [],
+		parentChat: null,
+		subagentLive: {},
 
 		arenaRound: null,
 
@@ -48,6 +60,29 @@ export const useChatStore = defineStore('chat', {
 	}),
 
 	getters: {
+		/** Whether the open chat takes no new message: its own turn streams here, or it is a subagent that still works. */
+		isStreaming(): boolean {
+			const id = this.activeChat?.id;
+			if (!id) return this.streamingChatId !== null;
+			return this.streamingChatId === id || this.subagentStatus(id) === 'running';
+		},
+
+		/** Whether the open chat's own turn streams in this tab, so Stop applies to it. */
+		canStop(): boolean {
+			const id = this.activeChat?.id;
+			return !!id && (this.streamingChatId === id || this.subagentStatus(id) === 'running');
+		},
+
+		subagentStatus() {
+			return (agentId: string): SubagentStatus | null => {
+				const live = this.subagentLive[agentId]?.status;
+				if (live) return live;
+				const listed = this.subagents.find(agent => agent.id === agentId)?.status;
+				if (listed) return listed;
+				return this.activeChat?.id === agentId ? (this.activeChat.subagent?.status ?? null) : null;
+			};
+		},
+
 		currentSampling(): ChatSampling {
 			return this.activeChat?.sampling ?? this.draftSampling;
 		},
@@ -157,6 +192,8 @@ export const useChatStore = defineStore('chat', {
 				this.messages = reconciled;
 				this.activeChat = chatWithMessages.chat;
 				this.arenaRound = chatWithMessages.pending_arena_round ? arenaRoundState(chatWithMessages.pending_arena_round) : null;
+				this.subagents = chatWithMessages.subagents ?? [];
+				this.parentChat = chatWithMessages.parent ?? null;
 				useKnowledgeStore().selected = chatWithMessages.knowledge_base_ids ?? [];
 				const modelStore = useModelStore();
 				await modelStore.hydrateComposerFromMessages(this.messages);
@@ -198,6 +235,28 @@ export const useChatStore = defineStore('chat', {
 			const updated = await $customFetch<Chat>(`/api/v1/chats/${id}/sampling`, {method: 'PUT', body: sampling});
 			const index = this.chats.findIndex(c => c.id === id);
 			if (index !== -1) this.chats[index] = updated;
+			if (this.activeChat?.id === id) this.activeChat = updated;
+		},
+
+		/** Stops the open chat's running turn and its subagents; the server keeps what they wrote. */
+		async stop(): Promise<void> {
+			const id = this.activeChat?.id;
+			if (!id) return;
+			const {$customFetch} = useNuxtApp();
+			await $customFetch(`/api/v1/chats/${id}/stop`, {method: 'POST'});
+		},
+
+		async cancelSubagent(chatId: string, agentId: string): Promise<void> {
+			const {$customFetch} = useNuxtApp();
+			await $customFetch(`/api/v1/chats/${chatId}/subagents/${agentId}/cancel`, {method: 'POST'});
+		},
+
+		/** Fixes the model the open chat's subagents run on, or lets the chat model choose again with `null`. */
+		async setSubagentModel(modelId: string | null): Promise<void> {
+			const id = this.activeChat?.id;
+			if (!id) return;
+			const {$customFetch} = useNuxtApp();
+			const updated = await $customFetch<Chat>(`/api/v1/chats/${id}/subagent-model`, {method: 'PUT', body: {model_id: modelId}});
 			if (this.activeChat?.id === id) this.activeChat = updated;
 		},
 
@@ -261,6 +320,8 @@ export const useChatStore = defineStore('chat', {
 				const modelStore = useModelStore();
 				this.messages = [];
 				this.arenaRound = null;
+				this.subagents = [];
+				this.parentChat = null;
 				useKnowledgeStore().selected = [];
 				modelStore.setContextTokens(0);
 				this.activeChat = null;

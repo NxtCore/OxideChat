@@ -32,6 +32,7 @@ pub mod response;
 pub mod roles;
 pub mod service_accounts;
 pub mod sessions;
+pub mod subagents;
 pub mod support;
 pub mod teams;
 pub mod tools;

@@ -90,7 +90,8 @@ pub struct ParentChat {
 pub struct NewSubagent<'a> {
 	pub parent: &'a Chat,
 	pub user_id: &'a Uuid,
-	pub title: &'a str,
+	/// The shortened task, or `None` while generated titles are on.
+	pub title: Option<&'a str>,
 	pub agent: &'a str,
 }
 
@@ -219,6 +220,17 @@ impl Chat {
 	/// Returns an error when the chats cannot be loaded.
 	pub async fn subagent_ids(pool: &PgPool, parent_chat_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
 		sqlx::query_scalar("SELECT id FROM chats WHERE parent_chat_id = $1").bind(parent_chat_id).fetch_all(pool).await
+	}
+
+	/// The model key the last turn of a subagent ran with, which continuing it uses again.
+	///
+	/// # Errors
+	/// Returns an error when the messages cannot be loaded.
+	pub async fn subagent_model_key(pool: &PgPool, id: &Uuid) -> Result<Option<String>, sqlx::Error> {
+		sqlx::query_scalar("SELECT request_settings->>'model_key' FROM messages WHERE chat_id = $1 AND request_settings ? 'model_key' ORDER BY created_at DESC LIMIT 1")
+			.bind(id)
+			.fetch_optional(pool)
+			.await
 	}
 
 	/// A subagent of `parent_chat_id`, the user's own.

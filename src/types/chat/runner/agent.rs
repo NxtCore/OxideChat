@@ -1,5 +1,6 @@
 use super::history::tool_message_name;
-use super::prepare::PreparedTurn;
+use super::prepare::{PreparedTurn, TurnRole};
+use super::subagents::{AgentEvent, AgentResult, Subagents, TurnOutcome, agent_result_message, is_agent_tool};
 use super::title::{TitleJob, first_user_text, generate_title};
 use super::tools::{execute_tool_by_name, get_client_tool_info};
 use crate::types::rag::{KNOWLEDGE_TOOL, KnowledgeBase, RagError, run_knowledge_tool};
@@ -26,8 +27,8 @@ const MAX_ITERATIONS: usize = 10;
 
 pub(crate) struct ToolCall {
 	pub(crate) id: String,
-	name: String,
-	args: serde_json::Value,
+	pub(crate) name: String,
+	pub(crate) args: serde_json::Value,
 }
 
 pub(crate) struct ToolOutput {
@@ -98,6 +99,12 @@ pub(crate) struct AgentRun {
 	all_tool_executions: Vec<ToolExecutionInternal>,
 	assistant_message_parts: Vec<MessagePart>,
 	step: IterationState,
+	cancel: tokio_util::sync::CancellationToken,
+	_running: Option<crate::types::RunningTurn>,
+	role: TurnRole,
+	/// Steps the turn may take; every subagent started adds one for its result.
+	max_iterations: usize,
+	stopped: bool,
 }
 
 pub(crate) fn sse(data: StreamData) -> Result<Event, Infallible> {
@@ -153,7 +160,7 @@ pub(crate) fn prompt_bytes(messages: &[OmniMessage]) -> u64 {
 }
 
 impl AgentRun {
-	pub(crate) fn new(state: Arc<JobState>, turn: PreparedTurn, start_time: Instant) -> Self {
+	pub(crate) fn new(state: Arc<JobState>, mut turn: PreparedTurn, start_time: Instant) -> Self {
 		let mut base_ir = turn.ir;
 		let current_messages = std::mem::take(&mut base_ir.messages);
 		Self {
@@ -188,6 +195,11 @@ impl AgentRun {
 			all_tool_executions: Vec::new(),
 			assistant_message_parts: Vec::new(),
 			step: IterationState::default(),
+			cancel: turn.cancel,
+			_running: turn.running.take(),
+			role: turn.role,
+			max_iterations: MAX_ITERATIONS,
+			stopped: false,
 		}
 	}
 
@@ -195,8 +207,8 @@ impl AgentRun {
 	/// which Omniference's cost record settles once the request ends.
 	pub(crate) async fn next_request(&mut self) -> Result<ChatRequestIR, StepError> {
 		self.iteration += 1;
-		if self.iteration > MAX_ITERATIONS {
-			tracing::warn!(max_iterations = MAX_ITERATIONS, "max agentic iterations reached");
+		if self.iteration > self.max_iterations {
+			tracing::warn!(max_iterations = self.max_iterations, "max agentic iterations reached");
 			return Err(StepError::MAX_ITERATIONS);
 		}
 		self.step = IterationState::default();
@@ -360,8 +372,8 @@ impl AgentRun {
 		}
 	}
 
-	fn close_step(&mut self) {
-		if let Some(first_token) = self.step.first_token {
+	pub(crate) fn close_step(&mut self) {
+		if let Some(first_token) = self.step.first_token.take() {
 			self.generation_time += first_token.elapsed().saturating_sub(self.step.tool_time);
 		}
 		let fallback = if self.step.saw_tool_call { FinishReason::ToolCalls } else { FinishReason::Stop };
@@ -380,7 +392,7 @@ impl AgentRun {
 	}
 
 	async fn client_tool(&self, call: &ToolCall) -> Option<(StreamData, Uuid, PendingCall)> {
-		if self.is_knowledge_call(call) {
+		if self.is_knowledge_call(call) || self.role == TurnRole::Background {
 			return None;
 		}
 		let (mcp_server_id, mcp_tool_name, tool_id) = get_client_tool_info(&self.state.db, &call.name, self.user_id).await?;
@@ -396,16 +408,33 @@ impl AgentRun {
 	}
 
 	async fn await_client_result(&self, call_id: &str, tool_id: Uuid, mut pending: PendingCall) -> ToolOutput {
-		let output = pending.wait(std::time::Duration::from_secs(120)).await.unwrap_or_else(|| {
-			tracing::warn!(call_id, "client tool call timed out or failed");
-			serde_json::json!({"error": "Client tool execution timed out"})
-		});
+		let output = tokio::select! {
+			result = pending.wait(std::time::Duration::from_secs(120)) => result.unwrap_or_else(|| {
+				tracing::warn!(call_id, "client tool call timed out or failed");
+				serde_json::json!({"error": "Client tool execution timed out"})
+			}),
+			() = self.cancel.cancelled() => serde_json::json!({"error": "Stopped by the user"}),
+		};
 		ToolOutput {
 			output,
 			error: None,
 			tool_id: Some(tool_id),
 			function_id: None,
 		}
+	}
+
+	/// Refuses a browser tool in a subagent turn, which no browser waits on.
+	async fn refuse_browser_tool(&self, call: &ToolCall) -> Option<ToolOutput> {
+		if self.role != TurnRole::Background || get_client_tool_info(&self.state.db, &call.name, self.user_id).await.is_none() {
+			return None;
+		}
+		let message = "Browser tools are not available to subagents".to_string();
+		Some(ToolOutput {
+			output: serde_json::json!({"error": message}),
+			error: Some(message),
+			tool_id: None,
+			function_id: None,
+		})
 	}
 
 	async fn run_server_tool(&self, call: &ToolCall) -> ToolOutput {
@@ -479,14 +508,44 @@ impl AgentRun {
 		}
 	}
 
-	pub(crate) async fn finish_iteration(&mut self) -> Finish {
-		self.close_step();
-		if self.step.tool_results.is_empty() {
+	/// Whether the step that just ended leaves the model nothing to read but the results of subagents still running.
+	pub(crate) fn waits_for_agents(&self, results: &[AgentResult], running: usize) -> bool {
+		self.step.tool_results.is_empty() && results.is_empty() && running > 0
+	}
+
+	/// Ends the turn, or continues it with the step's tool results and the subagent results that arrived.
+	pub(crate) async fn finish_iteration(&mut self, results: Vec<AgentResult>) -> Finish {
+		if self.step.tool_results.is_empty() && results.is_empty() {
 			Finish::Stop(self.finalize_turn().await)
 		} else {
 			self.continue_with_tools();
+			self.add_agent_results(results);
 			Finish::Continue
 		}
+	}
+
+	fn add_agent_results(&mut self, results: Vec<AgentResult>) {
+		for AgentResult { agent_id, agent, status, result } in results {
+			self.current_messages.push(agent_result_message(&agent_id, &agent, status.as_str(), &result));
+			self.assistant_message_parts.push(MessagePart::AgentResult {
+				agent_id,
+				agent,
+				status: status.as_str().to_string(),
+				result,
+			});
+		}
+	}
+
+	/// Every subagent started gets one more step for its result.
+	pub(crate) fn allow_step(&mut self) {
+		self.max_iterations += 1;
+	}
+
+	/// Stops the turn: what it produced so far is saved with the finish reason `stopped`.
+	pub(crate) async fn stop(&mut self) -> Option<StreamData> {
+		self.stopped = true;
+		self.close_step();
+		self.save_partial().await
 	}
 
 	fn continue_with_tools(&mut self) {
@@ -558,7 +617,7 @@ impl AgentRun {
 			cache_write_tokens: Some(self.tokens.cache_write as i32),
 			time_to_first_token_ms: self.time_to_first_token.map(|ttft| ttft.as_millis() as i32),
 			generation_ms: (!self.generation_time.is_zero()).then_some(self.generation_time.as_millis() as i32),
-			finish_reason: self.finish_reason.map(|reason| reason.as_str().to_string()),
+			finish_reason: if self.stopped { Some("stopped".to_string()) } else { self.finish_reason.map(|reason| reason.as_str().to_string()) },
 			steps: Some(self.iteration as i32),
 		};
 		let reasoning_details = ReasoningDetails {
@@ -572,7 +631,7 @@ impl AgentRun {
 		if !self.step.content.is_empty() {
 			self.assistant_message_parts.push(MessagePart::Text { text: self.step.content.clone() });
 		}
-		let has_tool_calls = self.assistant_message_parts.iter().any(|p| matches!(p, MessagePart::ToolCall { .. }));
+		let has_tool_calls = self.assistant_message_parts.iter().any(|p| matches!(p, MessagePart::ToolCall { .. } | MessagePart::AgentResult { .. }));
 		let content_parts_json = if has_tool_calls {
 			serde_json::to_value(&self.assistant_message_parts).ok()
 		} else {
@@ -628,11 +687,43 @@ impl AgentRun {
 /// Omniference records each request's usage and cost through `OxideCostSink`, also when the
 /// client disconnects and the stream is dropped mid-request.
 pub fn stream_turn(state: Arc<JobState>, turn: PreparedTurn, start_time: Instant) -> impl Stream<Item = Result<Event, Infallible>> {
-	turn_events(state, turn, start_time).map(sse)
+	let subagent_chat = (turn.role == TurnRole::SubagentChat).then_some((turn.chat_id, turn.cancel.clone()));
+	async_stream::stream! {
+		let mut events = Box::pin(turn_events(Arc::clone(&state), turn, start_time));
+		let mut outcome = TurnOutcome::default();
+		while let Some(event) = events.next().await {
+			outcome.observe(&event);
+			yield sse(event);
+		}
+		if let Some((chat_id, cancel)) = subagent_chat
+			&& let Err(error) = crate::types::Chat::set_subagent_status(&state.db, &chat_id, outcome.status(cancel.is_cancelled())).await
+		{
+			tracing::error!(%error, "failed to store a subagent's status");
+		}
+	}
+}
+
+/// What the turn waits on next.
+enum Next {
+	Stop,
+	Agent(AgentEvent),
+	Upstream(Option<StreamEvent>),
+}
+
+async fn next_agent_event(agents: &mut Option<Subagents>) -> AgentEvent {
+	match agents {
+		Some(agents) => agents.recv().await,
+		None => std::future::pending().await,
+	}
 }
 
 /// The events of one chat turn, from the saved user message to `done` and the title.
-pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: Instant) -> impl Stream<Item = StreamData> {
+///
+/// A main turn with subagents goes on as soon as one of them is done: when a step ends with nothing else to do, it waits for
+/// the next result, and it ends only when none runs. Its cancel token stops it and every subagent, keeping what they wrote.
+// One generator: every branch yields events, which helper functions cannot.
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
+pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_time: Instant) -> impl Stream<Item = StreamData> {
 	async_stream::stream! {
 		if let Some(msg) = &turn.user_message {
 			let message: ChatMessageResponse = msg.clone().into();
@@ -641,7 +732,10 @@ pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: 
 
 		let engine = ai::get();
 		let user_message_id = turn.user_message.as_ref().map(|m| m.id);
+		let cancel = turn.cancel.clone();
+		let mut agents = turn.agents.take().map(|setup| Subagents::new(Arc::clone(&state), setup, cancel.clone()));
 		let mut run = AgentRun::new(state, turn, start_time);
+		let mut stopped = false;
 
 		'agentic_loop: loop {
 			let request = match run.next_request().await {
@@ -649,53 +743,128 @@ pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: 
 				Err(error) => {
 					yield error.event();
 					if let Some(done) = run.save_partial().await {
+						if let (Some(agents), StreamData::Done { message }) = (&agents, &done) {
+							agents.link(&message.id).await;
+						}
 						yield done;
 					}
 					break 'agentic_loop;
 				}
 			};
-			let mut upstream = match engine.chat(request).await {
-				Ok(upstream) => upstream,
-				Err(error) => {
+			let started = tokio::select! {
+				biased;
+				() = cancel.cancelled() => None,
+				started = engine.chat(request) => Some(started),
+			};
+			let mut upstream = match started {
+				None => {
+					stopped = true;
+					break 'agentic_loop;
+				}
+				Some(Ok(upstream)) => upstream,
+				Some(Err(error)) => {
 					run.block_user_message(&error, user_message_id).await;
 					yield run.chat_failed(&error);
 					if let Some(done) = run.save_partial().await {
+						if let (Some(agents), StreamData::Done { message }) = (&agents, &done) {
+							agents.link(&message.id).await;
+						}
 						yield done;
 					}
 					break 'agentic_loop;
 				}
 			};
 
-			while let Some(event) = upstream.next().await {
+			loop {
+				let next = tokio::select! {
+					biased;
+					() = cancel.cancelled() => Next::Stop,
+					event = next_agent_event(&mut agents) => Next::Agent(event),
+					event = upstream.next() => Next::Upstream(event),
+				};
+				let event = match next {
+					Next::Stop => {
+						stopped = true;
+						break 'agentic_loop;
+					}
+					Next::Agent(event) => {
+						if let Some(agents) = agents.as_mut() {
+							yield agents.on_event(event).await;
+						}
+						continue;
+					}
+					Next::Upstream(None) => break 'agentic_loop,
+					Next::Upstream(Some(event)) => event,
+				};
 				match event {
 					StreamEvent::ToolCallEnd { id, args_json } => {
 						yield StreamData::ToolCallEnd { id: id.clone() };
 						if let Some(call) = run.take_pending_call(id, args_json) {
 							let started = Instant::now();
-							let result = match run.client_tool(&call).await {
-								Some((event, tool_id, pending)) => {
-									yield event;
-									run.await_client_result(&call.id, tool_id, pending).await
+							let result = match agents.as_mut().filter(|_| is_agent_tool(&call.name)) {
+								Some(agents) => {
+									let (event, output) = agents.call(&call).await;
+									if let Some(event) = event {
+										run.allow_step();
+										yield event;
+									}
+									output
 								}
-								None => run.run_server_tool(&call).await,
+								None => match run.client_tool(&call).await {
+									Some((event, tool_id, pending)) => {
+										yield event;
+										run.await_client_result(&call.id, tool_id, pending).await
+									}
+									None => match run.refuse_browser_tool(&call).await {
+										Some(refused) => refused,
+										None => run.run_server_tool(&call).await,
+									},
+								},
 							};
 							yield run.record_tool_result(call, started, result);
 						}
 					}
-					StreamEvent::Done => match run.finish_iteration().await {
-						Finish::Continue => continue 'agentic_loop,
-						Finish::Stop(event) => {
-							let finished = matches!(event, StreamData::Done { .. });
-							yield event;
-							if finished
-								&& let Some(job) = run.title_job()
-								&& let Ok(Some(title)) = tokio::spawn(generate_title(job)).await
-							{
-								yield StreamData::Title { title };
+					StreamEvent::Done => {
+						run.close_step();
+						let mut results = agents.as_mut().map(Subagents::take_finished).unwrap_or_default();
+						if let Some(agents) = agents.as_mut()
+							&& run.waits_for_agents(&results, agents.running())
+						{
+							while !agents.has_finished() {
+								let next = tokio::select! {
+									biased;
+									() = cancel.cancelled() => None,
+									event = agents.recv() => Some(event),
+								};
+								let Some(event) = next else {
+									stopped = true;
+									break 'agentic_loop;
+								};
+								yield agents.on_event(event).await;
 							}
-							break 'agentic_loop;
+							while let Some(event) = agents.try_recv() {
+								yield agents.on_event(event).await;
+							}
+							results = agents.take_finished();
 						}
-					},
+						match run.finish_iteration(results).await {
+							Finish::Continue => continue 'agentic_loop,
+							Finish::Stop(event) => {
+								let finished = matches!(event, StreamData::Done { .. });
+								if let (Some(agents), StreamData::Done { message }) = (&agents, &event) {
+									agents.link(&message.id).await;
+								}
+								yield event;
+								if finished
+									&& let Some(job) = run.title_job()
+									&& let Ok(Some(title)) = tokio::spawn(generate_title(job)).await
+								{
+									yield StreamData::Title { title };
+								}
+								break 'agentic_loop;
+							}
+						}
+					}
 					other => {
 						if let Some(data) = run.apply(other) {
 							yield data;
@@ -703,7 +872,18 @@ pub(crate) fn turn_events(state: Arc<JobState>, turn: PreparedTurn, start_time: 
 					}
 				}
 			}
-			break 'agentic_loop;
+		}
+
+		if let Some(agents) = agents.as_mut() {
+			for event in agents.shutdown().await {
+				yield event;
+			}
+		}
+		if stopped && let Some(done) = run.stop().await {
+			if let (Some(agents), StreamData::Done { message }) = (&agents, &done) {
+				agents.link(&message.id).await;
+			}
+			yield done;
 		}
 	}
 }

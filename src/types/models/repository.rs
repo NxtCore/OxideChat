@@ -1,3 +1,4 @@
+use super::SubagentModel;
 use super::rows::{ModelAccessRow, ModelDetailedRow, ModelListAdminRow, ModelListPublicRow, ModelPricingRow};
 use super::{Model, ModelDetailed, ModelListAdmin, ModelListParams, ModelListPublic, ModelPricing, ModelSyncInput, ModelSyncSummary, ModelViewer, PriceRange, PricedSheet, PriceSheet, PriceSheetError};
 use crate::logging::AuditLog;
@@ -160,7 +161,8 @@ impl Model {
 				p.kind AS provider_kind,
 				COALESCE(user_mc.icon, sys_mc.icon) AS icon,
 				sys_mc.description,
-				COALESCE(user_mc.is_favorite, false) AS is_favorite
+				COALESCE(user_mc.is_favorite, false) AS is_favorite,
+				COALESCE(sys_mc.subagent, false) AS subagent
 			FROM models m
 			JOIN providers p ON m.provider_id = p.id
 			LEFT JOIN model_configs sys_mc
@@ -246,6 +248,7 @@ impl Model {
 				COALESCE(user_mc.icon, sys_mc.icon) AS icon,
 				sys_mc.description,
 				COALESCE(user_mc.is_favorite, false) AS is_favorite,
+				COALESCE(sys_mc.subagent, false) AS subagent,
 				EXISTS (
 					SELECT 1
 					FROM team_members tm
@@ -300,6 +303,47 @@ impl Model {
 		.await?;
 
 		Ok(rows)
+	}
+
+	/// Enabled models an admin marked as subagent models that `user_id` may use, by name, at most `limit`.
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn subagent_models_for_user(pool: &sqlx::PgPool, user_id: &Uuid, limit: i64) -> Result<Vec<SubagentModel>, sqlx::Error> {
+		sqlx::query_as::<_, SubagentModel>(
+			r#"
+			SELECT m.id, m.model_id, m.display_name, mc.description,
+				COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb) AS capabilities,
+				COALESCE(mc.context_length, m.context_length) AS context_length
+			FROM models m
+			JOIN providers p ON p.id = m.provider_id
+			JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL AND mc.subagent
+			WHERE COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false)
+			  AND EXISTS (
+				SELECT 1 FROM team_members tm
+				JOIN teams t ON t.id = tm.team_id
+				LEFT JOIN team_model_access a ON a.team_id = t.id AND (a.model_id = m.id OR a.provider_id = p.id)
+				WHERE tm.user_id = $1 AND (t.allow_all_models OR a.id IS NOT NULL)
+			  )
+			ORDER BY lower(m.display_name), m.model_id
+			LIMIT $2
+			"#,
+		)
+		.bind(user_id)
+		.bind(limit)
+		.fetch_all(pool)
+		.await
+	}
+
+	/// Whether an admin marked the model as a subagent model.
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn is_subagent_model(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_configs WHERE model_id = $1 AND owner_id IS NULL AND subagent)")
+			.bind(model_id)
+			.fetch_one(pool)
+			.await
 	}
 
 	pub async fn can_user_use_model(pool: &sqlx::PgPool, user_id: &Uuid, model_id: &Uuid) -> Result<bool, sqlx::Error> {

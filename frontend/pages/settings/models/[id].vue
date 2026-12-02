@@ -94,6 +94,7 @@ const formData = reactive({
 	display_name: '',
 	description: '',
 	is_enabled: true,
+	subagent: false,
 	system_prompt: '',
 	icon: '',
 	sampling: Object.fromEntries(samplingKeys.map(key => [key, null])) as Record<(typeof samplingKeys)[number], any>,
@@ -125,6 +126,7 @@ function populateForm(data: Record<string, any>) {
 	formData.display_name = data.display_name || '';
 	formData.description = data.description || '';
 	formData.is_enabled = data.is_enabled ?? true;
+	formData.subagent = data.subagent ?? false;
 	formData.system_prompt = data.system_prompt || '';
 	formData.icon = data.icon || '';
 
@@ -194,7 +196,7 @@ function buildPatchPayload(): Record<string, any> {
 	const original = JSON.parse(originalData.value) as typeof formData;
 	const patch: Record<string, any> = {};
 
-	const scalarKeys = ['display_name', 'description', 'is_enabled', 'system_prompt', 'icon', 'reasoning_effort', 'reasoning_budget_tokens'] as const;
+	const scalarKeys = ['display_name', 'description', 'is_enabled', 'subagent', 'system_prompt', 'icon', 'reasoning_effort', 'reasoning_budget_tokens'] as const;
 	for (const key of scalarKeys) {
 		const cur = formData[key];
 		if (JSON.stringify(cur) !== JSON.stringify(original[key])) {

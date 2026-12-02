@@ -27,6 +27,8 @@ pub struct ModelListPublic {
 	pub icon: Option<String>,
 	pub description: Option<String>,
 	pub is_favorite: bool,
+	/// Whether an admin marked the model as one subagents may run on.
+	pub subagent: bool,
 	pub budget_blocked: bool,
 }
 

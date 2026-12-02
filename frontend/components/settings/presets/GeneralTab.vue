@@ -86,6 +86,14 @@
 				<ShadSwitch v-model:model-value="form.is_enabled" :disabled="enabledLocked" data-testid="preset-enabled" />
 			</div>
 
+			<div v-if="!arena" class="flex items-center justify-between rounded-lg border border-border p-3">
+				<div class="space-y-0.5">
+					<ShadLabel>{{ store.getTranslation('subagents.preset.toggle') }}</ShadLabel>
+					<p class="text-xs text-muted-foreground">{{ store.getTranslation('subagents.preset.toggle_description') }}</p>
+				</div>
+				<ShadSwitch v-model:model-value="form.subagent" :disabled="disabled" data-testid="preset-subagent" />
+			</div>
+
 			<div class="space-y-1.5">
 				<ShadLabel>{{ t('icon') }}</ShadLabel>
 				<ImagePicker v-model="form.icon" :disabled="disabled" test-id="preset-icon">

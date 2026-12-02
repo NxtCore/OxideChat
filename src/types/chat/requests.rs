@@ -151,6 +151,13 @@ pub struct ClientToolResultRequest {
 	pub result: serde_json::Value,
 }
 
+/// The model a chat's subagents run on; `null` lets the chat model choose.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct UpdateSubagentModelRequest {
+	pub model_id: Option<Uuid>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct BranchFromMessageRequest {
 	pub workspace_id: Option<Uuid>,
@@ -168,6 +175,9 @@ pub enum MessagePart {
 	ToolCall { id: String, name: String, arguments: String },
 	#[serde(rename = "tool_result")]
 	ToolResult { tool_call_id: String },
+	/// A subagent's result as it reached the main reply; the model reads it as a user notification.
+	#[serde(rename = "agent_result")]
+	AgentResult { agent_id: Uuid, agent: String, status: String, result: String },
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -1,4 +1,6 @@
 use crate::types::{AppError, ArenaRound, AuthUser, BaseType, Chat, ChatListParams, ChatMessageResponse, ChatSampling, ChatResponse, ChatWithMessagesResponse, CreateChatRequest, JobState, Message, Page, PageQuery, ParentChat, SubagentSummary, UpdateChatRequest, json_ok};
+use crate::types::models::Model;
+use crate::types::UpdateSubagentModelRequest;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
@@ -123,8 +125,49 @@ pub async fn update_chat_sampling(State(state): State<Arc<JobState>>, user: Auth
 	if !req.is_valid() {
 		return Err(ErrorCode::ChatSamplingInvalid.into());
 	}
+	refuse_running_subagent(&state, &id, &user).await?;
 	let chat = Chat::set_sampling(&state.db, &id, &user.id, &req).await?.ok_or(ErrorCode::NotFound)?;
 	json_ok(build_chat_response(&state.db, &chat).await?)
+}
+
+/// A subagent chat whose turn runs right now takes no settings changes.
+async fn refuse_running_subagent(state: &JobState, id: &Uuid, user: &AuthUser) -> Result<(), AppError> {
+	let chat = Chat::find_by_id_and_user(&state.db, id, &user.id).await?.ok_or(ErrorCode::NotFound)?;
+	if chat.is_subagent() && state.running_turns.is_running(id).await {
+		return Err(ErrorCode::SubagentRunning.into());
+	}
+	Ok(())
+}
+
+/// `PUT /api/v1/chats/:id/subagent-model`
+///
+/// Fixes the model this chat's subagents run on, or lets the chat model choose again with `null`.
+pub async fn update_subagent_model(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>, Json(req): Json<UpdateSubagentModelRequest>) -> Result<Response, AppError> {
+	if let Some(model_id) = &req.model_id
+		&& !(Model::is_subagent_model(&state.db, model_id).await? && Model::can_user_use_model(&state.db, &user.id, model_id).await?)
+	{
+		return Err(ErrorCode::ValidationFailed.into());
+	}
+	let chat = Chat::set_subagent_model(&state.db, &id, &user.id, req.model_id.as_ref()).await?.ok_or(ErrorCode::NotFound)?;
+	json_ok(build_chat_response(&state.db, &chat).await?)
+}
+
+/// `POST /api/v1/chats/:id/stop`
+///
+/// Stops the chat's running turn and its subagents; what they wrote so far is saved.
+pub async fn stop_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
+	if !Chat::exists_for_user(&state.db, &id, &user.id).await? {
+		return Err(ErrorCode::NotFound.into());
+	}
+	json_ok(serde_json::json!({"stopped": state.running_turns.stop(&id).await}))
+}
+
+/// `POST /api/v1/chats/:chat_id/subagents/:agent_id/cancel`
+pub async fn cancel_subagent(State(state): State<Arc<JobState>>, user: AuthUser, Path((chat_id, agent_id)): Path<(Uuid, Uuid)>) -> Result<Response, AppError> {
+	if !Chat::exists_for_user(&state.db, &chat_id, &user.id).await? || Chat::find_subagent(&state.db, &chat_id, &agent_id).await?.is_none() {
+		return Err(ErrorCode::NotFound.into());
+	}
+	json_ok(serde_json::json!({"stopped": state.running_turns.stop(&agent_id).await}))
 }
 
 /// DELETE /api/v1/chats/:id

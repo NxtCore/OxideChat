@@ -174,7 +174,8 @@ export function useChatStream() {
 				break;
 			case 'done': {
 				if (msg) Object.assign(msg, data.message);
-				chatStore.isStreaming = false;
+				else if (chatStore.activeChat?.id === chatId) chatStore.fetchChat(chatId, {silent: true});
+				chatStore.streamingChatId = null;
 				const chat = chatStore.chats.find(c => c.id === chatId);
 				if (chat) {
 					chat.message_count += 2;
@@ -220,7 +221,7 @@ export function useChatStream() {
 				break;
 			}
 			case 'arena_done': {
-				chatStore.isStreaming = false;
+				chatStore.streamingChatId = null;
 				if (chatStore.arenaRound) chatStore.arenaRound.user_message_id = userMsg?.id ?? chatStore.arenaRound.user_message_id;
 				const chat = chatStore.chats.find(c => c.id === chatId);
 				if (chat) chat.updated_at = new Date().toISOString();
@@ -229,18 +230,92 @@ export function useChatStream() {
 					.catch(() => {});
 				break;
 			}
+			case 'subagent_started':
+				subagentStarted(data, chatId);
+				break;
+			case 'subagent':
+				return subagentEvent(data.agent_id, data.event);
+			case 'subagent_done': {
+				const live = chatStore.subagentLive[data.agent_id];
+				if (live) {
+					live.status = data.status;
+					live.activity = null;
+					live.finishedAt = Date.now();
+				}
+				const listed = chatStore.subagents.find(agent => agent.id === data.agent_id);
+				if (listed) {
+					listed.status = data.status;
+					listed.finished_at = new Date().toISOString();
+				}
+				if (chatStore.activeChat?.id === data.agent_id) chatStore.fetchChat(data.agent_id, {silent: true});
+				break;
+			}
 			case 'error':
 				if (data.code === 'guard_blocked') {
 					if (msg) msg.guard_blocked = data.message;
-					chatStore.isStreaming = false;
+					chatStore.streamingChatId = null;
 					break;
 				}
 				useMainStore().toast(data.message, {type: 'error'});
 				console.error('Stream error:', data.code, data.message);
 				if (msg) msg.content = `Error: ${data.message}`;
-				chatStore.isStreaming = false;
+				chatStore.streamingChatId = null;
 				break;
 		}
+	}
+
+	function subagentStarted(data: any, chatId: string) {
+		chatStore.subagentLive[data.agent_id] = {
+			status: 'running',
+			agent: data.agent,
+			task: data.task,
+			activity: null,
+			result: null,
+			startedAt: Date.now(),
+			finishedAt: null,
+		};
+		const listed = chatStore.subagents.find(agent => agent.id === data.agent_id);
+		if (listed) {
+			listed.status = 'running';
+			listed.finished_at = null;
+		} else if (chatStore.activeChat?.id === chatId) {
+			chatStore.subagents.push({
+				id: data.agent_id,
+				title: data.task.slice(0, 80),
+				agent: data.agent,
+				model_id: null,
+				status: 'running',
+				created_at: new Date().toISOString(),
+				finished_at: null,
+			});
+		}
+	}
+
+	/** One event of a subagent's turn: its card shows what it does, and its chat, when open, streams it live. */
+	function subagentEvent(agentId: string, event: any): Promise<void> | void {
+		const live = chatStore.subagentLive[agentId];
+		if (live) {
+			if (event.type === 'tool_call_start') live.activity = event.name;
+			else if (event.type === 'text_delta') live.activity = 'writing';
+			else if (event.type === 'done') live.result = event.message.content;
+		}
+		if (event.type === 'title') {
+			const listed = chatStore.subagents.find(agent => agent.id === agentId);
+			if (listed) listed.title = event.title;
+		}
+		if (chatStore.activeChat?.id !== agentId) return;
+		const placeholderId = `streaming-subagent-${agentId}`;
+		switch (event.type) {
+			case 'user_message_saved':
+				if (!chatStore.messages.some(m => m.id === event.message.id)) chatStore.messages.push({...event.message, client_id: event.message.id, tool_calls: []});
+				return;
+			case 'done':
+			case 'error':
+			case 'title':
+				return;
+		}
+		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push(newMessage(modelStore, placeholderId, 'assistant', ''));
+		return applyEvent(event, agentId, null, chatStore.messages.find(m => m.id === placeholderId));
 	}
 
 	async function submitClientToolCall(data: any, chatId: string, msg: ChatMessage | undefined): Promise<void> {
@@ -283,7 +358,7 @@ export function useChatStream() {
 			return false;
 		}
 
-		chatStore.isStreaming = true;
+		chatStore.streamingChatId = chatId;
 
 		const userMessageId = skipUserMessage ? null : `user-${Date.now()}`;
 		if (userMessageId) chatStore.messages.push(newMessage(modelStore, userMessageId, 'user', content));
@@ -348,10 +423,13 @@ export function useChatStream() {
 					}
 				}
 			}
-			return restoreUnsavedDraft(userMessageId, streamingMessageId, content, parts);
+			if (chatStore.streamingChatId === chatId) chatStore.streamingChatId = null;
+			const refused = restoreUnsavedDraft(userMessageId, streamingMessageId, content, parts);
+			if (!refused && chatStore.messages.some(m => m.id === streamingMessageId) && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
+			return refused;
 		} catch (e) {
 			console.error('Failed to stream:', e);
-			chatStore.isStreaming = false;
+			chatStore.streamingChatId = null;
 			restoreUnsavedDraft(userMessageId, streamingMessageId, content, parts);
 			chatStore.messages = chatStore.messages.filter(m => m.id !== streamingMessageId && m.id !== userMessageId);
 			return false;

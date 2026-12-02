@@ -1,3 +1,4 @@
+use super::subagents::agent_result_message;
 use crate::types::{ChatAttachment, Message, MessagePart, ToolExecutionResponse};
 use serde::Deserialize;
 use omniference::types::{ContentPart, Message as OmniMessage, Role};
@@ -154,6 +155,16 @@ async fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessageP
 				call_names.insert(id.clone(), name.clone());
 				unresolved_calls.push(id.clone());
 				buffer.push(ContentPart::ToolCall { id, name, arguments });
+			}
+			MessagePart::AgentResult { agent_id, agent, status, result: text } => {
+				if !buffer.is_empty() {
+					result.push(OmniMessage {
+						role: Role::Assistant,
+						parts: std::mem::take(&mut buffer),
+						name: None,
+					});
+				}
+				result.push(agent_result_message(&agent_id, &agent, &status, &text));
 			}
 			MessagePart::ToolResult { tool_call_id } => {
 				if !buffer.is_empty() {

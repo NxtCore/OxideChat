@@ -83,6 +83,49 @@
 				</div>
 			</SettingsRow>
 
+			<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_limits')" :hint="store.getTranslation('settings.admin_config.subagents_limits_hint')">
+				<div class="flex items-center gap-2">
+					<ShadInput
+						v-model.number="form.subagents.max_concurrent"
+						type="number"
+						min="1"
+						max="16"
+						class="w-20"
+						:aria-label="store.getTranslation('settings.admin_config.subagents_max_concurrent')"
+						:title="store.getTranslation('settings.admin_config.subagents_max_concurrent')"
+						:disabled="!canEdit || settingsForm.saving"
+						data-testid="config-subagents-concurrent"
+					/>
+					<ShadInput
+						v-model.number="form.subagents.max_per_turn"
+						type="number"
+						min="1"
+						max="32"
+						class="w-20"
+						:aria-label="store.getTranslation('settings.admin_config.subagents_max_per_turn')"
+						:title="store.getTranslation('settings.admin_config.subagents_max_per_turn')"
+						:disabled="!canEdit || settingsForm.saving"
+						data-testid="config-subagents-per-turn"
+					/>
+				</div>
+			</SettingsRow>
+
+			<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_model')" :hint="store.getTranslation('settings.admin_config.subagents_model_hint')" stacked>
+				<DefaultModelPicker
+					v-model="form.subagents.default_model_id"
+					:disabled="!canEdit || settingsForm.saving"
+					:endpoint="adminModelsPath"
+					:selected-model-endpoint="adminModelsPath"
+					value-mode="uuid"
+					:placeholder="store.getTranslation('settings.admin_config.subagents_model_chat')"
+					:params="{type: 'chat'}"
+				/>
+			</SettingsRow>
+
+			<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_titles')" :hint="store.getTranslation('settings.admin_config.subagents_titles_hint')">
+				<ShadSwitch v-model="form.subagents.generate_titles" :disabled="!canEdit || settingsForm.saving" data-testid="config-subagents-titles" />
+			</SettingsRow>
+
 			<SettingsRow :label="store.getTranslation('settings.appearance.language')" :hint="store.getTranslation('settings.admin_config.language_hint')" stacked>
 				<ShadSelect v-model="form.language" :disabled="!canEdit || settingsForm.saving">
 					<ShadSelectTrigger data-testid="config-language">
@@ -156,7 +199,18 @@ const form = reactive({
 		enabled: store.base?.title_generation.enabled ?? false,
 		model_id: store.base?.title_generation.model_id ?? null,
 	},
+	subagents: {
+		max_concurrent: store.base?.subagents.max_concurrent ?? 4,
+		max_per_turn: store.base?.subagents.max_per_turn ?? 8,
+		default_model_id: store.base?.subagents.default_model_id ?? null,
+		generate_titles: store.base?.subagents.generate_titles ?? false,
+	},
 });
+
+function subagentLimitsInvalid(): boolean {
+	const {max_concurrent, max_per_turn} = form.subagents;
+	return !Number.isInteger(max_concurrent) || max_concurrent < 1 || max_concurrent > 16 || !Number.isInteger(max_per_turn) || max_per_turn < 1 || max_per_turn > 32;
+}
 
 const titleModel = ref<ModelList | null>(null);
 const titleModelReasons = computed(() => !!form.title_generation.model_id && !!titleModel.value?.capabilities.some(capability => capability.startsWith('REASONING')));
@@ -186,7 +240,11 @@ const settingsForm = useSettingsForm({
 	restore: saved => Object.assign(form, saved),
 	canEdit: () => canEdit.value,
 	normalize: value => ({...value, storage: {quota_mb: quotaValue(value.storage.quota_mb)}}),
-	validate: () => (quotaValue(form.storage.quota_mb) === undefined ? 'settings.admin_config.storage_quota_invalid' : emptyAllowlistError(form.provider_routing.allowed_providers)),
+	validate: () => {
+		if (quotaValue(form.storage.quota_mb) === undefined) return 'settings.admin_config.storage_quota_invalid';
+		if (subagentLimitsInvalid()) return 'settings.admin_config.subagents_limits_invalid';
+		return emptyAllowlistError(form.provider_routing.allowed_providers);
+	},
 	savedKey: 'settings.admin_config.save_success',
 	errorKey: 'settings.admin_config.save_error',
 	save: async () => {

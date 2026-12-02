@@ -334,4 +334,21 @@ pub enum StreamData {
 	ArenaDone {
 		round_id: Uuid,
 	},
+	/// A subagent started, or continued, working on `task` in chat `agent_id`.
+	SubagentStarted {
+		agent_id: Uuid,
+		tool_call_id: String,
+		agent: String,
+		task: String,
+	},
+	/// One event of a subagent's turn, as its own chat streams it.
+	Subagent {
+		agent_id: Uuid,
+		event: Box<StreamData>,
+	},
+	/// A subagent's turn ended.
+	SubagentDone {
+		agent_id: Uuid,
+		status: super::SubagentStatus,
+	},
 }
