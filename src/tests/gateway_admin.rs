@@ -453,13 +453,13 @@ mod permissions {
 		let admin = user_with_role(&pool, Some("admin")).await?;
 		let member = user_with_role(&pool, Some("user")).await?;
 		let plain = user_with_role(&pool, None).await?;
-		for permission in [ADMIN_DEVELOPER_VIEW, ADMIN_DEVELOPER_KEYS_EDIT, ADMIN_DEVELOPER_LIMITS_EDIT, ADMIN_DEVELOPER_ACCESS_EDIT, ADMIN_DEVELOPER_AUDIT_VIEW] {
+		for permission in [ADMIN_DEVELOPER_VIEW, ADMIN_DEVELOPER_KEYS_EDIT, ADMIN_DEVELOPER_LIMITS_EDIT, ADMIN_DEVELOPER_ACCESS_EDIT, ADMIN_DEVELOPER_AUDIT_VIEW, ADMIN_DEVELOPER_MODELS_EDIT] {
 			assert!(admin.check_permission(&pool, permission).await?, "{permission}");
 			assert!(!member.check_permission(&pool, permission).await?, "{permission}");
 			assert!(!plain.check_permission(&pool, permission).await?, "{permission}");
 		}
 		let seeded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM permissions WHERE name LIKE 'admin.developer.%'").fetch_one(&pool).await?;
-		assert_eq!(seeded, 6);
+		assert_eq!(seeded, 7);
 		Ok(())
 	}
 

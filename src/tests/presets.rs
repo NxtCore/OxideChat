@@ -778,7 +778,7 @@ mod gateway {
 	}
 
 	async fn listed(pool: &PgPool, context: &GatewayAuthContext) -> TestResult<Vec<String>> {
-		let mut ids: Vec<String> = GatewayModel::list_for_context(pool, context)
+		let mut ids: Vec<String> = GatewayProviderModel::list_for_context(pool, context)
 			.await?
 			.into_iter()
 			.map(|model| model.id)
@@ -839,12 +839,12 @@ mod gateway {
 		let team = team(&pool).await?;
 		Preset::create(&pool, &personal(team.admin_id), for_model("admin-own", team.model_id)).await?;
 		let member_key = context(&pool, Some(team.member_id), team.team_id).await?;
-		let resolved = GatewayModel::resolve_inference(&pool, &member_key, "presets/admin-own").await;
+		let resolved = GatewayProviderModel::resolve_inference(&pool, &member_key, "presets/admin-own").await;
 		assert!(matches!(resolved, Err(GatewayModelAccessError::NotFound)));
 		let service_key = context(&pool, None, team.team_id).await?;
-		assert!(GatewayModel::resolve_accessible(&pool, &service_key, "presets/admin-own").await?.is_none());
+		assert!(GatewayProviderModel::resolve_accessible(&pool, &service_key, "presets/admin-own").await?.is_none());
 		let admin_key = context(&pool, Some(team.admin_id), team.team_id).await?;
-		assert_eq!(GatewayModel::resolve_accessible(&pool, &admin_key, "presets/admin-own").await?, Some(team.model_id));
+		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &admin_key, "presets/admin-own").await?, Some(team.model_id));
 		Ok(())
 	}
 
@@ -856,7 +856,7 @@ mod gateway {
 		sqlx::query("UPDATE teams SET allow_all_models = false WHERE id = $1").bind(team.team_id).execute(&pool).await?;
 		let member_key = context(&pool, Some(team.member_id), team.team_id).await?;
 		assert!(listed(&pool, &member_key).await?.is_empty());
-		assert!(GatewayModel::resolve_accessible(&pool, &member_key, "presets/org-wide").await?.is_none());
+		assert!(GatewayProviderModel::resolve_accessible(&pool, &member_key, "presets/org-wide").await?.is_none());
 		Ok(())
 	}
 
@@ -873,7 +873,7 @@ mod gateway {
 		request.reasoning.effort = Some("low".to_string());
 		Preset::create(&pool, &personal(team.member_id), request).await?;
 		let member_key = context(&pool, Some(team.member_id), team.team_id).await?;
-		let inference = GatewayModel::resolve_inference(&pool, &member_key, "presets/tuned").await?;
+		let inference = GatewayProviderModel::resolve_inference(&pool, &member_key, "presets/tuned").await?;
 		assert_eq!(inference.model_id, team.model_id);
 		assert_eq!(inference.public_model_id, "presets/tuned");
 
@@ -901,14 +901,14 @@ mod gateway {
 		let ledger = BudgetLedger::spawn();
 		let context = context(&pool, Some(fixture.user_id), fixture.team_id).await?;
 		let tokens = TokenEstimate::text(0, 1);
-		let inference = GatewayModel::resolve_inference(&pool, &context, "presets/paid-preset").await?;
-		let admitted = GatewayModel::authorize_inference(&pool, &ledger, &context, inference, tokens).await?;
+		let inference = GatewayProviderModel::resolve_inference(&pool, &context, "presets/paid-preset").await?;
+		let admitted = GatewayProviderModel::authorize_inference(&pool, &ledger, &context, inference, tokens).await?;
 		assert_eq!(admitted.model_id, fixture.model_id);
 		assert!(admitted.budget.reservation.is_some());
 		drop(admitted);
 		spend(&pool, &fixture, None, 10).await?;
-		let inference = GatewayModel::resolve_inference(&pool, &context, "presets/paid-preset").await?;
-		let blocked = GatewayModel::authorize_inference(&pool, &ledger, &context, inference, tokens).await;
+		let inference = GatewayProviderModel::resolve_inference(&pool, &context, "presets/paid-preset").await?;
+		let blocked = GatewayProviderModel::authorize_inference(&pool, &ledger, &context, inference, tokens).await;
 		assert!(matches!(blocked, Err(GatewayModelAccessError::BudgetExceeded)));
 		Ok(())
 	}
@@ -1049,7 +1049,7 @@ mod levels {
 
 		let (_, token) = insert_key(&pool, Some(team.member_id), team.team_id, json!(["inference:read", "inference:write"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		let mut ids: Vec<String> = GatewayModel::list_for_context(&pool, &context)
+		let mut ids: Vec<String> = GatewayProviderModel::list_for_context(&pool, &context)
 			.await?
 			.into_iter()
 			.map(|model| model.id)
@@ -1058,12 +1058,12 @@ mod levels {
 		ids.sort();
 		assert_eq!(ids, ["presets/gemini", "presets/gemini:high", "presets/gemini:low"]);
 
-		let inference = GatewayModel::resolve_inference(&pool, &context, "presets/gemini:high").await?;
+		let inference = GatewayProviderModel::resolve_inference(&pool, &context, "presets/gemini:high").await?;
 		assert_eq!(inference.model_id, strong);
 		assert_eq!(inference.public_model_id, "presets/gemini:high");
 		assert_eq!(inference.preset.and_then(|preset| preset.reasoning.effort).as_deref(), Some("high"));
-		assert_eq!(GatewayModel::resolve_inference(&pool, &context, "presets/gemini").await?.model_id, team.model_id);
-		let unknown = GatewayModel::resolve_inference(&pool, &context, "presets/gemini:max").await;
+		assert_eq!(GatewayProviderModel::resolve_inference(&pool, &context, "presets/gemini").await?.model_id, team.model_id);
+		let unknown = GatewayProviderModel::resolve_inference(&pool, &context, "presets/gemini:max").await;
 		assert!(matches!(unknown, Err(GatewayModelAccessError::NotFound)));
 		Ok(())
 	}
@@ -1087,12 +1087,12 @@ mod levels {
 
 		let (_, token) = insert_key(&pool, Some(team.member_id), team.team_id, json!(["inference:read", "inference:write"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		let ids: Vec<String> = GatewayModel::list_for_context(&pool, &context).await?.into_iter().map(|model| model.id).filter(|id| id.starts_with("presets/partial")).collect();
+		let ids: Vec<String> = GatewayProviderModel::list_for_context(&pool, &context).await?.into_iter().map(|model| model.id).filter(|id| id.starts_with("presets/partial")).collect();
 		assert_eq!(ids, ["presets/partial", "presets/partial:low"]);
-		let inference = GatewayModel::resolve_inference(&pool, &context, "presets/partial").await?;
+		let inference = GatewayProviderModel::resolve_inference(&pool, &context, "presets/partial").await?;
 		assert_eq!(inference.model_id, team.model_id);
 		assert_eq!(inference.public_model_id, "presets/partial");
-		let gone = GatewayModel::resolve_inference(&pool, &context, "presets/partial:high").await;
+		let gone = GatewayProviderModel::resolve_inference(&pool, &context, "presets/partial:high").await;
 		assert!(matches!(gone, Err(GatewayModelAccessError::NotFound)));
 		Ok(())
 	}

@@ -1,4 +1,4 @@
-use crate::types::consts::{ADMIN_GUARD_VIEW, ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW, ADMIN_TEAMS_EDIT, ADMIN_TEAMS_VIEW};
+use crate::types::consts::{ADMIN_DEVELOPER_MODELS_EDIT, ADMIN_GUARD_VIEW, ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW, ADMIN_TEAMS_EDIT, ADMIN_TEAMS_VIEW};
 use crate::types::{AppError, AssignmentKind, AuthUser, JobState, PageQuery, ReplaceAssignmentsRequest, json_ok};
 use crate::types::models::{AdminModelPatchBody, Model, ModelListParams, ModelPricing, ModelPricingOverrideRequest};
 use crate::types::models_configs::{ModelConfig, ModelConfigPatchField};
@@ -84,12 +84,13 @@ fn build_extra_settings(base: Option<&Value>, reasoning_effort: Option<Option<&s
 	Some(Value::Object(map))
 }
 
-/// GET /api/v1/admin/models; guardrail admins may list the check and chat models their rules pick from.
+/// GET /api/v1/admin/models; guardrail admins may list the check and chat models their rules pick from, gateway
+/// model editors every model they can make a target.
 pub async fn list_models(State(state): State<Arc<JobState>>, auth: AuthUser, Query(page): Query<PageQuery>, Query(params): Query<ModelListParams>) -> Result<Response, AppError> {
 	if matches!(params.model_type.as_deref(), Some("guard" | "chat")) {
-		auth.require_any(&state.db, &[ADMIN_PROVIDERS_VIEW, ADMIN_GUARD_VIEW]).await?;
+		auth.require_any(&state.db, &[ADMIN_PROVIDERS_VIEW, ADMIN_GUARD_VIEW, ADMIN_DEVELOPER_MODELS_EDIT]).await?;
 	} else {
-		auth.require(&state.db, ADMIN_PROVIDERS_VIEW).await?;
+		auth.require_any(&state.db, &[ADMIN_PROVIDERS_VIEW, ADMIN_DEVELOPER_MODELS_EDIT]).await?;
 	}
 
 	let models = Model::list_for_admin(&state.db, &page, &params).await?;
@@ -107,7 +108,7 @@ pub async fn list_image_models(State(state): State<Arc<JobState>>, auth: AuthUse
 
 /// GET /api/v1/admin/models/:id
 pub async fn get_model(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
-	auth.require_any(&state.db, &[ADMIN_PROVIDERS_VIEW, ADMIN_GUARD_VIEW]).await?;
+	auth.require_any(&state.db, &[ADMIN_PROVIDERS_VIEW, ADMIN_GUARD_VIEW, ADMIN_DEVELOPER_MODELS_EDIT]).await?;
 
 	let row = Model::find_for_admin(&state.db, &id).await?.ok_or(ErrorCode::NotFound)?;
 

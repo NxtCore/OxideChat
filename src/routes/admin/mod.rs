@@ -3,6 +3,7 @@ pub mod budgets;
 pub mod catalog;
 pub mod config;
 pub mod gateway;
+pub mod gateway_models;
 pub mod guard;
 pub mod i18n;
 pub mod mcp;
@@ -104,6 +105,11 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/gateway/teams/{id}/access", put(gateway::set_team_access))
 		.route("/api/v1/admin/gateway/audit", get(gateway::list_audit))
 		.route("/api/v1/admin/gateway/events", get(gateway::list_events))
+		.route("/api/v1/admin/gateway-models", get(gateway_models::list_gateway_models).post(gateway_models::create_gateway_model))
+		.route(
+			"/api/v1/admin/gateway-models/{id}",
+			get(gateway_models::get_gateway_model).put(gateway_models::update_gateway_model).delete(gateway_models::delete_gateway_model),
+		)
 		// Admin Users
 		.route("/api/v1/admin/users", get(users::list_users).post(users::create_user))
 		.route("/api/v1/admin/users/{id}", get(users::get_user).put(users::update_user).delete(users::delete_user))

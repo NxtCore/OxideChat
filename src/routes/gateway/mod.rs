@@ -5,7 +5,7 @@ use crate::types::guard::{GUARD_HEADER, GuardEvent};
 const GUARD_BLOCKED: &str = "blocked";
 use crate::utils::gateway_limits::{self, limit_error_response};
 use crate::types::{
-	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayModel, GatewayModelAccessError, GatewayRequestScope, GatewayRoute,
+	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayProviderModel, GatewayModelAccessError, GatewayRequestScope, GatewayRoute,
 	GatewayRun, INFERENCE_READ_SCOPE, PRESET_METADATA_KEY, INFERENCE_WRITE_SCOPE, JobState, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext,
 	RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
 };
@@ -80,7 +80,7 @@ pub async fn run_models(state: &JobState, context: &GatewayAuthContext, model_ty
 	if model_type.is_some_and(|model_type| !MODEL_TYPES.contains(&model_type)) {
 		return error_response(StatusCode::BAD_REQUEST, translation("gateway.errors.invalid_type"), "invalid_request_error", "invalid_type");
 	}
-	match GatewayModel::list_for_context(&state.db, context).await {
+	match GatewayProviderModel::list_for_context(&state.db, context).await {
 		Ok(mut models) => {
 			if let Some(model_type) = model_type {
 				models.retain(|model| model.model_type.as_deref() == Some(model_type));
@@ -235,7 +235,7 @@ pub async fn admit_inference<'a>(
 	requested: &str,
 	estimate: impl FnOnce(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
-	let mut inference = match GatewayModel::resolve_inference(scope.db, scope.context, requested).await {
+	let mut inference = match GatewayProviderModel::resolve_inference(scope.db, scope.context, requested).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
@@ -243,7 +243,7 @@ pub async fn admit_inference<'a>(
 		return Err(Box::new(reject_model_access(&scope, None, GatewayModelAccessError::NotFound, requested).await));
 	}
 	let estimate = estimate(&mut inference);
-	if let Err(error) = GatewayModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await {
+	if let Err(error) = GatewayProviderModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await {
 		return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await));
 	}
 	let admission = match gateway_limits::admit(state, scope.context, route, estimate.limiter_tokens()).await {
@@ -353,6 +353,7 @@ async fn log_auth_rejection(state: &JobState, (log, route): (RequestLogContext, 
 		provider: None,
 		streaming: false,
 		preset_id: None,
+		gateway_model_id: None,
 	};
 	let failure = RequestLogFailure {
 		category: RequestLogErrorCategory::Auth,
@@ -434,6 +435,9 @@ fn request_metadata(run: &GatewayRun<'_>, inference: &GatewayInference) -> SkinR
 	metadata.insert(PUBLIC_MODEL_METADATA_KEY.to_string(), inference.public_model_id.clone());
 	if let Some(preset) = &inference.preset {
 		metadata.insert(PRESET_METADATA_KEY.to_string(), preset.id.to_string());
+	}
+	if let Some(gateway_model_id) = inference.gateway_model_id {
+		metadata.insert(crate::types::GATEWAY_MODEL_METADATA_KEY.to_string(), gateway_model_id.to_string());
 	}
 	metadata.insert("oxide_team_id".to_string(), scope.context.team_id.to_string());
 	metadata.insert("oxide_request_type".to_string(), scope.usage_type.to_string());

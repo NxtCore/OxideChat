@@ -589,6 +589,7 @@ mod estimate {
 			context_length: Some(1000),
 			budget: BudgetAdmission::default(),
 			preset: None,
+			gateway_model_id: None,
 		};
 		let text = serde_json::to_vec(&serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}))?;
 		let external = serde_json::to_vec(&serde_json::json!({"previous_response_id": "opaque-history"}))?;
@@ -606,6 +607,7 @@ mod estimate {
 			context_length: None,
 			budget: BudgetAdmission::default(),
 			preset: None,
+			gateway_model_id: None,
 		};
 		assert!(unknown.estimate_tokens(&text, None, 1).is_err());
 		assert!(unknown.estimate_tokens(&external, Some(100), 1).is_err());
@@ -627,6 +629,7 @@ mod estimate {
 			context_length: None,
 			budget: BudgetAdmission::default(),
 			preset: None,
+			gateway_model_id: None,
 		};
 		let policy = GatewayRatePolicy::default();
 		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate(&policy, kind, &fields(body)).tokens();
@@ -905,11 +908,11 @@ mod models {
 			.await?;
 		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:read"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		let models = GatewayModel::list_for_context(&pool, &context).await?;
+		let models = GatewayProviderModel::list_for_context(&pool, &context).await?;
 		assert_eq!(models.len(), 1);
 		assert_eq!(models[0].id, "gateway provider/visible");
-		assert!(GatewayModel::resolve_accessible(&pool, &context, "gateway provider/visible").await?.is_some());
-		assert!(GatewayModel::resolve_accessible(&pool, &context, "gateway provider/hidden").await?.is_none());
+		assert!(GatewayProviderModel::resolve_accessible(&pool, &context, "gateway provider/visible").await?.is_some());
+		assert!(GatewayProviderModel::resolve_accessible(&pool, &context, "gateway provider/hidden").await?.is_none());
 		Ok(())
 	}
 
@@ -920,15 +923,15 @@ mod models {
 		let (_, model_id) = create_provider_model(&pool, "OpenAI", "openai/gpt-4.1-nano").await?;
 		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:read"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		let models = GatewayModel::list_for_context(&pool, &context).await?;
+		let models = GatewayProviderModel::list_for_context(&pool, &context).await?;
 		assert_eq!(models.len(), 1);
 		assert_eq!(models[0].id, "openai/gpt-4.1-nano");
 		for requested in ["openai/gpt-4.1-nano", "OpenAI/openai/gpt-4.1-nano", "openai/openai/gpt-4.1-nano"] {
-			assert_eq!(GatewayModel::resolve_accessible(&pool, &context, requested).await?, Some(model_id), "{requested}");
+			assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, requested).await?, Some(model_id), "{requested}");
 		}
-		let inference = GatewayModel::resolve_inference(&pool, &context, "openai/openai/gpt-4.1-nano").await?;
+		let inference = GatewayProviderModel::resolve_inference(&pool, &context, "openai/openai/gpt-4.1-nano").await?;
 		assert_eq!(inference.engine_model_id, "openai/gpt-4.1-nano");
-		assert!(GatewayModel::resolve_accessible(&pool, &context, "gpt-4.1-nano").await?.is_none());
+		assert!(GatewayProviderModel::resolve_accessible(&pool, &context, "gpt-4.1-nano").await?.is_none());
 		let teams = GatewayTeamResponse::list_for_user(&pool, &user_id).await?;
 		assert_eq!(teams[0].models, vec!["openai/gpt-4.1-nano".to_string()]);
 		Ok(())
@@ -946,7 +949,7 @@ mod models {
 		assert_eq!(model_type(&[], &codes(&["EMBEDDINGS"])), "embedding");
 		assert_eq!(model_type(&[], &codes(&["IMAGE"])), "image");
 		assert_eq!(model_type(&codes(&["TOOLS"]), &codes(&["TEXT", "IMAGE"])), "chat");
-		let listed = omniference::types::providers::OpenAIModel::from(GatewayModel {
+		let listed = omniference::types::providers::OpenAIModel::from(GatewayProviderModel {
 			provider_name: "OpenAI".to_string(),
 			model_id: "text-embedding-3-small".to_string(),
 			created_at: chrono::Utc::now(),
@@ -983,10 +986,10 @@ mod models {
 		}
 		let (_, token) = create_key(&pool, user_id, first_team, json!(["inference:read"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		let models = GatewayModel::list_for_context(&pool, &context).await?;
+		let models = GatewayProviderModel::list_for_context(&pool, &context).await?;
 		assert_eq!(models.len(), 1);
-		assert_eq!(GatewayModel::resolve_accessible(&pool, &context, "shared provider/shared").await?, Some(shared_id));
-		assert!(GatewayModel::resolve_accessible(&pool, &context, "shared provider/other").await?.is_none());
+		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, "shared provider/shared").await?, Some(shared_id));
+		assert!(GatewayProviderModel::resolve_accessible(&pool, &context, "shared provider/other").await?.is_none());
 		Ok(())
 	}
 
@@ -998,10 +1001,10 @@ mod models {
 		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
 		let ledger = BudgetLedger::spawn();
-		let first = GatewayModel::resolve_inference(&pool, &context, "postpaid provider/paid").await?;
-		let first = GatewayModel::authorize_inference(&pool, &ledger, &context, first, TokenEstimate::default()).await?;
-		let second = GatewayModel::resolve_inference(&pool, &context, "postpaid provider/paid").await?;
-		let second = GatewayModel::authorize_inference(&pool, &ledger, &context, second, TokenEstimate::default()).await?;
+		let first = GatewayProviderModel::resolve_inference(&pool, &context, "postpaid provider/paid").await?;
+		let first = GatewayProviderModel::authorize_inference(&pool, &ledger, &context, first, TokenEstimate::default()).await?;
+		let second = GatewayProviderModel::resolve_inference(&pool, &context, "postpaid provider/paid").await?;
+		let second = GatewayProviderModel::authorize_inference(&pool, &ledger, &context, second, TokenEstimate::default()).await?;
 		assert_eq!(first.model_id, model_id);
 		assert_eq!(second.model_id, model_id);
 		Ok(())
@@ -1015,8 +1018,8 @@ mod models {
 		create_provider_model(&pool, "Scoped Provider", "scoped").await?;
 		let (_, token) = create_key(&pool, user_id, pinned_team_id, json!(["inference:read"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		assert!(GatewayModel::list_for_context(&pool, &context).await?.is_empty());
-		assert!(GatewayModel::resolve_accessible(&pool, &context, "scoped provider/scoped").await?.is_none());
+		assert!(GatewayProviderModel::list_for_context(&pool, &context).await?.is_empty());
+		assert!(GatewayProviderModel::resolve_accessible(&pool, &context, "scoped provider/scoped").await?.is_none());
 		Ok(())
 	}
 }

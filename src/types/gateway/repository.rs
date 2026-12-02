@@ -1,6 +1,6 @@
-use super::{GatewayAuthContext, GatewayAuthError, GatewayAuthFailure, GatewayCredential, GatewayInference, GatewayModel, GatewayModelAccessError, public_model_id};
-use super::{GatewayRatePolicy, GatewayRateRule};
-use crate::types::{BudgetAdmission, BudgetLedger, GatewayPreset, Preset, RequestLogOwner, TokenEstimate, PRESET_LEVEL_SEPARATOR, RESERVED_PROVIDER_NAME, preset_key_parts};
+use super::{GatewayAuthContext, GatewayAuthError, GatewayAuthFailure, GatewayCredential, GatewayInference, GatewayProviderModel, GatewayModelAccessError, public_model_id};
+use super::{GatewayRatePolicy, GatewayRateRule, model_type};
+use crate::types::{GatewayModel, GatewayModelRoute, BudgetAdmission, BudgetLedger, GatewayPreset, Preset, RequestLogOwner, TokenEstimate, PRESET_LEVEL_SEPARATOR, RESERVED_PROVIDER_NAME, preset_key_parts};
 use crate::utils::auth::{hash_password, verify_password};
 use chrono::Utc;
 use omniference::types::providers::OpenAIModel;
@@ -35,6 +35,18 @@ macro_rules! resolved_model_select {
 	};
 }
 
+/// `owned_by` of gateway models in `/models`.
+const GATEWAY_MODEL_OWNER: &str = "oxidechat";
+
+#[derive(sqlx::FromRow)]
+struct ListedGatewayModel {
+	name: String,
+	updated_at: chrono::DateTime<Utc>,
+	aliases: Vec<String>,
+	capabilities: Json<Vec<String>>,
+	output_modalities: Json<Vec<String>>,
+}
+
 #[derive(sqlx::FromRow)]
 struct ResolvedModel {
 	id: Uuid,
@@ -55,6 +67,7 @@ impl From<ResolvedModel> for GatewayInference {
 			context_length: model.context_length.and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0),
 			budget: BudgetAdmission::default(),
 			preset: None,
+			gateway_model_id: None,
 		}
 	}
 }
@@ -193,7 +206,7 @@ impl GatewayCredential {
 	}
 }
 
-impl GatewayModel {
+impl GatewayProviderModel {
 	/// Lists enabled models accessible through the key's pinned team.
 	///
 	/// Only the key's pinned team is considered.
@@ -234,7 +247,9 @@ impl GatewayModel {
 		)
 		.fetch_all(pool)
 		.await?;
-		let mut listed: Vec<OpenAIModel> = models.into_iter().map(OpenAIModel::from).collect();
+		let hidden = GatewayModel::enabled_names(pool).await?;
+		let mut listed: Vec<OpenAIModel> = models.into_iter().map(OpenAIModel::from).filter(|model| !hidden.contains(&model.id.to_lowercase())).collect();
+		listed.extend(Self::list_gateway_models(pool, context).await?);
 		let presets = Preset::list_for_gateway(pool, context).await?;
 		if !presets.is_empty() {
 			let model_ids: Vec<Uuid> = presets.iter().flat_map(Preset::model_ids).collect();
@@ -256,6 +271,46 @@ impl GatewayModel {
 				listed.extend(levels.map(|level| entry(format!("{}{PRESET_LEVEL_SEPARATOR}{}", preset.key(), level.key))));
 			}
 		}
+		Ok(listed)
+	}
+
+	/// Every enabled gateway model with a target the key's team may use, under its name and each alias, typed like
+	/// its first such target.
+	async fn list_gateway_models(pool: &PgPool, context: &GatewayAuthContext) -> Result<Vec<OpenAIModel>, sqlx::Error> {
+		let rows = sqlx::query_as::<_, ListedGatewayModel>(concat!(
+			"SELECT DISTINCT ON (g.id) g.name, g.updated_at,
+				ARRAY(SELECT a.alias FROM gateway_model_aliases a WHERE a.gateway_model_id = g.id ORDER BY LOWER(a.alias)) AS aliases,
+				COALESCE(c.capabilities, m.capabilities, '[]'::jsonb) AS capabilities,
+				COALESCE(c.output_modalities, m.output_modalities, '[]'::jsonb) AS output_modalities
+			 FROM gateway_models g
+			 JOIN gateway_model_targets t ON t.gateway_model_id = g.id
+			 JOIN models m ON m.id = t.model_id
+			 JOIN providers p ON p.id = m.provider_id
+			 LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
+			 WHERE g.enabled AND ",
+			accessible_to_key!(),
+			" ORDER BY g.id, t.priority, t.position"
+		))
+		.bind(context.user_id)
+		.bind(context.team_id)
+		.fetch_all(pool)
+		.await?;
+		let mut listed = Vec::with_capacity(rows.len());
+		for row in rows {
+			let created = Some(u64::try_from(row.updated_at.timestamp()).unwrap_or_default());
+			let model_type = model_type(&row.capabilities.0, &row.output_modalities.0);
+			for id in std::iter::once(row.name).chain(row.aliases) {
+				listed.push(OpenAIModel {
+					id,
+					object: Some("model".to_string()),
+					created,
+					owned_by: Some(GATEWAY_MODEL_OWNER.to_string()),
+					model_type: Some(model_type.to_string()),
+					capabilities: row.capabilities.0.clone(),
+				});
+			}
+		}
+		listed.sort_by_key(|model| model.id.to_lowercase());
 		Ok(listed)
 	}
 
@@ -306,6 +361,19 @@ impl GatewayModel {
 		Ok(None)
 	}
 
+	/// Resolves a gateway model to its first target the key's team may use, in [`GatewayModelRoute::attempt_order`].
+	async fn resolve_route(pool: &PgPool, context: &GatewayAuthContext, route: GatewayModelRoute) -> Result<Option<GatewayInference>, sqlx::Error> {
+		for model_id in route.attempt_order() {
+			if let Some(model) = Self::resolve_model_by_id(pool, context, &model_id).await? {
+				let mut inference = GatewayInference::from(model);
+				inference.public_model_id = route.name;
+				inference.gateway_model_id = Some(route.id);
+				return Ok(Some(inference));
+			}
+		}
+		Ok(None)
+	}
+
 	/// Resolves one enabled provider/model identifier accessible to the context.
 	///
 	/// The stored model id and the legacy `provider/stored-id` form both resolve,
@@ -348,6 +416,9 @@ impl GatewayModel {
 		if let Some((slug, level)) = preset_key_parts(requested_id) {
 			return Self::resolve_preset(pool, context, slug, level).await?.ok_or(GatewayModelAccessError::NotFound);
 		}
+		if let Some(route) = GatewayModel::find_route(pool, requested_id).await? {
+			return Self::resolve_route(pool, context, route).await?.ok_or(GatewayModelAccessError::NotFound);
+		}
 		let model = Self::resolve_model(pool, context, requested_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
 		Ok(model.into())
 	}
@@ -378,7 +449,7 @@ impl GatewayModel {
 	///
 	/// # Errors
 	///
-	/// Fails like [`GatewayModel::authorize_inference`].
+	/// Fails like [`GatewayProviderModel::authorize_inference`].
 	pub async fn reserve_budget(
 		pool: &PgPool,
 		ledger: &BudgetLedger,

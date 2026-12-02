@@ -237,6 +237,26 @@ pub struct GatewayModelResponse {
 	#[cfg_attr(test, ts(skip))]
 	pub override_pricing: Option<serde_json::Value>,
 	pub team_ids: Vec<Uuid>,
+	/// Set on a gateway model's row: its aliases and its targets the user can reach, in fallback order.
+	#[sqlx(skip)]
+	pub gateway: Option<DeveloperGatewayModel>,
+}
+
+/// What a gateway model's row on the Developer models page adds to a model row.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DeveloperGatewayModel {
+	pub aliases: Vec<String>,
+	pub targets: Vec<DeveloperGatewayTarget>,
+}
+
+/// A target of a gateway model the user can reach, in fallback order.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DeveloperGatewayTarget {
+	pub id: String,
+	pub display_name: String,
+	pub provider: String,
 }
 
 // Internal Types

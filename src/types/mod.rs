@@ -38,6 +38,7 @@ pub mod exchange_rates;
 pub mod files;
 pub mod flow;
 pub mod gateway;
+pub mod gateway_models;
 pub mod guard;
 pub mod i18n;
 pub mod images;
@@ -71,6 +72,7 @@ pub use files::*;
 #[cfg(test)]
 pub use flow::*;
 pub use gateway::*;
+pub use gateway_models::*;
 pub use guard::*;
 pub use i18n::*;
 pub use images::*;
