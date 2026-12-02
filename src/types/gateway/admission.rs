@@ -1,7 +1,7 @@
 use crate::i18n::I18n;
 use crate::types::guard::GuardEvent;
 use crate::types::{
-	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayAuthError, GatewayCredential, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayModel, GatewayModelAccessError,
+	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayAuthError, GatewayCredential, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayProviderModel, GatewayModelAccessError,
 	GatewayRequestScope, GatewayRoute, GatewayRun, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory,
 	RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
 };
@@ -150,7 +150,7 @@ pub async fn admit_inference<'a>(
 	requested: &str,
 	estimate: impl FnOnce(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
-	let mut inference = match GatewayModel::resolve_inference(scope.db, scope.context, requested).await {
+	let mut inference = match GatewayProviderModel::resolve_inference(scope.db, scope.context, requested).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
@@ -158,7 +158,7 @@ pub async fn admit_inference<'a>(
 		return Err(Box::new(reject_model_access(&scope, None, GatewayModelAccessError::NotFound, requested).await));
 	}
 	let estimate = estimate(&mut inference);
-	if let Err(error) = GatewayModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await {
+	if let Err(error) = GatewayProviderModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await {
 		return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await));
 	}
 	let admission = match gateway_limits::admit(state, scope.context, route, estimate.limiter_tokens()).await {
@@ -230,6 +230,7 @@ pub(crate) async fn log_auth_rejection(state: &JobState, (log, route): (RequestL
 		provider: None,
 		streaming: false,
 		preset_id: None,
+		gateway_model_id: None,
 	};
 	let failure = RequestLogFailure {
 		category: RequestLogErrorCategory::Auth,
@@ -303,6 +304,9 @@ pub(crate) fn request_metadata(run: &GatewayRun<'_>, inference: &GatewayInferenc
 	metadata.insert(PUBLIC_MODEL_METADATA_KEY.to_string(), inference.public_model_id.clone());
 	if let Some(preset) = &inference.preset {
 		metadata.insert(PRESET_METADATA_KEY.to_string(), preset.id.to_string());
+	}
+	if let Some(gateway_model_id) = inference.gateway_model_id {
+		metadata.insert(crate::types::GATEWAY_MODEL_METADATA_KEY.to_string(), gateway_model_id.to_string());
 	}
 	metadata.insert("oxide_team_id".to_string(), scope.context.team_id.to_string());
 	metadata.insert("oxide_request_type".to_string(), scope.usage_type.to_string());

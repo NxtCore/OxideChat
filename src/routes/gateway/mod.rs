@@ -1,7 +1,7 @@
 use crate::ai;
 use crate::types::guard::GUARD_HEADER;
 use crate::types::{
-	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState, RequestLog, RequestLogContext, RequestLogErrorCategory,
+	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState, RequestLog, RequestLogContext, RequestLogErrorCategory,
 	RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response, gateway_context_headers, guard_action, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited,
 	record_failed_authentication, request_metadata, translation,
 };
@@ -25,7 +25,7 @@ pub async fn run_models(state: &JobState, context: &GatewayAuthContext, model_ty
 	if model_type.is_some_and(|model_type| !MODEL_TYPES.contains(&model_type)) {
 		return error_response(StatusCode::BAD_REQUEST, translation("gateway.errors.invalid_type"), "invalid_request_error", "invalid_type");
 	}
-	match GatewayModel::list_for_context(&state.db, context).await {
+	match GatewayProviderModel::list_for_context(&state.db, context).await {
 		Ok(mut models) => {
 			if let Some(model_type) = model_type {
 				models.retain(|model| model.model_type.as_deref() == Some(model_type));

@@ -69,6 +69,8 @@ mod tests {
 			GatewayKeyRuleResponse,
 			GatewayManagedTeamResponse,
 			GatewayModelResponse,
+			AdminGatewayModelResponse,
+			SaveGatewayModelRequest,
 			GatewayTeamKeysResponse,
 			GatewayTeamResponse,
 			McpDiscoveryResponse,

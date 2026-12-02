@@ -69,7 +69,7 @@ pub struct GatewayModelsQuery {
 
 /// Enabled provider model exposed through the OpenAI-compatible gateway.
 #[derive(Debug, sqlx::FromRow)]
-pub struct GatewayModel {
+pub struct GatewayProviderModel {
 	pub provider_name: String,
 	pub model_id: String,
 	pub created_at: DateTime<Utc>,
@@ -90,8 +90,8 @@ pub fn public_model_id(provider_name: &str, model_id: &str) -> String {
 	}
 }
 
-impl From<GatewayModel> for OpenAIModel {
-	fn from(model: GatewayModel) -> Self {
+impl From<GatewayProviderModel> for OpenAIModel {
+	fn from(model: GatewayProviderModel) -> Self {
 		let model_type = model_type(&model.capabilities.0, &model.output_modalities.0);
 		Self {
 			id: public_model_id(&model.provider_name, &model.model_id),
@@ -213,6 +213,8 @@ pub struct GatewayInference {
 	pub context_length: Option<u32>,
 	pub budget: BudgetAdmission,
 	pub preset: Option<GatewayPreset>,
+	/// The gateway model the client asked for; `public_model_id` is then its name and the rest its chosen target.
+	pub gateway_model_id: Option<Uuid>,
 }
 
 impl GatewayInference {
@@ -229,6 +231,9 @@ impl GatewayInference {
 	pub fn finish(self, mut response: Response, scope: &GatewayRequestScope<'_>) -> Response {
 		if self.budget.warn {
 			response.headers_mut().insert(BUDGET_WARNING_HEADER, HeaderValue::from_static("exceeded"));
+		}
+		if let Ok(served) = HeaderValue::from_str(&public_model_id(&self.provider_name, &self.engine_model_id)) {
+			response.headers_mut().insert(crate::types::SERVED_MODEL_HEADER, served);
 		}
 		let abort_log = response.status().is_success().then(|| RequestLogAbort::new(scope.db, &scope.inference_trace(&self)));
 		let (parts, body) = response.into_parts();
@@ -263,6 +268,7 @@ impl GatewayRequestScope<'_> {
 			provider,
 			streaming: self.streaming,
 			preset_id: None,
+			gateway_model_id: None,
 		}
 	}
 
@@ -271,6 +277,7 @@ impl GatewayRequestScope<'_> {
 	pub fn inference_trace<'b>(&self, inference: &'b GatewayInference) -> RequestLogTrace<'b> {
 		let mut trace = self.trace(&inference.public_model_id, Some(inference.model_id), Some(&inference.provider_name));
 		trace.preset_id = inference.preset.as_ref().map(|preset| preset.id);
+		trace.gateway_model_id = inference.gateway_model_id;
 		trace
 	}
 }

@@ -1,0 +1,56 @@
+use super::AdminGatewayModelTarget;
+use crate::types::{model_type, public_model_id};
+use chrono::{DateTime, Utc};
+use sqlx::types::Json;
+use uuid::Uuid;
+
+pub(super) struct GatewayModelRow {
+	pub id: Uuid,
+	pub name: String,
+	pub enabled: bool,
+	pub retries: i32,
+	pub first_chunk_timeout_ms: Option<i32>,
+	pub created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
+}
+
+pub(super) struct TargetRow {
+	pub gateway_model_id: Uuid,
+	pub model_id: Uuid,
+	pub engine_model_id: String,
+	pub display_name: String,
+	pub provider_name: String,
+	pub capabilities: Json<Vec<String>>,
+	pub output_modalities: Json<Vec<String>>,
+	pub enabled: bool,
+	pub priority: i32,
+	pub weight: i32,
+}
+
+impl From<TargetRow> for AdminGatewayModelTarget {
+	fn from(row: TargetRow) -> Self {
+		Self {
+			model_id: row.model_id,
+			display_name: row.display_name,
+			public_model_id: public_model_id(&row.provider_name, &row.engine_model_id),
+			provider_name: row.provider_name,
+			model_type: model_type(&row.capabilities.0, &row.output_modalities.0).to_owned(),
+			enabled: row.enabled,
+			priority: row.priority,
+			weight: row.weight,
+		}
+	}
+}
+
+pub(super) struct AliasRow {
+	pub gateway_model_id: Uuid,
+	pub alias: String,
+}
+
+pub(super) struct RouteRow {
+	pub id: Uuid,
+	pub name: String,
+	pub model_id: Option<Uuid>,
+	pub priority: Option<i32>,
+	pub weight: Option<i32>,
+}

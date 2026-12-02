@@ -1,6 +1,7 @@
 //! Handler error type shared by all routes.
 
 use crate::types::files::FileError;
+use crate::types::gateway_models::GatewayModelError;
 use crate::types::guard::GuardError;
 use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
@@ -51,6 +52,9 @@ pub enum AppError {
 	/// A guard rule could not be saved, found or tested.
 	#[error(transparent)]
 	Guard(#[from] GuardError),
+	/// A gateway model could not be saved or found.
+	#[error(transparent)]
+	GatewayModel(#[from] GatewayModelError),
 }
 
 /// Returns true when the database rejected a statement because of a unique constraint.
@@ -120,6 +124,9 @@ impl AppError {
 			Self::Guard(GuardError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::Guard(GuardError::Database(_)) => ErrorCode::InternalError,
 			Self::Guard(_) => ErrorCode::ValidationFailed,
+			Self::GatewayModel(GatewayModelError::NotFound) => ErrorCode::NotFound,
+			Self::GatewayModel(GatewayModelError::Database(_)) => ErrorCode::InternalError,
+			Self::GatewayModel(_) => ErrorCode::ValidationFailed,
 		}
 	}
 }
@@ -146,17 +153,28 @@ impl IntoResponse for AppError {
 		if code.status().is_server_error() {
 			tracing::error!(error = %self, "request failed");
 		}
-		match &self {
-			Self::Pricing(error) if code == ErrorCode::ValidationFailed => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
-			Self::Rag(RagError::ConnectionModelConflict(names)) => ErrorBuilder::new(code)
+		if let Self::Rag(RagError::ConnectionModelConflict(names)) = &self {
+			return ErrorBuilder::new(code)
 				.details(serde_json::json!({ "reason": "connection_model_conflict", "knowledge_bases": names }))
-				.build(),
-			Self::Rag(error) if matches!(code, ErrorCode::ValidationFailed | ErrorCode::TooManyRequests) => {
-				ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build()
-			}
-			Self::Guard(error) if error.has_reason() => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
-			Self::File(error) if code != ErrorCode::InternalError => ErrorBuilder::new(code).details(serde_json::json!({ "reason": error.reason() })).build(),
-			_ => ErrorBuilder::new(code).build(),
+				.build();
+		}
+		match self.reason(code) {
+			Some(reason) => ErrorBuilder::new(code).details(serde_json::json!({ "reason": reason })).build(),
+			None => ErrorBuilder::new(code).build(),
+		}
+	}
+}
+
+impl AppError {
+	/// The `details.reason` the client translates, for the errors that carry one.
+	fn reason(&self, code: ErrorCode) -> Option<&'static str> {
+		match self {
+			Self::Pricing(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
+			Self::Rag(error) if matches!(code, ErrorCode::ValidationFailed | ErrorCode::TooManyRequests) => Some(error.reason()),
+			Self::GatewayModel(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
+			Self::Guard(error) if error.has_reason() => Some(error.reason()),
+			Self::File(error) if code != ErrorCode::InternalError => Some(error.reason()),
+			_ => None,
 		}
 	}
 }

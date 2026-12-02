@@ -1,6 +1,6 @@
 use crate::routes::gateway::run_skin;
 use crate::types::{admit_inference, error_response, translation};
-use crate::types::{GatewayAuthContext, GatewayInference, GatewayModel, GatewayRequestScope, GatewayRoute, JobState, RequestLogContext};
+use crate::types::{GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, RequestLogContext};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -25,7 +25,7 @@ pub async fn method_not_allowed() -> Response {
 /// Presets are left out because `/messages` does not apply them.
 pub async fn list_models(State(state): State<Arc<JobState>>, Extension(context): Extension<GatewayAuthContext>) -> Response {
 	gateway_limits::run_limited(&state, &context, GatewayRoute::MODELS, Ok(0), |_| async {
-		let mut models = match GatewayModel::list_for_context(&state.db, &context).await {
+		let mut models = match GatewayProviderModel::list_for_context(&state.db, &context).await {
 			Ok(models) => models,
 			Err(error) => {
 				tracing::error!(%error, "failed to list gateway models");

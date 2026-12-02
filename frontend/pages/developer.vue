@@ -44,7 +44,7 @@
 
 <script setup lang="ts">
 import {ADMIN_DEVELOPER_VIEW} from '~/types/generated/permissions';
-import {KeyRound, BarChart3, ScrollText, Bot, FlaskConical, ShieldCheck} from 'lucide-vue-next';
+import {KeyRound, BarChart3, ScrollText, Bot, FlaskConical, Network, ShieldCheck} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 
 definePageMeta({
@@ -55,13 +55,15 @@ const store = useMainStore();
 const route = useRoute();
 const router = useRouter();
 
-const tabs = [
+const TABS = [
 	{id: 'keys', label: 'developer.nav.keys', icon: KeyRound},
 	{id: 'usage', label: 'developer.nav.usage', icon: BarChart3},
 	{id: 'logs', label: 'developer.nav.logs', icon: ScrollText},
 	{id: 'models', label: 'developer.nav.models', icon: Bot},
 	{id: 'playground', label: 'developer.nav.playground', icon: FlaskConical},
 ];
+
+const tabs = computed(() => (store.hasPermission(ADMIN_DEVELOPER_VIEW) ? [...TABS, {id: 'gateway-models', label: 'developer.nav.gateway_models', icon: Network}] : TABS));
 
 const activeTab = computed(() => route.path.match(/\/developer\/([^/]+)/)?.[1] ?? 'keys');
 

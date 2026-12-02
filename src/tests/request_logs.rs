@@ -69,6 +69,7 @@ mod logs {
 			finish_reason: None,
 			time_to_first_token_ms: None,
 			preset_id: None,
+			gateway_model_id: None,
 		}
 	}
 
@@ -309,6 +310,7 @@ mod categories {
 			provider: Some("provider"),
 			streaming: true,
 			preset_id: None,
+			gateway_model_id: None,
 		}
 	}
 
@@ -396,6 +398,7 @@ mod categories {
 			finish_reason: None,
 			time_to_first_token_ms: None,
 			preset_id: None,
+			gateway_model_id: None,
 		};
 		let stored = RequestLog::record(&pool, first).await?;
 		let merged = RequestLog::record_failure(
@@ -445,6 +448,7 @@ mod categories {
 			finish_reason: Some("stop"),
 			time_to_first_token_ms: Some(120),
 			preset_id: None,
+			gateway_model_id: None,
 		};
 		RequestLog::record(&pool, record).await?;
 		let merged = RequestLog::record_failure(
@@ -489,6 +493,7 @@ mod categories {
 				finish_reason: None,
 				time_to_first_token_ms: None,
 				preset_id: None,
+				gateway_model_id: None,
 			};
 			RequestLog::record(&pool, record).await?;
 		}
@@ -695,6 +700,7 @@ mod finalization {
 			provider: Some("Final Provider"),
 			streaming: true,
 			preset_id: None,
+			gateway_model_id: None,
 		};
 		let failure = crate::types::RequestLogFailure {
 			category: crate::types::RequestLogErrorCategory::Upstream,
@@ -987,6 +993,7 @@ mod dropped_streams {
 				provider: Some("provider"),
 				streaming: true,
 				preset_id: None,
+				gateway_model_id: None,
 			},
 		)
 	}
@@ -1045,6 +1052,7 @@ mod dropped_streams {
 			finish_reason: None,
 			time_to_first_token_ms: None,
 			preset_id: None,
+			gateway_model_id: None,
 		}
 	}
 
@@ -1161,6 +1169,7 @@ mod unlogged_failures {
 			context_length: None,
 			budget: BudgetAdmission { reservation: None, warn: false },
 			preset: None,
+			gateway_model_id: None,
 		})
 	}
 
@@ -1278,6 +1287,7 @@ mod service_scope {
 			finish_reason: None,
 			time_to_first_token_ms: None,
 			preset_id: None,
+			gateway_model_id: None,
 		}
 	}
 
