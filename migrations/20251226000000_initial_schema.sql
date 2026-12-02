@@ -247,8 +247,6 @@ CREATE TABLE IF NOT EXISTS model_configs (
     sampling JSONB DEFAULT '{}',
 
     enabled_tools JSONB DEFAULT '[]',
-    -- Whether the chat model may start this model as a subagent
-    subagent BOOLEAN NOT NULL DEFAULT false,
 
     is_public BOOLEAN DEFAULT false,
     is_featured BOOLEAN DEFAULT false,
@@ -6848,10 +6846,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'subagents.preset.toggle', 'Als Subagent nutzbar'),
     ('en', 'subagents.preset.toggle_description', 'Chat models may hand tasks to this preset. Its description tells them what it is for.'),
     ('de', 'subagents.preset.toggle_description', 'Chat-Modelle dürfen diesem Preset Aufgaben übergeben. Seine Beschreibung sagt ihnen, wofür es gedacht ist.'),
-    ('en', 'subagents.model_config.toggle', 'Subagent model'),
-    ('de', 'subagents.model_config.toggle', 'Subagent-Modell'),
-    ('en', 'subagents.model_config.toggle_description', 'Chat models may start subagents on this model for users who can use it.'),
-    ('de', 'subagents.model_config.toggle_description', 'Chat-Modelle dürfen auf diesem Modell Subagents starten, für Benutzer, die es nutzen dürfen.'),
     ('en', 'settings.tools.agents.display_name', 'Subagents'),
     ('de', 'settings.tools.agents.display_name', 'Subagents'),
     ('en', 'settings.tools.agents.description', 'Lets the chat model hand tasks to subagents that work in parallel, each in its own chat'),

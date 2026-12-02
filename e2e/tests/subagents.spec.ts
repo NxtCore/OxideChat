@@ -47,7 +47,6 @@ test.describe('subagents', () => {
 		toolId = await agentsTool(api);
 		for (const model of [fast, slow]) {
 			await api.put(`/api/v1/admin/models/${model.id}/pricing`, {pricing: {input: MOCK_PRICING.input, output: MOCK_PRICING.output, tiers: []}});
-			await api.patch(`/api/v1/admin/models/${model.id}`, {subagent: true});
 		}
 		await api.patch(`/api/v1/admin/models/${fast.id}`, {display_name: MAIN, enabled_tools: [toolId]});
 		await context.close();

@@ -41,7 +41,7 @@
 					</ShadSelectTrigger>
 					<ShadSelectContent>
 						<ShadSelectItem :value="AUTO">{{ store.getTranslation('subagents.model.auto') }}</ShadSelectItem>
-						<ShadSelectItem v-for="model in subagentModels" :key="model.id" :value="model.id" :data-testid="`subagent-model-${model.model_id}`">{{ model.display_name }}</ShadSelectItem>
+						<ShadSelectItem v-for="model in modelStore.models" :key="model.id" :value="model.id" :data-testid="`subagent-model-${model.model_id}`">{{ model.display_name }}</ShadSelectItem>
 					</ShadSelectContent>
 				</ShadSelect>
 			</div>
@@ -112,10 +112,9 @@ function toggleKnowledge(id: string) {
 }
 
 const AUTO = 'auto';
-const subagentModels = computed(() => modelStore.models.filter(model => model.subagent));
 /** The subagent model belongs to a saved main chat while the agents tool is on. */
 const subagentModelVisible = computed(
-	() => !!chatStore.activeChat && !chatStore.activeChat.subagent && subagentModels.value.length > 0 && preferencesStore.userTools.some(tool => tool.source_kind === 'BUILTIN' && tool.name === AGENTS_TOOL_NAME),
+	() => !!chatStore.activeChat && !chatStore.activeChat.subagent && modelStore.models.length > 0 && preferencesStore.userTools.some(tool => tool.source_kind === 'BUILTIN' && tool.name === AGENTS_TOOL_NAME),
 );
 const subagentModelName = computed(() => {
 	const id = chatStore.activeChat?.subagent_model_id;

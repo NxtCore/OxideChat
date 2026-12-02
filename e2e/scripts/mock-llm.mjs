@@ -68,14 +68,17 @@ function wantsKnowledge(body) {
 	return offered && (body.messages ?? []).at(-1)?.role === 'user';
 }
 
-// Starts two subagents when the agent tools are offered: one on mock-chat, which answers at once, and one on mock-slow.
+// When the agent tools are offered, searches for mock-slow, then starts two subagents: one on the chat's own model
+// (mock-chat), which answers at once, and one on mock-slow.
 function agentCalls(body) {
 	const spawn = (body.tools ?? []).find(tool => tool.function?.name === 'spawn_agent');
 	const last = (body.messages ?? []).at(-1);
-	if (!spawn || last?.role !== 'user' || lastUserText(body).includes('<subagent_result')) return null;
-	const models = spawn.function.parameters?.properties?.model?.enum ?? [];
-	const call = (index, task, model) => ({index, id: `call_agent_${index}`, type: 'function', function: {name: 'spawn_agent', arguments: JSON.stringify({task, model})}});
-	return [call(0, 'Fast task', models.find(id => id.endsWith('mock-chat'))), call(1, 'Slow task', models.find(id => id.endsWith('mock-slow')))];
+	if (!spawn) return null;
+	const call = (index, name, args) => ({index, id: `call_agent_${index}`, type: 'function', function: {name, arguments: JSON.stringify(args)}});
+	if (last?.role === 'user' && !lastUserText(body).includes('<subagent_result')) return [call(0, 'search_models', {query: 'mock-slow'})];
+	if (last?.role !== 'tool' || !String(last.content).includes('"models"')) return null;
+	const slow = JSON.parse(last.content).models.find(model => model.id.endsWith('mock-slow'))?.id;
+	return [call(1, 'spawn_agent', {task: 'Fast task'}), call(2, 'spawn_agent', {task: 'Slow task', model: slow})];
 }
 
 function usage() {

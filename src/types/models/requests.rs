@@ -31,7 +31,6 @@ pub struct AdminModelPatchBody {
 	pub enabled_tools: Option<Option<Value>>,
 	pub is_public: Option<bool>,
 	pub is_featured: Option<bool>,
-	pub subagent: Option<bool>,
 	pub is_default: Option<bool>,
 	pub is_favorite: Option<bool>,
 	pub category: Option<Option<String>>,

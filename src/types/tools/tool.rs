@@ -442,6 +442,14 @@ impl Tool {
 		.await
 	}
 
+	/// The tools among `ids` that run on the server: the user's own MCP tools run in their browser.
+	pub async fn server_side_among(pool: &sqlx::PgPool, ids: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
+		sqlx::query_scalar("SELECT id FROM tools WHERE id = ANY($1) AND NOT (source_kind = 'MCP' AND owner_id IS NOT NULL)")
+			.bind(ids)
+			.fetch_all(pool)
+			.await
+	}
+
 	/// Whether an enabled system builtin tool `builtin_id` exists.
 	///
 	/// # Errors

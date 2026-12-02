@@ -40,7 +40,6 @@ pub(super) struct ModelListPublicRow {
 	pub icon: Option<String>,
 	pub description: Option<String>,
 	pub is_favorite: bool,
-	pub subagent: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -91,7 +90,6 @@ pub(super) struct ModelDetailedRow {
 	pub extra_settings: Option<Json<Value>>,
 	pub is_public: bool,
 	pub is_featured: bool,
-	pub subagent: bool,
 	pub is_default: bool,
 	pub is_favorite: bool,
 	pub category: Option<String>,
@@ -118,7 +116,6 @@ impl From<ModelListPublicRow> for ModelListPublic {
 			icon: row.icon,
 			description: row.description,
 			is_favorite: row.is_favorite,
-			subagent: row.subagent,
 			budget_blocked: false,
 		}
 	}
@@ -174,7 +171,6 @@ impl From<ModelDetailedRow> for ModelDetailed {
 			extra_settings: row.extra_settings.map(|j| j.0),
 			is_public: row.is_public,
 			is_featured: row.is_featured,
-			subagent: row.subagent,
 			is_default: row.is_default,
 			is_favorite: row.is_favorite,
 			category: row.category,

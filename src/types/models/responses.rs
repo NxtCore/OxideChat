@@ -27,8 +27,6 @@ pub struct ModelListPublic {
 	pub icon: Option<String>,
 	pub description: Option<String>,
 	pub is_favorite: bool,
-	/// Whether an admin marked the model as one subagents may run on.
-	pub subagent: bool,
 	pub budget_blocked: bool,
 }
 
@@ -53,8 +51,6 @@ pub struct ModelDetailed {
 	pub extra_settings: Option<Value>,
 	pub is_public: bool,
 	pub is_featured: bool,
-	/// Whether chat models may start this model as a subagent.
-	pub subagent: bool,
 	pub is_default: bool,
 	pub is_favorite: bool,
 	pub category: Option<String>,

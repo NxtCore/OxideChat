@@ -161,8 +161,7 @@ impl Model {
 				p.kind AS provider_kind,
 				COALESCE(user_mc.icon, sys_mc.icon) AS icon,
 				sys_mc.description,
-				COALESCE(user_mc.is_favorite, false) AS is_favorite,
-				COALESCE(sys_mc.subagent, false) AS subagent
+				COALESCE(user_mc.is_favorite, false) AS is_favorite
 			FROM models m
 			JOIN providers p ON m.provider_id = p.id
 			LEFT JOIN model_configs sys_mc
@@ -248,7 +247,6 @@ impl Model {
 				COALESCE(user_mc.icon, sys_mc.icon) AS icon,
 				sys_mc.description,
 				COALESCE(user_mc.is_favorite, false) AS is_favorite,
-				COALESCE(sys_mc.subagent, false) AS subagent,
 				EXISTS (
 					SELECT 1
 					FROM team_members tm
@@ -305,11 +303,12 @@ impl Model {
 		Ok(rows)
 	}
 
-	/// Enabled models an admin marked as subagent models that `user_id` may use, by name, at most `limit`.
+	/// Enabled chat models `user_id` may use whose ID or name matches `query` (`*` matches anything), by name, at most `limit`.
 	///
 	/// # Errors
 	/// Returns the database error when the query fails.
-	pub async fn subagent_models_for_user(pool: &sqlx::PgPool, user_id: &Uuid, limit: i64) -> Result<Vec<SubagentModel>, sqlx::Error> {
+	pub async fn search_for_user(pool: &sqlx::PgPool, user_id: &Uuid, query: &str, limit: i64) -> Result<Vec<SubagentModel>, sqlx::Error> {
+		let pattern = format!("%{}%", Self::escape_like_pattern(query.trim()).replace('*', "%"));
 		sqlx::query_as::<_, SubagentModel>(
 			r#"
 			SELECT m.id, m.model_id, m.display_name, mc.description,
@@ -317,8 +316,10 @@ impl Model {
 				COALESCE(mc.context_length, m.context_length) AS context_length
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
-			JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL AND mc.subagent
+			LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL
 			WHERE COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false)
+			  AND model_serves_chat(COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb))
+			  AND (m.model_id ILIKE $2 OR m.display_name ILIKE $2)
 			  AND EXISTS (
 				SELECT 1 FROM team_members tm
 				JOIN teams t ON t.id = tm.team_id
@@ -326,24 +327,29 @@ impl Model {
 				WHERE tm.user_id = $1 AND (t.allow_all_models OR a.id IS NOT NULL)
 			  )
 			ORDER BY lower(m.display_name), m.model_id
-			LIMIT $2
+			LIMIT $3
 			"#,
 		)
 		.bind(user_id)
+		.bind(pattern)
 		.bind(limit)
 		.fetch_all(pool)
 		.await
 	}
 
-	/// Whether an admin marked the model as a subagent model.
+	/// Whether the model answers chat requests, as the chat model lists decide it.
 	///
 	/// # Errors
 	/// Returns the database error when the query fails.
-	pub async fn is_subagent_model(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<bool, sqlx::Error> {
-		sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM model_configs WHERE model_id = $1 AND owner_id IS NULL AND subagent)")
-			.bind(model_id)
-			.fetch_one(pool)
-			.await
+	pub async fn serves_chat(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar(
+			"SELECT model_serves_chat(COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb))
+			FROM models m LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL WHERE m.id = $1",
+		)
+		.bind(model_id)
+		.fetch_optional(pool)
+		.await
+		.map(|serves| serves.unwrap_or(false))
 	}
 
 	pub async fn can_user_use_model(pool: &sqlx::PgPool, user_id: &Uuid, model_id: &Uuid) -> Result<bool, sqlx::Error> {
@@ -480,7 +486,6 @@ impl Model {
 				sys_mc.extra_settings AS "extra_settings: Json<Value>",
 				COALESCE(sys_mc.is_public, false) AS "is_public!",
 				COALESCE(sys_mc.is_featured, false) AS "is_featured!",
-				COALESCE(sys_mc.subagent, false) AS "subagent!",
 				COALESCE(sys_mc.is_default, false) AS "is_default!",
 				COALESCE(sys_mc.is_favorite, false) AS "is_favorite!",
 				sys_mc.category,

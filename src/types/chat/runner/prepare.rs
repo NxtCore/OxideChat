@@ -396,6 +396,11 @@ async fn attach_agents(state: &JobState, user: &User, chat: &Chat, model: &Model
 		capabilities,
 	};
 	turn.agents = offer_agents(offer, &mut turn.ir).await?;
+	if let Some(setup) = turn.agents.as_mut() {
+		let ids: Vec<Uuid> = turn.request_settings.enabled_tools.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
+		let server_side = Tool::server_side_among(&state.db, &ids).await.map_err(internal("Failed to load tools"))?;
+		setup.tools = server_side.iter().map(Uuid::to_string).collect();
+	}
 	Ok(())
 }
 
@@ -403,8 +408,9 @@ fn subagent_running() -> TurnError {
 	TurnError::new("subagent_running", I18n::get().translate("subagents.errors.running", &None))
 }
 
-/// Prepares a turn of subagent chat `child` that works on `task`, stopped by `cancel`: the preset's tools and the admin's
-/// model tools, never the agent tools or client tools, billed like any chat turn but as a `subagent` request.
+/// Prepares a turn of subagent chat `child` that works on `task`, stopped by `cancel`: the preset's tools, else the main
+/// turn's `inherited` tools, plus the admin's model tools, never the agent tools or client tools, billed like any chat turn
+/// but as a `subagent` request.
 ///
 /// # Errors
 /// Returns a [`TurnError`] when the subagent already runs, or when access, budget or the request fail as for any turn.
@@ -412,7 +418,7 @@ pub(super) async fn prepare_subagent_turn(
 	state: &Arc<JobState>,
 	user: &User,
 	(child, task): (&Chat, &str),
-	(model, preset): (Model, Option<Preset>),
+	(model, preset, inherited): (Model, Option<Preset>, &[String]),
 	cancel: CancellationToken,
 ) -> Result<PreparedTurn, TurnError> {
 	let running = state.running_turns.start(child.id, cancel.clone(), true).await.ok_or_else(subagent_running)?;
@@ -422,7 +428,7 @@ pub(super) async fn prepare_subagent_turn(
 		model_key: preset.as_ref().map_or_else(|| model.model_id.clone(), Preset::key),
 		reasoning_effort: None,
 		reasoning_budget_tokens: None,
-		tools_enabled: preset.as_ref().map(|preset| preset.tool_ids.iter().map(Uuid::to_string).collect()),
+		tools_enabled: Some(preset.as_ref().map_or_else(|| inherited.to_vec(), |preset| preset.tool_ids.iter().map(Uuid::to_string).collect())),
 		sampling: None,
 		skip_user_message: false,
 		regenerate_from_message_id: None,

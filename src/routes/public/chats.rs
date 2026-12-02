@@ -144,7 +144,7 @@ async fn refuse_running_subagent(state: &JobState, id: &Uuid, user: &AuthUser) -
 /// Fixes the model this chat's subagents run on, or lets the chat model choose again with `null`.
 pub async fn update_subagent_model(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>, Json(req): Json<UpdateSubagentModelRequest>) -> Result<Response, AppError> {
 	if let Some(model_id) = &req.model_id
-		&& !(Model::is_subagent_model(&state.db, model_id).await? && Model::can_user_use_model(&state.db, &user.id, model_id).await?)
+		&& !(Model::serves_chat(&state.db, model_id).await? && Model::can_user_use_model(&state.db, &user.id, model_id).await?)
 	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}

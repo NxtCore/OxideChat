@@ -165,14 +165,6 @@ mod database {
 			.await?)
 	}
 
-	async fn mark_subagent_model(pool: &PgPool, model_id: &Uuid) -> TestResult {
-		sqlx::query("INSERT INTO model_configs (model_id, stable_key, name, subagent) SELECT id, model_id, display_name, true FROM models WHERE id = $1")
-			.bind(model_id)
-			.execute(pool)
-			.await?;
-		Ok(())
-	}
-
 	async fn agents_tool(pool: &PgPool) -> TestResult<String> {
 		let id: Uuid = sqlx::query_scalar(
 			"INSERT INTO tools (name, display_name, source_kind, source_config, input_schema, is_enabled) VALUES ('agents', 'Agents', 'BUILTIN', $1, '{}', true) RETURNING id",
@@ -345,22 +337,26 @@ mod database {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
-	async fn only_flagged_models_the_user_may_use_are_offered(pool: PgPool) -> TestResult {
+	async fn models_the_user_may_use_are_found_by_search(pool: PgPool) -> TestResult {
 		let fixture = fixture(&pool).await?;
 		let tool_id = agents_tool(&pool).await?;
-		let (_, flagged) = create_provider_model(&pool, "Cheap Provider", "cheap-model").await?;
-		let (_, plain) = create_provider_model(&pool, "Plain Provider", "plain-model").await?;
-		mark_subagent_model(&pool, &flagged).await?;
+		let (_, cheap) = create_provider_model(&pool, "Cheap Provider", "cheap-model").await?;
+		create_provider_model(&pool, "Plain Provider", "plain-model").await?;
 		let other_user = create_user(&pool).await?;
 		create_team(&pool, other_user, "No Models", false).await?;
 
-		let offered: Vec<Uuid> = Model::subagent_models_for_user(&pool, &fixture.user.id, 10).await?.iter().map(|model| model.id).collect();
-		assert_eq!(offered, vec![flagged]);
-		assert!(Model::subagent_models_for_user(&pool, &other_user, 10).await?.is_empty());
-		assert!(!Model::is_subagent_model(&pool, &plain).await?);
+		for query in ["cheap", "*CHEAP*", "ch*model"] {
+			let found: Vec<Uuid> = Model::search_for_user(&pool, &fixture.user.id, query, 10).await?.iter().map(|model| model.id).collect();
+			assert_eq!(found, vec![cheap], "{query}");
+		}
+		assert!(Model::search_for_user(&pool, &fixture.user.id, "100%", 10).await?.is_empty());
+		assert!(Model::search_for_user(&pool, &other_user, "cheap", 10).await?.is_empty());
+		let (_, embedder) = create_provider_model(&pool, "Embed Provider", "cheap-embedder").await?;
+		sqlx::query("UPDATE models SET capabilities = '[\"EMBEDDINGS\"]' WHERE id = $1").bind(embedder).execute(&pool).await?;
+		assert_eq!(Model::search_for_user(&pool, &fixture.user.id, "cheap", 10).await?.len(), 1);
 
 		let model = Model::find_by_id(&pool, &fixture.model_id).await?.ok_or("missing model")?;
-		let fixed = Chat::set_subagent_model(&pool, &fixture.chat.id, &fixture.user.id, Some(&flagged)).await?.ok_or("missing chat")?;
+		let fixed = Chat::set_subagent_model(&pool, &fixture.chat.id, &fixture.user.id, Some(&cheap)).await?.ok_or("missing chat")?;
 		let tool_ids = vec![tool_id];
 		for (chat, expect_model) in [(&fixture.chat, true), (&fixed, false)] {
 			let mut ir = ChatRequestIR::default();
@@ -378,12 +374,13 @@ mod database {
 			.await
 			.map_err(|error| format!("{error:?}"))?;
 			assert!(setup.is_some());
-			assert_eq!(tool_names(&ir), vec!["spawn_agent", "message_agent", "cancel_agent"]);
+			let mut expected = vec!["spawn_agent", "message_agent", "cancel_agent"];
+			if expect_model {
+				expected.push("search_models");
+			}
+			assert_eq!(tool_names(&ir), expected);
 			let schema = spawn_schema(&ir)?;
 			assert_eq!(schema["properties"].get("model").is_some(), expect_model);
-			if expect_model {
-				assert_eq!(schema["properties"]["model"]["enum"], serde_json::json!(["cheap-model"]));
-			}
 		}
 
 		let mut ir = ChatRequestIR::default();
@@ -401,19 +398,19 @@ mod database {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
-	async fn spawning_refuses_models_that_are_not_offered_or_not_allowed(pool: PgPool) -> TestResult {
+	async fn spawning_refuses_unknown_or_forbidden_models(pool: PgPool) -> TestResult {
 		let fixture = fixture(&pool).await?;
 		let tool_id = agents_tool(&pool).await?;
-		create_provider_model(&pool, "Plain Provider", "plain-model").await?;
+		let (_, embedder) = create_provider_model(&pool, "Embed Provider", "embed-model").await?;
+		sqlx::query("UPDATE models SET capabilities = '[\"EMBEDDINGS\"]' WHERE id = $1").bind(embedder).execute(&pool).await?;
 		let restricted_user = create_user(&pool).await?;
 		create_team(&pool, restricted_user, "Restricted", false).await?;
-		let (_, flagged) = create_provider_model(&pool, "Cheap Provider", "cheap-model").await?;
-		mark_subagent_model(&pool, &flagged).await?;
+		create_provider_model(&pool, "Cheap Provider", "cheap-model").await?;
 
 		let model = Model::find_by_id(&pool, &fixture.model_id).await?.ok_or("missing model")?;
 		let restricted = User::find_by_id(&pool, &restricted_user).await?.ok_or("missing user")?;
 		let chat = Chat::create(&pool, &restricted.id, None, Some("Restricted")).await?;
-		for (user, chat, key, expected) in [(&fixture.user, &fixture.chat, "plain-model", "Unknown model"), (&restricted, &chat, "cheap-model", "not available")] {
+		for (user, chat, key, expected) in [(&fixture.user, &fixture.chat, "missing-model", "Unknown model"), (&fixture.user, &fixture.chat, "embed-model", "Unknown model"), (&restricted, &chat, "cheap-model", "not available")] {
 			let mut ir = ChatRequestIR::default();
 			let offer = AgentOffer {
 				state: &fixture.state,

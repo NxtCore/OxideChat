@@ -22,8 +22,10 @@ pub const AGENTS_BUILTIN: &str = "agents";
 const SPAWN_AGENT: &str = "spawn_agent";
 const MESSAGE_AGENT: &str = "message_agent";
 const CANCEL_AGENT: &str = "cancel_agent";
-/// Presets and models listed in `spawn_agent`, which is sent with every request.
+const SEARCH_MODELS: &str = "search_models";
+/// Presets listed in `spawn_agent`, which is sent with every request.
 const MAX_LISTED: usize = 10;
+const SEARCH_LIMIT: i64 = 20;
 const RESULT_LIMIT: usize = 16 * 1024;
 const TITLE_LIMIT: usize = 80;
 const DESCRIPTION_LIMIT: usize = 200;
@@ -32,7 +34,7 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(15);
 
 /// Whether `name` is one of the tools the runner handles for subagents.
 pub(crate) fn is_agent_tool(name: &str) -> bool {
-	matches!(name, SPAWN_AGENT | MESSAGE_AGENT | CANCEL_AGENT)
+	matches!(name, SPAWN_AGENT | MESSAGE_AGENT | CANCEL_AGENT | SEARCH_MODELS)
 }
 
 /// `text` cut to at most `limit` bytes on a character boundary, marked when it was cut.
@@ -114,6 +116,8 @@ pub(crate) struct AgentSetup {
 	settings: SubagentSettings,
 	/// Notes about turns the user drove in subagent chats, which the turn hands to the model first.
 	notes: Vec<AgentResult>,
+	/// The main turn's server-side tools, which a subagent started without a preset gets.
+	pub(crate) tools: Vec<String>,
 }
 
 /// The turn the agent tools are offered to.
@@ -147,18 +151,7 @@ pub(crate) async fn offer_agents(offer: AgentOffer<'_>, ir: &mut ChatRequestIR) 
 	let settings = Config::get().subagents();
 	let presets = subagent_presets(db, &offer.user.id).await.map_err(internal)?;
 	let fixed = offer.chat.subagent_model_id.is_some();
-	let models = if fixed {
-		Vec::new()
-	} else {
-		let limit = i64::try_from(MAX_LISTED.saturating_sub(presets.len())).unwrap_or(0);
-		let mut listed = Vec::new();
-		for model in Model::subagent_models_for_user(db, &offer.user.id, limit).await.map_err(internal)? {
-			let tier = cost_tier(db, &model.id).await;
-			listed.push((model, tier));
-		}
-		listed
-	};
-	ir.tools.extend(agent_tools(&presets, &models, settings, fixed));
+	ir.tools.extend(agent_tools(&presets, settings, fixed));
 	if matches!(ir.tool_choice, ToolChoice::None) {
 		ir.tool_choice = ToolChoice::Auto;
 	}
@@ -180,6 +173,7 @@ pub(crate) async fn offer_agents(offer: AgentOffer<'_>, ir: &mut ChatRequestIR) 
 		chat_model_id: offer.model.id,
 		settings,
 		notes,
+		tools: Vec::new(),
 	}))
 }
 
@@ -210,19 +204,16 @@ async fn cost_tier(db: &sqlx::PgPool, model_id: &Uuid) -> Option<&'static str> {
 	})
 }
 
-fn describe_model((model, tier): &(SubagentModel, Option<&str>)) -> String {
-	let mut facts = Vec::new();
-	if let Some(tier) = tier {
-		facts.push(format!("cost: {tier}"));
-	}
-	if let Some(context) = model.context_length.filter(|length| *length > 0) {
-		facts.push(format!("context: {}k tokens", context / 1000));
-	}
-	if !model.capabilities.0.is_empty() {
-		facts.push(format!("can: {}", model.capabilities.0.join(", ").to_lowercase()));
-	}
-	let description = model.description.as_deref().map(str::trim).filter(|text| !text.is_empty()).map(|text| format!(" {}", cut(text, DESCRIPTION_LIMIT)));
-	format!("- {}: {} ({}).{}", model.model_id, model.display_name, facts.join("; "), description.unwrap_or_default())
+async fn model_facts(db: &sqlx::PgPool, model: SubagentModel) -> serde_json::Value {
+	let description = model.description.as_deref().map(str::trim).filter(|text| !text.is_empty()).map(|text| cut(text, DESCRIPTION_LIMIT));
+	serde_json::json!({
+		"id": model.model_id,
+		"name": model.display_name,
+		"cost": cost_tier(db, &model.id).await,
+		"context_tokens": model.context_length.filter(|length| *length > 0),
+		"capabilities": model.capabilities.0.iter().map(|capability| capability.to_lowercase()).collect::<Vec<_>>(),
+		"description": description,
+	})
 }
 
 fn describe_preset(preset: &Preset) -> String {
@@ -230,7 +221,7 @@ fn describe_preset(preset: &Preset) -> String {
 	format!("- {} ({}){}", preset.key(), preset.name, description.unwrap_or_default())
 }
 
-fn agent_tools(presets: &[Preset], models: &[(SubagentModel, Option<&str>)], settings: SubagentSettings, fixed: bool) -> Vec<ToolSpec> {
+fn agent_tools(presets: &[Preset], settings: SubagentSettings, fixed: bool) -> Vec<ToolSpec> {
 	let mut description = format!(
 		"Starts a subagent that works on `task` in its own chat and returns at once with its agent_id. Its result arrives later as a message, \
 		 as soon as it is done, while you keep working; you need not wait for it. Start several for independent parts of the work. \
@@ -246,11 +237,9 @@ fn agent_tools(presets: &[Preset], models: &[(SubagentModel, Option<&str>)], set
 		description.push_str(&presets.iter().map(describe_preset).collect::<Vec<_>>().join("\n"));
 		properties.insert("agent".into(), serde_json::json!({"type": "string", "enum": keys, "description": "A specialised agent to start; wins over `model`."}));
 	}
-	if !fixed && !models.is_empty() {
-		let ids: Vec<&str> = models.iter().map(|(model, _)| model.model_id.as_str()).collect();
-		description.push_str("\n\nModels (`model`); prefer low-cost models for simple tasks:\n");
-		description.push_str(&models.iter().map(describe_model).collect::<Vec<_>>().join("\n"));
-		properties.insert("model".into(), serde_json::json!({"type": "string", "enum": ids, "description": "The model to run a plain subagent on; leave out for the default."}));
+	if !fixed {
+		description.push_str("\n\nAny model the user may use can run a plain subagent (`model`); find IDs with search_models and prefer low-cost models for simple tasks.");
+		properties.insert("model".into(), serde_json::json!({"type": ["string", "null"], "description": "A model ID from search_models; leave out for the default."}));
 	}
 	let agent_id = serde_json::json!({"type": "string", "description": "The agent_id spawn_agent returned."});
 	let spec = |name: &str, description: String, schema: serde_json::Value| ToolSpec::JsonSchema {
@@ -260,7 +249,7 @@ fn agent_tools(presets: &[Preset], models: &[(SubagentModel, Option<&str>)], set
 		strict: Some(false),
 		defer_loading: false,
 	};
-	vec![
+	let mut tools = vec![
 		spec(SPAWN_AGENT, description, serde_json::json!({"type": "object", "properties": properties, "required": ["task"]})),
 		spec(
 			MESSAGE_AGENT,
@@ -272,7 +261,15 @@ fn agent_tools(presets: &[Preset], models: &[(SubagentModel, Option<&str>)], set
 			"Stops a running subagent; its partial result still arrives.".to_string(),
 			serde_json::json!({"type": "object", "properties": {"agent_id": agent_id}, "required": ["agent_id"]}),
 		),
-	]
+	];
+	if !fixed {
+		tools.push(spec(
+			SEARCH_MODELS,
+			format!("Finds models for spawn_agent's `model` by ID or name, such as \"haiku\" or \"claude*sonnet\" (`*` matches anything); returns at most {SEARCH_LIMIT} with their cost (low, mid or high), context and capabilities."),
+			serde_json::json!({"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}),
+		));
+	}
+	tools
 }
 
 /// Tells the model about its subagents that were still running when an earlier turn was cut off.
@@ -408,6 +405,7 @@ impl Subagents {
 	pub(crate) async fn call(&mut self, call: &ToolCall) -> (Option<StreamData>, ToolOutput) {
 		let result = match call.name.as_str() {
 			SPAWN_AGENT => self.spawn(call).await,
+			SEARCH_MODELS => self.search(call).await,
 			MESSAGE_AGENT => self.message(call).await,
 			_ => self.cancel_one(call),
 		};
@@ -453,7 +451,7 @@ impl Subagents {
 		{
 			let unknown = || format!("Unknown model \"{key}\".");
 			let (model, preset) = resolve_model(db, user_id, key).await.map_err(|_| unknown())?;
-			if preset.is_some() || !Model::is_subagent_model(db, &model.id).await.map_err(db_error)? {
+			if preset.is_some() || !Model::serves_chat(db, &model.id).await.map_err(db_error)? {
 				return Err(unknown());
 			}
 			return Ok((model, None));
@@ -500,6 +498,16 @@ impl Subagents {
 		self.start((&child, message), target, (agent, &call.id)).await
 	}
 
+	async fn search(&self, call: &ToolCall) -> CallResult {
+		let query = str_arg(&call.args, "query").unwrap_or_default();
+		let db = &self.state.db;
+		let mut models = Vec::new();
+		for model in Model::search_for_user(db, &self.setup.user.id, query, SEARCH_LIMIT).await.map_err(db_error)? {
+			models.push(model_facts(db, model).await);
+		}
+		Ok((None, serde_json::json!({"models": models})))
+	}
+
 	fn cancel_one(&self, call: &ToolCall) -> CallResult {
 		let agent_id = id_arg(&call.args)?;
 		let token = self.running.get(&agent_id).ok_or_else(|| "This agent is not running.".to_string())?;
@@ -510,7 +518,7 @@ impl Subagents {
 	async fn start(&mut self, (child, task): (&Chat, &str), target: (Model, Option<Preset>), (agent, tool_call_id): (String, &str)) -> CallResult {
 		let token = self.cancel.child_token();
 		let model_id = target.0.id;
-		let turn = prepare_subagent_turn(&self.state, &self.setup.user, (child, task), target, token.clone())
+		let turn = prepare_subagent_turn(&self.state, &self.setup.user, (child, task), (target.0, target.1, &self.setup.tools), token.clone())
 			.await
 			.map_err(|error| error.message().to_string())?;
 		let agent_id = child.id;
