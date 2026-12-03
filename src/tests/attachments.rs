@@ -317,11 +317,11 @@ mod lifecycle {
 		crate::config::Config::init(&pool).await?;
 		let user_id = insert_user(&pool, "attach_files").await?;
 		let attachment = ChatAttachment::upload(&pool, &user_id, "notes.md", b"# Plan").await?;
-		let image = crate::utils::images::store_image(&pool, b"\x89PNG\r\n\x1a\nimage", "image/png", Some(user_id), Some("upload")).await?;
+		let image = crate::types::store_image(&pool, b"\x89PNG\r\n\x1a\nimage", "image/png", Some(user_id), Some("upload")).await?;
 
 		let used = crate::types::FileStorage::used_bytes(&pool, &user_id).await?;
 		assert_eq!(used, image.size_bytes + attachment.text.len() as i64);
-		assert!(crate::utils::images::get_image_for_user(&pool, attachment.id, user_id).await?.is_none());
+		assert!(crate::types::get_image_for_user(&pool, attachment.id, user_id).await?.is_none());
 		assert!(ChatAttachment::find_for_user(&pool, &user_id, &[image.id]).await?.is_empty());
 		Ok(())
 	}

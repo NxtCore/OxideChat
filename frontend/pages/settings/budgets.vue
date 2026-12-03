@@ -481,8 +481,8 @@ async function loadBudget(budget: Budget) {
 
 function decisionClass(decision: string) {
 	if (decision === 'block') return 'bg-destructive/10 text-destructive';
-	if (decision === 'warn') return 'bg-amber-500/10 text-amber-600';
-	return 'bg-green-500/10 text-green-600';
+	if (decision === 'warn') return 'bg-warning/10 text-warning';
+	return 'bg-success/10 text-success';
 }
 
 function sourceLabel(budget: EffectiveBudget) {

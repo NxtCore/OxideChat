@@ -54,7 +54,7 @@
 									</span>
 									<span
 										v-else-if="tool.has_user_settings"
-										class="inline-flex items-center rounded-full bg-green-500/10 px-2 py-0.5 text-xs font-medium text-green-500"
+										class="inline-flex items-center rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success"
 									>
 										{{ store.getTranslation('settings.tools.configured') }}
 									</span>
@@ -173,13 +173,13 @@ function getToolIcon(sourceKind: string) {
 function getSourceBadgeClass(sourceKind: string) {
 	switch (sourceKind) {
 		case 'BUILTIN':
-			return 'bg-purple-500/10 text-purple-500';
+			return 'bg-primary/10 text-primary';
 		case 'HTTP':
-			return 'bg-blue-500/10 text-blue-500';
+			return 'bg-accent text-accent-foreground';
 		case 'WASM':
-			return 'bg-orange-500/10 text-orange-500';
+			return 'bg-warning/10 text-warning';
 		case 'MCP':
-			return 'bg-green-500/10 text-green-500';
+			return 'bg-success/10 text-success';
 		default:
 			return 'bg-muted text-muted-foreground';
 	}

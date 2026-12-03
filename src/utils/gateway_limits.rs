@@ -2,7 +2,7 @@ use crate::types::{
 	CONCURRENT_LIMIT_HEADER, CONCURRENT_REMAINING_HEADER, GatewayAdmission, GatewayAuthContext, GatewayLimitBackend, GatewayLimitDimension, GatewayLimitError,
 	GatewayLimitSnapshot, GatewayMetricSnapshot, GatewayRoute, JobState,
 };
-use crate::routes::gateway::{error_response, translation};
+use crate::types::{error_response, translation};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::Response;
 use omniference::skins::{RateLimitHeaders, RateLimitMetric, openai_rate_limit_headers};

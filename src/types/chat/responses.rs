@@ -362,3 +362,73 @@ pub enum StreamData {
 	/// The main turn has nothing left to do and waits for its next subagent result.
 	WaitingForAgents,
 }
+
+/// Where a subagent chat stands. `interrupted` is never stored: it is a `running` chat whose turn is no longer live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+	Running,
+	Done,
+	Failed,
+	Cancelled,
+	Interrupted,
+	/// Never a chat's status: marks the note about turns the user drove in a subagent chat.
+	UserChat,
+}
+
+impl SubagentStatus {
+	#[must_use]
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Running => "running",
+			Self::Done => "done",
+			Self::Failed => "failed",
+			Self::Cancelled => "cancelled",
+			Self::Interrupted => "interrupted",
+			Self::UserChat => "user_chat",
+		}
+	}
+
+	/// The status of a stored subagent chat, `live` when a turn of it runs right now.
+	#[must_use]
+	pub fn effective(stored: &str, live: bool) -> Self {
+		match stored {
+			"running" if live => Self::Running,
+			"running" => Self::Interrupted,
+			"done" => Self::Done,
+			"cancelled" => Self::Cancelled,
+			_ => Self::Failed,
+		}
+	}
+}
+
+/// What makes a chat a subagent, on its `ChatResponse`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubagentInfo"))]
+pub struct SubagentInfo {
+	pub parent_chat_id: Uuid,
+	pub status: SubagentStatus,
+	pub agent: Option<String>,
+}
+
+/// A subagent chat as its main chat lists it.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SubagentSummary {
+	pub id: Uuid,
+	pub title: Option<String>,
+	pub agent: Option<String>,
+	pub model_id: Option<Uuid>,
+	pub status: SubagentStatus,
+	pub created_at: DateTime<Utc>,
+	pub finished_at: Option<DateTime<Utc>>,
+}
+
+/// The main chat of a subagent chat.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ParentChat {
+	pub id: Uuid,
+	pub title: Option<String>,
+}

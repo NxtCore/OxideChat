@@ -26,6 +26,7 @@ pub struct Pagination {
 }
 
 pub mod assignments;
+pub mod audit;
 pub mod auth;
 pub mod auth_user;
 pub mod base;

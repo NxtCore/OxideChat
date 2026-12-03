@@ -1357,7 +1357,7 @@ mod skins {
 
 			#[cfg(test)]
 			mod pre_auth_limit {
-				use crate::routes::gateway::bearer_token_prefix;
+				use crate::types::bearer_token_prefix;
 				use axum::body::Body;
 				use axum::http::Request;
 

@@ -668,7 +668,6 @@ impl AgentRun {
 		.await
 	}
 
-	#[allow(clippy::cognitive_complexity)]
 	async fn finalize_turn(&mut self) -> StreamData {
 		let msg = match self.save_message().await {
 			Ok(msg) => msg,
@@ -677,10 +676,7 @@ impl AgentRun {
 				return error_event("save_failed", "Failed to save response");
 			}
 		};
-		if !self.all_tool_executions.is_empty()
-			&& let Err(error) = ToolExecution::create_for_message_batch(&self.state.db, &msg.id, &self.all_tool_executions).await {
-				tracing::error!(%error, message_id = %msg.id, "failed to save tool executions");
-			}
+		self.save_tool_executions(&msg.id).await;
 		let routed = Message::note_route(&self.state.db, &self.chat_id, &msg.id).await.unwrap_or_else(|error| {
 			tracing::error!(%error, message_id = %msg.id, "failed to note a guard route");
 			None
@@ -688,6 +684,13 @@ impl AgentRun {
 		let mut message: ChatMessageResponse = msg.into();
 		message.routed_model = routed;
 		StreamData::Done { message }
+	}
+
+	async fn save_tool_executions(&self, message_id: &Uuid) {
+		if !self.all_tool_executions.is_empty()
+			&& let Err(error) = ToolExecution::create_for_message_batch(&self.state.db, message_id, &self.all_tool_executions).await {
+				tracing::error!(%error, message_id = %message_id, "failed to save tool executions");
+			}
 	}
 }
 
@@ -762,11 +765,237 @@ async fn next_agent_event(agents: &mut Option<Subagents>) -> AgentEvent {
 	}
 }
 
+/// The state the phases of one turn share; `run` is dropped before `agents`.
+struct TurnLoop {
+	run: AgentRun,
+	agents: Option<Subagents>,
+	cancel: CancellationToken,
+	stopped: bool,
+	failed: bool,
+	ended: bool,
+}
+
+impl TurnLoop {
+	fn over(&self) -> bool {
+		self.stopped || self.failed || self.ended
+	}
+
+	async fn start_step(
+		&mut self,
+		engine: &omniference::OmniferenceEngine,
+		user_message_id: Option<Uuid>,
+	) -> Result<impl Stream<Item = StreamEvent> + Send + Unpin + use<>, Option<Box<StreamData>>> {
+		let request = match self.run.next_request().await {
+			Ok(request) => request,
+			Err(error) => {
+				self.failed = true;
+				return Err(Some(Box::new(error.event())));
+			}
+		};
+		let started = tokio::select! {
+			biased;
+			() = self.cancel.cancelled() => None,
+			started = engine.chat(request) => Some(started),
+		};
+		match started {
+			None => {
+				self.stopped = true;
+				Err(None)
+			}
+			Some(Ok(upstream)) => Ok(upstream),
+			Some(Err(error)) => {
+				self.run.block_user_message(&error, user_message_id).await;
+				self.failed = true;
+				Err(Some(Box::new(self.run.chat_failed(&error))))
+			}
+		}
+	}
+
+	fn step<'a, S: Stream<Item = StreamEvent> + Unpin + 'a>(&'a mut self, mut upstream: S) -> impl Stream<Item = StreamData> + 'a {
+		async_stream::stream! {
+			loop {
+				let next = tokio::select! {
+					biased;
+					() = self.cancel.cancelled() => Next::Stop,
+					event = next_agent_event(&mut self.agents) => Next::Agent(event),
+					event = upstream.next() => Next::Upstream(event),
+				};
+				match next {
+					Next::Stop => {
+						self.stopped = true;
+						break;
+					}
+					Next::Agent(event) => {
+						if let Some(agents) = self.agents.as_mut() {
+							yield agents.on_event(event).await;
+						}
+					}
+					Next::Upstream(None) => {
+						self.ended = true;
+						break;
+					}
+					Next::Upstream(Some(StreamEvent::ToolCallEnd { id, args_json })) => {
+						let mut tool = std::pin::pin!(self.tool_step(id, args_json));
+						while let Some(data) = tool.next().await {
+							yield data;
+						}
+					}
+					Next::Upstream(Some(StreamEvent::Done)) => {
+						let mut end = std::pin::pin!(self.end_step());
+						while let Some(data) = end.next().await {
+							yield data;
+						}
+						break;
+					}
+					Next::Upstream(Some(other)) => {
+						if let Some(data) = self.run.apply(other) {
+							yield data;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	fn tool_step(&mut self, id: String, args_json: serde_json::Value) -> impl Stream<Item = StreamData> + '_ {
+		async_stream::stream! {
+			yield StreamData::ToolCallEnd { id: id.clone() };
+			if let Some(call) = self.run.take_pending_call(id, args_json) {
+				let started = Instant::now();
+				let result = match self.agents.as_mut().filter(|_| is_agent_tool(&call.name)) {
+					Some(agents) => {
+						let (event, output) = agents.call(&call).await;
+						if let Some(event) = event {
+							self.run.allow_step();
+							yield event;
+						}
+						output
+					}
+					None => match self.run.client_tool(&call).await {
+						Some((event, tool_id, pending)) => {
+							yield event;
+							self.run.await_client_result(&call.id, tool_id, pending).await
+						}
+						None => self.server_tool(&call).await,
+					},
+				};
+				yield self.run.record_tool_result(call, started, result);
+			}
+		}
+	}
+
+	async fn server_tool(&self, call: &ToolCall) -> ToolOutput {
+		match self.run.refuse_browser_tool(call).await {
+			Some(refused) => refused,
+			None => tokio::select! {
+				biased;
+				() = self.cancel.cancelled() => ToolOutput {
+					output: serde_json::json!({"error": "Stopped by the user"}),
+					error: Some("Stopped by the user".to_string()),
+					tool_id: None,
+					function_id: None,
+				},
+				output = self.run.run_server_tool(call) => output,
+			},
+		}
+	}
+
+	fn end_step(&mut self) -> impl Stream<Item = StreamData> + '_ {
+		async_stream::stream! {
+			self.run.close_step();
+			let mut results = self.agents.as_mut().map(Subagents::take_finished).unwrap_or_default();
+			if self.agents.as_ref().is_some_and(|agents| self.run.waits_for_agents(&results, agents.running())) {
+				{
+					let mut wait = std::pin::pin!(self.wait_for_agents());
+					while let Some(data) = wait.next().await {
+						yield data;
+					}
+				}
+				if self.stopped {
+					return;
+				}
+				results = self.agents.as_mut().map(Subagents::take_finished).unwrap_or_default();
+			}
+			for result in &results {
+				yield result.event();
+			}
+			if let Finish::Stop(event) = self.run.finish_iteration(results).await {
+				self.ended = true;
+				let finished = matches!(event, StreamData::Done { .. });
+				if let (Some(agents), StreamData::Done { message }) = (self.agents.as_mut(), &event) {
+					agents.link(&message.id).await;
+				}
+				yield event;
+				if finished
+					&& let Some(job) = self.run.title_job()
+					&& let Ok(Some(title)) = tokio::spawn(generate_title(job)).await
+				{
+					yield StreamData::Title { title };
+				}
+			}
+		}
+	}
+
+	fn wait_for_agents(&mut self) -> impl Stream<Item = StreamData> + '_ {
+		async_stream::stream! {
+			if let Some(agents) = self.agents.as_mut() {
+				if !agents.has_finished() {
+					yield StreamData::WaitingForAgents;
+				}
+				while !agents.has_finished() {
+					let next = tokio::select! {
+						biased;
+						() = self.cancel.cancelled() => None,
+						event = agents.recv() => Some(event),
+					};
+					let Some(event) = next else {
+						self.stopped = true;
+						return;
+					};
+					yield agents.on_event(event).await;
+				}
+				while let Some(event) = agents.try_recv() {
+					yield agents.on_event(event).await;
+				}
+			}
+		}
+	}
+
+	fn finish(&mut self) -> impl Stream<Item = StreamData> + '_ {
+		async_stream::stream! {
+			if let Some(agents) = self.agents.as_mut() {
+				for event in agents.shutdown().await {
+					yield event;
+				}
+				if self.stopped || self.failed {
+					let results = agents.take_finished();
+					for result in &results {
+						yield result.event();
+					}
+					self.run.add_agent_results(results);
+				}
+			}
+			let saved = if self.stopped {
+				self.run.stop().await
+			} else if self.failed {
+				self.run.save_partial().await
+			} else {
+				None
+			};
+			if let Some(done) = saved {
+				if let (Some(agents), StreamData::Done { message }) = (self.agents.as_mut(), &done) {
+					agents.link(&message.id).await;
+				}
+				yield done;
+			}
+		}
+	}
+}
+
 /// The events of one chat turn, from the saved user message to `done` and the title.
 ///
 /// A main turn with subagents goes on as soon as one of them is done: when a step ends with nothing else to do, it waits for
 /// the next result, and it ends only when none runs. Its cancel token stops it and every subagent, keeping what they wrote.
-#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_time: Instant) -> impl Stream<Item = StreamData> {
 	async_stream::stream! {
 		if let Some(msg) = &turn.user_message {
@@ -777,182 +1006,34 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 		let engine = ai::get();
 		let user_message_id = turn.user_message.as_ref().map(|m| m.id);
 		let cancel = turn.cancel.clone();
-		let mut agents = turn.agents.take().map(|setup| Subagents::new(Arc::clone(&state), setup, cancel.clone()));
-		let mut run = AgentRun::new(state, turn, start_time);
-		let notes = agents.as_mut().map(Subagents::take_notes).unwrap_or_default();
+		let agents = turn.agents.take().map(|setup| Subagents::new(Arc::clone(&state), setup, cancel.clone()));
+		let run = AgentRun::new(state, turn, start_time);
+		let mut turn_loop = TurnLoop { run, agents, cancel, stopped: false, failed: false, ended: false };
+		let notes = turn_loop.agents.as_mut().map(Subagents::take_notes).unwrap_or_default();
 		for note in &notes {
 			yield note.event();
 		}
-		run.add_notes(notes);
-		let mut stopped = false;
-		let mut failed = false;
+		turn_loop.run.add_notes(notes);
 
-		'agentic_loop: loop {
-			let request = match run.next_request().await {
-				Ok(request) => request,
-				Err(error) => {
-					yield error.event();
-					failed = true;
-					break 'agentic_loop;
+		while !turn_loop.over() {
+			let upstream = match turn_loop.start_step(&engine, user_message_id).await {
+				Ok(upstream) => upstream,
+				Err(event) => {
+					if let Some(event) = event {
+						yield *event;
+					}
+					break;
 				}
 			};
-			let started = tokio::select! {
-				biased;
-				() = cancel.cancelled() => None,
-				started = engine.chat(request) => Some(started),
-			};
-			let mut upstream = match started {
-				None => {
-					stopped = true;
-					break 'agentic_loop;
-				}
-				Some(Ok(upstream)) => upstream,
-				Some(Err(error)) => {
-					run.block_user_message(&error, user_message_id).await;
-					yield run.chat_failed(&error);
-					failed = true;
-					break 'agentic_loop;
-				}
-			};
-
-			loop {
-				let next = tokio::select! {
-					biased;
-					() = cancel.cancelled() => Next::Stop,
-					event = next_agent_event(&mut agents) => Next::Agent(event),
-					event = upstream.next() => Next::Upstream(event),
-				};
-				let event = match next {
-					Next::Stop => {
-						stopped = true;
-						break 'agentic_loop;
-					}
-					Next::Agent(event) => {
-						if let Some(agents) = agents.as_mut() {
-							yield agents.on_event(event).await;
-						}
-						continue;
-					}
-					Next::Upstream(None) => break 'agentic_loop,
-					Next::Upstream(Some(event)) => event,
-				};
-				match event {
-					StreamEvent::ToolCallEnd { id, args_json } => {
-						yield StreamData::ToolCallEnd { id: id.clone() };
-						if let Some(call) = run.take_pending_call(id, args_json) {
-							let started = Instant::now();
-							let result = match agents.as_mut().filter(|_| is_agent_tool(&call.name)) {
-								Some(agents) => {
-									let (event, output) = agents.call(&call).await;
-									if let Some(event) = event {
-										run.allow_step();
-										yield event;
-									}
-									output
-								}
-								None => match run.client_tool(&call).await {
-									Some((event, tool_id, pending)) => {
-										yield event;
-										run.await_client_result(&call.id, tool_id, pending).await
-									}
-									None => match run.refuse_browser_tool(&call).await {
-										Some(refused) => refused,
-										None => tokio::select! {
-											biased;
-											() = cancel.cancelled() => ToolOutput {
-												output: serde_json::json!({"error": "Stopped by the user"}),
-												error: Some("Stopped by the user".to_string()),
-												tool_id: None,
-												function_id: None,
-											},
-											output = run.run_server_tool(&call) => output,
-										},
-									},
-								},
-							};
-							yield run.record_tool_result(call, started, result);
-						}
-					}
-					StreamEvent::Done => {
-						run.close_step();
-						let mut results = agents.as_mut().map(Subagents::take_finished).unwrap_or_default();
-						if let Some(agents) = agents.as_mut()
-							&& run.waits_for_agents(&results, agents.running())
-						{
-							if !agents.has_finished() {
-								yield StreamData::WaitingForAgents;
-							}
-							while !agents.has_finished() {
-								let next = tokio::select! {
-									biased;
-									() = cancel.cancelled() => None,
-									event = agents.recv() => Some(event),
-								};
-								let Some(event) = next else {
-									stopped = true;
-									break 'agentic_loop;
-								};
-								yield agents.on_event(event).await;
-							}
-							while let Some(event) = agents.try_recv() {
-								yield agents.on_event(event).await;
-							}
-							results = agents.take_finished();
-						}
-						for result in &results {
-							yield result.event();
-						}
-						match run.finish_iteration(results).await {
-							Finish::Continue => continue 'agentic_loop,
-							Finish::Stop(event) => {
-								let finished = matches!(event, StreamData::Done { .. });
-								if let (Some(agents), StreamData::Done { message }) = (agents.as_mut(), &event) {
-									agents.link(&message.id).await;
-								}
-								yield event;
-								if finished
-									&& let Some(job) = run.title_job()
-									&& let Ok(Some(title)) = tokio::spawn(generate_title(job)).await
-								{
-									yield StreamData::Title { title };
-								}
-								break 'agentic_loop;
-							}
-						}
-					}
-					other => {
-						if let Some(data) = run.apply(other) {
-							yield data;
-						}
-					}
-				}
+			let mut step = std::pin::pin!(turn_loop.step(upstream));
+			while let Some(data) = step.next().await {
+				yield data;
 			}
 		}
 
-		if let Some(agents) = agents.as_mut() {
-			for event in agents.shutdown().await {
-				yield event;
-			}
-			if stopped || failed {
-				let results = agents.take_finished();
-				for result in &results {
-					yield result.event();
-				}
-				run.add_agent_results(results);
-			}
-		}
-		let saved = if stopped {
-			run.stop().await
-		} else if failed {
-			run.save_partial().await
-		} else {
-			None
-		};
-		if let Some(done) = saved {
-			if let (Some(agents), StreamData::Done { message }) = (agents.as_mut(), &done) {
-				agents.link(&message.id).await;
-			}
-			yield done;
+		let mut finish = std::pin::pin!(turn_loop.finish());
+		while let Some(data) = finish.next().await {
+			yield data;
 		}
 	}
 }

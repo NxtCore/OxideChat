@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
-	use crate::utils::images::{get_image, parse_data_uri, safe_image_mime, store_from_data_uri};
+	use crate::types::{get_image, parse_data_uri, store_from_data_uri};
+	use crate::utils::images::safe_image_mime;
 	use base64::Engine as _;
 	use sqlx::PgPool;
 	use uuid::Uuid;
@@ -47,7 +48,7 @@ mod tests {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn images_are_read_only_by_their_owner_unless_they_are_icons(pool: PgPool) -> crate::tests::gateway::support::TestResult {
 		use crate::tests::support::insert_user;
-		use crate::utils::images::{get_image_for_user, image_caption, set_image_caption};
+		use crate::types::{get_image_for_user, image_caption, set_image_caption};
 
 		let owner = insert_user(&pool, "image-owner").await?;
 		let stranger = insert_user(&pool, "image-stranger").await?;

@@ -75,7 +75,6 @@ pub struct Config {
 	values: ArcSwap<ConfigValues>,
 }
 
-// Manual Debug impl since RwLock doesn't derive Debug nicely
 impl std::fmt::Debug for Config {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Config").finish()
@@ -330,7 +329,7 @@ impl Config {
 				"subagents_generate_titles" => values.subagents.generate_titles = row.value == "true",
 				"subagents_default_model_id" => values.subagents.default_model_id = Uuid::parse_str(&row.value).ok(),
 				"title_model_id" => values.title_generation.model_id = Uuid::parse_str(&row.value).ok(),
-				_ => {} // Ignore unknown config keys for forward compatibility
+				_ => {}
 			}
 		}
 

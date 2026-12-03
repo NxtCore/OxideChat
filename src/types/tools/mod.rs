@@ -8,6 +8,7 @@ mod mcp_scope;
 mod mcp_server;
 mod tool;
 mod tool_execution;
+mod testing;
 mod tool_function;
 mod wasm_blob;
 mod requests;

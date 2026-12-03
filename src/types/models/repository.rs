@@ -1024,3 +1024,19 @@ impl ModelPricing {
 		Ok(priced)
 	}
 }
+
+impl Model {
+	/// Marks the models a user's budget currently blocks; a failed budget lookup marks none.
+	pub async fn mark_budget_blocked(pool: &sqlx::PgPool, user_id: Uuid, models: &mut [ModelListPublic]) {
+		let blocked_ids: std::collections::HashSet<Uuid> = match crate::types::Budget::status_for(pool, crate::types::BudgetSubject::user(user_id)).await {
+			Ok(status) => status.blocked_model_ids.into_iter().collect(),
+			Err(e) => {
+				tracing::warn!(error = %e, "failed to load budget status for model list");
+				std::collections::HashSet::new()
+			}
+		};
+		for model in models {
+			model.budget_blocked = blocked_ids.contains(&model.id);
+		}
+	}
+}

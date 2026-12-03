@@ -1,6 +1,6 @@
 //! Runs a request's rules and decides what happens; the middleware and the test endpoint share it.
 
-use super::classifier::{Billing, Classifier, Strategy, Verdict};
+use super::classifier::{Billing, CheckError, Classifier, Strategy, Verdict};
 use super::{GuardAction, GuardCheck, GuardMode, GuardOnError, GuardRule};
 use crate::i18n::I18n;
 use crate::types::JobState;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// The only kind of check a rule runs so far; events store it.
-pub(super) const TRIGGER_TYPE: &str = "classifier";
+pub(crate) const TRIGGER_TYPE: &str = "classifier";
 
 /// What one rule found.
 #[derive(Debug, Clone, Serialize)]
@@ -96,13 +96,13 @@ pub async fn evaluate(state: &JobState, rules: &[GuardRule], prompt: &GuardPromp
 }
 
 /// What the check model answered; an error when the check failed.
-pub type CheckOutcome = Result<(Strategy, Verdict), String>;
+pub type CheckOutcome = Result<(Strategy, Verdict), CheckError>;
 
 /// The highest scoring of several answers on one check. A failed answer fails the check, unless another one already
 /// reaches `threshold`: that match is acted on whatever the rest would have said.
 pub fn strongest<'o>(answers: impl IntoIterator<Item = &'o CheckOutcome>, threshold: f64) -> CheckOutcome {
 	let mut best: Option<&(Strategy, Verdict)> = None;
-	let mut failed: Option<&String> = None;
+	let mut failed: Option<&CheckError> = None;
 	for answer in answers {
 		match answer {
 			Ok(answer) if best.is_none_or(|best| answer.1.score > best.1.score) => best = Some(answer),
@@ -113,7 +113,7 @@ pub fn strongest<'o>(answers: impl IntoIterator<Item = &'o CheckOutcome>, thresh
 	match (best, failed) {
 		(Some(best), _) if best.1.score >= threshold => Ok(best.clone()),
 		(_, Some(error)) => Err(error.clone()),
-		(best, None) => best.cloned().ok_or_else(|| "the model gave no answer".to_string()),
+		(best, None) => best.cloned().ok_or(CheckError::NoAnswer),
 	}
 }
 
@@ -139,7 +139,7 @@ async fn evaluate_rule(state: &JobState, rule: &GuardRule, prompt: &GuardPrompt,
 }
 
 /// A rule whose stored flow cannot be read: it counts as failed and blocks, so a broken rule is never silently off.
-pub(super) fn invalid(rule: &GuardRule) -> GuardRuleResult {
+pub(crate) fn invalid(rule: &GuardRule) -> GuardRuleResult {
 	GuardRuleResult {
 		rule_id: rule.id,
 		rule_name: rule.name.clone(),
@@ -160,11 +160,11 @@ pub(super) fn invalid(rule: &GuardRule) -> GuardRuleResult {
 }
 
 /// One result for a rule from its check's answer; no answer means it timed out.
-pub(super) fn combine(rule: &GuardRule, check: &GuardCheck<'_>, outcome: Option<CheckOutcome>, latency_ms: u64) -> GuardRuleResult {
+pub(crate) fn combine(rule: &GuardRule, check: &GuardCheck<'_>, outcome: Option<CheckOutcome>, latency_ms: u64) -> GuardRuleResult {
 	let (verdict, error) = match outcome {
 		Some(Ok(verdict)) => (Some(verdict), None),
-		Some(Err(error)) => (None, Some(error)),
-		None => (None, Some("the check timed out".to_string())),
+		Some(Err(error)) => (None, Some(error.to_string())),
+		None => (None, Some(CheckError::TimedOut.to_string())),
 	};
 	let matched = verdict.as_ref().is_some_and(|(_, verdict)| verdict.score >= check.threshold);
 	let action = if matched {
@@ -228,44 +228,4 @@ pub fn block_message(rule: &GuardRule, result: &GuardRuleResult) -> String {
 		message.push_str(&i18n.translate("guard.blocked_reason", &Some(args)));
 	}
 	message
-}
-
-#[cfg(test)]
-pub mod test_support {
-	use super::*;
-
-	pub fn result(mode: GuardMode, action: Option<GuardAction>) -> GuardRuleResult {
-		GuardRuleResult {
-			rule_id: Uuid::new_v4(),
-			rule_name: String::new(),
-			mode,
-			trigger_type: TRIGGER_TYPE.to_string(),
-			matched: action.is_some(),
-			score: None,
-			threshold: None,
-			label: None,
-			reason: None,
-			model_id: None,
-			strategy: None,
-			latency_ms: 0,
-			error: None,
-			action,
-			event_id: Uuid::nil(),
-		}
-	}
-
-	pub fn scored(score: f64) -> CheckOutcome {
-		Ok((
-			Strategy::Decision,
-			Verdict {
-				score,
-				label: None,
-				reason: None,
-			},
-		))
-	}
-
-	pub fn combine_for(rule: &GuardRule, outcome: Option<CheckOutcome>) -> GuardRuleResult {
-		rule.check().map_or_else(|_| invalid(rule), |check| combine(rule, &check, outcome, 0))
-	}
 }

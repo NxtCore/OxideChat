@@ -29,7 +29,7 @@ async fn hydrate_image(access: &ImageAccess<'_>, image_id: &str, generated: bool
 	let vision = access.vision && access.hydrated_image_ids.contains(image_id);
 	let mut parts = Vec::new();
 	if vision {
-		if let Ok(Some((data, mime))) = crate::utils::images::get_image_for_user(db, uuid, access.user_id).await {
+		if let Ok(Some((data, mime))) = crate::types::get_image_for_user(db, uuid, access.user_id).await {
 			use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 			let data_uri = format!("data:{};base64,{}", mime, BASE64.encode(&data));
 			parts.push(ContentPart::ImageUrl { url: data_uri, mime: Some(mime) });
@@ -40,7 +40,7 @@ async fn hydrate_image(access: &ImageAccess<'_>, image_id: &str, generated: bool
 			)));
 		}
 	} else if generated {
-		let caption = crate::utils::images::image_caption(db, uuid, access.user_id).await.ok().flatten();
+		let caption = crate::types::image_caption(db, uuid, access.user_id).await.ok().flatten();
 		let text = match caption {
 			Some(c) if !c.trim().is_empty() => format!(
 				"[An image was generated earlier (image_id: {image_id}) from the prompt: \"{}\". It is already displayed to the user. To modify it, call imagegen_edit with image_id \"{image_id}\".]",

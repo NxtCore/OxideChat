@@ -5,9 +5,8 @@
 use crate::config::Config;
 use crate::logging::{AuditLog, LogEvent};
 use crate::types::consts::ADMIN_CONFIG_EDIT;
-use crate::utils::images::is_safe_stored_image;
 use crate::utils::response::ErrorCode;
-use crate::types::{AppError, AuthUser, GlobalConfigResponse, JobState, MAX_INSTANCE_NAME_CHARS, UpdateGlobalConfigRequest, json_ok};
+use crate::types::{AppError, AuthUser, GlobalConfigResponse, JobState, MAX_INSTANCE_NAME_CHARS, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok};
 use axum::{Json, extract::State, response::Response};
 use std::sync::Arc;
 

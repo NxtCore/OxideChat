@@ -6,12 +6,10 @@ use crate::utils::tools::McpConnectionPool;
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
-use tokio::sync::{RwLock, oneshot};
+use std::sync::{Arc, OnceLock};
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-
-type PendingSenders = HashMap<(Uuid, String), oneshot::Sender<serde_json::Value>>;
 
 /// Per-request context populated by the request middleware.
 ///
@@ -22,10 +20,36 @@ pub struct RequestContext {
 	pub user: Option<crate::types::User>,
 }
 
+type PendingKey = (Uuid, String);
+
+enum PendingCommand {
+	Register(PendingKey, oneshot::Sender<serde_json::Value>),
+	Resolve(PendingKey, serde_json::Value, oneshot::Sender<bool>),
+	Remove(PendingKey),
+}
+
+async fn run_pending(mut commands: mpsc::UnboundedReceiver<PendingCommand>) {
+	let mut senders: HashMap<PendingKey, oneshot::Sender<serde_json::Value>> = HashMap::new();
+	while let Some(command) = commands.recv().await {
+		match command {
+			PendingCommand::Register(key, tx) => {
+				senders.insert(key, tx);
+			}
+			PendingCommand::Resolve(key, result, reply) => {
+				let delivered = senders.remove(&key).is_some_and(|tx| tx.send(result).is_ok());
+				let _ = reply.send(delivered);
+			}
+			PendingCommand::Remove(key) => {
+				senders.remove(&key);
+			}
+		}
+	}
+}
+
 /// A registered client tool call; dropping it before the result arrives removes the registration.
 pub struct PendingCall {
 	rx: oneshot::Receiver<serde_json::Value>,
-	pending: ClientToolPending,
+	commands: mpsc::UnboundedSender<PendingCommand>,
 	call_id: String,
 	user_id: Uuid,
 }
@@ -42,15 +66,7 @@ impl Drop for PendingCall {
 		if !matches!(self.rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
 			return;
 		}
-		let key = (self.user_id, std::mem::take(&mut self.call_id));
-		if let Ok(mut map) = self.pending.0.try_write() {
-			map.remove(&key);
-		} else if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-			let pending = self.pending.clone();
-			runtime.spawn(async move {
-				pending.0.write().await.remove(&key);
-			});
-		}
+		let _ = self.commands.send(PendingCommand::Remove((self.user_id, std::mem::take(&mut self.call_id))));
 	}
 }
 
@@ -60,9 +76,9 @@ impl Drop for PendingCall {
 /// tool call, it registers a oneshot channel here before it emits a
 /// `ClientToolCall` SSE event. The client executes the tool, POSTs the result
 /// to the submit endpoint, and `resolve` sends it through the channel so the
-/// loop can continue.
+/// loop can continue. One Tokio actor owns the registrations; it starts with the first `register`.
 #[derive(Clone, Default)]
-pub struct ClientToolPending(Arc<RwLock<PendingSenders>>);
+pub struct ClientToolPending(Arc<OnceLock<mpsc::UnboundedSender<PendingCommand>>>);
 
 impl std::fmt::Debug for ClientToolPending {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -81,10 +97,18 @@ impl ClientToolPending {
 	/// Dropping the handle before a result arrives removes the registration.
 	pub async fn register(&self, call_id: String, user_id: Uuid) -> PendingCall {
 		let (tx, rx) = oneshot::channel();
-		self.0.write().await.insert((user_id, call_id.clone()), tx);
+		let commands = self
+			.0
+			.get_or_init(|| {
+				let (commands, receiver) = mpsc::unbounded_channel();
+				tokio::spawn(run_pending(receiver));
+				commands
+			})
+			.clone();
+		let _ = commands.send(PendingCommand::Register((user_id, call_id.clone()), tx));
 		PendingCall {
 			rx,
-			pending: self.clone(),
+			commands,
 			call_id,
 			user_id,
 		}
@@ -92,11 +116,14 @@ impl ClientToolPending {
 
 	/// Deliver a result from the client. Returns `true` if the call was found and delivered.
 	pub async fn resolve(&self, call_id: &str, user_id: Uuid, result: serde_json::Value) -> bool {
-		if let Some(tx) = self.0.write().await.remove(&(user_id, call_id.to_string())) {
-			tx.send(result).is_ok()
-		} else {
-			false
+		let Some(commands) = self.0.get() else {
+			return false;
+		};
+		let (reply, answer) = oneshot::channel();
+		if commands.send(PendingCommand::Resolve((user_id, call_id.to_string()), result, reply)).is_err() {
+			return false;
 		}
+		answer.await.unwrap_or(false)
 	}
 }
 
