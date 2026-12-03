@@ -2,7 +2,7 @@
 //!
 //! Contains scheduled tasks like session cleanup and provider model sync that run periodically.
 
-use crate::types::ChatAttachment;
+use crate::types::{ChatAttachment, User};
 use crate::config::Config;
 use crate::types::guard::{GuardEvent, GuardVerdict};
 use crate::types::providers::Provider;
@@ -228,9 +228,7 @@ async fn session_cleanup_job(state: Arc<super::JobState>) {
 ///
 /// Returns the number of sessions deleted.
 async fn cleanup_expired_sessions(pool: &PgPool) -> Result<u64, sqlx::Error> {
-	let result = sqlx::query("DELETE FROM sessions WHERE expires_at < NOW()").execute(pool).await?;
-
-	Ok(result.rows_affected())
+	User::delete_expired_sessions(pool).await
 }
 
 /// Periodically sync models for all enabled system providers.

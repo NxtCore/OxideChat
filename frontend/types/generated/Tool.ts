@@ -2,4 +2,8 @@
 import type { ToolFunction } from "./ToolFunction";
 import type { ToolSourceKind } from "./ToolSourceKind";
 
-export type Tool = { id: string, owner_id: string | null, name: string, display_name: string, description: string | null, icon: string | null, source_kind: ToolSourceKind, input_schema: any, functions: Array<ToolFunction>, settings_schema: any, is_enabled: boolean, system_prompt: string | null, has_user_settings: boolean, mcp_server_id: string | null, mcp_server_name: string | null, created_at: string, updated_at: string, };
+export type Tool = { id: string, owner_id: string | null, name: string, display_name: string, description: string | null, icon: string | null, source_kind: ToolSourceKind, input_schema: any, functions: Array<ToolFunction>, settings_schema: any, is_enabled: boolean, system_prompt: string | null, has_user_settings: boolean, 
+/**
+ * Whether the admin test can run it (`tools.can_test`).
+ */
+can_test: boolean, mcp_server_id: string | null, mcp_server_name: string | null, created_at: string, updated_at: string, };

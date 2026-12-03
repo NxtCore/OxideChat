@@ -4,13 +4,13 @@
 		<div v-for="group in groups" :key="group.server_id" class="rounded-lg border border-border bg-card">
 			<div class="flex items-center gap-2 p-4">
 				<button type="button" class="flex items-center gap-4 min-w-0 flex-1 text-left" @click="toggleExpanded(group.server_id)">
-					<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-green-500/10">
-						<Server class="h-5 w-5 text-green-600" />
+					<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-success/10">
+						<Server class="h-5 w-5 text-success" />
 					</div>
 					<div class="min-w-0">
 						<div class="flex items-center gap-2">
 							<h3 class="font-medium text-foreground">{{ group.server_name }}</h3>
-							<span class="inline-flex items-center rounded-full bg-green-500/10 px-2 py-0.5 text-xs font-medium text-green-500">MCP</span>
+							<span class="inline-flex items-center rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">MCP</span>
 						</div>
 						<p class="text-sm text-muted-foreground">{{ group.tools.length }} {{ store.getTranslation('mcp.discovered_tools') }}</p>
 					</div>

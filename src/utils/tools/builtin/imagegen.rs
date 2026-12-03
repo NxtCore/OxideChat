@@ -12,7 +12,8 @@ use crate::ai::provider_to_config;
 use crate::types::models::Model;
 use crate::types::providers::{Provider, ProviderKind};
 use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_tool_estimate};
-use crate::utils::images::{safe_image_mime, store_image};
+use crate::types::{get_image_for_user, set_image_caption, store_image};
+use crate::utils::images::safe_image_mime;
 use crate::utils::outbound::{is_allowed_ip, read_limited};
 
 #[derive(Debug, Deserialize)]
@@ -82,7 +83,7 @@ impl ImageGenExecutor {
 			let id = Uuid::parse_str(id).map_err(|_| ToolError::InvalidInput("Invalid image ID".to_string()))?;
 			let not_found = || ToolError::InvalidInput("Image not found".to_string());
 			let user_id = ctx.user_id.ok_or_else(not_found)?;
-			let (bytes, mime) = crate::utils::images::get_image_for_user(db, id, user_id).await.map_err(ToolError::Internal)?.ok_or_else(not_found)?;
+			let (bytes, mime) = get_image_for_user(db, id, user_id).await.map_err(|e| ToolError::Internal(e.to_string()))?.ok_or_else(not_found)?;
 			let media_type = safe_image_mime(&bytes, &mime).ok_or_else(|| ToolError::InvalidInput("Unsupported image content".to_string()))?;
 			return Ok(ImageInput { bytes, media_type: media_type.to_string() });
 		}
@@ -119,9 +120,9 @@ impl ImageGenExecutor {
 		let db = ctx.db.as_ref().ok_or_else(|| ToolError::Internal("Database not available".to_string()))?;
 		let image = response.images.into_iter().next().ok_or_else(|| ToolError::ExecutionFailed("Image provider returned no images".to_string()))?;
 		let mime = safe_image_mime(&image.bytes, &image.media_type).ok_or_else(|| ToolError::ExecutionFailed("Image provider returned unsupported image content".to_string()))?;
-		let stored = store_image(db, &image.bytes, mime, ctx.user_id, Some("imagegen")).await.map_err(ToolError::Internal)?;
+		let stored = store_image(db, &image.bytes, mime, ctx.user_id, Some("imagegen")).await.map_err(|e| ToolError::Internal(e.to_string()))?;
 		if !caption.is_empty()
-			&& let Err(error) = crate::utils::images::set_image_caption(db, stored.id, caption).await {
+			&& let Err(error) = set_image_caption(db, stored.id, caption).await {
 				tracing::error!(image_id = %stored.id, %error, "Failed to store image caption");
 			}
 		Ok(json!({"success": true, "image_id": stored.id, "image_is_shown_to_user": true, "show_image_with_markdown_in_chat": false}))

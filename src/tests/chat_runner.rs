@@ -89,6 +89,10 @@ mod agent {
 			active: true,
 			arena_round_id: None,
 			knowledge_base_ids: Vec::new(),
+			cancel: tokio_util::sync::CancellationToken::new(),
+			running: None,
+			agents: None,
+			role: crate::types::chat::runner::prepare::TurnRole::Main,
 		};
 		AgentRun::new(Arc::clone(&fixture.state), turn, Instant::now())
 	}
@@ -196,7 +200,8 @@ mod agent {
 		run.apply(StreamEvent::Tokens { input: 1_000, output: 10 });
 		run.apply(token_details(800, 100, 0));
 		tool_step(&mut run, "call-1")?;
-		assert!(matches!(run.finish_iteration().await, Finish::Continue));
+		run.close_step();
+		assert!(matches!(run.finish_iteration(Vec::new()).await, Finish::Continue));
 
 		run.next_request().await.map_err(|_| "request refused")?;
 		run.apply(StreamEvent::TextDelta { content: String::new() });
@@ -206,7 +211,8 @@ mod agent {
 		run.apply(StreamEvent::Finish {
 			reason: omniference::stream::FinishReason::Length,
 		});
-		let usage = done_message(run.finish_iteration().await)?.usage_details;
+		run.close_step();
+		let usage = done_message(run.finish_iteration(Vec::new()).await)?.usage_details;
 		assert_eq!(usage.cached_input_tokens, Some(2_300));
 		assert_eq!(usage.cache_write_tokens, Some(100));
 		assert_eq!(usage.finish_reason.as_deref(), Some("length"));
@@ -222,7 +228,8 @@ mod agent {
 		let mut run = run(&fixture);
 		run.next_request().await.map_err(|_| "request refused")?;
 		tool_step(&mut run, "call-1")?;
-		assert!(matches!(run.finish_iteration().await, Finish::Continue));
+		run.close_step();
+		assert!(matches!(run.finish_iteration(Vec::new()).await, Finish::Continue));
 		let message = done_message(run.save_partial().await.map(Finish::Stop).ok_or("nothing saved")?)?;
 		assert_eq!(message.usage_details.finish_reason.as_deref(), Some("tool_calls"));
 		assert_eq!(message.usage_details.steps, Some(1));
@@ -238,7 +245,8 @@ mod agent {
 		run.apply(StreamEvent::TextDelta { content: "world".to_string() });
 		run.apply(StreamEvent::Tokens { input: 1_000_000, output: 0 });
 		run.apply(cost(2.0));
-		let message = done_message(run.finish_iteration().await)?;
+		run.close_step();
+		let message = done_message(run.finish_iteration(Vec::new()).await)?;
 		assert_eq!(message.content, "Hello world");
 		assert_eq!(message.cost_details.total, Some(2.0));
 		assert_eq!(usage_events(&pool, fixture.user_id).await?, 0);
@@ -253,14 +261,16 @@ mod agent {
 		run.apply(StreamEvent::Tokens { input: 1_000, output: 10 });
 		run.apply(cost(0.25));
 		tool_step(&mut run, "call-1")?;
-		assert!(matches!(run.finish_iteration().await, Finish::Continue));
+		run.close_step();
+		assert!(matches!(run.finish_iteration(Vec::new()).await, Finish::Continue));
 
 		let request = run.next_request().await.map_err(|_| "request refused")?;
 		assert_eq!(request.messages.len(), 2);
 		run.apply(StreamEvent::TextDelta { content: "Done".to_string() });
 		run.apply(StreamEvent::Tokens { input: 2_000, output: 20 });
 		run.apply(cost(0.5));
-		let message = done_message(run.finish_iteration().await)?;
+		run.close_step();
+		let message = done_message(run.finish_iteration(Vec::new()).await)?;
 		assert_eq!(message.content, "Done");
 		assert!(message.content_parts.ok_or("missing parts")?.to_string().contains("tool_call"));
 		assert_eq!(message.cost_details.total, Some(0.75));
@@ -277,12 +287,14 @@ mod agent {
 		assert_eq!(first.metadata.get("oxide_user_id"), Some(&fixture.user_id.to_string()));
 		assert!(!first.metadata.contains_key(BUDGET_RESERVATION_METADATA_KEY));
 		tool_step(&mut run, "call-1")?;
-		assert!(matches!(run.finish_iteration().await, Finish::Continue));
+		run.close_step();
+		assert!(matches!(run.finish_iteration(Vec::new()).await, Finish::Continue));
 
 		let second = run.next_request().await.map_err(|_| "request refused")?;
 		let reserved = second.metadata.get(BUDGET_RESERVATION_METADATA_KEY).ok_or("second step has no reservation")?;
 		tool_step(&mut run, "call-2")?;
-		assert!(matches!(run.finish_iteration().await, Finish::Continue));
+		run.close_step();
+		assert!(matches!(run.finish_iteration(Vec::new()).await, Finish::Continue));
 		let third = run.next_request().await.map_err(|_| "request refused")?;
 		assert_ne!(third.metadata.get(BUDGET_RESERVATION_METADATA_KEY), Some(reserved));
 		assert_eq!(fixture.state.budget_ledger.state_counts().await?.reservations, 1);
@@ -297,7 +309,8 @@ mod agent {
 		run.apply(StreamEvent::TextDelta { content: "Partial".to_string() });
 		run.apply(cost(0.25));
 		tool_step(&mut run, "call-1")?;
-		assert!(matches!(run.finish_iteration().await, Finish::Continue));
+		run.close_step();
+		assert!(matches!(run.finish_iteration(Vec::new()).await, Finish::Continue));
 		exhaust_budget(&pool, fixture.user_id).await?;
 
 		let refused = run.next_request().await.err().ok_or("the step was not refused")?;

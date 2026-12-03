@@ -177,6 +177,7 @@ const form = reactive({
 	base_model_id: '',
 	system_prompt: '',
 	prompt_visible: true,
+	subagent: false,
 	sampling: Object.fromEntries(samplingKeys.map(key => [key, null])) as Record<(typeof samplingKeys)[number], any>,
 	reasoning_effort: null as string | null,
 	reasoning_budget_tokens: null as number | null,
@@ -294,6 +295,7 @@ function populate(source: SavePresetRequest, levelModels: (ModelList | null)[] =
 	form.base_model_id = source.base_model_id;
 	form.system_prompt = source.system_prompt ?? '';
 	form.prompt_visible = source.prompt_visible;
+	form.subagent = source.subagent ?? false;
 	for (const key of samplingKeys) form.sampling[key] = source.sampling[key] ?? null;
 	form.sampling.stop = Array.isArray(source.sampling.stop) && source.sampling.stop.length > 0 ? [...source.sampling.stop] : null;
 	form.reasoning_effort = source.reasoning.effort ?? null;
@@ -335,6 +337,7 @@ function buildRequest(): SavePresetRequest {
 		starters: form.starters.map(starter => starter.trim()).filter(Boolean),
 		prompt_visible: form.prompt_visible,
 		is_enabled: form.is_enabled,
+		subagent: !arena && form.subagent,
 		arena: {...form.arena},
 		...(isNew ? scopeRequest() : {}),
 		...(isNew && arena ? {mode: 'arena' as const} : {}),

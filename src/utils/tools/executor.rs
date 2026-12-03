@@ -47,6 +47,22 @@ pub struct ToolContext {
 	pub chat_id: Option<Uuid>,
 }
 
+impl ToolContext {
+	/// A context for a tool run without user, budget or chat, with the usual 30 second timeout.
+	#[must_use]
+	pub fn standard(db: &ToolDb, settings: Value) -> Self {
+		Self {
+			user_id: None,
+			settings,
+			timeout_ms: Some(30000),
+			function_name: None,
+			db: Some(Arc::new(db.clone())),
+			budget_ledger: None,
+			chat_id: None,
+		}
+	}
+}
+
 impl std::fmt::Debug for ToolContext {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("ToolContext")

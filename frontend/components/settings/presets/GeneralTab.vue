@@ -35,7 +35,7 @@
 						/>
 						<span class="pr-3" data-testid="preset-slug-status" :data-status="slugStatus">
 							<Loader2 v-if="slugStatus === 'checking'" class="h-4 w-4 animate-spin text-muted-foreground" />
-							<Check v-else-if="slugStatus === 'available'" class="h-4 w-4 text-green-600" />
+							<Check v-else-if="slugStatus === 'available'" class="h-4 w-4 text-success" />
 							<X v-else-if="slugStatus === 'taken' || slugStatus === 'invalid'" class="h-4 w-4 text-destructive" />
 						</span>
 					</div>
@@ -44,7 +44,7 @@
 					</ShadButton>
 				</div>
 				<p class="text-xs" :class="slugStatus === 'taken' || slugStatus === 'invalid' ? 'text-destructive' : 'text-muted-foreground'">{{ slugHint }}</p>
-				<p v-if="slugRenamed" class="flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-500" data-testid="preset-slug-renamed">
+				<p v-if="slugRenamed" class="flex items-start gap-1.5 text-xs text-warning dark:text-warning" data-testid="preset-slug-renamed">
 					<AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
 					{{ t('slug_renamed') }}
 				</p>
@@ -84,6 +84,14 @@
 					<p class="text-xs text-muted-foreground">{{ t(enabledLocked ? 'disabled_by_admin' : 'enabled_description') }}</p>
 				</div>
 				<ShadSwitch v-model:model-value="form.is_enabled" :disabled="enabledLocked" data-testid="preset-enabled" />
+			</div>
+
+			<div v-if="!arena" class="flex items-center justify-between rounded-lg border border-border p-3">
+				<div class="space-y-0.5">
+					<ShadLabel>{{ store.getTranslation('subagents.preset.toggle') }}</ShadLabel>
+					<p class="text-xs text-muted-foreground">{{ store.getTranslation('subagents.preset.toggle_description') }}</p>
+				</div>
+				<ShadSwitch v-model:model-value="form.subagent" :disabled="disabled" data-testid="preset-subagent" />
 			</div>
 
 			<div class="space-y-1.5">

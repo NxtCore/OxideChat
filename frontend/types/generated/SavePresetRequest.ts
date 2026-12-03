@@ -15,6 +15,10 @@ export type SavePresetRequest = { scope?: PresetScope, team_id?: string, slug: s
  */
 levels: Array<PresetLevel>, default_level?: string, tool_ids: Array<string>, tools_locked: boolean, starters: Array<string>, prompt_visible: boolean, is_enabled: boolean, 
 /**
+ * Whether chat models may start the preset as a subagent; arenas never can.
+ */
+subagent: boolean, 
+/**
  * Set when the preset is created and never changed afterwards.
  */
 mode?: PresetMode, arena?: PresetArena, 

@@ -5,7 +5,7 @@ use sqlx::PgPool;
 use super::{Provider, ProviderBillingConnection, ProviderBillingMetric, ProviderBillingMetricKind, ProviderBillingMetricResponse, ProviderBillingOverviewResponse, ProviderBillingOverviewRow, ProviderBillingStatus, ProviderKind, ProviderLocalSpendResponse};
 use uuid::Uuid;
 use crate::types::UsageEvent;
-use crate::utils::encryption::encrypt_object_values;
+use crate::utils::encryption::{encrypt_api_key, encrypt_object_values};
 
 fn should_show_billing_overview(status: &ProviderBillingStatus) -> bool {
 	!matches!(status, ProviderBillingStatus::Unsupported)
@@ -298,5 +298,60 @@ impl Provider {
 		)
 			.fetch_all(pool)
 			.await
+	}
+}
+
+impl Provider {
+	/// Checks an update and returns the new API key, encrypted, when the request carries one.
+	///
+	/// # Errors
+	///
+	/// Returns a reserved name, invalid reported cost, unknown provider or redirected secret as an `AppError`.
+	pub async fn checked_api_key(pool: &sqlx::PgPool, id: &Uuid, base_url: Option<&str>, req: &super::UpdateProviderRequest) -> Result<Option<String>, crate::types::AppError> {
+		use crate::utils::response::ErrorCode;
+		if req.name.as_deref().is_some_and(crate::types::is_reserved_provider_name) {
+			return Err(ErrorCode::ProviderNameReserved.into());
+		}
+		if req.reported_cost.as_ref().and_then(Option::as_ref).is_some_and(|cost| !cost.is_valid()) {
+			return Err(ErrorCode::ValidationFailed.into());
+		}
+		let existing = Self::find_for_admin(pool, id).await?.ok_or(ErrorCode::NotFound)?;
+		if existing.redirects_secrets(base_url, req.api_key.is_some(), req.extra_headers.as_ref()) {
+			return Err(ErrorCode::SecretRequiredForNewHost.into());
+		}
+		let api_key = req.api_key.as_deref().map(encrypt_api_key).transpose().map_err(|error| {
+			tracing::error!("Failed to encrypt provider credential: {error}");
+			ErrorCode::InternalError
+		})?;
+		Ok(api_key)
+	}
+
+	/// Reloads the engine's providers and, when this one is enabled, syncs its models.
+	pub async fn reload_and_sync(&self, pool: &sqlx::PgPool) {
+		crate::ai::reload_providers(pool).await;
+		if self.is_enabled
+			&& let Err(e) = crate::utils::providers::sync_provider_models(pool, self).await
+		{
+			tracing::warn!("Failed to sync models after provider update: {e}");
+		}
+	}
+
+	/// Registers the config in a fresh engine and counts the models it discovers.
+	///
+	/// # Errors
+	///
+	/// Returns the failure message when connecting or discovering models fails.
+	pub async fn test_connection(config: omniference::types::ProviderConfig) -> Result<super::TestProviderResponse, super::ProviderSyncError> {
+		let mut engine = omniference::OmniferenceEngine::new();
+
+		engine.register_provider(config).await.map_err(super::ProviderSyncError::Connection)?;
+
+		let models = engine.discover_models().await.map_err(super::ProviderSyncError::Discovery)?;
+
+		Ok(super::TestProviderResponse {
+			success: true,
+			models_found: models.len(),
+			message: format!("Successfully connected, found {} models", models.len()),
+		})
 	}
 }

@@ -4,7 +4,8 @@
 use crate::config::Config;
 use crate::types::ChatAttachment;
 use crate::utils::extract::MAX_UPLOAD_BYTES;
-use crate::utils::images::{detect_image_mime, image_url, store_image_in};
+use crate::types::store_image_in;
+use crate::utils::images::{detect_image_mime, image_url};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -156,7 +157,7 @@ impl FileUpload {
 		}
 		let mime_type = detect_image_mime(bytes).ok_or(FileError::UnsupportedType)?;
 		let mut tx = FileStorage::begin_store(pool, user_id, bytes.len()).await?;
-		let stored = store_image_in(&mut tx, bytes, mime_type, Some(*user_id), Some(source)).await.map_err(FileError::Storage)?;
+		let stored = store_image_in(&mut tx, bytes, mime_type, Some(*user_id), Some(source)).await.map_err(|e| FileError::Storage(e.to_string()))?;
 		tx.commit().await?;
 		Ok(FileResponse {
 			id: stored.id,

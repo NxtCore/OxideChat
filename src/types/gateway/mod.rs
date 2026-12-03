@@ -1,4 +1,5 @@
 mod admin;
+mod admission;
 mod admin_audit;
 mod admin_keys;
 mod admin_teams;
@@ -14,6 +15,7 @@ mod repository;
 
 pub(crate) use body::ReservedBody;
 pub use admin::*;
+pub use admission::*;
 pub use estimate::{GatewayEstimate, MediaKind, image_tool_estimate, knowledge_estimate};
 pub use form::{GatewayForm, GatewayFormError};
 pub use keys::*;

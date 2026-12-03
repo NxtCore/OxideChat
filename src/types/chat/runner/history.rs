@@ -1,3 +1,4 @@
+use super::subagents::agent_result_message;
 use crate::types::{ChatAttachment, Message, MessagePart, ToolExecutionResponse};
 use serde::Deserialize;
 use omniference::types::{ContentPart, Message as OmniMessage, Role};
@@ -28,7 +29,7 @@ async fn hydrate_image(access: &ImageAccess<'_>, image_id: &str, generated: bool
 	let vision = access.vision && access.hydrated_image_ids.contains(image_id);
 	let mut parts = Vec::new();
 	if vision {
-		if let Ok(Some((data, mime))) = crate::utils::images::get_image_for_user(db, uuid, access.user_id).await {
+		if let Ok(Some((data, mime))) = crate::types::get_image_for_user(db, uuid, access.user_id).await {
 			use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 			let data_uri = format!("data:{};base64,{}", mime, BASE64.encode(&data));
 			parts.push(ContentPart::ImageUrl { url: data_uri, mime: Some(mime) });
@@ -39,7 +40,7 @@ async fn hydrate_image(access: &ImageAccess<'_>, image_id: &str, generated: bool
 			)));
 		}
 	} else if generated {
-		let caption = crate::utils::images::image_caption(db, uuid, access.user_id).await.ok().flatten();
+		let caption = crate::types::image_caption(db, uuid, access.user_id).await.ok().flatten();
 		let text = match caption {
 			Some(c) if !c.trim().is_empty() => format!(
 				"[An image was generated earlier (image_id: {image_id}) from the prompt: \"{}\". It is already displayed to the user. To modify it, call imagegen_edit with image_id \"{image_id}\".]",
@@ -57,8 +58,9 @@ async fn hydrate_image(access: &ImageAccess<'_>, image_id: &str, generated: bool
 }
 
 /// Build the `tool` role message for a given tool call, pulling its result from the
-/// stored executions (or a placeholder if it was never recorded).
-fn tool_message(execs: Option<&Vec<ToolExecutionResponse>>, call_names: &HashMap<String, String>, call_id: &str) -> OmniMessage {
+/// stored executions (or a placeholder if it was never recorded). Its name is the whole call id, which Omniference reads as
+/// the call id Anthropic pairs results by.
+fn tool_message(execs: Option<&Vec<ToolExecutionResponse>>, call_id: &str) -> OmniMessage {
 	let exec = execs.and_then(|list| list.iter().find(|e| e.tool_call_id == call_id));
 	let content = match exec {
 		Some(e) if e.error.is_some() => format!("Error: {}", e.error.as_deref().unwrap_or_default()),
@@ -68,16 +70,11 @@ fn tool_message(execs: Option<&Vec<ToolExecutionResponse>>, call_names: &HashMap
 		},
 		None => "{\"error\":\"tool result was not recorded\"}".to_string(),
 	};
-	let name = call_names.get(call_id).map(String::as_str).unwrap_or("tool");
 	OmniMessage {
 		role: Role::Tool,
 		parts: vec![ContentPart::Text(content)],
-		name: Some(tool_message_name(name, call_id)),
+		name: Some(call_id.to_string()),
 	}
-}
-
-pub(super) fn tool_message_name(tool_name: &str, call_id: &str) -> String {
-	format!("{tool_name}:{call_id}")
 }
 
 fn recent_image_ids(messages: &[Message]) -> HashSet<String> {
@@ -141,7 +138,6 @@ async fn user_parts(access: &ImageAccess<'_>, stored_parts: Vec<MessagePart>, co
 
 async fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessagePart>, execs: Option<&Vec<ToolExecutionResponse>>) -> Vec<OmniMessage> {
 	let mut result = Vec::new();
-	let mut call_names: HashMap<String, String> = HashMap::new();
 	let mut unresolved_calls: Vec<String> = Vec::new();
 	let mut buffer: Vec<ContentPart> = Vec::new();
 
@@ -151,9 +147,18 @@ async fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessageP
 			MessagePart::Reasoning { .. } | MessagePart::File { .. } => {}
 			MessagePart::Image { image_id } => buffer.extend(hydrate_image(access, &image_id, true).await),
 			MessagePart::ToolCall { id, name, arguments } => {
-				call_names.insert(id.clone(), name.clone());
 				unresolved_calls.push(id.clone());
 				buffer.push(ContentPart::ToolCall { id, name, arguments });
+			}
+			MessagePart::AgentResult { agent_id, agent, status, result: text } => {
+				if !buffer.is_empty() {
+					result.push(OmniMessage {
+						role: Role::Assistant,
+						parts: std::mem::take(&mut buffer),
+						name: None,
+					});
+				}
+				result.push(agent_result_message(&agent_id, &agent, &status, &text));
 			}
 			MessagePart::ToolResult { tool_call_id } => {
 				if !buffer.is_empty() {
@@ -164,7 +169,7 @@ async fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessageP
 					});
 				}
 				unresolved_calls.retain(|c| c != &tool_call_id);
-				result.push(tool_message(execs, &call_names, &tool_call_id));
+				result.push(tool_message(execs, &tool_call_id));
 			}
 		}
 	}
@@ -177,7 +182,7 @@ async fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessageP
 		});
 	}
 	for call_id in unresolved_calls {
-		result.push(tool_message(execs, &call_names, &call_id));
+		result.push(tool_message(execs, &call_id));
 	}
 	result
 }

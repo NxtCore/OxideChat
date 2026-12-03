@@ -222,6 +222,8 @@ pub struct Preset {
 	pub disabled_by_admin: bool,
 	pub mode: String,
 	pub arena: Json<PresetArena>,
+	/// Whether chat models may start this preset as a subagent; its description says what it is for.
+	pub subagent: bool,
 	pub updated_at: DateTime<Utc>,
 }
 

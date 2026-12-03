@@ -10,10 +10,12 @@ mod repository;
 mod requests;
 mod responses;
 mod rows;
+mod subagents;
 
 pub use attachments::*;
 pub use requests::*;
 pub use responses::*;
+pub use subagents::*;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 pub struct CostDetails {
@@ -135,6 +137,14 @@ pub struct Chat {
 	pub branched_from_chat_id: Option<Uuid>,
 	pub branched_from_message_id: Option<Uuid>,
 	pub sampling: sqlx::types::Json<ChatSampling>,
+	/// The chat that started this one as a subagent.
+	pub parent_chat_id: Option<Uuid>,
+	/// `running`, `done`, `failed` or `cancelled` for a subagent chat.
+	pub subagent_status: Option<String>,
+	/// The preset key or model the subagent runs as.
+	pub subagent_agent: Option<String>,
+	/// The model this chat's subagents run on, when the user fixed one.
+	pub subagent_model_id: Option<Uuid>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

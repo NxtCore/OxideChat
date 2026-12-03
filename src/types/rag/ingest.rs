@@ -180,26 +180,30 @@ async fn process_deleting(state: &JobState, doc: &DeletingDocument) {
 	}
 }
 
-async fn finish_deleting(state: &JobState, doc: &DeletingDocument) -> Result<(), String> {
+#[derive(Debug, thiserror::Error)]
+enum DeleteError {
+	#[error(transparent)]
+	Database(#[from] sqlx::Error),
+	#[error(transparent)]
+	Store(#[from] super::StoreError),
+}
+
+async fn finish_deleting(state: &JobState, doc: &DeletingDocument) -> Result<(), DeleteError> {
 	delete_document_vectors(state, doc).await?;
-	remove_deleted_document(&state.db, doc).await.map_err(|error| error.to_string())?;
+	remove_deleted_document(&state.db, doc).await?;
 	drop_finished_generations(state, &doc.connection_id).await;
 	Ok(())
 }
 
-async fn delete_document_vectors(state: &JobState, doc: &DeletingDocument) -> Result<(), String> {
-	let config = RagConfig::get(&state.db).await.map_err(|error| error.to_string())?;
-	let Some(connection) = RagConnection::find(&state.db, &doc.connection_id).await.map_err(|error| error.to_string())? else {
+async fn delete_document_vectors(state: &JobState, doc: &DeletingDocument) -> Result<(), DeleteError> {
+	let config = RagConfig::get(&state.db).await?;
+	let Some(connection) = RagConnection::find(&state.db, &doc.connection_id).await? else {
 		return Ok(());
 	};
 	let env_url = config.env_url_for(&connection);
-	let store = VectorStore::connect(&connection, &state.db, env_url.as_deref())
-		.await
-		.map_err(|error| error.to_string())?;
-	store
-		.delete_managed_document(&connection.id, &doc.id)
-		.await
-		.map_err(|error| error.to_string())
+	let store = VectorStore::connect(&connection, &state.db, env_url.as_deref()).await?;
+	store.delete_managed_document(&connection.id, &doc.id).await?;
+	Ok(())
 }
 
 async fn remove_deleted_document(pool: &PgPool, doc: &DeletingDocument) -> Result<(), sqlx::Error> {

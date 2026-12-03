@@ -1,18 +1,19 @@
 use super::agent::{sse, turn_events};
-use super::prepare::{PreparedTurn, TurnError, admit, internal, output_estimate, prompt_bytes, require_knowledge_access, require_model_access, store_user_message};
+use super::prepare::{PreparedTurn, TurnError, TurnRole, admit, internal, output_estimate, prompt_bytes, require_knowledge_access, require_model_access, store_user_message};
 use super::request::{RequestInputs, build_request};
 use super::title::{TitleJob, generate_title};
 use crate::i18n::I18n;
 use crate::types::models::Model;
 use crate::types::models_configs::ModelConfig;
 use crate::types::{
-	ARENA_REQUEST_TYPE, ArenaRound, Chat, ChatMessageResponse, CostDetails, JobState, Message, Preset, PresetArena, ReasoningDetails, RequestSettings, StreamData,
+	ARENA_REQUEST_TYPE, ArenaRound, Chat, RunningTurn, ChatMessageResponse, CostDetails, JobState, Message, Preset, PresetArena, ReasoningDetails, RequestSettings, StreamData,
 	StreamRequest, User, redact_usage,
 };
 use axum::response::sse::Event;
 use futures_util::{Stream, StreamExt};
 use rand::seq::SliceRandom;
 use std::{convert::Infallible, sync::Arc, time::Instant};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// A prepared arena round: the stored user message and one turn per model, in the shuffled order they are shown.
@@ -25,6 +26,9 @@ pub struct ArenaTurn {
 	candidates: Vec<PreparedTurn>,
 	/// The question to title the chat with, when it has no title yet.
 	title_question: Option<String>,
+	/// Stops every answer of the round.
+	pub(super) cancel: CancellationToken,
+	pub(super) running: Option<RunningTurn>,
 }
 
 fn unavailable(key: &str) -> TurnError {
@@ -83,6 +87,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		..req.clone()
 	};
 
+	let cancel = CancellationToken::new();
 	let mut candidates = Vec::with_capacity(levels.len());
 	for (fork_index, (model, level_preset, config, budget)) in (1..).zip(levels) {
 		let inputs = RequestInputs {
@@ -119,6 +124,8 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 			active: false,
 			arena_round_id: Some(round_id),
 			knowledge_base_ids: Vec::new(),
+			cancel: cancel.child_token(), running: None,
+			agents: None, role: TurnRole::Main,
 		});
 	}
 
@@ -130,6 +137,8 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		user_message,
 		candidates,
 		title_question: chat.title.is_none().then(|| req.content.clone()),
+		cancel,
+		running: None,
 	})
 }
 
@@ -154,7 +163,7 @@ fn redact(message: &mut ChatMessageResponse, show_reasoning: bool) {
 /// response drops every upstream request; answers that were already saved keep the round open for a pick.
 pub fn stream_arena(state: Arc<JobState>, turn: ArenaTurn, start_time: Instant) -> impl Stream<Item = Result<Event, Infallible>> {
 	async_stream::stream! {
-		let ArenaTurn { round_id, user_id, chat_id, options, user_message, candidates, title_question } = turn;
+		let ArenaTurn { round_id, user_id, chat_id, options, user_message, candidates, title_question, cancel: _, running: _running } = turn;
 		yield sse(StreamData::ArenaStarted {
 			round_id,
 			candidates: candidates.len(),
@@ -201,7 +210,15 @@ pub fn stream_arena(state: Arc<JobState>, turn: ArenaTurn, start_time: Instant) 
 		yield sse(StreamData::ArenaDone { round_id });
 
 		if let (Some(question), Some((chat_model_id, answer))) = (title_question, answer) {
-			let job = TitleJob { state, user_id, chat_id, chat_model_id, question, answer };
+			let job = TitleJob {
+				state,
+				user_id,
+				chat_id,
+				chat_model_id,
+				question,
+				answer,
+				subagent: false,
+			};
 			if let Ok(Some(title)) = tokio::spawn(generate_title(job)).await {
 				yield sse(StreamData::Title { title });
 			}

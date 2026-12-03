@@ -3,9 +3,12 @@ use crate::types::{EffectiveBudgetResponse, RequestLogErrorCategory, RequestLogF
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use sqlx::{FromRow, Postgres, Transaction, types::Json};
+use serde_json::Value;
+use sqlx::{FromRow, types::Json};
 use uuid::Uuid;
+
+pub(super) use crate::types::audit::{AdminAudit, write_admin_audit};
+pub use crate::types::audit::{AuditEntry, redact_metadata};
 
 /// Longest reason an administrator can attach to an action.
 pub const MAX_ADMIN_REASON_LENGTH: usize = 500;
@@ -17,8 +20,6 @@ pub const MAX_EVENT_WINDOW_DAYS: i64 = 365;
 pub const DEFAULT_BUDGET_THRESHOLD_PERCENT: i64 = 80;
 /// Most keys whose own budgets one events query evaluates.
 pub const MAX_EVENT_BUDGET_KEYS: i64 = 500;
-/// Marker that replaces a redacted value.
-pub const REDACTED_MARKER: &str = "[redacted]";
 /// Audit target type of team events.
 pub const AUDIT_TEAM_TARGET: &str = "team";
 /// Audit target type of key events.
@@ -59,8 +60,6 @@ pub const EVENT_MODEL_PRICING_UPDATED: &str = "model_pricing_updated";
 pub const EVENT_MODEL_PRICING_DELETED: &str = "model_pricing_deleted";
 /// Audit event written when the roles or teams of a user change.
 pub const EVENT_USER_ASSIGNMENTS_UPDATED: &str = "user_assignments_updated";
-
-const SENSITIVE_KEY_PARTS: [&str; 9] = ["secret", "password", "hash", "authorization", "credential", "prompt", "content", "bearer", "cookie"];
 
 // Request Types
 
@@ -303,14 +302,6 @@ pub enum GatewayKeyAdminAction {
 	Enable,
 }
 
-pub(super) struct AdminAudit<'a> {
-	pub event: &'a str,
-	pub actor_id: &'a Uuid,
-	pub target_type: &'a str,
-	pub target_id: &'a Uuid,
-	pub reason: Option<&'a str>,
-}
-
 /// Validates an optional administrator reason and trims it.
 ///
 /// # Errors
@@ -324,78 +315,4 @@ pub fn normalize_reason(reason: Option<&str>) -> Result<Option<String>, GatewayA
 		return Err(GatewayAdminError::ReasonInvalid);
 	}
 	Ok(Some(reason.to_owned()))
-}
-
-fn is_sensitive_key(key: &str) -> bool {
-	let key = key.to_ascii_lowercase();
-	SENSITIVE_KEY_PARTS.iter().any(|part| key.contains(part)) || key == "token" || key.ends_with("_token") || key == "api_key"
-}
-
-fn is_sensitive_text(text: &str) -> bool {
-	(text.starts_with("oxc_") && text.matches('_').count() >= 2) || text.to_ascii_lowercase().starts_with("bearer ")
-}
-
-#[must_use]
-/// Replaces secrets, credentials and request content in audit metadata with a marker.
-pub fn redact_metadata(value: &Value) -> Value {
-	match value {
-		Value::Object(map) => Value::Object(
-			map.iter()
-				.map(|(key, value)| {
-					let redacted = if is_sensitive_key(key) { Value::String(REDACTED_MARKER.to_owned()) } else { redact_metadata(value) };
-					(key.clone(), redacted)
-				})
-				.collect::<Map<String, Value>>(),
-		),
-		Value::Array(items) => Value::Array(items.iter().map(redact_metadata).collect()),
-		Value::String(text) if is_sensitive_text(text) => Value::String(REDACTED_MARKER.to_owned()),
-		other => other.clone(),
-	}
-}
-
-/// One audit row written inside a caller's transaction.
-pub struct AuditEntry<'a> {
-	pub event: &'a str,
-	pub actor_id: &'a Uuid,
-	pub target_type: &'a str,
-	pub target_id: &'a Uuid,
-	pub metadata: Value,
-}
-
-impl crate::logging::AuditLog {
-	/// Writes an audit row in the caller's transaction, redacting its metadata first.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the row cannot be stored.
-	pub async fn write(tx: &mut Transaction<'_, Postgres>, entry: AuditEntry<'_>) -> Result<(), sqlx::Error> {
-		sqlx::query("INSERT INTO audit_logs (event, actor_id, target_type, target_id, metadata) VALUES ($1, $2, $3, $4, $5)")
-			.bind(entry.event)
-			.bind(entry.actor_id)
-			.bind(entry.target_type)
-			.bind(entry.target_id)
-			.bind(redact_metadata(&entry.metadata))
-			.execute(&mut **tx)
-			.await?;
-		Ok(())
-	}
-}
-
-pub(super) async fn write_admin_audit(tx: &mut Transaction<'_, Postgres>, entry: &AdminAudit<'_>, metadata: Value) -> Result<(), sqlx::Error> {
-	let mut metadata = match metadata {
-		Value::Object(map) => map,
-		other => Map::from_iter([("details".to_owned(), other)]),
-	};
-	if let Some(reason) = entry.reason {
-		metadata.insert("reason".to_owned(), Value::String(reason.to_owned()));
-	}
-	metadata.insert("admin_action".to_owned(), Value::Bool(true));
-	let audit = AuditEntry {
-		event: entry.event,
-		actor_id: entry.actor_id,
-		target_type: entry.target_type,
-		target_id: entry.target_id,
-		metadata: Value::Object(metadata),
-	};
-	crate::logging::AuditLog::write(tx, audit).await
 }

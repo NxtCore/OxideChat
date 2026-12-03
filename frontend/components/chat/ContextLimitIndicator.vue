@@ -32,7 +32,7 @@
 				<p class="font-medium">{{ store.getTranslation('chat.context_indicator.usage') }}</p>
 				<p>{{ store.getTranslation('chat.context_indicator.percent_used', {percent: displayPercentage}) }}</p>
 				<p class="text-muted-foreground">{{ formatTokens(modelStore.contextTokens) }} / {{ formatTokens(contextLimit) }} {{ store.getTranslation('chat.context_indicator.tokens') }}</p>
-				<p v-if="isNearLimit" class="text-amber-500">{{ store.getTranslation('chat.context_indicator.approaching_limit') }}</p>
+				<p v-if="isNearLimit" class="text-warning">{{ store.getTranslation('chat.context_indicator.approaching_limit') }}</p>
 			</div>
 		</ShadTooltipContent>
 	</ShadTooltip>
@@ -70,7 +70,7 @@ const isNearLimit = computed(() => {
 
 const colorClass = computed(() => {
 	if (percentage.value > 90) return 'text-destructive';
-	if (percentage.value > 75) return 'text-amber-500';
+	if (percentage.value > 75) return 'text-warning';
 	return 'text-primary';
 });
 

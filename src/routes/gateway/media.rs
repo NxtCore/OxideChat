@@ -1,7 +1,7 @@
 //! Non-chat gateway inference: embeddings, rerank, decisions, images and audio.
 
-use super::{AdmittedInference, admit_inference, error_response, run_skin, translation};
-use crate::types::{GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaKind};
+use super::run_skin;
+use crate::types::{AdmittedInference, admit_inference, error_response, translation, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaKind};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
 use axum::http::StatusCode;

@@ -441,12 +441,12 @@ mod scope {
 	async fn budget_errors_render_as_openai_errors(pool: PgPool) -> TestResult {
 		crate::config::Config::init(&pool).await?;
 		crate::i18n::I18n::init(&pool).await;
-		let response = crate::routes::gateway::model_access_error_response(GatewayModelAccessError::BudgetExceeded, "budget provider/paid");
+		let response = crate::types::model_access_error_response(GatewayModelAccessError::BudgetExceeded, "budget provider/paid");
 		assert_eq!(response.status().as_u16(), 429);
 		let body: serde_json::Value = serde_json::from_slice(&::axum::body::to_bytes(response.into_body(), 10000).await?)?;
 		assert_eq!(body["error"]["type"], "insufficient_quota");
 		assert_eq!(body["error"]["code"], "budget_exceeded");
-		let response = crate::routes::gateway::model_access_error_response(GatewayModelAccessError::BudgetUnavailable, "budget provider/paid");
+		let response = crate::types::model_access_error_response(GatewayModelAccessError::BudgetUnavailable, "budget provider/paid");
 		assert_eq!(response.status().as_u16(), 503);
 		Ok(())
 	}

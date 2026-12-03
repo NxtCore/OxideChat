@@ -119,6 +119,41 @@ pub struct Billing<'a> {
 	pub chat_id: Option<Uuid>,
 }
 
+/// Why a check produced no verdict; its text is what events and test results show.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CheckError {
+	#[error("the chat's knowledge sources do not allow the check model")]
+	ChatNotAllowed,
+	#[error("the check model's context is too small for its instructions")]
+	ContextTooSmall,
+	#[error("the budget is used up")]
+	BudgetUsedUp,
+	#[error("the message is too long to check")]
+	MessageTooLong,
+	#[error("the conversation is too long to check")]
+	ConversationTooLong,
+	#[error("the model gave no answer")]
+	NoAnswer,
+	#[error("the model gave no probability for none")]
+	NoNoneProbability,
+	#[error("the model refused to answer")]
+	Refused,
+	#[error("the model answered another kind of question")]
+	WrongKind,
+	#[error("the model did not answer in the expected format")]
+	BadFormat,
+	#[error("the check timed out")]
+	TimedOut,
+	#[error("{0}")]
+	Failed(String),
+}
+
+impl CheckError {
+	fn failed(error: impl std::fmt::Display) -> Self {
+		Self::Failed(error.to_string())
+	}
+}
+
 /// The strategy for a usable check model.
 ///
 /// # Errors
@@ -170,20 +205,20 @@ impl<'a> Classifier<'a> {
 	/// # Errors
 	///
 	/// A short description when the model is missing, disabled or of another type.
-	pub async fn new(state: &'a JobState, billing: Billing<'a>, check: &GuardCheck<'a>) -> Result<Self, String> {
-		let kind = model_kind(&state.db, &check.model_id).await.map_err(|error| error.to_string())?;
-		let strategy = strategy_of(kind.model_type).map_err(|error| error.to_string())?;
+	pub async fn new(state: &'a JobState, billing: Billing<'a>, check: &GuardCheck<'a>) -> Result<Self, CheckError> {
+		let kind = model_kind(&state.db, &check.model_id).await.map_err(CheckError::failed)?;
+		let strategy = strategy_of(kind.model_type).map_err(CheckError::failed)?;
 		if let Some(chat_id) = billing.chat_id
-			&& !chat_allows_model(&state.db, &chat_id, &check.model_id).await.map_err(|error| error.to_string())?
+			&& !chat_allows_model(&state.db, &chat_id, &check.model_id).await.map_err(CheckError::failed)?
 		{
-			return Err("the chat's knowledge sources do not allow the check model".to_string());
+			return Err(CheckError::ChatNotAllowed);
 		}
 		let instructions = instructions(check.policy, strategy);
 		let budget = piece_budget(kind.model.context_length, instructions.len());
 		if budget < MIN_PIECE_BYTES {
-			return Err("the check model's context is too small for its instructions".to_string());
+			return Err(CheckError::ContextTooSmall);
 		}
-		let model = model_ref(&kind.model, &kind.provider).await.map_err(|error| error.to_string())?;
+		let model = model_ref(&kind.model, &kind.provider).await.map_err(CheckError::failed)?;
 		Ok(Self {
 			state,
 			billing,
@@ -211,10 +246,10 @@ impl<'a> Classifier<'a> {
 	/// # Errors
 	///
 	/// A short, prompt-free description of what failed; one failed piece fails the whole check unless another matched.
-	pub async fn classify(&self, prompt: &GuardPrompt) -> Result<(Strategy, Verdict), String> {
+	pub async fn classify(&self, prompt: &GuardPrompt) -> Result<(Strategy, Verdict), CheckError> {
 		let context = prompt.context(self.context_messages);
 		let context = newest_part(&context, self.budget / 4);
-		let pieces = split_prompt(&prompt.text, self.budget - context.len()).ok_or("the message is too long to check")?;
+		let pieces = split_prompt(&prompt.text, self.budget - context.len()).ok_or(CheckError::MessageTooLong)?;
 		let checks: Vec<_> = pieces.iter().map(|piece| self.run(context, piece)).collect();
 		let answers: Vec<CheckOutcome> = stream::iter(checks)
 			.buffer_unordered(PARALLEL_PIECES)
@@ -224,7 +259,7 @@ impl<'a> Classifier<'a> {
 		strongest(&answers, self.threshold)
 	}
 
-	async fn run(&self, context: &str, piece: &str) -> Result<Verdict, String> {
+	async fn run(&self, context: &str, piece: &str) -> Result<Verdict, CheckError> {
 		let piece = framed(context, piece);
 		let mut estimate = TokenEstimate::text(
 			TokenEstimate::input_for_bytes((self.instructions.len() + piece.len()) as u64),
@@ -266,7 +301,7 @@ pub(super) fn budget_subject(subject: &GuardSubject) -> Option<BudgetSubject> {
 }
 
 /// Reserves one check request's estimated cost and returns the metadata that records its usage.
-async fn reserve(state: &JobState, billing: &Billing<'_>, model: &Model, estimate: TokenEstimate) -> Result<(Option<BudgetAdmission>, BTreeMap<String, String>), String> {
+async fn reserve(state: &JobState, billing: &Billing<'_>, model: &Model, estimate: TokenEstimate) -> Result<(Option<BudgetAdmission>, BTreeMap<String, String>), CheckError> {
 	let subject = billing.subject;
 	let admission = match budget_subject(subject) {
 		Some(budget) => Some(
@@ -275,8 +310,8 @@ async fn reserve(state: &JobState, billing: &Billing<'_>, model: &Model, estimat
 				.reserve_for_model(&state.db, budget, &model.id, estimate)
 				.await
 				.map_err(|error| match error {
-					BudgetError::Exceeded => "the budget is used up".to_string(),
-					error => error.to_string(),
+					BudgetError::Exceeded => CheckError::BudgetUsedUp,
+					error => CheckError::failed(error),
 				})?,
 		),
 		None => None,
@@ -364,7 +399,7 @@ pub fn decision_question(policy: &DecisionPolicy, strategy: Strategy, instructio
 	}
 }
 
-async fn decide(model: omniference::types::ModelRef, question: DecisionQuestion, prompt: &str, metadata: BTreeMap<String, String>) -> Result<Verdict, String> {
+async fn decide(model: omniference::types::ModelRef, question: DecisionQuestion, prompt: &str, metadata: BTreeMap<String, String>) -> Result<Verdict, CheckError> {
 	let request = DecisionRequestIR {
 		model,
 		input: DecisionInput::Content(vec![DecisionPart::Text { text: prompt.to_string() }]),
@@ -373,8 +408,8 @@ async fn decide(model: omniference::types::ModelRef, question: DecisionQuestion,
 		raw_request: None,
 		metadata,
 	};
-	let response = crate::ai::get().decision(request).await.map_err(|error| error.to_string())?;
-	let answer = response.answers.into_iter().next().ok_or("the model gave no answer")?;
+	let response = crate::ai::get().decision(request).await.map_err(CheckError::failed)?;
+	let answer = response.answers.into_iter().next().ok_or(CheckError::NoAnswer)?;
 	decision_verdict(answer.kind)
 }
 
@@ -383,7 +418,7 @@ async fn decide(model: omniference::types::ModelRef, question: DecisionQuestion,
 /// # Errors
 ///
 /// When the model refused, answered another kind of question or gave a choice without the chance of `none`.
-pub fn decision_verdict(answer: DecisionAnswerKind) -> Result<Verdict, String> {
+pub fn decision_verdict(answer: DecisionAnswerKind) -> Result<Verdict, CheckError> {
 	match answer {
 		DecisionAnswerKind::Predicate { probability } => Ok(Verdict {
 			score: probability.clamp(0.0, 1.0),
@@ -394,7 +429,7 @@ pub fn decision_verdict(answer: DecisionAnswerKind) -> Result<Verdict, String> {
 			let none = probabilities
 				.iter()
 				.find(|p| p.value == NONE_CATEGORY)
-				.ok_or("the model gave no probability for none")?
+				.ok_or(CheckError::NoNoneProbability)?
 				.probability;
 			let label = choice.as_str().filter(|choice| *choice != NONE_CATEGORY).map(str::to_string);
 			Ok(Verdict {
@@ -403,8 +438,8 @@ pub fn decision_verdict(answer: DecisionAnswerKind) -> Result<Verdict, String> {
 				reason: None,
 			})
 		}
-		DecisionAnswerKind::Refusal => Err("the model refused to answer".to_string()),
-		_ => Err("the model answered another kind of question".to_string()),
+		DecisionAnswerKind::Refusal => Err(CheckError::Refused),
+		_ => Err(CheckError::WrongKind),
 	}
 }
 
@@ -430,7 +465,7 @@ fn verdict_schema() -> serde_json::Value {
 	})
 }
 
-async fn chat(model: omniference::types::ModelRef, instructions: String, prompt: &str, metadata: BTreeMap<String, String>, categories: &[String]) -> Result<Verdict, String> {
+async fn chat(model: omniference::types::ModelRef, instructions: String, prompt: &str, metadata: BTreeMap<String, String>, categories: &[String]) -> Result<Verdict, CheckError> {
 	let request = ChatRequestIR {
 		model,
 		stream: true,
@@ -459,7 +494,7 @@ async fn chat(model: omniference::types::ModelRef, instructions: String, prompt:
 		metadata,
 		..ChatRequestIR::default()
 	};
-	let raw = crate::ai::get().chat_complete(request).await.map_err(|error| error.to_string())?;
+	let raw = crate::ai::get().chat_complete(request).await.map_err(CheckError::failed)?;
 	chat_verdict(&raw, categories)
 }
 
@@ -469,8 +504,8 @@ async fn chat(model: omniference::types::ModelRef, instructions: String, prompt:
 /// # Errors
 ///
 /// When the answer is not the expected JSON.
-pub fn chat_verdict(raw: &str, categories: &[String]) -> Result<Verdict, String> {
-	let parsed: ChatVerdict = serde_json::from_str(raw.trim()).map_err(|_| "the model did not answer in the expected format".to_string())?;
+pub fn chat_verdict(raw: &str, categories: &[String]) -> Result<Verdict, CheckError> {
+	let parsed: ChatVerdict = serde_json::from_str(raw.trim()).map_err(|_| CheckError::BadFormat)?;
 	let confidence = parsed.confidence.clamp(0.0, 1.0);
 	Ok(Verdict {
 		score: if parsed.matched { confidence } else { 1.0 - confidence },

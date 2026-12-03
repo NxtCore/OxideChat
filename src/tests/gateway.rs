@@ -54,6 +54,7 @@ pub mod support {
 			mcp_pool: crate::utils::tools::McpConnectionPool::new(),
 			client_tool_pending: crate::types::state::ClientToolPending::new(),
 			rag_ingest_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+			running_turns: crate::types::RunningTurns::default(),
 		})
 	}
 
@@ -1356,7 +1357,7 @@ mod skins {
 
 			#[cfg(test)]
 			mod pre_auth_limit {
-				use crate::routes::gateway::bearer_token_prefix;
+				use crate::types::bearer_token_prefix;
 				use axum::body::Body;
 				use axum::http::Request;
 

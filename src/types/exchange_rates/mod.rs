@@ -3,6 +3,19 @@ mod repository;
 
 pub use ecb::EcbRates;
 
+/// Why the ECB rates could not be refreshed; `to_string()` is the logged message.
+#[derive(Debug, thiserror::Error)]
+pub enum ExchangeRateError {
+	#[error("ECB rates request failed: {0}")]
+	Request(reqwest::Error),
+	#[error("ECB rates could not be read: {0}")]
+	Read(reqwest::Error),
+	#[error("ECB rates file has no date or no US dollar rate")]
+	Format,
+	#[error("ECB rates could not be stored: {0}")]
+	Store(sqlx::Error),
+}
+
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Serialize;

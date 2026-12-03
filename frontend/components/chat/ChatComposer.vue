@@ -106,6 +106,17 @@
 						<PresetLevelSelector />
 						<ContextLimitIndicator />
 						<ShadButton
+							v-if="chatStore.canStop"
+							data-testid="composer-stop"
+							class="h-8 w-8 rounded-full bg-primary p-0 text-primary-foreground transition-all hover:bg-primary/90"
+							:aria-label="store.getTranslation('chat.composer.stop')"
+							:title="store.getTranslation('chat.composer.stop')"
+							@click="stopTurn"
+						>
+							<Square class="h-3.5 w-3.5 fill-current" />
+						</ShadButton>
+						<ShadButton
+							v-else
 							data-testid="composer-send"
 							class="h-8 w-8 rounded-full bg-primary p-0 text-primary-foreground transition-all hover:bg-primary/90 disabled:opacity-50"
 							:aria-label="store.getTranslation('chat.composer.send')"
@@ -127,7 +138,7 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowUp, Loader2, X, Info, Swords, Paperclip, FileText} from 'lucide-vue-next';
+import {ArrowUp, Loader2, X, Info, Swords, Paperclip, FileText, Square} from 'lucide-vue-next';
 import {ATTACHMENT_ACCEPT, FILE_MAX_BYTES, fileErrorMessage, postFile} from '~/composables/api/files';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
@@ -196,6 +207,7 @@ const supportsImages = computed(() => {
 });
 
 const placeholder = computed(() => {
+	if (chatStore.activeChat && chatStore.subagentStatus(chatStore.activeChat.id) === 'running') return store.getTranslation('subagents.working');
 	if (modelStore.selectedModel) {
 		return store.getTranslation('chat.composer.placeholder_model', {model: modelStore.selectedModel.display_name});
 	}
@@ -214,6 +226,14 @@ function handleEnter(e: KeyboardEvent) {
 	if (!e.shiftKey && canSend.value) {
 		e.preventDefault();
 		sendMessage();
+	}
+}
+
+async function stopTurn() {
+	try {
+		await chatStore.stop();
+	} catch {
+		store.toast(store.getTranslation('chat.composer.stop_failed'), {type: 'error'});
 	}
 }
 
