@@ -575,6 +575,35 @@ impl Team {
 		.fetch_one(pool)
 		.await
 	}
+
+	/// The models among `model_ids` that `user_id` may use, checked like [`Self::user_can_use_model`] in one query.
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn usable_models_among(pool: &PgPool, user_id: &Uuid, model_ids: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
+		if model_ids.is_empty() {
+			return Ok(Vec::new());
+		}
+		sqlx::query_scalar::<_, Uuid>(
+			r#"
+			SELECT DISTINCT m.id
+			FROM models m
+			INNER JOIN providers p ON p.id = m.provider_id
+			INNER JOIN team_members tm ON tm.user_id = $1
+			INNER JOIN teams t ON t.id = tm.team_id
+			LEFT JOIN team_model_access tma_model ON tma_model.team_id = t.id AND tma_model.model_id = m.id
+			LEFT JOIN team_model_access tma_provider ON tma_provider.team_id = t.id AND tma_provider.provider_id = p.id
+			WHERE m.id = ANY($2)
+			  AND COALESCE(m.is_enabled, false) = true
+			  AND COALESCE(p.is_enabled, false) = true
+			  AND (t.allow_all_models = true OR tma_model.id IS NOT NULL OR tma_provider.id IS NOT NULL)
+			"#,
+		)
+		.bind(user_id)
+		.bind(model_ids)
+		.fetch_all(pool)
+		.await
+	}
 }
 
 impl From<UpdateTeamMembersRequest> for Vec<Uuid> {

@@ -362,21 +362,25 @@ pub async fn prepare_turn(state: &Arc<JobState>, user: &User, chat_id: Uuid, req
 		Some(ref arena) if arena.is_arena() && chat.is_subagent() => Err(TurnError::new("invalid_request", I18n::get().translate("subagents.errors.no_arena", &None))),
 		Some(preset) if preset.is_arena() => {
 			let mut turn = prepare_arena_turn(state, user, &chat, req, preset).await?;
-			turn.running = state.running_turns.start(chat_id, turn.cancel.clone(), false).await;
+			turn.running = state.running_turns.start(chat_id, &turn.cancel, false);
 			Ok(Turn::Arena(Box::new(turn)))
 		}
 		preset => {
 			let cancel = CancellationToken::new();
-			let running = state.running_turns.start(chat_id, cancel.clone(), chat.is_subagent()).await.ok_or_else(subagent_running)?;
+			let reserved = if chat.is_subagent() {
+				Some(state.running_turns.start(chat_id, &cancel, true).ok_or_else(subagent_running)?)
+			} else {
+				None
+			};
 			let mut turn = prepare_single(state, user, &chat, req, (&model, preset)).await?;
-			turn.cancel = cancel;
-			turn.running = Some(running);
 			if chat.is_subagent() {
 				turn.role = TurnRole::SubagentChat;
 				Chat::set_subagent_status(db, &chat_id, SubagentStatus::Running).await.map_err(internal("Failed to update chat"))?;
 			} else {
 				attach_agents(state, user, &chat, &model, &mut turn).await?;
 			}
+			turn.running = reserved.or_else(|| state.running_turns.start(chat_id, &cancel, false));
+			turn.cancel = cancel;
 			Ok(Turn::Single(Box::new(turn)))
 		}
 	}
@@ -421,7 +425,7 @@ pub(super) async fn prepare_subagent_turn(
 	(model, preset, inherited): (Model, Option<Preset>, &[String]),
 	cancel: CancellationToken,
 ) -> Result<PreparedTurn, TurnError> {
-	let running = state.running_turns.start(child.id, cancel.clone(), true).await.ok_or_else(subagent_running)?;
+	let running = state.running_turns.start(child.id, &cancel, true).ok_or_else(subagent_running)?;
 	let req = StreamRequest {
 		content: task.to_string(),
 		parts: None,

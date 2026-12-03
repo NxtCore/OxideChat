@@ -117,7 +117,7 @@ mod database {
 	use crate::types::models::Model;
 	use crate::types::*;
 	use omniference::stream::StreamEvent;
-	use omniference::types::{ChatRequestIR, ContentPart, Role, ToolSpec};
+	use omniference::types::{ChatRequestIR, ContentPart, Message as OmniMessage, Role, ToolSpec};
 	use sqlx::PgPool;
 	use std::collections::HashSet;
 	use std::sync::Arc;
@@ -257,9 +257,18 @@ mod database {
 		Chat::add_subagent_note(&pool, &child.id, "User: c\n\nSubagent: d").await?;
 		Chat::add_subagent_note(&pool, &fixture.chat.id, "not a subagent").await?;
 
-		let notes = Chat::take_subagent_notes(&pool, &fixture.chat.id).await?;
-		assert_eq!(notes, vec![(child.id, Some("Worker".to_string()), "User: a\n\nSubagent: b\n\nUser: c\n\nSubagent: d".to_string())]);
-		assert!(Chat::take_subagent_notes(&pool, &fixture.chat.id).await?.is_empty());
+		let notes = Chat::subagent_notes(&pool, &fixture.chat.id).await?;
+		let read = "User: a\n\nSubagent: b\n\nUser: c\n\nSubagent: d".to_string();
+		assert_eq!(notes, vec![(child.id, Some("Worker".to_string()), read.clone())]);
+		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id).await?.len(), 1, "reading keeps the notes until a reply holds them");
+
+		Chat::add_subagent_note(&pool, &child.id, "User: e\n\nSubagent: f").await?;
+		Chat::clear_subagent_notes(&pool, &[(child.id, read.clone())]).await?;
+		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id).await?.len(), 1, "a note that grew since it was read stays");
+
+		let grown = Chat::subagent_notes(&pool, &fixture.chat.id).await?.remove(0).2;
+		Chat::clear_subagent_notes(&pool, &[(child.id, grown)]).await?;
+		assert!(Chat::subagent_notes(&pool, &fixture.chat.id).await?.is_empty());
 		Ok(())
 	}
 
@@ -268,8 +277,8 @@ mod database {
 		let fixture = fixture(&pool).await?;
 		let child = child(&fixture, "Worker").await?;
 		let token = CancellationToken::new();
-		let running = fixture.state.running_turns.start(child.id, token.clone(), true).await.ok_or("not registered")?;
-		assert!(fixture.state.running_turns.start(child.id, CancellationToken::new(), true).await.is_none());
+		let running = fixture.state.running_turns.start(child.id, &token, true).ok_or("not registered")?;
+		assert!(fixture.state.running_turns.start(child.id, &CancellationToken::new(), true).is_none());
 
 		let request: StreamRequest = serde_json::from_value(serde_json::json!({"content": "go on", "model_key": "main-model"}))?;
 		let error = prepare_turn(&fixture.state, &fixture.user, child.id, &request).await.err().ok_or("turn was prepared")?;
@@ -279,11 +288,10 @@ mod database {
 		let error = prepare_turn(&fixture.state, &fixture.user, child.id, &regenerate).await.err().ok_or("turn was prepared")?;
 		assert!(format!("{error:?}").contains("invalid_request"));
 
-		assert!(fixture.state.running_turns.stop(&child.id).await);
+		assert!(fixture.state.running_turns.stop(&child.id));
 		assert!(token.is_cancelled());
 		drop(running);
-		tokio::task::yield_now().await;
-		assert!(!fixture.state.running_turns.is_running(&child.id).await);
+		assert!(!fixture.state.running_turns.is_running(&child.id));
 		Ok(())
 	}
 
@@ -319,6 +327,43 @@ mod database {
 		assert_eq!(roles, vec![Role::Assistant, Role::User, Role::Assistant]);
 		let ContentPart::Text(notification) = &history[1].parts[0] else { return Err("expected text".into()) };
 		assert!(notification.contains("Found it"));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn notes_go_before_the_prompt_and_stay_with_a_stopped_reply(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool).await?;
+		let mut prepared = turn(&fixture);
+		prepared.ir.messages.push(OmniMessage {
+			role: Role::User,
+			parts: vec![ContentPart::Text("the prompt".to_string())],
+			name: None,
+		});
+		let mut run = AgentRun::new(Arc::clone(&fixture.state), prepared, Instant::now());
+		run.add_notes(vec![AgentResult {
+			agent_id: Uuid::new_v4(),
+			agent: "Worker".to_string(),
+			status: SubagentStatus::UserChat,
+			result: "User: a\n\nSubagent: b".to_string(),
+		}]);
+		let request = run.next_request().await.map_err(|error| format!("{error:?}"))?;
+		let texts: Vec<String> = request
+			.messages
+			.iter()
+			.map(|message| match message.parts.first() {
+				Some(ContentPart::Text(text)) => text.clone(),
+				_ => String::new(),
+			})
+			.collect();
+		assert_eq!(texts.len(), 2);
+		assert!(texts[0].contains("Subagent: b"));
+		assert_eq!(texts[1], "the prompt");
+
+		let Some(StreamData::Done { message }) = run.stop().await else {
+			return Err("a reply holding only notes was not saved".into());
+		};
+		let parts: Vec<MessagePart> = serde_json::from_value(message.content_parts.ok_or("no parts")?)?;
+		assert!(matches!(parts.as_slice(), [MessagePart::AgentResult { .. }]));
 		Ok(())
 	}
 

@@ -35,15 +35,15 @@
 			</div>
 			<div v-if="subagentModelVisible" role="group" :aria-label="store.getTranslation('subagents.model.label')" class="flex items-center justify-between gap-3 px-1" data-testid="composer-subagent-model">
 				<span class="text-xs text-muted-foreground">{{ store.getTranslation('subagents.model.label') }}</span>
-				<ShadSelect :model-value="chatStore.activeChat?.subagent_model_id ?? AUTO" @update:model-value="setSubagentModel">
-					<ShadSelectTrigger class="h-8 max-w-40 text-xs" data-testid="composer-subagent-model-trigger">
-						<ShadSelectValue />
-					</ShadSelectTrigger>
-					<ShadSelectContent>
-						<ShadSelectItem :value="AUTO">{{ store.getTranslation('subagents.model.auto') }}</ShadSelectItem>
-						<ShadSelectItem v-for="model in modelStore.models" :key="model.id" :value="model.id" :data-testid="`subagent-model-${model.model_id}`">{{ model.display_name }}</ShadSelectItem>
-					</ShadSelectContent>
-				</ShadSelect>
+				<DefaultModelPicker
+					class="max-w-40 text-xs"
+					:model-value="chatStore.activeChat?.subagent_model_id ?? null"
+					value-mode="uuid"
+					:placeholder="store.getTranslation('subagents.model.auto')"
+					data-testid="composer-subagent-model-trigger"
+					@update:model-value="setSubagentModel"
+					@selected="model => (pickedSubagentModel = model)"
+				/>
 			</div>
 			<div v-if="knowledgeVisible" role="group" :aria-label="store.getTranslation('chat.composer.knowledge')" class="space-y-0.5 px-1 pt-1" data-testid="composer-knowledge">
 				<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.composer.knowledge') }}</span>
@@ -83,6 +83,8 @@ import {baseModelId} from '~/utils/presets';
 import ReasoningSelector from './ReasoningSelector.vue';
 import SamplingSelector from './SamplingSelector.vue';
 import ProviderSelector from './ProviderSelector.vue';
+import DefaultModelPicker from '~/components/settings/DefaultModelPicker.vue';
+import type {ModelList} from '~/types/chat';
 
 const store = useMainStore();
 const chatStore = useChatStore();
@@ -111,19 +113,20 @@ function toggleKnowledge(id: string) {
 	if (tool && knowledgeStore.selected.includes(id) && !modelStore.enabledTools.includes(tool.id)) modelStore.toggleTool(tool.id);
 }
 
-const AUTO = 'auto';
 /** The subagent model belongs to a saved main chat while the agents tool is on. */
 const subagentModelVisible = computed(
-	() => !!chatStore.activeChat && !chatStore.activeChat.subagent && modelStore.models.length > 0 && preferencesStore.userTools.some(tool => tool.source_kind === 'BUILTIN' && tool.name === AGENTS_TOOL_NAME),
+	() => !!chatStore.activeChat && !chatStore.activeChat.subagent && preferencesStore.userTools.some(tool => tool.source_kind === 'BUILTIN' && tool.name === AGENTS_TOOL_NAME),
 );
+const pickedSubagentModel = ref<ModelList | null>(null);
 const subagentModelName = computed(() => {
 	const id = chatStore.activeChat?.subagent_model_id;
-	return id ? (modelStore.models.find(model => model.id === id)?.display_name ?? null) : null;
+	if (!id) return null;
+	return (pickedSubagentModel.value?.id === id ? pickedSubagentModel.value : modelStore.models.find(model => model.id === id))?.display_name ?? null;
 });
 
-async function setSubagentModel(value: unknown) {
+async function setSubagentModel(value: string | null) {
 	try {
-		await chatStore.setSubagentModel(value === AUTO || typeof value !== 'string' ? null : value);
+		await chatStore.setSubagentModel(value);
 	} catch {
 		store.toast(store.getTranslation('subagents.model.save_failed'), {type: 'error'});
 	}

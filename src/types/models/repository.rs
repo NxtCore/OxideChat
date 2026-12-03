@@ -181,6 +181,7 @@ impl Model {
 				$5::TEXT IS NULL
 				OR m.display_name ILIKE $5 ESCAPE '\'
 				OR m.model_id ILIKE $5 ESCAPE '\'
+				OR m.id::text = $8
 			)
 			AND (
 				$6 = FALSE
@@ -211,6 +212,7 @@ impl Model {
 		.bind(search.as_deref())
 		.bind(favorites_only)
 		.bind(provider_id)
+		.bind(search_query.map(str::trim))
 		.fetch_all(pool)
 		.await?;
 
@@ -747,17 +749,17 @@ impl Model {
 }
 
 impl ModelPricing {
-	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_id: Option<&Uuid>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
+	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_ids: Option<&[Uuid]>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
 		sqlx::query_as::<_, ModelPricingRow>(
 			r#"
 			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
-			WHERE $1::uuid IS NULL OR m.id = $1
+			WHERE $1::uuid[] IS NULL OR m.id = ANY($1)
 			"#,
 		)
-		.bind(model_id)
+		.bind(model_ids)
 		.fetch_all(executor)
 		.await
 	}
@@ -815,10 +817,27 @@ impl ModelPricing {
 	/// # Errors
 	/// Returns an error when the model cannot be loaded.
 	pub async fn effective(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
-		let Some(row) = Self::rows(pool, Some(model_id)).await?.pop() else {
+		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
 			return Ok(None);
 		};
 		Ok(Some(Self::from_row(&crate::ai::catalog(), row).await))
+	}
+
+	/// The effective prices of the models among `model_ids`, loaded in one query.
+	///
+	/// # Errors
+	/// Returns an error when the prices cannot be loaded.
+	pub async fn effective_among(pool: &sqlx::PgPool, model_ids: &[Uuid]) -> Result<Vec<Self>, sqlx::Error> {
+		if model_ids.is_empty() {
+			return Ok(Vec::new());
+		}
+		let catalog = crate::ai::catalog();
+		let rows = Self::rows(pool, Some(model_ids)).await?;
+		let mut prices = Vec::with_capacity(rows.len());
+		for row in rows {
+			prices.push(Self::from_row(&catalog, row).await);
+		}
+		Ok(prices)
 	}
 
 	/// Every manual price merged onto `catalog`, as `(provider name, model ID, pricing)`, the keys
@@ -853,7 +872,7 @@ impl ModelPricing {
 	/// # Errors
 	/// Returns an error when the model cannot be loaded.
 	pub async fn push_to_engine(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<(), sqlx::Error> {
-		let Some(row) = Self::rows(pool, Some(model_id)).await?.pop() else {
+		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
 			return Ok(());
 		};
 		let catalog = crate::ai::catalog();
@@ -873,7 +892,7 @@ impl ModelPricing {
 	/// Returns `NotFound` for an unknown model, a validation error for an invalid price, or a
 	/// database error.
 	pub async fn store_override(tx: &mut Transaction<'_, Postgres>, model_id: &Uuid, sheet: PriceSheet, actor_id: &Uuid) -> Result<(), PriceSheetError> {
-		let row = Self::rows(&mut **tx, Some(model_id)).await?.pop().ok_or(PriceSheetError::NotFound)?;
+		let row = Self::rows(&mut **tx, Some(std::slice::from_ref(model_id))).await?.pop().ok_or(PriceSheetError::NotFound)?;
 		let catalog = Self::catalog_price(&crate::ai::catalog(), &row.provider_name, &row.provider_kind, &row.provider_model_id)
 			.await
 			.map(|pricing| PriceSheet::from_engine(&pricing));

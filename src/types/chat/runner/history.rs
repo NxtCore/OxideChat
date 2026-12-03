@@ -58,7 +58,8 @@ async fn hydrate_image(access: &ImageAccess<'_>, image_id: &str, generated: bool
 }
 
 /// Build the `tool` role message for a given tool call, pulling its result from the
-/// stored executions (or a placeholder if it was never recorded).
+/// stored executions (or a placeholder if it was never recorded). Its name is the whole call id, which Omniference reads as
+/// the call id Anthropic pairs results by.
 fn tool_message(execs: Option<&Vec<ToolExecutionResponse>>, call_id: &str) -> OmniMessage {
 	let exec = execs.and_then(|list| list.iter().find(|e| e.tool_call_id == call_id));
 	let content = match exec {
@@ -72,7 +73,6 @@ fn tool_message(execs: Option<&Vec<ToolExecutionResponse>>, call_id: &str) -> Om
 	OmniMessage {
 		role: Role::Tool,
 		parts: vec![ContentPart::Text(content)],
-		// Omniference reads a Tool message's name as the whole call id (Anthropic pairs results by it).
 		name: Some(call_id.to_string()),
 	}
 }

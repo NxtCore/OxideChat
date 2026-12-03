@@ -72,7 +72,7 @@ pub async fn get_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(i
 	let chat = Chat::find_by_id_and_user(&state.db, &id, &user.id).await?.ok_or(ErrorCode::NotFound)?;
 	let messages = Message::list_active_by_chat(&state.db, &id).await?;
 	let mut chat_response = build_chat_response(&state.db, &chat).await?;
-	chat_response.subagent = chat.subagent_info(state.running_turns.is_running(&id).await);
+	chat_response.subagent = chat.subagent_info(state.running_turns.is_running(&id));
 	let parent = match chat.parent_chat_id {
 		Some(parent_id) => Chat::find_by_id_and_user(&state.db, &parent_id, &user.id).await?.map(|parent| ParentChat { id: parent.id, title: parent.title }),
 		None => None,
@@ -95,12 +95,13 @@ pub async fn get_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(i
 
 async fn subagent_summaries(state: &JobState, parent_chat_id: Uuid) -> Result<Vec<SubagentSummary>, sqlx::Error> {
 	let ids = Chat::subagent_ids(&state.db, &parent_chat_id).await?;
-	let live = state.running_turns.running_among(&ids).await;
+	let live = state.running_turns.running_among(&ids);
 	Chat::subagents(&state.db, &parent_chat_id, &live).await
 }
 
 /// PATCH /api/v1/chats/:id
 pub async fn update_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>, Json(req): Json<UpdateChatRequest>) -> Result<Response, AppError> {
+	refuse_running_subagent(&state, &id, &user).await?;
 	if let Some(Some(workspace_id)) = &req.workspace_id
 		&& !Chat::verify_workspace_belongs_to_user(&state.db, workspace_id, &user.id).await? {
 			return Err(ErrorCode::NotFound.into());
@@ -130,10 +131,10 @@ pub async fn update_chat_sampling(State(state): State<Arc<JobState>>, user: Auth
 	json_ok(build_chat_response(&state.db, &chat).await?)
 }
 
-/// A subagent chat whose turn runs right now takes no settings changes.
+/// A subagent chat whose turn runs right now is not changed or deleted.
 async fn refuse_running_subagent(state: &JobState, id: &Uuid, user: &AuthUser) -> Result<(), AppError> {
 	let chat = Chat::find_by_id_and_user(&state.db, id, &user.id).await?.ok_or(ErrorCode::NotFound)?;
-	if chat.is_subagent() && state.running_turns.is_running(id).await {
+	if chat.is_subagent() && state.running_turns.is_running(id) {
 		return Err(ErrorCode::SubagentRunning.into());
 	}
 	Ok(())
@@ -159,7 +160,7 @@ pub async fn stop_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(
 	if !Chat::exists_for_user(&state.db, &id, &user.id).await? {
 		return Err(ErrorCode::NotFound.into());
 	}
-	json_ok(serde_json::json!({"stopped": state.running_turns.stop(&id).await}))
+	json_ok(serde_json::json!({"stopped": state.running_turns.stop(&id)}))
 }
 
 /// `POST /api/v1/chats/:chat_id/subagents/:agent_id/cancel`
@@ -167,11 +168,12 @@ pub async fn cancel_subagent(State(state): State<Arc<JobState>>, user: AuthUser,
 	if !Chat::exists_for_user(&state.db, &chat_id, &user.id).await? || Chat::find_subagent(&state.db, &chat_id, &agent_id).await?.is_none() {
 		return Err(ErrorCode::NotFound.into());
 	}
-	json_ok(serde_json::json!({"stopped": state.running_turns.stop(&agent_id).await}))
+	json_ok(serde_json::json!({"stopped": state.running_turns.stop(&agent_id)}))
 }
 
 /// DELETE /api/v1/chats/:id
 pub async fn delete_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
+	refuse_running_subagent(&state, &id, &user).await?;
 	if Chat::delete(&state.db, &id, &user.id).await? {
 		Ok((StatusCode::NO_CONTENT, "").into_response())
 	} else {

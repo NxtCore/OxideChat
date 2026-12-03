@@ -20,6 +20,7 @@ use std::{
 	sync::Arc,
 	time::{Duration, Instant},
 };
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const MAX_ITERATIONS: usize = 10;
@@ -238,7 +239,7 @@ impl AgentRun {
 	/// Saves what earlier requests of the turn produced when a later one cannot run, so a turn
 	/// stopped by its budget or the iteration limit keeps its answer so far.
 	pub(crate) async fn save_partial(&mut self) -> Option<StreamData> {
-		let produced = !self.full_content.is_empty() || !self.all_tool_executions.is_empty() || !self.step.content.is_empty();
+		let produced = !self.full_content.is_empty() || !self.assistant_message_parts.is_empty() || !self.all_tool_executions.is_empty() || !self.step.content.is_empty();
 		if produced { Some(self.finalize_turn().await) } else { None }
 	}
 
@@ -254,6 +255,7 @@ impl AgentRun {
 			chat_model_id: self.model_id,
 			question: first_user_text(&self.current_messages),
 			answer: self.full_content.clone(),
+			subagent: self.role != TurnRole::Main,
 		})
 	}
 
@@ -523,6 +525,14 @@ impl AgentRun {
 		}
 	}
 
+	/// Hands notes to the model ahead of the user's new message, which stays last so guard rules check it.
+	pub(crate) fn add_notes(&mut self, notes: Vec<AgentResult>) {
+		let end = self.current_messages.len();
+		let prompt = self.current_messages.iter().rposition(|message| message.role == Role::User).unwrap_or(end);
+		self.add_agent_results(notes);
+		self.current_messages[prompt..].rotate_left(end - prompt);
+	}
+
 	pub(crate) fn add_agent_results(&mut self, results: Vec<AgentResult>) {
 		for AgentResult { agent_id, agent, status, result } in results {
 			self.current_messages.push(agent_result_message(&agent_id, &agent, status.as_str(), &result));
@@ -686,26 +696,55 @@ impl AgentRun {
 /// Omniference records each request's usage and cost through `OxideCostSink`, also when the
 /// client disconnects and the stream is dropped mid-request.
 pub fn stream_turn(state: Arc<JobState>, turn: PreparedTurn, start_time: Instant) -> impl Stream<Item = Result<Event, Infallible>> {
-	let subagent_chat = (turn.role == TurnRole::SubagentChat).then_some((turn.chat_id, turn.cancel.clone()));
-	let asked = turn.user_message.as_ref().map(|message| message.content.clone()).unwrap_or_default();
+	let mut subagent_chat = (turn.role == TurnRole::SubagentChat).then(|| SubagentChatTurn {
+		state: Arc::clone(&state),
+		chat_id: turn.chat_id,
+		cancel: turn.cancel.clone(),
+		asked: turn.user_message.as_ref().map(|message| message.content.clone()).unwrap_or_default(),
+		outcome: TurnOutcome::default(),
+	});
 	async_stream::stream! {
-		let mut events = Box::pin(turn_events(Arc::clone(&state), turn, start_time));
-		let mut outcome = TurnOutcome::default();
+		let mut events = Box::pin(turn_events(state, turn, start_time));
 		while let Some(event) = events.next().await {
-			outcome.observe(&event);
+			if let Some(chat) = subagent_chat.as_mut() {
+				chat.outcome.observe(&event);
+			}
 			yield sse(event);
 		}
-		if let Some((chat_id, cancel)) = subagent_chat {
-			if let Err(error) = crate::types::Chat::set_subagent_status(&state.db, &chat_id, outcome.status(cancel.is_cancelled())).await {
+		drop(events);
+		drop(subagent_chat);
+	}
+}
+
+/// A turn the user drives in a subagent chat; dropping it, also when the client goes away, stores how it ended and notes
+/// what was asked and answered for the main chat.
+struct SubagentChatTurn {
+	state: Arc<JobState>,
+	chat_id: Uuid,
+	cancel: CancellationToken,
+	asked: String,
+	outcome: TurnOutcome,
+}
+
+impl Drop for SubagentChatTurn {
+	fn drop(&mut self) {
+		let status = self.outcome.status(self.cancel.is_cancelled());
+		let reply = self.outcome.result();
+		let note = (!reply.is_empty()).then(|| format!("User: {}\n\nSubagent: {reply}", self.asked));
+		let (state, chat_id) = (Arc::clone(&self.state), self.chat_id);
+		let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+			return;
+		};
+		runtime.spawn(async move {
+			if let Err(error) = crate::types::Chat::set_subagent_status(&state.db, &chat_id, status).await {
 				tracing::error!(%error, "failed to store a subagent's status");
 			}
-			let reply = outcome.result();
-			if !reply.is_empty()
-				&& let Err(error) = crate::types::Chat::add_subagent_note(&state.db, &chat_id, &format!("User: {asked}\n\nSubagent: {reply}")).await
+			if let Some(note) = note
+				&& let Err(error) = crate::types::Chat::add_subagent_note(&state.db, &chat_id, &note).await
 			{
 				tracing::error!(%error, "failed to note a subagent turn for its main chat");
 			}
-		}
+		});
 	}
 }
 
@@ -727,7 +766,6 @@ async fn next_agent_event(agents: &mut Option<Subagents>) -> AgentEvent {
 ///
 /// A main turn with subagents goes on as soon as one of them is done: when a step ends with nothing else to do, it waits for
 /// the next result, and it ends only when none runs. Its cancel token stops it and every subagent, keeping what they wrote.
-// One generator: every branch yields events, which helper functions cannot.
 #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_time: Instant) -> impl Stream<Item = StreamData> {
 	async_stream::stream! {
@@ -743,27 +781,18 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 		let mut run = AgentRun::new(state, turn, start_time);
 		let notes = agents.as_mut().map(Subagents::take_notes).unwrap_or_default();
 		for note in &notes {
-			yield StreamData::AgentResult {
-				agent_id: note.agent_id,
-				agent: note.agent.clone(),
-				status: note.status,
-				result: note.result.clone(),
-			};
+			yield note.event();
 		}
-		run.add_agent_results(notes);
+		run.add_notes(notes);
 		let mut stopped = false;
+		let mut failed = false;
 
 		'agentic_loop: loop {
 			let request = match run.next_request().await {
 				Ok(request) => request,
 				Err(error) => {
 					yield error.event();
-					if let Some(done) = run.save_partial().await {
-						if let (Some(agents), StreamData::Done { message }) = (&agents, &done) {
-							agents.link(&message.id).await;
-						}
-						yield done;
-					}
+					failed = true;
 					break 'agentic_loop;
 				}
 			};
@@ -781,12 +810,7 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 				Some(Err(error)) => {
 					run.block_user_message(&error, user_message_id).await;
 					yield run.chat_failed(&error);
-					if let Some(done) = run.save_partial().await {
-						if let (Some(agents), StreamData::Done { message }) = (&agents, &done) {
-							agents.link(&message.id).await;
-						}
-						yield done;
-					}
+					failed = true;
 					break 'agentic_loop;
 				}
 			};
@@ -833,7 +857,16 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 									}
 									None => match run.refuse_browser_tool(&call).await {
 										Some(refused) => refused,
-										None => run.run_server_tool(&call).await,
+										None => tokio::select! {
+											biased;
+											() = cancel.cancelled() => ToolOutput {
+												output: serde_json::json!({"error": "Stopped by the user"}),
+												error: Some("Stopped by the user".to_string()),
+												tool_id: None,
+												function_id: None,
+											},
+											output = run.run_server_tool(&call) => output,
+										},
 									},
 								},
 							};
@@ -864,18 +897,13 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 							results = agents.take_finished();
 						}
 						for result in &results {
-							yield StreamData::AgentResult {
-								agent_id: result.agent_id,
-								agent: result.agent.clone(),
-								status: result.status,
-								result: result.result.clone(),
-							};
+							yield result.event();
 						}
 						match run.finish_iteration(results).await {
 							Finish::Continue => continue 'agentic_loop,
 							Finish::Stop(event) => {
 								let finished = matches!(event, StreamData::Done { .. });
-								if let (Some(agents), StreamData::Done { message }) = (&agents, &event) {
+								if let (Some(agents), StreamData::Done { message }) = (agents.as_mut(), &event) {
 									agents.link(&message.id).await;
 								}
 								yield event;
@@ -902,9 +930,23 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 			for event in agents.shutdown().await {
 				yield event;
 			}
+			if stopped || failed {
+				let results = agents.take_finished();
+				for result in &results {
+					yield result.event();
+				}
+				run.add_agent_results(results);
+			}
 		}
-		if stopped && let Some(done) = run.stop().await {
-			if let (Some(agents), StreamData::Done { message }) = (&agents, &done) {
+		let saved = if stopped {
+			run.stop().await
+		} else if failed {
+			run.save_partial().await
+		} else {
+			None
+		};
+		if let Some(done) = saved {
+			if let (Some(agents), StreamData::Done { message }) = (agents.as_mut(), &done) {
 				agents.link(&message.id).await;
 			}
 			yield done;

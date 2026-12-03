@@ -217,35 +217,59 @@ impl Chat {
 			.collect())
 	}
 
-	/// Adds what a turn the user drove in subagent chat `id` said to the note its main chat reads on its next turn.
-	///
-	/// # Errors
-	/// Returns an error when the chat cannot be updated.
-	pub async fn add_subagent_note(pool: &PgPool, id: &Uuid, note: &str) -> Result<(), sqlx::Error> {
-		sqlx::query("UPDATE chats SET subagent_note = CONCAT_WS(E'\\n\\n', subagent_note, $2) WHERE id = $1 AND parent_chat_id IS NOT NULL")
-			.bind(id)
-			.bind(note)
-			.execute(pool)
-			.await?;
-		Ok(())
-	}
-
-	/// Takes the notes of `parent_chat_id`'s subagents as (agent ID, agent, note), so each reaches the main chat once.
+	/// Adds what a turn the user drove in subagent chat `id` said to the note its main chat reads on its next turn, and
+	/// gives the main chat the subagent's knowledge sources, whose excerpts the note may quote.
 	///
 	/// # Errors
 	/// Returns an error when the chats cannot be updated.
-	pub async fn take_subagent_notes(pool: &PgPool, parent_chat_id: &Uuid) -> Result<Vec<(Uuid, Option<String>, String)>, sqlx::Error> {
+	pub async fn add_subagent_note(pool: &PgPool, id: &Uuid, note: &str) -> Result<(), sqlx::Error> {
+		let mut tx = pool.begin().await?;
+		let parent: Option<Option<Uuid>> = sqlx::query_scalar("UPDATE chats SET subagent_note = CONCAT_WS(E'\\n\\n', subagent_note, $2) WHERE id = $1 AND parent_chat_id IS NOT NULL RETURNING parent_chat_id")
+			.bind(id)
+			.bind(note)
+			.fetch_optional(&mut *tx)
+			.await?;
+		if let Some(Some(parent)) = parent {
+			Self::copy_knowledge_sources(&mut *tx, id, &parent).await?;
+		}
+		tx.commit().await
+	}
+
+	/// The notes of `parent_chat_id`'s subagents on its active fork as (agent ID, agent, note).
+	///
+	/// # Errors
+	/// Returns an error when the chats cannot be loaded.
+	pub async fn subagent_notes(pool: &PgPool, parent_chat_id: &Uuid) -> Result<Vec<(Uuid, Option<String>, String)>, sqlx::Error> {
 		sqlx::query_as(
 			r#"
-			UPDATE chats c SET subagent_note = NULL
-			FROM (SELECT id, subagent_note FROM chats WHERE parent_chat_id = $1 AND subagent_note IS NOT NULL FOR UPDATE) old
-			WHERE c.id = old.id
-			RETURNING c.id, c.subagent_agent, old.subagent_note
+			SELECT c.id, c.subagent_agent, c.subagent_note
+			FROM chats c
+			WHERE c.parent_chat_id = $1 AND c.subagent_note IS NOT NULL
+			  AND (c.parent_message_id IS NULL OR EXISTS (SELECT 1 FROM messages m WHERE m.id = c.parent_message_id AND m.is_active_fork))
+			ORDER BY c.created_at
 			"#,
 		)
-		.bind(parent_chat_id)
-		.fetch_all(pool)
-		.await
+			.bind(parent_chat_id)
+			.fetch_all(pool)
+			.await
+	}
+
+	/// Clears the `delivered` notes (subagent ID, note as read) once a saved reply holds them, so each reaches the main chat
+	/// once; a note that grew since it was read stays whole for the next turn.
+	///
+	/// # Errors
+	/// Returns an error when the chats cannot be updated.
+	pub async fn clear_subagent_notes(pool: &PgPool, delivered: &[(Uuid, String)]) -> Result<(), sqlx::Error> {
+		if delivered.is_empty() {
+			return Ok(());
+		}
+		let (ids, notes): (Vec<Uuid>, Vec<&str>) = delivered.iter().map(|(id, note)| (*id, note.as_str())).unzip();
+		sqlx::query("UPDATE chats c SET subagent_note = NULL FROM UNNEST($1::uuid[], $2::text[]) AS d(id, note) WHERE c.id = d.id AND c.subagent_note = d.note")
+			.bind(&ids)
+			.bind(&notes)
+			.execute(pool)
+			.await?;
+		Ok(())
 	}
 
 	/// The IDs of every subagent chat of `parent_chat_id`.

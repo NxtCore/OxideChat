@@ -210,7 +210,15 @@ pub fn stream_arena(state: Arc<JobState>, turn: ArenaTurn, start_time: Instant) 
 		yield sse(StreamData::ArenaDone { round_id });
 
 		if let (Some(question), Some((chat_model_id, answer))) = (title_question, answer) {
-			let job = TitleJob { state, user_id, chat_id, chat_model_id, question, answer };
+			let job = TitleJob {
+				state,
+				user_id,
+				chat_id,
+				chat_model_id,
+				question,
+				answer,
+				subagent: false,
+			};
 			if let Ok(Some(title)) = tokio::spawn(generate_title(job)).await {
 				yield sse(StreamData::Title { title });
 			}
