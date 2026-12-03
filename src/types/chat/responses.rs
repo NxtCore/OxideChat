@@ -359,4 +359,6 @@ pub enum StreamData {
 		status: super::SubagentStatus,
 		result: String,
 	},
+	/// The main turn has nothing left to do and waits for its next subagent result.
+	WaitingForAgents,
 }

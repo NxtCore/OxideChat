@@ -879,6 +879,9 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 						if let Some(agents) = agents.as_mut()
 							&& run.waits_for_agents(&results, agents.running())
 						{
+							if !agents.has_finished() {
+								yield StreamData::WaitingForAgents;
+							}
 							while !agents.has_finished() {
 								let next = tokio::select! {
 									biased;

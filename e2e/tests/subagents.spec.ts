@@ -78,9 +78,13 @@ test.describe('subagents', () => {
 		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'running');
 		await expect(page.getByTestId('sidebar-subagent')).toHaveCount(2);
 
+		await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+		await cards(page).filter({hasText: 'Slow task'}).click();
 		await page.getByTestId('composer-stop').click();
+		await page.getByTestId('subagent-back').click();
+		await expect(page).toHaveURL(new RegExp(chatId));
 		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'cancelled', {timeout: 30_000});
-		await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 30_000});
+		await expect(page.getByTestId('composer-send')).toBeVisible({timeout: 30_000});
 
 		await page.reload();
 		await expect(cards(page)).toHaveCount(2);

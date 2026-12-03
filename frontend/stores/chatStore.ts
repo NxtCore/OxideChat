@@ -17,6 +17,9 @@ interface ChatState {
 	/** The chat whose turn this tab streams; the stream goes on while another chat, such as one of its subagents, is open. */
 	streamingChatId: string | null;
 
+	/** The streaming main turn only waits for its subagents, so it has nothing of its own to stop. */
+	waitingForAgents: boolean;
+
 	/** Subagents of the open chat's active fork; for a subagent chat, those of its main chat. */
 	subagents: SubagentSummary[];
 	/** The main chat of the open subagent chat. */
@@ -46,6 +49,7 @@ export const useChatStore = defineStore('chat', {
 		messagesLoading: false,
 
 		streamingChatId: null,
+		waitingForAgents: false,
 
 		subagents: [],
 		parentChat: null,
@@ -70,7 +74,7 @@ export const useChatStore = defineStore('chat', {
 		/** Whether the open chat's own turn streams in this tab, so Stop applies to it. */
 		canStop(): boolean {
 			const id = this.activeChat?.id;
-			return !!id && (this.streamingChatId === id || this.subagentStatus(id) === 'running');
+			return !!id && ((this.streamingChatId === id && !this.waitingForAgents) || this.subagentStatus(id) === 'running');
 		},
 
 		subagentStatus() {

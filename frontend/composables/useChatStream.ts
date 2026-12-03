@@ -235,7 +235,11 @@ export function useChatStream() {
 				break;
 			case 'subagent':
 				return subagentEvent(data.agent_id, data.event);
+			case 'waiting_for_agents':
+				chatStore.waitingForAgents = true;
+				break;
 			case 'agent_result':
+				chatStore.waitingForAgents = false;
 				if (msg) {
 					if (!msg.content_parts) msg.content_parts = [];
 					msg.content_parts.push({type: 'agent_result', agent_id: data.agent_id, agent: data.agent, status: data.status, result: data.result});
@@ -367,6 +371,7 @@ export function useChatStream() {
 		}
 
 		chatStore.streamingChatId = chatId;
+		chatStore.waitingForAgents = false;
 
 		const userMessageId = skipUserMessage ? null : `user-${Date.now()}`;
 		if (userMessageId) chatStore.messages.push(newMessage(modelStore, userMessageId, 'user', content));
