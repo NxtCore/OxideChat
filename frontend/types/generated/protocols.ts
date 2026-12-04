@@ -25,7 +25,7 @@ export const KIND_DECISION_PROTOCOL: Record<string, ChatProtocol | null> = {
 	GOOGLE: null,
 	CUSTOM: null,
 	CORTECS: 'decisions',
-	MISTRAL: 'decisions',
+	MISTRAL: null,
 };
 
 /** The path Omniference appends to a provider's base URL for each protocol. */

@@ -1,7 +1,7 @@
 import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
-import {LLM} from './support/constants';
+import {LLM, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 import {KIND_CHAT_PROTOCOL} from '../../frontend/types/generated/protocols';
 
 const own = KIND_CHAT_PROTOCOL[LLM.kind]!;
@@ -39,6 +39,37 @@ test.describe('native endpoints', () => {
 		await page.getByRole('dialog').getByRole('button', {name: t('common.save'), exact: true}).click();
 		await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
 		expect((await api.get(`/api/v1/admin/providers/${seed.providerId}`)).protocols).toEqual([extra]);
+	});
+
+	test('a provider is reached under its custom paths', async ({page, t, api}) => {
+		const provider = await api.post('/api/v1/admin/providers', {
+			kind: 'OPENAI_COMPAT',
+			name: uniqueName('Custom paths'),
+			base_url: MOCK_LLM_URL,
+			api_key: MOCK_LLM_KEY,
+			protocols: ['systemone'],
+			paths: {'/v1/models': '/systemone/v1/models'},
+		});
+		try {
+			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
+			expect(sync.success, JSON.stringify(sync)).toBe(true);
+			const synced: {model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+			expect(synced.some(model => model.model_id.endsWith('/mock-jev'))).toBe(true);
+
+			await openProvider(page, t, provider.name);
+			await page.getByTestId('provider-paths').click();
+			await expect(page.getByTestId('provider-path-models')).toHaveValue('/systemone/v1/models');
+			await page.getByTestId('provider-path-systemone').fill('/systemone/v1/systemone');
+			await page.getByTestId('provider-protocols').click();
+			await expect(page.getByTestId('provider-protocol-systemone')).toContainText(`${MOCK_LLM_URL}/systemone/v1/systemone`);
+			await page.keyboard.press('Escape');
+
+			await page.getByRole('dialog').getByRole('button', {name: t('common.save'), exact: true}).click();
+			await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
+			expect((await api.get(`/api/v1/admin/providers/${provider.id}`)).paths).toEqual({'/v1/models': '/systemone/v1/models', '/v1/systemone': '/systemone/v1/systemone'});
+		} finally {
+			await api.delete(`/api/v1/admin/providers/${provider.id}`);
+		}
 	});
 
 	test('developer models show which endpoints are passed through and which are converted', async ({page, t, api, seed}) => {

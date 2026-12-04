@@ -143,6 +143,20 @@ impl ChatRouteResponse {
 	}
 }
 
+/// Paths a provider serves a route under when it is not the usual one, keyed by the usual path:
+/// `{"/v1/responses": "/openai/v1/responses"}`.
+pub type ProviderPaths = std::collections::BTreeMap<String, String>;
+
+const MAX_PATHS: usize = 32;
+const MAX_PATH_LEN: usize = 200;
+
+/// Whether every usual and custom path is a plain URL path: a leading `/`, no query, fragment, backslash or whitespace.
+#[must_use]
+pub fn valid_paths(paths: &ProviderPaths) -> bool {
+	let valid = |path: &String| path.starts_with('/') && path.len() <= MAX_PATH_LEN && !path.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'));
+	paths.len() <= MAX_PATHS && paths.iter().all(|(usual, custom)| valid(usual) && valid(custom))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Provider {
 	pub id: Uuid,
@@ -155,6 +169,7 @@ pub struct Provider {
 	pub is_enabled: bool,
 	pub reported_cost: Option<Json<ProviderReportedCost>>,
 	pub protocols: Json<Vec<ChatProtocol>>,
+	pub paths: Json<ProviderPaths>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

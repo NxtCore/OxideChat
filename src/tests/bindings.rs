@@ -174,7 +174,8 @@ mod tests {
 		writeln!(out, "}};\n\n/** The decision protocol each provider kind serves without listing it; null for the others. */")?;
 		writeln!(out, "export const KIND_DECISION_PROTOCOL: Record<string, ChatProtocol | null> = {{")?;
 		for kind in ProviderKind::ALL {
-			let own = kind.to_omni_kind().decision_protocol().map(|protocol| name(ChatProtocol::from_omni(protocol))).transpose()?;
+			let own = if matches!(kind, ProviderKind::Mistral) { None } else { kind.to_omni_kind().decision_protocol() };
+			let own = own.map(|protocol| name(ChatProtocol::from_omni(protocol))).transpose()?;
 			writeln!(out, "\t{}: {},", name(kind)?, own.map_or_else(|| "null".to_owned(), |own| format!("'{own}'")))?;
 		}
 		writeln!(out, "}};\n\n/** The path Omniference appends to a provider's base URL for each protocol. */")?;

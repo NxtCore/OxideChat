@@ -7,7 +7,7 @@ use crate::types::consts::{ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW};
 use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
 use crate::types::models::Model;
 use crate::types::providers::{
-	ChatProtocol, CreateProviderRequest, Provider, ProviderResponse, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
+	ChatProtocol, CreateProviderRequest, Provider, ProviderResponse, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest, valid_paths,
 };
 
 use crate::utils::encryption::{decrypt_api_key, encrypt_api_key};
@@ -57,12 +57,12 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		ErrorCode::InternalError
 	})?;
 	let base_url = req.base_url.trim_end_matches('/').to_string();
-	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid()) {
+	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid()) || !valid_paths(&req.paths) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
 	let protocols = ChatProtocol::normalized(req.protocols);
-	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols)
+	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols, &req.paths)
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	if req.reported_cost.is_some() {
@@ -85,7 +85,7 @@ async fn checked_api_key(state: &JobState, id: &Uuid, base_url: Option<&str>, re
 	if req.name.as_deref().is_some_and(is_reserved_provider_name) {
 		return Err(ErrorCode::ProviderNameReserved.into());
 	}
-	if req.reported_cost.as_ref().and_then(Option::as_ref).is_some_and(|cost| !cost.is_valid()) {
+	if req.reported_cost.as_ref().and_then(Option::as_ref).is_some_and(|cost| !cost.is_valid()) || req.paths.as_ref().is_some_and(|paths| !valid_paths(paths)) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 	let existing = Provider::find_for_admin(&state.db, id).await?.ok_or(ErrorCode::NotFound)?;
@@ -115,6 +115,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		req.extra_headers.as_ref(),
 		req.is_enabled,
 		req.protocols.clone().map(ChatProtocol::normalized).as_deref(),
+		req.paths.as_ref(),
 	)
 	.await?
 	.ok_or(ErrorCode::NotFound)?;
@@ -181,6 +182,7 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 			timeout: None,
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: provider.paths.0.clone(),
 		},
 		enabled: true,
 		catalog_provider_slug: provider.kind.catalog_slug(),
@@ -216,6 +218,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 			timeout: None,
 			reported_cost: None,
 			protocols: Vec::new(),
+			paths: req.paths,
 		},
 		enabled: true,
 		catalog_provider_slug: req.kind.catalog_slug(),

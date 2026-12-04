@@ -135,6 +135,7 @@ pub mod support {
 					timeout: None,
 					reported_cost: None,
 					protocols: Vec::new(),
+					paths: Default::default(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,
