@@ -24,7 +24,7 @@ function file(name: string, mimeType: string, size: number) {
 
 test.describe('OpenAI gateway: non-chat models', () => {
 	test('every non-chat route is admitted, billed and logged like chat', async ({page, t, api, seed}) => {
-		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY});
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions']});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('media-key'));
 		try {
 			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
