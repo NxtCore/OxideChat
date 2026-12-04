@@ -381,10 +381,10 @@ function isProviderHealthy(opt: ProviderOption): boolean {
 }
 
 function getStatusColor(opt: ProviderOption): string {
-	if (opt.status == null) return 'bg-green-500';
-	if (opt.status < 0) return 'bg-red-500';
-	if (opt.uptime != null && opt.uptime < 95) return 'bg-yellow-500';
-	return 'bg-green-500';
+	if (opt.status == null) return 'bg-success';
+	if (opt.status < 0) return 'bg-destructive';
+	if (opt.uptime != null && opt.uptime < 95) return 'bg-warning';
+	return 'bg-success';
 }
 
 function getProviderIconData(name: string | null, slug: string | null) {

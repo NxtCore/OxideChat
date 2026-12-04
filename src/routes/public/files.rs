@@ -4,8 +4,8 @@
 //! - `GET /api/v1/files/{id}` - Serve an image's bytes; the instance icon is served without a session
 
 use crate::config::Config;
-use crate::types::{AppError, AuthUser, FileError, FileUpload, JobState, RequestContext, UploadFileQuery, json_ok};
-use crate::utils::images::{get_image, get_image_for_user, safe_image_mime};
+use crate::types::{AppError, AuthUser, FileError, FileUpload, JobState, RequestContext, UploadFileQuery, get_image, get_image_for_user, json_ok};
+use crate::utils::images::safe_image_mime;
 use crate::utils::response::ErrorCode;
 use axum::{
 	body::Bytes,

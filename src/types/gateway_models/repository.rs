@@ -288,7 +288,7 @@ impl GatewayModel {
 		let rows = sqlx::query_as!(
 			RouteRow,
 			r#"
-			SELECT g.id, g.name, t.model_id AS "model_id?", t.priority AS "priority?", t.weight AS "weight?"
+			SELECT g.id, g.name, g.retries, g.first_chunk_timeout_ms, t.model_id AS "model_id?", t.priority AS "priority?", t.weight AS "weight?"
 			FROM gateway_models g
 			LEFT JOIN gateway_model_targets t ON t.gateway_model_id = g.id
 			WHERE g.enabled
@@ -300,7 +300,7 @@ impl GatewayModel {
 		.fetch_all(pool)
 		.await?;
 		let Some(first) = rows.first() else { return Ok(None) };
-		let (id, name) = (first.id, first.name.clone());
+		let (id, name, retries, first_chunk_timeout_ms) = (first.id, first.name.clone(), first.retries, first.first_chunk_timeout_ms);
 		let targets = rows
 			.into_iter()
 			.filter_map(|row| {
@@ -311,7 +311,13 @@ impl GatewayModel {
 				})
 			})
 			.collect();
-		Ok(Some(GatewayModelRoute { id, name, targets }))
+		Ok(Some(GatewayModelRoute {
+			id,
+			name,
+			retries,
+			first_chunk_timeout_ms,
+			targets,
+		}))
 	}
 
 	/// The lowercased names and aliases of every enabled gateway model, which no provider model is listed under.

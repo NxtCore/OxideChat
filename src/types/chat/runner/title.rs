@@ -21,6 +21,8 @@ pub(crate) struct TitleJob {
 	pub(crate) chat_model_id: Uuid,
 	pub(crate) question: String,
 	pub(crate) answer: String,
+	/// A subagent chat, titled only while the subagent setting `generate_titles` is on.
+	pub(crate) subagent: bool,
 }
 
 /// Turns a model reply into a title: its first line without quotes or markdown, `None` when empty.
@@ -109,7 +111,8 @@ async fn save(job: &TitleJob, raw: &str) -> Option<String> {
 /// Returns the new title, or `None` when the setting is off, the budget is spent, or anything fails.
 pub(crate) async fn generate_title(job: TitleJob) -> Option<String> {
 	let setting = Config::get().title_generation();
-	if !setting.enabled {
+	let enabled = if job.subagent { Config::get().subagents().generate_titles } else { setting.enabled };
+	if !enabled {
 		return None;
 	}
 	let model_id = setting.model_id.unwrap_or(job.chat_model_id);

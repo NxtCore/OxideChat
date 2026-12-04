@@ -301,7 +301,7 @@ impl McpServer {
 				INSERT INTO tools (owner_id, name, display_name, description, icon,
 				                   source_kind, source_config, input_schema, settings_schema, is_enabled)
 				VALUES ($1, $2, $3, $4, NULL, 'MCP', $5, $6, '{}'::jsonb, true)
-				RETURNING id, owner_id, name, display_name, description, icon, source_kind, source_config, input_schema, settings_schema, is_enabled, system_prompt, created_at, updated_at
+				RETURNING id, owner_id, name, display_name, description, icon, source_kind, source_config, input_schema, settings_schema, is_enabled, can_test, system_prompt, created_at, updated_at
 				"#,
 			)
 			.bind(owner_id)

@@ -8,6 +8,7 @@ mod mcp_scope;
 mod mcp_server;
 mod tool;
 mod tool_execution;
+mod testing;
 mod tool_function;
 mod wasm_blob;
 mod requests;
@@ -73,6 +74,7 @@ pub struct Tool {
 	pub input_schema: serde_json::Value,
 	pub settings_schema: serde_json::Value,
 	pub is_enabled: bool,
+	pub can_test: bool,
 	pub system_prompt: Option<String>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,

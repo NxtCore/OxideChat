@@ -2,6 +2,7 @@ mod admin;
 mod admin_audit;
 mod admin_keys;
 mod admin_teams;
+mod admission;
 mod body;
 mod estimate;
 mod form;
@@ -12,8 +13,9 @@ mod policy;
 mod preset;
 mod repository;
 
-pub(crate) use body::ReservedBody;
 pub use admin::*;
+pub use admission::*;
+pub(crate) use body::ReservedBody;
 pub use estimate::{GatewayEstimate, MediaKind, image_tool_estimate, knowledge_estimate};
 pub use form::{GatewayForm, GatewayFormError};
 pub use keys::*;
@@ -21,15 +23,15 @@ pub use limiter::*;
 pub use policy::*;
 pub use preset::GatewayPreset;
 
-use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, RequestLogAbort, RequestLogContext, RequestLogOwner, RequestLogTrace};
+use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, RequestLogAbort, RequestLogContext, RequestLogOwner, RequestLogTrace, TokenEstimate};
 use axum::body::Body;
 use axum::http::HeaderValue;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
-use std::sync::Arc;
 use omniference::types::providers::OpenAIModel;
 use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ProviderKind as OmniProviderKind};
 use sqlx::types::Json;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Scope required to list models through the inference gateway.
@@ -212,7 +214,9 @@ pub struct GatewayInference {
 	pub budget: BudgetAdmission,
 	pub preset: Option<GatewayPreset>,
 	/// The gateway model the client asked for; `public_model_id` is then its name and the rest its chosen target.
-	pub gateway_model_id: Option<Uuid>,
+	pub gateway: Option<crate::types::GatewayModelChoice>,
+	/// The admitted request's token estimate, which fallback attempts reserve again for their own model.
+	pub estimate: TokenEstimate,
 }
 
 impl GatewayInference {
@@ -220,6 +224,22 @@ impl GatewayInference {
 	/// Id of the budget reservation to report usage against, if one was made.
 	pub fn budget_reservation_id(&self) -> Option<Uuid> {
 		self.budget.reservation.as_ref().map(|reservation| reservation.id)
+	}
+
+	/// Names the gateway model target that answered instead of the admitted one, for the response header and logs.
+	pub fn serve_from(&mut self, served: crate::types::ServedTarget) {
+		self.model_id = served.model_id;
+		self.provider_name = served.provider_name;
+		self.engine_model_id = served.engine_model_id;
+	}
+
+	/// Takes the model, provider and limits of `resolved`, another target of the same gateway model.
+	pub fn target(&mut self, resolved: GatewayInference) {
+		self.model_id = resolved.model_id;
+		self.engine_model_id = resolved.engine_model_id;
+		self.provider_name = resolved.provider_name;
+		self.max_output_tokens = resolved.max_output_tokens;
+		self.context_length = resolved.context_length;
 	}
 
 	#[must_use]
@@ -275,7 +295,7 @@ impl GatewayRequestScope<'_> {
 	pub fn inference_trace<'b>(&self, inference: &'b GatewayInference) -> RequestLogTrace<'b> {
 		let mut trace = self.trace(&inference.public_model_id, Some(inference.model_id), Some(&inference.provider_name));
 		trace.preset_id = inference.preset.as_ref().map(|preset| preset.id);
-		trace.gateway_model_id = inference.gateway_model_id;
+		trace.gateway_model_id = inference.gateway.as_ref().map(|gateway| gateway.id);
 		trace
 	}
 }

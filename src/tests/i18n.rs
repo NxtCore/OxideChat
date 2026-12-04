@@ -1,6 +1,34 @@
 #[cfg(test)]
 mod tests {
 
+	mod units {
+		use crate::i18n::{I18n, Language};
+		use std::collections::HashMap;
+
+		#[test]
+		fn test_language_from_str() {
+			assert_eq!(Language::from_str("en"), Language::En);
+			assert_eq!(Language::from_str("de"), Language::De);
+			assert_eq!(Language::from_str("unknown"), Language::En);
+		}
+
+		#[test]
+		fn test_interpolation() {
+			let mut args = HashMap::new();
+			args.insert("name".to_string(), "World".to_string());
+
+			let result = I18n::interpolate("Hello, {name}!", &args);
+			assert_eq!(result, "Hello, World!");
+		}
+
+		#[test]
+		fn test_set_nested_value() {
+			let mut obj = serde_json::json!({});
+			I18n::set_nested_value(&mut obj, "common.save", "Save");
+			assert_eq!(obj["common"]["save"], "Save");
+		}
+	}
+
 	mod types {
 		use crate::types::{Translation, UpsertTranslationRequest};
 

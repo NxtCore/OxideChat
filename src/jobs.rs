@@ -2,12 +2,12 @@
 //!
 //! Contains scheduled tasks like session cleanup and provider model sync that run periodically.
 
-use crate::types::ChatAttachment;
 use crate::config::Config;
 use crate::types::guard::{GuardEvent, GuardVerdict};
 use crate::types::providers::Provider;
 use crate::types::request_logs::RequestLog;
 use crate::types::tools::McpServer;
+use crate::types::{ChatAttachment, User};
 use crate::utils::provider_billing::refresh_provider_billing;
 use crate::utils::providers::sync_provider_models;
 use futures_util::{StreamExt, stream};
@@ -22,6 +22,7 @@ const PROVIDER_BILLING_INTERVAL_SECS: u64 = 900; // 15 minutes
 const REQUEST_LOG_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 const ATTACHMENT_CLEANUP_INTERVAL_SECS: u64 = 3600; // 1 hour
 const GUARD_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
+const GATEWAY_PIN_PRUNE_INTERVAL_SECS: u64 = 3600;
 /// The ECB publishes reference rates once per banking day.
 const EXCHANGE_RATE_INTERVAL_SECS: u64 = 21600; // 6 hours
 /// How often to reap idle MCP clients and health-check system servers.
@@ -46,6 +47,7 @@ pub async fn start_job_scheduler(state: Arc<super::JobState>) {
 		tokio::spawn(crate::types::rag::rag_ingest_worker(Arc::clone(&state))),
 		tokio::spawn(attachment_cleanup_job(Arc::clone(&state))),
 		tokio::spawn(guard_prune_job(Arc::clone(&state))),
+		tokio::spawn(gateway_pin_prune_job(Arc::clone(&state))),
 	];
 
 	for handle in handles {
@@ -191,6 +193,16 @@ async fn prune_guard(pool: &PgPool) -> Result<(), sqlx::Error> {
 	Ok(())
 }
 
+/// Deletes gateway model pins unused for an hour, once per hour.
+async fn gateway_pin_prune_job(state: Arc<super::JobState>) {
+	loop {
+		if let Err(error) = crate::types::GatewayRoutePin::prune(&state.db).await {
+			tracing::error!(%error, "gateway pin prune failed");
+		}
+		tokio::time::sleep(Duration::from_secs(GATEWAY_PIN_PRUNE_INTERVAL_SECS)).await;
+	}
+}
+
 /// Deletes chat attachments no message refers to once per hour.
 async fn attachment_cleanup_job(state: Arc<super::JobState>) {
 	loop {
@@ -228,9 +240,7 @@ async fn session_cleanup_job(state: Arc<super::JobState>) {
 ///
 /// Returns the number of sessions deleted.
 async fn cleanup_expired_sessions(pool: &PgPool) -> Result<u64, sqlx::Error> {
-	let result = sqlx::query("DELETE FROM sessions WHERE expires_at < NOW()").execute(pool).await?;
-
-	Ok(result.rows_affected())
+	User::delete_expired_sessions(pool).await
 }
 
 /// Periodically sync models for all enabled system providers.

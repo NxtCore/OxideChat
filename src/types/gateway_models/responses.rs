@@ -34,4 +34,6 @@ pub struct AdminGatewayModelTarget {
 	pub enabled: bool,
 	pub priority: i32,
 	pub weight: i32,
+	/// Whether the target failed recently on this server and is tried after the others until its cooldown ends.
+	pub cooling_down: bool,
 }

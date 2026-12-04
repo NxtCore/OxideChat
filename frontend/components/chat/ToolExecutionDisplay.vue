@@ -19,7 +19,7 @@
 				<AlertCircle class="h-3 w-3" />
 				{{ store.getTranslation('chat.tool_execution.failed') }}
 			</span>
-			<span v-else-if="output !== undefined" class="flex items-center gap-1 text-xs text-green-500">
+			<span v-else-if="output !== undefined" class="flex items-center gap-1 text-xs text-success">
 				<CheckCircle class="h-3 w-3" />
 				{{ store.getTranslation('chat.tool_execution.complete') }}
 			</span>

@@ -2,7 +2,7 @@
 //! key and rule version, and what was found is kept in `guard_verdicts` for a day under the message hashes of
 //! [`crate::types::conversation`] (hashes and scores, never text).
 
-use super::classifier::{Billing, Classifier, Strategy, Verdict};
+use super::classifier::{Billing, CheckError, Classifier, Strategy, Verdict};
 use super::evaluate::{CheckOutcome, combine, invalid, strongest};
 use super::events::{REASON_MAX_CHARS, clip};
 use super::{GuardCheck, GuardPrompt, GuardRule, GuardRuleResult};
@@ -285,11 +285,11 @@ impl<'a> RulePlan<'a> {
 	}
 }
 
-async fn check_bundles(state: &JobState, billing: Billing<'_>, check: &GuardCheck<'_>, units: &[String], unchecked: &[usize]) -> Result<Vec<BundleOutcome>, String> {
+async fn check_bundles(state: &JobState, billing: Billing<'_>, check: &GuardCheck<'_>, units: &[String], unchecked: &[usize]) -> Result<Vec<BundleOutcome>, CheckError> {
 	let classifier = Classifier::new(state, billing, check).await?;
 	let bundles = bundle(units, unchecked, classifier.bundle_bytes());
 	if bundles.len() > MAX_BUNDLES {
-		return Err("the conversation is too long to check".to_string());
+		return Err(CheckError::ConversationTooLong);
 	}
 	let classifier = &classifier;
 	Ok(stream::iter(bundles.into_iter().map(|indices| async move {

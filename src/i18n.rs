@@ -79,7 +79,6 @@ pub struct I18n {
 	translations: ArcSwap<Value>,
 }
 
-// Manual Debug impl since RwLock<Value> doesn't derive Debug nicely
 impl std::fmt::Debug for I18n {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("I18n").finish()
@@ -177,7 +176,7 @@ impl I18n {
 	}
 
 	/// Interpolate template variables in a string.
-	fn interpolate(template: &str, args: &HashMap<String, String>) -> String {
+	pub(crate) fn interpolate(template: &str, args: &HashMap<String, String>) -> String {
 		if args.is_empty() {
 			return template.to_string();
 		}
@@ -191,10 +190,9 @@ impl I18n {
 	}
 
 	/// Set a value in a nested JSON structure using dot-notation path.
-	fn set_nested_value(obj: &mut Value, path: &str, value: &str) {
+	pub(crate) fn set_nested_value(obj: &mut Value, path: &str, value: &str) {
 		let parts: Vec<&str> = path.split('.').collect();
 
-		// Handle single-part paths
 		if parts.len() == 1 {
 			if let Some(map) = obj.as_object_mut() {
 				map.insert(parts[0].to_string(), Value::String(value.to_string()));
@@ -202,10 +200,8 @@ impl I18n {
 			return;
 		}
 
-		// Navigate to parent, creating intermediate objects as needed
 		let mut current = obj;
 		for part in &parts[..parts.len() - 1] {
-			// Ensure the intermediate object exists
 			if !current.get(*part).is_some_and(Value::is_object)
 				&& let Some(map) = current.as_object_mut() {
 					map.insert((*part).to_string(), serde_json::json!({}));
@@ -217,38 +213,9 @@ impl I18n {
 			}
 		}
 
-		// Set the final value
 		if let Some(map) = current.as_object_mut() {
 			let last_part = parts[parts.len() - 1];
 			map.insert(last_part.to_string(), Value::String(value.to_string()));
 		}
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn test_language_from_str() {
-		assert_eq!(Language::from_str("en"), Language::En);
-		assert_eq!(Language::from_str("de"), Language::De);
-		assert_eq!(Language::from_str("unknown"), Language::En);
-	}
-
-	#[test]
-	fn test_interpolation() {
-		let mut args = HashMap::new();
-		args.insert("name".to_string(), "World".to_string());
-
-		let result = I18n::interpolate("Hello, {name}!", &args);
-		assert_eq!(result, "Hello, World!");
-	}
-
-	#[test]
-	fn test_set_nested_value() {
-		let mut obj = serde_json::json!({});
-		I18n::set_nested_value(&mut obj, "common.save", "Save");
-		assert_eq!(obj["common"]["save"], "Save");
 	}
 }

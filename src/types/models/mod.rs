@@ -33,6 +33,17 @@ pub struct Model {
 	pub updated_at: DateTime<Utc>,
 }
 
+/// A model the chat model may start subagents on, as its tool definition lists it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SubagentModel {
+	pub id: Uuid,
+	pub model_id: String,
+	pub display_name: String,
+	pub description: Option<String>,
+	pub capabilities: Json<Vec<String>>,
+	pub context_length: Option<i32>,
+}
+
 pub struct ModelViewer<'a> {
 	pub user_id: &'a Uuid,
 }

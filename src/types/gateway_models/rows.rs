@@ -38,6 +38,7 @@ impl From<TargetRow> for AdminGatewayModelTarget {
 			enabled: row.enabled,
 			priority: row.priority,
 			weight: row.weight,
+			cooling_down: super::cooling_down(&row.model_id),
 		}
 	}
 }
@@ -50,6 +51,8 @@ pub(super) struct AliasRow {
 pub(super) struct RouteRow {
 	pub id: Uuid,
 	pub name: String,
+	pub retries: i32,
+	pub first_chunk_timeout_ms: Option<i32>,
 	pub model_id: Option<Uuid>,
 	pub priority: Option<i32>,
 	pub weight: Option<i32>,

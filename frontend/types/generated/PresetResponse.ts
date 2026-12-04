@@ -16,7 +16,7 @@ export type PresetResponse = { id: string, key: string, slug: string, scope: Pre
 /**
  * The levels users pick between, in order; empty for a preset without levels.
  */
-levels: Array<PresetLevelResponse>, default_level: string | null, tool_ids: Array<string>, tools_locked: boolean, starters: Array<string>, prompt_visible: boolean, is_enabled: boolean, disabled_by_admin: boolean, mode: PresetMode, arena: PresetArena, has_gateway_usage: boolean, can_edit: boolean, 
+levels: Array<PresetLevelResponse>, default_level: string | null, tool_ids: Array<string>, tools_locked: boolean, starters: Array<string>, prompt_visible: boolean, is_enabled: boolean, disabled_by_admin: boolean, mode: PresetMode, arena: PresetArena, subagent: boolean, has_gateway_usage: boolean, can_edit: boolean, 
 /**
  * Whether the viewer may delete the preset and change who it is shared with.
  */

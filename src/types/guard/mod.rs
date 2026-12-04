@@ -3,10 +3,10 @@
 //! [`GuardMiddleware`] runs every chat request through [`evaluate`] (web chat) or [`evaluate_gateway`] (gateway) and
 //! refuses blocked ones with `guard_blocked`; the admin test endpoint runs the same evaluation without acting on it.
 
-mod classifier;
-mod evaluate;
+pub(crate) mod classifier;
+pub(crate) mod evaluate;
 mod events;
-mod gateway;
+pub(crate) mod gateway;
 mod middleware;
 mod patch;
 mod repository;
@@ -19,17 +19,12 @@ mod settings;
 mod testing;
 
 pub use classifier::Billing as GuardBilling;
-#[cfg(test)]
-pub use classifier::{Strategy, chat_verdict, decision_question, decision_verdict, framed, instructions, newest_part, piece_budget, quotes, split_prompt, strategy_of};
-#[cfg(test)]
-pub use evaluate::test_support;
+pub(crate) use classifier::budget_subject;
 pub use evaluate::*;
-#[cfg(test)]
-pub use gateway::bundle;
 pub use gateway::{GuardVerdict, evaluate_gateway};
-pub use middleware::GuardMiddleware;
-pub use reroute::ROUTED_FROM_METADATA_KEY;
+pub use middleware::{GuardMiddleware, subject_of};
 pub use requests::*;
+pub use reroute::ROUTED_FROM_METADATA_KEY;
 pub use responses::*;
 pub use rule::*;
 pub use settings::*;

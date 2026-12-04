@@ -97,6 +97,7 @@ async fn serve() {
 		mcp_pool: crate::utils::tools::McpConnectionPool::new(),
 		client_tool_pending: crate::types::state::ClientToolPending::new(),
 		rag_ingest_notify: Arc::new(tokio::sync::Notify::new()),
+		running_turns: crate::types::RunningTurns::default(),
 	});
 	ai::init(&app_state).await;
 

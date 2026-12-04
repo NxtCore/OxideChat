@@ -3,7 +3,6 @@ use crate::types::tools::*;
 use crate::types::{AppError, AuthUser, JobState, json_ok};
 use crate::utils::encryption::hex_encode;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
-use crate::utils::tools::{ToolContext, ToolError, ToolExecutor};
 use axum::{
 	Json,
 	extract::{Path, State},
@@ -11,15 +10,9 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use base64::Engine;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use uuid::Uuid;
-
-fn internal(what: &str, error: impl std::fmt::Display) -> ErrorCode {
-	tracing::error!(%error, "{what}");
-	ErrorCode::InternalError
-}
 
 pub async fn list_tools(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_TOOLS_VIEW).await?;
@@ -116,107 +109,9 @@ pub async fn upload_wasm(State(state): State<Arc<JobState>>, auth: AuthUser, Jso
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).status(status).build())
 }
 
-async fn run_wasm(state: &JobState, tool: &Tool, req: &TestToolRequest, ctx: &ToolContext) -> Result<Result<Value, ToolError>, ErrorCode> {
-	let config: WasmSourceConfig = serde_json::from_value(tool.source_config.clone()).map_err(|e| internal("invalid WASM tool config", e))?;
-	let blob = WasmBlob::find_by_id(&state.db, &config.wasm_blob_id).await.ok().flatten().ok_or(ErrorCode::NotFound)?;
-	Ok(match crate::utils::tools::WasmExecutor::new(&blob, config.entrypoint) {
-		Ok(executor) => executor.execute(req.input.clone(), ctx).await,
-		Err(e) => Err(e),
-	})
-}
-
-async fn run_http(state: &JobState, tool: &Tool, req: &TestToolRequest, ctx: &ToolContext) -> Result<Result<Value, ToolError>, ErrorCode> {
-	let source_config = tool.revealed_source_config().map_err(|e| internal("failed to decrypt HTTP tool credentials", e))?;
-	let config: HttpSourceConfig = serde_json::from_value(source_config).map_err(|e| internal("invalid HTTP tool config", e))?;
-
-	let function_entrypoint = match &req.function_name {
-		Some(fn_name) => ToolFunction::find_by_tool_and_name(&state.db, &tool.id, fn_name)
-			.await
-			.ok()
-			.flatten()
-			.and_then(|f| f.entrypoint),
-		None => None,
-	};
-
-	let url = match crate::utils::tools::http::function_url(&config.url, function_entrypoint.as_deref()) {
-		Ok(url) => url,
-		Err(error) => return Ok(Err(error)),
-	};
-
-	let http_config = crate::utils::tools::http::HttpConfig {
-		url,
-		method: config.method,
-		headers: config.headers,
-		body_template: config.body_template,
-	};
-
-	Ok(match crate::utils::tools::HttpExecutor::new(tool.name.clone(), http_config) {
-		Ok(executor) => executor.execute(req.input.clone(), ctx).await,
-		Err(e) => Err(e),
-	})
-}
-
-async fn run_mcp(state: &JobState, tool: &Tool, req: &TestToolRequest) -> Result<Result<Value, ToolError>, AppError> {
-	let config: McpSourceConfig = serde_json::from_value(tool.source_config.clone()).map_err(|e| internal("invalid MCP tool config", e))?;
-	let server = McpServer::find_scoped(&state.db, &config.mcp_server_id, None).await?.ok_or(ErrorCode::NotFound)?;
-
-	Ok(match server.get_client(&state.mcp_pool).await {
-		Ok(client) => match client.call_tool(&config.tool_name, req.input.clone()).await {
-			Ok(output) => Ok(output),
-			Err(e) => {
-				state.mcp_pool.evict(&server.id).await;
-				Err(e)
-			}
-		},
-		Err(e) => Err(e),
-	})
-}
-
 pub async fn test_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Path(tool_id): Path<Uuid>, Json(req): Json<TestToolRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_TOOLS_EDIT).await?;
 
 	let tool = Tool::find_by_id_system(&state.db, &tool_id).await?.ok_or(ErrorCode::NotFound)?;
-	let tool_settings = Tool::effective_settings_for_user(&state.db, &tool_id, None)
-		.await
-		.map_err(|e| internal("failed to load tool settings", e))?;
-
-	let ctx = ToolContext {
-		user_id: None,
-		settings: tool_settings,
-		timeout_ms: Some(30000),
-		function_name: req.function_name.clone(),
-		db: Some(Arc::new(state.db.clone())),
-		budget_ledger: None,
-		chat_id: None,
-	};
-
-	let start = std::time::Instant::now();
-	let result = match tool.source_kind {
-		ToolSourceKind::Builtin => {
-			let config: BuiltinSourceConfig = serde_json::from_value(tool.source_config.clone()).map_err(|e| internal("invalid builtin tool config", e))?;
-			match crate::utils::tools::get_builtin_executor(&config.builtin_id) {
-				Ok(executor) => executor.execute(req.input.clone(), &ctx).await,
-				Err(e) => Err(e),
-			}
-		}
-		ToolSourceKind::Wasm => run_wasm(&state, &tool, &req, &ctx).await?,
-		ToolSourceKind::Http => run_http(&state, &tool, &req, &ctx).await?,
-		ToolSourceKind::Mcp => run_mcp(&state, &tool, &req).await?,
-	};
-	let execution_ms = start.elapsed().as_millis() as i32;
-
-	json_ok(match result {
-		Ok(output) => TestToolResponse {
-			success: true,
-			output: Some(output),
-			error: None,
-			execution_ms,
-		},
-		Err(e) => TestToolResponse {
-			success: false,
-			output: None,
-			error: Some(format!("{e}")),
-			execution_ms,
-		},
-	})
+	json_ok(tool.run_test(&state, &req).await?)
 }

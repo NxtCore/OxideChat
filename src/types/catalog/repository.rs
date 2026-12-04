@@ -351,3 +351,35 @@ fn paginate<R, T: From<R>>(mut rows: Vec<R>, page_size: usize) -> Page<T> {
 		items: rows.into_iter().map(Into::into).collect(),
 	}
 }
+
+impl GatewayCatalogModel {
+	/// Provider options of a model for the chat provider selector: fetched lazily when nothing is stored yet
+	/// and the parent catalog model is available, then narrowed to the upstream providers `routing` allows.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when a query fails.
+	pub async fn provider_options_for_user(pool: &sqlx::PgPool, id: &Uuid, routing: &crate::types::EffectiveProviderRouting) -> Result<ModelProviderOptions, sqlx::Error> {
+		let mut options = Self::provider_options_for_model(pool, id).await?;
+
+		let is_available = matches!(options.availability_state, Some(AvailabilityState::Available));
+		if options.options.is_empty() && is_available && let Some(refreshed) = Self::synced_provider_options(pool, id).await {
+			options = refreshed;
+		}
+
+		if let Some(kind) = crate::types::models::Model::provider_kind(pool, id).await? {
+			options
+				.options
+				.retain(|option| option.provider_slug.as_deref().map_or(!routing.is_restricted(&kind), |slug| routing.allows(&kind, slug)));
+		}
+		Ok(options)
+	}
+
+	async fn synced_provider_options(pool: &sqlx::PgPool, id: &Uuid) -> Option<ModelProviderOptions> {
+		if let Err(e) = crate::utils::providers::sync_endpoint_options(pool, id).await {
+			tracing::warn!(model_id = %id, error = %e, "lazy endpoint fetch failed");
+			return None;
+		}
+		Self::provider_options_for_model(pool, id).await.ok()
+	}
+}

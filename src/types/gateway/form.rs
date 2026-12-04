@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 // Internal Types
 
+#[derive(Clone)]
 struct FormPart {
 	name: String,
 	file_name: Option<String>,
@@ -15,6 +16,7 @@ struct FormPart {
 
 /// A multipart gateway request read into memory, so its `model` can be resolved and rewritten
 /// before Omniference's skin parses the form.
+#[derive(Clone)]
 pub struct GatewayForm {
 	parts: Vec<FormPart>,
 	extensions: Extensions,
@@ -106,12 +108,12 @@ impl GatewayForm {
 			.fold((0, 0), |(count, bytes), part| (count + 1, bytes + part.bytes.len() as u64))
 	}
 
-	/// Encodes the form again as the multipart request the skin reads, under the original request's
+	/// Encodes the form (again, for each fallback attempt) as the multipart request the skin reads, under the original request's
 	/// extensions so the route's body limit still applies.
 	///
 	/// # Errors
 	/// Returns the rejection the multipart extractor reports.
-	pub async fn into_multipart(self) -> Result<Multipart, MultipartRejection> {
+	pub async fn multipart(&self) -> Result<Multipart, MultipartRejection> {
 		let boundary = format!("oxide-{}", Uuid::new_v4().simple());
 		let size = self.parts.iter().map(|part| part.bytes.len() + 256).sum::<usize>() + 64;
 		let mut body = Vec::with_capacity(size);
@@ -130,7 +132,7 @@ impl GatewayForm {
 		}
 		body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 		let mut request = Request::new(Body::from(body));
-		*request.extensions_mut() = self.extensions;
+		*request.extensions_mut() = self.extensions.clone();
 		if let Ok(value) = HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")) {
 			request.headers_mut().insert(CONTENT_TYPE, value);
 		}

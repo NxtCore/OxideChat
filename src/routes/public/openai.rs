@@ -1,7 +1,10 @@
-use crate::types::{GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext};
-use crate::utils::gateway_limits;
 use crate::routes::gateway::media::{run_form, run_json};
-use crate::routes::gateway::{admit_inference, error_response, run_chat, run_models, run_responses, translation};
+use crate::routes::gateway::{run_chat, run_models, run_responses};
+use crate::types::{
+	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
+};
+use crate::types::{admit_inference, error_response, translation};
+use crate::utils::gateway_limits;
 use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -49,7 +52,6 @@ pub async fn chat_completions(
 	};
 	let requested = request.model.clone();
 	let estimate = |inference: &mut GatewayInference| {
-		request.model.clone_from(&inference.engine_model_id);
 		inference.apply_preset_to_chat(&mut request);
 		inference.chat_estimate(&context.policy, &mut request)
 	};
@@ -57,6 +59,7 @@ pub async fn chat_completions(
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
+	request.model.clone_from(&admitted.inference.engine_model_id);
 	let response = run_chat(request, admitted.inference, admitted.run).await;
 	gateway_limits::complete(&state, admitted.admission, response)
 }
@@ -84,7 +87,6 @@ pub async fn responses(
 		);
 	};
 	let estimate = |inference: &mut GatewayInference| {
-		request.model = Some(inference.engine_model_id.clone());
 		inference.apply_preset_to_responses(&mut request);
 		inference.responses_estimate(&context.policy, &mut request)
 	};
@@ -92,6 +94,7 @@ pub async fn responses(
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
+	request.model = Some(admitted.inference.engine_model_id.clone());
 	let response = run_responses(request, admitted.inference, admitted.run).await;
 	gateway_limits::complete(&state, admitted.admission, response)
 }

@@ -54,6 +54,7 @@ pub mod support {
 			mcp_pool: crate::utils::tools::McpConnectionPool::new(),
 			client_tool_pending: crate::types::state::ClientToolPending::new(),
 			rag_ingest_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+			running_turns: crate::types::RunningTurns::default(),
 		})
 	}
 
@@ -589,7 +590,8 @@ mod estimate {
 			context_length: Some(1000),
 			budget: BudgetAdmission::default(),
 			preset: None,
-			gateway_model_id: None,
+			gateway: None,
+			estimate: crate::types::TokenEstimate::default(),
 		};
 		let text = serde_json::to_vec(&serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}))?;
 		let external = serde_json::to_vec(&serde_json::json!({"previous_response_id": "opaque-history"}))?;
@@ -607,7 +609,8 @@ mod estimate {
 			context_length: None,
 			budget: BudgetAdmission::default(),
 			preset: None,
-			gateway_model_id: None,
+			gateway: None,
+			estimate: crate::types::TokenEstimate::default(),
 		};
 		assert!(unknown.estimate_tokens(&text, None, 1).is_err());
 		assert!(unknown.estimate_tokens(&external, Some(100), 1).is_err());
@@ -629,7 +632,8 @@ mod estimate {
 			context_length: None,
 			budget: BudgetAdmission::default(),
 			preset: None,
-			gateway_model_id: None,
+			gateway: None,
+			estimate: crate::types::TokenEstimate::default(),
 		};
 		let policy = GatewayRatePolicy::default();
 		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate(&policy, kind, &fields(body)).tokens();
@@ -720,7 +724,7 @@ mod forms {
 		assert!(!fields.contains_key("file"));
 
 		form.set_text("model", "openai/whisper-1");
-		let mut multipart = form.into_multipart().await?;
+		let mut multipart = form.multipart().await?;
 		let mut parts = Vec::new();
 		while let Some(field) = multipart.next_field().await? {
 			let name = field.name().unwrap_or_default().to_owned();
@@ -747,7 +751,7 @@ mod forms {
 			let Ok(form) = GatewayForm::read(request).await else {
 				return "read failed".to_owned();
 			};
-			let Ok(mut multipart) = form.into_multipart().await else {
+			let Ok(mut multipart) = form.multipart().await else {
 				return "rebuild failed".to_owned();
 			};
 			let mut audio = 0;
@@ -1359,7 +1363,7 @@ mod skins {
 
 			#[cfg(test)]
 			mod pre_auth_limit {
-				use crate::routes::gateway::bearer_token_prefix;
+				use crate::types::bearer_token_prefix;
 				use axum::body::Body;
 				use axum::http::Request;
 

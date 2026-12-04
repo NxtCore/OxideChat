@@ -1,6 +1,7 @@
 import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
+import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 import {createBrokenProvider} from './support/providers';
 
 async function addTarget(page: Page, t: (key: string) => string, displayName: string) {
@@ -23,9 +24,11 @@ test.describe('gateway models', () => {
 	const name = uniqueName('e2e-gateway');
 	const alias = `${name}-latest`;
 	let gatewayModelId = '';
+	let brokenModelId = '';
 
 	test('an admin creates a gateway model with an alias and reorders its targets by drag and drop', async ({page, t, api, seed}) => {
 		const broken = await createBrokenProvider(api, uniqueName('gm-fallback'));
+		brokenModelId = broken.model.id;
 		await page.goto('/developer/gateway-models');
 		await page.getByTestId('gateway-model-create').click();
 		await expect(page).toHaveURL(/\/developer\/gateway-models\/new$/);
@@ -88,6 +91,40 @@ test.describe('gateway models', () => {
 		const row = page.locator('tbody tr').filter({hasText: response.headers()['x-request-id'].slice(0, 8)});
 		await expect(row.getByTestId('log-gateway-model')).toBeVisible();
 		await expect(row.getByTestId('log-served-by')).toContainText(seed.model.publicId);
+	});
+
+	test('requests fall back past a target without models and a failing one, which then shows as cooling down', async ({page, api, seed}) => {
+		const provider = await api.post('/api/v1/admin/providers', {
+			kind: 'OPENAI_COMPAT',
+			name: uniqueName('gm-failing'),
+			base_url: MOCK_LLM_URL,
+			api_key: MOCK_LLM_KEY,
+		});
+		await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
+		const models: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+		const failing = models.find(model => model.model_id.endsWith('mock-error'))!;
+		await api.put(`/api/v1/admin/gateway-models/${gatewayModelId}`, {
+			name,
+			enabled: true,
+			retries: 0,
+			first_chunk_timeout_ms: null,
+			aliases: [alias],
+			targets: [
+				{model_id: brokenModelId, priority: 0, weight: 1},
+				{model_id: failing.id, priority: 1, weight: 1},
+				{model_id: seed.model.id, priority: 2, weight: 1},
+			],
+		});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('gm-fallback-key'));
+		const response = await chatCompletion(page.request, key.token, {model: name, max_tokens: 20});
+		expect(response.status(), await response.text()).toBe(200);
+		expect(response.headers()['x-oxide-model']).toBe(seed.model.publicId);
+		const log = await waitForLog(api, key.id, response.headers()['x-request-id']);
+		expect(log.served_model_id).toBe(seed.model.publicId);
+
+		await page.goto(`/developer/gateway-models/${gatewayModelId}`);
+		await expect(targets(page).nth(1).getByTestId('gateway-model-cooling-down')).toBeVisible();
+		await expect(targets(page).nth(2).getByTestId('gateway-model-cooling-down')).toHaveCount(0);
 	});
 
 	test('the models page lists the gateway model with its alias and targets, and the playground calls it', async ({page, t, api, seed}) => {

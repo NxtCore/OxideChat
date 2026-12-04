@@ -686,6 +686,7 @@ mod finalization {
 		let context = crate::types::RequestLogContext {
 			request_id,
 			started_at: chrono::Utc::now(),
+			session: None,
 		};
 		let trace = crate::types::RequestLogTrace {
 			context,
@@ -1144,7 +1145,7 @@ mod unlogged_failures {
 		BudgetAdmission, GatewayAuthContext, GatewayCredential, GatewayInference, GatewayLimitError, GatewayModelAccessError, GatewayRequestScope, RequestLog, RequestLogContext,
 		RequestLogFilter, RequestLogResponse,
 	};
-	use crate::routes::gateway::{reject_limited, reject_model_access};
+	use crate::types::{reject_limited, reject_model_access};
 	use serde_json::json;
 	use sqlx::PgPool;
 	use uuid::Uuid;
@@ -1169,7 +1170,8 @@ mod unlogged_failures {
 			context_length: None,
 			budget: BudgetAdmission { reservation: None, warn: false },
 			preset: None,
-			gateway_model_id: None,
+			gateway: None,
+			estimate: crate::types::TokenEstimate::default(),
 		})
 	}
 

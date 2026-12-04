@@ -1,4 +1,5 @@
 use super::arena::{ArenaTurn, prepare_arena_turn};
+use super::subagents::{AgentOffer, AgentSetup, offer_agents};
 use super::request::{RequestInputs, build_request, turn_routing, turn_tool_ids};
 use crate::types::catalog::GatewayCatalogModel;
 use crate::types::models::Model;
@@ -8,8 +9,9 @@ use crate::i18n::I18n;
 use crate::types::presets::preset_key_parts;
 use crate::types::{
 	ArenaRound, BudgetAdmission, ChatAttachment, EffectiveProviderRouting, BudgetError, BudgetReservation, BudgetSubject, Chat, CostDetails, JobState, Message, MessagePart, Preset, ReasoningDetails, RequestSettings, StreamData, StreamRequest,
-	StreamingUserMessageCreate, TokenEstimate, Tool, UsageDetails, User,
+	RunningTurn, SUBAGENT_REQUEST_TYPE, StreamingUserMessageCreate, SubagentStatus, TokenEstimate, Tool, UsageDetails, User,
 };
+use tokio_util::sync::CancellationToken;
 use axum::response::{
 	IntoResponse, Response,
 	sse::{Event, KeepAlive, Sse},
@@ -34,6 +36,18 @@ impl TurnError {
 	pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
 		Self { code, message: message.into() }
 	}
+
+	pub(crate) fn message(&self) -> &str {
+		&self.message
+	}
+}
+
+/// Who a turn answers: the user in a main chat, the user in a subagent chat, or a main agent that started the subagent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnRole {
+	Main,
+	SubagentChat,
+	Background,
 }
 
 impl IntoResponse for TurnError {
@@ -69,6 +83,13 @@ pub struct PreparedTurn {
 	pub(crate) arena_round_id: Option<Uuid>,
 	/// Knowledge bases the knowledge tool may search in this turn; checked again when it runs.
 	pub(crate) knowledge_base_ids: Vec<Uuid>,
+	/// Stops the turn: the Stop button, a cancelled subagent or a stopped main turn.
+	pub(crate) cancel: CancellationToken,
+	/// The turn's registration in `JobState::running_turns`, removed when the turn ends.
+	pub(crate) running: Option<RunningTurn>,
+	/// Set when the turn offers the agent tools.
+	pub(crate) agents: Option<AgentSetup>,
+	pub(crate) role: TurnRole,
 }
 
 /// A prepared turn: one reply, or an arena round where every model of the arena answers.
@@ -89,6 +110,7 @@ pub(crate) fn request_bytes(req: &StreamRequest) -> u64 {
 	let parts = req.parts.iter().flatten().map(|part| match part {
 		MessagePart::Text { text } | MessagePart::Reasoning { text } => text.len(),
 		MessagePart::ToolCall { name, arguments, .. } => name.len() + arguments.len(),
+		MessagePart::AgentResult { result, .. } => result.len(),
 		MessagePart::Image { .. } | MessagePart::File { .. } | MessagePart::ToolResult { .. } => 0,
 	});
 	(req.content.len() + parts.sum::<usize>()) as u64
@@ -154,7 +176,7 @@ pub(crate) fn fit_context(model: &Model, system_config: Option<&ModelConfig>, by
 }
 
 /// The model a key names: a provider model, or the model of a preset the user can see at the level the key asks for.
-async fn resolve_model(db: &PgPool, user_id: &Uuid, key: &str) -> Result<(Model, Option<Preset>), TurnError> {
+pub(super) async fn resolve_model(db: &PgPool, user_id: &Uuid, key: &str) -> Result<(Model, Option<Preset>), TurnError> {
 	let not_found = || TurnError::new("not_found", "Model not found");
 	let Some((slug, level)) = preset_key_parts(key) else {
 		let model = Model::find_by_model_id(db, key).await.map_err(internal("Failed to fetch model"))?.ok_or_else(not_found)?;
@@ -331,26 +353,115 @@ pub async fn prepare_turn(state: &Arc<JobState>, user: &User, chat_id: Uuid, req
 		.ok_or_else(|| TurnError::new("not_found", "Chat not found"))?;
 
 	refuse_pending_round(db, &chat_id).await?;
+	if chat.is_subagent() && req.regenerate_from_message_id.is_some() {
+		return Err(TurnError::new("invalid_request", I18n::get().translate("subagents.errors.no_regenerate", &None)));
+	}
 
 	let (model, preset) = resolve_model(db, &user.id, &req.model_key).await?;
 	match preset {
-		Some(preset) if preset.is_arena() => prepare_arena_turn(state, user, &chat, req, preset).await.map(|turn| Turn::Arena(Box::new(turn))),
-		preset => prepare_single(state, user, &chat, req, (model, preset)).await.map(|turn| Turn::Single(Box::new(turn))),
+		Some(ref arena) if arena.is_arena() && chat.is_subagent() => Err(TurnError::new("invalid_request", I18n::get().translate("subagents.errors.no_arena", &None))),
+		Some(preset) if preset.is_arena() => {
+			let mut turn = prepare_arena_turn(state, user, &chat, req, preset).await?;
+			turn.running = state.running_turns.start(chat_id, &turn.cancel, false);
+			Ok(Turn::Arena(Box::new(turn)))
+		}
+		preset => {
+			let cancel = CancellationToken::new();
+			let reserved = if chat.is_subagent() {
+				Some(state.running_turns.start(chat_id, &cancel, true).ok_or_else(subagent_running)?)
+			} else {
+				None
+			};
+			let mut turn = prepare_single(state, user, &chat, req, (&model, preset)).await?;
+			if chat.is_subagent() {
+				turn.role = TurnRole::SubagentChat;
+				Chat::set_subagent_status(db, &chat_id, SubagentStatus::Running).await.map_err(internal("Failed to update chat"))?;
+			} else {
+				attach_agents(state, user, &chat, &model, &mut turn).await?;
+			}
+			turn.running = reserved.or_else(|| state.running_turns.start(chat_id, &cancel, false));
+			turn.cancel = cancel;
+			Ok(Turn::Single(Box::new(turn)))
+		}
 	}
 }
 
-async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &StreamRequest, (model, preset): (Model, Option<Preset>)) -> Result<PreparedTurn, TurnError> {
+/// Offers the agent tools to a turn of a main chat that may call them.
+async fn attach_agents(state: &JobState, user: &User, chat: &Chat, model: &Model, turn: &mut PreparedTurn) -> Result<(), TurnError> {
+	let config = ModelConfig::find_system_by_stable_key(&state.db, &model.model_id).await.ok().flatten();
+	let tool_ids = turn_tool_ids(&turn.request_settings.enabled_tools, config.as_ref());
+	let capabilities = config.as_ref().and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
+	let offer = AgentOffer {
+		state,
+		user,
+		chat,
+		model,
+		tool_ids: &tool_ids,
+		capabilities,
+	};
+	turn.agents = offer_agents(offer, &mut turn.ir).await?;
+	if let Some(setup) = turn.agents.as_mut() {
+		let ids: Vec<Uuid> = turn.request_settings.enabled_tools.iter().filter_map(|id| Uuid::parse_str(id).ok()).collect();
+		let server_side = Tool::server_side_among(&state.db, &ids).await.map_err(internal("Failed to load tools"))?;
+		setup.tools = server_side.iter().map(Uuid::to_string).collect();
+	}
+	Ok(())
+}
+
+fn subagent_running() -> TurnError {
+	TurnError::new("subagent_running", I18n::get().translate("subagents.errors.running", &None))
+}
+
+/// Prepares a turn of subagent chat `child` that works on `task`, stopped by `cancel`: the preset's tools, else the main
+/// turn's `inherited` tools, plus the admin's model tools, never the agent tools or client tools, billed like any chat turn
+/// but as a `subagent` request.
+///
+/// # Errors
+/// Returns a [`TurnError`] when the subagent already runs, or when access, budget or the request fail as for any turn.
+pub(super) async fn prepare_subagent_turn(
+	state: &Arc<JobState>,
+	user: &User,
+	(child, task): (&Chat, &str),
+	(model, preset, inherited): (Model, Option<Preset>, &[String]),
+	cancel: CancellationToken,
+) -> Result<PreparedTurn, TurnError> {
+	let running = state.running_turns.start(child.id, &cancel, true).ok_or_else(subagent_running)?;
+	let req = StreamRequest {
+		content: task.to_string(),
+		parts: None,
+		model_key: preset.as_ref().map_or_else(|| model.model_id.clone(), Preset::key),
+		reasoning_effort: None,
+		reasoning_budget_tokens: None,
+		tools_enabled: Some(preset.as_ref().map_or_else(|| inherited.to_vec(), |preset| preset.tool_ids.iter().map(Uuid::to_string).collect())),
+		sampling: None,
+		skip_user_message: false,
+		regenerate_from_message_id: None,
+		provider_slug: None,
+		provider_routing_mode: None,
+		knowledge_base_ids: None,
+	};
+	let mut turn = prepare_single(state, user, child, &req, (&model, preset)).await?;
+	turn.role = TurnRole::Background;
+	turn.ir.metadata.insert("oxide_request_type".to_string(), SUBAGENT_REQUEST_TYPE.to_string());
+	turn.needs_title = child.title.is_none();
+	turn.cancel = cancel;
+	turn.running = Some(running);
+	Chat::set_subagent_status(&state.db, &child.id, SubagentStatus::Running).await.map_err(internal("Failed to update chat"))?;
+	Ok(turn)
+}
+
+async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &StreamRequest, (model, preset): (&Model, Option<Preset>)) -> Result<PreparedTurn, TurnError> {
 	let db = &state.db;
 	let chat_id = chat.id;
 
-	require_model_access(db, &user.id, &model).await?;
-	let provider_slugs = picked_provider(db, &user.id, &model, req).await?;
+	require_model_access(db, &user.id, model).await?;
+	let provider_slugs = picked_provider(db, &user.id, model, req).await?;
 	let knowledge_check = require_knowledge_access(db, &user.id, &chat_id, &model.id, turn_routing(req, &provider_slugs)).await?;
 
 	let system_config = ModelConfig::find_system_by_stable_key(db, &model.model_id).await.ok().flatten();
 
-	let bytes = prompt_bytes(db, (&user.id, &chat_id), req, (&model, system_config.as_ref()), preset.as_ref()).await?;
-	let budget = admit(state, user.id, &model, bytes).await?;
+	let bytes = prompt_bytes(db, (&user.id, &chat_id), req, (model, system_config.as_ref()), preset.as_ref()).await?;
+	let budget = admit(state, user.id, model, bytes).await?;
 
 	let request_settings = RequestSettings {
 		model_key: Some(req.model_key.clone()),
@@ -370,7 +481,7 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		chat_id: &chat_id,
 		req,
 		chat_sampling: &chat.sampling,
-		model: &model,
+		model,
 		preset: preset.as_ref(),
 		system_config: system_config.as_ref(),
 		enabled_tools: &request_settings.enabled_tools,
@@ -388,7 +499,7 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		chat_id,
 		model_id: model.id,
 		reservation: budget.reservation,
-		output_estimate: output_estimate(&model),
+		output_estimate: output_estimate(model),
 		user_id: user.id,
 		user_message,
 		ir,
@@ -401,6 +512,10 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		active: true,
 		arena_round_id: None,
 		knowledge_base_ids: knowledge.iter().map(|base| base.id).collect(),
+		cancel: CancellationToken::new(),
+		running: None,
+		agents: None,
+		role: TurnRole::Main,
 	})
 }
 

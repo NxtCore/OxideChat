@@ -3,11 +3,15 @@
 //! The gateway resolves `presets/…` first, then a gateway model's name or alias, then a provider model, so a
 //! gateway model wins over a provider model of the same ID.
 
+mod fallback;
+mod pins;
 mod repository;
 mod requests;
 mod responses;
 mod rows;
 
+pub use fallback::*;
+pub use pins::*;
 pub use requests::*;
 pub use responses::*;
 
@@ -51,8 +55,21 @@ pub struct GatewayModelTarget {
 pub struct GatewayModelRoute {
 	pub id: Uuid,
 	pub name: String,
+	pub retries: i32,
+	pub first_chunk_timeout_ms: Option<i32>,
 	/// Ordered by priority, then by position in the list.
 	pub targets: Vec<GatewayModelTarget>,
+}
+
+/// The gateway model a request was made with, as the gateway resolved it: what
+/// [`GatewayFallbackMiddleware`] needs to try its other targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayModelChoice {
+	pub id: Uuid,
+	/// The other targets the key's team may use, in the order to try them after the chosen one.
+	pub fallbacks: Vec<Uuid>,
+	pub retries: i32,
+	pub first_chunk_timeout_ms: Option<i32>,
 }
 
 impl GatewayModelRoute {

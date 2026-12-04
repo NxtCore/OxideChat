@@ -138,6 +138,13 @@
 								<p class="truncate text-sm font-medium text-foreground">{{ target.display_name }}</p>
 								<p class="truncate font-mono text-xs text-muted-foreground">{{ target.public_id }}</p>
 							</div>
+							<span
+								v-if="coolingDown.has(target.model_id)"
+								class="rounded-md border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-xs text-destructive"
+								:title="t('cooling_down_hint')"
+								data-testid="gateway-model-cooling-down"
+								>{{ t('cooling_down') }}</span
+							>
 							<span v-if="target.model_type" class="rounded-md border border-border px-1.5 py-0.5 text-xs text-muted-foreground">{{
 								store.getTranslation(`developer.model_type.${target.model_type}`)
 							}}</span>
@@ -299,6 +306,8 @@ function addAlias() {
 	aliasDraft.value = '';
 	if (alias && !form.aliases.some(other => other.toLowerCase() === alias.toLowerCase())) form.aliases.push(alias);
 }
+
+const coolingDown = computed(() => new Set(saved.value?.targets.filter(target => target.cooling_down).map(target => target.model_id) ?? []));
 
 function addTarget(model: unknown) {
 	const picked = model as ModelListAdmin | null;

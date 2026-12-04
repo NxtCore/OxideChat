@@ -24,6 +24,8 @@ pub const STARTED_AT_METADATA_KEY: &str = "oxide_started_at_ms";
 pub struct RequestLogContext {
 	pub request_id: Uuid,
 	pub started_at: DateTime<Utc>,
+	/// A hash of the client's session header, which gateway model pins prefer when the request has no cache key.
+	pub session: Option<[u8; 32]>,
 }
 
 impl RequestLogContext {
@@ -33,6 +35,7 @@ impl RequestLogContext {
 		Self {
 			request_id: Uuid::new_v4(),
 			started_at: Utc::now(),
+			session: None,
 		}
 	}
 

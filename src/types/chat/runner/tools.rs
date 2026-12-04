@@ -71,12 +71,10 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 
 	let ctx = ToolContext {
 		user_id: Some(user_id),
-		settings,
-		timeout_ms: Some(30000),
 		function_name: function_name.map(|s| s.to_string()),
-		db: Some(std::sync::Arc::new(db.clone())),
 		budget_ledger: Some(state.budget_ledger.clone()),
 		chat_id: Some(*chat_id),
+		..ToolContext::standard(db, settings)
 	};
 
 	match tool.source_kind {

@@ -45,6 +45,9 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/chats", get(chats::list_chats).post(chats::create_chat))
 		.route("/api/v1/chats/{id}", get(chats::get_chat).patch(chats::update_chat).delete(chats::delete_chat))
 		.route("/api/v1/chats/{id}/sampling", put(chats::update_chat_sampling))
+		.route("/api/v1/chats/{id}/subagent-model", put(chats::update_subagent_model))
+		.route("/api/v1/chats/{id}/stop", post(chats::stop_chat))
+		.route("/api/v1/chats/{chat_id}/subagents/{agent_id}/cancel", post(chats::cancel_subagent))
 		// Messages
 		.route("/api/v1/chats/{chat_id}/messages", get(messages::list_messages).post(messages::send_message))
 		.route("/api/v1/chats/{chat_id}/stream", post(streaming::stream_completion))

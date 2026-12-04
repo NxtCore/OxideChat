@@ -67,6 +67,12 @@ pub struct ChatResponse {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub branched_from_message_id: Option<Uuid>,
 	pub sampling: ChatSampling,
+	/// Set when this chat is a subagent of another one.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub subagent: Option<super::SubagentInfo>,
+	/// The model this chat's subagents run on, when the user fixed one.
+	pub subagent_model_id: Option<Uuid>,
 	pub message_count: i64,
 	pub last_message_at: Option<DateTime<Utc>>,
 	pub created_at: DateTime<Utc>,
@@ -81,6 +87,10 @@ pub struct ChatWithMessagesResponse {
 	pub pending_arena_round: Option<crate::types::ArenaRoundResponse>,
 	/// Knowledge bases attached to the chat.
 	pub knowledge_base_ids: Vec<Uuid>,
+	/// The subagents this chat started on its active fork; for a subagent chat, those of its main chat.
+	pub subagents: Vec<super::SubagentSummary>,
+	/// The main chat of a subagent chat.
+	pub parent: Option<super::ParentChat>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -324,4 +334,101 @@ pub enum StreamData {
 	ArenaDone {
 		round_id: Uuid,
 	},
+	/// A subagent started, or continued, working on `task` in chat `agent_id`.
+	SubagentStarted {
+		agent_id: Uuid,
+		model_id: Uuid,
+		tool_call_id: String,
+		agent: String,
+		task: String,
+	},
+	/// One event of a subagent's turn, as its own chat streams it.
+	Subagent {
+		agent_id: Uuid,
+		event: Box<StreamData>,
+	},
+	/// A subagent's turn ended.
+	SubagentDone {
+		agent_id: Uuid,
+		status: super::SubagentStatus,
+	},
+	/// A subagent's result handed to the model at this point of the reply (stored as `MessagePart::AgentResult`).
+	AgentResult {
+		agent_id: Uuid,
+		agent: String,
+		status: super::SubagentStatus,
+		result: String,
+	},
+	/// The main turn has nothing left to do and waits for its next subagent result.
+	WaitingForAgents,
+}
+
+/// Where a subagent chat stands. `interrupted` is never stored: it is a `running` chat whose turn is no longer live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentStatus {
+	Running,
+	Done,
+	Failed,
+	Cancelled,
+	Interrupted,
+	/// Never a chat's status: marks the note about turns the user drove in a subagent chat.
+	UserChat,
+}
+
+impl SubagentStatus {
+	#[must_use]
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Running => "running",
+			Self::Done => "done",
+			Self::Failed => "failed",
+			Self::Cancelled => "cancelled",
+			Self::Interrupted => "interrupted",
+			Self::UserChat => "user_chat",
+		}
+	}
+
+	/// The status of a stored subagent chat, `live` when a turn of it runs right now.
+	#[must_use]
+	pub fn effective(stored: &str, live: bool) -> Self {
+		match stored {
+			"running" if live => Self::Running,
+			"running" => Self::Interrupted,
+			"done" => Self::Done,
+			"cancelled" => Self::Cancelled,
+			_ => Self::Failed,
+		}
+	}
+}
+
+/// What makes a chat a subagent, on its `ChatResponse`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "SubagentInfo"))]
+pub struct SubagentInfo {
+	pub parent_chat_id: Uuid,
+	pub status: SubagentStatus,
+	pub agent: Option<String>,
+}
+
+/// A subagent chat as its main chat lists it.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SubagentSummary {
+	pub id: Uuid,
+	pub title: Option<String>,
+	pub agent: Option<String>,
+	pub model_id: Option<Uuid>,
+	pub status: SubagentStatus,
+	pub created_at: DateTime<Utc>,
+	pub finished_at: Option<DateTime<Utc>>,
+}
+
+/// The main chat of a subagent chat.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ParentChat {
+	pub id: Uuid,
+	pub title: Option<String>,
 }

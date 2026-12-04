@@ -13,6 +13,15 @@ struct SessionRow {
 }
 
 impl User {
+	/// Deletes every expired session and returns how many were removed.
+	///
+	/// # Errors
+	/// Returns an error if the database query fails.
+	pub async fn delete_expired_sessions(pool: &PgPool) -> Result<u64, sqlx::Error> {
+		let result = sqlx::query("DELETE FROM sessions WHERE expires_at < NOW()").execute(pool).await?;
+		Ok(result.rows_affected())
+	}
+
 	/// The session ID is the login cookie's value, so clients only ever see this hash of it.
 	#[must_use]
 	pub fn session_public_id(session_id: &Uuid) -> String {

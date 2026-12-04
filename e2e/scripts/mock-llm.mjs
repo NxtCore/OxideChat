@@ -47,6 +47,9 @@ function replyFor(body) {
 		return JSON.stringify({matched, category: null, confidence: 0.95, reason: matched ? 'The message contains the blocked marker.' : 'Nothing to flag.'});
 	}
 	const last = (body.messages ?? []).at(-1);
+	const result = lastUserText(body).match(/<subagent_result[^>]*>\n([\s\S]*?)\n<\/subagent_result>/);
+	if (last?.role === 'user' && result) return `Mock summary: ${result[1]}`;
+	if (last?.role === 'tool' && String(last.content).includes('agent_id')) return 'Mock: started the subagents.';
 	if (last?.role === 'tool') {
 		let source;
 		try {
@@ -63,6 +66,19 @@ function replyFor(body) {
 function wantsKnowledge(body) {
 	const offered = (body.tools ?? []).some(tool => tool.function?.name === 'knowledge_search');
 	return offered && (body.messages ?? []).at(-1)?.role === 'user';
+}
+
+// When the agent tools are offered, searches for mock-slow, then starts two subagents: one on the chat's own model
+// (mock-chat), which answers at once, and one on mock-slow.
+function agentCalls(body) {
+	const spawn = (body.tools ?? []).find(tool => tool.function?.name === 'spawn_agent');
+	const last = (body.messages ?? []).at(-1);
+	if (!spawn) return null;
+	const call = (index, name, args) => ({index, id: `call_agent_${index}`, type: 'function', function: {name, arguments: JSON.stringify(args)}});
+	if (last?.role === 'user' && !lastUserText(body).includes('<subagent_result')) return [call(0, 'search_models', {query: 'mock-slow'})];
+	if (last?.role !== 'tool' || !String(last.content).includes('"models"')) return null;
+	const slow = JSON.parse(last.content).models.find(model => model.id.endsWith('mock-slow'))?.id;
+	return [call(1, 'spawn_agent', {task: 'Fast task'}), call(2, 'spawn_agent', {task: 'Slow task', model: slow})];
 }
 
 function usage() {
@@ -270,6 +286,14 @@ async function streamCompletion(req, res, body, model) {
 	req.on('close', () => (closed = true));
 
 	send(chunk({role: 'assistant', content: ''}));
+	const agents = agentCalls(body);
+	if (agents) {
+		send(chunk({tool_calls: agents}));
+		send(chunk({}, 'tool_calls'));
+		send({id, object: 'chat.completion.chunk', created, model, choices: [], usage: usage()});
+		res.write('data: [DONE]\n\n');
+		return res.end();
+	}
 	if (wantsKnowledge(body)) {
 		const call = {index: 0, id: 'call_knowledge', type: 'function', function: {name: 'knowledge_search', arguments: JSON.stringify({query: lastUserText(body)})}};
 		send(chunk({tool_calls: [call]}));
@@ -312,6 +336,12 @@ const server = http.createServer(async (req, res) => {
 		} catch {
 			return sendJson(res, 400, {detail: 'mock: invalid request body'});
 		}
+	}
+
+	// Lists the media models but fails every request, for gateway model fallback.
+	if (url.pathname.startsWith('/media-down/')) {
+		if (req.method === 'GET' && url.pathname === '/media-down/v1/models') return media(req, res, '/v1/models');
+		return sendJson(res, 503, {error: {message: 'mock: upstream down', type: 'server_error'}});
 	}
 
 	if (url.pathname.startsWith('/media/')) {

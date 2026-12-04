@@ -306,9 +306,22 @@ CREATE TABLE IF NOT EXISTS chats (
     branched_from_chat_id UUID REFERENCES chats(id) ON DELETE SET NULL,
     branched_from_message_id UUID,
     sampling JSONB NOT NULL DEFAULT '{}',
+    -- A subagent chat belongs to the chat that started it and goes with it (src/types/chat/runner/subagents.rs)
+    parent_chat_id UUID REFERENCES chats(id) ON DELETE CASCADE,
+    -- The main reply that started the subagent; deleting that fork deletes it
+    parent_message_id UUID,
+    subagent_status VARCHAR(12) CONSTRAINT chats_subagent_status_check CHECK (subagent_status IN ('running', 'done', 'failed', 'cancelled')),
+    subagent_agent VARCHAR(255),
+    -- The model subagents of this chat run on, when the user fixed one
+    subagent_model_id UUID REFERENCES models(id) ON DELETE SET NULL,
+    -- What the user and a subagent said in turns the user drove, until the main chat's next turn reads it
+    subagent_note TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    CONSTRAINT chats_subagent_check CHECK ((parent_chat_id IS NULL) = (subagent_status IS NULL))
 );
+
+CREATE INDEX IF NOT EXISTS idx_chats_parent ON chats(parent_chat_id) WHERE parent_chat_id IS NOT NULL;
 
 -- Messages
 CREATE TABLE IF NOT EXISTS messages (
@@ -343,6 +356,15 @@ DO $$ BEGIN
         ALTER TABLE chats
             ADD CONSTRAINT chats_branched_from_message_id_fkey
             FOREIGN KEY (branched_from_message_id) REFERENCES messages(id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chats_parent_message_id_fkey'
+          AND conrelid = 'chats'::regclass
+    ) THEN
+        ALTER TABLE chats
+            ADD CONSTRAINT chats_parent_message_id_fkey
+            FOREIGN KEY (parent_message_id) REFERENCES messages(id) ON DELETE CASCADE;
     END IF;
 END $$;
 
@@ -489,6 +511,8 @@ CREATE TABLE IF NOT EXISTS tools (
 
     -- Permissions
     is_enabled BOOLEAN DEFAULT true,
+    -- Whether the admin test can run it; false for builtins only the chat runner handles (knowledge, agents)
+    can_test BOOLEAN NOT NULL DEFAULT true,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -838,6 +862,8 @@ CREATE TABLE IF NOT EXISTS model_presets (
     shared_with_everyone BOOLEAN NOT NULL DEFAULT false,
     mode VARCHAR(10) NOT NULL DEFAULT 'standard' CONSTRAINT model_presets_mode_check CHECK (mode IN ('standard', 'arena')),
     arena JSONB NOT NULL DEFAULT '{}',
+    -- Whether the chat model may start this preset as a subagent
+    subagent BOOLEAN NOT NULL DEFAULT false CONSTRAINT model_presets_subagent_check CHECK (NOT subagent OR mode = 'standard'),
     created_by UUID REFERENCES users(id) ON DELETE SET NULL,
     deleted_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -4401,6 +4427,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'presets.editor.level_default', 'Standard'),
     ('en', 'presets.editor.level_up', 'Move up'),
     ('de', 'presets.editor.level_up', 'Nach oben'),
+    ('en', 'presets.editor.level_drag', 'Drag to reorder'),
+    ('de', 'presets.editor.level_drag', 'Zum Umsortieren ziehen'),
     ('en', 'presets.editor.level_down', 'Move down'),
     ('de', 'presets.editor.level_down', 'Nach unten'),
     ('en', 'presets.editor.level_remove', 'Remove level'),
@@ -6775,6 +6803,87 @@ Draft a template letter for overdue loans'),
 Entwirf einen Musterbrief für überfällige Kredite')
 ON CONFLICT (language, key_path) DO NOTHING;
 
+-- Subagents in web chat (src/types/chat/runner/subagents.rs)
+INSERT INTO i18n_translations (language, key_path, value) VALUES
+    ('en', 'subagents.errors.running', 'This subagent is still working. Wait until it is done.'),
+    ('de', 'subagents.errors.running', 'Dieser Subagent arbeitet noch. Warte, bis er fertig ist.'),
+    ('en', 'subagents.errors.no_regenerate', 'Subagent replies cannot be regenerated. Send a new message instead.'),
+    ('de', 'subagents.errors.no_regenerate', 'Subagent-Antworten lassen sich nicht neu erzeugen. Sende stattdessen eine neue Nachricht.'),
+    ('en', 'subagents.errors.no_arena', 'Arenas cannot be used in a subagent chat.'),
+    ('de', 'subagents.errors.no_arena', 'In einem Subagent-Chat lassen sich keine Arenen verwenden.'),
+    ('en', 'subagents.errors.no_fork', 'Subagent chats cannot be edited, forked or branched.'),
+    ('de', 'subagents.errors.no_fork', 'Subagent-Chats lassen sich nicht bearbeiten, verzweigen oder abspalten.'),
+    ('en', 'subagents.status.running', 'Working'),
+    ('de', 'subagents.status.running', 'Arbeitet'),
+    ('en', 'subagents.status.done', 'Done'),
+    ('de', 'subagents.status.done', 'Fertig'),
+    ('en', 'subagents.status.failed', 'Failed'),
+    ('de', 'subagents.status.failed', 'Fehlgeschlagen'),
+    ('en', 'subagents.status.cancelled', 'Stopped'),
+    ('de', 'subagents.status.cancelled', 'Gestoppt'),
+    ('en', 'subagents.status.interrupted', 'Interrupted'),
+    ('de', 'subagents.status.interrupted', 'Unterbrochen'),
+    ('en', 'subagents.status.user_chat', 'Talked with you'),
+    ('de', 'subagents.status.user_chat', 'Hat mit dir gesprochen'),
+    ('en', 'subagents.task', 'Task'),
+    ('de', 'subagents.task', 'Aufgabe'),
+    ('en', 'subagents.started_from', 'Started from'),
+    ('de', 'subagents.started_from', 'Gestartet aus'),
+    ('en', 'subagents.card.agent', 'Subagent'),
+    ('de', 'subagents.card.agent', 'Subagent'),
+    ('en', 'subagents.card.cancel', 'Stop'),
+    ('de', 'subagents.card.cancel', 'Stoppen'),
+    ('en', 'subagents.card.writing', 'Writing the answer…'),
+    ('de', 'subagents.card.writing', 'Schreibt die Antwort …'),
+    ('en', 'subagents.card.using_tool', 'Using {tool}…'),
+    ('de', 'subagents.card.using_tool', 'Nutzt {tool} …'),
+    ('en', 'subagents.breadcrumb', 'Subagent of'),
+    ('de', 'subagents.breadcrumb', 'Subagent von'),
+    ('en', 'subagents.working', 'The subagent is still working…'),
+    ('de', 'subagents.working', 'Der Subagent arbeitet noch …'),
+    ('en', 'subagents.model.label', 'Subagent model'),
+    ('de', 'subagents.model.label', 'Subagent-Modell'),
+    ('en', 'subagents.model.auto', 'Auto'),
+    ('de', 'subagents.model.auto', 'Automatisch'),
+    ('en', 'subagents.model.chip', 'Subagents: {model}'),
+    ('de', 'subagents.model.chip', 'Subagents: {model}'),
+    ('en', 'subagents.model.save_failed', 'The subagent model could not be saved.'),
+    ('de', 'subagents.model.save_failed', 'Das Subagent-Modell konnte nicht gespeichert werden.'),
+    ('en', 'subagents.preset.toggle', 'Usable as subagent'),
+    ('de', 'subagents.preset.toggle', 'Als Subagent nutzbar'),
+    ('en', 'subagents.preset.toggle_description', 'Chat models may hand tasks to this preset. Its description tells them what it is for.'),
+    ('de', 'subagents.preset.toggle_description', 'Chat-Modelle dürfen diesem Preset Aufgaben übergeben. Seine Beschreibung sagt ihnen, wofür es gedacht ist.'),
+    ('en', 'settings.tools.agents.display_name', 'Subagents'),
+    ('de', 'settings.tools.agents.display_name', 'Subagents'),
+    ('en', 'settings.tools.agents.description', 'Lets the chat model hand tasks to subagents that work in parallel, each in its own chat'),
+    ('de', 'settings.tools.agents.description', 'Lässt das Chat-Modell Aufgaben an Subagents übergeben, die parallel arbeiten, jeder in einem eigenen Chat'),
+    ('en', 'settings.tools.agents.spawn', 'Start a subagent on a task'),
+    ('de', 'settings.tools.agents.spawn', 'Einen Subagent mit einer Aufgabe starten'),
+    ('en', 'chat.composer.stop', 'Stop'),
+    ('de', 'chat.composer.stop', 'Stoppen'),
+    ('en', 'chat.composer.stop_failed', 'The answer could not be stopped.'),
+    ('de', 'chat.composer.stop_failed', 'Die Antwort konnte nicht gestoppt werden.'),
+    ('en', 'settings.admin_config.subagents_limits', 'Subagent limits'),
+    ('de', 'settings.admin_config.subagents_limits', 'Subagent-Grenzen'),
+    ('en', 'settings.admin_config.subagents_limits_hint', 'How many subagents of one turn may run at once (1–16), and how many one turn may start (1–32). Each one counts against the budget of the user who wrote the message.'),
+    ('de', 'settings.admin_config.subagents_limits_hint', 'Wie viele Subagents einer Antwort gleichzeitig laufen dürfen (1–16) und wie viele eine Antwort starten darf (1–32). Jeder zählt zum Budget des Benutzers, der die Nachricht geschrieben hat.'),
+    ('en', 'settings.admin_config.subagents_max_concurrent', 'At once'),
+    ('de', 'settings.admin_config.subagents_max_concurrent', 'Gleichzeitig'),
+    ('en', 'settings.admin_config.subagents_max_per_turn', 'Per turn'),
+    ('de', 'settings.admin_config.subagents_max_per_turn', 'Pro Antwort'),
+    ('en', 'settings.admin_config.subagents_limits_invalid', 'Subagent limits must be whole numbers: 1 to 16 at once and 1 to 32 per turn.'),
+    ('de', 'settings.admin_config.subagents_limits_invalid', 'Subagent-Grenzen müssen ganze Zahlen sein: 1 bis 16 gleichzeitig und 1 bis 32 pro Antwort.'),
+    ('en', 'settings.admin_config.subagents_model', 'Default subagent model'),
+    ('de', 'settings.admin_config.subagents_model', 'Standard-Subagent-Modell'),
+    ('en', 'settings.admin_config.subagents_model_hint', 'Runs subagents when the chat model picks no model and the user fixed none for the chat.'),
+    ('de', 'settings.admin_config.subagents_model_hint', 'Führt Subagents aus, wenn das Chat-Modell kein Modell wählt und der Benutzer keins für den Chat festgelegt hat.'),
+    ('en', 'settings.admin_config.subagents_model_chat', 'The chat''s model'),
+    ('de', 'settings.admin_config.subagents_model_chat', 'Das Modell des Chats'),
+    ('en', 'settings.admin_config.subagents_titles', 'Generate subagent titles'),
+    ('de', 'settings.admin_config.subagents_titles', 'Subagent-Titel erzeugen'),
+    ('en', 'settings.admin_config.subagents_titles_hint', 'Names subagent chats with a short model request instead of their shortened task. It counts against the user''s budget.'),
+    ('de', 'settings.admin_config.subagents_titles_hint', 'Benennt Subagent-Chats mit einer kurzen Modellanfrage statt mit ihrer gekürzten Aufgabe. Sie zählt zum Budget des Benutzers.')
+ON CONFLICT (language, key_path) DO NOTHING;
 
 -- ============= Gateway models =============
 
@@ -6809,6 +6918,18 @@ CREATE TABLE IF NOT EXISTS gateway_model_aliases (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gateway_model_aliases_lower ON gateway_model_aliases (LOWER(alias));
 CREATE INDEX IF NOT EXISTS idx_gateway_model_aliases_model ON gateway_model_aliases (gateway_model_id);
+
+-- A stateless client's conversation stays with the target that served it (src/types/gateway_models/pins.rs), under
+-- a hash of its cache key, session header or start; never text. Unused pins expire after an hour.
+CREATE TABLE IF NOT EXISTS gateway_route_pins (
+    api_key_id UUID NOT NULL REFERENCES gateway_api_keys(id) ON DELETE CASCADE,
+    gateway_model_id UUID NOT NULL REFERENCES gateway_models(id) ON DELETE CASCADE,
+    conversation BYTEA NOT NULL CHECK (octet_length(conversation) = 32),
+    model_id UUID NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+    last_used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (api_key_id, gateway_model_id, conversation)
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
 
 ALTER TABLE gateway_request_logs DROP CONSTRAINT IF EXISTS gateway_request_logs_gateway_model_id_fkey;
 ALTER TABLE gateway_request_logs ADD CONSTRAINT gateway_request_logs_gateway_model_id_fkey
@@ -6905,6 +7026,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway_models.share_off', 'Fallback'),
     ('en', 'gateway_models.drag', 'Drag to reorder'),
     ('de', 'gateway_models.drag', 'Zum Umsortieren ziehen'),
+    ('en', 'gateway_models.cooling_down', 'Cooling down'),
+    ('de', 'gateway_models.cooling_down', 'Pausiert'),
+    ('en', 'gateway_models.cooling_down_hint', 'This target failed in the last 30 seconds, so requests try the other targets first until then.'),
+    ('de', 'gateway_models.cooling_down_hint', 'Dieses Ziel ist in den letzten 30 Sekunden ausgefallen, daher versuchen Anfragen bis dahin zuerst die anderen Ziele.'),
     ('en', 'gateway_models.weight', 'Weight'),
     ('de', 'gateway_models.weight', 'Gewicht'),
     ('en', 'gateway_models.move_up', 'Move up'),
