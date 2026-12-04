@@ -1,0 +1,576 @@
+#[cfg(test)]
+mod validation {
+	use crate::types::*;
+	use uuid::Uuid;
+
+	pub fn request(name: &str, targets: &[Uuid]) -> SaveGatewayModelRequest {
+		SaveGatewayModelRequest {
+			name: name.to_owned(),
+			enabled: true,
+			retries: 0,
+			first_chunk_timeout_ms: None,
+			aliases: Vec::new(),
+			targets: targets
+				.iter()
+				.map(|&model_id| SaveGatewayModelTarget {
+					model_id,
+					priority: 0,
+					weight: 1,
+				})
+				.collect(),
+		}
+	}
+
+	fn reason(request: SaveGatewayModelRequest) -> &'static str {
+		request.normalized().err().map_or("ok", |error| error.reason())
+	}
+
+	#[test]
+	fn names_and_aliases_are_trimmed_and_checked() {
+		let target = Uuid::new_v4();
+		let mut saved = request(" anthropic/claude-sonnet-5 ", &[target]);
+		saved.aliases = vec![" claude-sonnet-latest ".to_owned()];
+		let saved = saved.normalized().expect("valid request");
+		assert_eq!(saved.name, "anthropic/claude-sonnet-5");
+		assert_eq!(saved.aliases, vec!["claude-sonnet-latest".to_owned()]);
+		for name in ["", "two words", "presets/x", "Presets/X", &"a".repeat(MAX_GATEWAY_MODEL_NAME_LEN + 1)] {
+			assert_eq!(reason(request(name, &[target])), "invalid_name", "{name:?}");
+		}
+		let mut alias = request("model", &[target]);
+		alias.aliases = vec!["presets/model".to_owned()];
+		assert_eq!(reason(alias), "invalid_alias");
+	}
+
+	#[test]
+	fn a_name_may_not_repeat_among_its_own_aliases() {
+		let mut repeated = request("Model", &[Uuid::new_v4()]);
+		repeated.aliases = vec!["model".to_owned()];
+		assert_eq!(reason(repeated), "name_taken");
+	}
+
+	#[test]
+	fn targets_need_order_valid_weights_and_no_repeats() {
+		let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+		assert_eq!(reason(request("model", &[])), "target_count");
+		assert_eq!(reason(request("model", &[first, first])), "duplicate_target");
+		let mut falling = request("model", &[first, second]);
+		falling.targets[0].priority = 1;
+		assert_eq!(reason(falling), "invalid_target");
+		let mut heavy = request("model", &[first]);
+		heavy.targets[0].weight = 0;
+		assert_eq!(reason(heavy), "invalid_target");
+		let mut retries = request("model", &[first]);
+		retries.retries = MAX_GATEWAY_MODEL_RETRIES + 1;
+		assert_eq!(reason(retries), "retries_range");
+		let mut timeout = request("model", &[first]);
+		timeout.first_chunk_timeout_ms = Some(10);
+		assert_eq!(reason(timeout), "timeout_range");
+	}
+
+	#[test]
+	fn lower_priorities_come_first_and_weights_share_the_rest() {
+		let (fallback, light, heavy) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+		let targets = [
+			GatewayModelTarget {
+				model_id: light,
+				priority: 0,
+				weight: 1,
+			},
+			GatewayModelTarget {
+				model_id: heavy,
+				priority: 0,
+				weight: 3,
+			},
+			GatewayModelTarget {
+				model_id: fallback,
+				priority: 1,
+				weight: 1000,
+			},
+		];
+		let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+		let mut random = move || {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			(seed >> 11) as f64 / (1_u64 << 53) as f64
+		};
+		let mut heavy_first = 0;
+		for _ in 0..4000 {
+			let order = weighted_order(&targets, &mut random);
+			assert_eq!(order[2], fallback);
+			heavy_first += usize::from(order[0] == heavy);
+		}
+		assert!((2700..3300).contains(&heavy_first), "{heavy_first}");
+	}
+}
+
+#[cfg(test)]
+mod store {
+	use super::validation::request;
+	use crate::tests::gateway::support::*;
+	use crate::types::*;
+	use serde_json::json;
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	async fn embedding_model(pool: &PgPool, provider_id: Uuid) -> TestResult<Uuid> {
+		Ok(sqlx::query_scalar(
+			"INSERT INTO models (provider_id, model_id, display_name, is_enabled, capabilities, output_modalities)
+			 VALUES ($1, 'embed', 'Embed', true, '[\"EMBEDDINGS\"]', '[\"EMBEDDINGS\"]') RETURNING id",
+		)
+		.bind(provider_id)
+		.fetch_one(pool)
+		.await?)
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn saves_are_audited_and_names_are_unique_across_aliases(pool: PgPool) -> TestResult {
+		let actor = create_user(&pool).await?;
+		let (provider_id, chat) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let mut first = request("anthropic/claude-sonnet-5", &[chat]);
+		first.aliases = vec!["claude-sonnet-latest".to_owned()];
+		let created = GatewayModel::create(&pool, &actor, first).await?;
+		assert_eq!(created.aliases, vec!["claude-sonnet-latest".to_owned()]);
+		assert_eq!(created.targets[0].public_model_id, "anthropic/claude-sonnet-5");
+		assert_eq!(created.shadows, vec!["anthropic/claude-sonnet-5".to_owned()]);
+
+		let taken = GatewayModel::create(&pool, &actor, request("CLAUDE-SONNET-LATEST", &[chat])).await;
+		assert!(matches!(taken, Err(GatewayModelError::NameTaken)));
+		let mut alias_taken = request("other", &[chat]);
+		alias_taken.aliases = vec!["Anthropic/Claude-Sonnet-5".to_owned()];
+		assert!(matches!(GatewayModel::create(&pool, &actor, alias_taken).await, Err(GatewayModelError::NameTaken)));
+
+		let embed = embedding_model(&pool, provider_id).await?;
+		let mixed = GatewayModel::update(&pool, &actor, &created.id, request("anthropic/claude-sonnet-5", &[chat, embed])).await;
+		assert!(matches!(mixed, Err(GatewayModelError::MixedTypes)));
+		let missing = GatewayModel::update(&pool, &actor, &created.id, request("anthropic/claude-sonnet-5", &[Uuid::new_v4()])).await;
+		assert!(matches!(missing, Err(GatewayModelError::ModelNotFound)));
+
+		let mut renamed = request("claude", &[chat]);
+		renamed.aliases = vec!["claude-sonnet-latest".to_owned()];
+		let updated = GatewayModel::update(&pool, &actor, &created.id, renamed).await?;
+		assert_eq!(updated.name, "claude");
+		assert!(updated.shadows.is_empty());
+		GatewayModel::delete(&pool, &actor, &created.id).await?;
+		assert!(matches!(GatewayModel::find(&pool, &created.id).await, Err(GatewayModelError::NotFound)));
+
+		let events: Vec<String> = sqlx::query_scalar("SELECT event FROM audit_logs WHERE target_type = 'gateway_model' ORDER BY created_at, event")
+			.fetch_all(&pool)
+			.await?;
+		assert_eq!(events, ["gateway_model_created", "gateway_model_updated", "gateway_model_deleted"]);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_name_resolves_before_a_provider_model_and_only_to_usable_targets(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Gateway Model Team", false).await?;
+		let (_, first) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let (_, second) = create_provider_model(&pool, "Bedrock", "claude-sonnet-5").await?;
+		sqlx::query("INSERT INTO team_model_access (team_id, model_id) VALUES ($1, $2)")
+			.bind(team_id)
+			.bind(second)
+			.execute(&pool)
+			.await?;
+		let mut saved = request("anthropic/claude-sonnet-5", &[first, second]);
+		saved.targets[1].priority = 1;
+		saved.aliases = vec!["claude-latest".to_owned()];
+		let gateway_model = GatewayModel::create(&pool, &user_id, saved).await?;
+		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:read", "inference:write"])).await?;
+		let context = GatewayCredential::authenticate(&pool, &token).await?;
+
+		for requested in ["anthropic/claude-sonnet-5", "Claude-Latest"] {
+			let inference = GatewayProviderModel::resolve_inference(&pool, &context, requested).await?;
+			assert_eq!(inference.model_id, second, "the first target is not granted to the team, so it is skipped");
+			assert_eq!(inference.public_model_id, "anthropic/claude-sonnet-5");
+			assert_eq!(inference.gateway.as_ref().map(|choice| choice.id), Some(gateway_model.id));
+		}
+
+		let listed: Vec<String> = GatewayProviderModel::list_for_context(&pool, &context)
+			.await?
+			.into_iter()
+			.map(|model| model.id)
+			.collect();
+		assert_eq!(listed, ["bedrock/claude-sonnet-5", "anthropic/claude-sonnet-5", "claude-latest"]);
+
+		sqlx::query("DELETE FROM team_model_access WHERE team_id = $1").bind(team_id).execute(&pool).await?;
+		let refused = GatewayProviderModel::resolve_inference(&pool, &context, "claude-latest").await;
+		assert!(matches!(refused, Err(GatewayModelAccessError::NotFound)));
+		assert!(GatewayProviderModel::list_for_context(&pool, &context).await?.is_empty());
+
+		sqlx::query("UPDATE gateway_models SET enabled = false").execute(&pool).await?;
+		assert!(matches!(
+			GatewayProviderModel::resolve_inference(&pool, &context, "claude-latest").await,
+			Err(GatewayModelAccessError::NotFound)
+		));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn the_developer_list_shows_a_gateway_model_row_over_its_targets(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Developer Team", true).await?;
+		let (_, first) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let (_, second) = create_provider_model(&pool, "Bedrock", "claude-sonnet-5").await?;
+		let mut saved = request("anthropic/claude-sonnet-5", &[first, second]);
+		saved.aliases = vec!["claude-latest".to_owned()];
+		GatewayModel::create(&pool, &user_id, saved).await?;
+		let models = GatewayModelResponse::list_for_user(&pool, &user_id).await?;
+		let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+		assert_eq!(ids, ["bedrock/claude-sonnet-5", "anthropic/claude-sonnet-5"]);
+		let row = models.iter().find(|model| model.gateway.is_some()).expect("gateway model row");
+		let gateway = row.gateway.as_ref().expect("gateway details");
+		assert_eq!(gateway.aliases, ["claude-latest"]);
+		let targets: Vec<&str> = gateway.targets.iter().map(|target| target.id.as_str()).collect();
+		assert_eq!(targets, ["anthropic/claude-sonnet-5", "bedrock/claude-sonnet-5"]);
+		assert_eq!(row.team_ids, [team_id]);
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod fallback {
+	use crate::types::*;
+	use axum::http::{HeaderMap, HeaderValue};
+	use omniference::adapter::{AdapterError, UpstreamHints};
+	use omniference::types::{ChatRequestIR, ContentPart, Message, Role};
+	use uuid::Uuid;
+
+	fn provider_error(status: Option<u16>, code: &str) -> anyhow::Error {
+		AdapterError::Provider {
+			code: code.to_owned(),
+			message: String::new(),
+			http_status: status,
+			error_type: None,
+			param: None,
+			hints: Box::new(UpstreamHints::default()),
+		}
+		.into()
+	}
+
+	#[test]
+	fn client_errors_stop_and_upstream_failures_retry() {
+		for status in [400, 413, 422] {
+			assert_eq!(status_action(Some(status), ""), FailureAction::Stop, "{status}");
+		}
+		for status in [401, 403] {
+			assert_eq!(status_action(Some(status), ""), FailureAction::Exclude, "{status}");
+		}
+		assert_eq!(status_action(None, "authentication_error"), FailureAction::Exclude);
+		for status in [404, 408, 429, 500, 502, 503] {
+			assert_eq!(status_action(Some(status), ""), FailureAction::Retry, "{status}");
+		}
+		assert_eq!(status_action(None, "context_length_exceeded"), FailureAction::Stop);
+		assert_eq!(status_action(None, "429"), FailureAction::Retry);
+		assert_eq!(status_action(None, "stream_error"), FailureAction::Retry);
+	}
+
+	#[test]
+	fn adapter_errors_map_to_the_same_actions() {
+		assert_eq!(error_action(&provider_error(Some(400), "")), FailureAction::Stop);
+		assert_eq!(error_action(&provider_error(Some(503), "")), FailureAction::Retry);
+		assert_eq!(error_action(&AdapterError::Invalid("n".to_owned()).into()), FailureAction::Stop);
+		assert_eq!(error_action(&AdapterError::Timeout.into()), FailureAction::Retry);
+		let forbidden = AdapterError::Forbidden {
+			code: "provider_not_allowed".to_owned(),
+			message: String::new(),
+		};
+		assert_eq!(error_action(&forbidden.into()), FailureAction::Skip);
+	}
+
+	#[test]
+	fn the_pinned_target_goes_first_and_cooling_targets_last() {
+		let (a, b, c) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+		assert_eq!(attempt_order(&[a, b, c], None, |_| false), [a, b, c]);
+		assert_eq!(attempt_order(&[a, b, c], Some(c), |_| false), [c, a, b]);
+		assert_eq!(attempt_order(&[a, b, c], Some(Uuid::new_v4()), |_| false), [a, b, c]);
+		assert_eq!(attempt_order(&[a, b, c], Some(c), |id| *id == c || *id == a), [b, c, a]);
+	}
+
+	fn message(role: Role, text: &str) -> Message {
+		Message {
+			role,
+			parts: vec![ContentPart::Text(text.to_owned())],
+			name: None,
+		}
+	}
+
+	fn conversation(messages: Vec<Message>) -> ChatRequestIR {
+		ChatRequestIR { messages, ..Default::default() }
+	}
+
+	#[test]
+	fn later_turns_of_a_conversation_share_its_pin_key() {
+		let first = conversation(vec![message(Role::System, "be brief"), message(Role::User, "hello")]);
+		let later = conversation(vec![
+			message(Role::System, "be brief"),
+			message(Role::User, "hello"),
+			message(Role::Assistant, "hi"),
+			message(Role::User, "more"),
+		]);
+		let other = conversation(vec![message(Role::System, "be brief"), message(Role::User, "bye")]);
+		assert!(pin_key(&first).is_some());
+		assert_eq!(pin_key(&first), pin_key(&later));
+		assert_ne!(pin_key(&first), pin_key(&other));
+		assert_eq!(pin_key(&conversation(Vec::new())), None);
+
+		let mut cached = first.clone();
+		cached.cache_key = Some("thread-1".to_owned());
+		let mut cached_other = other.clone();
+		cached_other.cache_key = Some("thread-1".to_owned());
+		assert_eq!(pin_key(&cached), pin_key(&cached_other));
+		assert_ne!(pin_key(&cached), pin_key(&first));
+	}
+
+	#[test]
+	fn a_session_header_names_the_conversation() {
+		let mut headers = HeaderMap::new();
+		assert_eq!(session_hash(&headers), None);
+		headers.insert("x-claude-code-session-id", HeaderValue::from_static("abc"));
+		let hash = session_hash(&headers).expect("session hash");
+		let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+		let mut first = conversation(vec![message(Role::User, "hello")]);
+		first.metadata.insert(GATEWAY_SESSION_METADATA_KEY.to_owned(), hex.clone());
+		let mut other = conversation(vec![message(Role::User, "bye")]);
+		other.metadata.insert(GATEWAY_SESSION_METADATA_KEY.to_owned(), hex);
+		assert_eq!(pin_key(&first), Some(hash));
+		assert_eq!(pin_key(&first), pin_key(&other));
+		headers.insert("x-session-id", HeaderValue::from_static(" "));
+		assert_eq!(session_hash(&headers), Some(hash), "an empty header is passed over");
+	}
+}
+
+#[cfg(test)]
+mod routing {
+	use super::validation::request;
+	use crate::tests::gateway::support::*;
+	use crate::types::*;
+	use async_trait::async_trait;
+	use futures_util::StreamExt;
+	use omniference::adapter::{AdapterError, UpstreamHints};
+	use omniference::middleware::{ChatStream, Middleware, RequestHandler};
+	use omniference::stream::StreamEvent;
+	use omniference::types::{ChatRequestIR, ContentPart, Message, Role};
+	use serde_json::json;
+	use sqlx::PgPool;
+	use std::collections::HashMap;
+	use std::sync::mpsc;
+	use tokio_util::sync::CancellationToken;
+	use uuid::Uuid;
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn pins_expire_after_an_hour(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Pin Team", true).await?;
+		let (key_id, _) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
+		let (_, first) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let (_, second) = create_provider_model(&pool, "Bedrock", "claude-sonnet-5").await?;
+		let gateway = GatewayModel::create(&pool, &user_id, request("claude", &[first, second])).await?;
+		let key = [7_u8; 32];
+		assert_eq!(GatewayRoutePin::find(&pool, &key_id, &gateway.id, &key).await?, None);
+		GatewayRoutePin::renew(&pool, &key_id, &gateway.id, &key, &first).await?;
+		GatewayRoutePin::renew(&pool, &key_id, &gateway.id, &key, &second).await?;
+		assert_eq!(GatewayRoutePin::find(&pool, &key_id, &gateway.id, &key).await?, Some(second));
+		assert_eq!(GatewayRoutePin::prune(&pool).await?, 0);
+		sqlx::query("UPDATE gateway_route_pins SET last_used_at = NOW() - INTERVAL '2 hours'")
+			.execute(&pool)
+			.await?;
+		assert_eq!(GatewayRoutePin::find(&pool, &key_id, &gateway.id, &key).await?, None);
+		assert_eq!(GatewayRoutePin::prune(&pool).await?, 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn admission_moves_to_the_next_usable_target(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Fallback Team", true).await?;
+		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:read", "inference:write"])).await?;
+		let (_, first) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let (_, second) = create_provider_model(&pool, "Bedrock", "claude-sonnet-5").await?;
+		let (_, third) = create_provider_model(&pool, "Vertex", "claude-sonnet-5").await?;
+		let mut saved = request("claude", &[first, second, third]);
+		saved.retries = 2;
+		saved.targets[1].priority = 1;
+		saved.targets[2].priority = 2;
+		let gateway = GatewayModel::create(&pool, &user_id, saved).await?;
+		sqlx::query("UPDATE models SET is_enabled = false WHERE id = $1").bind(second).execute(&pool).await?;
+		let context = GatewayCredential::authenticate(&pool, &token).await?;
+
+		let mut inference = GatewayProviderModel::resolve_inference(&pool, &context, "claude").await?;
+		assert_eq!(inference.model_id, first);
+		let choice = inference.gateway.as_ref().expect("gateway model choice");
+		assert_eq!((choice.id, choice.retries), (gateway.id, 2));
+		assert!(GatewayProviderModel::next_gateway_target(&pool, &context, &mut inference).await?);
+		assert_eq!(inference.model_id, third, "the disabled target is passed over");
+		assert!(!GatewayProviderModel::next_gateway_target(&pool, &context, &mut inference).await?);
+		assert_eq!(inference.model_id, third);
+		Ok(())
+	}
+
+	/// Fails every attempt on the models in `failing` with `status`, answers the others, and reports each attempt.
+	struct ScriptedHandler {
+		failing: HashMap<Uuid, u16>,
+		attempts: mpsc::Sender<Uuid>,
+	}
+
+	#[async_trait]
+	impl RequestHandler for ScriptedHandler {
+		async fn handle(&self, request: ChatRequestIR, _cancel: CancellationToken) -> anyhow::Result<ChatStream> {
+			let model_id: Uuid = request.metadata.get("oxide_model_id").ok_or_else(|| anyhow::anyhow!("no model"))?.parse()?;
+			self.attempts.send(model_id)?;
+			if let Some(status) = self.failing.get(&model_id) {
+				return Err(AdapterError::Provider {
+					code: String::new(),
+					message: String::new(),
+					http_status: Some(*status),
+					error_type: None,
+					param: None,
+					hints: Box::new(UpstreamHints::default()),
+				}
+				.into());
+			}
+			Ok(Box::new(futures_util::stream::iter([
+				StreamEvent::TextDelta { content: "ok".to_owned() },
+				StreamEvent::Done,
+			])))
+		}
+	}
+
+	struct Setup {
+		key_id: Uuid,
+		token: String,
+		name: String,
+		gateway_id: Uuid,
+		targets: [Uuid; 3],
+	}
+
+	async fn setup(pool: &PgPool) -> TestResult<Setup> {
+		let user_id = create_user(pool).await?;
+		let team_id = create_team(pool, user_id, "Middleware Team", true).await?;
+		let (key_id, token) = create_key(pool, user_id, team_id, json!(["inference:write"])).await?;
+		let suffix = Uuid::new_v4().simple().to_string();
+		let mut targets = [Uuid::nil(); 3];
+		for (index, provider) in ["Anthropic", "Bedrock", "Vertex"].into_iter().enumerate() {
+			targets[index] = create_provider_model(pool, &format!("{provider}{suffix}"), "claude-sonnet-5").await?.1;
+		}
+		let name = format!("claude-{suffix}");
+		let gateway = GatewayModel::create(pool, &user_id, request(&name, &targets)).await?;
+		let _ = crate::ai::OF_ENGINE.set(arc_swap::ArcSwap::from_pointee(omniference::OmniferenceEngine::new()));
+		Ok(Setup {
+			key_id,
+			token,
+			name,
+			gateway_id: gateway.id,
+			targets,
+		})
+	}
+
+	fn gateway_request(setup: &Setup, retries: u32) -> ChatRequestIR {
+		let metadata = [
+			("oxide_model_id", setup.targets[0].to_string()),
+			("oxide_api_key_id", setup.key_id.to_string()),
+			(GATEWAY_MODEL_METADATA_KEY, setup.gateway_id.to_string()),
+			(GATEWAY_FALLBACKS_METADATA_KEY, format!("{},{}", setup.targets[1], setup.targets[2])),
+			(GATEWAY_RETRIES_METADATA_KEY, retries.to_string()),
+			(GATEWAY_ESTIMATE_METADATA_KEY, "10,10".to_owned()),
+		];
+		ChatRequestIR {
+			messages: vec![Message {
+				role: Role::User,
+				parts: vec![ContentPart::Text("hello".to_owned())],
+				name: None,
+			}],
+			metadata: metadata.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),
+			..Default::default()
+		}
+	}
+
+	async fn run(pool: &PgPool, request: ChatRequestIR, failing: HashMap<Uuid, u16>) -> (anyhow::Result<Vec<StreamEvent>>, Vec<Uuid>, Option<ServedTarget>) {
+		let middleware = GatewayFallbackMiddleware::new(job_state(pool.clone()));
+		let (sender, receiver) = mpsc::channel();
+		let handler = ScriptedHandler { failing, attempts: sender };
+		let (result, served) = with_served_target(async {
+			let stream = middleware.handle(request, CancellationToken::new(), &handler).await?;
+			Ok::<_, anyhow::Error>(stream.collect::<Vec<_>>().await)
+		})
+		.await;
+		(result, receiver.try_iter().collect(), served)
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_failing_target_falls_back_and_the_conversation_stays_on_the_answering_one(pool: PgPool) -> TestResult {
+		let setup = setup(&pool).await?;
+		let [first, second, third] = setup.targets;
+		let (result, attempts, served) = run(&pool, gateway_request(&setup, 0), HashMap::from([(first, 503)])).await;
+		assert_eq!(result?.len(), 2);
+		assert_eq!(attempts, [first, second]);
+		let served = served.expect("served target");
+		assert_eq!(served.model_id, second);
+		assert!(served.provider_name.starts_with("Bedrock"));
+		assert!(cooling_down(&first));
+
+		let (result, attempts, served) = run(&pool, gateway_request(&setup, 0), HashMap::new()).await;
+		result?;
+		assert_eq!(attempts, [second], "the pinned target answers the next turn");
+		assert_eq!(served.map(|served| served.model_id), Some(second));
+
+		let (result, attempts, _) = run(&pool, gateway_request(&setup, 0), HashMap::from([(second, 400)])).await;
+		assert!(result.is_err(), "a refused request is not sent elsewhere");
+		assert_eq!(attempts, [second]);
+		assert!(!cooling_down(&second));
+
+		let all_down = HashMap::from([(first, 500), (second, 401), (third, 500)]);
+		let (result, attempts, _) = run(&pool, gateway_request(&setup, 1), all_down).await;
+		assert!(result.is_err());
+		assert_eq!(attempts.len(), 5, "every target is tried once per round, a refused key only once");
+		assert_eq!(attempts.iter().filter(|id| **id == second).count(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn non_chat_requests_fall_back_too(pool: PgPool) -> TestResult {
+		use crate::routes::gateway::media::run_with_fallback;
+		use axum::extract::{Extension, State};
+		use axum::response::Response;
+		use omniference::skins::{SkinContext, SkinRequestMetadata};
+
+		let setup = setup(&pool).await?;
+		let [first, second, third] = setup.targets;
+		sqlx::query("UPDATE gateway_models SET retries = 1 WHERE id = $1").bind(setup.gateway_id).execute(&pool).await?;
+		sqlx::query("UPDATE gateway_model_targets SET priority = position WHERE gateway_model_id = $1")
+			.bind(setup.gateway_id)
+			.execute(&pool)
+			.await?;
+		let state = job_state(pool.clone());
+		let context = GatewayCredential::authenticate(&pool, &setup.token).await?;
+		let failing = HashMap::from([(first, 502_u16), (second, 401), (third, 503)]);
+		let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+		let handler = |_: State<SkinContext>, metadata: Option<Extension<SkinRequestMetadata>>, (): ()| {
+			let model_id: Uuid = metadata.and_then(|Extension(metadata)| metadata.0.get("oxide_model_id")?.parse().ok()).unwrap_or_default();
+			let _ = sender.send(model_id);
+			let status = failing.get(&model_id).copied().unwrap_or(200);
+			let mut response = Response::new(axum::body::Body::empty());
+			*response.status_mut() = axum::http::StatusCode::from_u16(status).unwrap_or_default();
+			std::future::ready(response)
+		};
+		let route = GatewayRoute::for_path("/openai/v1/embeddings");
+		let scope = GatewayRequestScope {
+			db: &pool,
+			context: &context,
+			log: RequestLogContext::start(),
+			usage_type: route.usage_type,
+			streaming: false,
+		};
+		let mut inference = GatewayProviderModel::resolve_inference(&pool, &context, &setup.name).await?;
+		inference.estimate = TokenEstimate::text(10, 0);
+		let admission = crate::utils::gateway_limits::admit(&state, &context, route, Ok(10)).await.map_err(|error| anyhow::anyhow!("{error:?}"))?;
+		let run = GatewayRun { scope, reservation_id: admission.reservation.id };
+		let admitted = AdmittedInference { inference, run, admission };
+		let response = run_with_fallback(&state, admitted, |_| std::future::ready(()), handler).await;
+		let attempts: Vec<Uuid> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
+		assert_eq!(attempts, [first, second, third, first, third], "a refused key is tried only once");
+		assert_eq!(response.status().as_u16(), 503, "the last failure is answered");
+		assert!(cooling_down(&first) && cooling_down(&second) && cooling_down(&third));
+		Ok(())
+	}
+}

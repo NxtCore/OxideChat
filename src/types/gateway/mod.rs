@@ -1,8 +1,8 @@
 mod admin;
-mod admission;
 mod admin_audit;
 mod admin_keys;
 mod admin_teams;
+mod admission;
 mod body;
 mod estimate;
 mod form;
@@ -13,9 +13,9 @@ mod policy;
 mod preset;
 mod repository;
 
-pub(crate) use body::ReservedBody;
 pub use admin::*;
 pub use admission::*;
+pub(crate) use body::ReservedBody;
 pub use estimate::{GatewayEstimate, MediaKind, image_tool_estimate, knowledge_estimate};
 pub use form::{GatewayForm, GatewayFormError};
 pub use keys::*;
@@ -23,15 +23,15 @@ pub use limiter::*;
 pub use policy::*;
 pub use preset::GatewayPreset;
 
-use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, RequestLogAbort, RequestLogContext, RequestLogOwner, RequestLogTrace};
+use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, RequestLogAbort, RequestLogContext, RequestLogOwner, RequestLogTrace, TokenEstimate};
 use axum::body::Body;
 use axum::http::HeaderValue;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
-use std::sync::Arc;
 use omniference::types::providers::OpenAIModel;
 use omniference::types::{DiscoveredModel, Modality, ModelCapabilities, ProviderKind as OmniProviderKind};
 use sqlx::types::Json;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Scope required to list models through the inference gateway.
@@ -69,7 +69,7 @@ pub struct GatewayModelsQuery {
 
 /// Enabled provider model exposed through the OpenAI-compatible gateway.
 #[derive(Debug, sqlx::FromRow)]
-pub struct GatewayModel {
+pub struct GatewayProviderModel {
 	pub provider_name: String,
 	pub model_id: String,
 	pub created_at: DateTime<Utc>,
@@ -90,8 +90,8 @@ pub fn public_model_id(provider_name: &str, model_id: &str) -> String {
 	}
 }
 
-impl From<GatewayModel> for OpenAIModel {
-	fn from(model: GatewayModel) -> Self {
+impl From<GatewayProviderModel> for OpenAIModel {
+	fn from(model: GatewayProviderModel) -> Self {
 		let model_type = model_type(&model.capabilities.0, &model.output_modalities.0);
 		Self {
 			id: public_model_id(&model.provider_name, &model.model_id),
@@ -213,6 +213,10 @@ pub struct GatewayInference {
 	pub context_length: Option<u32>,
 	pub budget: BudgetAdmission,
 	pub preset: Option<GatewayPreset>,
+	/// The gateway model the client asked for; `public_model_id` is then its name and the rest its chosen target.
+	pub gateway: Option<crate::types::GatewayModelChoice>,
+	/// The admitted request's token estimate, which fallback attempts reserve again for their own model.
+	pub estimate: TokenEstimate,
 }
 
 impl GatewayInference {
@@ -222,6 +226,22 @@ impl GatewayInference {
 		self.budget.reservation.as_ref().map(|reservation| reservation.id)
 	}
 
+	/// Names the gateway model target that answered instead of the admitted one, for the response header and logs.
+	pub fn serve_from(&mut self, served: crate::types::ServedTarget) {
+		self.model_id = served.model_id;
+		self.provider_name = served.provider_name;
+		self.engine_model_id = served.engine_model_id;
+	}
+
+	/// Takes the model, provider and limits of `resolved`, another target of the same gateway model.
+	pub fn target(&mut self, resolved: GatewayInference) {
+		self.model_id = resolved.model_id;
+		self.engine_model_id = resolved.engine_model_id;
+		self.provider_name = resolved.provider_name;
+		self.max_output_tokens = resolved.max_output_tokens;
+		self.context_length = resolved.context_length;
+	}
+
 	#[must_use]
 	/// Adds the budget warning header and ties the budget reservation to the response body.
 	///
@@ -229,6 +249,9 @@ impl GatewayInference {
 	pub fn finish(self, mut response: Response, scope: &GatewayRequestScope<'_>) -> Response {
 		if self.budget.warn {
 			response.headers_mut().insert(BUDGET_WARNING_HEADER, HeaderValue::from_static("exceeded"));
+		}
+		if let Ok(served) = HeaderValue::from_str(&public_model_id(&self.provider_name, &self.engine_model_id)) {
+			response.headers_mut().insert(crate::types::SERVED_MODEL_HEADER, served);
 		}
 		let abort_log = response.status().is_success().then(|| RequestLogAbort::new(scope.db, &scope.inference_trace(&self)));
 		let (parts, body) = response.into_parts();
@@ -263,6 +286,7 @@ impl GatewayRequestScope<'_> {
 			provider,
 			streaming: self.streaming,
 			preset_id: None,
+			gateway_model_id: None,
 		}
 	}
 
@@ -271,6 +295,7 @@ impl GatewayRequestScope<'_> {
 	pub fn inference_trace<'b>(&self, inference: &'b GatewayInference) -> RequestLogTrace<'b> {
 		let mut trace = self.trace(&inference.public_model_id, Some(inference.model_id), Some(&inference.provider_name));
 		trace.preset_id = inference.preset.as_ref().map(|preset| preset.id);
+		trace.gateway_model_id = inference.gateway.as_ref().map(|gateway| gateway.id);
 		trace
 	}
 }

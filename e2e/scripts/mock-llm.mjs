@@ -338,6 +338,12 @@ const server = http.createServer(async (req, res) => {
 		}
 	}
 
+	// Lists the media models but fails every request, for gateway model fallback.
+	if (url.pathname.startsWith('/media-down/')) {
+		if (req.method === 'GET' && url.pathname === '/media-down/v1/models') return media(req, res, '/v1/models');
+		return sendJson(res, 503, {error: {message: 'mock: upstream down', type: 'server_error'}});
+	}
+
 	if (url.pathname.startsWith('/media/')) {
 		try {
 			return await media(req, res, url.pathname.slice('/media'.length));

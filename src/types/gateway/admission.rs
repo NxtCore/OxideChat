@@ -1,9 +1,10 @@
 use crate::i18n::I18n;
 use crate::types::guard::GuardEvent;
 use crate::types::{
-	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayAuthError, GatewayCredential, GatewayEstimate, GatewayInference, GatewayLimitError, GatewayModel, GatewayModelAccessError,
-	GatewayRequestScope, GatewayRoute, GatewayRun, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory,
-	RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
+	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayAuthError, GatewayCredential, GatewayEstimate, GatewayInference,
+	GatewayLimitError, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState, PRESET_METADATA_KEY,
+	PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure,
+	RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
 };
 use crate::utils::gateway_limits::{self, limit_error_response};
 use axum::extract::Request;
@@ -150,17 +151,31 @@ pub async fn admit_inference<'a>(
 	requested: &str,
 	estimate: impl FnOnce(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
-	let mut inference = match GatewayModel::resolve_inference(scope.db, scope.context, requested).await {
+	let mut inference = match GatewayProviderModel::resolve_inference(scope.db, scope.context, requested).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
 	if inference.preset.is_some() && !route.accepts_presets() {
 		return Err(Box::new(reject_model_access(&scope, None, GatewayModelAccessError::NotFound, requested).await));
 	}
+	while inference.gateway.is_some()
+		&& !crate::ai::knows_model(&inference.engine_model_id).await
+		&& GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference).await.unwrap_or(false)
+	{}
 	let estimate = estimate(&mut inference);
-	if let Err(error) = GatewayModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await {
-		return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await));
+	loop {
+		let Err(error) = GatewayProviderModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await else {
+			break;
+		};
+		let skipped = matches!(error, GatewayModelAccessError::BudgetExceeded)
+			&& GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference)
+				.await
+				.unwrap_or(false);
+		if !skipped {
+			return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await));
+		}
 	}
+	inference.estimate = estimate.tokens();
 	let admission = match gateway_limits::admit(state, scope.context, route, estimate.limiter_tokens()).await {
 		Ok(admission) => admission,
 		Err(error) => return Err(Box::new(reject_limited(&scope, &inference, error).await)),
@@ -182,7 +197,11 @@ pub(crate) async fn pre_auth_rate_limited(ip: String, prefix: Option<&str>) -> O
 	let window = crate::utils::rate_limit::RATE_LIMIT_WINDOW;
 	let ip_allowed = limiter.allow(&format!("gateway:ip:{ip}"), crate::utils::rate_limit::gateway_ip_limit(), window).await;
 	let key_allowed = match prefix {
-		Some(prefix) => limiter.has_room(&format!("gateway:key:{prefix}"), crate::utils::rate_limit::gateway_key_limit(), window).await,
+		Some(prefix) => {
+			limiter
+				.has_room(&format!("gateway:key:{prefix}"), crate::utils::rate_limit::gateway_key_limit(), window)
+				.await
+		}
 		None => true,
 	};
 	if ip_allowed && key_allowed {
@@ -230,6 +249,7 @@ pub(crate) async fn log_auth_rejection(state: &JobState, (log, route): (RequestL
 		provider: None,
 		streaming: false,
 		preset_id: None,
+		gateway_model_id: None,
 	};
 	let failure = RequestLogFailure {
 		category: RequestLogErrorCategory::Auth,
@@ -304,6 +324,9 @@ pub(crate) fn request_metadata(run: &GatewayRun<'_>, inference: &GatewayInferenc
 	if let Some(preset) = &inference.preset {
 		metadata.insert(PRESET_METADATA_KEY.to_string(), preset.id.to_string());
 	}
+	if let Some(gateway) = &inference.gateway {
+		metadata.extend(gateway_metadata(gateway, inference, scope.log.session));
+	}
 	metadata.insert("oxide_team_id".to_string(), scope.context.team_id.to_string());
 	metadata.insert("oxide_request_type".to_string(), scope.usage_type.to_string());
 	metadata.insert(REQUEST_ID_METADATA_KEY.to_string(), scope.log.request_id.to_string());
@@ -331,4 +354,28 @@ pub(crate) fn gateway_context_headers(context: &GatewayAuthContext) -> HeaderMap
 		headers.insert(TEAM_ID_HEADER, value);
 	}
 	headers
+}
+
+/// What [`crate::types::GatewayFallbackMiddleware`] reads to try a gateway model's other targets.
+fn gateway_metadata(gateway: &crate::types::GatewayModelChoice, inference: &GatewayInference, session: Option<[u8; 32]>) -> Vec<(String, String)> {
+	let fallbacks: Vec<String> = gateway.fallbacks.iter().map(Uuid::to_string).collect();
+	let mut metadata = vec![
+		(crate::types::GATEWAY_MODEL_METADATA_KEY.to_string(), gateway.id.to_string()),
+		(crate::types::GATEWAY_FALLBACKS_METADATA_KEY.to_string(), fallbacks.join(",")),
+		(crate::types::GATEWAY_RETRIES_METADATA_KEY.to_string(), gateway.retries.to_string()),
+		(
+			crate::types::GATEWAY_ESTIMATE_METADATA_KEY.to_string(),
+			format!("{},{}", inference.estimate.input, inference.estimate.output),
+		),
+	];
+	if let Some(timeout) = gateway.first_chunk_timeout_ms {
+		metadata.push((crate::types::GATEWAY_TIMEOUT_METADATA_KEY.to_string(), timeout.to_string()));
+	}
+	if let Some(session) = session {
+		metadata.push((
+			crate::types::GATEWAY_SESSION_METADATA_KEY.to_string(),
+			session.iter().map(|byte| format!("{byte:02x}")).collect(),
+		));
+	}
+	metadata
 }

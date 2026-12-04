@@ -145,7 +145,7 @@
 						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.time') }}</th>
 						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.request_id') }}</th>
 						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.model') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.provider') }}</th>
+						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.served_by') }}</th>
 						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.api_key') }}</th>
 						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.status') }}</th>
 						<th class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.latency') }}</th>
@@ -171,13 +171,19 @@
 							<span v-else class="text-muted-foreground">–</span>
 						</td>
 						<td class="max-w-[220px] px-4 py-3">
-							<p class="truncate font-mono text-foreground" :title="log.public_model_id">{{ log.public_model_id || '–' }}</p>
+							<p class="flex items-center gap-1.5 font-mono text-foreground" :title="log.public_model_id">
+								<span class="truncate">{{ log.public_model_id || '–' }}</span>
+								<span v-if="log.gateway_model_id" class="shrink-0 rounded bg-primary/10 px-1 font-sans text-xs text-primary" data-testid="log-gateway-model">{{ store.getTranslation('developer.models.gateway_badge') }}</span>
+							</p>
 							<p class="text-xs text-muted-foreground">
 								{{ log.request_type }}<template v-if="log.streaming"> · {{ store.getTranslation('developer.logs.streaming') }}</template>
 							</p>
 							<p v-if="log.routed_from_model_id" class="text-xs text-primary" data-testid="log-rerouted">{{ store.getTranslation('developer.logs.rerouted') }}</p>
 						</td>
-						<td class="max-w-[140px] truncate px-4 py-3 text-muted-foreground" :title="log.provider ?? ''">{{ log.provider || '–' }}</td>
+						<td class="max-w-[220px] px-4 py-3" data-testid="log-served-by">
+							<p v-if="log.served_model_id" class="truncate font-mono text-xs text-foreground" :title="log.served_model_id">{{ log.served_model_id }}</p>
+							<p class="truncate text-xs text-muted-foreground" :title="log.provider ?? ''">{{ log.provider || '–' }}</p>
+						</td>
 						<td class="max-w-[140px] truncate px-4 py-3 text-muted-foreground" :title="keyName(log.api_key_id)">{{ keyName(log.api_key_id) }}</td>
 						<td class="px-4 py-3">
 							<span

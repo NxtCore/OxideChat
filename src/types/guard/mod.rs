@@ -19,11 +19,12 @@ mod settings;
 mod testing;
 
 pub use classifier::Billing as GuardBilling;
+pub(crate) use classifier::budget_subject;
 pub use evaluate::*;
 pub use gateway::{GuardVerdict, evaluate_gateway};
-pub use middleware::GuardMiddleware;
-pub use reroute::ROUTED_FROM_METADATA_KEY;
+pub use middleware::{GuardMiddleware, subject_of};
 pub use requests::*;
+pub use reroute::ROUTED_FROM_METADATA_KEY;
 pub use responses::*;
 pub use rule::*;
 pub use settings::*;

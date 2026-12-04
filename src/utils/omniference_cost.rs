@@ -113,6 +113,7 @@ impl OxideCostSink {
 					.filter(|_| streaming)
 					.map(|duration| i32::try_from(duration.as_millis()).unwrap_or(i32::MAX)),
 				preset_id: metadata_uuid(record, PRESET_METADATA_KEY),
+				gateway_model_id: metadata_uuid(record, crate::types::GATEWAY_MODEL_METADATA_KEY),
 			},
 		)
 		.await?;

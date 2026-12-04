@@ -190,4 +190,50 @@ test.describe('OpenAI gateway: non-chat models', () => {
 			await api.delete(`/api/v1/admin/providers/${provider.id}`);
 		}
 	});
+
+	test('a gateway model of embedding targets falls back past a failing one', async ({page, api, seed}) => {
+		const down = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('MediaDown'), base_url: `${MOCK_LLM_URL}/media-down`, api_key: MOCK_LLM_KEY});
+		const up = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('MediaUp'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('media-fallback-key'));
+		const name = uniqueName('e2e-embed');
+		let gatewayModelId = '';
+		try {
+			const embedModel = async (provider: {id: string}) => {
+				expect((await api.post(`/api/v1/admin/providers/${provider.id}/sync`)).success).toBe(true);
+				const synced: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+				const model = synced.find(candidate => candidate.model_id.endsWith('/mock-embed'))!;
+				await api.patch(`/api/v1/admin/models/${model.id}`, {output_modalities: ['EMBEDDINGS']});
+				return model;
+			};
+			const [failing, answering] = [await embedModel(down), await embedModel(up)];
+			const gateway = await api.post('/api/v1/admin/gateway-models', {
+				name,
+				enabled: true,
+				retries: 0,
+				first_chunk_timeout_ms: null,
+				aliases: [],
+				targets: [
+					{model_id: failing.id, priority: 0, weight: 1},
+					{model_id: answering.id, priority: 1, weight: 1},
+				],
+			});
+			gatewayModelId = gateway.id;
+
+			const response = await page.request.post('/openai/v1/embeddings', {
+				headers: {authorization: `Bearer ${key.token}`},
+				failOnStatusCode: false,
+				data: {model: name, input: ['first']},
+			});
+			expect(response.status(), await response.text()).toBe(200);
+			expect(response.headers()['x-oxide-model']).toBe(answering.model_id);
+			const log = await waitForLog(api, key.id, response.headers()['x-request-id']);
+			expect(log.gateway_model_id).toBe(gatewayModelId);
+			expect(log.served_model_id).toBe(answering.model_id);
+		} finally {
+			if (gatewayModelId) await api.delete(`/api/v1/admin/gateway-models/${gatewayModelId}`);
+			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
+			await api.delete(`/api/v1/admin/providers/${down.id}`);
+			await api.delete(`/api/v1/admin/providers/${up.id}`);
+		}
+	});
 });
