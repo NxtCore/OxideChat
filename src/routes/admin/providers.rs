@@ -7,7 +7,7 @@ use crate::types::consts::{ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW};
 use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
 use crate::types::models::Model;
 use crate::types::providers::{
-	ChatProtocol, CreateProviderRequest, Provider, ProviderResponse, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
+	ChatProtocol, CreateProviderRequest, Provider, ProviderResponse, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest, valid_paths,
 };
 
 use crate::utils::encryption::{decrypt_api_key, encrypt_api_key};
@@ -54,12 +54,12 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		ErrorCode::InternalError
 	})?;
 	let base_url = req.base_url.trim_end_matches('/').to_string();
-	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid()) {
+	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid()) || !valid_paths(&req.paths) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
 	let protocols = ChatProtocol::normalized(req.protocols);
-	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols)
+	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols, &req.paths)
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	if req.reported_cost.is_some() {
@@ -93,6 +93,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		req.extra_headers.as_ref(),
 		req.is_enabled,
 		req.protocols.clone().map(ChatProtocol::normalized).as_deref(),
+		req.paths.as_ref(),
 	)
 	.await?
 	.ok_or(ErrorCode::NotFound)?;
@@ -149,7 +150,8 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 			extra_headers,
 			timeout: None,
 			reported_cost: None,
-			protocols: Vec::new(),
+			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
+			paths: provider.paths.0.clone(),
 		},
 		enabled: true,
 		catalog_provider_slug: provider.kind.catalog_slug(),
@@ -169,6 +171,9 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 /// Test a provider with inline configuration (doesn't require existing provider)
 pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<TestProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
+	if !valid_paths(&req.paths) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 
 	let extra_headers = parse_extra_headers(&req.extra_headers).map_err(|error| {
 		tracing::error!("Failed to read provider headers: {error}");
@@ -184,7 +189,8 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 			extra_headers,
 			timeout: None,
 			reported_cost: None,
-			protocols: Vec::new(),
+			protocols: req.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
+			paths: req.paths,
 		},
 		enabled: true,
 		catalog_provider_slug: req.kind.catalog_slug(),

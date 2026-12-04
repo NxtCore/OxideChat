@@ -139,9 +139,13 @@ test.describe('OpenAI gateway: non-chat models', () => {
 	});
 
 	test('a System One provider answers /systemone and /decisions, billed and logged', async ({page, t, api, seed}) => {
-		const provider = await api.post('/api/v1/admin/providers', {kind: 'SYSTEM_ONE', name: uniqueName('SystemOne'), base_url: `${MOCK_LLM_URL}/systemone`, api_key: MOCK_LLM_KEY});
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('SystemOne'), base_url: `${MOCK_LLM_URL}/systemone`, api_key: MOCK_LLM_KEY, protocols: ['systemone']});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('systemone-key'));
 		try {
+			const saved = await api.post(`/api/v1/admin/providers/${provider.id}/test`);
+			expect(saved.models_found, JSON.stringify(saved)).toBeGreaterThan(0);
+			const inline = await api.post('/api/v1/admin/providers/test', {kind: 'OPENAI_COMPAT', base_url: `${MOCK_LLM_URL}/systemone`, api_key: MOCK_LLM_KEY, protocols: ['systemone']});
+			expect(inline.models_found, JSON.stringify(inline)).toBeGreaterThan(0);
 			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
 			expect(sync.success, JSON.stringify(sync)).toBe(true);
 			const synced: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);

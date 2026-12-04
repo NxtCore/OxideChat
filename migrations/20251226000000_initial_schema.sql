@@ -149,8 +149,7 @@ DO $$ BEGIN
         'GOOGLE',
         'CUSTOM',
         'CORTECS',
-        'MISTRAL',
-        'SYSTEM_ONE'
+        'MISTRAL'
     );
 EXCEPTION
     WHEN duplicate_object THEN null;
@@ -166,7 +165,8 @@ CREATE TABLE IF NOT EXISTS providers (
     extra_headers JSONB DEFAULT '{}',
     is_enabled BOOLEAN DEFAULT true,
     reported_cost JSONB,  -- how the provider reports request cost (unit, currency, credit value, field); NULL = token pricing
-    protocols JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(protocols) = 'array'),  -- chat protocols served natively besides the kind's own (chat, responses, messages)
+    protocols JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(protocols) = 'array'),  -- protocols served natively besides the kind's own (chat, responses, messages, decisions, systemone)
+    paths JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(paths) = 'object'),  -- custom path per usual path, e.g. {"/v1/responses": "/openai/v1/responses"}
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(owner_id, name),
@@ -1511,9 +1511,12 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.reported_cost', 'Gemeldete Kosten'),
     ('de', 'settings.providers.reported_cost_hint', 'Die Kosten aus den Antworten dieses Anbieters statt der Tokenpreise verwenden.'),
     ('de', 'settings.providers.protocols', 'Native Endpunkte'),
-    ('de', 'settings.providers.protocols_hint', 'Gateway-Anfragen in diesen Protokollen gehen unverändert an den Anbieter. Alle anderen werden in das eigene Protokoll des Anbieters umgewandelt.'),
+    ('de', 'settings.providers.protocols_hint', 'Chat-Anfragen in diesen Protokollen gehen unverändert an den Anbieter, alle anderen werden in sein eigenes Protokoll umgewandelt. Decision-Anfragen gehen nur an Anbieter, die hier ein Decision-Protokoll anbieten.'),
     ('de', 'settings.providers.protocols_own', 'eigenes Protokoll'),
     ('de', 'settings.providers.protocols_none', 'Nur die eigene API des Anbieters'),
+    ('de', 'settings.providers.paths', 'Eigene Pfade'),
+    ('de', 'settings.providers.paths_hint', 'Trage einen Pfad nur dort ein, wo der Anbieter den Endpunkt nicht unter dem angezeigten Pfad bereitstellt.'),
+    ('de', 'settings.providers.paths_models', 'Modellliste'),
     ('de', 'settings.providers.reported_cost_off', 'Aus (Tokenpreise verwenden)'),
     ('de', 'settings.providers.reported_cost_usd', 'US-Dollar'),
     ('de', 'settings.providers.reported_cost_currency', 'Andere Währung'),
@@ -2043,7 +2046,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.openrouter_description', 'Greift auf eine Vielzahl von Modellen über OpenRouter zu'),
     ('de', 'settings.providers.cortecs_description', 'Europäische Inferenz für offene Modelle über Cortecs'),
     ('de', 'settings.providers.mistral_description', 'Greift auf Mistral Large, Codestral und andere Mistral-Modelle zu'),
-    ('de', 'settings.providers.systemone_description', 'Decision-Modelle wie Jev über einen System-One-Server (TypeSafe oder selbst gehostet)'),
     ('de', 'settings.providers.save_error', 'Fehler beim Speichern der Anbieterkonfiguration'),
     ('de', 'settings.providers.save_success', 'Anbieterkonfiguration erfolgreich gespeichert'),
     ('de', 'settings.providers.syncing_provider', 'Synchronisiere Modelle'),
@@ -2442,9 +2444,12 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.reported_cost', 'Reported cost'),
     ('en', 'settings.providers.reported_cost_hint', 'Use the cost this provider puts in its responses instead of token prices.'),
     ('en', 'settings.providers.protocols', 'Native endpoints'),
-    ('en', 'settings.providers.protocols_hint', 'Gateway requests in these protocols go to the provider unchanged. All others are converted to the provider''s own protocol.'),
+    ('en', 'settings.providers.protocols_hint', 'Chat requests in these protocols go to the provider unchanged, all others are converted to its own protocol. Decision requests only go to providers that serve a decision protocol here.'),
     ('en', 'settings.providers.protocols_own', 'own protocol'),
     ('en', 'settings.providers.protocols_none', 'Only the provider''s own API'),
+    ('en', 'settings.providers.paths', 'Custom paths'),
+    ('en', 'settings.providers.paths_hint', 'Fill in a path only where the provider serves the endpoint somewhere other than the path shown.'),
+    ('en', 'settings.providers.paths_models', 'Model list'),
     ('en', 'settings.providers.reported_cost_off', 'Off (use token prices)'),
     ('en', 'settings.providers.reported_cost_usd', 'US dollars'),
     ('en', 'settings.providers.reported_cost_currency', 'Another currency'),
@@ -2974,7 +2979,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.openrouter_description', 'Access a wide variety of models through OpenRouter'),
     ('en', 'settings.providers.cortecs_description', 'European inference for open models through Cortecs'),
     ('en', 'settings.providers.mistral_description', 'Access Mistral Large, Codestral and other Mistral models'),
-    ('en', 'settings.providers.systemone_description', 'Decision models such as Jev from a System One server (TypeSafe or self-hosted)'),
     ('en', 'settings.providers.save_error', 'Failed to save provider configuration'),
     ('en', 'settings.providers.save_success', 'Provider configuration saved successfully'),
     ('en', 'settings.providers.syncing_provider', 'Syncing models'),
@@ -3610,6 +3614,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.protocol.chat', 'Chat Completions'),
     ('en', 'developer.protocol.responses', 'Responses'),
     ('en', 'developer.protocol.messages', 'Anthropic Messages'),
+    ('en', 'developer.protocol.decisions', 'OpenAI Decisions'),
+    ('en', 'developer.protocol.systemone', 'System One'),
     ('en', 'developer.models.filter_reasoning', 'Reasoning'),
     ('en', 'developer.models.filter_vision', 'Vision'),
     ('en', 'developer.models.filter_image', 'Image output'),
@@ -3690,6 +3696,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.protocol.chat', 'Chat Completions'),
     ('de', 'developer.protocol.responses', 'Responses'),
     ('de', 'developer.protocol.messages', 'Anthropic Messages'),
+    ('de', 'developer.protocol.decisions', 'OpenAI Decisions'),
+    ('de', 'developer.protocol.systemone', 'System One'),
     ('de', 'developer.models.filter_reasoning', 'Reasoning'),
     ('de', 'developer.models.filter_vision', 'Bildeingabe'),
     ('de', 'developer.models.filter_image', 'Bildausgabe'),

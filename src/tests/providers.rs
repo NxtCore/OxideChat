@@ -98,6 +98,25 @@ mod storage {
 }
 
 #[cfg(test)]
+mod custom_paths {
+	use crate::types::providers::{ProviderPaths, valid_paths};
+
+	fn paths(usual: &str, custom: &str) -> ProviderPaths {
+		ProviderPaths::from([(usual.to_string(), custom.to_string())])
+	}
+
+	#[test]
+	fn only_plain_paths_are_accepted() {
+		assert!(valid_paths(&ProviderPaths::new()));
+		assert!(valid_paths(&paths("/v1/responses", "/openai/v1/responses")));
+		assert!(!valid_paths(&paths("/v1/responses", "https://evil.example/v1/responses")));
+		assert!(!valid_paths(&paths("/v1/responses", "/v1/responses?key=1")));
+		assert!(!valid_paths(&paths("/v1/responses", "/v1/res ponses")));
+		assert!(!valid_paths(&paths("v1/responses", "/openai/v1/responses")));
+	}
+}
+
+#[cfg(test)]
 mod secret_redirect {
 	use crate::types::providers::{Provider, ProviderKind};
 	use serde_json::json;
@@ -116,6 +135,7 @@ mod secret_redirect {
 			is_enabled: true,
 			reported_cost: None,
 			protocols: Json(Vec::new()),
+			paths: Json(Default::default()),
 			created_at: chrono::Utc::now(),
 			updated_at: chrono::Utc::now(),
 		}
