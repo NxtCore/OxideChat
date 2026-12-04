@@ -181,7 +181,7 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 			extra_headers,
 			timeout: None,
 			reported_cost: None,
-			protocols: Vec::new(),
+			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: provider.paths.0.clone(),
 		},
 		enabled: true,
@@ -202,6 +202,9 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 /// Test a provider with inline configuration (doesn't require existing provider)
 pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<TestProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
+	if !valid_paths(&req.paths) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 
 	let extra_headers = parse_extra_headers(&req.extra_headers).map_err(|error| {
 		tracing::error!("Failed to read provider headers: {error}");
@@ -217,7 +220,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 			extra_headers,
 			timeout: None,
 			reported_cost: None,
-			protocols: Vec::new(),
+			protocols: req.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: req.paths,
 		},
 		enabled: true,

@@ -24,7 +24,7 @@ export const KIND_DECISION_PROTOCOL: Record<string, ChatProtocol | null> = {
 	ANTHROPIC: null,
 	GOOGLE: null,
 	CUSTOM: null,
-	CORTECS: 'decisions',
+	CORTECS: null,
 	MISTRAL: null,
 };
 

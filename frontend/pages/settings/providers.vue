@@ -944,6 +944,7 @@ async function testConnection() {
 						kind: selectedProviderKind.value,
 						base_url: configForm.baseUrl || selectedProvider.value.defaultBaseUrl || '',
 						api_key: configForm.apiKey,
+						protocols: configForm.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
 						paths: customPaths(),
 					});
 		if (result.success) {

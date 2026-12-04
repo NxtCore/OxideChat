@@ -134,6 +134,8 @@ pub struct TestProviderRequest {
 	#[serde(default)]
 	pub extra_headers: Value,
 	#[serde(default)]
+	pub protocols: Vec<ChatProtocol>,
+	#[serde(default)]
 	pub paths: ProviderPaths,
 }
 
