@@ -6,7 +6,7 @@
 //! - Supports reloading configuration at runtime
 
 use crate::i18n::Language;
-use crate::types::{AttachmentSettings, GuardSettings, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest};
+use crate::types::{AttachmentSettings, GuardSettings, StorageSettings, ProviderRoutingSettings, Registration, SubagentSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest};
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
 use std::sync::{Arc, OnceLock};
@@ -37,6 +37,8 @@ pub struct ConfigValues {
 	pub instance_icon_id: Option<Uuid>,
 	/// Generated chat titles; off by default.
 	pub title_generation: TitleGeneration,
+	/// Subagent limits and default model.
+	pub subagents: SubagentSettings,
 	/// Local sign-up with email and password.
 	pub registration: Registration,
 	/// The storage quota for users' files; unlimited by default.
@@ -57,6 +59,7 @@ impl Default for ConfigValues {
 			instance_name: None,
 			instance_icon_id: None,
 			title_generation: TitleGeneration::default(),
+			subagents: SubagentSettings::default(),
 			registration: Registration::default(),
 			storage: StorageSettings::default(),
 			attachments: AttachmentSettings::default(),
@@ -72,7 +75,6 @@ pub struct Config {
 	values: ArcSwap<ConfigValues>,
 }
 
-// Manual Debug impl since RwLock doesn't derive Debug nicely
 impl std::fmt::Debug for Config {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Config").finish()
@@ -160,6 +162,12 @@ impl Config {
 		self.values.load().title_generation
 	}
 
+	/// Get the subagent limits and default model.
+	#[must_use]
+	pub fn subagents(&self) -> SubagentSettings {
+		self.values.load().subagents
+	}
+
 	/// Get the local registration setting.
 	#[must_use]
 	pub fn registration(&self) -> Registration {
@@ -202,6 +210,9 @@ impl Config {
 		Self::store_settings(&mut tx, req).await?;
 		Self::store_title_generation(&mut tx, req.title_generation.as_ref()).await?;
 		Self::store_registration(&mut tx, req.registration).await?;
+		if let Some(subagents) = req.subagents {
+			Self::store_subagents(&mut tx, subagents).await?;
+		}
 		if let Some(storage) = req.storage {
 			Self::set_or_clear(&mut tx, "storage_quota_mb", Some(&storage.quota_mb.map(|mb| mb.to_string()))).await?;
 		}
@@ -251,6 +262,13 @@ impl Config {
 		};
 		Self::upsert_config(&mut **tx, "title_generation_enabled", if title.enabled { "true" } else { "false" }).await?;
 		Self::set_or_clear(tx, "title_model_id", Some(&title.model_id.map(|id| id.to_string()))).await
+	}
+
+	async fn store_subagents(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, subagents: SubagentSettings) -> Result<(), sqlx::Error> {
+		Self::upsert_config(&mut **tx, "subagents_max_concurrent", &subagents.max_concurrent.to_string()).await?;
+		Self::upsert_config(&mut **tx, "subagents_max_per_turn", &subagents.max_per_turn.to_string()).await?;
+		Self::upsert_config(&mut **tx, "subagents_generate_titles", if subagents.generate_titles { "true" } else { "false" }).await?;
+		Self::set_or_clear(tx, "subagents_default_model_id", Some(&subagents.default_model_id.map(|id| id.to_string()))).await
 	}
 
 	async fn set_or_clear(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, key: &str, value: Option<&Option<String>>) -> Result<(), sqlx::Error> {
@@ -306,8 +324,12 @@ impl Config {
 				"attachments_native_pdf" => values.attachments.native_pdf = row.value == "true",
 				"storage_quota_mb" => values.storage.quota_mb = row.value.parse().ok(),
 				"guard_event_retention_days" => values.guard.retention_days = row.value.parse().unwrap_or(values.guard.retention_days),
+				"subagents_max_concurrent" => values.subagents.max_concurrent = row.value.parse().unwrap_or(values.subagents.max_concurrent),
+				"subagents_max_per_turn" => values.subagents.max_per_turn = row.value.parse().unwrap_or(values.subagents.max_per_turn),
+				"subagents_generate_titles" => values.subagents.generate_titles = row.value == "true",
+				"subagents_default_model_id" => values.subagents.default_model_id = Uuid::parse_str(&row.value).ok(),
 				"title_model_id" => values.title_generation.model_id = Uuid::parse_str(&row.value).ok(),
-				_ => {} // Ignore unknown config keys for forward compatibility
+				_ => {}
 			}
 		}
 

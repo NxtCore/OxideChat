@@ -28,6 +28,9 @@ pub struct CreateToolRequest {
 	pub is_enabled: bool,
 	#[serde(default)]
 	pub system_prompt: Option<String>,
+	/// False for builtins the admin test cannot run.
+	#[serde(default = "default_true")]
+	pub can_test: bool,
 }
 
 pub(super) fn default_true() -> bool {

@@ -101,8 +101,8 @@
 
 			<div v-if="testResult" class="border-t border-border pt-4 space-y-2">
 				<div class="flex items-center gap-2">
-					<component :is="testResult.success ? CheckCircle : XCircle" class="h-4 w-4" :class="testResult.success ? 'text-green-500' : 'text-destructive'" />
-					<span class="text-sm font-medium" :class="testResult.success ? 'text-green-500' : 'text-destructive'">
+					<component :is="testResult.success ? CheckCircle : XCircle" class="h-4 w-4" :class="testResult.success ? 'text-success' : 'text-destructive'" />
+					<span class="text-sm font-medium" :class="testResult.success ? 'text-success' : 'text-destructive'">
 						{{ testResult.success ? store.getTranslation('settings.tool_test.success') : store.getTranslation('settings.tool_test.failed') }}
 					</span>
 					<span class="text-xs text-muted-foreground">{{ testResult.execution_ms }}ms</span>

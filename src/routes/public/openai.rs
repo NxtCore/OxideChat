@@ -1,7 +1,8 @@
 use crate::types::{GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext};
 use crate::utils::gateway_limits;
 use crate::routes::gateway::media::{run_form, run_json};
-use crate::routes::gateway::{admit_inference, error_response, run_chat, run_models, run_responses, translation};
+use crate::routes::gateway::{run_chat, run_models, run_responses};
+use crate::types::{admit_inference, error_response, translation};
 use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;

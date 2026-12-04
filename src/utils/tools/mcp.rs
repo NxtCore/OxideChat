@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use tokio::net::lookup_host;
-use tokio::sync::Mutex;
 
 use super::executor::ToolError;
 
@@ -133,7 +133,7 @@ pub async fn validate_and_resolve_remote_mcp_url(url: &str, policy: McpUrlPolicy
 	Ok(addrs)
 }
 
-fn parse_remote_mcp_url(url: &str, policy: McpUrlPolicy) -> Result<reqwest::Url, ToolError> {
+pub(crate) fn parse_remote_mcp_url(url: &str, policy: McpUrlPolicy) -> Result<reqwest::Url, ToolError> {
 	let parsed = reqwest::Url::parse(url.trim()).map_err(|e| ToolError::McpError(format!("Invalid MCP URL: {e}")))?;
 
 	match parsed.scheme() {
@@ -155,7 +155,7 @@ fn parse_remote_mcp_url(url: &str, policy: McpUrlPolicy) -> Result<reqwest::Url,
 	Ok(parsed)
 }
 
-fn is_restricted_hostname(host: &str) -> bool {
+pub(crate) fn is_restricted_hostname(host: &str) -> bool {
 	let lower = host.trim_end_matches('.').to_ascii_lowercase();
 	lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") || lower.ends_with(".internal")
 }
@@ -168,7 +168,7 @@ pub(crate) fn is_public_ip(ip: IpAddr) -> bool {
 	}
 }
 
-fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+pub(crate) fn is_public_ipv4(ip: Ipv4Addr) -> bool {
 	!(ip.is_private()
 		|| ip.is_loopback()
 		|| ip.is_link_local()
@@ -213,7 +213,7 @@ struct StreamableHttpTransport {
 	client: reqwest::Client,
 	url_policy: McpUrlPolicy,
 	request_id: AtomicU64,
-	session_id: Arc<Mutex<Option<String>>>,
+	session_id: ArcSwapOption<String>,
 }
 
 impl StreamableHttpTransport {
@@ -233,7 +233,7 @@ impl StreamableHttpTransport {
 			client,
 			url_policy,
 			request_id: AtomicU64::new(1),
-			session_id: Arc::new(Mutex::new(None)),
+			session_id: ArcSwapOption::empty(),
 		})
 	}
 }
@@ -301,8 +301,8 @@ impl McpTransport for StreamableHttpTransport {
 			.header(reqwest::header::ACCEPT, "application/json, text/event-stream")
 			.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
 
-		if let Some(session_id) = self.session_id.lock().await.clone() {
-			req = req.header("Mcp-Session-Id", session_id);
+		if let Some(session_id) = self.session_id.load_full() {
+			req = req.header("Mcp-Session-Id", session_id.as_str());
 		}
 
 		let response = req
@@ -312,7 +312,7 @@ impl McpTransport for StreamableHttpTransport {
 			.map_err(|e| ToolError::McpError(format!("HTTP request failed: {}", e.without_url())))?;
 
 		if let Some(session_id) = response.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()) {
-			*self.session_id.lock().await = Some(session_id.to_string());
+			self.session_id.store(Some(Arc::new(session_id.to_string())));
 		}
 
 		let status = response.status();
@@ -348,9 +348,9 @@ impl McpTransport for StreamableHttpTransport {
 	}
 
 	async fn close(&self) -> Result<(), ToolError> {
-		if let Some(session_id) = self.session_id.lock().await.clone() {
+		if let Some(session_id) = self.session_id.load_full() {
 			parse_remote_mcp_url(&self.url, self.url_policy)?;
-			let _ = self.client.delete(&self.url).header("Mcp-Session-Id", session_id).send().await;
+			let _ = self.client.delete(&self.url).header("Mcp-Session-Id", session_id.as_str()).send().await;
 		}
 		Ok(())
 	}
@@ -465,10 +465,17 @@ impl McpClient {
 	}
 }
 
-/// A pooled MCP client together with the time it was last used.
+type PoolEntries = HashMap<uuid::Uuid, Arc<PooledClient>>;
+
+fn elapsed_millis() -> u64 {
+	static START: OnceLock<std::time::Instant> = OnceLock::new();
+	u64::try_from(START.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// A pooled MCP client together with the time it was last used, in milliseconds since process start.
 struct PooledClient {
 	client: Arc<McpClient>,
-	last_used: Mutex<std::time::Instant>,
+	last_used: AtomicU64,
 }
 
 /// Process-lifetime cache of initialized MCP clients keyed by `mcp_server_id`.
@@ -477,7 +484,7 @@ struct PooledClient {
 /// initialized connection instead of spawning/killing a server per call.
 #[derive(Clone, Default)]
 pub struct McpConnectionPool {
-	inner: Arc<tokio::sync::RwLock<HashMap<uuid::Uuid, Arc<PooledClient>>>>,
+	inner: Arc<ArcSwap<PoolEntries>>,
 }
 
 impl std::fmt::Debug for McpConnectionPool {
@@ -494,27 +501,33 @@ impl McpConnectionPool {
 
 	/// Return a cached client for the server, updating its last-used time.
 	pub async fn get(&self, id: &uuid::Uuid) -> Option<Arc<McpClient>> {
-		let map = self.inner.read().await;
-		if let Some(pooled) = map.get(id) {
-			*pooled.last_used.lock().await = std::time::Instant::now();
-			Some(Arc::clone(&pooled.client))
-		} else {
-			None
-		}
+		let map = self.inner.load();
+		let pooled = map.get(id)?;
+		pooled.last_used.store(elapsed_millis(), Ordering::Relaxed);
+		Some(Arc::clone(&pooled.client))
 	}
 
 	/// Insert a freshly connected client into the pool.
 	pub async fn insert(&self, id: uuid::Uuid, client: Arc<McpClient>) {
 		let pooled = Arc::new(PooledClient {
 			client,
-			last_used: Mutex::new(std::time::Instant::now()),
+			last_used: AtomicU64::new(elapsed_millis()),
 		});
-		self.inner.write().await.insert(id, pooled);
+		self.inner.rcu(|map| {
+			let mut next = PoolEntries::clone(map);
+			next.insert(id, Arc::clone(&pooled));
+			Arc::new(next)
+		});
 	}
 
 	/// Evict and close a client (e.g. on server update/delete or transport error).
 	pub async fn evict(&self, id: &uuid::Uuid) {
-		let removed = self.inner.write().await.remove(id);
+		let mut removed = None;
+		self.inner.rcu(|map| {
+			let mut next = PoolEntries::clone(map);
+			removed = next.remove(id);
+			Arc::new(next)
+		});
 		if let Some(pooled) = removed {
 			let _ = pooled.client.close().await;
 		}
@@ -524,139 +537,27 @@ impl McpConnectionPool {
 	///
 	/// Returns the number of clients reaped.
 	pub async fn reap_idle(&self, max_idle: std::time::Duration) -> usize {
-		let mut expired = Vec::new();
-		{
-			let map = self.inner.read().await;
-			for (id, pooled) in map.iter() {
-				if pooled.last_used.lock().await.elapsed() > max_idle {
-					expired.push(*id);
+		let idle_ms = u64::try_from(max_idle.as_millis()).unwrap_or(u64::MAX);
+		let now = elapsed_millis();
+		let expired: Vec<(uuid::Uuid, Arc<PooledClient>)> = self
+			.inner
+			.load()
+			.iter()
+			.filter(|(_, pooled)| now.saturating_sub(pooled.last_used.load(Ordering::Relaxed)) > idle_ms)
+			.map(|(id, pooled)| (*id, Arc::clone(pooled)))
+			.collect();
+		self.inner.rcu(|map| {
+			let mut next = PoolEntries::clone(map);
+			for (id, pooled) in &expired {
+				if next.get(id).is_some_and(|current| Arc::ptr_eq(current, pooled)) {
+					next.remove(id);
 				}
 			}
+			Arc::new(next)
+		});
+		for (_, pooled) in &expired {
+			let _ = pooled.client.close().await;
 		}
-		let mut closed = 0;
-		let mut map = self.inner.write().await;
-		for id in expired {
-			if let Some(pooled) = map.remove(&id) {
-				let _ = pooled.client.close().await;
-				closed += 1;
-			}
-		}
-		closed
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
-		IpAddr::V4(Ipv4Addr::new(a, b, c, d))
-	}
-
-	#[test]
-	fn restricted_hostnames_are_rejected() {
-		for host in [
-			"localhost",
-			"LOCALHOST",
-			"foo.localhost",
-			"printer.local",
-			"metadata.internal",
-			"localhost.",
-			"foo.Local.",
-		] {
-			assert!(is_restricted_hostname(host), "expected {host} to be restricted");
-		}
-		for host in ["example.com", "localhost.example.com", "localfoo", "internal.example.org"] {
-			assert!(!is_restricted_hostname(host), "expected {host} to be allowed");
-		}
-	}
-
-	#[test]
-	fn restricted_hostnames_rejected_at_parse() {
-		for url in [
-			"http://localhost/mcp",
-			"http://foo.localhost/mcp",
-			"http://printer.local/mcp",
-			"http://metadata.internal/mcp",
-		] {
-			assert!(parse_remote_mcp_url(url, McpUrlPolicy::PublicOnly).is_err(), "expected {url} to be rejected");
-		}
-		assert!(parse_remote_mcp_url("https://example.com/mcp", McpUrlPolicy::PublicOnly).is_ok());
-	}
-
-	#[test]
-	fn non_public_ipv4_addresses_are_rejected() {
-		for ip in [
-			v4(127, 0, 0, 1),
-			v4(127, 1, 2, 3),
-			v4(0, 0, 0, 0),
-			v4(0, 1, 2, 3),
-			v4(169, 254, 169, 254),
-			v4(100, 64, 0, 1),
-			v4(100, 127, 255, 255),
-			v4(10, 0, 0, 1),
-			v4(192, 168, 1, 1),
-			v4(172, 16, 0, 1),
-			v4(224, 0, 0, 1),
-			v4(255, 255, 255, 255),
-			v4(192, 0, 2, 1),
-			v4(198, 51, 100, 1),
-			v4(203, 0, 113, 1),
-		] {
-			assert!(!is_public_ip(ip), "expected {ip} to be rejected");
-		}
-	}
-
-	#[test]
-	fn non_public_ipv6_addresses_are_rejected() {
-		let cases = [
-			"::1",
-			"::",
-			"::ffff:127.0.0.1",
-			"::ffff:10.0.0.1",
-			"::ffff:169.254.169.254",
-			"::ffff:0.0.0.0",
-			"fd00::1",
-			"fe80::1",
-			"ff02::1",
-			"2001:db8::1",
-		];
-		for case in cases {
-			let ip = IpAddr::V6(case.parse::<Ipv6Addr>().unwrap());
-			assert!(!is_public_ip(ip), "expected {case} to be rejected");
-		}
-	}
-
-	#[test]
-	fn ipv4_mapped_ipv6_delegates_to_ipv4_check() {
-		let loopback_mapped: Ipv6Addr = "::ffff:127.0.0.1".parse().unwrap();
-		assert!(!is_public_ipv6(loopback_mapped));
-		let public_mapped: Ipv6Addr = "::ffff:8.8.8.8".parse().unwrap();
-		assert!(is_public_ipv6(public_mapped));
-	}
-
-	#[test]
-	fn public_addresses_are_accepted() {
-		for ip in [v4(8, 8, 8, 8), v4(1, 1, 1, 1), v4(100, 128, 0, 1)] {
-			assert!(is_public_ip(ip), "expected {ip} to be accepted");
-		}
-		let v6: IpAddr = IpAddr::V6("2606:4700:4700::1111".parse().unwrap());
-		assert!(is_public_ip(v6));
-	}
-
-	#[test]
-	fn numeric_ipv4_host_forms_parse_to_ip_hosts() {
-		for url in ["http://2130706433/mcp", "http://0x7f000001/mcp", "http://127.1/mcp"] {
-			let parsed = reqwest::Url::parse(url).unwrap();
-			assert!(parsed.host_str().is_some_and(|h| h.parse::<IpAddr>().is_ok()), "expected {url} to normalize to an IP host");
-		}
-	}
-
-	#[test]
-	fn ip_literal_host_passes_parse_but_fails_public_ip_check() {
-		let parsed = parse_remote_mcp_url("http://169.254.169.254/latest/meta-data", McpUrlPolicy::PublicOnly).unwrap();
-		let host = parsed.host_str().unwrap();
-		let ip: IpAddr = host.parse().unwrap();
-		assert!(!is_public_ip(ip));
+		expired.len()
 	}
 }

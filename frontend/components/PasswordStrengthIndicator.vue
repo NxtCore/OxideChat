@@ -11,7 +11,7 @@
 				v-for="req in requirements"
 				:key="req.key"
 				class="flex items-center gap-1.5 transition-colors duration-200"
-				:class="req.met ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'"
+				:class="req.met ? 'text-success' : 'text-muted-foreground'"
 			>
 				<component :is="req.met ? CheckCircle2 : Circle" class="size-3.5 shrink-0" :class="req.met ? '' : 'opacity-50'" />
 				<span>{{ req.label }}</span>
@@ -96,13 +96,13 @@ const strengthLevel = computed(() => {
 const strengthBarClass = computed(() => {
 	switch (strengthLevel.value) {
 		case 'weak':
-			return 'bg-red-500';
+			return 'bg-destructive';
 		case 'fair':
-			return 'bg-orange-500';
+			return 'bg-warning/60';
 		case 'good':
-			return 'bg-yellow-500';
+			return 'bg-warning';
 		case 'strong':
-			return 'bg-green-500';
+			return 'bg-success';
 		default:
 			return 'bg-muted';
 	}
@@ -111,13 +111,13 @@ const strengthBarClass = computed(() => {
 const strengthTextClass = computed(() => {
 	switch (strengthLevel.value) {
 		case 'weak':
-			return 'text-red-500';
+			return 'text-destructive';
 		case 'fair':
-			return 'text-orange-500';
+			return 'text-warning';
 		case 'good':
-			return 'text-yellow-600 dark:text-yellow-500';
+			return 'text-warning';
 		case 'strong':
-			return 'text-green-500';
+			return 'text-success';
 		default:
 			return 'text-muted-foreground';
 	}

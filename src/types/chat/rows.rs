@@ -36,3 +36,14 @@ pub(super) struct ToolExecutionRow {
 	pub tool_function: Option<Uuid>,
 	pub tool_name: Option<String>,
 }
+
+#[derive(sqlx::FromRow)]
+pub(super) struct SubagentRow {
+	pub id: Uuid,
+	pub title: Option<String>,
+	pub subagent_agent: Option<String>,
+	pub subagent_status: String,
+	pub model_id: Option<Uuid>,
+	pub created_at: Option<DateTime<Utc>>,
+	pub finished_at: Option<DateTime<Utc>>,
+}

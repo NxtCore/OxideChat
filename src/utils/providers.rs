@@ -5,7 +5,7 @@ use crate::ai::parse_extra_headers;
 use crate::types::catalog::{AvailabilityState, CORTECS_GATEWAY, GatewayCatalogModel, GatewayCatalogSyncInput, GatewayProviderOptionSyncInput, cortecs_options};
 use crate::types::exchange_rates::ExchangeRate;
 use crate::types::models::{Model, ModelSyncInput};
-use crate::types::providers::{Provider, ProviderKind, SyncProviderResponse};
+use crate::types::providers::{Provider, ProviderKind, ProviderSyncError, SyncProviderResponse};
 use crate::utils::encryption::decrypt_api_key;
 use omniference::types::{ProviderConfig, ProviderEndpoint};
 use serde_json::Value;
@@ -15,14 +15,14 @@ use uuid::Uuid;
 /// Source-gateway tag stored on catalog rows for `OpenRouter` providers.
 const OPENROUTER_GATEWAY: &str = "openrouter";
 
-pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<SyncProviderResponse, String> {
+pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<SyncProviderResponse, ProviderSyncError> {
 	let api_key = provider
 		.api_key
 		.as_deref()
 		.map(decrypt_api_key)
 		.transpose()
-		.map_err(|error| format!("Failed to decrypt provider credential: {error}"))?;
-	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(|error| format!("Failed to decrypt provider headers: {error}"))?;
+		.map_err(ProviderSyncError::Credential)?;
+	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(ProviderSyncError::Headers)?;
 
 	let config = ProviderConfig {
 		name: provider.name.clone(),
@@ -42,27 +42,27 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 		resolved_profile: None,
 	};
 
-	let engine = OF_ENGINE.get().ok_or_else(|| "AI engine not initialized".to_string())?.load();
+	let engine = OF_ENGINE.get().ok_or(ProviderSyncError::EngineMissing)?.load();
 	let engine_service = engine.service();
 	if engine_service.provider_manager().read().await.get_provider(&config.name).is_none()
 		&& let Err(e) = engine_service.register_provider(config.clone()).await {
-			return Err(format!("Connection failed: {e}"));
+			return Err(ProviderSyncError::Connection(e));
 		}
 
 	let all_discovered = match engine_service.discover_models().await {
 		Ok(models) => models,
-		Err(e) => return Err(format!("Discovery failed: {e}")),
+		Err(e) => return Err(ProviderSyncError::Discovery(e)),
 	};
 
 	let discovered: Vec<_> = all_discovered.into_iter().filter(|m| m.provider_name == provider.name).collect();
 
 	let mut sync_models = Vec::with_capacity(discovered.len());
 	for model in discovered {
-		let capabilities_json = serde_json::to_value(&model.capabilities).map_err(|e| format!("Failed to serialize capabilities for model {}: {}", model.id, e))?;
+		let capabilities_json = serde_json::to_value(&model.capabilities).map_err(|source| ProviderSyncError::Serialize { field: "capabilities", model: model.id.clone(), source })?;
 		let input_modalities_json =
-			serde_json::to_value(&model.input_modalities).map_err(|e| format!("Failed to serialize input_modalities for model {}: {}", model.id, e))?;
+			serde_json::to_value(&model.input_modalities).map_err(|source| ProviderSyncError::Serialize { field: "input_modalities", model: model.id.clone(), source })?;
 		let output_modalities_json =
-			serde_json::to_value(&model.output_modalities).map_err(|e| format!("Failed to serialize output_modalities for model {}: {}", model.id, e))?;
+			serde_json::to_value(&model.output_modalities).map_err(|source| ProviderSyncError::Serialize { field: "output_modalities", model: model.id.clone(), source })?;
 
 		sync_models.push(ModelSyncInput {
 			provider_id: provider.id,
@@ -78,7 +78,7 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 
 	let summary = Model::sync_provider_models(pool, &provider.id, &sync_models)
 		.await
-		.map_err(|e| format!("Failed to sync provider models: {e}"))?;
+		.map_err(ProviderSyncError::SyncModels)?;
 
 	sync_catalog(pool, provider).await;
 	sync_upstream(pool, provider).await;
@@ -116,22 +116,22 @@ async fn sync_upstream(pool: &PgPool, provider: &Provider) {
 /// Sync the `OpenRouter` gateway catalog: upsert the public catalog, flag models the configured
 /// key cannot run as `USER_UNAVAILABLE`, prune rows absent from the public catalog, and relink
 /// `local_model_id` to runnable `models`.
-pub async fn sync_gateway_catalog(pool: &PgPool, provider: &Provider) -> Result<(), String> {
+pub async fn sync_gateway_catalog(pool: &PgPool, provider: &Provider) -> Result<(), ProviderSyncError> {
 	let api_key = provider
 		.api_key
 		.as_deref()
 		.map(decrypt_api_key)
 		.transpose()
-		.map_err(|error| format!("Failed to decrypt provider credential: {error}"))?;
-	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(|error| format!("Failed to decrypt provider headers: {error}"))?;
+		.map_err(ProviderSyncError::Credential)?;
+	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(ProviderSyncError::Headers)?;
 	let base_url = provider.base_url.as_str();
 
 	let public = omniference::catalog::fetch_public_models(base_url, api_key.as_deref(), &extra_headers, None)
 		.await
-		.map_err(|e| format!("Public catalog fetch failed: {e}"))?;
+		.map_err(ProviderSyncError::PublicFetch)?;
 	let user = omniference::catalog::fetch_user_models(base_url, api_key.as_deref(), &extra_headers, None)
 		.await
-		.map_err(|e| format!("User catalog fetch failed: {e}"))?;
+		.map_err(ProviderSyncError::UserFetch)?;
 
 	// Never wipe the catalog on an empty/failed public response.
 	if public.is_empty() {
@@ -151,16 +151,16 @@ pub async fn sync_gateway_catalog(pool: &PgPool, provider: &Provider) -> Result<
 
 	GatewayCatalogModel::upsert_public_catalog(pool, &provider.id, OPENROUTER_GATEWAY, &inputs)
 		.await
-		.map_err(|e| format!("Catalog upsert failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogUpsert)?;
 	GatewayCatalogModel::mark_availability(pool, &provider.id, OPENROUTER_GATEWAY, &user_ids)
 		.await
-		.map_err(|e| format!("Catalog availability update failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogAvailability)?;
 	GatewayCatalogModel::delete_absent(pool, &provider.id, OPENROUTER_GATEWAY, &public_ids)
 		.await
-		.map_err(|e| format!("Catalog prune failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogPrune)?;
 	GatewayCatalogModel::refresh_local_model_ids(pool, &provider.id, OPENROUTER_GATEWAY, &provider.name)
 		.await
-		.map_err(|e| format!("Catalog relink failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogRelink)?;
 
 	Ok(())
 }
@@ -168,10 +168,10 @@ pub async fn sync_gateway_catalog(pool: &PgPool, provider: &Provider) -> Result<
 /// Lazily fetch and store provider endpoint options for a runnable model. Skips models whose
 /// parent catalog row is `USER_UNAVAILABLE` (no point fetching endpoints for a disabled model)
 /// and models with no linked catalog row.
-pub async fn sync_endpoint_options(pool: &PgPool, model_id: &Uuid) -> Result<(), String> {
+pub async fn sync_endpoint_options(pool: &PgPool, model_id: &Uuid) -> Result<(), ProviderSyncError> {
 	let Some(target) = GatewayCatalogModel::find_catalog_for_model(pool, model_id)
 		.await
-		.map_err(|e| format!("Failed to resolve catalog model: {e}"))?
+		.map_err(ProviderSyncError::CatalogResolve)?
 	else {
 		return Ok(());
 	};
@@ -182,8 +182,8 @@ pub async fn sync_endpoint_options(pool: &PgPool, model_id: &Uuid) -> Result<(),
 
 	let provider = Provider::find_for_admin(pool, &target.provider_id)
 		.await
-		.map_err(|e| format!("Failed to load provider: {e}"))?
-		.ok_or_else(|| "Provider not found".to_string())?;
+		.map_err(ProviderSyncError::ProviderLoad)?
+		.ok_or(ProviderSyncError::ProviderMissing)?;
 
 	if provider.kind == ProviderKind::Cortecs {
 		return sync_cortecs_catalog(pool, &provider).await;
@@ -194,17 +194,17 @@ pub async fn sync_endpoint_options(pool: &PgPool, model_id: &Uuid) -> Result<(),
 		.as_deref()
 		.map(decrypt_api_key)
 		.transpose()
-		.map_err(|error| format!("Failed to decrypt provider credential: {error}"))?;
-	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(|error| format!("Failed to decrypt provider headers: {error}"))?;
+		.map_err(ProviderSyncError::Credential)?;
+	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(ProviderSyncError::Headers)?;
 
 	let (author, slug) = target
 		.gateway_model_id
 		.split_once('/')
-		.ok_or_else(|| format!("Invalid gateway model id: {}", target.gateway_model_id))?;
+		.ok_or_else(|| ProviderSyncError::InvalidModelId(target.gateway_model_id.clone()))?;
 
 	let endpoints = omniference::catalog::fetch_model_endpoints(&provider.base_url, author, slug, api_key.as_deref(), &extra_headers, None)
 		.await
-		.map_err(|e| format!("Endpoint fetch failed: {e}"))?;
+		.map_err(ProviderSyncError::EndpointFetch)?;
 
 	let items: Vec<GatewayProviderOptionSyncInput> = endpoints
 		.endpoints
@@ -239,25 +239,25 @@ pub async fn sync_endpoint_options(pool: &PgPool, model_id: &Uuid) -> Result<(),
 
 	GatewayCatalogModel::upsert_provider_options(pool, &target.catalog_id, &items)
 		.await
-		.map_err(|e| format!("Failed to store provider options: {e}"))?;
+		.map_err(ProviderSyncError::ProviderOptions)?;
 
 	Ok(())
 }
 
 /// Sync the Cortecs catalog: one `/v1/models?extended=true` call lists every model the key can run with its
 /// upstream providers, so the catalog rows and every model's provider options are written together.
-pub async fn sync_cortecs_catalog(pool: &PgPool, provider: &Provider) -> Result<(), String> {
+pub async fn sync_cortecs_catalog(pool: &PgPool, provider: &Provider) -> Result<(), ProviderSyncError> {
 	let api_key = provider
 		.api_key
 		.as_deref()
 		.map(decrypt_api_key)
 		.transpose()
-		.map_err(|error| format!("Failed to decrypt provider credential: {error}"))?;
-	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(|error| format!("Failed to decrypt provider headers: {error}"))?;
+		.map_err(ProviderSyncError::Credential)?;
+	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(ProviderSyncError::Headers)?;
 
 	let models = omniference::catalog::fetch_cortecs_models(&provider.base_url, api_key.as_deref(), &extra_headers, None)
 		.await
-		.map_err(|e| format!("Cortecs catalog fetch failed: {e}"))?;
+		.map_err(ProviderSyncError::CortecsFetch)?;
 	if models.is_empty() {
 		return Ok(());
 	}
@@ -271,7 +271,7 @@ pub async fn sync_cortecs_catalog(pool: &PgPool, provider: &Provider) -> Result<
 		})
 		.collect();
 	let ids: Vec<String> = models.iter().map(|model| model.id.clone()).collect();
-	let usd_per_unit = ExchangeRate::usd_per_unit_map(pool).await.map_err(|e| format!("Exchange rate lookup failed: {e}"))?;
+	let usd_per_unit = ExchangeRate::usd_per_unit_map(pool).await.map_err(ProviderSyncError::ExchangeRates)?;
 	let options: Vec<(&str, GatewayProviderOptionSyncInput)> = models
 		.iter()
 		.flat_map(|model| cortecs_options(model, &usd_per_unit).into_iter().map(|option| (model.id.as_str(), option)))
@@ -279,17 +279,17 @@ pub async fn sync_cortecs_catalog(pool: &PgPool, provider: &Provider) -> Result<
 
 	GatewayCatalogModel::upsert_public_catalog(pool, &provider.id, CORTECS_GATEWAY, &inputs)
 		.await
-		.map_err(|e| format!("Catalog upsert failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogUpsert)?;
 	GatewayCatalogModel::mark_availability(pool, &provider.id, CORTECS_GATEWAY, &ids)
 		.await
-		.map_err(|e| format!("Catalog availability update failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogAvailability)?;
 	GatewayCatalogModel::delete_absent(pool, &provider.id, CORTECS_GATEWAY, &ids)
 		.await
-		.map_err(|e| format!("Catalog prune failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogPrune)?;
 	GatewayCatalogModel::refresh_local_model_ids(pool, &provider.id, CORTECS_GATEWAY, &provider.name)
 		.await
-		.map_err(|e| format!("Catalog relink failed: {e}"))?;
+		.map_err(ProviderSyncError::CatalogRelink)?;
 	GatewayCatalogModel::replace_gateway_provider_options(pool, &provider.id, CORTECS_GATEWAY, &options)
 		.await
-		.map_err(|e| format!("Failed to store provider options: {e}"))
+		.map_err(ProviderSyncError::ProviderOptions)
 }

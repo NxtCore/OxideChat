@@ -41,6 +41,9 @@ pub struct SavePresetRequest {
 	pub prompt_visible: bool,
 	#[serde(default = "default_true")]
 	pub is_enabled: bool,
+	/// Whether chat models may start the preset as a subagent; arenas never can.
+	#[serde(default)]
+	pub subagent: bool,
 	/// Set when the preset is created and never changed afterwards.
 	#[serde(default)]
 	#[cfg_attr(test, ts(optional))]

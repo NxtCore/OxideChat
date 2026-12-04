@@ -45,3 +45,8 @@ pub struct AdminModelPatchBody {
 pub struct ModelPricingOverrideRequest {
 	pub pricing: super::PriceSheet,
 }
+
+#[derive(Deserialize)]
+pub struct SetFavoriteRequest {
+	pub is_favorite: bool,
+}

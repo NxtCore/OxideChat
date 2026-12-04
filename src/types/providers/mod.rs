@@ -10,12 +10,14 @@ mod repository;
 mod requests;
 mod responses;
 mod rows;
+mod sync_error;
 
 pub use omniference::types::ProviderKind as OmniProviderKind;
 use omniference::types::Protocol as OmniProtocol;
 use rust_decimal::Decimal;
 pub use requests::*;
 pub use responses::*;
+pub use sync_error::ProviderSyncError;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type)]
 #[sqlx(type_name = "provider_kind", rename_all = "SCREAMING_SNAKE_CASE")]

@@ -32,6 +32,25 @@
 						v-html="part.html"
 						@click="handleCodeBlockClick"
 					/>
+					<SubagentCard
+						v-else-if="part.type === 'subagent' && part.tool"
+						:args="part.tool.input_args"
+						:output="part.tool.output"
+						:error="part.tool.error || undefined"
+						:saved-result="part.savedResult"
+					/>
+					<NuxtLink
+						v-else-if="part.type === 'agent_result'"
+						:to="`/chats/${part.agentId}`"
+						data-testid="subagent-result"
+						class="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm transition-colors hover:bg-muted/40"
+					>
+						<CornerDownLeft class="h-4 w-4 shrink-0 text-muted-foreground" />
+						<ModelIcon :icon="part.model?.icon" :provider="part.model?.provider?.name" :model-id="part.model?.model_id" size="h-4 w-4" />
+						<span class="truncate font-medium">{{ part.agent }}</span>
+						<span class="text-xs" :class="subagentStatusClass(part.status)">{{ store.getTranslation(`subagents.status.${part.status}`) }}</span>
+						<ArrowUpRight class="ml-auto h-3.5 w-3.5 text-muted-foreground" />
+					</NuxtLink>
 					<ToolExecutionDisplay
 						v-else-if="part.type === 'tool_call' && part.tool"
 						:id="part.tool.tool_call_id"
@@ -93,8 +112,14 @@
 
 			<!-- User message content with edit button -->
 			<div v-if="isUser && (message.content || !isStreaming)" class="flex flex-col gap-2" :class="isUser ? 'items-end' : 'items-start'">
+				<div v-if="!isEditing && isTask" class="w-full max-w-3xl rounded-xl border border-border bg-card" data-testid="subagent-task">
+					<div class="border-b border-border px-4 py-2 text-xs text-muted-foreground">
+						{{ store.getTranslation('subagents.task') }}<template v-if="chatStore.activeChat?.subagent?.agent"> · {{ chatStore.activeChat.subagent.agent }}</template>
+					</div>
+					<div class="prose prose-sm md:prose-base dark:prose-invert max-w-none px-4 py-2 text-foreground" v-html="renderedContent" @click="handleCodeBlockClick" />
+				</div>
 				<div
-					v-if="!isEditing"
+					v-else-if="!isEditing"
 					class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl w-fit-content rounded-xl bg-muted/50 px-4 py-2 text-foreground"
 					v-html="renderedContent"
 					@click="handleCodeBlockClick"
@@ -113,7 +138,7 @@
 				</div>
 				<!-- User message action bar (matches assistant style) -->
 				<div
-					v-if="!isEditing && !isStreaming"
+					v-if="!isEditing && !isStreaming && !chatStore.activeChat?.subagent"
 					class="flex items-center gap-0.5 rounded-lg border border-border/50 bg-popover/80 backdrop-blur-sm p-0.5 shadow-lg opacity-0 transition-opacity group-hover:opacity-100 self-end"
 				>
 					<!-- Fork Navigator for user messages -->
@@ -227,7 +252,7 @@
 				<MessageActions
 					:message="message"
 					:model-name="modelDisplayName || undefined"
-					:can-regenerate="true"
+					:can-regenerate="!chatStore.activeChat?.subagent"
 					:current-index="message.fork_index"
 					:sibling-count="message.sibling_count"
 					class="opacity-0 transition-opacity group-hover:opacity-100"
@@ -242,11 +267,14 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle} from 'lucide-vue-next';
+import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, CornerDownLeft, ArrowUpRight} from 'lucide-vue-next';
+import ModelIcon from '~/components/ModelIcon.vue';
+import {subagentStatusClass} from '~/utils/subagents';
 import MessageActions from './MessageActions.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';
 import ToolExecutionDisplay from './ToolExecutionDisplay.vue';
+import SubagentCard from './SubagentCard.vue';
 import ReasoningBlock from './ReasoningBlock.vue';
 import type {ChatMessage, ChatMessageContentPart} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
@@ -287,6 +315,21 @@ const editTextarea = ref<HTMLTextAreaElement | null>(null);
 const userCopied = ref(false);
 
 const isUser = computed(() => props.message.role === 'user');
+/** The first message of a subagent chat is the task its main chat gave it. */
+const isTask = computed(() => isUser.value && !!chatStore.activeChat?.subagent && chatStore.messages[0]?.id === props.message.id);
+
+const SUBAGENT_CALLS = ['spawn_agent', 'message_agent'];
+
+function subagentId(value: unknown): string | null {
+	if (typeof value === 'string') {
+		try {
+			return subagentId(JSON.parse(value));
+		} catch {
+			return null;
+		}
+	}
+	return value && typeof value === 'object' && typeof (value as any).agent_id === 'string' ? (value as any).agent_id : null;
+}
 const isStreaming = computed(() => props.message.id.startsWith('streaming-'));
 
 const attachedImages = computed(() => {
@@ -359,7 +402,7 @@ const renderedContent = computed(() => {
 const hasInterleavedParts = computed(() => {
 	if (isUser.value) return false;
 	const parts = props.message.content_parts;
-	return Array.isArray(parts) && parts.some(p => p.type === 'tool_call');
+	return Array.isArray(parts) && parts.some(p => p.type === 'tool_call' || p.type === 'agent_result');
 });
 
 const partHtmlCache = new Map<number, {text: string; streaming: boolean; highlighted: boolean; html: string}>();
@@ -378,9 +421,18 @@ function renderPart(index: number, fullText: string, animated: boolean): string 
 const orderedParts = computed(() => {
 	const parts = props.message.content_parts;
 	if (!Array.isArray(parts)) return [];
+	const results = new Map(parts.flatMap(part => (part.type === 'agent_result' ? [[part.agent_id, {status: part.status, result: part.result}] as const] : [])));
 	return parts.filter(part => part.type !== 'tool_result' && part.type !== 'file').map((part, index) => {
+		if (part.type === 'agent_result') {
+			const modelId = chatStore.subagentModelId(part.agent_id);
+			return {type: 'agent_result' as const, agentId: part.agent_id, agent: part.agent, status: part.status, model: modelId ? modelStore.models.find(model => model.id === modelId) : undefined};
+		}
 		if (part.type === 'tool_call') {
 			const tool = props.message.tool_calls?.find(tc => tc.tool_call_id === part.id);
+			if (SUBAGENT_CALLS.includes(part.name)) {
+				const agentId = subagentId(tool?.output) ?? subagentId(tool?.input_args);
+				return {type: 'subagent' as const, tool, savedResult: (agentId && results.get(agentId)) || null};
+			}
 			return {type: 'tool_call' as const, tool};
 		}
 		if (part.type === 'image') {

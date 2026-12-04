@@ -114,6 +114,7 @@ fn bind_fields<'q>(query: PresetQuery<'q>, request: &'q SavePresetRequest) -> Pr
 		.bind(request.prompt_visible)
 		.bind(request.is_enabled)
 		.bind(Json(request.arena.clone().unwrap_or_default()))
+		.bind(request.subagent)
 }
 
 fn knowledge_base_ids<'a>(preset: &Preset, request: &'a SavePresetRequest) -> Option<&'a [Uuid]> {
@@ -303,8 +304,8 @@ impl Preset {
 		let mut tx = pool.begin().await?;
 		let query = sqlx::query_as::<_, Self>(concat!(
 			"INSERT INTO model_presets (scope, owner_id, team_id, created_by, slug, name, description, icon, base_model_id, system_prompt, \
-			 sampling, reasoning, levels, default_level, tool_ids, tools_locked, starters, prompt_visible, is_enabled, arena, mode) \
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING ",
+			 sampling, reasoning, levels, default_level, tool_ids, tools_locked, starters, prompt_visible, is_enabled, arena, subagent, mode) \
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21 AND $22 = 'standard', $22) RETURNING ",
 			preset_columns!()
 		))
 		.bind(scope.as_str())
@@ -350,7 +351,7 @@ impl Preset {
 		let query = sqlx::query_as::<_, Self>(concat!(
 			"UPDATE model_presets SET slug = $2, name = $3, description = $4, icon = $5, base_model_id = $6, system_prompt = $7, \
 			 sampling = $8, reasoning = $9, levels = $10, default_level = $11, tool_ids = $12, tools_locked = $13, starters = $14, \
-			 prompt_visible = $15, is_enabled = $16, disabled_by_admin = disabled_by_admin AND NOT $16, arena = $17, updated_at = NOW() \
+			 prompt_visible = $15, is_enabled = $16, disabled_by_admin = disabled_by_admin AND NOT $16, arena = $17, subagent = $18 AND mode = 'standard', updated_at = NOW() \
 			 WHERE id = $1 AND deleted_at IS NULL RETURNING ",
 			preset_columns!()
 		))

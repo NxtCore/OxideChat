@@ -52,6 +52,7 @@ mod support {
 #[cfg(test)]
 mod redaction {
 	use crate::types::*;
+	use crate::types::audit::REDACTED_MARKER;
 	use serde_json::json;
 
 	#[test]
@@ -348,6 +349,7 @@ mod teams {
 mod audit_and_events {
 	use super::support::*;
 	use crate::types::*;
+	use crate::types::audit::REDACTED_MARKER;
 	use chrono::{Duration, Utc};
 	use sqlx::PgPool;
 

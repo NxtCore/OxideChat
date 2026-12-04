@@ -5,9 +5,8 @@
 use crate::config::Config;
 use crate::logging::{AuditLog, LogEvent};
 use crate::types::consts::ADMIN_CONFIG_EDIT;
-use crate::utils::images::is_safe_stored_image;
 use crate::utils::response::ErrorCode;
-use crate::types::{AppError, AuthUser, GlobalConfigResponse, JobState, MAX_INSTANCE_NAME_CHARS, UpdateGlobalConfigRequest, json_ok};
+use crate::types::{AppError, AuthUser, GlobalConfigResponse, JobState, MAX_INSTANCE_NAME_CHARS, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok};
 use axum::{Json, extract::State, response::Response};
 use std::sync::Arc;
 
@@ -40,6 +39,9 @@ pub async fn update_global_config(State(state): State<Arc<JobState>>, auth: Auth
 		return Err(ErrorCode::BadRequest.into());
 	}
 
+	if req.subagents.is_some_and(|subagents| !subagents.is_valid()) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 	if req.storage.is_some_and(|storage| storage.quota_mb == Some(0)) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}

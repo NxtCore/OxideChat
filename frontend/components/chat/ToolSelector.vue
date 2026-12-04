@@ -43,7 +43,7 @@
 							class="h-8 rounded-md border-border bg-background pl-7 pr-2 text-xs"
 						/>
 					</div>
-					<p v-if="!hasToolSupport" class="px-1 pt-2 text-xs text-amber-500">
+					<p v-if="!hasToolSupport" class="px-1 pt-2 text-xs text-warning">
 						{{ store.getTranslation('chat.tool_selector.no_tool_support') }}
 					</p>
 				</div>

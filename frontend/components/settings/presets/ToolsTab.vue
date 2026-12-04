@@ -5,7 +5,7 @@
 			<p class="text-xs text-muted-foreground">{{ t('tools_description') }}</p>
 		</div>
 
-		<p v-if="noToolCapability" class="flex items-start gap-2 text-xs text-amber-600">
+		<p v-if="noToolCapability" class="flex items-start gap-2 text-xs text-warning">
 			<AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0" />
 			{{ t('model_no_tools') }}
 		</p>

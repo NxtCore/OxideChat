@@ -131,12 +131,17 @@ pub(crate) mod support {
 				active: false,
 				arena_round_id: Some(round_id),
 				knowledge_base_ids: Vec::new(),
+				cancel: tokio_util::sync::CancellationToken::new(),
+				running: None,
+				agents: None,
+				role: crate::types::chat::runner::prepare::TurnRole::Main,
 			};
 			let mut run = AgentRun::new(Arc::clone(&fixture.state), turn, Instant::now());
 			run.next_request().await.map_err(|error| format!("{error:?}"))?;
 			run.apply(StreamEvent::ReasoningDelta { content: "thinking".to_string() });
 			run.apply(StreamEvent::TextDelta { content: format!("answer {fork_index}") });
-			match run.finish_iteration().await {
+			run.close_step();
+			match run.finish_iteration(Vec::new()).await {
 				Finish::Stop(StreamData::Done { message }) => answers.push(message),
 				_ => return Err("expected a saved answer".into()),
 			}

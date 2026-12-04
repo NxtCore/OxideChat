@@ -9,7 +9,7 @@
 					</svg>
 				</div>
 				<p class="mt-1 text-2xl font-bold text-foreground tabular-nums">{{ kpi.value }}</p>
-				<p v-if="kpi.change != null" class="mt-1 text-xs flex items-center gap-0.5" :class="kpi.change <= 0 ? 'text-emerald-500' : 'text-red-400'">
+				<p v-if="kpi.change != null" class="mt-1 text-xs flex items-center gap-0.5" :class="kpi.change <= 0 ? 'text-success' : 'text-destructive'">
 					<TrendingUp v-if="kpi.change >= 0" class="h-3 w-3" />
 					<TrendingDown v-else class="h-3 w-3" />
 					{{ kpi.change >= 0 ? '+' : '' }}{{ kpi.change.toFixed(1) }}%

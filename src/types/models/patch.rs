@@ -1,4 +1,10 @@
-use super::Model;
+use super::{AdminModelPatchBody, Model, ModelPricing};
+use crate::types::models_configs::{ModelConfig, ModelConfigPatchField};
+use crate::types::AppError;
+use crate::types::store_from_data_uri;
+use crate::utils::images::{image_url, is_data_uri};
+use crate::utils::response::ErrorCode;
+use serde_json::Value;
 use crate::logging::AuditLog;
 use crate::types::{AUDIT_TEAM_TARGET, AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, EVENT_TEAM_MODELS_UPDATED, Team};
 use sqlx::types::Json;
@@ -146,5 +152,160 @@ impl Model {
 		)
 		.fetch_optional(&mut *conn)
 		.await
+	}
+}
+
+/// Returns true when the string contains an HTML event-handler attribute like `onload=`.
+fn has_event_handler(value: &str) -> bool {
+	let lower = value.to_ascii_lowercase();
+	let bytes = lower.as_bytes();
+	for i in 0..bytes.len().saturating_sub(2) {
+		if bytes[i] == b'o' && bytes[i + 1] == b'n' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+			let mut j = i + 2;
+			while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+				j += 1;
+			}
+			if j > i + 2 && j < bytes.len() && bytes[j] == b'=' {
+				return true;
+			}
+		}
+	}
+	false
+}
+
+/// Validates a raw SVG icon string before it is stored and later rendered via `v-html`.
+///
+/// Data URIs are exempt (they are sniffed as raster images and replaced by an internal
+/// image URL). Raw strings must be benign SVG: start with `<svg` and contain no
+/// `<script`, `javascript:`, or event-handler attributes.
+fn validate_icon_svg(value: &str) -> bool {
+	let trimmed = value.trim();
+	if trimmed.is_empty() {
+		return true;
+	}
+	let lower = trimmed.to_ascii_lowercase();
+	lower.starts_with("<svg") && !lower.contains("<script") && !lower.contains("javascript:") && !has_event_handler(trimmed)
+}
+
+/// Merges `reasoning_effort` and `reasoning_budget_tokens` into the `extra_settings` JSON blob.
+///
+/// Returns `None` if neither reasoning field was included in the request (meaning
+/// `extra_settings` itself should not be touched).
+fn build_extra_settings(base: Option<&Value>, reasoning_effort: Option<Option<&str>>, reasoning_budget_tokens: Option<Option<u32>>) -> Option<Value> {
+	if reasoning_effort.is_none() && reasoning_budget_tokens.is_none() {
+		return None;
+	}
+
+	let mut map = if let Some(Value::Object(obj)) = base {
+		obj.clone()
+	} else {
+		serde_json::Map::new()
+	};
+
+	match reasoning_effort {
+		Some(Some(effort)) => {
+			map.insert("reasoning_effort".to_string(), Value::String(effort.to_string()));
+		}
+		Some(None) => {
+			map.remove("reasoning_effort");
+		}
+		None => {}
+	}
+
+	match reasoning_budget_tokens {
+		Some(Some(budget)) => {
+			map.insert("reasoning_budget_tokens".to_string(), Value::Number(budget.into()));
+		}
+		Some(None) => {
+			map.remove("reasoning_budget_tokens");
+		}
+		None => {}
+	}
+
+	Some(Value::Object(map))
+}
+
+fn config_fields<'a>(req: &'a AdminModelPatchBody, icon: &'a Option<Option<String>>, extra_settings: &'a Option<Value>) -> Vec<ModelConfigPatchField<'a>> {
+	use ModelConfigPatchField as Field;
+	[
+		req.description.as_ref().map(|v| Field::Description(v.as_deref())),
+		icon.as_ref().map(|v| Field::Icon(v.as_deref())),
+		req.system_prompt.as_ref().map(|v| Field::SystemPrompt(v.as_deref())),
+		req.sampling.as_ref().and_then(Option::as_ref).map(Field::SamplingMerge),
+		req.input_modalities.as_ref().map(|v| Field::InputModalities(v.as_ref())),
+		req.output_modalities.as_ref().map(|v| Field::OutputModalities(v.as_ref())),
+		req.context_length.map(Field::ContextLength),
+		req.max_output_tokens.map(Field::MaxOutputTokens),
+		req.enabled_tools.as_ref().map(|v| Field::EnabledTools(v.as_ref())),
+		req.is_public.map(Field::IsPublic),
+		req.is_featured.map(Field::IsFeatured),
+		req.is_default.map(Field::IsDefault),
+		req.is_favorite.map(Field::IsFavorite),
+		req.category.as_ref().map(|v| Field::Category(v.as_deref())),
+		req.tags.as_ref().map(|v| Field::Tags(v.as_ref())),
+		extra_settings.as_ref().map(|v| Field::ExtraSettings(Some(v))),
+	]
+	.into_iter()
+	.flatten()
+	.collect()
+}
+
+async fn checked_icon(pool: &sqlx::PgPool, icon: &Option<Option<String>>) -> Result<Option<Option<String>>, AppError> {
+	Ok(match icon {
+		Some(Some(s)) if is_data_uri(s) => {
+			let stored = store_from_data_uri(pool, s, None, Some("model_icon")).await.map_err(|error| {
+				tracing::error!("Failed to store model icon: {error}");
+				ErrorCode::InternalError
+			})?;
+			Some(Some(image_url(stored.id)))
+		}
+		Some(inner) => match inner.as_deref() {
+			Some(s) if !validate_icon_svg(s) => return Err(ErrorCode::ValidationFailed.into()),
+			other => Some(other.map(str::to_owned)),
+		},
+		None => None,
+	})
+}
+
+impl Model {
+	/// Applies an admin's patch to a model, its system config and its price override in one transaction.
+	///
+	/// # Errors
+	///
+	/// Returns `NotFound` for an unknown model, `ValidationFailed` for an unsafe icon and database errors otherwise.
+	pub async fn apply_admin_patch(pool: &sqlx::PgPool, id: &Uuid, req: AdminModelPatchBody, actor: &Uuid) -> Result<(), AppError> {
+		let icon = checked_icon(pool, &req.icon).await?;
+
+		let mut tx = pool.begin().await?;
+
+		if req.display_name.is_some() || req.is_enabled.is_some() {
+			Self::patch(&mut tx, id, req.display_name.as_deref(), req.is_enabled).await?.ok_or(ErrorCode::NotFound)?;
+		}
+
+		let (m_name, m_id) = Self::find_name_and_model_id(&mut *tx, id).await?.ok_or(ErrorCode::NotFound)?;
+		ModelConfig::ensure_system_config(&mut tx, id, &m_id, &m_name).await?;
+
+		let extra_settings = build_extra_settings(
+			req.extra_settings.as_ref().and_then(|v| v.as_ref()),
+			req.reasoning_effort.as_ref().map(|v| v.as_deref()),
+			req.reasoning_budget_tokens.as_ref().map(|v| *v),
+		);
+
+		let fields = config_fields(&req, &icon, &extra_settings);
+		if !fields.is_empty() {
+			ModelConfig::patch_system_config(&mut tx, id, &fields).await?;
+		}
+
+		let has_pricing = req.pricing.is_some();
+		if let Some(pricing) = req.pricing {
+			ModelPricing::store_override(&mut tx, id, pricing, actor).await?;
+		}
+
+		tx.commit().await?;
+		if has_pricing {
+			ModelPricing::push_to_engine(pool, id).await?;
+		}
+
+		Ok(())
 	}
 }

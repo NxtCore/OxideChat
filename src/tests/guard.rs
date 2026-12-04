@@ -3,12 +3,49 @@ mod tests {
 	use crate::config::Config;
 	use crate::tests::gateway::support::{TestResult, create_key, create_provider_model, create_team};
 	use crate::tests::support::create_user;
-	use crate::types::guard::test_support::{combine_for, result, scored};
+	use crate::types::guard::classifier::{CheckError, Strategy, Verdict, chat_verdict, decision_question, decision_verdict, framed, instructions, newest_part, piece_budget, quotes, split_prompt, strategy_of};
+	use crate::types::guard::evaluate::{TRIGGER_TYPE, combine, invalid};
+	use crate::types::guard::gateway::bundle;
 	use crate::types::conversation;
 	use crate::types::*;
 	use omniference::types::{ContentPart, DecisionAnswerKind, DecisionPart, DecisionProbability, DecisionQuestionKind, Message, Role};
 	use sqlx::PgPool;
 	use uuid::Uuid;
+
+	fn result(mode: GuardMode, action: Option<GuardAction>) -> GuardRuleResult {
+		GuardRuleResult {
+			rule_id: Uuid::new_v4(),
+			rule_name: String::new(),
+			mode,
+			trigger_type: TRIGGER_TYPE.to_string(),
+			matched: action.is_some(),
+			score: None,
+			threshold: None,
+			label: None,
+			reason: None,
+			model_id: None,
+			strategy: None,
+			latency_ms: 0,
+			error: None,
+			action,
+			event_id: Uuid::nil(),
+		}
+	}
+
+	fn scored(score: f64) -> CheckOutcome {
+		Ok((
+			Strategy::Decision,
+			Verdict {
+				score,
+				label: None,
+				reason: None,
+			},
+		))
+	}
+
+	fn combine_for(rule: &GuardRule, outcome: Option<CheckOutcome>) -> GuardRuleResult {
+		rule.check().map_or_else(|_| invalid(rule), |check| combine(rule, &check, outcome, 0))
+	}
 
 	fn policy() -> DecisionPolicy {
 		DecisionPolicy {
@@ -156,11 +193,11 @@ mod tests {
 
 		#[test]
 		fn a_failed_check_follows_the_error_edge() {
-			let failed = combine_for(&rule(true), Some(Err("down".to_string())));
+			let failed = combine_for(&rule(true), Some(Err(CheckError::Failed("down".to_string()))));
 			assert_eq!(failed.error.as_deref(), Some("down"));
 			assert_eq!(failed.action, Some(block()));
 
-			let open = combine_for(&rule(false), Some(Err("down".to_string())));
+			let open = combine_for(&rule(false), Some(Err(CheckError::Failed("down".to_string()))));
 			assert_eq!(open.action, None);
 		}
 
@@ -182,7 +219,7 @@ mod tests {
 			assert_eq!(rule.validate_shape()?.reroute_targets().collect::<Vec<_>>(), [target, target]);
 			let rule = rule.into_draft();
 			assert_eq!(combine_for(&rule, Some(scored(0.9))).action, Some(reroute.clone()));
-			assert_eq!(combine_for(&rule, Some(Err("down".to_string()))).action, Some(reroute));
+			assert_eq!(combine_for(&rule, Some(Err(CheckError::Failed("down".to_string())))).action, Some(reroute));
 			assert_eq!(combine_for(&rule, Some(scored(0.1))).action, None);
 			Ok(())
 		}
@@ -193,7 +230,7 @@ mod tests {
 			if let Some(FlowNode::Block { message, .. }) = failing.flow.0.nodes.iter_mut().find(|node| node.id() == "error") {
 				*message = Some("Checks are down, try again later.".to_string());
 			}
-			let failed = combine_for(&failing, Some(Err("down".to_string())));
+			let failed = combine_for(&failing, Some(Err(CheckError::Failed("down".to_string()))));
 			assert_eq!(
 				failed.action,
 				Some(GuardAction::Block {
@@ -417,9 +454,9 @@ mod tests {
 		#[test]
 		fn a_match_wins_over_a_failed_answer() {
 			let score = |outcome: CheckOutcome| outcome.map(|(_, verdict)| verdict.score);
-			let failed: CheckOutcome = Err("timeout".to_string());
+			let failed: CheckOutcome = Err(CheckError::Failed("timeout".to_string()));
 			assert_eq!(score(strongest(&[scored(0.2), failed.clone(), scored(0.9)], 0.5)), Ok(0.9));
-			assert_eq!(score(strongest(&[scored(0.2), failed.clone()], 0.5)), Err("timeout".to_string()));
+			assert_eq!(score(strongest(&[scored(0.2), failed.clone()], 0.5)), Err(CheckError::Failed("timeout".to_string())));
 			assert_eq!(score(strongest(&[scored(0.2), scored(0.4)], 0.5)), Ok(0.4));
 			assert!(strongest(&[], 0.5).is_err());
 		}
@@ -774,6 +811,7 @@ mod tests {
 				mcp_pool: crate::utils::tools::McpConnectionPool::new(),
 				client_tool_pending: crate::types::state::ClientToolPending::new(),
 				rag_ingest_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+				running_turns: crate::types::RunningTurns::default(),
 			})
 		}
 

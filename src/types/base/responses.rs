@@ -29,6 +29,8 @@ pub struct BaseResponse {
 	pub instance: InstanceResponse,
 	/// Whether chats get a generated title after their first reply.
 	pub title_generation: TitleGeneration,
+	/// Limits and defaults for subagents in web chat.
+	pub subagents: SubagentSettings,
 	/// Whether visitors may create an account with email and password.
 	pub registration: Registration,
 	/// The storage quota for the files each user stores.
@@ -91,6 +93,42 @@ pub struct TitleGeneration {
 	pub enabled: bool,
 	/// Model that writes the title; `None` uses the chat's model.
 	pub model_id: Option<Uuid>,
+}
+
+/// Admin setting for subagents in web chat; the admin PATCH takes the same shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SubagentSettings {
+	/// How many subagents of one turn may run at once.
+	pub max_concurrent: u32,
+	/// How many subagents one turn may start.
+	pub max_per_turn: u32,
+	/// The model subagents run on without a choice; `None` uses the chat's model.
+	pub default_model_id: Option<Uuid>,
+	/// Title subagent chats with a billed title request instead of their shortened task.
+	pub generate_titles: bool,
+}
+
+impl SubagentSettings {
+	pub const MAX_CONCURRENT: u32 = 16;
+	pub const MAX_PER_TURN: u32 = 32;
+
+	/// Whether both limits are between 1 and their maximum.
+	#[must_use]
+	pub fn is_valid(&self) -> bool {
+		(1..=Self::MAX_CONCURRENT).contains(&self.max_concurrent) && (1..=Self::MAX_PER_TURN).contains(&self.max_per_turn)
+	}
+}
+
+impl Default for SubagentSettings {
+	fn default() -> Self {
+		Self {
+			max_concurrent: 4,
+			max_per_turn: 8,
+			default_model_id: None,
+			generate_titles: false,
+		}
+	}
 }
 
 #[derive(Debug, Serialize)]

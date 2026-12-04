@@ -7,8 +7,9 @@ use uuid::Uuid;
 
 use super::rows::{SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
+use crate::types::{ArenaRound, RunningTurns};
 use super::{
-	Chat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatMessageResponse, ChatResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -21,7 +22,7 @@ impl Workspace {
 			LEFT JOIN (
 				SELECT workspace_id, COUNT(*) AS chat_count
 				FROM chats
-				WHERE is_archived = false
+				WHERE is_archived = false AND parent_chat_id IS NULL
 				GROUP BY workspace_id
 			) c ON w.id = c.workspace_id
 			WHERE w.user_id = $1
@@ -43,7 +44,7 @@ impl Workspace {
 			LEFT JOIN (
 				SELECT workspace_id, COUNT(*) AS chat_count
 				FROM chats
-				WHERE is_archived = false
+				WHERE is_archived = false AND parent_chat_id IS NULL
 				GROUP BY workspace_id
 			) c ON w.id = c.workspace_id
 			WHERE w.id = $1 AND w.user_id = $2
@@ -99,7 +100,7 @@ impl Chat {
 				sqlx::query_as::<_, Chat>(
 					r#"
 					SELECT * FROM chats
-					WHERE user_id = $1 AND workspace_id = $2
+					WHERE user_id = $1 AND workspace_id = $2 AND parent_chat_id IS NULL
 					ORDER BY is_pinned DESC, updated_at DESC
 					LIMIT $3 OFFSET $4
 					"#,
@@ -114,7 +115,7 @@ impl Chat {
 				sqlx::query_as::<_, Chat>(
 					r#"
 					SELECT * FROM chats
-					WHERE user_id = $1
+					WHERE user_id = $1 AND parent_chat_id IS NULL
 					ORDER BY is_pinned DESC, updated_at DESC
 					LIMIT $2 OFFSET $3
 					"#,
@@ -129,7 +130,7 @@ impl Chat {
 			sqlx::query_as::<_, Chat>(
 				r#"
 				SELECT * FROM chats
-				WHERE user_id = $1 AND workspace_id = $2 AND is_archived = false
+				WHERE user_id = $1 AND workspace_id = $2 AND is_archived = false AND parent_chat_id IS NULL
 				ORDER BY is_pinned DESC, updated_at DESC
 				LIMIT $3 OFFSET $4
 				"#,
@@ -144,7 +145,7 @@ impl Chat {
 			sqlx::query_as::<_, Chat>(
 				r#"
 				SELECT * FROM chats
-				WHERE user_id = $1 AND is_archived = false
+				WHERE user_id = $1 AND is_archived = false AND parent_chat_id IS NULL
 				ORDER BY is_pinned DESC, updated_at DESC
 				LIMIT $2 OFFSET $3
 				"#,
@@ -620,5 +621,77 @@ impl UserPreferences {
 			.fetch_optional(pool)
 			.await?;
 		Ok(language.flatten().as_deref().map(Language::from_str))
+	}
+}
+
+impl Chat {
+	/// The chat as a response with the given message statistics.
+	#[must_use]
+	pub fn to_response(&self, message_count: i64, last_message_at: Option<DateTime<Utc>>) -> ChatResponse {
+		ChatResponse {
+			id: self.id,
+			workspace_id: self.workspace_id,
+			title: self.title.clone(),
+			is_pinned: self.is_pinned,
+			is_archived: self.is_archived,
+			branched_from_chat_id: self.branched_from_chat_id,
+			branched_from_message_id: self.branched_from_message_id,
+			sampling: self.sampling.0.clone(),
+			subagent: self.subagent_info(true),
+			subagent_model_id: self.subagent_model_id,
+			message_count,
+			last_message_at,
+			created_at: self.created_at,
+			updated_at: self.updated_at,
+		}
+	}
+
+	/// The chat as a response, with its message statistics loaded.
+	///
+	/// # Errors
+	/// Returns an error when the statistics cannot be loaded.
+	pub async fn response(&self, pool: &PgPool) -> Result<ChatResponse, sqlx::Error> {
+		let (message_count, last_message_at) = Self::message_stats(pool, &self.id).await?;
+		Ok(self.to_response(message_count, last_message_at))
+	}
+
+	/// The chat with its active messages, as the chat page shows it; `None` when the user has no such chat.
+	///
+	/// # Errors
+	/// Returns an error when the chat or one of its parts cannot be loaded.
+	pub async fn with_messages(pool: &PgPool, id: &Uuid, user_id: &Uuid, running: &RunningTurns) -> Result<Option<ChatWithMessagesResponse>, sqlx::Error> {
+		let Some(chat) = Self::find_by_id_and_user(pool, id, user_id).await? else {
+			return Ok(None);
+		};
+		let messages = Message::list_active_by_chat(pool, id).await?;
+		let mut chat_response = chat.response(pool).await?;
+		chat_response.subagent = chat.subagent_info(running.is_running(id));
+		let parent = match chat.parent_chat_id {
+			Some(parent_id) => Self::find_by_id_and_user(pool, &parent_id, user_id).await?.map(|parent| ParentChat { id: parent.id, title: parent.title }),
+			None => None,
+		};
+		let parent_chat_id = parent.as_ref().map_or(*id, |parent| parent.id);
+		let ids = Self::subagent_ids(pool, &parent_chat_id).await?;
+		let live = running.running_among(&ids);
+		let subagents = Self::subagents(pool, &parent_chat_id, &live).await?;
+		let messages = ChatMessageResponse::list_for(pool, id, messages).await?;
+		let pending_arena_round = match ArenaRound::pending_for_chat(pool, id).await? {
+			Some(round) => Some(round.to_response(pool).await?),
+			None => None,
+		};
+		Ok(Some(ChatWithMessagesResponse {
+			chat: chat_response,
+			messages,
+			pending_arena_round,
+			knowledge_base_ids: crate::types::rag::KnowledgeBase::chat_ids(pool, id).await?,
+			subagents,
+			parent,
+		}))
+	}
+
+	/// Whether this chat is a subagent whose turn runs right now, so it is not changed or deleted.
+	#[must_use]
+	pub fn is_running_subagent(&self, running: &RunningTurns) -> bool {
+		self.is_subagent() && running.is_running(&self.id)
 	}
 }

@@ -204,8 +204,8 @@ const trendingUsers = computed(() =>
 );
 
 function trendClass(value: number): string {
-	if (value < 0) return 'text-red-400';
-	if (value > 0) return 'text-emerald-500';
+	if (value < 0) return 'text-destructive';
+	if (value > 0) return 'text-success';
 	return 'text-muted-foreground';
 }
 

@@ -19,10 +19,7 @@ use axum::{
 	http::StatusCode,
 	response::{IntoResponse, Response},
 };
-use omniference::{
-	OmniferenceEngine,
-	types::{ProviderConfig, ProviderEndpoint},
-};
+use omniference::types::{ProviderConfig, ProviderEndpoint};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -80,31 +77,12 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).status(StatusCode::CREATED).build())
 }
 
-/// Checks an update and returns the new API key, encrypted, when the request carries one.
-async fn checked_api_key(state: &JobState, id: &Uuid, base_url: Option<&str>, req: &UpdateProviderRequest) -> Result<Option<String>, AppError> {
-	if req.name.as_deref().is_some_and(is_reserved_provider_name) {
-		return Err(ErrorCode::ProviderNameReserved.into());
-	}
-	if req.reported_cost.as_ref().and_then(Option::as_ref).is_some_and(|cost| !cost.is_valid()) || req.paths.as_ref().is_some_and(|paths| !valid_paths(paths)) {
-		return Err(ErrorCode::ValidationFailed.into());
-	}
-	let existing = Provider::find_for_admin(&state.db, id).await?.ok_or(ErrorCode::NotFound)?;
-	if existing.redirects_secrets(base_url, req.api_key.is_some(), req.extra_headers.as_ref()) {
-		return Err(ErrorCode::SecretRequiredForNewHost.into());
-	}
-	let api_key = req.api_key.as_deref().map(encrypt_api_key).transpose().map_err(|error| {
-		tracing::error!("Failed to encrypt provider credential: {error}");
-		ErrorCode::InternalError
-	})?;
-	Ok(api_key)
-}
-
 /// Update an existing provider
 pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>, Json(req): Json<UpdateProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
 
 	let base_url = req.base_url.as_deref().map(|url| url.trim_end_matches('/').to_string());
-	let api_key = checked_api_key(&state, &id, base_url.as_deref(), &req).await?;
+	let api_key = Provider::checked_api_key(&state.db, &id, base_url.as_deref(), &req).await?;
 	let mut provider = Provider::patch_system(
 		&state.db,
 		&id,
@@ -123,19 +101,10 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		provider = Provider::set_reported_cost(&state.db, &id, reported_cost.as_ref()).await?.ok_or(ErrorCode::NotFound)?;
 	}
 
-	reload_and_sync(&state, &provider).await;
+	provider.reload_and_sync(&state.db).await;
 	let response: ProviderResponse = provider.into();
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).build())
-}
-
-async fn reload_and_sync(state: &JobState, provider: &Provider) {
-	reload_providers(&state.db).await;
-	if provider.is_enabled
-		&& let Err(e) = sync_provider_models(&state.db, provider).await
-	{
-		tracing::warn!("Failed to sync models after provider update: {e}");
-	}
 }
 
 /// GET /api/v1/admin/exchange-rates
@@ -190,10 +159,10 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 		resolved_profile: None,
 	};
 
-	let result = test_provider_connection(config).await.unwrap_or_else(|message| TestProviderResponse {
+	let result = Provider::test_connection(config).await.unwrap_or_else(|message| TestProviderResponse {
 		success: false,
 		models_found: 0,
-		message,
+		message: message.to_string(),
 	});
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(result)).build())
@@ -229,10 +198,10 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 		resolved_profile: None,
 	};
 
-	let result = test_provider_connection(config).await.unwrap_or_else(|message| TestProviderResponse {
+	let result = Provider::test_connection(config).await.unwrap_or_else(|message| TestProviderResponse {
 		success: false,
 		models_found: 0,
-		message,
+		message: message.to_string(),
 	});
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(result)).build())
@@ -249,7 +218,7 @@ pub async fn sync_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 		models_added: 0,
 		models_updated: 0,
 		models_removed: 0,
-		message,
+		message: message.to_string(),
 	});
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).build())
@@ -262,18 +231,4 @@ pub async fn list_models(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 	let models = Model::list_by_provider_for_admin(&state.db, &id).await?;
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(models)).build())
-}
-
-async fn test_provider_connection(config: ProviderConfig) -> Result<TestProviderResponse, String> {
-	let mut engine = OmniferenceEngine::new();
-
-	engine.register_provider(config).await.map_err(|e| format!("Connection failed: {e}"))?;
-
-	let models = engine.discover_models().await.map_err(|e| format!("Discovery failed: {e}"))?;
-
-	Ok(TestProviderResponse {
-		success: true,
-		models_found: models.len(),
-		message: format!("Successfully connected, found {} models", models.len()),
-	})
 }

@@ -54,7 +54,7 @@
 									</span>
 									<span
 										v-else-if="tool.has_user_settings"
-										class="inline-flex items-center rounded-full bg-green-500/10 px-2 py-0.5 text-xs font-medium text-green-500"
+										class="inline-flex items-center rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success"
 									>
 										{{ store.getTranslation('settings.tools.configured') }}
 									</span>
@@ -79,7 +79,7 @@
 								<ShadButton v-if="isKnowledgeTool(tool) && store.hasPermission(ADMIN_RAG_VIEW)" variant="outline" size="sm" class="gap-2" :title="store.getTranslation('settings.tabs.knowledge_setup')" data-testid="tool-knowledge-setup" @click="navigateTo('/settings/tools/knowledge')">
 									<Library class="h-4 w-4" />
 								</ShadButton>
-								<ShadButton v-else-if="!isKnowledgeTool(tool)" variant="outline" size="sm" class="gap-2" @click="testTool(tool)">
+								<ShadButton v-else-if="tool.can_test" variant="outline" size="sm" class="gap-2" @click="testTool(tool)">
 									<Play class="h-4 w-4" />
 								</ShadButton>
 								<ShadSwitch :modelValue="tool.is_enabled" @update:modelValue="(val: boolean) => toggleTool(tool, val)" />
@@ -173,13 +173,13 @@ function getToolIcon(sourceKind: string) {
 function getSourceBadgeClass(sourceKind: string) {
 	switch (sourceKind) {
 		case 'BUILTIN':
-			return 'bg-purple-500/10 text-purple-500';
+			return 'bg-primary/10 text-primary';
 		case 'HTTP':
-			return 'bg-blue-500/10 text-blue-500';
+			return 'bg-accent text-accent-foreground';
 		case 'WASM':
-			return 'bg-orange-500/10 text-orange-500';
+			return 'bg-warning/10 text-warning';
 		case 'MCP':
-			return 'bg-green-500/10 text-green-500';
+			return 'bg-success/10 text-success';
 		default:
 			return 'bg-muted text-muted-foreground';
 	}
@@ -235,6 +235,7 @@ async function configureTemplate(template: any) {
 			})),
 			settings_schema: template.settings_schema,
 			is_enabled: true,
+			can_test: template.can_test ?? true,
 		};
 
 		const created = (await saveAdminTool(undefined, body)) as Tool;

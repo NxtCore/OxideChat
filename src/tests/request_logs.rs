@@ -1136,7 +1136,7 @@ mod unlogged_failures {
 		BudgetAdmission, GatewayAuthContext, GatewayCredential, GatewayInference, GatewayLimitError, GatewayModelAccessError, GatewayRequestScope, RequestLog, RequestLogContext,
 		RequestLogFilter, RequestLogResponse,
 	};
-	use crate::routes::gateway::{reject_limited, reject_model_access};
+	use crate::types::{reject_limited, reject_model_access};
 	use serde_json::json;
 	use sqlx::PgPool;
 	use uuid::Uuid;

@@ -50,14 +50,14 @@ mod tests {
 	}
 
 	mod branding_icon {
-		use crate::utils::images::{is_safe_stored_image, store_image};
+		use crate::types::{is_safe_stored_image, store_image};
 		use sqlx::PgPool;
 		use uuid::Uuid;
 
 		const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
 		#[sqlx::test]
-		async fn only_stored_images_of_an_allowed_type_qualify(pool: PgPool) -> Result<(), String> {
+		async fn only_stored_images_of_an_allowed_type_qualify(pool: PgPool) -> Result<(), crate::types::ImageError> {
 			let png = store_image(&pool, PNG, "image/png", None, Some("upload")).await?;
 			assert!(is_safe_stored_image(&pool, png.id).await?);
 

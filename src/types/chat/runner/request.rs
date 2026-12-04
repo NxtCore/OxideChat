@@ -178,7 +178,7 @@ async fn resolve_tools(db: &PgPool, user_id: Uuid, enabled_tool_ids: &[String]) 
 	let mut tool_specs: Vec<ToolSpec> = vec![];
 	let mut system_prompts: Vec<String> = vec![];
 	for tool in tools {
-		if tool.source_config.get("builtin_id").and_then(serde_json::Value::as_str) == Some(KNOWLEDGE_BUILTIN) {
+		if matches!(tool.source_config.get("builtin_id").and_then(serde_json::Value::as_str), Some(KNOWLEDGE_BUILTIN | super::subagents::AGENTS_BUILTIN)) {
 			continue;
 		}
 		if let Some(prompt) = tool.system_prompt.as_ref().map(|p| p.trim()).filter(|p| !p.is_empty()) {

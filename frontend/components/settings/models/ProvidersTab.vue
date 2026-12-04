@@ -115,8 +115,8 @@ function rowStateClass(opt: Record<string, any>): string {
 
 function rowStateBadgeClass(opt: Record<string, any>): string {
 	const state = rowState(opt);
-	if (state === 'available') return 'bg-green-500/10 text-green-600';
-	if (state === 'unavailable') return 'bg-red-500/10 text-red-600';
+	if (state === 'available') return 'bg-success/10 text-success';
+	if (state === 'unavailable') return 'bg-destructive/10 text-destructive';
 	return 'bg-muted text-muted-foreground';
 }
 

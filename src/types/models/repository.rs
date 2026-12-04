@@ -1,3 +1,4 @@
+use super::SubagentModel;
 use super::rows::{ModelAccessRow, ModelDetailedRow, ModelListAdminRow, ModelListPublicRow, ModelPricingRow};
 use super::{Model, ModelDetailed, ModelListAdmin, ModelListParams, ModelListPublic, ModelPricing, ModelSyncInput, ModelSyncSummary, ModelViewer, PriceRange, PricedSheet, PriceSheet, PriceSheetError};
 use crate::logging::AuditLog;
@@ -180,6 +181,7 @@ impl Model {
 				$5::TEXT IS NULL
 				OR m.display_name ILIKE $5 ESCAPE '\'
 				OR m.model_id ILIKE $5 ESCAPE '\'
+				OR m.id::text = $8
 			)
 			AND (
 				$6 = FALSE
@@ -210,6 +212,7 @@ impl Model {
 		.bind(search.as_deref())
 		.bind(favorites_only)
 		.bind(provider_id)
+		.bind(search_query.map(str::trim))
 		.fetch_all(pool)
 		.await?;
 
@@ -300,6 +303,55 @@ impl Model {
 		.await?;
 
 		Ok(rows)
+	}
+
+	/// Enabled chat models `user_id` may use whose ID or name matches `query` (`*` matches anything), by name, at most `limit`.
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn search_for_user(pool: &sqlx::PgPool, user_id: &Uuid, query: &str, limit: i64) -> Result<Vec<SubagentModel>, sqlx::Error> {
+		let pattern = format!("%{}%", Self::escape_like_pattern(query.trim()).replace('*', "%"));
+		sqlx::query_as::<_, SubagentModel>(
+			r#"
+			SELECT m.id, m.model_id, m.display_name, mc.description,
+				COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb) AS capabilities,
+				COALESCE(mc.context_length, m.context_length) AS context_length
+			FROM models m
+			JOIN providers p ON p.id = m.provider_id
+			LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL
+			WHERE COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false)
+			  AND model_serves_chat(COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb))
+			  AND (m.model_id ILIKE $2 OR m.display_name ILIKE $2)
+			  AND EXISTS (
+				SELECT 1 FROM team_members tm
+				JOIN teams t ON t.id = tm.team_id
+				LEFT JOIN team_model_access a ON a.team_id = t.id AND (a.model_id = m.id OR a.provider_id = p.id)
+				WHERE tm.user_id = $1 AND (t.allow_all_models OR a.id IS NOT NULL)
+			  )
+			ORDER BY lower(m.display_name), m.model_id
+			LIMIT $3
+			"#,
+		)
+		.bind(user_id)
+		.bind(pattern)
+		.bind(limit)
+		.fetch_all(pool)
+		.await
+	}
+
+	/// Whether the model answers chat requests, as the chat model lists decide it.
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn serves_chat(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar(
+			"SELECT model_serves_chat(COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb))
+			FROM models m LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL WHERE m.id = $1",
+		)
+		.bind(model_id)
+		.fetch_optional(pool)
+		.await
+		.map(|serves| serves.unwrap_or(false))
 	}
 
 	pub async fn can_user_use_model(pool: &sqlx::PgPool, user_id: &Uuid, model_id: &Uuid) -> Result<bool, sqlx::Error> {
@@ -697,17 +749,17 @@ impl Model {
 }
 
 impl ModelPricing {
-	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_id: Option<&Uuid>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
+	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_ids: Option<&[Uuid]>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
 		sqlx::query_as::<_, ModelPricingRow>(
 			r#"
 			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
-			WHERE $1::uuid IS NULL OR m.id = $1
+			WHERE $1::uuid[] IS NULL OR m.id = ANY($1)
 			"#,
 		)
-		.bind(model_id)
+		.bind(model_ids)
 		.fetch_all(executor)
 		.await
 	}
@@ -765,10 +817,27 @@ impl ModelPricing {
 	/// # Errors
 	/// Returns an error when the model cannot be loaded.
 	pub async fn effective(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
-		let Some(row) = Self::rows(pool, Some(model_id)).await?.pop() else {
+		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
 			return Ok(None);
 		};
 		Ok(Some(Self::from_row(&crate::ai::catalog(), row).await))
+	}
+
+	/// The effective prices of the models among `model_ids`, loaded in one query.
+	///
+	/// # Errors
+	/// Returns an error when the prices cannot be loaded.
+	pub async fn effective_among(pool: &sqlx::PgPool, model_ids: &[Uuid]) -> Result<Vec<Self>, sqlx::Error> {
+		if model_ids.is_empty() {
+			return Ok(Vec::new());
+		}
+		let catalog = crate::ai::catalog();
+		let rows = Self::rows(pool, Some(model_ids)).await?;
+		let mut prices = Vec::with_capacity(rows.len());
+		for row in rows {
+			prices.push(Self::from_row(&catalog, row).await);
+		}
+		Ok(prices)
 	}
 
 	/// Every manual price merged onto `catalog`, as `(provider name, model ID, pricing)`, the keys
@@ -803,7 +872,7 @@ impl ModelPricing {
 	/// # Errors
 	/// Returns an error when the model cannot be loaded.
 	pub async fn push_to_engine(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<(), sqlx::Error> {
-		let Some(row) = Self::rows(pool, Some(model_id)).await?.pop() else {
+		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
 			return Ok(());
 		};
 		let catalog = crate::ai::catalog();
@@ -823,7 +892,7 @@ impl ModelPricing {
 	/// Returns `NotFound` for an unknown model, a validation error for an invalid price, or a
 	/// database error.
 	pub async fn store_override(tx: &mut Transaction<'_, Postgres>, model_id: &Uuid, sheet: PriceSheet, actor_id: &Uuid) -> Result<(), PriceSheetError> {
-		let row = Self::rows(&mut **tx, Some(model_id)).await?.pop().ok_or(PriceSheetError::NotFound)?;
+		let row = Self::rows(&mut **tx, Some(std::slice::from_ref(model_id))).await?.pop().ok_or(PriceSheetError::NotFound)?;
 		let catalog = Self::catalog_price(&crate::ai::catalog(), &row.provider_name, &row.provider_kind, &row.provider_model_id)
 			.await
 			.map(|pricing| PriceSheet::from_engine(&pricing));
@@ -953,5 +1022,21 @@ impl ModelPricing {
 			}
 		}
 		Ok(priced)
+	}
+}
+
+impl Model {
+	/// Marks the models a user's budget currently blocks; a failed budget lookup marks none.
+	pub async fn mark_budget_blocked(pool: &sqlx::PgPool, user_id: Uuid, models: &mut [ModelListPublic]) {
+		let blocked_ids: std::collections::HashSet<Uuid> = match crate::types::Budget::status_for(pool, crate::types::BudgetSubject::user(user_id)).await {
+			Ok(status) => status.blocked_model_ids.into_iter().collect(),
+			Err(e) => {
+				tracing::warn!(error = %e, "failed to load budget status for model list");
+				std::collections::HashSet::new()
+			}
+		};
+		for model in models {
+			model.budget_blocked = blocked_ids.contains(&model.id);
+		}
 	}
 }

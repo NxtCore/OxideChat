@@ -3,13 +3,12 @@
 use async_trait::async_trait;
 use extism::{Manifest, Plugin, Wasm};
 use serde_json::Value;
-use std::sync::Mutex;
 
 use super::executor::{ToolContext, ToolError, ToolExecutor};
 
 /// Executor for WASM plugins using Extism
 pub struct WasmExecutor {
-	plugin: Mutex<Plugin>,
+	manifest: Manifest,
 	entrypoint: String,
 }
 
@@ -21,26 +20,21 @@ impl WasmExecutor {
 	/// * `entrypoint` - The function name to call in the WASM module
 	///
 	/// # Errors
-	/// Returns `ToolError::WasmError` if the plugin cannot be loaded
+	/// Returns `ToolError::WasmError` if the plugin cannot be loaded when it runs
 	pub fn new(wasm_bytes: &[u8], entrypoint: String) -> Result<Self, ToolError> {
 		let wasm = Wasm::data(wasm_bytes.to_vec());
 		let manifest = Manifest::new([wasm]);
 
-		let plugin = Plugin::new(&manifest, [], false).map_err(|e| ToolError::WasmError(format!("Failed to load WASM plugin: {e}")))?;
-
-		Ok(Self {
-			plugin: Mutex::new(plugin),
-			entrypoint,
-		})
+		Ok(Self { manifest, entrypoint })
 	}
 }
 
 #[async_trait]
 impl ToolExecutor for WasmExecutor {
 	async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<Value, ToolError> {
-		let input_bytes = serde_json::to_vec(&input).map_err(|e| ToolError::InvalidInput(format!("Failed to serialize input: {e}")))?;
+		let mut plugin = Plugin::new(&self.manifest, [], false).map_err(|e| ToolError::WasmError(format!("Failed to load WASM plugin: {e}")))?;
 
-		let mut plugin = self.plugin.lock().map_err(|e| ToolError::Internal(format!("Plugin lock poisoned: {e}")))?;
+		let input_bytes = serde_json::to_vec(&input).map_err(|e| ToolError::InvalidInput(format!("Failed to serialize input: {e}")))?;
 
 		let output = plugin
 			.call::<&[u8], &[u8]>(&self.entrypoint, &input_bytes)

@@ -62,6 +62,7 @@ pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestConte
 			icon_id: config.instance_icon_id(),
 		},
 		title_generation: config.title_generation(),
+		subagents: config.subagents(),
 		registration: config.registration(),
 		storage: config.storage(),
 		attachments: config.attachments(),

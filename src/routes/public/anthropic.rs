@@ -1,4 +1,5 @@
-use crate::routes::gateway::{admit_inference, error_response, run_skin, translation};
+use crate::routes::gateway::run_skin;
+use crate::types::{admit_inference, error_response, translation};
 use crate::types::{GatewayAuthContext, GatewayInference, GatewayModel, GatewayRequestScope, GatewayRoute, JobState, RequestLogContext};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State};

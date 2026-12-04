@@ -1,17 +1,33 @@
 <template>
 	<div class="flex h-full flex-col">
+		<nav v-if="chatStore.parentChat" class="mx-auto w-full max-w-4xl px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
+			<ShadBreadcrumb>
+				<ShadBreadcrumbList>
+					<span>{{ store.getTranslation('subagents.started_from') }}</span>
+					<ShadBreadcrumbLink :to="`/chats/${chatStore.parentChat.id}`" class="flex items-center gap-1 underline underline-offset-2" data-testid="subagent-back">
+						<ArrowLeft class="h-3.5 w-3.5" />
+						{{ chatStore.parentChat.title || store.getTranslation('chat.list.new_chat') }}
+					</ShadBreadcrumbLink>
+					<ChevronRight class="h-3.5 w-3.5" />
+					<ShadBreadcrumbLink class="truncate">{{ chatStore.activeChat?.title || chatStore.activeChat?.subagent?.agent }}</ShadBreadcrumbLink>
+				</ShadBreadcrumbList>
+			</ShadBreadcrumb>
+		</nav>
 		<MessageList :messages="chatStore.messages" :loading="chatStore.messagesLoading" />
 		<ChatComposer @send="handleSendMessage" />
 	</div>
 </template>
 
 <script setup lang="ts">
+import {ArrowLeft, ChevronRight} from 'lucide-vue-next';
+import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import MessageList from '~/components/chat/MessageList.vue';
 import ChatComposer from '~/components/chat/ChatComposer.vue';
 import {useRoute} from '#app';
 
+const store = useMainStore();
 const chatStore = useChatStore();
 const workspaceStore = useWorkspaceStore();
 const {sendAndStream} = useChatStream();
