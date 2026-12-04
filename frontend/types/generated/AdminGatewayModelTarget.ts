@@ -11,4 +11,8 @@ public_model_id: string,
 /**
  * Omniference's primary model type (`chat`, `embedding`, ...).
  */
-model_type: string, enabled: boolean, priority: number, weight: number, };
+model_type: string, enabled: boolean, priority: number, weight: number, 
+/**
+ * Whether the target failed recently on this server and is tried after the others until its cooldown ends.
+ */
+cooling_down: boolean, };

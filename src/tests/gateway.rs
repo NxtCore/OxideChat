@@ -590,7 +590,8 @@ mod estimate {
 			context_length: Some(1000),
 			budget: BudgetAdmission::default(),
 			preset: None,
-			gateway_model_id: None,
+			gateway: None,
+			estimate: crate::types::TokenEstimate::default(),
 		};
 		let text = serde_json::to_vec(&serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}))?;
 		let external = serde_json::to_vec(&serde_json::json!({"previous_response_id": "opaque-history"}))?;
@@ -608,7 +609,8 @@ mod estimate {
 			context_length: None,
 			budget: BudgetAdmission::default(),
 			preset: None,
-			gateway_model_id: None,
+			gateway: None,
+			estimate: crate::types::TokenEstimate::default(),
 		};
 		assert!(unknown.estimate_tokens(&text, None, 1).is_err());
 		assert!(unknown.estimate_tokens(&external, Some(100), 1).is_err());
@@ -630,7 +632,8 @@ mod estimate {
 			context_length: None,
 			budget: BudgetAdmission::default(),
 			preset: None,
-			gateway_model_id: None,
+			gateway: None,
+			estimate: crate::types::TokenEstimate::default(),
 		};
 		let policy = GatewayRatePolicy::default();
 		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate(&policy, kind, &fields(body)).tokens();

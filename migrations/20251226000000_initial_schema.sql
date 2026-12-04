@@ -4427,6 +4427,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'presets.editor.level_default', 'Standard'),
     ('en', 'presets.editor.level_up', 'Move up'),
     ('de', 'presets.editor.level_up', 'Nach oben'),
+    ('en', 'presets.editor.level_drag', 'Drag to reorder'),
+    ('de', 'presets.editor.level_drag', 'Zum Umsortieren ziehen'),
     ('en', 'presets.editor.level_down', 'Move down'),
     ('de', 'presets.editor.level_down', 'Nach unten'),
     ('en', 'presets.editor.level_remove', 'Remove level'),
@@ -6917,6 +6919,18 @@ CREATE TABLE IF NOT EXISTS gateway_model_aliases (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gateway_model_aliases_lower ON gateway_model_aliases (LOWER(alias));
 CREATE INDEX IF NOT EXISTS idx_gateway_model_aliases_model ON gateway_model_aliases (gateway_model_id);
 
+-- A stateless client's conversation stays with the target that served it (src/types/gateway_models/pins.rs), under
+-- a hash of its cache key, session header or start; never text. Unused pins expire after an hour.
+CREATE TABLE IF NOT EXISTS gateway_route_pins (
+    api_key_id UUID NOT NULL REFERENCES gateway_api_keys(id) ON DELETE CASCADE,
+    gateway_model_id UUID NOT NULL REFERENCES gateway_models(id) ON DELETE CASCADE,
+    conversation BYTEA NOT NULL CHECK (octet_length(conversation) = 32),
+    model_id UUID NOT NULL REFERENCES models(id) ON DELETE CASCADE,
+    last_used_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (api_key_id, gateway_model_id, conversation)
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
+
 ALTER TABLE gateway_request_logs DROP CONSTRAINT IF EXISTS gateway_request_logs_gateway_model_id_fkey;
 ALTER TABLE gateway_request_logs ADD CONSTRAINT gateway_request_logs_gateway_model_id_fkey
     FOREIGN KEY (gateway_model_id) REFERENCES gateway_models(id) ON DELETE SET NULL;
@@ -7012,6 +7026,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway_models.share_off', 'Fallback'),
     ('en', 'gateway_models.drag', 'Drag to reorder'),
     ('de', 'gateway_models.drag', 'Zum Umsortieren ziehen'),
+    ('en', 'gateway_models.cooling_down', 'Cooling down'),
+    ('de', 'gateway_models.cooling_down', 'Pausiert'),
+    ('en', 'gateway_models.cooling_down_hint', 'This target failed in the last 30 seconds, so requests try the other targets first until then.'),
+    ('de', 'gateway_models.cooling_down_hint', 'Dieses Ziel ist in den letzten 30 Sekunden ausgefallen, daher versuchen Anfragen bis dahin zuerst die anderen Ziele.'),
     ('en', 'gateway_models.weight', 'Weight'),
     ('de', 'gateway_models.weight', 'Gewicht'),
     ('en', 'gateway_models.move_up', 'Move up'),

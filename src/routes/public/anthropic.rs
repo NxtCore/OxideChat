@@ -1,6 +1,6 @@
 use crate::routes::gateway::run_skin;
-use crate::types::{admit_inference, error_response, translation};
 use crate::types::{GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, RequestLogContext};
+use crate::types::{admit_inference, error_response, translation};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -67,14 +67,12 @@ pub async fn messages(
 		usage_type: route.usage_type,
 		streaming: body.get("stream").and_then(Value::as_bool).unwrap_or(false),
 	};
-	let estimate = |inference: &mut GatewayInference| {
-		body.insert("model".to_owned(), Value::String(inference.engine_model_id.clone()));
-		inference.messages_estimate(&context.policy, &mut body)
-	};
+	let estimate = |inference: &mut GatewayInference| inference.messages_estimate(&context.policy, &mut body);
 	let admitted = match admit_inference(&state, scope, route, &requested, estimate).await {
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
+	body.insert("model".to_owned(), Value::String(admitted.inference.engine_model_id.clone()));
 	let handler = |ctx, metadata, body| AnthropicMessagesSkin::handle_messages(ctx, metadata, headers, body);
 	let response = run_skin(admitted.inference, admitted.run, SkinAwareJson(Value::Object(body)), handler).await;
 	gateway_limits::complete(&state, admitted.admission, response)

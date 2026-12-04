@@ -1,7 +1,9 @@
 //! Non-chat gateway inference: embeddings, rerank, decisions, images and audio.
 
 use super::run_skin;
-use crate::types::{AdmittedInference, admit_inference, error_response, translation, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaKind};
+use crate::types::{
+	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaKind, admit_inference, error_response, translation,
+};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
 use axum::http::StatusCode;
@@ -21,6 +23,7 @@ where
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
+	body.insert("model".to_owned(), Value::String(admitted.inference.engine_model_id.clone()));
 	let response = run_skin(admitted.inference, admitted.run, SkinAwareJson(body), handler).await;
 	gateway_limits::complete(state, admitted.admission, response)
 }
@@ -53,9 +56,6 @@ async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kin
 		)));
 	};
 	let context = scope.context;
-	let estimate = |inference: &mut GatewayInference| {
-		fields.insert("model".to_owned(), Value::String(inference.engine_model_id.clone()));
-		inference.media_estimate(&context.policy, kind, fields)
-	};
+	let estimate = |inference: &mut GatewayInference| inference.media_estimate(&context.policy, kind, fields);
 	admit_inference(state, scope, route, &requested, estimate).await
 }

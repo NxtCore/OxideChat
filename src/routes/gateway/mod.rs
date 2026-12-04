@@ -1,9 +1,10 @@
 use crate::ai;
 use crate::types::guard::GUARD_HEADER;
 use crate::types::{
-	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState, RequestLog, RequestLogContext, RequestLogErrorCategory,
-	RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response, gateway_context_headers, guard_action, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited,
-	record_failed_authentication, request_metadata, translation,
+	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState,
+	RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response,
+	gateway_context_headers, guard_action, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
+	with_served_target,
 };
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderValue, StatusCode};
@@ -55,14 +56,17 @@ pub async fn run_chat(request: OpenAIChatRequest, inference: GatewayInference, r
 
 /// Runs an authorized request through an Omniference skin handler with the request's `oxide_*`
 /// metadata, logs an upstream failure and ties the budget reservation to the response body.
-pub async fn run_skin<B, F, Fut>(inference: GatewayInference, run: GatewayRun<'_>, body: B, handler: F) -> Response
+pub async fn run_skin<B, F, Fut>(mut inference: GatewayInference, run: GatewayRun<'_>, body: B, handler: F) -> Response
 where
 	F: FnOnce(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, B) -> Fut,
 	Fut: Future<Output = Response>,
 {
 	let metadata = request_metadata(&run, &inference);
 	let skin_context = SkinContext::with_service(ai::get().service().clone());
-	let mut response = handler(State(skin_context), Some(Extension(metadata)), body).await;
+	let (mut response, served) = with_served_target(handler(State(skin_context), Some(Extension(metadata)), body)).await;
+	if let Some(served) = served {
+		inference.serve_from(served);
+	}
 	let guard_action = guard_action(&run.scope, response.status()).await;
 	if let Some(action) = guard_action {
 		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(action));
@@ -135,7 +139,10 @@ async fn authenticate_request(state: &JobState, mut request: Request, next: Next
 
 /// Axum middleware assigning a unique request identifier response header and log context.
 pub async fn add_request_id(mut request: Request, next: Next) -> Response {
-	let context = RequestLogContext::start();
+	let context = RequestLogContext {
+		session: crate::types::session_hash(request.headers()),
+		..RequestLogContext::start()
+	};
 	request.extensions_mut().insert(context);
 	let response = next.run(request).await;
 	add_request_id_header(response, context.request_id)
