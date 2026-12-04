@@ -438,6 +438,8 @@ mod routing {
 
 	struct Setup {
 		key_id: Uuid,
+		token: String,
+		name: String,
 		gateway_id: Uuid,
 		targets: [Uuid; 3],
 	}
@@ -445,16 +447,19 @@ mod routing {
 	async fn setup(pool: &PgPool) -> TestResult<Setup> {
 		let user_id = create_user(pool).await?;
 		let team_id = create_team(pool, user_id, "Middleware Team", true).await?;
-		let (key_id, _) = create_key(pool, user_id, team_id, json!(["inference:write"])).await?;
+		let (key_id, token) = create_key(pool, user_id, team_id, json!(["inference:write"])).await?;
 		let suffix = Uuid::new_v4().simple().to_string();
 		let mut targets = [Uuid::nil(); 3];
 		for (index, provider) in ["Anthropic", "Bedrock", "Vertex"].into_iter().enumerate() {
 			targets[index] = create_provider_model(pool, &format!("{provider}{suffix}"), "claude-sonnet-5").await?.1;
 		}
-		let gateway = GatewayModel::create(pool, &user_id, request(&format!("claude-{suffix}"), &targets)).await?;
+		let name = format!("claude-{suffix}");
+		let gateway = GatewayModel::create(pool, &user_id, request(&name, &targets)).await?;
 		let _ = crate::ai::OF_ENGINE.set(arc_swap::ArcSwap::from_pointee(omniference::OmniferenceEngine::new()));
 		Ok(Setup {
 			key_id,
+			token,
+			name,
 			gateway_id: gateway.id,
 			targets,
 		})
@@ -519,6 +524,53 @@ mod routing {
 		assert!(result.is_err());
 		assert_eq!(attempts.len(), 5, "every target is tried once per round, a refused key only once");
 		assert_eq!(attempts.iter().filter(|id| **id == second).count(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn non_chat_requests_fall_back_too(pool: PgPool) -> TestResult {
+		use crate::routes::gateway::media::run_with_fallback;
+		use axum::extract::{Extension, State};
+		use axum::response::Response;
+		use omniference::skins::{SkinContext, SkinRequestMetadata};
+
+		let setup = setup(&pool).await?;
+		let [first, second, third] = setup.targets;
+		sqlx::query("UPDATE gateway_models SET retries = 1 WHERE id = $1").bind(setup.gateway_id).execute(&pool).await?;
+		sqlx::query("UPDATE gateway_model_targets SET priority = position WHERE gateway_model_id = $1")
+			.bind(setup.gateway_id)
+			.execute(&pool)
+			.await?;
+		let state = job_state(pool.clone());
+		let context = GatewayCredential::authenticate(&pool, &setup.token).await?;
+		let failing = HashMap::from([(first, 502_u16), (second, 401), (third, 503)]);
+		let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+		let handler = |_: State<SkinContext>, metadata: Option<Extension<SkinRequestMetadata>>, (): ()| {
+			let model_id: Uuid = metadata.and_then(|Extension(metadata)| metadata.0.get("oxide_model_id")?.parse().ok()).unwrap_or_default();
+			let _ = sender.send(model_id);
+			let status = failing.get(&model_id).copied().unwrap_or(200);
+			let mut response = Response::new(axum::body::Body::empty());
+			*response.status_mut() = axum::http::StatusCode::from_u16(status).unwrap_or_default();
+			std::future::ready(response)
+		};
+		let route = GatewayRoute::for_path("/openai/v1/embeddings");
+		let scope = GatewayRequestScope {
+			db: &pool,
+			context: &context,
+			log: RequestLogContext::start(),
+			usage_type: route.usage_type,
+			streaming: false,
+		};
+		let mut inference = GatewayProviderModel::resolve_inference(&pool, &context, &setup.name).await?;
+		inference.estimate = TokenEstimate::text(10, 0);
+		let admission = crate::utils::gateway_limits::admit(&state, &context, route, Ok(10)).await.map_err(|error| anyhow::anyhow!("{error:?}"))?;
+		let run = GatewayRun { scope, reservation_id: admission.reservation.id };
+		let admitted = AdmittedInference { inference, run, admission };
+		let response = run_with_fallback(&state, admitted, |_| std::future::ready(()), handler).await;
+		let attempts: Vec<Uuid> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
+		assert_eq!(attempts, [first, second, third, first, third], "a refused key is tried only once");
+		assert_eq!(response.status().as_u16(), 503, "the last failure is answered");
+		assert!(cooling_down(&first) && cooling_down(&second) && cooling_down(&third));
 		Ok(())
 	}
 }

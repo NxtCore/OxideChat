@@ -233,6 +233,15 @@ impl GatewayInference {
 		self.engine_model_id = served.engine_model_id;
 	}
 
+	/// Takes the model, provider and limits of `resolved`, another target of the same gateway model.
+	pub fn target(&mut self, resolved: GatewayInference) {
+		self.model_id = resolved.model_id;
+		self.engine_model_id = resolved.engine_model_id;
+		self.provider_name = resolved.provider_name;
+		self.max_output_tokens = resolved.max_output_tokens;
+		self.context_length = resolved.context_length;
+	}
+
 	#[must_use]
 	/// Adds the budget warning header and ties the budget reservation to the response body.
 	///

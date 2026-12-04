@@ -724,7 +724,7 @@ mod forms {
 		assert!(!fields.contains_key("file"));
 
 		form.set_text("model", "openai/whisper-1");
-		let mut multipart = form.into_multipart().await?;
+		let mut multipart = form.multipart().await?;
 		let mut parts = Vec::new();
 		while let Some(field) = multipart.next_field().await? {
 			let name = field.name().unwrap_or_default().to_owned();
@@ -751,7 +751,7 @@ mod forms {
 			let Ok(form) = GatewayForm::read(request).await else {
 				return "read failed".to_owned();
 			};
-			let Ok(mut multipart) = form.into_multipart().await else {
+			let Ok(mut multipart) = form.multipart().await else {
 				return "rebuild failed".to_owned();
 			};
 			let mut audio = 0;

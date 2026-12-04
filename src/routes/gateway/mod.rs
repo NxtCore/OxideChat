@@ -4,7 +4,7 @@ use crate::types::{
 	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState,
 	RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response,
 	gateway_context_headers, guard_action, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
-	with_served_target,
+	ServedTarget, with_served_target,
 };
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderValue, StatusCode};
@@ -61,12 +61,27 @@ where
 	F: FnOnce(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, B) -> Fut,
 	Fut: Future<Output = Response>,
 {
-	let metadata = request_metadata(&run, &inference);
-	let skin_context = SkinContext::with_service(ai::get().service().clone());
-	let (mut response, served) = with_served_target(handler(State(skin_context), Some(Extension(metadata)), body)).await;
+	let (response, served) = send_skin(&inference, &run, body, handler).await;
 	if let Some(served) = served {
 		inference.serve_from(served);
 	}
+	finish_skin(inference, &run, response).await
+}
+
+/// Sends one attempt through a skin handler; returns its answer and the target that served it, when the fallback
+/// middleware moved it to another one.
+pub(crate) async fn send_skin<B, F, Fut>(inference: &GatewayInference, run: &GatewayRun<'_>, body: B, handler: F) -> (Response, Option<ServedTarget>)
+where
+	F: FnOnce(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, B) -> Fut,
+	Fut: Future<Output = Response>,
+{
+	let metadata = request_metadata(run, inference);
+	let skin_context = SkinContext::with_service(ai::get().service().clone());
+	with_served_target(handler(State(skin_context), Some(Extension(metadata)), body)).await
+}
+
+/// Marks a guard's answer, logs an upstream failure and ties the budget reservation to the response body.
+pub(crate) async fn finish_skin(inference: GatewayInference, run: &GatewayRun<'_>, mut response: Response) -> Response {
 	let guard_action = guard_action(&run.scope, response.status()).await;
 	if let Some(action) = guard_action {
 		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(action));

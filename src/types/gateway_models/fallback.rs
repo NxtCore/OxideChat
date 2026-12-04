@@ -58,7 +58,8 @@ pub fn cooling_down(model_id: &Uuid) -> bool {
 	COOLDOWNS.load().get(model_id).is_some_and(|until| *until > Instant::now())
 }
 
-fn cool_down(model_id: Uuid) {
+/// Marks `model_id` as failed for [`TARGET_COOLDOWN`] on this instance.
+pub fn cool_down(model_id: Uuid) {
 	let now = Instant::now();
 	COOLDOWNS.rcu(|map| {
 		let mut next: HashMap<Uuid, Instant> = map.iter().filter(|(_, until)| **until > now).map(|(id, until)| (*id, *until)).collect();
