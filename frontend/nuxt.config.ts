@@ -16,6 +16,9 @@ export default defineNuxtConfig({
 			allowedHosts: ['.local'],
 		},
 		plugins: [tailwindcss()],
+		optimizeDeps: {
+			include: ['@unovis/ts', '@unovis/vue'],
+		},
 	},
 	vueSonner: {
 		css: true,
