@@ -23,12 +23,24 @@ export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
 export const KIND_OWN_PROTOCOLS: Record<string, Protocol[]> = {
 	OPENAI: ['responses', 'decisions', 'embeddings', 'images', 'image_edits', 'transcriptions', 'translations', 'speech'],
 	OPENAI_COMPAT: ['chat'],
-	OPENROUTER: ['responses', 'embeddings', 'rerank'],
+	OPENROUTER: ['responses', 'systemone', 'embeddings', 'rerank', 'transcriptions', 'speech'],
 	ANTHROPIC: ['messages'],
 	GOOGLE: [],
 	CUSTOM: [],
-	CORTECS: ['responses'],
-	MISTRAL: ['responses'],
+	CORTECS: ['responses', 'decisions', 'systemone', 'embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'speech', 'ocr'],
+	MISTRAL: ['responses', 'embeddings', 'transcriptions', 'speech', 'ocr'],
+};
+
+/** The routes each provider kind serves through an API of its own instead of the OpenAI shape. */
+export const KIND_OWN_API: Record<string, Protocol[]> = {
+	OPENAI: [],
+	OPENAI_COMPAT: [],
+	OPENROUTER: ['images', 'image_edits'],
+	ANTHROPIC: [],
+	GOOGLE: ['embeddings', 'images', 'image_edits'],
+	CUSTOM: [],
+	CORTECS: [],
+	MISTRAL: [],
 };
 
 /** The path Omniference appends to a provider's base URL for each protocol. */

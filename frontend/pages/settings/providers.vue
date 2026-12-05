@@ -197,8 +197,8 @@
 									<ShadDropdownMenuTrigger as-child>
 										<ShadButton variant="outline" class="h-auto min-h-9 w-full justify-between font-normal" data-testid="provider-protocols">
 											<span class="flex flex-wrap gap-1">
-												<ShadBadge v-for="protocol in nativeProtocols" :key="protocol" variant="secondary">{{ store.getTranslation(`developer.protocol.${protocol}`) }}</ShadBadge>
-												<span v-if="!nativeProtocols.length" class="text-muted-foreground">{{ store.getTranslation('settings.providers.protocols_none') }}</span>
+												<ShadBadge v-for="protocol in servedProtocols" :key="protocol" variant="secondary">{{ store.getTranslation(`developer.protocol.${protocol}`) }}</ShadBadge>
+												<span v-if="!servedProtocols.length" class="text-muted-foreground">{{ store.getTranslation('settings.providers.protocols_none') }}</span>
 											</span>
 											<ChevronDown class="h-4 w-4 shrink-0 opacity-50" />
 										</ShadButton>
@@ -210,8 +210,8 @@
 											<ShadDropdownMenuCheckboxItem
 												v-for="protocol in group.protocols"
 												:key="protocol"
-												:model-value="nativeProtocols.includes(protocol)"
-												:disabled="ownProtocols.includes(protocol)"
+												:model-value="servedProtocols.includes(protocol)"
+												:disabled="ownProtocols.includes(protocol) || ownApi.includes(protocol)"
 												:data-testid="`provider-protocol-${protocol}`"
 												@select.prevent
 												@update:model-value="checked => toggleProtocol(protocol, checked === true)"
@@ -220,8 +220,9 @@
 													<span>
 														{{ store.getTranslation(`developer.protocol.${protocol}`) }}
 														<span v-if="ownProtocols.includes(protocol)" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own') }}</span>
+														<span v-else-if="ownApi.includes(protocol)" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own_api') }}</span>
 													</span>
-													<span class="truncate font-mono text-xs text-muted-foreground">{{ upstreamUrl(protocol) }}</span>
+													<span v-if="!ownApi.includes(protocol)" class="truncate font-mono text-xs text-muted-foreground">{{ upstreamUrl(protocol) }}</span>
 												</span>
 											</ShadDropdownMenuCheckboxItem>
 										</template>
@@ -401,7 +402,7 @@ import type {TestProviderResponse} from '~/types/generated/TestProviderResponse'
 import type {ExchangeRate} from '~/types/generated/ExchangeRate';
 import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
 import type {Protocol} from '~/types/generated/Protocol';
-import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_OWN_PROTOCOLS, MEDIA_PROTOCOLS, UPSTREAM_PATHS} from '~/types/generated/protocols';
+import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_OWN_API, KIND_OWN_PROTOCOLS, MEDIA_PROTOCOLS, UPSTREAM_PATHS} from '~/types/generated/protocols';
 
 interface ProviderConfig {
 	kind: string;
@@ -590,7 +591,9 @@ const PROTOCOL_GROUPS = [
 const ALL_PROTOCOLS = PROTOCOL_GROUPS.flatMap(group => group.protocols);
 const ownProtocol = computed(() => (selectedProviderKind.value ? KIND_CHAT_PROTOCOL[selectedProviderKind.value] : undefined));
 const ownProtocols = computed(() => (selectedProviderKind.value ? (KIND_OWN_PROTOCOLS[selectedProviderKind.value] ?? []) : []));
+const ownApi = computed(() => (selectedProviderKind.value ? (KIND_OWN_API[selectedProviderKind.value] ?? []) : []).filter(protocol => !configForm.protocols.includes(protocol)));
 const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || configForm.protocols.includes(protocol)));
+const servedProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => nativeProtocols.value.includes(protocol) || ownApi.value.includes(protocol)));
 
 function toggleProtocol(protocol: Protocol, checked: boolean) {
 	const rest = configForm.protocols.filter(entry => entry !== protocol);
@@ -667,7 +670,7 @@ const providers: ProviderConfig[] = [
 		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.mistral.ai',
 		isPreConfigured: true,
-		defaultProtocols: ['chat', 'embeddings', 'transcriptions', 'ocr'],
+		defaultProtocols: ['chat'],
 		regions: [
 			{key: 'global', baseUrl: 'https://api.mistral.ai'},
 			{key: 'eu', baseUrl: 'https://api.eu.mistral.ai'},

@@ -178,6 +178,11 @@ mod tests {
 		for kind in ProviderKind::ALL {
 			writeln!(out, "\t{}: [{}],", name(kind)?, list(crate::ai::catalog_provider("kind", kind).own_protocols())?)?;
 		}
+		writeln!(out, "}};\n\n/** The routes each provider kind serves through an API of its own instead of the OpenAI shape. */")?;
+		writeln!(out, "export const KIND_OWN_API: Record<string, Protocol[]> = {{")?;
+		for kind in ProviderKind::ALL {
+			writeln!(out, "\t{}: [{}],", name(kind)?, list(kind.to_omni_kind().own_api())?)?;
+		}
 		writeln!(out, "}};\n\n/** The path Omniference appends to a provider's base URL for each protocol. */")?;
 		writeln!(out, "export const UPSTREAM_PATHS: Record<Protocol, string> = {{")?;
 		for protocol in OmniProtocol::ALL {

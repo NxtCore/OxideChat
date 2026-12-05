@@ -51,6 +51,21 @@ test.describe('admin settings', () => {
 		for (const protocol of ['chat', 'responses', 'messages']) {
 			await expect(dialog.getByTestId('provider-protocols')).toContainText(t(`developer.protocol.${protocol}`));
 		}
+		await dialog.getByTestId('provider-protocols').click();
+		for (const protocol of ['rerank', 'ocr', 'decisions', 'speech']) {
+			await expect(page.getByTestId(`provider-protocol-${protocol}`)).toHaveAttribute('data-disabled', '');
+		}
+		await expect(page.getByTestId('provider-protocol-translations')).not.toHaveAttribute('data-disabled', '');
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('menu')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+
+		await page.getByTestId('provider-card-OPENROUTER').getByRole('button').first().click();
+		await page.getByRole('dialog').getByTestId('provider-protocols').click();
+		await expect(page.getByTestId('provider-protocol-speech')).toHaveAttribute('data-disabled', '');
+		await expect(page.getByTestId('provider-protocol-images')).toContainText(t('settings.providers.protocols_own_api'));
+		await expect(page.getByTestId('provider-protocol-ocr')).not.toHaveAttribute('data-disabled', '');
 	});
 
 	test('the synced test model is listed on the models page', async ({page, t, seed}) => {
