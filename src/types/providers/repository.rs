@@ -60,7 +60,7 @@ impl Provider {
 		api_key: Option<&str>,
 		extra_headers: &serde_json::Value,
 		is_enabled: bool,
-		protocols: &[super::ChatProtocol],
+		protocols: &[super::Protocol],
 		paths: &super::ProviderPaths,
 	) -> Result<Self, sqlx::Error> {
 		let protected_headers = encrypt_object_values(extra_headers, None).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;

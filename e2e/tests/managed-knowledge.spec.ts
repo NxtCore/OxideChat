@@ -16,6 +16,7 @@ async function embeddingModel(api: Api): Promise<Embed> {
 		name: uniqueName('ManagedEmbed'),
 		base_url: `${MOCK_LLM_URL}/media`,
 		api_key: MOCK_LLM_KEY,
+		protocols: ['embeddings', 'rerank'],
 	});
 	const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
 	expect(sync.success, JSON.stringify(sync)).toBe(true);

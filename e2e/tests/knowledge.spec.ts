@@ -9,7 +9,7 @@ const BASE = 'E2E handbook';
 type Embed = {providerId: string; modelId: string; name: string};
 
 async function embeddingModel(api: Api): Promise<Embed> {
-	const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('KnowledgeEmbed'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY});
+	const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('KnowledgeEmbed'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['embeddings', 'rerank']});
 	const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
 	expect(sync.success, JSON.stringify(sync)).toBe(true);
 	const synced: {id: string; model_id: string; display_name: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);

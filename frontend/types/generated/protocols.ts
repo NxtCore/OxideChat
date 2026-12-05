@@ -1,11 +1,14 @@
-import type {ChatProtocol} from './ChatProtocol';
+import type {Protocol} from './Protocol';
 
-export const CHAT_PROTOCOLS: ChatProtocol[] = ['chat', 'responses', 'messages'];
+export const CHAT_PROTOCOLS: Protocol[] = ['chat', 'responses', 'messages'];
 
-export const DECISION_PROTOCOLS: ChatProtocol[] = ['decisions', 'systemone'];
+export const DECISION_PROTOCOLS: Protocol[] = ['decisions', 'systemone'];
+
+/** The routes besides chat and decisions, each with one OpenAI-shaped wire format. */
+export const MEDIA_PROTOCOLS: Protocol[] = ['embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'ocr'];
 
 /** The chat protocol each provider kind speaks itself; null for kinds with an API of their own. */
-export const KIND_CHAT_PROTOCOL: Record<string, ChatProtocol | null> = {
+export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
 	OPENAI: 'responses',
 	OPENAI_COMPAT: 'chat',
 	OPENROUTER: 'responses',
@@ -16,23 +19,31 @@ export const KIND_CHAT_PROTOCOL: Record<string, ChatProtocol | null> = {
 	MISTRAL: 'responses',
 };
 
-/** The decision protocol each provider kind serves without listing it; null for the others. */
-export const KIND_DECISION_PROTOCOL: Record<string, ChatProtocol | null> = {
-	OPENAI: 'decisions',
-	OPENAI_COMPAT: null,
-	OPENROUTER: null,
-	ANTHROPIC: null,
-	GOOGLE: null,
-	CUSTOM: null,
-	CORTECS: null,
-	MISTRAL: null,
+/** The protocols each provider kind serves 1:1 without listing them. */
+export const KIND_OWN_PROTOCOLS: Record<string, Protocol[]> = {
+	OPENAI: ['responses', 'decisions', 'embeddings', 'images', 'image_edits', 'transcriptions', 'translations', 'speech'],
+	OPENAI_COMPAT: ['chat'],
+	OPENROUTER: ['responses', 'embeddings', 'rerank'],
+	ANTHROPIC: ['messages'],
+	GOOGLE: [],
+	CUSTOM: [],
+	CORTECS: ['responses'],
+	MISTRAL: ['responses'],
 };
 
 /** The path Omniference appends to a provider's base URL for each protocol. */
-export const UPSTREAM_PATHS: Record<ChatProtocol, string> = {
+export const UPSTREAM_PATHS: Record<Protocol, string> = {
 	chat: '/v1/chat/completions',
 	responses: '/v1/responses',
 	messages: '/v1/messages',
 	decisions: '/v1/decisions',
 	systemone: '/v1/systemone',
+	embeddings: '/v1/embeddings',
+	rerank: '/v1/rerank',
+	images: '/v1/images/generations',
+	image_edits: '/v1/images/edits',
+	transcriptions: '/v1/audio/transcriptions',
+	translations: '/v1/audio/translations',
+	speech: '/v1/audio/speech',
+	ocr: '/v1/ocr',
 };

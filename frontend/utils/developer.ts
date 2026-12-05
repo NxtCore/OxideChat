@@ -1,5 +1,5 @@
 import type {DeveloperKey, DeveloperRequestLog, KeyStatus} from '~/types/developer';
-import type {ChatProtocol} from '~/types/generated/ChatProtocol';
+import type {Protocol} from '~/types/generated/Protocol';
 
 export function keyStatus(key: DeveloperKey): KeyStatus {
 	if (key.revoked_at) return 'revoked';
@@ -22,15 +22,15 @@ export const GATEWAY_ENDPOINTS = [
 		routes: [
 			{method: 'POST', path: '/chat/completions', type: 'chat', protocol: 'chat'},
 			{method: 'POST', path: '/responses', type: 'chat', protocol: 'responses'},
-			{method: 'POST', path: '/embeddings', type: 'embedding'},
-			{method: 'POST', path: '/rerank', type: 'reranking'},
-			{method: 'POST', path: '/decisions', type: 'decision'},
-			{method: 'POST', path: '/systemone', type: 'systemone'},
-			{method: 'POST', path: '/images/generations', type: 'image'},
-			{method: 'POST', path: '/images/edits', type: 'image'},
-			{method: 'POST', path: '/audio/transcriptions', type: 'transcription'},
-			{method: 'POST', path: '/audio/translations', type: 'transcription'},
-			{method: 'POST', path: '/audio/speech', type: 'speech'},
+			{method: 'POST', path: '/embeddings', type: 'embedding', protocol: 'embeddings'},
+			{method: 'POST', path: '/rerank', type: 'reranking', protocol: 'rerank'},
+			{method: 'POST', path: '/decisions', type: 'decision', protocol: 'decisions'},
+			{method: 'POST', path: '/systemone', type: 'systemone', protocol: 'systemone'},
+			{method: 'POST', path: '/images/generations', type: 'image', protocol: 'images'},
+			{method: 'POST', path: '/images/edits', type: 'image', protocol: 'image_edits'},
+			{method: 'POST', path: '/audio/transcriptions', type: 'transcription', protocol: 'transcriptions'},
+			{method: 'POST', path: '/audio/translations', type: 'transcription', protocol: 'translations'},
+			{method: 'POST', path: '/audio/speech', type: 'speech', protocol: 'speech'},
 			{method: 'GET', path: '/models', type: null},
 		],
 	},
@@ -47,7 +47,7 @@ export const GATEWAY_ENDPOINTS = [
 ] as const;
 
 /** The gateway route that takes requests in `protocol`, e.g. `POST /anthropic/v1/messages`. */
-export function gatewayRoute(protocol: ChatProtocol): string {
+export function gatewayRoute(protocol: Protocol): string {
 	for (const endpoint of GATEWAY_ENDPOINTS) {
 		const route = endpoint.routes.find(entry => 'protocol' in entry && entry.protocol === protocol);
 		if (route) return `${route.method} ${endpoint.path}${route.path}`;

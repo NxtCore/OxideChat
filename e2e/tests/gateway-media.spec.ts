@@ -24,7 +24,7 @@ function file(name: string, mimeType: string, size: number) {
 
 test.describe('OpenAI gateway: non-chat models', () => {
 	test('every non-chat route is admitted, billed and logged like chat', async ({page, t, api, seed}) => {
-		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions']});
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions', 'embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech']});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('media-key'));
 		try {
 			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
@@ -196,8 +196,8 @@ test.describe('OpenAI gateway: non-chat models', () => {
 	});
 
 	test('a gateway model of embedding targets falls back past a failing one', async ({page, api, seed}) => {
-		const down = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('MediaDown'), base_url: `${MOCK_LLM_URL}/media-down`, api_key: MOCK_LLM_KEY});
-		const up = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('MediaUp'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY});
+		const down = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('MediaDown'), base_url: `${MOCK_LLM_URL}/media-down`, api_key: MOCK_LLM_KEY, protocols: ['embeddings']});
+		const up = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('MediaUp'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['embeddings']});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('media-fallback-key'));
 		const name = uniqueName('e2e-embed');
 		let gatewayModelId = '';

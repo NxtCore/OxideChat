@@ -36,7 +36,7 @@
 						<ShadSelectTrigger class="w-full md:w-52" data-testid="model-native-filter" :aria-label="store.getTranslation('developer.models.native_filter_label')"><ShadSelectValue /></ShadSelectTrigger>
 						<ShadSelectContent>
 							<ShadSelectItem value="all">{{ store.getTranslation('developer.models.native_filter_all') }}</ShadSelectItem>
-							<ShadSelectItem v-for="protocol in CHAT_PROTOCOLS" :key="protocol" :value="protocol">
+							<ShadSelectItem v-for="protocol in nativeProtocols" :key="protocol" :value="protocol">
 								{{ store.getTranslation('developer.models.native_filter', {protocol: store.getTranslation(`developer.protocol.${protocol}`)}) }}
 							</ShadSelectItem>
 						</ShadSelectContent>
@@ -92,7 +92,7 @@
 						</tr>
 					</thead>
 					<tbody>
-						<template v-for="model in visible" :key="model.id">
+						<template v-for="model in shown" :key="model.id">
 						<tr class="border-b border-border/60 last:border-b-0" :data-testid="`model-row-${model.id}`">
 							<td class="max-w-80 px-3 py-2">
 								<div class="flex items-center gap-1.5">
@@ -167,17 +167,21 @@
 					</tbody>
 				</table>
 			</div>
+			<div v-if="shown.length < visible.length" ref="more" class="flex justify-center py-2" data-testid="model-list-more">
+				<Loader2 class="h-4 w-4 animate-spin text-muted-foreground" />
+			</div>
 			<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.models.price_hint') }}</p>
 		</template>
 	</div>
 </template>
 
 <script setup lang="ts">
-import {ArrowDown, ArrowUp, ChevronRight, Copy, Eye, FlaskConical, Image, Network, Search, Sparkles, Wrench} from 'lucide-vue-next';
+import {ArrowDown, ArrowUp, ChevronRight, Copy, Eye, FlaskConical, Image, Loader2, Network, Search, Sparkles, Wrench} from 'lucide-vue-next';
+import {useIntersectionObserver} from '@vueuse/core';
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';
 import type {DeveloperModel} from '~/types/developer';
-import {CHAT_PROTOCOLS} from '~/types/generated/protocols';
+import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, MEDIA_PROTOCOLS} from '~/types/generated/protocols';
 
 type SortColumn = 'name' | 'type' | 'provider' | 'context' | 'input' | 'output';
 
@@ -217,6 +221,8 @@ function typeLabel(type: string): string {
 }
 
 const hasRoutes = computed(() => developer.models.some(model => model.routes.length > 0));
+
+const nativeProtocols = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS];
 
 const providers = computed(() => [...new Set(developer.models.flatMap(providersOf))].sort((a, b) => a.localeCompare(b)));
 
@@ -265,6 +271,19 @@ const visible = computed(() => {
 			if (typeof left === 'number' && typeof right === 'number') return (left - right) * direction;
 			return String(left).localeCompare(String(right), undefined, {numeric: true}) * direction;
 		});
+});
+
+const PAGE_SIZE = 100;
+const limit = ref(PAGE_SIZE);
+const shown = computed(() => visible.value.slice(0, limit.value));
+const more = ref<HTMLElement | null>(null);
+
+watch([query, providerFilter, teamFilter, typeFilter, nativeFilter, active, sortBy, sortDescending], () => {
+	limit.value = PAGE_SIZE;
+});
+
+useIntersectionObserver(more, ([entry]) => {
+	if (entry?.isIntersecting) limit.value += PAGE_SIZE;
 });
 
 function toggleFeature(id: string) {

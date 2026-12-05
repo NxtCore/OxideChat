@@ -204,23 +204,27 @@
 										</ShadButton>
 									</ShadDropdownMenuTrigger>
 									<ShadDropdownMenuContent class="w-(--reka-dropdown-menu-trigger-width)" align="start">
-										<ShadDropdownMenuCheckboxItem
-											v-for="protocol in ALL_PROTOCOLS"
-											:key="protocol"
-											:model-value="nativeProtocols.includes(protocol)"
-											:disabled="ownProtocols.includes(protocol)"
-											:data-testid="`provider-protocol-${protocol}`"
-											@select.prevent
-											@update:model-value="checked => toggleProtocol(protocol, checked === true)"
-										>
-											<span class="flex min-w-0 flex-col">
-												<span>
-													{{ store.getTranslation(`developer.protocol.${protocol}`) }}
-													<span v-if="ownProtocols.includes(protocol)" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own') }}</span>
+										<template v-for="(group, index) in PROTOCOL_GROUPS" :key="group.label">
+											<ShadDropdownMenuSeparator v-if="index" />
+											<ShadDropdownMenuLabel class="text-xs text-muted-foreground">{{ store.getTranslation(group.label) }}</ShadDropdownMenuLabel>
+											<ShadDropdownMenuCheckboxItem
+												v-for="protocol in group.protocols"
+												:key="protocol"
+												:model-value="nativeProtocols.includes(protocol)"
+												:disabled="ownProtocols.includes(protocol)"
+												:data-testid="`provider-protocol-${protocol}`"
+												@select.prevent
+												@update:model-value="checked => toggleProtocol(protocol, checked === true)"
+											>
+												<span class="flex min-w-0 flex-col">
+													<span>
+														{{ store.getTranslation(`developer.protocol.${protocol}`) }}
+														<span v-if="ownProtocols.includes(protocol)" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own') }}</span>
+													</span>
+													<span class="truncate font-mono text-xs text-muted-foreground">{{ upstreamUrl(protocol) }}</span>
 												</span>
-												<span class="truncate font-mono text-xs text-muted-foreground">{{ upstreamUrl(protocol) }}</span>
-											</span>
-										</ShadDropdownMenuCheckboxItem>
+											</ShadDropdownMenuCheckboxItem>
+										</template>
 									</ShadDropdownMenuContent>
 								</ShadDropdownMenu>
 								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.protocols_hint') }}</p>
@@ -396,8 +400,8 @@ import type {ProviderResponse as ConfiguredProvider} from '~/types/chat';
 import type {TestProviderResponse} from '~/types/generated/TestProviderResponse';
 import type {ExchangeRate} from '~/types/generated/ExchangeRate';
 import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
-import type {ChatProtocol} from '~/types/generated/ChatProtocol';
-import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_DECISION_PROTOCOL, UPSTREAM_PATHS} from '~/types/generated/protocols';
+import type {Protocol} from '~/types/generated/Protocol';
+import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_OWN_PROTOCOLS, MEDIA_PROTOCOLS, UPSTREAM_PATHS} from '~/types/generated/protocols';
 
 interface ProviderConfig {
 	kind: string;
@@ -409,7 +413,7 @@ interface ProviderConfig {
 	isPreConfigured: boolean;
 	keyFormat?: string;
 	defaultReportedCost?: ProviderReportedCost;
-	defaultProtocols?: ChatProtocol[];
+	defaultProtocols?: Protocol[];
 	regions?: {key: string; baseUrl: string}[];
 }
 
@@ -573,17 +577,22 @@ const configForm = reactive({
 	reportedCredit: '',
 	reportedSource: '',
 	reportedScale: '',
-	protocols: [] as ChatProtocol[],
+	protocols: [] as Protocol[],
 	paths: {} as Record<string, string>,
 	existingProvider: null as ConfiguredProvider | null,
 });
 
-const ALL_PROTOCOLS = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS];
+const PROTOCOL_GROUPS = [
+	{label: 'settings.providers.protocols_group_chat', protocols: CHAT_PROTOCOLS},
+	{label: 'settings.providers.protocols_group_decisions', protocols: DECISION_PROTOCOLS},
+	{label: 'settings.providers.protocols_group_other', protocols: MEDIA_PROTOCOLS},
+];
+const ALL_PROTOCOLS = PROTOCOL_GROUPS.flatMap(group => group.protocols);
 const ownProtocol = computed(() => (selectedProviderKind.value ? KIND_CHAT_PROTOCOL[selectedProviderKind.value] : undefined));
-const ownProtocols = computed(() => [ownProtocol.value, selectedProviderKind.value ? KIND_DECISION_PROTOCOL[selectedProviderKind.value] : null].filter((protocol): protocol is ChatProtocol => !!protocol));
+const ownProtocols = computed(() => (selectedProviderKind.value ? (KIND_OWN_PROTOCOLS[selectedProviderKind.value] ?? []) : []));
 const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || configForm.protocols.includes(protocol)));
 
-function toggleProtocol(protocol: ChatProtocol, checked: boolean) {
+function toggleProtocol(protocol: Protocol, checked: boolean) {
 	const rest = configForm.protocols.filter(entry => entry !== protocol);
 	configForm.protocols = checked ? [...rest, protocol] : rest;
 }
@@ -602,7 +611,7 @@ function customPaths(): Record<string, string> {
 	);
 }
 
-function upstreamUrl(protocol: ChatProtocol): string {
+function upstreamUrl(protocol: Protocol): string {
 	const base = (configForm.baseUrl || selectedProvider.value?.defaultBaseUrl || '').replace(/\/+$/, '');
 	return `${base}${configForm.paths[UPSTREAM_PATHS[protocol]]?.trim() || UPSTREAM_PATHS[protocol]}`;
 }
@@ -658,7 +667,7 @@ const providers: ProviderConfig[] = [
 		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.mistral.ai',
 		isPreConfigured: true,
-		defaultProtocols: ['chat'],
+		defaultProtocols: ['chat', 'embeddings', 'transcriptions', 'ocr'],
 		regions: [
 			{key: 'global', baseUrl: 'https://api.mistral.ai'},
 			{key: 'eu', baseUrl: 'https://api.eu.mistral.ai'},
