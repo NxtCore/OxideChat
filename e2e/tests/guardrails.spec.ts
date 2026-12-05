@@ -254,7 +254,7 @@ test.describe('guardrails', () => {
 	});
 
 	test('a System One check model blocks a matching gateway prompt', async ({request, api, seed}) => {
-		const provider = await api.post('/api/v1/admin/providers', {kind: 'SYSTEM_ONE', name: uniqueName('SystemOne guard'), base_url: `${MOCK_LLM_URL}/systemone`, api_key: MOCK_LLM_KEY});
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('SystemOne guard'), base_url: `${MOCK_LLM_URL}/systemone`, api_key: MOCK_LLM_KEY, protocols: ['systemone']});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('systemone-guard-key'));
 		let ruleId: string | undefined;
 		try {

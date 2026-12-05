@@ -32,7 +32,6 @@ pub enum ProviderKind {
 	Custom,
 	Cortecs,
 	Mistral,
-	SystemOne,
 }
 
 impl ProviderKind {
@@ -42,7 +41,7 @@ impl ProviderKind {
 	pub const UPSTREAM_ROUTING: &[Self] = &[Self::Openrouter, Self::Cortecs];
 
 	/// Every kind, for the generated frontend constants.
-	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral, Self::SystemOne];
+	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral];
 
 	/// Whether requests to this kind can be routed to a chosen upstream provider.
 	#[must_use]
@@ -60,7 +59,6 @@ impl ProviderKind {
 			Self::Openrouter => OmniProviderKind::OpenRouter,
 			Self::Custom => OmniProviderKind::Custom("CUSTOM".to_string()),
 			Self::Cortecs | Self::Mistral => OmniProviderKind::OpenAI,
-			Self::SystemOne => OmniProviderKind::SystemOne,
 		}
 	}
 
@@ -75,7 +73,8 @@ impl ProviderKind {
 	}
 }
 
-/// A chat protocol a provider may serve natively besides its kind's own, so gateway requests in it are forwarded unchanged.
+/// A protocol a provider may serve natively besides its kind's own: a chat protocol, whose gateway requests are then
+/// forwarded unchanged, or a decision protocol (`decisions`, `systemone`), which the provider then answers.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -83,6 +82,9 @@ pub enum ChatProtocol {
 	Chat,
 	Responses,
 	Messages,
+	Decisions,
+	#[serde(rename = "systemone")]
+	SystemOne,
 }
 
 impl ChatProtocol {
@@ -92,6 +94,8 @@ impl ChatProtocol {
 			Self::Chat => OmniProtocol::Chat,
 			Self::Responses => OmniProtocol::Responses,
 			Self::Messages => OmniProtocol::Messages,
+			Self::Decisions => OmniProtocol::Decisions,
+			Self::SystemOne => OmniProtocol::SystemOne,
 		}
 	}
 
@@ -101,6 +105,8 @@ impl ChatProtocol {
 			OmniProtocol::Chat => Self::Chat,
 			OmniProtocol::Responses => Self::Responses,
 			OmniProtocol::Messages => Self::Messages,
+			OmniProtocol::Decisions => Self::Decisions,
+			OmniProtocol::SystemOne => Self::SystemOne,
 		}
 	}
 
@@ -139,6 +145,20 @@ impl ChatRouteResponse {
 	}
 }
 
+/// Paths a provider serves a route under when it is not the usual one, keyed by the usual path:
+/// `{"/v1/responses": "/openai/v1/responses"}`.
+pub type ProviderPaths = std::collections::BTreeMap<String, String>;
+
+const MAX_PATHS: usize = 32;
+const MAX_PATH_LEN: usize = 200;
+
+/// Whether every usual and custom path is a plain URL path: a leading `/`, no query, fragment, backslash or whitespace.
+#[must_use]
+pub fn valid_paths(paths: &ProviderPaths) -> bool {
+	let valid = |path: &String| path.starts_with('/') && path.len() <= MAX_PATH_LEN && !path.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'));
+	paths.len() <= MAX_PATHS && paths.iter().all(|(usual, custom)| valid(usual) && valid(custom))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Provider {
 	pub id: Uuid,
@@ -151,6 +171,7 @@ pub struct Provider {
 	pub is_enabled: bool,
 	pub reported_cost: Option<Json<ProviderReportedCost>>,
 	pub protocols: Json<Vec<ChatProtocol>>,
+	pub paths: Json<ProviderPaths>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

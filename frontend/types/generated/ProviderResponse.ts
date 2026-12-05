@@ -7,4 +7,8 @@ export type ProviderResponse = { id: string, owner_id: string | null, kind: Prov
 /**
  * Chat protocols served natively besides the kind's own.
  */
-protocols: Array<ChatProtocol>, created_at: string, updated_at: string, };
+protocols: Array<ChatProtocol>, 
+/**
+ * Custom paths keyed by the usual path they replace.
+ */
+paths: { [key in string]: string }, created_at: string, updated_at: string, };
