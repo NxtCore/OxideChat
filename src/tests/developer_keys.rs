@@ -487,7 +487,7 @@ mod limits {
 #[cfg(test)]
 mod teams {
 	use super::support::*;
-	use crate::types::providers::ChatProtocol;
+	use crate::types::providers::Protocol;
 	use crate::types::*;
 	use sqlx::PgPool;
 
@@ -556,19 +556,49 @@ mod teams {
 		assert_eq!(fast.team_ids.len(), 2);
 		assert!(fast.team_ids.contains(&open_team) && fast.team_ids.contains(&closed_team));
 		assert!(!fast.team_ids.contains(&foreign_team));
-		let routes: Vec<(ChatProtocol, Option<ChatProtocol>, bool)> = fast.routes.iter().map(|route| (route.inbound, route.outbound, route.native)).collect();
+		let routes: Vec<(Protocol, Option<Protocol>, bool)> = fast.routes.iter().map(|route| (route.inbound, route.outbound, route.native)).collect();
 		assert_eq!(
 			routes,
 			vec![
-				(ChatProtocol::Chat, Some(ChatProtocol::Responses), false),
-				(ChatProtocol::Responses, Some(ChatProtocol::Responses), true),
-				(ChatProtocol::Messages, Some(ChatProtocol::Messages), true),
+				(Protocol::Chat, Some(Protocol::Responses), false),
+				(Protocol::Responses, Some(Protocol::Responses), true),
+				(Protocol::Messages, Some(Protocol::Messages), true),
 			]
 		);
 
 		let plain = &models[1];
 		assert_eq!(plain.team_ids, vec![open_team]);
 		assert_eq!(plain.price_input, None);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn lists_the_routes_of_every_model_type_the_provider_serves(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		create_team(&pool, user_id, true).await?;
+		for (kind, name, protocols) in [("OPENROUTER", "Router", "[]"), ("OPENAI_COMPAT", "Compat", "[]"), ("GOOGLE", "Gemini", "[\"embeddings\"]")] {
+			let provider_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO providers (kind, name, base_url, is_enabled, protocols) VALUES ($1::provider_kind, $2, 'https://example.com', true, $3::jsonb) RETURNING id")
+				.bind(kind)
+				.bind(name)
+				.bind(protocols)
+				.fetch_one(&pool)
+				.await?;
+			sqlx::query("INSERT INTO models (provider_id, model_id, display_name, capabilities, output_modalities, is_enabled) VALUES ($1, 'embed', 'Embed', '[\"EMBEDDINGS\"]', '[\"EMBEDDINGS\"]', true)")
+				.bind(provider_id)
+				.execute(&pool)
+				.await?;
+		}
+
+		let models = GatewayModelResponse::list_for_user(&pool, &user_id).await?;
+		type Routes = Vec<(Protocol, Option<Protocol>, bool)>;
+		let routes = |id: &str| -> Result<Routes, &'static str> {
+			let model = models.iter().find(|model| model.id == id).ok_or("missing model")?;
+			assert_eq!(model.model_type, "embedding");
+			Ok(model.routes.iter().map(|route| (route.inbound, route.outbound, route.native)).collect())
+		};
+		assert_eq!(routes("router/embed")?, vec![(Protocol::Embeddings, Some(Protocol::Embeddings), true)]);
+		assert!(routes("compat/embed")?.is_empty());
+		assert_eq!(routes("gemini/embed")?, vec![(Protocol::Embeddings, Some(Protocol::Embeddings), true)]);
 		Ok(())
 	}
 }

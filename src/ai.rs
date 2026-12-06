@@ -6,18 +6,18 @@
 //! Note: The embedded HTTP API (`/ai/*`) requires omniference to be on the same
 //! axum version. Currently, we use the SDK approach only for internal operations.
 
+use arc_swap::ArcSwap;
 use omniference::{
 	OmniferenceEngine,
 	catalog::Catalog,
 	types::{ProviderConfig, ProviderEndpoint},
 };
-use arc_swap::ArcSwap;
 use sqlx::PgPool;
 use std::{collections::BTreeMap, sync::Arc};
 
-use crate::types::{GuardMiddleware, JobState, ProviderRoutingMiddleware};
 use crate::types::models::ModelPricing;
 use crate::types::providers::{Provider, ProviderKind};
+use crate::types::{GatewayFallbackMiddleware, GuardMiddleware, JobState, ProviderRoutingMiddleware};
 use crate::utils::encryption::decrypt_api_key;
 use crate::utils::omniference_cost::OxideCostQueue;
 
@@ -26,6 +26,7 @@ pub static OF_ENGINE: std::sync::OnceLock<ArcSwap<OmniferenceEngine>> = std::syn
 static OF_COST_QUEUE: std::sync::OnceLock<Arc<OxideCostQueue>> = std::sync::OnceLock::new();
 static OF_PROVIDER_ROUTING: std::sync::OnceLock<Arc<ProviderRoutingMiddleware>> = std::sync::OnceLock::new();
 static OF_GUARD: std::sync::OnceLock<Arc<GuardMiddleware>> = std::sync::OnceLock::new();
+static OF_FALLBACK: std::sync::OnceLock<Arc<GatewayFallbackMiddleware>> = std::sync::OnceLock::new();
 static BUILT_IN_CATALOG: std::sync::OnceLock<Arc<Catalog>> = std::sync::OnceLock::new();
 
 /// Initialize the AI engine with providers from the database
@@ -34,7 +35,8 @@ pub async fn init(state: &Arc<JobState>) {
 	let cost_sink = Arc::clone(OF_COST_QUEUE.get_or_init(|| OxideCostQueue::spawn(Arc::clone(state))));
 	let routing = Arc::clone(OF_PROVIDER_ROUTING.get_or_init(|| Arc::new(ProviderRoutingMiddleware::new(Arc::clone(state)))));
 	let guard = Arc::clone(OF_GUARD.get_or_init(|| Arc::new(GuardMiddleware::new(Arc::clone(state)))));
-	let (engine, provider_count) = build_engine(pool, cost_sink, guard, routing).await;
+	let fallback = Arc::clone(OF_FALLBACK.get_or_init(|| Arc::new(GatewayFallbackMiddleware::new(Arc::clone(state)))));
+	let (engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
 
 	let _ = OF_ENGINE.set(ArcSwap::from_pointee(engine));
 	println!("[AI] Engine initialized with {} system providers", provider_count);
@@ -50,10 +52,17 @@ fn reported_cost_config(provider: &Provider, usd_per_unit: &std::collections::Ha
 }
 
 /// Builds an engine with every enabled system provider registered and returns it with the provider count.
-async fn build_engine(pool: &PgPool, cost_sink: Arc<OxideCostQueue>, guard: Arc<GuardMiddleware>, routing: Arc<ProviderRoutingMiddleware>) -> (OmniferenceEngine, usize) {
+async fn build_engine(
+	pool: &PgPool,
+	cost_sink: Arc<OxideCostQueue>,
+	(guard, fallback): (Arc<GuardMiddleware>, Arc<GatewayFallbackMiddleware>),
+	routing: Arc<ProviderRoutingMiddleware>,
+) -> (OmniferenceEngine, usize) {
 	let mut engine = OmniferenceEngine::with_cost_sink(cost_sink);
-	// The guard runs first, so a blocked prompt never reaches routing or a provider.
+	// The guard runs first, so a blocked prompt never reaches routing or a provider; fallback then tries a gateway
+	// model's targets, each through routing.
 	engine.service().add_middleware(guard);
+	engine.service().add_middleware(fallback);
 	engine.service().add_middleware(routing);
 	let providers = Provider::list_enabled_system(pool).await.unwrap_or_default();
 	let usd_per_unit = crate::types::exchange_rates::ExchangeRate::usd_per_unit_map(pool).await.unwrap_or_default();
@@ -121,6 +130,14 @@ pub fn catalog_provider(name: &str, kind: &ProviderKind) -> ProviderConfig {
 	}
 }
 
+/// Whether the running engine resolves `model_id` the way the gateway skins do; `true` before the engine starts.
+pub async fn knows_model(model_id: &str) -> bool {
+	match OF_ENGINE.get() {
+		Some(engine) => engine.load().get_model(model_id).await.is_some(),
+		None => true,
+	}
+}
+
 /// Get the global AI engine
 #[must_use]
 pub fn get() -> Arc<OmniferenceEngine> {
@@ -139,11 +156,17 @@ pub async fn shutdown() {
 /// Call this after a provider is created, updated or deleted so the next request uses the
 /// stored configuration. Discovery runs before the swap, so in-flight requests are not blocked.
 pub async fn reload_providers(pool: &PgPool) {
-	let (Some(cost_sink), Some(guard), Some(routing), Some(engine_arc)) = (OF_COST_QUEUE.get().map(Arc::clone), OF_GUARD.get().map(Arc::clone), OF_PROVIDER_ROUTING.get().map(Arc::clone), OF_ENGINE.get()) else {
+	let (Some(cost_sink), Some(guard), Some(fallback), Some(routing), Some(engine_arc)) = (
+		OF_COST_QUEUE.get().map(Arc::clone),
+		OF_GUARD.get().map(Arc::clone),
+		OF_FALLBACK.get().map(Arc::clone),
+		OF_PROVIDER_ROUTING.get().map(Arc::clone),
+		OF_ENGINE.get(),
+	) else {
 		tracing::error!("cannot reload providers before the AI engine is initialized");
 		return;
 	};
-	let (new_engine, provider_count) = build_engine(pool, cost_sink, guard, routing).await;
+	let (new_engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
 	engine_arc.store(Arc::new(new_engine));
 	load_pricing_overrides(pool, &engine_arc.load()).await;
 	println!("[AI] Reloaded {} providers", provider_count);

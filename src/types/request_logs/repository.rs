@@ -26,9 +26,9 @@ impl RequestLog {
 			INSERT INTO gateway_request_logs (
 				user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
 				input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category,
-				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id
+				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 			ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
 				status = CASE
 					WHEN gateway_request_logs.error_category = 'interrupted' AND EXCLUDED.status = 'success' THEN 'success'
@@ -48,10 +48,12 @@ impl RequestLog {
 				latency_ms = GREATEST(gateway_request_logs.latency_ms, EXCLUDED.latency_ms),
 				finish_reason = COALESCE(EXCLUDED.finish_reason, gateway_request_logs.finish_reason),
 				time_to_first_token_ms = COALESCE(EXCLUDED.time_to_first_token_ms, gateway_request_logs.time_to_first_token_ms),
-				preset_id = COALESCE(gateway_request_logs.preset_id, EXCLUDED.preset_id)
+				preset_id = COALESCE(gateway_request_logs.preset_id, EXCLUDED.preset_id),
+				gateway_model_id = COALESCE(gateway_request_logs.gateway_model_id, EXCLUDED.gateway_model_id)
 			RETURNING id, user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
 			          input_tokens, output_tokens, reasoning_tokens, cost_total, created_at, request_id, provider,
-			          error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id
+			          error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id,
+			          gateway_model_id, (SELECT m.model_id FROM models m WHERE m.id = gateway_request_logs.model_id) AS served_model_id
 			"#,
 		)
 		.bind(params.user_id)
@@ -74,6 +76,7 @@ impl RequestLog {
 		.bind(params.finish_reason)
 		.bind(params.time_to_first_token_ms)
 		.bind(params.preset_id)
+		.bind(params.gateway_model_id)
 		.fetch_one(pool)
 		.await
 	}
@@ -107,6 +110,7 @@ impl RequestLog {
 				finish_reason: None,
 				time_to_first_token_ms: None,
 				preset_id: trace.preset_id,
+				gateway_model_id: trace.gateway_model_id,
 			},
 		)
 		.await
@@ -266,6 +270,7 @@ impl RequestLogAbort {
 			provider: trace.provider.map(str::to_owned),
 			streaming: trace.streaming,
 			preset_id: trace.preset_id,
+			gateway_model_id: trace.gateway_model_id,
 		}
 	}
 
@@ -286,6 +291,7 @@ impl RequestLogAbort {
 				provider: self.provider.as_deref(),
 				streaming: self.streaming,
 				preset_id: self.preset_id,
+				gateway_model_id: self.gateway_model_id,
 			};
 			let failure = RequestLogFailure {
 				category: RequestLogErrorCategory::Interrupted,
@@ -329,7 +335,8 @@ impl RequestLog {
 	const SELECT: &str = r#"
 		SELECT id, user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
 		       input_tokens, output_tokens, reasoning_tokens, cost_total, created_at, request_id, provider,
-		       error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id
+		       error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id,
+		       gateway_model_id, (SELECT m.model_id FROM models m WHERE m.id = gateway_request_logs.model_id) AS served_model_id
 		FROM gateway_request_logs
 		WHERE ($1::uuid IS NULL OR user_id = $1)
 		  AND ($2::uuid IS NULL OR team_id = $2)

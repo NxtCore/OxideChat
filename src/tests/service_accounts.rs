@@ -295,12 +295,12 @@ mod authentication {
 		let setup = setup(&pool).await?;
 		let (_, token) = service_key(&pool, &setup).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		let models = GatewayModel::list_for_context(&pool, &context).await?;
+		let models = GatewayProviderModel::list_for_context(&pool, &context).await?;
 		assert_eq!(models.len(), 1);
-		assert!(GatewayModel::resolve_inference(&pool, &context, "budget provider/paid").await.is_ok());
+		assert!(GatewayProviderModel::resolve_inference(&pool, &context, "budget provider/paid").await.is_ok());
 		sqlx::query("UPDATE teams SET allow_all_models = false WHERE id = $1").bind(setup.team_id).execute(&pool).await?;
 		assert!(matches!(
-			GatewayModel::resolve_inference(&pool, &context, "budget provider/paid").await,
+			GatewayProviderModel::resolve_inference(&pool, &context, "budget provider/paid").await,
 			Err(GatewayModelAccessError::NotFound)
 		));
 		Ok(())
@@ -353,8 +353,8 @@ mod budgets {
 	}
 
 	async fn authorize(pool: &PgPool, ledger: &BudgetLedger, context: &GatewayAuthContext, output: u64) -> Result<GatewayInference, GatewayModelAccessError> {
-		let inference = GatewayModel::resolve_inference(pool, context, "budget provider/paid").await?;
-		GatewayModel::authorize_inference(pool, ledger, context, inference, TokenEstimate::text(0, output)).await
+		let inference = GatewayProviderModel::resolve_inference(pool, context, "budget provider/paid").await?;
+		GatewayProviderModel::authorize_inference(pool, ledger, context, inference, TokenEstimate::text(0, output)).await
 	}
 
 	#[sqlx::test(migrations = "./migrations")]

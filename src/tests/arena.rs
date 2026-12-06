@@ -180,9 +180,9 @@ mod presets {
 		let fixture = fixture(&pool).await?;
 		let (_, token) = insert_key(&pool, Some(fixture.user_id), fixture.team_id, json!(["inference:read", "inference:write"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		let listed = GatewayModel::list_for_context(&pool, &context).await?;
+		let listed = GatewayProviderModel::list_for_context(&pool, &context).await?;
 		assert!(listed.iter().all(|model| !model.id.starts_with("presets/blind")));
-		let resolved = GatewayModel::resolve_inference(&pool, &context, "presets/blind").await;
+		let resolved = GatewayProviderModel::resolve_inference(&pool, &context, "presets/blind").await;
 		assert!(matches!(resolved, Err(GatewayModelAccessError::NotFound)));
 		Ok(())
 	}

@@ -24,13 +24,19 @@
 import {ArrowRight, Shuffle} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {gatewayRoute} from '~/utils/developer';
-import type {ChatRouteResponse} from '~/types/generated/ChatRouteResponse';
+import type {RouteResponse} from '~/types/generated/RouteResponse';
 
-const props = defineProps<{routes: ChatRouteResponse[]}>();
+const props = defineProps<{routes: RouteResponse[]}>();
 
 const store = useMainStore();
 
-function target(route: ChatRouteResponse): string {
+/** The gateway route that takes the protocol, else its name (OCR has no gateway route). */
+function inbound(route: RouteResponse): string {
+	const path = gatewayRoute(route.inbound);
+	return path === route.inbound ? store.getTranslation(`developer.protocol.${route.inbound}`) : path;
+}
+
+function target(route: RouteResponse): string {
 	return route.outbound ? store.getTranslation(`developer.protocol.${route.outbound}`) : store.getTranslation('developer.models.route_own_api');
 }
 
@@ -41,14 +47,14 @@ const groups = computed(() =>
 			icon: ArrowRight,
 			class: 'bg-primary/10 text-primary',
 			title: store.getTranslation('developer.models.routes_native'),
-			lines: props.routes.filter(route => route.native).map(route => gatewayRoute(route.inbound)),
+			lines: props.routes.filter(route => route.native).map(route => inbound(route)),
 		},
 		{
 			id: 'converted',
 			icon: Shuffle,
 			class: 'text-muted-foreground',
 			title: store.getTranslation('developer.models.routes_converted'),
-			lines: props.routes.filter(route => !route.native).map(route => `${gatewayRoute(route.inbound)}  →  ${target(route)}`),
+			lines: props.routes.filter(route => !route.native).map(route => `${inbound(route)}  →  ${target(route)}`),
 		},
 	].filter(group => group.lines.length > 0),
 );

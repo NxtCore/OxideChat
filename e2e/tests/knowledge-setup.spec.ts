@@ -48,7 +48,7 @@ test.describe('knowledge setup', () => {
 	});
 
 	test('a managed connection keeps the vector size of its test embedding', async ({page, api, t}) => {
-		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Embed'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY});
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Embed'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['embeddings', 'rerank']});
 		try {
 			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
 			expect(sync.success, JSON.stringify(sync)).toBe(true);

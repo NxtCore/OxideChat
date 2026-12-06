@@ -65,7 +65,7 @@ impl Provider {
 		api_key: Option<Option<&str>>,
 		extra_headers: Option<&Value>,
 		is_enabled: Option<bool>,
-		protocols: Option<&[super::ChatProtocol]>,
+		protocols: Option<&[super::Protocol]>,
 		paths: Option<&super::ProviderPaths>,
 	) -> Result<Option<Self>, sqlx::Error> {
 		let Some(existing) = Self::find_for_admin(pool, id).await? else {
