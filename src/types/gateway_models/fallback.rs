@@ -90,8 +90,9 @@ pub fn cool_down(gateway_id: Uuid, model_id: Uuid) {
 pub enum FailureAction {
 	/// The target failed (connection, timeout, 429, 5xx): cool it down and try the next one.
 	Retry,
-	/// The target may not take this request (a local refusal): try the next one, without a cooldown, and leave it out
-	/// of later rounds.
+	/// The target may not take this request (a local refusal, or an adapter that cannot represent it, such as a
+	/// reasoning budget the Responses API has no field for; the skin already refused malformed requests): try the next
+	/// one, without a cooldown, and leave it out of later rounds.
 	Skip,
 	/// The provider refused our credentials (401, 403): cool the target down, try the next one and leave it out of
 	/// later rounds, since retrying it cannot help.
@@ -121,7 +122,7 @@ pub fn status_action(status: Option<u16>, code: &str) -> FailureAction {
 pub fn error_action(error: &anyhow::Error) -> FailureAction {
 	match error.downcast_ref::<AdapterError>() {
 		Some(AdapterError::Provider { http_status, code, .. }) => status_action(*http_status, code),
-		Some(AdapterError::Invalid(_)) => FailureAction::Stop,
+		Some(AdapterError::Invalid(_)) => FailureAction::Skip,
 		Some(AdapterError::Forbidden { .. }) => FailureAction::Skip,
 		_ => FailureAction::Retry,
 	}
@@ -378,20 +379,22 @@ impl GatewayFallbackMiddleware {
 	}
 
 	/// Pins the conversation to `model_id`. A pin that moves is written before the answer starts, so the next turn
-	/// finds it; renewing an unchanged pin runs in the background, off the way to the first token.
+	/// finds it; an unchanged pin is only marked as used, in the background and only while it still names `model_id`,
+	/// so a late renewal never moves back a pin a later turn has moved.
 	async fn renew_pin(&self, plan: &Plan, key: Option<MessageHash>, model_id: Uuid, pinned: Option<Uuid>) {
 		let (Some(api_key_id), Some(key), true) = (plan.api_key_id, key, plan.targets.len() > 1) else { return };
-		let (state, gateway_id) = (Arc::clone(&self.state), plan.gateway_id);
-		let renew = async move {
-			if let Err(error) = GatewayRoutePin::renew(&state.db, &api_key_id, &gateway_id, &key, &model_id).await {
+		if pinned != Some(model_id) {
+			if let Err(error) = GatewayRoutePin::renew(&self.state.db, &api_key_id, &plan.gateway_id, &key, &model_id).await {
 				tracing::warn!(%error, "failed to pin a gateway model conversation");
 			}
-		};
-		if pinned == Some(model_id) {
-			tokio::spawn(renew);
-		} else {
-			renew.await;
+			return;
 		}
+		let (state, gateway_id) = (Arc::clone(&self.state), plan.gateway_id);
+		tokio::spawn(async move {
+			if let Err(error) = GatewayRoutePin::touch(&state.db, &api_key_id, &gateway_id, &key, &model_id).await {
+				tracing::warn!(%error, "failed to renew a gateway model pin");
+			}
+		});
 	}
 
 	/// Points `request` at `model_id`, keeping the client's body when the target's provider speaks its protocol.
@@ -420,6 +423,38 @@ impl GatewayFallbackMiddleware {
 			engine_model_id: kind.model.model_id,
 			budget_warn: false,
 		})
+	}
+
+	/// Sends a request with nothing to fall back to and hands its stream on at once, so the client gets its keep-alives.
+	/// A failure before the first content still cools the target down by the rules of [`attempt`], for the other keys
+	/// of the gateway model that have a target to fall back to.
+	async fn pass_through(next: &dyn RequestHandler, request: ChatRequestIR, cancel: CancellationToken, (gateway_id, model_id): (Uuid, Uuid)) -> anyhow::Result<ChatStream> {
+		let failed = move |action: FailureAction| {
+			if matches!(action, FailureAction::Retry | FailureAction::Exclude) {
+				cool_down(gateway_id, model_id);
+			}
+		};
+		let stream = next.handle(request, cancel).await.inspect_err(|error| failed(error_action(error)))?;
+		let decided = Arc::new(std::sync::atomic::AtomicBool::new(false));
+		let watched = Arc::clone(&decided);
+		let observed = stream.inspect(move |event| {
+			if watched.load(std::sync::atomic::Ordering::Relaxed) {
+				return;
+			}
+			if let StreamEvent::Error { code, .. } = event {
+				watched.store(true, std::sync::atomic::Ordering::Relaxed);
+				failed(status_action(None, code));
+			} else if !before_content(event) {
+				watched.store(true, std::sync::atomic::Ordering::Relaxed);
+			}
+		});
+		let ended = futures_util::stream::poll_fn(move |_| {
+			if !decided.swap(true, std::sync::atomic::Ordering::Relaxed) {
+				failed(FailureAction::Retry);
+			}
+			std::task::Poll::Ready(None)
+		});
+		Ok(Box::new(observed.chain(ended)))
 	}
 
 	/// Reserves the attempt on its subject's budget for `model_id`; `None` when the budget refuses it.
@@ -469,12 +504,7 @@ impl Middleware for GatewayFallbackMiddleware {
 			return next.handle(request, cancel).await;
 		};
 		if plan.targets.len() == 1 && plan.rounds == 1 && plan.timeout.is_none() {
-			// Nothing to fall back to: hand the stream on at once, so the client gets its keep-alives.
-			return next.handle(request, cancel).await.inspect_err(|error| {
-				if matches!(error_action(error), FailureAction::Retry | FailureAction::Exclude) {
-					cool_down(plan.gateway_id, plan.admitted);
-				}
-			});
+			return Self::pass_through(next, request, cancel, (plan.gateway_id, plan.admitted)).await;
 		}
 		let key = pin_key(&request);
 		let pinned = self.pinned(&plan, key.as_ref()).await;

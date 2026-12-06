@@ -392,7 +392,7 @@ mod fallback {
 	fn adapter_errors_map_to_the_same_actions() {
 		assert_eq!(error_action(&provider_error(Some(400), "")), FailureAction::Stop);
 		assert_eq!(error_action(&provider_error(Some(503), "")), FailureAction::Retry);
-		assert_eq!(error_action(&AdapterError::Invalid("n".to_owned()).into()), FailureAction::Stop);
+		assert_eq!(error_action(&AdapterError::Invalid("n".to_owned()).into()), FailureAction::Skip);
 		assert_eq!(error_action(&AdapterError::Timeout.into()), FailureAction::Retry);
 		let forbidden = AdapterError::Forbidden {
 			code: "provider_not_allowed".to_owned(),
@@ -523,6 +523,8 @@ mod routing {
 		GatewayRoutePin::renew(&pool, &key_id, &gateway.id, &key, &first).await?;
 		GatewayRoutePin::renew(&pool, &key_id, &gateway.id, &key, &second).await?;
 		assert_eq!(GatewayRoutePin::find(&pool, &key_id, &gateway.id, &key).await?, Some(second));
+		GatewayRoutePin::touch(&pool, &key_id, &gateway.id, &key, &first).await?;
+		assert_eq!(GatewayRoutePin::find(&pool, &key_id, &gateway.id, &key).await?, Some(second), "a late renewal never moves a pin back");
 		assert_eq!(GatewayRoutePin::prune(&pool).await?, 0);
 		sqlx::query("UPDATE gateway_route_pins SET last_used_at = NOW() - INTERVAL '2 hours'")
 			.execute(&pool)
@@ -583,6 +585,7 @@ mod routing {
 					])));
 				}
 				Some(1) => return Ok(Box::new(futures_util::stream::iter([StreamEvent::Tokens { input: 1, output: 0 }]))),
+				Some(2) => return Err(AdapterError::Invalid("reasoning budget".to_owned()).into()),
 				_ => {}
 			}
 			if let Some(status) = self.failing.get(&model_id) {
@@ -713,6 +716,38 @@ mod routing {
 		assert_eq!(attempts, [first, second, third]);
 		assert_eq!(served.map(|served| served.model_id), Some(third));
 		assert!(cooling_down(&setup.gateway_id, &first) && cooling_down(&setup.gateway_id, &second));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_target_that_cannot_represent_the_request_is_skipped(pool: PgPool) -> TestResult {
+		let setup = setup(&pool).await?;
+		let [first, second, third] = setup.targets;
+		let (result, attempts, served) = run(&pool, gateway_request(&setup, 1), HashMap::from([(first, 429), (second, 2)])).await;
+		assert_eq!(result?.len(), 2);
+		assert_eq!(attempts, [first, second, third]);
+		assert_eq!(served.map(|served| served.model_id), Some(third));
+		assert!(!cooling_down(&setup.gateway_id, &second), "a local refusal is not an outage");
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_lone_target_failing_inside_its_stream_still_cools_down(pool: PgPool) -> TestResult {
+		let setup = setup(&pool).await?;
+		let [first, second, _] = setup.targets;
+		for (target, script) in [(first, 0_u16), (second, 1)] {
+			let mut request = gateway_request(&setup, 0);
+			request.metadata.insert("oxide_model_id".to_owned(), target.to_string());
+			let mut plan = plan(&setup, 0);
+			plan.choice.fallbacks.clear();
+			request.metadata.insert(GATEWAY_PLAN_METADATA_KEY.to_owned(), plan.encode());
+			let (result, attempts, _) = run(&pool, request, HashMap::from([(target, script)])).await;
+			assert!(!result?.is_empty(), "the stream is handed on as it is");
+			assert_eq!(attempts, [target]);
+			assert!(cooling_down(&setup.gateway_id, &target));
+		}
+		let (result, _, _) = run(&pool, gateway_request(&setup, 0), HashMap::new()).await;
+		result?;
 		Ok(())
 	}
 

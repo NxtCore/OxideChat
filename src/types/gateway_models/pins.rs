@@ -98,6 +98,26 @@ impl GatewayRoutePin {
 		Ok(())
 	}
 
+	/// Marks the key's conversation as used now while it is still pinned to `model_id`; a pin that moved meanwhile, or
+	/// a missing one, is left as it is.
+	///
+	/// # Errors
+	///
+	/// Returns the database error.
+	pub async fn touch(pool: &PgPool, api_key_id: &Uuid, gateway_model_id: &Uuid, key: &MessageHash, model_id: &Uuid) -> Result<(), sqlx::Error> {
+		sqlx::query!(
+			"UPDATE gateway_route_pins SET last_used_at = NOW()
+			 WHERE api_key_id = $1 AND gateway_model_id = $2 AND conversation = $3 AND model_id = $4",
+			api_key_id,
+			gateway_model_id,
+			key.as_slice(),
+			model_id
+		)
+		.execute(pool)
+		.await?;
+		Ok(())
+	}
+
 	/// Deletes pins unused for an hour.
 	///
 	/// # Errors
