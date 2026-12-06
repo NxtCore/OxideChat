@@ -2,9 +2,10 @@
 
 use super::{finish_skin, run_skin, send_skin};
 use crate::types::{
-	AdmittedInference, FailureAction, GatewayForm, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, MediaKind, admit_inference,
-	attempt_order, cool_down, cooling_down, error_response, status_action, translation,
+	AdmittedInference, FailureAction, GatewayForm, GatewayInference, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState,
+	MediaKind, admit_inference, attempt_order, cool_down, cooling_down, error_response, reject_model_access, status_action, translation,
 };
+use omniference::types::Protocol;
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
 use axum::http::StatusCode;
@@ -72,13 +73,22 @@ where
 	let admitted_id = inference.model_id;
 	let mut excluded = Vec::new();
 	let mut last = None;
+	let mut skipped = None;
 	for (index, model_id) in order.iter().enumerate() {
 		if excluded.contains(model_id) {
 			continue;
 		}
 		let first = index == 0 && *model_id == admitted_id;
-		if !first && !GatewayProviderModel::switch_gateway_target(run.scope.db, &state.budget_ledger, run.scope.context, &mut inference, model_id).await.unwrap_or(false) {
-			continue;
+		match ready(state, &run, &mut inference, model_id, first).await {
+			Ok(true) => {}
+			Ok(false) => {
+				excluded.push(*model_id);
+				continue;
+			}
+			Err(error) => {
+				skipped = skipped.filter(|_| !matches!(error, GatewayModelAccessError::BudgetExceeded)).or(Some(error));
+				continue;
+			}
 		}
 		let (response, _) = send_skin(&inference, &run, body(inference.engine_model_id.clone()).await, &handler).await;
 		let status = response.status();
@@ -93,12 +103,40 @@ where
 		}
 		last = Some(response);
 	}
-	let response = match last {
-		Some(response) => response,
-		None => send_skin(&inference, &run, body(inference.engine_model_id.clone()).await, &handler).await.0,
+	let response = match (last, skipped) {
+		(Some(response), _) => response,
+		(None, Some(error)) => {
+			let requested = inference.public_model_id.clone();
+			return gateway_limits::complete(state, admission, reject_model_access(&run.scope, Some(&inference), error, &requested).await);
+		}
+		(None, None) => send_skin(&inference, &run, body(inference.engine_model_id.clone()).await, &handler).await.0,
 	};
 	let response = finish_skin(inference, &run, response).await;
 	gateway_limits::complete(state, admission, response)
+}
+
+/// Points `inference` at `model_id` with its own budget reservation unless it is the `first` attempt at the admitted
+/// target, and says whether that target serves the route.
+async fn ready(state: &JobState, run: &GatewayRun<'_>, inference: &mut GatewayInference, model_id: &uuid::Uuid, first: bool) -> Result<bool, GatewayModelAccessError> {
+	if !first {
+		GatewayProviderModel::switch_gateway_target(run.scope.db, &state.budget_ledger, run.scope.context, inference, model_id).await?;
+	}
+	Ok(serves(inference, run.scope.usage_type).await)
+}
+
+/// Whether the provider of `inference`'s target serves the route at all: Omniference refuses one it does not with 400
+/// before sending anything, which must move on to the next target rather than answer.
+async fn serves(inference: &GatewayInference, usage_type: &str) -> bool {
+	let Some(route) = GatewayRoute::INFERENCE.into_iter().find(|route| route.usage_type == usage_type) else {
+		return true;
+	};
+	let Some(protocol) = Protocol::MEDIA.into_iter().find(|protocol| protocol.path().strip_prefix("/v1") == Some(route.path)) else {
+		return true;
+	};
+	crate::ai::get()
+		.get_provider(&inference.provider_name)
+		.await
+		.is_none_or(|provider| provider.route(protocol).is_some())
 }
 
 /// The targets to try, the admitted one first unless it is cooling down, once per round; `None` without a gateway

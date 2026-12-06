@@ -94,6 +94,24 @@ impl GuardMiddleware {
 		Ok(pinned.map_or(Outcome::Pass, |pin| Outcome::Reroute { model_id: pin.model_id, pin: None }))
 	}
 
+	/// Whether a gateway model's fallback target may take `request`, already pointed at it: an enforced block refuses it,
+	/// and so does a reroute, which fallback cannot follow, or a check that failed.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to answer with when no other target takes the request.
+	pub async fn check_target(&self, request: &ChatRequestIR) -> Result<(), AdapterError> {
+		match self.check(request).await {
+			Ok(Outcome::Pass) => Ok(()),
+			Ok(Outcome::Block(error)) => Err(error),
+			Ok(Outcome::Reroute { .. }) => Err(blocked(I18n::get().translate("guard.reroute_unavailable", &None))),
+			Err(error) => {
+				tracing::error!(%error, "guard check of a gateway model fallback target failed");
+				Err(blocked(I18n::get().translate("guard.reroute_unavailable", &None)))
+			}
+		}
+	}
+
 	/// Sends the request to the rule's or the pin's model, and pins a web chat that a rule rerouted. A pin whose model
 	/// is gone or can no longer be used refuses the request instead of sending it back to its first model, and so does
 	/// a pin that cannot be stored, since the chat's next turn would go back there. The returned admission must live

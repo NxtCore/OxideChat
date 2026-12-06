@@ -81,8 +81,22 @@ impl OxideCostSink {
 			self.state.budget_ledger.reconcile(id, cost_total);
 		}
 		UsageEvent::record(&self.state.db, usage).await?;
+		if let Err(error) = self.log_request(record, &usage, &model, finished_at).await {
+			tracing::warn!(%error, "failed to record a gateway request log");
+		}
+		Ok(())
+	}
+
+	/// Stores the request log of a gateway request, after its usage, so a failure here never stores the usage again.
+	async fn log_request(
+		&self,
+		record: &CostRecord,
+		usage: &UsageEventRecord<'_>,
+		model: &Model,
+		finished_at: DateTime<Utc>,
+	) -> Result<(), sqlx::Error> {
 		let request_id = metadata_uuid(record, REQUEST_ID_METADATA_KEY);
-		if api_key_id.is_none() || request_id.is_none() {
+		if usage.api_key_id.is_none() || request_id.is_none() {
 			return Ok(());
 		}
 		let (status, error_category) = request_outcome(record.finalization);
@@ -90,18 +104,18 @@ impl OxideCostSink {
 		RequestLog::record(
 			&self.state.db,
 			RequestLogRecord {
-				user_id,
-				team_id,
-				api_key_id,
+				user_id: usage.user_id.copied(),
+				team_id: usage.team_id,
+				api_key_id: usage.api_key_id,
 				model_id: Some(model.id),
 				public_model_id: record.metadata.get(PUBLIC_MODEL_METADATA_KEY).map_or(model.model_id.as_str(), String::as_str),
 				request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
 				status,
 				status_code: None,
-				input_tokens,
-				output_tokens,
-				reasoning_tokens,
-				cost_total,
+				input_tokens: usage.input_tokens,
+				output_tokens: usage.output_tokens,
+				reasoning_tokens: usage.reasoning_tokens,
+				cost_total: usage.cost_total,
 				request_id,
 				provider: Some(record.provider.as_str()),
 				error_category,

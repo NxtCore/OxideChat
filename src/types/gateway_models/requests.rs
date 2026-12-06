@@ -35,6 +35,13 @@ pub struct SetGatewayModelAliasRequest {
 	pub model_id: Option<Uuid>,
 }
 
+/// Turns a gateway model on or off without touching anything else.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SetGatewayModelEnabledRequest {
+	pub enabled: bool,
+}
+
 /// One target; neighbours with the same `priority` share the load by `weight`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

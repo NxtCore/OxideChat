@@ -511,7 +511,8 @@ mod routing {
 		Ok(())
 	}
 
-	/// Fails every attempt on the models in `failing` with `status`, answers the others, and reports each attempt.
+	/// Fails every attempt on the models in `failing` with `status` (0: a chunk with only the role, then an error event;
+	/// 1: a stream that ends with no content), answers the others, and reports each attempt.
 	struct ScriptedHandler {
 		failing: HashMap<Uuid, u16>,
 		attempts: mpsc::Sender<Uuid>,
@@ -522,6 +523,20 @@ mod routing {
 		async fn handle(&self, request: ChatRequestIR, _cancel: CancellationToken) -> anyhow::Result<ChatStream> {
 			let model_id: Uuid = request.metadata.get("oxide_model_id").ok_or_else(|| anyhow::anyhow!("no model"))?.parse()?;
 			self.attempts.send(model_id)?;
+			let role_only = json!({"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]});
+			match self.failing.get(&model_id) {
+				Some(0) => {
+					return Ok(Box::new(futures_util::stream::iter([
+						StreamEvent::OpenAIChatCompletionChunk { chunk: role_only },
+						StreamEvent::Error {
+							code: "overloaded_error".to_owned(),
+							message: String::new(),
+						},
+					])));
+				}
+				Some(1) => return Ok(Box::new(futures_util::stream::iter([StreamEvent::Tokens { input: 1, output: 0 }]))),
+				_ => {}
+			}
 			if let Some(status) = self.failing.get(&model_id) {
 				return Err(AdapterError::Provider {
 					code: String::new(),
@@ -628,6 +643,18 @@ mod routing {
 		assert!(result.is_err());
 		assert_eq!(attempts.len(), 5, "every target is tried once per round, a refused key only once");
 		assert_eq!(attempts.iter().filter(|id| **id == second).count(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn an_empty_opening_or_an_empty_stream_still_falls_back(pool: PgPool) -> TestResult {
+		let setup = setup(&pool).await?;
+		let [first, second, third] = setup.targets;
+		let (result, attempts, served) = run(&pool, gateway_request(&setup, 0), HashMap::from([(first, 0), (second, 1)])).await;
+		assert_eq!(result?.len(), 2);
+		assert_eq!(attempts, [first, second, third]);
+		assert_eq!(served.map(|served| served.model_id), Some(third));
+		assert!(cooling_down(&first) && cooling_down(&second));
 		Ok(())
 	}
 

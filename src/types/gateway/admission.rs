@@ -142,14 +142,16 @@ pub struct AdmittedInference<'a> {
 /// Resolves the model, reserves budget and passes the rate limiter, in that order.
 ///
 /// Presets are chat models, so only routes that accept them resolve one.
-/// `estimate` receives the resolved model and returns the request's token bounds.
+/// `estimate` receives the resolved model and returns the request's token bounds; a gateway model request moves on
+/// to its next target while the engine cannot resolve the current one or its budget refuses, and is estimated again
+/// for each target it reserves on.
 /// Every refusal is logged and returned as the response to send.
 pub async fn admit_inference<'a>(
 	state: &JobState,
 	scope: GatewayRequestScope<'a>,
 	route: GatewayRoute,
 	requested: &str,
-	estimate: impl FnOnce(&mut GatewayInference) -> GatewayEstimate,
+	mut estimate: impl FnMut(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
 	let mut inference = match GatewayProviderModel::resolve_inference(scope.db, scope.context, requested).await {
 		Ok(inference) => inference,
@@ -158,23 +160,23 @@ pub async fn admit_inference<'a>(
 	if inference.preset.is_some() && !route.accepts_presets() {
 		return Err(Box::new(reject_model_access(&scope, None, GatewayModelAccessError::NotFound, requested).await));
 	}
-	while inference.gateway.is_some()
-		&& !crate::ai::knows_model(&inference.engine_model_id).await
-		&& GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference).await.unwrap_or(false)
-	{}
-	let estimate = estimate(&mut inference);
-	loop {
-		let Err(error) = GatewayProviderModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await else {
-			break;
-		};
-		let skipped = matches!(error, GatewayModelAccessError::BudgetExceeded)
-			&& GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference)
-				.await
-				.unwrap_or(false);
-		if !skipped {
-			return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await));
+	let mut refused = None;
+	let estimate = loop {
+		if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
+			let estimate = estimate(&mut inference);
+			match GatewayProviderModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await {
+				Ok(()) => break estimate,
+				Err(GatewayModelAccessError::BudgetExceeded) if inference.gateway.is_some() => refused = Some(GatewayModelAccessError::BudgetExceeded),
+				Err(error) => return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await)),
+			}
 		}
-	}
+		let error = match GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference).await {
+			Ok(true) => continue,
+			Ok(false) => refused.take().unwrap_or(GatewayModelAccessError::NotFound),
+			Err(error) => GatewayModelAccessError::Database(error),
+		};
+		return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await));
+	};
 	inference.estimate = estimate.tokens();
 	let admission = match gateway_limits::admit(state, scope.context, route, estimate.limiter_tokens()).await {
 		Ok(admission) => admission,

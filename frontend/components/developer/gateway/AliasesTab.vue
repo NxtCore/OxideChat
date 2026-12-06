@@ -132,7 +132,12 @@ async function setAlias(alias: string, target: AliasTarget) {
 }
 
 async function add() {
-	if (draftTarget.value && (await setAlias(draft.value.trim(), draftTarget.value))) {
+	const alias = draft.value.trim();
+	if (rows.value.some(row => row.alias.toLowerCase() === alias.toLowerCase())) {
+		store.toast(t('error.save'), {type: 'error', description: t('error.name_taken')});
+		return;
+	}
+	if (draftTarget.value && (await setAlias(alias, draftTarget.value))) {
 		draft.value = '';
 		draftTarget.value = null;
 	}

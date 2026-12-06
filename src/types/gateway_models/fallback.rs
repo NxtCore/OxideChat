@@ -3,7 +3,7 @@
 
 use super::pins::{GatewayRoutePin, pin_key};
 use crate::types::conversation::MessageHash;
-use crate::types::guard::{ROUTED_FROM_METADATA_KEY, budget_subject, subject_of};
+use crate::types::guard::{GuardMiddleware, ROUTED_FROM_METADATA_KEY, budget_subject, subject_of};
 use crate::types::rag::{model_kind, model_ref};
 use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, JobState, TokenEstimate};
 use arc_swap::ArcSwap;
@@ -13,6 +13,7 @@ use omniference::adapter::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::StreamEvent;
 use omniference::types::ChatRequestIR;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
@@ -42,6 +43,8 @@ pub struct ServedTarget {
 	pub model_id: Uuid,
 	pub provider_name: String,
 	pub engine_model_id: String,
+	/// Whether a warning budget was exhausted for this target's reservation.
+	pub budget_warn: bool,
 }
 
 /// Runs `future` (a gateway skin handler) and returns what it answered with the target that served it, when the
@@ -121,20 +124,49 @@ pub fn attempt_order(targets: &[Uuid], pinned: Option<Uuid>, cooling: impl Fn(&U
 }
 
 /// Whether an event leaves the attempt undecided: request IDs, metadata, costs and the raw opening or error events a
-/// provider sends before any content.
+/// provider sends before any content, including empty text blocks and chunks that only carry a role.
 fn before_content(event: &StreamEvent) -> bool {
-	let named = |event: Option<&String>, data: &serde_json::Value| {
-		let name = event.map(String::as_str).or_else(|| data.get("type").and_then(serde_json::Value::as_str));
-		matches!(
-			name,
-			Some("message_start" | "ping" | "error" | "response.created" | "response.in_progress" | "response.failed")
-		)
-	};
 	match event {
 		StreamEvent::UpstreamRequestId { .. } | StreamEvent::OpenAIMetadata { .. } | StreamEvent::Cost { .. } | StreamEvent::Tokens { .. } => true,
-		StreamEvent::AnthropicEvent { event, data } | StreamEvent::OpenAIResponsesEvent { event, data } => named(event.as_ref(), data),
+		StreamEvent::AnthropicEvent { event, data } | StreamEvent::OpenAIResponsesEvent { event, data } => opening(event.as_deref(), data),
+		StreamEvent::OpenAIChatCompletionChunk { chunk } => empty_chunk(chunk),
 		_ => false,
 	}
+}
+
+/// A raw Anthropic or Responses event that opens the answer without content in it.
+fn opening(event: Option<&str>, data: &Value) -> bool {
+	match event.or_else(|| data.get("type").and_then(Value::as_str)) {
+		Some("message_start" | "ping" | "error" | "response.created" | "response.in_progress" | "response.failed" | "response.content_part.added") => true,
+		Some("content_block_start") => {
+			let block = data.get("content_block");
+			matches!(kind(block), Some("text" | "thinking")) && ["text", "thinking"].iter().all(|key| block.and_then(|block| block.get(key)).is_none_or(empty))
+		}
+		Some("response.output_item.added") => matches!(kind(data.get("item")), Some("message" | "reasoning")),
+		_ => false,
+	}
+}
+
+/// A Chat Completions chunk with no content, tool call or finish reason in any choice, such as the first one that
+/// only names the role.
+fn empty_chunk(chunk: &Value) -> bool {
+	chunk.get("choices").and_then(Value::as_array).is_some_and(|choices| {
+		choices.iter().all(|choice| {
+			choice.get("finish_reason").is_none_or(Value::is_null)
+				&& choice
+					.get("delta")
+					.and_then(Value::as_object)
+					.is_none_or(|delta| delta.iter().all(|(key, value)| key == "role" || empty(value)))
+		})
+	})
+}
+
+fn kind(value: Option<&Value>) -> Option<&str> {
+	value.and_then(|value| value.get("type")).and_then(Value::as_str)
+}
+
+fn empty(value: &Value) -> bool {
+	value.is_null() || value.as_str() == Some("") || value.as_array().is_some_and(Vec::is_empty)
 }
 
 /// A failed attempt: an error before the stream, or the events of a stream that failed before its first content.
@@ -159,7 +191,8 @@ impl Failure {
 	}
 }
 
-/// Sends one attempt and waits for its first content, within `timeout` when one is set.
+/// Sends one attempt and waits for its first content, within `timeout` when one is set; a stream that ends before
+/// any content failed.
 async fn attempt(next: &dyn RequestHandler, request: ChatRequestIR, cancel: CancellationToken, timeout: Option<Duration>) -> Result<ChatStream, Failure> {
 	let started = async {
 		let mut stream = next.handle(request, cancel).await.map_err(Failure::Error)?;
@@ -173,10 +206,13 @@ async fn attempt(next: &dyn RequestHandler, request: ChatRequestIR, cancel: Canc
 			let undecided = before_content(&event);
 			held.push(event);
 			if !undecided {
-				break;
+				return Ok(Box::new(futures_util::stream::iter(held).chain(stream)) as ChatStream);
 			}
 		}
-		Ok(Box::new(futures_util::stream::iter(held).chain(stream)) as ChatStream)
+		Err(Failure::Events {
+			code: "empty_response".to_string(),
+			events: held,
+		})
 	};
 	match timeout {
 		Some(timeout) => tokio::time::timeout(timeout, started)
@@ -191,6 +227,8 @@ struct Plan {
 	gateway_id: Uuid,
 	api_key_id: Option<Uuid>,
 	admitted: Uuid,
+	/// The admitted target's budget reservation, released once another attempt reserves its own.
+	reservation: Option<Uuid>,
 	targets: Vec<Uuid>,
 	rounds: usize,
 	timeout: Option<Duration>,
@@ -215,6 +253,7 @@ impl Plan {
 			gateway_id: uuid(super::GATEWAY_MODEL_METADATA_KEY)?,
 			api_key_id: uuid("oxide_api_key_id"),
 			admitted,
+			reservation: uuid(BUDGET_RESERVATION_METADATA_KEY),
 			targets,
 			rounds: metadata.get(GATEWAY_RETRIES_METADATA_KEY).and_then(|value| value.parse::<usize>().ok()).unwrap_or(0) + 1,
 			timeout: metadata
@@ -232,16 +271,30 @@ impl Plan {
 /// applies the allowlists of every target tried. Does nothing for requests without a gateway model.
 pub struct GatewayFallbackMiddleware {
 	state: Arc<JobState>,
+	guard: GuardMiddleware,
+}
+
+/// Why an attempt was not sent.
+enum Skipped {
+	/// The target can no longer be used or cannot read the request.
+	Unavailable,
+	/// The budget refused the target.
+	Budget,
+	/// A guard rule of the target refused the request.
+	Refused(AdapterError),
 }
 
 impl GatewayFallbackMiddleware {
 	#[must_use]
 	pub fn new(state: Arc<JobState>) -> Self {
-		Self { state }
+		Self {
+			guard: GuardMiddleware::new(Arc::clone(&state)),
+			state,
+		}
 	}
 
 	async fn pinned(&self, plan: &Plan, key: Option<&MessageHash>) -> Option<Uuid> {
-		let (api_key_id, key) = (plan.api_key_id?, key?);
+		let (api_key_id, key) = (plan.api_key_id.filter(|_| plan.targets.len() > 1)?, key?);
 		GatewayRoutePin::find(&self.state.db, &api_key_id, &plan.gateway_id, key)
 			.await
 			.inspect_err(|error| tracing::warn!(%error, "failed to read a gateway model pin"))
@@ -250,7 +303,7 @@ impl GatewayFallbackMiddleware {
 	}
 
 	async fn renew_pin(&self, plan: &Plan, key: Option<&MessageHash>, model_id: &Uuid) {
-		let (Some(api_key_id), Some(key)) = (plan.api_key_id, key) else { return };
+		let (Some(api_key_id), Some(key), true) = (plan.api_key_id, key, plan.targets.len() > 1) else { return };
 		if let Err(error) = GatewayRoutePin::renew(&self.state.db, &api_key_id, &plan.gateway_id, key, model_id).await {
 			tracing::warn!(%error, "failed to pin a gateway model conversation");
 		}
@@ -280,6 +333,7 @@ impl GatewayFallbackMiddleware {
 			model_id: *model_id,
 			provider_name: kind.provider.name,
 			engine_model_id: kind.model.model_id,
+			budget_warn: false,
 		})
 	}
 
@@ -302,15 +356,24 @@ impl GatewayFallbackMiddleware {
 		Some(admission)
 	}
 
-	/// The attempt's request for `model_id` with its budget admission and the target it switched to; `None` to skip it.
-	async fn prepare(&self, request: &ChatRequestIR, plan: &Plan, model_id: &Uuid) -> Option<(ChatRequestIR, BudgetAdmission, Option<ServedTarget>)> {
+	/// The attempt's request for `model_id` with its budget admission and the target it switched to. The first attempt
+	/// at the admitted target runs on the admission's reservation; every other attempt is checked by its target's guard
+	/// rules and reserves on its own, after the admitted reservation is released unless usage was reported for it.
+	async fn prepare(&self, request: &ChatRequestIR, plan: &Plan, model_id: &Uuid, first: bool) -> Result<(ChatRequestIR, BudgetAdmission, Option<ServedTarget>), Skipped> {
 		let mut attempt = request.clone();
-		if *model_id == plan.admitted {
-			return Some((attempt, BudgetAdmission::default(), None));
+		if first && *model_id == plan.admitted {
+			return Ok((attempt, BudgetAdmission::default(), None));
 		}
-		let served = self.switch(&mut attempt, model_id).await?;
-		let admission = self.reserve(&mut attempt, model_id, plan.estimate).await?;
-		Some((attempt, admission, Some(served)))
+		let mut served = self.switch(&mut attempt, model_id).await.ok_or(Skipped::Unavailable)?;
+		if *model_id != plan.admitted {
+			self.guard.check_target(&attempt).await.map_err(Skipped::Refused)?;
+		}
+		if let Some(reservation) = plan.reservation {
+			self.state.budget_ledger.release(reservation);
+		}
+		let admission = self.reserve(&mut attempt, model_id, plan.estimate).await.ok_or(Skipped::Budget)?;
+		served.budget_warn = admission.warn;
+		Ok((attempt, admission, Some(served)))
 	}
 }
 
@@ -323,19 +386,25 @@ impl Middleware for GatewayFallbackMiddleware {
 		let key = pin_key(&request);
 		let pinned = self.pinned(&plan, key.as_ref()).await;
 		let order = attempt_order(&plan.targets, pinned, cooling_down);
-		if order.len() == 1 && plan.rounds == 1 && plan.timeout.is_none() && order[0] == plan.admitted {
-			let stream = next.handle(request, cancel).await?;
-			self.renew_pin(&plan, key.as_ref(), &plan.admitted).await;
-			return Ok(stream);
-		}
 		let mut last: Option<Failure> = None;
+		let mut budget_refused = false;
 		let mut excluded = Vec::new();
-		for model_id in std::iter::repeat_n(&order, plan.rounds).flatten() {
+		for (index, model_id) in std::iter::repeat_n(&order, plan.rounds).flatten().enumerate() {
 			if excluded.contains(model_id) {
 				continue;
 			}
-			let Some((attempt_request, admission, served)) = self.prepare(&request, &plan, model_id).await else {
-				continue;
+			let (attempt_request, admission, served) = match self.prepare(&request, &plan, model_id, index == 0).await {
+				Ok(prepared) => prepared,
+				Err(Skipped::Unavailable) => continue,
+				Err(Skipped::Budget) => {
+					budget_refused = true;
+					continue;
+				}
+				Err(Skipped::Refused(error)) => {
+					excluded.push(*model_id);
+					last = Some(Failure::Error(error.into()));
+					continue;
+				}
 			};
 			let attempt_cancel = cancel.child_token();
 			match attempt(next, attempt_request, attempt_cancel.clone(), plan.timeout).await {
@@ -364,11 +433,21 @@ impl Middleware for GatewayFallbackMiddleware {
 				}
 			}
 		}
+		let translate = |key: &str| crate::i18n::I18n::get().translate(key, &None);
 		match last {
 			Some(failure) => failure.into_result(),
-			None => Err(AdapterError::Forbidden {
+			None if budget_refused => Err(AdapterError::Forbidden {
 				code: "budget_exceeded".to_string(),
-				message: crate::i18n::I18n::get().translate("gateway.errors.budget_exceeded", &None),
+				message: translate("gateway.errors.budget_exceeded"),
+			}
+			.into()),
+			None => Err(AdapterError::Provider {
+				code: "gateway_model_unavailable".to_string(),
+				message: translate("gateway.errors.gateway_model_unavailable"),
+				http_status: Some(503),
+				error_type: Some("server_error".to_string()),
+				param: None,
+				hints: Box::default(),
 			}
 			.into()),
 		}

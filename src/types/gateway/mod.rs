@@ -231,6 +231,7 @@ impl GatewayInference {
 		self.model_id = served.model_id;
 		self.provider_name = served.provider_name;
 		self.engine_model_id = served.engine_model_id;
+		self.budget.warn = served.budget_warn;
 	}
 
 	/// Takes the model, provider and limits of `resolved`, another target of the same gateway model.

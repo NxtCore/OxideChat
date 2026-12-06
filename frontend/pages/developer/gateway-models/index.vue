@@ -160,7 +160,7 @@ function applyAliases(aliases: GatewayAliasesResponse) {
 
 async function setEnabled(model: AdminGatewayModelResponse, enabled: boolean) {
 	try {
-		const saved = await saveGatewayModel(model.id, {...gatewayModelRequest(model), enabled});
+		const saved = await setGatewayModelEnabled(model.id, enabled);
 		Object.assign(model, saved);
 		store.toast(t(enabled ? 'enabled_toast' : 'disabled_toast'), {type: 'success'});
 	} catch (e: any) {

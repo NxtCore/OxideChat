@@ -13,6 +13,10 @@ export const getGatewayModel = (id: string) => useNuxtApp().$customFetch<AdminGa
 export const saveGatewayModel = (id: string | null, body: SaveGatewayModelRequest) =>
 	useNuxtApp().$customFetch<AdminGatewayModelResponse>(id ? `${gatewayModelsPath}/${id}` : gatewayModelsPath, {method: id ? 'PUT' : 'POST', body});
 
+/** Turns a gateway model on or off without sending its other settings again. */
+export const setGatewayModelEnabled = (id: string, enabled: boolean) =>
+	useNuxtApp().$customFetch<AdminGatewayModelResponse>(`${gatewayModelsPath}/${id}/enabled`, {method: 'PUT', body: {enabled}});
+
 /** What an alias names: a gateway model or a provider model; neither removes the alias. */
 export type AliasTarget = {gateway_model_id?: string | null; model_id?: string | null};
 

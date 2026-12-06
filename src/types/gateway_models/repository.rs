@@ -171,6 +171,23 @@ impl GatewayModel {
 		Self::find(pool, id).await
 	}
 
+	/// Turns a gateway model on or off and audits it in one transaction, leaving its names, targets and settings as
+	/// they are, so a stale copy of them is never written back.
+	///
+	/// # Errors
+	///
+	/// `NotFound` or the database error.
+	pub async fn set_enabled(pool: &PgPool, actor_id: &Uuid, id: &Uuid, enabled: bool) -> Result<AdminGatewayModelResponse, GatewayModelError> {
+		let mut tx = pool.begin().await?;
+		sqlx::query_scalar!("UPDATE gateway_models SET enabled = $2, updated_at = NOW() WHERE id = $1 RETURNING id", id, enabled)
+			.fetch_optional(&mut *tx)
+			.await?
+			.ok_or(GatewayModelError::NotFound)?;
+		Self::audit(&mut tx, EVENT_UPDATED, actor_id, id, json!({ "enabled": enabled })).await?;
+		tx.commit().await?;
+		Self::find(pool, id).await
+	}
+
 	/// Deletes a gateway model and audits it in one transaction; request logs keep their rows without it.
 	///
 	/// # Errors

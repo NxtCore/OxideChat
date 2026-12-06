@@ -440,21 +440,19 @@ impl GatewayProviderModel {
 	}
 
 	/// Points a gateway model request at its target `model_id` with a budget reservation of its own, for a fallback
-	/// attempt; `false`, leaving `inference` as it was, when the key's team may no longer use it or the budget refuses.
+	/// attempt. The reservation of the attempt before is released first (a no-op once usage was reported for it), so it
+	/// never blocks this one; when the budget refuses, `inference` keeps its target without a reservation.
 	///
 	/// # Errors
 	///
-	/// Returns an error when model-access storage cannot be queried.
-	pub async fn switch_gateway_target(pool: &PgPool, ledger: &BudgetLedger, context: &GatewayAuthContext, inference: &mut GatewayInference, model_id: &Uuid) -> Result<bool, sqlx::Error> {
-		let Some(model) = Self::resolve_model_by_id(pool, context, model_id).await? else {
-			return Ok(false);
-		};
-		let Ok(budget) = ledger.reserve_for_model(pool, context.budget_subject(), model_id, inference.estimate).await else {
-			return Ok(false);
-		};
+	/// Returns [`GatewayModelAccessError::NotFound`] when the key's team may no longer use the target, the budget's
+	/// refusal, or the database error.
+	pub async fn switch_gateway_target(pool: &PgPool, ledger: &BudgetLedger, context: &GatewayAuthContext, inference: &mut GatewayInference, model_id: &Uuid) -> Result<(), GatewayModelAccessError> {
+		let model = Self::resolve_model_by_id(pool, context, model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
+		inference.budget = BudgetAdmission::default();
+		inference.budget = ledger.reserve_for_model(pool, context.budget_subject(), model_id, inference.estimate).await?;
 		inference.target(GatewayInference::from(model));
-		inference.budget = budget;
-		Ok(true)
+		Ok(())
 	}
 
 	/// Resolves one enabled provider/model identifier accessible to the context.

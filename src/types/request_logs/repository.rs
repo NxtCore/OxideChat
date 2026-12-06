@@ -15,7 +15,9 @@ impl RequestLog {
 	/// Inserts one request log row.
 	///
 	/// A second row for the same request id is merged into the first, so a
-	/// request never shows up twice.
+	/// request never shows up twice. A success after a failed or interrupted
+	/// attempt (a gateway model fallback) names the target that answered. A
+	/// gateway model deleted while the request ran is stored as none.
 	///
 	/// # Errors
 	///
@@ -28,19 +30,24 @@ impl RequestLog {
 				input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category,
 				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
+				(SELECT id FROM gateway_models WHERE id = $21))
 			ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
 				status = CASE
-					WHEN gateway_request_logs.error_category = 'interrupted' AND EXCLUDED.status = 'success' THEN 'success'
+					WHEN gateway_request_logs.error_category IN ('interrupted', 'upstream') AND EXCLUDED.status = 'success' THEN 'success'
 					ELSE gateway_request_logs.status
 				END,
 				status_code = COALESCE(gateway_request_logs.status_code, EXCLUDED.status_code),
 				error_category = CASE
 					WHEN gateway_request_logs.status = 'success' THEN NULL
-					WHEN gateway_request_logs.error_category = 'interrupted' AND EXCLUDED.status = 'success' THEN NULL
+					WHEN gateway_request_logs.error_category IN ('interrupted', 'upstream') AND EXCLUDED.status = 'success' THEN NULL
 					ELSE COALESCE(gateway_request_logs.error_category, EXCLUDED.error_category)
 				END,
-				provider = COALESCE(gateway_request_logs.provider, EXCLUDED.provider),
+				model_id = CASE WHEN EXCLUDED.status = 'success' THEN COALESCE(EXCLUDED.model_id, gateway_request_logs.model_id) ELSE gateway_request_logs.model_id END,
+				provider = CASE
+					WHEN EXCLUDED.status = 'success' THEN COALESCE(EXCLUDED.provider, gateway_request_logs.provider)
+					ELSE COALESCE(gateway_request_logs.provider, EXCLUDED.provider)
+				END,
 				input_tokens = GREATEST(gateway_request_logs.input_tokens, EXCLUDED.input_tokens),
 				output_tokens = GREATEST(gateway_request_logs.output_tokens, EXCLUDED.output_tokens),
 				reasoning_tokens = GREATEST(gateway_request_logs.reasoning_tokens, EXCLUDED.reasoning_tokens),

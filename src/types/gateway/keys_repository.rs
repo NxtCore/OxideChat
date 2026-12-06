@@ -583,7 +583,8 @@ impl GatewayApiKey {
 }
 
 impl GatewayTeamResponse {
-	/// Lists the user's teams with the models each one grants through the gateway.
+	/// Lists the user's teams with the models each one grants through the gateway, and the enabled gateway models
+	/// with a target the team may use.
 	///
 	/// # Errors
 	///
@@ -610,6 +611,27 @@ impl GatewayTeamResponse {
 		let mut models: HashMap<Uuid, Vec<String>> = HashMap::with_capacity(teams.len());
 		for row in rows {
 			models.entry(row.team_id).or_default().push(public_model_id(&row.provider_name, &row.model_id));
+		}
+		let gateway_models = sqlx::query!(
+			r#"
+			SELECT DISTINCT t.id AS team_id, g.name
+			FROM teams t
+			JOIN gateway_models g ON g.enabled
+			JOIN gateway_model_targets gt ON gt.gateway_model_id = g.id
+			JOIN models m ON m.id = gt.model_id AND m.is_enabled
+			JOIN providers p ON p.id = m.provider_id AND p.is_enabled
+			WHERE t.id = ANY($1)
+			  AND (t.allow_all_models OR EXISTS (
+				SELECT 1 FROM team_model_access a WHERE a.team_id = t.id AND (a.model_id = m.id OR a.provider_id = p.id)
+			  ))
+			ORDER BY g.name
+			"#,
+			&team_ids
+		)
+		.fetch_all(pool)
+		.await?;
+		for row in gateway_models {
+			models.entry(row.team_id).or_default().push(row.name);
 		}
 		Ok(teams
 			.into_iter()
