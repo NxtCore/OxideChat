@@ -1,9 +1,10 @@
 use crate::ai;
 use crate::types::guard::GUARD_HEADER;
 use crate::types::{
-	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState, RequestLog, RequestLogContext, RequestLogErrorCategory,
-	RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response, gateway_context_headers, guard_action, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited,
-	record_failed_authentication, request_metadata, translation,
+	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState,
+	RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response,
+	gateway_context_headers, guard_action, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
+	ServedTarget, with_served_target,
 };
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderValue, StatusCode};
@@ -25,7 +26,7 @@ pub async fn run_models(state: &JobState, context: &GatewayAuthContext, model_ty
 	if model_type.is_some_and(|model_type| !MODEL_TYPES.contains(&model_type)) {
 		return error_response(StatusCode::BAD_REQUEST, translation("gateway.errors.invalid_type"), "invalid_request_error", "invalid_type");
 	}
-	match GatewayModel::list_for_context(&state.db, context).await {
+	match GatewayProviderModel::list_for_context(&state.db, context).await {
 		Ok(mut models) => {
 			if let Some(model_type) = model_type {
 				models.retain(|model| model.model_type.as_deref() == Some(model_type));
@@ -55,14 +56,32 @@ pub async fn run_chat(request: OpenAIChatRequest, inference: GatewayInference, r
 
 /// Runs an authorized request through an Omniference skin handler with the request's `oxide_*`
 /// metadata, logs an upstream failure and ties the budget reservation to the response body.
-pub async fn run_skin<B, F, Fut>(inference: GatewayInference, run: GatewayRun<'_>, body: B, handler: F) -> Response
+pub async fn run_skin<B, F, Fut>(mut inference: GatewayInference, run: GatewayRun<'_>, body: B, handler: F) -> Response
 where
 	F: FnOnce(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, B) -> Fut,
 	Fut: Future<Output = Response>,
 {
-	let metadata = request_metadata(&run, &inference);
+	let (response, served) = send_skin(&inference, &run, body, handler).await;
+	if let Some(served) = served {
+		inference.serve_from(served);
+	}
+	finish_skin(inference, &run, response).await
+}
+
+/// Sends one attempt through a skin handler; returns its answer and the target that served it, when the fallback
+/// middleware moved it to another one.
+pub(crate) async fn send_skin<B, F, Fut>(inference: &GatewayInference, run: &GatewayRun<'_>, body: B, handler: F) -> (Response, Option<ServedTarget>)
+where
+	F: FnOnce(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, B) -> Fut,
+	Fut: Future<Output = Response>,
+{
+	let metadata = request_metadata(run, inference);
 	let skin_context = SkinContext::with_service(ai::get().service().clone());
-	let mut response = handler(State(skin_context), Some(Extension(metadata)), body).await;
+	with_served_target(handler(State(skin_context), Some(Extension(metadata)), body)).await
+}
+
+/// Marks a guard's answer, logs an upstream failure and ties the budget reservation to the response body.
+pub(crate) async fn finish_skin(inference: GatewayInference, run: &GatewayRun<'_>, mut response: Response) -> Response {
 	let guard_action = guard_action(&run.scope, response.status()).await;
 	if let Some(action) = guard_action {
 		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(action));
@@ -135,7 +154,10 @@ async fn authenticate_request(state: &JobState, mut request: Request, next: Next
 
 /// Axum middleware assigning a unique request identifier response header and log context.
 pub async fn add_request_id(mut request: Request, next: Next) -> Response {
-	let context = RequestLogContext::start();
+	let context = RequestLogContext {
+		session: crate::types::session_hash(request.headers()),
+		..RequestLogContext::start()
+	};
 	request.extensions_mut().insert(context);
 	let response = next.run(request).await;
 	add_request_id_header(response, context.request_id)

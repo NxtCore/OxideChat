@@ -144,6 +144,29 @@ pub struct PriceSummary {
 	pub windows: usize,
 }
 
+impl PriceSummary {
+	/// One summary covering every given summary: the lowest and highest rates and all their special rates.
+	#[must_use]
+	pub fn span<'a>(summaries: impl IntoIterator<Item = &'a Self>) -> Option<Self> {
+		let mut summaries = summaries.into_iter();
+		let mut span = summaries.next()?.clone();
+		for summary in summaries {
+			for (range, other) in [(&mut span.input, summary.input), (&mut span.output, summary.output)] {
+				range.min = range.min.min(other.min);
+				range.max = range.max.max(other.max);
+			}
+			span.context_tiers.extend(&summary.context_tiers);
+			span.service_tiers.extend(summary.service_tiers.iter().cloned());
+			span.windows = span.windows.max(summary.windows);
+		}
+		span.context_tiers.sort_unstable();
+		span.context_tiers.dedup();
+		span.service_tiers.sort();
+		span.service_tiers.dedup();
+		Some(span)
+	}
+}
+
 /// A price with its summary.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

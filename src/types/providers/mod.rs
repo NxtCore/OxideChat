@@ -73,21 +73,30 @@ impl ProviderKind {
 	}
 }
 
-/// A protocol a provider may serve natively besides its kind's own: a chat protocol, whose gateway requests are then
-/// forwarded unchanged, or a decision protocol (`decisions`, `systemone`), which the provider then answers.
+/// An upstream route a provider may serve 1:1 besides its kind's own (Omniference's `Protocol`): a chat protocol,
+/// whose gateway requests are then forwarded unchanged, a decision protocol (`decisions`, `systemone`), or one of the
+/// other routes (`embeddings`, `rerank`, ...) in their usual shape, which the provider then answers.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub enum ChatProtocol {
+pub enum Protocol {
 	Chat,
 	Responses,
 	Messages,
 	Decisions,
 	#[serde(rename = "systemone")]
 	SystemOne,
+	Embeddings,
+	Rerank,
+	Images,
+	ImageEdits,
+	Transcriptions,
+	Translations,
+	Speech,
+	Ocr,
 }
 
-impl ChatProtocol {
+impl Protocol {
 	#[must_use]
 	pub fn to_omni(self) -> OmniProtocol {
 		match self {
@@ -96,6 +105,14 @@ impl ChatProtocol {
 			Self::Messages => OmniProtocol::Messages,
 			Self::Decisions => OmniProtocol::Decisions,
 			Self::SystemOne => OmniProtocol::SystemOne,
+			Self::Embeddings => OmniProtocol::Embeddings,
+			Self::Rerank => OmniProtocol::Rerank,
+			Self::Images => OmniProtocol::Images,
+			Self::ImageEdits => OmniProtocol::ImageEdits,
+			Self::Transcriptions => OmniProtocol::Transcriptions,
+			Self::Translations => OmniProtocol::Translations,
+			Self::Speech => OmniProtocol::Speech,
+			Self::Ocr => OmniProtocol::Ocr,
 		}
 	}
 
@@ -107,6 +124,14 @@ impl ChatProtocol {
 			OmniProtocol::Messages => Self::Messages,
 			OmniProtocol::Decisions => Self::Decisions,
 			OmniProtocol::SystemOne => Self::SystemOne,
+			OmniProtocol::Embeddings => Self::Embeddings,
+			OmniProtocol::Rerank => Self::Rerank,
+			OmniProtocol::Images => Self::Images,
+			OmniProtocol::ImageEdits => Self::ImageEdits,
+			OmniProtocol::Transcriptions => Self::Transcriptions,
+			OmniProtocol::Translations => Self::Translations,
+			OmniProtocol::Speech => Self::Speech,
+			OmniProtocol::Ocr => Self::Ocr,
 		}
 	}
 
@@ -119,26 +144,28 @@ impl ChatProtocol {
 	}
 }
 
-/// How a gateway request in one chat protocol reaches a provider: forwarded unchanged (`native`) or converted to
+/// How a gateway request in one protocol reaches a provider: forwarded unchanged (`native`) or converted to
 /// `outbound` (`None`: the provider's own API, such as Gemini).
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-pub struct ChatRouteResponse {
-	pub inbound: ChatProtocol,
-	pub outbound: Option<ChatProtocol>,
+pub struct RouteResponse {
+	pub inbound: Protocol,
+	pub outbound: Option<Protocol>,
 	pub native: bool,
 }
 
-impl ChatRouteResponse {
-	/// What Omniference's router does with each chat protocol for a provider of `kind` that lists `protocols`.
+impl RouteResponse {
+	/// What Omniference's router does with each protocol of a `model_type` model for a provider of `kind` that lists
+	/// `protocols`; routes the provider does not serve are left out.
 	#[must_use]
-	pub fn all(kind: &ProviderKind, protocols: &[ChatProtocol]) -> Vec<Self> {
+	pub fn all(kind: &ProviderKind, protocols: &[Protocol], model_type: &str) -> Vec<Self> {
 		let protocols: Vec<OmniProtocol> = protocols.iter().map(|protocol| protocol.to_omni()).collect();
-		omniference::router::ChatRoute::all_for(&kind.to_omni_kind(), &protocols)
+		let vendor = kind.catalog_slug();
+		omniference::router::Route::all_for(&kind.to_omni_kind(), vendor.as_deref(), &protocols, OmniProtocol::for_model_type(model_type))
 			.into_iter()
 			.map(|route| Self {
-				inbound: ChatProtocol::from_omni(route.inbound),
-				outbound: route.outbound.map(ChatProtocol::from_omni),
+				inbound: Protocol::from_omni(route.inbound),
+				outbound: route.outbound.map(Protocol::from_omni),
 				native: route.native,
 			})
 			.collect()
@@ -170,7 +197,7 @@ pub struct Provider {
 	pub extra_headers: Json<Value>,
 	pub is_enabled: bool,
 	pub reported_cost: Option<Json<ProviderReportedCost>>,
-	pub protocols: Json<Vec<ChatProtocol>>,
+	pub protocols: Json<Vec<Protocol>>,
 	pub paths: Json<ProviderPaths>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
