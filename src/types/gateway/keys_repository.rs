@@ -676,9 +676,7 @@ impl GatewayModelResponse {
 		for model in &mut models {
 			model.id = public_model_id(&model.provider, &model.model_id);
 			model.model_type = super::model_type(&model.capabilities, &model.output_modalities);
-			if model.model_type == "chat" {
-				model.routes = crate::types::providers::ChatRouteResponse::all(&model.provider_kind, &model.provider_protocols);
-			}
+			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, &model.provider_protocols, model.model_type);
 			let sheet = ModelPricing::effective_sheet(&catalog, &model.provider, &model.provider_kind, &model.model_id, model.override_pricing.as_ref()).await;
 			model.price_input = sheet.as_ref().and_then(|sheet| sheet.rates.input).and_then(Decimal::from_f64);
 			model.price_output = sheet.as_ref().and_then(|sheet| sheet.rates.output).and_then(Decimal::from_f64);

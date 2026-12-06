@@ -11,85 +11,95 @@
 			<Loader2 class="h-6 w-6 animate-spin" />
 		</div>
 
-		<div
-			v-else-if="models.length === 0"
-			class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center"
-			data-testid="gateway-models-empty"
-		>
-			<Network class="mb-4 h-10 w-10 text-primary" />
-			<p class="font-medium text-foreground">{{ t('empty_title') }}</p>
-			<p class="mt-1 max-w-md text-sm text-muted-foreground">{{ t('empty_description') }}</p>
-			<ShadButton v-if="canEdit" class="mt-5" @click="router.push('/developer/gateway-models/new')">
-				<Plus class="h-4 w-4" />
-				{{ t('create') }}
-			</ShadButton>
-		</div>
+		<template v-else>
+			<ShadTabs v-if="models.length" v-model="tab" class="mb-5 w-full">
+				<ShadTabsList>
+					<ShadTabsTrigger v-for="id in TABS" :key="id" :value="id" :data-testid="`gateway-models-tab-${id}`">{{ t(`tab_${id}`) }}</ShadTabsTrigger>
+				</ShadTabsList>
+			</ShadTabs>
 
-		<div v-else class="space-y-2">
+			<DeveloperGatewayAliasesTab v-if="tab === 'aliases' && models.length" :models="models" :can-edit="canEdit" @update="list => (models = list)" />
+
 			<div
-				v-for="model in models"
-				:key="model.id"
-				data-testid="gateway-model-row"
-				:data-name="model.name"
-				class="flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3"
+				v-else-if="models.length === 0"
+				class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center"
+				data-testid="gateway-models-empty"
 			>
-				<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10">
-					<Network class="h-5 w-5 text-primary" />
-				</div>
-				<NuxtLink :to="`/developer/gateway-models/${model.id}`" class="min-w-0 flex-1">
-					<div class="flex flex-wrap items-center gap-1.5">
-						<span class="font-mono text-sm font-medium text-foreground">{{ model.name }}</span>
-						<span
-							v-for="alias in model.aliases"
-							:key="alias"
-							class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
-							data-testid="gateway-model-alias"
-							>{{ alias }}</span
-						>
-					</div>
-					<p class="truncate text-sm text-muted-foreground" data-testid="gateway-model-summary">{{ summary(model) }}</p>
-				</NuxtLink>
-				<button
-					class="hidden items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent sm:inline-flex"
-					:title="t('copy_name')"
-					@click="store.copyToClipboard(model.name)"
-				>
-					<Copy class="h-3.5 w-3.5" />
-				</button>
-				<ShadSwitch
-					v-if="canEdit"
-					data-testid="gateway-model-enabled"
-					:model-value="model.enabled"
-					:aria-label="t('enabled')"
-					@update:model-value="value => setEnabled(model, Boolean(value))"
-				/>
-				<ShadDropdownMenu>
-					<ShadDropdownMenuTrigger as-child>
-						<ShadButton variant="ghost" size="icon" class="h-8 w-8" data-testid="gateway-model-menu" :aria-label="t('actions')">
-							<MoreHorizontal class="h-4 w-4" />
-						</ShadButton>
-					</ShadDropdownMenuTrigger>
-					<ShadDropdownMenuContent align="end" class="border-border bg-popover">
-						<ShadDropdownMenuItem class="text-popover-foreground focus:bg-accent" @click="router.push(`/developer/gateway-models/${model.id}`)">
-							<Pencil v-if="canEdit" class="mr-2 h-4 w-4" />
-							<Eye v-else class="mr-2 h-4 w-4" />
-							{{ t(canEdit ? 'edit' : 'view') }}
-						</ShadDropdownMenuItem>
-						<template v-if="canEdit">
-							<ShadDropdownMenuItem data-testid="gateway-model-duplicate" class="text-popover-foreground focus:bg-accent" @click="duplicate(model)">
-								<CopyPlus class="mr-2 h-4 w-4" />
-								{{ t('duplicate') }}
-							</ShadDropdownMenuItem>
-							<ShadDropdownMenuSeparator class="bg-border" />
-							<ShadDropdownMenuItem data-testid="gateway-model-delete" class="text-destructive focus:bg-destructive/10" @click="pendingDelete = model">
-								<Trash2 class="mr-2 h-4 w-4" />
-								{{ t('delete') }}
-							</ShadDropdownMenuItem>
-						</template>
-					</ShadDropdownMenuContent>
-				</ShadDropdownMenu>
+				<Network class="mb-4 h-10 w-10 text-primary" />
+				<p class="font-medium text-foreground">{{ t('empty_title') }}</p>
+				<p class="mt-1 max-w-md text-sm text-muted-foreground">{{ t('empty_description') }}</p>
+				<ShadButton v-if="canEdit" class="mt-5" @click="router.push('/developer/gateway-models/new')">
+					<Plus class="h-4 w-4" />
+					{{ t('create') }}
+				</ShadButton>
 			</div>
-		</div>
+
+			<div v-else class="space-y-2">
+				<div
+					v-for="model in models"
+					:key="model.id"
+					data-testid="gateway-model-row"
+					:data-name="model.name"
+					class="flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3"
+				>
+					<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10">
+						<Network class="h-5 w-5 text-primary" />
+					</div>
+					<NuxtLink :to="`/developer/gateway-models/${model.id}`" class="min-w-0 flex-1">
+						<div class="flex flex-wrap items-center gap-1.5">
+							<span class="font-mono text-sm font-medium text-foreground">{{ model.name }}</span>
+							<span
+								v-for="alias in model.aliases"
+								:key="alias"
+								class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+								data-testid="gateway-model-alias"
+								>{{ alias }}</span
+							>
+						</div>
+						<p class="truncate text-sm text-muted-foreground" data-testid="gateway-model-summary">{{ summary(model) }}</p>
+					</NuxtLink>
+					<button
+						class="hidden items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent sm:inline-flex"
+						:title="t('copy_name')"
+						@click="store.copyToClipboard(model.name)"
+					>
+						<Copy class="h-3.5 w-3.5" />
+					</button>
+					<ShadSwitch
+						v-if="canEdit"
+						data-testid="gateway-model-enabled"
+						:model-value="model.enabled"
+						:aria-label="t('enabled')"
+						@update:model-value="value => setEnabled(model, Boolean(value))"
+					/>
+					<ShadDropdownMenu>
+						<ShadDropdownMenuTrigger as-child>
+							<ShadButton variant="ghost" size="icon" class="h-8 w-8" data-testid="gateway-model-menu" :aria-label="t('actions')">
+								<MoreHorizontal class="h-4 w-4" />
+							</ShadButton>
+						</ShadDropdownMenuTrigger>
+						<ShadDropdownMenuContent align="end" class="border-border bg-popover">
+							<ShadDropdownMenuItem class="text-popover-foreground focus:bg-accent" @click="router.push(`/developer/gateway-models/${model.id}`)">
+								<Pencil v-if="canEdit" class="mr-2 h-4 w-4" />
+								<Eye v-else class="mr-2 h-4 w-4" />
+								{{ t(canEdit ? 'edit' : 'view') }}
+							</ShadDropdownMenuItem>
+							<template v-if="canEdit">
+								<ShadDropdownMenuItem data-testid="gateway-model-duplicate" class="text-popover-foreground focus:bg-accent" @click="duplicate(model)">
+									<CopyPlus class="mr-2 h-4 w-4" />
+									{{ t('duplicate') }}
+								</ShadDropdownMenuItem>
+								<ShadDropdownMenuSeparator class="bg-border" />
+								<ShadDropdownMenuItem data-testid="gateway-model-delete" class="text-destructive focus:bg-destructive/10" @click="pendingDelete = model">
+									<Trash2 class="mr-2 h-4 w-4" />
+									{{ t('delete') }}
+								</ShadDropdownMenuItem>
+							</template>
+						</ShadDropdownMenuContent>
+					</ShadDropdownMenu>
+				</div>
+			</div>
+		</template>
 
 		<DeveloperGatewayDeleteDialog :model="pendingDelete" @close="pendingDelete = null" @deleted="load" />
 	</SettingsPage>
@@ -107,6 +117,8 @@ const t = (key: string, args?: Record<string, string | number>) => store.getTran
 
 const models = ref<AdminGatewayModelResponse[] | null>(null);
 const pendingDelete = ref<AdminGatewayModelResponse | null>(null);
+const TABS = ['models', 'aliases'] as const;
+const tab = ref<(typeof TABS)[number]>('models');
 const canEdit = computed(() => store.hasPermission(ADMIN_DEVELOPER_MODELS_EDIT));
 
 function summary(model: AdminGatewayModelResponse): string {

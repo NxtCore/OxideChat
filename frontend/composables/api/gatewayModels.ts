@@ -11,6 +11,10 @@ export const getGatewayModel = (id: string) => useNuxtApp().$customFetch<AdminGa
 export const saveGatewayModel = (id: string | null, body: SaveGatewayModelRequest) =>
 	useNuxtApp().$customFetch<AdminGatewayModelResponse>(id ? `${gatewayModelsPath}/${id}` : gatewayModelsPath, {method: id ? 'PUT' : 'POST', body});
 
+/** Puts `alias` on a gateway model, taking it from the one that had it, or removes it (`null`); answers every gateway model. */
+export const setGatewayModelAlias = (alias: string, gatewayModelId: string | null) =>
+	useNuxtApp().$customFetch<AdminGatewayModelResponse[]>(`${gatewayModelsPath}/aliases`, {method: 'PUT', body: {alias, gateway_model_id: gatewayModelId}});
+
 export const deleteGatewayModel = (id: string) => useNuxtApp().$customFetch(`${gatewayModelsPath}/${id}`, {method: 'DELETE'});
 
 /** The request that saves `model` as it is, for toggles and copies made from the list. */

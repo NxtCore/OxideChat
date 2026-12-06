@@ -1,7 +1,7 @@
 use super::rows::{AliasRow, GatewayModelRow, RouteRow, TargetRow};
 use super::{
-	AUDIT_TARGET, AdminGatewayModelResponse, EVENT_CREATED, EVENT_DELETED, EVENT_UPDATED, GatewayModel, GatewayModelError, GatewayModelRoute, GatewayModelTarget,
-	SaveGatewayModelRequest,
+	AUDIT_TARGET, AdminGatewayModelResponse, EVENT_ALIAS_MOVED, EVENT_CREATED, EVENT_DELETED, EVENT_UPDATED, GatewayModel, GatewayModelError, GatewayModelRoute,
+	GatewayModelTarget, MAX_GATEWAY_MODEL_ALIASES, SaveGatewayModelRequest, SetGatewayModelAliasRequest, valid_gateway_model_name,
 };
 use crate::logging::AuditLog;
 use crate::types::{AuditEntry, model_type};
@@ -183,6 +183,63 @@ impl GatewayModel {
 			.ok_or(GatewayModelError::NotFound)?;
 		Self::audit(&mut tx, EVENT_DELETED, actor_id, id, json!({ "name": name })).await?;
 		tx.commit().await?;
+		Ok(())
+	}
+
+	/// Moves an alias to another gateway model, adds it or removes it, and audits it in one transaction, so the
+	/// alias never resolves to nothing in between. Returns every gateway model.
+	///
+	/// # Errors
+	///
+	/// `InvalidAlias`, `NameTaken` (a gateway model is named so), `AliasLimit`, `NotFound` (no such gateway model, or
+	/// removing an alias nobody has) or the database error; nothing is changed then.
+	pub async fn set_alias(pool: &PgPool, actor_id: &Uuid, request: SetGatewayModelAliasRequest) -> Result<Vec<AdminGatewayModelResponse>, GatewayModelError> {
+		let alias = request.alias.trim();
+		if !valid_gateway_model_name(alias) {
+			return Err(GatewayModelError::InvalidAlias);
+		}
+		let mut tx = pool.begin().await?;
+		sqlx::query!("LOCK TABLE gateway_models IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
+		let from = sqlx::query_scalar!("DELETE FROM gateway_model_aliases WHERE LOWER(alias) = LOWER($1) RETURNING gateway_model_id", alias)
+			.fetch_optional(&mut *tx)
+			.await?;
+		let to = request.gateway_model_id;
+		if let Some(to) = to {
+			Self::check_alias_target(&mut tx, &to, alias).await?;
+			sqlx::query!("INSERT INTO gateway_model_aliases (alias, gateway_model_id) VALUES ($1, $2)", alias, to)
+				.execute(&mut *tx)
+				.await?;
+		}
+		let target = to.or(from).ok_or(GatewayModelError::NotFound)?;
+		let touched: Vec<Uuid> = from.into_iter().chain(to).collect();
+		sqlx::query!("UPDATE gateway_models SET updated_at = NOW() WHERE id = ANY($1)", &touched)
+			.execute(&mut *tx)
+			.await?;
+		Self::audit(&mut tx, EVENT_ALIAS_MOVED, actor_id, &target, json!({ "alias": alias, "from": from, "to": to })).await?;
+		tx.commit().await?;
+		Ok(Self::list(pool).await?)
+	}
+
+	/// Whether the gateway model `id` exists, is not itself named `alias` by another model and has room for one more alias.
+	async fn check_alias_target(tx: &mut Transaction<'_, Postgres>, id: &Uuid, alias: &str) -> Result<(), GatewayModelError> {
+		let row = sqlx::query!(
+			r#"
+			SELECT (SELECT COUNT(*) FROM gateway_model_aliases WHERE gateway_model_id = $1) AS "aliases!",
+			       EXISTS (SELECT 1 FROM gateway_models WHERE LOWER(name) = LOWER($2)) AS "named!"
+			FROM gateway_models WHERE id = $1
+			"#,
+			id,
+			alias
+		)
+		.fetch_optional(&mut **tx)
+		.await?
+		.ok_or(GatewayModelError::NotFound)?;
+		if row.named {
+			return Err(GatewayModelError::NameTaken);
+		}
+		if usize::try_from(row.aliases).unwrap_or(usize::MAX) >= MAX_GATEWAY_MODEL_ALIASES {
+			return Err(GatewayModelError::AliasLimit);
+		}
 		Ok(())
 	}
 

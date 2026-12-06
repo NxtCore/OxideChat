@@ -215,10 +215,11 @@ pub struct GatewayModelResponse {
 	pub provider_kind: crate::types::providers::ProviderKind,
 	#[serde(skip)]
 	#[cfg_attr(test, ts(skip))]
-	pub provider_protocols: Json<Vec<crate::types::providers::ChatProtocol>>,
-	/// How a chat model's requests in each chat protocol reach its provider, natively or converted; empty for other types.
+	pub provider_protocols: Json<Vec<crate::types::providers::Protocol>>,
+	/// How the model's requests in each protocol of its type reach its provider, natively or converted; routes the
+	/// provider does not serve are left out.
 	#[sqlx(skip)]
-	pub routes: Vec<crate::types::providers::ChatRouteResponse>,
+	pub routes: Vec<crate::types::providers::RouteResponse>,
 	#[cfg_attr(test, ts(type = "Array<string>"))]
 	pub capabilities: Json<Vec<String>>,
 	#[cfg_attr(test, ts(type = "Array<string>"))]

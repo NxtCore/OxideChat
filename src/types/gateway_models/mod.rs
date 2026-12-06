@@ -38,6 +38,7 @@ const AUDIT_TARGET: &str = "gateway_model";
 const EVENT_CREATED: &str = "gateway_model_created";
 const EVENT_UPDATED: &str = "gateway_model_updated";
 const EVENT_DELETED: &str = "gateway_model_deleted";
+const EVENT_ALIAS_MOVED: &str = "gateway_model_alias_moved";
 
 /// The `gateway_models` table: queries and saves of gateway models with their aliases and targets.
 pub struct GatewayModel;
@@ -103,6 +104,8 @@ pub enum GatewayModelError {
 	InvalidAlias,
 	#[error("name or alias already used")]
 	NameTaken,
+	#[error("too many aliases")]
+	AliasLimit,
 	#[error("no targets or too many")]
 	TargetCount,
 	#[error("a model is listed twice")]
@@ -130,6 +133,7 @@ impl GatewayModelError {
 			Self::InvalidName => "invalid_name",
 			Self::InvalidAlias => "invalid_alias",
 			Self::NameTaken => "name_taken",
+			Self::AliasLimit => "alias_limit",
 			Self::TargetCount => "target_count",
 			Self::DuplicateTarget => "duplicate_target",
 			Self::InvalidTarget => "invalid_target",

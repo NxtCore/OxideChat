@@ -20,7 +20,7 @@ pub struct ProviderResponse {
 	pub is_enabled: bool,
 	pub reported_cost: Option<super::ProviderReportedCost>,
 	/// Chat protocols served natively besides the kind's own.
-	pub protocols: Vec<super::ChatProtocol>,
+	pub protocols: Vec<super::Protocol>,
 	/// Custom paths keyed by the usual path they replace.
 	pub paths: super::ProviderPaths,
 	pub created_at: DateTime<Utc>,
