@@ -6946,12 +6946,16 @@ CREATE TABLE IF NOT EXISTS gateway_model_targets (
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_model_targets_model ON gateway_model_targets (model_id);
 
+-- An alias names either a gateway model or one provider model directly.
 CREATE TABLE IF NOT EXISTS gateway_model_aliases (
     alias TEXT PRIMARY KEY CHECK (alias <> '' AND LOWER(alias) NOT LIKE 'presets/%'),
-    gateway_model_id UUID NOT NULL REFERENCES gateway_models(id) ON DELETE CASCADE
+    gateway_model_id UUID REFERENCES gateway_models(id) ON DELETE CASCADE,
+    model_id UUID REFERENCES models(id) ON DELETE CASCADE,
+    CHECK ((gateway_model_id IS NULL) <> (model_id IS NULL))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gateway_model_aliases_lower ON gateway_model_aliases (LOWER(alias));
 CREATE INDEX IF NOT EXISTS idx_gateway_model_aliases_model ON gateway_model_aliases (gateway_model_id);
+CREATE INDEX IF NOT EXISTS idx_gateway_model_aliases_provider_model ON gateway_model_aliases (model_id);
 
 -- A stateless client's conversation stays with the target that served it (src/types/gateway_models/pins.rs), under
 -- a hash of its cache key, session header or start; never text. Unused pins expire after an hour.
@@ -7116,16 +7120,20 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway_models.tab_models', 'Modelle'),
     ('en', 'gateway_models.tab_aliases', 'Aliases'),
     ('de', 'gateway_models.tab_aliases', 'Aliase'),
-    ('en', 'gateway_models.aliases_tab_hint', 'Every alias points to one gateway model. Pick another model to move an alias at once; clients keep calling the same name.'),
-    ('de', 'gateway_models.aliases_tab_hint', 'Jeder Alias zeigt auf ein Gateway-Modell. Wähle ein anderes Modell, um einen Alias sofort umzuhängen; Clients rufen weiter denselben Namen auf.'),
+    ('en', 'gateway_models.aliases_tab_hint', 'Every alias points to one gateway model or one provider model. Pick another model to move an alias at once; clients keep calling the same name.'),
+    ('de', 'gateway_models.aliases_tab_hint', 'Jeder Alias zeigt auf ein Gateway-Modell oder ein Provider-Modell. Wähle ein anderes Modell, um einen Alias sofort umzuhängen; Clients rufen weiter denselben Namen auf.'),
     ('en', 'gateway_models.alias_column', 'Alias'),
     ('de', 'gateway_models.alias_column', 'Alias'),
     ('en', 'gateway_models.alias_target', 'Gateway model'),
     ('de', 'gateway_models.alias_target', 'Gateway-Modell'),
     ('en', 'gateway_models.alias_new_placeholder', 'New alias, such as claude-sonnet-latest'),
     ('de', 'gateway_models.alias_new_placeholder', 'Neuer Alias, etwa claude-sonnet-latest'),
-    ('en', 'gateway_models.alias_target_placeholder', 'Choose a gateway model'),
-    ('de', 'gateway_models.alias_target_placeholder', 'Gateway-Modell wählen'),
+    ('en', 'gateway_models.alias_target_placeholder', 'Choose a model'),
+    ('de', 'gateway_models.alias_target_placeholder', 'Modell wählen'),
+    ('en', 'gateway_models.alias_section_gateway', 'Gateway models'),
+    ('de', 'gateway_models.alias_section_gateway', 'Gateway-Modelle'),
+    ('en', 'gateway_models.alias_section_models', 'Provider models'),
+    ('de', 'gateway_models.alias_section_models', 'Provider-Modelle'),
     ('en', 'gateway_models.alias_add', 'Add alias'),
     ('de', 'gateway_models.alias_add', 'Alias hinzufügen'),
     ('en', 'gateway_models.alias_moved', '{alias} now points to {name}'),

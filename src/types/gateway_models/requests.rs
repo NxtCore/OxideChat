@@ -22,12 +22,17 @@ pub struct SaveGatewayModelRequest {
 	pub targets: Vec<SaveGatewayModelTarget>,
 }
 
-/// Puts `alias` on a gateway model and takes it from the one that had it; `gateway_model_id: null` removes it.
+/// Puts `alias` on a gateway model or a provider model (`model_id`) and takes it from the one that had it; both
+/// `null` removes it.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SetGatewayModelAliasRequest {
 	pub alias: String,
+	#[serde(default)]
 	pub gateway_model_id: Option<Uuid>,
+	#[serde(default)]
+	#[cfg_attr(test, ts(optional))]
+	pub model_id: Option<Uuid>,
 }
 
 /// One target; neighbours with the same `priority` share the load by `weight`.

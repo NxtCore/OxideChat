@@ -53,6 +53,14 @@ struct ListedGatewayModel {
 }
 
 #[derive(sqlx::FromRow)]
+struct ListedModelAlias {
+	alias: String,
+	created_at: chrono::DateTime<Utc>,
+	capabilities: Json<Vec<String>>,
+	output_modalities: Json<Vec<String>>,
+}
+
+#[derive(sqlx::FromRow)]
 struct ResolvedModel {
 	id: Uuid,
 	engine_model_id: String,
@@ -281,7 +289,7 @@ impl GatewayProviderModel {
 	}
 
 	/// Every enabled gateway model with a target the key's team may use, under its name and each alias, typed like
-	/// its first such target.
+	/// its first such target, and every alias of a provider model the key's team may use.
 	async fn list_gateway_models(pool: &PgPool, context: &GatewayAuthContext) -> Result<Vec<OpenAIModel>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ListedGatewayModel>(concat!(
 			"SELECT DISTINCT ON (g.id) g.name, g.updated_at,
@@ -316,6 +324,29 @@ impl GatewayProviderModel {
 				});
 			}
 		}
+		let aliases = sqlx::query_as::<_, ListedModelAlias>(concat!(
+			"SELECT a.alias, m.created_at,
+				COALESCE(c.capabilities, m.capabilities, '[]'::jsonb) AS capabilities,
+				COALESCE(c.output_modalities, m.output_modalities, '[]'::jsonb) AS output_modalities
+			 FROM gateway_model_aliases a
+			 JOIN models m ON m.id = a.model_id
+			 JOIN providers p ON p.id = m.provider_id
+			 LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
+			 WHERE ",
+			accessible_to_key!()
+		))
+		.bind(context.user_id)
+		.bind(context.team_id)
+		.fetch_all(pool)
+		.await?;
+		listed.extend(aliases.into_iter().map(|row| OpenAIModel {
+			id: row.alias,
+			object: Some("model".to_string()),
+			created: Some(u64::try_from(row.created_at.timestamp()).unwrap_or_default()),
+			owned_by: Some(GATEWAY_MODEL_OWNER.to_string()),
+			model_type: Some(model_type(&row.capabilities.0, &row.output_modalities.0).to_string()),
+			capabilities: row.capabilities.0,
+		}));
 		listed.sort_by_key(|model| model.id.to_lowercase());
 		Ok(listed)
 	}
@@ -470,6 +501,10 @@ impl GatewayProviderModel {
 		}
 		if let Some(route) = GatewayModel::find_route(pool, requested_id).await? {
 			return Self::resolve_route(pool, context, route).await?.ok_or(GatewayModelAccessError::NotFound);
+		}
+		if let Some(model_id) = GatewayModel::find_model_alias(pool, requested_id).await? {
+			let model = Self::resolve_model_by_id(pool, context, &model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
+			return Ok(model.into());
 		}
 		let model = Self::resolve_model(pool, context, requested_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
 		Ok(model.into())

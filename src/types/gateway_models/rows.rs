@@ -48,6 +48,15 @@ pub(super) struct AliasRow {
 	pub alias: String,
 }
 
+pub(super) struct ModelAliasRow {
+	pub alias: String,
+	pub model_id: Uuid,
+	pub engine_model_id: String,
+	pub display_name: String,
+	pub provider_name: String,
+	pub enabled: bool,
+}
+
 pub(super) struct RouteRow {
 	pub id: Uuid,
 	pub name: String,

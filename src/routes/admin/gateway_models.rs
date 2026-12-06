@@ -38,6 +38,12 @@ pub async fn update_gateway_model(
 	json_ok(GatewayModel::update(&state.db, &user.id, &id, request).await?)
 }
 
+/// GET /api/v1/admin/gateway-models/aliases: the aliases that name a provider model directly.
+pub async fn list_model_aliases(State(state): State<Arc<JobState>>, user: AuthUser) -> Result<Response, AppError> {
+	user.require(&state.db, ADMIN_DEVELOPER_VIEW).await?;
+	json_ok(GatewayModel::model_aliases(&state.db).await?)
+}
+
 /// PUT /api/v1/admin/gateway-models/aliases
 pub async fn set_gateway_model_alias(State(state): State<Arc<JobState>>, user: AuthUser, Json(request): Json<SetGatewayModelAliasRequest>) -> Result<Response, AppError> {
 	user.require(&state.db, ADMIN_DEVELOPER_MODELS_EDIT).await?;

@@ -1,10 +1,11 @@
-use super::rows::{AliasRow, GatewayModelRow, RouteRow, TargetRow};
+use super::rows::{AliasRow, GatewayModelRow, ModelAliasRow, RouteRow, TargetRow};
 use super::{
 	AUDIT_TARGET, AdminGatewayModelResponse, EVENT_ALIAS_MOVED, EVENT_CREATED, EVENT_DELETED, EVENT_UPDATED, GatewayModel, GatewayModelError, GatewayModelRoute,
 	GatewayModelTarget, MAX_GATEWAY_MODEL_ALIASES, SaveGatewayModelRequest, SetGatewayModelAliasRequest, valid_gateway_model_name,
+	GatewayAliasesResponse, ModelAliasResponse,
 };
 use crate::logging::AuditLog;
-use crate::types::{AuditEntry, model_type};
+use crate::types::{AuditEntry, model_type, public_model_id};
 use serde_json::json;
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -60,7 +61,7 @@ impl GatewayModel {
 		.await?;
 		let aliases = sqlx::query_as!(
 			AliasRow,
-			"SELECT gateway_model_id, alias FROM gateway_model_aliases WHERE gateway_model_id = ANY($1) ORDER BY LOWER(alias)",
+			r#"SELECT gateway_model_id AS "gateway_model_id!", alias FROM gateway_model_aliases WHERE gateway_model_id = ANY($1) ORDER BY LOWER(alias)"#,
 			&ids
 		)
 		.fetch_all(pool)
@@ -186,38 +187,84 @@ impl GatewayModel {
 		Ok(())
 	}
 
-	/// Moves an alias to another gateway model, adds it or removes it, and audits it in one transaction, so the
-	/// alias never resolves to nothing in between. Returns every gateway model.
+	/// Every alias that names a provider model directly, by alias.
 	///
 	/// # Errors
 	///
-	/// `InvalidAlias`, `NameTaken` (a gateway model is named so), `AliasLimit`, `NotFound` (no such gateway model, or
-	/// removing an alias nobody has) or the database error; nothing is changed then.
-	pub async fn set_alias(pool: &PgPool, actor_id: &Uuid, request: SetGatewayModelAliasRequest) -> Result<Vec<AdminGatewayModelResponse>, GatewayModelError> {
+	/// Returns the database error.
+	pub async fn model_aliases(pool: &PgPool) -> Result<Vec<ModelAliasResponse>, sqlx::Error> {
+		let rows = sqlx::query_as!(
+			ModelAliasRow,
+			r#"
+			SELECT a.alias, m.id AS model_id, m.model_id AS engine_model_id, COALESCE(c.name, m.display_name) AS "display_name!", p.name AS provider_name,
+			       (COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false)) AS "enabled!"
+			FROM gateway_model_aliases a
+			JOIN models m ON m.id = a.model_id
+			JOIN providers p ON p.id = m.provider_id
+			LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
+			ORDER BY LOWER(a.alias)
+			"#
+		)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows
+			.into_iter()
+			.map(|row| ModelAliasResponse {
+				public_model_id: public_model_id(&row.provider_name, &row.engine_model_id),
+				alias: row.alias,
+				model_id: row.model_id,
+				display_name: row.display_name,
+				enabled: row.enabled,
+			})
+			.collect())
+	}
+
+	/// Moves an alias to a gateway model or a provider model, adds it or removes it, and audits it in one
+	/// transaction, so the alias never resolves to nothing in between. Returns every alias.
+	///
+	/// # Errors
+	///
+	/// `InvalidAlias` (also for both targets at once), `NameTaken` (a gateway model is named so), `AliasLimit`,
+	/// `NotFound` (no such gateway model, or removing an alias nobody has), `ModelNotFound` or the database error;
+	/// nothing is changed then.
+	pub async fn set_alias(pool: &PgPool, actor_id: &Uuid, request: SetGatewayModelAliasRequest) -> Result<GatewayAliasesResponse, GatewayModelError> {
 		let alias = request.alias.trim();
-		if !valid_gateway_model_name(alias) {
+		if !valid_gateway_model_name(alias) || (request.gateway_model_id.is_some() && request.model_id.is_some()) {
 			return Err(GatewayModelError::InvalidAlias);
 		}
 		let mut tx = pool.begin().await?;
 		sqlx::query!("LOCK TABLE gateway_models IN SHARE ROW EXCLUSIVE MODE").execute(&mut *tx).await?;
-		let from = sqlx::query_scalar!("DELETE FROM gateway_model_aliases WHERE LOWER(alias) = LOWER($1) RETURNING gateway_model_id", alias)
+		let from = sqlx::query!("DELETE FROM gateway_model_aliases WHERE LOWER(alias) = LOWER($1) RETURNING gateway_model_id, model_id", alias)
 			.fetch_optional(&mut *tx)
 			.await?;
-		let to = request.gateway_model_id;
-		if let Some(to) = to {
-			Self::check_alias_target(&mut tx, &to, alias).await?;
-			sqlx::query!("INSERT INTO gateway_model_aliases (alias, gateway_model_id) VALUES ($1, $2)", alias, to)
-				.execute(&mut *tx)
-				.await?;
-		}
-		let target = to.or(from).ok_or(GatewayModelError::NotFound)?;
-		let touched: Vec<Uuid> = from.into_iter().chain(to).collect();
+		let (from_gateway, from_model) = from.map_or((None, None), |row| (row.gateway_model_id, row.model_id));
+		let (to, to_model) = (request.gateway_model_id, request.model_id);
+		Self::insert_alias(&mut tx, alias, to, to_model).await?;
+		let target = to.or(to_model).or(from_gateway).or(from_model).ok_or(GatewayModelError::NotFound)?;
+		let touched: Vec<Uuid> = from_gateway.into_iter().chain(to).collect();
 		sqlx::query!("UPDATE gateway_models SET updated_at = NOW() WHERE id = ANY($1)", &touched)
 			.execute(&mut *tx)
 			.await?;
-		Self::audit(&mut tx, EVENT_ALIAS_MOVED, actor_id, &target, json!({ "alias": alias, "from": from, "to": to })).await?;
+		let moved = json!({ "alias": alias, "from": from_gateway, "to": to, "from_model": from_model, "to_model": to_model });
+		Self::audit(&mut tx, EVENT_ALIAS_MOVED, actor_id, &target, moved).await?;
 		tx.commit().await?;
-		Ok(Self::list(pool).await?)
+		Ok(GatewayAliasesResponse {
+			gateway_models: Self::list(pool).await?,
+			model_aliases: Self::model_aliases(pool).await?,
+		})
+	}
+
+	/// Puts `alias` on the gateway model `to` or the provider model `to_model` once its target is checked; neither stores nothing.
+	async fn insert_alias(tx: &mut Transaction<'_, Postgres>, alias: &str, to: Option<Uuid>, to_model: Option<Uuid>) -> Result<(), GatewayModelError> {
+		match (to, to_model) {
+			(Some(id), _) => Self::check_alias_target(tx, &id, alias).await?,
+			(None, Some(id)) => Self::check_model_alias_target(tx, &id, alias).await?,
+			(None, None) => return Ok(()),
+		}
+		sqlx::query!("INSERT INTO gateway_model_aliases (alias, gateway_model_id, model_id) VALUES ($1, $2, $3)", alias, to, to_model)
+			.execute(&mut **tx)
+			.await?;
+		Ok(())
 	}
 
 	/// Whether the gateway model `id` exists, is not itself named `alias` by another model and has room for one more alias.
@@ -243,6 +290,27 @@ impl GatewayModel {
 		Ok(())
 	}
 
+	/// Whether the provider model `id` exists and no gateway model is named `alias`.
+	async fn check_model_alias_target(tx: &mut Transaction<'_, Postgres>, id: &Uuid, alias: &str) -> Result<(), GatewayModelError> {
+		let row = sqlx::query!(
+			r#"
+			SELECT EXISTS (SELECT 1 FROM models WHERE id = $1) AS "exists!",
+			       EXISTS (SELECT 1 FROM gateway_models WHERE LOWER(name) = LOWER($2)) AS "named!"
+			"#,
+			id,
+			alias
+		)
+		.fetch_one(&mut **tx)
+		.await?;
+		if !row.exists {
+			return Err(GatewayModelError::ModelNotFound);
+		}
+		if row.named {
+			return Err(GatewayModelError::NameTaken);
+		}
+		Ok(())
+	}
+
 	/// Opens the save transaction with every gateway model save serialized, then checks that no other gateway model
 	/// uses one of the names and that the targets exist and serve one model type.
 	async fn begin_save<'a>(pool: &'a PgPool, id: Option<&Uuid>, request: &SaveGatewayModelRequest) -> Result<Transaction<'a, Postgres>, GatewayModelError> {
@@ -254,7 +322,7 @@ impl GatewayModel {
 			SELECT EXISTS (
 				SELECT 1 FROM gateway_models WHERE LOWER(name) = ANY($1) AND id IS DISTINCT FROM $2
 				UNION ALL
-				SELECT 1 FROM gateway_model_aliases WHERE LOWER(alias) = ANY($1) AND gateway_model_id IS DISTINCT FROM $2
+				SELECT 1 FROM gateway_model_aliases WHERE LOWER(alias) = ANY($1) AND (gateway_model_id IS DISTINCT FROM $2 OR model_id IS NOT NULL)
 			) AS "taken!"
 			"#,
 			&names,
@@ -377,7 +445,20 @@ impl GatewayModel {
 		}))
 	}
 
-	/// The lowercased names and aliases of every enabled gateway model, which no provider model is listed under.
+	/// The provider model an alias names directly, compared case-insensitively.
+	///
+	/// # Errors
+	///
+	/// Returns the database error.
+	pub async fn find_model_alias(pool: &PgPool, requested: &str) -> Result<Option<Uuid>, sqlx::Error> {
+		let model_id = sqlx::query_scalar!("SELECT model_id FROM gateway_model_aliases WHERE LOWER(alias) = LOWER($1)", requested)
+			.fetch_optional(pool)
+			.await?;
+		Ok(model_id.flatten())
+	}
+
+	/// The lowercased names and aliases of every enabled gateway model and every alias of a provider model, which no
+	/// provider model is listed under.
 	///
 	/// # Errors
 	///
@@ -388,6 +469,8 @@ impl GatewayModel {
 			SELECT LOWER(name) AS "name!" FROM gateway_models WHERE enabled
 			UNION
 			SELECT LOWER(a.alias) FROM gateway_model_aliases a JOIN gateway_models g ON g.id = a.gateway_model_id WHERE g.enabled
+			UNION
+			SELECT LOWER(alias) FROM gateway_model_aliases WHERE model_id IS NOT NULL
 			"#
 		)
 		.fetch_all(pool)

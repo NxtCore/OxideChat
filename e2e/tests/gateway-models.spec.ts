@@ -146,29 +146,45 @@ test.describe('gateway models', () => {
 		await expect(reply.locator('[role=alert]')).toHaveCount(0);
 	});
 
-	test('the aliases tab moves an alias to another gateway model in one step, adds and removes one', async ({page, api, seed}) => {
+	test('the aliases tab moves an alias between gateway models and onto a provider model, adds and removes one', async ({page, t, api, seed}) => {
 		const next = await api.post('/api/v1/admin/gateway-models', {name: uniqueName('e2e-gateway-next'), targets: [{model_id: seed.model.id, priority: 0, weight: 1}]});
 		const aliasRow = (value: string) => page.locator(`[data-testid="gateway-alias-row"][data-alias="${value}"]`);
-		const pick = async (trigger: ReturnType<Page['locator']>, option: string) => {
-			await trigger.click();
-			await page.getByRole('option', {name: option, exact: true}).click();
+		const pickGateway = async (trigger: ReturnType<Page['locator']>, id: string) => {
+			await trigger.getByRole('button').first().click();
+			await page.locator(`[data-testid="picker-preset"][data-preset-id="${id}"]`).click();
+		};
+		const pickModel = async (trigger: ReturnType<Page['locator']>, displayName: string, publicId: string) => {
+			await trigger.getByRole('button').first().click();
+			await expect(page.getByRole('dialog')).toHaveCount(1);
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(displayName);
+			await page.getByTestId('picker-model').filter({has: page.getByText(displayName, {exact: true})}).filter({hasText: publicId}).first().click();
 		};
 		await page.goto('/developer/gateway-models');
 		await page.getByTestId('gateway-models-tab-aliases').click();
 
-		await pick(aliasRow(alias).getByTestId('gateway-alias-target'), next.name);
+		await pickGateway(aliasRow(alias).getByTestId('gateway-alias-target'), next.id);
 		await expect(aliasRow(alias).getByTestId('gateway-alias-target')).toContainText(next.name);
 		const moved: {aliases: string[]} = await api.get(`/api/v1/admin/gateway-models/${next.id}`);
 		expect(moved.aliases).toEqual([alias]);
-		await pick(aliasRow(alias).getByTestId('gateway-alias-target'), name);
+		await pickGateway(aliasRow(alias).getByTestId('gateway-alias-target'), gatewayModelId);
 		await expect(aliasRow(alias).getByTestId('gateway-alias-target')).toContainText(name);
 
 		const extra = `${next.name}-latest`;
 		await page.getByTestId('gateway-alias-new').fill(extra);
-		await pick(page.getByTestId('gateway-alias-new-target'), next.name);
+		await pickGateway(page.getByTestId('gateway-alias-new-target'), next.id);
 		await page.getByTestId('gateway-alias-add-submit').click();
 		await expect(aliasRow(extra)).toBeVisible();
 		await expect(page.getByTestId('gateway-alias-new')).toHaveValue('');
+
+		await pickModel(aliasRow(extra).getByTestId('gateway-alias-target'), seed.model.displayName, seed.model.publicId);
+		await expect(aliasRow(extra).getByTestId('gateway-alias-target')).toContainText(seed.model.displayName);
+		const onModel: {alias: string; model_id: string}[] = await api.get('/api/v1/admin/gateway-models/aliases');
+		expect(onModel).toContainEqual(expect.objectContaining({alias: extra, model_id: seed.model.id}));
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('gm-model-alias'));
+		const response = await chatCompletion(page.request, key.token, {model: extra, max_tokens: 20});
+		expect(response.status(), await response.text()).toBe(200);
+		expect(response.headers()['x-oxide-model']).toBe(seed.model.publicId);
+
 		await aliasRow(extra).getByTestId('gateway-alias-remove').click();
 		await expect(aliasRow(extra)).toHaveCount(0);
 		await api.delete(`/api/v1/admin/gateway-models/${next.id}`);

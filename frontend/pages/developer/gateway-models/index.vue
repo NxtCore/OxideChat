@@ -12,13 +12,18 @@
 		</div>
 
 		<template v-else>
-			<ShadTabs v-if="models.length" v-model="tab" class="mb-5 w-full">
+			<ShadTabs v-model="tab" class="mb-5 w-full">
 				<ShadTabsList>
 					<ShadTabsTrigger v-for="id in TABS" :key="id" :value="id" :data-testid="`gateway-models-tab-${id}`">{{ t(`tab_${id}`) }}</ShadTabsTrigger>
 				</ShadTabsList>
 			</ShadTabs>
 
-			<DeveloperGatewayAliasesTab v-if="tab === 'aliases' && models.length" :models="models" :can-edit="canEdit" @update="list => (models = list)" />
+			<template v-if="tab === 'aliases'">
+				<div v-if="modelAliases === null" class="flex items-center justify-center py-12 text-muted-foreground">
+					<Loader2 class="h-6 w-6 animate-spin" />
+				</div>
+				<DeveloperGatewayAliasesTab v-else :models="models" :model-aliases="modelAliases" :can-edit="canEdit" @update="applyAliases" />
+			</template>
 
 			<div
 				v-else-if="models.length === 0"
@@ -110,12 +115,15 @@ import {Copy, CopyPlus, Eye, Loader2, MoreHorizontal, Network, Pencil, Plus, Tra
 import {useMainStore} from '~/stores';
 import {ADMIN_DEVELOPER_MODELS_EDIT} from '~/types/generated/permissions';
 import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
+import type {GatewayAliasesResponse} from '~/types/generated/GatewayAliasesResponse';
+import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
 
 const store = useMainStore();
 const router = useRouter();
 const t = (key: string, args?: Record<string, string | number>) => store.getTranslation(`gateway_models.${key}`, args);
 
 const models = ref<AdminGatewayModelResponse[] | null>(null);
+const modelAliases = ref<ModelAliasResponse[] | null>(null);
 const pendingDelete = ref<AdminGatewayModelResponse | null>(null);
 const TABS = ['models', 'aliases'] as const;
 const tab = ref<(typeof TABS)[number]>('models');
@@ -133,6 +141,21 @@ async function load() {
 		models.value = [];
 		store.toast(t('load_error'), {type: 'error', description: errorMessage(e, '')});
 	}
+}
+
+watch(tab, async value => {
+	if (value !== 'aliases' || modelAliases.value !== null) return;
+	try {
+		modelAliases.value = await listModelAliases();
+	} catch (e: any) {
+		modelAliases.value = [];
+		store.toast(t('load_error'), {type: 'error', description: errorMessage(e, '')});
+	}
+});
+
+function applyAliases(aliases: GatewayAliasesResponse) {
+	models.value = aliases.gateway_models;
+	modelAliases.value = aliases.model_aliases;
 }
 
 async function setEnabled(model: AdminGatewayModelResponse, enabled: boolean) {

@@ -1,5 +1,7 @@
 import {useMainStore} from '~/stores';
 import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
+import type {GatewayAliasesResponse} from '~/types/generated/GatewayAliasesResponse';
+import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
 import type {SaveGatewayModelRequest} from '~/types/generated/SaveGatewayModelRequest';
 
 export const gatewayModelsPath = '/api/v1/admin/gateway-models';
@@ -11,9 +13,15 @@ export const getGatewayModel = (id: string) => useNuxtApp().$customFetch<AdminGa
 export const saveGatewayModel = (id: string | null, body: SaveGatewayModelRequest) =>
 	useNuxtApp().$customFetch<AdminGatewayModelResponse>(id ? `${gatewayModelsPath}/${id}` : gatewayModelsPath, {method: id ? 'PUT' : 'POST', body});
 
-/** Puts `alias` on a gateway model, taking it from the one that had it, or removes it (`null`); answers every gateway model. */
-export const setGatewayModelAlias = (alias: string, gatewayModelId: string | null) =>
-	useNuxtApp().$customFetch<AdminGatewayModelResponse[]>(`${gatewayModelsPath}/aliases`, {method: 'PUT', body: {alias, gateway_model_id: gatewayModelId}});
+/** What an alias names: a gateway model or a provider model; neither removes the alias. */
+export type AliasTarget = {gateway_model_id?: string | null; model_id?: string | null};
+
+/** The aliases that name a provider model directly. */
+export const listModelAliases = () => useNuxtApp().$customFetch<ModelAliasResponse[]>(`${gatewayModelsPath}/aliases`);
+
+/** Puts `alias` on `target`, taking it from the model that had it, or removes it; answers every alias. */
+export const setGatewayModelAlias = (alias: string, target: AliasTarget) =>
+	useNuxtApp().$customFetch<GatewayAliasesResponse>(`${gatewayModelsPath}/aliases`, {method: 'PUT', body: {alias, ...target}});
 
 export const deleteGatewayModel = (id: string) => useNuxtApp().$customFetch(`${gatewayModelsPath}/${id}`, {method: 'DELETE'});
 

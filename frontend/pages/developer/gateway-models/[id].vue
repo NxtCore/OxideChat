@@ -12,8 +12,12 @@
 				<ArrowLeft class="h-4 w-4" />
 			</ShadButton>
 		</template>
-		<template v-if="!isNew && canEdit" #actions>
-			<ShadButton variant="outline" data-testid="gateway-model-editor-delete" @click="deleteOpen = true">
+		<template v-if="!loading && !notFound" #actions>
+			<label class="flex items-center gap-2 text-sm" :title="t('enabled_hint')">
+				<span class="font-medium text-foreground">{{ t('enabled') }}</span>
+				<ShadSwitch v-model:model-value="form.enabled" :disabled="!canEdit" data-testid="gateway-model-enabled-switch" />
+			</label>
+			<ShadButton v-if="!isNew && canEdit" variant="outline" data-testid="gateway-model-editor-delete" @click="deleteOpen = true">
 				<Trash2 class="h-4 w-4" />
 				{{ t('delete') }}
 			</ShadButton>
@@ -85,13 +89,6 @@
 					<span>{{ t('shadows', {names: shadowed.join(', ')}) }}</span>
 				</div>
 
-				<label class="flex items-center justify-between gap-3 text-sm">
-					<span>
-						<span class="font-medium text-foreground">{{ t('enabled') }}</span>
-						<span class="block text-xs text-muted-foreground">{{ t('enabled_hint') }}</span>
-					</span>
-					<ShadSwitch v-model:model-value="form.enabled" data-testid="gateway-model-enabled-switch" />
-				</label>
 			</section>
 
 			<section class="space-y-3">

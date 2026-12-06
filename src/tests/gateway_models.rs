@@ -169,8 +169,12 @@ mod store {
 		old.aliases = vec!["sonnet-latest".to_owned()];
 		let old = GatewayModel::create(&pool, &actor, old).await?;
 		let new = GatewayModel::create(&pool, &actor, request("sonnet-5.6", &[chat])).await?;
-		let set = |alias: &str, to: Option<Uuid>| SetGatewayModelAliasRequest { alias: alias.to_owned(), gateway_model_id: to };
-		let aliases_of = |models: &[AdminGatewayModelResponse], id: Uuid| models.iter().find(|model| model.id == id).map(|model| model.aliases.clone());
+		let set = |alias: &str, to: Option<Uuid>| SetGatewayModelAliasRequest {
+			alias: alias.to_owned(),
+			gateway_model_id: to,
+			model_id: None,
+		};
+		let aliases_of = |all: &GatewayAliasesResponse, id: Uuid| all.gateway_models.iter().find(|model| model.id == id).map(|model| model.aliases.clone());
 
 		let moved = GatewayModel::set_alias(&pool, &actor, set(" SONNET-latest ", Some(new.id))).await?;
 		assert_eq!(aliases_of(&moved, old.id), Some(vec![]));
@@ -184,12 +188,40 @@ mod store {
 		assert_eq!(GatewayModel::find(&pool, &new.id).await?.aliases, vec!["SONNET-latest".to_owned()]);
 		assert!(matches!(GatewayModel::set_alias(&pool, &actor, set("presets/x", Some(new.id))).await, Err(GatewayModelError::InvalidAlias)));
 
+		let to_model = SetGatewayModelAliasRequest {
+			model_id: Some(chat),
+			..set("sonnet-latest", None)
+		};
+		let on_model = GatewayModel::set_alias(&pool, &actor, to_model.clone()).await?;
+		assert_eq!(aliases_of(&on_model, new.id), Some(vec![]));
+		assert_eq!(on_model.model_aliases.iter().map(|alias| (alias.alias.as_str(), alias.model_id)).collect::<Vec<_>>(), [("sonnet-latest", chat)]);
+		assert_eq!(GatewayModel::find_route(&pool, "sonnet-latest").await?.map(|route| route.id), None);
+		assert_eq!(GatewayModel::find_model_alias(&pool, "SONNET-LATEST").await?, Some(chat));
+		let both = SetGatewayModelAliasRequest {
+			gateway_model_id: Some(new.id),
+			..to_model.clone()
+		};
+		assert!(matches!(GatewayModel::set_alias(&pool, &actor, both).await, Err(GatewayModelError::InvalidAlias)));
+		let unknown = SetGatewayModelAliasRequest {
+			model_id: Some(Uuid::new_v4()),
+			..to_model.clone()
+		};
+		assert!(matches!(GatewayModel::set_alias(&pool, &actor, unknown).await, Err(GatewayModelError::ModelNotFound)));
+		let named_model = SetGatewayModelAliasRequest {
+			alias: "sonnet-5.5".to_owned(),
+			..to_model
+		};
+		assert!(matches!(GatewayModel::set_alias(&pool, &actor, named_model).await, Err(GatewayModelError::NameTaken)));
+		let mut taken = request("sonnet-5.7", &[chat]);
+		taken.aliases = vec!["sonnet-latest".to_owned()];
+		assert!(matches!(GatewayModel::create(&pool, &actor, taken).await, Err(GatewayModelError::NameTaken)));
+
 		let removed = GatewayModel::set_alias(&pool, &actor, set("sonnet-latest", None)).await?;
-		assert_eq!(aliases_of(&removed, new.id), Some(vec![]));
+		assert!(removed.model_aliases.is_empty());
 		assert!(matches!(GatewayModel::set_alias(&pool, &actor, set("sonnet-latest", None)).await, Err(GatewayModelError::NotFound)));
 
 		let moves: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE event = 'gateway_model_alias_moved'").fetch_one(&pool).await?;
-		assert_eq!(moves, 2);
+		assert_eq!(moves, 3);
 		Ok(())
 	}
 
@@ -235,6 +267,46 @@ mod store {
 			GatewayProviderModel::resolve_inference(&pool, &context, "claude-latest").await,
 			Err(GatewayModelAccessError::NotFound)
 		));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn an_alias_of_a_provider_model_resolves_and_lists_like_the_model(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Model Alias Team", false).await?;
+		let (_, granted) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let (_, other) = create_provider_model(&pool, "Bedrock", "claude-haiku-5").await?;
+		sqlx::query("INSERT INTO team_model_access (team_id, model_id) VALUES ($1, $2)")
+			.bind(team_id)
+			.bind(granted)
+			.execute(&pool)
+			.await?;
+		for (alias, model_id) in [("sonnet", granted), ("haiku", other)] {
+			let request = SetGatewayModelAliasRequest {
+				alias: alias.to_owned(),
+				gateway_model_id: None,
+				model_id: Some(model_id),
+			};
+			GatewayModel::set_alias(&pool, &user_id, request).await?;
+		}
+		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:read", "inference:write"])).await?;
+		let context = GatewayCredential::authenticate(&pool, &token).await?;
+
+		let inference = GatewayProviderModel::resolve_inference(&pool, &context, "Sonnet").await?;
+		assert_eq!(inference.model_id, granted);
+		assert_eq!(inference.public_model_id, "anthropic/claude-sonnet-5");
+		assert!(inference.gateway.is_none());
+		assert!(matches!(
+			GatewayProviderModel::resolve_inference(&pool, &context, "haiku").await,
+			Err(GatewayModelAccessError::NotFound)
+		));
+
+		let listed: Vec<String> = GatewayProviderModel::list_for_context(&pool, &context)
+			.await?
+			.into_iter()
+			.map(|model| model.id)
+			.collect();
+		assert_eq!(listed, ["anthropic/claude-sonnet-5", "sonnet"]);
 		Ok(())
 	}
 

@@ -20,6 +20,26 @@ pub struct AdminGatewayModelResponse {
 	pub updated_at: DateTime<Utc>,
 }
 
+/// An alias that names one provider model directly.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ModelAliasResponse {
+	pub alias: String,
+	pub model_id: Uuid,
+	pub display_name: String,
+	/// The ID gateway clients call the provider model by.
+	pub public_model_id: String,
+	pub enabled: bool,
+}
+
+/// Every alias after a change: those of gateway models inside `gateway_models`, the others in `model_aliases`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct GatewayAliasesResponse {
+	pub gateway_models: Vec<AdminGatewayModelResponse>,
+	pub model_aliases: Vec<ModelAliasResponse>,
+}
+
 /// One provider model behind a gateway model.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
