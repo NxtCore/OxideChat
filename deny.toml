@@ -1,3 +1,20 @@
 [advisories]
 # Gate on vulnerabilities only: an unmaintained crate has no upgrade to make the job green.
 unmaintained = "none"
+# Drop these once extism moves to a wasmtime with the fixes (48.0.11+, 50.0.4+ or 51.0.1+).
+ignore = [
+	{ id = "RUSTSEC-2026-0633", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0634", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0635", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0636", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0637", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0638", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0639", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0640", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0641", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0642", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0643", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0646", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0647", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+	{ id = "RUSTSEC-2026-0648", reason = "wasmtime 49 via extism 1.41, which has no release on a fixed wasmtime yet; guests are admin-uploaded tools" },
+]

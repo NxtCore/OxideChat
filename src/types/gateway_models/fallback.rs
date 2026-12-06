@@ -1,6 +1,7 @@
 //! Fallback: a gateway model request goes to its targets in turn until one answers, with retries, a cooldown per
 //! target and a timeout to the first chunk; budget is reserved per attempt and only the attempt that answers is billed.
 
+use super::GatewayModelChoice;
 use super::pins::{GatewayRoutePin, pin_key};
 use crate::types::conversation::MessageHash;
 use crate::types::guard::{GuardMiddleware, ROUTED_FROM_METADATA_KEY, budget_subject, subject_of};
@@ -13,6 +14,7 @@ use omniference::adapter::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::StreamEvent;
 use omniference::types::ChatRequestIR;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, OnceLock};
@@ -20,18 +22,29 @@ use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// Request metadata key carrying the other targets the key's team may use, comma separated, in the order to try them.
-pub const GATEWAY_FALLBACKS_METADATA_KEY: &str = "oxide_gateway_fallbacks";
-/// Request metadata key carrying how many more rounds over the targets a failed request may make.
-pub const GATEWAY_RETRIES_METADATA_KEY: &str = "oxide_gateway_retries";
-/// Request metadata key carrying the time to the first chunk of a streamed request, in milliseconds.
-pub const GATEWAY_TIMEOUT_METADATA_KEY: &str = "oxide_gateway_first_chunk_timeout_ms";
-/// Request metadata key carrying the admitted token estimate as `input,output`, reserved again for other targets.
-pub const GATEWAY_ESTIMATE_METADATA_KEY: &str = "oxide_gateway_estimate";
+/// Request metadata key carrying a [`GatewayPlan`] as JSON.
+pub const GATEWAY_PLAN_METADATA_KEY: &str = "oxide_gateway_plan";
 /// How long a target that failed is tried only after the others.
 pub const TARGET_COOLDOWN: Duration = Duration::from_secs(30);
 
-static COOLDOWNS: LazyLock<ArcSwap<HashMap<Uuid, Instant>>> = LazyLock::new(ArcSwap::default);
+static COOLDOWNS: LazyLock<ArcSwap<HashMap<(Uuid, Uuid), Instant>>> = LazyLock::new(ArcSwap::default);
+
+/// What admission hands [`GatewayFallbackMiddleware`] to try a gateway model's other targets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayPlan {
+	#[serde(flatten)]
+	pub choice: GatewayModelChoice,
+	/// The admitted token estimate as input and output tokens, reserved again for other targets.
+	pub estimate: (u64, u64),
+}
+
+impl GatewayPlan {
+	/// The plan as the value of [`GATEWAY_PLAN_METADATA_KEY`].
+	#[must_use]
+	pub fn encode(&self) -> String {
+		serde_json::to_string(self).unwrap_or_default()
+	}
+}
 
 tokio::task_local! {
 	static SERVED: Arc<OnceLock<ServedTarget>>;
@@ -55,18 +68,19 @@ pub async fn with_served_target<F: Future>(future: F) -> (F::Output, Option<Serv
 	(output, served.get().cloned())
 }
 
-/// Whether `model_id` failed within the last [`TARGET_COOLDOWN`] on this instance.
+/// Whether the target `model_id` of the gateway model `gateway_id` failed within the last [`TARGET_COOLDOWN`] on this
+/// instance. Cooldowns are kept per gateway model, since its timeout decides what counts as failed.
 #[must_use]
-pub fn cooling_down(model_id: &Uuid) -> bool {
-	COOLDOWNS.load().get(model_id).is_some_and(|until| *until > Instant::now())
+pub fn cooling_down(gateway_id: &Uuid, model_id: &Uuid) -> bool {
+	COOLDOWNS.load().get(&(*gateway_id, *model_id)).is_some_and(|until| *until > Instant::now())
 }
 
-/// Marks `model_id` as failed for [`TARGET_COOLDOWN`] on this instance.
-pub fn cool_down(model_id: Uuid) {
+/// Marks the target `model_id` of the gateway model `gateway_id` as failed for [`TARGET_COOLDOWN`] on this instance.
+pub fn cool_down(gateway_id: Uuid, model_id: Uuid) {
 	let now = Instant::now();
 	COOLDOWNS.rcu(|map| {
-		let mut next: HashMap<Uuid, Instant> = map.iter().filter(|(_, until)| **until > now).map(|(id, until)| (*id, *until)).collect();
-		next.insert(model_id, now + TARGET_COOLDOWN);
+		let mut next: HashMap<(Uuid, Uuid), Instant> = map.iter().filter(|(_, until)| **until > now).map(|(key, until)| (*key, *until)).collect();
+		next.insert((gateway_id, model_id), now + TARGET_COOLDOWN);
 		Arc::new(next)
 	});
 }
@@ -114,13 +128,71 @@ pub fn error_action(error: &anyhow::Error) -> FailureAction {
 }
 
 /// The order to try `targets` in (the admitted one first): the pinned target first, then every target not cooling
-/// down, then those that are.
+/// down, then those that are. A cooldown beats a pin: a pinned target that is cooling down goes after the warm ones.
 #[must_use]
 pub fn attempt_order(targets: &[Uuid], pinned: Option<Uuid>, cooling: impl Fn(&Uuid) -> bool) -> Vec<Uuid> {
 	let pinned = pinned.filter(|id| targets.contains(id));
 	let order = pinned.into_iter().chain(targets.iter().copied().filter(|id| Some(*id) != pinned));
 	let (warm, cold): (Vec<Uuid>, Vec<Uuid>) = order.partition(|id| !cooling(id));
 	warm.into_iter().chain(cold).collect()
+}
+
+/// The attempts of one gateway model request: its targets in [`attempt_order`], once per round, without the targets
+/// left out on the way. Chat and non-chat fallback both walk the targets through it, so they skip, cool down and
+/// leave out targets by the same rules.
+#[derive(Debug)]
+pub struct TargetWalk {
+	gateway_id: Uuid,
+	order: Vec<Uuid>,
+	attempts: usize,
+	excluded: Vec<Uuid>,
+	next: usize,
+}
+
+impl TargetWalk {
+	#[must_use]
+	pub fn new(gateway_id: Uuid, targets: &[Uuid], pinned: Option<Uuid>, rounds: usize) -> Self {
+		let order = attempt_order(targets, pinned, |id| cooling_down(&gateway_id, id));
+		Self {
+			gateway_id,
+			attempts: order.len() * rounds.max(1),
+			order,
+			excluded: Vec::new(),
+			next: 0,
+		}
+	}
+
+	/// The next target to try, and whether it is the request's first attempt.
+	pub fn next_target(&mut self) -> Option<(Uuid, bool)> {
+		while self.next < self.attempts {
+			let index = self.next;
+			self.next += 1;
+			let model_id = self.order[index % self.order.len()];
+			if !self.excluded.contains(&model_id) {
+				return Some((model_id, index == 0));
+			}
+		}
+		None
+	}
+
+	/// Leaves `model_id` out of the rest of the walk.
+	pub fn exclude(&mut self, model_id: Uuid) {
+		self.excluded.push(model_id);
+	}
+
+	/// Acts on `action` after `model_id` failed; `true` when the request is answered with that failure.
+	pub fn failed(&mut self, model_id: Uuid, action: FailureAction) -> bool {
+		match action {
+			FailureAction::Stop => return true,
+			FailureAction::Retry => cool_down(self.gateway_id, model_id),
+			FailureAction::Exclude => {
+				cool_down(self.gateway_id, model_id);
+				self.exclude(model_id);
+			}
+			FailureAction::Skip => self.exclude(model_id),
+		}
+		false
+	}
 }
 
 /// Whether an event leaves the attempt undecided: request IDs, metadata, costs and the raw opening or error events a
@@ -239,29 +311,32 @@ impl Plan {
 	/// The plan of a gateway model request the guard did not reroute; `None` for every other request.
 	fn of(request: &ChatRequestIR) -> Option<Self> {
 		let metadata = &request.metadata;
+		let encoded = metadata.get(GATEWAY_PLAN_METADATA_KEY)?;
 		if metadata.contains_key(ROUTED_FROM_METADATA_KEY) {
 			return None;
 		}
 		let uuid = |key: &str| metadata.get(key).and_then(|value| Uuid::parse_str(value).ok());
-		let fallbacks = metadata.get(GATEWAY_FALLBACKS_METADATA_KEY)?;
-		let admitted = uuid("oxide_model_id")?;
-		let targets = std::iter::once(admitted)
-			.chain(fallbacks.split(',').filter_map(|id| Uuid::parse_str(id).ok()))
-			.collect();
-		let (input, output) = metadata.get(GATEWAY_ESTIMATE_METADATA_KEY).and_then(|value| value.split_once(','))?;
+		let (plan, admitted) = match (serde_json::from_str::<GatewayPlan>(encoded), uuid("oxide_model_id")) {
+			(Ok(plan), Some(admitted)) => (plan, admitted),
+			(plan, _) => {
+				tracing::error!(error = ?plan.err(), "a gateway model request has an unreadable fallback plan; sending it without fallback");
+				return None;
+			}
+		};
+		let GatewayPlan { choice, estimate: (input, output) } = plan;
 		Some(Self {
-			gateway_id: uuid(super::GATEWAY_MODEL_METADATA_KEY)?,
+			gateway_id: choice.id,
 			api_key_id: uuid("oxide_api_key_id"),
 			admitted,
 			reservation: uuid(BUDGET_RESERVATION_METADATA_KEY),
-			targets,
-			rounds: metadata.get(GATEWAY_RETRIES_METADATA_KEY).and_then(|value| value.parse::<usize>().ok()).unwrap_or(0) + 1,
-			timeout: metadata
-				.get(GATEWAY_TIMEOUT_METADATA_KEY)
-				.and_then(|value| value.parse().ok())
+			targets: std::iter::once(admitted).chain(choice.fallbacks).collect(),
+			rounds: usize::try_from(choice.retries).unwrap_or(0) + 1,
+			timeout: choice
+				.first_chunk_timeout_ms
+				.and_then(|ms| u64::try_from(ms).ok())
 				.filter(|_| request.stream)
 				.map(Duration::from_millis),
-			estimate: TokenEstimate::text(input.parse().unwrap_or(0), output.parse().unwrap_or(0)),
+			estimate: TokenEstimate::text(input, output),
 		})
 	}
 }
@@ -302,10 +377,20 @@ impl GatewayFallbackMiddleware {
 			.flatten()
 	}
 
-	async fn renew_pin(&self, plan: &Plan, key: Option<&MessageHash>, model_id: &Uuid) {
+	/// Pins the conversation to `model_id`. A pin that moves is written before the answer starts, so the next turn
+	/// finds it; renewing an unchanged pin runs in the background, off the way to the first token.
+	async fn renew_pin(&self, plan: &Plan, key: Option<MessageHash>, model_id: Uuid, pinned: Option<Uuid>) {
 		let (Some(api_key_id), Some(key), true) = (plan.api_key_id, key, plan.targets.len() > 1) else { return };
-		if let Err(error) = GatewayRoutePin::renew(&self.state.db, &api_key_id, &plan.gateway_id, key, model_id).await {
-			tracing::warn!(%error, "failed to pin a gateway model conversation");
+		let (state, gateway_id) = (Arc::clone(&self.state), plan.gateway_id);
+		let renew = async move {
+			if let Err(error) = GatewayRoutePin::renew(&state.db, &api_key_id, &gateway_id, &key, &model_id).await {
+				tracing::warn!(%error, "failed to pin a gateway model conversation");
+			}
+		};
+		if pinned == Some(model_id) {
+			tokio::spawn(renew);
+		} else {
+			renew.await;
 		}
 	}
 
@@ -383,17 +468,21 @@ impl Middleware for GatewayFallbackMiddleware {
 		let Some(plan) = Plan::of(&request) else {
 			return next.handle(request, cancel).await;
 		};
+		if plan.targets.len() == 1 && plan.rounds == 1 && plan.timeout.is_none() {
+			// Nothing to fall back to: hand the stream on at once, so the client gets its keep-alives.
+			return next.handle(request, cancel).await.inspect_err(|error| {
+				if matches!(error_action(error), FailureAction::Retry | FailureAction::Exclude) {
+					cool_down(plan.gateway_id, plan.admitted);
+				}
+			});
+		}
 		let key = pin_key(&request);
 		let pinned = self.pinned(&plan, key.as_ref()).await;
-		let order = attempt_order(&plan.targets, pinned, cooling_down);
+		let mut walk = TargetWalk::new(plan.gateway_id, &plan.targets, pinned, plan.rounds);
 		let mut last: Option<Failure> = None;
 		let mut budget_refused = false;
-		let mut excluded = Vec::new();
-		for (index, model_id) in std::iter::repeat_n(&order, plan.rounds).flatten().enumerate() {
-			if excluded.contains(model_id) {
-				continue;
-			}
-			let (attempt_request, admission, served) = match self.prepare(&request, &plan, model_id, index == 0).await {
+		while let Some((model_id, first)) = walk.next_target() {
+			let (attempt_request, admission, served) = match self.prepare(&request, &plan, &model_id, first).await {
 				Ok(prepared) => prepared,
 				Err(Skipped::Unavailable) => continue,
 				Err(Skipped::Budget) => {
@@ -401,7 +490,7 @@ impl Middleware for GatewayFallbackMiddleware {
 					continue;
 				}
 				Err(Skipped::Refused(error)) => {
-					excluded.push(*model_id);
+					walk.exclude(model_id);
 					last = Some(Failure::Error(error.into()));
 					continue;
 				}
@@ -409,7 +498,7 @@ impl Middleware for GatewayFallbackMiddleware {
 			let attempt_cancel = cancel.child_token();
 			match attempt(next, attempt_request, attempt_cancel.clone(), plan.timeout).await {
 				Ok(stream) => {
-					self.renew_pin(&plan, key.as_ref(), model_id).await;
+					self.renew_pin(&plan, key, model_id, pinned).await;
 					if let Some(served) = served {
 						let _ = SERVED.try_with(|cell| cell.set(served));
 					}
@@ -420,14 +509,8 @@ impl Middleware for GatewayFallbackMiddleware {
 				}
 				Err(failure) => {
 					attempt_cancel.cancel();
-					match failure.action() {
-						FailureAction::Stop => return failure.into_result(),
-						FailureAction::Retry => cool_down(*model_id),
-						FailureAction::Exclude => {
-							cool_down(*model_id);
-							excluded.push(*model_id);
-						}
-						FailureAction::Skip => excluded.push(*model_id),
+					if walk.failed(model_id, failure.action()) {
+						return failure.into_result();
 					}
 					last = Some(failure);
 				}

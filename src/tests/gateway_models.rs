@@ -113,6 +113,13 @@ mod store {
 	use sqlx::PgPool;
 	use uuid::Uuid;
 
+	fn route_id(name: Option<GatewayName>) -> Option<Uuid> {
+		match name {
+			Some(GatewayName::Route(route)) => Some(route.id),
+			_ => None,
+		}
+	}
+
 	async fn embedding_model(pool: &PgPool, provider_id: Uuid) -> TestResult<Uuid> {
 		Ok(sqlx::query_scalar(
 			"INSERT INTO models (provider_id, model_id, display_name, is_enabled, capabilities, output_modalities)
@@ -179,7 +186,7 @@ mod store {
 		let moved = GatewayModel::set_alias(&pool, &actor, set(" SONNET-latest ", Some(new.id))).await?;
 		assert_eq!(aliases_of(&moved, old.id), Some(vec![]));
 		assert_eq!(aliases_of(&moved, new.id), Some(vec!["SONNET-latest".to_owned()]));
-		assert_eq!(GatewayModel::find_route(&pool, "sonnet-latest").await?.map(|route| route.id), Some(new.id));
+		assert_eq!(route_id(GatewayModel::find_name(&pool, "sonnet-latest").await?), Some(new.id));
 
 		let named = GatewayModel::set_alias(&pool, &actor, set("sonnet-5.5", Some(new.id))).await;
 		assert!(matches!(named, Err(GatewayModelError::NameTaken)));
@@ -195,8 +202,8 @@ mod store {
 		let on_model = GatewayModel::set_alias(&pool, &actor, to_model.clone()).await?;
 		assert_eq!(aliases_of(&on_model, new.id), Some(vec![]));
 		assert_eq!(on_model.model_aliases.iter().map(|alias| (alias.alias.as_str(), alias.model_id)).collect::<Vec<_>>(), [("sonnet-latest", chat)]);
-		assert_eq!(GatewayModel::find_route(&pool, "sonnet-latest").await?.map(|route| route.id), None);
-		assert_eq!(GatewayModel::find_model_alias(&pool, "SONNET-LATEST").await?, Some(chat));
+		assert_eq!(route_id(GatewayModel::find_name(&pool, "sonnet-latest").await?), None);
+		assert!(matches!(GatewayModel::find_name(&pool, "SONNET-LATEST").await?, Some(GatewayName::ModelAlias(id)) if id == chat));
 		let both = SetGatewayModelAliasRequest {
 			gateway_model_id: Some(new.id),
 			..to_model.clone()
@@ -330,6 +337,18 @@ mod store {
 		assert_eq!(row.team_ids, [team_id]);
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_gateway_model_without_targets_can_be_turned_off_but_not_on(pool: PgPool) -> TestResult {
+		let actor = create_user(&pool).await?;
+		let (_, model) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let saved = GatewayModel::create(&pool, &actor, request("sonnet-targetless", &[model])).await?;
+		sqlx::query("DELETE FROM models WHERE id = $1").bind(model).execute(&pool).await?;
+		assert!(!GatewayModel::set_enabled(&pool, &actor, &saved.id, false).await?.enabled);
+		assert!(matches!(GatewayModel::set_enabled(&pool, &actor, &saved.id, true).await, Err(GatewayModelError::TargetCount)));
+		assert!(!GatewayModel::find(&pool, &saved.id).await?.enabled);
+		Ok(())
+	}
 }
 
 #[cfg(test)]
@@ -389,6 +408,35 @@ mod fallback {
 		assert_eq!(attempt_order(&[a, b, c], Some(c), |_| false), [c, a, b]);
 		assert_eq!(attempt_order(&[a, b, c], Some(Uuid::new_v4()), |_| false), [a, b, c]);
 		assert_eq!(attempt_order(&[a, b, c], Some(c), |id| *id == c || *id == a), [b, c, a]);
+	}
+
+	#[test]
+	fn a_walk_tries_each_target_once_per_round_and_leaves_out_excluded_ones() {
+		let (gateway, a, b) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+		let mut walk = TargetWalk::new(gateway, &[a, b], None, 2);
+		assert_eq!(walk.next_target(), Some((a, true)));
+		assert!(!walk.failed(a, FailureAction::Exclude));
+		assert!(cooling_down(&gateway, &a) && !cooling_down(&Uuid::new_v4(), &a), "a cooldown belongs to its gateway model");
+		assert_eq!(walk.next_target(), Some((b, false)));
+		assert!(!walk.failed(b, FailureAction::Retry));
+		assert_eq!(walk.next_target(), Some((b, false)));
+		assert!(walk.failed(b, FailureAction::Stop));
+		assert_eq!(walk.next_target(), None);
+		assert_eq!(TargetWalk::new(gateway, &[], None, 3).next_target(), None);
+	}
+
+	#[test]
+	fn a_plan_survives_the_metadata_round_trip() {
+		let plan = GatewayPlan {
+			choice: GatewayModelChoice {
+				id: Uuid::new_v4(),
+				fallbacks: vec![Uuid::new_v4()],
+				retries: 2,
+				first_chunk_timeout_ms: Some(5_000),
+			},
+			estimate: (100, 50),
+		};
+		assert_eq!(serde_json::from_str::<GatewayPlan>(&plan.encode()).ok(), Some(plan));
 	}
 
 	fn message(role: Role, text: &str) -> Message {
@@ -584,14 +632,24 @@ mod routing {
 		})
 	}
 
-	fn gateway_request(setup: &Setup, retries: u32) -> ChatRequestIR {
+	fn plan(setup: &Setup, retries: i32) -> GatewayPlan {
+		GatewayPlan {
+			choice: GatewayModelChoice {
+				id: setup.gateway_id,
+				fallbacks: setup.targets[1..].to_vec(),
+				retries,
+				first_chunk_timeout_ms: None,
+			},
+			estimate: (10, 10),
+		}
+	}
+
+	fn gateway_request(setup: &Setup, retries: i32) -> ChatRequestIR {
 		let metadata = [
 			("oxide_model_id", setup.targets[0].to_string()),
 			("oxide_api_key_id", setup.key_id.to_string()),
 			(GATEWAY_MODEL_METADATA_KEY, setup.gateway_id.to_string()),
-			(GATEWAY_FALLBACKS_METADATA_KEY, format!("{},{}", setup.targets[1], setup.targets[2])),
-			(GATEWAY_RETRIES_METADATA_KEY, retries.to_string()),
-			(GATEWAY_ESTIMATE_METADATA_KEY, "10,10".to_owned()),
+			(GATEWAY_PLAN_METADATA_KEY, plan(setup, retries).encode()),
 		];
 		ChatRequestIR {
 			messages: vec![Message {
@@ -626,7 +684,7 @@ mod routing {
 		let served = served.expect("served target");
 		assert_eq!(served.model_id, second);
 		assert!(served.provider_name.starts_with("Bedrock"));
-		assert!(cooling_down(&first));
+		assert!(cooling_down(&setup.gateway_id, &first));
 
 		let (result, attempts, served) = run(&pool, gateway_request(&setup, 0), HashMap::new()).await;
 		result?;
@@ -636,7 +694,7 @@ mod routing {
 		let (result, attempts, _) = run(&pool, gateway_request(&setup, 0), HashMap::from([(second, 400)])).await;
 		assert!(result.is_err(), "a refused request is not sent elsewhere");
 		assert_eq!(attempts, [second]);
-		assert!(!cooling_down(&second));
+		assert!(!cooling_down(&setup.gateway_id, &second));
 
 		let all_down = HashMap::from([(first, 500), (second, 401), (third, 500)]);
 		let (result, attempts, _) = run(&pool, gateway_request(&setup, 1), all_down).await;
@@ -654,7 +712,7 @@ mod routing {
 		assert_eq!(result?.len(), 2);
 		assert_eq!(attempts, [first, second, third]);
 		assert_eq!(served.map(|served| served.model_id), Some(third));
-		assert!(cooling_down(&first) && cooling_down(&second));
+		assert!(cooling_down(&setup.gateway_id, &first) && cooling_down(&setup.gateway_id, &second));
 		Ok(())
 	}
 
@@ -701,7 +759,7 @@ mod routing {
 		let attempts: Vec<Uuid> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
 		assert_eq!(attempts, [first, second, third, first, third], "a refused key is tried only once");
 		assert_eq!(response.status().as_u16(), 503, "the last failure is answered");
-		assert!(cooling_down(&first) && cooling_down(&second) && cooling_down(&third));
+		assert!(cooling_down(&setup.gateway_id, &first) && cooling_down(&setup.gateway_id, &second) && cooling_down(&setup.gateway_id, &third));
 		Ok(())
 	}
 }

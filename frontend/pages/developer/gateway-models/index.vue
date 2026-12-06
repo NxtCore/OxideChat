@@ -121,6 +121,7 @@ import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
 const store = useMainStore();
 const router = useRouter();
 const t = (key: string, args?: Record<string, string | number>) => store.getTranslation(`gateway_models.${key}`, args);
+const MAX_NAME_LENGTH = 200;
 
 const models = ref<AdminGatewayModelResponse[] | null>(null);
 const modelAliases = ref<ModelAliasResponse[] | null>(null);
@@ -170,8 +171,9 @@ async function setEnabled(model: AdminGatewayModelResponse, enabled: boolean) {
 
 async function duplicate(model: AdminGatewayModelResponse) {
 	const taken = new Set(models.value?.flatMap(other => [other.name, ...other.aliases].map(name => name.toLowerCase())));
-	let name = `${model.name}-copy`;
-	for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${model.name}-copy-${n}`;
+	const copy = (suffix: string) => [...model.name].slice(0, MAX_NAME_LENGTH - suffix.length).join('') + suffix;
+	let name = copy('-copy');
+	for (let n = 2; taken.has(name.toLowerCase()); n++) name = copy(`-copy-${n}`);
 	try {
 		const saved = await saveGatewayModel(null, {...gatewayModelRequest(model), name, aliases: [], enabled: false});
 		router.push(`/developer/gateway-models/${saved.id}`);

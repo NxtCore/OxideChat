@@ -1,4 +1,4 @@
-use super::AdminGatewayModelTarget;
+use super::{AdminGatewayModelTarget, ModelAliasResponse};
 use crate::types::{model_type, public_model_id};
 use chrono::{DateTime, Utc};
 use sqlx::types::Json;
@@ -38,7 +38,7 @@ impl From<TargetRow> for AdminGatewayModelTarget {
 			enabled: row.enabled,
 			priority: row.priority,
 			weight: row.weight,
-			cooling_down: super::cooling_down(&row.model_id),
+			cooling_down: super::cooling_down(&row.gateway_model_id, &row.model_id),
 		}
 	}
 }
@@ -57,12 +57,27 @@ pub(super) struct ModelAliasRow {
 	pub enabled: bool,
 }
 
-pub(super) struct RouteRow {
-	pub id: Uuid,
-	pub name: String,
-	pub retries: i32,
+impl From<ModelAliasRow> for ModelAliasResponse {
+	fn from(row: ModelAliasRow) -> Self {
+		Self {
+			public_model_id: public_model_id(&row.provider_name, &row.engine_model_id),
+			alias: row.alias,
+			model_id: row.model_id,
+			display_name: row.display_name,
+			enabled: row.enabled,
+		}
+	}
+}
+
+pub(super) struct NameRow {
+	pub id: Option<Uuid>,
+	pub name: Option<String>,
+	pub retries: Option<i32>,
 	pub first_chunk_timeout_ms: Option<i32>,
 	pub model_id: Option<Uuid>,
 	pub priority: Option<i32>,
 	pub weight: Option<i32>,
+	#[allow(dead_code)]
+	pub position: Option<i32>,
+	pub alias_model_id: Option<Uuid>,
 }

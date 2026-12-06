@@ -3,8 +3,8 @@ use super::{
 };
 use super::{GatewayRatePolicy, GatewayRateRule, model_type};
 use crate::types::{
-	BudgetAdmission, BudgetLedger, GatewayModel, GatewayModelChoice, GatewayModelRoute, GatewayPreset, PRESET_LEVEL_SEPARATOR, Preset, RESERVED_PROVIDER_NAME,
-	RequestLogOwner, TokenEstimate, preset_key_parts,
+	BudgetAdmission, BudgetLedger, GatewayModel, GatewayModelChoice, GatewayModelRoute, GatewayName, GatewayPreset, PRESET_LEVEL_SEPARATOR, Preset,
+	RESERVED_PROVIDER_NAME, RequestLogOwner, TokenEstimate, attempt_order, cooling_down, preset_key_parts,
 };
 use crate::utils::auth::{hash_password, verify_password};
 use chrono::Utc;
@@ -398,10 +398,10 @@ impl GatewayProviderModel {
 		Ok(None)
 	}
 
-	/// Resolves a gateway model to its first target the key's team may use, in [`GatewayModelRoute::attempt_order`],
-	/// with the other usable targets after it as fallbacks.
+	/// Resolves a gateway model to its first target the key's team may use, in [`GatewayModelRoute::attempt_order`]
+	/// with the targets cooling down last, and the other usable targets after it as fallbacks in that order.
 	async fn resolve_route(pool: &PgPool, context: &GatewayAuthContext, route: GatewayModelRoute) -> Result<Option<GatewayInference>, sqlx::Error> {
-		let order = route.attempt_order();
+		let order = attempt_order(&route.attempt_order(), None, |id| cooling_down(&route.id, id));
 		let accessible: HashSet<Uuid> = Self::accessible_model_ids(pool, context, &order).await?.into_iter().collect();
 		let mut usable = order.into_iter().filter(|id| accessible.contains(id));
 		let Some(first) = usable.next() else { return Ok(None) };
@@ -497,12 +497,13 @@ impl GatewayProviderModel {
 		if let Some((slug, level)) = preset_key_parts(requested_id) {
 			return Self::resolve_preset(pool, context, slug, level).await?.ok_or(GatewayModelAccessError::NotFound);
 		}
-		if let Some(route) = GatewayModel::find_route(pool, requested_id).await? {
-			return Self::resolve_route(pool, context, route).await?.ok_or(GatewayModelAccessError::NotFound);
-		}
-		if let Some(model_id) = GatewayModel::find_model_alias(pool, requested_id).await? {
-			let model = Self::resolve_model_by_id(pool, context, &model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
-			return Ok(model.into());
+		match GatewayModel::find_name(pool, requested_id).await? {
+			Some(GatewayName::Route(route)) => return Self::resolve_route(pool, context, route).await?.ok_or(GatewayModelAccessError::NotFound),
+			Some(GatewayName::ModelAlias(model_id)) => {
+				let model = Self::resolve_model_by_id(pool, context, &model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
+				return Ok(model.into());
+			}
+			None => {}
 		}
 		let model = Self::resolve_model(pool, context, requested_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
 		Ok(model.into())

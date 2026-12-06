@@ -258,7 +258,7 @@ const visible = computed(() => {
 	const features = FEATURES.filter(feature => active.value.has(feature.id));
 	const direction = sortDescending.value ? -1 : 1;
 	return developer.models
-		.filter(model => !needle || `${model.display_name} ${model.id}`.toLowerCase().includes(needle))
+		.filter(model => !needle || [model.display_name, model.id, ...(model.gateway?.aliases ?? [])].join(' ').toLowerCase().includes(needle))
 		.filter(model => typeFilter.value === 'all' || model.type === typeFilter.value)
 		.filter(model => providerFilter.value === 'all' || providersOf(model).includes(providerFilter.value))
 		.filter(model => nativeFilter.value === 'all' || model.routes.some(route => route.native && route.inbound === nativeFilter.value))

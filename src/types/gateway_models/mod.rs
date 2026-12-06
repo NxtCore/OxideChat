@@ -62,9 +62,18 @@ pub struct GatewayModelRoute {
 	pub targets: Vec<GatewayModelTarget>,
 }
 
+/// What a requested model name names besides a provider model's own ID.
+#[derive(Debug, Clone)]
+pub enum GatewayName {
+	/// An enabled gateway model, by its name or one of its aliases.
+	Route(GatewayModelRoute),
+	/// A provider model, by an alias that names it directly.
+	ModelAlias(Uuid),
+}
+
 /// The gateway model a request was made with, as the gateway resolved it: what
 /// [`GatewayFallbackMiddleware`] needs to try its other targets.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GatewayModelChoice {
 	pub id: Uuid,
 	/// The other targets the key's team may use, in the order to try them after the chosen one.

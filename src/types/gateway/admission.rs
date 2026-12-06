@@ -360,19 +360,14 @@ pub(crate) fn gateway_context_headers(context: &GatewayAuthContext) -> HeaderMap
 
 /// What [`crate::types::GatewayFallbackMiddleware`] reads to try a gateway model's other targets.
 fn gateway_metadata(gateway: &crate::types::GatewayModelChoice, inference: &GatewayInference, session: Option<[u8; 32]>) -> Vec<(String, String)> {
-	let fallbacks: Vec<String> = gateway.fallbacks.iter().map(Uuid::to_string).collect();
+	let plan = crate::types::GatewayPlan {
+		choice: gateway.clone(),
+		estimate: (inference.estimate.input, inference.estimate.output),
+	};
 	let mut metadata = vec![
 		(crate::types::GATEWAY_MODEL_METADATA_KEY.to_string(), gateway.id.to_string()),
-		(crate::types::GATEWAY_FALLBACKS_METADATA_KEY.to_string(), fallbacks.join(",")),
-		(crate::types::GATEWAY_RETRIES_METADATA_KEY.to_string(), gateway.retries.to_string()),
-		(
-			crate::types::GATEWAY_ESTIMATE_METADATA_KEY.to_string(),
-			format!("{},{}", inference.estimate.input, inference.estimate.output),
-		),
+		(crate::types::GATEWAY_PLAN_METADATA_KEY.to_string(), plan.encode()),
 	];
-	if let Some(timeout) = gateway.first_chunk_timeout_ms {
-		metadata.push((crate::types::GATEWAY_TIMEOUT_METADATA_KEY.to_string(), timeout.to_string()));
-	}
 	if let Some(session) = session {
 		metadata.push((
 			crate::types::GATEWAY_SESSION_METADATA_KEY.to_string(),

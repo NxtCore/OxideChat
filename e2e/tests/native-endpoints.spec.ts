@@ -108,6 +108,8 @@ test.describe('native endpoints', () => {
 
 			expect((await embed()).status()).toBe(400);
 			await page.goto('/developer/models');
+			await page.getByTestId('model-search').fill(model.model_id);
+			await expect(page.getByTestId(`model-row-${model.model_id}`)).toBeVisible();
 			await expect(page.getByTestId(`model-row-${model.model_id}`).getByTestId('model-routes-native')).toHaveCount(0);
 
 			await openProvider(page, t, provider.name);

@@ -5,6 +5,7 @@
 		<form v-if="canEdit" class="flex flex-col gap-2 sm:flex-row" data-testid="gateway-alias-add" @submit.prevent="add">
 			<ShadInput
 				v-model="draft"
+				:disabled="busy"
 				class="font-mono sm:flex-1"
 				spellcheck="false"
 				autocomplete="off"
@@ -14,6 +15,7 @@
 			<div class="sm:w-72" data-testid="gateway-alias-new-target">
 				<SettingsDefaultModelPicker
 					v-bind="pickerProps"
+					:disabled="busy"
 					:model-value="draftTarget?.model_id ?? null"
 					:selected-label="draftTarget?.gateway_model_id ? nameOf(draftTarget.gateway_model_id) : undefined"
 					@update:model-value="id => (draftTarget = id ? {model_id: id} : null)"

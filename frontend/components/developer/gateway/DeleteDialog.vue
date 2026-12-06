@@ -1,12 +1,12 @@
 <template>
-	<ShadDialog :open="!!model" @update:open="open => !open && emit('close')">
+	<ShadDialog :open="!!model" @update:open="open => !open && !deleting && emit('close')">
 		<ShadDialogContent>
 			<ShadDialogHeader>
 				<ShadDialogTitle>{{ store.getTranslation('gateway_models.delete_title', {name: model?.name ?? ''}) }}</ShadDialogTitle>
 				<ShadDialogDescription>{{ store.getTranslation('gateway_models.delete_description') }}</ShadDialogDescription>
 			</ShadDialogHeader>
 			<ShadDialogFooter>
-				<ShadButton variant="outline" @click="emit('close')">{{ store.getTranslation('common.cancel') }}</ShadButton>
+				<ShadButton variant="outline" :disabled="deleting" @click="emit('close')">{{ store.getTranslation('common.cancel') }}</ShadButton>
 				<ShadButton variant="destructive" data-testid="gateway-model-delete-confirm" :disabled="deleting" @click="confirm">
 					<Loader2 v-if="deleting" class="h-4 w-4 animate-spin" />
 					{{ store.getTranslation('gateway_models.delete') }}

@@ -12,10 +12,10 @@
 				<ArrowLeft class="h-4 w-4" />
 			</ShadButton>
 		</template>
-		<template v-if="!loading && !notFound" #actions>
+		<template v-if="!loading && !notFound && !loadFailed" #actions>
 			<label class="flex items-center gap-2 text-sm" :title="t('enabled_hint')">
 				<span class="font-medium text-foreground">{{ t('enabled') }}</span>
-				<ShadSwitch v-model:model-value="form.enabled" :disabled="!canEdit" data-testid="gateway-model-enabled-switch" />
+				<ShadSwitch v-model:model-value="form.enabled" :disabled="!canEdit || settingsForm.saving" data-testid="gateway-model-enabled-switch" />
 			</label>
 			<ShadButton v-if="!isNew && canEdit" variant="outline" data-testid="gateway-model-editor-delete" @click="deleteOpen = true">
 				<Trash2 class="h-4 w-4" />
@@ -26,9 +26,9 @@
 		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
 			<Loader2 class="h-6 w-6 animate-spin" />
 		</div>
-		<p v-else-if="notFound" class="py-12 text-center text-muted-foreground">{{ t('not_found') }}</p>
+		<p v-else-if="notFound || loadFailed" class="py-12 text-center text-muted-foreground">{{ notFound ? t('not_found') : t('load_error') }}</p>
 
-		<fieldset v-else :disabled="!canEdit" class="max-w-3xl space-y-8">
+		<fieldset v-else :disabled="!canEdit || settingsForm.saving" class="max-w-3xl space-y-8">
 			<section class="space-y-4">
 				<div class="space-y-1.5">
 					<ShadLabel for="gateway-model-name">{{ t('name') }}</ShadLabel>
@@ -270,6 +270,7 @@ const isNew = id === 'new';
 const canEdit = computed(() => store.hasPermission(ADMIN_DEVELOPER_MODELS_EDIT));
 const loading = ref(!isNew);
 const notFound = ref(false);
+const loadFailed = ref(false);
 const deleteOpen = ref(false);
 const saved = ref<AdminGatewayModelResponse | null>(null);
 const aliasDraft = ref('');
@@ -393,8 +394,9 @@ onMounted(async () => {
 	try {
 		applySaved(await getGatewayModel(id));
 		settingsForm.markSaved();
-	} catch {
-		notFound.value = true;
+	} catch (e: any) {
+		notFound.value = e?.statusCode === 404;
+		loadFailed.value = !notFound.value;
 	} finally {
 		loading.value = false;
 	}

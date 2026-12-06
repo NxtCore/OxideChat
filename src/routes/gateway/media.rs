@@ -2,8 +2,8 @@
 
 use super::{finish_skin, run_skin, send_skin};
 use crate::types::{
-	AdmittedInference, FailureAction, GatewayForm, GatewayInference, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState,
-	MediaKind, admit_inference, attempt_order, cool_down, cooling_down, error_response, reject_model_access, status_action, translation,
+	AdmittedInference, GatewayForm, GatewayInference, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState, MediaKind,
+	ServedTarget, TargetWalk, admit_inference, error_response, reject_model_access, status_action, translation,
 };
 use omniference::types::Protocol;
 use crate::utils::gateway_limits;
@@ -65,24 +65,20 @@ where
 	Fut: Future<Output = Response> + Send,
 {
 	let AdmittedInference { mut inference, run, admission } = admitted;
-	let Some(order) = attempts(&inference) else {
+	let Some((gateway_id, targets, rounds)) = attempts(&inference) else {
 		let body = body(inference.engine_model_id.clone()).await;
 		let response = run_skin(inference, run, body, handler).await;
 		return gateway_limits::complete(state, admission, response);
 	};
 	let admitted_id = inference.model_id;
-	let mut excluded = Vec::new();
-	let mut last = None;
+	let mut walk = TargetWalk::new(gateway_id, &targets, None, rounds);
+	let mut last: Option<(Response, ServedTarget)> = None;
 	let mut skipped = None;
-	for (index, model_id) in order.iter().enumerate() {
-		if excluded.contains(model_id) {
-			continue;
-		}
-		let first = index == 0 && *model_id == admitted_id;
-		match ready(state, &run, &mut inference, model_id, first).await {
+	while let Some((model_id, first)) = walk.next_target() {
+		match ready(state, &run, &mut inference, &model_id, first && model_id == admitted_id).await {
 			Ok(true) => {}
 			Ok(false) => {
-				excluded.push(*model_id);
+				walk.exclude(model_id);
 				continue;
 			}
 			Err(error) => {
@@ -92,19 +88,17 @@ where
 		}
 		let (response, _) = send_skin(&inference, &run, body(inference.engine_model_id.clone()).await, &handler).await;
 		let status = response.status();
-		let action = status_action(Some(status.as_u16()), "");
-		if status.is_success() || action == FailureAction::Stop {
-			last = Some(response);
+		let done = status.is_success() || walk.failed(model_id, status_action(Some(status.as_u16()), ""));
+		last = Some((response, inference.served()));
+		if done {
 			break;
 		}
-		cool_down(*model_id);
-		if action == FailureAction::Exclude {
-			excluded.push(*model_id);
-		}
-		last = Some(response);
 	}
 	let response = match (last, skipped) {
-		(Some(response), _) => response,
+		(Some((response, served)), _) => {
+			inference.serve_from(served);
+			response
+		}
 		(None, Some(error)) => {
 			let requested = inference.public_model_id.clone();
 			return gateway_limits::complete(state, admission, reject_model_access(&run.scope, Some(&inference), error, &requested).await);
@@ -139,13 +133,12 @@ async fn serves(inference: &GatewayInference, usage_type: &str) -> bool {
 		.is_none_or(|provider| provider.route(protocol).is_some())
 }
 
-/// The targets to try, the admitted one first unless it is cooling down, once per round; `None` without a gateway
+/// The gateway model, its targets (the admitted one first) and the rounds to try them in; `None` without a gateway
 /// model or without anything to fall back to.
-fn attempts(inference: &GatewayInference) -> Option<Vec<uuid::Uuid>> {
+fn attempts(inference: &GatewayInference) -> Option<(uuid::Uuid, Vec<uuid::Uuid>, usize)> {
 	let gateway = inference.gateway.as_ref().filter(|gateway| !gateway.fallbacks.is_empty() || gateway.retries > 0)?;
-	let targets: Vec<uuid::Uuid> = std::iter::once(inference.model_id).chain(gateway.fallbacks.iter().copied()).collect();
-	let order = attempt_order(&targets, None, cooling_down);
-	Some(std::iter::repeat_n(order, usize::try_from(gateway.retries).unwrap_or(0) + 1).flatten().collect())
+	let targets = std::iter::once(inference.model_id).chain(gateway.fallbacks.iter().copied()).collect();
+	Some((gateway.id, targets, usize::try_from(gateway.retries).unwrap_or(0) + 1))
 }
 
 async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kind): (GatewayRoute, MediaKind), fields: &mut Map<String, Value>) -> Result<AdmittedInference<'a>, Box<Response>> {

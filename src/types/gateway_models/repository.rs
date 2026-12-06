@@ -1,14 +1,14 @@
-use super::rows::{AliasRow, GatewayModelRow, ModelAliasRow, RouteRow, TargetRow};
+use super::rows::{AliasRow, GatewayModelRow, ModelAliasRow, NameRow, TargetRow};
 use super::{
 	AUDIT_TARGET, AdminGatewayModelResponse, EVENT_ALIAS_MOVED, EVENT_CREATED, EVENT_DELETED, EVENT_UPDATED, GatewayModel, GatewayModelError, GatewayModelRoute,
 	GatewayModelTarget, MAX_GATEWAY_MODEL_ALIASES, SaveGatewayModelRequest, SetGatewayModelAliasRequest, valid_gateway_model_name,
-	GatewayAliasesResponse, ModelAliasResponse,
+	GatewayAliasesResponse, GatewayName, ModelAliasResponse,
 };
 use crate::logging::AuditLog;
-use crate::types::{AuditEntry, model_type, public_model_id};
+use crate::types::{AuditEntry, model_type};
 use serde_json::json;
 use sqlx::types::Json;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ impl GatewayModel {
 	///
 	/// Returns the database error.
 	pub async fn list(pool: &PgPool) -> Result<Vec<AdminGatewayModelResponse>, sqlx::Error> {
-		Self::load(pool, None).await
+		Self::snapshot(pool, None).await
 	}
 
 	/// One gateway model with its aliases and targets.
@@ -28,16 +28,25 @@ impl GatewayModel {
 	///
 	/// `NotFound` or the database error.
 	pub async fn find(pool: &PgPool, id: &Uuid) -> Result<AdminGatewayModelResponse, GatewayModelError> {
-		Self::load(pool, Some(id)).await?.pop().ok_or(GatewayModelError::NotFound)
+		Self::snapshot(pool, Some(id)).await?.pop().ok_or(GatewayModelError::NotFound)
 	}
 
-	async fn load(pool: &PgPool, id: Option<&Uuid>) -> Result<Vec<AdminGatewayModelResponse>, sqlx::Error> {
+	/// Loads gateway models from one snapshot, so a name and an alias swapped meanwhile are never read half-way.
+	async fn snapshot(pool: &PgPool, id: Option<&Uuid>) -> Result<Vec<AdminGatewayModelResponse>, sqlx::Error> {
+		let mut tx = pool.begin().await?;
+		sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
+		let models = Self::load(&mut tx, id).await?;
+		tx.commit().await?;
+		Ok(models)
+	}
+
+	async fn load(conn: &mut PgConnection, id: Option<&Uuid>) -> Result<Vec<AdminGatewayModelResponse>, sqlx::Error> {
 		let models = sqlx::query_as!(
 			GatewayModelRow,
 			"SELECT id, name, enabled, retries, first_chunk_timeout_ms, created_at, updated_at FROM gateway_models WHERE ($1::uuid IS NULL OR id = $1) ORDER BY LOWER(name)",
 			id
 		)
-		.fetch_all(pool)
+		.fetch_all(&mut *conn)
 		.await?;
 		let ids: Vec<Uuid> = models.iter().map(|model| model.id).collect();
 		let targets = sqlx::query_as!(
@@ -57,21 +66,21 @@ impl GatewayModel {
 			"#,
 			&ids
 		)
-		.fetch_all(pool)
+		.fetch_all(&mut *conn)
 		.await?;
 		let aliases = sqlx::query_as!(
 			AliasRow,
 			r#"SELECT gateway_model_id AS "gateway_model_id!", alias FROM gateway_model_aliases WHERE gateway_model_id = ANY($1) ORDER BY LOWER(alias)"#,
 			&ids
 		)
-		.fetch_all(pool)
+		.fetch_all(&mut *conn)
 		.await?;
 		let names: Vec<String> = models
 			.iter()
 			.map(|model| model.name.clone())
 			.chain(aliases.iter().map(|alias| alias.alias.clone()))
 			.collect();
-		let shadowed: HashSet<String> = Self::provider_model_ids_among(pool, &names).await?.into_iter().collect();
+		let shadowed: HashSet<String> = Self::provider_model_ids_among(conn, &names).await?.into_iter().collect();
 		let mut targets = targets;
 		let mut responses = Vec::with_capacity(models.len());
 		for model in models {
@@ -104,7 +113,7 @@ impl GatewayModel {
 	}
 
 	/// The lowercased names among `names` that are also a provider model's ID (`model` or `provider/model`).
-	async fn provider_model_ids_among(pool: &PgPool, names: &[String]) -> Result<Vec<String>, sqlx::Error> {
+	async fn provider_model_ids_among(conn: &mut PgConnection, names: &[String]) -> Result<Vec<String>, sqlx::Error> {
 		let lowered: Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
 		sqlx::query_scalar!(
 			r#"
@@ -116,7 +125,7 @@ impl GatewayModel {
 			"#,
 			&lowered
 		)
-		.fetch_all(pool)
+		.fetch_all(&mut *conn)
 		.await
 	}
 
@@ -150,8 +159,8 @@ impl GatewayModel {
 	/// `NotFound`, a validation [`GatewayModelError`] or the database error; nothing is changed then.
 	pub async fn update(pool: &PgPool, actor_id: &Uuid, id: &Uuid, request: SaveGatewayModelRequest) -> Result<AdminGatewayModelResponse, GatewayModelError> {
 		let request = request.normalized()?;
-		let before = Self::find(pool, id).await?;
 		let mut tx = Self::begin_save(pool, Some(id), &request).await?;
+		let before = Self::load(&mut tx, Some(id)).await?.pop().ok_or(GatewayModelError::NotFound)?;
 		let updated = sqlx::query!(
 			"UPDATE gateway_models SET name = $2, enabled = $3, retries = $4, first_chunk_timeout_ms = $5, updated_at = NOW() WHERE id = $1",
 			id,
@@ -179,10 +188,18 @@ impl GatewayModel {
 	/// `NotFound` or the database error.
 	pub async fn set_enabled(pool: &PgPool, actor_id: &Uuid, id: &Uuid, enabled: bool) -> Result<AdminGatewayModelResponse, GatewayModelError> {
 		let mut tx = pool.begin().await?;
-		sqlx::query_scalar!("UPDATE gateway_models SET enabled = $2, updated_at = NOW() WHERE id = $1 RETURNING id", id, enabled)
-			.fetch_optional(&mut *tx)
-			.await?
-			.ok_or(GatewayModelError::NotFound)?;
+		let has_targets = sqlx::query_scalar!(
+			r#"UPDATE gateway_models SET enabled = $2, updated_at = NOW() WHERE id = $1
+			   RETURNING EXISTS (SELECT 1 FROM gateway_model_targets WHERE gateway_model_id = $1) AS "has_targets!""#,
+			id,
+			enabled
+		)
+		.fetch_optional(&mut *tx)
+		.await?
+		.ok_or(GatewayModelError::NotFound)?;
+		if enabled && !has_targets {
+			return Err(GatewayModelError::TargetCount);
+		}
 		Self::audit(&mut tx, EVENT_UPDATED, actor_id, id, json!({ "enabled": enabled })).await?;
 		tx.commit().await?;
 		Self::find(pool, id).await
@@ -224,16 +241,7 @@ impl GatewayModel {
 		)
 		.fetch_all(pool)
 		.await?;
-		Ok(rows
-			.into_iter()
-			.map(|row| ModelAliasResponse {
-				public_model_id: public_model_id(&row.provider_name, &row.engine_model_id),
-				alias: row.alias,
-				model_id: row.model_id,
-				display_name: row.display_name,
-				enabled: row.enabled,
-			})
-			.collect())
+		Ok(rows.into_iter().map(ModelAliasResponse::from).collect())
 	}
 
 	/// Moves an alias to a gateway model or a provider model, adds it or removes it, and audits it in one
@@ -418,7 +426,8 @@ impl GatewayModel {
 		AuditLog::write(tx, entry).await
 	}
 
-	/// The enabled gateway model named `requested` or with it as alias, compared case-insensitively.
+	/// What `requested` names, compared case-insensitively: an enabled gateway model by its name or an alias, or a
+	/// provider model by an alias, in one query, so a request for a plain provider model pays a single lookup.
 	///
 	/// A gateway model whose targets were all deleted is still found, with no targets, so its name never falls
 	/// through to a provider model.
@@ -426,23 +435,35 @@ impl GatewayModel {
 	/// # Errors
 	///
 	/// Returns the database error.
-	pub async fn find_route(pool: &PgPool, requested: &str) -> Result<Option<GatewayModelRoute>, sqlx::Error> {
+	pub async fn find_name(pool: &PgPool, requested: &str) -> Result<Option<GatewayName>, sqlx::Error> {
 		let rows = sqlx::query_as!(
-			RouteRow,
+			NameRow,
 			r#"
-			SELECT g.id, g.name, g.retries, g.first_chunk_timeout_ms, t.model_id AS "model_id?", t.priority AS "priority?", t.weight AS "weight?"
+			SELECT g.id AS "id?", g.name AS "name?", g.retries AS "retries?", g.first_chunk_timeout_ms AS "first_chunk_timeout_ms?",
+			       t.model_id AS "model_id?", t.priority AS "priority?", t.weight AS "weight?", t.position AS "position?",
+			       NULL::uuid AS "alias_model_id?"
 			FROM gateway_models g
 			LEFT JOIN gateway_model_targets t ON t.gateway_model_id = g.id
 			WHERE g.enabled
 			  AND (LOWER(g.name) = LOWER($1) OR g.id = (SELECT a.gateway_model_id FROM gateway_model_aliases a WHERE LOWER(a.alias) = LOWER($1)))
-			ORDER BY t.priority, t.position
+			UNION ALL
+			SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, a.model_id
+			FROM gateway_model_aliases a
+			WHERE LOWER(a.alias) = LOWER($1) AND a.model_id IS NOT NULL
+			ORDER BY 6, 8
 			"#,
 			requested
 		)
 		.fetch_all(pool)
 		.await?;
 		let Some(first) = rows.first() else { return Ok(None) };
-		let (id, name, retries, first_chunk_timeout_ms) = (first.id, first.name.clone(), first.retries, first.first_chunk_timeout_ms);
+		if let Some(model_id) = first.alias_model_id {
+			return Ok(Some(GatewayName::ModelAlias(model_id)));
+		}
+		let (Some(id), Some(name), Some(retries)) = (first.id, first.name.clone(), first.retries) else {
+			return Ok(None);
+		};
+		let first_chunk_timeout_ms = first.first_chunk_timeout_ms;
 		let targets = rows
 			.into_iter()
 			.filter_map(|row| {
@@ -453,25 +474,13 @@ impl GatewayModel {
 				})
 			})
 			.collect();
-		Ok(Some(GatewayModelRoute {
+		Ok(Some(GatewayName::Route(GatewayModelRoute {
 			id,
 			name,
 			retries,
 			first_chunk_timeout_ms,
 			targets,
-		}))
-	}
-
-	/// The provider model an alias names directly, compared case-insensitively.
-	///
-	/// # Errors
-	///
-	/// Returns the database error.
-	pub async fn find_model_alias(pool: &PgPool, requested: &str) -> Result<Option<Uuid>, sqlx::Error> {
-		let model_id = sqlx::query_scalar!("SELECT model_id FROM gateway_model_aliases WHERE LOWER(alias) = LOWER($1)", requested)
-			.fetch_optional(pool)
-			.await?;
-		Ok(model_id.flatten())
+		})))
 	}
 
 	/// The lowercased names and aliases of every enabled gateway model and every alias of a provider model, which no

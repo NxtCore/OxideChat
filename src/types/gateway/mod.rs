@@ -226,6 +226,17 @@ impl GatewayInference {
 		self.budget.reservation.as_ref().map(|reservation| reservation.id)
 	}
 
+	/// The target this request points at now, as fallback reports the one that answered.
+	#[must_use]
+	pub fn served(&self) -> crate::types::ServedTarget {
+		crate::types::ServedTarget {
+			model_id: self.model_id,
+			provider_name: self.provider_name.clone(),
+			engine_model_id: self.engine_model_id.clone(),
+			budget_warn: self.budget.warn,
+		}
+	}
+
 	/// Names the gateway model target that answered instead of the admitted one, for the response header and logs.
 	pub fn serve_from(&mut self, served: crate::types::ServedTarget) {
 		self.model_id = served.model_id;
