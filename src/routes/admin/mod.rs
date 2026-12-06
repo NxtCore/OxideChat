@@ -19,7 +19,7 @@ pub mod tools;
 pub mod upstream_providers;
 pub mod users;
 
-use gateway_models::{create_gateway_model, delete_gateway_model, get_gateway_model, list_gateway_models, update_gateway_model};
+use gateway_models::{create_gateway_model, delete_gateway_model, get_gateway_model, list_gateway_models, set_gateway_model_alias, update_gateway_model};
 use crate::types::JobState;
 use axum::{
 	Router,
@@ -107,6 +107,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/gateway/audit", get(gateway::list_audit))
 		.route("/api/v1/admin/gateway/events", get(gateway::list_events))
 		.route("/api/v1/admin/gateway-models", get(list_gateway_models).post(create_gateway_model))
+		.route("/api/v1/admin/gateway-models/aliases", put(set_gateway_model_alias))
 		.route("/api/v1/admin/gateway-models/{id}", get(get_gateway_model).put(update_gateway_model).delete(delete_gateway_model))
 		// Admin Users
 		.route("/api/v1/admin/users", get(users::list_users).post(users::create_user))

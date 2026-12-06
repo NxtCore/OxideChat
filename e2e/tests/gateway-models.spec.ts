@@ -146,6 +146,34 @@ test.describe('gateway models', () => {
 		await expect(reply.locator('[role=alert]')).toHaveCount(0);
 	});
 
+	test('the aliases tab moves an alias to another gateway model in one step, adds and removes one', async ({page, api, seed}) => {
+		const next = await api.post('/api/v1/admin/gateway-models', {name: uniqueName('e2e-gateway-next'), targets: [{model_id: seed.model.id, priority: 0, weight: 1}]});
+		const aliasRow = (value: string) => page.locator(`[data-testid="gateway-alias-row"][data-alias="${value}"]`);
+		const pick = async (trigger: ReturnType<Page['locator']>, option: string) => {
+			await trigger.click();
+			await page.getByRole('option', {name: option, exact: true}).click();
+		};
+		await page.goto('/developer/gateway-models');
+		await page.getByTestId('gateway-models-tab-aliases').click();
+
+		await pick(aliasRow(alias).getByTestId('gateway-alias-target'), next.name);
+		await expect(aliasRow(alias).getByTestId('gateway-alias-target')).toContainText(next.name);
+		const moved: {aliases: string[]} = await api.get(`/api/v1/admin/gateway-models/${next.id}`);
+		expect(moved.aliases).toEqual([alias]);
+		await pick(aliasRow(alias).getByTestId('gateway-alias-target'), name);
+		await expect(aliasRow(alias).getByTestId('gateway-alias-target')).toContainText(name);
+
+		const extra = `${next.name}-latest`;
+		await page.getByTestId('gateway-alias-new').fill(extra);
+		await pick(page.getByTestId('gateway-alias-new-target'), next.name);
+		await page.getByTestId('gateway-alias-add-submit').click();
+		await expect(aliasRow(extra)).toBeVisible();
+		await expect(page.getByTestId('gateway-alias-new')).toHaveValue('');
+		await aliasRow(extra).getByTestId('gateway-alias-remove').click();
+		await expect(aliasRow(extra)).toHaveCount(0);
+		await api.delete(`/api/v1/admin/gateway-models/${next.id}`);
+	});
+
 	test('a name taken by another gateway model is refused with a translated reason, and deleting frees it', async ({page, t, seed}) => {
 		await page.goto('/developer/gateway-models/new');
 		await page.getByTestId('gateway-model-name').fill(alias);

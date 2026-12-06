@@ -197,7 +197,7 @@
 					</template>
 				</SettingsSortableList>
 
-				<div v-if="canEdit && form.targets.length < MAX_TARGETS" class="max-w-sm" data-testid="gateway-model-target-add">
+				<div v-if="canEdit && form.targets.length < MAX_TARGETS" data-testid="gateway-model-target-add">
 					<SettingsDefaultModelPicker
 						:model-value="picking"
 						:endpoint="adminModelsPath"

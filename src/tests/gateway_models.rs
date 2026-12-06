@@ -162,6 +162,38 @@ mod store {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn an_alias_moves_between_gateway_models_in_one_step(pool: PgPool) -> TestResult {
+		let actor = create_user(&pool).await?;
+		let (_, chat) = create_provider_model(&pool, "Anthropic", "claude-sonnet-5").await?;
+		let mut old = request("sonnet-5.5", &[chat]);
+		old.aliases = vec!["sonnet-latest".to_owned()];
+		let old = GatewayModel::create(&pool, &actor, old).await?;
+		let new = GatewayModel::create(&pool, &actor, request("sonnet-5.6", &[chat])).await?;
+		let set = |alias: &str, to: Option<Uuid>| SetGatewayModelAliasRequest { alias: alias.to_owned(), gateway_model_id: to };
+		let aliases_of = |models: &[AdminGatewayModelResponse], id: Uuid| models.iter().find(|model| model.id == id).map(|model| model.aliases.clone());
+
+		let moved = GatewayModel::set_alias(&pool, &actor, set(" SONNET-latest ", Some(new.id))).await?;
+		assert_eq!(aliases_of(&moved, old.id), Some(vec![]));
+		assert_eq!(aliases_of(&moved, new.id), Some(vec!["SONNET-latest".to_owned()]));
+		assert_eq!(GatewayModel::find_route(&pool, "sonnet-latest").await?.map(|route| route.id), Some(new.id));
+
+		let named = GatewayModel::set_alias(&pool, &actor, set("sonnet-5.5", Some(new.id))).await;
+		assert!(matches!(named, Err(GatewayModelError::NameTaken)));
+		let missing = GatewayModel::set_alias(&pool, &actor, set("sonnet-latest", Some(Uuid::new_v4()))).await;
+		assert!(matches!(missing, Err(GatewayModelError::NotFound)));
+		assert_eq!(GatewayModel::find(&pool, &new.id).await?.aliases, vec!["SONNET-latest".to_owned()]);
+		assert!(matches!(GatewayModel::set_alias(&pool, &actor, set("presets/x", Some(new.id))).await, Err(GatewayModelError::InvalidAlias)));
+
+		let removed = GatewayModel::set_alias(&pool, &actor, set("sonnet-latest", None)).await?;
+		assert_eq!(aliases_of(&removed, new.id), Some(vec![]));
+		assert!(matches!(GatewayModel::set_alias(&pool, &actor, set("sonnet-latest", None)).await, Err(GatewayModelError::NotFound)));
+
+		let moves: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE event = 'gateway_model_alias_moved'").fetch_one(&pool).await?;
+		assert_eq!(moves, 2);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn a_name_resolves_before_a_provider_model_and_only_to_usable_targets(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
 		let team_id = create_team(&pool, user_id, "Gateway Model Team", false).await?;

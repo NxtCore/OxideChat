@@ -1,7 +1,7 @@
 //! Gateway models: public names for gateway clients served by one or more provider models.
 
 use crate::types::consts::{ADMIN_DEVELOPER_MODELS_EDIT, ADMIN_DEVELOPER_VIEW};
-use crate::types::{AppError, AuthUser, GatewayModel, JobState, SaveGatewayModelRequest, json_ok};
+use crate::types::{AppError, AuthUser, GatewayModel, JobState, SaveGatewayModelRequest, SetGatewayModelAliasRequest, json_ok};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -36,6 +36,12 @@ pub async fn update_gateway_model(
 ) -> Result<Response, AppError> {
 	user.require(&state.db, ADMIN_DEVELOPER_MODELS_EDIT).await?;
 	json_ok(GatewayModel::update(&state.db, &user.id, &id, request).await?)
+}
+
+/// PUT /api/v1/admin/gateway-models/aliases
+pub async fn set_gateway_model_alias(State(state): State<Arc<JobState>>, user: AuthUser, Json(request): Json<SetGatewayModelAliasRequest>) -> Result<Response, AppError> {
+	user.require(&state.db, ADMIN_DEVELOPER_MODELS_EDIT).await?;
+	json_ok(GatewayModel::set_alias(&state.db, &user.id, request).await?)
 }
 
 /// DELETE /api/v1/admin/gateway-models/{id}
