@@ -1,4 +1,4 @@
-use super::{AdminGatewayModelTarget, ModelAliasResponse};
+use super::{AdminGatewayModelTarget, EnabledGatewayTarget, ModelAliasResponse};
 use crate::types::{model_type, public_model_id};
 use chrono::{DateTime, Utc};
 use sqlx::types::Json;
@@ -80,4 +80,39 @@ pub(super) struct NameRow {
 	#[allow(dead_code)]
 	pub position: Option<i32>,
 	pub alias_model_id: Option<Uuid>,
+}
+
+pub(super) struct EnabledGatewayTargetRow {
+	pub gateway_id: Uuid,
+	pub name: String,
+	pub aliases: Vec<String>,
+	pub provider_name: String,
+	pub engine_model_id: String,
+}
+
+impl From<EnabledGatewayTargetRow> for EnabledGatewayTarget {
+	fn from(row: EnabledGatewayTargetRow) -> Self {
+		Self {
+			gateway_id: row.gateway_id,
+			name: row.name,
+			aliases: row.aliases,
+			provider_name: row.provider_name,
+			engine_model_id: row.engine_model_id,
+		}
+	}
+}
+
+pub(super) struct ListedGatewayModelRow {
+	pub name: String,
+	pub updated_at: DateTime<Utc>,
+	pub aliases: Vec<String>,
+	pub capabilities: Json<Vec<String>>,
+	pub output_modalities: Json<Vec<String>>,
+}
+
+pub(super) struct ListedModelAliasRow {
+	pub alias: String,
+	pub created_at: DateTime<Utc>,
+	pub capabilities: Json<Vec<String>>,
+	pub output_modalities: Json<Vec<String>>,
 }

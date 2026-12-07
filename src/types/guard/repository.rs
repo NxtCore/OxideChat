@@ -102,6 +102,31 @@ impl GuardRule {
 		Ok(rows.into_iter().map(Into::into).collect())
 	}
 
+	/// The enabled rules of `stage` for `source` assigned specifically to `model_id`, highest priority first.
+	///
+	/// Used when gateway model fallback switches to another target after subject-level rules already passed.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the query fails.
+	pub async fn active_for_model(pool: &PgPool, model_id: &Uuid, source: GuardSource, stage: GuardStage) -> Result<Vec<Self>, sqlx::Error> {
+		let rows = sqlx::query_as!(
+			GuardRuleRow,
+			r#"
+			SELECT r.id, r.name, r.description, r.enabled, r.mode AS "mode: GuardMode", r.priority, r.flow AS "flow: Json<serde_json::Value>", r.applies_to, r.stage AS "stage: GuardStage", r.version, r.created_at, r.updated_at FROM guard_rules r
+			WHERE r.enabled AND r.stage = $1 AND $2 = ANY(r.applies_to)
+			  AND EXISTS (SELECT 1 FROM guard_rule_assignments a WHERE a.rule_id = r.id AND a.model_id = $3)
+			ORDER BY r.priority DESC, r.created_at
+			"#,
+			stage.as_str(),
+			source.as_str(),
+			model_id
+		)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows.into_iter().map(Into::into).collect())
+	}
+
 	pub(super) async fn audit(tx: &mut Transaction<'_, Postgres>, event: &str, actor_id: &Uuid, rule_id: &Uuid, metadata: serde_json::Value) -> Result<(), sqlx::Error> {
 		let entry = AuditEntry {
 			event,

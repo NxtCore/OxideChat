@@ -612,26 +612,8 @@ impl GatewayTeamResponse {
 		for row in rows {
 			models.entry(row.team_id).or_default().push(public_model_id(&row.provider_name, &row.model_id));
 		}
-		let gateway_models = sqlx::query!(
-			r#"
-			SELECT DISTINCT t.id AS team_id, g.name
-			FROM teams t
-			JOIN gateway_models g ON g.enabled
-			JOIN gateway_model_targets gt ON gt.gateway_model_id = g.id
-			JOIN models m ON m.id = gt.model_id AND m.is_enabled
-			JOIN providers p ON p.id = m.provider_id AND p.is_enabled
-			WHERE t.id = ANY($1)
-			  AND (t.allow_all_models OR EXISTS (
-				SELECT 1 FROM team_model_access a WHERE a.team_id = t.id AND (a.model_id = m.id OR a.provider_id = p.id)
-			  ))
-			ORDER BY g.name
-			"#,
-			&team_ids
-		)
-		.fetch_all(pool)
-		.await?;
-		for row in gateway_models {
-			models.entry(row.team_id).or_default().push(row.name);
+		for (team_id, name) in crate::types::GatewayModel::names_for_teams(pool, &team_ids).await? {
+			models.entry(team_id).or_default().push(name);
 		}
 		Ok(teams
 			.into_iter()
@@ -715,34 +697,20 @@ impl GatewayModelResponse {
 	/// hides is still listed), built from its first such target: its name,
 	/// aliases and targets, the teams of every target and a price spanning them.
 	async fn gateway_rows(pool: &PgPool, models: &[Self]) -> Result<Vec<Self>, sqlx::Error> {
-		let rows = sqlx::query_as::<_, (Uuid, String, Vec<String>, String, String)>(
-			r"
-			SELECT g.id, g.name,
-			       ARRAY(SELECT a.alias FROM gateway_model_aliases a WHERE a.gateway_model_id = g.id ORDER BY LOWER(a.alias)),
-			       p.name, m.model_id
-			FROM gateway_models g
-			JOIN gateway_model_targets t ON t.gateway_model_id = g.id
-			JOIN models m ON m.id = t.model_id
-			JOIN providers p ON p.id = m.provider_id
-			WHERE g.enabled
-			ORDER BY LOWER(g.name), g.id, t.priority, t.position
-			",
-		)
-		.fetch_all(pool)
-		.await?;
+		let rows = crate::types::GatewayModel::enabled_targets(pool).await?;
 		let by_id: HashMap<&str, &Self> = models.iter().map(|model| (model.id.as_str(), model)).collect();
 		let mut gateway_rows: Vec<Self> = Vec::new();
 		let mut current: Option<Uuid> = None;
-		for (gateway_id, name, aliases, provider, model_id) in rows {
-			let Some(target) = by_id.get(public_model_id(&provider, &model_id).as_str()).copied() else {
+		for row in rows {
+			let Some(target) = by_id.get(public_model_id(&row.provider_name, &row.engine_model_id).as_str()).copied() else {
 				continue;
 			};
-			if current != Some(gateway_id) {
-				current = Some(gateway_id);
+			if current != Some(row.gateway_id) {
+				current = Some(row.gateway_id);
 				gateway_rows.push(Self {
-					id: name.clone(),
-					model_id: name.clone(),
-					display_name: name,
+					id: row.name.clone(),
+					model_id: row.name.clone(),
+					display_name: row.name,
 					provider: String::new(),
 					model_type: target.model_type,
 					provider_kind: target.provider_kind.clone(),
@@ -757,7 +725,10 @@ impl GatewayModelResponse {
 					price: None,
 					override_pricing: None,
 					team_ids: Vec::new(),
-					gateway: Some(DeveloperGatewayModel { aliases, targets: Vec::new() }),
+					gateway: Some(DeveloperGatewayModel {
+						aliases: row.aliases,
+						targets: Vec::new(),
+					}),
 				});
 			}
 			let Some(row) = gateway_rows.last_mut() else { continue };

@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import {Plus, Trash2} from 'lucide-vue-next';
+import {Network, Plus, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {AliasTarget} from '~/composables/api/gatewayModels';
 import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
@@ -105,6 +105,7 @@ const pickerProps = computed(() => ({
 	placeholder: t('alias_target_placeholder'),
 	presets: props.models.map(model => ({id: model.id, name: model.name})),
 	presetsTitle: t('alias_section_gateway'),
+	presetsIcon: Network,
 	modelsTitle: t('alias_section_models'),
 }));
 

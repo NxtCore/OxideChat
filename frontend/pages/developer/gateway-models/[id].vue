@@ -366,7 +366,8 @@ async function save() {
 	try {
 		const model = await saveGatewayModel(isNew ? null : id, buildRequest());
 		if (isNew) {
-			setTimeout(() => router.replace(`/developer/gateway-models/${model.id}`), 0);
+			settingsForm.markSaved();
+			await router.replace(`/developer/gateway-models/${model.id}`);
 			return;
 		}
 		applySaved(model);

@@ -4,6 +4,8 @@
 //! gateway model wins over a provider model of the same ID.
 
 mod fallback;
+mod media;
+mod patch;
 mod pins;
 mod repository;
 mod requests;
@@ -11,6 +13,7 @@ mod responses;
 mod rows;
 
 pub use fallback::*;
+pub use media::MediaFallback;
 pub use pins::*;
 pub use requests::*;
 pub use responses::*;
@@ -49,6 +52,16 @@ pub struct GatewayModelTarget {
 	pub model_id: Uuid,
 	pub priority: i32,
 	pub weight: i32,
+}
+
+/// One target of an enabled gateway model as the developer models table assembles it.
+#[derive(Debug, Clone)]
+pub struct EnabledGatewayTarget {
+	pub gateway_id: Uuid,
+	pub name: String,
+	pub aliases: Vec<String>,
+	pub provider_name: String,
+	pub engine_model_id: String,
 }
 
 /// An enabled gateway model found by its name or one of its aliases.

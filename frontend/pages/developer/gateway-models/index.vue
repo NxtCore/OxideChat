@@ -7,7 +7,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="models === null" class="flex items-center justify-center py-12 text-muted-foreground">
+		<div v-if="!gatewayModels.loaded" class="flex items-center justify-center py-12 text-muted-foreground">
 			<Loader2 class="h-6 w-6 animate-spin" />
 		</div>
 
@@ -19,14 +19,20 @@
 			</ShadTabs>
 
 			<template v-if="tab === 'aliases'">
-				<div v-if="modelAliases === null" class="flex items-center justify-center py-12 text-muted-foreground">
+				<div v-if="!gatewayModels.aliasesLoaded" class="flex items-center justify-center py-12 text-muted-foreground">
 					<Loader2 class="h-6 w-6 animate-spin" />
 				</div>
-				<DeveloperGatewayAliasesTab v-else :models="models" :model-aliases="modelAliases" :can-edit="canEdit" @update="applyAliases" />
+				<DeveloperGatewayAliasesTab
+					v-else
+					:models="gatewayModels.models"
+					:model-aliases="gatewayModels.modelAliases"
+					:can-edit="canEdit"
+					@update="applyAliases"
+				/>
 			</template>
 
 			<div
-				v-else-if="models.length === 0"
+				v-else-if="gatewayModels.models.length === 0"
 				class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center"
 				data-testid="gateway-models-empty"
 			>
@@ -41,7 +47,7 @@
 
 			<div v-else class="space-y-2">
 				<div
-					v-for="model in models"
+					v-for="model in gatewayModels.models"
 					:key="model.id"
 					data-testid="gateway-model-row"
 					:data-name="model.name"
@@ -106,25 +112,24 @@
 			</div>
 		</template>
 
-		<DeveloperGatewayDeleteDialog :model="pendingDelete" @close="pendingDelete = null" @deleted="load" />
+		<DeveloperGatewayDeleteDialog :model="pendingDelete" @close="pendingDelete = null" @deleted="onDeleted" />
 	</SettingsPage>
 </template>
 
 <script setup lang="ts">
 import {Copy, CopyPlus, Eye, Loader2, MoreHorizontal, Network, Pencil, Plus, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
+import {useGatewayModelsStore} from '~/stores/gatewayModelsStore';
 import {ADMIN_DEVELOPER_MODELS_EDIT} from '~/types/generated/permissions';
 import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
 import type {GatewayAliasesResponse} from '~/types/generated/GatewayAliasesResponse';
-import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
 
 const store = useMainStore();
+const gatewayModels = useGatewayModelsStore();
 const router = useRouter();
 const t = (key: string, args?: Record<string, string | number>) => store.getTranslation(`gateway_models.${key}`, args);
 const MAX_NAME_LENGTH = 200;
 
-const models = ref<AdminGatewayModelResponse[] | null>(null);
-const modelAliases = ref<ModelAliasResponse[] | null>(null);
 const pendingDelete = ref<AdminGatewayModelResponse | null>(null);
 const TABS = ['models', 'aliases'] as const;
 const tab = ref<(typeof TABS)[number]>('models');
@@ -137,32 +142,36 @@ function summary(model: AdminGatewayModelResponse): string {
 
 async function load() {
 	try {
-		models.value = await listGatewayModels();
+		await gatewayModels.ensureModels();
 	} catch (e: any) {
-		models.value = [];
+		gatewayModels.loaded = true;
 		store.toast(t('load_error'), {type: 'error', description: errorMessage(e, '')});
 	}
 }
 
 watch(tab, async value => {
-	if (value !== 'aliases' || modelAliases.value !== null) return;
+	if (value !== 'aliases') return;
 	try {
-		modelAliases.value = await listModelAliases();
+		await gatewayModels.ensureModelAliases();
 	} catch (e: any) {
-		modelAliases.value = [];
+		gatewayModels.aliasesLoaded = true;
 		store.toast(t('load_error'), {type: 'error', description: errorMessage(e, '')});
 	}
 });
 
 function applyAliases(aliases: GatewayAliasesResponse) {
-	models.value = aliases.gateway_models;
-	modelAliases.value = aliases.model_aliases;
+	gatewayModels.applyAliases(aliases);
+}
+
+function onDeleted() {
+	if (pendingDelete.value) gatewayModels.removeModel(pendingDelete.value.id);
+	pendingDelete.value = null;
 }
 
 async function setEnabled(model: AdminGatewayModelResponse, enabled: boolean) {
 	try {
 		const saved = await setGatewayModelEnabled(model.id, enabled);
-		Object.assign(model, saved);
+		gatewayModels.upsertModel(saved);
 		store.toast(t(enabled ? 'enabled_toast' : 'disabled_toast'), {type: 'success'});
 	} catch (e: any) {
 		store.toast(t('error.save'), {type: 'error', description: gatewayModelError(e)});
@@ -170,12 +179,13 @@ async function setEnabled(model: AdminGatewayModelResponse, enabled: boolean) {
 }
 
 async function duplicate(model: AdminGatewayModelResponse) {
-	const taken = new Set(models.value?.flatMap(other => [other.name, ...other.aliases].map(name => name.toLowerCase())));
+	const taken = new Set(gatewayModels.models.flatMap(other => [other.name, ...other.aliases].map(name => name.toLowerCase())));
 	const copy = (suffix: string) => [...model.name].slice(0, MAX_NAME_LENGTH - suffix.length).join('') + suffix;
 	let name = copy('-copy');
 	for (let n = 2; taken.has(name.toLowerCase()); n++) name = copy(`-copy-${n}`);
 	try {
 		const saved = await saveGatewayModel(null, {...gatewayModelRequest(model), name, aliases: [], enabled: false});
+		gatewayModels.upsertModel(saved);
 		router.push(`/developer/gateway-models/${saved.id}`);
 	} catch (e: any) {
 		store.toast(t('error.save'), {type: 'error', description: gatewayModelError(e)});

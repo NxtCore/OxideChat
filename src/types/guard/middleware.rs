@@ -94,22 +94,53 @@ impl GuardMiddleware {
 		Ok(pinned.map_or(Outcome::Pass, |pin| Outcome::Reroute { model_id: pin.model_id, pin: None }))
 	}
 
-	/// Whether a gateway model's fallback target may take `request`, already pointed at it: an enforced block refuses it,
-	/// and so does a reroute, which fallback cannot follow, or a check that failed.
+	/// Whether a gateway model's fallback target may take `request`, already pointed at it: checks only rules assigned
+	/// to the new target model (subject-level rules already ran on the admitted target). An enforced block or reroute
+	/// refuses the target; an unexecuted reroute is not recorded as an enforced event so a later target's 200 response
+	/// is never marked `x-oxide-guard: rerouted`.
 	///
 	/// # Errors
 	///
 	/// Returns the refusal to answer with when no other target takes the request.
 	pub async fn check_target(&self, request: &ChatRequestIR) -> Result<(), AdapterError> {
-		match self.check(request).await {
+		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
+		match self.evaluate_target(request).await {
 			Ok(Outcome::Pass) => Ok(()),
 			Ok(Outcome::Block(error)) => Err(error),
-			Ok(Outcome::Reroute { .. }) => Err(blocked(I18n::get().translate("guard.reroute_unavailable", &None))),
+			Ok(Outcome::Reroute { .. }) => Err(unavailable()),
 			Err(error) => {
 				tracing::error!(%error, "guard check of a gateway model fallback target failed");
-				Err(blocked(I18n::get().translate("guard.reroute_unavailable", &None)))
+				Err(unavailable())
 			}
 		}
+	}
+
+	async fn evaluate_target(&self, request: &ChatRequestIR) -> anyhow::Result<Outcome> {
+		let request_type = request.metadata.get("oxide_request_type").map_or("gateway", String::as_str);
+		if UNCHECKED_REQUEST_TYPES.contains(&request_type) {
+			return Ok(Outcome::Pass);
+		}
+		let subject = subject_of(&request.metadata);
+		let (Some(model_id), units) = (subject.model_id, message_texts(&request.messages)) else {
+			return Ok(Outcome::Pass);
+		};
+		if units.is_empty() {
+			return Ok(Outcome::Pass);
+		}
+		let rules = GuardRule::active_for_model(&self.state.db, &model_id, GuardSource::Gateway, GuardStage::Input).await?;
+		if rules.is_empty() {
+			return Ok(Outcome::Pass);
+		}
+		let billing = billing(&subject, None);
+		let results = evaluate_gateway(&self.state, &rules, &units, &billing, subject.api_key_id).await;
+		let (rules, results): Checked = rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip();
+		let decision = outcome(&rules, &results, None, Outcome::Pass);
+		if !matches!(decision, Outcome::Reroute { .. })
+			&& let Err(error) = record(&self.state.db, &rules, &results, &subject, &request.metadata).await
+		{
+			tracing::error!(%error, "failed to record guard events");
+		}
+		Ok(decision)
 	}
 
 	/// Sends the request to the rule's or the pin's model, and pins a web chat that a rule rerouted. A pin whose model

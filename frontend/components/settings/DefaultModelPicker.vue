@@ -35,7 +35,7 @@
 				:data-preset-id="preset.id"
 				@click="selectPreset(preset.id)"
 			>
-				<Wand2 class="h-5 w-5 shrink-0 text-primary" />
+				<component :is="presetsIcon" class="h-5 w-5 shrink-0 text-primary" />
 				<span class="text-sm font-medium">{{ preset.name }}</span>
 			</button>
 			<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ modelsTitle ?? store.getTranslation('presets.picker.models_section') }}</p>
@@ -44,6 +44,7 @@
 </template>
 
 <script setup lang="ts">
+import type {Component} from 'vue';
 import {ChevronDown, Wand2, X} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
 import ModelPickerPopover from '~/components/ModelPickerPopover.vue';
@@ -66,6 +67,8 @@ const props = withDefaults(
 		/** Headings of the presets and models sections, when the presets are something else. */
 		presetsTitle?: string;
 		modelsTitle?: string;
+		/** Icon for items in the presets section; defaults to the preset wand. */
+		presetsIcon?: Component;
 		/** Shown as the choice while no model is selected, e.g. the preset picked instead. */
 		selectedLabel?: string;
 	}>(),
@@ -73,6 +76,7 @@ const props = withDefaults(
 		presets: () => [],
 		presetsTitle: undefined,
 		modelsTitle: undefined,
+		presetsIcon: () => Wand2,
 		selectedLabel: undefined,
 		params: undefined,
 		endpoint: modelsPath,
