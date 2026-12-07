@@ -349,6 +349,11 @@ impl BudgetLedger {
 		}
 	}
 
+	/// Refunds a reservation before its guard drops, unless usage was already reported for it.
+	pub fn release(&self, id: Uuid) {
+		self.send(Control::Release(id));
+	}
+
 	/// Marks that usage for a reservation was reported, so dropping its guard no longer refunds it.
 	pub fn finalize(&self, id: Uuid) {
 		self.send(Control::Finalize(id));

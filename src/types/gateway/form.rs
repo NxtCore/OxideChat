@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 // Internal Types
 
+#[derive(Clone)]
 struct FormPart {
 	name: String,
 	file_name: Option<String>,
@@ -15,6 +16,7 @@ struct FormPart {
 
 /// A multipart gateway request read into memory, so its `model` can be resolved and rewritten
 /// before Omniference's skin parses the form.
+#[derive(Clone)]
 pub struct GatewayForm {
 	parts: Vec<FormPart>,
 	extensions: Extensions,
@@ -70,6 +72,7 @@ impl GatewayForm {
 	}
 
 	/// Replaces every value of a text field with one value.
+	#[cfg(test)]
 	pub fn set_text(&mut self, name: &str, value: &str) {
 		self.parts.retain(|part| part.name != name);
 		self.parts.push(FormPart {
@@ -106,16 +109,33 @@ impl GatewayForm {
 			.fold((0, 0), |(count, bytes), part| (count + 1, bytes + part.bytes.len() as u64))
 	}
 
-	/// Encodes the form again as the multipart request the skin reads, under the original request's
+	/// Encodes the form (again, for each fallback attempt) as the multipart request the skin reads, under the original request's
 	/// extensions so the route's body limit still applies.
 	///
 	/// # Errors
 	/// Returns the rejection the multipart extractor reports.
-	pub async fn into_multipart(self) -> Result<Multipart, MultipartRejection> {
+	#[cfg(test)]
+	pub async fn multipart(&self) -> Result<Multipart, MultipartRejection> {
+		self.encode_multipart(None).await
+	}
+
+	/// Like [`Self::multipart`], replacing the `model` field with `model` without cloning the uploaded file parts.
+	///
+	/// # Errors
+	/// Returns the rejection the multipart extractor reports.
+	pub async fn multipart_with_model(&self, model: &str) -> Result<Multipart, MultipartRejection> {
+		self.encode_multipart(Some(model)).await
+	}
+
+	async fn encode_multipart(&self, model_override: Option<&str>) -> Result<Multipart, MultipartRejection> {
 		let boundary = format!("oxide-{}", Uuid::new_v4().simple());
-		let size = self.parts.iter().map(|part| part.bytes.len() + 256).sum::<usize>() + 64;
+		let extra = model_override.map_or(0, |model| model.len() + 128);
+		let size = self.parts.iter().map(|part| part.bytes.len() + 256).sum::<usize>() + extra + 64;
 		let mut body = Vec::with_capacity(size);
 		for part in &self.parts {
+			if model_override.is_some() && part.name == "model" {
+				continue;
+			}
 			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"", quoted(&part.name)).as_bytes());
 			if let Some(file_name) = &part.file_name {
 				body.extend_from_slice(format!("; filename=\"{}\"", quoted(file_name)).as_bytes());
@@ -128,9 +148,12 @@ impl GatewayForm {
 			body.extend_from_slice(&part.bytes);
 			body.extend_from_slice(b"\r\n");
 		}
+		if let Some(model) = model_override {
+			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n").as_bytes());
+		}
 		body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 		let mut request = Request::new(Body::from(body));
-		*request.extensions_mut() = self.extensions;
+		*request.extensions_mut() = self.extensions.clone();
 		if let Ok(value) = HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")) {
 			request.headers_mut().insert(CONTENT_TYPE, value);
 		}

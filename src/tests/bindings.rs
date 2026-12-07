@@ -68,7 +68,7 @@ mod tests {
 			GatewayKeyRotationResponse,
 			GatewayKeyRuleResponse,
 			GatewayManagedTeamResponse,
-			GatewayModelResponse,
+			GatewayModelResponse, AdminGatewayModelResponse, SaveGatewayModelRequest, SetGatewayModelAliasRequest, SetGatewayModelEnabledRequest, ModelAliasResponse, GatewayAliasesResponse,
 			GatewayTeamKeysResponse,
 			GatewayTeamResponse,
 			McpDiscoveryResponse,
@@ -154,34 +154,39 @@ mod tests {
 	}
 
 	fn write_protocols() -> Result<(), Box<dyn Error>> {
-		use crate::types::providers::{ChatProtocol, ProviderKind};
-		use omniference::types::Protocol;
+		use crate::types::providers::{Protocol, ProviderKind};
+		use omniference::types::Protocol as OmniProtocol;
 		fn name(value: impl serde::Serialize) -> Result<String, Box<dyn Error>> {
 			Ok(serde_json::to_value(value)?.as_str().ok_or("not a string")?.to_owned())
 		}
-		let mut out = String::from("import type {ChatProtocol} from './ChatProtocol';\n\n");
-		let list = |protocols: &[Protocol]| -> Result<String, Box<dyn Error>> {
-			Ok(protocols.iter().map(|protocol| Ok(format!("'{}'", name(ChatProtocol::from_omni(*protocol))?))).collect::<Result<Vec<_>, Box<dyn Error>>>()?.join(", "))
+		let list = |protocols: &[OmniProtocol]| -> Result<String, Box<dyn Error>> {
+			Ok(protocols.iter().map(|protocol| Ok(format!("'{}'", name(Protocol::from_omni(*protocol))?))).collect::<Result<Vec<_>, Box<dyn Error>>>()?.join(", "))
 		};
-		writeln!(out, "export const CHAT_PROTOCOLS: ChatProtocol[] = [{}];\n", list(&Protocol::CHAT)?)?;
-		writeln!(out, "export const DECISION_PROTOCOLS: ChatProtocol[] = [{}];\n", list(&Protocol::DECISIONS)?)?;
+		let mut out = String::from("import type {Protocol} from './Protocol';\n\n");
+		writeln!(out, "export const CHAT_PROTOCOLS: Protocol[] = [{}];\n", list(&OmniProtocol::CHAT)?)?;
+		writeln!(out, "export const DECISION_PROTOCOLS: Protocol[] = [{}];\n", list(&OmniProtocol::DECISIONS)?)?;
+		writeln!(out, "/** The routes besides chat and decisions, each with one OpenAI-shaped wire format. */")?;
+		writeln!(out, "export const MEDIA_PROTOCOLS: Protocol[] = [{}];\n", list(&OmniProtocol::MEDIA)?)?;
 		writeln!(out, "/** The chat protocol each provider kind speaks itself; null for kinds with an API of their own. */")?;
-		writeln!(out, "export const KIND_CHAT_PROTOCOL: Record<string, ChatProtocol | null> = {{")?;
+		writeln!(out, "export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {{")?;
 		for kind in ProviderKind::ALL {
-			let own = kind.to_omni_kind().chat_protocol().map(|protocol| name(ChatProtocol::from_omni(protocol))).transpose()?;
+			let own = kind.to_omni_kind().chat_protocol().map(|protocol| name(Protocol::from_omni(protocol))).transpose()?;
 			writeln!(out, "\t{}: {},", name(kind)?, own.map_or_else(|| "null".to_owned(), |own| format!("'{own}'")))?;
 		}
-		writeln!(out, "}};\n\n/** The decision protocol each provider kind serves without listing it; null for the others. */")?;
-		writeln!(out, "export const KIND_DECISION_PROTOCOL: Record<string, ChatProtocol | null> = {{")?;
+		writeln!(out, "}};\n\n/** The protocols each provider kind serves 1:1 without listing them. */")?;
+		writeln!(out, "export const KIND_OWN_PROTOCOLS: Record<string, Protocol[]> = {{")?;
 		for kind in ProviderKind::ALL {
-			let own = crate::ai::catalog_provider("kind", kind).decision_protocol(omniference::types::DecisionProtocol::OpenAI).map(omniference::types::DecisionProtocol::wire);
-			let own = own.map(|protocol| name(ChatProtocol::from_omni(protocol))).transpose()?;
-			writeln!(out, "\t{}: {},", name(kind)?, own.map_or_else(|| "null".to_owned(), |own| format!("'{own}'")))?;
+			writeln!(out, "\t{}: [{}],", name(kind)?, list(crate::ai::catalog_provider("kind", kind).own_protocols())?)?;
+		}
+		writeln!(out, "}};\n\n/** The routes each provider kind serves through an API of its own instead of the OpenAI shape. */")?;
+		writeln!(out, "export const KIND_OWN_API: Record<string, Protocol[]> = {{")?;
+		for kind in ProviderKind::ALL {
+			writeln!(out, "\t{}: [{}],", name(kind)?, list(kind.to_omni_kind().own_api())?)?;
 		}
 		writeln!(out, "}};\n\n/** The path Omniference appends to a provider's base URL for each protocol. */")?;
-		writeln!(out, "export const UPSTREAM_PATHS: Record<ChatProtocol, string> = {{")?;
-		for protocol in Protocol::CHAT.into_iter().chain(Protocol::DECISIONS) {
-			writeln!(out, "\t{}: '{}',", name(ChatProtocol::from_omni(protocol))?, protocol.path())?;
+		writeln!(out, "export const UPSTREAM_PATHS: Record<Protocol, string> = {{")?;
+		for protocol in OmniProtocol::ALL {
+			writeln!(out, "\t{}: '{}',", name(Protocol::from_omni(protocol))?, protocol.path())?;
 		}
 		writeln!(out, "}};")?;
 		fs::write(format!("{OUT_DIR}/protocols.ts"), out)?;

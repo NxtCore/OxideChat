@@ -94,8 +94,8 @@ pub mod support {
 	}
 
 	pub async fn authorize(pool: &PgPool, ledger: &BudgetLedger, context: &GatewayAuthContext, estimate: TokenEstimate) -> Result<GatewayInference, GatewayModelAccessError> {
-		let inference = GatewayModel::resolve_inference(pool, context, "budget provider/paid").await?;
-		GatewayModel::authorize_inference(pool, ledger, context, inference, estimate).await
+		let inference = GatewayProviderModel::resolve_inference(pool, context, "budget provider/paid").await?;
+		GatewayProviderModel::authorize_inference(pool, ledger, context, inference, estimate).await
 	}
 }
 

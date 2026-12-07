@@ -1,4 +1,4 @@
-use super::keys::{GatewayKeyRuleRow, GatewayTeamKeyRow, GatewayTeamModelRow};
+use super::keys::{DeveloperGatewayModel, DeveloperGatewayTarget, GatewayKeyRuleRow, GatewayTeamKeyRow, GatewayTeamModelRow};
 use super::{
 	AuditEntry, CreateGatewayKeyRequest, DEFAULT_ROTATION_OVERLAP_SECONDS, GatewayApiKey, GatewayKeyBudgetResponse, GatewayKeyError, GatewayKeyRuleRequest, GatewayKeyRuleResponse, GatewayManagedTeamResponse,
 	GatewayModelResponse, GatewayRatePolicy, GatewayRouteClass, GatewayRuleMetric, GatewayTeamKeysResponse, GatewayTeamResponse, KEY_SCOPES, KeyActor, MAX_KEY_NAME_LENGTH, MAX_ROTATION_OVERLAP_SECONDS, SetGatewayKeyBudgetRequest,
@@ -583,7 +583,8 @@ impl GatewayApiKey {
 }
 
 impl GatewayTeamResponse {
-	/// Lists the user's teams with the models each one grants through the gateway.
+	/// Lists the user's teams with the models each one grants through the gateway, and the enabled gateway models
+	/// with a target the team may use.
 	///
 	/// # Errors
 	///
@@ -610,6 +611,9 @@ impl GatewayTeamResponse {
 		let mut models: HashMap<Uuid, Vec<String>> = HashMap::with_capacity(teams.len());
 		for row in rows {
 			models.entry(row.team_id).or_default().push(public_model_id(&row.provider_name, &row.model_id));
+		}
+		for (team_id, name) in crate::types::GatewayModel::names_for_teams(pool, &team_ids).await? {
+			models.entry(team_id).or_default().push(name);
 		}
 		Ok(teams
 			.into_iter()
@@ -676,15 +680,71 @@ impl GatewayModelResponse {
 		for model in &mut models {
 			model.id = public_model_id(&model.provider, &model.model_id);
 			model.model_type = super::model_type(&model.capabilities, &model.output_modalities);
-			if model.model_type == "chat" {
-				model.routes = crate::types::providers::ChatRouteResponse::all(&model.provider_kind, &model.provider_protocols);
-			}
+			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, &model.provider_protocols, model.model_type);
 			let sheet = ModelPricing::effective_sheet(&catalog, &model.provider, &model.provider_kind, &model.model_id, model.override_pricing.as_ref()).await;
 			model.price_input = sheet.as_ref().and_then(|sheet| sheet.rates.input).and_then(Decimal::from_f64);
 			model.price_output = sheet.as_ref().and_then(|sheet| sheet.rates.output).and_then(Decimal::from_f64);
 			model.price = sheet.as_ref().and_then(crate::types::models::PriceSheet::summary);
 		}
+		let gateway_rows = Self::gateway_rows(pool, &models).await?;
+		let hidden = crate::types::GatewayModel::enabled_names(pool).await?;
+		models.retain(|model| !hidden.contains(&model.id.to_lowercase()));
+		models.extend(gateway_rows);
 		Ok(models)
+	}
+
+	/// One row per enabled gateway model with a target among `models` (where a provider model its name or an alias
+	/// hides is still listed), built from its first such target: its name,
+	/// aliases and targets, the teams of every target and a price spanning them.
+	async fn gateway_rows(pool: &PgPool, models: &[Self]) -> Result<Vec<Self>, sqlx::Error> {
+		let rows = crate::types::GatewayModel::enabled_targets(pool).await?;
+		let by_id: HashMap<&str, &Self> = models.iter().map(|model| (model.id.as_str(), model)).collect();
+		let mut gateway_rows: Vec<Self> = Vec::new();
+		let mut current: Option<Uuid> = None;
+		for row in rows {
+			let Some(target) = by_id.get(public_model_id(&row.provider_name, &row.engine_model_id).as_str()).copied() else {
+				continue;
+			};
+			if current != Some(row.gateway_id) {
+				current = Some(row.gateway_id);
+				gateway_rows.push(Self {
+					id: row.name.clone(),
+					model_id: row.name.clone(),
+					display_name: row.name,
+					provider: String::new(),
+					model_type: target.model_type,
+					provider_kind: target.provider_kind.clone(),
+					provider_protocols: Json(target.provider_protocols.0.clone()),
+					routes: target.routes.clone(),
+					capabilities: Json(target.capabilities.0.clone()),
+					input_modalities: Json(target.input_modalities.0.clone()),
+					output_modalities: Json(target.output_modalities.0.clone()),
+					context_length: target.context_length,
+					price_input: None,
+					price_output: None,
+					price: None,
+					override_pricing: None,
+					team_ids: Vec::new(),
+					gateway: Some(DeveloperGatewayModel {
+						aliases: row.aliases,
+						targets: Vec::new(),
+					}),
+				});
+			}
+			let Some(row) = gateway_rows.last_mut() else { continue };
+			if let Some(gateway) = row.gateway.as_mut() {
+				gateway.targets.push(DeveloperGatewayTarget {
+					id: target.id.clone(),
+					display_name: target.display_name.clone(),
+					provider: target.provider.clone(),
+				});
+			}
+			row.team_ids.extend(target.team_ids.iter().filter(|id| !row.team_ids.contains(id)).copied().collect::<Vec<_>>());
+			row.price_input = [row.price_input, target.price_input].into_iter().flatten().min();
+			row.price_output = [row.price_output, target.price_output].into_iter().flatten().min();
+			row.price = crate::types::models::PriceSummary::span(row.price.iter().chain(target.price.iter()));
+		}
+		Ok(gateway_rows)
 	}
 }
 

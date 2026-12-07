@@ -12,7 +12,7 @@
 					size="h-4 w-4"
 					class="text-muted-foreground"
 				/>
-				<span class="flex-1 truncate text-left" :class="selectedModel ? '' : 'text-muted-foreground'">{{ selectedModel?.display_name ?? effectivePlaceholder }}</span>
+				<span class="flex-1 truncate text-left" :class="selectedModel || selectedLabel ? '' : 'text-muted-foreground'">{{ selectedModel?.display_name ?? selectedLabel ?? effectivePlaceholder }}</span>
 				<ChevronDown class="h-4 w-4 shrink-0 text-muted-foreground" />
 			</button>
 		</template>
@@ -25,24 +25,26 @@
 		</template>
 
 		<template v-if="matchingPresets.length > 0" #before-models>
-			<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('presets.picker.section') }}</p>
+			<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ presetsTitle ?? store.getTranslation('presets.picker.section') }}</p>
 			<button
 				v-for="preset in matchingPresets"
 				:key="preset.id"
 				type="button"
 				class="flex w-full cursor-pointer items-center gap-3 border-b border-border/50 px-3 py-2 text-left transition-colors hover:bg-accent/50"
 				data-testid="picker-preset"
+				:data-preset-id="preset.id"
 				@click="selectPreset(preset.id)"
 			>
-				<Wand2 class="h-5 w-5 shrink-0 text-primary" />
+				<component :is="presetsIcon" class="h-5 w-5 shrink-0 text-primary" />
 				<span class="text-sm font-medium">{{ preset.name }}</span>
 			</button>
-			<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('presets.picker.models_section') }}</p>
+			<p class="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">{{ modelsTitle ?? store.getTranslation('presets.picker.models_section') }}</p>
 		</template>
 	</ModelPickerPopover>
 </template>
 
 <script setup lang="ts">
+import type {Component} from 'vue';
 import {ChevronDown, Wand2, X} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
 import ModelPickerPopover from '~/components/ModelPickerPopover.vue';
@@ -62,9 +64,20 @@ const props = withDefaults(
 		params?: Record<string, string>;
 		/** Presets offered above the models; picking one emits `preset` instead of a model. */
 		presets?: {id: string; name: string}[];
+		/** Headings of the presets and models sections, when the presets are something else. */
+		presetsTitle?: string;
+		modelsTitle?: string;
+		/** Icon for items in the presets section; defaults to the preset wand. */
+		presetsIcon?: Component;
+		/** Shown as the choice while no model is selected, e.g. the preset picked instead. */
+		selectedLabel?: string;
 	}>(),
 	{
 		presets: () => [],
+		presetsTitle: undefined,
+		modelsTitle: undefined,
+		presetsIcon: () => Wand2,
+		selectedLabel: undefined,
 		params: undefined,
 		endpoint: modelsPath,
 		providerEndpoint: undefined,

@@ -36,7 +36,7 @@
 						<ShadSelectTrigger class="w-full md:w-52" data-testid="model-native-filter" :aria-label="store.getTranslation('developer.models.native_filter_label')"><ShadSelectValue /></ShadSelectTrigger>
 						<ShadSelectContent>
 							<ShadSelectItem value="all">{{ store.getTranslation('developer.models.native_filter_all') }}</ShadSelectItem>
-							<ShadSelectItem v-for="protocol in CHAT_PROTOCOLS" :key="protocol" :value="protocol">
+							<ShadSelectItem v-for="protocol in nativeProtocols" :key="protocol" :value="protocol">
 								{{ store.getTranslation('developer.models.native_filter', {protocol: store.getTranslation(`developer.protocol.${protocol}`)}) }}
 							</ShadSelectItem>
 						</ShadSelectContent>
@@ -92,15 +92,33 @@
 						</tr>
 					</thead>
 					<tbody>
-						<tr v-for="model in visible" :key="model.id" class="border-b border-border/60 last:border-b-0" :data-testid="`model-row-${model.id}`">
+						<template v-for="model in shown" :key="model.id">
+						<tr class="border-b border-border/60 last:border-b-0" :data-testid="`model-row-${model.id}`">
 							<td class="max-w-80 px-3 py-2">
-								<p class="truncate font-medium text-foreground" :title="model.display_name">{{ model.display_name }}</p>
-								<p class="truncate font-mono text-xs text-muted-foreground" :title="model.id">{{ model.id }}</p>
+								<div class="flex items-center gap-1.5">
+									<button
+										v-if="model.gateway"
+										type="button"
+										class="text-muted-foreground hover:text-foreground"
+										:aria-expanded="expanded.has(model.id)"
+										:aria-label="store.getTranslation('developer.models.show_targets')"
+										:data-testid="`model-targets-toggle-${model.id}`"
+										@click="toggleExpanded(model.id)"
+									>
+										<ChevronRight class="h-3.5 w-3.5 transition-transform" :class="expanded.has(model.id) ? 'rotate-90' : ''" />
+									</button>
+									<p class="truncate font-medium text-foreground" :title="model.display_name">{{ model.display_name }}</p>
+									<span v-if="model.gateway" class="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary" data-testid="model-gateway-badge">{{ store.getTranslation('developer.models.gateway_badge') }}</span>
+								</div>
+								<p v-if="!model.gateway" class="truncate font-mono text-xs text-muted-foreground" :title="model.id">{{ model.id }}</p>
+								<div v-else-if="model.gateway.aliases.length" class="mt-0.5 flex flex-wrap gap-1">
+									<span v-for="alias in model.gateway.aliases" :key="alias" class="rounded bg-muted px-1 font-mono text-xs text-muted-foreground" data-testid="model-gateway-alias">{{ alias }}</span>
+								</div>
 							</td>
 							<td class="whitespace-nowrap px-3 py-2">
 								<span class="rounded-md border border-border px-1.5 py-0.5 text-xs text-muted-foreground" :title="routesForType(model.type).join(', ')" :data-testid="`model-type-${model.id}`">{{ typeLabel(model.type) }}</span>
 							</td>
-							<td class="whitespace-nowrap px-3 py-2 text-muted-foreground">{{ model.provider }}</td>
+							<td class="whitespace-nowrap px-3 py-2 text-muted-foreground">{{ providersOf(model).join(', ') }}</td>
 							<td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground">{{ formatContext(model.context_length) }}</td>
 							<td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground" :data-testid="`model-price-input-${model.id}`">
 								{{ model.price ? formatRange(model.price.input) : formatPrice(model.price_input) }}
@@ -132,8 +150,25 @@
 								</div>
 							</td>
 						</tr>
+						<tr v-if="model.gateway && expanded.has(model.id)" class="border-b border-border/60 bg-muted/30" :data-testid="`model-targets-${model.id}`">
+							<td :colspan="COLUMNS.length + (hasRoutes ? 3 : 2)" class="px-3 py-2">
+								<p class="mb-1 text-xs text-muted-foreground">{{ store.getTranslation('developer.models.targets_hint') }}</p>
+								<ol class="space-y-0.5">
+									<li v-for="(target, index) in model.gateway.targets" :key="target.id" class="flex items-center gap-2 text-xs">
+										<span class="w-4 text-right tabular-nums text-muted-foreground">{{ index + 1 }}.</span>
+										<span class="text-foreground">{{ target.display_name }}</span>
+										<span class="font-mono text-muted-foreground">{{ target.id }}</span>
+										<span class="text-muted-foreground">· {{ target.provider }}</span>
+									</li>
+								</ol>
+							</td>
+						</tr>
+						</template>
 					</tbody>
 				</table>
+			</div>
+			<div v-if="shown.length < visible.length" ref="more" class="flex justify-center py-2" data-testid="model-list-more">
+				<Loader2 class="h-4 w-4 animate-spin text-muted-foreground" />
 			</div>
 			<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.models.price_hint') }}</p>
 		</template>
@@ -141,15 +176,17 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowDown, ArrowUp, Copy, Eye, FlaskConical, Image, Search, Sparkles, Wrench} from 'lucide-vue-next';
+import {ArrowDown, ArrowUp, ChevronRight, Copy, Eye, FlaskConical, Image, Loader2, Network, Search, Sparkles, Wrench} from 'lucide-vue-next';
+import {useIntersectionObserver} from '@vueuse/core';
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';
 import type {DeveloperModel} from '~/types/developer';
-import {CHAT_PROTOCOLS} from '~/types/generated/protocols';
+import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, MEDIA_PROTOCOLS} from '~/types/generated/protocols';
 
 type SortColumn = 'name' | 'type' | 'provider' | 'context' | 'input' | 'output';
 
 const FEATURES = [
+	{id: 'gateway', label: 'developer.models.filter_gateway', icon: Network, matches: (model: DeveloperModel) => model.gateway !== null},
 	{id: 'tools', label: 'developer.models.filter_tools', icon: Wrench, matches: (model: DeveloperModel) => model.capabilities.includes('TOOLS')},
 	{id: 'reasoning', label: 'developer.models.filter_reasoning', icon: Sparkles, matches: (model: DeveloperModel) => model.capabilities.some(capability => capability === 'REASONING' || capability.startsWith('REASONING_'))},
 	{id: 'vision', label: 'developer.models.filter_vision', icon: Eye, matches: (model: DeveloperModel) => model.input_modalities.includes('IMAGE')},
@@ -185,7 +222,23 @@ function typeLabel(type: string): string {
 
 const hasRoutes = computed(() => developer.models.some(model => model.routes.length > 0));
 
-const providers = computed(() => [...new Set(developer.models.map(model => model.provider))].sort((a, b) => a.localeCompare(b)));
+const nativeProtocols = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS];
+
+const providers = computed(() => [...new Set(developer.models.flatMap(providersOf))].sort((a, b) => a.localeCompare(b)));
+
+const expanded = ref(new Set<string>());
+
+function toggleExpanded(id: string) {
+	const next = new Set(expanded.value);
+	if (next.has(id)) next.delete(id);
+	else next.add(id);
+	expanded.value = next;
+}
+
+/** A gateway model is served by the providers of its targets. */
+function providersOf(model: DeveloperModel): string[] {
+	return model.gateway ? [...new Set(model.gateway.targets.map(target => target.provider))] : [model.provider];
+}
 
 function knownPrice(value: string | null): number | null {
 	const price = value === null ? null : Number(value);
@@ -195,7 +248,7 @@ function knownPrice(value: string | null): number | null {
 function sortValue(model: DeveloperModel, column: SortColumn): string | number | null {
 	if (column === 'name') return model.display_name;
 	if (column === 'type') return typeLabel(model.type);
-	if (column === 'provider') return model.provider;
+	if (column === 'provider') return providersOf(model).join(', ');
 	if (column === 'context') return model.context_length;
 	return knownPrice(column === 'input' ? model.price_input : model.price_output);
 }
@@ -205,9 +258,9 @@ const visible = computed(() => {
 	const features = FEATURES.filter(feature => active.value.has(feature.id));
 	const direction = sortDescending.value ? -1 : 1;
 	return developer.models
-		.filter(model => !needle || `${model.display_name} ${model.id}`.toLowerCase().includes(needle))
+		.filter(model => !needle || [model.display_name, model.id, ...(model.gateway?.aliases ?? [])].join(' ').toLowerCase().includes(needle))
 		.filter(model => typeFilter.value === 'all' || model.type === typeFilter.value)
-		.filter(model => providerFilter.value === 'all' || model.provider === providerFilter.value)
+		.filter(model => providerFilter.value === 'all' || providersOf(model).includes(providerFilter.value))
 		.filter(model => nativeFilter.value === 'all' || model.routes.some(route => route.native && route.inbound === nativeFilter.value))
 		.filter(model => teamFilter.value === 'all' || model.team_ids.includes(teamFilter.value))
 		.filter(model => features.every(feature => feature.matches(model)))
@@ -218,6 +271,19 @@ const visible = computed(() => {
 			if (typeof left === 'number' && typeof right === 'number') return (left - right) * direction;
 			return String(left).localeCompare(String(right), undefined, {numeric: true}) * direction;
 		});
+});
+
+const PAGE_SIZE = 100;
+const limit = ref(PAGE_SIZE);
+const shown = computed(() => visible.value.slice(0, limit.value));
+const more = ref<HTMLElement | null>(null);
+
+watch([query, providerFilter, teamFilter, typeFilter, nativeFilter, active, sortBy, sortDescending], () => {
+	limit.value = PAGE_SIZE;
+});
+
+useIntersectionObserver(more, ([entry]) => {
+	if (entry?.isIntersecting) limit.value += PAGE_SIZE;
 });
 
 function toggleFeature(id: string) {

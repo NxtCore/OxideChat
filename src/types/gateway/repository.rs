@@ -1,6 +1,11 @@
-use super::{GatewayAuthContext, GatewayAuthError, GatewayAuthFailure, GatewayCredential, GatewayInference, GatewayModel, GatewayModelAccessError, public_model_id};
+use super::{
+	GatewayAuthContext, GatewayAuthError, GatewayAuthFailure, GatewayCredential, GatewayInference, GatewayModelAccessError, GatewayProviderModel, public_model_id,
+};
 use super::{GatewayRatePolicy, GatewayRateRule};
-use crate::types::{BudgetAdmission, BudgetLedger, GatewayPreset, Preset, RequestLogOwner, TokenEstimate, PRESET_LEVEL_SEPARATOR, RESERVED_PROVIDER_NAME, preset_key_parts};
+use crate::types::{
+	BudgetAdmission, BudgetLedger, GatewayModel, GatewayModelChoice, GatewayModelRoute, GatewayName, GatewayPreset, PRESET_LEVEL_SEPARATOR, Preset,
+	RESERVED_PROVIDER_NAME, RequestLogOwner, TokenEstimate, attempt_order, cooling_down, preset_key_parts,
+};
 use crate::utils::auth::{hash_password, verify_password};
 use chrono::Utc;
 use omniference::types::providers::OpenAIModel;
@@ -55,6 +60,8 @@ impl From<ResolvedModel> for GatewayInference {
 			context_length: model.context_length.and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0),
 			budget: BudgetAdmission::default(),
 			preset: None,
+			gateway: None,
+			estimate: TokenEstimate::default(),
 		}
 	}
 }
@@ -193,7 +200,7 @@ impl GatewayCredential {
 	}
 }
 
-impl GatewayModel {
+impl GatewayProviderModel {
 	/// Lists enabled models accessible through the key's pinned team.
 	///
 	/// Only the key's pinned team is considered.
@@ -234,7 +241,9 @@ impl GatewayModel {
 		)
 		.fetch_all(pool)
 		.await?;
-		let mut listed: Vec<OpenAIModel> = models.into_iter().map(OpenAIModel::from).collect();
+		let hidden = GatewayModel::enabled_names(pool).await?;
+		let mut listed: Vec<OpenAIModel> = models.into_iter().map(OpenAIModel::from).filter(|model| !hidden.contains(&model.id.to_lowercase())).collect();
+		listed.extend(GatewayModel::list_for_gateway(pool, context).await?);
 		let presets = Preset::list_for_gateway(pool, context).await?;
 		if !presets.is_empty() {
 			let model_ids: Vec<Uuid> = presets.iter().flat_map(Preset::model_ids).collect();
@@ -306,6 +315,77 @@ impl GatewayModel {
 		Ok(None)
 	}
 
+	/// Resolves a gateway model to its first target the key's team may use, in [`GatewayModelRoute::attempt_order`]
+	/// with any active session pin first and targets cooling down last, and the other usable targets after it as
+	/// fallbacks in that order.
+	async fn resolve_route(
+		pool: &PgPool,
+		context: &GatewayAuthContext,
+		route: GatewayModelRoute,
+		pin_key: Option<&crate::types::conversation::MessageHash>,
+	) -> Result<Option<GatewayInference>, sqlx::Error> {
+		let pinned = match pin_key.filter(|_| route.targets.len() > 1) {
+			Some(key) => crate::types::GatewayRoutePin::find(pool, &context.key_id, &route.id, key)
+				.await
+				.inspect_err(|error| tracing::warn!(%error, "failed to read a gateway model pin during admission"))
+				.ok()
+				.flatten(),
+			None => None,
+		};
+		let order = attempt_order(&route.attempt_order(), pinned, |id| cooling_down(&route.id, id));
+		let accessible: HashSet<Uuid> = Self::accessible_model_ids(pool, context, &order).await?.into_iter().collect();
+		let mut usable = order.into_iter().filter(|id| accessible.contains(id));
+		let Some(first) = usable.next() else { return Ok(None) };
+		let Some(model) = Self::resolve_model_by_id(pool, context, &first).await? else {
+			return Ok(None);
+		};
+		let mut inference = GatewayInference::from(model);
+		inference.public_model_id = route.name;
+		inference.gateway = Some(GatewayModelChoice {
+			id: route.id,
+			fallbacks: usable.collect(),
+			retries: route.retries,
+			first_chunk_timeout_ms: route.first_chunk_timeout_ms,
+		});
+		Ok(Some(inference))
+	}
+
+	/// Moves a gateway model request on to its next fallback target the key's team may still use, keeping its
+	/// public name and budget; `false` when none is left.
+	///
+	/// # Errors
+	///
+	/// Returns the database error.
+	pub async fn next_gateway_target(pool: &PgPool, context: &GatewayAuthContext, inference: &mut GatewayInference) -> Result<bool, sqlx::Error> {
+		let Some(mut gateway) = inference.gateway.take() else { return Ok(false) };
+		while !gateway.fallbacks.is_empty() {
+			let model_id = gateway.fallbacks.remove(0);
+			if let Some(model) = Self::resolve_model_by_id(pool, context, &model_id).await? {
+				inference.target(GatewayInference::from(model));
+				inference.gateway = Some(gateway);
+				return Ok(true);
+			}
+		}
+		inference.gateway = Some(gateway);
+		Ok(false)
+	}
+
+	/// Points a gateway model request at its target `model_id` with a budget reservation of its own, for a fallback
+	/// attempt. The reservation of the attempt before is released first (a no-op once usage was reported for it), so it
+	/// never blocks this one; when the budget refuses, `inference` keeps its target without a reservation.
+	///
+	/// # Errors
+	///
+	/// Returns [`GatewayModelAccessError::NotFound`] when the key's team may no longer use the target, the budget's
+	/// refusal, or the database error.
+	pub async fn switch_gateway_target(pool: &PgPool, ledger: &BudgetLedger, context: &GatewayAuthContext, inference: &mut GatewayInference, model_id: &Uuid) -> Result<(), GatewayModelAccessError> {
+		let model = Self::resolve_model_by_id(pool, context, model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
+		inference.budget = BudgetAdmission::default();
+		inference.budget = ledger.reserve_for_model(pool, context.budget_subject(), model_id, inference.estimate).await?;
+		inference.target(GatewayInference::from(model));
+		Ok(())
+	}
+
 	/// Resolves one enabled provider/model identifier accessible to the context.
 	///
 	/// The stored model id and the legacy `provider/stored-id` form both resolve,
@@ -345,8 +425,31 @@ impl GatewayModel {
 	/// Returns [`GatewayModelAccessError::NotFound`] for inaccessible or ambiguous
 	/// models and a database error when model access cannot be queried.
 	pub async fn resolve_inference(pool: &PgPool, context: &GatewayAuthContext, requested_id: &str) -> Result<GatewayInference, GatewayModelAccessError> {
+		Self::resolve_inference_with_pin(pool, context, requested_id, None).await
+	}
+
+	/// Like [`Self::resolve_inference`], preferring the conversation's pinned target when `pin_key` is already known
+	/// from request headers.
+	///
+	/// # Errors
+	///
+	/// Returns [`GatewayModelAccessError::NotFound`] when the model is unknown or inaccessible, or the database error.
+	pub async fn resolve_inference_with_pin(
+		pool: &PgPool,
+		context: &GatewayAuthContext,
+		requested_id: &str,
+		pin_key: Option<&crate::types::conversation::MessageHash>,
+	) -> Result<GatewayInference, GatewayModelAccessError> {
 		if let Some((slug, level)) = preset_key_parts(requested_id) {
 			return Self::resolve_preset(pool, context, slug, level).await?.ok_or(GatewayModelAccessError::NotFound);
+		}
+		match GatewayModel::find_name(pool, requested_id).await? {
+			Some(GatewayName::Route(route)) => return Self::resolve_route(pool, context, route, pin_key).await?.ok_or(GatewayModelAccessError::NotFound),
+			Some(GatewayName::ModelAlias(model_id)) => {
+				let model = Self::resolve_model_by_id(pool, context, &model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
+				return Ok(model.into());
+			}
+			None => {}
 		}
 		let model = Self::resolve_model(pool, context, requested_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
 		Ok(model.into())
@@ -378,7 +481,7 @@ impl GatewayModel {
 	///
 	/// # Errors
 	///
-	/// Fails like [`GatewayModel::authorize_inference`].
+	/// Fails like [`GatewayProviderModel::authorize_inference`].
 	pub async fn reserve_budget(
 		pool: &PgPool,
 		ledger: &BudgetLedger,

@@ -7,4 +7,12 @@ export type DeveloperRequestLog = { id: string, user_id: string | null, team_id:
 /**
  * The model the client asked for, when a guard rule sent the request to `model_id` instead.
  */
-routed_from_model_id: string | null, };
+routed_from_model_id: string | null, 
+/**
+ * The gateway model the client asked for, named by `public_model_id`.
+ */
+gateway_model_id: string | null, 
+/**
+ * The provider's ID of the model that served the request (`model_id`).
+ */
+served_model_id: string | null, };

@@ -24,6 +24,10 @@ pub const STARTED_AT_METADATA_KEY: &str = "oxide_started_at_ms";
 pub struct RequestLogContext {
 	pub request_id: Uuid,
 	pub started_at: DateTime<Utc>,
+	/// A hash of the client's session header, which gateway model pins prefer when the request has no cache key.
+	pub session: Option<[u8; 32]>,
+	/// A hash of the client's explicit prompt cache key, which takes precedence over `session` for gateway model pins.
+	pub cache_key: Option<[u8; 32]>,
 }
 
 impl RequestLogContext {
@@ -33,6 +37,8 @@ impl RequestLogContext {
 		Self {
 			request_id: Uuid::new_v4(),
 			started_at: Utc::now(),
+			session: None,
+			cache_key: None,
 		}
 	}
 
@@ -150,6 +156,7 @@ pub struct RequestLogTrace<'a> {
 	pub provider: Option<&'a str>,
 	pub streaming: bool,
 	pub preset_id: Option<Uuid>,
+	pub gateway_model_id: Option<Uuid>,
 }
 
 #[derive(Debug)]
@@ -164,6 +171,7 @@ pub struct RequestLogAbort {
 	provider: Option<String>,
 	streaming: bool,
 	preset_id: Option<Uuid>,
+	gateway_model_id: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -198,6 +206,8 @@ pub struct RequestLog {
 	pub finish_reason: Option<String>,
 	pub time_to_first_token_ms: Option<i32>,
 	pub routed_from_model_id: Option<Uuid>,
+	pub gateway_model_id: Option<Uuid>,
+	pub served_model_id: Option<String>,
 }
 
 pub struct RequestLogRecord<'a> {
@@ -221,6 +231,7 @@ pub struct RequestLogRecord<'a> {
 	pub finish_reason: Option<&'a str>,
 	pub time_to_first_token_ms: Option<i32>,
 	pub preset_id: Option<Uuid>,
+	pub gateway_model_id: Option<Uuid>,
 }
 
 pub const REQUEST_LOG_SCOPE_TEAM_SERVICE: &str = "team_service";
@@ -326,6 +337,10 @@ pub struct RequestLogResponse {
 	pub time_to_first_token_ms: Option<i32>,
 	/// The model the client asked for, when a guard rule sent the request to `model_id` instead.
 	pub routed_from_model_id: Option<Uuid>,
+	/// The gateway model the client asked for, named by `public_model_id`.
+	pub gateway_model_id: Option<Uuid>,
+	/// The provider's ID of the model that served the request (`model_id`).
+	pub served_model_id: Option<String>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -375,6 +390,8 @@ impl RequestLog {
 			finish_reason: self.finish_reason.clone(),
 			time_to_first_token_ms: self.time_to_first_token_ms,
 			routed_from_model_id: self.routed_from_model_id,
+			gateway_model_id: self.gateway_model_id,
+			served_model_id: self.served_model_id.clone(),
 		}
 	}
 }

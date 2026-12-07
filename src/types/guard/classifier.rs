@@ -4,9 +4,9 @@
 use super::evaluate::{CheckOutcome, strongest};
 use super::{GuardCheck, GuardError, GuardPrompt, GuardSubject};
 use crate::types::flow::{DecisionPolicy, NONE_CATEGORY};
+use crate::types::models::Model;
 use crate::types::rag::{ModelKind, RagError, chat_allows_model, model_kind, model_ref};
 use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate};
-use crate::types::models::Model;
 use futures_util::{StreamExt, stream};
 use omniference::types::{
 	ChatRequestIR, ContentPart, DecisionAnswerKind, DecisionInput, DecisionOption, DecisionPart, DecisionProtocol, DecisionQuestion, DecisionQuestionKind,
@@ -291,7 +291,7 @@ pub fn quotes(text: &str, reason: &str) -> bool {
 
 /// The budget a check is reserved on: the user's (with their key's when a key sent the request), or for a
 /// service-account key the key's and its team's pooled budgets.
-pub(super) fn budget_subject(subject: &GuardSubject) -> Option<BudgetSubject> {
+pub(crate) fn budget_subject(subject: &GuardSubject) -> Option<BudgetSubject> {
 	match (subject.user_id, subject.api_key_id, subject.team_id) {
 		(Some(user_id), Some(key_id), _) => Some(BudgetSubject::user_key(user_id, key_id)),
 		(Some(user_id), None, _) => Some(BudgetSubject::user(user_id)),

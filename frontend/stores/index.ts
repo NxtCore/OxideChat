@@ -256,6 +256,7 @@ export const useMainStore = defineStore('main', {
 		resetUserData() {
 			clearInflight();
 			useDeveloperStore().$reset();
+			useGatewayModelsStore().$reset();
 			usePreferencesStore().$reset();
 			useBudgetStore().$reset();
 			useModelStore().$reset();

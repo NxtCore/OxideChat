@@ -21,6 +21,7 @@ pub struct UsageEvent {
 	pub created_at: DateTime<Utc>,
 }
 
+#[derive(Clone, Copy)]
 pub struct UsageEventRecord<'a> {
 	pub user_id: Option<&'a Uuid>,
 	pub team_id: Option<Uuid>,
