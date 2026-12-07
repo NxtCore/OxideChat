@@ -364,6 +364,7 @@ fn gateway_metadata(gateway: &crate::types::GatewayModelChoice, inference: &Gate
 	let plan = crate::types::GatewayPlan {
 		choice: gateway.clone(),
 		estimate: (inference.estimate.input, inference.estimate.output),
+		service_tier: inference.estimate.service_tier.clone(),
 	};
 	let mut metadata = vec![
 		(crate::types::GATEWAY_MODEL_METADATA_KEY.to_string(), gateway.id.to_string()),

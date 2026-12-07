@@ -13,4 +13,8 @@ export type PriceWindow = { days: Array<PriceWeekday>, start: string, end: strin
  * Scales the rates every other layer resolved instead of setting rates (0.5 is half price);
  * such windows apply after the ones with rates, so overlapping discounts stack.
  */
-multiplier?: number, rates: PriceRates, };
+multiplier?: number, 
+/**
+ * The modalities a `multiplier` scales (`TEXT`, `AUDIO`, `IMAGE`); empty scales every rate.
+ */
+modalities?: Array<string>, rates: PriceRates, };

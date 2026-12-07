@@ -478,7 +478,7 @@ mod image_tool {
 		let ctx = ctx(&pool, &fixture, Some(BudgetLedger::spawn()));
 		let estimate = image_tool_estimate(100, 0);
 
-		let admission = reserve_budget(&ctx, &fixture.model_id, estimate).await.map_err(|error| error.to_string())?;
+		let admission = reserve_budget(&ctx, &fixture.model_id, estimate.clone()).await.map_err(|error| error.to_string())?;
 		assert!(admission.reservation.is_some());
 		drop(admission);
 

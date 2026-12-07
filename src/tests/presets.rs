@@ -903,7 +903,7 @@ mod gateway {
 		let context = context(&pool, Some(fixture.user_id), fixture.team_id).await?;
 		let tokens = TokenEstimate::text(0, 1);
 		let inference = GatewayProviderModel::resolve_inference(&pool, &context, "presets/paid-preset").await?;
-		let admitted = GatewayProviderModel::authorize_inference(&pool, &ledger, &context, inference, tokens).await?;
+		let admitted = GatewayProviderModel::authorize_inference(&pool, &ledger, &context, inference, tokens.clone()).await?;
 		assert_eq!(admitted.model_id, fixture.model_id);
 		assert!(admitted.budget.reservation.is_some());
 		drop(admitted);

@@ -54,7 +54,7 @@ impl GatewayEstimate {
 	#[must_use]
 	/// Bounds used to price the request; an unbounded request is priced at zero.
 	pub fn tokens(&self) -> TokenEstimate {
-		self.result.as_ref().copied().unwrap_or_default()
+		self.result.as_ref().cloned().unwrap_or_default()
 	}
 
 	/// Tokens for the limiter, which only reserves them when token rules apply.
@@ -123,7 +123,8 @@ impl GatewayInference {
 		}
 		let result = serde_json::to_vec(&*request)
 			.map_err(|_| GatewayLimitError::Unavailable)
-			.and_then(|body| self.estimate_split(&body, output_max.map(u64::from), u64::from(request.n.unwrap_or(1))));
+			.and_then(|body| self.estimate_split(&body, output_max.map(u64::from), u64::from(request.n.unwrap_or(1))))
+			.map(|tokens| tokens.on_tier(tier_name(&request.service_tier)));
 		GatewayEstimate { result, limited }
 	}
 
@@ -136,7 +137,8 @@ impl GatewayInference {
 		let output_max = request.max_output_tokens.and_then(|value| u64::try_from(value).ok());
 		let result = serde_json::to_vec(&*request)
 			.map_err(|_| GatewayLimitError::Unavailable)
-			.and_then(|body| self.estimate_split(&body, output_max, 1));
+			.and_then(|body| self.estimate_split(&body, output_max, 1))
+			.map(|tokens| tokens.on_tier(tier_name(&request.service_tier)));
 		GatewayEstimate { result, limited }
 	}
 
@@ -149,9 +151,14 @@ impl GatewayInference {
 		let output_max = request.get("max_tokens").and_then(Value::as_u64);
 		let result = serde_json::to_vec(&*request)
 			.map_err(|_| GatewayLimitError::Unavailable)
-			.and_then(|body| self.estimate_split(&body, output_max, 1));
+			.and_then(|body| self.estimate_split(&body, output_max, 1))
+			.map(|tokens| tokens.on_tier(tier_name(&request.get("service_tier"))));
 		GatewayEstimate { result, limited }
 	}
+}
+
+fn tier_name(tier: &impl serde::Serialize) -> Option<String> {
+	serde_json::to_value(tier).ok()?.as_str().map(str::to_owned)
 }
 
 /// Bounds one image the web chat image tool generates from a prompt and its input images.

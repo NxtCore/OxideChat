@@ -2,6 +2,7 @@
 //! million tokens. One shape serves the catalog price, a manual override and the merged price.
 
 use omniference::catalog::{ModelPricing as EnginePricing, PricingError, TimeWindow};
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::SystemTime;
@@ -116,6 +117,10 @@ pub struct PriceWindow {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(optional))]
 	pub multiplier: Option<f64>,
+	/// The modalities a `multiplier` scales (`TEXT`, `AUDIO`, `IMAGE`); empty scales every rate.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
+	pub modalities: Vec<String>,
 	#[serde(default)]
 	pub rates: PriceRates,
 }
@@ -423,13 +428,15 @@ impl PriceWindow {
 			from: None,
 			until: Some(until.clone()),
 			multiplier: None,
+			modalities: Vec::new(),
 			rates: Default::default(),
 		};
 		always.contains(SystemTime::now()).is_ok_and(|inside| !inside)
 	}
 
 	fn dates_meet(&self, other: &Self) -> bool {
-		let before = |from: &Option<String>, until: &Option<String>| from.as_ref().zip(until.as_ref()).is_none_or(|(from, until)| from < until);
+		let date = |value: &Option<String>| value.as_deref().and_then(|value| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M").ok());
+		let before = |from: &Option<String>, until: &Option<String>| date(from).zip(date(until)).is_none_or(|(from, until)| from < until);
 		before(&self.from, &other.until) && before(&other.from, &self.until)
 	}
 }

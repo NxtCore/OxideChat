@@ -967,7 +967,7 @@ impl ModelPricing {
 	}
 
 	/// Prices an estimate for a model at the current time, at the context tier the estimated prompt
-	/// reaches; unpriced models estimate to zero. A unit the model has no rate for is left out, so a
+	/// reaches and the service tier it asks for; unpriced models estimate to zero. A unit the model has no rate for is left out, so a
 	/// model priced in tokens is not refused for its estimated audio seconds or characters.
 	///
 	/// # Errors
@@ -978,7 +978,8 @@ impl ModelPricing {
 		};
 		let clamp = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
 		let now = SystemTime::now();
-		let rates = pricing.resolve(clamp(tokens.input), now, None);
+		let tier = tokens.service_tier.as_deref();
+		let rates = pricing.resolve(clamp(tokens.input), now, tier);
 		let units = tokens.units;
 		let priced = |rate: Option<f64>, count: u64| if rate.is_some() { count } else { 0 };
 		let usage = omniference::catalog::UsageBreakdown {
@@ -993,7 +994,7 @@ impl ModelPricing {
 			pages: clamp(priced(rates.per_page, u64::from(units.pages))),
 			..Default::default()
 		};
-		Ok(omniference::catalog::compute_cost(Some(&pricing), &usage, now, None)
+		Ok(omniference::catalog::compute_cost(Some(&pricing), &usage, now, tier)
 			.ok()
 			.and_then(|cost| Decimal::from_f64(cost.total))
 			.unwrap_or(Decimal::ZERO))

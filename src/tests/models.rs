@@ -704,6 +704,7 @@ mod catalog_pricing {
 			from: None,
 			until: None,
 			multiplier: None,
+			modalities: Vec::new(),
 			rates: PriceRates {
 				input: Some(0.5),
 				..PriceRates::default()
@@ -965,6 +966,7 @@ mod price_sheets {
 			from: None,
 			until: None,
 			multiplier: None,
+			modalities: Vec::new(),
 			rates: PriceRates::default(),
 		}
 	}
@@ -1106,6 +1108,8 @@ mod price_sheets {
 		assert_eq!(check(vec![december.clone(), nightly.clone()]), None);
 		assert_eq!(check(vec![december.clone(), january.clone()]), None);
 		assert_eq!(check(vec![december.clone(), christmas]), Some("overlapping_windows"));
+		let unpadded = dated(Some("2026-12-2T00:00"), None, "00:00", "24:00");
+		assert_eq!(check(vec![december.clone(), unpadded]), Some("overlapping_windows"), "dates are compared as dates, not as text");
 		assert_eq!(check(vec![dated(Some("2026-12-02T00:00"), Some("2026-12-01T00:00"), "00:00", "24:00")]), Some("empty_date_range"));
 		assert_eq!(check(vec![dated(Some("2026-12-01"), None, "00:00", "24:00")]), Some("invalid_date"));
 
