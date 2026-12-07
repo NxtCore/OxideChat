@@ -435,6 +435,7 @@ mod fallback {
 				first_chunk_timeout_ms: Some(5_000),
 			},
 			estimate: (100, 50),
+			service_tier: None,
 		};
 		assert_eq!(serde_json::from_str::<GatewayPlan>(&plan.encode()).ok(), Some(plan));
 	}
@@ -644,6 +645,7 @@ mod routing {
 				first_chunk_timeout_ms: None,
 			},
 			estimate: (10, 10),
+			service_tier: None,
 		}
 	}
 

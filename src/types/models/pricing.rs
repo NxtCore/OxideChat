@@ -1,9 +1,11 @@
 //! Price sheets: a model's rates with context tiers, service tiers and time windows, in USD per
 //! million tokens. One shape serves the catalog price, a manual override and the merged price.
 
-use omniference::catalog::{ModelPricing as EnginePricing, PricingError};
+use omniference::catalog::{ModelPricing as EnginePricing, PricingError, TimeWindow};
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 const DAY_MINUTES: u32 = 24 * 60;
 const WEEK_MINUTES: u32 = 7 * DAY_MINUTES;
@@ -92,7 +94,9 @@ pub enum PriceWeekday {
 }
 
 /// Rates for requests that start between `start` and `end` (`HH:MM`, `end` exclusive, wrapping past
-/// midnight when it is not after `start`) on `days` (every day when empty), in `timezone`.
+/// midnight when it is not after `start`, so equal times cover the whole day) on `days` (every day when empty), in `timezone`. `from`
+/// (inclusive) and `until` (exclusive), `YYYY-MM-DDTHH:MM` in `timezone`, limit it to a date range
+/// such as a promotion; a window with dates may overlap one without and wins over it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PriceWindow {
@@ -102,6 +106,21 @@ pub struct PriceWindow {
 	pub end: String,
 	#[serde(default = "utc")]
 	pub timezone: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub from: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub until: Option<String>,
+	/// Scales the rates every other layer resolved instead of setting rates (0.5 is half price);
+	/// such windows apply after the ones with rates, so overlapping discounts stack.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub multiplier: Option<f64>,
+	/// The modalities a `multiplier` scales (`TEXT`, `AUDIO`, `IMAGE`); empty scales every rate.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[cfg_attr(test, ts(as = "Option<Vec<String>>", optional))]
+	pub modalities: Vec<String>,
 	#[serde(default)]
 	pub rates: PriceRates,
 }
@@ -184,8 +203,6 @@ pub enum PriceSheetError {
 	ZeroThreshold,
 	#[error("invalid service tier name `{0}`")]
 	InvalidServiceTier(String),
-	#[error("time window {0} starts and ends at the same time")]
-	EmptyWindow(usize),
 	#[error("time windows {0} and {1} overlap")]
 	OverlappingWindows(usize, usize),
 	#[error(transparent)]
@@ -210,12 +227,14 @@ impl PriceSheetError {
 			Self::MissingBaseRates => "missing_base_rates",
 			Self::ZeroThreshold => "zero_threshold",
 			Self::InvalidServiceTier(_) => "invalid_service_tier",
-			Self::EmptyWindow(_) => "empty_window",
 			Self::OverlappingWindows(..) => "overlapping_windows",
 			Self::Invalid(PricingError::InvalidRate(_)) => "invalid_rate",
 			Self::Invalid(PricingError::DuplicateTier(_)) => "duplicate_tier",
 			Self::Invalid(PricingError::InvalidTime(_)) => "invalid_time",
 			Self::Invalid(PricingError::InvalidTimezone(_)) => "invalid_timezone",
+			Self::Invalid(PricingError::InvalidDateTime(_)) => "invalid_date",
+			Self::Invalid(PricingError::EmptyDateRange) => "empty_date_range",
+			Self::Invalid(PricingError::MultiplierWithRates) => "multiplier_with_rates",
 			Self::NotFound => "not_found",
 			Self::Database(_) => "database",
 		}
@@ -303,11 +322,12 @@ impl PriceSheet {
 			self.service_tiers = Some(services);
 		}
 		if let Some(windows) = self.windows.as_mut() {
-			for window in windows {
+			for window in windows.iter_mut() {
 				window.timezone = window.timezone.trim().to_string();
 				window.start = window.start.trim().to_string();
 				window.end = window.end.trim().to_string();
 			}
+			windows.sort_by_key(PriceWindow::is_dated);
 		}
 		self
 	}
@@ -317,7 +337,8 @@ impl PriceSheet {
 	/// # Errors
 	/// Returns the first problem: a negative or non-finite rate, a missing base rate without a
 	/// catalog price, a zero or repeated tier threshold, a bad service tier name, or a time window
-	/// with a bad time or timezone, no length, or that overlaps another one in the same timezone.
+	/// with a bad time, date or timezone, or that overlaps another one in the same timezone
+	/// (windows with dates only overlap each other while their dates meet).
 	pub fn validate(&self, catalog: Option<&Self>) -> Result<(), PriceSheetError> {
 		let merged = self.over(catalog);
 		if merged.rates.input.is_none() || merged.rates.output.is_none() {
@@ -339,13 +360,17 @@ impl PriceSheet {
 		validate_windows(self.windows.as_deref().unwrap_or_default())
 	}
 
-	/// Base rates, then context tiers, service tiers with their own tiers, and time windows.
+	/// Base rates, then context tiers, service tiers with their own tiers, and time windows that have not ended.
 	fn layers(&self) -> impl Iterator<Item = &PriceRates> {
 		let services = self.service_tiers.iter().flat_map(|services| services.values()).flat_map(|service| std::iter::once(&service.rates).chain(service.tiers.iter().map(|tier| &tier.rates)));
 		std::iter::once(&self.rates)
 			.chain(self.tiers.iter().flatten().map(|tier| &tier.rates))
 			.chain(services)
-			.chain(self.windows.iter().flatten().map(|window| &window.rates))
+			.chain(self.current_windows().map(|window| &window.rates))
+	}
+
+	fn current_windows(&self) -> impl Iterator<Item = &PriceWindow> {
+		self.windows.iter().flatten().filter(|window| !window.has_ended())
 	}
 
 	/// Whether any layer of this price charges for reasoning or per unit; token ranges are in `summary`.
@@ -355,11 +380,11 @@ impl PriceSheet {
 	}
 
 	/// Input and output ranges and the special rates of this price, or `None` without base rates.
+	/// Windows with a multiplier widen the ranges as if all of them applied at once.
 	#[must_use]
 	pub fn summary(&self) -> Option<PriceSummary> {
 		let services = self.service_tiers.clone().unwrap_or_default();
 		let tiers = self.tiers.as_deref().unwrap_or_default();
-		let windows = self.windows.as_deref().unwrap_or_default();
 		let layers: Vec<&PriceRates> = self.layers().collect();
 		let range = |pick: fn(&PriceRates) -> Option<f64>| -> Option<PriceRange> {
 			let values: Vec<f64> = layers.iter().filter_map(|rates| pick(rates)).collect();
@@ -369,15 +394,50 @@ impl PriceSheet {
 				max: values.iter().copied().fold(f64::NEG_INFINITY, f64::max),
 			})
 		};
+		let factors: Vec<f64> = self.current_windows().filter_map(|window| window.multiplier).collect();
+		let scale = |range: PriceRange| PriceRange {
+			min: factors.iter().fold(range.min, |rate, factor| rate * factor.min(1.0)),
+			max: factors.iter().fold(range.max, |rate, factor| rate * factor.max(1.0)),
+		};
 		let mut context_tiers: Vec<u32> = tiers.iter().map(|tier| tier.min_context_tokens).collect();
 		context_tiers.sort_unstable();
 		Some(PriceSummary {
-			input: range(|rates| rates.input)?,
-			output: range(|rates| rates.output)?,
+			input: scale(range(|rates| rates.input)?),
+			output: scale(range(|rates| rates.output)?),
 			context_tiers,
 			service_tiers: services.into_keys().collect(),
-			windows: windows.len(),
+			windows: self.current_windows().count(),
 		})
+	}
+}
+
+impl PriceWindow {
+	fn is_dated(&self) -> bool {
+		self.from.is_some() || self.until.is_some()
+	}
+
+	fn has_ended(&self) -> bool {
+		let Some(until) = &self.until else {
+			return false;
+		};
+		let always = TimeWindow {
+			days: Vec::new(),
+			start: "00:00".to_string(),
+			end: "24:00".to_string(),
+			timezone: self.timezone.clone(),
+			from: None,
+			until: Some(until.clone()),
+			multiplier: None,
+			modalities: Vec::new(),
+			rates: Default::default(),
+		};
+		always.contains(SystemTime::now()).is_ok_and(|inside| !inside)
+	}
+
+	fn dates_meet(&self, other: &Self) -> bool {
+		let date = |value: &Option<String>| value.as_deref().and_then(|value| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M").ok());
+		let before = |from: &Option<String>, until: &Option<String>| date(from).zip(date(until)).is_none_or(|(from, until)| from < until);
+		before(&self.from, &other.until) && before(&other.from, &self.until)
 	}
 }
 
@@ -421,13 +481,12 @@ fn week_spans(window: &PriceWindow) -> Vec<(u32, u32)> {
 }
 
 fn validate_windows(windows: &[PriceWindow]) -> Result<(), PriceSheetError> {
-	if let Some(index) = windows.iter().position(|window| minutes(&window.start) == minutes(&window.end)) {
-		return Err(PriceSheetError::EmptyWindow(index));
-	}
 	let spans: Vec<Vec<(u32, u32)>> = windows.iter().map(week_spans).collect();
 	for (first, window) in windows.iter().enumerate() {
 		for second in first + 1..windows.len() {
-			if !window.timezone.eq_ignore_ascii_case(&windows[second].timezone) {
+			let other = &windows[second];
+			let factor = window.multiplier.is_some() || other.multiplier.is_some();
+			if factor || !window.timezone.eq_ignore_ascii_case(&other.timezone) || window.is_dated() != other.is_dated() || !window.dates_meet(other) {
 				continue;
 			}
 			let overlaps = spans[first].iter().any(|a| spans[second].iter().any(|b| a.0 < b.1 && b.0 < a.1));

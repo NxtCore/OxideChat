@@ -67,12 +67,14 @@ impl BudgetSubject {
 	}
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 /// Conservative token bounds used to price a request before it runs.
 pub struct TokenEstimate {
 	pub input: u64,
 	pub output: u64,
 	pub units: UnitEstimate,
+	/// The service tier the request asks for, priced instead of the standard rates when the model has one by that name.
+	pub service_tier: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -104,7 +106,14 @@ impl TokenEstimate {
 				searches: 0,
 				pages: 0,
 			},
+			service_tier: None,
 		}
+	}
+
+	#[must_use]
+	/// These bounds priced at `service_tier`.
+	pub fn on_tier(self, service_tier: Option<String>) -> Self {
+		Self { service_tier, ..self }
 	}
 
 	#[must_use]

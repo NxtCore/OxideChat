@@ -16,7 +16,7 @@ type Translate = (key: string, args?: Record<string, string | number>) => string
 export type RateDraft = Record<RateField, string>;
 export type TierDraft = {min_context_tokens: string; rates: RateDraft};
 export type ServiceTierDraft = {name: string; rates: RateDraft; tiers: PriceTier[]};
-export type WindowDraft = {days: PriceWeekday[]; start: string; end: string; timezone: string; rates: RateDraft};
+export type WindowDraft = {days: PriceWeekday[]; start: string; end: string; timezone: string; from: string; until: string; factor: string | null; modalities?: string[]; rates: RateDraft};
 export type PricingDraft = {
 	rates: RateDraft;
 	tiers: TierDraft[] | null;
@@ -59,7 +59,9 @@ export function describeTier(tier: PriceTier, t: Translate): string {
 }
 
 export function describeWindow(window: PriceWindow, t: Translate): string {
-	return `${formatDays(window.days, t)} ${window.start}–${window.end} ${window.timezone}: ${ratePair(window.rates, t)}`;
+	const dates = window.from || window.until ? ` (${window.from?.replace('T', ' ') ?? '…'} → ${window.until?.replace('T', ' ') ?? '…'})` : '';
+	const price = window.multiplier != null ? `×${window.multiplier}` : ratePair(window.rates, t);
+	return `${formatDays(window.days, t)} ${window.start}–${window.end} ${window.timezone}${dates}: ${price}`;
 }
 
 export function describeSheet(sheet: PriceSheet, t: Translate): string[] {
@@ -96,7 +98,7 @@ export function serviceTiersToDraft(services: {[key in string]?: PriceServiceTie
 }
 
 export function windowsToDraft(windows: PriceWindow[]): WindowDraft[] {
-	return windows.map(window => ({days: [...window.days], start: window.start, end: window.end, timezone: window.timezone, rates: rateDraft(window.rates)}));
+	return windows.map(window => ({days: [...window.days], start: window.start, end: window.end, timezone: window.timezone, from: window.from ?? '', until: window.until ?? '', factor: window.multiplier != null ? String(window.multiplier) : null, modalities: window.modalities, rates: rateDraft(window.rates)}));
 }
 
 export function draftFromSheet(sheet: PriceSheet | null | undefined): PricingDraft {
@@ -139,7 +141,20 @@ export function sheetFromDraft(draft: PricingDraft): PriceSheet {
 		sheet.service_tiers = Object.fromEntries(draft.service_tiers.map(service => [service.name.trim().toLowerCase(), {...ratesFromDraft(service.rates), tiers: service.tiers}]));
 	}
 	if (draft.windows) {
-		sheet.windows = draft.windows.map(window => ({days: window.days, start: window.start, end: window.end, timezone: window.timezone.trim() || 'UTC', rates: ratesFromDraft(window.rates)}));
+		sheet.windows = draft.windows.map(window => {
+			const multiplier = window.factor === null ? undefined : parseRate(window.factor);
+			if (window.factor !== null && multiplier === undefined) throw new PricingDraftError('settings.models.editor.pricing_invalid');
+			return {
+				days: window.days,
+				start: window.start,
+				end: window.end,
+				timezone: window.timezone.trim() || 'UTC',
+				...(window.from && {from: window.from}),
+				...(window.until && {until: window.until}),
+				...(multiplier !== undefined && {multiplier, ...(window.modalities?.length && {modalities: window.modalities})}),
+				rates: window.factor === null ? ratesFromDraft(window.rates) : {},
+			};
+		});
 	}
 	return sheet;
 }

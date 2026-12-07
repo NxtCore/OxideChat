@@ -134,6 +134,20 @@
 						{{ store.getTranslation(`pricing.day_short.${day}`) }}
 					</button>
 					<span class="ml-1 text-xs text-muted-foreground">{{ window.days.length === 0 ? store.getTranslation('pricing.days_every') : '' }}</span>
+					<div class="ml-auto flex gap-1" role="group" :aria-label="store.getTranslation('pricing.window_kind')">
+						<button
+							v-for="kind in WINDOW_KINDS"
+							:key="kind"
+							type="button"
+							class="rounded-md border px-2 py-1 text-xs transition-colors"
+							:class="(window.factor !== null) === (kind === 'factor') ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-muted'"
+							:aria-pressed="(window.factor !== null) === (kind === 'factor')"
+							:data-testid="`pricing-window-kind-${kind}-${index}`"
+							@click="window.factor = kind === 'factor' ? (window.factor ?? '0.5') : null"
+						>
+							{{ store.getTranslation(`pricing.window_kind_${kind}`) }}
+						</button>
+					</div>
 				</div>
 				<div class="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_1.4fr_1fr_1fr_auto]">
 					<div class="space-y-1">
@@ -148,10 +162,26 @@
 						<ShadLabel class="text-xs">{{ store.getTranslation('pricing.timezone') }}</ShadLabel>
 						<ShadInput v-model="window.timezone" list="pricing-timezones" :data-testid="`pricing-window-timezone-${index}`" />
 					</div>
-					<SettingsModelsPricingRateInput v-for="field in WINDOW_FIELDS" :key="field" v-model="window.rates[field]" :field="field" :testid="`pricing-window-${field}-${index}`" />
+					<template v-if="window.factor === null">
+						<SettingsModelsPricingRateInput v-for="field in WINDOW_FIELDS" :key="field" v-model="window.rates[field]" :field="field" :testid="`pricing-window-${field}-${index}`" />
+					</template>
+					<div v-else class="space-y-1 sm:col-span-2">
+						<ShadLabel class="text-xs" :for="`pricing-window-factor-${index}`">{{ store.getTranslation('pricing.window_factor') }}</ShadLabel>
+						<ShadInput :id="`pricing-window-factor-${index}`" v-model="window.factor" type="number" min="0" step="any" :data-testid="`pricing-window-factor-${index}`" />
+					</div>
 					<ShadButton variant="ghost" size="icon" class="h-9 w-9" :aria-label="store.getTranslation('pricing.remove')" :data-testid="`pricing-window-remove-${index}`" @click="removeWindow(index)">
 						<X class="h-4 w-4" />
 					</ShadButton>
+				</div>
+				<div class="grid grid-cols-2 gap-2 sm:max-w-md">
+					<div class="space-y-1">
+						<ShadLabel class="text-xs">{{ store.getTranslation('pricing.valid_from') }}</ShadLabel>
+						<ShadInput v-model="window.from" type="datetime-local" :data-testid="`pricing-window-from-${index}`" />
+					</div>
+					<div class="space-y-1">
+						<ShadLabel class="text-xs">{{ store.getTranslation('pricing.valid_until') }}</ShadLabel>
+						<ShadInput v-model="window.until" type="datetime-local" :data-testid="`pricing-window-until-${index}`" />
+					</div>
 				</div>
 			</div>
 			<datalist id="pricing-timezones">
@@ -185,6 +215,7 @@ const translate = (key: string, args?: Record<string, string | number>) => store
 
 const TIER_FIELDS = ['input', 'output', 'cache_read'] as const;
 const WINDOW_FIELDS = ['input', 'output'] as const;
+const WINDOW_KINDS = ['rates', 'factor'] as const;
 const FALLBACK_TIMEZONES = ['UTC', 'Europe/Berlin', 'Europe/London', 'America/New_York', 'America/Los_Angeles', 'Asia/Shanghai', 'Asia/Tokyo'];
 
 const catalog = computed(() => props.pricing?.catalog?.price ?? null);
@@ -222,7 +253,7 @@ function addServiceTier() {
 
 function addWindow() {
 	props.draft.windows ??= [];
-	props.draft.windows.push({days: [], start: '00:00', end: '08:00', timezone: 'UTC', rates: emptyRateDraft()});
+	props.draft.windows.push({days: [], start: '00:00', end: '08:00', timezone: 'UTC', from: '', until: '', factor: null, rates: emptyRateDraft()});
 }
 
 function removeWindow(index: number) {

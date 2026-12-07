@@ -36,6 +36,9 @@ pub struct GatewayPlan {
 	pub choice: GatewayModelChoice,
 	/// The admitted token estimate as input and output tokens, reserved again for other targets.
 	pub estimate: (u64, u64),
+	/// The service tier the admitted estimate was priced at.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub service_tier: Option<String>,
 }
 
 impl GatewayPlan {
@@ -324,7 +327,7 @@ impl Plan {
 				return None;
 			}
 		};
-		let GatewayPlan { choice, estimate: (input, output) } = plan;
+		let GatewayPlan { choice, estimate: (input, output), service_tier } = plan;
 		Some(Self {
 			gateway_id: choice.id,
 			api_key_id: uuid("oxide_api_key_id"),
@@ -337,7 +340,7 @@ impl Plan {
 				.and_then(|ms| u64::try_from(ms).ok())
 				.filter(|_| request.stream)
 				.map(Duration::from_millis),
-			estimate: TokenEstimate::text(input, output),
+			estimate: TokenEstimate::text(input, output).on_tier(service_tier),
 		})
 	}
 }
@@ -491,7 +494,7 @@ impl GatewayFallbackMiddleware {
 		if let Some(reservation) = plan.reservation {
 			self.state.budget_ledger.release(reservation);
 		}
-		let admission = self.reserve(&mut attempt, model_id, plan.estimate).await.ok_or(Skipped::Budget)?;
+		let admission = self.reserve(&mut attempt, model_id, plan.estimate.clone()).await.ok_or(Skipped::Budget)?;
 		served.budget_warn = admission.warn;
 		Ok((attempt, admission, Some(served)))
 	}
