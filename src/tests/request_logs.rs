@@ -687,6 +687,7 @@ mod finalization {
 			request_id,
 			started_at: chrono::Utc::now(),
 			session: None,
+			cache_key: None,
 		};
 		let trace = crate::types::RequestLogTrace {
 			context,

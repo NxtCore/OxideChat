@@ -797,4 +797,36 @@ mod routing {
 		assert!(cooling_down(&setup.gateway_id, &first) && cooling_down(&setup.gateway_id, &second) && cooling_down(&setup.gateway_id, &third));
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn cache_key_pin_beats_session_pin_during_admission(pool: PgPool) -> TestResult {
+		use axum::http::{HeaderMap, HeaderValue};
+
+		let setup = setup(&pool).await?;
+		let [first, second, third] = setup.targets;
+		sqlx::query("UPDATE gateway_model_targets SET priority = position WHERE gateway_model_id = $1")
+			.bind(setup.gateway_id)
+			.execute(&pool)
+			.await?;
+		let context = GatewayCredential::authenticate(&pool, &setup.token).await?;
+		let mut headers = HeaderMap::new();
+		headers.insert("x-session-id", HeaderValue::from_static("sess-1"));
+		let session = session_hash(&headers).expect("session hash");
+		let cache_key = cache_key_hash(Some("  cache-1  ")).expect("cache key hash");
+
+		GatewayRoutePin::renew(&pool, &context.key_id, &setup.gateway_id, &session, &second).await?;
+		GatewayRoutePin::renew(&pool, &context.key_id, &setup.gateway_id, &cache_key, &third).await?;
+
+		let mut log = RequestLogContext::start();
+		log.session = Some(session);
+		log.cache_key = cache_key_hash(Some("cache-1"));
+		let effective = log.cache_key.or(log.session);
+		let resolved = GatewayProviderModel::resolve_inference_with_pin(&pool, &context, &setup.name, effective.as_ref()).await?;
+		assert_eq!(resolved.model_id, third, "cache key pin takes precedence over session pin");
+		assert_ne!(resolved.model_id, first);
+
+		let session_only = GatewayProviderModel::resolve_inference_with_pin(&pool, &context, &setup.name, log.session.as_ref()).await?;
+		assert_eq!(session_only.model_id, second, "session pin applies when no cache key is present");
+		Ok(())
+	}
 }

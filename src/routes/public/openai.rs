@@ -3,7 +3,7 @@ use crate::routes::gateway::{run_chat, run_models, run_responses};
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
 };
-use crate::types::{admit_inference, error_response, translation};
+use crate::types::{admit_inference, cache_key_hash, error_response, translation};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
@@ -40,9 +40,10 @@ pub async fn list_models(State(state): State<Arc<JobState>>, Extension(context):
 pub async fn chat_completions(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<GatewayAuthContext>,
-	Extension(log): Extension<RequestLogContext>,
+	Extension(mut log): Extension<RequestLogContext>,
 	SkinAwareJson(mut request): SkinAwareJson<OpenAIChatRequest>,
 ) -> Response {
+	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
 	let scope = GatewayRequestScope {
 		db: &state.db,
 		context: &context,
@@ -68,9 +69,10 @@ pub async fn chat_completions(
 pub async fn responses(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<GatewayAuthContext>,
-	Extension(log): Extension<RequestLogContext>,
+	Extension(mut log): Extension<RequestLogContext>,
 	SkinAwareJson(mut request): SkinAwareJson<OpenAIResponsesRequestPayload>,
 ) -> Response {
+	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
 	let scope = GatewayRequestScope {
 		db: &state.db,
 		context: &context,

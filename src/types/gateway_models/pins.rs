@@ -33,12 +33,21 @@ pub fn session_hash(headers: &HeaderMap) -> Option<MessageHash> {
 		.map(|value| tagged("session:", value))
 }
 
+/// A hash of the client's explicit prompt cache key, when non-empty.
+#[must_use]
+pub fn cache_key_hash(cache_key: Option<&str>) -> Option<MessageHash> {
+	cache_key
+		.map(str::trim)
+		.filter(|key| !key.is_empty())
+		.map(|key| tagged("cache:", key))
+}
+
 /// What a request's conversation is pinned under: the client's cache key, else its session header, else the
 /// conversation's start (its messages up to the first user message), which every later turn sends again.
 #[must_use]
 pub fn pin_key(request: &ChatRequestIR) -> Option<MessageHash> {
-	if let Some(cache_key) = request.cache_key.as_deref().map(str::trim).filter(|key| !key.is_empty()) {
-		return Some(tagged("cache:", cache_key));
+	if let Some(cache_key) = cache_key_hash(request.cache_key.as_deref()) {
+		return Some(cache_key);
 	}
 	if let Some(session) = request.metadata.get(GATEWAY_SESSION_METADATA_KEY).and_then(|hex| decode_hash(hex)) {
 		return Some(session);

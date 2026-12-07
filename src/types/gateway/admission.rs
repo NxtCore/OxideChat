@@ -153,7 +153,8 @@ pub async fn admit_inference<'a>(
 	requested: &str,
 	mut estimate: impl FnMut(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
-	let mut inference = match GatewayProviderModel::resolve_inference_with_pin(scope.db, scope.context, requested, scope.log.session.as_ref()).await {
+	let pin_key = scope.log.cache_key.or(scope.log.session);
+	let mut inference = match GatewayProviderModel::resolve_inference_with_pin(scope.db, scope.context, requested, pin_key.as_ref()).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};

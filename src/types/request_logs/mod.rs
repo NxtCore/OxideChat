@@ -26,6 +26,8 @@ pub struct RequestLogContext {
 	pub started_at: DateTime<Utc>,
 	/// A hash of the client's session header, which gateway model pins prefer when the request has no cache key.
 	pub session: Option<[u8; 32]>,
+	/// A hash of the client's explicit prompt cache key, which takes precedence over `session` for gateway model pins.
+	pub cache_key: Option<[u8; 32]>,
 }
 
 impl RequestLogContext {
@@ -36,6 +38,7 @@ impl RequestLogContext {
 			request_id: Uuid::new_v4(),
 			started_at: Utc::now(),
 			session: None,
+			cache_key: None,
 		}
 	}
 
