@@ -701,6 +701,9 @@ mod catalog_pricing {
 			start: start.to_string(),
 			end: end.to_string(),
 			timezone: "UTC".to_string(),
+			from: None,
+			until: None,
+			multiplier: None,
 			rates: PriceRates {
 				input: Some(0.5),
 				..PriceRates::default()
@@ -959,7 +962,26 @@ mod price_sheets {
 			start: start.to_string(),
 			end: end.to_string(),
 			timezone: timezone.to_string(),
+			from: None,
+			until: None,
+			multiplier: None,
 			rates: PriceRates::default(),
+		}
+	}
+
+	fn factor(multiplier: f64, start: &str, end: &str) -> PriceWindow {
+		PriceWindow {
+			multiplier: Some(multiplier),
+			..window(vec![], start, end, "UTC")
+		}
+	}
+
+	fn dated(from: Option<&str>, until: Option<&str>, start: &str, end: &str) -> PriceWindow {
+		PriceWindow {
+			from: from.map(str::to_string),
+			until: until.map(str::to_string),
+			rates: rates(0.5, 1.0),
+			..window(vec![], start, end, "UTC")
 		}
 	}
 
@@ -1073,6 +1095,61 @@ mod price_sheets {
 	}
 
 	#[test]
+	fn a_promotion_overlaps_recurring_windows_and_is_applied_after_them() -> TestResult {
+		let base = Some(&catalog());
+		let check = |windows| with_windows(windows).normalized().validate(base).err().map(|error| error.reason());
+		let nightly = window(vec![], "22:00", "06:00", "UTC");
+		let december = dated(Some("2026-12-01T00:00"), Some("2027-01-01T00:00"), "00:00", "24:00");
+		let christmas = dated(Some("2026-12-24T00:00"), Some("2026-12-27T00:00"), "00:00", "24:00");
+		let january = dated(Some("2027-01-01T00:00"), None, "00:00", "24:00");
+
+		assert_eq!(check(vec![december.clone(), nightly.clone()]), None);
+		assert_eq!(check(vec![december.clone(), january.clone()]), None);
+		assert_eq!(check(vec![december.clone(), christmas]), Some("overlapping_windows"));
+		assert_eq!(check(vec![dated(Some("2026-12-02T00:00"), Some("2026-12-01T00:00"), "00:00", "24:00")]), Some("empty_date_range"));
+		assert_eq!(check(vec![dated(Some("2026-12-01"), None, "00:00", "24:00")]), Some("invalid_date"));
+
+		let ordered = with_windows(vec![december.clone(), nightly.clone()]).normalized().windows.ok_or("windows")?;
+		assert_eq!(ordered, vec![nightly, december]);
+		Ok(())
+	}
+
+	#[test]
+	fn factor_windows_overlap_anything_and_widen_the_summary() -> TestResult {
+		let base = Some(&catalog());
+		let promotion = PriceWindow {
+			from: Some("2026-12-01T00:00".to_string()),
+			until: Some("2999-12-04T00:00".to_string()),
+			..factor(0.5, "00:00", "00:00")
+		};
+		let sheet = with_windows(vec![promotion, factor(0.5, "18:00", "22:00"), factor(2.0, "08:00", "10:00"), window(vec![], "19:00", "20:00", "UTC")]);
+		assert_eq!(sheet.validate(base).err().map(|error| error.reason()), None);
+
+		let mut priced = catalog();
+		priced.windows = sheet.windows;
+		let summary = priced.summary().ok_or("summary")?;
+		assert_eq!((summary.input.min, summary.input.max), (0.5, 8.0));
+
+		let both = PriceWindow { rates: rates(1.0, 1.0), ..factor(0.5, "00:00", "00:00") };
+		assert_eq!(with_windows(vec![both]).validate(base).err().map(|error| error.reason()), Some("multiplier_with_rates"));
+		assert_eq!(with_windows(vec![factor(-1.0, "00:00", "00:00")]).validate(base).err().map(|error| error.reason()), Some("invalid_rate"));
+		Ok(())
+	}
+
+	#[test]
+	fn an_ended_promotion_leaves_the_summary() -> TestResult {
+		let mut sheet = catalog();
+		sheet.windows = Some(vec![dated(None, Some("2020-01-01T00:00"), "00:00", "24:00")]);
+		let summary = sheet.summary().ok_or("summary")?;
+		assert_eq!((summary.input.min, summary.windows), (2.0, 0));
+
+		sheet.windows = Some(vec![dated(None, Some("2999-01-01T00:00"), "00:00", "24:00")]);
+		let summary = sheet.summary().ok_or("summary")?;
+		assert_eq!((summary.input.min, summary.windows), (0.5, 1));
+		Ok(())
+	}
+
+	#[test]
 	fn windows_are_checked_for_overlaps_per_timezone() {
 		let base = Some(&catalog());
 		let check = |windows| with_windows(windows).validate(base).err().map(|error| error.reason());
@@ -1087,7 +1164,8 @@ mod price_sheets {
 			check(vec![window(vec![PriceWeekday::Sat], "23:00", "02:00", "UTC"), window(vec![PriceWeekday::Mon], "01:00", "03:00", "UTC")]),
 			None
 		);
-		assert_eq!(check(vec![window(vec![], "09:00", "09:00", "UTC")]), Some("empty_window"));
+		assert_eq!(check(vec![window(vec![], "09:00", "09:00", "UTC")]), None);
+		assert_eq!(check(vec![window(vec![], "09:00", "09:00", "UTC"), window(vec![], "03:00", "04:00", "UTC")]), Some("overlapping_windows"));
 		assert_eq!(check(vec![window(vec![], "25:00", "09:00", "UTC")]), Some("invalid_time"));
 		assert_eq!(check(vec![window(vec![], "08:00", "09:00", "Mars/Olympus")]), Some("invalid_timezone"));
 	}

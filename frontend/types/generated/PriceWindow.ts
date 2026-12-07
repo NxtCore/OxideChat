@@ -4,6 +4,13 @@ import type { PriceWeekday } from "./PriceWeekday";
 
 /**
  * Rates for requests that start between `start` and `end` (`HH:MM`, `end` exclusive, wrapping past
- * midnight when it is not after `start`) on `days` (every day when empty), in `timezone`.
+ * midnight when it is not after `start`, so equal times cover the whole day) on `days` (every day when empty), in `timezone`. `from`
+ * (inclusive) and `until` (exclusive), `YYYY-MM-DDTHH:MM` in `timezone`, limit it to a date range
+ * such as a promotion; a window with dates may overlap one without and wins over it.
  */
-export type PriceWindow = { days: Array<PriceWeekday>, start: string, end: string, timezone: string, rates: PriceRates, };
+export type PriceWindow = { days: Array<PriceWeekday>, start: string, end: string, timezone: string, from?: string, until?: string, 
+/**
+ * Scales the rates every other layer resolved instead of setting rates (0.5 is half price);
+ * such windows apply after the ones with rates, so overlapping discounts stack.
+ */
+multiplier?: number, rates: PriceRates, };
