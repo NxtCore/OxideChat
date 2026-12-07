@@ -145,7 +145,7 @@ test.describe('chat file attachments', () => {
 			await expect(page).toHaveURL(/\/$/);
 			await expect(page.locator('textarea').first()).toHaveValue('Too much');
 			await expect(page.getByTestId('attached-file')).toHaveText(['first.txt', 'second.txt']);
-			expect(await newestChat()).toBe(newestBefore);
+			await expect.poll(newestChat).toBe(newestBefore);
 		} finally {
 			await api.delete(`/api/v1/admin/providers/${providerId}`);
 		}
