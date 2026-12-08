@@ -60,7 +60,8 @@
 
 					<div class="flex items-center gap-2">
 						<ShadButton :disabled="!canSave || saving" @click="save">
-							<Plus v-if="!editingId" class="h-4 w-4" />
+							<Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
+							<Plus v-else-if="!editingId" class="h-4 w-4" />
 							<Check v-else class="h-4 w-4" />
 							{{ store.getTranslation('mcp.save') }}
 						</ShadButton>
@@ -74,7 +75,7 @@
 
 <script setup lang="ts">
 import {ref, reactive, computed, watch} from 'vue';
-import {Activity, Check, Pencil, Trash2, Plus, RefreshCw} from 'lucide-vue-next';
+import {Activity, Check, Loader2, Pencil, Trash2, Plus, RefreshCw} from 'lucide-vue-next';
 import HeaderEditor from '@/components/settings/HeaderEditor.vue';
 import {useMainStore} from '@/stores';
 import {usePreferencesStore} from '@/stores/preferencesStore';
@@ -166,10 +167,12 @@ async function save() {
 	saving.value = true;
 	const body = {name: form.name.trim(), transport: form.transport, connection_config: buildConnectionConfig()};
 	try {
-		await saveMcpServer(props.admin, editingId.value ?? undefined, body);
+		const isNew = !editingId.value;
+		const saved = (await saveMcpServer(props.admin, editingId.value ?? undefined, body)) as McpServer;
+		resetForm();
 		await load();
 		emit('changed');
-		resetForm();
+		if (isNew) await discover(saved);
 	} catch (e) {
 		notifyError(e, editingId.value ? 'mcp.update_failed' : 'mcp.create_failed');
 	} finally {
