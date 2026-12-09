@@ -53,7 +53,7 @@
 
 <script setup lang="ts">
 import {ADMIN_DEVELOPER_VIEW} from '~/types/generated/permissions';
-import {KeyRound, BarChart3, ScrollText, Bot, FlaskConical, Network, ShieldCheck} from 'lucide-vue-next';
+import {KeyRound, Link2, BarChart3, ScrollText, Bot, FlaskConical, Network, ShieldCheck} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 
 definePageMeta({
@@ -66,6 +66,7 @@ const router = useRouter();
 
 const TABS = [
 	{id: 'keys', label: 'developer.nav.keys', icon: KeyRound},
+	{id: 'endpoints', label: 'developer.endpoints.title', icon: Link2},
 	{id: 'usage', label: 'developer.nav.usage', icon: BarChart3},
 	{id: 'logs', label: 'developer.nav.logs', icon: ScrollText},
 	{id: 'models', label: 'developer.nav.models', icon: Bot},

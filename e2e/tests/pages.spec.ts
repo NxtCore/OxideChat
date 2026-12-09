@@ -24,13 +24,14 @@ const ADMIN_PAGES = [
 	'/settings/roles',
 	'/settings/admin-config',
 	'/developer/keys',
+	'/developer/endpoints',
 	'/developer/logs',
 	'/developer/usage',
 	'/developer/models',
 	'/developer/playground',
 ];
 
-const MEMBER_PAGES = ['/', '/settings/profile', '/settings/usage', '/settings/presets', '/settings/appearance', '/settings/sessions', '/developer/keys', '/developer/logs', '/developer/usage', '/developer/models', '/developer/playground'];
+const MEMBER_PAGES = ['/', '/settings/profile', '/settings/usage', '/settings/presets', '/settings/appearance', '/settings/sessions', '/developer/keys', '/developer/endpoints', '/developer/logs', '/developer/usage', '/developer/models', '/developer/playground'];
 
 async function visit(page: import('@playwright/test').Page, path: string) {
 	await page.goto(path);

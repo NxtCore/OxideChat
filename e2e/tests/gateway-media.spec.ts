@@ -118,7 +118,7 @@ test.describe('OpenAI gateway: non-chat models', () => {
 				expect(Number(log.cost_total), route.path).toBeCloseTo(route.cost, 9);
 			}
 
-			await page.goto('/developer/keys');
+			await page.goto('/developer/endpoints');
 			await expect(page.getByTestId('gateway-route-embeddings')).toContainText(t('developer.model_type.embedding'));
 			await expect(page.getByTestId('gateway-route-audio-speech')).toContainText(t('developer.model_type.speech'));
 
@@ -185,7 +185,7 @@ test.describe('OpenAI gateway: non-chat models', () => {
 				expect(Number(log.cost_total), type).toBeCloseTo(cost, 9);
 			}
 
-			await page.goto('/developer/keys');
+			await page.goto('/developer/endpoints');
 			await expect(page.getByTestId('gateway-route-systemone')).toContainText(t('developer.model_type.systemone'));
 			await page.goto('/developer/models');
 			await expect(page.getByTestId(`model-type-${model!.model_id}`)).toHaveText(t('developer.model_type.systemone'));
