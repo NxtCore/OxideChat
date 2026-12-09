@@ -1,5 +1,5 @@
 <template>
-	<SettingsPage :title="store.getTranslation('settings.tabs.knowledge_setup')" :description="store.getTranslation('settings.knowledge_setup.description')" layout="form" :form="settingsForm">
+	<SettingsPage :title="store.getTranslation('settings.tabs.knowledge_setup')" :description="store.getTranslation('settings.knowledge_setup.description')" :form="settingsForm">
 		<template #leading>
 			<ShadButton variant="ghost" size="icon" class="shrink-0" :aria-label="store.getTranslation('settings.tabs.tools')" data-testid="knowledge-setup-back" @click="navigateTo('/settings/tools')">
 				<ArrowLeft class="h-4 w-4" />

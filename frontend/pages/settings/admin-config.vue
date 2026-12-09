@@ -1,158 +1,182 @@
 <template>
-	<SettingsPage :title="store.getTranslation('settings.tabs.admin_config')" :description="store.getTranslation('settings.admin_config.description')" layout="form" :form="settingsForm">
-		<div class="rounded-lg border border-border bg-card p-6">
-			<SettingsRow :label="store.getTranslation('settings.admin_config.instance_name')" :hint="store.getTranslation('settings.admin_config.instance_name_hint')" stacked>
-				<ShadInput v-model="form.instance.name" :maxlength="64" placeholder="OxideChat" :disabled="!canEdit || settingsForm.saving" data-testid="config-instance-name" />
-			</SettingsRow>
+	<SettingsPage :title="store.getTranslation('settings.tabs.admin_config')" :description="store.getTranslation('settings.admin_config.description')" :form="settingsForm">
+		<ShadTabs v-model="currentTab" class="mb-5 w-full">
+			<ShadTabsList>
+				<ShadTabsTrigger v-for="tab in TABS" :key="tab" :value="tab" :data-testid="`config-tab-${tab}`">{{ store.getTranslation(`settings.admin_config.tabs.${tab}`) }}</ShadTabsTrigger>
+			</ShadTabsList>
+		</ShadTabs>
 
-			<SettingsRow :label="store.getTranslation('settings.admin_config.instance_icon')" :hint="store.getTranslation('settings.admin_config.instance_icon_hint')" stacked>
-				<ImagePicker
-					v-model="form.instance.icon_id"
-					value-mode="id"
-					:allow-link="false"
-					:disabled="!canEdit || settingsForm.saving"
-					:title="store.getTranslation('settings.admin_config.instance_icon')"
-					test-id="config-instance-icon"
-				>
-					<template #fallback><img src="/light_transparent.svg" alt="" class="h-full w-full object-contain p-2" /></template>
-				</ImagePicker>
-			</SettingsRow>
+		<div v-show="currentTab === 'general'" class="space-y-6">
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.instance_name')" :hint="store.getTranslation('settings.admin_config.instance_name_hint')" stacked>
+					<ShadInput v-model="form.instance.name" :maxlength="64" placeholder="OxideChat" class="max-w-md" :disabled="!canEdit || settingsForm.saving" data-testid="config-instance-name" />
+				</SettingsRow>
 
-			<SettingsRow :label="store.getTranslation('settings.admin_config.registration')" :hint="store.getTranslation('settings.admin_config.registration_hint')">
-				<ShadSwitch v-model="form.registration.enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-registration" />
-			</SettingsRow>
+				<SettingsRow :label="store.getTranslation('settings.admin_config.instance_icon')" :hint="store.getTranslation('settings.admin_config.instance_icon_hint')" stacked>
+					<ImagePicker
+						v-model="form.instance.icon_id"
+						value-mode="id"
+						:allow-link="false"
+						:disabled="!canEdit || settingsForm.saving"
+						:title="store.getTranslation('settings.admin_config.instance_icon')"
+						test-id="config-instance-icon"
+					>
+						<template #fallback><img src="/light_transparent.svg" alt="" class="h-full w-full object-contain p-2" /></template>
+					</ImagePicker>
+				</SettingsRow>
 
-			<SettingsRow :label="store.getTranslation('settings.admin_config.storage_quota')" :hint="store.getTranslation('settings.admin_config.storage_quota_hint')">
-				<ShadInput
-					v-model.number="form.storage.quota_mb"
-					type="number"
-					min="1"
-					class="w-40"
-					:placeholder="store.getTranslation('settings.admin_config.storage_quota_unlimited')"
-					:disabled="!canEdit || settingsForm.saving"
-					data-testid="config-storage-quota"
-				/>
-			</SettingsRow>
+				<SettingsRow :label="store.getTranslation('settings.appearance.language')" :hint="store.getTranslation('settings.admin_config.language_hint')" stacked>
+					<ShadSelect v-model="form.language" :disabled="!canEdit || settingsForm.saving">
+						<ShadSelectTrigger data-testid="config-language">
+							<ShadSelectValue />
+						</ShadSelectTrigger>
+						<ShadSelectContent>
+							<ShadSelectItem value="en">{{ store.getTranslation('settings.appearance.language_en') }}</ShadSelectItem>
+							<ShadSelectItem value="de">{{ store.getTranslation('settings.appearance.language_de') }}</ShadSelectItem>
+						</ShadSelectContent>
+					</ShadSelect>
+				</SettingsRow>
 
-			<SettingsRow :label="store.getTranslation('settings.admin_config.native_pdf')" :hint="store.getTranslation('settings.admin_config.native_pdf_hint')">
-				<ShadSwitch v-model="form.attachments.native_pdf" :disabled="!canEdit || settingsForm.saving" data-testid="config-native-pdf" />
-			</SettingsRow>
+				<SettingsRow :label="store.getTranslation('settings.admin_config.default_theme')" :hint="store.getTranslation('settings.admin_config.default_theme_hint')" stacked>
+					<ShadSelect v-model="selectedTheme" :disabled="!canEdit || settingsForm.saving">
+						<ShadSelectTrigger data-testid="config-default-theme">
+							<ShadSelectValue />
+						</ShadSelectTrigger>
+						<ShadSelectContent>
+							<ShadSelectItem :value="NO_THEME">{{ store.getTranslation('settings.admin_config.default_theme_none') }}</ShadSelectItem>
+							<ShadSelectItem v-if="selectedTheme === CUSTOM_THEME" :value="CUSTOM_THEME">{{ store.getTranslation('settings.admin_config.default_theme_custom') }}</ShadSelectItem>
+							<ShadSelectItem v-for="theme in availableThemes" :key="theme.url" :value="theme.url">{{ theme.name }}</ShadSelectItem>
+						</ShadSelectContent>
+					</ShadSelect>
+				</SettingsRow>
 
-			<SettingsRow :label="store.getTranslation('settings.admin_config.provider_selector.label')" :hint="store.getTranslation('settings.admin_config.provider_selector.hint')">
-				<ShadSwitch v-model="form.provider_routing.selector_enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-provider-selector" />
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.admin_config.allowed_providers.label')" :hint="store.getTranslation('settings.admin_config.allowed_providers.hint')" stacked>
-				<ProviderAllowlistEditor v-model="form.provider_routing.allowed_providers" :disabled="!canEdit || settingsForm.saving" :can-sync="canEdit" test-id="config-allowed-providers" />
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.admin.default_model')" :hint="store.getTranslation('settings.admin.default_model_hint')" stacked>
-				<DefaultModelPicker
-					v-model="form.default_model_id"
-					:disabled="!canEdit || settingsForm.saving"
-					:endpoint="adminModelsPath"
-					:selected-model-endpoint="adminModelsPath"
-					value-mode="uuid"
-					:placeholder="store.getTranslation('settings.teams.use_global_default')"
-				/>
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.admin_config.title_generation')" :hint="store.getTranslation('settings.admin_config.title_generation_hint')">
-				<ShadSwitch v-model="form.title_generation.enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-title-generation" />
-			</SettingsRow>
-
-			<SettingsRow
-				v-if="form.title_generation.enabled"
-				:label="store.getTranslation('settings.admin_config.title_model')"
-				:hint="store.getTranslation('settings.admin_config.title_model_hint')"
-				stacked
-			>
-				<DefaultModelPicker
-					v-model="form.title_generation.model_id"
-					:disabled="!canEdit || settingsForm.saving"
-					:endpoint="adminModelsPath"
-					:selected-model-endpoint="adminModelsPath"
-					value-mode="uuid"
-					:placeholder="store.getTranslation('settings.admin_config.title_model_chat')"
-					:params="{output_only: 'text'}"
-					@selected="titleModel = $event"
-				/>
-				<div v-if="titleModelReasons" class="mt-2 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground" role="alert" data-testid="config-title-model-reasoning-warning">
-					<AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
-					<span>{{ store.getTranslation('settings.admin_config.title_model_reasoning_warning') }}</span>
-				</div>
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_limits')" :hint="store.getTranslation('settings.admin_config.subagents_limits_hint')">
-				<div class="flex items-center gap-2">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.storage_quota')" :hint="store.getTranslation('settings.admin_config.storage_quota_hint')">
 					<ShadInput
-						v-model.number="form.subagents.max_concurrent"
+						v-model.number="form.storage.quota_mb"
 						type="number"
 						min="1"
-						max="16"
-						class="w-20"
-						:aria-label="store.getTranslation('settings.admin_config.subagents_max_concurrent')"
-						:title="store.getTranslation('settings.admin_config.subagents_max_concurrent')"
+						class="w-40"
+						:placeholder="store.getTranslation('settings.admin_config.storage_quota_unlimited')"
 						:disabled="!canEdit || settingsForm.saving"
-						data-testid="config-subagents-concurrent"
+						data-testid="config-storage-quota"
 					/>
-					<ShadInput
-						v-model.number="form.subagents.max_per_turn"
-						type="number"
-						min="1"
-						max="32"
-						class="w-20"
-						:aria-label="store.getTranslation('settings.admin_config.subagents_max_per_turn')"
-						:title="store.getTranslation('settings.admin_config.subagents_max_per_turn')"
-						:disabled="!canEdit || settingsForm.saving"
-						data-testid="config-subagents-per-turn"
-					/>
-				</div>
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_model')" :hint="store.getTranslation('settings.admin_config.subagents_model_hint')" stacked>
-				<DefaultModelPicker
-					v-model="form.subagents.default_model_id"
-					:disabled="!canEdit || settingsForm.saving"
-					:endpoint="adminModelsPath"
-					:selected-model-endpoint="adminModelsPath"
-					value-mode="uuid"
-					:placeholder="store.getTranslation('settings.admin_config.subagents_model_chat')"
-					:params="{type: 'chat'}"
-				/>
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_titles')" :hint="store.getTranslation('settings.admin_config.subagents_titles_hint')">
-				<ShadSwitch v-model="form.subagents.generate_titles" :disabled="!canEdit || settingsForm.saving" data-testid="config-subagents-titles" />
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.appearance.language')" :hint="store.getTranslation('settings.admin_config.language_hint')" stacked>
-				<ShadSelect v-model="form.language" :disabled="!canEdit || settingsForm.saving">
-					<ShadSelectTrigger data-testid="config-language">
-						<ShadSelectValue />
-					</ShadSelectTrigger>
-					<ShadSelectContent>
-						<ShadSelectItem value="en">{{ store.getTranslation('settings.appearance.language_en') }}</ShadSelectItem>
-						<ShadSelectItem value="de">{{ store.getTranslation('settings.appearance.language_de') }}</ShadSelectItem>
-					</ShadSelectContent>
-				</ShadSelect>
-			</SettingsRow>
-
-			<SettingsRow :label="store.getTranslation('settings.admin_config.default_theme')" :hint="store.getTranslation('settings.admin_config.default_theme_hint')" stacked>
-				<ShadSelect v-model="selectedTheme" :disabled="!canEdit || settingsForm.saving">
-					<ShadSelectTrigger data-testid="config-default-theme">
-						<ShadSelectValue />
-					</ShadSelectTrigger>
-					<ShadSelectContent>
-						<ShadSelectItem :value="NO_THEME">{{ store.getTranslation('settings.admin_config.default_theme_none') }}</ShadSelectItem>
-						<ShadSelectItem v-if="selectedTheme === CUSTOM_THEME" :value="CUSTOM_THEME">{{ store.getTranslation('settings.admin_config.default_theme_custom') }}</ShadSelectItem>
-						<ShadSelectItem v-for="theme in availableThemes" :key="theme.url" :value="theme.url">{{ theme.name }}</ShadSelectItem>
-					</ShadSelectContent>
-				</ShadSelect>
-			</SettingsRow>
+				</SettingsRow>
+			</div>
 		</div>
 
-		<SettingsOAuthProvidersCard />
+		<div v-show="currentTab === 'chat'" class="space-y-6">
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin.default_model')" :hint="store.getTranslation('settings.admin.default_model_hint')" stacked>
+					<DefaultModelPicker
+						v-model="form.default_model_id"
+						:disabled="!canEdit || settingsForm.saving"
+						:endpoint="adminModelsPath"
+						:selected-model-endpoint="adminModelsPath"
+						value-mode="uuid"
+						:placeholder="store.getTranslation('settings.teams.use_global_default')"
+					/>
+				</SettingsRow>
+
+				<SettingsRow :label="store.getTranslation('settings.admin_config.native_pdf')" :hint="store.getTranslation('settings.admin_config.native_pdf_hint')">
+					<ShadSwitch v-model="form.attachments.native_pdf" :disabled="!canEdit || settingsForm.saving" data-testid="config-native-pdf" />
+				</SettingsRow>
+			</div>
+
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.title_generation')" :hint="store.getTranslation('settings.admin_config.title_generation_hint')">
+					<ShadSwitch v-model="form.title_generation.enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-title-generation" />
+				</SettingsRow>
+
+				<SettingsRow
+					v-if="form.title_generation.enabled"
+					:label="store.getTranslation('settings.admin_config.title_model')"
+					:hint="store.getTranslation('settings.admin_config.title_model_hint')"
+					stacked
+				>
+					<DefaultModelPicker
+						v-model="form.title_generation.model_id"
+						:disabled="!canEdit || settingsForm.saving"
+						:endpoint="adminModelsPath"
+						:selected-model-endpoint="adminModelsPath"
+						value-mode="uuid"
+						:placeholder="store.getTranslation('settings.admin_config.title_model_chat')"
+						:params="{output_only: 'text'}"
+						@selected="titleModel = $event"
+					/>
+					<div v-if="titleModelReasons" class="mt-2 flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground" role="alert" data-testid="config-title-model-reasoning-warning">
+						<AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+						<span>{{ store.getTranslation('settings.admin_config.title_model_reasoning_warning') }}</span>
+					</div>
+				</SettingsRow>
+			</div>
+
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_limits')" :hint="store.getTranslation('settings.admin_config.subagents_limits_hint')">
+					<div class="flex items-center gap-2">
+						<ShadInput
+							v-model.number="form.subagents.max_concurrent"
+							type="number"
+							min="1"
+							max="16"
+							class="w-20"
+							:aria-label="store.getTranslation('settings.admin_config.subagents_max_concurrent')"
+							:title="store.getTranslation('settings.admin_config.subagents_max_concurrent')"
+							:disabled="!canEdit || settingsForm.saving"
+							data-testid="config-subagents-concurrent"
+						/>
+						<ShadInput
+							v-model.number="form.subagents.max_per_turn"
+							type="number"
+							min="1"
+							max="32"
+							class="w-20"
+							:aria-label="store.getTranslation('settings.admin_config.subagents_max_per_turn')"
+							:title="store.getTranslation('settings.admin_config.subagents_max_per_turn')"
+							:disabled="!canEdit || settingsForm.saving"
+							data-testid="config-subagents-per-turn"
+						/>
+					</div>
+				</SettingsRow>
+
+				<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_model')" :hint="store.getTranslation('settings.admin_config.subagents_model_hint')" stacked>
+					<DefaultModelPicker
+						v-model="form.subagents.default_model_id"
+						:disabled="!canEdit || settingsForm.saving"
+						:endpoint="adminModelsPath"
+						:selected-model-endpoint="adminModelsPath"
+						value-mode="uuid"
+						:placeholder="store.getTranslation('settings.admin_config.subagents_model_chat')"
+						:params="{type: 'chat'}"
+					/>
+				</SettingsRow>
+
+				<SettingsRow :label="store.getTranslation('settings.admin_config.subagents_titles')" :hint="store.getTranslation('settings.admin_config.subagents_titles_hint')">
+					<ShadSwitch v-model="form.subagents.generate_titles" :disabled="!canEdit || settingsForm.saving" data-testid="config-subagents-titles" />
+				</SettingsRow>
+			</div>
+		</div>
+
+		<div v-show="currentTab === 'providers'" class="space-y-6">
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.provider_selector.label')" :hint="store.getTranslation('settings.admin_config.provider_selector.hint')">
+					<ShadSwitch v-model="form.provider_routing.selector_enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-provider-selector" />
+				</SettingsRow>
+
+				<SettingsRow :label="store.getTranslation('settings.admin_config.allowed_providers.label')" :hint="store.getTranslation('settings.admin_config.allowed_providers.hint')" stacked>
+					<ProviderAllowlistEditor v-model="form.provider_routing.allowed_providers" :disabled="!canEdit || settingsForm.saving" :can-sync="canEdit" test-id="config-allowed-providers" />
+				</SettingsRow>
+			</div>
+		</div>
+
+		<div v-show="currentTab === 'sign_in'">
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.registration')" :hint="store.getTranslation('settings.admin_config.registration_hint')">
+					<ShadSwitch v-model="form.registration.enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-registration" />
+				</SettingsRow>
+			</div>
+
+			<SettingsOAuthProvidersCard />
+		</div>
 	</SettingsPage>
 </template>
 
@@ -167,12 +191,15 @@ import ProviderAllowlistEditor from '~/components/settings/ProviderAllowlistEdit
 import {AlertTriangle} from 'lucide-vue-next';
 import type {ModelList} from '~/types/chat';
 
+const TABS = ['general', 'chat', 'providers', 'sign_in'];
 const NO_THEME = 'none';
 const CUSTOM_THEME = 'custom';
 
 const store = useMainStore();
 const themeStore = useThemeStore();
 const canEdit = computed(() => store.hasPermission(ADMIN_CONFIG_EDIT));
+const queryTab = String(useRoute().query.tab);
+const currentTab = ref(TABS.includes(queryTab) ? queryTab : 'general');
 
 const form = reactive({
 	provider_routing: {

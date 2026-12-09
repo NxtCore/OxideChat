@@ -204,7 +204,7 @@ test.describe('chat navigation', () => {
 	});
 
 	test('the first reply gives an untitled chat a generated title', async ({page, t, api, seed}) => {
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=chat');
 		await page.getByTestId('config-title-generation').click();
 		await page.getByTestId('settings-save-bar-save').click();
 		await expect(page.getByTestId('settings-save-bar')).toBeHidden();

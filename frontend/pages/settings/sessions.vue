@@ -1,5 +1,5 @@
 <template>
-	<SettingsPage :title="store.getTranslation('settings.sessions.title')" :description="store.getTranslation('settings.sessions.description')" layout="form">
+	<SettingsPage :title="store.getTranslation('settings.sessions.title')" :description="store.getTranslation('settings.sessions.description')">
 		<SettingsListSkeleton v-if="loading" :icon="false" :rows="2" />
 		<div v-else class="space-y-3">
 			<div v-for="session in sessions" :key="session.id" class="flex items-center justify-between gap-4 rounded-lg border border-border bg-card p-4" data-testid="session-row">

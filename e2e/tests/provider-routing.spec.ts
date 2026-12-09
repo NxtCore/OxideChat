@@ -10,7 +10,7 @@ test.describe('provider routing', () => {
 		try {
 			await api.patch('/api/v1/admin/config', {provider_routing: {...before, allowed_providers: {}}});
 			const previous = await syncedAt();
-			await page.goto('/settings/admin-config');
+			await page.goto('/settings/admin-config?tab=providers');
 			await expect(page.getByTestId('config-allowed-providers-openrouter-synced')).toBeVisible();
 			await page.getByTestId('config-allowed-providers-openrouter-sync').click();
 			await expect.poll(syncedAt).not.toBe(previous);
@@ -54,7 +54,7 @@ test.describe('provider routing', () => {
 			const visible = (await api.get(`/api/v1/models/${model.id}/provider-options`)).options;
 			expect(visible.map((option: {provider_slug: string}) => option.provider_slug)).toEqual(['tensorix']);
 
-			await page.goto('/settings/admin-config');
+			await page.goto('/settings/admin-config?tab=providers');
 			await page.getByTestId('config-allowed-providers-gateway-cortecs').click();
 			await expect(page.getByTestId('config-allowed-providers-cortecs-option-berget')).toBeVisible();
 			await expect(page.getByTestId('config-allowed-providers-cortecs-option-tensorix').getByRole('checkbox')).toBeChecked();

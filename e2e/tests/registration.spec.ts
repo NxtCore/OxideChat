@@ -3,7 +3,7 @@ import {uniqueName} from './support/gateway';
 
 test.describe('local registration', () => {
 	test('an admin can turn registration off, which hides the sign-up link and refuses new accounts', async ({page, t, api, browser}) => {
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=sign_in');
 		await page.getByTestId('config-registration').click();
 		await page.getByTestId('settings-save-bar-save').click();
 		await expect(page.getByTestId('settings-save-bar')).toBeHidden();

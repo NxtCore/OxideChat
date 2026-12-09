@@ -5,7 +5,7 @@
 			<template v-if="$slots.actions" #actions><slot name="actions" /></template>
 		</SettingsPageHeader>
 
-		<div class="flex-1" :class="layout === 'form' ? 'w-full max-w-3xl' : 'w-full'">
+		<div class="w-full flex-1">
 			<slot />
 		</div>
 
@@ -16,10 +16,9 @@
 <script setup lang="ts">
 import type {SettingsForm} from '~/composables/useSettingsForm';
 
-withDefaults(defineProps<{title?: string; description?: string; layout?: 'form' | 'wide'; form?: SettingsForm}>(), {
+withDefaults(defineProps<{title?: string; description?: string; form?: SettingsForm}>(), {
 	title: undefined,
 	description: undefined,
-	layout: 'wide',
 	form: undefined,
 });
 </script>
