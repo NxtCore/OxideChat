@@ -64,6 +64,13 @@ export function translate(translations: Record<string, unknown>, key: string, ar
 	return current.replace(/{(\w+)}/g, (match, name) => String(args[name] ?? match));
 }
 
+/** Closes an open picker and saves the page's staged changes through the save bar. */
+export async function saveSettings(page: Page): Promise<void> {
+	await page.keyboard.press('Escape');
+	await page.getByTestId('settings-save-bar-save').click();
+	await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+}
+
 export async function untranslatedKeys(page: Page): Promise<string[]> {
 	return page.evaluate(() => {
 		const pattern = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,}$/;

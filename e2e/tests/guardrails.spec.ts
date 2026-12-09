@@ -1,5 +1,5 @@
 import type {Page} from '@playwright/test';
-import {test, expect} from './support/fixtures';
+import {test, expect, saveSettings} from './support/fixtures';
 import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {createSyncedProvider} from './support/providers';
 import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
@@ -59,6 +59,7 @@ test.describe('guardrails', () => {
 			await page.getByPlaceholder(t('chat.model_selector.search_models')).last().fill(seed.model.displayName);
 			await page.getByText(seed.model.displayName, {exact: true}).last().click();
 			await expect(page.getByTestId('guard-targets')).toContainText(seed.model.displayName);
+			await saveSettings(page);
 			const forModel = await api.get(`/api/v1/admin/guard/rules/${ruleId}/assignments`);
 			expect(forModel.targets).toMatchObject([{kind: 'model', label: seed.model.displayName}]);
 			await api.put(`/api/v1/admin/guard/rules/${ruleId}/assignments`, {targets: [{kind: 'user', id: seed.adminId}]});

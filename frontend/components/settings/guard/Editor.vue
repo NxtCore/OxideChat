@@ -85,7 +85,7 @@
 								<p v-if="isNew" class="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground" data-testid="guard-targets-save-first">{{ t('targets_save_first') }}</p>
 								<SettingsAssignmentPicker
 									v-else
-									:model-value="assignments?.targets ?? []"
+									:model-value="assignmentTargets"
 									:options="assignmentOptions"
 									:kinds="(assignments?.kinds ?? []).filter(kind => !PICKED_ELSEWHERE.includes(kind))"
 									:disabled="!canEdit || !assignments"
@@ -93,7 +93,7 @@
 									:describe="describeTarget"
 									:empty-hint="t('targets_empty')"
 									test-id="guard-targets"
-									@update:model-value="targets => replaceAssignments(assignmentPath, targets)"
+									@update:model-value="stageAssignments"
 									@search="searchUsers"
 								/>
 								<div v-if="!isNew && canEdit" data-testid="guard-target-model">
@@ -483,21 +483,23 @@ function toggleSource(source: GuardSource) {
 	form.applies_to = form.applies_to.includes(source) ? form.applies_to.filter(current => current !== source) : [...form.applies_to, source];
 }
 
-const {data: assignments, load: loadAssignments, replace: replaceAssignments} = useAssignments();
+const {data: assignments, targets: assignmentTargets, load: loadAssignments, stage: stageAssignments, part: assignmentsPart} = useAssignments();
+settingsForm.register(assignmentsPart);
 const {teams, users, presets, searchUsers, load: loadOptions, loadPresets} = useAssignmentOptions();
 const assignmentPath = `/api/v1/admin/guard/rules/${ruleId}/assignments`;
 const assignmentOptions = computed<AssignmentOption[]>(() => [{kind: 'everyone', id: null, label: ''}, ...teams.value, ...users.value]);
 /** Keys are not offered, and models and presets are added with the model selector, which searches and filters them. */
 const PICKED_ELSEWHERE: AssignmentKind[] = ['key', 'model', 'preset'];
 
-function addTarget(kind: 'model' | 'preset', id: string | null) {
-	const targets = assignments.value?.targets ?? [];
-	if (!id || targets.some(target => target.kind === kind && target.id === id)) return;
-	replaceAssignments(assignmentPath, [...targets, {kind, id, label: '', inherited: false, owner: false, role: null}]);
+async function addTarget(kind: 'model' | 'preset', id: string | null) {
+	if (!id || assignmentTargets.value.some(target => target.kind === kind && target.id === id)) return;
+	const model = kind === 'model' ? await useNuxtApp().$customFetch<{display_name: string}>(`${adminModelsPath}/${id}`).catch(() => null) : null;
+	const label = model?.display_name ?? presets.value.find(preset => preset.id === id)?.label ?? '';
+	stageAssignments([...assignmentTargets.value, {kind, id, label, inherited: false, owner: false, role: null}]);
 }
 
 const targetsText = computed(() => {
-	const targets = assignments.value?.targets ?? [];
+	const targets = assignmentTargets.value;
 	if (targets.some(target => target.kind === 'everyone')) return store.getTranslation('assignments.everyone');
 	return targets.map(target => target.label).join(', ') || store.getTranslation('guard.settings.flow.nobody');
 });

@@ -95,7 +95,7 @@ const loading = ref(true);
 const deleteOpen = ref(false);
 const deleting = ref(false);
 const form = reactive({email: '', username: ''});
-const {data: assignments, replace} = useAssignments();
+const {data: assignments, targets: assignmentTargets, stage, part: assignmentsPart} = useAssignments({path: assignmentsPath, saved: load});
 
 const queryTab = route.query.tab as UserTab | undefined;
 const currentTab = ref<UserTab>(queryTab && TABS.includes(queryTab) ? queryTab : 'profile');
@@ -123,7 +123,9 @@ const settingsForm = useSettingsForm({
 	},
 });
 
-const targetsOf = (kind: AssignmentKind) => assignments.value?.targets.filter(target => target.kind === kind) ?? [];
+settingsForm.register(assignmentsPart);
+
+const targetsOf = (kind: AssignmentKind) => assignmentTargets.value.filter(target => target.kind === kind);
 const canAssign = (kind: AssignmentKind) => assignments.value?.kinds.includes(kind) ?? false;
 
 async function load() {
@@ -144,9 +146,8 @@ async function load() {
 	}
 }
 
-async function replaceKind(kind: AssignmentKind, targets: AssignmentTarget[]) {
-	const others = assignments.value?.targets.filter(target => target.kind !== kind) ?? [];
-	if (await replace(assignmentsPath, [...others, ...targets])) await load();
+function replaceKind(kind: AssignmentKind, targets: AssignmentTarget[]) {
+	stage([...assignmentTargets.value.filter(target => target.kind !== kind), ...targets]);
 }
 
 async function remove() {

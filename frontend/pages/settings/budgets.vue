@@ -253,7 +253,7 @@
 							<h3 class="mb-3 text-sm font-semibold text-foreground">{{ store.getTranslation('settings.budgets.assignments') }}</h3>
 							<SettingsAssignmentPicker
 								v-if="assignmentData"
-								:model-value="assignmentData.targets"
+								:model-value="assignmentTargets"
 								:options="assignmentOptions"
 								:kinds="assignmentData.kinds"
 								:disabled="!canEdit"
@@ -263,7 +263,7 @@
 								:empty-hint="store.getTranslation('settings.budgets.assign.empty_hint')"
 								:note="store.getTranslation(`settings.budgets.assign.note_${selected.kind}`)"
 								test-id="budget-assignments"
-								@update:model-value="saveAssignments"
+								@update:model-value="stageAssignments"
 							/>
 							<div v-else class="space-y-2">
 								<ShadSkeleton class="h-4 w-2/3" />
@@ -391,7 +391,7 @@ import {ChevronDown, Loader2, Plus, RefreshCcw, RotateCcw, Trash2, Wallet} from 
 import {useMainStore} from '@/stores';
 import {useBudgetStore} from '@/stores/budgetStore';
 import type {Budget, BudgetPayload, BudgetResetEvent, BudgetResetPayload, EffectiveBudget, UserBudgetOverview} from '~/types/budgets';
-import type {AssignmentOption, AssignmentTarget} from '~/types/assignments';
+import type {AssignmentOption} from '~/types/assignments';
 import type {TeamList} from '~/types/chat';
 
 interface UserEntry {
@@ -410,7 +410,7 @@ const teams = ref<TeamList[]>([]);
 const users = ref<UserEntry[]>([]);
 const expandedUsers = ref(new Set<string>());
 
-const {data: assignmentData, load: loadAssignments, replace: replaceAssignments} = useAssignments();
+const {data: assignmentData, targets: assignmentTargets, load: loadAssignments, stage: stageAssignments, reset: resetAssignments, part: assignmentsPart} = useAssignments({saved: loadOperationalData});
 const userOverviewSearch = ref('');
 const teamOverviewSearch = ref('');
 const resetOpen = ref(false);
@@ -443,6 +443,7 @@ const settingsForm = useSettingsForm({
 	errorKey: 'settings.budgets.save_error',
 	save: saveBudget,
 });
+settingsForm.register(assignmentsPart);
 
 const assignmentOptions = computed<AssignmentOption[]>(() => [
 	...users.value.map(user => ({kind: 'user' as const, id: user.id, label: user.label})),
@@ -578,6 +579,7 @@ async function deleteBudget() {
 		await budgetStore.deleteBudget(selected.value.id);
 		selected.value = budgetStore.budgets[0] ?? null;
 		if (selected.value) await loadBudget(selected.value);
+		resetAssignments();
 		settingsForm.markSaved();
 		await loadOperationalData();
 		store.toast(store.getTranslation('settings.budgets.delete_success'), {type: 'success'});
@@ -593,10 +595,6 @@ function describeAssignment(target: AssignmentOption) {
 
 function assignmentsPath(budgetId: string) {
 	return `/api/v1/admin/budgets/${budgetId}/assignments`;
-}
-
-async function saveAssignments(targets: AssignmentTarget[]) {
-	if (selected.value && (await replaceAssignments(assignmentsPath(selected.value.id), targets))) await loadOperationalData();
 }
 
 async function loadTeamsAndUsers() {

@@ -45,7 +45,7 @@
 					<SettingsAssignmentPicker
 						v-else
 						:key="selected"
-						:model-value="data?.targets ?? []"
+						:model-value="staged"
 						:options="options"
 						:kinds="data?.kinds ?? []"
 						:roles="[]"
@@ -54,7 +54,7 @@
 						:describe="describe"
 						:empty-hint="t('empty_hint')"
 						test-id="knowledge-access-holders"
-						@update:model-value="change"
+						@update:model-value="stage"
 						@search="searchUsers"
 					/>
 				</div>
@@ -66,13 +66,13 @@
 <script setup lang="ts">
 import {TriangleAlert} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
-import type {AssignmentOption, AssignmentTarget} from '~/types/assignments';
+import type {AssignmentOption} from '~/types/assignments';
 import type {AccessLabelsResponse} from '~/types/generated/AccessLabelsResponse';
 
 const props = defineProps<{id: string; canManage: boolean}>();
 const store = useMainStore();
 const t = (key: string, params?: Record<string, string>) => store.getTranslation(`knowledge.access.${key}`, params);
-const {data, load, replace} = useAssignments();
+const {data, targets: staged, isDirty, load, stage, confirmDiscard} = useAssignments({saved: reload});
 const {teams, roles, users, searchUsers, load: loadOptions} = useAssignmentOptions();
 const labels = ref<AccessLabelsResponse | null>(null);
 const selected = ref<string | null>(null);
@@ -91,6 +91,7 @@ async function reload() {
 }
 
 async function select(label: string) {
+	if (label === selected.value || (isDirty.value && !(await confirmDiscard()))) return;
 	selected.value = label;
 	await load(knowledgeLabelAssignmentsPath(props.id, label));
 }
@@ -102,10 +103,6 @@ async function add() {
 		labels.value.labels.push({label, found: false, holders: 0});
 	}
 	await select(label);
-}
-
-async function change(targets: AssignmentTarget[]) {
-	if (selected.value && (await replace(knowledgeLabelAssignmentsPath(props.id, selected.value), targets))) await reload();
 }
 
 onMounted(async () => {

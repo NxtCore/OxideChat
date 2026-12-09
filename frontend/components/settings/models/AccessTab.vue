@@ -8,7 +8,7 @@
 		</div>
 		<SettingsAssignmentPicker
 			v-else-if="data"
-			:model-value="data.targets"
+			:model-value="targets"
 			:options="teams"
 			:kinds="data.kinds"
 			:disabled="!store.hasPermission(ADMIN_TEAMS_EDIT)"
@@ -19,7 +19,7 @@
 			:empty-title="t('access_empty_title')"
 			:empty-hint="t('access_empty_hint')"
 			test-id="model-access"
-			@update:model-value="targets => replace(path, targets)"
+			@update:model-value="stage"
 		/>
 	</div>
 </template>
@@ -33,7 +33,7 @@ const props = defineProps<{modelId: string; active: boolean}>();
 
 const store = useMainStore();
 const t = (key: string) => store.getTranslation(`settings.models.editor.${key}`);
-const {data, load, replace} = useAssignments();
+const {data, targets, load, stage} = useAssignments();
 const teams = ref<AssignmentOption[]>([]);
 const path = `/api/v1/admin/models/${props.modelId}/assignments`;
 

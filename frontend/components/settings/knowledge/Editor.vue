@@ -89,11 +89,11 @@
 				</div>
 			</div>
 
-			<SettingsKnowledgeSourceForm v-if="!isManaged && canView && sourceOpened" v-show="currentTab === 'source'" v-model="form.view" :readonly="!canAdminManage" />
+			<SettingsKnowledgeSourceForm v-if="!isManaged && canView && opened.includes('source')" v-show="currentTab === 'source'" v-model="form.view" :readonly="!canAdminManage" />
 
-			<SettingsKnowledgeSharing v-if="!isNew && canShareTab && currentTab === 'sharing'" :id="id" :per-record="!!base?.view?.access" :managed="isManaged" />
+			<SettingsKnowledgeSharing v-if="!isNew && canShareTab && opened.includes('sharing')" v-show="currentTab === 'sharing'" :id="id" :per-record="!!base?.view?.access" :managed="isManaged" />
 
-			<SettingsKnowledgeAccessLabels v-if="!isNew && !isManaged && canView && currentTab === 'access'" :id="id" :can-manage="canAdminManage" />
+			<SettingsKnowledgeAccessLabels v-if="!isNew && !isManaged && canView && opened.includes('access')" v-show="currentTab === 'access'" :id="id" :can-manage="canAdminManage" />
 
 			<SettingsKnowledgeModelAccess v-if="!isNew && canSeeModels && currentTab === 'models'" :data="modelAccess" :form="form" @confirm="confirmModels" />
 
@@ -172,8 +172,8 @@ const tabs = computed(() => {
 });
 
 const currentTab = ref(String(route.query.tab ?? 'general'));
-const sourceOpened = ref(false);
-watch(currentTab, tab => (sourceOpened.value ||= tab === 'source'), {immediate: true});
+const opened = ref<string[]>([]);
+watch(currentTab, tab => opened.value.includes(tab) || opened.value.push(tab), {immediate: true});
 const pageTitle = computed(() => (isNew ? t(isManaged.value ? 'new_title_managed' : 'new_title') : form.name || base.value?.name || ''));
 
 const form = reactive({
