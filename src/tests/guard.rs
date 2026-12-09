@@ -3,7 +3,7 @@ mod tests {
 	use crate::config::Config;
 	use crate::tests::gateway::support::{TestResult, create_key, create_provider_model, create_team};
 	use crate::tests::support::create_user;
-	use crate::types::guard::classifier::{CheckError, Strategy, Verdict, CATEGORY_QUESTION, chat_verdict, decision_questions, decision_verdict, framed, instructions, newest_part, piece_budget, quotes, split_prompt, strategy_of};
+	use crate::types::guard::classifier::{CheckError, Strategy, Verdict, CATEGORY_QUESTION, chat_verdict, decision_questions, decision_verdict, framed, instructions, newest_part, overhead_bytes, piece_budget, quotes, split_prompt, strategy_of};
 	use crate::types::guard::evaluate::{TRIGGER_TYPE, combine, invalid};
 	use crate::types::guard::gateway::bundle;
 	use crate::types::conversation;
@@ -326,6 +326,18 @@ mod tests {
 			assert_eq!(piece_budget(None, 0), piece_budget(Some(1_000_000), 0));
 			assert!(piece_budget(None, 0) <= 32_000 * 3);
 			assert_eq!(piece_budget(Some(100), 10_000), 0, "a context too small for the instructions leaves nothing to read");
+		}
+
+		#[test]
+		fn a_check_is_sized_with_every_question_it_sends() {
+			let mut policy = policy();
+			let text = instructions(&policy, Strategy::Decision);
+			assert_eq!(overhead_bytes(&policy, Strategy::StructuredOutput, &text), text.len());
+			let one_question = overhead_bytes(&policy, Strategy::Decision, &text);
+			assert!(one_question >= text.len());
+			policy.categories = vec!["password".to_string(), "token".to_string()];
+			let text = instructions(&policy, Strategy::Decision);
+			assert!(overhead_bytes(&policy, Strategy::Decision, &text) > one_question + policy.description.len());
 		}
 
 		#[test]

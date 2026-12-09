@@ -191,6 +191,7 @@ pub struct Classifier<'a> {
 	model: ModelRef,
 	policy: &'a DecisionPolicy,
 	instructions: String,
+	overhead: usize,
 	context_messages: usize,
 	threshold: f64,
 	strategy: Strategy,
@@ -212,7 +213,8 @@ impl<'a> Classifier<'a> {
 			return Err(CheckError::ChatNotAllowed);
 		}
 		let instructions = instructions(check.policy, strategy);
-		let budget = piece_budget(kind.model.context_length, instructions.len());
+		let overhead = overhead_bytes(check.policy, strategy, &instructions);
+		let budget = piece_budget(kind.model.context_length, overhead);
 		if budget < MIN_PIECE_BYTES {
 			return Err(CheckError::ContextTooSmall);
 		}
@@ -224,6 +226,7 @@ impl<'a> Classifier<'a> {
 			model,
 			policy: check.policy,
 			instructions,
+			overhead,
 			context_messages: check.context_messages,
 			threshold: check.threshold,
 			strategy,
@@ -260,7 +263,7 @@ impl<'a> Classifier<'a> {
 	async fn run(&self, context: &str, piece: &str) -> Result<Verdict, CheckError> {
 		let piece = framed(context, piece);
 		let mut estimate = TokenEstimate::text(
-			TokenEstimate::input_for_bytes((self.instructions.len() + piece.len()) as u64),
+			TokenEstimate::input_for_bytes((self.overhead + piece.len()) as u64),
 			u64::from(VERDICT_OUTPUT_TOKENS),
 		);
 		estimate.units.requests = 1;
@@ -364,6 +367,17 @@ pub fn instructions(policy: &DecisionPolicy, strategy: Strategy) -> String {
 
 /// The id of the question that names a matching message's category.
 pub const CATEGORY_QUESTION: &str = "category";
+
+/// Bytes a check sends besides the message: its instructions and, for a decision model, every question with its
+/// criteria and choices, so a policy with categories is sized with its second question.
+#[must_use]
+pub fn overhead_bytes(policy: &DecisionPolicy, strategy: Strategy, instructions: &str) -> usize {
+	if strategy == Strategy::StructuredOutput {
+		return instructions.len();
+	}
+	let questions = decision_questions(policy, strategy, instructions.to_owned());
+	serde_json::to_vec(&questions).map_or(instructions.len(), |json| json.len().max(instructions.len()))
+}
 
 /// The questions a decision check asks: `matches`, whether the message matches the policy (for System One with the
 /// policy's examples as its `true` and `false` criteria), and with categories `category`, which of them (or `none`)

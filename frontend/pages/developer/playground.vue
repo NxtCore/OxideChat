@@ -10,6 +10,13 @@
 			<ShadSkeleton class="h-[480px] rounded-lg max-xl:hidden" />
 		</div>
 
+		<div v-else-if="developer.error" class="flex flex-col items-center gap-3 rounded-lg border border-border bg-card py-12 text-center" data-testid="playground-load-error">
+			<AlertTriangle class="h-8 w-8 text-destructive" />
+			<p class="font-medium text-foreground">{{ store.getTranslation('developer.errors.load') }}</p>
+			<p class="max-w-md text-sm text-muted-foreground">{{ developer.error }}</p>
+			<ShadButton variant="outline" @click="developer.load().catch(() => {})">{{ store.getTranslation('common.refresh') }}</ShadButton>
+		</div>
+
 		<div v-else-if="!usableKeys.length" class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-card py-12 text-center">
 			<KeyRound class="h-8 w-8 text-muted-foreground opacity-60" />
 			<p class="font-medium text-foreground">{{ store.getTranslation('developer.playground.no_keys') }}</p>
@@ -173,7 +180,7 @@
 </template>
 
 <script setup lang="ts">
-import {Check, Copy, Eraser, KeyRound, Loader2, RotateCcw, Send as SendIcon, Square} from 'lucide-vue-next';
+import {AlertTriangle, Check, Copy, Eraser, KeyRound, Loader2, RotateCcw, Send as SendIcon, Square} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';
 import ReasoningBlock from '@/components/chat/ReasoningBlock.vue';

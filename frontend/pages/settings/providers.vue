@@ -501,7 +501,9 @@ const displayProviders = computed(() => {
 			template: provider_template || {
 				name: conf.name,
 						isPreConfigured: false,
-				icon: iconsStore.getProviderIcon(conf.name),
+				get icon() {
+					return iconsStore.getProviderIcon(conf.name);
+				},
 			},
 		});
 	}
@@ -661,7 +663,9 @@ const providers: ProviderConfig[] = [
 		kind: 'OPENROUTER',
 		name: 'OpenRouter',
 		description: store.getTranslation('settings.providers.openrouter_description'),
-		icon: iconsStore.getProviderIcon('openrouter'),
+		get icon() {
+			return iconsStore.getProviderIcon('openrouter');
+		},
 		defaultBaseUrl: 'https://openrouter.ai/api',
 		isPreConfigured: true,
 		keyFormat: 'sk-or-v1-',
@@ -671,7 +675,9 @@ const providers: ProviderConfig[] = [
 		kind: 'CORTECS',
 		name: 'Cortecs',
 		description: store.getTranslation('settings.providers.cortecs_description'),
-		icon: iconsStore.getProviderIcon('cortecs'),
+		get icon() {
+			return iconsStore.getProviderIcon('cortecs');
+		},
 		defaultBaseUrl: 'https://api.cortecs.ai',
 		isPreConfigured: true,
 		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
@@ -681,7 +687,9 @@ const providers: ProviderConfig[] = [
 		kind: 'OPENAI',
 		name: 'OpenAI',
 		description: store.getTranslation('settings.providers.openai_description'),
-		icon: iconsStore.getProviderIcon('openai'),
+		get icon() {
+			return iconsStore.getProviderIcon('openai');
+		},
 		defaultBaseUrl: 'https://api.openai.com',
 		isPreConfigured: true,
 		keyFormat: 'sk-proj-',
@@ -691,7 +699,9 @@ const providers: ProviderConfig[] = [
 		kind: 'ANTHROPIC',
 		name: 'Anthropic',
 		description: store.getTranslation('settings.providers.anthropic_description'),
-		icon: iconsStore.getProviderIcon('anthropic'),
+		get icon() {
+			return iconsStore.getProviderIcon('anthropic');
+		},
 		defaultBaseUrl: 'https://api.anthropic.com',
 		isPreConfigured: true,
 		keyFormat: 'sk-ant-',
@@ -700,7 +710,9 @@ const providers: ProviderConfig[] = [
 		kind: 'GOOGLE',
 		name: 'Google',
 		description: store.getTranslation('settings.providers.google_description'),
-		icon: iconsStore.getProviderIcon('google'),
+		get icon() {
+			return iconsStore.getProviderIcon('google');
+		},
 		defaultBaseUrl: 'https://generativelanguage.googleapis.com',
 		isPreConfigured: true,
 		keyFormat: 'AIza',
@@ -709,7 +721,9 @@ const providers: ProviderConfig[] = [
 		kind: 'MISTRAL',
 		name: 'Mistral',
 		description: store.getTranslation('settings.providers.mistral_description'),
-		icon: iconsStore.getProviderIcon('mistral'),
+		get icon() {
+			return iconsStore.getProviderIcon('mistral');
+		},
 		defaultBaseUrl: 'https://api.mistral.ai',
 		isPreConfigured: true,
 		defaultProtocols: ['chat'],

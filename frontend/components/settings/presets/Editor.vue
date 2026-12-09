@@ -188,7 +188,7 @@ const form = reactive({
 	arena: {stream_responses: true, show_reasoning: false},
 });
 
-const {data: storedAssignment, targets: stagedAssignment, load: loadAssignment, stage: stageAssignment, part: assignmentPart} = useAssignments();
+const {data: storedAssignment, targets: stagedAssignment, load: loadAssignment, stage: stageAssignment, part: assignmentPart} = useAssignments({first: () => stagedAssignment.value.every(target => target.owner)});
 const newAssignment = ref<AssignmentTarget[]>([]);
 const scopeTarget = computed<AssignmentTarget[]>(() => {
 	const current = preset.value;

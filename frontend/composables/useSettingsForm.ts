@@ -17,6 +17,8 @@ export interface SettingsFormPart {
 	isDirty: () => boolean;
 	save: () => Promise<void>;
 	reset: () => void;
+	/** True when this part must be saved before the form, because the form's own save is only valid afterwards. */
+	first?: () => boolean;
 }
 
 export const SETTINGS_FORM_KEY: InjectionKey<{register: (part: SettingsFormPart) => void; confirmDiscard: () => Promise<boolean>}> = Symbol('settingsForm');
@@ -61,13 +63,14 @@ export function useSettingsForm<T>(options: SettingsFormOptions<T>) {
 		}
 		saving.value = true;
 		try {
+			const dirty = parts.filter(part => part.isDirty());
+			const early = dirty.filter(part => part.first?.());
+			for (const part of early) await part.save();
 			if (ownDirty.value) {
 				await options.save();
 				markSaved();
 			}
-			for (const part of [...parts]) {
-				if (part.isDirty()) await part.save();
-			}
+			for (const part of dirty.filter(part => !early.includes(part))) await part.save();
 			store.toast(store.getTranslation(options.savedKey), {type: 'success'});
 			return true;
 		} catch (e: any) {

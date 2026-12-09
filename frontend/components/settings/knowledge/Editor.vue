@@ -91,7 +91,7 @@
 
 			<SettingsKnowledgeSourceForm v-if="!isManaged && canView && opened.includes('source')" v-show="currentTab === 'source'" v-model="form.view" :readonly="!canAdminManage" />
 
-			<SettingsKnowledgeSharing v-if="!isNew && canShareTab && opened.includes('sharing')" v-show="currentTab === 'sharing'" :id="id" :per-record="!!base?.view?.access" :managed="isManaged" />
+			<SettingsKnowledgeSharing v-if="!isNew && canShareTab && opened.includes('sharing')" v-show="currentTab === 'sharing'" :id="id" :per-record="!!form.view.access" :managed="isManaged" />
 
 			<SettingsKnowledgeAccessLabels v-if="!isNew && !isManaged && canView && opened.includes('access')" v-show="currentTab === 'access'" :id="id" :can-manage="canAdminManage" />
 
