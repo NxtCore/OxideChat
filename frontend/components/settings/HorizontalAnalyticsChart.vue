@@ -92,6 +92,8 @@ type HoveredRow = ChartRow & {
 	y: number;
 };
 
+import {useElementSize} from '@vueuse/core';
+
 const props = defineProps<{
 	rows: ChartInputRow[];
 	valueLabel: string;
@@ -102,40 +104,33 @@ const props = defineProps<{
 const chartRef = ref<HTMLElement | null>(null);
 const hoveredRow = ref<HoveredRow | null>(null);
 
-const chartWidth = 1000;
+const {width: measuredWidth} = useElementSize(chartRef);
+const chartWidth = computed(() => Math.round(measuredWidth.value) || 1000);
 const rowHeight = 28;
 const rowGap = 12;
-const chartPadding = {
+const chartPadding = computed(() => ({
 	top: 10,
-	right: 24,
+	right: 32,
 	bottom: 34,
-	left: 170,
-};
+	left: Math.min(170, Math.round(chartWidth.value * 0.3)),
+}));
 
 const color = computed(() => props.color ?? 'var(--primary)');
-const chartHeight = computed(() => chartPadding.top + chartPadding.bottom + props.rows.length * rowHeight + Math.max(0, props.rows.length - 1) * rowGap);
-const plotWidth = computed(() => chartWidth - chartPadding.left - chartPadding.right);
-const maxValue = computed(() => Math.max(1, ...props.rows.map(row => row.value)));
+const chartHeight = computed(() => chartPadding.value.top + chartPadding.value.bottom + props.rows.length * rowHeight + Math.max(0, props.rows.length - 1) * rowGap);
+const plotWidth = computed(() => chartWidth.value - chartPadding.value.left - chartPadding.value.right);
+const xTickValues = computed(() => niceTicks(Math.max(0, ...props.rows.map(row => row.value))));
+const maxValue = computed(() => xTickValues.value[xTickValues.value.length - 1] ?? 1);
 
 const chartRows = computed<ChartRow[]>(() =>
 	props.rows.map((row, index) => ({
 		...row,
-		y: chartPadding.top + index * (rowHeight + rowGap),
+		y: chartPadding.value.top + index * (rowHeight + rowGap),
 		width: Math.max(2, (row.value / maxValue.value) * plotWidth.value),
 		height: rowHeight,
 	})),
 );
 
-const xTicks = computed(() => {
-	const ticks = 3;
-	return Array.from({length: ticks + 1}, (_, index) => {
-		const value = (maxValue.value / ticks) * index;
-		return {
-			value,
-			x: chartPadding.left + (value / maxValue.value) * plotWidth.value,
-		};
-	});
-});
+const xTicks = computed(() => xTickValues.value.map(value => ({value, x: chartPadding.value.left + (value / maxValue.value) * plotWidth.value})));
 
 function setHoveredRow(event: MouseEvent | FocusEvent, row: ChartRow) {
 	if (!(event instanceof MouseEvent) || !chartRef.value) {
@@ -150,7 +145,8 @@ function setHoveredRow(event: MouseEvent | FocusEvent, row: ChartRow) {
 }
 
 function trimLabel(label: string): string {
-	return label.length > 22 ? `${label.slice(0, 20)}...` : label;
+	const max = Math.max(6, Math.floor((chartPadding.value.left - 12) / 7));
+	return label.length > max ? `${label.slice(0, max - 2)}...` : label;
 }
 
 function formatValue(value: number): string {

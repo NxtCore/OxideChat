@@ -99,6 +99,7 @@
 
 			<SettingsKnowledgeConnectionsCard :setup="setup" :can-edit="canEdit" @changed="apply" />
 		</template>
+		<SettingsDetailSkeleton v-else-if="loading" :cards="3" :rows="3" />
 	</SettingsPage>
 </template>
 
@@ -118,6 +119,7 @@ const OCR_MODES = ['off', 'fallback', 'always'] as const;
 const store = useMainStore();
 const canEdit = computed(() => store.hasPermission(ADMIN_RAG_EDIT));
 const setup = ref<RagSetupResponse | null>(null);
+const loading = ref(true);
 
 const form = reactive({
 	reranker: {model_id: null as string | null, top_n: 6, min_score: null as number | null},
@@ -225,6 +227,8 @@ onMounted(async () => {
 		apply(await ragSetup());
 	} catch (error: any) {
 		store.toast(store.getTranslation('settings.knowledge_setup.load_error'), {type: 'error', description: ragErrorMessage(error, '')});
+	} finally {
+		loading.value = false;
 	}
 });
 </script>

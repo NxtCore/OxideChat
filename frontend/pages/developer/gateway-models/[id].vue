@@ -1,5 +1,5 @@
 <template>
-	<SettingsPage :title="isNew ? t('new_title') : form.name || t('title')" :description="t('editor_description')" :form="settingsForm">
+	<SettingsPage class="!p-0" :title="isNew ? t('new_title') : form.name || t('title')" :description="t('editor_description')" :form="settingsForm">
 		<template #leading>
 			<ShadButton
 				variant="ghost"

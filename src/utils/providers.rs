@@ -35,6 +35,7 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 			reported_cost: None,
 			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: provider.paths.0.clone(),
+			chat_protocol: provider.chat_protocol.map(crate::types::providers::Protocol::to_omni),
 		},
 		enabled: true,
 		catalog_provider_slug: provider.kind.catalog_slug(),

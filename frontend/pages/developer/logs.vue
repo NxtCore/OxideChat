@@ -18,7 +18,7 @@
 		</div>
 
 		<div class="space-y-3 rounded-lg border border-border bg-card p-4">
-			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8">
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 				<div v-if="developer.managedTeams.length" class="space-y-1.5">
 					<ShadLabel>{{ store.getTranslation('developer.logs.scope') }}</ShadLabel>
 					<ShadSelect v-model="scopeFilter" @update:model-value="changeScope">
@@ -243,7 +243,7 @@ const toFilter = ref('');
 const logs = ref<DeveloperRequestLog[]>([]);
 const hasMore = ref(false);
 const page = ref(1);
-const loading = ref(false);
+const loading = ref(true);
 const error = ref(false);
 const exporting = ref(false);
 const retentionDays = ref('30');

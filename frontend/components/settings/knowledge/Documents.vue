@@ -23,9 +23,7 @@
 			<ShadButton variant="outline" size="sm" class="mt-3" :disabled="uploading" data-testid="knowledge-documents-browse" @click.stop="fileInput?.click()">{{ t('browse') }}</ShadButton>
 		</div>
 
-		<div v-if="loading" class="flex items-center justify-center py-8 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="loading" :icon="false" :rows="3" />
 
 		<p v-else-if="documents.length === 0" class="py-6 text-center text-sm text-muted-foreground" data-testid="knowledge-documents-empty">{{ t('empty') }}</p>
 
@@ -139,8 +137,8 @@
 					<ShadDialogTitle>{{ textDoc?.filename }}</ShadDialogTitle>
 					<ShadDialogDescription>{{ t('text_description') }}</ShadDialogDescription>
 				</ShadDialogHeader>
-				<div v-if="textLoading" class="flex items-center justify-center py-8 text-muted-foreground">
-					<Loader2 class="h-5 w-5 animate-spin" />
+				<div v-if="textLoading" class="space-y-2 rounded-lg border border-border p-3">
+					<ShadSkeleton v-for="n in 6" :key="n" class="h-3" :class="n === 6 ? 'w-1/2' : 'w-full'" />
 				</div>
 				<pre
 					v-else-if="documentText"

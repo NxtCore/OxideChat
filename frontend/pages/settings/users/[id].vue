@@ -22,9 +22,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsDetailSkeleton v-if="loading" tabs />
 
 		<div v-else-if="!overview" class="flex items-center justify-center py-12 text-muted-foreground">
 			<p data-testid="user-not-found">{{ t('not_found') }}</p>

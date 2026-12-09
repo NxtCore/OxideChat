@@ -10,7 +10,16 @@
 
 			<div class="grid w-full grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)] lg:gap-8">
 				<aside class="w-full shrink-0 lg:w-64 lg:overflow-y-auto lg:pr-2">
-					<nav class="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:block lg:space-y-1 lg:overflow-visible lg:px-0 lg:pb-0">
+					<ShadSelect :model-value="activeTab" @update:model-value="navigate">
+						<ShadSelectTrigger class="w-full lg:hidden" data-testid="developer-nav-mobile">
+							<ShadSelectValue />
+						</ShadSelectTrigger>
+						<ShadSelectContent>
+							<ShadSelectItem v-for="tab in tabs" :key="tab.id" :value="tab.id">{{ store.getTranslation(tab.label) }}</ShadSelectItem>
+							<ShadSelectItem v-if="store.hasPermission(ADMIN_DEVELOPER_VIEW)" value="gateway-admin">{{ store.getTranslation('developer.nav.gateway_admin') }}</ShadSelectItem>
+						</ShadSelectContent>
+					</ShadSelect>
+					<nav class="hidden lg:block lg:space-y-1">
 						<NuxtLink
 							v-for="tab in tabs"
 							:key="tab.id"
@@ -66,6 +75,10 @@ const TABS = [
 const tabs = computed(() => (store.hasPermission(ADMIN_DEVELOPER_VIEW) ? [...TABS, {id: 'gateway-models', label: 'developer.nav.gateway_models', icon: Network}] : TABS));
 
 const activeTab = computed(() => route.path.match(/\/developer\/([^/]+)/)?.[1] ?? 'keys');
+
+function navigate(tab: unknown) {
+	router.push(tab === 'gateway-admin' ? '/settings/gateway-admin' : `/developer/${tab}`);
+}
 
 function goBack() {
 	const returnPath = store.settingsReturnPath;

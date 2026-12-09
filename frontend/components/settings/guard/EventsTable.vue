@@ -1,20 +1,20 @@
 <template>
 	<div class="space-y-4" data-testid="guard-events">
 		<div class="flex flex-wrap items-end gap-3">
-			<div v-if="canViewRules" class="w-56 space-y-1.5">
+			<div v-if="canViewRules" class="w-full space-y-1.5 sm:w-56">
 				<ShadLabel>{{ t('filter_rule') }}</ShadLabel>
 				<ShadSelect v-model="filters.rule_id">
-					<ShadSelectTrigger data-testid="guard-events-rule"><ShadSelectValue /></ShadSelectTrigger>
+					<ShadSelectTrigger class="w-full" data-testid="guard-events-rule"><ShadSelectValue /></ShadSelectTrigger>
 					<ShadSelectContent>
 						<ShadSelectItem value="any">{{ t('any') }}</ShadSelectItem>
 						<ShadSelectItem v-for="rule in guardStore.rules" :key="rule.id" :value="rule.id">{{ rule.name }}</ShadSelectItem>
 					</ShadSelectContent>
 				</ShadSelect>
 			</div>
-			<div class="w-44 space-y-1.5">
+			<div class="w-full space-y-1.5 sm:w-44">
 				<ShadLabel>{{ t('filter_result') }}</ShadLabel>
 				<ShadSelect v-model="filters.matched">
-					<ShadSelectTrigger data-testid="guard-events-matched"><ShadSelectValue /></ShadSelectTrigger>
+					<ShadSelectTrigger class="w-full" data-testid="guard-events-matched"><ShadSelectValue /></ShadSelectTrigger>
 					<ShadSelectContent>
 						<ShadSelectItem value="any">{{ t('any') }}</ShadSelectItem>
 						<ShadSelectItem value="true">{{ t('matched') }}</ShadSelectItem>
@@ -22,10 +22,10 @@
 					</ShadSelectContent>
 				</ShadSelect>
 			</div>
-			<div class="w-44 space-y-1.5">
+			<div class="w-full space-y-1.5 sm:w-44">
 				<ShadLabel>{{ t('filter_mode') }}</ShadLabel>
 				<ShadSelect v-model="filters.mode">
-					<ShadSelectTrigger data-testid="guard-events-mode"><ShadSelectValue /></ShadSelectTrigger>
+					<ShadSelectTrigger class="w-full" data-testid="guard-events-mode"><ShadSelectValue /></ShadSelectTrigger>
 					<ShadSelectContent>
 						<ShadSelectItem value="any">{{ t('any') }}</ShadSelectItem>
 						<ShadSelectItem v-for="mode in ['enforce', 'monitor']" :key="mode" :value="mode">{{ store.getTranslation(`guard.settings.mode.${mode}`) }}</ShadSelectItem>
@@ -37,22 +37,25 @@
 			</ShadButton>
 		</div>
 
-		<div class="flex flex-wrap items-end justify-between gap-3">
-			<p class="text-xs text-muted-foreground">{{ t('privacy_note') }}</p>
-			<form v-if="settings && !ruleId" class="flex items-end gap-2" data-testid="guard-retention" @submit.prevent="saveRetention">
-				<div class="space-y-1.5">
-					<ShadLabel for="guard-retention-days">{{ t('retention') }}</ShadLabel>
-					<div class="flex items-center gap-2">
-						<ShadInput id="guard-retention-days" v-model.number="retentionDays" type="number" min="7" max="3650" class="w-24" :disabled="!canEdit" data-testid="guard-retention-days" />
-						<span class="text-sm text-muted-foreground">{{ t('retention_days') }}</span>
-					</div>
-				</div>
+		<form v-if="settings && !ruleId" class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-4 py-3" data-testid="guard-retention" @submit.prevent="saveRetention">
+			<div class="min-w-0 flex-1 basis-60">
+				<ShadLabel for="guard-retention-days">{{ t('retention') }}</ShadLabel>
+				<p class="mt-0.5 text-xs text-muted-foreground">{{ t('retention_hint') }}</p>
+			</div>
+			<div class="flex items-center gap-2">
+				<ShadInput id="guard-retention-days" v-model.number="retentionDays" type="number" min="7" max="3650" class="w-24" :disabled="!canEdit" data-testid="guard-retention-days" />
+				<span class="text-sm text-muted-foreground">{{ t('retention_days') }}</span>
 				<ShadButton v-if="canEdit" type="submit" variant="outline" :disabled="savingRetention || retentionDays === settings.retention_days" data-testid="guard-retention-save">{{ t('retention_save') }}</ShadButton>
-			</form>
-		</div>
-		<p v-if="settings && !ruleId" class="-mt-2 text-xs text-muted-foreground">{{ t('retention_hint') }}</p>
+			</div>
+		</form>
 
-		<div v-if="events.length === 0 && !loading" class="rounded-xl border border-dashed border-border px-6 py-12 text-center text-sm text-muted-foreground" data-testid="guard-events-empty">
+		<p class="text-xs text-muted-foreground">{{ t('privacy_note') }}</p>
+
+		<div v-if="loading && events.length === 0" class="space-y-2" data-testid="guard-events-loading">
+			<ShadSkeleton v-for="n in 5" :key="n" class="h-12 w-full" />
+		</div>
+
+		<div v-else-if="events.length === 0" class="rounded-xl border border-dashed border-border px-6 py-12 text-center text-sm text-muted-foreground" data-testid="guard-events-empty">
 			{{ t('empty') }}
 		</div>
 

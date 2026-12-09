@@ -10,7 +10,7 @@
 				:key="index"
 				v-model="form.starters[index]"
 				:data-testid="`preset-starter-${index}`"
-				:placeholder="t('starter_placeholder')"
+				:placeholder="index === 0 ? t('starter_placeholder') : ''"
 				maxlength="300"
 			/>
 		</div>

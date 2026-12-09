@@ -1,5 +1,5 @@
 <template>
-	<SettingsPage :title="store.getTranslation('settings.tools.title')" :description="store.getTranslation('settings.tools.description')">
+	<SettingsPage :title="store.getTranslation('settings.tools.title')" :description="store.getTranslation('settings.tools.page_description')">
 		<template #actions>
 			<ShadButton variant="outline" size="sm" class="gap-2" @click="mcpManagerOpen = true">
 				<Server class="h-4 w-4" />
@@ -14,9 +14,7 @@
 		<McpManagerDialog v-model:open="mcpManagerOpen" :admin="true" @changed="loadTools" />
 		<McpServerEditDialog v-model:open="mcpServerEditOpen" :server="editingMcpServer" :admin="true" @changed="loadTools" />
 
-		<div v-if="loading" class="flex items-center justify-center py-12">
-			<Loader2 class="h-6 w-6 animate-spin text-muted-foreground" />
-		</div>
+		<SettingsListSkeleton v-if="loading" :rows="5" />
 
 		<div v-else class="space-y-4">
 			<SettingsToolsMcpGroups v-if="mcpServerGroups.length > 0" :groups="mcpServerGroups" @edit="openMcpServerEdit" @toggle="toggleTool" />
@@ -38,13 +36,13 @@
 					class="rounded-lg border p-4 transition-all"
 					:class="tool.is_template ? 'border-dashed border-primary/30 bg-primary/5 hover:border-primary/50' : 'border-border bg-card hover:border-border/80'"
 				>
-					<div class="flex items-center justify-between gap-4">
+					<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
 						<div class="flex items-center gap-4 min-w-0">
 							<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg" :class="tool.is_template ? 'bg-primary/20' : 'bg-primary/10'">
 								<component :is="getToolIcon(tool.source_kind)" class="h-5 w-5 text-primary" />
 							</div>
 							<div class="min-w-0">
-								<div class="flex items-center gap-2">
+								<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 									<h3 class="font-medium text-foreground">{{ tool.display_name || tool.name }}</h3>
 									<span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" :class="getSourceBadgeClass(tool.source_kind)">
 										{{ tool.source_kind }}
@@ -62,7 +60,7 @@
 								<p class="text-sm text-muted-foreground truncate">{{ tool.description || store.getTranslation('settings.tools.no_description') }}</p>
 							</div>
 						</div>
-						<div class="shrink-0 flex items-center gap-2">
+						<div class="shrink-0 flex items-center gap-2 pl-14 sm:pl-0">
 							<template v-if="tool.is_template">
 								<ShadButton variant="default" size="sm" class="gap-2" @click="configureTemplate(tool)">
 									<Plus class="h-4 w-4" />
@@ -97,7 +95,7 @@
 </template>
 
 <script setup lang="ts">
-import {Plus, Settings2, Loader2, Wrench, Globe, Code, Server, Sparkles, Key, Play, Library} from 'lucide-vue-next';
+import {Plus, Settings2, Wrench, Globe, Code, Server, Sparkles, Key, Play, Library} from 'lucide-vue-next';
 import ToolTestDialog from '@/components/settings/ToolTestDialog.vue';
 import McpManagerDialog from '@/components/mcp/McpManagerDialog.vue';
 import McpServerEditDialog from '@/components/mcp/McpServerEditDialog.vue';

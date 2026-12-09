@@ -1,6 +1,6 @@
 <template>
-	<div v-if="!guardStore.loaded" class="flex items-center justify-center py-12 text-muted-foreground">
-		<Loader2 class="h-6 w-6 animate-spin" />
+	<div v-if="!guardStore.loaded" class="space-y-3" data-testid="guard-rules-loading">
+		<ShadSkeleton v-for="n in 3" :key="n" class="h-28 w-full rounded-xl" />
 	</div>
 
 	<div v-else-if="guardStore.rules.length === 0" class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center" data-testid="guard-rules-empty">
@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import {Loader2, Plus, ShieldAlert} from 'lucide-vue-next';
+import {Plus, ShieldAlert} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useGuardStore} from '~/stores/guardStore';
 import {ADMIN_GUARD_EDIT} from '~/types/generated/permissions';
@@ -103,7 +103,7 @@ function sentence(rule: GuardRuleListItem) {
 	const args: Record<string, string> = {
 		policy: guardPolicySummary(rule),
 		targets: targetsText(rule),
-		sources: rule.applies_to.map(source => t(`source.${source}`)).join(t('sentence.and')),
+		sources: rule.applies_to.map(source => t(`sentence.source.${source}`)).join(t('sentence.and')),
 	};
 	return template.split(/(\{\w+\})/).filter(Boolean).map(part => {
 		const key = part.match(/^\{(\w+)\}$/)?.[1];

@@ -5,8 +5,8 @@
 			<p class="max-w-prose text-sm text-muted-foreground">{{ t('description') }}</p>
 		</div>
 
-		<div v-if="!data" class="flex items-center justify-center py-8 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
+		<div v-if="!data" class="space-y-3">
+			<ShadSkeleton v-for="n in 3" :key="n" class="h-10 w-full" />
 		</div>
 
 		<div v-else class="space-y-5">
@@ -78,7 +78,6 @@
 </template>
 
 <script setup lang="ts">
-import {Loader2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {ModelAccessResponse} from '~/types/generated/ModelAccessResponse';
 import type {ModelTargets} from '~/types/generated/ModelTargets';

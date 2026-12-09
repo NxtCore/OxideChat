@@ -1,7 +1,7 @@
 <template>
 	<div class="space-y-4">
-		<div class="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-5">
-			<div class="space-y-1.5">
+		<div class="grid grid-cols-1 gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-6">
+			<div class="space-y-1.5 sm:col-span-2">
 				<ShadLabel>{{ store.getTranslation('developer.admin.keys.search') }}</ShadLabel>
 				<ShadInput v-model="search" :placeholder="store.getTranslation('developer.admin.keys.search_placeholder')" @keyup.enter="reload" />
 			</div>
@@ -33,7 +33,7 @@
 				<ShadLabel>{{ store.getTranslation('developer.admin.keys.last_used_before') }}</ShadLabel>
 				<ShadInput v-model="lastUsedBefore" type="date" @change="reload" />
 			</div>
-			<div class="flex items-center gap-2 sm:col-span-2 lg:col-span-5">
+			<div class="flex items-center gap-2 sm:col-span-2 lg:col-span-6">
 				<ShadSwitch :model-value="neverUsed" @update:model-value="setNeverUsed" />
 				<ShadLabel>{{ store.getTranslation('developer.admin.keys.never_used') }}</ShadLabel>
 				<ShadButton variant="outline" size="sm" class="ml-auto" @click="reload">

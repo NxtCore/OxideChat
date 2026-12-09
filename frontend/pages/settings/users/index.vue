@@ -7,8 +7,8 @@
 			</ShadButton>
 		</template>
 
-		<div class="flex flex-row gap-2 mb-4">
-			<ShadInput v-model="searchRaw" type="text" :placeholder="store.getTranslation('settings.admin_users.search_placeholder')" class="flex-1" />
+		<div class="flex flex-wrap gap-2 mb-4">
+			<ShadInput v-model="searchRaw" type="text" :placeholder="store.getTranslation('settings.admin_users.search_placeholder')" class="min-w-full flex-1 sm:min-w-0" />
 			<ShadSelect v-model="roleFilter" clearable>
 				<ShadSelectTrigger class="w-36">
 					<ShadSelectValue :placeholder="store.getTranslation('settings.admin_users.filter_role')" />
@@ -27,9 +27,7 @@
 			</ShadSelect>
 		</div>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="loading" :icon="false" :rows="5" />
 
 		<div v-else-if="users.length === 0" class="flex items-center justify-center py-12 text-muted-foreground">
 			<div class="text-center">
@@ -68,11 +66,11 @@
 							{{ team.name }}
 						</span>
 					</div>
-					<div class="flex items-center gap-3 mt-0.5 text-sm text-muted-foreground">
-						<span>{{ user.email }}</span>
-						<span class="text-border">·</span>
+					<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-sm text-muted-foreground">
+						<span class="min-w-0 truncate">{{ user.email }}</span>
+						<span class="hidden text-border sm:inline">·</span>
 						<span>{{ user.auth_method }}</span>
-						<span class="text-border">·</span>
+						<span class="hidden text-border sm:inline">·</span>
 						<span>{{ formatDate(user.created_at) }}</span>
 					</div>
 				</NuxtLink>

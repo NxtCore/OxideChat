@@ -54,12 +54,12 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		ErrorCode::InternalError
 	})?;
 	let base_url = req.base_url.trim_end_matches('/').to_string();
-	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid()) || !valid_paths(&req.paths) {
+	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid()) || !valid_paths(&req.paths) || req.chat_protocol.is_some_and(|protocol| !protocol.is_chat()) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
 	let protocols = Protocol::normalized(req.protocols);
-	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols, &req.paths)
+	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols, &req.paths, req.chat_protocol)
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	if req.reported_cost.is_some() {
@@ -80,6 +80,9 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 /// Update an existing provider
 pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>, Json(req): Json<UpdateProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
+	if req.chat_protocol.flatten().is_some_and(|protocol| !protocol.is_chat()) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 
 	let base_url = req.base_url.as_deref().map(|url| url.trim_end_matches('/').to_string());
 	let api_key = Provider::checked_api_key(&state.db, &id, base_url.as_deref(), &req).await?;
@@ -94,6 +97,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		req.is_enabled,
 		req.protocols.clone().map(Protocol::normalized).as_deref(),
 		req.paths.as_ref(),
+		req.chat_protocol,
 	)
 	.await?
 	.ok_or(ErrorCode::NotFound)?;
@@ -152,6 +156,7 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 			reported_cost: None,
 			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: provider.paths.0.clone(),
+			chat_protocol: provider.chat_protocol.map(Protocol::to_omni),
 		},
 		enabled: true,
 		catalog_provider_slug: provider.kind.catalog_slug(),
@@ -171,7 +176,7 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 /// Test a provider with inline configuration (doesn't require existing provider)
 pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<TestProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
-	if !valid_paths(&req.paths) {
+	if !valid_paths(&req.paths) || req.chat_protocol.is_some_and(|protocol| !protocol.is_chat()) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
@@ -191,6 +196,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 			reported_cost: None,
 			protocols: req.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: req.paths,
+			chat_protocol: req.chat_protocol.map(Protocol::to_omni),
 		},
 		enabled: true,
 		catalog_provider_slug: req.kind.catalog_slug(),

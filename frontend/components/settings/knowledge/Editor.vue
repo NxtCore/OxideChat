@@ -12,9 +12,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsDetailSkeleton v-if="loading" tabs />
 
 		<p v-else-if="notFound" class="py-12 text-center text-muted-foreground">{{ t('not_found') }}</p>
 
@@ -118,7 +116,7 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowLeft, Loader2, Trash2} from 'lucide-vue-next';
+import {ArrowLeft, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ADMIN_RAG_EDIT, ADMIN_RAG_VIEW} from '~/types/generated/permissions';
 import type {ExternalView} from '~/types/generated/ExternalView';

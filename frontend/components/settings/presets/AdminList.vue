@@ -26,9 +26,7 @@
 			</ShadSelect>
 		</div>
 	
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="loading" divided />
 		<div v-else-if="filtered.length === 0" class="py-12 text-center text-sm text-muted-foreground">{{ t('empty') }}</div>
 		<div v-else class="divide-y divide-border rounded-lg border border-border bg-card">
 			<div v-for="preset in filtered" :key="preset.id" class="flex items-center gap-4 px-4 py-3" data-testid="admin-preset-row" :data-preset-key="preset.key">
@@ -93,7 +91,7 @@
 </template>
 
 <script setup lang="ts">
-import {Loader2, MoreHorizontal, Pencil, Search, TextCursorInput, Wand2} from 'lucide-vue-next';
+import {MoreHorizontal, Pencil, Search, TextCursorInput, Wand2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ADMIN_PRESETS_EDIT} from '~/types/generated/permissions';
 import type {AdminPresetResponse, AdminUpdatePresetRequest, PresetScope, PresetTeam} from '~/types/presets';

@@ -28,8 +28,7 @@
 								<div
 									v-if="item.template?.icon && item.template.icon.type === 'svg'"
 									v-html="sanitizeSvg(item.template.icon.icon)"
-									class="h-4 w-4 [&>svg]:h-full [&>svg]:w-full"
-									:style="{color: item.template.brandColor}"
+									class="h-4 w-4 text-foreground [&>svg]:h-full [&>svg]:w-full"
 								></div>
 								<img v-else-if="item.template?.icon?.type === 'png'" :src="item.template.icon.icon" :alt="item.name" class="h-4 w-4" />
 								<BrainCircuit v-else class="h-4 w-4 text-primary" />
@@ -69,35 +68,38 @@
 
 					<div class="mt-4 flex items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted-foreground">
 						<span class="shrink-0">{{ updatedLabel(item.billing.last_synced_at) }}</span>
+						<span class="truncate text-right">{{ store.getTranslation('settings.providers.billing.local_spent', {amount: formatCurrency(item.billing.local.spent_amount, item.billing.local.currency)}) }}</span>
 					</div>
 				</div>
 			</div>
 		</section>
 
-		<div class="space-y-3">
+		<div v-if="!providersLoaded" class="space-y-3">
+			<ShadSkeleton v-for="index in 6" :key="index" class="h-[74px] rounded-lg" />
+		</div>
+		<div v-else class="space-y-3">
 			<div
 				v-for="item in displayProviders"
 				:key="item.id || item.kind + item.name"
 				:data-testid="`provider-card-${item.kind}`"
 				class="rounded-lg border border-border bg-card p-4 transition-all hover:border-border/80"
 			>
-				<div class="flex items-center justify-between gap-4">
-					<div class="flex items-center gap-4 min-w-0">
+				<div class="flex items-center justify-between gap-3">
+					<div class="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
 						<div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
 							<div
 								v-if="item.template?.icon && item.template.icon.type === 'svg'"
 								v-html="sanitizeSvg(item.template.icon.icon)"
-								class="h-5 w-5 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full [&>svg]:display-block"
-								:style="{color: item.template.brandColor}"
+								class="flex h-5 w-5 items-center justify-center text-foreground [&>svg]:h-full [&>svg]:w-full"
 							></div>
 							<div v-else-if="item.template?.icon && item.template.icon.type === 'png'" class="h-5 w-5">
 								<img :src="item.template.icon.icon" :alt="item.name" />
 							</div>
-							<BrainCircuit v-else class="h-5 w-5" :style="{color: '#6366f1'}" />
+							<BrainCircuit v-else class="h-5 w-5 text-primary" />
 						</div>
 						<div class="min-w-0">
-							<div class="flex items-center gap-2">
-								<h3 class="font-medium text-foreground">{{ item.name }}</h3>
+							<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+								<h3 class="truncate font-medium text-foreground">{{ item.name }}</h3>
 								<span v-if="item.isConfigured" class="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
 									{{ store.getTranslation('settings.providers.configured') }}
 								</span>
@@ -125,14 +127,12 @@
 					<ShadDialogTitle class="flex items-center gap-3">
 						<div
 							v-if="selectedProvider"
-							class="flex h-8 w-8 items-center justify-center rounded-lg"
-							:style="{backgroundColor: selectedProvider.brandColor + '15'}"
+							class="flex h-8 w-8 items-center justify-center rounded-lg bg-muted"
 						>
 							<div
 								v-if="selectedProvider.icon?.type === 'svg'"
 								v-html="sanitizeSvg(selectedProvider.icon.icon)"
-								class="h-5 w-5"
-								:style="{color: selectedProvider.brandColor}"
+								class="h-5 w-5 text-foreground [&>svg]:h-full [&>svg]:w-full"
 							></div>
 							<div v-else-if="selectedProvider.icon?.type === 'png'" class="h-5 w-5">
 								<img :src="selectedProvider.icon?.icon" :alt="selectedProvider.name" />
@@ -211,7 +211,7 @@
 												v-for="protocol in group.protocols"
 												:key="protocol"
 												:model-value="servedProtocols.includes(protocol)"
-												:disabled="ownProtocols.includes(protocol) || ownApi.includes(protocol)"
+												:disabled="locked(protocol)"
 												:data-testid="`provider-protocol-${protocol}`"
 												@select.prevent
 												@update:model-value="checked => toggleProtocol(protocol, checked === true)"
@@ -221,6 +221,17 @@
 														{{ store.getTranslation(`developer.protocol.${protocol}`) }}
 														<span v-if="ownProtocols.includes(protocol)" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own') }}</span>
 														<span v-else-if="ownApi.includes(protocol)" class="text-muted-foreground">· {{ store.getTranslation('settings.providers.protocols_own_api') }}</span>
+														<button
+															v-else-if="dynamicOwn && CHAT_PROTOCOLS.includes(protocol) && servedProtocols.includes(protocol)"
+															type="button"
+															class="ml-1 text-xs text-primary hover:underline"
+															:data-testid="`provider-protocol-own-${protocol}`"
+															@pointerdown.stop
+															@pointerup.stop
+															@click.stop.prevent="makeOwn(protocol)"
+														>
+															{{ store.getTranslation('settings.providers.protocols_make_own') }}
+														</button>
 													</span>
 													<span v-if="!ownApi.includes(protocol)" class="truncate font-mono text-xs text-muted-foreground">{{ upstreamUrl(protocol) }}</span>
 												</span>
@@ -409,7 +420,6 @@ interface ProviderConfig {
 	name: string;
 	description: string;
 	icon: any;
-	brandColor: string;
 	defaultBaseUrl?: string;
 	isPreConfigured: boolean;
 	keyFormat?: string;
@@ -426,6 +436,7 @@ const selectedProvider = ref<ProviderConfig | null>(null);
 const saving = ref(false);
 const testing = ref(false);
 const configuredProviders = ref<ConfiguredProvider[]>([]);
+const providersLoaded = ref(false);
 
 // Provider modal catalog tab (OpenRouter only): browse the gateway catalog, including
 // models the configured key cannot run (USER_UNAVAILABLE).
@@ -489,8 +500,7 @@ const displayProviders = computed(() => {
 			isConfigured: true,
 			template: provider_template || {
 				name: conf.name,
-				brandColor: '#fff',
-				isPreConfigured: false,
+						isPreConfigured: false,
 				icon: iconsStore.getProviderIcon(conf.name),
 			},
 		});
@@ -579,6 +589,7 @@ const configForm = reactive({
 	reportedSource: '',
 	reportedScale: '',
 	protocols: [] as Protocol[],
+	chatProtocol: null as Protocol | null,
 	paths: {} as Record<string, string>,
 	existingProvider: null as ConfiguredProvider | null,
 });
@@ -590,12 +601,38 @@ const PROTOCOL_GROUPS = [
 ];
 const ALL_PROTOCOLS = PROTOCOL_GROUPS.flatMap(group => group.protocols);
 const ownProtocol = computed(() => (selectedProviderKind.value ? KIND_CHAT_PROTOCOL[selectedProviderKind.value] : undefined));
-const ownProtocols = computed(() => (selectedProviderKind.value ? (KIND_OWN_PROTOCOLS[selectedProviderKind.value] ?? []) : []));
+const mainProtocol = computed(() => configForm.chatProtocol ?? ownProtocol.value ?? null);
+const ownProtocols = computed(() => {
+	const own = selectedProviderKind.value ? (KIND_OWN_PROTOCOLS[selectedProviderKind.value] ?? []) : [];
+	return mainProtocol.value ? [...own.filter(protocol => !CHAT_PROTOCOLS.includes(protocol)), mainProtocol.value] : own;
+});
+const chatProtocolOverride = () => (configForm.chatProtocol && configForm.chatProtocol !== ownProtocol.value ? configForm.chatProtocol : null);
 const ownApi = computed(() => (selectedProviderKind.value ? (KIND_OWN_API[selectedProviderKind.value] ?? []) : []).filter(protocol => !configForm.protocols.includes(protocol)));
 const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || configForm.protocols.includes(protocol)));
 const servedProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => nativeProtocols.value.includes(protocol) || ownApi.value.includes(protocol)));
 
+const dynamicOwn = computed(() => selectedProviderKind.value === 'OPENAI_COMPAT');
+
+function locked(protocol: Protocol): boolean {
+	if (ownApi.value.includes(protocol)) return true;
+	if (!ownProtocols.value.includes(protocol)) return false;
+	return !dynamicOwn.value || !CHAT_PROTOCOLS.includes(protocol) || !configForm.protocols.some(entry => CHAT_PROTOCOLS.includes(entry));
+}
+
+function makeOwn(protocol: Protocol) {
+	const previous = mainProtocol.value;
+	configForm.chatProtocol = protocol;
+	configForm.protocols = [...configForm.protocols.filter(entry => entry !== protocol && entry !== previous), ...(previous ? [previous] : [])];
+}
+
 function toggleProtocol(protocol: Protocol, checked: boolean) {
+	if (!checked && protocol === mainProtocol.value) {
+		const next = configForm.protocols.find(entry => CHAT_PROTOCOLS.includes(entry));
+		if (!next) return;
+		configForm.chatProtocol = next;
+		configForm.protocols = configForm.protocols.filter(entry => entry !== next);
+		return;
+	}
 	const rest = configForm.protocols.filter(entry => entry !== protocol);
 	configForm.protocols = checked ? [...rest, protocol] : rest;
 }
@@ -625,7 +662,6 @@ const providers: ProviderConfig[] = [
 		name: 'OpenRouter',
 		description: store.getTranslation('settings.providers.openrouter_description'),
 		icon: iconsStore.getProviderIcon('openrouter'),
-		brandColor: '#fff',
 		defaultBaseUrl: 'https://openrouter.ai/api',
 		isPreConfigured: true,
 		keyFormat: 'sk-or-v1-',
@@ -636,7 +672,6 @@ const providers: ProviderConfig[] = [
 		name: 'OpenAI',
 		description: store.getTranslation('settings.providers.openai_description'),
 		icon: iconsStore.getProviderIcon('openai'),
-		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.openai.com',
 		isPreConfigured: true,
 		keyFormat: 'sk-proj-',
@@ -647,7 +682,6 @@ const providers: ProviderConfig[] = [
 		name: 'Anthropic',
 		description: store.getTranslation('settings.providers.anthropic_description'),
 		icon: iconsStore.getProviderIcon('anthropic'),
-		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.anthropic.com',
 		isPreConfigured: true,
 		keyFormat: 'sk-ant-',
@@ -657,7 +691,6 @@ const providers: ProviderConfig[] = [
 		name: 'Google',
 		description: store.getTranslation('settings.providers.google_description'),
 		icon: iconsStore.getProviderIcon('google'),
-		brandColor: '#fff',
 		defaultBaseUrl: 'https://generativelanguage.googleapis.com',
 		isPreConfigured: true,
 		keyFormat: 'AIza',
@@ -667,7 +700,6 @@ const providers: ProviderConfig[] = [
 		name: 'Mistral',
 		description: store.getTranslation('settings.providers.mistral_description'),
 		icon: iconsStore.getProviderIcon('mistral'),
-		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.mistral.ai',
 		isPreConfigured: true,
 		defaultProtocols: ['chat'],
@@ -682,7 +714,6 @@ const providers: ProviderConfig[] = [
 		name: 'Cortecs',
 		description: store.getTranslation('settings.providers.cortecs_description'),
 		icon: iconsStore.getProviderIcon('cortecs'),
-		brandColor: '#fff',
 		defaultBaseUrl: 'https://api.cortecs.ai',
 		isPreConfigured: true,
 		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
@@ -698,6 +729,8 @@ async function loadProviders() {
 		}
 	} catch (e: any) {
 		console.error('Failed to load providers:', e);
+	} finally {
+		providersLoaded.value = true;
 	}
 }
 
@@ -718,7 +751,6 @@ function openConfigDialog(item: any) {
 	selectedProvider.value = item.template || {
 		kind: item.kind,
 		name: item.name,
-		brandColor: '#6366f1',
 		isPreConfigured: false,
 	};
 
@@ -729,6 +761,7 @@ function openConfigDialog(item: any) {
 		configForm.isEnabled = item.is_enabled;
 		applyReportedCost(item.reported_cost ?? null);
 		configForm.protocols = [...(item.protocols ?? [])];
+		configForm.chatProtocol = item.chat_protocol ?? null;
 		configForm.paths = {...(item.paths ?? {})};
 		configForm.existingProvider = item;
 	} else {
@@ -738,6 +771,7 @@ function openConfigDialog(item: any) {
 		configForm.isEnabled = true;
 		applyReportedCost(item.template?.defaultReportedCost ?? null);
 		configForm.protocols = [...(item.template?.defaultProtocols ?? [])];
+		configForm.chatProtocol = null;
 		configForm.paths = {};
 		configForm.existingProvider = null;
 	}
@@ -891,7 +925,6 @@ function addCustomProvider() {
 		name: '',
 		description: '',
 		icon: null,
-		brandColor: '#6366f1',
 		isPreConfigured: false,
 	};
 	configForm.name = '';
@@ -899,6 +932,7 @@ function addCustomProvider() {
 	configForm.baseUrl = '';
 	configForm.isEnabled = true;
 	configForm.protocols = [];
+	configForm.chatProtocol = null;
 	configForm.existingProvider = null;
 	dialogOpen.value = true;
 }
@@ -958,6 +992,7 @@ async function testConnection() {
 						api_key: configForm.apiKey,
 						protocols: configForm.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
 						paths: customPaths(),
+						chat_protocol: chatProtocolOverride(),
 					});
 		if (result.success) {
 			store.toast(store.getTranslation('settings.providers.test_success', {count: result.models_found}), {type: 'success'});
@@ -989,6 +1024,7 @@ async function saveConfig() {
 			reported_cost: reportedCost,
 			protocols: configForm.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
 			paths: customPaths(),
+			chat_protocol: chatProtocolOverride(),
 		};
 
 		if (configForm.apiKey) {

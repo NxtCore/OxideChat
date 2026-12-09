@@ -5,7 +5,12 @@
 			<p class="text-sm text-muted-foreground">{{ store.getTranslation('developer.playground.description') }}</p>
 		</div>
 
-		<div v-if="developer.loaded && !usableKeys.length" class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-card py-12 text-center">
+		<div v-if="!developer.loaded && !developer.error" class="grid gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]">
+			<ShadSkeleton class="h-[480px] rounded-lg" />
+			<ShadSkeleton class="h-[480px] rounded-lg max-xl:hidden" />
+		</div>
+
+		<div v-else-if="!usableKeys.length" class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-card py-12 text-center">
 			<KeyRound class="h-8 w-8 text-muted-foreground opacity-60" />
 			<p class="font-medium text-foreground">{{ store.getTranslation('developer.playground.no_keys') }}</p>
 			<ShadButton as-child variant="outline" class="mt-2"><NuxtLink to="/developer/keys">{{ store.getTranslation('developer.keys.create') }}</NuxtLink></ShadButton>

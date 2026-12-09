@@ -15,9 +15,7 @@
 			</ShadTabsList>
 		</ShadTabs>
 
-		<div v-if="bases === null" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="bases === null" />
 
 		<div v-else-if="visibleBases.length === 0" class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center" data-testid="knowledge-empty">
 			<BookOpen class="mb-4 h-10 w-10 text-primary" />
@@ -56,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import {BookOpen, Loader2, Plus} from 'lucide-vue-next';
+import {BookOpen, Plus} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ADMIN_RAG_EDIT, ADMIN_RAG_VIEW} from '~/types/generated/permissions';
 import type {KnowledgeBaseResponse} from '~/types/generated/KnowledgeBaseResponse';

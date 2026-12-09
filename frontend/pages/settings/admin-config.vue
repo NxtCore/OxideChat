@@ -27,7 +27,7 @@
 					v-model.number="form.storage.quota_mb"
 					type="number"
 					min="1"
-					class="w-32"
+					class="w-40"
 					:placeholder="store.getTranslation('settings.admin_config.storage_quota_unlimited')"
 					:disabled="!canEdit || settingsForm.saving"
 					data-testid="config-storage-quota"

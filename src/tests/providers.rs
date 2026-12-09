@@ -136,6 +136,7 @@ mod secret_redirect {
 			reported_cost: None,
 			protocols: Json(Vec::new()),
 			paths: Json(Default::default()),
+			chat_protocol: None,
 			created_at: chrono::Utc::now(),
 			updated_at: chrono::Utc::now(),
 		}
@@ -159,5 +160,23 @@ mod secret_redirect {
 		assert!(stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({"X-Token": "***"}))));
 		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({"X-Token": "retyped"}))));
 		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({}))));
+	}
+}
+
+#[cfg(test)]
+mod chat_protocol {
+	use crate::types::providers::{Protocol, ProviderKind, RouteResponse};
+
+	#[test]
+	fn a_chat_protocol_replaces_the_kinds_in_the_listed_routes() {
+		let route = |chat_protocol, inbound| {
+			RouteResponse::all(&ProviderKind::OpenaiCompat, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
+		};
+		assert_eq!(route(None, Protocol::Chat), Some((Some(Protocol::Chat), true)));
+		assert_eq!(route(None, Protocol::Responses), Some((Some(Protocol::Chat), false)));
+		assert_eq!(route(Some(Protocol::Responses), Protocol::Chat), Some((Some(Protocol::Responses), false)));
+		assert_eq!(route(Some(Protocol::Responses), Protocol::Responses), Some((Some(Protocol::Responses), true)));
+		assert_eq!(route(Some(Protocol::Embeddings), Protocol::Chat), Some((Some(Protocol::Chat), true)));
+		assert!(!Protocol::Embeddings.is_chat());
 	}
 }

@@ -18,14 +18,14 @@
 			</div>
 		</div>
 
-		<div v-if="isAdmin" class="mb-6 grid gap-4 xl:grid-cols-2">
-			<div v-for="card in topCards" :key="card.title" class="rounded-lg border border-border bg-card">
+		<div v-if="isAdmin" class="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
+			<div v-for="card in topCards" :key="card.title" class="min-w-0 rounded-lg border border-border bg-card">
 				<div class="border-b border-border px-4 py-3">
 					<h3 class="text-sm font-semibold text-foreground">{{ store.getTranslation(card.title) }}</h3>
 				</div>
 				<div v-if="card.rows.length" class="overflow-x-auto">
-					<div class="min-w-[24rem]">
-						<div class="grid grid-cols-[1.5rem_1fr_5rem_5rem_5rem] items-center gap-2 border-b border-border/50 px-4 py-2 text-xs font-medium text-muted-foreground">
+					<div class="min-w-[25rem]">
+						<div class="grid grid-cols-[1.5rem_minmax(6rem,1fr)_4rem_4rem_5rem] items-center gap-2 border-b border-border/50 px-4 py-2 text-xs font-medium text-muted-foreground">
 							<span>#</span>
 							<span></span>
 							<span class="text-right">{{ store.getTranslation('settings.analytics.requests') }}</span>
@@ -35,7 +35,7 @@
 						<div
 							v-for="(row, i) in card.rows"
 							:key="row.key"
-							class="grid grid-cols-[1.5rem_1fr_5rem_5rem_5rem] items-center gap-2 border-b border-border/50 px-4 py-2.5 text-sm last:border-0"
+							class="grid grid-cols-[1.5rem_minmax(6rem,1fr)_4rem_4rem_5rem] items-center gap-2 border-b border-border/50 px-4 py-2.5 text-sm last:border-0"
 						>
 							<span class="text-xs text-muted-foreground">{{ i + 1 }}</span>
 							<div class="flex min-w-0 items-center gap-2">
@@ -60,7 +60,7 @@
 			<SettingsStackedAnalyticsChart :data="stacked.data" :categories="stacked.categories" :format-value="formatCost" />
 		</div>
 
-		<div class="mb-6 grid gap-4 xl:grid-cols-2">
+		<div class="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-2 [&>*]:min-w-0">
 			<div v-if="byDay.length" class="rounded-lg border border-border bg-card p-4">
 				<h3 class="mb-4 text-sm font-semibold text-foreground">{{ store.getTranslation('settings.analytics.token_split') }}</h3>
 				<AreaChart
@@ -69,7 +69,10 @@
 					:categories="tokenAreaCategories"
 					:height="200"
 					:x-formatter="(i: number) => tokenAreaData[i]?.day ?? ''"
+					:x-axis-config="{tickTextFitMode: 'trim', tickTextWidth: 96}"
 					:y-formatter="(v: number) => formatTokens(v)"
+					:y-domain="[0, tokenTicks.at(-1)]"
+					:y-axis-config="{tickValues: tokenTicks}"
 					:y-grid-line="true"
 					:x-num-ticks="6"
 				/>
@@ -97,8 +100,8 @@
 				<h3 class="text-sm font-semibold text-foreground">{{ store.getTranslation('settings.analytics.top_models') }}</h3>
 			</div>
 			<div class="overflow-x-auto">
-				<div class="min-w-[32rem]">
-					<div class="grid grid-cols-[1.5rem_1fr_5rem_5rem_5rem_5rem_6rem] border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
+				<div class="min-w-[40rem]">
+					<div class="grid grid-cols-[1.5rem_minmax(10rem,1fr)_5rem_5rem_5rem_5rem_6rem] border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
 						<span>#</span>
 						<span>{{ store.getTranslation('settings.analytics.label') }}</span>
 						<span class="text-right">{{ store.getTranslation('settings.analytics.requests') }}</span>
@@ -110,7 +113,7 @@
 					<div
 						v-for="(row, i) in byModel"
 						:key="row.id ?? row.label"
-						class="grid grid-cols-[1.5rem_1fr_5rem_5rem_5rem_5rem_6rem] items-center gap-1 border-b border-border/40 px-4 py-2.5 text-sm last:border-0"
+						class="grid grid-cols-[1.5rem_minmax(10rem,1fr)_5rem_5rem_5rem_5rem_6rem] items-center gap-1 border-b border-border/40 px-4 py-2.5 text-sm last:border-0"
 					>
 						<span class="text-xs text-muted-foreground">{{ i + 1 }}</span>
 						<span class="truncate font-medium">{{ row.label || '–' }}</span>
@@ -194,6 +197,8 @@ const tokenAreaData = computed(() =>
 		reasoning: r.reasoning_tokens,
 	})),
 );
+
+const tokenTicks = computed(() => niceTicks(Math.max(0, ...tokenAreaData.value.map(r => r.input + r.output + r.reasoning))));
 
 const tokenAreaCategories = {
 	input: {name: 'Input', color: '#3b82f6'},

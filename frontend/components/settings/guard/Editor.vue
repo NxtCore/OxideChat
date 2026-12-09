@@ -27,8 +27,8 @@
 			</div>
 		</header>
 
-		<div v-if="loading" class="flex flex-1 items-center justify-center text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
+		<div v-if="loading" class="flex-1 p-6">
+			<ShadSkeleton class="h-full w-full rounded-xl" />
 		</div>
 		<div v-else-if="notFound" class="flex flex-1 items-center justify-center text-muted-foreground">{{ t('not_found') }}</div>
 
@@ -331,7 +331,7 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowLeft, Loader2, Trash2, X} from 'lucide-vue-next';
+import {ArrowLeft, Trash2, X} from 'lucide-vue-next';
 import DefaultModelPicker from '~/components/settings/DefaultModelPicker.vue';
 import type {GuardFlowStep} from '~/components/settings/guard/RuleFlow.vue';
 import {useMainStore} from '~/stores';

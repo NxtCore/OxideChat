@@ -7,9 +7,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="loading" divided :rows="3" />
 		<div v-else-if="roles.length === 0" class="py-12 text-center text-sm text-muted-foreground">{{ t('empty') }}</div>
 		<div v-else class="divide-y divide-border rounded-lg border border-border bg-card">
 			<div v-for="role in roles" :key="role.id" class="flex items-center gap-4 px-4 py-3" data-testid="role-row" :data-role-name="role.name">

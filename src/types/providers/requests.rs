@@ -24,6 +24,9 @@ pub struct CreateProviderRequest {
 	pub protocols: Vec<Protocol>,
 	#[serde(default)]
 	pub paths: ProviderPaths,
+	/// The chat protocol the provider speaks instead of its kind's; `None` keeps the kind's.
+	#[serde(default)]
+	pub chat_protocol: Option<Protocol>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +41,8 @@ pub struct UpdateProviderRequest {
 	pub reported_cost: Option<Option<ProviderReportedCost>>,
 	pub protocols: Option<Vec<Protocol>>,
 	pub paths: Option<ProviderPaths>,
+	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
+	pub chat_protocol: Option<Option<Protocol>>,
 }
 
 /// The unit a provider reports its request cost in.
@@ -137,6 +142,8 @@ pub struct TestProviderRequest {
 	pub protocols: Vec<Protocol>,
 	#[serde(default)]
 	pub paths: ProviderPaths,
+	#[serde(default)]
+	pub chat_protocol: Option<Protocol>,
 }
 
 fn default_true() -> bool {

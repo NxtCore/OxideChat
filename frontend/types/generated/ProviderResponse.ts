@@ -11,4 +11,8 @@ protocols: Array<Protocol>,
 /**
  * Custom paths keyed by the usual path they replace.
  */
-paths: { [key in string]: string }, created_at: string, updated_at: string, };
+paths: { [key in string]: string }, 
+/**
+ * The chat protocol the provider speaks instead of its kind's; `None` keeps the kind's.
+ */
+chat_protocol: Protocol | null, created_at: string, updated_at: string, };

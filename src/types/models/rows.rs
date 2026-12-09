@@ -124,6 +124,7 @@ impl From<ModelListPublicRow> for ModelListPublic {
 impl From<ModelListAdminRow> for ModelListAdmin {
 	fn from(row: ModelListAdminRow) -> Self {
 		Self {
+			model_type: crate::types::gateway::model_type(&row.capabilities.0, &row.output_modalities.0),
 			id: row.id,
 			model_id: row.model_id,
 			display_name: row.display_name,

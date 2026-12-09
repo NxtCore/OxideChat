@@ -22,9 +22,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsDetailSkeleton v-if="loading" tabs />
 
 		<div v-else-if="notFound" class="flex items-center justify-center py-12 text-muted-foreground">
 			<p>{{ t('not_found') }}</p>
@@ -125,7 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Building2, Globe, Info, Loader2, Swords, Trash2, User, Wand2} from 'lucide-vue-next';
+import {AlertTriangle, ArrowLeft, Building2, Globe, Info, Swords, Trash2, User, Wand2} from 'lucide-vue-next';
 import {ADMIN_USERS_VIEW} from '~/types/generated/permissions';
 import {useMainStore} from '~/stores';
 import {usePresetStore} from '~/stores/presetStore';
@@ -489,6 +487,7 @@ onMounted(async () => {
 	}
 	try {
 		applyPreset(await presetStore.fetchPreset(presetId));
+		settingsForm.markSaved();
 		if (preset.value?.can_edit) {
 			await Promise.all([presetStore.ensureScopes(), loadAssignment(assignmentPath)]);
 			await loadShareUsers();

@@ -1,5 +1,5 @@
 <template>
-	<SettingsPage :title="t('title')" :description="t('description')">
+	<SettingsPage class="!p-0" :title="t('title')" :description="t('description')">
 		<template v-if="canEdit" #actions>
 			<ShadButton data-testid="gateway-model-create" @click="router.push('/developer/gateway-models/new')">
 				<Plus class="h-4 w-4" />
@@ -7,9 +7,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="!gatewayModels.loaded" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="!gatewayModels.loaded" :rows="4" />
 
 		<template v-else>
 			<ShadTabs v-model="tab" class="mb-5 w-full">
@@ -19,9 +17,7 @@
 			</ShadTabs>
 
 			<template v-if="tab === 'aliases'">
-				<div v-if="!gatewayModels.aliasesLoaded" class="flex items-center justify-center py-12 text-muted-foreground">
-					<Loader2 class="h-6 w-6 animate-spin" />
-				</div>
+				<SettingsListSkeleton v-if="!gatewayModels.aliasesLoaded" :rows="4" />
 				<DeveloperGatewayAliasesTab
 					v-else
 					:models="gatewayModels.models"
@@ -36,7 +32,7 @@
 				class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center"
 				data-testid="gateway-models-empty"
 			>
-				<Network class="mb-4 h-10 w-10 text-primary" />
+				<Network class="mb-4 h-8 w-8 text-muted-foreground opacity-60" />
 				<p class="font-medium text-foreground">{{ t('empty_title') }}</p>
 				<p class="mt-1 max-w-md text-sm text-muted-foreground">{{ t('empty_description') }}</p>
 				<ShadButton v-if="canEdit" class="mt-5" @click="router.push('/developer/gateway-models/new')">
@@ -117,7 +113,7 @@
 </template>
 
 <script setup lang="ts">
-import {Copy, CopyPlus, Eye, Loader2, MoreHorizontal, Network, Pencil, Plus, Trash2} from 'lucide-vue-next';
+import {Copy, CopyPlus, Eye, MoreHorizontal, Network, Pencil, Plus, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useGatewayModelsStore} from '~/stores/gatewayModelsStore';
 import {ADMIN_DEVELOPER_MODELS_EDIT} from '~/types/generated/permissions';

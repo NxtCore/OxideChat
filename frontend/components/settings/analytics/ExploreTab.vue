@@ -77,7 +77,7 @@ const props = defineProps<{
 }>();
 
 const store = useMainStore();
-const explore = reactive<Record<string, any>>({metric: 'cost', group: 'model', topN: 10, rollup: 'hourly'});
+const explore = reactive<Record<string, any>>({metric: 'cost', group: 'model', topN: 10, rollup: 'daily'});
 
 const selects = computed(() => [
 	{
@@ -113,7 +113,6 @@ const selects = computed(() => [
 		label: translateOr('settings.analytics.rollup', 'Rollup'),
 		width: 'sm:min-w-36',
 		options: [
-			{value: 'hourly', label: translateOr('settings.analytics.hourly', 'Hourly')},
 			{value: 'daily', label: translateOr('settings.analytics.daily', 'Daily')},
 			{value: 'weekly', label: translateOr('settings.analytics.weekly', 'Weekly')},
 		],

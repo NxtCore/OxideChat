@@ -1,5 +1,7 @@
 import type {Protocol} from './Protocol';
 
+export const MODEL_TYPES = ['chat', 'embedding', 'reranking', 'transcription', 'speech', 'image', 'decision', 'systemone', 'ocr'] as const;
+
 export const CHAT_PROTOCOLS: Protocol[] = ['chat', 'responses', 'messages'];
 
 export const DECISION_PROTOCOLS: Protocol[] = ['decisions', 'systemone'];

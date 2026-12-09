@@ -10,8 +10,8 @@
 			{{ t('model_no_tools') }}
 		</p>
 
-		<div v-if="!preferencesStore.toolsLoaded" class="flex justify-center py-6 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
+		<div v-if="!preferencesStore.toolsLoaded" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+			<ShadSkeleton v-for="n in 4" :key="n" class="h-16 w-full rounded-lg" />
 		</div>
 		<p v-else-if="tools.length === 0" class="text-sm text-muted-foreground">{{ t('tools_empty') }}</p>
 		<div v-else class="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -35,7 +35,7 @@
 </template>
 
 <script setup lang="ts">
-import {AlertTriangle, Loader2} from 'lucide-vue-next';
+import {AlertTriangle} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 

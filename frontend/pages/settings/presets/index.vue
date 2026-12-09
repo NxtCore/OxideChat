@@ -7,9 +7,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="!presetStore.loaded" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="!presetStore.loaded" />
 
 		<template v-else>
 			<ShadTabs v-if="visibleTabs.length > 1" v-model="currentTab" class="mb-5 w-full">
@@ -118,7 +116,7 @@
 </template>
 
 <script setup lang="ts">
-import {Copy, CopyPlus, Eye, Loader2, MessageSquare, MoreHorizontal, Pencil, Plus, Trash2, Wand2} from 'lucide-vue-next';
+import {Copy, CopyPlus, Eye, MessageSquare, MoreHorizontal, Pencil, Plus, Trash2, Wand2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {usePresetStore} from '~/stores/presetStore';
 import {ADMIN_PRESETS_VIEW} from '~/types/generated/permissions';

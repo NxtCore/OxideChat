@@ -8,9 +8,23 @@
 				@back="goBack"
 			/>
 
-			<div class="grid w-full grid-cols-1 gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)]">
-				<aside class="w-full shrink-0 lg:w-64 lg:overflow-y-auto lg:pr-2">
-					<nav class="space-y-5">
+			<div class="grid w-full grid-cols-1 gap-4 lg:gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)]">
+				<aside class="w-full shrink-0 max-lg:px-3 lg:w-64 lg:overflow-y-auto lg:pr-2">
+					<ShadSelect :model-value="activeTab" @update:model-value="tab => router.push(`/settings/${tab}`)">
+						<ShadSelectTrigger class="w-full lg:hidden" data-testid="settings-nav-mobile">
+							<ShadSelectValue />
+						</ShadSelectTrigger>
+						<ShadSelectContent>
+							<ShadSelectGroup v-for="group in visibleGroups" :key="group.id">
+								<ShadSelectLabel>{{ store.getTranslation(group.label) }}</ShadSelectLabel>
+								<ShadSelectItem v-for="tab in group.tabs" :key="tab.id" :value="tab.id">
+									<component :is="tab.icon" class="h-4 w-4" />
+									{{ store.getTranslation(tab.label) }}
+								</ShadSelectItem>
+							</ShadSelectGroup>
+						</ShadSelectContent>
+					</ShadSelect>
+					<nav class="hidden space-y-5 lg:block">
 						<div v-for="group in visibleGroups" :key="group.id" class="space-y-1" :data-testid="`settings-nav-${group.id}`">
 							<p class="px-3 pb-1 text-xs font-medium text-muted-foreground">{{ store.getTranslation(group.label) }}</p>
 							<NuxtLink
