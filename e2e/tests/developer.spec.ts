@@ -5,7 +5,7 @@ test.describe('developer area', () => {
 	test('the navigation lands on API keys, has an endpoints page and one gateway controls link', async ({page, t}) => {
 		await page.goto('/developer');
 		await expect(page).toHaveURL(/\/developer\/keys$/);
-		await expect(page.getByRole('link', {name: t('developer.nav.gateway_admin')})).toHaveAttribute('href', '/settings/gateway-admin');
+		await expect(page.getByRole('link', {name: t('developer.nav.gateway_admin')})).toHaveAttribute('href', '/developer/gateway-admin');
 		await expect(page.locator('a[href="/settings/admin-config"]')).toHaveCount(0);
 		await expect(page.getByTestId('endpoint-openai')).toHaveCount(0);
 		await page.getByRole('link', {name: t('developer.endpoints.title')}).click();

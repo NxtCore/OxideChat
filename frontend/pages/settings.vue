@@ -52,8 +52,8 @@
 </template>
 
 <script setup lang="ts">
-import {ADMIN_ANALYTICS_VIEW, ADMIN_BUDGETS_VIEW, ADMIN_CONFIG_VIEW, ADMIN_DEVELOPER_VIEW, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW, ADMIN_I18N_VIEW, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, ADMIN_ROLES_VIEW, ADMIN_TEAMS_VIEW, ADMIN_TOOLS_VIEW, ADMIN_USERS_VIEW, SETTINGS_APPEARANCE_EDIT, SETTINGS_KNOWLEDGE_EDIT, SETTINGS_PRESETS_EDIT, SETTINGS_SESSIONS_VIEW} from '~/types/generated/permissions';
-import {Activity, User, Cpu, Bot, Package, Palette, Users, Network, CreditCard, BarChart3, SlidersHorizontal, ShieldCheck, Languages, MonitorSmartphone, Shield, Wand2, Swords, BookOpen, ShieldAlert} from 'lucide-vue-next';
+import {ADMIN_ANALYTICS_VIEW, ADMIN_BUDGETS_VIEW, ADMIN_CONFIG_VIEW, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW, ADMIN_I18N_VIEW, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, ADMIN_ROLES_VIEW, ADMIN_TEAMS_VIEW, ADMIN_TOOLS_VIEW, ADMIN_USERS_VIEW, SETTINGS_APPEARANCE_EDIT, SETTINGS_KNOWLEDGE_EDIT, SETTINGS_PRESETS_EDIT, SETTINGS_SESSIONS_VIEW} from '~/types/generated/permissions';
+import {Activity, User, Cpu, Bot, Package, Palette, Users, Network, CreditCard, BarChart3, SlidersHorizontal, Languages, MonitorSmartphone, Shield, Wand2, Swords, BookOpen, ShieldAlert} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 
 definePageMeta({
@@ -103,7 +103,6 @@ const groups = [
 		label: 'settings.groups.operations',
 		tabs: [
 			{id: 'analytics', label: 'settings.tabs.analytics', icon: BarChart3, permission: ADMIN_ANALYTICS_VIEW},
-			{id: 'gateway-admin', label: 'settings.tabs.gateway_admin', icon: ShieldCheck, permission: ADMIN_DEVELOPER_VIEW},
 			{id: 'translations', label: 'settings.tabs.translations', icon: Languages, permission: ADMIN_I18N_VIEW},
 			{id: 'admin-config', label: 'settings.tabs.admin_config', icon: SlidersHorizontal, permission: ADMIN_CONFIG_VIEW},
 		],

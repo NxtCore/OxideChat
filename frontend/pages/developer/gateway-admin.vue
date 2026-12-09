@@ -1,5 +1,5 @@
 <template>
-	<SettingsPage :title="store.getTranslation('developer.admin.title')" :description="store.getTranslation('developer.admin.description')">
+	<SettingsPage class="!p-0" :title="store.getTranslation('developer.admin.title')" :description="store.getTranslation('developer.admin.description')">
 		<ShadTabs v-model="active" class="mb-6">
 			<ShadTabsList>
 				<ShadTabsTrigger v-for="section in visibleSections" :key="section.id" :value="section.id">{{ store.getTranslation(section.label) }}</ShadTabsTrigger>

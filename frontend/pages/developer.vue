@@ -16,7 +16,6 @@
 						</ShadSelectTrigger>
 						<ShadSelectContent>
 							<ShadSelectItem v-for="tab in tabs" :key="tab.id" :value="tab.id">{{ store.getTranslation(tab.label) }}</ShadSelectItem>
-							<ShadSelectItem v-if="store.hasPermission(ADMIN_DEVELOPER_VIEW)" value="gateway-admin">{{ store.getTranslation('developer.nav.gateway_admin') }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
 					<nav class="hidden lg:block lg:space-y-1">
@@ -29,14 +28,6 @@
 						>
 							<component :is="tab.icon" class="h-4 w-4" />
 							<span>{{ store.getTranslation(tab.label) }}</span>
-						</NuxtLink>
-						<NuxtLink
-							v-if="store.hasPermission(ADMIN_DEVELOPER_VIEW)"
-							to="/settings/gateway-admin"
-							class="flex shrink-0 items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-[15px] text-muted-foreground transition-all duration-200 hover:bg-accent/50 hover:text-foreground lg:mt-6"
-						>
-							<ShieldCheck class="h-4 w-4" />
-							<span>{{ store.getTranslation('developer.nav.gateway_admin') }}</span>
 						</NuxtLink>
 					</nav>
 				</aside>
@@ -73,12 +64,12 @@ const TABS = [
 	{id: 'playground', label: 'developer.nav.playground', icon: FlaskConical},
 ];
 
-const tabs = computed(() => (store.hasPermission(ADMIN_DEVELOPER_VIEW) ? [...TABS, {id: 'gateway-models', label: 'developer.nav.gateway_models', icon: Network}] : TABS));
+const tabs = computed(() => (store.hasPermission(ADMIN_DEVELOPER_VIEW) ? [...TABS, {id: 'gateway-models', label: 'developer.nav.gateway_models', icon: Network}, {id: 'gateway-admin', label: 'developer.nav.gateway_admin', icon: ShieldCheck}] : TABS));
 
 const activeTab = computed(() => route.path.match(/\/developer\/([^/]+)/)?.[1] ?? 'keys');
 
 function navigate(tab: unknown) {
-	router.push(tab === 'gateway-admin' ? '/settings/gateway-admin' : `/developer/${tab}`);
+	router.push(`/developer/${tab}`);
 }
 
 function goBack() {

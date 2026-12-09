@@ -16,9 +16,9 @@
 						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.admin.keys.team') }}</p>
 						<p class="text-foreground">{{ detail.key.team_name }}</p>
 					</div>
-					<div>
+					<div class="min-w-0">
 						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.admin.keys.key') }}</p>
-						<p class="font-mono text-foreground">{{ detail.key.key_prefix }}…{{ detail.key.last_four }}</p>
+						<p class="break-all font-mono text-foreground">{{ detail.key.key_prefix }}…{{ detail.key.last_four }}</p>
 					</div>
 					<div>
 						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.admin.keys.status') }}</p>
