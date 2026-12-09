@@ -11,16 +11,18 @@
 						<div class="flex flex-col gap-4">
 							<div class="flex flex-col gap-2">
 								<ShadLabel for="email">{{ store.getTranslation('auth.login.email') }}</ShadLabel>
-								<ShadInput id="email" v-model="form.email" type="email" placeholder="admin@example.com" required />
+								<ShadInput id="email" name="email" autocomplete="email" v-model="form.email" type="email" placeholder="admin@example.com" required />
 							</div>
 							<div class="flex flex-col gap-2">
 								<ShadLabel for="username">{{ store.getTranslation('auth.register.username') }}</ShadLabel>
-								<ShadInput id="username" v-model="form.username" type="text" placeholder="admin" required />
+								<ShadInput id="username" name="username" autocomplete="username" v-model="form.username" type="text" placeholder="admin" required />
 							</div>
 							<div class="flex flex-col gap-2">
 								<ShadLabel for="password">{{ store.getTranslation('auth.login.password') }}</ShadLabel>
 								<ShadInput
 									id="password"
+									name="password"
+									autocomplete="new-password"
 									v-model="form.password"
 									type="password"
 									:placeholder="store.getTranslation('auth.register.password_requirements')"
@@ -30,7 +32,7 @@
 							</div>
 							<div class="flex flex-col gap-2">
 								<ShadLabel for="confirmPassword">{{ store.getTranslation('auth.register.confirm_password') }}</ShadLabel>
-								<ShadInput id="confirmPassword" v-model="form.confirmPassword" type="password" required />
+								<ShadInput id="confirmPassword" name="confirmPassword" autocomplete="new-password" v-model="form.confirmPassword" type="password" required />
 							</div>
 						</div>
 

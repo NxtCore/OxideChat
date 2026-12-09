@@ -214,7 +214,7 @@ const tableData = computed(() => {
 	return models.slice(0, explore.topN).map((m, i) => ({
 		label: m.label,
 		color: ANALYTICS_COLORS[i % ANALYTICS_COLORS.length],
-		icon: modelIcon(m.label, props.byModel.find(row => row.label === m.label)?.id ?? null),
+		icon: modelIcon(props.byModel.find(row => row.label === m.label)),
 		min: Math.min(...m.vals),
 		max: Math.max(...m.vals),
 		avg: m.sum / Math.max(1, m.vals.length),

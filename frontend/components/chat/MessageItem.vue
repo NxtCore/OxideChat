@@ -242,7 +242,7 @@
 				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.3s" />
 			</div>
 			<div v-if="!isUser && !isStreaming && !blind" class="flex items-center gap-3 mt-1">
-				<span v-if="modelDisplayName" class="text-xs text-muted-foreground">
+				<span v-if="modelDisplayName && !message.routed_model" class="text-xs text-muted-foreground">
 					{{ modelDisplayName }}
 				</span>
 				<span v-if="message.routed_model" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary" data-testid="message-guard-routed">
@@ -351,11 +351,11 @@ const attachedFiles = computed(() => {
 
 const model = computed(() => {
 	if (isUser.value || props.blind) return null;
-	return modelStore.models.find(m => m.id === props.message.model_id);
+	return modelStore.models.find(m => m.id === (props.message.routed_model?.id ?? props.message.model_id));
 });
 
 const modelDisplayName = computed(() => {
-	if (!model.value) return null;
+	if (!model.value) return props.message.routed_model?.name ?? null;
 	if (model.value.display_name) return model.value.display_name;
 	const modelId = props.message.model_id;
 	if (modelId?.includes(':')) {

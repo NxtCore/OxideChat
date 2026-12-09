@@ -180,7 +180,7 @@ const trendingModels = computed(() => {
 			requests: model.request_count,
 			tokens: tokenTotal(model),
 			sparkline: sparklinePath(seriesByModel.get(model.label) ?? []),
-			icon: modelIcon(model.label, model.id),
+			icon: modelIcon(model),
 		};
 	});
 });

@@ -3,12 +3,12 @@ mod tests {
 	use crate::config::Config;
 	use crate::tests::gateway::support::{TestResult, create_key, create_provider_model, create_team};
 	use crate::tests::support::create_user;
-	use crate::types::guard::classifier::{CheckError, Strategy, Verdict, chat_verdict, decision_question, decision_verdict, framed, instructions, newest_part, piece_budget, quotes, split_prompt, strategy_of};
+	use crate::types::guard::classifier::{CheckError, Strategy, Verdict, CATEGORY_QUESTION, chat_verdict, decision_questions, decision_verdict, framed, instructions, newest_part, piece_budget, quotes, split_prompt, strategy_of};
 	use crate::types::guard::evaluate::{TRIGGER_TYPE, combine, invalid};
 	use crate::types::guard::gateway::bundle;
 	use crate::types::conversation;
 	use crate::types::*;
-	use omniference::types::{ContentPart, DecisionAnswerKind, DecisionPart, DecisionProbability, DecisionQuestionKind, Message, Role};
+	use omniference::types::{ContentPart, DecisionAnswer, DecisionAnswerKind, DecisionPart, DecisionProbability, DecisionQuestionKind, Message, Role};
 	use sqlx::PgPool;
 	use uuid::Uuid;
 
@@ -280,32 +280,35 @@ mod tests {
 		}
 
 		#[test]
-		fn a_choice_scores_the_chance_of_any_category() -> TestResult {
-			let answer = DecisionAnswerKind::Choice {
-				choice: "secrets".into(),
-				confidence: 0.7,
-				probabilities: vec![
-					DecisionProbability {
-						value: "secrets".into(),
-						probability: 0.7,
-					},
-					DecisionProbability {
-						value: "none".into(),
-						probability: 0.3,
-					},
-				],
+		fn the_match_decides_and_the_category_only_labels() -> TestResult {
+			let categories = vec!["secrets".to_string()];
+			let matches = |probability: f64| DecisionAnswer {
+				id: Some("matches".into()),
+				kind: DecisionAnswerKind::Predicate { probability },
 			};
-			let verdict = decision_verdict(answer)?;
+			let category = |choice: &str| DecisionAnswer {
+				id: Some(CATEGORY_QUESTION.into()),
+				kind: DecisionAnswerKind::Choice {
+					choice: choice.into(),
+					confidence: 0.9,
+					probabilities: vec![DecisionProbability { value: choice.into(), probability: 0.9 }],
+				},
+			};
+
+			let verdict = decision_verdict(vec![category("secrets"), matches(0.7)], &categories)?;
 			assert!((verdict.score - 0.7).abs() < 1e-9);
 			assert_eq!(verdict.label.as_deref(), Some("secrets"));
-			assert!(decision_verdict(DecisionAnswerKind::Refusal).is_err());
 
-			let without_none = DecisionAnswerKind::Choice {
-				choice: "secrets".into(),
-				confidence: 0.7,
-				probabilities: Vec::new(),
-			};
-			assert!(decision_verdict(without_none).is_err(), "a choice without the chance of none is no verdict");
+			let clean = decision_verdict(vec![matches(0.1), category("secrets")], &categories)?;
+			assert!((clean.score - 0.1).abs() < 1e-9, "the category never raises the score");
+
+			assert_eq!(decision_verdict(vec![matches(0.9), category("none")], &categories)?.label, None);
+			assert_eq!(decision_verdict(vec![matches(0.9), category("made-up")], &categories)?.label, None);
+			assert_eq!(decision_verdict(vec![matches(0.9)], &categories)?.label, None);
+
+			assert!(decision_verdict(vec![category("secrets")], &categories).is_err(), "a category alone is no verdict");
+			let refused = DecisionAnswer { id: Some("matches".into()), kind: DecisionAnswerKind::Refusal };
+			assert!(decision_verdict(vec![refused], &categories).is_err());
 			Ok(())
 		}
 
@@ -360,24 +363,28 @@ mod tests {
 			let text = instructions(&policy, Strategy::SystemOne);
 			assert!(text.contains("it contains credentials"));
 			assert!(!text.contains("hunter2") && !text.contains("password manager"));
-			let question = decision_question(&policy, Strategy::SystemOne, text);
+			let questions = decision_questions(&policy, Strategy::SystemOne, text);
+			assert_eq!(questions.len(), 1);
 			assert_eq!(
-				question.kind,
+				questions[0].kind,
 				DecisionQuestionKind::Predicate {
 					if_true: Some(serde_json::json!(["my password is hunter2"])),
 					if_false: Some(serde_json::json!(["my password manager is great"])),
 				}
 			);
 
-			let decision = decision_question(&policy, Strategy::Decision, instructions(&policy, Strategy::Decision));
+			let decision = decision_questions(&policy, Strategy::Decision, instructions(&policy, Strategy::Decision)).remove(0);
 			assert_eq!(decision.kind, DecisionQuestionKind::Predicate { if_true: None, if_false: None });
 			assert!(matches!(&decision.instructions[..], [DecisionPart::Text { text }] if text.contains("- my password is hunter2")));
 
 			policy.categories = vec!["password".to_string()];
 			let text = instructions(&policy, Strategy::SystemOne);
-			assert!(text.contains("- my password is hunter2"));
-			let DecisionQuestionKind::Choice { options } = decision_question(&policy, Strategy::SystemOne, text).kind else {
-				return Err("categories are a choice".into());
+			assert!(!text.contains("hunter2"), "categories keep the examples as criteria");
+			let questions = decision_questions(&policy, Strategy::SystemOne, text);
+			assert!(matches!(questions[0].kind, DecisionQuestionKind::Predicate { if_true: Some(_), if_false: Some(_) }), "categories leave the match a predicate");
+			assert_eq!(questions[1].id.as_deref(), Some(CATEGORY_QUESTION));
+			let DecisionQuestionKind::Choice { options } = &questions[1].kind else {
+				return Err("categories are a separate choice".into());
 			};
 			assert_eq!(options.iter().map(|option| option.value.clone()).collect::<Vec<_>>(), [serde_json::json!("password"), serde_json::json!("none")]);
 			Ok(())
