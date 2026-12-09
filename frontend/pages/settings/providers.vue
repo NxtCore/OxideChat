@@ -668,6 +668,16 @@ const providers: ProviderConfig[] = [
 		defaultProtocols: ['chat', 'messages'],
 	},
 	{
+		kind: 'CORTECS',
+		name: 'Cortecs',
+		description: store.getTranslation('settings.providers.cortecs_description'),
+		icon: iconsStore.getProviderIcon('cortecs'),
+		defaultBaseUrl: 'https://api.cortecs.ai',
+		isPreConfigured: true,
+		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
+		defaultProtocols: ['chat', 'messages'],
+	},
+	{
 		kind: 'OPENAI',
 		name: 'OpenAI',
 		description: store.getTranslation('settings.providers.openai_description'),
@@ -708,16 +718,6 @@ const providers: ProviderConfig[] = [
 			{key: 'eu', baseUrl: 'https://api.eu.mistral.ai'},
 			{key: 'us', baseUrl: 'https://api.us.mistral.ai'},
 		],
-	},
-	{
-		kind: 'CORTECS',
-		name: 'Cortecs',
-		description: store.getTranslation('settings.providers.cortecs_description'),
-		icon: iconsStore.getProviderIcon('cortecs'),
-		defaultBaseUrl: 'https://api.cortecs.ai',
-		isPreConfigured: true,
-		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
-		defaultProtocols: ['chat', 'messages'],
 	},
 ];
 
