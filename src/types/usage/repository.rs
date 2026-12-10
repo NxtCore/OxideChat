@@ -78,9 +78,21 @@ impl UsageEvent {
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
 				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
 			)
-			SELECT * FROM UNNEST(
+			SELECT
+				(SELECT u.id FROM users u WHERE u.id = r.user_id),
+				(SELECT t.id FROM teams t WHERE t.id = r.team_id),
+				(SELECT k.id FROM gateway_api_keys k WHERE k.id = r.api_key_id),
+				(SELECT m.id FROM models m WHERE m.id = r.model_id),
+				(SELECT p.id FROM providers p WHERE p.id = r.provider_id),
+				r.request_type, r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total,
+				(SELECT mp.id FROM model_presets mp WHERE mp.id = r.preset_id),
+				r.guard_event_id
+			FROM UNNEST(
 				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::text[],
 				$7::int4[], $8::int4[], $9::int4[], $10::numeric[], $11::uuid[], $12::uuid[]
+			) AS r(
+				user_id, team_id, api_key_id, model_id, provider_id, request_type,
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
 			)
 			"#,
 		)
@@ -112,7 +124,16 @@ impl UsageEvent {
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
 				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+			VALUES (
+				(SELECT id FROM users WHERE id = $1),
+				(SELECT id FROM teams WHERE id = $2),
+				(SELECT id FROM gateway_api_keys WHERE id = $3),
+				(SELECT id FROM models WHERE id = $4),
+				(SELECT id FROM providers WHERE id = $5),
+				$6, $7, $8, $9, $10,
+				(SELECT id FROM model_presets WHERE id = $11),
+				$12
+			)
 			RETURNING id, user_id, team_id, api_key_id, model_id, provider_id, request_type,
 			          input_tokens, output_tokens, reasoning_tokens, cost_total, created_at
 			"#,

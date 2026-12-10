@@ -214,16 +214,7 @@ impl OxideCostSink {
 
 	async fn persist(&self, record: &CostRecord, finished_at: DateTime<Utc>) -> Result<(), sqlx::Error> {
 		let budget_id = metadata_uuid(record, BUDGET_RESERVATION_METADATA_KEY);
-		if let Err(error) = self.store(record, budget_id, finished_at).await {
-			let foreign_key = error.as_database_error().is_some_and(sqlx::error::DatabaseError::is_foreign_key_violation);
-			let model_gone = match metadata_uuid(record, "oxide_model_id") {
-				Some(model_id) if foreign_key => Model::find_by_id(&self.state.db, &model_id).await?.is_none(),
-				_ => false,
-			};
-			if !model_gone {
-				return Err(error);
-			}
-		}
+		self.store(record, budget_id, finished_at).await?;
 		if let Some(id) = budget_id {
 			self.state.budget_ledger.settle(id);
 		}
