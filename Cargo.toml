@@ -58,6 +58,7 @@ infer = "0.22"
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
 html2text = "0.17"
 libc = "0.2"
+mimalloc = "0.1.52"
 
 [lints.clippy]
 correctness = { level = "deny", priority = -1 }

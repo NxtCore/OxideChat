@@ -18,6 +18,9 @@ use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
 	let mut args = std::env::args().skip(1);
 	if args.next().as_deref() == Some(utils::extract::SUBCOMMAND) {
