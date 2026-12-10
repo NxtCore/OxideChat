@@ -36,7 +36,6 @@ FROM chef AS deps-builder
 COPY --from=planner /app/recipe.json recipe.json
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    --mount=type=cache,target=/app/target \
     cargo chef cook --release --recipe-path recipe.json
 
 # -----------------------------------------------------------------------------
@@ -52,13 +51,9 @@ COPY .sqlx/ ./.sqlx/
 
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    --mount=type=cache,target=/app/target \
     cargo build --release && \
-    cp /app/target/release/OxideChat /app/oxidechat
-
-RUN apt-get update && apt-get install -y --no-install-recommends binutils \
-    && strip /app/oxidechat \
-    && rm -rf /var/lib/apt/lists/*
+    cp /app/target/release/OxideChat /app/oxidechat && \
+    rm -rf /app/target
 
 # -----------------------------------------------------------------------------
 

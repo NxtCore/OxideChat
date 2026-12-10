@@ -2757,8 +2757,6 @@ dependencies = [
 [[package]]
 name = "omniference"
 version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f11cf0966eaa782a8a91a4c4a1538180eabfbe046b5352ce29ce5077ab59a320"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -6094,7 +6092,3 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
-
-[[patch.unused]]
-name = "omniference"
-version = "0.14.0"
