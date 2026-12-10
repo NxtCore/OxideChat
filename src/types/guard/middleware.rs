@@ -37,7 +37,7 @@ pub async fn with_guard_action<F: Future>(future: F) -> (F::Output, Option<&'sta
 	(output, action.get().copied())
 }
 
-fn record_guard_action(action: &'static str) {
+pub(crate) fn record_guard_action(action: &'static str) {
 	let _ = GUARD_ACTION.try_with(|slot| {
 		let _ = slot.set(action);
 	});
@@ -126,17 +126,10 @@ impl GuardMiddleware {
 		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
 		match self.evaluate_target(request).await {
 			Ok(Outcome::Pass) => Ok(()),
-			Ok(Outcome::Block(error)) => {
-				record_guard_action(crate::types::GUARD_BLOCKED);
-				Err(error)
-			}
-			Ok(Outcome::Reroute { .. }) => {
-				record_guard_action(crate::types::GUARD_BLOCKED);
-				Err(unavailable())
-			}
+			Ok(Outcome::Block(error)) => Err(error),
+			Ok(Outcome::Reroute { .. }) => Err(unavailable()),
 			Err(error) => {
 				tracing::error!(%error, "guard check of a gateway model fallback target failed");
-				record_guard_action(crate::types::GUARD_BLOCKED);
 				Err(unavailable())
 			}
 		}

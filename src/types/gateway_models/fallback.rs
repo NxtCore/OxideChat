@@ -515,6 +515,7 @@ impl Middleware for GatewayFallbackMiddleware {
 		let pinned = self.pinned(&plan, key.as_ref()).await;
 		let mut walk = TargetWalk::new(plan.gateway_id, &plan.targets, pinned, plan.rounds);
 		let mut last: Option<Failure> = None;
+		let mut guard_refused = false;
 		let mut budget_refused = false;
 		while let Some((model_id, first)) = walk.next_target() {
 			let (attempt_request, admission, served) = match self.prepare(&request, &plan, &model_id, first).await {
@@ -527,6 +528,7 @@ impl Middleware for GatewayFallbackMiddleware {
 				Err(Skipped::Refused(error)) => {
 					walk.exclude(model_id);
 					last = Some(Failure::Error(error.into()));
+					guard_refused = true;
 					continue;
 				}
 			};
@@ -548,10 +550,14 @@ impl Middleware for GatewayFallbackMiddleware {
 						return failure.into_result();
 					}
 					last = Some(failure);
+					guard_refused = false;
 				}
 			}
 		}
 		let translate = |key: &str| crate::i18n::I18n::get().translate(key, &None);
+		if guard_refused {
+			crate::types::guard::record_guard_action(crate::types::GUARD_BLOCKED);
+		}
 		match last {
 			Some(failure) => failure.into_result(),
 			None if budget_refused => Err(AdapterError::Forbidden {

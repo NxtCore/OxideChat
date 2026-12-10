@@ -81,7 +81,7 @@ struct Entry<V> {
 }
 
 struct LockFreeMap<K, V> {
-	inner: ArcSwap<HashMap<K, Entry<V>>>,
+	inner: ArcSwap<HashMap<K, Arc<Entry<V>>>>,
 	epoch: &'static AtomicU64,
 }
 
@@ -114,13 +114,17 @@ where
 		if epoch != current_epoch {
 			return;
 		}
-		let expires_at = now + ttl;
+		let entry = Arc::new(Entry {
+			value,
+			expires_at: now + ttl,
+			epoch,
+		});
 		self.inner.rcu(|current| {
 			let mut next = if current.len() >= MAX_CACHE_ENTRIES {
 				current
 					.iter()
 					.filter(|(_, entry)| entry.epoch == current_epoch && now < entry.expires_at)
-					.map(|(k, v)| (k.clone(), v.clone()))
+					.map(|(k, v)| (k.clone(), Arc::clone(v)))
 					.collect()
 			} else {
 				(**current).clone()
@@ -128,14 +132,7 @@ where
 			if next.len() >= MAX_CACHE_ENTRIES {
 				next.clear();
 			}
-			next.insert(
-				key.clone(),
-				Entry {
-					value: value.clone(),
-					expires_at,
-					epoch,
-				},
-			);
+			next.insert(key.clone(), Arc::clone(&entry));
 			Arc::new(next)
 		});
 	}

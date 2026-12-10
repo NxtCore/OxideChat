@@ -881,6 +881,7 @@ impl ModelPricing {
 	/// # Errors
 	/// Returns an error when the model cannot be loaded.
 	pub async fn push_to_engine(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<(), sqlx::Error> {
+		crate::types::gateway::cache::invalidate_models();
 		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
 			return Ok(());
 		};
@@ -891,7 +892,6 @@ impl ModelPricing {
 			Some(pricing) => catalog.set_pricing_override(&provider_name, &native_model_id, pricing).await,
 			None => catalog.clear_pricing_override(&provider_name, &native_model_id).await,
 		}
-		crate::types::gateway::cache::invalidate_models();
 		Ok(())
 	}
 
