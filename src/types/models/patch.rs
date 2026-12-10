@@ -82,7 +82,9 @@ impl Model {
 			};
 			AuditLog::write(&mut tx, entry).await?;
 		}
-		tx.commit().await
+		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
+		Ok(())
 	}
 
 	pub async fn patch(conn: &mut sqlx::PgConnection, id: &Uuid, display_name: Option<&str>, is_enabled: Option<bool>) -> Result<Option<Self>, sqlx::Error> {
@@ -302,6 +304,7 @@ impl Model {
 		}
 
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 		if has_pricing {
 			ModelPricing::push_to_engine(pool, id).await?;
 		}

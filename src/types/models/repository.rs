@@ -612,6 +612,7 @@ impl Model {
 		let updated = Self::bulk_update_sync_models(&mut transaction, &to_update).await?;
 		let removed = Self::bulk_disable_sync_models(&mut transaction, &to_disable).await?;
 		transaction.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 
 		Ok(ModelSyncSummary { added, updated, removed })
 	}
@@ -890,6 +891,7 @@ impl ModelPricing {
 			Some(pricing) => catalog.set_pricing_override(&provider_name, &native_model_id, pricing).await,
 			None => catalog.clear_pricing_override(&provider_name, &native_model_id).await,
 		}
+		crate::types::gateway::cache::invalidate_models();
 		Ok(())
 	}
 

@@ -63,7 +63,8 @@ Measured on a release build (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1
 
 - **Memory:** ~**119 MB** peak memory footprint / ~**147 MB** peak RSS (including the full application, embedded model catalog, DB migrations, and in-process mock upstream).
 - **CPU:** **0.41 s** total CPU time (`0.30 s` user, `0.11 s` sys) across all 1,720 requests (~**0.24 ms CPU/req**), `0` major page faults, `0` swaps.
-- **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately) and `DB_MAX_CONNECTIONS` (default `50`).
+- **Scope:** the benchmark drives the Axum router in-process (`Router::oneshot`, no network or TLS) with warm caches and both pre-auth limits off, and the timed runs end before the cost queue is drained. The figures are response throughput; sustained usage and log write throughput depends on PostgreSQL and is not measured here.
+- **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
 Reproduce locally:
 

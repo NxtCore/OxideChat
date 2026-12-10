@@ -100,6 +100,7 @@ impl GatewayCredential {
 			return Self::authenticate_with_owner(pool, token).await;
 		}
 		let parsed = parse_token(token);
+		let epoch = super::cache::credentials_epoch();
 		let cached = match parsed.as_ref() {
 			Some(parsed) => match cache.get_credential(&parsed.key_id) {
 				Some(hit) => hit,
@@ -127,7 +128,7 @@ impl GatewayCredential {
 						}
 						None => None,
 					};
-					cache.put_credential(parsed.key_id, entry.clone());
+					cache.put_credential(parsed.key_id, entry.clone(), epoch);
 					entry
 				}
 			},
@@ -155,19 +156,10 @@ impl GatewayCredential {
 			});
 		}
 		if credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
-			let pool = pool.clone();
-			let key_id = credential.key_id;
-			tokio::spawn(async move {
-				if let Err(error) = sqlx::query!(
-					"UPDATE gateway_api_keys SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')",
-					key_id
-				)
-				.execute(&pool)
-				.await
-				{
-					tracing::warn!(%error, %key_id, "failed to update gateway API key usage timestamp");
-				}
-			});
+			let mut touched = entry.clone();
+			touched.credential.last_used_at = Some(Utc::now());
+			cache.put_credential(credential.key_id, Some(touched), epoch);
+			Self::touch(pool, &credential.key_id).await;
 		}
 		Ok(GatewayAuthContext {
 			key_id: credential.key_id,
@@ -176,6 +168,18 @@ impl GatewayCredential {
 			scopes: credential.scopes.0.clone(),
 			policy: Arc::clone(&entry.policy),
 		})
+	}
+
+	async fn touch(pool: &PgPool, key_id: &Uuid) {
+		if let Err(error) = sqlx::query!(
+			"UPDATE gateway_api_keys SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')",
+			key_id
+		)
+		.execute(pool)
+		.await
+		{
+			tracing::warn!(%error, %key_id, "failed to update gateway API key usage timestamp");
+		}
 	}
 
 	/// Authenticates a gateway token and names the key owner of a rejected credential.
@@ -215,15 +219,8 @@ impl GatewayCredential {
 				}),
 			});
 		}
-		if credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1))
-			&& let Err(error) = sqlx::query!(
-				"UPDATE gateway_api_keys SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')",
-				credential.key_id
-			)
-			.execute(pool)
-			.await
-		{
-			tracing::warn!(%error, key_id = %credential.key_id, "failed to update gateway API key usage timestamp");
+		if credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
+			Self::touch(pool, &credential.key_id).await;
 		}
 		let policy = GatewayRatePolicy::from_stored(
 			credential.team_rules.0,
@@ -527,14 +524,14 @@ impl GatewayProviderModel {
 		requested_id: &str,
 		pin_key: Option<&crate::types::conversation::MessageHash>,
 	) -> Result<GatewayInference, GatewayModelAccessError> {
-		if let Some(model) = cache.get_model(context.user_id, context.team_id, requested_id) {
+		if let Some(model) = cache.get_model(context, requested_id) {
 			return Ok(model.into());
 		}
+		let epoch = super::cache::models_epoch();
 		let inference = Self::resolve_inference_with_pin(pool, context, requested_id, pin_key).await?;
 		if cache.is_enabled() && inference.preset.is_none() && inference.gateway.is_none() {
 			cache.put_model(
-				context.user_id,
-				context.team_id,
+				context,
 				requested_id,
 				ResolvedModel {
 					id: inference.model_id,
@@ -546,6 +543,7 @@ impl GatewayProviderModel {
 					max_tokens: inference.max_output_tokens.and_then(|value| i32::try_from(value).ok()),
 					context_length: inference.context_length.and_then(|value| i32::try_from(value).ok()),
 				},
+				epoch,
 			);
 		}
 		Ok(inference)
@@ -623,9 +621,10 @@ impl GatewayProviderModel {
 			return Ok(());
 		};
 		let epoch = state.budget_ledger.epoch();
+		let cache_epoch = super::cache::budgets_epoch();
 		let checks = crate::types::Budget::checks(&state.db, subject).await?;
 		if checks.is_empty() {
-			state.gateway_cache.set_budgets_empty(subject, true);
+			state.gateway_cache.set_budgets_empty(subject, cache_epoch);
 			inference.budget = BudgetAdmission::default();
 			return Ok(());
 		}

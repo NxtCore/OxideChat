@@ -1,5 +1,5 @@
 use super::repository::ResolvedModel;
-use super::{GatewayCredential, GatewayRatePolicy};
+use super::{GatewayAuthContext, GatewayCredential, GatewayRatePolicy};
 use crate::types::{BudgetSubject, GuardSource, GuardStage, GuardSubject};
 use arc_swap::ArcSwap;
 use std::collections::HashMap;
@@ -35,6 +35,35 @@ pub fn invalidate_guards() {
 /// Invalidates cached empty-budget checks immediately.
 pub fn invalidate_budgets() {
 	BUDGET_EPOCH.fetch_add(1, Ordering::Release);
+}
+
+/// Invalidates everything that depends on team membership or model access: credentials, models, budgets and guards.
+pub fn invalidate_access() {
+	invalidate_credentials();
+	invalidate_models();
+	invalidate_budgets();
+	invalidate_guards();
+}
+
+/// Epochs to read before loading what is cached, so a fill that raced an invalidation is never served.
+#[must_use]
+pub fn credentials_epoch() -> u64 {
+	CREDENTIAL_EPOCH.load(Ordering::Acquire)
+}
+
+#[must_use]
+pub fn models_epoch() -> u64 {
+	MODEL_EPOCH.load(Ordering::Acquire)
+}
+
+#[must_use]
+pub fn guards_epoch() -> u64 {
+	GUARD_EPOCH.load(Ordering::Acquire)
+}
+
+#[must_use]
+pub fn budgets_epoch() -> u64 {
+	BUDGET_EPOCH.load(Ordering::Acquire)
 }
 
 /// Pre-parsed credential and rate policy stored in [`GatewayCache`].
@@ -79,8 +108,12 @@ where
 		}
 	}
 
-	fn insert(&self, key: K, value: V, ttl: Duration, now: Instant) {
+	fn insert(&self, key: K, value: V, epoch: u64, ttl: Duration) {
+		let now = Instant::now();
 		let current_epoch = self.epoch.load(Ordering::Acquire);
+		if epoch != current_epoch {
+			return;
+		}
 		let expires_at = now + ttl;
 		self.inner.rcu(|current| {
 			let mut next = if current.len() >= MAX_CACHE_ENTRIES {
@@ -100,7 +133,7 @@ where
 				Entry {
 					value: value.clone(),
 					expires_at,
-					epoch: current_epoch,
+					epoch,
 				},
 			);
 			Arc::new(next)
@@ -174,25 +207,25 @@ impl GatewayCache {
 		self.credentials.get(key_id, Instant::now())
 	}
 
-	pub fn put_credential(&self, key_id: Uuid, value: Option<CachedCredential>) {
+	pub fn put_credential(&self, key_id: Uuid, value: Option<CachedCredential>, epoch: u64) {
 		if self.is_enabled() {
-			self.credentials.insert(key_id, value, self.ttl, Instant::now());
+			self.credentials.insert(key_id, value, epoch, self.ttl);
 		}
 	}
 
 	#[must_use]
-	pub(crate) fn get_model(&self, user_id: Option<Uuid>, team_id: Uuid, requested: &str) -> Option<ResolvedModel> {
+	pub(crate) fn get_model(&self, context: &GatewayAuthContext, requested: &str) -> Option<ResolvedModel> {
 		if !self.is_enabled() {
 			return None;
 		}
-		let key = (user_id, team_id, requested.to_ascii_lowercase());
+		let key = (context.user_id, context.team_id, requested.to_string());
 		self.models.get(&key, Instant::now())
 	}
 
-	pub(crate) fn put_model(&self, user_id: Option<Uuid>, team_id: Uuid, requested: &str, model: ResolvedModel) {
+	pub(crate) fn put_model(&self, context: &GatewayAuthContext, requested: &str, model: ResolvedModel, epoch: u64) {
 		if self.is_enabled() {
-			let key = (user_id, team_id, requested.to_ascii_lowercase());
-			self.models.insert(key, model, self.ttl, Instant::now());
+			let key = (context.user_id, context.team_id, requested.to_string());
+			self.models.insert(key, model, epoch, self.ttl);
 		}
 	}
 
@@ -206,10 +239,10 @@ impl GatewayCache {
 		self.guards_empty.get(&key, Instant::now()).unwrap_or(false)
 	}
 
-	pub fn set_guards_empty(&self, source: GuardSource, stage: GuardStage, subject: &GuardSubject, empty: bool) {
+	pub fn set_guards_empty(&self, source: GuardSource, stage: GuardStage, subject: &GuardSubject, epoch: u64) {
 		if self.is_enabled() {
 			let key = (source, stage, subject.user_id, subject.team_id, subject.api_key_id, subject.model_id, subject.preset_id);
-			self.guards_empty.insert(key, empty, self.ttl, Instant::now());
+			self.guards_empty.insert(key, true, epoch, self.ttl);
 		}
 	}
 
@@ -223,10 +256,10 @@ impl GatewayCache {
 		self.budgets_empty.get(&key, Instant::now()).unwrap_or(false)
 	}
 
-	pub fn set_budgets_empty(&self, subject: BudgetSubject, empty: bool) {
+	pub fn set_budgets_empty(&self, subject: BudgetSubject, epoch: u64) {
 		if self.is_enabled() {
 			let key = (subject.user_id, subject.api_key_id, subject.service_team_id);
-			self.budgets_empty.insert(key, empty, self.ttl, Instant::now());
+			self.budgets_empty.insert(key, true, epoch, self.ttl);
 		}
 	}
 }

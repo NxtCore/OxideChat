@@ -246,9 +246,10 @@ impl GuardMiddleware {
 		if units.is_empty() {
 			return Ok(None);
 		}
+		let epoch = crate::types::gateway::cache::guards_epoch();
 		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::Gateway, GuardStage::Input).await?;
 		if rules.is_empty() {
-			self.state.gateway_cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, subject, true);
+			self.state.gateway_cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, subject, epoch);
 			return Ok(None);
 		}
 		let results = evaluate_gateway(&self.state, &rules, &units, billing, subject.api_key_id).await;

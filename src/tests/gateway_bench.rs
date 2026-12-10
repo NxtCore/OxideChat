@@ -144,7 +144,7 @@ mod bench {
 
 	#[test]
 	fn gateway_cache_hits_and_invalidates_by_epoch() {
-		use crate::types::gateway::cache::{GatewayCache, invalidate_budgets, invalidate_guards};
+		use crate::types::gateway::cache::{GatewayCache, budgets_epoch, guards_epoch, invalidate_budgets, invalidate_guards};
 		use crate::types::{BudgetSubject, GuardSource, GuardStage, GuardSubject};
 
 		let cache = GatewayCache::with_ttl(Duration::from_secs(5));
@@ -152,9 +152,13 @@ mod bench {
 
 		let budget_subj = BudgetSubject::user(Uuid::new_v4());
 		assert!(!cache.budgets_are_empty(budget_subj));
-		cache.set_budgets_empty(budget_subj, true);
+		cache.set_budgets_empty(budget_subj, budgets_epoch());
 		assert!(cache.budgets_are_empty(budget_subj));
 		invalidate_budgets();
+		assert!(!cache.budgets_are_empty(budget_subj));
+		let before_load = budgets_epoch();
+		invalidate_budgets();
+		cache.set_budgets_empty(budget_subj, before_load);
 		assert!(!cache.budgets_are_empty(budget_subj));
 
 		let guard_subj = GuardSubject {
@@ -165,7 +169,7 @@ mod bench {
 			preset_id: None,
 		};
 		assert!(!cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, &guard_subj));
-		cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, &guard_subj, true);
+		cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, &guard_subj, guards_epoch());
 		assert!(cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, &guard_subj));
 		invalidate_guards();
 		assert!(!cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, &guard_subj));

@@ -180,7 +180,12 @@ impl OxideCostSink {
 			.filter_map(|row| build_batch_log_row(&records[row.idx].0, row))
 			.collect();
 		if let Err(error) = RequestLog::record_batch(&self.state.db, &log_rows).await {
-			tracing::warn!(%error, count = log_rows.len(), "failed to batch record gateway request logs");
+			tracing::warn!(%error, count = log_rows.len(), "batch request log insert failed; retrying rows one by one");
+			for row in log_rows {
+				if let Err(error) = RequestLog::record(&self.state.db, row).await {
+					tracing::warn!(%error, "failed to record a gateway request log");
+				}
+			}
 		}
 		for id in prepared.iter().filter_map(|row| row.budget_id) {
 			self.state.budget_ledger.settle(id);

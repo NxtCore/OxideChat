@@ -42,7 +42,6 @@ impl GatewayModel {
 		sqlx::query!("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").execute(&mut *tx).await?;
 		let models = Self::load(&mut tx, id).await?;
 		tx.commit().await?;
-		crate::types::gateway::cache::invalidate_models();
 		Ok(models)
 	}
 
@@ -53,7 +52,6 @@ impl GatewayModel {
 		let gateway_models = Self::load(&mut tx, None).await?;
 		let model_aliases = Self::load_model_aliases(&mut tx).await?;
 		tx.commit().await?;
-		crate::types::gateway::cache::invalidate_models();
 		Ok(GatewayAliasesResponse { gateway_models, model_aliases })
 	}
 
