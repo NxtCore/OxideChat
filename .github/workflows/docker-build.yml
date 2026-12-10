@@ -229,5 +229,5 @@ jobs:
                   TAG: ${{ needs.init.outputs.tag }}
               run: |
                   DIGEST=$(docker buildx imagetools inspect "$IMAGE_NAME:$TAG" | sed -n 's/^Digest:[[:space:]]*//p' | head -1)
-                  echo "Signing $IMAGE_NAME@sha256:$DIGEST"
-                  cosign sign --yes "$IMAGE_NAME@sha256:$DIGEST"
+                  echo "Signing $IMAGE_NAME@$DIGEST"
+                  cosign sign --yes "$IMAGE_NAME@$DIGEST"
