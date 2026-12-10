@@ -201,9 +201,9 @@ const tokenAreaData = computed(() =>
 const tokenTicks = computed(() => niceTicks(Math.max(0, ...tokenAreaData.value.map(r => r.input + r.output + r.reasoning))));
 
 const tokenAreaCategories = {
-	input: {name: 'Input', color: '#3b82f6'},
-	output: {name: 'Output', color: '#8b5cf6'},
-	reasoning: {name: 'Reasoning', color: '#06b6d4'},
+	input: {name: 'Input', color: ANALYTICS_COLORS[0]},
+	output: {name: 'Output', color: ANALYTICS_COLORS[1]},
+	reasoning: {name: 'Reasoning', color: ANALYTICS_COLORS[2]},
 };
 
 const requestVolumeData = computed(() => props.byModel.slice(0, 10).map(r => ({label: r.label, requests: r.request_count})));

@@ -74,6 +74,7 @@ const props = defineProps<{
 	byModel: AnalyticsRow[];
 	byDayModel: AnalyticsDayModelRow[];
 	byUser: AnalyticsRow[];
+	days: string[];
 }>();
 
 const store = useMainStore();
@@ -162,7 +163,7 @@ const chartData = computed(() => {
 	}
 
 	const topSet = new Set(topModelNames.value);
-	const dayMap = new Map<string, Record<string, number | string>>();
+	const dayMap = new Map<string, Record<string, number | string>>(props.days.map(day => [bucketDay(day), {day: bucketDay(day)}]));
 	for (const row of props.byDayModel) {
 		const bucket = topSet.has(row.model_name) ? row.model_name : 'Other';
 		const day = bucketDay(row.day);

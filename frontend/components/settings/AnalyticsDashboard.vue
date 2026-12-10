@@ -64,7 +64,7 @@
 					v-if="activeTab === 'overview'"
 					:is-admin="isAdmin"
 					:by-model="analytics.byModel"
-					:by-day="analytics.byDay"
+					:by-day="byDay"
 					:by-user="byUser"
 					:by-api-key="byApiKey"
 					:stacked="stacked"
@@ -81,7 +81,7 @@
 					:stacked="stacked"
 					:total-cost="totalCost"
 				/>
-				<SettingsAnalyticsExploreTab v-else :by-model="analytics.byModel" :by-day-model="analytics.byDayModel" :by-user="byUser" />
+				<SettingsAnalyticsExploreTab v-else :by-model="analytics.byModel" :by-day-model="analytics.byDayModel" :by-user="byUser" :days="days" />
 			</KeepAlive>
 		</template>
 	</div>
@@ -154,7 +154,15 @@ const byUser = computed(() => {
 const byApiKey = computed(() => (allUsers.value ? budgetStore.analytics.byApiKey : []));
 
 const totalCost = computed(() => analytics.value.byModel.reduce((s, r) => s + Number(r.cost_total), 0));
-const stacked = computed(() => stackedModelSeries(analytics.value.byModel, analytics.value.byDayModel));
+const days = computed(() => dayRange(from.value, to.value));
+const stacked = computed(() => stackedModelSeries(analytics.value.byModel, analytics.value.byDayModel, days.value));
+const byDay = computed(() => {
+	if (!analytics.value.byDay.length) return [];
+	const rows = new Map(analytics.value.byDay.map(row => [row.label, row]));
+	return days.value.map(
+		day => rows.get(day) ?? {id: null, label: day, provider: null, model_key: null, icon: null, input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cost_total: '0', request_count: 0},
+	);
+});
 
 const dayCount = computed(() => {
 	if (!from.value || !to.value) return 30;

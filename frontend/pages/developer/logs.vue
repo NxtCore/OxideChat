@@ -176,7 +176,7 @@
 								<span v-if="log.gateway_model_id" class="shrink-0 rounded bg-primary/10 px-1 font-sans text-xs text-primary" data-testid="log-gateway-model">{{ store.getTranslation('developer.models.gateway_badge') }}</span>
 							</p>
 							<p class="text-xs text-muted-foreground">
-								{{ log.request_type }}<template v-if="log.streaming"> · {{ store.getTranslation('developer.logs.streaming') }}</template>
+								{{ translateOr(`developer.logs.type.${log.request_type}`, log.request_type) }}<template v-if="log.streaming"> · {{ store.getTranslation('developer.logs.streaming') }}</template>
 							</p>
 							<p v-if="log.routed_from_model_id" class="text-xs text-primary" data-testid="log-rerouted">{{ store.getTranslation('developer.logs.rerouted') }}</p>
 						</td>

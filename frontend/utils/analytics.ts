@@ -2,11 +2,14 @@ import {useIconsStore} from '@/stores/icons';
 import {sanitizeSvg} from '@/composables/useMarkdown';
 import type {AnalyticsDayModelRow, AnalyticsRow, ApiKeyAnalyticsRow} from '~/types/budgets';
 
-export const ANALYTICS_COLORS = [
-	'#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4',
-	'#3b82f6', '#8b5cf6', '#ec4899', '#f43f5e', '#14b8a6',
-	'#a855f7', '#6366f1', '#d946ef', '#0ea5e9', '#84cc16',
-];
+export const ANALYTICS_COLORS = Array.from({length: 8}, (_, i) => `var(--viz-${i + 1})`);
+
+export function dayRange(from: string, to: string): string[] {
+	const days: string[] = [];
+	const end = Date.parse(`${to}T00:00:00Z`);
+	for (let t = Date.parse(`${from}T00:00:00Z`); t <= end; t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10));
+	return days;
+}
 
 export function formatTokens(n: number): string {
 	if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -52,10 +55,10 @@ export function modelIcon(row: AnalyticsRow | undefined) {
 	return icon;
 }
 
-export function stackedModelSeries(byModel: AnalyticsRow[], byDayModel: AnalyticsDayModelRow[]) {
+export function stackedModelSeries(byModel: AnalyticsRow[], byDayModel: AnalyticsDayModelRow[], days: string[] = []) {
 	const topNames = byModel.slice(0, 8).map(r => r.label);
 	const topSet = new Set(topNames);
-	const dayMap = new Map<string, Record<string, number | string>>();
+	const dayMap = new Map<string, Record<string, number | string>>(days.map(day => [day, {day}]));
 	for (const row of byDayModel) {
 		const bucket = topSet.has(row.model_name) ? row.model_name : 'Other';
 		const entry = dayMap.get(row.day) ?? {day: row.day};
