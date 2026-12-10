@@ -101,9 +101,9 @@ impl GatewayCredential {
 		}
 		let parsed = parse_token(token);
 		let epoch = super::cache::credentials_epoch();
-		let cached = match parsed.as_ref() {
+		let (cached, loaded_now) = match parsed.as_ref() {
 			Some(parsed) => match cache.get_credential(&parsed.key_id) {
-				Some(hit) => hit,
+				Some(hit) => (hit, false),
 				None => {
 					let loaded = Self::find(pool, &parsed.key_id).await.map_err(|error| {
 						tracing::error!(%error, key_id = %parsed.key_id, "gateway credential or policy could not be loaded");
@@ -129,10 +129,10 @@ impl GatewayCredential {
 						None => None,
 					};
 					cache.put_credential(parsed.key_id, entry.clone(), epoch);
-					entry
+					(entry, true)
 				}
 			},
-			None => None,
+			None => (None, false),
 		};
 		let secret_hash = parsed.map(|parsed| hash_api_secret(parsed.secret));
 		let Some(entry) = cached.filter(|entry| secret_hash.as_deref() == Some(entry.credential.secret_hash.as_str())) else {
@@ -155,10 +155,7 @@ impl GatewayCredential {
 				}),
 			});
 		}
-		if credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
-			let mut touched = entry.clone();
-			touched.credential.last_used_at = Some(Utc::now());
-			cache.put_credential(credential.key_id, Some(touched), epoch);
+		if loaded_now && credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
 			Self::touch(pool, &credential.key_id).await;
 		}
 		Ok(GatewayAuthContext {
