@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
 	use crate::types::{get_image, parse_data_uri, store_from_data_uri};
-	use crate::utils::images::safe_image_mime;
+	use crate::utils::images::{detected_image_mime, safe_image_mime};
 	use base64::Engine as _;
 	use sqlx::PgPool;
 	use uuid::Uuid;
@@ -15,6 +15,16 @@ mod tests {
 
 		assert_eq!(mime_type, "image/png");
 		assert_eq!(safe_image_mime(&data, &mime_type), Some("image/png"));
+	}
+
+	#[test]
+	fn provider_output_uses_the_type_of_its_bytes() {
+		let png = base64::engine::general_purpose::STANDARD.decode(PNG_1X1).unwrap();
+		let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00];
+
+		assert_eq!(detected_image_mime(&png), Some("image/png"));
+		assert_eq!(detected_image_mime(&jpeg), Some("image/jpeg"));
+		assert_eq!(detected_image_mime(br#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#), None);
 	}
 
 	#[test]

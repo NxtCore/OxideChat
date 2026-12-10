@@ -13,7 +13,7 @@ use crate::types::models::Model;
 use crate::types::providers::{Provider, ProviderKind};
 use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_tool_estimate};
 use crate::types::{get_image_for_user, set_image_caption, store_image};
-use crate::utils::images::safe_image_mime;
+use crate::utils::images::{detected_image_mime, safe_image_mime};
 use crate::utils::outbound::{is_allowed_ip, read_limited};
 
 #[derive(Debug, Deserialize)]
@@ -119,7 +119,7 @@ impl ImageGenExecutor {
 	async fn store_response(&self, response: ImageResponse, ctx: &ToolContext, caption: &str) -> Result<Value, ToolError> {
 		let db = ctx.db.as_ref().ok_or_else(|| ToolError::Internal("Database not available".to_string()))?;
 		let image = response.images.into_iter().next().ok_or_else(|| ToolError::ExecutionFailed("Image provider returned no images".to_string()))?;
-		let mime = safe_image_mime(&image.bytes, &image.media_type).ok_or_else(|| ToolError::ExecutionFailed("Image provider returned unsupported image content".to_string()))?;
+		let mime = detected_image_mime(&image.bytes).ok_or_else(|| ToolError::ExecutionFailed("Image provider returned unsupported image content".to_string()))?;
 		let stored = store_image(db, &image.bytes, mime, ctx.user_id, Some("imagegen")).await.map_err(|e| ToolError::Internal(e.to_string()))?;
 		if !caption.is_empty()
 			&& let Err(error) = set_image_caption(db, stored.id, caption).await {

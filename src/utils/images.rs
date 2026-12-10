@@ -33,6 +33,12 @@ pub fn safe_image_mime(data: &[u8], declared_mime: &str) -> Option<&'static str>
 	if detected == declared { Some(declared) } else { None }
 }
 
+/// The image type the bytes themselves show, for images whose declared type cannot be trusted, such as provider output.
+#[must_use]
+pub fn detected_image_mime(data: &[u8]) -> Option<&'static str> {
+	normalize_image_mime(infer::get(data)?.mime_type())
+}
+
 pub(crate) fn normalize_image_mime(mime: &str) -> Option<&'static str> {
 	match mime.trim().to_ascii_lowercase().as_str() {
 		"image/png" => Some("image/png"),
