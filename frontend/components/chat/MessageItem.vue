@@ -279,6 +279,8 @@ import ReasoningBlock from './ReasoningBlock.vue';
 import type {ChatMessage, ChatMessageContentPart} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
+import {usePresetStore} from '~/stores/presetStore';
+import {isPresetKey, presetAsModel, splitPresetKey} from '~/utils/presets';
 import {useIconsStore} from '~/stores/icons';
 import {useMainStore} from '~/stores';
 import {useMarkdown, extractCodeForPreview, sanitizeSvg, ICON_COPY, ICON_CHECK} from '~/composables/useMarkdown';
@@ -293,6 +295,7 @@ const props = defineProps<{
 
 const chatStore = useChatStore();
 const modelStore = useModelStore();
+const presetStore = usePresetStore();
 const {sendAndStream} = useChatStream();
 const iconStore = useIconsStore();
 const {renderStreaming, renderComplete, isHighlighterReady} = useMarkdown();
@@ -351,6 +354,13 @@ const attachedFiles = computed(() => {
 
 const model = computed(() => {
 	if (isUser.value || props.blind) return null;
+	const key = props.message.model_key;
+	if (!props.message.routed_model && key && isPresetKey(key)) {
+		const {key: presetKey, level} = splitPresetKey(key);
+		const preset = presetStore.byKey(presetKey);
+		const presetModel = preset ? presetAsModel(preset, level) : null;
+		if (presetModel) return presetModel;
+	}
 	return modelStore.models.find(m => m.id === (props.message.routed_model?.id ?? props.message.model_id));
 });
 
