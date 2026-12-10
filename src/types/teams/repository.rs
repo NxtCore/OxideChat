@@ -132,7 +132,7 @@ impl Team {
 	}
 
 	pub async fn update(&self, pool: &PgPool, req: &UpdateTeamRequest) -> Result<Self, sqlx::Error> {
-		sqlx::query_as::<_, Self>(
+		let updated = sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE teams
 			SET name = COALESCE($2, name),
@@ -152,7 +152,9 @@ impl Team {
 		.bind(req.default_model_id.is_some())
 		.bind(req.default_model_id.as_ref().and_then(|v| *v))
 		.fetch_one(pool)
-		.await
+		.await?;
+		crate::types::gateway::cache::invalidate_access();
+		Ok(updated)
 	}
 
 	/// Resolve the effective default model key for a user.
@@ -214,6 +216,7 @@ impl Team {
 			.execute(&mut *tx)
 			.await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
 		Ok(result.rows_affected() > 0)
 	}
 
@@ -251,6 +254,7 @@ impl Team {
 			self.apply_model_access(&mut tx, actor_id, &req.provider_ids, &req.model_ids).await?;
 		}
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
 		Ok(updated)
 	}
 
@@ -258,6 +262,7 @@ impl Team {
 		let mut tx = pool.begin().await?;
 		self.replace_members(&mut tx, user_ids).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
 		Ok(())
 	}
 
@@ -379,6 +384,7 @@ impl Team {
 		let mut tx = pool.begin().await?;
 		self.replace_model_access(&mut tx, provider_ids, model_ids).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
 		Ok(())
 	}
 
@@ -391,6 +397,7 @@ impl Team {
 		let mut tx = pool.begin().await?;
 		self.apply_model_access(&mut tx, actor_id, provider_ids, model_ids).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
 		Ok(())
 	}
 

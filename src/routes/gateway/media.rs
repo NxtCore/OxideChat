@@ -70,7 +70,7 @@ where
 		}
 	}
 	let response = match fallback.finish(&mut inference) {
-		Ok(response) => finish_skin(inference, &run, response).await,
+		Ok(response) => finish_skin(inference, &run, response, None).await,
 		Err(error) => {
 			let requested = inference.public_model_id.clone();
 			reject_model_access(&run.scope, Some(&inference), error, &requested).await

@@ -21,3 +21,14 @@ pub(super) struct UserRoleRow {
 	pub user_id: Uuid,
 	pub name: String,
 }
+
+#[derive(Debug)]
+pub(super) struct SessionUserRow {
+	pub id: Uuid,
+	pub email: String,
+	pub username: String,
+	pub password_hash: Option<String>,
+	pub auth_method: String,
+	pub created_at: chrono::DateTime<chrono::Utc>,
+	pub preferred_language: Option<String>,
+}

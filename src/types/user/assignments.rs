@@ -84,6 +84,7 @@ impl User {
 		let teams = Team::replace_user_teams(&mut tx, &self.id, &team_ids).await?;
 		self.audit_assignments(&mut tx, actor.id, roles, teams).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
 		Ok(())
 	}
 

@@ -4,6 +4,7 @@ mod admin_keys;
 mod admin_teams;
 mod admission;
 mod body;
+pub mod cache;
 mod estimate;
 mod form;
 mod keys;
@@ -16,6 +17,7 @@ mod repository;
 pub use admin::*;
 pub use admission::*;
 pub(crate) use body::ReservedBody;
+pub use cache::{CachedCredential, GatewayCache};
 pub use estimate::{GatewayEstimate, MediaKind, image_tool_estimate, knowledge_estimate};
 pub use form::{GatewayForm, GatewayFormError};
 pub use keys::*;
@@ -44,6 +46,10 @@ pub const RESERVATION_METADATA_KEY: &str = "oxide_reservation_id";
 pub const BUDGET_RESERVATION_METADATA_KEY: &str = "oxide_budget_reservation_id";
 /// Request metadata key carrying the public gateway model id to usage reporting.
 pub const PUBLIC_MODEL_METADATA_KEY: &str = "oxide_public_model_id";
+/// Request metadata key carrying the resolved provider id so cost persistence avoids a DB lookup.
+pub const PROVIDER_ID_METADATA_KEY: &str = "oxide_provider_id";
+/// Request metadata key carrying the resolved provider kind so routing middleware avoids a DB lookup.
+pub const PROVIDER_KIND_METADATA_KEY: &str = "oxide_provider_kind";
 /// Response header set when a warning budget is exhausted.
 pub const BUDGET_WARNING_HEADER: &str = "x-oxide-budget-warning";
 /// Response header naming the authenticated API key.
@@ -137,7 +143,7 @@ pub fn model_type(capabilities: &[String], output_modalities: &[String]) -> &'st
 // Internal Types
 
 /// Stored gateway API-key and team data used during authentication.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Clone, Debug, sqlx::FromRow)]
 pub struct GatewayCredential {
 	pub key_id: Uuid,
 	pub user_id: Option<Uuid>,
@@ -147,6 +153,7 @@ pub struct GatewayCredential {
 	pub key_enabled: bool,
 	pub expires_at: Option<DateTime<Utc>>,
 	pub revoked_at: Option<DateTime<Utc>>,
+	pub last_used_at: Option<DateTime<Utc>>,
 	pub is_member: bool,
 	pub team_enabled: bool,
 	pub admin_disabled: bool,
@@ -206,6 +213,9 @@ impl GatewayAuthContext {
 #[derive(Debug)]
 pub struct GatewayInference {
 	pub model_id: Uuid,
+	pub provider_id: Uuid,
+	pub provider_kind: crate::types::providers::ProviderKind,
+	pub override_pricing: Option<serde_json::Value>,
 	pub engine_model_id: String,
 	pub public_model_id: String,
 	pub provider_name: String,
@@ -248,6 +258,9 @@ impl GatewayInference {
 	/// Takes the model, provider and limits of `resolved`, another target of the same gateway model.
 	pub fn target(&mut self, resolved: GatewayInference) {
 		self.model_id = resolved.model_id;
+		self.provider_id = resolved.provider_id;
+		self.provider_kind = resolved.provider_kind;
+		self.override_pricing = resolved.override_pricing;
 		self.engine_model_id = resolved.engine_model_id;
 		self.provider_name = resolved.provider_name;
 		self.max_output_tokens = resolved.max_output_tokens;

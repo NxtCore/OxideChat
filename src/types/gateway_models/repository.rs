@@ -166,6 +166,7 @@ impl GatewayModel {
 		Self::store_children(&mut tx, &id, &request).await?;
 		Self::audit(&mut tx, EVENT_CREATED, actor_id, &id, json!({ "after": saved(&request) })).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 		Self::find(pool, &id).await
 	}
 

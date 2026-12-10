@@ -343,6 +343,7 @@ mod tests {
 			std::sync::Arc::new(crate::types::JobState {
 				db,
 				gateway_limiter: crate::types::GatewayLimiter::spawn(),
+				gateway_cache: std::sync::Arc::new(crate::types::GatewayCache::from_env()),
 				budget_ledger: crate::types::BudgetLedger::spawn(),
 				login_limiter: crate::utils::login_limit::LoginRateLimiter::spawn(),
 				mcp_pool: crate::utils::tools::McpConnectionPool::new(),

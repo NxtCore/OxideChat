@@ -11,6 +11,83 @@ use uuid::Uuid;
 
 impl BaseType for RequestLog {}
 
+struct RequestLogBatchColumns<'a> {
+	user_ids: Vec<Option<Uuid>>,
+	team_ids: Vec<Option<Uuid>>,
+	api_key_ids: Vec<Option<Uuid>>,
+	model_ids: Vec<Option<Uuid>>,
+	public_model_ids: Vec<&'a str>,
+	request_types: Vec<&'a str>,
+	statuses: Vec<&'static str>,
+	status_codes: Vec<Option<i32>>,
+	input_tokens: Vec<i32>,
+	output_tokens: Vec<i32>,
+	reasoning_tokens: Vec<i32>,
+	cost_totals: Vec<Decimal>,
+	request_ids: Vec<Option<Uuid>>,
+	providers: Vec<Option<&'a str>>,
+	error_categories: Vec<Option<&'static str>>,
+	streamings: Vec<bool>,
+	latencies: Vec<Option<i32>>,
+	finish_reasons: Vec<Option<&'a str>>,
+	ttfts: Vec<Option<i32>>,
+	preset_ids: Vec<Option<Uuid>>,
+	gateway_model_ids: Vec<Option<Uuid>>,
+}
+
+impl<'a> RequestLogBatchColumns<'a> {
+	fn from_records(records: &[RequestLogRecord<'a>]) -> Self {
+		let len = records.len();
+		let mut cols = Self {
+			user_ids: Vec::with_capacity(len),
+			team_ids: Vec::with_capacity(len),
+			api_key_ids: Vec::with_capacity(len),
+			model_ids: Vec::with_capacity(len),
+			public_model_ids: Vec::with_capacity(len),
+			request_types: Vec::with_capacity(len),
+			statuses: Vec::with_capacity(len),
+			status_codes: Vec::with_capacity(len),
+			input_tokens: Vec::with_capacity(len),
+			output_tokens: Vec::with_capacity(len),
+			reasoning_tokens: Vec::with_capacity(len),
+			cost_totals: Vec::with_capacity(len),
+			request_ids: Vec::with_capacity(len),
+			providers: Vec::with_capacity(len),
+			error_categories: Vec::with_capacity(len),
+			streamings: Vec::with_capacity(len),
+			latencies: Vec::with_capacity(len),
+			finish_reasons: Vec::with_capacity(len),
+			ttfts: Vec::with_capacity(len),
+			preset_ids: Vec::with_capacity(len),
+			gateway_model_ids: Vec::with_capacity(len),
+		};
+		for params in records {
+			cols.user_ids.push(params.user_id);
+			cols.team_ids.push(params.team_id);
+			cols.api_key_ids.push(params.api_key_id);
+			cols.model_ids.push(params.model_id);
+			cols.public_model_ids.push(params.public_model_id);
+			cols.request_types.push(params.request_type);
+			cols.statuses.push(params.status.as_str());
+			cols.status_codes.push(params.status_code);
+			cols.input_tokens.push(params.input_tokens);
+			cols.output_tokens.push(params.output_tokens);
+			cols.reasoning_tokens.push(params.reasoning_tokens);
+			cols.cost_totals.push(params.cost_total);
+			cols.request_ids.push(params.request_id);
+			cols.providers.push(params.provider);
+			cols.error_categories.push(params.error_category.map(RequestLogErrorCategory::as_str));
+			cols.streamings.push(params.streaming);
+			cols.latencies.push(params.latency_ms);
+			cols.finish_reasons.push(params.finish_reason);
+			cols.ttfts.push(params.time_to_first_token_ms);
+			cols.preset_ids.push(params.preset_id);
+			cols.gateway_model_ids.push(params.gateway_model_id);
+		}
+		cols
+	}
+}
+
 impl RequestLog {
 	/// Inserts one request log row.
 	///
@@ -86,6 +163,89 @@ impl RequestLog {
 		.bind(params.gateway_model_id)
 		.fetch_one(pool)
 		.await
+	}
+
+	/// Inserts a batch of gateway request logs in a single roundtrip using PostgreSQL `UNNEST`.
+	///
+	/// # Errors
+	/// Returns a database error when the batch insert fails (for example if two rows in the same batch share a `request_id`).
+	pub async fn record_batch(pool: &PgPool, records: &[RequestLogRecord<'_>]) -> Result<(), sqlx::Error> {
+		if records.is_empty() {
+			return Ok(());
+		}
+		let cols = RequestLogBatchColumns::from_records(records);
+		sqlx::query(
+			r#"
+			INSERT INTO gateway_request_logs (
+				user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
+				input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category,
+				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id
+			)
+			SELECT
+				r.user_id, r.team_id, r.api_key_id, r.model_id, r.public_model_id, r.request_type, r.status, r.status_code,
+				r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total, r.request_id, r.provider, r.error_category,
+				r.streaming, r.latency_ms, r.finish_reason, r.time_to_first_token_ms, r.preset_id,
+				(SELECT gm.id FROM gateway_models gm WHERE gm.id = r.gateway_model_id)
+			FROM UNNEST(
+				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::int4[],
+				$9::int4[], $10::int4[], $11::int4[], $12::numeric[], $13::uuid[], $14::text[], $15::text[],
+				$16::bool[], $17::int4[], $18::text[], $19::int4[], $20::uuid[], $21::uuid[]
+			) AS r(
+				user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
+				input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category,
+				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id
+			)
+			ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
+				status = CASE
+					WHEN gateway_request_logs.error_category IN ('interrupted', 'upstream') AND EXCLUDED.status = 'success' THEN 'success'
+					ELSE gateway_request_logs.status
+				END,
+				status_code = COALESCE(gateway_request_logs.status_code, EXCLUDED.status_code),
+				error_category = CASE
+					WHEN gateway_request_logs.status = 'success' THEN NULL
+					WHEN gateway_request_logs.error_category IN ('interrupted', 'upstream') AND EXCLUDED.status = 'success' THEN NULL
+					ELSE COALESCE(gateway_request_logs.error_category, EXCLUDED.error_category)
+				END,
+				model_id = CASE WHEN EXCLUDED.status = 'success' THEN COALESCE(EXCLUDED.model_id, gateway_request_logs.model_id) ELSE gateway_request_logs.model_id END,
+				provider = CASE
+					WHEN EXCLUDED.status = 'success' THEN COALESCE(EXCLUDED.provider, gateway_request_logs.provider)
+					ELSE COALESCE(gateway_request_logs.provider, EXCLUDED.provider)
+				END,
+				input_tokens = GREATEST(gateway_request_logs.input_tokens, EXCLUDED.input_tokens),
+				output_tokens = GREATEST(gateway_request_logs.output_tokens, EXCLUDED.output_tokens),
+				reasoning_tokens = GREATEST(gateway_request_logs.reasoning_tokens, EXCLUDED.reasoning_tokens),
+				cost_total = GREATEST(gateway_request_logs.cost_total, EXCLUDED.cost_total),
+				latency_ms = GREATEST(gateway_request_logs.latency_ms, EXCLUDED.latency_ms),
+				finish_reason = COALESCE(EXCLUDED.finish_reason, gateway_request_logs.finish_reason),
+				time_to_first_token_ms = COALESCE(EXCLUDED.time_to_first_token_ms, gateway_request_logs.time_to_first_token_ms),
+				preset_id = COALESCE(gateway_request_logs.preset_id, EXCLUDED.preset_id),
+				gateway_model_id = COALESCE(gateway_request_logs.gateway_model_id, EXCLUDED.gateway_model_id)
+			"#,
+		)
+		.bind(&cols.user_ids)
+		.bind(&cols.team_ids)
+		.bind(&cols.api_key_ids)
+		.bind(&cols.model_ids)
+		.bind(&cols.public_model_ids)
+		.bind(&cols.request_types)
+		.bind(&cols.statuses)
+		.bind(&cols.status_codes)
+		.bind(&cols.input_tokens)
+		.bind(&cols.output_tokens)
+		.bind(&cols.reasoning_tokens)
+		.bind(&cols.cost_totals)
+		.bind(&cols.request_ids)
+		.bind(&cols.providers)
+		.bind(&cols.error_categories)
+		.bind(&cols.streamings)
+		.bind(&cols.latencies)
+		.bind(&cols.finish_reasons)
+		.bind(&cols.ttfts)
+		.bind(&cols.preset_ids)
+		.bind(&cols.gateway_model_ids)
+		.execute(pool)
+		.await?;
+		Ok(())
 	}
 
 	/// Inserts an error row for a request that never produced a completion.

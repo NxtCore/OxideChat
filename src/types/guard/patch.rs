@@ -57,6 +57,7 @@ impl GuardRule {
 		.into();
 		Self::audit(&mut tx, EVENT_GUARD_RULE_UPDATED, actor_id, &rule.id, json!({ "before": before, "after": rule })).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_guards();
 		Ok(rule)
 	}
 
@@ -99,6 +100,8 @@ impl GuardRule {
 		let metadata =
 			json!({ "after": { "everyone": everyone, "team_ids": teams, "user_ids": users, "api_key_ids": keys, "model_ids": models, "preset_ids": presets } });
 		Self::audit(&mut tx, EVENT_GUARD_RULE_ASSIGNMENTS_UPDATED, actor_id, &self.id, metadata).await?;
-		tx.commit().await
+		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_guards();
+		Ok(())
 	}
 }

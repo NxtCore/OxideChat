@@ -34,7 +34,11 @@ impl ProviderRoutingMiddleware {
 			return Ok(current);
 		};
 		let pool = &self.state.db;
-		let Some(kind) = Model::provider_kind(pool, &model_id).await?.filter(ProviderKind::routes_upstream) else {
+		let kind = match request.metadata.get(crate::types::PROVIDER_KIND_METADATA_KEY).and_then(|value| parse_provider_kind(value)) {
+			Some(kind) => Some(kind),
+			None => Model::provider_kind(pool, &model_id).await?,
+		};
+		let Some(kind) = kind.filter(ProviderKind::routes_upstream) else {
 			return Ok(current);
 		};
 		let policy = match (metadata_uuid(&request.metadata, "oxide_team_id"), metadata_uuid(&request.metadata, "oxide_user_id")) {
@@ -116,6 +120,20 @@ impl Middleware for ProviderRoutingMiddleware {
 
 fn metadata_uuid(metadata: &BTreeMap<String, String>, key: &str) -> Option<Uuid> {
 	metadata.get(key).and_then(|value| Uuid::parse_str(value).ok())
+}
+
+fn parse_provider_kind(value: &str) -> Option<ProviderKind> {
+	match value {
+		"OPENAI" => Some(ProviderKind::Openai),
+		"OPENAI_COMPAT" => Some(ProviderKind::OpenaiCompat),
+		"OPENROUTER" => Some(ProviderKind::Openrouter),
+		"ANTHROPIC" => Some(ProviderKind::Anthropic),
+		"GOOGLE" => Some(ProviderKind::Google),
+		"CUSTOM" => Some(ProviderKind::Custom),
+		"CORTECS" => Some(ProviderKind::Cortecs),
+		"MISTRAL" => Some(ProviderKind::Mistral),
+		_ => None,
+	}
 }
 
 /// The translation key of a refused routing.

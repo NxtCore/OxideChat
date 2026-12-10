@@ -1161,9 +1161,12 @@ mod unlogged_failures {
 	}
 
 	async fn inference(pool: &PgPool) -> TestResult<GatewayInference> {
-		let (_, model_id) = create_provider_model(pool, "Provider", "model").await?;
+		let (provider_id, model_id) = create_provider_model(pool, "Provider", "model").await?;
 		Ok(GatewayInference {
 			model_id,
+			provider_id,
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: "model".to_string(),
 			public_model_id: "provider/model".to_string(),
 			provider_name: "Provider".to_string(),
@@ -1376,6 +1379,45 @@ mod service_scope {
 			assert_eq!(items.len(), 1);
 			assert_eq!(items[0].public_model_id, "admin/model");
 		}
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod usage_rows {
+	use super::support::{TestResult, create_user};
+	use crate::types::{UsageEvent, UsageEventRecord};
+	use rust_decimal::Decimal;
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn usage_of_a_deleted_model_is_kept_without_it(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let (model_id, provider_id) = (Uuid::new_v4(), Uuid::new_v4());
+		let record = |cost: i64| UsageEventRecord {
+			user_id: Some(&user_id),
+			team_id: Some(Uuid::new_v4()),
+			api_key_id: None,
+			model_id: &model_id,
+			preset_id: None,
+			provider_id: &provider_id,
+			request_type: "gateway",
+			input_tokens: 1,
+			output_tokens: 1,
+			reasoning_tokens: 0,
+			cost_total: Decimal::new(cost, 0),
+			guard_event_id: None,
+		};
+		UsageEvent::record(&pool, record(1)).await?;
+		UsageEvent::record_batch(&pool, &[record(2), record(3)]).await?;
+		let (count, total, linked): (i64, Decimal, i64) = sqlx::query_as(
+			"SELECT COUNT(*), SUM(cost_total), COUNT(model_id) + COUNT(provider_id) + COUNT(team_id) FROM usage_events WHERE user_id = $1",
+		)
+		.bind(user_id)
+		.fetch_one(&pool)
+		.await?;
+		assert_eq!((count, total, linked), (3, Decimal::new(6, 0), 0));
 		Ok(())
 	}
 }

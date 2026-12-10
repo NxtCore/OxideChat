@@ -612,6 +612,7 @@ impl Model {
 		let updated = Self::bulk_update_sync_models(&mut transaction, &to_update).await?;
 		let removed = Self::bulk_disable_sync_models(&mut transaction, &to_disable).await?;
 		transaction.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 
 		Ok(ModelSyncSummary { added, updated, removed })
 	}
@@ -880,6 +881,7 @@ impl ModelPricing {
 	/// # Errors
 	/// Returns an error when the model cannot be loaded.
 	pub async fn push_to_engine(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<(), sqlx::Error> {
+		crate::types::gateway::cache::invalidate_models();
 		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
 			return Ok(());
 		};
@@ -981,9 +983,43 @@ impl ModelPricing {
 	/// # Errors
 	/// Returns an error when pricing cannot be loaded.
 	pub async fn estimate_cost(pool: &sqlx::PgPool, model_id: &Uuid, tokens: crate::types::TokenEstimate) -> Result<Decimal, sqlx::Error> {
-		let Some(pricing) = Self::effective(pool, model_id).await?.and_then(|pricing| pricing.pricing) else {
-			return Ok(Decimal::ZERO);
+		Ok(Self::effective(pool, model_id).await?.and_then(|pricing| pricing.pricing).map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens)))
+	}
+
+	/// [`ModelPricing::charged_estimate`] computed in memory from already-resolved model metadata, avoiding a DB query.
+	pub async fn charged_estimate_resolved(inference: &crate::types::GatewayInference, tokens: crate::types::TokenEstimate) -> Option<Decimal> {
+		let row = ModelPricingRow {
+			model_id: inference.model_id,
+			provider_model_id: inference.engine_model_id.clone(),
+			provider_name: inference.provider_name.clone(),
+			provider_kind: inference.provider_kind.clone(),
+			override_pricing: inference.override_pricing.clone(),
 		};
+		let effective = Self::from_row(&crate::ai::catalog(), row).await;
+		if effective.free() {
+			return None;
+		}
+		Some(effective.pricing.map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens)))
+	}
+
+	/// [`ModelPricing::estimate_cost`] from one pricing lookup, or `None` when the model's known price is zero;
+	/// models without a price are not free.
+	///
+	/// # Errors
+	/// Returns an error when pricing cannot be loaded.
+	pub async fn charged_estimate(pool: &sqlx::PgPool, model_id: &Uuid, tokens: crate::types::TokenEstimate) -> Result<Option<Decimal>, sqlx::Error> {
+		let effective = Self::effective(pool, model_id).await?;
+		if effective.as_ref().is_some_and(Self::free) {
+			return Ok(None);
+		}
+		Ok(Some(effective.and_then(|pricing| pricing.pricing).map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens))))
+	}
+
+	fn free(&self) -> bool {
+		self.pricing.is_some() && !self.charges()
+	}
+
+	fn price(pricing: &omniference::catalog::ModelPricing, tokens: &crate::types::TokenEstimate) -> Decimal {
 		let clamp = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
 		let now = SystemTime::now();
 		let tier = tokens.service_tier.as_deref();
@@ -1002,18 +1038,10 @@ impl ModelPricing {
 			pages: clamp(priced(rates.per_page, u64::from(units.pages))),
 			..Default::default()
 		};
-		Ok(omniference::catalog::compute_cost(Some(&pricing), &usage, now, tier)
+		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)
 			.ok()
 			.and_then(|cost| Decimal::from_f64(cost.total))
-			.unwrap_or(Decimal::ZERO))
-	}
-
-	/// Whether a known price is zero; models without a price are not free.
-	///
-	/// # Errors
-	/// Returns an error when pricing cannot be loaded.
-	pub async fn is_free(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<bool, sqlx::Error> {
-		Ok(Self::effective(pool, model_id).await?.is_some_and(|pricing| pricing.pricing.is_some() && !pricing.charges()))
+			.unwrap_or(Decimal::ZERO)
 	}
 
 	/// Models that cost money, plus models without a known price, which budgets treat as priced.

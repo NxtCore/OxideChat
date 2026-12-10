@@ -20,9 +20,28 @@ use omniference::adapter::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::types::ChatRequestIR;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::future::Future;
+use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+tokio::task_local! {
+	static GUARD_ACTION: Arc<OnceLock<&'static str>>;
+}
+
+/// Runs `future` (a gateway skin handler) and returns what it answered together with any enforced guard action
+/// (`"blocked"` or `"rerouted"`), avoiding a post-response database query on every gateway request.
+pub async fn with_guard_action<F: Future>(future: F) -> (F::Output, Option<&'static str>) {
+	let action = Arc::new(OnceLock::new());
+	let output = GUARD_ACTION.scope(Arc::clone(&action), future).await;
+	(output, action.get().copied())
+}
+
+pub(crate) fn record_guard_action(action: &'static str) {
+	let _ = GUARD_ACTION.try_with(|slot| {
+		let _ = slot.set(action);
+	});
+}
 
 /// The rules that checked something on a request, with what each found.
 type Checked = (Vec<GuardRule>, Vec<GuardRuleResult>);
@@ -213,12 +232,17 @@ impl GuardMiddleware {
 
 	/// Every message the key's earlier requests did not already pass.
 	async fn check_gateway(&self, request: &ChatRequestIR, subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+		if self.state.gateway_cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, subject) {
+			return Ok(None);
+		}
 		let units = message_texts(&request.messages);
 		if units.is_empty() {
 			return Ok(None);
 		}
+		let epoch = crate::types::gateway::cache::guards_epoch();
 		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::Gateway, GuardStage::Input).await?;
 		if rules.is_empty() {
+			self.state.gateway_cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, subject, epoch);
 			return Ok(None);
 		}
 		let results = evaluate_gateway(&self.state, &rules, &units, billing, subject.api_key_id).await;
@@ -275,11 +299,24 @@ impl Middleware for GuardMiddleware {
 	async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
 		let admission = match self.check(&request).await? {
 			Outcome::Pass => return next.handle(request, cancel).await,
-			Outcome::Block(error) => return Err(error.into()),
+			Outcome::Block(error) => {
+				record_guard_action(crate::types::GUARD_BLOCKED);
+				return Err(error.into());
+			}
 			Outcome::Reroute { .. } if request.metadata.get("oxide_request_type").is_some_and(|kind| kind == "arena") => {
+				record_guard_action(crate::types::GUARD_BLOCKED);
 				return Err(blocked(I18n::get().translate("guard.reroute_arena", &None)).into());
 			}
-			Outcome::Reroute { model_id, pin } => self.reroute(&mut request, model_id, pin).await?,
+			Outcome::Reroute { model_id, pin } => match self.reroute(&mut request, model_id, pin).await {
+				Ok(admission) => {
+					record_guard_action("rerouted");
+					admission
+				}
+				Err(error) => {
+					record_guard_action(crate::types::GUARD_BLOCKED);
+					return Err(error.into());
+				}
+			},
 		};
 		let stream = next.handle(request, cancel).await?;
 		Ok(Box::new(stream.map(move |event| {

@@ -163,9 +163,9 @@ pub fn validate_password(password: &str) -> Result<(), ErrorCode> {
 	Ok(())
 }
 
-/// Get the current user from the session cookie.
-pub async fn get_current_user(pool: &PgPool, cookies: &Cookies) -> Option<User> {
+/// Get the current user and their preferred language from the session cookie in a single query.
+pub async fn get_current_user_with_language(pool: &PgPool, cookies: &Cookies) -> Option<(User, Option<crate::i18n::Language>)> {
 	let session_cookie = cookies.get(SESSION_COOKIE_NAME)?;
 	let session_id = Uuid::parse_str(session_cookie.value()).ok()?;
-	User::find_by_session(pool, &session_id).await.ok()?
+	User::find_by_session_with_language(pool, &session_id).await.ok()?
 }

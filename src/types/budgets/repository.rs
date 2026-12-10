@@ -214,6 +214,7 @@ impl Budget {
 		.await?;
 		Self::audit_budget(&mut tx, EVENT_BUDGET_CREATED, actor_id, &budget.id, json!({ "after": budget.snapshot() })).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_budgets();
 		Ok(budget)
 	}
 
@@ -256,6 +257,7 @@ impl Budget {
 		let metadata = json!({ "before": self.snapshot(), "after": budget.snapshot() });
 		Self::audit_budget(&mut tx, EVENT_BUDGET_UPDATED, actor_id, &budget.id, metadata).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_budgets();
 		Ok(budget)
 	}
 
@@ -272,7 +274,9 @@ impl Budget {
 		sqlx::query("DELETE FROM budgets WHERE id = $1").bind(self.id).execute(&mut *tx).await?;
 		let metadata = json!({ "before": self.snapshot(), "team_ids": team_ids, "user_ids": user_ids });
 		Self::audit_budget(&mut tx, EVENT_BUDGET_DELETED, actor_id, &self.id, metadata).await?;
-		tx.commit().await
+		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_budgets();
+		Ok(())
 	}
 
 	async fn assign_to_team_in(tx: &mut Transaction<'_, Postgres>, budget_id: Uuid, kind: &str, team_id: &Uuid) -> Result<(), sqlx::Error> {
@@ -405,7 +409,9 @@ impl Budget {
 		for user_id in user_ids.iter().filter(|id| !current_users.contains(id)) {
 			self.change_user(&mut tx, actor_id, user_id, true).await?;
 		}
-		tx.commit().await
+		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_budgets();
+		Ok(())
 	}
 
 	async fn change_team(&self, tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, team_id: &Uuid, assign: bool) -> Result<(), sqlx::Error> {
@@ -1146,6 +1152,8 @@ impl Budget {
 			}
 		}
 		Self::audit_team_budget(&mut tx, actor_id, team_id, &before).await?;
-		tx.commit().await
+		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_budgets();
+		Ok(())
 	}
 }

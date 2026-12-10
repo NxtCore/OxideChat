@@ -170,6 +170,7 @@ pub async fn reload_providers(pool: &PgPool) {
 	let (new_engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
 	engine_arc.store(Arc::new(new_engine));
 	load_pricing_overrides(pool, &engine_arc.load()).await;
+	crate::types::gateway::cache::invalidate_models();
 	println!("[AI] Reloaded {} providers", provider_count);
 }
 

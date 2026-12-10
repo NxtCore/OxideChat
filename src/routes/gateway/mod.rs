@@ -1,9 +1,9 @@
 use crate::ai;
-use crate::types::guard::GUARD_HEADER;
+use crate::types::guard::{GUARD_HEADER, with_guard_action};
 use crate::types::{
 	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState,
 	RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response,
-	gateway_context_headers, guard_action, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
+	gateway_context_headers, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
 	ServedTarget, with_served_target,
 };
 use axum::extract::{Extension, Request, State};
@@ -61,11 +61,11 @@ where
 	F: FnOnce(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, B) -> Fut,
 	Fut: Future<Output = Response>,
 {
-	let (response, served) = send_skin(&inference, &run, body, handler).await;
+	let ((response, served), enforced) = with_guard_action(send_skin(&inference, &run, body, handler)).await;
 	if let Some(served) = served {
 		inference.serve_from(served);
 	}
-	finish_skin(inference, &run, response).await
+	finish_skin(inference, &run, response, enforced).await
 }
 
 /// Sends one attempt through a skin handler; returns its answer and the target that served it, when the fallback
@@ -81,13 +81,18 @@ where
 }
 
 /// Marks a guard's answer, logs an upstream failure and ties the budget reservation to the response body.
-pub(crate) async fn finish_skin(inference: GatewayInference, run: &GatewayRun<'_>, mut response: Response) -> Response {
-	let guard_action = guard_action(&run.scope, response.status()).await;
+pub(crate) async fn finish_skin(inference: GatewayInference, run: &GatewayRun<'_>, mut response: Response, enforced: Option<&'static str>) -> Response {
+	let status = response.status();
+	let guard_action = match (status, enforced) {
+		(StatusCode::FORBIDDEN, Some(GUARD_BLOCKED)) => Some(GUARD_BLOCKED),
+		(s, Some("rerouted")) if s.is_success() => Some("rerouted"),
+		_ => None,
+	};
 	if let Some(action) = guard_action {
 		response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(action));
 	}
 	let blocked = guard_action == Some(GUARD_BLOCKED);
-	log_upstream_failure(&run.scope, &inference, response.status(), blocked).await;
+	log_upstream_failure(&run.scope, &inference, status, blocked).await;
 	inference.finish(response, &run.scope)
 }
 

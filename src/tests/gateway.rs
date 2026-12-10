@@ -49,6 +49,7 @@ pub mod support {
 		Arc::new(JobState {
 			db,
 			gateway_limiter: GatewayLimiter::spawn(),
+			gateway_cache: Arc::new(GatewayCache::from_env()),
 			budget_ledger: BudgetLedger::spawn(),
 			login_limiter: crate::utils::login_limit::LoginRateLimiter::spawn(),
 			mcp_pool: crate::utils::tools::McpConnectionPool::new(),
@@ -585,6 +586,9 @@ mod estimate {
 	fn token_estimation_uses_output_and_external_input_bounds() -> TestResult {
 		let inference = GatewayInference {
 			model_id: Uuid::nil(),
+			provider_id: Uuid::nil(),
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: String::new(),
 			public_model_id: String::new(),
 			provider_name: String::new(),
@@ -604,6 +608,9 @@ mod estimate {
 		assert_eq!(inference.estimate_tokens(&external, None, 1)?, 1100);
 		let unknown = GatewayInference {
 			model_id: Uuid::nil(),
+			provider_id: Uuid::nil(),
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: String::new(),
 			public_model_id: String::new(),
 			provider_name: String::new(),
@@ -627,6 +634,9 @@ mod estimate {
 	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
 		let inference = GatewayInference {
 			model_id: Uuid::nil(),
+			provider_id: Uuid::nil(),
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: String::new(),
 			public_model_id: String::new(),
 			provider_name: String::new(),
@@ -799,6 +809,25 @@ mod authentication {
 		assert_eq!(context.key_id, key_id);
 		assert_eq!(context.user_id, Some(user_id));
 		assert!(context.allows("inference:write"));
+		let last_used: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("SELECT last_used_at FROM gateway_api_keys WHERE id = $1")
+			.bind(key_id)
+			.fetch_one(&pool)
+			.await?;
+		assert!(last_used.is_some());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_wrong_secret_does_not_cache_the_key_or_skip_its_first_use(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let (key_id, token) = create_key_in_new_team(&pool, user_id, json!(["inference:read", "inference:write"])).await?;
+		let cache = GatewayCache::with_ttl(std::time::Duration::from_secs(60));
+		let mut wrong = token.clone();
+		let last = wrong.pop().ok_or("empty token")?;
+		wrong.push(if last == 'a' { 'b' } else { 'a' });
+		assert!(GatewayCredential::authenticate_with_owner_cached(&pool, &cache, &wrong).await.is_err());
+		assert!(cache.get_credential(&key_id).is_none());
+		GatewayCredential::authenticate_with_owner_cached(&pool, &cache, &token).await.map_err(|failure| failure.error)?;
 		let last_used: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("SELECT last_used_at FROM gateway_api_keys WHERE id = $1")
 			.bind(key_id)
 			.fetch_one(&pool)

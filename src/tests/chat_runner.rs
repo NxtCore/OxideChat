@@ -140,7 +140,12 @@ mod agent {
 	}
 
 	async fn exhaust_budget(pool: &PgPool, user_id: Uuid) -> TestResult {
-		let budget: Uuid = sqlx::query_scalar("INSERT INTO budgets (name, amount, kind, interval, on_exceed) VALUES ('Zero', 0, 'pooled', 'total', 'block') RETURNING id")
+		assign_budget(pool, user_id, 0).await
+	}
+
+	async fn assign_budget(pool: &PgPool, user_id: Uuid, amount: i64) -> TestResult {
+		let budget: Uuid = sqlx::query_scalar("INSERT INTO budgets (name, amount, kind, interval, on_exceed) VALUES ('Test', $1, 'pooled', 'total', 'block') RETURNING id")
+			.bind(amount)
 			.fetch_one(pool)
 			.await?;
 		sqlx::query("INSERT INTO budget_assignments (budget_id, user_id) VALUES ($1, $2)")
@@ -282,6 +287,7 @@ mod agent {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn every_step_after_the_first_reserves_its_own_budget(pool: PgPool) -> TestResult {
 		let fixture = fixture(&pool).await?;
+		assign_budget(&pool, fixture.user_id, 100).await?;
 		let mut run = run(&fixture);
 		let first = run.next_request().await.map_err(|_| "request refused")?;
 		assert_eq!(first.metadata.get("oxide_user_id"), Some(&fixture.user_id.to_string()));

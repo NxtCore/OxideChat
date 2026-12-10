@@ -761,8 +761,8 @@ mod catalog_pricing {
 		assert_eq!(Some(pricing.effective_input), pricing.reported_input);
 
 		let tokens = crate::types::TokenEstimate::text(1_000_000, 0);
-		assert_eq!(ModelPricing::estimate_cost(&pool, &served.model_id, tokens).await?, pricing.effective_input);
-		assert!(!ModelPricing::is_free(&pool, &served.model_id).await?);
+		assert_eq!(ModelPricing::estimate_cost(&pool, &served.model_id, tokens.clone()).await?, pricing.effective_input);
+		assert_eq!(ModelPricing::charged_estimate(&pool, &served.model_id, tokens).await?, Some(pricing.effective_input));
 		assert!(ModelPricing::priced_model_ids(&pool).await?.contains(&served.model_id));
 		Ok(())
 	}
@@ -935,12 +935,12 @@ mod catalog_pricing {
 		assert_eq!((pricing.reported_input, pricing.reported_output), (None, None));
 		assert_eq!(pricing.effective_input, Decimal::ZERO);
 		let tokens = crate::types::TokenEstimate::text(1_000, 1_000);
-		assert_eq!(ModelPricing::estimate_cost(&pool, &served.model_id, tokens).await?, Decimal::ZERO);
-		assert!(!ModelPricing::is_free(&pool, &served.model_id).await?);
+		assert_eq!(ModelPricing::estimate_cost(&pool, &served.model_id, tokens.clone()).await?, Decimal::ZERO);
+		assert_eq!(ModelPricing::charged_estimate(&pool, &served.model_id, tokens.clone()).await?, Some(Decimal::ZERO));
 		assert!(ModelPricing::priced_model_ids(&pool).await?.contains(&served.model_id));
 
 		ModelPricing::save_override(&pool, &served.model_id, manual(0.0), &actor).await?;
-		assert!(ModelPricing::is_free(&pool, &served.model_id).await?);
+		assert_eq!(ModelPricing::charged_estimate(&pool, &served.model_id, tokens).await?, None);
 		assert!(!ModelPricing::priced_model_ids(&pool).await?.contains(&served.model_id));
 		Ok(())
 	}

@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use uuid::Uuid;
 
-const ADMISSION_QUEUE: usize = 256;
+const ADMISSION_QUEUE: usize = 4096;
 const SETTLED_WINDOW: Duration = Duration::from_secs(60);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(300);
 const EVICTION_INTERVAL: Duration = Duration::from_secs(60);
@@ -321,8 +321,14 @@ impl BudgetLedger {
 	/// Returns [`BudgetError::Exceeded`] when a blocking budget is exhausted, [`BudgetError::Unavailable`]
 	/// when the reservation owner stopped, and a database error when budget status cannot be loaded.
 	pub async fn reserve(&self, pool: &PgPool, request: BudgetRequest) -> Result<BudgetAdmission, BudgetError> {
+		if self.admissions.is_closed() {
+			return Err(BudgetError::Unavailable);
+		}
 		let epoch = self.epoch.load(Ordering::Acquire);
 		let checks = Budget::checks(pool, request.subject).await?;
+		if checks.is_empty() {
+			return Ok(BudgetAdmission::default());
+		}
 		admitted(self.submit(checks, request.estimated_cost, epoch, request.within).await?)
 	}
 
@@ -340,10 +346,9 @@ impl BudgetLedger {
 	/// # Errors
 	/// Returns the errors of [`BudgetLedger::reserve`] and a database error when pricing cannot be loaded.
 	pub async fn reserve_for_model_within(&self, pool: &PgPool, request: BudgetRequest, model_id: &Uuid, tokens: TokenEstimate) -> Result<BudgetAdmission, BudgetError> {
-		if ModelPricing::is_free(pool, model_id).await? {
+		let Some(estimated_cost) = ModelPricing::charged_estimate(pool, model_id, tokens).await? else {
 			return Ok(BudgetAdmission::default());
-		}
-		let estimated_cost = ModelPricing::estimate_cost(pool, model_id, tokens).await?;
+		};
 		self.reserve(pool, BudgetRequest { estimated_cost, ..request }).await
 	}
 
@@ -353,6 +358,12 @@ impl BudgetLedger {
 	/// Returns [`BudgetError::Exceeded`] or [`BudgetError::Unavailable`].
 	pub async fn admit_checks(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal) -> Result<BudgetAdmission, BudgetError> {
 		self.admit_at(checks, estimated_cost, self.epoch()).await
+	}
+
+	#[must_use]
+	/// Whether the ledger actor has stopped.
+	pub fn is_closed(&self) -> bool {
+		self.admissions.is_closed()
 	}
 
 	#[must_use]

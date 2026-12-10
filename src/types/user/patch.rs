@@ -29,6 +29,7 @@ impl User {
 		let result = sqlx::query("DELETE FROM users WHERE id = $1").bind(self.id).execute(&mut *tx).await?;
 		Role::check_managers_kept(&mut tx, held_before).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
 		Ok(result.rows_affected() > 0)
 	}
 

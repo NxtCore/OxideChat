@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+#[cfg(test)]
 use crate::i18n::Language;
 
 use chrono::{DateTime, Utc};
@@ -617,6 +618,7 @@ impl UserPreferences {
 	/// # Errors
 	///
 	/// Returns an error if the query fails.
+	#[cfg(test)]
 	pub async fn language_for(pool: &PgPool, user_id: &Uuid) -> Result<Option<Language>, sqlx::Error> {
 		let language: Option<Option<String>> = sqlx::query_scalar("SELECT language FROM user_preferences WHERE user_id = $1")
 			.bind(user_id)

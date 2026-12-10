@@ -11,7 +11,7 @@ mod tests;
 mod types;
 mod utils;
 
-use crate::types::{BudgetLedger, GatewayLimiter, JobState};
+use crate::types::{BudgetLedger, GatewayCache, GatewayLimiter, JobState};
 use crate::utils::login_limit::LoginRateLimiter;
 use axum::{Router, extract::DefaultBodyLimit};
 use sqlx::postgres::PgPoolOptions;
@@ -39,7 +39,7 @@ fn main() {
 async fn serve() {
 	dotenv::dotenv().ok();
 
-	let log_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,omniference=debug"));
+	let log_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
 	tracing_subscriber::fmt().with_env_filter(log_filter).with_target(true).init();
 
 	let db_host = std::env::var("POSTGRES_HOST").unwrap_or_else(|_| "localhost".to_string());
@@ -52,8 +52,16 @@ async fn serve() {
 
 	println!("[DATABASE] Connecting to PostgreSQL at {}:{}...", db_host, db_port);
 
+	let max_connections = std::env::var("DB_MAX_CONNECTIONS")
+		.ok()
+		.and_then(|value| value.parse::<u32>().ok())
+		.filter(|&value| value > 0)
+		.unwrap_or(50);
+
 	let pool = PgPoolOptions::new()
-		.max_connections(10)
+		.max_connections(max_connections)
+		.min_connections(4.min(max_connections))
+		.test_before_acquire(false)
 		.acquire_timeout(std::time::Duration::from_secs(10))
 		.idle_timeout(std::time::Duration::from_secs(300))
 		.max_lifetime(std::time::Duration::from_secs(1800))
@@ -94,6 +102,7 @@ async fn serve() {
 
 	let app_state = Arc::new(JobState {
 		gateway_limiter: GatewayLimiter::spawn(),
+		gateway_cache: Arc::new(GatewayCache::from_env()),
 		budget_ledger: BudgetLedger::spawn(),
 		login_limiter: LoginRateLimiter::spawn(),
 		db: pool,

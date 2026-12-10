@@ -178,6 +178,7 @@ impl GatewayAdminKeyResponse {
 		};
 		write_admin_audit(&mut tx, &entry, metadata).await?;
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
 		Self::find(pool, key_id).await
 	}
 }

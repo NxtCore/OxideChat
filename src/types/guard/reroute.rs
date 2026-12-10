@@ -43,6 +43,8 @@ pub async fn reroute(pool: &PgPool, request: &mut ChatRequestIR, model_id: &Uuid
 	if let Some(original) = request.metadata.insert("oxide_model_id".to_string(), kind.model.id.to_string()) {
 		request.metadata.entry(ROUTED_FROM_METADATA_KEY.to_string()).or_insert(original);
 	}
+	request.metadata.insert(crate::types::PROVIDER_ID_METADATA_KEY.to_string(), kind.provider.id.to_string());
+	request.metadata.remove(crate::types::PROVIDER_KIND_METADATA_KEY);
 	request.openai_chat_request = None;
 	request.openai_responses_request = None;
 	request.anthropic_messages_request = None;

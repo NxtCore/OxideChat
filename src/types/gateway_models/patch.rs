@@ -33,6 +33,7 @@ impl GatewayModel {
 		Self::store_children(&mut tx, id, &request).await?;
 		Self::audit(&mut tx, EVENT_UPDATED, actor_id, id, json!({ "before": before, "after": saved(&request) })).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 		Self::find(pool, id).await
 	}
 
@@ -58,6 +59,7 @@ impl GatewayModel {
 		}
 		Self::audit(&mut tx, EVENT_UPDATED, actor_id, id, json!({ "enabled": enabled })).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 		Self::find(pool, id).await
 	}
 
@@ -74,6 +76,7 @@ impl GatewayModel {
 			.ok_or(GatewayModelError::NotFound)?;
 		Self::audit(&mut tx, EVENT_DELETED, actor_id, id, json!({ "name": name })).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 		Ok(())
 	}
 
@@ -106,6 +109,7 @@ impl GatewayModel {
 		let moved = json!({ "alias": alias, "from": from_gateway, "to": to, "from_model": from_model, "to_model": to_model });
 		Self::audit(&mut tx, EVENT_ALIAS_MOVED, actor_id, &target, moved).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_models();
 		Ok(Self::aliases_snapshot(pool).await?)
 	}
 

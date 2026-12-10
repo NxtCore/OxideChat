@@ -1,10 +1,9 @@
 use crate::i18n::I18n;
-use crate::types::guard::GuardEvent;
 use crate::types::{
 	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayAuthError, GatewayCredential, GatewayEstimate, GatewayInference,
 	GatewayLimitError, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState, PRESET_METADATA_KEY,
-	PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure,
-	RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
+	PROVIDER_ID_METADATA_KEY, PROVIDER_KIND_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext,
+	RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
 };
 use crate::utils::gateway_limits::{self, limit_error_response};
 use axum::extract::Request;
@@ -35,7 +34,7 @@ pub(crate) async fn authenticate_owned(state: &JobState, headers: &HeaderMap, sc
 	if !scheme.eq_ignore_ascii_case("bearer") || token.is_empty() {
 		return Err(Box::new((invalid_bearer_response(), None)));
 	}
-	let context = GatewayCredential::authenticate_with_owner(&state.db, token)
+	let context = GatewayCredential::authenticate_with_owner_cached(&state.db, &state.gateway_cache, token)
 		.await
 		.map_err(|failure| {
 			let response = match failure.error {
@@ -64,24 +63,6 @@ pub(crate) async fn authenticate_owned(state: &JobState, headers: &HeaderMap, sc
 		return Err(Box::new((response, Some(context.owner()))));
 	}
 	Ok(context)
-}
-
-/// What a guard rule did to the request, from the events it records before acting: `blocked` for a refusal (also a
-/// reroute whose model could not take it), `rerouted` for an answer from another model.
-pub(crate) async fn guard_action(scope: &GatewayRequestScope<'_>, status: StatusCode) -> Option<&'static str> {
-	let (actions, value): (&[&str], _) = match status {
-		StatusCode::FORBIDDEN => (&["block", "reroute"], GUARD_BLOCKED),
-		status if status.is_success() => (&["reroute"], "rerouted"),
-		_ => return None,
-	};
-	match GuardEvent::enforced(scope.db, &scope.log.request_id, actions).await {
-		Ok(true) => Some(value),
-		Ok(false) => None,
-		Err(error) => {
-			tracing::error!(%error, "failed to look up guard events");
-			None
-		}
-	}
 }
 
 /// Records every failed upstream response, including passed-through client errors and guard blocks, as a request log row.
@@ -154,7 +135,7 @@ pub async fn admit_inference<'a>(
 	mut estimate: impl FnMut(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
 	let pin_key = scope.log.cache_key.or(scope.log.session);
-	let mut inference = match GatewayProviderModel::resolve_inference_with_pin(scope.db, scope.context, requested, pin_key.as_ref()).await {
+	let mut inference = match GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, pin_key.as_ref()).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
@@ -165,7 +146,7 @@ pub async fn admit_inference<'a>(
 	let estimate = loop {
 		if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
 			let estimate = estimate(&mut inference);
-			match GatewayProviderModel::reserve_budget(scope.db, &state.budget_ledger, scope.context, &mut inference, estimate.tokens()).await {
+			match GatewayProviderModel::reserve_budget_cached(state, scope.context, &mut inference, estimate.tokens()).await {
 				Ok(()) => break estimate,
 				Err(GatewayModelAccessError::BudgetExceeded) if inference.gateway.is_some() => refused = Some(GatewayModelAccessError::BudgetExceeded),
 				Err(error) => return Err(Box::new(reject_model_access(&scope, Some(&inference), error, requested).await)),
@@ -198,16 +179,10 @@ pub async fn admit_inference<'a>(
 pub(crate) async fn pre_auth_rate_limited(ip: String, prefix: Option<&str>) -> Option<Response> {
 	let limiter = crate::utils::rate_limit::global();
 	let window = crate::utils::rate_limit::RATE_LIMIT_WINDOW;
-	let ip_allowed = limiter.allow(&format!("gateway:ip:{ip}"), crate::utils::rate_limit::gateway_ip_limit(), window).await;
-	let key_allowed = match prefix {
-		Some(prefix) => {
-			limiter
-				.has_room(&format!("gateway:key:{prefix}"), crate::utils::rate_limit::gateway_key_limit(), window)
-				.await
-		}
-		None => true,
-	};
-	if ip_allowed && key_allowed {
+	let ip_limit = crate::utils::rate_limit::gateway_ip_limit();
+	let key_limit = crate::utils::rate_limit::gateway_key_limit();
+	let key = prefix.map(|prefix| (prefix, key_limit));
+	if limiter.check_gateway((&ip, ip_limit), key, window).await {
 		return None;
 	}
 	let mut response = error_response(
@@ -323,6 +298,8 @@ pub(crate) fn request_metadata(run: &GatewayRun<'_>, inference: &GatewayInferenc
 	}
 	metadata.insert("oxide_api_key_id".to_string(), scope.context.key_id.to_string());
 	metadata.insert("oxide_model_id".to_string(), inference.model_id.to_string());
+	metadata.insert(PROVIDER_ID_METADATA_KEY.to_string(), inference.provider_id.to_string());
+	metadata.insert(PROVIDER_KIND_METADATA_KEY.to_string(), provider_kind_str(&inference.provider_kind).to_string());
 	metadata.insert(PUBLIC_MODEL_METADATA_KEY.to_string(), inference.public_model_id.clone());
 	if let Some(preset) = &inference.preset {
 		metadata.insert(PRESET_METADATA_KEY.to_string(), preset.id.to_string());
@@ -357,6 +334,20 @@ pub(crate) fn gateway_context_headers(context: &GatewayAuthContext) -> HeaderMap
 		headers.insert(TEAM_ID_HEADER, value);
 	}
 	headers
+}
+
+fn provider_kind_str(kind: &crate::types::providers::ProviderKind) -> &'static str {
+	use crate::types::providers::ProviderKind;
+	match kind {
+		ProviderKind::Openai => "OPENAI",
+		ProviderKind::OpenaiCompat => "OPENAI_COMPAT",
+		ProviderKind::Openrouter => "OPENROUTER",
+		ProviderKind::Anthropic => "ANTHROPIC",
+		ProviderKind::Google => "GOOGLE",
+		ProviderKind::Custom => "CUSTOM",
+		ProviderKind::Cortecs => "CORTECS",
+		ProviderKind::Mistral => "MISTRAL",
+	}
 }
 
 /// What [`crate::types::GatewayFallbackMiddleware`] reads to try a gateway model's other targets.

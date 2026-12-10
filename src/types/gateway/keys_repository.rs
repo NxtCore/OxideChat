@@ -315,6 +315,8 @@ impl GatewayApiKey {
 		let metadata = json!({ "after": key_snapshot(&key), "key_prefix": key.key_prefix });
 		write_audit(&mut tx, "gateway_api_key_created", &actor.user_id, &key.id, metadata).await?;
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
+		super::cache::invalidate_budgets();
 		Ok((key, issued.token))
 	}
 
@@ -353,6 +355,8 @@ impl GatewayApiKey {
 		let metadata = json!({ "before": key_snapshot(&before), "after": key_snapshot(&updated) });
 		write_audit(&mut tx, "gateway_api_key_updated", &actor.user_id, key_id, metadata).await?;
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
+		super::cache::invalidate_budgets();
 		Ok(updated)
 	}
 
@@ -376,6 +380,8 @@ impl GatewayApiKey {
 		let metadata = json!({ "key_prefix": revoked.key_prefix, "owner_user_id": before.user_id, "service_account": before.user_id.is_none() });
 		write_audit(&mut tx, "gateway_api_key_revoked", &actor.user_id, key_id, metadata).await?;
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
+		super::cache::invalidate_budgets();
 		Ok(revoked)
 	}
 
@@ -451,6 +457,8 @@ impl GatewayApiKey {
 		});
 		write_audit(&mut tx, "gateway_api_key_rotated", &actor.user_id, key_id, metadata).await?;
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
+		super::cache::invalidate_budgets();
 		Ok((replacement, previous, issued.token))
 	}
 
@@ -502,6 +510,8 @@ impl GatewayApiKey {
 			.collect::<Vec<_>>();
 		write_audit(&mut tx, "gateway_api_key_limits_updated", &actor.user_id, key_id, json!({ "rules": summary })).await?;
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
+		super::cache::invalidate_budgets();
 		Ok(rows.into_iter().map(GatewayKeyRuleResponse::from).collect())
 	}
 }
@@ -558,6 +568,8 @@ impl GatewayApiKey {
 		let metadata = json!({ "amount": request.amount, "interval": request.interval, "on_exceed": request.on_exceed });
 		write_audit(&mut tx, "gateway_api_key_budget_updated", &actor.user_id, key_id, metadata).await?;
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
+		super::cache::invalidate_budgets();
 		Self::budget(pool, actor, key_id).await?.ok_or(GatewayKeyError::NotFound)
 	}
 
@@ -575,6 +587,8 @@ impl GatewayApiKey {
 			write_audit(&mut tx, "gateway_api_key_budget_cleared", &actor.user_id, key_id, json!({})).await?;
 		}
 		tx.commit().await?;
+		super::cache::invalidate_credentials();
+		super::cache::invalidate_budgets();
 		Ok(())
 	}
 }

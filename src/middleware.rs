@@ -1,5 +1,5 @@
-use crate::types::{JobState, RequestContext, UserPreferences};
-use crate::utils::auth::get_current_user;
+use crate::types::{JobState, RequestContext};
+use crate::utils::auth::get_current_user_with_language;
 use crate::utils::rate_limit;
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use axum::{
@@ -22,13 +22,9 @@ pub async fn load_current_user(
 	mut request: Request,
 	next: Next,
 ) -> Response {
-	let user = get_current_user(&state.db, &cookies).await;
-	let language = match &user {
-		Some(user) => UserPreferences::language_for(&state.db, &user.id).await.unwrap_or_else(|e| {
-			tracing::warn!(error = %e, "failed to load user language");
-			None
-		}),
-		None => None,
+	let (user, language) = match get_current_user_with_language(&state.db, &cookies).await {
+		Some((user, language)) => (Some(user), language),
+		None => (None, None),
 	};
 	request.extensions_mut().insert(RequestContext { user });
 	match language {
