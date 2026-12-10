@@ -308,12 +308,12 @@ export const useChatStore = defineStore('chat', {
 		async deleteChat(id: string): Promise<boolean> {
 			try {
 				const {$customFetch} = useNuxtApp();
+				const router = useRouter();
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
 				this.chats = this.chats.filter(c => c.id !== id);
-				if (this.activeChat?.id === id) {
-					this.activeChat = null;
-					this.messages = [];
-					useKnowledgeStore().selected = [];
+				if (this.activeChat?.id === id || this.parentChat?.id === id) {
+					await this.setActiveChat(null);
+					await router.push('/');
 				}
 				return true;
 			} catch (e) {
