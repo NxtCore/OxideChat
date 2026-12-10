@@ -49,6 +49,7 @@ pub mod support {
 		Arc::new(JobState {
 			db,
 			gateway_limiter: GatewayLimiter::spawn(),
+			gateway_cache: Arc::new(GatewayCache::from_env()),
 			budget_ledger: BudgetLedger::spawn(),
 			login_limiter: crate::utils::login_limit::LoginRateLimiter::spawn(),
 			mcp_pool: crate::utils::tools::McpConnectionPool::new(),
@@ -585,6 +586,9 @@ mod estimate {
 	fn token_estimation_uses_output_and_external_input_bounds() -> TestResult {
 		let inference = GatewayInference {
 			model_id: Uuid::nil(),
+			provider_id: Uuid::nil(),
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: String::new(),
 			public_model_id: String::new(),
 			provider_name: String::new(),
@@ -604,6 +608,9 @@ mod estimate {
 		assert_eq!(inference.estimate_tokens(&external, None, 1)?, 1100);
 		let unknown = GatewayInference {
 			model_id: Uuid::nil(),
+			provider_id: Uuid::nil(),
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: String::new(),
 			public_model_id: String::new(),
 			provider_name: String::new(),
@@ -627,6 +634,9 @@ mod estimate {
 	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
 		let inference = GatewayInference {
 			model_id: Uuid::nil(),
+			provider_id: Uuid::nil(),
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: String::new(),
 			public_model_id: String::new(),
 			provider_name: String::new(),

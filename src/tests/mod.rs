@@ -13,6 +13,7 @@ pub mod encryption;
 pub mod exchange_rates;
 pub mod gateway;
 pub mod gateway_admin;
+pub mod gateway_bench;
 pub mod gateway_models;
 pub mod guard;
 pub mod i18n;

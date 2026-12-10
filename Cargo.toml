@@ -97,3 +97,8 @@ pdf-extract = "0.12"
 tokio = { version = "1.54", features = ["test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 ts-rs = { version = "12.0.1", features = ["uuid-impl", "chrono-impl", "serde-json-impl", "no-serde-warnings"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

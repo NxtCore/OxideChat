@@ -420,6 +420,8 @@ impl GatewayFallbackMiddleware {
 		}
 		request.model = target;
 		request.metadata.insert("oxide_model_id".to_string(), model_id.to_string());
+		request.metadata.insert(crate::types::PROVIDER_ID_METADATA_KEY.to_string(), kind.provider.id.to_string());
+		request.metadata.remove(crate::types::PROVIDER_KIND_METADATA_KEY);
 		Some(ServedTarget {
 			model_id: *model_id,
 			provider_name: kind.provider.name,

@@ -22,7 +22,7 @@ pub use classifier::Billing as GuardBilling;
 pub(crate) use classifier::budget_subject;
 pub use evaluate::*;
 pub use gateway::{GuardVerdict, evaluate_gateway};
-pub use middleware::{GuardMiddleware, subject_of};
+pub use middleware::{GuardMiddleware, subject_of, with_guard_action};
 pub use requests::*;
 pub use reroute::ROUTED_FROM_METADATA_KEY;
 pub use responses::*;

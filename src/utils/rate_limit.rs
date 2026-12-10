@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-const MESSAGE_QUEUE: usize = 1024;
+const MESSAGE_QUEUE: usize = 4096;
 const EVICTION_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Fixed window applied to every pre-authentication rate limit.
@@ -50,12 +50,20 @@ pub struct RateLimiter {
 	requests: mpsc::Sender<Message>,
 }
 
-struct Message {
-	key: String,
-	limit: u64,
-	window: Duration,
-	count: bool,
-	reply: oneshot::Sender<bool>,
+enum Message {
+	Single {
+		key: String,
+		limit: u64,
+		window: Duration,
+		count: bool,
+		reply: oneshot::Sender<bool>,
+	},
+	Gateway {
+		ip_key: Option<(String, u64)>,
+		key_check: Option<(String, u64)>,
+		window: Duration,
+		reply: oneshot::Sender<bool>,
+	},
 }
 
 struct Window {
@@ -88,9 +96,34 @@ impl RateLimiter {
 	/// Returns `true` when `key` is still below `limit`, without counting this call.
 	///
 	/// Pair it with [`RateLimiter::allow`] to count only some outcomes, such as failed attempts.
+	#[cfg(test)]
 	#[must_use]
 	pub async fn has_room(&self, key: &str, limit: u64, window: Duration) -> bool {
 		self.ask(key, limit, window, false).await
+	}
+
+	/// Checks both the per-IP counter (counting this attempt) and the optional per-key-prefix counter (read-only)
+	/// in a single actor roundtrip, skipping the actor entirely when both limits are disabled (`0`).
+	#[must_use]
+	pub async fn check_gateway(&self, ip: (&str, u64), key: Option<(&str, u64)>, window: Duration) -> bool {
+		let (ip, ip_limit) = ip;
+		let ip_key = (ip_limit > 0).then(|| (format!("gateway:ip:{ip}"), ip_limit));
+		let key_check = key.filter(|(_, limit)| *limit > 0).map(|(prefix, limit)| (format!("gateway:key:{prefix}"), limit));
+		if ip_key.is_none() && key_check.is_none() {
+			return true;
+		}
+		let (reply, response) = oneshot::channel();
+		let message = Message::Gateway {
+			ip_key,
+			key_check,
+			window,
+			reply,
+		};
+		if self.requests.send(message).await.is_err() {
+			tracing::error!("rate limiter actor stopped; allowing request");
+			return true;
+		}
+		response.await.unwrap_or(true)
 	}
 
 	async fn ask(&self, key: &str, limit: u64, window: Duration, count: bool) -> bool {
@@ -98,7 +131,7 @@ impl RateLimiter {
 			return true;
 		}
 		let (reply, response) = oneshot::channel();
-		let message = Message {
+		let message = Message::Single {
 			key: key.to_string(),
 			limit,
 			window,
@@ -129,19 +162,36 @@ impl Owner {
 
 	fn check(&mut self, message: Message) {
 		let now = Instant::now();
-		if !message.count {
-			let full = self.windows.get(&message.key).is_some_and(|window| now < window.reset_at && window.count >= message.limit);
-			let _ = message.reply.send(!full);
-			return;
+		match message {
+			Message::Single { key, limit, window, count, reply } => {
+				let allowed = if count {
+					self.allow_key(key, limit, window, now)
+				} else {
+					self.has_room_key(&key, limit, now)
+				};
+				let _ = reply.send(allowed);
+			}
+			Message::Gateway { ip_key, key_check, window, reply } => {
+				let ip_allowed = ip_key.is_none_or(|(key, limit)| self.allow_key(key, limit, window, now));
+				let key_allowed = key_check.is_none_or(|(key, limit)| self.has_room_key(&key, limit, now));
+				let _ = reply.send(ip_allowed && key_allowed);
+			}
 		}
-		let allowed = match self.windows.entry(message.key) {
+	}
+
+	fn has_room_key(&self, key: &str, limit: u64, now: Instant) -> bool {
+		!self.windows.get(key).is_some_and(|window| now < window.reset_at && window.count >= limit)
+	}
+
+	fn allow_key(&mut self, key: String, limit: u64, duration: Duration, now: Instant) -> bool {
+		match self.windows.entry(key) {
 			Entry::Occupied(mut entry) => {
 				let window = entry.get_mut();
 				if now >= window.reset_at {
 					window.count = 1;
-					window.reset_at = now + message.window;
+					window.reset_at = now + duration;
 					true
-				} else if window.count < message.limit {
+				} else if window.count < limit {
 					window.count += 1;
 					true
 				} else {
@@ -151,12 +201,11 @@ impl Owner {
 			Entry::Vacant(entry) => {
 				entry.insert(Window {
 					count: 1,
-					reset_at: now + message.window,
+					reset_at: now + duration,
 				});
 				true
 			}
-		};
-		let _ = message.reply.send(allowed);
+		}
 	}
 
 	fn evict(&mut self) {

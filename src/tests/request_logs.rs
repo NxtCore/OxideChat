@@ -1161,9 +1161,12 @@ mod unlogged_failures {
 	}
 
 	async fn inference(pool: &PgPool) -> TestResult<GatewayInference> {
-		let (_, model_id) = create_provider_model(pool, "Provider", "model").await?;
+		let (provider_id, model_id) = create_provider_model(pool, "Provider", "model").await?;
 		Ok(GatewayInference {
 			model_id,
+			provider_id,
+			provider_kind: crate::types::providers::ProviderKind::Openai,
+			override_pricing: None,
 			engine_model_id: "model".to_string(),
 			public_model_id: "provider/model".to_string(),
 			provider_name: "Provider".to_string(),

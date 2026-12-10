@@ -32,27 +32,35 @@ macro_rules! accessible_to_key {
 
 macro_rules! resolved_model_select {
 	() => {
-		"SELECT DISTINCT m.id, m.model_id AS engine_model_id, p.name AS provider_name,
+		"SELECT DISTINCT m.id, p.id AS provider_id, p.kind AS provider_kind, mpo.pricing AS override_pricing,
+			m.model_id AS engine_model_id, p.name AS provider_name,
 			COALESCE(c.max_output_tokens, m.max_tokens) AS max_tokens, COALESCE(c.context_length, m.context_length) AS context_length
 		 FROM models m
 		 JOIN providers p ON p.id = m.provider_id
-		 LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL"
+		 LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
+		 LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id"
 	};
 }
 
-#[derive(sqlx::FromRow)]
-struct ResolvedModel {
-	id: Uuid,
-	engine_model_id: String,
-	provider_name: String,
-	max_tokens: Option<i32>,
-	context_length: Option<i32>,
+#[derive(Clone, sqlx::FromRow)]
+pub(crate) struct ResolvedModel {
+	pub(crate) id: Uuid,
+	pub(crate) provider_id: Uuid,
+	pub(crate) provider_kind: crate::types::providers::ProviderKind,
+	pub(crate) override_pricing: Option<serde_json::Value>,
+	pub(crate) engine_model_id: String,
+	pub(crate) provider_name: String,
+	pub(crate) max_tokens: Option<i32>,
+	pub(crate) context_length: Option<i32>,
 }
 
 impl From<ResolvedModel> for GatewayInference {
 	fn from(model: ResolvedModel) -> Self {
 		Self {
 			model_id: model.id,
+			provider_id: model.provider_id,
+			provider_kind: model.provider_kind,
+			override_pricing: model.override_pricing,
 			engine_model_id: model.engine_model_id.clone(),
 			public_model_id: public_model_id(&model.provider_name, &model.engine_model_id),
 			provider_name: model.provider_name,
@@ -80,6 +88,94 @@ impl GatewayCredential {
 	#[cfg(test)]
 	pub async fn authenticate(pool: &PgPool, token: &str) -> Result<GatewayAuthContext, GatewayAuthError> {
 		Self::authenticate_with_owner(pool, token).await.map_err(|failure| failure.error)
+	}
+
+	/// Like [`Self::authenticate_with_owner`], using `cache` to avoid database roundtrips on hot gateway keys.
+	///
+	/// # Errors
+	///
+	/// Returns the authentication error together with the verified key owner, if any.
+	pub async fn authenticate_with_owner_cached(pool: &PgPool, cache: &super::GatewayCache, token: &str) -> Result<GatewayAuthContext, GatewayAuthFailure> {
+		if !cache.is_enabled() {
+			return Self::authenticate_with_owner(pool, token).await;
+		}
+		let parsed = parse_token(token);
+		let cached = match parsed.as_ref() {
+			Some(parsed) => match cache.get_credential(&parsed.key_id) {
+				Some(hit) => hit,
+				None => {
+					let loaded = Self::find(pool, &parsed.key_id).await.map_err(|error| {
+						tracing::error!(%error, key_id = %parsed.key_id, "gateway credential or policy could not be loaded");
+						GatewayAuthFailure::from(GatewayAuthError::Unavailable)
+					})?;
+					let entry = match loaded {
+						Some(credential) => {
+							let policy = GatewayRatePolicy::from_stored(
+								credential.team_rules.0.clone(),
+								credential.key_rules.0.clone(),
+								credential.team_concurrency,
+								credential.key_concurrency,
+							)
+							.map_err(|error| {
+								tracing::error!(%error, team_id = %credential.team_id, key_id = %credential.key_id, "invalid gateway rate policy");
+								GatewayAuthFailure::from(GatewayAuthError::Unavailable)
+							})?;
+							Some(super::CachedCredential {
+								credential,
+								policy: Arc::new(policy),
+							})
+						}
+						None => None,
+					};
+					cache.put_credential(parsed.key_id, entry.clone());
+					entry
+				}
+			},
+			None => None,
+		};
+		let secret_hash = parsed.map(|parsed| hash_api_secret(parsed.secret));
+		let Some(entry) = cached.filter(|entry| secret_hash.as_deref() == Some(entry.credential.secret_hash.as_str())) else {
+			return Err(GatewayAuthError::Invalid.into());
+		};
+		let credential = &entry.credential;
+		if !credential.is_member
+			|| !credential.team_enabled
+			|| credential.admin_disabled
+			|| !credential.key_enabled
+			|| credential.revoked_at.is_some()
+			|| credential.expires_at.is_some_and(|expires_at| expires_at <= Utc::now())
+		{
+			return Err(GatewayAuthFailure {
+				error: GatewayAuthError::Invalid,
+				owner: Some(RequestLogOwner {
+					user_id: credential.user_id,
+					team_id: credential.team_id,
+					api_key_id: credential.key_id,
+				}),
+			});
+		}
+		if credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
+			let pool = pool.clone();
+			let key_id = credential.key_id;
+			tokio::spawn(async move {
+				if let Err(error) = sqlx::query!(
+					"UPDATE gateway_api_keys SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')",
+					key_id
+				)
+				.execute(&pool)
+				.await
+				{
+					tracing::warn!(%error, %key_id, "failed to update gateway API key usage timestamp");
+				}
+			});
+		}
+		Ok(GatewayAuthContext {
+			key_id: credential.key_id,
+			user_id: credential.user_id,
+			team_id: credential.team_id,
+			scopes: credential.scopes.0.clone(),
+			policy: Arc::clone(&entry.policy),
+		})
 	}
 
 	/// Authenticates a gateway token and names the key owner of a rejected credential.
@@ -119,12 +215,13 @@ impl GatewayCredential {
 				}),
 			});
 		}
-		if let Err(error) = sqlx::query!(
-			"UPDATE gateway_api_keys SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')",
-			credential.key_id
-		)
-		.execute(pool)
-		.await
+		if credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1))
+			&& let Err(error) = sqlx::query!(
+				"UPDATE gateway_api_keys SET last_used_at = NOW() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')",
+				credential.key_id
+			)
+			.execute(pool)
+			.await
 		{
 			tracing::warn!(%error, key_id = %credential.key_id, "failed to update gateway API key usage timestamp");
 		}
@@ -160,6 +257,7 @@ impl GatewayCredential {
 				k.is_enabled AS "key_enabled!",
 				k.expires_at,
 				k.revoked_at,
+				k.last_used_at,
 				(k.user_id IS NULL OR tm.user_id IS NOT NULL) AS "is_member!",
 				t.gateway_enabled AS "team_enabled!",
 				(k.admin_disabled_at IS NOT NULL) AS "admin_disabled!",
@@ -417,6 +515,42 @@ impl GatewayProviderModel {
 		Self::resolve_inference_with_pin(pool, context, requested_id, None).await
 	}
 
+	/// Like [`Self::resolve_inference_with_pin`], using `cache` to avoid repeated database lookups for plain models.
+	///
+	/// # Errors
+	///
+	/// Returns [`GatewayModelAccessError::NotFound`] when the model is unknown or inaccessible, or the database error.
+	pub async fn resolve_inference_with_pin_cached(
+		pool: &PgPool,
+		cache: &super::GatewayCache,
+		context: &GatewayAuthContext,
+		requested_id: &str,
+		pin_key: Option<&crate::types::conversation::MessageHash>,
+	) -> Result<GatewayInference, GatewayModelAccessError> {
+		if let Some(model) = cache.get_model(context.user_id, context.team_id, requested_id) {
+			return Ok(model.into());
+		}
+		let inference = Self::resolve_inference_with_pin(pool, context, requested_id, pin_key).await?;
+		if cache.is_enabled() && inference.preset.is_none() && inference.gateway.is_none() {
+			cache.put_model(
+				context.user_id,
+				context.team_id,
+				requested_id,
+				ResolvedModel {
+					id: inference.model_id,
+					provider_id: inference.provider_id,
+					provider_kind: inference.provider_kind.clone(),
+					override_pricing: inference.override_pricing.clone(),
+					engine_model_id: inference.engine_model_id.clone(),
+					provider_name: inference.provider_name.clone(),
+					max_tokens: inference.max_output_tokens.and_then(|value| i32::try_from(value).ok()),
+					context_length: inference.context_length.and_then(|value| i32::try_from(value).ok()),
+				},
+			);
+		}
+		Ok(inference)
+	}
+
 	/// Like [`Self::resolve_inference`], preferring the conversation's pinned target when `pin_key` is already known
 	/// from request headers.
 	///
@@ -466,6 +600,39 @@ impl GatewayProviderModel {
 		Ok(inference)
 	}
 
+	/// Reserves budget for an inference in place, skipping DB queries when `cache` knows the subject has no budgets.
+	///
+	/// # Errors
+	/// Fails like [`GatewayProviderModel::authorize_inference`].
+	pub async fn reserve_budget_cached(
+		state: &crate::types::JobState,
+		context: &GatewayAuthContext,
+		inference: &mut GatewayInference,
+		tokens: TokenEstimate,
+	) -> Result<(), GatewayModelAccessError> {
+		if state.budget_ledger.is_closed() {
+			return Err(GatewayModelAccessError::BudgetUnavailable);
+		}
+		let subject = context.budget_subject();
+		if state.gateway_cache.budgets_are_empty(subject) {
+			inference.budget = BudgetAdmission::default();
+			return Ok(());
+		}
+		let Some(estimated_cost) = crate::types::models::ModelPricing::charged_estimate_resolved(inference, tokens).await else {
+			inference.budget = BudgetAdmission::default();
+			return Ok(());
+		};
+		let epoch = state.budget_ledger.epoch();
+		let checks = crate::types::Budget::checks(&state.db, subject).await?;
+		if checks.is_empty() {
+			state.gateway_cache.set_budgets_empty(subject, true);
+			inference.budget = BudgetAdmission::default();
+			return Ok(());
+		}
+		inference.budget = state.budget_ledger.admit_at(checks, estimated_cost, epoch).await?;
+		Ok(())
+	}
+
 	/// Reserves budget for an inference in place, keeping it available when the reservation fails.
 	///
 	/// # Errors
@@ -478,7 +645,20 @@ impl GatewayProviderModel {
 		inference: &mut GatewayInference,
 		tokens: TokenEstimate,
 	) -> Result<(), GatewayModelAccessError> {
-		inference.budget = ledger.reserve_for_model(pool, context.budget_subject(), &inference.model_id, tokens).await?;
+		let Some(estimated_cost) = crate::types::models::ModelPricing::charged_estimate_resolved(inference, tokens).await else {
+			inference.budget = BudgetAdmission::default();
+			return Ok(());
+		};
+		inference.budget = ledger
+			.reserve(
+				pool,
+				crate::types::BudgetRequest {
+					subject: context.budget_subject(),
+					estimated_cost,
+					within: None,
+				},
+			)
+			.await?;
 		Ok(())
 	}
 }

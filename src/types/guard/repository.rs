@@ -165,6 +165,7 @@ impl GuardRule {
 		let rule: Self = row.into();
 		Self::audit(&mut tx, EVENT_GUARD_RULE_CREATED, actor_id, &rule.id, json!({ "after": rule })).await?;
 		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_guards();
 		Ok(rule)
 	}
 
@@ -177,7 +178,9 @@ impl GuardRule {
 		let mut tx = pool.begin().await?;
 		sqlx::query!("DELETE FROM guard_rules WHERE id = $1", self.id).execute(&mut *tx).await?;
 		Self::audit(&mut tx, EVENT_GUARD_RULE_DELETED, actor_id, &self.id, json!({ "before": self })).await?;
-		tx.commit().await
+		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_guards();
+		Ok(())
 	}
 
 	/// Who and what the rule applies to, oldest first.
@@ -295,6 +298,7 @@ impl GuardEvent {
 	/// # Errors
 	///
 	/// Returns the database error when the query fails.
+	#[cfg(test)]
 	pub async fn enforced(pool: &PgPool, request_id: &Uuid, actions: &[&str]) -> Result<bool, sqlx::Error> {
 		let found = sqlx::query_scalar!(
 			r#"SELECT EXISTS (SELECT 1 FROM guard_events WHERE request_id = $1 AND action = ANY($2) AND mode = 'enforce') AS "found!""#,

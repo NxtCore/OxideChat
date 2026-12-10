@@ -17,6 +17,7 @@ impl User {
 		sqlx::query_as("SELECT * FROM users WHERE lower(email) = lower($1)").bind(email).fetch_optional(pool).await
 	}
 
+	#[cfg(test)]
 	pub async fn find_by_session(pool: &PgPool, session_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as(
 			"SELECT u.* FROM users u
@@ -26,6 +27,33 @@ impl User {
 		.bind(session_id)
 		.fetch_optional(pool)
 		.await
+	}
+
+	/// Loads the session user together with their preferred UI language in one query.
+	///
+	/// # Errors
+	/// Returns an error when the session query fails.
+	pub async fn find_by_session_with_language(pool: &PgPool, session_id: &Uuid) -> Result<Option<(Self, Option<crate::i18n::Language>)>, sqlx::Error> {
+		#[derive(sqlx::FromRow)]
+		struct SessionUserRow {
+			#[sqlx(flatten)]
+			user: User,
+			preferred_language: Option<String>,
+		}
+		let row: Option<SessionUserRow> = sqlx::query_as(
+			"SELECT u.*, up.language AS preferred_language
+             FROM users u
+             INNER JOIN sessions s ON u.id = s.user_id
+             LEFT JOIN user_preferences up ON up.user_id = u.id
+             WHERE s.id = $1 AND s.expires_at > NOW()",
+		)
+		.bind(session_id)
+		.fetch_optional(pool)
+		.await?;
+		Ok(row.map(|row| {
+			let language = row.preferred_language.as_deref().map(crate::i18n::Language::from_str);
+			(row.user, language)
+		}))
 	}
 
 	pub async fn any_exist(pool: &PgPool) -> Result<bool, sqlx::Error> {

@@ -37,6 +37,70 @@ impl UsageEvent {
 		Self::insert(pool, params).await
 	}
 
+	/// Inserts a batch of usage events in a single roundtrip using PostgreSQL `UNNEST`.
+	///
+	/// # Errors
+	/// Returns a database error when the batch insert fails.
+	pub async fn record_batch(pool: &PgPool, records: &[UsageEventRecord<'_>]) -> Result<(), sqlx::Error> {
+		if records.is_empty() {
+			return Ok(());
+		}
+		let len = records.len();
+		let mut user_ids = Vec::with_capacity(len);
+		let mut team_ids = Vec::with_capacity(len);
+		let mut api_key_ids = Vec::with_capacity(len);
+		let mut model_ids = Vec::with_capacity(len);
+		let mut provider_ids = Vec::with_capacity(len);
+		let mut request_types = Vec::with_capacity(len);
+		let mut input_tokens = Vec::with_capacity(len);
+		let mut output_tokens = Vec::with_capacity(len);
+		let mut reasoning_tokens = Vec::with_capacity(len);
+		let mut cost_totals = Vec::with_capacity(len);
+		let mut preset_ids = Vec::with_capacity(len);
+		let mut guard_event_ids = Vec::with_capacity(len);
+		for record in records {
+			user_ids.push(record.user_id.copied());
+			team_ids.push(record.team_id);
+			api_key_ids.push(record.api_key_id);
+			model_ids.push(*record.model_id);
+			provider_ids.push(*record.provider_id);
+			request_types.push(record.request_type);
+			input_tokens.push(record.input_tokens);
+			output_tokens.push(record.output_tokens);
+			reasoning_tokens.push(record.reasoning_tokens);
+			cost_totals.push(record.cost_total);
+			preset_ids.push(record.preset_id);
+			guard_event_ids.push(record.guard_event_id);
+		}
+		sqlx::query(
+			r#"
+			INSERT INTO usage_events (
+				user_id, team_id, api_key_id, model_id, provider_id, request_type,
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+			)
+			SELECT * FROM UNNEST(
+				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::text[],
+				$7::int4[], $8::int4[], $9::int4[], $10::numeric[], $11::uuid[], $12::uuid[]
+			)
+			"#,
+		)
+		.bind(&user_ids)
+		.bind(&team_ids)
+		.bind(&api_key_ids)
+		.bind(&model_ids)
+		.bind(&provider_ids)
+		.bind(&request_types)
+		.bind(&input_tokens)
+		.bind(&output_tokens)
+		.bind(&reasoning_tokens)
+		.bind(&cost_totals)
+		.bind(&preset_ids)
+		.bind(&guard_event_ids)
+		.execute(pool)
+		.await?;
+		Ok(())
+	}
+
 	async fn insert<'e, E>(executor: E, params: UsageEventRecord<'_>) -> Result<Self, sqlx::Error>
 	where
 		E: sqlx::Executor<'e, Database = Postgres>,

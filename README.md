@@ -49,6 +49,29 @@ Back up the database first. Images older than 0.4.2 kept the generated key insid
 - The bundled `nginx.conf` adds baseline security headers (nosniff, frame-deny, referrer policy, CSP), a 25 MB request-body cap, and per-IP rate limits on `/api/v1/auth/` and the gateway. The OpenAI-compatible gateway is served under `/openai/`, the Anthropic Messages gateway (for Claude Code) under `/anthropic/`.
 - Base images in the `Dockerfile` are pinned by digest, and CI signs pushed images keylessly with cosign (GitHub OIDC). Verify with `cosign verify <image>@<digest>`.
 
+# Performance
+
+OxideChat's OpenAI- and Anthropic-compatible gateway is built on Rust, Axum, Tokio, `mimalloc`, lock-free (`ArcSwap`) hot-path caching, and batched PostgreSQL usage/log writes.
+
+Measured on a release build (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`) against a local mock OpenAI upstream (`/openai/v1/chat/completions`, including auth, model resolution, guardrails/budget checks, routing middleware, JSON handling, and async batched Postgres persistence):
+
+| Concurrency | Throughput | p50 Latency | p95 Latency | p99 Latency |
+| :--- | ---: | ---: | ---: | ---: |
+| `c=1` (200 reqs) | **8,319–8,542 RPS** | **0.11 ms** | **0.14 ms** | **0.17 ms** |
+| `c=50` (500 reqs) | **12,336–12,552 RPS** | **2.65–2.68 ms** | **4.42–4.71 ms** | **5.28–5.67 ms** |
+| `c=200` (1,000 reqs) | **10,345–10,946 RPS** | **13.32–13.67 ms** | **19.44–20.54 ms** | **20.97–22.17 ms** |
+
+- **Memory:** ~**119 MB** peak memory footprint / ~**147 MB** peak RSS (including the full application, embedded model catalog, DB migrations, and in-process mock upstream).
+- **CPU:** **0.41 s** total CPU time (`0.30 s` user, `0.11 s` sys) across all 1,720 requests (~**0.24 ms CPU/req**), `0` major page faults, `0` swaps.
+- **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately) and `DB_MAX_CONNECTIONS` (default `50`).
+
+Reproduce locally:
+
+```bash
+GATEWAY_PRE_AUTH_IP_LIMIT_PER_MINUTE=0 GATEWAY_PRE_AUTH_KEY_LIMIT_PER_MINUTE=0 \
+  cargo test --release tests::gateway_bench::bench::gateway_chat_completions_benchmark -- --ignored --nocapture
+```
+
 # Inspiration
 This is an example coming from the following projects:
 

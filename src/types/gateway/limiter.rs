@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 const SCALE: i128 = 1_000_000_000;
-const ADMISSION_QUEUE: usize = 256;
+const ADMISSION_QUEUE: usize = 4096;
 const CONCURRENCY_RETRY: Duration = Duration::from_secs(1);
 
 // Response Types
@@ -64,7 +64,9 @@ impl GatewayReservation {
 
 impl Drop for GatewayReservation {
 	fn drop(&mut self) {
-		let _ = self.control.send(Control::Release(self.id));
+		if !self.id.is_nil() {
+			let _ = self.control.send(Control::Release(self.id));
+		}
 	}
 }
 
@@ -144,6 +146,15 @@ impl GatewayLimiter {
 impl GatewayLimitBackend for GatewayLimiter {
 	async fn admit(&self, request: GatewayAdmissionRequest) -> Result<GatewayAdmission, GatewayLimitError> {
 		let limited = request.policy.applies(request.route_class);
+		if !limited {
+			return Ok(GatewayAdmission {
+				reservation: GatewayReservation {
+					id: Uuid::nil(),
+					control: self.control.clone(),
+				},
+				snapshot: GatewayLimitSnapshot::default(),
+			});
+		}
 		let reservation = GatewayReservation {
 			id: Uuid::new_v4(),
 			control: self.control.clone(),
@@ -157,6 +168,9 @@ impl GatewayLimitBackend for GatewayLimiter {
 	}
 
 	fn reconcile(&self, reservation: Uuid, actual_tokens: u64) {
+		if reservation.is_nil() {
+			return;
+		}
 		if self.control.send(Control::Reconcile(reservation, actual_tokens)).is_err() {
 			tracing::error!(%reservation, "gateway limiter stopped before usage reconciliation");
 		}

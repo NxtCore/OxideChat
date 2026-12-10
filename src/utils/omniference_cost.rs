@@ -1,9 +1,9 @@
 use crate::types::guard::ROUTED_FROM_METADATA_KEY;
 use crate::types::models::Model;
 use crate::types::{
-	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
-	REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord, RequestLogStatus,
-	STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
+	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PROVIDER_ID_METADATA_KEY,
+	PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord,
+	RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
 };
 use chrono::{DateTime, Utc};
 use omniference::catalog::UsageBreakdown;
@@ -18,6 +18,75 @@ use std::sync::{
 use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
+/// Queued records taken at once; up to `QUEUE_WRITERS` of them are written at the same time, leaving the
+/// rest of the pool's 10 connections to requests.
+const QUEUE_BATCH: usize = 64;
+const QUEUE_WRITERS: usize = 4;
+
+struct PreparedBatchRow {
+	idx: usize,
+	user_id: Option<Uuid>,
+	team_id: Option<Uuid>,
+	api_key_id: Option<Uuid>,
+	model_id: Uuid,
+	provider_id: Uuid,
+	budget_id: Option<Uuid>,
+	cost_total: Decimal,
+	request_id: Option<Uuid>,
+	finished_at: DateTime<Utc>,
+}
+
+fn build_batch_usage_row<'a>(record: &'a CostRecord, row: &'a PreparedBatchRow) -> UsageEventRecord<'a> {
+	UsageEventRecord {
+		user_id: row.user_id.as_ref(),
+		team_id: row.team_id,
+		api_key_id: row.api_key_id,
+		model_id: &row.model_id,
+		preset_id: metadata_uuid(record, PRESET_METADATA_KEY),
+		provider_id: &row.provider_id,
+		request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
+		input_tokens: token_count(record.usage.input_tokens),
+		output_tokens: token_count(record.usage.output_tokens),
+		reasoning_tokens: token_count(record.usage.reasoning_tokens),
+		cost_total: row.cost_total,
+		guard_event_id: metadata_uuid(record, crate::types::GUARD_EVENT_METADATA_KEY),
+	}
+}
+
+fn build_batch_log_row<'a>(record: &'a CostRecord, row: &PreparedBatchRow) -> Option<RequestLogRecord<'a>> {
+	if row.api_key_id.is_none() || row.request_id.is_none() {
+		return None;
+	}
+	let (status, error_category) = request_outcome(record.finalization);
+	let streaming = record.metadata.get(STREAMING_METADATA_KEY).is_some_and(|value| value == "true");
+	Some(RequestLogRecord {
+		user_id: row.user_id,
+		team_id: row.team_id,
+		api_key_id: row.api_key_id,
+		model_id: Some(row.model_id),
+		public_model_id: record.metadata.get(PUBLIC_MODEL_METADATA_KEY).map_or(record.model.as_str(), String::as_str),
+		request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
+		status,
+		status_code: None,
+		input_tokens: token_count(record.usage.input_tokens),
+		output_tokens: token_count(record.usage.output_tokens),
+		reasoning_tokens: token_count(record.usage.reasoning_tokens),
+		cost_total: row.cost_total,
+		request_id: row.request_id,
+		provider: Some(record.provider.as_str()),
+		error_category,
+		streaming,
+		latency_ms: latency_ms(record, row.finished_at),
+		finish_reason: record.finish_reason.map(FinishReason::as_str),
+		time_to_first_token_ms: record
+			.time_to_first_token
+			.filter(|_| streaming)
+			.map(|duration| i32::try_from(duration.as_millis()).unwrap_or(i32::MAX)),
+		preset_id: metadata_uuid(record, PRESET_METADATA_KEY),
+		gateway_model_id: metadata_uuid(record, crate::types::GATEWAY_MODEL_METADATA_KEY),
+	})
+}
+
 /// Persists usage from the asynchronous cost queue for gateway and web chat requests; request logs
 /// are written for gateway requests (an API key and a request ID), not for the checks or tools they start.
 pub struct OxideCostSink {
@@ -29,6 +98,113 @@ impl OxideCostSink {
 	#[must_use]
 	pub fn new(state: Arc<JobState>) -> Self {
 		Self { state }
+	}
+
+	async fn persist_batch(&self, records: &[(Box<CostRecord>, DateTime<Utc>)]) {
+		if records.len() <= 1 {
+			for (record, finished_at) in records {
+				self.persist_with_retry(record, *finished_at).await;
+			}
+			return;
+		}
+		let (prepared, mut fallback) = self.prepare_batch(records);
+		if !prepared.is_empty() && !self.flush_prepared_batch(records, &prepared).await {
+			fallback.extend(prepared.iter().map(|row| row.idx));
+		}
+		if !fallback.is_empty() {
+			futures_util::StreamExt::for_each_concurrent(futures_util::stream::iter(fallback), QUEUE_WRITERS, |idx| {
+				let (record, finished_at) = &records[idx];
+				self.persist_with_retry(record, *finished_at)
+			})
+			.await;
+		}
+	}
+
+	fn prepare_batch(&self, records: &[(Box<CostRecord>, DateTime<Utc>)]) -> (Vec<PreparedBatchRow>, Vec<usize>) {
+		let mut prepared = Vec::with_capacity(records.len());
+		let mut fallback = Vec::new();
+		let mut seen_request_ids = std::collections::HashSet::with_capacity(records.len());
+		for (idx, (record, finished_at)) in records.iter().enumerate() {
+			let user_id = metadata_uuid(record, "oxide_user_id");
+			let api_key_id = metadata_uuid(record, "oxide_api_key_id");
+			let team_id = metadata_uuid(record, "oxide_team_id");
+			let Some(model_id) = metadata_uuid(record, "oxide_model_id") else {
+				continue;
+			};
+			if user_id.is_none() && (team_id.is_none() || api_key_id.is_none()) {
+				continue;
+			}
+			let request_id = metadata_uuid(record, REQUEST_ID_METADATA_KEY);
+			let duplicate_req = request_id.is_some_and(|id| !seen_request_ids.insert(id));
+			let (Some(provider_id), Some(_)) = (metadata_uuid(record, PROVIDER_ID_METADATA_KEY), team_id) else {
+				fallback.push(idx);
+				continue;
+			};
+			if metadata_uuid(record, ROUTED_FROM_METADATA_KEY).is_some() || duplicate_req {
+				fallback.push(idx);
+				continue;
+			}
+			let budget_id = metadata_uuid(record, BUDGET_RESERVATION_METADATA_KEY);
+			let cost_total = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
+			if let Some(id) = budget_id {
+				self.state.budget_ledger.reconcile(id, cost_total);
+			}
+			prepared.push(PreparedBatchRow {
+				idx,
+				user_id,
+				team_id,
+				api_key_id,
+				model_id,
+				provider_id,
+				budget_id,
+				cost_total,
+				request_id,
+				finished_at: *finished_at,
+			});
+		}
+		(prepared, fallback)
+	}
+
+	#[allow(clippy::cognitive_complexity)]
+	async fn flush_prepared_batch(&self, records: &[(Box<CostRecord>, DateTime<Utc>)], prepared: &[PreparedBatchRow]) -> bool {
+		let usage_rows: Vec<UsageEventRecord<'_>> = prepared
+			.iter()
+			.map(|row| build_batch_usage_row(&records[row.idx].0, row))
+			.collect();
+		if let Err(error) = UsageEvent::record_batch(&self.state.db, &usage_rows).await {
+			tracing::warn!(%error, count = usage_rows.len(), "batch usage insert failed; falling back to single-row retries");
+			return false;
+		}
+		let log_rows: Vec<RequestLogRecord<'_>> = prepared
+			.iter()
+			.filter_map(|row| build_batch_log_row(&records[row.idx].0, row))
+			.collect();
+		if let Err(error) = RequestLog::record_batch(&self.state.db, &log_rows).await {
+			tracing::warn!(%error, count = log_rows.len(), "failed to batch record gateway request logs");
+		}
+		for id in prepared.iter().filter_map(|row| row.budget_id) {
+			self.state.budget_ledger.settle(id);
+		}
+		true
+	}
+
+	#[allow(clippy::cognitive_complexity)]
+	async fn persist_with_retry(&self, record: &CostRecord, finished_at: DateTime<Utc>) {
+		let mut attempt = 0_u32;
+		loop {
+			match self.persist(record, finished_at).await {
+				Ok(()) => break,
+				Err(error) if attempt < 2 => {
+					attempt += 1;
+					tracing::warn!(%error, attempt, provider = record.provider, model = record.model, "retrying Omniference usage persistence");
+					tokio::time::sleep(std::time::Duration::from_millis(100 * u64::from(attempt))).await;
+				}
+				Err(error) => {
+					tracing::error!(%error, provider = record.provider, model = record.model, "failed to persist Omniference usage");
+					break;
+				}
+			}
+		}
 	}
 
 	async fn persist(&self, record: &CostRecord, finished_at: DateTime<Utc>) -> Result<(), sqlx::Error> {
@@ -50,8 +226,14 @@ impl OxideCostSink {
 		let Some(model_id) = metadata_uuid(record, "oxide_model_id") else {
 			return Ok(());
 		};
-		let Some(model) = Model::find_by_id(&self.state.db, &model_id).await? else {
-			return Ok(());
+		let (provider_id, fallback_model_id) = match metadata_uuid(record, PROVIDER_ID_METADATA_KEY) {
+			Some(provider_id) => (provider_id, record.model.as_str()),
+			None => {
+				let Some(model) = Model::find_by_id(&self.state.db, &model_id).await? else {
+					return Ok(());
+				};
+				(model.provider_id, record.model.as_str())
+			}
 		};
 		let input_tokens = token_count(record.usage.input_tokens);
 		let output_tokens = token_count(record.usage.output_tokens);
@@ -65,9 +247,9 @@ impl OxideCostSink {
 			user_id: user_id.as_ref(),
 			team_id,
 			api_key_id,
-			model_id: &model.id,
+			model_id: &model_id,
 			preset_id: metadata_uuid(record, PRESET_METADATA_KEY),
-			provider_id: &model.provider_id,
+			provider_id: &provider_id,
 			request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
 			input_tokens,
 			output_tokens,
@@ -81,7 +263,7 @@ impl OxideCostSink {
 			self.state.budget_ledger.reconcile(id, cost_total);
 		}
 		UsageEvent::record(&self.state.db, usage).await?;
-		if let Err(error) = self.log_request(record, &usage, &model, finished_at).await {
+		if let Err(error) = self.log_request(record, &usage, (model_id, fallback_model_id), finished_at).await {
 			tracing::warn!(%error, "failed to record a gateway request log");
 		}
 		Ok(())
@@ -92,7 +274,7 @@ impl OxideCostSink {
 		&self,
 		record: &CostRecord,
 		usage: &UsageEventRecord<'_>,
-		model: &Model,
+		(model_id, fallback_model_id): (Uuid, &str),
 		finished_at: DateTime<Utc>,
 	) -> Result<(), sqlx::Error> {
 		let request_id = metadata_uuid(record, REQUEST_ID_METADATA_KEY);
@@ -107,8 +289,8 @@ impl OxideCostSink {
 				user_id: usage.user_id.copied(),
 				team_id: usage.team_id,
 				api_key_id: usage.api_key_id,
-				model_id: Some(model.id),
-				public_model_id: record.metadata.get(PUBLIC_MODEL_METADATA_KEY).map_or(model.model_id.as_str(), String::as_str),
+				model_id: Some(model_id),
+				public_model_id: record.metadata.get(PUBLIC_MODEL_METADATA_KEY).map_or(fallback_model_id, String::as_str),
 				request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
 				status,
 				status_code: None,
@@ -159,29 +341,20 @@ impl OxideCostQueue {
 		let (sender, mut receiver) = mpsc::unbounded_channel();
 		let sink = OxideCostSink::new(state);
 		tokio::spawn(async move {
-			while let Some(message) = receiver.recv().await {
-				match message {
-					CostQueueMessage::Record(record, finished_at) => {
-						let mut attempt = 0_u32;
-						loop {
-							match sink.persist(&record, finished_at).await {
-								Ok(()) => break,
-								Err(error) if attempt < 2 => {
-									attempt += 1;
-									tracing::warn!(%error, attempt, provider = record.provider, model = record.model, "retrying Omniference usage persistence");
-									tokio::time::sleep(std::time::Duration::from_millis(100 * u64::from(attempt))).await;
-								}
-								Err(error) => {
-									tracing::error!(%error, provider = record.provider, model = record.model, "failed to persist Omniference usage");
-									break;
-								}
-							}
-						}
+			let mut messages = Vec::with_capacity(QUEUE_BATCH);
+			while receiver.recv_many(&mut messages, QUEUE_BATCH).await > 0 {
+				let mut shutdown = None;
+				let mut records = Vec::with_capacity(messages.len());
+				for message in messages.drain(..) {
+					match message {
+						CostQueueMessage::Record(record, finished_at) => records.push((record, finished_at)),
+						CostQueueMessage::Shutdown(completion) => shutdown = Some(completion),
 					}
-					CostQueueMessage::Shutdown(completion) => {
-						let _ = completion.send(());
-						break;
-					}
+				}
+				sink.persist_batch(&records).await;
+				if let Some(completion) = shutdown {
+					let _ = completion.send(());
+					break;
 				}
 			}
 		});
