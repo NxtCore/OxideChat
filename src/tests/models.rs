@@ -226,6 +226,12 @@ mod tests {
 			let id = create_model(&pool, provider_id, model_id, name, true).await;
 			sqlx::query("UPDATE models SET capabilities = $2::jsonb WHERE id = $1").bind(id).bind(capabilities).execute(&pool).await.unwrap();
 		}
+		let banana = create_model(&pool, provider_id, "banana", "Banana", true).await;
+		sqlx::query(r#"UPDATE models SET capabilities = '["IMAGE_GENERATION", "REASONING", "TOOLS"]', output_modalities = '["TEXT", "IMAGE"]' WHERE id = $1"#)
+			.bind(banana)
+			.execute(&pool)
+			.await
+			.unwrap();
 
 		let names = |model_type: &str| {
 			let params = ModelListParams { model_type: Some(model_type.to_string()), ..ModelListParams::default() };
@@ -233,8 +239,7 @@ mod tests {
 			async move { Model::list_for_admin(pool, &paged(1, 10), &params).await.unwrap().items.into_iter().map(|m| m.display_name).collect::<Vec<_>>() }
 		};
 		assert_eq!(names("chat").await, ["Chat"]);
-		assert_eq!(names("guard").await, ["Chat", "Decision"]);
-	}
+		assert_eq!(names("guard").await, ["Chat", "Decision"]);	}
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn pagination_uses_extra_row_for_has_more(pool: PgPool) {

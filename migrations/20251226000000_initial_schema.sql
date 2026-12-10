@@ -218,12 +218,12 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 
 -- Whether a model answers chat requests, from its capabilities and output modalities (the admin's or the model's own):
--- not embeddings, reranking, speech, OCR or System One, not image generation only and not decisions only.
+-- not embeddings, reranking, speech, OCR or System One, not an image generator (image output counts even with tools or reasoning) and not decisions only.
 CREATE OR REPLACE FUNCTION model_serves_chat(caps JSONB, outputs JSONB) RETURNS BOOLEAN
 LANGUAGE SQL IMMUTABLE AS $$
     SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE']
         AND NOT outputs ? 'EMBEDDINGS'
-        AND NOT ((caps ? 'IMAGE_GENERATION' OR outputs ? 'IMAGE') AND NOT caps ? 'DECISION' AND NOT (outputs ? 'TEXT' AND caps ?| ARRAY['TOOLS', 'REASONING']))
+        AND NOT ((caps ? 'IMAGE_GENERATION' OR outputs ? 'IMAGE') AND NOT caps ? 'DECISION' AND NOT (outputs ? 'TEXT' AND NOT outputs ? 'IMAGE' AND caps ?| ARRAY['TOOLS', 'REASONING']))
         AND NOT (caps ? 'DECISION' AND NOT caps ?| ARRAY['TOOLS', 'REASONING'])
 $$;
 

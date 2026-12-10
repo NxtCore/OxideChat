@@ -427,7 +427,7 @@ impl Model {
 					AND COALESCE(p.is_enabled, false)
 					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR']
 					AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS'
-					AND NOT ((COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'IMAGE_GENERATION' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE') AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'DECISION' AND NOT (COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'TEXT' AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['TOOLS', 'REASONING']))
+					AND NOT ((COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'IMAGE_GENERATION' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE') AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'DECISION' AND NOT (COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'TEXT' AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE' AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['TOOLS', 'REASONING']))
 				)
 				OR (
 					$6 = 'document_reader'

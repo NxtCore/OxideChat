@@ -954,7 +954,9 @@ mod models {
 		assert_eq!(model_type(&codes(&["IMAGE_GENERATION"]), &codes(&["IMAGE"])), "image");
 		assert_eq!(model_type(&[], &codes(&["EMBEDDINGS"])), "embedding");
 		assert_eq!(model_type(&[], &codes(&["IMAGE"])), "image");
-		assert_eq!(model_type(&codes(&["TOOLS"]), &codes(&["TEXT", "IMAGE"])), "chat");
+		assert_eq!(model_type(&codes(&["TOOLS"]), &codes(&["TEXT", "IMAGE"])), "image");
+		assert_eq!(model_type(&codes(&["IMAGE_GENERATION", "REASONING", "TOOLS"]), &codes(&["TEXT", "IMAGE"])), "image");
+		assert_eq!(model_type(&codes(&["IMAGE_GENERATION", "REASONING", "TOOLS"]), &codes(&["TEXT"])), "chat");
 		let listed = omniference::types::providers::OpenAIModel::from(GatewayProviderModel {
 			provider_name: "OpenAI".to_string(),
 			model_id: "text-embedding-3-small".to_string(),
