@@ -100,6 +100,7 @@ impl GatewayCredential {
 			return Self::authenticate_with_owner(pool, token).await;
 		}
 		let parsed = parse_token(token);
+		let secret_hash = parsed.as_ref().map(|parsed| hash_api_secret(parsed.secret));
 		let epoch = super::cache::credentials_epoch();
 		let (cached, loaded_now) = match parsed.as_ref() {
 			Some(parsed) => match cache.get_credential(&parsed.key_id) {
@@ -128,13 +129,14 @@ impl GatewayCredential {
 						}
 						None => None,
 					};
-					cache.put_credential(parsed.key_id, entry.clone(), epoch);
+					if entry.as_ref().is_none_or(|entry| secret_hash.as_deref() == Some(entry.credential.secret_hash.as_str())) {
+						cache.put_credential(parsed.key_id, entry.clone(), epoch);
+					}
 					(entry, true)
 				}
 			},
 			None => (None, false),
 		};
-		let secret_hash = parsed.map(|parsed| hash_api_secret(parsed.secret));
 		let Some(entry) = cached.filter(|entry| secret_hash.as_deref() == Some(entry.credential.secret_hash.as_str())) else {
 			return Err(GatewayAuthError::Invalid.into());
 		};

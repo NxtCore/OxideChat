@@ -818,6 +818,25 @@ mod authentication {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_wrong_secret_does_not_cache_the_key_or_skip_its_first_use(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let (key_id, token) = create_key_in_new_team(&pool, user_id, json!(["inference:read", "inference:write"])).await?;
+		let cache = GatewayCache::with_ttl(std::time::Duration::from_secs(60));
+		let mut wrong = token.clone();
+		let last = wrong.pop().ok_or("empty token")?;
+		wrong.push(if last == 'a' { 'b' } else { 'a' });
+		assert!(GatewayCredential::authenticate_with_owner_cached(&pool, &cache, &wrong).await.is_err());
+		assert!(cache.get_credential(&key_id).is_none());
+		GatewayCredential::authenticate_with_owner_cached(&pool, &cache, &token).await.map_err(|failure| failure.error)?;
+		let last_used: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar("SELECT last_used_at FROM gateway_api_keys WHERE id = $1")
+			.bind(key_id)
+			.fetch_one(&pool)
+			.await?;
+		assert!(last_used.is_some());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn disabled_keys_fail_authentication(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
 		let (key_id, token) = create_key_in_new_team(&pool, user_id, json!(["inference:read"])).await?;
