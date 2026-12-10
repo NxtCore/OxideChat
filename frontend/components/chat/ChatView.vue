@@ -13,21 +13,28 @@ const chatStore = useChatStore();
 const workspaceStore = useWorkspaceStore();
 const {sendAndStream} = useChatStream();
 const router = useRouter();
+const nuxtApp = useNuxtApp();
 
 async function handleSendMessage(content: string, parts?: any[]) {
-	let chatId = chatStore.activeChat?.id;
-	const isNew = !chatId;
+	let chatId = '';
+	let stream: Promise<boolean> | undefined;
 
-	if (!chatId) {
+	const start = async () => {
+		const shown = new Promise(resolve => nuxtApp.hooks.hookOnce('page:finish', resolve));
 		const chat = await chatStore.createChat({
 			workspace_id: workspaceStore.activeWorkspaceId || undefined,
 		});
 		if (!chat) return;
 		chatId = chat.id;
-	}
+		stream = sendAndStream(chatId, content, parts);
+		await shown;
+	};
+	const animated = 'startViewTransition' in document && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	await (animated ? (document as any).startViewTransition(start).updateCallbackDone : start());
+	if (!stream) return;
 
-	const refused = await sendAndStream(chatId, content, parts);
-	if (isNew && refused && (await chatStore.discardIfEmpty(chatId))) {
+	const refused = await stream;
+	if (refused && (await chatStore.discardIfEmpty(chatId))) {
 		await router.push('/');
 		chatStore.stageDraft(content, parts);
 	}

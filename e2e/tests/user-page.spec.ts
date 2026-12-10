@@ -1,4 +1,4 @@
-import {test, expect, untranslatedKeys} from './support/fixtures';
+import {test, expect, saveSettings, untranslatedKeys} from './support/fixtures';
 import {uniqueName} from './support/gateway';
 
 type Overview = {roles: {name: string}[]; teams: {id: string; role: string}[]; permissions: {name: string; sources: {role: string; through: string}[]}[]};
@@ -32,8 +32,8 @@ test.describe('per-user admin page', () => {
 			await page.getByTestId('user-roles-add').click();
 			await page.getByTestId(`user-roles-option-role:${role.id}`).click();
 			await expect(page.getByTestId('user-roles-label')).toHaveText(['user', role.name]);
+			await saveSettings(page);
 			await expect(page.getByTestId('user-roles-row').filter({hasText: role.name})).toContainText(t('roles.permission_count', {count: 1}));
-			await page.keyboard.press('Escape');
 			const granted = page.locator('[data-testid="user-permission"][data-permission="admin.teams.view"]');
 			await expect(granted).toContainText(t('roles.permission.admin.teams.view'));
 			await expect(granted.getByTestId('user-permission-source')).toHaveText([role.name]);
@@ -60,6 +60,7 @@ test.describe('per-user admin page', () => {
 			await page.getByTestId('user-tab-roles').click();
 			await page.getByTestId('user-roles-row').filter({hasText: role.name}).getByTestId('user-roles-remove').click();
 			await expect(page.getByTestId('user-roles-label')).toHaveText(['user']);
+			await saveSettings(page);
 			await expect(granted).toHaveCount(0);
 			expect((await overview()).roles.map(held => held.name)).toEqual(['user']);
 		} finally {

@@ -16,8 +16,8 @@
 			</ShadButton>
 		</div>
 
-		<div v-if="providerOptionsLoading && !providerOptions" class="flex items-center justify-center py-10 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
+		<div v-if="providerOptionsLoading && !providerOptions" class="space-y-2">
+			<ShadSkeleton v-for="n in 4" :key="n" class="h-9 w-full" />
 		</div>
 
 		<SettingsModelsPricingEditor :draft="form.pricing" :pricing="pricing" @remove-override="emit('removeOverride')" />

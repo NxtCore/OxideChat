@@ -4,7 +4,7 @@
 			<slot name="leading" />
 			<div class="min-w-0">
 				<h2 class="truncate text-lg font-semibold text-foreground">{{ title }}</h2>
-				<p v-if="description" class="truncate text-sm text-muted-foreground">{{ description }}</p>
+				<p v-if="description" class="line-clamp-2 text-sm text-muted-foreground" :title="description">{{ description }}</p>
 			</div>
 		</div>
 		<div v-if="$slots.actions" class="flex shrink-0 flex-wrap items-center gap-2">

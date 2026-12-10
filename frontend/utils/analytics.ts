@@ -45,8 +45,9 @@ export function sparklinePath(values: number[]): string {
 	return `M${points.join('L')}`;
 }
 
-export function modelIcon(label: string, id: string | null) {
-	const icon = useIconsStore().getProviderIcon(label, id ?? undefined);
+export function modelIcon(row: AnalyticsRow | undefined) {
+	if (row?.icon) return {type: 'png' as const, icon: row.icon};
+	const icon = useIconsStore().getProviderIcon(row?.provider ?? undefined, row?.model_key ?? undefined);
 	if (icon?.type === 'svg') return {...icon, icon: sanitizeSvg(icon.icon)};
 	return icon;
 }

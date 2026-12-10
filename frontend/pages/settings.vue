@@ -8,9 +8,23 @@
 				@back="goBack"
 			/>
 
-			<div class="grid w-full grid-cols-1 gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)]">
-				<aside class="w-full shrink-0 lg:w-64 lg:overflow-y-auto lg:pr-2">
-					<nav class="space-y-5">
+			<div class="grid w-full grid-cols-1 gap-4 lg:gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)]">
+				<aside class="w-full shrink-0 max-lg:px-3 lg:w-64 lg:overflow-y-auto lg:pr-2">
+					<ShadSelect :model-value="activeTab" @update:model-value="tab => router.push(`/settings/${tab}`)">
+						<ShadSelectTrigger class="w-full lg:hidden" data-testid="settings-nav-mobile">
+							<ShadSelectValue />
+						</ShadSelectTrigger>
+						<ShadSelectContent>
+							<ShadSelectGroup v-for="group in visibleGroups" :key="group.id">
+								<ShadSelectLabel>{{ store.getTranslation(group.label) }}</ShadSelectLabel>
+								<ShadSelectItem v-for="tab in group.tabs" :key="tab.id" :value="tab.id">
+									<component :is="tab.icon" class="h-4 w-4" />
+									{{ store.getTranslation(tab.label) }}
+								</ShadSelectItem>
+							</ShadSelectGroup>
+						</ShadSelectContent>
+					</ShadSelect>
+					<nav class="hidden space-y-5 lg:block">
 						<div v-for="group in visibleGroups" :key="group.id" class="space-y-1" :data-testid="`settings-nav-${group.id}`">
 							<p class="px-3 pb-1 text-xs font-medium text-muted-foreground">{{ store.getTranslation(group.label) }}</p>
 							<NuxtLink
@@ -38,8 +52,8 @@
 </template>
 
 <script setup lang="ts">
-import {ADMIN_ANALYTICS_VIEW, ADMIN_BUDGETS_VIEW, ADMIN_CONFIG_VIEW, ADMIN_DEVELOPER_VIEW, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW, ADMIN_I18N_VIEW, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, ADMIN_ROLES_VIEW, ADMIN_TEAMS_VIEW, ADMIN_TOOLS_VIEW, ADMIN_USERS_VIEW, SETTINGS_APPEARANCE_EDIT, SETTINGS_KNOWLEDGE_EDIT, SETTINGS_PRESETS_EDIT, SETTINGS_SESSIONS_VIEW} from '~/types/generated/permissions';
-import {Activity, User, Cpu, Bot, Package, Palette, Users, Network, CreditCard, BarChart3, SlidersHorizontal, ShieldCheck, Languages, MonitorSmartphone, Shield, Wand2, Swords, BookOpen, ShieldAlert} from 'lucide-vue-next';
+import {ADMIN_ANALYTICS_VIEW, ADMIN_BUDGETS_VIEW, ADMIN_CONFIG_VIEW, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW, ADMIN_I18N_VIEW, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, ADMIN_ROLES_VIEW, ADMIN_TEAMS_VIEW, ADMIN_TOOLS_VIEW, ADMIN_USERS_VIEW, SETTINGS_APPEARANCE_EDIT, SETTINGS_KNOWLEDGE_EDIT, SETTINGS_PRESETS_EDIT, SETTINGS_SESSIONS_VIEW} from '~/types/generated/permissions';
+import {Activity, User, Cpu, Bot, Package, Palette, Users, Network, CreditCard, BarChart3, SlidersHorizontal, Languages, MonitorSmartphone, Shield, Wand2, Swords, BookOpen, ShieldAlert} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 
 definePageMeta({
@@ -89,7 +103,6 @@ const groups = [
 		label: 'settings.groups.operations',
 		tabs: [
 			{id: 'analytics', label: 'settings.tabs.analytics', icon: BarChart3, permission: ADMIN_ANALYTICS_VIEW},
-			{id: 'gateway-admin', label: 'settings.tabs.gateway_admin', icon: ShieldCheck, permission: ADMIN_DEVELOPER_VIEW},
 			{id: 'translations', label: 'settings.tabs.translations', icon: Languages, permission: ADMIN_I18N_VIEW},
 			{id: 'admin-config', label: 'settings.tabs.admin_config', icon: SlidersHorizontal, permission: ADMIN_CONFIG_VIEW},
 		],

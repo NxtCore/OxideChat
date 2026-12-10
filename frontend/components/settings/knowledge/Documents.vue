@@ -23,9 +23,7 @@
 			<ShadButton variant="outline" size="sm" class="mt-3" :disabled="uploading" data-testid="knowledge-documents-browse" @click.stop="fileInput?.click()">{{ t('browse') }}</ShadButton>
 		</div>
 
-		<div v-if="loading" class="flex items-center justify-center py-8 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="loading" :icon="false" :rows="3" />
 
 		<p v-else-if="documents.length === 0" class="py-6 text-center text-sm text-muted-foreground" data-testid="knowledge-documents-empty">{{ t('empty') }}</p>
 
@@ -119,7 +117,7 @@
 				</ShadDialogHeader>
 				<SettingsAssignmentPicker
 					v-if="accessDoc"
-					:model-value="accessData?.targets ?? []"
+					:model-value="accessTargets"
 					:options="accessOptions"
 					:kinds="accessData?.kinds ?? []"
 					:roles="[]"
@@ -127,9 +125,13 @@
 					:describe="describeAccess"
 					:empty-hint="t('access_empty')"
 					test-id="knowledge-document-access-picker"
-					@update:model-value="saveAccess"
+					@update:model-value="stageAccess"
 					@search="searchUsers"
 				/>
+				<ShadDialogFooter>
+					<ShadButton variant="outline" @click="accessDoc = null">{{ store.getTranslation('common.cancel') }}</ShadButton>
+					<ShadButton :disabled="!accessDirty || accessSaving" data-testid="knowledge-document-access-save" @click="saveAccess">{{ store.getTranslation('common.save') }}</ShadButton>
+				</ShadDialogFooter>
 			</ShadDialogContent>
 		</ShadDialog>
 
@@ -139,8 +141,8 @@
 					<ShadDialogTitle>{{ textDoc?.filename }}</ShadDialogTitle>
 					<ShadDialogDescription>{{ t('text_description') }}</ShadDialogDescription>
 				</ShadDialogHeader>
-				<div v-if="textLoading" class="flex items-center justify-center py-8 text-muted-foreground">
-					<Loader2 class="h-5 w-5 animate-spin" />
+				<div v-if="textLoading" class="space-y-2 rounded-lg border border-border p-3">
+					<ShadSkeleton v-for="n in 6" :key="n" class="h-3" :class="n === 6 ? 'w-1/2' : 'w-full'" />
 				</div>
 				<pre
 					v-else-if="documentText"
@@ -157,7 +159,7 @@
 <script setup lang="ts">
 import {Eye, FileText, Loader2, Lock, RotateCw, Trash2, Upload} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
-import type {AssignmentOption, AssignmentTarget} from '~/types/assignments';
+import type {AssignmentOption} from '~/types/assignments';
 import type {DocumentStatus} from '~/types/generated/DocumentStatus';
 import type {RagDocumentResponse} from '~/types/generated/RagDocumentResponse';
 
@@ -175,7 +177,8 @@ const textDoc = ref<RagDocumentResponse | null>(null);
 const textLoading = ref(false);
 const documentText = ref('');
 
-const {data: accessData, load: loadAccess, replace: replaceAccess} = useAssignments();
+const {data: accessData, targets: accessTargets, isDirty: accessDirty, load: loadAccess, stage: stageAccess, save: storeAccess} = useAssignments({standalone: true});
+const accessSaving = ref(false);
 const {teams, roles, users, searchUsers, load: loadOptions} = useAssignmentOptions();
 const accessOptions = computed<AssignmentOption[]>(() => [...teams.value, ...roles.value, ...users.value]);
 
@@ -308,10 +311,18 @@ function describeAccess(target: AssignmentOption) {
 	return t(`access_effect.${target.kind}`, {name: target.label});
 }
 
-async function saveAccess(targets: AssignmentTarget[]) {
-	if (!accessDoc.value) return;
-	await replaceAccess(documentAssignmentsPath(props.id, accessDoc.value.id), targets);
-	await refresh(true);
+async function saveAccess() {
+	accessSaving.value = true;
+	try {
+		await storeAccess();
+		accessDoc.value = null;
+		store.toast(store.getTranslation('assignments.save_success'), {type: 'success'});
+		await refresh(true);
+	} catch (e: any) {
+		store.toast(store.getTranslation('assignments.save_error'), {type: 'error', description: errorMessage(e, '')});
+	} finally {
+		accessSaving.value = false;
+	}
 }
 
 onMounted(() => void refresh());

@@ -446,8 +446,8 @@ impl Model {
 			ORDER BY m.display_name, p.name
 			LIMIT $1 OFFSET $2
 			"#,
-			pagination.limit,
-			pagination.offset,
+			if params.kind.is_some() { i64::MAX } else { pagination.limit },
+			if params.kind.is_some() { 0 } else { pagination.offset },
 			search.as_deref(),
 			params.provider_id,
 			params.output_only.as_deref(),
@@ -456,10 +456,18 @@ impl Model {
 		.fetch_all(pool)
 		.await?;
 
-		let has_more = rows.len() > pagination.page_size;
-		let items = rows.into_iter().take(pagination.page_size).map(ModelListAdmin::from).collect();
+		Ok(Self::admin_page(rows, &pagination, params.kind.as_deref()))
+	}
 
-		Ok(Page { has_more, items })
+	fn admin_page(rows: Vec<ModelListAdminRow>, pagination: &crate::types::Pagination, kind: Option<&str>) -> Page<ModelListAdmin> {
+		let models = rows.into_iter().map(ModelListAdmin::from);
+		let mut items: Vec<ModelListAdmin> = match kind {
+			Some(kind) => models.filter(|model| model.model_type == kind).skip(usize::try_from(pagination.offset).unwrap_or(0)).take(pagination.page_size + 1).collect(),
+			None => models.collect(),
+		};
+		let has_more = items.len() > pagination.page_size;
+		items.truncate(pagination.page_size);
+		Page { has_more, items }
 	}
 
 	pub async fn find_for_admin(pool: &sqlx::PgPool, id: &Uuid) -> Result<Option<ModelDetailed>, sqlx::Error> {

@@ -66,6 +66,9 @@ pub struct ModelListAdmin {
 	pub capabilities: Vec<String>,
 	pub input_modalities: Vec<String>,
 	pub output_modalities: Vec<String>,
+	/// The model's primary type (`chat`, `embedding`, ...), one of [`omniference::types::MODEL_TYPES`].
+	#[serde(rename = "type")]
+	pub model_type: &'static str,
 	pub context_length: Option<i32>,
 	pub max_tokens: Option<i32>,
 	pub is_enabled: bool,

@@ -44,8 +44,12 @@
 			</template>
 		</SettingsPageHeader>
 
-		<div v-if="loading" class="flex items-center justify-center py-20 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
+		<div v-if="loading" class="space-y-6">
+			<ShadSkeleton class="h-9 w-72 rounded-lg" />
+			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+				<ShadSkeleton v-for="n in 4" :key="n" class="h-24 w-full rounded-lg" />
+			</div>
+			<ShadSkeleton class="h-80 w-full rounded-lg" />
 		</div>
 
 		<template v-else>
@@ -84,7 +88,7 @@
 </template>
 
 <script setup lang="ts">
-import {Loader2, ChevronsUpDown, Check} from 'lucide-vue-next';
+import {ChevronsUpDown, Check} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useBudgetStore} from '@/stores/budgetStore';
 

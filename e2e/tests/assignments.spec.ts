@@ -1,4 +1,4 @@
-import {test, expect} from './support/fixtures';
+import {test, expect, saveSettings} from './support/fixtures';
 import {AUTH_FILES} from './support/constants';
 import {uniqueName} from './support/gateway';
 
@@ -25,11 +25,13 @@ test.describe('shared assignments', () => {
 		await expect(page.getByTestId('budget-assignments-row')).toContainText(t('settings.budgets.assign.effect_team_pooled'));
 		await page.getByTestId(`budget-assignments-option-user:${seed.memberId}`).click();
 		await expect(page.getByTestId('budget-assignments-row')).toHaveCount(2);
+		await saveSettings(page);
 		expect(await stored()).toEqual([`team:${team.id}`, `user:${seed.memberId}`]);
 
 		await page.keyboard.press('Escape');
 		await page.getByTestId('budget-assignments-remove').first().click();
 		await expect(page.getByTestId('budget-assignments-row')).toHaveCount(1);
+		await saveSettings(page);
 		expect(await stored()).toEqual([`user:${seed.memberId}`]);
 	});
 
@@ -40,6 +42,7 @@ test.describe('shared assignments', () => {
 		await page.getByTestId('model-access-add').click();
 		await page.getByTestId(`model-access-option-team:${team.id}`).click();
 		await expect(page.getByTestId('model-access-row').filter({hasText: team.name})).toContainText(t('settings.models.editor.access_effect'));
+		await saveSettings(page);
 
 		const detail = await api.get(`/api/v1/admin/teams/${team.id}`);
 		expect(detail.model_access.model_ids).toEqual([seed.model.id]);
@@ -70,6 +73,7 @@ test.describe('shared assignments', () => {
 			await page.getByTestId(`preset-sharing-option-user:${seed.memberId}`).click();
 			await expect(page.getByTestId('preset-sharing-row')).toHaveCount(4);
 			await expect(page.getByTestId('preset-sharing-count')).toHaveText('+3');
+			await saveSettings(page);
 			expect(await stored()).toEqual([`team:${first.id}`, `team:${second.id}`, `user:${seed.adminId}`, `user:${seed.memberId}`].sort());
 			expect((await api.get(`/api/v1/presets/${preset.id}`)).scope).toBe('personal');
 
@@ -77,6 +81,7 @@ test.describe('shared assignments', () => {
 			await expect(page.getByTestId('preset-sharing-search')).toBeHidden();
 			await page.getByTestId('preset-sharing-remove').first().click();
 			await expect(page.getByTestId('preset-sharing-row')).toHaveCount(3);
+			await saveSettings(page);
 			expect(await stored()).toEqual([`team:${first.id}`, `team:${second.id}`, `user:${seed.adminId}`].sort());
 
 			const memberPage = await member.newPage();
@@ -92,6 +97,7 @@ test.describe('shared assignments', () => {
 			await page.getByTestId('preset-sharing-role').first().click();
 			await page.getByTestId('preset-sharing-role-editor').click();
 			await expect(page.getByTestId('preset-sharing-row').filter({hasText: first.name})).toContainText(t('presets.editor.share_effect.team_editor'));
+			await saveSettings(page);
 			const roles = (await api.get<Assignments>(`/api/v1/presets/${preset.id}/assignments`)).targets.map(target => `${target.id}:${target.role}`);
 			expect(roles).toEqual(expect.arrayContaining([`${first.id}:editor`, `${second.id}:viewer`, `${seed.adminId}:null`]));
 

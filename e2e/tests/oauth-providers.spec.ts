@@ -33,7 +33,7 @@ test.describe.configure({mode: 'serial'});
 
 test.describe('custom sign-in providers', () => {
 	test('an admin adds a provider through discovery and its secret is never returned', async ({page, api}) => {
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=sign_in');
 		await page.getByTestId('oauth-add').click();
 		await page.getByTestId('oauth-name').fill(NAME);
 		await page.getByTestId('oauth-slug').fill(SLUG);
@@ -122,7 +122,7 @@ test.describe('custom sign-in providers', () => {
 	});
 
 	test('an admin removes the provider and its button disappears', async ({page, api}) => {
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=sign_in');
 		await page.getByTestId(`oauth-configure-${SLUG}`).click();
 		await page.getByTestId('oauth-remove').click();
 		await expect(page.getByTestId('oauth-client-id')).toBeHidden();

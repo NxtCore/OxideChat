@@ -19,8 +19,6 @@
 			</div>
 		</div>
 
-		<DeveloperEndpoints />
-
 		<div v-if="developer.loading && !developer.loaded" class="space-y-3">
 			<ShadSkeleton v-for="n in 3" :key="n" class="h-24 w-full" />
 		</div>

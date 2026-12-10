@@ -16,9 +16,7 @@
 			</div>
 		</template>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsDetailSkeleton v-if="loading" tabs />
 
 		<div v-else-if="!model" class="flex items-center justify-center py-12 text-muted-foreground">
 			<p>{{ store.getTranslation('settings.models.not_found') }}</p>
@@ -48,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowLeft, Loader2, Bot} from 'lucide-vue-next';
+import {ArrowLeft, Bot} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';
 import {sanitizeSvg} from '@/composables/useMarkdown';
@@ -158,6 +156,7 @@ async function loadModel() {
 		if (res) {
 			model.value = res as Record<string, any>;
 			populateForm(model.value);
+			markLoaded();
 			await loadPricing();
 			markLoaded();
 		}

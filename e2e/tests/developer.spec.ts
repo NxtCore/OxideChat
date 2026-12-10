@@ -2,15 +2,17 @@ import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName} from './support/gateway';
 
 test.describe('developer area', () => {
-	test('the navigation lands on API keys, shows endpoints and has one gateway controls link', async ({page, t}) => {
+	test('the navigation lands on API keys, has an endpoints page and one gateway controls link', async ({page, t}) => {
 		await page.goto('/developer');
 		await expect(page).toHaveURL(/\/developer\/keys$/);
+		await expect(page.getByRole('link', {name: t('developer.nav.gateway_admin')})).toHaveAttribute('href', '/developer/gateway-admin');
+		await expect(page.locator('a[href="/settings/admin-config"]')).toHaveCount(0);
+		await expect(page.getByTestId('endpoint-openai')).toHaveCount(0);
+		await page.getByRole('link', {name: t('developer.endpoints.title')}).click();
 		await expect(page.getByTestId('endpoint-openai')).toContainText('/openai/v1');
 		await expect(page.getByTestId('endpoint-url-anthropic')).toHaveText(/\/anthropic\/v1$/);
 		await expect(page.getByTestId('gateway-route-anthropic-messages')).toContainText(t('developer.model_type.chat'));
 		await expect(page.getByTestId('endpoint-anthropic')).toContainText(t('developer.endpoints.anthropic_hint'));
-		await expect(page.getByRole('link', {name: t('developer.nav.gateway_admin')})).toHaveAttribute('href', '/settings/gateway-admin');
-		await expect(page.locator('a[href="/settings/admin-config"]')).toHaveCount(0);
 	});
 
 	test('models can be found by search and opened in the playground', async ({page, api, seed}) => {

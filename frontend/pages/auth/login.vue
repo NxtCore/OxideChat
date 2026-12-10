@@ -19,13 +19,13 @@
 						<div class="flex flex-col gap-4">
 							<div class="flex flex-col gap-2">
 								<ShadLabel for="email">{{ store.getTranslation('auth.login.email') }}</ShadLabel>
-								<ShadInput id="email" v-model="form.email" type="email" placeholder="m@example.com" required />
+								<ShadInput id="email" name="email" autocomplete="username" v-model="form.email" type="email" placeholder="m@example.com" required />
 							</div>
 							<div class="flex flex-col gap-2">
 								<div class="flex items-center">
 									<ShadLabel for="password">{{ store.getTranslation('auth.login.password') }}</ShadLabel>
 								</div>
-								<ShadInput id="password" v-model="form.password" type="password" required />
+								<ShadInput id="password" name="password" autocomplete="current-password" v-model="form.password" type="password" required />
 							</div>
 						</div>
 

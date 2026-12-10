@@ -216,6 +216,9 @@ pub struct GatewayModelResponse {
 	#[serde(skip)]
 	#[cfg_attr(test, ts(skip))]
 	pub provider_protocols: Json<Vec<crate::types::providers::Protocol>>,
+	#[serde(skip)]
+	#[cfg_attr(test, ts(skip))]
+	pub provider_chat_protocol: Option<crate::types::providers::Protocol>,
 	/// How the model's requests in each protocol of its type reach its provider, natively or converted; routes the
 	/// provider does not serve are left out.
 	#[sqlx(skip)]

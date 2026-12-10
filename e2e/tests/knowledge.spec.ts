@@ -1,5 +1,5 @@
 import type {Page} from '@playwright/test';
-import {test, expect, Api} from './support/fixtures';
+import {test, expect, saveSettings, Api} from './support/fixtures';
 import {uniqueName} from './support/gateway';
 import {AUTH_FILES, LLM, MEMBER, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 
@@ -137,7 +137,7 @@ test.describe('knowledge bases', () => {
 			await page.getByTestId('knowledge-sharing-option-everyone').click();
 			await expect(page.getByText(t('knowledge.sharing.confirm_description'))).toBeVisible();
 			await page.getByTestId('knowledge-sharing-confirm').click();
-			await expect(page.getByText(t('assignments.save_success')).first()).toBeVisible();
+			await saveSettings(page);
 
 			await memberPage.goto('/settings/knowledge');
 			await memberPage.getByTestId(`knowledge-row-${BASE}`).click();
@@ -243,7 +243,7 @@ test.describe('knowledge bases', () => {
 		await page.getByTestId('knowledge-access-holders-add').click();
 		await page.getByTestId('knowledge-access-holders-search').fill(MEMBER.username);
 		await page.getByTestId(`knowledge-access-holders-option-user:${member.id}`).click();
-		await expect(page.getByText(t('assignments.save_success')).first()).toBeVisible();
+		await saveSettings(page);
 		await expect(page.getByTestId('knowledge-access-unassigned')).toContainText(t('knowledge.access.unassigned', {count: '2'}));
 
 		await page.getByTestId('knowledge-tab-search').click();

@@ -14,7 +14,7 @@ impl Provider {
 			r#"
 			UPDATE providers SET reported_cost = $2, updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -67,6 +67,7 @@ impl Provider {
 		is_enabled: Option<bool>,
 		protocols: Option<&[super::Protocol]>,
 		paths: Option<&super::ProviderPaths>,
+		chat_protocol: Option<Option<super::Protocol>>,
 	) -> Result<Option<Self>, sqlx::Error> {
 		let Some(existing) = Self::find_for_admin(pool, id).await? else {
 			return Ok(None);
@@ -90,9 +91,10 @@ impl Provider {
 				is_enabled = COALESCE($7, is_enabled),
 				protocols = COALESCE($8, protocols),
 				paths = COALESCE($9, paths),
+				chat_protocol = CASE WHEN $10 THEN $11 ELSE chat_protocol END,
 				updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -104,6 +106,8 @@ impl Provider {
 		.bind(is_enabled)
 		.bind(protocols.map(sqlx::types::Json))
 		.bind(paths.map(sqlx::types::Json))
+		.bind(chat_protocol.is_some())
+		.bind(chat_protocol.flatten())
 		.fetch_optional(pool)
 		.await
 	}

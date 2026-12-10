@@ -217,9 +217,8 @@ onMounted(() => {
 					</ShadButton>
 				</div>
 
-				<div v-if="themeStore.isLoadingThemes" class="flex items-center justify-center gap-2 py-12 text-muted-foreground">
-					<div class="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-					{{ mainStore.getTranslation('settings.appearance.loading_themes') }}
+				<div v-if="themeStore.isLoadingThemes" class="grid gap-3 sm:grid-cols-2">
+					<ShadSkeleton v-for="i in 6" :key="i" class="h-[72px] rounded-lg" />
 				</div>
 
 				<div v-else class="space-y-8">

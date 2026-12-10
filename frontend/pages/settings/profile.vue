@@ -1,5 +1,5 @@
 <template>
-	<SettingsPage :title="store.getTranslation('settings.profile.title')" :description="store.getTranslation('settings.profile.description')" layout="form">
+	<SettingsPage :title="store.getTranslation('settings.profile.title')" :description="store.getTranslation('settings.profile.description')">
 		<div class="rounded-lg border border-border bg-card p-6">
 			<div class="flex items-start gap-6 mb-6">
 				<div class="h-20 w-20 rounded-lg bg-primary flex items-center justify-center">

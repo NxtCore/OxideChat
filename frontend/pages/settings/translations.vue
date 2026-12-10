@@ -20,9 +20,7 @@
 			</label>
 		</div>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="loading" divided :icon="false" :rows="8" />
 		<div v-else-if="filtered.length === 0" class="py-12 text-center text-sm text-muted-foreground">
 			{{ store.getTranslation('settings.translations.empty') }}
 		</div>
@@ -68,7 +66,7 @@
 
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue';
-import {Loader2, Search} from 'lucide-vue-next';
+import {Search} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {ADMIN_I18N_EDIT} from '~/types/generated/permissions';
 import type {Translation} from '~/types/generated/Translation';

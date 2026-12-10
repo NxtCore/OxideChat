@@ -55,7 +55,7 @@ test.describe('chat file attachments', () => {
 
 	test('sending original PDFs is off until an admin turns it on', async ({page, api}) => {
 		expect((await api.get('/api/v1/base')).attachments.native_pdf).toBe(false);
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=chat');
 		await page.getByTestId('config-native-pdf').click();
 		await page.getByTestId('settings-save-bar-save').click();
 		await expect(page.getByTestId('settings-save-bar')).toBeHidden();
@@ -145,7 +145,7 @@ test.describe('chat file attachments', () => {
 			await expect(page).toHaveURL(/\/$/);
 			await expect(page.locator('textarea').first()).toHaveValue('Too much');
 			await expect(page.getByTestId('attached-file')).toHaveText(['first.txt', 'second.txt']);
-			expect(await newestChat()).toBe(newestBefore);
+			await expect.poll(newestChat).toBe(newestBefore);
 		} finally {
 			await api.delete(`/api/v1/admin/providers/${providerId}`);
 		}

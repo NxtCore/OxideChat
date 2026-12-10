@@ -5,7 +5,7 @@
 				<ShadDialogTitle>{{ store.getTranslation('developer.admin.detail.title', {name: detail?.key.name ?? ''}) }}</ShadDialogTitle>
 				<ShadDialogDescription>{{ store.getTranslation('developer.admin.detail.description') }}</ShadDialogDescription>
 			</ShadDialogHeader>
-			<div v-if="loading" class="flex justify-center py-8 text-muted-foreground"><Loader2 class="h-5 w-5 animate-spin" /></div>
+			<div v-if="loading" class="grid grid-cols-2 gap-3 py-2 sm:grid-cols-3"><ShadSkeleton v-for="n in 6" :key="n" class="h-10 w-full" /></div>
 			<div v-else-if="detail" class="space-y-5 py-2 text-sm">
 				<section class="grid grid-cols-2 gap-3 sm:grid-cols-3">
 					<div>
@@ -16,9 +16,9 @@
 						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.admin.keys.team') }}</p>
 						<p class="text-foreground">{{ detail.key.team_name }}</p>
 					</div>
-					<div>
+					<div class="min-w-0">
 						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.admin.keys.key') }}</p>
-						<p class="font-mono text-foreground">{{ detail.key.key_prefix }}…{{ detail.key.last_four }}</p>
+						<p class="break-all font-mono text-foreground">{{ detail.key.key_prefix }}…{{ detail.key.last_four }}</p>
 					</div>
 					<div>
 						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.admin.keys.status') }}</p>
@@ -99,7 +99,6 @@
 </template>
 
 <script setup lang="ts">
-import {Loader2} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useGatewayAdminStore} from '@/stores/gatewayAdminStore';
 import {formatMoney} from '~/utils/format';

@@ -24,8 +24,8 @@
 					<ShadInput v-model="search" :placeholder="store.getTranslation('settings.teams.search')" class="pl-8" />
 				</div>
 
-				<div v-if="loadingTeams" class="flex items-center justify-center py-10 text-muted-foreground">
-					<Loader2 class="h-5 w-5 animate-spin" />
+				<div v-if="loadingTeams" class="space-y-2">
+					<ShadSkeleton v-for="n in 4" :key="n" class="h-[62px] w-full rounded-lg" />
 				</div>
 				<div v-else class="space-y-2">
 					<button
@@ -144,12 +144,7 @@
 							</div>
 						</div>
 
-						<div v-if="form.allow_all_models" class="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-							<Bot class="h-4 w-4" />
-							{{ store.getTranslation('settings.teams.allow_all_models_hint') }}
-						</div>
-
-						<template v-else>
+						<template v-if="!form.allow_all_models">
 							<div class="border-b border-border p-3">
 								<div class="relative">
 									<Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -184,8 +179,8 @@
 							</div>
 
 							<div ref="modelScroll" class="max-h-72 overflow-y-auto p-3">
-								<div v-if="modelsLoading" class="flex items-center justify-center py-10 text-muted-foreground">
-									<Loader2 class="h-5 w-5 animate-spin" />
+								<div v-if="modelsLoading" class="space-y-2">
+									<ShadSkeleton v-for="n in 5" :key="n" class="h-10 w-full" />
 								</div>
 								<template v-else>
 									<p v-if="models.length === 0" class="py-8 text-center text-sm text-muted-foreground">

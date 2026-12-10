@@ -4,8 +4,8 @@
 			<h3 class="text-base font-semibold text-foreground mb-1">{{ t('results_title') }}</h3>
 			<p class="text-xs text-muted-foreground">{{ t('results_description') }}</p>
 		</div>
-		<div v-if="!rows" class="flex justify-center py-8 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
+		<div v-if="!rows" class="space-y-2">
+			<ShadSkeleton v-for="n in 3" :key="n" class="h-8 w-full" />
 		</div>
 		<p v-else-if="rows.length === 0" class="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground" data-testid="arena-results-empty">
 			{{ t('results_empty') }}
@@ -32,7 +32,6 @@
 </template>
 
 <script setup lang="ts">
-import {Loader2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {ArenaResultRow} from '~/types/presets';
 

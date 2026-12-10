@@ -76,8 +76,9 @@ impl ProviderKind {
 /// An upstream route a provider may serve 1:1 besides its kind's own (Omniference's `Protocol`): a chat protocol,
 /// whose gateway requests are then forwarded unchanged, a decision protocol (`decisions`, `systemone`), or one of the
 /// other routes (`embeddings`, `rerank`, ...) in their usual shape, which the provider then answers.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Protocol {
 	Chat,
@@ -85,6 +86,7 @@ pub enum Protocol {
 	Messages,
 	Decisions,
 	#[serde(rename = "systemone")]
+	#[sqlx(rename = "systemone")]
 	SystemOne,
 	Embeddings,
 	Rerank,
@@ -135,6 +137,12 @@ impl Protocol {
 		}
 	}
 
+	/// Whether a provider can speak this protocol as its main chat protocol (`providers.chat_protocol`).
+	#[must_use]
+	pub fn is_chat(self) -> bool {
+		matches!(self, Self::Chat | Self::Responses | Self::Messages)
+	}
+
 	/// The protocols sorted and without duplicates, as they are stored.
 	#[must_use]
 	pub fn normalized(mut protocols: Vec<Self>) -> Vec<Self> {
@@ -156,12 +164,14 @@ pub struct RouteResponse {
 
 impl RouteResponse {
 	/// What Omniference's router does with each protocol of a `model_type` model for a provider of `kind` that lists
-	/// `protocols`; routes the provider does not serve are left out.
+	/// `protocols` and speaks `chat_protocol` instead of its kind's; routes the provider does not serve are left out.
 	#[must_use]
-	pub fn all(kind: &ProviderKind, protocols: &[Protocol], model_type: &str) -> Vec<Self> {
+	pub fn all(kind: &ProviderKind, protocols: &[Protocol], chat_protocol: Option<Protocol>, model_type: &str) -> Vec<Self> {
 		let protocols: Vec<OmniProtocol> = protocols.iter().map(|protocol| protocol.to_omni()).collect();
 		let vendor = kind.catalog_slug();
-		omniference::router::Route::all_for(&kind.to_omni_kind(), vendor.as_deref(), &protocols, OmniProtocol::for_model_type(model_type))
+		let omni_kind = kind.to_omni_kind();
+		let main = chat_protocol.filter(|protocol| protocol.is_chat()).map(Protocol::to_omni).or_else(|| omni_kind.chat_protocol());
+		omniference::router::Route::all_for(&omni_kind, vendor.as_deref(), &protocols, main, OmniProtocol::for_model_type(model_type))
 			.into_iter()
 			.map(|route| Self {
 				inbound: Protocol::from_omni(route.inbound),
@@ -199,6 +209,7 @@ pub struct Provider {
 	pub reported_cost: Option<Json<ProviderReportedCost>>,
 	pub protocols: Json<Vec<Protocol>>,
 	pub paths: Json<ProviderPaths>,
+	pub chat_protocol: Option<Protocol>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

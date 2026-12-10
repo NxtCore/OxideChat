@@ -22,17 +22,14 @@
 			<ShadTabsContent value="users" class="mt-0 space-y-4">
 				<div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
 					<ShadInput v-model="userOverviewSearch" class="md:max-w-sm" :placeholder="store.getTranslation('settings.budgets.search_users')" />
-					<div class="flex items-center gap-2 text-sm text-muted-foreground">
-						<span>{{ filteredUserOverview.length }}</span>
-						<span>{{ store.getTranslation('settings.budgets.users_with_budgets') }}</span>
-					</div>
+					<span class="text-sm text-muted-foreground">{{ store.getTranslation('settings.budgets.user_count', {count: filteredUserOverview.length}) }}</span>
 				</div>
 
-				<div v-if="loading" class="flex items-center justify-center py-10 text-muted-foreground">
-					<Loader2 class="h-5 w-5 animate-spin" />
+				<div v-if="loading" class="space-y-2">
+					<ShadSkeleton v-for="i in 4" :key="i" class="h-14 w-full rounded-lg" />
 				</div>
 				<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
-					<div class="grid min-w-[55rem] grid-cols-[minmax(10rem,1.25fr)_minmax(8rem,1fr)_minmax(10rem,1.25fr)_6rem_6rem_9rem] gap-3 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
+					<div class="hidden min-w-[55rem] grid-cols-[minmax(10rem,1.25fr)_minmax(8rem,1fr)_minmax(10rem,1.25fr)_6rem_6rem_9rem] gap-3 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground md:grid">
 						<span>{{ store.getTranslation('settings.budgets.user') }}</span>
 						<span>{{ store.getTranslation('settings.budgets.teams') }}</span>
 						<span>{{ store.getTranslation('settings.budgets.effective_budgets') }}</span>
@@ -43,11 +40,11 @@
 					<div v-if="filteredUserOverview.length === 0" class="p-6 text-center text-sm text-muted-foreground">
 						{{ store.getTranslation('settings.budgets.no_user_budgets') }}
 					</div>
-					<div v-for="row in filteredUserOverview" v-else :key="row.user_id" class="min-w-[55rem] border-b border-border last:border-b-0">
-						<div class="grid grid-cols-[minmax(10rem,1.25fr)_minmax(8rem,1fr)_minmax(10rem,1.25fr)_6rem_6rem_9rem] items-center gap-3 px-4 py-3 text-sm">
+					<div v-for="row in filteredUserOverview" v-else :key="row.user_id" class="border-b border-border last:border-b-0 md:min-w-[55rem]">
+						<div class="grid grid-cols-2 items-center md:grid-cols-[minmax(10rem,1.25fr)_minmax(8rem,1fr)_minmax(10rem,1.25fr)_6rem_6rem_9rem] gap-3 px-4 py-3 text-sm">
 							<div class="min-w-0">
 								<div class="truncate font-medium text-foreground">{{ row.user_label }}</div>
-								<div class="text-xs text-muted-foreground">{{ row.budgets.length }} {{ store.getTranslation('settings.budgets.budget_count') }}</div>
+								<div class="text-xs text-muted-foreground">{{ store.getTranslation('settings.budgets.budget_count_label', {count: row.budgets.length}) }}</div>
 							</div>
 							<div class="flex min-w-0 flex-wrap gap-1">
 								<span v-for="team in row.teams.slice(0, 2)" :key="team.id" class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">{{ team.name }}</span>
@@ -59,10 +56,11 @@
 									<span class="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{{ budget.budget.kind }}</span>
 								</div>
 								<div v-if="row.budgets.length > 2" class="text-xs text-muted-foreground">+{{ row.budgets.length - 2 }}</div>
+								<span v-if="row.budgets.length === 0" class="text-muted-foreground">—</span>
 							</div>
-							<span>{{ formatMoney(row.spent) }}</span>
-							<span :class="Number(row.remaining) <= 0 ? 'text-destructive' : 'text-foreground'">{{ formatMoney(row.remaining) }}</span>
-							<div class="flex items-center gap-1">
+							<span><span class="text-xs text-muted-foreground md:hidden">{{ store.getTranslation('settings.budgets.used') }}: </span>{{ formatMoney(row.spent) }}</span>
+							<span><span class="text-xs text-muted-foreground md:hidden">{{ store.getTranslation('settings.budgets.remaining') }}: </span><span v-if="row.budgets.length === 0" class="text-muted-foreground">{{ store.getTranslation('settings.budgets.no_limit') }}</span><span v-else :class="Number(row.remaining) <= 0 ? 'text-destructive' : 'text-foreground'">{{ formatMoney(row.remaining) }}</span></span>
+							<div v-if="row.budgets.length" class="flex items-center gap-1">
 								<ShadButton v-if="canEdit" variant="outline" size="sm" class="gap-2" @click="resetUserRow(row)">
 									<RotateCcw class="h-4 w-4" />
 									<span>{{ store.getTranslation('settings.budgets.reset') }}</span>
@@ -95,15 +93,15 @@
 
 			<ShadTabsContent value="teams" class="mt-0 space-y-4">
 				<ShadInput v-model="teamOverviewSearch" class="md:max-w-sm" :placeholder="store.getTranslation('settings.budgets.search_teams')" />
-				<div v-if="loading" class="flex items-center justify-center py-10 text-muted-foreground">
-					<Loader2 class="h-5 w-5 animate-spin" />
+				<div v-if="loading" class="space-y-2">
+					<ShadSkeleton v-for="i in 3" :key="i" class="h-24 w-full rounded-lg" />
 				</div>
 				<div v-else class="grid gap-3">
 					<div v-for="team in filteredTeamOverview" :key="team.team_id" class="rounded-lg border border-border bg-card p-4">
 						<div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
 							<div>
 								<h3 class="font-semibold text-foreground">{{ team.team_name }}</h3>
-								<p class="text-sm text-muted-foreground">{{ team.member_count }} {{ store.getTranslation('settings.budgets.members') }} · {{ team.budgets.length }} {{ store.getTranslation('settings.budgets.budget_count') }}</p>
+								<p class="text-sm text-muted-foreground">{{ store.getTranslation('settings.budgets.member_count', {count: team.member_count}) }} · {{ store.getTranslation('settings.budgets.budget_count_label', {count: team.budgets.length}) }}</p>
 							</div>
 							<div class="flex flex-wrap items-center gap-2 text-sm">
 								<span>{{ formatMoney(team.spent) }} {{ store.getTranslation('settings.budgets.used') }}</span>
@@ -137,13 +135,15 @@
 			</ShadTabsContent>
 
 			<ShadTabsContent value="budgets" class="mt-0">
-				<div class="grid gap-4 lg:grid-cols-[19rem_1fr]">
+				<div v-if="!loading && budgetStore.budgets.length === 0" class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center" data-testid="budgets-empty">
+					<Wallet class="mb-4 h-10 w-10 text-primary" />
+					<p class="font-medium text-foreground">{{ store.getTranslation('settings.budgets.empty_title') }}</p>
+					<p class="mt-1 max-w-md text-sm text-muted-foreground">{{ store.getTranslation('settings.budgets.empty_description') }}</p>
+				</div>
+				<div v-else class="grid gap-4 lg:grid-cols-[19rem_1fr]">
 					<div class="space-y-3">
-						<div v-if="loading" class="flex items-center justify-center py-10 text-muted-foreground">
-							<Loader2 class="h-5 w-5 animate-spin" />
-						</div>
-						<div v-else-if="budgetStore.budgets.length === 0" class="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-							{{ store.getTranslation('settings.budgets.create') }}
+						<div v-if="loading" class="space-y-2">
+							<ShadSkeleton v-for="i in 4" :key="i" class="h-16 w-full rounded-lg" />
 						</div>
 						<div v-else class="space-y-2">
 							<button
@@ -253,7 +253,7 @@
 							<h3 class="mb-3 text-sm font-semibold text-foreground">{{ store.getTranslation('settings.budgets.assignments') }}</h3>
 							<SettingsAssignmentPicker
 								v-if="assignmentData"
-								:model-value="assignmentData.targets"
+								:model-value="assignmentTargets"
 								:options="assignmentOptions"
 								:kinds="assignmentData.kinds"
 								:disabled="!canEdit"
@@ -263,7 +263,7 @@
 								:empty-hint="store.getTranslation('settings.budgets.assign.empty_hint')"
 								:note="store.getTranslation(`settings.budgets.assign.note_${selected.kind}`)"
 								test-id="budget-assignments"
-								@update:model-value="saveAssignments"
+								@update:model-value="stageAssignments"
 							/>
 							<div v-else class="space-y-2">
 								<ShadSkeleton class="h-4 w-2/3" />
@@ -275,8 +275,8 @@
 			</ShadTabsContent>
 
 			<ShadTabsContent value="history" class="mt-0">
-				<div class="overflow-hidden rounded-lg border border-border bg-card">
-					<div class="grid grid-cols-[10rem_1fr_1fr_1fr_8rem_10rem] gap-3 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
+				<div class="overflow-x-auto rounded-lg border border-border bg-card">
+					<div class="grid min-w-[52rem] grid-cols-[10rem_1fr_1fr_1fr_8rem_10rem] gap-3 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground">
 						<span>{{ store.getTranslation('settings.budgets.reset_at') }}</span>
 						<span>{{ store.getTranslation('settings.budgets.scope') }}</span>
 						<span>{{ store.getTranslation('settings.budgets.budget') }}</span>
@@ -284,10 +284,13 @@
 						<span>{{ store.getTranslation('settings.budgets.kind') }}</span>
 						<span>{{ store.getTranslation('settings.budgets.reset_by') }}</span>
 					</div>
-					<div v-if="budgetStore.resetHistory.length === 0" class="p-6 text-center text-sm text-muted-foreground">
+					<div v-if="loading" class="space-y-2 p-4">
+						<ShadSkeleton v-for="i in 3" :key="i" class="h-8 w-full" />
+					</div>
+					<div v-else-if="budgetStore.resetHistory.length === 0" class="p-6 text-center text-sm text-muted-foreground">
 						{{ store.getTranslation('settings.budgets.no_reset_history') }}
 					</div>
-					<div v-for="event in budgetStore.resetHistory" v-else :key="event.id" class="grid grid-cols-[10rem_1fr_1fr_1fr_8rem_10rem] gap-3 border-b border-border px-4 py-3 text-sm last:border-b-0">
+					<div v-for="event in budgetStore.resetHistory" v-else :key="event.id" class="grid min-w-[52rem] grid-cols-[10rem_1fr_1fr_1fr_8rem_10rem] gap-3 border-b border-border px-4 py-3 text-sm last:border-b-0">
 						<span class="text-xs text-muted-foreground">{{ formatDateTime(event.reset_at) }}</span>
 						<span class="truncate">{{ resetScopeLabel(event) }}</span>
 						<span class="truncate">{{ event.budget_name ?? '-' }}</span>
@@ -384,11 +387,11 @@
 
 <script setup lang="ts">
 import {ADMIN_BUDGETS_EDIT} from '~/types/generated/permissions';
-import {ChevronDown, Loader2, Plus, RefreshCcw, RotateCcw, Trash2} from 'lucide-vue-next';
+import {ChevronDown, Loader2, Plus, RefreshCcw, RotateCcw, Trash2, Wallet} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useBudgetStore} from '@/stores/budgetStore';
 import type {Budget, BudgetPayload, BudgetResetEvent, BudgetResetPayload, EffectiveBudget, UserBudgetOverview} from '~/types/budgets';
-import type {AssignmentOption, AssignmentTarget} from '~/types/assignments';
+import type {AssignmentOption} from '~/types/assignments';
 import type {TeamList} from '~/types/chat';
 
 interface UserEntry {
@@ -407,7 +410,7 @@ const teams = ref<TeamList[]>([]);
 const users = ref<UserEntry[]>([]);
 const expandedUsers = ref(new Set<string>());
 
-const {data: assignmentData, load: loadAssignments, replace: replaceAssignments} = useAssignments();
+const {data: assignmentData, targets: assignmentTargets, load: loadAssignments, stage: stageAssignments, reset: resetAssignments, part: assignmentsPart} = useAssignments({saved: loadOperationalData});
 const userOverviewSearch = ref('');
 const teamOverviewSearch = ref('');
 const resetOpen = ref(false);
@@ -440,6 +443,7 @@ const settingsForm = useSettingsForm({
 	errorKey: 'settings.budgets.save_error',
 	save: saveBudget,
 });
+settingsForm.register(assignmentsPart);
 
 const assignmentOptions = computed<AssignmentOption[]>(() => [
 	...users.value.map(user => ({kind: 'user' as const, id: user.id, label: user.label})),
@@ -575,6 +579,7 @@ async function deleteBudget() {
 		await budgetStore.deleteBudget(selected.value.id);
 		selected.value = budgetStore.budgets[0] ?? null;
 		if (selected.value) await loadBudget(selected.value);
+		resetAssignments();
 		settingsForm.markSaved();
 		await loadOperationalData();
 		store.toast(store.getTranslation('settings.budgets.delete_success'), {type: 'success'});
@@ -590,10 +595,6 @@ function describeAssignment(target: AssignmentOption) {
 
 function assignmentsPath(budgetId: string) {
 	return `/api/v1/admin/budgets/${budgetId}/assignments`;
-}
-
-async function saveAssignments(targets: AssignmentTarget[]) {
-	if (selected.value && (await replaceAssignments(assignmentsPath(selected.value.id), targets))) await loadOperationalData();
 }
 
 async function loadTeamsAndUsers() {

@@ -1,8 +1,6 @@
 <template>
-	<SettingsPage :title="store.getTranslation('settings.sessions.title')" :description="store.getTranslation('settings.sessions.description')" layout="form">
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-5 w-5 animate-spin" />
-		</div>
+	<SettingsPage :title="store.getTranslation('settings.sessions.title')" :description="store.getTranslation('settings.sessions.description')">
+		<SettingsListSkeleton v-if="loading" :icon="false" :rows="2" />
 		<div v-else class="space-y-3">
 			<div v-for="session in sessions" :key="session.id" class="flex items-center justify-between gap-4 rounded-lg border border-border bg-card p-4" data-testid="session-row">
 				<div class="min-w-0">
@@ -24,7 +22,6 @@
 
 <script setup lang="ts">
 import {onMounted, ref} from 'vue';
-import {Loader2} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import type {SessionResponse} from '~/types/generated/SessionResponse';
 

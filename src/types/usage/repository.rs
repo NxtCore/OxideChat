@@ -120,7 +120,7 @@ impl UsageEvent {
 	async fn by_model(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>, filter: UsageFilter) -> Result<Vec<AnalyticsRow>, sqlx::Error> {
 		sqlx::query_as::<_, AnalyticsRow>(
 			r#"
-			SELECT m.id, COALESCE(m.display_name, '[deleted]') AS label,
+			SELECT m.id, COALESCE(m.display_name, '[deleted]') AS label, p.name AS provider, m.model_id AS model_key, sys_mc.icon,
 			       COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens,
 			       COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens,
 			       COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens,
@@ -128,11 +128,13 @@ impl UsageEvent {
 			       COUNT(*)::bigint AS request_count
 			FROM usage_events ue
 			LEFT JOIN models m ON m.id = ue.model_id
+			LEFT JOIN providers p ON p.id = m.provider_id
+			LEFT JOIN model_configs sys_mc ON sys_mc.model_id = m.id AND sys_mc.owner_id IS NULL
 			WHERE ue.created_at >= $1 AND ue.created_at <= $2
 			  AND ($3::uuid IS NULL OR ue.user_id = $3)
 			  AND ($4::uuid IS NULL OR ue.team_id = $4)
 			  AND ($5::uuid IS NULL OR ue.api_key_id = $5)
-			GROUP BY m.id, m.display_name
+			GROUP BY m.id, m.display_name, p.name, m.model_id, sys_mc.icon
 			ORDER BY cost_total DESC
 			"#,
 		)

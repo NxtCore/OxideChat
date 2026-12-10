@@ -7,9 +7,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="!presetStore.loaded" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsListSkeleton v-if="!presetStore.loaded" />
 
 		<div v-else-if="arenas.length === 0" class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center" data-testid="arenas-empty">
 			<Swords class="mb-4 h-10 w-10 text-primary" />
@@ -47,7 +45,7 @@
 </template>
 
 <script setup lang="ts">
-import {Loader2, Plus, Swords} from 'lucide-vue-next';
+import {Plus, Swords} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {usePresetStore} from '~/stores/presetStore';
 import type {PresetResponse} from '~/types/presets';

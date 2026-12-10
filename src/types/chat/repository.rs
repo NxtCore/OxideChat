@@ -20,10 +20,11 @@ impl Workspace {
 			SELECT w.*, COALESCE(c.chat_count, 0) AS chat_count
 			FROM workspaces w
 			LEFT JOIN (
-				SELECT workspace_id, COUNT(*) AS chat_count
-				FROM chats
-				WHERE is_archived = false AND parent_chat_id IS NULL
-				GROUP BY workspace_id
+				SELECT COALESCE(ch.workspace_id, d.id) AS workspace_id, COUNT(*) AS chat_count
+				FROM chats ch
+				LEFT JOIN workspaces d ON d.user_id = ch.user_id AND d.is_default
+				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL
+				GROUP BY 1
 			) c ON w.id = c.workspace_id
 			WHERE w.user_id = $1
 			ORDER BY w.sort_order, w.name
@@ -42,10 +43,11 @@ impl Workspace {
 			SELECT w.*, COALESCE(c.chat_count, 0) AS chat_count
 			FROM workspaces w
 			LEFT JOIN (
-				SELECT workspace_id, COUNT(*) AS chat_count
-				FROM chats
-				WHERE is_archived = false AND parent_chat_id IS NULL
-				GROUP BY workspace_id
+				SELECT COALESCE(ch.workspace_id, d.id) AS workspace_id, COUNT(*) AS chat_count
+				FROM chats ch
+				LEFT JOIN workspaces d ON d.user_id = ch.user_id AND d.is_default
+				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL
+				GROUP BY 1
 			) c ON w.id = c.workspace_id
 			WHERE w.id = $1 AND w.user_id = $2
 			"#,
@@ -100,7 +102,7 @@ impl Chat {
 				sqlx::query_as::<_, Chat>(
 					r#"
 					SELECT * FROM chats
-					WHERE user_id = $1 AND workspace_id = $2 AND parent_chat_id IS NULL
+					WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND parent_chat_id IS NULL
 					ORDER BY is_pinned DESC, updated_at DESC
 					LIMIT $3 OFFSET $4
 					"#,
@@ -130,7 +132,7 @@ impl Chat {
 			sqlx::query_as::<_, Chat>(
 				r#"
 				SELECT * FROM chats
-				WHERE user_id = $1 AND workspace_id = $2 AND is_archived = false AND parent_chat_id IS NULL
+				WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND is_archived = false AND parent_chat_id IS NULL
 				ORDER BY is_pinned DESC, updated_at DESC
 				LIMIT $3 OFFSET $4
 				"#,

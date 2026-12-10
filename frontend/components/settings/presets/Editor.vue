@@ -22,9 +22,7 @@
 			</ShadButton>
 		</template>
 
-		<div v-if="loading" class="flex items-center justify-center py-12 text-muted-foreground">
-			<Loader2 class="h-6 w-6 animate-spin" />
-		</div>
+		<SettingsDetailSkeleton v-if="loading" tabs />
 
 		<div v-else-if="notFound" class="flex items-center justify-center py-12 text-muted-foreground">
 			<p>{{ t('not_found') }}</p>
@@ -95,7 +93,7 @@
 						:describe="describeShare"
 						:note="t('sharing_note')"
 						test-id="preset-sharing"
-						@update:model-value="targets => replaceAssignment(assignmentPath, targets)"
+						@update:model-value="stageAssignment"
 						@search="searchShareUsers"
 					/>
 					<p v-if="usersNeedView" class="flex items-start gap-2 text-xs text-muted-foreground" data-testid="preset-sharing-users-hidden">
@@ -125,7 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Building2, Globe, Info, Loader2, Swords, Trash2, User, Wand2} from 'lucide-vue-next';
+import {AlertTriangle, ArrowLeft, Building2, Globe, Info, Swords, Trash2, User, Wand2} from 'lucide-vue-next';
 import {ADMIN_USERS_VIEW} from '~/types/generated/permissions';
 import {useMainStore} from '~/stores';
 import {usePresetStore} from '~/stores/presetStore';
@@ -190,7 +188,7 @@ const form = reactive({
 	arena: {stream_responses: true, show_reasoning: false},
 });
 
-const {data: storedAssignment, load: loadAssignment, replace: replaceAssignment} = useAssignments();
+const {data: storedAssignment, targets: stagedAssignment, load: loadAssignment, stage: stageAssignment, part: assignmentPart} = useAssignments({first: () => stagedAssignment.value.every(target => target.owner)});
 const newAssignment = ref<AssignmentTarget[]>([]);
 const scopeTarget = computed<AssignmentTarget[]>(() => {
 	const current = preset.value;
@@ -202,7 +200,7 @@ const scopeTarget = computed<AssignmentTarget[]>(() => {
 const draftAssignment = computed<AssignmentTarget[]>(() =>
 	newAssignment.value.map(target => ({...(assignmentOptions.value.find(option => option.kind === target.kind && (target.kind !== 'team' || option.id === target.id)) ?? target), inherited: false, owner: true, role: null})),
 );
-const assignment = computed(() => (isNew ? draftAssignment.value : (storedAssignment.value?.targets ?? scopeTarget.value)));
+const assignment = computed(() => (isNew ? draftAssignment.value : storedAssignment.value ? stagedAssignment.value : scopeTarget.value));
 const sharedWith = computed(() => assignment.value.find(target => target.owner) ?? null);
 const shareCount = computed(() => assignment.value.filter(target => !target.owner).length);
 const shareUsers = ref<AssignmentOption[]>([]);
@@ -256,6 +254,7 @@ const settingsForm = useSettingsForm({
 	},
 	save: savePreset,
 });
+settingsForm.register(assignmentPart);
 
 function levelsProblem(): string | null {
 	const keys = form.levels.map(level => level.key.trim());
@@ -489,6 +488,7 @@ onMounted(async () => {
 	}
 	try {
 		applyPreset(await presetStore.fetchPreset(presetId));
+		settingsForm.markSaved();
 		if (preset.value?.can_edit) {
 			await Promise.all([presetStore.ensureScopes(), loadAssignment(assignmentPath)]);
 			await loadShareUsers();

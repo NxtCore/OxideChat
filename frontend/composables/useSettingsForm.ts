@@ -12,6 +12,17 @@ export interface SettingsFormOptions<T> {
 	validate?: () => string | null;
 }
 
+/** Something saved with the page's form through its own request, such as a list of assignments. */
+export interface SettingsFormPart {
+	isDirty: () => boolean;
+	save: () => Promise<void>;
+	reset: () => void;
+	/** True when this part must be saved before the form, because the form's own save is only valid afterwards. */
+	first?: () => boolean;
+}
+
+export const SETTINGS_FORM_KEY: InjectionKey<{register: (part: SettingsFormPart) => void; confirmDiscard: () => Promise<boolean>}> = Symbol('settingsForm');
+
 export function useSettingsForm<T>(options: SettingsFormOptions<T>) {
 	const store = useMainStore();
 
@@ -23,7 +34,15 @@ export function useSettingsForm<T>(options: SettingsFormOptions<T>) {
 	const leavePromptOpen = ref(false);
 	let answerLeavePrompt: ((discard: boolean) => void) | null = null;
 
-	const isDirty = computed(() => (options.canEdit?.() ?? true) && comparable(options.value()) !== savedComparable.value);
+	const parts = shallowReactive<SettingsFormPart[]>([]);
+
+	const ownDirty = computed(() => (options.canEdit?.() ?? true) && comparable(options.value()) !== savedComparable.value);
+	const isDirty = computed(() => ownDirty.value || parts.some(part => part.isDirty()));
+
+	function register(part: SettingsFormPart) {
+		parts.push(part);
+		onScopeDispose(() => parts.splice(parts.indexOf(part), 1));
+	}
 
 	function markSaved() {
 		savedValue.value = JSON.stringify(options.value());
@@ -32,19 +51,26 @@ export function useSettingsForm<T>(options: SettingsFormOptions<T>) {
 
 	function reset() {
 		options.restore(JSON.parse(savedValue.value) as T);
+		for (const part of parts) part.reset();
 	}
 
 	async function save(): Promise<boolean> {
 		if (saving.value || !isDirty.value) return false;
-		const invalid = options.validate?.();
+		const invalid = ownDirty.value ? options.validate?.() : null;
 		if (invalid) {
 			store.toast(store.getTranslation(options.errorKey), {type: 'error', description: store.getTranslation(invalid)});
 			return false;
 		}
 		saving.value = true;
 		try {
-			await options.save();
-			markSaved();
+			const dirty = parts.filter(part => part.isDirty());
+			const early = dirty.filter(part => part.first?.());
+			for (const part of early) await part.save();
+			if (ownDirty.value) {
+				await options.save();
+				markSaved();
+			}
+			for (const part of dirty.filter(part => !early.includes(part))) await part.save();
 			store.toast(store.getTranslation(options.savedKey), {type: 'success'});
 			return true;
 		} catch (e: any) {
@@ -74,11 +100,12 @@ export function useSettingsForm<T>(options: SettingsFormOptions<T>) {
 		if (isDirty.value) event.preventDefault();
 	}
 
+	provide(SETTINGS_FORM_KEY, {register, confirmDiscard});
 	onBeforeRouteLeave(() => confirmDiscard());
 	onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload));
 	onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload));
 
-	return reactive({isDirty, saving, leavePromptOpen, save, reset, markSaved, confirmDiscard, answerLeave});
+	return reactive({isDirty, saving, leavePromptOpen, save, reset, markSaved, confirmDiscard, answerLeave, register});
 }
 
 export type SettingsForm = ReturnType<typeof useSettingsForm>;

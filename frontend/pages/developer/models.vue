@@ -117,6 +117,7 @@
 							</td>
 							<td class="whitespace-nowrap px-3 py-2">
 								<span class="rounded-md border border-border px-1.5 py-0.5 text-xs text-muted-foreground" :title="routesForType(model.type).join(', ')" :data-testid="`model-type-${model.id}`">{{ typeLabel(model.type) }}</span>
+								<Image v-if="model.type === 'chat' && model.output_modalities.includes('IMAGE')" class="ml-1.5 inline h-3.5 w-3.5 text-muted-foreground" :title="store.getTranslation('developer.models.filter_image')" />
 							</td>
 							<td class="whitespace-nowrap px-3 py-2 text-muted-foreground">{{ providersOf(model).join(', ') }}</td>
 							<td class="whitespace-nowrap px-3 py-2 text-right tabular-nums text-muted-foreground">{{ formatContext(model.context_length) }}</td>

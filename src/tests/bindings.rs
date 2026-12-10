@@ -163,6 +163,7 @@ mod tests {
 			Ok(protocols.iter().map(|protocol| Ok(format!("'{}'", name(Protocol::from_omni(*protocol))?))).collect::<Result<Vec<_>, Box<dyn Error>>>()?.join(", "))
 		};
 		let mut out = String::from("import type {Protocol} from './Protocol';\n\n");
+		writeln!(out, "export const MODEL_TYPES = [{}] as const;\n", omniference::types::MODEL_TYPES.map(|kind| format!("'{kind}'")).join(", "))?;
 		writeln!(out, "export const CHAT_PROTOCOLS: Protocol[] = [{}];\n", list(&OmniProtocol::CHAT)?)?;
 		writeln!(out, "export const DECISION_PROTOCOLS: Protocol[] = [{}];\n", list(&OmniProtocol::DECISIONS)?)?;
 		writeln!(out, "/** The routes besides chat and decisions, each with one OpenAI-shaped wire format. */")?;

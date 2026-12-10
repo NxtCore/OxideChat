@@ -111,7 +111,7 @@ test.describe('admin settings', () => {
 	test('the gateway admin page lists keys of all users', async ({page, api, seed}) => {
 		const name = uniqueName('admin-visible');
 		await api.post('/api/v1/developer/keys', {name, team_id: seed.teamId, scopes: ['inference:read', 'inference:write']});
-		await page.goto('/settings/gateway-admin');
+		await page.goto('/developer/gateway-admin');
 		await expect(page.getByText(name).first()).toBeVisible();
 	});
 });

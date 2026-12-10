@@ -14,6 +14,8 @@ pub struct ModelListParams {
 	/// nothing.
 	#[serde(rename = "type")]
 	pub model_type: Option<String>,
+	/// Only models of this primary type, one of [`omniference::types::MODEL_TYPES`] (see [`crate::types::gateway::model_type`]).
+	pub kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

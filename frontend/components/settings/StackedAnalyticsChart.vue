@@ -20,12 +20,12 @@
 				<text
 					v-for="tick in yTicks"
 					:key="`label-${tick.value}`"
-					:x="chartPadding.left - 14"
+					:x="chartPadding.left - 10"
 					:y="tick.y + 4"
 					text-anchor="end"
 					class="fill-current text-[12px] font-medium"
 				>
-					{{ formatTick(tick.value) }}
+					{{ formatValue(tick.value) }}
 				</text>
 			</g>
 
@@ -56,6 +56,7 @@
 						@blur="hoveredBar = null"
 					/>
 					<text
+						v-if="bar.showLabel"
 						:x="bar.x + bar.width / 2"
 						:y="chartHeight - 12"
 						text-anchor="middle"
@@ -134,6 +135,8 @@ type HoveredBar = {
 	y: number;
 };
 
+import {useElementSize} from '@vueuse/core';
+
 const props = defineProps<{
 	data: ChartRow[];
 	categories: Record<string, ChartCategory>;
@@ -144,14 +147,15 @@ const chartRef = ref<HTMLElement | null>(null);
 const disabledKeys = ref<string[]>([]);
 const hoveredBar = ref<HoveredBar | null>(null);
 
-const chartWidth = 1000;
+const {width: measuredWidth} = useElementSize(chartRef);
+const chartWidth = computed(() => Math.round(measuredWidth.value) || 1000);
 const chartHeight = 280;
-const chartPadding = {
+const chartPadding = computed(() => ({
 	top: 12,
 	right: 16,
 	bottom: 42,
-	left: 42,
-};
+	left: Math.max(...yTickValues.value.map(value => props.formatValue(value).length)) * 7 + 16,
+}));
 
 const categoryKeys = computed(() => Object.keys(props.categories));
 
@@ -161,25 +165,28 @@ const enabledKeys = computed(() => {
 	return keys.length ? keys : categoryKeys.value;
 });
 
-const maxTotal = computed(() => {
+const yTickValues = computed(() => {
 	const max = props.data.reduce((currentMax, row) => {
 		const total = enabledKeys.value.reduce((sum, key) => sum + Number(row[key] ?? 0), 0);
 		return Math.max(currentMax, total);
 	}, 0);
-	return Math.max(1, max);
+	return niceTicks(max);
 });
 
-const plotHeight = computed(() => chartHeight - chartPadding.top - chartPadding.bottom);
-const plotWidth = computed(() => chartWidth - chartPadding.left - chartPadding.right);
+const maxTotal = computed(() => yTickValues.value[yTickValues.value.length - 1] ?? 1);
+
+const plotHeight = computed(() => chartHeight - chartPadding.value.top - chartPadding.value.bottom);
+const plotWidth = computed(() => chartWidth.value - chartPadding.value.left - chartPadding.value.right);
 
 const chartBars = computed(() => {
 	const count = Math.max(1, props.data.length);
 	const slotWidth = plotWidth.value / count;
 	const gap = Math.min(14, slotWidth * 0.18);
 	const width = Math.max(2, slotWidth - gap);
+	const labelEvery = Math.ceil(count / Math.max(1, Math.floor(plotWidth.value / 84)));
 
 	return props.data.map((row, index) => {
-		let stackY = chartHeight - chartPadding.bottom;
+		let stackY = chartHeight - chartPadding.value.bottom;
 		const day = String(row.day ?? row.label ?? '');
 		const segments = enabledKeys.value
 			.map(key => {
@@ -200,9 +207,10 @@ const chartBars = computed(() => {
 
 		return {
 			day,
-			x: chartPadding.left + index * slotWidth + gap / 2,
+			x: chartPadding.value.left + index * slotWidth + gap / 2,
 			width,
 			segments,
+			showLabel: index % labelEvery === 0,
 		};
 	});
 });
@@ -212,14 +220,9 @@ const hoveredBarSortedSegments = computed(() => {
 	return [...hoveredBar.value.segments].sort((a, b) => b.value - a.value);
 });
 
-const yTicks = computed(() => {
-	const ticks = 3;
-	return Array.from({length: ticks + 1}, (_, index) => {
-		const value = (maxTotal.value / ticks) * index;
-		const y = chartHeight - chartPadding.bottom - (value / maxTotal.value) * plotHeight.value;
-		return {value, y};
-	}).reverse();
-});
+const yTicks = computed(() =>
+	yTickValues.value.map(value => ({value, y: chartHeight - chartPadding.value.bottom - (value / maxTotal.value) * plotHeight.value})).reverse(),
+);
 
 const legendItems = computed(() => {
 	const disabled = new Set(disabledKeys.value);
@@ -264,7 +267,7 @@ function setHoveredBarFocus(bar: {day: string; segments: ChartSegment[]; x: numb
 		segments: bar.segments,
 		total,
 		x: bar.x + bar.width + 8,
-		y: chartPadding.top,
+		y: chartPadding.value.top,
 	};
 }
 
@@ -282,11 +285,4 @@ function toggleKey(key: string) {
 	hoveredBar.value = null;
 }
 
-function formatTick(value: number): string {
-	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-	if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
-	if (value >= 10) return String(Math.round(value));
-	if (value >= 1) return Number.isInteger(value) ? String(value) : value.toFixed(1);
-	return value.toFixed(2);
-}
 </script>

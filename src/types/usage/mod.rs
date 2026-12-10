@@ -71,6 +71,13 @@ impl AnalyticsQuery {
 pub struct AnalyticsRow {
 	pub id: Option<Uuid>,
 	pub label: String,
+	/// For model rows: the provider's name, the provider's model ID and the admin's icon, to pick the row's icon.
+	#[sqlx(default)]
+	pub provider: Option<String>,
+	#[sqlx(default)]
+	pub model_key: Option<String>,
+	#[sqlx(default)]
+	pub icon: Option<String>,
 	pub input_tokens: i64,
 	pub output_tokens: i64,
 	pub reasoning_tokens: i64,

@@ -23,6 +23,8 @@ pub struct ProviderResponse {
 	pub protocols: Vec<super::Protocol>,
 	/// Custom paths keyed by the usual path they replace.
 	pub paths: super::ProviderPaths,
+	/// The chat protocol the provider speaks instead of its kind's; `None` keeps the kind's.
+	pub chat_protocol: Option<super::Protocol>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -72,6 +74,7 @@ impl From<Provider> for ProviderResponse {
 			reported_cost: provider.reported_cost.map(|cost| cost.0),
 			protocols: provider.protocols.0,
 			paths: provider.paths.0,
+			chat_protocol: provider.chat_protocol,
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,
 		}

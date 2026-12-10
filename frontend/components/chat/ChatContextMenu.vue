@@ -24,23 +24,12 @@
 						:key="workspace.id"
 						variant="ghost"
 						class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-						:disabled="workspace.id === chat.workspace_id"
+						:disabled="workspace.id === currentWorkspaceId"
 						@click="moveToWorkspace(workspace.id)"
 					>
 						<span class="h-2.5 w-2.5 shrink-0 rounded-full border border-border" :style="{backgroundColor: workspace.color || 'var(--muted)'}" />
 						<span class="truncate">{{ workspace.name }}</span>
-						<Check v-if="workspace.id === chat.workspace_id" class="ml-auto h-4 w-4 text-primary" />
-					</ShadButton>
-
-					<ShadButton
-						variant="ghost"
-						class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-						:disabled="!chat.workspace_id"
-						@click="moveToWorkspace(null)"
-					>
-						<Ban class="h-4 w-4 text-muted-foreground" />
-						<span>{{ store.getTranslation('chat.context_menu.no_workspace') }}</span>
-						<Check v-if="!chat.workspace_id" class="ml-auto h-4 w-4 text-primary" />
+						<Check v-if="workspace.id === currentWorkspaceId" class="ml-auto h-4 w-4 text-primary" />
 					</ShadButton>
 				</div>
 			</template>
@@ -146,7 +135,7 @@
 </template>
 
 <script setup lang="ts">
-import {Pin, Pencil, FolderInput, Archive, Download, Trash2, ChevronLeft, Check, Ban} from 'lucide-vue-next';
+import {Pin, Pencil, FolderInput, Archive, Download, Trash2, ChevronLeft, Check} from 'lucide-vue-next';
 import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
@@ -193,8 +182,10 @@ async function toggleArchive() {
 	emit('close');
 }
 
-async function moveToWorkspace(workspaceId: string | null) {
-	if (workspaceId === (props.chat.workspace_id ?? null)) {
+const currentWorkspaceId = computed(() => props.chat.workspace_id ?? workspaceStore.defaultWorkspace?.id);
+
+async function moveToWorkspace(workspaceId: string) {
+	if (workspaceId === currentWorkspaceId.value) {
 		emit('close');
 		return;
 	}

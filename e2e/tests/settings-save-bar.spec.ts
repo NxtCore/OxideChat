@@ -8,7 +8,7 @@ test.describe('settings save bar', () => {
 		const bar = page.getByTestId('settings-save-bar');
 		const toggle = page.getByTestId('config-provider-selector');
 
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=providers');
 		await expect(bar).toBeHidden();
 
 		await toggle.click();
@@ -29,7 +29,7 @@ test.describe('settings save bar', () => {
 
 	test('a failed save keeps the edits and shows the error', async ({page, t}) => {
 		await page.route('**/api/v1/admin/config', route => route.fulfill({status: 400, contentType: 'application/json', body: '{}'}));
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=providers');
 		const toggle = page.getByTestId('config-provider-selector');
 		const state = await toggle.getAttribute('data-state');
 
@@ -42,7 +42,7 @@ test.describe('settings save bar', () => {
 	});
 
 	test('leaving with unsaved changes asks first', async ({page, t}) => {
-		await page.goto('/settings/admin-config');
+		await page.goto('/settings/admin-config?tab=providers');
 		await page.getByTestId('config-provider-selector').click();
 
 		const usersLink = page.getByRole('link', {name: t('settings.tabs.admin_users')});

@@ -2,7 +2,7 @@
 	<SettingsUsersSection
 		:title="t('keys_title')"
 		:description="t('keys_description')"
-		to="/settings/gateway-admin"
+		to="/developer/gateway-admin"
 		:link-label="t('manage_keys')"
 		:empty-title="keys.length ? undefined : t('keys_empty')"
 		:empty-hint="t('keys_empty_hint')"

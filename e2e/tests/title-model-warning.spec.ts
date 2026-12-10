@@ -14,7 +14,7 @@ async function markReasoning(page: Page, reasoning: boolean) {
 }
 
 async function pickTitleModel(page: Page, t: (key: string) => string, displayName: string) {
-	await page.goto('/settings/admin-config');
+	await page.goto('/settings/admin-config?tab=chat');
 	await page.getByTestId('config-title-generation').click();
 	await page.getByRole('button', {name: t('settings.admin_config.title_model_chat')}).click();
 	await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(displayName);
