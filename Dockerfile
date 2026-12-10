@@ -122,6 +122,8 @@ USER app
 # /app/data holds master.key (credential encryption) unless ENCRYPTION_KEY is set; losing it makes stored provider keys unreadable.
 # /app/uploads holds images when IMAGE_STORAGE_TYPE=file.
 ENV OXIDECHAT_DATA_DIR=/app/data
+# mimalloc otherwise keeps freed memory per thread until that thread allocates again: every login's 64 MiB Argon2 buffer stayed.
+ENV MIMALLOC_PURGE_DELAY=0
 VOLUME ["/app/data", "/app/uploads"]
 
 EXPOSE 8080
