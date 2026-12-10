@@ -107,28 +107,10 @@ mod merge {
 	use crate::types::ChatSampling;
 	use crate::types::PresetSampling;
 	use crate::types::chat::runner::request::{SamplingLayers, merge_sampling_with_priority, turn_tool_ids};
-	use crate::types::models::Model;
 	use crate::types::models_configs::ModelConfig;
 	use serde_json::json;
 	use sqlx::types::Json;
 	use uuid::Uuid;
-
-	fn model() -> Model {
-		Model {
-			id: Uuid::new_v4(),
-			provider_id: Uuid::new_v4(),
-			model_id: "test/model".to_string(),
-			display_name: "Test".to_string(),
-			capabilities: Json(vec![]),
-			input_modalities: Json(vec![]),
-			output_modalities: Json(vec![]),
-			context_length: None,
-			max_tokens: Some(4096),
-			is_enabled: true,
-			created_at: chrono::Utc::now(),
-			updated_at: chrono::Utc::now(),
-		}
-	}
 
 	fn config(sampling: serde_json::Value) -> Result<ModelConfig, serde_json::Error> {
 		serde_json::from_value(json!({
@@ -162,7 +144,6 @@ mod merge {
 
 	#[test]
 	fn the_preset_sits_between_the_chat_and_the_admin_config() -> Result<(), serde_json::Error> {
-		let model = model();
 		let chat: ChatSampling = serde_json::from_value(json!({"temperature": 0.3}))?;
 		let preset = PresetSampling {
 			temperature: Some(0.9),
@@ -175,18 +156,16 @@ mod merge {
 			chat: &chat,
 			preset: Some(&preset),
 			config: Some(&config),
-			model: &model,
 		});
 		assert_eq!(merged.temperature, Some(0.3));
 		assert_eq!(merged.top_p, Some(0.5));
 		assert_eq!(merged.top_k, Some(40));
-		assert_eq!(merged.max_tokens, Some(4096));
+		assert_eq!(merged.max_tokens, None);
 		Ok(())
 	}
 
 	#[test]
 	fn admin_sampling_applies_without_a_preset() -> Result<(), serde_json::Error> {
-		let model = model();
 		let chat = ChatSampling::default();
 		let config = config(json!({"temperature": 0.7}))?;
 		let merged = merge_sampling_with_priority(&SamplingLayers {
@@ -194,7 +173,6 @@ mod merge {
 			chat: &chat,
 			preset: None,
 			config: Some(&config),
-			model: &model,
 		});
 		assert_eq!(merged.temperature, Some(0.7));
 		Ok(())

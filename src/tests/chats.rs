@@ -66,38 +66,17 @@ mod sampling {
 mod merge {
 	use crate::types::ChatSampling;
 	use crate::types::chat::runner::request::{SamplingLayers, merge_sampling_with_priority};
-	use crate::types::models::Model;
 	use serde_json::json;
-	use sqlx::types::Json;
-
-	fn model(max_tokens: Option<i32>) -> Model {
-		Model {
-			id: uuid::Uuid::new_v4(),
-			provider_id: uuid::Uuid::new_v4(),
-			model_id: "test/model".to_string(),
-			display_name: "Test".to_string(),
-			capabilities: Json(vec![]),
-			input_modalities: Json(vec![]),
-			output_modalities: Json(vec![]),
-			context_length: None,
-			max_tokens,
-			is_enabled: true,
-			created_at: chrono::Utc::now(),
-			updated_at: chrono::Utc::now(),
-		}
-	}
 
 	#[test]
 	fn chat_values_apply_below_request_values() -> Result<(), serde_json::Error> {
 		let chat: ChatSampling = serde_json::from_value(json!({"temperature": 0.3, "top_p": 0.9, "max_tokens": 200, "seed": 7}))?;
 		let request: omniference::Sampling = serde_json::from_value(json!({"temperature": 1.1, "stop": []}))?;
-		let model = model(Some(4096));
 		let merged = merge_sampling_with_priority(&SamplingLayers {
 			request: Some(&request),
 			chat: &chat,
 			preset: None,
 			config: None,
-			model: &model,
 		});
 		assert_eq!(merged.temperature, Some(1.1));
 		assert_eq!(merged.top_p, Some(0.9));
@@ -107,17 +86,15 @@ mod merge {
 	}
 
 	#[test]
-	fn an_empty_chat_keeps_the_model_defaults() {
-		let model = model(Some(4096));
+	fn an_empty_chat_sends_no_max_tokens() {
 		let chat = ChatSampling::default();
 		let merged = merge_sampling_with_priority(&SamplingLayers {
 			request: None,
 			chat: &chat,
 			preset: None,
 			config: None,
-			model: &model,
 		});
-		assert_eq!(merged.max_tokens, Some(4096));
+		assert_eq!(merged.max_tokens, None);
 		assert_eq!(merged.temperature, None);
 	}
 }

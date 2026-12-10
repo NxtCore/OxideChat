@@ -60,8 +60,6 @@ pub(crate) struct SamplingLayers<'a> {
 	pub preset: Option<&'a PresetSampling>,
 	/// The admin's configuration of the model.
 	pub config: Option<&'a ModelConfig>,
-	/// The model's own limits.
-	pub model: &'a Model,
 }
 
 /// Merge sampling options with priority order:
@@ -69,11 +67,11 @@ pub(crate) struct SamplingLayers<'a> {
 /// 2. Chat-level options the user saved on the chat
 /// 3. The preset's defaults
 /// 4. The admin's model configuration
-/// 5. models table (defaults)
+///
+/// `max_tokens` never falls back to the model's synced limit: routers drop endpoints with a lower limit.
 pub(crate) fn merge_sampling_with_priority(layers: &SamplingLayers<'_>) -> Sampling {
 	let request_sampling = layers.request;
 	let model_config = layers.config;
-	let model = layers.model;
 	let config_sampling: Option<Sampling> = model_config
 		.and_then(|mc| serde_json::from_value::<PresetSampling>(mc.sampling.0.clone()).ok())
 		.map(|sampling| sampling.to_sampling());
@@ -99,8 +97,7 @@ pub(crate) fn merge_sampling_with_priority(layers: &SamplingLayers<'_>) -> Sampl
 			.or(chat_sampling.max_tokens)
 			.or_else(|| preset_sampling.as_ref().and_then(|s| s.max_tokens))
 			.or_else(|| config_sampling.as_ref().and_then(|s| s.max_tokens))
-			.or_else(|| model_config.and_then(|mc| mc.max_output_tokens.map(|t| t as u32)))
-			.or_else(|| model.max_tokens.map(|tokens| tokens as u32)),
+			.or_else(|| model_config.and_then(|mc| mc.max_output_tokens.map(|t| t as u32))),
 		presence_penalty: priority_field!(presence_penalty),
 		frequency_penalty: priority_field!(frequency_penalty),
 		stop: request_sampling
@@ -248,7 +245,6 @@ async fn base_request(db: &PgPool, inputs: &RequestInputs<'_>, messages: Vec<Mes
 		chat: inputs.chat_sampling,
 		preset: inputs.preset.map(|preset| &preset.sampling.0),
 		config: inputs.system_config,
-		model: inputs.model,
 	});
 	ir.extra_body = inputs
 		.chat_sampling
