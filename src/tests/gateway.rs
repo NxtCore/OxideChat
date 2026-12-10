@@ -1,7 +1,7 @@
 #[cfg(test)]
 pub mod support {
 	use crate::types::*;
-	use crate::utils::auth::hash_password;
+	use crate::utils::auth::hash_api_secret;
 	use omniference::types::{ModelRef, ProviderConfig, ProviderEndpoint, ProviderKind};
 	use sqlx::PgPool;
 	use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -86,7 +86,7 @@ pub mod support {
 		.bind(key_id)
 		.bind(user_id)
 		.bind(team_id)
-		.bind(hash_password(secret).map_err(|error| std::io::Error::other(error.to_string()))?)
+		.bind(hash_api_secret(secret))
 		.bind(format!("oxc_{}", key_id.simple()))
 		.bind(&secret[secret.len() - 4..])
 		.bind(scopes)

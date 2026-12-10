@@ -117,7 +117,7 @@ mod keys {
 			.fetch_one(&pool)
 			.await?;
 		assert!(!token.contains(&hash) && !hash.contains(&token));
-		assert!(hash.starts_with("$argon2"));
+		assert_eq!(hash, crate::utils::auth::hash_api_secret(token.rsplit('_').next().unwrap_or_default()));
 		assert_eq!(created_by, Some(user_id));
 		assert_eq!(audit_events(&pool, key.id).await?, vec!["gateway_api_key_created"]);
 		let metadata: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM audit_logs WHERE target_id = $1")

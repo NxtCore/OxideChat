@@ -432,9 +432,6 @@ pub enum GatewayKeyError {
 	/// An administrator disabled the key and only an administrator can enable it.
 	#[error("gateway_key_admin_disabled")]
 	AdminDisabled,
-	/// The secret could not be generated or hashed.
-	#[error("gateway_key_secret_failed")]
-	Secret,
 	/// Storage failed.
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),

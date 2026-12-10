@@ -194,7 +194,7 @@ fn key_error_code(error: &GatewayKeyError) -> ErrorCode {
 		GatewayKeyError::InvalidRule => ErrorCode::ApiKeyRuleInvalid,
 		GatewayKeyError::InvalidBudget => ErrorCode::ApiKeyBudgetInvalid,
 		GatewayKeyError::DuplicateRule => ErrorCode::ApiKeyRuleDuplicate,
-		GatewayKeyError::Secret | GatewayKeyError::Database(_) => ErrorCode::InternalError,
+		GatewayKeyError::Database(_) => ErrorCode::InternalError,
 	}
 }
 

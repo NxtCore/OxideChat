@@ -7,7 +7,7 @@ use super::{
 use crate::logging::AuditLog;
 use crate::types::models::ModelPricing;
 use crate::types::{Budget, BudgetSubject, Team};
-use crate::utils::auth::hash_password;
+use crate::utils::auth::hash_api_secret;
 use chrono::{DateTime, Duration, Utc};
 use rand::{RngExt, distr::Alphanumeric};
 use rust_decimal::{Decimal, prelude::FromPrimitive};
@@ -89,23 +89,20 @@ impl RuleColumns {
 }
 
 impl IssuedSecret {
-	async fn generate() -> Result<Self, GatewayKeyError> {
+	fn generate() -> Self {
 		let id = Uuid::new_v4();
 		let secret: String = rand::rng().sample_iter(Alphanumeric).take(SECRET_LENGTH).map(char::from).collect();
 		let last_four = secret[SECRET_LENGTH - 4..].to_owned();
 		let prefix = format!("oxc_{}", id.simple());
 		let token = format!("{prefix}_{secret}");
-		let hash = tokio::task::spawn_blocking(move || hash_password(&secret))
-			.await
-			.map_err(|_| GatewayKeyError::Secret)?
-			.map_err(|_| GatewayKeyError::Secret)?;
-		Ok(Self {
+		let hash = hash_api_secret(&secret);
+		Self {
 			id,
 			token,
 			hash,
 			prefix,
 			last_four,
-		})
+		}
 	}
 }
 
@@ -291,7 +288,7 @@ impl GatewayApiKey {
 		let scopes = validate_scopes(&request.scopes)?;
 		validate_expiry(request.expires_at)?;
 		validate_concurrency(request.max_concurrent_requests)?;
-		let issued = IssuedSecret::generate().await?;
+		let issued = IssuedSecret::generate();
 		let mut tx = pool.begin().await?;
 		let owner = if request.service_account {
 			if !can_manage_team_keys(&mut tx, &actor, &request.team_id).await? {
@@ -398,7 +395,7 @@ impl GatewayApiKey {
 		if !(0..=MAX_ROTATION_OVERLAP_SECONDS).contains(&overlap) {
 			return Err(GatewayKeyError::InvalidOverlap);
 		}
-		let issued = IssuedSecret::generate().await?;
+		let issued = IssuedSecret::generate();
 		let mut tx = pool.begin().await?;
 		let old = Self::lock_active(&mut tx, &actor, key_id, KeyAccess::Manage).await?;
 		validate_expiry(old.expires_at)?;

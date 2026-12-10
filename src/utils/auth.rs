@@ -3,6 +3,7 @@ use argon2::{
 	password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use chrono::{Duration, Utc};
+use sha2::Digest;
 use sqlx::postgres::PgPool;
 use tower_cookies::{Cookie, Cookies, cookie::SameSite};
 use uuid::Uuid;
@@ -30,6 +31,13 @@ fn argon2() -> Argon2<'static> {
 pub fn hash_password(password: &str) -> Result<String, argon2::password_hash::Error> {
 	let hash = argon2().hash_password(password.as_bytes())?;
 	Ok(hash.to_string())
+}
+
+/// Hash a gateway API key secret. Secrets are long random strings, so a fast hash is as safe as Argon2 here and keeps
+/// every request from spending 64 MiB and a core on it.
+#[must_use]
+pub fn hash_api_secret(secret: &str) -> String {
+	crate::utils::encryption::hex_encode(&sha2::Sha256::digest(secret.as_bytes()))
 }
 
 /// Verify a password against a hash.
