@@ -2756,9 +2756,9 @@ dependencies = [
 
 [[package]]
 name = "omniference"
-version = "0.15.0"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14eef7da9b7d140f1fc2fa14fb80a0435e20ad3ccc755de8d857a5e5938a2555"
+checksum = "f11cf0966eaa782a8a91a4c4a1538180eabfbe046b5352ce29ce5077ab59a320"
 dependencies = [
  "anyhow",
  "async-stream",
