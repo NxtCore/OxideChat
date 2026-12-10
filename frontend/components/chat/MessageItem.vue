@@ -277,10 +277,11 @@ import ToolExecutionDisplay from './ToolExecutionDisplay.vue';
 import SubagentCard from './SubagentCard.vue';
 import ReasoningBlock from './ReasoningBlock.vue';
 import type {ChatMessage, ChatMessageContentPart} from '~/types/chat';
+import type {ComposerModel} from '~/types/presets';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {usePresetStore} from '~/stores/presetStore';
-import {isPresetKey, presetAsModel, splitPresetKey} from '~/utils/presets';
+import {isPresetKey, presetAsModel, providerModelId, splitPresetKey} from '~/utils/presets';
 import {useIconsStore} from '~/stores/icons';
 import {useMainStore} from '~/stores';
 import {useMarkdown, extractCodeForPreview, sanitizeSvg, ICON_COPY, ICON_CHECK} from '~/composables/useMarkdown';
@@ -366,6 +367,8 @@ const model = computed(() => {
 
 const modelDisplayName = computed(() => {
 	if (!model.value) return props.message.routed_model?.name ?? null;
+	const levelModel = (model.value as ComposerModel).level?.model?.display_name;
+	if (levelModel) return `${model.value.display_name} · ${levelModel}`;
 	if (model.value.display_name) return model.value.display_name;
 	const modelId = props.message.model_id;
 	if (modelId?.includes(':')) {
@@ -385,7 +388,7 @@ const providerIcon = computed(() => {
 	if (model.value.icon) {
 		return {type: 'svg' as const, icon: sanitizeSvg(model.value.icon)};
 	}
-	return iconStore.getProviderIcon(model.value.provider.name, model.value.model_id);
+	return iconStore.getProviderIcon(model.value.provider.name, providerModelId(model.value));
 });
 
 watch(

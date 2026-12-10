@@ -153,6 +153,12 @@ export function baseModelId(model: ComposerModel | ModelList): string {
 	return composer.level?.model_id ?? composer.preset?.base_model_id ?? model.id;
 }
 
+/** The provider's ID of the model behind a composer model, which a preset replaces with its own key. */
+export function providerModelId(model: ComposerModel | ModelList): string {
+	const composer = model as ComposerModel;
+	return composer.level?.model?.model_id ?? composer.preset?.base_model?.model_id ?? model.model_id;
+}
+
 export function presetToRequest(preset: PresetResponse): SavePresetRequest {
 	return {
 		slug: preset.slug,

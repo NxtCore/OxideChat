@@ -89,7 +89,7 @@ const modelDescription = computed(() => model.value?.description?.trim() || null
 
 const iconStore = useIconsStore();
 
-const providerIcon = computed(() => (model.value ? iconStore.getProviderIcon(model.value.provider.name, model.value.model_id) : null));
+const providerIcon = computed(() => (model.value ? iconStore.getProviderIcon(model.value.provider.name, providerModelId(model.value)) : null));
 
 const descriptionClass = 'prose prose-sm dark:prose-invert mb-8 w-full max-w-2xl text-center text-muted-foreground [&_ol]:list-inside [&_ol]:pl-0 [&_ul]:list-inside [&_ul]:pl-0';
 
