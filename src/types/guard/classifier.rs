@@ -6,7 +6,8 @@ use super::{GuardCheck, GuardError, GuardPrompt, GuardSubject};
 use crate::types::flow::{DecisionPolicy, NONE_CATEGORY};
 use crate::types::models::Model;
 use crate::types::rag::{ModelKind, RagError, chat_allows_model, model_kind, model_ref};
-use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate};
+use rust_decimal::Decimal;
+use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetRequest, BudgetSubject, JobState, TokenEstimate};
 use futures_util::{StreamExt, stream};
 use omniference::types::{
 	ChatRequestIR, ContentPart, DecisionAnswer, DecisionAnswerKind, DecisionInput, DecisionOption, DecisionPart, DecisionProtocol, DecisionQuestion, DecisionQuestionKind,
@@ -117,6 +118,8 @@ pub struct Billing<'a> {
 	pub event_id: Option<Uuid>,
 	/// The web chat the prompt comes from; its knowledge sources decide which check models may read it.
 	pub chat_id: Option<Uuid>,
+	/// The budget reservation of the checked request, which was admitted already and does not count against its checks.
+	pub within: Option<Uuid>,
 }
 
 /// Why a check produced no verdict; its text is what events and test results show.
@@ -309,7 +312,16 @@ async fn reserve(state: &JobState, billing: &Billing<'_>, model: &Model, estimat
 		Some(budget) => Some(
 			state
 				.budget_ledger
-				.reserve_for_model(&state.db, budget, &model.id, estimate)
+				.reserve_for_model_within(
+					&state.db,
+					BudgetRequest {
+						subject: budget,
+						estimated_cost: Decimal::ZERO,
+						within: billing.within,
+					},
+					&model.id,
+					estimate,
+				)
 				.await
 				.map_err(|error| match error {
 					BudgetError::Exceeded => CheckError::BudgetUsedUp,

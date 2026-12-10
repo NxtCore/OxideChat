@@ -134,6 +134,9 @@ impl TokenEstimate {
 pub struct BudgetRequest {
 	pub subject: BudgetSubject,
 	pub estimated_cost: Decimal,
+	/// The reservation of an admitted request this one is made for, such as a guard check of a chat turn; that
+	/// reservation does not count against this one.
+	pub within: Option<Uuid>,
 }
 
 // Response Types
@@ -219,11 +222,16 @@ impl Drop for BudgetReservation {
 }
 
 struct Admit {
+	request: Pending,
+	reply: oneshot::Sender<Reply>,
+}
+
+struct Pending {
 	reservation: BudgetReservation,
 	checks: Vec<BudgetCheck>,
 	estimated_cost: Decimal,
 	epoch: u64,
-	reply: oneshot::Sender<Reply>,
+	within: Option<Uuid>,
 }
 
 enum Reply {
@@ -315,7 +323,7 @@ impl BudgetLedger {
 	pub async fn reserve(&self, pool: &PgPool, request: BudgetRequest) -> Result<BudgetAdmission, BudgetError> {
 		let epoch = self.epoch.load(Ordering::Acquire);
 		let checks = Budget::checks(pool, request.subject).await?;
-		self.admit_at(checks, request.estimated_cost, epoch).await
+		admitted(self.submit(checks, request.estimated_cost, epoch, request.within).await?)
 	}
 
 	/// Prices the estimate for a model and reserves it; free models bypass budgets.
@@ -323,11 +331,20 @@ impl BudgetLedger {
 	/// # Errors
 	/// Returns the errors of [`BudgetLedger::reserve`] and a database error when pricing cannot be loaded.
 	pub async fn reserve_for_model(&self, pool: &PgPool, subject: BudgetSubject, model_id: &Uuid, tokens: TokenEstimate) -> Result<BudgetAdmission, BudgetError> {
+		self.reserve_for_model_within(pool, BudgetRequest { subject, estimated_cost: Decimal::ZERO, within: None }, model_id, tokens).await
+	}
+
+	/// [`BudgetLedger::reserve_for_model`] with the request's `within`; its `estimated_cost` is replaced by the model's price
+	/// for `tokens`.
+	///
+	/// # Errors
+	/// Returns the errors of [`BudgetLedger::reserve`] and a database error when pricing cannot be loaded.
+	pub async fn reserve_for_model_within(&self, pool: &PgPool, request: BudgetRequest, model_id: &Uuid, tokens: TokenEstimate) -> Result<BudgetAdmission, BudgetError> {
 		if ModelPricing::is_free(pool, model_id).await? {
 			return Ok(BudgetAdmission::default());
 		}
 		let estimated_cost = ModelPricing::estimate_cost(pool, model_id, tokens).await?;
-		self.reserve(pool, BudgetRequest { subject, estimated_cost }).await
+		self.reserve(pool, BudgetRequest { estimated_cost, ..request }).await
 	}
 
 	/// Admits against already loaded budget checks.
@@ -352,11 +369,9 @@ impl BudgetLedger {
 	/// # Errors
 	/// Returns [`BudgetError::Exceeded`] or [`BudgetError::Unavailable`].
 	pub async fn admit_at(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal, epoch: u64) -> Result<BudgetAdmission, BudgetError> {
-		match self.submit(checks, estimated_cost, epoch).await? {
-			Reply::Admitted(admission) => Ok(admission),
-			Reply::Exceeded => Err(BudgetError::Exceeded),
-		}
+		admitted(self.submit(checks, estimated_cost, epoch, None).await?)
 	}
+
 
 	/// Refunds a reservation before its guard drops, unless usage was already reported for it.
 	pub fn release(&self, id: Uuid) {
@@ -385,21 +400,31 @@ impl BudgetLedger {
 		}
 	}
 
-	async fn submit(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal, epoch: u64) -> Result<Reply, BudgetError> {
+	async fn submit(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal, epoch: u64, within: Option<Uuid>) -> Result<Reply, BudgetError> {
 		let reservation = BudgetReservation {
 			id: Uuid::new_v4(),
 			control: self.control.clone(),
 		};
 		let (reply, response) = oneshot::channel();
 		let message = Admit {
-			reservation,
-			checks,
-			estimated_cost,
-			epoch,
+			request: Pending {
+				reservation,
+				checks,
+				estimated_cost,
+				epoch,
+				within,
+			},
 			reply,
 		};
 		self.admissions.send(message).await.map_err(|_| BudgetError::Unavailable)?;
 		response.await.map_err(|_| BudgetError::Unavailable)
+	}
+}
+
+fn admitted(reply: Reply) -> Result<BudgetAdmission, BudgetError> {
+	match reply {
+		Reply::Admitted(admission) => Ok(admission),
+		Reply::Exceeded => Err(BudgetError::Exceeded),
 	}
 }
 
@@ -422,15 +447,23 @@ impl Owner {
 		while let Ok(control) = controls.try_recv() {
 			self.control(control);
 		}
-		let reply = message.reply;
-		let outcome = self.admit(message.reservation, &message.checks, message.estimated_cost, message.epoch);
-		let _ = reply.send(outcome);
+		let outcome = self.admit(message.request);
+		let _ = message.reply.send(outcome);
 	}
 
-	fn admit(&mut self, reservation: BudgetReservation, checks: &[BudgetCheck], estimated_cost: Decimal, epoch: u64) -> Reply {
+	fn admit(&mut self, request: Pending) -> Reply {
+		let Pending {
+			reservation,
+			checks,
+			estimated_cost,
+			epoch,
+			within,
+		} = request;
+		let parent = within.and_then(|id| self.records.get(&id));
+		let own = |scope: &BudgetScope| parent.filter(|record| record.scopes.contains(scope)).map_or(Decimal::ZERO, |record| record.amount);
 		let mut warn = false;
-		for check in checks {
-			if check.spent + self.reserved_for(&check.scope) + self.settled_since(&check.scope, epoch) < check.amount {
+		for check in &checks {
+			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) + self.settled_since(&check.scope, epoch) < check.amount {
 				continue;
 			}
 			match check.action {

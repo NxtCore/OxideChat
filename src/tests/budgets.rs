@@ -384,7 +384,7 @@ mod scope {
 				let (pool, ledger) = (pool.clone(), ledger.clone());
 				let (user_id, team_id, provider_id, model_id) = (fixture.user_id, fixture.team_id, fixture.provider_id, fixture.model_id);
 				tokio::spawn(async move {
-					let request = BudgetRequest { subject, estimated_cost: Decimal::from(3) };
+					let request = BudgetRequest { subject, estimated_cost: Decimal::from(3), within: None };
 					let admission = ledger.reserve(&pool, request).await.ok()?;
 					let id = admission.reservation.as_ref()?.id;
 					ledger.finalize(id);
@@ -409,6 +409,22 @@ mod scope {
 		let stored: Decimal = sqlx::query_scalar("SELECT COALESCE(SUM(cost_total), 0) FROM usage_events").fetch_one(&pool).await?;
 		assert_eq!(stored, Decimal::from(admitted * 3));
 		assert!(stored < Decimal::from(10 + 3));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_request_made_within_an_admitted_one_does_not_count_its_reservation(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool, 1_000_000.0).await?;
+		let budget = create_budget(&pool, "10", "block").await?;
+		assign(&pool, budget, Some(fixture.user_id), None, None).await?;
+		spend(&pool, &fixture, None, 1).await?;
+		let ledger = BudgetLedger::spawn();
+		let subject = BudgetSubject::user(fixture.user_id);
+		let request = |within| BudgetRequest { subject, estimated_cost: Decimal::new(5, 2), within };
+		let turn = ledger.reserve(&pool, BudgetRequest { subject, estimated_cost: Decimal::new(95, 1), within: None }).await?;
+		let turn_id = turn.reservation.as_ref().map(|reservation| reservation.id);
+		assert!(matches!(ledger.reserve(&pool, request(None)).await, Err(BudgetError::Exceeded)));
+		assert!(ledger.reserve(&pool, request(turn_id)).await.is_ok());
 		Ok(())
 	}
 

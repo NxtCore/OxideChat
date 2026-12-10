@@ -12,7 +12,8 @@ use crate::types::chat::runner::agent::prompt_bytes;
 use crate::types::chat::runner::prepare::output_estimate;
 use crate::types::conversation::message_texts;
 use crate::types::models::Model;
-use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, JobState, TokenEstimate};
+use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetRequest, JobState, TokenEstimate};
+use rust_decimal::Decimal;
 use futures_util::StreamExt;
 use async_trait::async_trait;
 use omniference::adapter::AdapterError;
@@ -71,7 +72,7 @@ impl GuardMiddleware {
 			GuardSource::WebChat
 		};
 		let subject = subject_of(&request.metadata);
-		let billing = billing(&subject, chat_id);
+		let billing = billing(&subject, chat_id, request);
 		let checked = match source {
 			GuardSource::WebChat => self.check_web_chat(request, &subject, &billing).await?,
 			GuardSource::Gateway => self.check_gateway(request, &subject, &billing).await?,
@@ -131,7 +132,7 @@ impl GuardMiddleware {
 		if rules.is_empty() {
 			return Ok(Outcome::Pass);
 		}
-		let billing = billing(&subject, None);
+		let billing = billing(&subject, None, request);
 		let results = evaluate_gateway(&self.state, &rules, &units, &billing, subject.api_key_id).await;
 		let (rules, results): Checked = rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip();
 		let decision = outcome(&rules, &results, None, Outcome::Pass);
@@ -169,7 +170,12 @@ impl GuardMiddleware {
 		};
 		let output = request.sampling.max_tokens.map_or_else(|| output_estimate(model), u64::from);
 		let estimate = TokenEstimate::text(TokenEstimate::input_for_bytes(prompt_bytes(&request.messages)), output);
-		let admission = self.state.budget_ledger.reserve_for_model(&self.state.db, subject, &model.id, estimate).await.map_err(|error| match error {
+		let request_budget = BudgetRequest {
+			subject,
+			estimated_cost: Decimal::ZERO,
+			within: request.metadata.get(BUDGET_RESERVATION_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok()),
+		};
+		let admission = self.state.budget_ledger.reserve_for_model_within(&self.state.db, request_budget, &model.id, estimate).await.map_err(|error| match error {
 			BudgetError::Exceeded => AdapterError::Forbidden {
 				code: "budget_exceeded".to_string(),
 				message: I18n::get().translate("gateway.errors.budget_exceeded", &None),
@@ -246,12 +252,13 @@ fn outcome(rules: &[GuardRule], results: &[GuardRuleResult], chat_id: Option<Uui
 }
 
 /// Live checks are billed to the request's subject as `guard`.
-const fn billing(subject: &GuardSubject, chat_id: Option<Uuid>) -> GuardBilling<'_> {
+fn billing<'a>(subject: &'a GuardSubject, chat_id: Option<Uuid>, request: &ChatRequestIR) -> GuardBilling<'a> {
 	GuardBilling {
 		subject,
 		request_type: "guard",
 		event_id: None,
 		chat_id,
+		within: request.metadata.get(BUDGET_RESERVATION_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok()),
 	}
 }
 

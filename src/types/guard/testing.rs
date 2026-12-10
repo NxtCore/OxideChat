@@ -72,6 +72,7 @@ impl GuardTestRequest {
 			request_type: "guard_test",
 			event_id: None,
 			chat_id: None,
+			within: None,
 		};
 		let messages = self.messages();
 		let started = Instant::now();
