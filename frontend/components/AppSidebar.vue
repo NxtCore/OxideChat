@@ -86,6 +86,12 @@
 						<Code2 class="mr-2 h-4 w-4" />
 						<span>{{ store.getTranslation('developer.title') }}</span>
 					</ShadDropdownMenuItem>
+					<ShadDropdownMenuItem as-child class="text-popover-foreground focus:bg-accent focus:text-accent-foreground">
+						<a :href="docsUrl(store.base?.language)" target="_blank" rel="noopener noreferrer" data-testid="sidebar-docs-link">
+							<BookOpen class="mr-2 h-4 w-4" />
+							<span>{{ store.getTranslation('sidebar.documentation') }}</span>
+						</a>
+					</ShadDropdownMenuItem>
 					<ShadDropdownMenuItem class="text-popover-foreground focus:bg-accent focus:text-accent-foreground" @click="handleLogout">
 						<LogOut class="mr-2 h-4 w-4" />
 						<span>{{ store.getTranslation('sidebar.logout') }}</span>
@@ -99,7 +105,8 @@
 </template>
 
 <script setup lang="ts">
-import {ChevronUp, Code2, LogOut, Settings, Settings2, Layers} from 'lucide-vue-next';
+import {BookOpen, ChevronUp, Code2, LogOut, Settings, Settings2, Layers} from 'lucide-vue-next';
+import {docsUrl} from '~/utils/links';
 import {useMainStore} from '@/stores';
 import {useWorkspaceStore} from '@/stores/workspaceStore';
 import {useBudgetStore} from '@/stores/budgetStore';
