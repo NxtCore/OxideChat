@@ -1,8 +1,6 @@
 # OxideChat
 
-OxideChat is a modern, performance and on customization focused AI chat application.
-
-More tbd...
+OxideChat is a modern AI chat application focused on performance and customisation, bundled with additional developer tools.
 
 # Deployment
 
@@ -50,8 +48,7 @@ Back up the database first. Images older than 0.4.2 kept the generated key insid
 - Base images in the `Dockerfile` are pinned by digest, and CI signs pushed images keylessly with cosign (GitHub OIDC). Verify with `cosign verify <image>@<digest>`.
 
 # Performance
-
-OxideChat's OpenAI- and Anthropic-compatible gateway is built on Rust, Axum, Tokio, `mimalloc`, lock-free (`ArcSwap`) hot-path caching, and batched PostgreSQL usage/log writes.
+We all know theoretical perfromance benchmarks are kind of worthless, as everyone does it i'll do the same -.- 
 
 Measured on a release build (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`) against a local mock OpenAI upstream (`/openai/v1/chat/completions`, including auth, model resolution, guardrails/budget checks, routing middleware, JSON handling, and async batched Postgres persistence):
 
@@ -66,16 +63,20 @@ Measured on a release build (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1
 - **Scope:** the benchmark drives the Axum router in-process (`Router::oneshot`, no network or TLS) with warm caches and both pre-auth limits off, and the timed runs end before the cost queue is drained. The figures are response throughput; sustained usage and log write throughput depends on PostgreSQL and is not measured here.
 - **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
-Reproduce locally:
+# Performance and Security
+We will run performance and security reviews of the PRs merged in the current week, as well as monthly general reviews with specialised models such as OpenAI's Daybreak Blue and Claude Mythos (CVP). 
+This is our best effort to keep the application safe and performant, in addition to the human effort we put in.
+If you think you have found a critical vulnerability or performance issue, please let us know via development@nxtcore.app or by raising a GitHub issue.
 
-```bash
-GATEWAY_PRE_AUTH_IP_LIMIT_PER_MINUTE=0 GATEWAY_PRE_AUTH_KEY_LIMIT_PER_MINUTE=0 \
-  cargo test --release tests::gateway_bench::bench::gateway_chat_completions_benchmark -- --ignored --nocapture
-```
+# Contribution
+We welcome contributions under two conditions:
+1. You adhere to the PR guidelines and the current code architecture.
+2. You know what you are doing. Vibecoded slop will be yeeted without further notice.
+
+This does not mean that AI is not allowed, but please use it responsibly as a developer tool and not to achieve something you do not understand. 
 
 # Inspiration
 This is an example coming from the following projects:
-
 
 - [T3 Chat](https://t3.chat/)
     - And resulting from a coding competion: [intern3 chat](https://github.com/intern3-chat/intern3-chat)
