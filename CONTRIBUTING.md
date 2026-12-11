@@ -7,7 +7,7 @@ Thanks for helping out. This page covers how to name and describe your work so t
 1. Branch off `master`.
 2. Keep one topic per branch. A refactor that the feature needs can live in the same PR; an unrelated fix gets its own.
 3. Open a pull request against `master` and fill in the template.
-4. CI must be green: Clippy, `cargo test`, generated frontend types, and the Playwright e2e suite.
+4. CI must be green for Clippy, `cargo test`, and generated frontend types. Add the `run-e2e` label to a ready-for-review PR to run [Playwright](e2e/README.md#ci) before merge.
 5. PRs are **squash-merged**, so the PR title becomes the commit subject on `master` and the description becomes its body. Write both for someone reading `git log` a year from now.
 
 ## Branch names
