@@ -62,6 +62,9 @@ pub async fn sync_tools_from_client(
 	Json(req): Json<SyncMcpToolsRequest>,
 ) -> Result<Response, AppError> {
 	let server = McpServer::find_scoped(&state.db, &id, Some(&user.id)).await?.ok_or(ErrorCode::NotFound)?;
+	if !server.runs_in_browser() {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 
 	let discovered: Vec<McpToolInfo> = req
 		.tools

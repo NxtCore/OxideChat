@@ -155,6 +155,20 @@ pub(crate) fn parse_remote_mcp_url(url: &str, policy: McpUrlPolicy) -> Result<re
 	Ok(parsed)
 }
 
+/// Whether `url` points at the user's own machine (`localhost`, `127.0.0.1`, `*.localhost`, `*.local`), which only their
+/// browser can reach; the list matches the `connect-src` hosts in `nginx.conf`.
+#[must_use]
+pub fn is_browser_mcp_url(url: &str) -> bool {
+	let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+		return false;
+	};
+	if !matches!(parsed.scheme(), "http" | "https") || !parsed.username().is_empty() || parsed.password().is_some() {
+		return false;
+	}
+	let host = parsed.host_str().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase();
+	host == "localhost" || host == "127.0.0.1" || host.ends_with(".localhost") || host.ends_with(".local")
+}
+
 pub(crate) fn is_restricted_hostname(host: &str) -> bool {
 	let lower = host.trim_end_matches('.').to_ascii_lowercase();
 	lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") || lower.ends_with(".internal")

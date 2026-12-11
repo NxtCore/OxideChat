@@ -443,12 +443,21 @@ impl Tool {
 		.await
 	}
 
-	/// The tools among `ids` that run on the server: the user's own MCP tools run in their browser.
+	/// The tools among `ids` that run on the server: tools of a user's MCP server on their own machine run in their browser.
 	pub async fn server_side_among(pool: &sqlx::PgPool, ids: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
-		sqlx::query_scalar("SELECT id FROM tools WHERE id = ANY($1) AND NOT (source_kind = 'MCP' AND owner_id IS NOT NULL)")
-			.bind(ids)
-			.fetch_all(pool)
-			.await
+		let rows: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+			"SELECT t.id, s.connection_config->>'url' FROM tools t
+			 LEFT JOIN mcp_servers s ON t.source_kind = 'MCP' AND t.owner_id IS NOT NULL AND s.id::text = t.source_config->>'mcp_server_id'
+			 WHERE t.id = ANY($1)",
+		)
+		.bind(ids)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows
+			.into_iter()
+			.filter(|(_, url)| !url.as_deref().is_some_and(crate::utils::tools::mcp::is_browser_mcp_url))
+			.map(|(id, _)| id)
+			.collect())
 	}
 
 	/// Whether an enabled system builtin tool `builtin_id` exists.

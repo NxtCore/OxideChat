@@ -17,6 +17,13 @@ pub(super) async fn get_client_tool_info(db: &PgPool, tool_name: &str, user_id: 
 	}
 
 	let config: McpSourceConfig = serde_json::from_value(tool.source_config).ok()?;
+	let server = crate::types::tools::McpServer::find_scoped(db, &config.mcp_server_id, Some(&user_id))
+		.await
+		.ok()
+		.flatten()?;
+	if !server.runs_in_browser() {
+		return None;
+	}
 	Some((config.mcp_server_id, config.tool_name, tool.id))
 }
 

@@ -212,6 +212,38 @@ mod tests {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn only_tools_of_local_user_servers_run_in_the_browser(pool: PgPool) {
+		let user = create_user(&pool, "mcp_split").await;
+		let tool = |name: &str| crate::utils::tools::mcp::McpToolInfo {
+			name: name.to_string(),
+			description: None,
+			input_schema: serde_json::json!({"type": "object"}),
+		};
+		let local = McpServer::create(&pool, Some(&user), "local", "http", &http_config("http://localhost:3000/mcp"), true)
+			.await
+			.unwrap();
+		let remote = McpServer::create(&pool, Some(&user), "remote", "http", &http_config("https://mcp.example.com/mcp"), true)
+			.await
+			.unwrap();
+		let system = McpServer::create(&pool, None, "system", "http", &http_config("http://localhost:4000/mcp"), true)
+			.await
+			.unwrap();
+		assert!(local.runs_in_browser());
+		assert!(!remote.runs_in_browser());
+		assert!(!system.runs_in_browser());
+
+		let local_tool = local.sync_tools(&pool, Some(&user), &[tool("a")]).await.unwrap()[0].id;
+		let remote_tool = remote.sync_tools(&pool, Some(&user), &[tool("b")]).await.unwrap()[0].id;
+		let system_tool = system.sync_tools(&pool, None, &[tool("c")]).await.unwrap()[0].id;
+
+		let mut server_side = Tool::server_side_among(&pool, &[local_tool, remote_tool, system_tool]).await.unwrap();
+		server_side.sort();
+		let mut expected = vec![remote_tool, system_tool];
+		expected.sort();
+		assert_eq!(server_side, expected);
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn lookup_prefers_owned_over_global(pool: PgPool) {
 		let user = create_user(&pool, "mcp_lookup").await;
 

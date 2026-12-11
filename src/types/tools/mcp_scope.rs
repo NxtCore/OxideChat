@@ -1,7 +1,7 @@
 use super::{CreateMcpServerRequest, McpHttpConfig, McpServer, McpServerResponse, UpdateMcpServerRequest};
 use crate::types::AppError;
 use crate::utils::response::ErrorCode;
-use crate::utils::tools::mcp::{McpUrlPolicy, is_remote_mcp_url_syntax_allowed, validate_remote_mcp_url};
+use crate::utils::tools::mcp::{McpUrlPolicy, is_browser_mcp_url, is_remote_mcp_url_syntax_allowed, validate_remote_mcp_url};
 use uuid::Uuid;
 
 /// Who owns a set of MCP servers: the whole installation (admins) or a single user.
@@ -29,6 +29,9 @@ fn normalize_admin_transport(transport: &str, connection_config: &serde_json::Va
 
 async fn validate_user_config(connection_config: &serde_json::Value) -> Result<(), ErrorCode> {
 	let config = serde_json::from_value::<McpHttpConfig>(connection_config.clone()).map_err(|_| ErrorCode::ValidationFailed)?;
+	if is_browser_mcp_url(&config.url) {
+		return Ok(());
+	}
 	validate_remote_mcp_url(&config.url, McpUrlPolicy::PublicOnly)
 		.await
 		.map_err(|_| ErrorCode::ValidationFailed)

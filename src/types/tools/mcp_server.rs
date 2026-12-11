@@ -2,7 +2,7 @@ use super::{McpDiscoveryResponse, McpHttpConfig, McpServer, McpServerResponse, M
 use crate::types::AppError;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use crate::utils::encryption::{decrypt_object_values, encrypt_object_values};
-use crate::utils::tools::mcp::{McpToolInfo, McpUrlPolicy};
+use crate::utils::tools::mcp::{McpToolInfo, McpUrlPolicy, is_browser_mcp_url};
 use crate::utils::tools::{McpClient, McpConnectionPool, ToolError};
 use serde_json::Value;
 use axum::{http::StatusCode, response::Response};
@@ -212,6 +212,12 @@ impl McpServer {
 			.execute(pool)
 			.await?;
 		Ok(())
+	}
+
+	/// Whether this is a user's server on their own machine, which their browser calls instead of the server.
+	#[must_use]
+	pub fn runs_in_browser(&self) -> bool {
+		self.owner_id.is_some() && self.connection_config.get("url").and_then(Value::as_str).is_some_and(is_browser_mcp_url)
 	}
 
 	/// Open a fresh, initialized MCP client based on this server's transport.
