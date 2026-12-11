@@ -507,11 +507,15 @@ fn elapsed_millis() -> u64 {
 
 /// A pooled MCP client together with the time it was last used, in milliseconds since process start.
 struct PooledClient {
+	version: ClientVersion,
 	client: Arc<McpClient>,
 	last_used: AtomicU64,
 }
 
-/// Process-lifetime cache of initialized MCP clients keyed by `mcp_server_id`.
+/// A server edit or a new bearer requires a new initialized transport.
+pub type ClientVersion = (chrono::DateTime<chrono::Utc>, Option<[u8; 32]>);
+
+/// Process-lifetime cache keyed by server ID or OAuth connection ID.
 ///
 /// Reusing a client lets a single chat's multiple tool calls share one
 /// initialized connection instead of spawning/killing a server per call.
@@ -533,16 +537,17 @@ impl McpConnectionPool {
 	}
 
 	/// Return a cached client for the server, updating its last-used time.
-	pub async fn get(&self, id: &uuid::Uuid) -> Option<Arc<McpClient>> {
+	pub async fn get(&self, id: &uuid::Uuid, version: ClientVersion) -> Option<Arc<McpClient>> {
 		let map = self.inner.load();
-		let pooled = map.get(id)?;
+		let pooled = map.get(id).filter(|entry| entry.version == version)?;
 		pooled.last_used.store(elapsed_millis(), Ordering::Relaxed);
 		Some(Arc::clone(&pooled.client))
 	}
 
 	/// Insert a freshly connected client into the pool.
-	pub async fn insert(&self, id: uuid::Uuid, client: Arc<McpClient>) {
+	pub async fn insert(&self, id: uuid::Uuid, version: ClientVersion, client: Arc<McpClient>) {
 		let pooled = Arc::new(PooledClient {
+			version,
 			client,
 			last_used: AtomicU64::new(elapsed_millis()),
 		});

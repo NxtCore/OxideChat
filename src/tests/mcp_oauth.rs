@@ -44,6 +44,12 @@ mod helpers {
 		assert_eq!(schema["properties"]["account"]["enum"], json!(["Work", "Private"]));
 		assert_eq!(schema["required"], json!(["q", "account"]));
 
+		let native = json!({"properties": {"account": {"type": "integer"}, "_account": {}}, "required": ["account"]});
+		let routed = with_account_argument(&native, &labels);
+		assert_eq!(routed["properties"]["account"], native["properties"]["account"]);
+		assert_eq!(routed["properties"]["__account"]["enum"], json!(labels));
+		assert_eq!(routed["required"], json!(["account", "__account"]));
+
 		let bare = with_account_argument(&json!(null), &labels);
 		assert_eq!(bare["type"], "object");
 		assert_eq!(bare["required"], json!(["account"]));
@@ -245,7 +251,17 @@ mod flow {
 		assert_eq!(labels[&server.id], vec!["Work".to_string(), "Private".to_string()]);
 
 		assert_eq!(work.bearer(&pool, &server, false).await?, "at-1");
-		assert_eq!(work.bearer(&pool, &server, true).await?, "at-2");
+		let clients = crate::utils::tools::McpConnectionPool::new();
+		let first = server.get_client(&clients, work.id, Some("at-1")).await?;
+		assert!(Arc::ptr_eq(&first, &server.get_client(&clients, work.id, Some("at-1")).await?));
+		let single = sqlx::postgres::PgPoolOptions::new()
+			.max_connections(1)
+			.connect_with(pool.connect_options().as_ref().clone())
+			.await?;
+		let next = work.bearer(&single, &server, true).await?;
+		assert_eq!(next, "at-2");
+		let refreshed = server.get_client(&clients, work.id, Some(&next)).await?;
+		assert_eq!(refreshed.call_tool("whoami", json!({})).await?["result"], "Bearer at-2");
 		assert_eq!(work.bearer(&pool, &server, true).await?, "at-2", "a stale snapshot takes the token another call refreshed");
 		assert_eq!(stub.refreshes.load(Ordering::Relaxed), 1);
 
@@ -281,6 +297,8 @@ mod flow {
 		sqlx::query("UPDATE mcp_connections SET refresh_token = NULL, expires_at = NOW() WHERE id = $1").bind(private.id).execute(&pool).await?;
 		assert!(McpConnection::list_for_user(&pool, &user).await?.iter().all(|c| c.needs_reconnect));
 
+		sqlx::query("UPDATE mcp_servers SET connection_config = connection_config - 'oauth' WHERE id = $1").bind(server.id).execute(&pool).await?;
+		assert!(McpConnection::labels_by_server(&pool, &user, &[server.id], None).await?.is_empty());
 		assert!(!McpConnection::delete(&pool, &private.id, &other).await?);
 		assert!(McpConnection::delete(&pool, &private.id, &user).await?);
 		assert!(McpConnection::labels_by_server(&pool, &user, &[server.id], None).await?.is_empty());
@@ -300,7 +318,9 @@ mod flow {
 		let config = json!({"url": format!("{}/mcp", stub.base), "headers": {}, "oauth": {}});
 		let server = McpServer::create(&pool, None, "Stub", "http", &config, true).await?;
 
-		let state = query(&server.start_sign_in(&pool, &user, "Work", None).await?)["state"].clone();
+		let (first, _) = tokio::try_join!(server.start_sign_in(&pool, &user, "Work", None), server.start_sign_in(&pool, &other, "Work", None))?;
+		assert_eq!(stub.registrations.load(Ordering::Relaxed), 1);
+		let state = query(&first)["state"].clone();
 		assert!(matches!(PendingSignIn::take(&pool, &other, &state).await, Err(McpAuthError::StateMismatch)));
 		let pending = PendingSignIn::take(&pool, &user, &state).await?;
 		assert_eq!(pending.return_to, "/");

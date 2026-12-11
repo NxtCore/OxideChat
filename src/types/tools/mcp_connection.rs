@@ -173,22 +173,30 @@ pub fn safe_return_to(return_to: Option<&str>) -> String {
 	}
 }
 
-/// The tool schema with a required `account` argument naming one of `labels`.
+/// Derive the selector from the original schema at both request and execution time.
+pub(crate) fn account_argument(schema: &Value) -> String {
+	let mut name = String::from("account");
+	while schema["properties"].get(&name).is_some() || schema["required"].as_array().is_some_and(|fields| fields.iter().any(|field| field == &name)) {
+		name.insert(0, '_');
+	}
+	name
+}
+
+/// Add a required selector without changing the remote tool's own arguments.
 #[must_use]
 pub fn with_account_argument(schema: &Value, labels: &[String]) -> Value {
 	let mut schema = if schema.is_object() { schema.clone() } else { json!({"type": "object"}) };
 	if schema.get("properties").is_none_or(|properties| !properties.is_object()) {
 		schema["properties"] = json!({});
 	}
-	schema["properties"]["account"] = json!({
+	let name = account_argument(&schema);
+	schema["properties"][&name] = json!({
 		"type": "string",
 		"enum": labels,
 		"description": "Which of the user's connected accounts to use",
 	});
 	let mut required: Vec<Value> = schema.get("required").and_then(Value::as_array).cloned().unwrap_or_default();
-	if !required.iter().any(|name| name == "account") {
-		required.push(json!("account"));
-	}
+	required.push(Value::String(name));
 	schema["required"] = Value::Array(required);
 	schema
 }
@@ -232,8 +240,8 @@ impl McpServer {
 		(!scopes.is_empty()).then_some(scopes)
 	}
 
-	async fn registered_client(&self, pool: &PgPool, redirect_uri: &str) -> Result<Option<ClientCredentials>, McpAuthError> {
-		let stored: Option<Value> = sqlx::query_scalar("SELECT oauth_client FROM mcp_servers WHERE id = $1").bind(self.id).fetch_one(pool).await?;
+	async fn registered_client(&self, db: impl sqlx::PgExecutor<'_>, redirect_uri: &str) -> Result<Option<ClientCredentials>, McpAuthError> {
+		let stored: Option<Value> = sqlx::query_scalar("SELECT oauth_client FROM mcp_servers WHERE id = $1").bind(self.id).fetch_one(db).await?;
 		let Some(stored) = stored.filter(|client| client.get("redirect_uri").and_then(Value::as_str) == Some(redirect_uri)) else {
 			return Ok(None);
 		};
@@ -247,24 +255,38 @@ impl McpServer {
 		}))
 	}
 
-	async fn store_registered_client(&self, pool: &PgPool, client: &ClientCredentials, redirect_uri: &str) -> Result<(), McpAuthError> {
+	async fn store_registered_client(&self, db: &mut sqlx::PgConnection, client: &ClientCredentials, redirect_uri: &str) -> Result<(), McpAuthError> {
 		let secret = client.client_secret.as_deref().map(encrypt_api_key).transpose()?;
 		let stored = json!({"client_id": client.client_id, "client_secret": secret, "redirect_uri": redirect_uri});
-		sqlx::query("UPDATE mcp_servers SET oauth_client = $2 WHERE id = $1").bind(self.id).bind(stored).execute(pool).await?;
+		sqlx::query("UPDATE mcp_servers SET oauth_client = $2 WHERE id = $1").bind(self.id).bind(stored).execute(db).await?;
 		Ok(())
 	}
 
-	/// The admin's client, else the one registered earlier, else a new registration when `server` allows it.
-	async fn oauth_client(&self, pool: &PgPool, server: Option<&mcp_oauth::AuthServer>, redirect_uri: &str) -> Result<ClientCredentials, McpAuthError> {
+	async fn oauth_client(&self, db: impl sqlx::PgExecutor<'_>, redirect_uri: &str) -> Result<ClientCredentials, McpAuthError> {
 		if let Some(client) = self.configured_client() {
 			return Ok(client);
 		}
-		if let Some(client) = self.registered_client(pool, redirect_uri).await? {
+		self.registered_client(db, redirect_uri).await?.ok_or(McpAuthError::RegistrationUnavailable)
+	}
+
+	async fn sign_in_client(&self, pool: &PgPool, server: &mcp_oauth::AuthServer, redirect_uri: &str) -> Result<ClientCredentials, McpAuthError> {
+		if let Some(client) = self.configured_client() {
 			return Ok(client);
 		}
-		let server = server.ok_or(McpAuthError::RegistrationUnavailable)?;
-		let client = mcp_oauth::register(server, redirect_uri, self.url_policy()).await?;
-		self.store_registered_client(pool, &client, redirect_uri).await?;
+		// Serialize first registration across instances, reading the winner's client after waiting.
+		let mut tx = pool.begin().await?;
+		sqlx::query("SELECT id FROM mcp_servers WHERE id = $1 FOR UPDATE")
+			.bind(self.id)
+			.fetch_one(&mut *tx)
+			.await?;
+		let client = if let Some(client) = self.registered_client(&mut *tx, redirect_uri).await? {
+			client
+		} else {
+			let client = mcp_oauth::register(server, redirect_uri, self.url_policy()).await?;
+			self.store_registered_client(&mut tx, &client, redirect_uri).await?;
+			client
+		};
+		tx.commit().await?;
 		Ok(client)
 	}
 
@@ -283,7 +305,7 @@ impl McpServer {
 		let label = checked_label(label)?;
 		let redirect_uri = redirect_uri()?;
 		let server = mcp_oauth::discover(self.url(), self.url_policy()).await?;
-		let client = self.oauth_client(pool, Some(&server), &redirect_uri).await?;
+		let client = self.sign_in_client(pool, &server, &redirect_uri).await?;
 		let scopes = self.configured_scopes().unwrap_or_else(|| server.scopes.clone());
 		let (state, verifier) = (random_token(), random_token());
 		let url = mcp_oauth::authorization_url(
@@ -348,7 +370,7 @@ impl PendingSignIn {
 			return Err(McpAuthError::NotFound);
 		}
 		let redirect_uri = redirect_uri()?;
-		let client = server.oauth_client(pool, None, &redirect_uri).await?;
+		let client = server.oauth_client(pool, &redirect_uri).await?;
 		let verifier = decrypt_api_key(&self.code_verifier)?;
 		let grant = [
 			("grant_type", "authorization_code"),
@@ -487,6 +509,7 @@ impl McpConnection {
 			r"SELECT server_id, array_agg(label ORDER BY created_at)
 			FROM mcp_connections
 			WHERE user_id = $1 AND server_id = ANY($2) AND {USABLE_IN_CHAT}
+			  AND EXISTS (SELECT 1 FROM mcp_servers s WHERE s.id = server_id AND jsonb_typeof(s.connection_config->'oauth') = 'object')
 			GROUP BY server_id
 			HAVING COUNT(*) > 1"
 		)))
@@ -580,7 +603,7 @@ impl McpConnection {
 		}
 		let refresh = if let Some(token) = current.refresh_token.as_deref() {
 			let refresh_token = decrypt_api_key(token)?;
-			let client = server.oauth_client(pool, None, &redirect_uri()?).await?;
+			let client = server.oauth_client(&mut *tx, &redirect_uri()?).await?;
 			let grant = [("grant_type", "refresh_token"), ("refresh_token", refresh_token.as_str()), ("resource", current.resource.as_str())];
 			mcp_oauth::request_tokens(&current.token_endpoint, &client, &grant, server.url_policy()).await
 		} else {

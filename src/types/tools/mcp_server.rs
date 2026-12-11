@@ -1,4 +1,4 @@
-use super::{McpAuthError, McpConnection, McpDiscoveryResponse, McpHttpConfig, McpServer, McpServerResponse, McpSourceConfig, Tool};
+use super::{McpAuthError, McpConnection, McpDiscoveryResponse, McpHttpConfig, McpServer, McpServerResponse, Tool};
 use crate::types::AppError;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use crate::utils::encryption::{decrypt_object_values, encrypt_object_values};
@@ -260,11 +260,13 @@ impl McpServer {
 
 	/// Obtain a shared client from the pool under `key` (the server, or the connection for OAuth servers), connecting on miss.
 	pub async fn get_client(&self, mcp_pool: &McpConnectionPool, key: Uuid, bearer: Option<&str>) -> Result<Arc<McpClient>, ToolError> {
-		if let Some(client) = mcp_pool.get(&key).await {
+		use sha2::{Digest, Sha256};
+		let version = (self.updated_at, bearer.map(|token| Sha256::digest(token).into()));
+		if let Some(client) = mcp_pool.get(&key, version).await {
 			return Ok(client);
 		}
 		let client = Arc::new(self.connect_with(bearer).await?);
-		mcp_pool.insert(key, Arc::clone(&client)).await;
+		mcp_pool.insert(key, version, Arc::clone(&client)).await;
 		Ok(client)
 	}
 
@@ -316,49 +318,55 @@ impl McpServer {
 		Ok(Some(connection.bearer(pool, self, false).await?))
 	}
 
-	/// Replace the generated `Tool` records for this server with the freshly
+	/// Keep existing tool IDs by remote name while synchronizing the freshly
 	/// discovered tools, scoped to `owner_id` (`None` = system/global).
 	///
 	/// Each discovered MCP tool becomes one `Tool` row (`source_kind = MCP`)
 	/// whose `input_schema` is passed to the model and whose `source_config`
 	/// records the originating server and tool name.
 	pub async fn sync_tools(&self, pool: &sqlx::PgPool, owner_id: Option<&Uuid>, discovered: &[McpToolInfo]) -> Result<Vec<Tool>, sqlx::Error> {
+		let names: Vec<_> = discovered.iter().map(|info| info.name.as_str()).collect();
+		let model_names: Vec<_> = names.iter().map(|name| sanitize_tool_name(&format!("mcp_{}_{name}", self.name))).collect();
+		let server_id = self.id.to_string();
 		let mut tx = pool.begin().await?;
 
-		sqlx::query("DELETE FROM tools WHERE source_kind = 'MCP' AND owner_id IS NOT DISTINCT FROM $1 AND source_config->>'mcp_server_id' = $2")
-			.bind(owner_id)
-			.bind(self.id.to_string())
-			.execute(&mut *tx)
-			.await?;
-
-		let mut created = Vec::with_capacity(discovered.len());
-		for info in discovered {
-			let tool_name = sanitize_tool_name(&format!("mcp_{}_{}", self.name, info.name));
-			let source_config = serde_json::to_value(McpSourceConfig {
-				mcp_server_id: self.id,
-				tool_name: info.name.clone(),
-			})
-			.unwrap_or_else(|_| serde_json::json!({}));
-
-			let tool = sqlx::query_as::<_, Tool>(
-				r#"
-				INSERT INTO tools (owner_id, name, display_name, description, icon,
-				                   source_kind, source_config, input_schema, settings_schema, is_enabled)
-				VALUES ($1, $2, $3, $4, NULL, 'MCP', $5, $6, '{}'::jsonb, true)
-				RETURNING id, owner_id, name, display_name, description, icon, source_kind, source_config, input_schema, settings_schema, is_enabled, can_test, system_prompt, created_at, updated_at
-				"#,
-			)
-			.bind(owner_id)
-			.bind(&tool_name)
-			.bind(&info.name)
-			.bind(&info.description)
-			.bind(&source_config)
-			.bind(&info.input_schema)
+		// Concurrent discoveries must see each other's inserts, including for global tools.
+		sqlx::query("SELECT id FROM mcp_servers WHERE id = $1 FOR UPDATE")
+			.bind(self.id)
 			.fetch_one(&mut *tx)
 			.await?;
+		sqlx::query(
+			"DELETE FROM tools WHERE source_kind = 'MCP' AND owner_id IS NOT DISTINCT FROM $1
+			 AND source_config->>'mcp_server_id' = $2 AND source_config->>'tool_name' <> ALL($3)",
+		)
+		.bind(owner_id)
+		.bind(&server_id)
+		.bind(&names)
+		.execute(&mut *tx)
+		.await?;
 
-			created.push(tool);
-		}
+		// Match the original remote name, since sanitizing or renaming the server changes the model name.
+		let created = sqlx::query_as::<_, Tool>(
+			r"
+			INSERT INTO tools (id, owner_id, name, display_name, description, source_kind, source_config, input_schema)
+			SELECT COALESCE(t.id, gen_random_uuid()), $1, ($3::text[])[d.pos], d.info->>'name', d.info->>'description',
+			       'MCP', jsonb_build_object('mcp_server_id', $2::text, 'tool_name', d.info->>'name'), d.info->'inputSchema'
+			FROM jsonb_array_elements($4) WITH ORDINALITY AS d(info, pos)
+			LEFT JOIN tools t ON t.owner_id IS NOT DISTINCT FROM $1 AND t.source_kind = 'MCP'
+				AND t.source_config->>'mcp_server_id' = $2 AND t.source_config->>'tool_name' = d.info->>'name'
+			ORDER BY d.pos
+			ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, display_name = EXCLUDED.display_name,
+			    description = EXCLUDED.description, input_schema = EXCLUDED.input_schema, updated_at = NOW()
+			RETURNING id, owner_id, name, display_name, description, icon, source_kind, source_config,
+			          input_schema, settings_schema, is_enabled, can_test, system_prompt, created_at, updated_at
+			",
+		)
+		.bind(owner_id)
+		.bind(&server_id)
+		.bind(&model_names)
+		.bind(sqlx::types::Json(discovered))
+		.fetch_all(&mut *tx)
+		.await?;
 
 		tx.commit().await?;
 		Ok(created)

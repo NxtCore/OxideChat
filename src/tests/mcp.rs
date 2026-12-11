@@ -173,7 +173,7 @@ mod tests {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
-	async fn sync_tools_creates_and_replaces_records(pool: PgPool) {
+	async fn sync_tools_preserves_matching_ids_and_removes_missing_tools(pool: PgPool) {
 		let user = create_user(&pool, "mcp_sync").await;
 		let server = McpServer::create(&pool, Some(&user), "toolsrv", "http", &http_config("https://t.example"), true)
 			.await
@@ -199,14 +199,16 @@ mod tests {
 		let names = Tool::names_for_mcp_server(&pool, &server.id, Some(&user)).await.unwrap();
 		assert_eq!(names.len(), 2);
 
-		// Re-syncing with a smaller set replaces (does not accumulate).
+		// Re-discovery updates metadata without breaking saved selections.
 		let smaller = vec![crate::utils::tools::mcp::McpToolInfo {
 			name: "search".to_string(),
-			description: Some("Search".to_string()),
+			description: Some("Updated".to_string()),
 			input_schema: serde_json::json!({"type": "object"}),
 		}];
 		let created2 = server.sync_tools(&pool, Some(&user), &smaller).await.unwrap();
 		assert_eq!(created2.len(), 1);
+		assert_eq!(created2[0].id, created[0].id);
+		assert_eq!(created2[0].description.as_deref(), Some("Updated"));
 		let names2 = Tool::names_for_mcp_server(&pool, &server.id, Some(&user)).await.unwrap();
 		assert_eq!(names2.len(), 1);
 	}

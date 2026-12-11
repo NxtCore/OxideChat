@@ -146,7 +146,7 @@ async fn execute_mcp_tool(
 	input: serde_json::Value,
 ) -> Result<serde_json::Value, crate::utils::tools::ToolError> {
 	use crate::types::McpSourceConfig;
-	use crate::types::tools::{McpAuthError, McpConnection, McpServer};
+	use crate::types::tools::{McpAuthError, McpConnection, McpServer, account_argument};
 	use crate::utils::tools::ToolError;
 
 	let (db, mcp_pool) = (&state.db, &state.mcp_pool);
@@ -168,9 +168,9 @@ async fn execute_mcp_tool(
 		.await
 		.map_err(|e| ToolError::McpError(format!("Database error: {e}")))?;
 	let mut input = input;
-	// shortcut: with several accounts our `account` argument shadows a tool argument of the same name; rename ours if a server needs it
 	let account = if connections.len() > 1 {
-		input.as_object_mut().and_then(|args| args.remove("account")).and_then(|v| v.as_str().map(str::to_string))
+		let selector = account_argument(&tool.input_schema);
+		input.as_object_mut().and_then(|args| args.remove(&selector)).and_then(|v| v.as_str().map(str::to_string))
 	} else {
 		None
 	};
