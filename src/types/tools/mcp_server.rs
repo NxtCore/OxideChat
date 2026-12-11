@@ -39,7 +39,8 @@ fn reveal_mcp_server(mut server: McpServer) -> Result<McpServer, sqlx::Error> {
 impl McpServer {
 	pub async fn into_response_with_tools(self, pool: &sqlx::PgPool, owner_id: Option<&Uuid>) -> McpServerResponse {
 		let names = Tool::names_for_mcp_server(pool, &self.id, owner_id).await.unwrap_or_default();
-		let mut response = McpServerResponse::from_server(self, owner_id.is_some());
+		let include_secrets = self.runs_in_browser();
+		let mut response = McpServerResponse::from_server(self, include_secrets);
 		response.discovered_tools = names;
 		response
 	}

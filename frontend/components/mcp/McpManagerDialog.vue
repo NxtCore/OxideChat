@@ -197,7 +197,8 @@ async function discover(server: McpServer) {
 	try {
 		if (local) {
 			const result = await localMcpRequest(server.connection_config ?? {}, 'tools/list');
-			await syncMcpTools(false, server.id, result?.tools ?? []);
+			if (!Array.isArray(result?.tools)) throw new Error('Invalid MCP tools/list response');
+			await syncMcpTools(false, server.id, result.tools);
 		} else {
 			await discoverMcpServer(props.admin, server.id);
 		}

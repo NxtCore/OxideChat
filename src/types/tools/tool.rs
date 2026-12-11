@@ -411,10 +411,14 @@ impl Tool {
 	pub async fn find_enabled_for_user(pool: &sqlx::PgPool, ids: &[Uuid], user_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Tool>(
 			r#"
-			SELECT id, owner_id, name, display_name, description, icon, source_kind,
-			       source_config, input_schema, settings_schema, is_enabled, can_test, system_prompt, created_at, updated_at
-			FROM tools
-			WHERE id = ANY($1) AND is_enabled = true AND (owner_id = $2 OR owner_id IS NULL)
+			SELECT t.id, t.owner_id, t.name, t.display_name, t.description, t.icon, t.source_kind,
+			       t.source_config, t.input_schema, t.settings_schema, t.is_enabled, t.can_test, t.system_prompt, t.created_at, t.updated_at
+			FROM tools t
+			LEFT JOIN mcp_servers s ON t.source_kind = 'MCP' AND s.id::text = t.source_config->>'mcp_server_id'
+			WHERE t.id = ANY($1)
+			  AND t.is_enabled = true
+			  AND (t.owner_id = $2 OR t.owner_id IS NULL)
+			  AND (t.source_kind <> 'MCP' OR s.is_enabled IS NOT FALSE)
 			"#,
 		)
 		.bind(ids)

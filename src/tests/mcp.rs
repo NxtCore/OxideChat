@@ -241,6 +241,12 @@ mod tests {
 		let mut expected = vec![remote_tool, system_tool];
 		expected.sort();
 		assert_eq!(server_side, expected);
+
+		// Disabling an MCP server excludes its tools from find_enabled_for_user.
+		McpServer::update_scoped(&pool, &local.id, Some(&user), None, None, None, Some(false)).await.unwrap();
+		let enabled = Tool::find_enabled_for_user(&pool, &[local_tool, remote_tool], &user).await.unwrap();
+		assert_eq!(enabled.len(), 1);
+		assert_eq!(enabled[0].id, remote_tool);
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
@@ -279,6 +285,14 @@ mod tests {
 
 		let unmasked = McpServerResponse::from_server(server, true);
 		assert_eq!(unmasked.connection_config["headers"]["Authorization"], "Bearer secret");
+
+		let user = create_user(&pool, "mcp_secret_split").await;
+		let local = McpServer::create(&pool, Some(&user), "local_secret", "http", &http_config_with_secret("http://localhost:3000/mcp"), true).await?;
+		let remote = McpServer::create(&pool, Some(&user), "remote_secret", "http", &http_config_with_secret("https://remote.example/mcp"), true).await?;
+		let local_resp = local.into_response_with_tools(&pool, Some(&user)).await;
+		let remote_resp = remote.into_response_with_tools(&pool, Some(&user)).await;
+		assert_eq!(local_resp.connection_config["headers"]["Authorization"], "Bearer secret");
+		assert_eq!(remote_resp.connection_config["headers"]["Authorization"], "***");
 		Ok(())
 	}
 

@@ -13,22 +13,34 @@ export function isLocalMcpUrl(url: string | undefined): boolean {
 		return false;
 	}
 	if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return false;
-	const host = parsed.hostname.replace(/\.$/, '').toLowerCase();
+	const host = parsed.hostname.replace(/\.+$/, '').toLowerCase();
 	return host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost') || host.endsWith('.local');
 }
 
-async function readResponse(res: Response): Promise<any> {
+async function readResponse(res: Response, expectedId: number): Promise<any> {
 	if (!res.ok) throw new Error(`MCP server returned HTTP ${res.status}`);
 	const text = await res.text();
-	if (!(res.headers.get('content-type') ?? '').includes('text/event-stream')) return text.trim() ? JSON.parse(text) : {};
-	for (const line of text.split('\n')) {
-		const payload = line.startsWith('data:') ? line.slice(5).trim() : '';
+	if (!(res.headers.get('content-type') ?? '').includes('text/event-stream')) {
+		if (!text.trim()) throw new Error('Empty JSON-RPC response');
+		return JSON.parse(text);
+	}
+	for (const block of text.split(/\r?\n\r?\n/)) {
+		const dataLines: string[] = [];
+		for (const line of block.split(/\r?\n/)) {
+			if (line.startsWith('data:')) {
+				dataLines.push(line.slice(5).trimStart());
+			}
+		}
+		const payload = dataLines.join('\n').trim();
 		if (!payload) continue;
 		try {
-			return JSON.parse(payload);
+			const msg = JSON.parse(payload);
+			if (msg && typeof msg === 'object' && msg.id === expectedId) {
+				return msg;
+			}
 		} catch {}
 	}
-	throw new Error('No JSON-RPC response found in SSE stream');
+	throw new Error('No matching JSON-RPC response found in SSE stream');
 }
 
 export async function localMcpRequest(config: LocalMcpConfig, method: string, params?: object): Promise<any> {
@@ -43,12 +55,12 @@ export async function localMcpRequest(config: LocalMcpConfig, method: string, pa
 
 	const init = await post({id: 1, method: 'initialize', params: {protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: {name: 'OxideChat', version: '0.1.0'}}});
 	const sessionId = init.headers.get('mcp-session-id');
-	const initData = await readResponse(init);
+	const initData = await readResponse(init, 1);
 	if (initData.error) throw new Error(initData.error.message ?? 'MCP initialize failed');
 	if (sessionId) headers['Mcp-Session-Id'] = sessionId;
 	await post({method: 'notifications/initialized'}).catch(() => undefined);
 
-	const data = await readResponse(await post({id: 2, method, params}));
+	const data = await readResponse(await post({id: 2, method, params}), 2);
 	if (data.error) throw new Error(data.error.message ?? `MCP ${method} failed`);
 	return data.result;
 }

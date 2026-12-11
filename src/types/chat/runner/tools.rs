@@ -21,7 +21,7 @@ pub(super) async fn get_client_tool_info(db: &PgPool, tool_name: &str, user_id: 
 		.await
 		.ok()
 		.flatten()?;
-	if !server.runs_in_browser() {
+	if !server.is_enabled || !server.runs_in_browser() {
 		return None;
 	}
 	Some((config.mcp_server_id, config.tool_name, tool.id))
