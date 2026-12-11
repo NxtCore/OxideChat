@@ -56,6 +56,7 @@
 
 						<ShadInput v-model="form.url" :placeholder="store.getTranslation('mcp.url_placeholder')" class="h-9" />
 						<HeaderEditor v-model="form.headers" />
+						<McpOAuthFields v-if="!isLocalMcpUrl(form.url)" v-model="form.oauth" />
 					</div>
 
 					<div class="flex items-center gap-2">
@@ -68,6 +69,8 @@
 						<ShadButton v-if="editingId" variant="ghost" @click="resetForm">{{ store.getTranslation('mcp.cancel') }}</ShadButton>
 					</div>
 				</div>
+
+				<McpAccounts v-if="!admin" />
 			</div>
 		</ShadDialogContent>
 	</ShadDialog>
@@ -77,6 +80,9 @@
 import {ref, reactive, computed, watch} from 'vue';
 import {Activity, Check, Loader2, Pencil, Trash2, Plus, RefreshCw} from 'lucide-vue-next';
 import HeaderEditor from '@/components/settings/HeaderEditor.vue';
+import McpAccounts from './McpAccounts.vue';
+import McpOAuthFields from './McpOAuthFields.vue';
+import {mcpErrorMessage, oauthFormFrom, withOAuth} from '~/utils/mcp';
 import {useMainStore} from '@/stores';
 import {usePreferencesStore} from '@/stores/preferencesStore';
 import type {McpServer} from '~/types/chat';
@@ -98,6 +104,7 @@ const form = reactive({
 	transport: 'http',
 	url: '',
 	headers: '',
+	oauth: oauthFormFrom(null),
 });
 
 const canSave = computed(() => {
@@ -143,7 +150,8 @@ function buildConnectionConfig(): Record<string, any> {
 			headers = {};
 		}
 	}
-	return {url: form.url.trim(), headers};
+	const config = {url: form.url.trim(), headers};
+	return isLocalMcpUrl(config.url) ? config : withOAuth(config, form.oauth);
 }
 
 function resetForm() {
@@ -152,6 +160,7 @@ function resetForm() {
 	form.transport = 'http';
 	form.url = '';
 	form.headers = '';
+	form.oauth = oauthFormFrom(null);
 }
 
 function startEdit(server: McpServer) {
@@ -161,6 +170,7 @@ function startEdit(server: McpServer) {
 	form.url = server.connection_config?.url ?? '';
 	const rawHeaders = server.connection_config?.headers;
 	form.headers = rawHeaders && Object.keys(rawHeaders).length > 0 ? JSON.stringify(rawHeaders, null, 2) : '';
+	form.oauth = oauthFormFrom(server.connection_config);
 }
 
 async function save() {
@@ -173,7 +183,7 @@ async function save() {
 		resetForm();
 		await load();
 		emit('changed');
-		if (isNew) await discover(saved);
+		if (isNew && !saved.connection_config?.oauth) await discover(saved);
 	} catch (e) {
 		notifyError(e, editingId.value ? 'mcp.update_failed' : 'mcp.create_failed');
 	} finally {
@@ -206,7 +216,8 @@ async function discover(server: McpServer) {
 		await load();
 		emit('changed');
 	} catch (e) {
-		notifyError(e, local ? 'mcp.local_unreachable' : 'mcp.discover_failed');
+		if (local) notifyError(e, 'mcp.local_unreachable');
+		else store.toast(mcpErrorMessage(e, 'mcp.discover_failed'), {type: 'error'});
 	} finally {
 		busyId.value = null;
 	}

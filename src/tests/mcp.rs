@@ -311,7 +311,7 @@ mod tests {
 		assert!(crate::types::tools::McpScope::System.create(&pool, &request).await.is_err());
 
 		let legacy = McpServer::create(&pool, None, "legacy_stdio", "stdio", &stdio_config, true).await?;
-		assert!(legacy.connect().await.is_err());
+		assert!(legacy.connect_with(None).await.is_err());
 		Ok(())
 	}
 

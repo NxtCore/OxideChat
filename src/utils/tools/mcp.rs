@@ -230,16 +230,32 @@ struct StreamableHttpTransport {
 	session_id: ArcSwapOption<String>,
 }
 
+/// Builds an HTTP client that can only reach `resolved_addrs` for the host of `url` and never follows redirects.
+fn pinned_client(url: &str, url_policy: McpUrlPolicy, resolved_addrs: &[SocketAddr]) -> Result<reqwest::Client, ToolError> {
+	let parsed = parse_remote_mcp_url(url, url_policy)?;
+	let host = parsed.host_str().ok_or_else(|| ToolError::McpError("MCP URL must include a host".to_string()))?;
+	reqwest::Client::builder()
+		.timeout(std::time::Duration::from_secs(30))
+		.redirect(reqwest::redirect::Policy::none())
+		.user_agent("OxideChat")
+		.resolve_to_addrs(host, resolved_addrs)
+		.build()
+		.map_err(|e| ToolError::McpError(format!("Failed to create HTTP client: {e}")))
+}
+
+/// Resolves and checks `url` under `url_policy` and returns a client pinned to the checked addresses.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, does not resolve or the client cannot be built.
+pub async fn guarded_mcp_client(url: &str, url_policy: McpUrlPolicy) -> Result<reqwest::Client, ToolError> {
+	let resolved_addrs = validate_and_resolve_remote_mcp_url(url, url_policy).await?;
+	pinned_client(url, url_policy, &resolved_addrs)
+}
+
 impl StreamableHttpTransport {
 	pub fn new(url: String, headers: HashMap<String, String>, url_policy: McpUrlPolicy, resolved_addrs: &[SocketAddr]) -> Result<Self, ToolError> {
-		let parsed = parse_remote_mcp_url(&url, url_policy)?;
-		let host = parsed.host_str().ok_or_else(|| ToolError::McpError("MCP URL must include a host".to_string()))?;
-		let client = reqwest::Client::builder()
-			.timeout(std::time::Duration::from_secs(30))
-			.redirect(reqwest::redirect::Policy::none())
-			.resolve_to_addrs(host, resolved_addrs)
-			.build()
-			.map_err(|e| ToolError::McpError(format!("Failed to create HTTP client: {e}")))?;
+		let client = pinned_client(&url, url_policy, resolved_addrs)?;
 
 		Ok(Self {
 			url,
@@ -337,6 +353,9 @@ impl McpTransport for StreamableHttpTransport {
 			.unwrap_or("")
 			.to_lowercase();
 
+		if status == reqwest::StatusCode::UNAUTHORIZED {
+			return Err(ToolError::McpUnauthorized);
+		}
 		if !status.is_success() {
 			return Err(ToolError::McpError(format!("MCP server returned HTTP {status}")));
 		}

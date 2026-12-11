@@ -5,12 +5,14 @@ import {useBudgetStore} from '~/stores/budgetStore';
 import {useDeveloperStore} from '~/stores/developerStore';
 import {usePresetStore} from '~/stores/presetStore';
 import {useKnowledgeStore} from '~/stores/knowledgeStore';
+import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {useGuardStore} from '~/stores/guardStore';
 import {useGatewayModelsStore} from '~/stores/gatewayModelsStore';
 
 const STALE_AFTER_WRITE: {path: RegExp; markStale: () => void}[] = [
     {path: /^\/api\/v1\/admin\/(models|image-models|providers|teams|users|config)(\/|$)/, markStale: () => (useModelStore().stale = true)},
     {path: /^\/api\/v1\/(admin\/)?(tools|mcp-servers)(\/|$)/, markStale: () => (usePreferencesStore().toolsStale = true)},
+    {path: /^\/api\/v1\/((admin\/)?mcp-servers|mcp-connections)(\/|$)/, markStale: () => (useMcpConnectionStore().stale = true)},
     {path: /^\/api\/v1\/admin\/(budgets|teams|users)(\/|$)/, markStale: () => (useBudgetStore().myStatusStale = true)},
     {path: /^\/api\/v1\/admin\/(models|image-models|providers|teams|users|gateway|gateway-models)(\/|$)/, markStale: () => useDeveloperStore().$patch({loaded: false, modelsLoaded: false})},
     {path: /^\/api\/v1\/admin\/(gateway-models|models|providers)(\/|$)/, markStale: () => useGatewayModelsStore().$patch({stale: true, aliasesStale: true})},

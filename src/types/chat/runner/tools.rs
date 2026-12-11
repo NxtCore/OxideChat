@@ -31,7 +31,6 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 	use crate::types::ToolSourceKind;
 
 	let db = &state.db;
-	let mcp_pool = &state.mcp_pool;
 
 	let mut tool: Option<Tool>;
 	let mut function_name: Option<String> = None;
@@ -125,7 +124,7 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 			})
 		}
 		ToolSourceKind::Mcp => {
-			let output = execute_mcp_tool(db, mcp_pool, user_id, &tool, input).await.map_err(|e| format!("{e}"))?;
+			let output = execute_mcp_tool(state, user_id, chat_id, &tool, input).await.map_err(|e| format!("{e}"))?;
 			Ok(crate::types::ToolExecutionResult {
 				tool_id: tool.id,
 				function_id,
@@ -140,16 +139,17 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 /// and calling the remote tool. On transport failure the cached client is evicted
 /// so the next call reconnects.
 async fn execute_mcp_tool(
-	db: &PgPool,
-	mcp_pool: &crate::utils::tools::McpConnectionPool,
+	state: &JobState,
 	user_id: Uuid,
+	chat_id: &Uuid,
 	tool: &Tool,
 	input: serde_json::Value,
 ) -> Result<serde_json::Value, crate::utils::tools::ToolError> {
 	use crate::types::McpSourceConfig;
-	use crate::types::tools::McpServer;
+	use crate::types::tools::{McpAuthError, McpConnection, McpServer};
 	use crate::utils::tools::ToolError;
 
+	let (db, mcp_pool) = (&state.db, &state.mcp_pool);
 	let config: McpSourceConfig = serde_json::from_value(tool.source_config.clone()).map_err(|e| ToolError::McpError(format!("Invalid MCP source config: {e}")))?;
 
 	let server = McpServer::find_owned_or_system(db, &config.mcp_server_id, &user_id)
@@ -160,13 +160,54 @@ async fn execute_mcp_tool(
 	if !server.is_enabled {
 		return Err(ToolError::ExecutionFailed("MCP server is disabled".to_string()));
 	}
-
-	let client = server.get_client(mcp_pool).await?;
-	match client.call_tool(&config.tool_name, input).await {
-		Ok(output) => Ok(output),
-		Err(e) => {
-			mcp_pool.evict(&server.id).await;
-			Err(e)
-		}
+	if !server.uses_oauth() {
+		return call_mcp_tool(mcp_pool, &server, (server.id, None), &config.tool_name, input).await;
 	}
+
+	let connections = McpConnection::for_server(db, &server.id, &user_id, Some(chat_id))
+		.await
+		.map_err(|e| ToolError::McpError(format!("Database error: {e}")))?;
+	let mut input = input;
+	// shortcut: with several accounts our `account` argument shadows a tool argument of the same name; rename ours if a server needs it
+	let account = if connections.len() > 1 {
+		input.as_object_mut().and_then(|args| args.remove("account")).and_then(|v| v.as_str().map(str::to_string))
+	} else {
+		None
+	};
+	let connection = McpConnection::pick(&connections, &server.name, account.as_deref()).map_err(ToolError::ExecutionFailed)?;
+	let reconnect = || {
+		ToolError::ExecutionFailed(format!(
+			"The sign-in of the account \"{}\" on the MCP server \"{}\" expired or was revoked. Ask the user to connect it again in the MCP server settings.",
+			connection.label, server.name
+		))
+	};
+	let token = connection.bearer(db, &server, false).await.map_err(|e| match e {
+		McpAuthError::Database(_) | McpAuthError::Encryption(_) => ToolError::McpError(e.to_string()),
+		_ => reconnect(),
+	})?;
+	match call_mcp_tool(mcp_pool, &server, (connection.id, Some(&token)), &config.tool_name, input.clone()).await {
+		Err(ToolError::McpUnauthorized) => {
+			let token = connection.bearer(db, &server, true).await.map_err(|_| reconnect())?;
+			call_mcp_tool(mcp_pool, &server, (connection.id, Some(&token)), &config.tool_name, input)
+				.await
+				.map_err(|e| if matches!(e, ToolError::McpUnauthorized) { reconnect() } else { e })
+		}
+		other => other,
+	}
+}
+
+/// Calls one tool through the pooled client under `key`, evicting it when the call fails so the next one reconnects.
+async fn call_mcp_tool(
+	mcp_pool: &crate::utils::tools::McpConnectionPool,
+	server: &crate::types::tools::McpServer,
+	(key, bearer): (Uuid, Option<&str>),
+	tool_name: &str,
+	input: serde_json::Value,
+) -> Result<serde_json::Value, crate::utils::tools::ToolError> {
+	let client = server.get_client(mcp_pool, key, bearer).await?;
+	let result = client.call_tool(tool_name, input).await;
+	if result.is_err() {
+		mcp_pool.evict(&key).await;
+	}
+	result
 }

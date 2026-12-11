@@ -9,9 +9,9 @@ use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use crate::utils::tools::mcp::McpToolInfo;
 use axum::{
 	Json,
-	extract::{Path, State},
+	extract::{Path, Query, State},
 	http::StatusCode,
-	response::{IntoResponse, Response},
+	response::{IntoResponse, Redirect, Response},
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -93,5 +93,71 @@ pub async fn discover_server(State(state): State<Arc<JobState>>, user: AuthUser,
 	if server.runs_in_browser() {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
-	server.run_discovery(&state.db, &state.mcp_pool, Some(&user.id)).await
+	server.run_discovery(&state.db, &state.mcp_pool, Some(&user.id), &user.id).await
+}
+
+/// POST /api/v1/mcp-servers/:id/connections
+///
+/// Starts a sign-in to an OAuth server, the user's own or an admin's, and answers with the address to send
+/// the user to. Signing in again under an existing label replaces that connection.
+pub async fn start_connection(
+	State(state): State<Arc<JobState>>,
+	user: AuthUser,
+	Path(id): Path<Uuid>,
+	Json(req): Json<StartMcpConnectionRequest>,
+) -> Result<Response, AppError> {
+	let server = McpServer::find_owned_or_system(&state.db, &id, &user.id).await?.ok_or(ErrorCode::NotFound)?;
+	let authorization_url = server.start_sign_in(&state.db, &user.id, &req.label, req.return_to.as_deref()).await?;
+	json_ok(StartMcpConnectionResponse { authorization_url })
+}
+
+/// GET /api/v1/mcp/oauth/callback
+///
+/// Finishes a sign-in and sends the user back to where they started it, with `mcp_connected` or
+/// `mcp_error` (a `mcp.error.<reason>` key) in the query.
+pub async fn oauth_callback(State(state): State<Arc<JobState>>, user: AuthUser, Query(params): Query<McpOAuthCallbackParams>) -> Response {
+	let pending = match PendingSignIn::take(&state.db, &user.id, params.state.as_deref().unwrap_or_default()).await {
+		Ok(pending) => pending,
+		Err(error) => return back_to("/", "mcp_error", error.reason()),
+	};
+	let return_to = pending.return_to.clone();
+	let Some(code) = params.code.as_deref().filter(|_| params.error.is_none()) else {
+		return back_to(&return_to, "mcp_error", "sign_in_cancelled");
+	};
+	let server_id = pending.server_id;
+	match pending.complete(&state.db, code).await {
+		Ok(connection) => {
+			state.mcp_pool.evict(&connection.id).await;
+			if let Ok(Some(server)) = McpServer::find_scoped(&state.db, &server_id, Some(&user.id)).await {
+				let _ = server.run_discovery(&state.db, &state.mcp_pool, Some(&user.id), &user.id).await;
+			}
+			back_to(&return_to, "mcp_connected", &server_id.to_string())
+		}
+		Err(error) => {
+			tracing::warn!(server_id = %server_id, %error, "MCP sign-in failed");
+			back_to(&return_to, "mcp_error", error.reason())
+		}
+	}
+}
+
+fn back_to(path: &str, key: &str, value: &str) -> Response {
+	let separator = if path.contains('?') { '&' } else { '?' };
+	Redirect::to(&format!("{path}{separator}{key}={value}")).into_response()
+}
+
+/// GET /api/v1/mcp-connections
+pub async fn list_connections(State(state): State<Arc<JobState>>, user: AuthUser) -> Result<Response, AppError> {
+	json_ok(McpConnectionsResponse {
+		servers: McpConnection::servers_for_user(&state.db, &user.id).await?,
+		connections: McpConnection::list_for_user(&state.db, &user.id).await?,
+	})
+}
+
+/// DELETE /api/v1/mcp-connections/:id
+pub async fn delete_connection(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
+	if !McpConnection::delete(&state.db, &id, &user.id).await? {
+		return Err(ErrorCode::NotFound.into());
+	}
+	state.mcp_pool.evict(&id).await;
+	Ok((StatusCode::NO_CONTENT, "").into_response())
 }

@@ -150,8 +150,8 @@ async fn mcp_maintenance_job(state: Arc<super::JobState>) {
 
 		match McpServer::list_system(&state.db).await {
 			Ok(servers) => {
-				for server in servers.into_iter().filter(|s| s.is_enabled) {
-					let status = if server.discover().await.is_ok() { "healthy" } else { "unhealthy" };
+				for server in servers.into_iter().filter(|s| s.is_enabled && !s.uses_oauth()) {
+					let status = if server.discover(None).await.is_ok() { "healthy" } else { "unhealthy" };
 					let _ = McpServer::set_health(&state.db, &server.id, status).await;
 				}
 			}

@@ -87,6 +87,8 @@ pub struct ChatWithMessagesResponse {
 	pub pending_arena_round: Option<crate::types::ArenaRoundResponse>,
 	/// Knowledge bases attached to the chat.
 	pub knowledge_base_ids: Vec<Uuid>,
+	/// The user's MCP accounts this chat may not use.
+	pub excluded_mcp_connection_ids: Vec<Uuid>,
 	/// The subagents this chat started on its active fork; for a subagent chat, those of its main chat.
 	pub subagents: Vec<super::SubagentSummary>,
 	/// The main chat of a subagent chat.

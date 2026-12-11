@@ -20,6 +20,7 @@
 
 				<ShadInput v-model="form.url" :placeholder="store.getTranslation('mcp.url_placeholder')" class="h-9" />
 				<HeaderEditor v-model="form.headers" />
+				<McpOAuthFields v-if="!isLocalMcpUrl(form.url)" v-model="form.oauth" />
 			</div>
 
 			<ShadDialogFooter class="gap-2 pt-2">
@@ -41,6 +42,9 @@
 import {ref, reactive, computed, watch} from 'vue';
 import {Trash2, Loader2} from 'lucide-vue-next';
 import HeaderEditor from '@/components/settings/HeaderEditor.vue';
+import McpOAuthFields from './McpOAuthFields.vue';
+import {oauthFormFrom, withOAuth} from '~/utils/mcp';
+import {isLocalMcpUrl} from '~/utils/localMcp';
 import {useMainStore} from '@/stores';
 import type {McpServer} from '~/types/chat';
 
@@ -56,6 +60,7 @@ const form = reactive({
 	transport: 'http',
 	url: '',
 	headers: '',
+	oauth: oauthFormFrom(null),
 });
 
 const canSave = computed(() => {
@@ -83,6 +88,7 @@ function populateForm(server: McpServer) {
 	form.url = server.connection_config?.url ?? '';
 	const rawHeaders = server.connection_config?.headers;
 	form.headers = rawHeaders && Object.keys(rawHeaders).length > 0 ? JSON.stringify(rawHeaders, null, 2) : '';
+	form.oauth = oauthFormFrom(server.connection_config);
 }
 
 function buildConnectionConfig(): Record<string, any> {
@@ -94,7 +100,8 @@ function buildConnectionConfig(): Record<string, any> {
 			headers = {};
 		}
 	}
-	return {url: form.url.trim(), headers};
+	const config = {url: form.url.trim(), headers};
+	return isLocalMcpUrl(config.url) ? config : withOAuth(config, form.oauth);
 }
 
 async function save() {

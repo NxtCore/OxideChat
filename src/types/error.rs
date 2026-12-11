@@ -5,6 +5,7 @@ use crate::types::gateway_models::GatewayModelError;
 use crate::types::guard::GuardError;
 use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
+use crate::types::tools::McpAuthError;
 use crate::types::{ArenaError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
@@ -55,6 +56,9 @@ pub enum AppError {
 	/// A gateway model could not be saved or found.
 	#[error(transparent)]
 	GatewayModel(#[from] GatewayModelError),
+	/// A sign-in to an MCP server could not be started, finished or used.
+	#[error(transparent)]
+	McpAuth(#[from] McpAuthError),
 }
 
 /// Returns true when the database rejected a statement because of a unique constraint.
@@ -127,6 +131,9 @@ impl AppError {
 			Self::GatewayModel(GatewayModelError::NotFound) => ErrorCode::NotFound,
 			Self::GatewayModel(GatewayModelError::Database(_)) => ErrorCode::InternalError,
 			Self::GatewayModel(_) => ErrorCode::ValidationFailed,
+			Self::McpAuth(McpAuthError::NotFound) => ErrorCode::NotFound,
+			Self::McpAuth(McpAuthError::Database(_) | McpAuthError::Encryption(_)) => ErrorCode::InternalError,
+			Self::McpAuth(_) => ErrorCode::ValidationFailed,
 		}
 	}
 }
@@ -174,6 +181,7 @@ impl AppError {
 			Self::GatewayModel(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			Self::Guard(error) if error.has_reason() => Some(error.reason()),
 			Self::File(error) if code != ErrorCode::InternalError => Some(error.reason()),
+			Self::McpAuth(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			_ => None,
 		}
 	}

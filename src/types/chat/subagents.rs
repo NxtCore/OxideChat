@@ -42,8 +42,8 @@ impl Chat {
 		let mut tx = pool.begin().await?;
 		let chat = sqlx::query_as::<_, Chat>(
 			r#"
-			INSERT INTO chats (user_id, workspace_id, title, parent_chat_id, subagent_status, subagent_agent)
-			VALUES ($1, $2, $3, $4, 'running', $5)
+			INSERT INTO chats (user_id, workspace_id, title, parent_chat_id, subagent_status, subagent_agent, excluded_mcp_connections)
+			VALUES ($1, $2, $3, $4, 'running', $5, COALESCE((SELECT excluded_mcp_connections FROM chats WHERE id = $4), '{}'))
 			RETURNING *
 			"#,
 		)

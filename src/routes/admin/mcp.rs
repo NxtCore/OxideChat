@@ -64,7 +64,7 @@ pub async fn discover_server(State(state): State<Arc<JobState>>, auth: AuthUser,
 	auth.require(&state.db, ADMIN_TOOLS_EDIT).await?;
 
 	let server = McpServer::find_scoped(&state.db, &id, None).await?.ok_or(ErrorCode::NotFound)?;
-	server.run_discovery(&state.db, &state.mcp_pool, None).await
+	server.run_discovery(&state.db, &state.mcp_pool, None, &auth.id).await
 }
 
 /// POST /api/v1/admin/mcp-servers/:id/health-check
@@ -73,7 +73,8 @@ pub async fn health_check(State(state): State<Arc<JobState>>, auth: AuthUser, Pa
 
 	let server = McpServer::find_scoped(&state.db, &id, None).await?.ok_or(ErrorCode::NotFound)?;
 	state.mcp_pool.evict(&server.id).await;
-	let status = if server.discover().await.is_ok() { "healthy" } else { "unhealthy" };
+	let bearer = server.discovery_bearer(&state.db, &auth.id).await?;
+	let status = if server.discover(bearer.as_deref()).await.is_ok() { "healthy" } else { "unhealthy" };
 	let _ = McpServer::set_health(&state.db, &server.id, status).await;
 
 	json_ok(serde_json::json!({ "health_status": status }))

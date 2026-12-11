@@ -15,7 +15,7 @@ impl Tool {
 	/// # Errors
 	///
 	/// Returns an error when the tool's settings or configuration cannot be loaded.
-	pub async fn run_test(&self, state: &JobState, req: &TestToolRequest) -> Result<TestToolResponse, AppError> {
+	pub async fn run_test(&self, state: &JobState, req: &TestToolRequest, user_id: &uuid::Uuid) -> Result<TestToolResponse, AppError> {
 		let tool_settings = Tool::effective_settings_for_user(&state.db, &self.id, None)
 			.await
 			.map_err(|e| internal("failed to load tool settings", e))?;
@@ -35,7 +35,7 @@ impl Tool {
 			}
 			ToolSourceKind::Wasm => self.run_wasm(state, req, &ctx).await?,
 			ToolSourceKind::Http => self.run_http(state, req, &ctx).await?,
-			ToolSourceKind::Mcp => self.run_mcp(state, req).await?,
+			ToolSourceKind::Mcp => self.run_mcp(state, req, user_id).await?,
 		};
 		let execution_ms = start.elapsed().as_millis() as i32;
 
@@ -95,15 +95,20 @@ impl Tool {
 		})
 	}
 
-	async fn run_mcp(&self, state: &JobState, req: &TestToolRequest) -> Result<Result<Value, ToolError>, AppError> {
+	async fn run_mcp(&self, state: &JobState, req: &TestToolRequest, user_id: &uuid::Uuid) -> Result<Result<Value, ToolError>, AppError> {
 		let config: McpSourceConfig = serde_json::from_value(self.source_config.clone()).map_err(|e| internal("invalid MCP tool config", e))?;
 		let server = McpServer::find_scoped(&state.db, &config.mcp_server_id, None).await?.ok_or(ErrorCode::NotFound)?;
+		let bearer = server.discovery_bearer(&state.db, user_id).await?;
+		let key = match bearer {
+			Some(_) => super::McpConnection::for_server(&state.db, &server.id, user_id, None).await?.first().map_or(server.id, |c| c.id),
+			None => server.id,
+		};
 
-		Ok(match server.get_client(&state.mcp_pool).await {
+		Ok(match server.get_client(&state.mcp_pool, key, bearer.as_deref()).await {
 			Ok(client) => match client.call_tool(&config.tool_name, req.input.clone()).await {
 				Ok(output) => Ok(output),
 				Err(e) => {
-					state.mcp_pool.evict(&server.id).await;
+					state.mcp_pool.evict(&key).await;
 					Err(e)
 				}
 			},

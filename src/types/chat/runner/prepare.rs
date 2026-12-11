@@ -18,6 +18,7 @@ use axum::response::{
 };
 use crate::types::rag::{KNOWLEDGE_BUILTIN, KnowledgeBase, ModelAccess, ModelTargets, RoutedModel, add_knowledge_tool, turn_knowledge_bases};
 use crate::types::provider_routing::{narrow, not_allowed_key};
+use crate::types::tools::McpConnection;
 use omniference::types::{ChatRequestIR, ProviderRouting};
 use sqlx::PgPool;
 use std::{collections::HashMap, convert::Infallible, sync::Arc};
@@ -439,6 +440,7 @@ pub(super) async fn prepare_subagent_turn(
 		provider_slug: None,
 		provider_routing_mode: None,
 		knowledge_base_ids: None,
+		excluded_mcp_connection_ids: None,
 	};
 	let mut turn = prepare_single(state, user, child, &req, (&model, preset)).await?;
 	turn.role = TurnRole::Background;
@@ -467,12 +469,12 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		model_key: Some(req.model_key.clone()),
 		provider_slug: req.provider_slug.as_ref().map(|slug| slug.trim().to_string()).filter(|slug| !slug.is_empty()),
 		provider_routing_mode: Some(req.provider_routing_mode.clone().unwrap_or_else(|| "prefer".to_string())),
-		enabled_tools: match &preset {
-			Some(preset) if preset.tools_locked => preset.tool_ids.iter().map(Uuid::to_string).collect(),
-			_ => req.tools_enabled.clone().unwrap_or_default(),
-		},
+		enabled_tools: requested_tools(req, preset.as_ref()),
 	};
 
+	McpConnection::exclude_for_chat(db, &user.id, &chat_id, req.excluded_mcp_connection_ids.as_deref())
+		.await
+		.map_err(internal("Failed to save the chat's MCP accounts"))?;
 	let user_message = store_user_message(db, &chat_id, Some(&model.id), req, &request_settings).await?;
 	let (assistant_parent_id, assistant_fork_index, messages) = select_fork(db, &chat_id, req, user_message.as_ref()).await?;
 
@@ -517,6 +519,14 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		agents: None,
 		role: TurnRole::Main,
 	})
+}
+
+/// The tools the turn asked for: a locking preset's, else the request's.
+fn requested_tools(req: &StreamRequest, preset: Option<&Preset>) -> Vec<String> {
+	match preset {
+		Some(preset) if preset.tools_locked => preset.tool_ids.iter().map(Uuid::to_string).collect(),
+		_ => req.tools_enabled.clone().unwrap_or_default(),
+	}
 }
 
 /// Offers the knowledge tool for `knowledge` while its tool row is on and the model calls tools; otherwise no base is searched.

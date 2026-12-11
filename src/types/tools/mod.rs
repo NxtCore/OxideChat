@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+mod mcp_connection;
 mod mcp_scope;
 mod mcp_server;
 mod tool;
@@ -14,7 +15,9 @@ mod wasm_blob;
 mod requests;
 mod responses;
 
+pub use mcp_connection::*;
 pub use mcp_scope::McpScope;
+pub use mcp_server::SECRET_MAPS;
 pub use requests::*;
 pub use responses::*;
 

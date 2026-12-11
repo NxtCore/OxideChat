@@ -202,6 +202,9 @@ pub struct StreamRequest {
 	/// Knowledge bases to attach to the chat from this turn on; `None` keeps the chat's current ones.
 	#[serde(default)]
 	pub knowledge_base_ids: Option<Vec<Uuid>>,
+	/// The user's MCP accounts this chat may not use from this turn on; `None` keeps the chat's current choice.
+	#[serde(default)]
+	pub excluded_mcp_connection_ids: Option<Vec<Uuid>>,
 }
 
 const MAX_CUSTOM_SAMPLING_FIELDS: usize = 32;

@@ -146,6 +146,8 @@ export interface ChatWithMessages {
 	messages: ChatMessage[];
 	pending_arena_round: ArenaRoundResponse | null;
 	knowledge_base_ids?: string[];
+	/** The user's MCP accounts this chat may not use. */
+	excluded_mcp_connection_ids?: string[];
 	/** The subagents of the chat's active fork; for a subagent chat, those of its main chat. */
 	subagents: SubagentSummary[];
 	/** The main chat of a subagent chat. */

@@ -1,3 +1,7 @@
+import type {McpConnectionsResponse} from '~/types/generated/McpConnectionsResponse';
+import type {StartMcpConnectionRequest} from '~/types/generated/StartMcpConnectionRequest';
+import type {StartMcpConnectionResponse} from '~/types/generated/StartMcpConnectionResponse';
+
 const mcpUrl = (admin: boolean, id = '', part = '') => `/api/v1/${admin ? 'admin/' : ''}mcp-servers${id ? '/' + id : ''}${part}`;
 
 export const mcpServers = (admin: boolean) => useNuxtApp().$customFetch(mcpUrl(admin));
@@ -15,3 +19,10 @@ export const checkMcpHealth = (id: string) => useNuxtApp().$customFetch(mcpUrl(t
 
 export const syncMcpTools =(admin: boolean, id: string, tools: unknown) =>
 	useNuxtApp().$customFetch(mcpUrl(admin, id, '/sync-tools'), {method: 'POST', body: {tools}});
+
+export const mcpConnections = (): Promise<McpConnectionsResponse> => useNuxtApp().$customFetch('/api/v1/mcp-connections');
+
+export const startMcpConnection = (serverId: string, body: StartMcpConnectionRequest): Promise<StartMcpConnectionResponse> =>
+	useNuxtApp().$customFetch(`/api/v1/mcp-servers/${serverId}/connections`, {method: 'POST', body});
+
+export const deleteMcpConnection = (id: string) => useNuxtApp().$customFetch(`/api/v1/mcp-connections/${id}`, {method: 'DELETE'});

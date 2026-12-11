@@ -65,6 +65,19 @@
 					<span v-if="!knowledgeAllowed(base)" class="shrink-0 text-xs text-muted-foreground">{{ store.getTranslation('chat.composer.knowledge_not_allowed') }}</span>
 				</label>
 			</div>
+			<div v-if="mcpStore.connections.length > 0" role="group" :aria-label="store.getTranslation('chat.composer.mcp_accounts')" class="space-y-0.5 px-1 pt-1" data-testid="composer-mcp-accounts">
+				<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.composer.mcp_accounts') }}</span>
+				<label
+					v-for="connection in mcpStore.connections"
+					:key="connection.id"
+					class="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm text-foreground hover:bg-muted/50"
+					:title="connection.account ?? ''"
+					:data-testid="`composer-mcp-account-${connection.label}`"
+				>
+					<ShadCheckbox :model-value="!mcpStore.excluded.includes(connection.id)" @update:model-value="mcpStore.toggle(connection.id)" />
+					<span class="min-w-0 flex-1 truncate">{{ connection.server_name }} · {{ connection.label }}</span>
+				</label>
+			</div>
 		</ShadPopoverContent>
 	</ShadPopover>
 </template>
@@ -76,6 +89,7 @@ import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {useKnowledgeStore} from '~/stores/knowledgeStore';
+import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 import {AGENTS_TOOL_NAME, KNOWLEDGE_TOOL_NAME} from '~/composables/useBuiltinToolTemplates';
 import type {KnowledgeBaseResponse} from '~/types/generated/KnowledgeBaseResponse';
@@ -90,6 +104,7 @@ const store = useMainStore();
 const chatStore = useChatStore();
 const modelStore = useModelStore();
 const knowledgeStore = useKnowledgeStore();
+const mcpStore = useMcpConnectionStore();
 const preferencesStore = usePreferencesStore();
 const open = ref(false);
 const knowledgeEnabled = computed(() => Boolean(store.base?.rag?.enabled));
@@ -155,6 +170,8 @@ const chips = computed(() => {
 	const attached = knowledgeStore.usable.filter(base => knowledgeStore.selected.includes(base.id) && knowledgeAllowed(base)).length;
 	if (subagentModelVisible.value && subagentModelName.value) list.push({key: 'subagent-model', label: store.getTranslation('subagents.model.chip', {model: subagentModelName.value})});
 	if (knowledgeVisible.value && attached > 0) list.push({key: 'knowledge', label: store.getTranslation('chat.composer.knowledge_chip', {count: attached})});
+	const off = mcpStore.excluded.length;
+	if (off > 0) list.push({key: 'mcp-accounts', label: store.getTranslation('chat.composer.mcp_accounts_chip', {count: off})});
 	return list;
 });
 
@@ -172,6 +189,10 @@ watch(
 	},
 	{immediate: true},
 );
+
+watch(open, isOpen => {
+	if (isOpen) mcpStore.ensure();
+});
 
 watch(
 	() => modelStore.providerSelectorVisible,

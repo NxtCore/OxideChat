@@ -1,8 +1,8 @@
-use super::{McpDiscoveryResponse, McpHttpConfig, McpServer, McpServerResponse, McpSourceConfig, Tool};
+use super::{McpAuthError, McpConnection, McpDiscoveryResponse, McpHttpConfig, McpServer, McpServerResponse, McpSourceConfig, Tool};
 use crate::types::AppError;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use crate::utils::encryption::{decrypt_object_values, encrypt_object_values};
-use crate::utils::tools::mcp::{McpToolInfo, McpUrlPolicy, is_browser_mcp_url};
+use crate::utils::tools::mcp::{McpToolInfo, is_browser_mcp_url};
 use crate::utils::tools::{McpClient, McpConnectionPool, ToolError};
 use serde_json::Value;
 use axum::{http::StatusCode, response::Response};
@@ -10,9 +10,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The objects of a server's `connection_config` whose values are secrets.
+pub const SECRET_MAPS: [&str; 3] = ["headers", "env", "oauth_secrets"];
+
 fn protect_connection_config(config: &Value, existing: Option<&Value>) -> Result<Value, crate::utils::encryption::EncryptionError> {
 	let mut protected = config.clone();
-	for key in ["headers", "env"] {
+	for key in SECRET_MAPS {
 		if let Some(values) = config.get(key) {
 			let previous = existing.and_then(|config| config.get(key));
 			protected[key] = encrypt_object_values(values, previous)?;
@@ -23,7 +26,7 @@ fn protect_connection_config(config: &Value, existing: Option<&Value>) -> Result
 
 fn reveal_connection_config(config: &Value) -> Result<Value, crate::utils::encryption::EncryptionError> {
 	let mut revealed = config.clone();
-	for key in ["headers", "env"] {
+	for key in SECRET_MAPS {
 		if let Some(values) = config.get(key) {
 			revealed[key] = decrypt_object_values(values)?;
 		}
@@ -60,6 +63,23 @@ impl McpServer {
 			ORDER BY name
 			"#,
 		)
+		.fetch_all(pool)
+		.await?;
+		servers.into_iter().map(reveal_mcp_server).collect()
+	}
+
+	/// The installation's servers and the user's own, by name.
+	pub async fn list_usable_by(pool: &sqlx::PgPool, user_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {
+		let servers = sqlx::query_as::<_, McpServer>(
+			r#"
+			SELECT id, owner_id, name, transport, connection_config, is_enabled,
+			       last_health_check, health_status, created_at, updated_at
+			FROM mcp_servers
+			WHERE owner_id IS NULL OR owner_id = $1
+			ORDER BY name
+			"#,
+		)
+		.bind(user_id)
 		.fetch_all(pool)
 		.await?;
 		servers.into_iter().map(reveal_mcp_server).collect()
@@ -171,6 +191,7 @@ impl McpServer {
 			    transport = COALESCE($4, transport),
 			    connection_config = COALESCE($5, connection_config),
 			    is_enabled = COALESCE($6, is_enabled),
+			    oauth_client = CASE WHEN $5::jsonb IS NOT NULL AND $5::jsonb->>'url' IS DISTINCT FROM connection_config->>'url' THEN NULL ELSE oauth_client END,
 			    updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NOT DISTINCT FROM $2
 			RETURNING id, owner_id, name, transport, connection_config, is_enabled, last_health_check, health_status, created_at, updated_at
@@ -221,36 +242,35 @@ impl McpServer {
 		self.owner_id.is_some() && self.connection_config.get("url").and_then(Value::as_str).is_some_and(is_browser_mcp_url)
 	}
 
-	/// Open a fresh, initialized MCP client based on this server's transport.
-	pub async fn connect(&self) -> Result<McpClient, ToolError> {
+	/// Open a fresh, initialized MCP client that sends `bearer` as its access token when given.
+	pub async fn connect_with(&self, bearer: Option<&str>) -> Result<McpClient, ToolError> {
 		match self.transport.to_lowercase().as_str() {
 			"http" | "streamable-http" | "streamable_http" => {
-				let config: McpHttpConfig =
+				let mut config: McpHttpConfig =
 					serde_json::from_value(self.connection_config.clone()).map_err(|e| ToolError::McpError(format!("Invalid HTTP config: {e}")))?;
-				let url_policy = if self.owner_id.is_some() {
-					McpUrlPolicy::PublicOnly
-				} else {
-					McpUrlPolicy::TrustedAdmin
-				};
-				McpClient::new_http(config.url, config.headers, url_policy).await
+				if let Some(token) = bearer {
+					config.headers.retain(|name, _| !name.eq_ignore_ascii_case("authorization"));
+					config.headers.insert("Authorization".to_string(), format!("Bearer {token}"));
+				}
+				McpClient::new_http(config.url, config.headers, self.url_policy()).await
 			}
 			other => Err(ToolError::McpError(format!("Unsupported MCP transport: {other}"))),
 		}
 	}
 
-	/// Obtain a shared client for this server from the pool, connecting on miss.
-	pub async fn get_client(&self, mcp_pool: &McpConnectionPool) -> Result<Arc<McpClient>, ToolError> {
-		if let Some(client) = mcp_pool.get(&self.id).await {
+	/// Obtain a shared client from the pool under `key` (the server, or the connection for OAuth servers), connecting on miss.
+	pub async fn get_client(&self, mcp_pool: &McpConnectionPool, key: Uuid, bearer: Option<&str>) -> Result<Arc<McpClient>, ToolError> {
+		if let Some(client) = mcp_pool.get(&key).await {
 			return Ok(client);
 		}
-		let client = Arc::new(self.connect().await?);
-		mcp_pool.insert(self.id, Arc::clone(&client)).await;
+		let client = Arc::new(self.connect_with(bearer).await?);
+		mcp_pool.insert(key, Arc::clone(&client)).await;
 		Ok(client)
 	}
 
 	/// Connect and list the tools this server exposes.
-	pub async fn discover(&self) -> Result<Vec<McpToolInfo>, ToolError> {
-		let client = self.connect().await?;
+	pub async fn discover(&self, bearer: Option<&str>) -> Result<Vec<McpToolInfo>, ToolError> {
+		let client = self.connect_with(bearer).await?;
 		let tools = client.list_tools().await;
 		let _ = client.close().await;
 		tools
@@ -258,9 +278,12 @@ impl McpServer {
 
 	/// Discover this server's tools, store them for `owner_id` and answer with the
 	/// discovery result, or with a 502 body when the server cannot be reached.
-	pub async fn run_discovery(&self, pool: &sqlx::PgPool, mcp_pool: &McpConnectionPool, owner_id: Option<&Uuid>) -> Result<Response, AppError> {
+	///
+	/// An OAuth server is asked with the first account `user_id` connected to it.
+	pub async fn run_discovery(&self, pool: &sqlx::PgPool, mcp_pool: &McpConnectionPool, owner_id: Option<&Uuid>, user_id: &Uuid) -> Result<Response, AppError> {
 		mcp_pool.evict(&self.id).await;
-		let discovered = match self.discover().await {
+		let bearer = self.discovery_bearer(pool, user_id).await?;
+		let discovered = match self.discover(bearer.as_deref()).await {
 			Ok(tools) => tools,
 			Err(e) => {
 				tracing::warn!(server_id = %self.id, error = %e, "MCP discovery failed");
@@ -277,6 +300,20 @@ impl McpServer {
 		self.sync_tools(pool, owner_id, &discovered).await?;
 		let _ = Self::set_health(pool, &self.id, "healthy").await;
 		Ok(ResponseBuilder::new(ResponseBody::Json(McpDiscoveryResponse::new(self.name.clone(), discovered))).build())
+	}
+
+	/// The access token of the first account `user_id` connected to this server, for OAuth servers.
+	///
+	/// # Errors
+	///
+	/// Returns `NotConnected` when the user has connected none, or why the token cannot be used.
+	pub async fn discovery_bearer(&self, pool: &sqlx::PgPool, user_id: &Uuid) -> Result<Option<String>, McpAuthError> {
+		if !self.uses_oauth() {
+			return Ok(None);
+		}
+		let connections = McpConnection::for_server(pool, &self.id, user_id, None).await?;
+		let connection = connections.first().ok_or(McpAuthError::NotConnected)?;
+		Ok(Some(connection.bearer(pool, self, false).await?))
 	}
 
 	/// Replace the generated `Tool` records for this server with the freshly
