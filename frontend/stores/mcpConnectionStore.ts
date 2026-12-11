@@ -13,8 +13,8 @@ export const useMcpConnectionStore = defineStore('mcpConnections', {
 	}),
 
 	actions: {
-		async ensure() {
-			if (this.loaded && !this.stale) return;
+		async ensure(refreshStatus = false) {
+			if (this.loaded && !this.stale && !(refreshStatus && this.connections.length)) return;
 			await inflight('mcp-connections', async () => {
 				try {
 					const result = await mcpConnections();

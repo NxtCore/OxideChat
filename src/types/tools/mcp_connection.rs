@@ -37,6 +37,8 @@ pub enum McpAuthError {
 	RegistrationUnavailable,
 	#[error("invalid label")]
 	InvalidLabel,
+	#[error("account label already in use")]
+	LabelTaken,
 	#[error("BASE_URL is not set")]
 	MissingBaseUrl,
 	#[error("the authorization server refused the sign-in")]
@@ -61,6 +63,7 @@ impl McpAuthError {
 			Self::Expired => "expired",
 			Self::Unsupported => "oauth_unsupported",
 			Self::RegistrationUnavailable => "registration_unavailable",
+			Self::LabelTaken => "label_taken",
 			Self::InvalidLabel => "invalid_label",
 			Self::MissingBaseUrl => "base_url_missing",
 			Self::Rejected => "sign_in_rejected",
@@ -94,6 +97,7 @@ pub struct McpConnectionResponse {
 	pub account: Option<String>,
 	pub expires_at: Option<DateTime<Utc>>,
 	pub can_refresh: bool,
+	pub needs_reconnect: bool,
 	pub created_at: DateTime<Utc>,
 }
 
@@ -359,7 +363,7 @@ impl PendingSignIn {
 			r"INSERT INTO mcp_connections (server_id, user_id, label, account, access_token, refresh_token, expires_at, token_endpoint, resource)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (server_id, user_id, label) DO UPDATE
-			SET account = EXCLUDED.account, access_token = EXCLUDED.access_token, refresh_token = EXCLUDED.refresh_token,
+			SET needs_reconnect = FALSE, account = EXCLUDED.account, access_token = EXCLUDED.access_token, refresh_token = EXCLUDED.refresh_token,
 			    expires_at = EXCLUDED.expires_at, token_endpoint = EXCLUDED.token_endpoint, resource = EXCLUDED.resource, updated_at = NOW()
 			RETURNING {COLUMNS}"
 		)))
@@ -391,7 +395,8 @@ impl McpConnection {
 	pub async fn list_for_user(pool: &PgPool, user_id: &Uuid) -> Result<Vec<McpConnectionResponse>, sqlx::Error> {
 		sqlx::query_as::<_, McpConnectionResponse>(
 			r"SELECT c.id, c.server_id, s.name AS server_name, c.label, c.account, c.expires_at,
-			         c.refresh_token IS NOT NULL AS can_refresh, c.created_at
+			         c.refresh_token IS NOT NULL AS can_refresh, c.created_at,
+			         c.needs_reconnect OR (c.refresh_token IS NULL AND c.expires_at IS NOT NULL AND c.expires_at <= NOW()) AS needs_reconnect
 			FROM mcp_connections c
 			JOIN mcp_servers s ON s.id = c.server_id
 			WHERE c.user_id = $1 AND (s.owner_id IS NULL OR s.owner_id = $1)
@@ -418,6 +423,32 @@ impl McpConnection {
 				shared: server.owner_id.is_none(),
 			})
 			.collect())
+	}
+
+	pub async fn rename(pool: &PgPool, id: &Uuid, user_id: &Uuid, label: &str) -> Result<(), McpAuthError> {
+		let result = sqlx::query("UPDATE mcp_connections SET label = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2")
+			.bind(id)
+			.bind(user_id)
+			.bind(checked_label(label)?)
+			.execute(pool)
+			.await
+			.map_err(|e| if crate::types::is_unique_violation(&e) { McpAuthError::LabelTaken } else { e.into() })?;
+		if result.rows_affected() == 0 {
+			return Err(McpAuthError::NotFound);
+		}
+		Ok(())
+	}
+
+	pub async fn mark_rejected(&self, pool: &PgPool, rejected: &str) -> Result<(), McpAuthError> {
+		let current: Option<String> = sqlx::query_scalar("SELECT access_token FROM mcp_connections WHERE id = $1").bind(self.id).fetch_optional(pool).await?;
+		if let Some(current) = current && decrypt_api_key(&current)? == rejected {
+			sqlx::query("UPDATE mcp_connections SET needs_reconnect = TRUE WHERE id = $1 AND access_token = $2")
+				.bind(self.id)
+				.bind(current)
+				.execute(pool)
+				.await?;
+		}
+		Ok(())
 	}
 
 	/// Removes one of the user's connections.
@@ -512,7 +543,7 @@ impl McpConnection {
 			[only] => Ok(only),
 			several => {
 				let account = account.map(str::trim).unwrap_or_default();
-				several.iter().find(|c| c.label.eq_ignore_ascii_case(account)).ok_or_else(|| {
+				several.iter().find(|c| c.label == account).or_else(|| several.iter().find(|c| c.label.eq_ignore_ascii_case(account))).ok_or_else(|| {
 					let labels: Vec<&str> = several.iter().map(|c| c.label.as_str()).collect();
 					format!("Pass \"account\" as one of: {}.", labels.join(", "))
 				})
@@ -532,7 +563,8 @@ impl McpConnection {
 		if !same_origin(&self.resource, server.url()) {
 			return Err(McpAuthError::NotConnected);
 		}
-		let fresh = self.expires_at.is_none_or(|at| at > Utc::now() + Duration::seconds(60));
+		let margin = if self.refresh_token.is_some() { Duration::seconds(60) } else { Duration::zero() };
+		let fresh = self.expires_at.is_none_or(|at| at > Utc::now() + margin);
 		if fresh && !force {
 			return Ok(decrypt_api_key(&self.access_token)?);
 		}
@@ -546,17 +578,25 @@ impl McpConnection {
 		if current.access_token != self.access_token {
 			return Ok(decrypt_api_key(&current.access_token)?);
 		}
-		let refresh_token = current.refresh_token.as_deref().map(decrypt_api_key).transpose()?.ok_or(McpAuthError::Expired)?;
-		let client = server.oauth_client(pool, None, &redirect_uri()?).await.map_err(|_| McpAuthError::Expired)?;
-		let grant = [("grant_type", "refresh_token"), ("refresh_token", refresh_token.as_str()), ("resource", current.resource.as_str())];
-		let tokens = mcp_oauth::request_tokens(&current.token_endpoint, &client, &grant, server.url_policy())
-			.await
-			.map_err(|_| McpAuthError::Expired)?;
+		let refresh = if let Some(token) = current.refresh_token.as_deref() {
+			let refresh_token = decrypt_api_key(token)?;
+			let client = server.oauth_client(pool, None, &redirect_uri()?).await?;
+			let grant = [("grant_type", "refresh_token"), ("refresh_token", refresh_token.as_str()), ("resource", current.resource.as_str())];
+			mcp_oauth::request_tokens(&current.token_endpoint, &client, &grant, server.url_policy()).await
+		} else {
+			Err(McpAuthError::Expired)
+		};
+		if matches!(refresh, Err(McpAuthError::Expired)) {
+			sqlx::query("UPDATE mcp_connections SET needs_reconnect = TRUE WHERE id = $1").bind(self.id).execute(&mut *tx).await?;
+			tx.commit().await?;
+			return Err(McpAuthError::Expired);
+		}
+		let tokens = refresh?;
 		let next_refresh = match tokens.refresh_token.as_deref() {
 			Some(token) => Some(encrypt_api_key(token)?),
 			None => current.refresh_token,
 		};
-		sqlx::query("UPDATE mcp_connections SET access_token = $2, refresh_token = $3, expires_at = $4, updated_at = NOW() WHERE id = $1")
+		sqlx::query("UPDATE mcp_connections SET needs_reconnect = FALSE, access_token = $2, refresh_token = $3, expires_at = $4, updated_at = NOW() WHERE id = $1")
 			.bind(self.id)
 			.bind(encrypt_api_key(&tokens.access_token)?)
 			.bind(next_refresh)

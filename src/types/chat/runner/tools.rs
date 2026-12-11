@@ -181,16 +181,21 @@ async fn execute_mcp_tool(
 			connection.label, server.name
 		))
 	};
-	let token = connection.bearer(db, &server, false).await.map_err(|e| match e {
-		McpAuthError::Database(_) | McpAuthError::Encryption(_) => ToolError::McpError(e.to_string()),
-		_ => reconnect(),
-	})?;
+	let auth_error = |e: McpAuthError| match e {
+		McpAuthError::Expired | McpAuthError::NotConnected => reconnect(),
+		_ => ToolError::McpError(e.to_string()),
+	};
+	let token = connection.bearer(db, &server, false).await.map_err(auth_error)?;
 	match call_mcp_tool(mcp_pool, &server, (connection.id, Some(&token)), &config.tool_name, input.clone()).await {
 		Err(ToolError::McpUnauthorized) => {
-			let token = connection.bearer(db, &server, true).await.map_err(|_| reconnect())?;
-			call_mcp_tool(mcp_pool, &server, (connection.id, Some(&token)), &config.tool_name, input)
-				.await
-				.map_err(|e| if matches!(e, ToolError::McpUnauthorized) { reconnect() } else { e })
+			let token = connection.bearer(db, &server, true).await.map_err(auth_error)?;
+			match call_mcp_tool(mcp_pool, &server, (connection.id, Some(&token)), &config.tool_name, input).await {
+				Err(ToolError::McpUnauthorized) => {
+					connection.mark_rejected(db, &token).await.map_err(auth_error)?;
+					Err(reconnect())
+				}
+				other => other,
+			}
 		}
 		other => other,
 	}

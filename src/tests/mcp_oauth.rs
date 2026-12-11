@@ -120,6 +120,7 @@ mod flow {
 	struct Stub {
 		base: String,
 		refreshes: AtomicUsize,
+		revoke: std::sync::atomic::AtomicBool,
 		registrations: AtomicUsize,
 		challenge: arc_swap::ArcSwapOption<String>,
 	}
@@ -157,6 +158,9 @@ mod flow {
 				json!({"access_token": "at-1", "refresh_token": "rt-1", "expires_in": 3600, "id_token": id_token, "token_type": "Bearer"})
 			}
 			Some("refresh_token") if form.get("refresh_token").map(String::as_str) == Some("rt-1") => {
+				if stub.revoke.load(Ordering::Relaxed) {
+					return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
+				}
 				stub.refreshes.fetch_add(1, Ordering::Relaxed);
 				json!({"access_token": "at-2", "expires_in": 3600, "token_type": "Bearer"})
 			}
@@ -257,6 +261,25 @@ mod flow {
 		let bearer = server.discovery_bearer(&pool, &user).await?;
 		let tools = server.discover(bearer.as_deref()).await?;
 		assert_eq!(tools.len(), 1);
+
+		assert!(matches!(McpConnection::rename(&pool, &private.id, &other, "Home").await, Err(McpAuthError::NotFound)));
+		assert!(matches!(McpConnection::rename(&pool, &private.id, &user, "Work").await, Err(McpAuthError::LabelTaken)));
+		assert!(matches!(McpConnection::rename(&pool, &private.id, &user, " ").await, Err(McpAuthError::InvalidLabel)));
+		McpConnection::rename(&pool, &private.id, &user, " Home ").await?;
+		assert_eq!(McpConnection::excluded_for_chat(&pool, &chat).await?, vec![private.id]);
+		let listed = McpConnection::list_for_user(&pool, &user).await?;
+		assert!(listed.iter().any(|c| c.id == private.id && c.label == "Home" && !c.needs_reconnect));
+		stub.revoke.store(true, Ordering::Relaxed);
+		assert!(matches!(private.bearer(&pool, &server, true).await, Err(McpAuthError::Expired)));
+		let listed = McpConnection::list_for_user(&pool, &user).await?;
+		assert!(listed.iter().any(|c| c.id == private.id && c.needs_reconnect));
+		assert_eq!(sign_in(&pool, &stub, &server, &user, "Home").await?.id, private.id);
+		work.mark_rejected(&pool, "at-1").await?;
+		assert!(McpConnection::list_for_user(&pool, &user).await?.iter().all(|c| !c.needs_reconnect));
+		work.mark_rejected(&pool, "at-2").await?;
+		assert!(McpConnection::list_for_user(&pool, &user).await?.iter().any(|c| c.id == work.id && c.needs_reconnect));
+		sqlx::query("UPDATE mcp_connections SET refresh_token = NULL, expires_at = NOW() WHERE id = $1").bind(private.id).execute(&pool).await?;
+		assert!(McpConnection::list_for_user(&pool, &user).await?.iter().all(|c| c.needs_reconnect));
 
 		assert!(!McpConnection::delete(&pool, &private.id, &other).await?);
 		assert!(McpConnection::delete(&pool, &private.id, &user).await?);

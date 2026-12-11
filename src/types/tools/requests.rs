@@ -96,6 +96,12 @@ pub struct StartMcpConnectionRequest {
 	pub return_to: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RenameMcpConnectionRequest {
+	pub label: String,
+}
+
 /// What the authorization server sends back to the callback.
 #[derive(Debug, Deserialize)]
 pub struct McpOAuthCallbackParams {

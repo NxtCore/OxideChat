@@ -3,4 +3,4 @@
 /**
  * A connection as the owner sees it, without tokens.
  */
-export type McpConnectionResponse = { id: string, server_id: string, server_name: string, label: string, account: string | null, expires_at: string | null, can_refresh: boolean, created_at: string, };
+export type McpConnectionResponse = { id: string, server_id: string, server_name: string, label: string, account: string | null, expires_at: string | null, can_refresh: boolean, needs_reconnect: boolean, created_at: string, };

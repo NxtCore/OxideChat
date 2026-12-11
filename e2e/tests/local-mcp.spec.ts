@@ -14,6 +14,9 @@ test.describe('local MCP servers', () => {
 		await page.getByTestId('tool-selector').click();
 		await page.getByRole('button', {name: t('mcp.tool_selector.manage')}).click();
 		try {
+			await expect(page.getByTestId('mcp-servers-tab').or(page.getByTestId('mcp-add-server')).first()).toBeVisible();
+			if (await page.getByTestId('mcp-servers-tab').isVisible()) await page.getByTestId('mcp-servers-tab').click();
+			await page.getByTestId('mcp-add-server').click();
 			await page.getByPlaceholder(t('mcp.name_placeholder')).fill(name);
 			await page.getByPlaceholder(t('mcp.url_placeholder')).fill(`${MOCK_LLM_URL}/local-mcp`);
 			await page.getByRole('button', {name: t('mcp.save')}).click();

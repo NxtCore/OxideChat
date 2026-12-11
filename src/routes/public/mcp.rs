@@ -153,6 +153,16 @@ pub async fn list_connections(State(state): State<Arc<JobState>>, user: AuthUser
 	})
 }
 
+pub async fn rename_connection(
+	State(state): State<Arc<JobState>>,
+	user: AuthUser,
+	Path(id): Path<Uuid>,
+	Json(req): Json<RenameMcpConnectionRequest>,
+) -> Result<Response, AppError> {
+	McpConnection::rename(&state.db, &id, &user.id, &req.label).await?;
+	Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 /// DELETE /api/v1/mcp-connections/:id
 pub async fn delete_connection(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	if !McpConnection::delete(&state.db, &id, &user.id).await? {

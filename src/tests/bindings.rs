@@ -76,6 +76,7 @@ mod tests {
 			McpConnectionResponse,
 			McpConnectionsResponse,
 			McpOAuthServerSummary,
+			RenameMcpConnectionRequest,
 			StartMcpConnectionRequest,
 			StartMcpConnectionResponse,
 			ModelListAdmin,

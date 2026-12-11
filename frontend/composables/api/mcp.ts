@@ -1,4 +1,5 @@
 import type {McpConnectionsResponse} from '~/types/generated/McpConnectionsResponse';
+import type {RenameMcpConnectionRequest} from '~/types/generated/RenameMcpConnectionRequest';
 import type {StartMcpConnectionRequest} from '~/types/generated/StartMcpConnectionRequest';
 import type {StartMcpConnectionResponse} from '~/types/generated/StartMcpConnectionResponse';
 
@@ -24,5 +25,8 @@ export const mcpConnections = (): Promise<McpConnectionsResponse> => useNuxtApp(
 
 export const startMcpConnection = (serverId: string, body: StartMcpConnectionRequest): Promise<StartMcpConnectionResponse> =>
 	useNuxtApp().$customFetch(`/api/v1/mcp-servers/${serverId}/connections`, {method: 'POST', body});
+
+export const renameMcpConnection = (id: string, body: RenameMcpConnectionRequest) =>
+	useNuxtApp().$customFetch(`/api/v1/mcp-connections/${id}`, {method: 'PATCH', body});
 
 export const deleteMcpConnection = (id: string) => useNuxtApp().$customFetch(`/api/v1/mcp-connections/${id}`, {method: 'DELETE'});

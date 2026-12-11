@@ -1,6 +1,6 @@
 <template>
 	<ShadDialog :open="open" @update:open="$emit('update:open', $event)">
-		<ShadDialogContent class="sm:max-w-[480px]">
+		<ShadDialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-[480px]">
 			<ShadDialogHeader>
 				<ShadDialogTitle>{{ store.getTranslation('mcp.edit') }}</ShadDialogTitle>
 				<ShadDialogDescription>{{ server?.name }}</ShadDialogDescription>

@@ -274,6 +274,13 @@ pub async fn request_tokens(token_endpoint: &str, client: &ClientCredentials, gr
 		.send()
 		.await
 		.map_err(|_| McpAuthError::Rejected)?;
+	if response.status() == reqwest::StatusCode::BAD_REQUEST && grant.contains(&("grant_type", "refresh_token")) {
+		let body = crate::utils::outbound::read_limited(response, MAX_METADATA_BYTES).await.map_err(|_| McpAuthError::Rejected)?;
+		if serde_json::from_slice::<Value>(&body).is_ok_and(|error| error["error"] == "invalid_grant") {
+			return Err(McpAuthError::Expired);
+		}
+		return Err(McpAuthError::Rejected);
+	}
 	read_json(response).await.ok_or(McpAuthError::Rejected)
 }
 

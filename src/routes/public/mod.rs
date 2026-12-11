@@ -105,7 +105,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/mcp-servers/{id}/connections", post(mcp::start_connection))
 		.route("/api/v1/mcp/oauth/callback", get(mcp::oauth_callback))
 		.route("/api/v1/mcp-connections", get(mcp::list_connections))
-		.route("/api/v1/mcp-connections/{id}", delete(mcp::delete_connection))
+		.route("/api/v1/mcp-connections/{id}", patch(mcp::rename_connection).delete(mcp::delete_connection))
 		// Developer Gateway Keys
 		.route("/api/v1/developer/teams", get(developer::list_teams))
 		.route("/api/v1/developer/models", get(developer::list_models))
