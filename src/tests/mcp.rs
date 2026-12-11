@@ -242,11 +242,14 @@ mod tests {
 		expected.sort();
 		assert_eq!(server_side, expected);
 
-		// Disabling an MCP server excludes its tools from find_enabled_for_user.
+		// Disabling an MCP server excludes its tools from chat resolution (find_runnable_for_user),
+		// while find_enabled_for_user keeps them so presets referencing the tool can still be saved.
 		McpServer::update_scoped(&pool, &local.id, Some(&user), None, None, None, Some(false)).await.unwrap();
+		let runnable = Tool::find_runnable_for_user(&pool, &[local_tool, remote_tool], &user).await.unwrap();
+		assert_eq!(runnable.len(), 1);
+		assert_eq!(runnable[0].id, remote_tool);
 		let enabled = Tool::find_enabled_for_user(&pool, &[local_tool, remote_tool], &user).await.unwrap();
-		assert_eq!(enabled.len(), 1);
-		assert_eq!(enabled[0].id, remote_tool);
+		assert_eq!(enabled.len(), 2);
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
