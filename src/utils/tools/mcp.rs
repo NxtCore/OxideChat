@@ -266,6 +266,30 @@ impl StreamableHttpTransport {
 			session_id: ArcSwapOption::empty(),
 		})
 	}
+
+	fn request(&self, method: reqwest::Method) -> reqwest::RequestBuilder {
+		let mut req = self.client.request(method, &self.url);
+		for (key, value) in &self.headers {
+			req = req.header(key.as_str(), value.as_str());
+		}
+		req.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+	}
+
+	fn take_close_request(&self) -> Option<reqwest::RequestBuilder> {
+		let session = self.session_id.swap(None)?;
+		Some(self.request(reqwest::Method::DELETE).header("Mcp-Session-Id", session.as_str()))
+	}
+}
+
+impl Drop for StreamableHttpTransport {
+	fn drop(&mut self) {
+		// A displaced pool entry can still have active callers. Only the last owner retires it.
+		if let (Some(request), Ok(runtime)) = (self.take_close_request(), tokio::runtime::Handle::try_current()) {
+			runtime.spawn(async move {
+				let _ = request.send().await;
+			});
+		}
+	}
 }
 
 /// A JSON-RPC response with no payload, used for accepted notifications.
@@ -322,14 +346,9 @@ impl McpTransport for StreamableHttpTransport {
 		let expected_id = self.request_id.fetch_add(1, Ordering::Relaxed);
 		request.id = expected_id;
 
-		let mut req = self.client.post(&self.url);
-		for (key, value) in &self.headers {
-			req = req.header(key.as_str(), value.as_str());
-		}
-		req = req
+		let mut req = self.request(reqwest::Method::POST)
 			.header(reqwest::header::CONTENT_TYPE, "application/json")
-			.header(reqwest::header::ACCEPT, "application/json, text/event-stream")
-			.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+			.header(reqwest::header::ACCEPT, "application/json, text/event-stream");
 
 		if let Some(session_id) = self.session_id.load_full() {
 			req = req.header("Mcp-Session-Id", session_id.as_str());
@@ -381,9 +400,8 @@ impl McpTransport for StreamableHttpTransport {
 	}
 
 	async fn close(&self) -> Result<(), ToolError> {
-		if let Some(session_id) = self.session_id.load_full() {
-			parse_remote_mcp_url(&self.url, self.url_policy)?;
-			let _ = self.client.delete(&self.url).header("Mcp-Session-Id", session_id.as_str()).send().await;
+		if let Some(request) = self.take_close_request() {
+			let _ = request.send().await;
 		}
 		Ok(())
 	}

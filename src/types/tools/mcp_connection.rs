@@ -255,13 +255,6 @@ impl McpServer {
 		}))
 	}
 
-	async fn store_registered_client(&self, db: &mut sqlx::PgConnection, client: &ClientCredentials, redirect_uri: &str) -> Result<(), McpAuthError> {
-		let secret = client.client_secret.as_deref().map(encrypt_api_key).transpose()?;
-		let stored = json!({"client_id": client.client_id, "client_secret": secret, "redirect_uri": redirect_uri});
-		sqlx::query("UPDATE mcp_servers SET oauth_client = $2 WHERE id = $1").bind(self.id).bind(stored).execute(db).await?;
-		Ok(())
-	}
-
 	async fn oauth_client(&self, db: impl sqlx::PgExecutor<'_>, redirect_uri: &str) -> Result<ClientCredentials, McpAuthError> {
 		if let Some(client) = self.configured_client() {
 			return Ok(client);
@@ -273,21 +266,52 @@ impl McpServer {
 		if let Some(client) = self.configured_client() {
 			return Ok(client);
 		}
-		// Serialize first registration across instances, reading the winner's client after waiting.
-		let mut tx = pool.begin().await?;
-		sqlx::query("SELECT id FROM mcp_servers WHERE id = $1 FOR UPDATE")
+		// Claim registration across instances without retaining a connection during provider I/O.
+		// An abandoned claim expires. Only its owner may publish or clear it.
+		let claim = Uuid::new_v4();
+		let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(45);
+		loop {
+			if let Some(client) = self.registered_client(pool, redirect_uri).await? {
+				return Ok(client);
+			}
+			let acquired = sqlx::query(
+				"UPDATE mcp_servers SET oauth_client = jsonb_build_object('claim', $2::uuid, 'expires', NOW() + INTERVAL '40 seconds')
+				 WHERE id = $1 AND connection_config->>'url' = $3
+				   AND (oauth_client->>'client_id' IS NULL OR oauth_client->>'redirect_uri' IS DISTINCT FROM $4)
+				   AND (oauth_client->>'expires' IS NULL OR (oauth_client->>'expires')::timestamptz <= NOW())",
+			)
 			.bind(self.id)
-			.fetch_one(&mut *tx)
+			.bind(claim)
+			.bind(self.url())
+			.bind(redirect_uri)
+			.execute(pool)
 			.await?;
-		let client = if let Some(client) = self.registered_client(&mut *tx, redirect_uri).await? {
-			client
-		} else {
-			let client = mcp_oauth::register(server, redirect_uri, self.url_policy()).await?;
-			self.store_registered_client(&mut tx, &client, redirect_uri).await?;
-			client
-		};
-		tx.commit().await?;
-		Ok(client)
+			if acquired.rows_affected() == 1 {
+				break;
+			}
+			if tokio::time::Instant::now() >= deadline {
+				return Err(McpAuthError::RegistrationUnavailable);
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+		}
+
+		let registration = tokio::time::timeout(std::time::Duration::from_secs(35), mcp_oauth::register(server, redirect_uri, self.url_policy()))
+			.await
+			.unwrap_or(Err(McpAuthError::RegistrationUnavailable));
+		let stored = registration.as_ref().ok().map(|client| {
+			let secret = client.client_secret.as_deref().map(encrypt_api_key).transpose()?;
+			Ok::<_, McpAuthError>(json!({"client_id": client.client_id, "client_secret": secret, "redirect_uri": redirect_uri}))
+		}).transpose()?;
+		let published = sqlx::query("UPDATE mcp_servers SET oauth_client = $3 WHERE id = $1 AND oauth_client->>'claim' = $2")
+			.bind(self.id)
+			.bind(claim.to_string())
+			.bind(stored)
+			.execute(pool)
+			.await?;
+		if published.rows_affected() == 0 {
+			return Err(McpAuthError::RegistrationUnavailable);
+		}
+		registration
 	}
 
 	/// Starts a sign-in for `user_id` under `label` and returns the address to send the user to.

@@ -213,6 +213,25 @@ mod tests {
 		assert_eq!(names2.len(), 1);
 	}
 
+	#[sqlx::test]
+	async fn rediscovery_can_reuse_a_retained_tools_old_name(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+		let user = create_user(&pool, "mcp_sync_rename").await;
+		let server = McpServer::create(&pool, Some(&user), "Search", "http", &http_config("https://t.example"), true).await?;
+		let tools = ["query", "api_query"].map(|name| crate::utils::tools::mcp::McpToolInfo {
+			name: name.into(),
+			description: None,
+			input_schema: serde_json::json!({"type": "object"}),
+		});
+		let before = server.sync_tools(&pool, Some(&user), &tools).await?;
+		let renamed = McpServer::update_scoped(&pool, &server.id, Some(&user), Some("Search API"), None, None, None).await?.ok_or("missing server")?;
+		let after = renamed.sync_tools(&pool, Some(&user), &tools).await?;
+		assert_eq!(after[0].id, before[0].id);
+		assert_eq!(after[1].id, before[1].id);
+		assert_eq!(after[0].name, "mcp_search_api_query");
+		assert_eq!(after[1].name, "mcp_search_api_api_query");
+		Ok(())
+	}
+
 	#[sqlx::test(migrations = "./migrations")]
 	async fn only_tools_of_local_user_servers_run_in_the_browser(pool: PgPool) {
 		let user = create_user(&pool, "mcp_split").await;

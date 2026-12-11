@@ -128,6 +128,10 @@ mod flow {
 		refreshes: AtomicUsize,
 		revoke: std::sync::atomic::AtomicBool,
 		registrations: AtomicUsize,
+		pause_registration: std::sync::atomic::AtomicBool,
+		registering: tokio::sync::Notify,
+		resume: tokio::sync::Notify,
+		closed: tokio::sync::Notify,
 		challenge: arc_swap::ArcSwapOption<String>,
 	}
 
@@ -147,7 +151,12 @@ mod flow {
 			Some("initialize") => json!({"protocolVersion": "2025-06-18", "capabilities": {}}),
 			_ => return StatusCode::ACCEPTED.into_response(),
 		};
-		Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result})).into_response()
+		let mut response = Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result})).into_response();
+		if request["method"] == "initialize" {
+			let session = if auth == "Bearer at-1" { "first" } else { "next" };
+			response.headers_mut().insert("mcp-session-id", axum::http::HeaderValue::from_static(session));
+		}
+		response
 	}
 
 	async fn token(State(stub): State<Arc<Stub>>, body: String) -> Response {
@@ -187,13 +196,22 @@ mod flow {
 			"registration_endpoint": format!("{base}/register"),
 		});
 		let app = Router::new()
-			.route("/mcp", post(mcp))
+			.route("/mcp", post(mcp).delete(|State(stub): State<Arc<Stub>>, headers: HeaderMap| async move {
+				if headers.get("mcp-session-id").is_some_and(|id| id == "first") && headers.get("authorization").is_some_and(|auth| auth == "Bearer at-1") {
+					stub.closed.notify_one();
+				}
+				StatusCode::NO_CONTENT
+			}))
 			.route("/.well-known/oauth-protected-resource/mcp", get(move || async move { Json(resource) }))
 			.route("/.well-known/oauth-authorization-server", get(move || async move { Json(metadata) }))
 			.route(
 				"/register",
 				post(|State(stub): State<Arc<Stub>>| async move {
 					stub.registrations.fetch_add(1, Ordering::Relaxed);
+					if stub.pause_registration.load(Ordering::Relaxed) {
+						stub.registering.notify_one();
+						stub.resume.notified().await;
+					}
 					Json(json!({"client_id": "client-1"}))
 				}),
 			)
@@ -261,6 +279,9 @@ mod flow {
 		let next = work.bearer(&single, &server, true).await?;
 		assert_eq!(next, "at-2");
 		let refreshed = server.get_client(&clients, work.id, Some(&next)).await?;
+		assert!(tokio::time::timeout(std::time::Duration::from_millis(50), stub.closed.notified()).await.is_err());
+		drop(first);
+		tokio::time::timeout(std::time::Duration::from_secs(3), stub.closed.notified()).await?;
 		assert_eq!(refreshed.call_tool("whoami", json!({})).await?["result"], "Bearer at-2");
 		assert_eq!(work.bearer(&pool, &server, true).await?, "at-2", "a stale snapshot takes the token another call refreshed");
 		assert_eq!(stub.refreshes.load(Ordering::Relaxed), 1);
@@ -318,7 +339,20 @@ mod flow {
 		let config = json!({"url": format!("{}/mcp", stub.base), "headers": {}, "oauth": {}});
 		let server = McpServer::create(&pool, None, "Stub", "http", &config, true).await?;
 
-		let (first, _) = tokio::try_join!(server.start_sign_in(&pool, &user, "Work", None), server.start_sign_in(&pool, &other, "Work", None))?;
+		let single = sqlx::postgres::PgPoolOptions::new()
+			.max_connections(1)
+			.connect_with(pool.connect_options().as_ref().clone())
+			.await?;
+		stub.pause_registration.store(true, Ordering::Relaxed);
+		let check_pool = async {
+			tokio::time::timeout(std::time::Duration::from_secs(3), stub.registering.notified()).await.unwrap();
+			let probe = tokio::time::timeout(std::time::Duration::from_secs(2), sqlx::query("SELECT 1").execute(&single)).await;
+			stub.resume.notify_one();
+			probe.expect("registration must release the database connection").unwrap();
+		};
+		let (first, second, ()) = tokio::join!(server.start_sign_in(&single, &user, "Work", None), server.start_sign_in(&single, &other, "Work", None), check_pool);
+		let first = first?;
+		second?;
 		assert_eq!(stub.registrations.load(Ordering::Relaxed), 1);
 		let state = query(&first)["state"].clone();
 		assert!(matches!(PendingSignIn::take(&pool, &other, &state).await, Err(McpAuthError::StateMismatch)));

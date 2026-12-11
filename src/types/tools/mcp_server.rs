@@ -345,6 +345,22 @@ impl McpServer {
 		.execute(&mut *tx)
 		.await?;
 
+		// Vacate changing names first. A server rename may move one tool into another's old name.
+		if owner_id.is_some() {
+			sqlx::query(
+				"UPDATE tools t SET name = 'mcp_tmp_' || gen_random_uuid()::text
+				 FROM unnest($3::text[], $4::text[]) AS d(remote_name, model_name)
+				 WHERE t.owner_id = $1 AND t.source_kind = 'MCP' AND t.source_config->>'mcp_server_id' = $2
+				   AND t.source_config->>'tool_name' = d.remote_name AND t.name <> d.model_name",
+			)
+			.bind(owner_id)
+			.bind(&server_id)
+			.bind(&names)
+			.bind(&model_names)
+			.execute(&mut *tx)
+			.await?;
+		}
+
 		// Match the original remote name, since sanitizing or renaming the server changes the model name.
 		let created = sqlx::query_as::<_, Tool>(
 			r"
