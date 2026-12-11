@@ -80,6 +80,7 @@ import HeaderEditor from '@/components/settings/HeaderEditor.vue';
 import {useMainStore} from '@/stores';
 import {usePreferencesStore} from '@/stores/preferencesStore';
 import type {McpServer} from '~/types/chat';
+import {isLocalMcpUrl, localMcpRequest} from '~/utils/localMcp';
 
 const props = defineProps<{open: boolean; admin?: boolean}>();
 const emit = defineEmits<{(e: 'update:open', value: boolean): void; (e: 'changed'): void}>();
@@ -190,73 +191,22 @@ async function toggleEnabled(server: McpServer, value: boolean) {
 	}
 }
 
-async function parseMcpResponse(res: Response): Promise<any> {
-	const contentType = res.headers.get('content-type') ?? '';
-	const text = await res.text();
-	if (contentType.includes('text/event-stream')) {
-		for (const line of text.split('\n')) {
-			if (line.startsWith('data:')) {
-				const payload = line.slice(5).trim();
-				if (payload) {
-					try {
-						return JSON.parse(payload);
-					} catch {}
-				}
-			}
-		}
-		throw new Error('No valid JSON-RPC response in SSE stream');
-	}
-	return JSON.parse(text);
-}
-
-async function discoverLocally(server: McpServer): Promise<{name: string; description: string | null; input_schema: any}[]> {
-	const url: string = server.connection_config?.url;
-	const headers: Record<string, string> = server.connection_config?.headers ?? {};
-	if (!url) throw new Error('No URL configured');
-
-	const baseHeaders = {
-		'Content-Type': 'application/json',
-		Accept: 'application/json, text/event-stream',
-		'MCP-Protocol-Version': '2025-06-18',
-		...headers,
-	};
-
-	const initRes = await fetch(url, {
-		method: 'POST',
-		headers: baseHeaders,
-		body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'OxideChat', version: '0.1.0'}}}),
-	});
-
-	const sessionId = initRes.headers.get('mcp-session-id');
-	await parseMcpResponse(initRes);
-
-	const callHeaders: Record<string, string> = {...baseHeaders};
-	if (sessionId) callHeaders['Mcp-Session-Id'] = sessionId;
-
-	const listRes = await fetch(url, {
-		method: 'POST',
-		headers: callHeaders,
-		body: JSON.stringify({jsonrpc: '2.0', id: 2, method: 'tools/list'}),
-	});
-
-	const data = await parseMcpResponse(listRes);
-	if (data.error) throw new Error(data.error.message ?? 'tools/list failed');
-	return data.result?.tools ?? [];
-}
-
 async function discover(server: McpServer) {
+	const local = !props.admin && isLocalMcpUrl(server.connection_config?.url);
 	busyId.value = server.id;
 	try {
-		if (props.admin) {
-			await discoverMcpServer(true, server.id);
+		if (local) {
+			const result = await localMcpRequest(server.connection_config ?? {}, 'tools/list');
+			if (!Array.isArray(result?.tools)) throw new Error('Invalid MCP tools/list response');
+			await syncMcpTools(false, server.id, result.tools);
 		} else {
-			await syncMcpTools(false, server.id, await discoverLocally(server));
+			await discoverMcpServer(props.admin, server.id);
 		}
 
 		await load();
 		emit('changed');
 	} catch (e) {
-		notifyError(e, 'mcp.discover_failed');
+		notifyError(e, local ? 'mcp.local_unreachable' : 'mcp.discover_failed');
 	} finally {
 		busyId.value = null;
 	}

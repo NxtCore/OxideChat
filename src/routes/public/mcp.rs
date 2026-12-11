@@ -62,6 +62,9 @@ pub async fn sync_tools_from_client(
 	Json(req): Json<SyncMcpToolsRequest>,
 ) -> Result<Response, AppError> {
 	let server = McpServer::find_scoped(&state.db, &id, Some(&user.id)).await?.ok_or(ErrorCode::NotFound)?;
+	if !server.runs_in_browser() {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 
 	let discovered: Vec<McpToolInfo> = req
 		.tools
@@ -87,5 +90,8 @@ pub async fn sync_tools_from_client(
 /// records for it so they become available in the chat tool selector.
 pub async fn discover_server(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	let server = McpServer::find_scoped(&state.db, &id, Some(&user.id)).await?.ok_or(ErrorCode::NotFound)?;
+	if server.runs_in_browser() {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 	server.run_discovery(&state.db, &state.mcp_pool, Some(&user.id)).await
 }

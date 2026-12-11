@@ -321,9 +321,35 @@ async function streamCompletion(req, res, body, model) {
 	res.end();
 }
 
+const localMcpSessions = new Set();
+
+async function localMcp(req, res) {
+	const cors = {'access-control-allow-origin': req.headers.origin ?? '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-expose-headers': 'mcp-session-id'};
+	if (req.method === 'OPTIONS') {
+		res.writeHead(204, cors);
+		return res.end();
+	}
+	const body = await readBody(req);
+	const reply = (status, value, headers = {}) => {
+		res.writeHead(status, {...cors, 'content-type': 'application/json', ...headers});
+		res.end(value === undefined ? '' : JSON.stringify(value));
+	};
+	if (body.method === 'initialize') {
+		const session = crypto.randomUUID();
+		localMcpSessions.add(session);
+		return reply(200, {jsonrpc: '2.0', id: body.id, result: {protocolVersion: '2025-06-18', capabilities: {tools: {}}, serverInfo: {name: 'mock-local', version: '1'}}}, {'mcp-session-id': session});
+	}
+	if (!localMcpSessions.has(req.headers['mcp-session-id'])) return reply(400, {jsonrpc: '2.0', id: body.id ?? null, error: {code: -32000, message: 'no session'}});
+	if (body.method === 'notifications/initialized') return reply(202);
+	if (body.method === 'tools/list') return reply(200, {jsonrpc: '2.0', id: body.id, result: {tools: [{name: 'local_echo', description: 'Echoes its input', inputSchema: {type: 'object', properties: {text: {type: 'string'}}}}]}});
+	if (body.method === 'tools/call') return reply(200, {jsonrpc: '2.0', id: body.id, result: {content: [{type: 'text', text: `echo: ${body.params?.arguments?.text ?? ''}`}]}});
+	return reply(200, {jsonrpc: '2.0', id: body.id, error: {code: -32601, message: 'unknown method'}});
+}
+
 const server = http.createServer(async (req, res) => {
 	const url = new URL(req.url, `http://localhost:${port}`);
 	if (req.method === 'GET' && url.pathname === '/health') return sendJson(res, 200, {ok: true});
+	if (url.pathname === '/local-mcp') return localMcp(req, res);
 	if (url.pathname.startsWith('/qdrant/')) return qdrant(req, res, url.pathname.slice('/qdrant'.length));
 
 	if (req.headers.authorization !== 'Bearer mock-key') {

@@ -5,61 +5,19 @@ import {useMainStore} from '~/stores';
 import {useBudgetStore} from '~/stores/budgetStore';
 import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {baseModelId} from '~/utils/presets';
+import {localMcpRequest} from '~/utils/localMcp';
 import type {ChatMessage} from '~/types/chat';
-
-function parseSseJsonRpc(body: string): any {
-	for (const line of body.split('\n')) {
-		if (line.startsWith('data:')) {
-			const payload = line.slice(5).trim();
-			if (payload) {
-				try {
-					return JSON.parse(payload);
-				} catch {}
-			}
-		}
-	}
-	throw new Error('No JSON-RPC response found in SSE stream');
-}
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
 	const server = preferencesStore.userMcpServers.find(s => s.id === serverId);
 	if (!server) throw new Error(`MCP server ${serverId} not found in local server list`);
 
-	const url: string = server.connection_config?.url;
-	const headers: Record<string, string> = server.connection_config?.headers ?? {};
-	if (!url) throw new Error(`MCP server ${server.name} has no URL configured`);
-
-	const response = await fetch(url, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			Accept: 'application/json, text/event-stream',
-			'MCP-Protocol-Version': '2025-06-18',
-			...headers,
-		},
-		body: JSON.stringify({
-			jsonrpc: '2.0',
-			id: Date.now(),
-			method: 'tools/call',
-			params: {name: toolName, arguments: args},
-		}),
-	});
-
-	if (!response.ok) {
-		throw new Error(`MCP call failed: HTTP ${response.status}`);
-	}
-
-	const rawText = await response.text();
-	const contentType = response.headers.get('content-type') ?? '';
-	const data = contentType.includes('text/event-stream') ? parseSseJsonRpc(rawText) : JSON.parse(rawText);
-
-	if (data.error) throw new Error(data.error.message ?? 'MCP tool error');
-
-	const content = data.result?.content ?? [];
-	const text = content
+	const result = await localMcpRequest(server.connection_config ?? {}, 'tools/call', {name: toolName, arguments: args});
+	const text = (result?.content ?? [])
 		.filter((c: any) => c.type === 'text')
 		.map((c: any) => c.text)
 		.join('\n');
+	if (result?.isError) throw new Error(text || 'MCP tool error');
 	return {result: text};
 }
 

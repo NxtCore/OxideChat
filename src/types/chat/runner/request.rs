@@ -158,7 +158,7 @@ async fn resolve_tools(db: &PgPool, user_id: Uuid, enabled_tool_ids: &[String]) 
 		return (vec![], ToolChoice::None, vec![]);
 	}
 
-	let tools = Tool::find_enabled_for_user(db, &tool_uuids, &user_id).await.unwrap_or_default();
+	let tools = Tool::find_runnable_for_user(db, &tool_uuids, &user_id).await.unwrap_or_default();
 
 	if tools.is_empty() {
 		return (vec![], ToolChoice::None, vec![]);

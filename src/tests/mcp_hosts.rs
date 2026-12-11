@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod hosts {
-	use crate::utils::tools::mcp::{McpUrlPolicy, is_public_ip, is_public_ipv6, is_restricted_hostname, parse_remote_mcp_url};
+	use crate::utils::tools::mcp::{McpUrlPolicy, is_browser_mcp_url, is_public_ip, is_public_ipv6, is_restricted_hostname, parse_remote_mcp_url};
 	use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 	fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
@@ -22,6 +22,32 @@ mod hosts {
 		}
 		for host in ["example.com", "localhost.example.com", "localfoo", "internal.example.org"] {
 			assert!(!is_restricted_hostname(host), "expected {host} to be allowed");
+		}
+	}
+
+	#[test]
+	fn browser_urls_are_the_users_own_machine() {
+		for url in [
+			"http://localhost:3000/mcp",
+			"https://LOCALHOST/mcp",
+			"http://127.0.0.1:8080/mcp",
+			"http://tools.localhost/mcp",
+			"http://my-mac.local:9000/mcp",
+			"http://printer.local./mcp",
+		] {
+			assert!(is_browser_mcp_url(url), "expected {url} to run in the browser");
+		}
+		for url in [
+			"https://example.com/mcp",
+			"http://localhost.example.com/mcp",
+			"http://127.0.0.2/mcp",
+			"http://192.168.1.10/mcp",
+			"http://[::1]/mcp",
+			"http://user:pw@localhost/mcp",
+			"ftp://localhost/mcp",
+			"not a url",
+		] {
+			assert!(!is_browser_mcp_url(url), "expected {url} to run on the server");
 		}
 	}
 
