@@ -53,4 +53,16 @@ test.describe('user settings', () => {
 		await page.reload();
 		await expect(page.getByText(t('settings.appearance.language_description'))).toBeVisible();
 	});
+
+	test('links the documentation and the projects on GitHub', async ({page, t}) => {
+		await page.goto('/settings/profile');
+		const links = page.getByTestId('open-source-links');
+		await expect(links.getByRole('link', {name: 'OxideChat'})).toHaveAttribute('href', 'https://github.com/NxtCore/OxideChat');
+		await expect(links.getByRole('link', {name: 'Omniference'})).toHaveAttribute('href', 'https://github.com/Henrik-3/omniference');
+
+		await page.goto('/');
+		await page.getByTestId('user-menu-trigger').click();
+		await expect(page.getByTestId('sidebar-docs-link')).toHaveAttribute('href', /^https:\/\/docs\.nxtcore\.app\/oxidechat\/(en|de)\/introduction$/);
+		await expect(page.getByTestId('sidebar-docs-link')).toContainText(t('sidebar.documentation'));
+	});
 });

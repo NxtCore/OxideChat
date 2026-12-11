@@ -39,6 +39,7 @@
 							</NuxtLink>
 						</div>
 					</nav>
+					<OpenSourceLinks class="mt-8 hidden px-3 lg:block" />
 				</aside>
 
 				<main class="col-span-3 min-w-0 flex-1 lg:overflow-y-auto">

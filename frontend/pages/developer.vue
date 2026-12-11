@@ -30,6 +30,7 @@
 							<span>{{ store.getTranslation(tab.label) }}</span>
 						</NuxtLink>
 					</nav>
+					<OpenSourceLinks class="mt-8 hidden px-3 lg:block" />
 				</aside>
 
 				<main class="min-w-0 lg:col-span-3 lg:overflow-y-auto lg:pr-2">
