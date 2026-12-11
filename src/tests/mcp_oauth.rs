@@ -131,6 +131,8 @@ mod flow {
 		pause_registration: std::sync::atomic::AtomicBool,
 		registering: tokio::sync::Notify,
 		resume: tokio::sync::Notify,
+		sessions: AtomicUsize,
+		waiting: tokio::sync::Notify,
 		closed: tokio::sync::Notify,
 		challenge: arc_swap::ArcSwapOption<String>,
 	}
@@ -147,13 +149,19 @@ mod flow {
 		}
 		let result = match request["method"].as_str() {
 			Some("tools/list") => json!({"tools": [{"name": "whoami", "description": "Who", "inputSchema": {"type": "object"}}]}),
+			Some("tools/call") if request["params"]["name"] == "wait" => {
+				stub.waiting.notify_one();
+				stub.resume.notified().await;
+				json!({"content": [{"type": "text", "text": "finished"}]})
+			}
+			Some("tools/call") if request["params"]["name"] == "fail" => json!({"isError": true, "content": []}),
 			Some("tools/call") => json!({"content": [{"type": "text", "text": auth}]}),
 			Some("initialize") => json!({"protocolVersion": "2025-06-18", "capabilities": {}}),
 			_ => return StatusCode::ACCEPTED.into_response(),
 		};
 		let mut response = Json(json!({"jsonrpc": "2.0", "id": request["id"], "result": result})).into_response();
 		if request["method"] == "initialize" {
-			let session = if auth == "Bearer at-1" { "first" } else { "next" };
+			let session = if stub.sessions.fetch_add(1, Ordering::Relaxed) == 0 { "first" } else { "next" };
 			response.headers_mut().insert("mcp-session-id", axum::http::HeaderValue::from_static(session));
 		}
 		response
@@ -237,6 +245,36 @@ mod flow {
 		let pending = PendingSignIn::take(pool, user, &params["state"]).await?;
 		assert_eq!(pending.return_to, "/settings/tools");
 		Ok(pending.complete(pool, "good").await?)
+	}
+
+	#[sqlx::test]
+	async fn failed_call_retires_only_its_client_after_the_last_caller(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+		use std::time::Duration;
+		use tokio::time::timeout;
+
+		let stub = start_stub().await;
+		let config = json!({"url": format!("{}/mcp", stub.base), "headers": {}, "oauth": {}});
+		let server = McpServer::create(&pool, None, "Stub", "http", &config, true).await?;
+		let clients = crate::utils::tools::McpConnectionPool::new();
+		let key = uuid::Uuid::new_v4();
+		let auth = (key, Some("at-1"));
+		let waiting = server.call_pooled_tool(&clients, auth, "wait", json!({}));
+		let fail = async {
+			stub.waiting.notified().await;
+			let old = server.get_client(&clients, key, auth.1).await.unwrap();
+			assert!(matches!(server.call_pooled_tool(&clients, auth, "fail", json!({})).await, Err(crate::utils::tools::ToolError::ExecutionFailed(_))));
+			let next = server.get_client(&clients, key, auth.1).await.unwrap();
+			assert!(!Arc::ptr_eq(&old, &next));
+			clients.evict_failed(&key, &old);
+			assert!(Arc::ptr_eq(&next, &server.get_client(&clients, key, auth.1).await.unwrap()));
+			drop(old);
+			assert!(timeout(Duration::from_millis(50), stub.closed.notified()).await.is_err());
+			stub.resume.notify_one();
+		};
+		let (result, ()) = timeout(Duration::from_secs(5), async { tokio::join!(waiting, fail) }).await?;
+		assert_eq!(result?["result"], "finished");
+		timeout(Duration::from_secs(3), stub.closed.notified()).await?;
+		Ok(())
 	}
 
 	#[sqlx::test]

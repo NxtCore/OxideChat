@@ -270,6 +270,18 @@ impl McpServer {
 		Ok(client)
 	}
 
+	/// Reconnect after a failure only if this call still uses the cached client.
+	pub(crate) async fn call_pooled_tool(
+		&self,
+		pool: &McpConnectionPool,
+		(key, bearer): (Uuid, Option<&str>),
+		name: &str,
+		input: Value,
+	) -> Result<Value, ToolError> {
+		let client = self.get_client(pool, key, bearer).await?;
+		client.call_tool(name, input).await.inspect_err(|_| pool.evict_failed(&key, &client))
+	}
+
 	/// Connect and list the tools this server exposes.
 	pub async fn discover(&self, bearer: Option<&str>) -> Result<Vec<McpToolInfo>, ToolError> {
 		let client = self.connect_with(bearer).await?;

@@ -576,44 +576,40 @@ impl McpConnectionPool {
 		});
 	}
 
-	/// Evict and close a client (e.g. on server update/delete or transport error).
+	/// Remove the cache reference. The transport closes when the last caller releases it.
 	pub async fn evict(&self, id: &uuid::Uuid) {
-		let mut removed = None;
-		self.inner.rcu(|map| {
-			let mut next = PoolEntries::clone(map);
-			removed = next.remove(id);
-			Arc::new(next)
-		});
-		if let Some(pooled) = removed {
-			let _ = pooled.client.close().await;
-		}
+		self.remove(id, None);
 	}
 
-	/// Close and remove clients idle for longer than `max_idle`.
-	///
-	/// Returns the number of clients reaped.
+	/// A late failure must not evict a replacement installed under the same key.
+	pub fn evict_failed(&self, id: &uuid::Uuid, failed: &Arc<McpClient>) {
+		self.remove(id, Some(failed));
+	}
+
+	fn remove(&self, id: &uuid::Uuid, expected: Option<&Arc<McpClient>>) {
+		self.inner.rcu(|map| {
+			if let Some(expected) = expected
+				&& !map.get(id).is_some_and(|entry| Arc::ptr_eq(&entry.client, expected))
+			{
+				return Arc::clone(map);
+			}
+			let mut next = PoolEntries::clone(map);
+			next.remove(id);
+			Arc::new(next)
+		});
+	}
+
+	/// Remove idle entries without closing sessions still in use by long-running calls.
 	pub async fn reap_idle(&self, max_idle: std::time::Duration) -> usize {
 		let idle_ms = u64::try_from(max_idle.as_millis()).unwrap_or(u64::MAX);
 		let now = elapsed_millis();
-		let expired: Vec<(uuid::Uuid, Arc<PooledClient>)> = self
-			.inner
-			.load()
-			.iter()
-			.filter(|(_, pooled)| now.saturating_sub(pooled.last_used.load(Ordering::Relaxed)) > idle_ms)
-			.map(|(id, pooled)| (*id, Arc::clone(pooled)))
-			.collect();
+		let mut reaped = 0;
 		self.inner.rcu(|map| {
 			let mut next = PoolEntries::clone(map);
-			for (id, pooled) in &expired {
-				if next.get(id).is_some_and(|current| Arc::ptr_eq(current, pooled)) {
-					next.remove(id);
-				}
-			}
+			next.retain(|_, pooled| now.saturating_sub(pooled.last_used.load(Ordering::Relaxed)) <= idle_ms);
+			reaped = map.len() - next.len();
 			Arc::new(next)
 		});
-		for (_, pooled) in &expired {
-			let _ = pooled.client.close().await;
-		}
-		expired.len()
+		reaped
 	}
 }

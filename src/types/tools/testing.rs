@@ -104,15 +104,6 @@ impl Tool {
 			None => server.id,
 		};
 
-		Ok(match server.get_client(&state.mcp_pool, key, bearer.as_deref()).await {
-			Ok(client) => match client.call_tool(&config.tool_name, req.input.clone()).await {
-				Ok(output) => Ok(output),
-				Err(e) => {
-					state.mcp_pool.evict(&key).await;
-					Err(e)
-				}
-			},
-			Err(e) => Err(e),
-		})
+		Ok(server.call_pooled_tool(&state.mcp_pool, (key, bearer.as_deref()), &config.tool_name, req.input.clone()).await)
 	}
 }

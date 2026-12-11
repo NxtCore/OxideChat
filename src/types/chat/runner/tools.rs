@@ -161,7 +161,7 @@ async fn execute_mcp_tool(
 		return Err(ToolError::ExecutionFailed("MCP server is disabled".to_string()));
 	}
 	if !server.uses_oauth() {
-		return call_mcp_tool(mcp_pool, &server, (server.id, None), &config.tool_name, input).await;
+		return server.call_pooled_tool(mcp_pool, (server.id, None), &config.tool_name, input).await;
 	}
 
 	let connections = McpConnection::for_server(db, &server.id, &user_id, Some(chat_id))
@@ -186,10 +186,10 @@ async fn execute_mcp_tool(
 		_ => ToolError::McpError(e.to_string()),
 	};
 	let token = connection.bearer(db, &server, false).await.map_err(auth_error)?;
-	match call_mcp_tool(mcp_pool, &server, (connection.id, Some(&token)), &config.tool_name, input.clone()).await {
+	match server.call_pooled_tool(mcp_pool, (connection.id, Some(&token)), &config.tool_name, input.clone()).await {
 		Err(ToolError::McpUnauthorized) => {
 			let token = connection.bearer(db, &server, true).await.map_err(auth_error)?;
-			match call_mcp_tool(mcp_pool, &server, (connection.id, Some(&token)), &config.tool_name, input).await {
+			match server.call_pooled_tool(mcp_pool, (connection.id, Some(&token)), &config.tool_name, input).await {
 				Err(ToolError::McpUnauthorized) => {
 					connection.mark_rejected(db, &token).await.map_err(auth_error)?;
 					Err(reconnect())
@@ -199,20 +199,4 @@ async fn execute_mcp_tool(
 		}
 		other => other,
 	}
-}
-
-/// Calls one tool through the pooled client under `key`, evicting it when the call fails so the next one reconnects.
-async fn call_mcp_tool(
-	mcp_pool: &crate::utils::tools::McpConnectionPool,
-	server: &crate::types::tools::McpServer,
-	(key, bearer): (Uuid, Option<&str>),
-	tool_name: &str,
-	input: serde_json::Value,
-) -> Result<serde_json::Value, crate::utils::tools::ToolError> {
-	let client = server.get_client(mcp_pool, key, bearer).await?;
-	let result = client.call_tool(tool_name, input).await;
-	if result.is_err() {
-		mcp_pool.evict(&key).await;
-	}
-	result
 }
