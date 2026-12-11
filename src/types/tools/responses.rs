@@ -161,17 +161,21 @@ impl McpServerResponse {
 }
 
 fn mask_connection_config(mut config: serde_json::Value) -> serde_json::Value {
-	if let Some(headers) = config.get_mut("headers").and_then(serde_json::Value::as_object_mut) {
-		for value in headers.values_mut() {
-			*value = serde_json::Value::String("***".to_string());
-		}
-	}
-	if let Some(env) = config.get_mut("env").and_then(serde_json::Value::as_object_mut) {
-		for value in env.values_mut() {
-			*value = serde_json::Value::String("***".to_string());
+	for key in super::SECRET_MAPS {
+		if let Some(values) = config.get_mut(key).and_then(serde_json::Value::as_object_mut) {
+			for value in values.values_mut() {
+				*value = serde_json::Value::String("***".to_string());
+			}
 		}
 	}
 	config
+}
+
+/// The address to send the user to for signing in to an MCP server.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct StartMcpConnectionResponse {
+	pub authorization_url: String,
 }
 
 #[derive(Debug, Serialize)]

@@ -21,6 +21,7 @@ pub mod images;
 pub mod logging;
 pub mod login_limit;
 pub mod mcp;
+pub mod mcp_oauth;
 pub mod mcp_hosts;
 pub mod middleware;
 pub mod models;

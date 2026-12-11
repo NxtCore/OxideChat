@@ -29,6 +29,9 @@ pub enum ToolError {
 	#[error("MCP error: {0}")]
 	McpError(String),
 
+	#[error("The MCP server refused the sign-in")]
+	McpUnauthorized,
+
 	#[error("Internal error: {0}")]
 	Internal(String),
 }

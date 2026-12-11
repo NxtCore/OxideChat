@@ -230,16 +230,32 @@ struct StreamableHttpTransport {
 	session_id: ArcSwapOption<String>,
 }
 
+/// Builds an HTTP client that can only reach `resolved_addrs` for the host of `url` and never follows redirects.
+fn pinned_client(url: &str, url_policy: McpUrlPolicy, resolved_addrs: &[SocketAddr]) -> Result<reqwest::Client, ToolError> {
+	let parsed = parse_remote_mcp_url(url, url_policy)?;
+	let host = parsed.host_str().ok_or_else(|| ToolError::McpError("MCP URL must include a host".to_string()))?;
+	reqwest::Client::builder()
+		.timeout(std::time::Duration::from_secs(30))
+		.redirect(reqwest::redirect::Policy::none())
+		.user_agent("OxideChat")
+		.resolve_to_addrs(host, resolved_addrs)
+		.build()
+		.map_err(|e| ToolError::McpError(format!("Failed to create HTTP client: {e}")))
+}
+
+/// Resolves and checks `url` under `url_policy` and returns a client pinned to the checked addresses.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, does not resolve or the client cannot be built.
+pub async fn guarded_mcp_client(url: &str, url_policy: McpUrlPolicy) -> Result<reqwest::Client, ToolError> {
+	let resolved_addrs = validate_and_resolve_remote_mcp_url(url, url_policy).await?;
+	pinned_client(url, url_policy, &resolved_addrs)
+}
+
 impl StreamableHttpTransport {
 	pub fn new(url: String, headers: HashMap<String, String>, url_policy: McpUrlPolicy, resolved_addrs: &[SocketAddr]) -> Result<Self, ToolError> {
-		let parsed = parse_remote_mcp_url(&url, url_policy)?;
-		let host = parsed.host_str().ok_or_else(|| ToolError::McpError("MCP URL must include a host".to_string()))?;
-		let client = reqwest::Client::builder()
-			.timeout(std::time::Duration::from_secs(30))
-			.redirect(reqwest::redirect::Policy::none())
-			.resolve_to_addrs(host, resolved_addrs)
-			.build()
-			.map_err(|e| ToolError::McpError(format!("Failed to create HTTP client: {e}")))?;
+		let client = pinned_client(&url, url_policy, resolved_addrs)?;
 
 		Ok(Self {
 			url,
@@ -249,6 +265,30 @@ impl StreamableHttpTransport {
 			request_id: AtomicU64::new(1),
 			session_id: ArcSwapOption::empty(),
 		})
+	}
+
+	fn request(&self, method: reqwest::Method) -> reqwest::RequestBuilder {
+		let mut req = self.client.request(method, &self.url);
+		for (key, value) in &self.headers {
+			req = req.header(key.as_str(), value.as_str());
+		}
+		req.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+	}
+
+	fn take_close_request(&self) -> Option<reqwest::RequestBuilder> {
+		let session = self.session_id.swap(None)?;
+		Some(self.request(reqwest::Method::DELETE).header("Mcp-Session-Id", session.as_str()))
+	}
+}
+
+impl Drop for StreamableHttpTransport {
+	fn drop(&mut self) {
+		// A displaced pool entry can still have active callers. Only the last owner retires it.
+		if let (Some(request), Ok(runtime)) = (self.take_close_request(), tokio::runtime::Handle::try_current()) {
+			runtime.spawn(async move {
+				let _ = request.send().await;
+			});
+		}
 	}
 }
 
@@ -306,14 +346,9 @@ impl McpTransport for StreamableHttpTransport {
 		let expected_id = self.request_id.fetch_add(1, Ordering::Relaxed);
 		request.id = expected_id;
 
-		let mut req = self.client.post(&self.url);
-		for (key, value) in &self.headers {
-			req = req.header(key.as_str(), value.as_str());
-		}
-		req = req
+		let mut req = self.request(reqwest::Method::POST)
 			.header(reqwest::header::CONTENT_TYPE, "application/json")
-			.header(reqwest::header::ACCEPT, "application/json, text/event-stream")
-			.header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION);
+			.header(reqwest::header::ACCEPT, "application/json, text/event-stream");
 
 		if let Some(session_id) = self.session_id.load_full() {
 			req = req.header("Mcp-Session-Id", session_id.as_str());
@@ -337,6 +372,9 @@ impl McpTransport for StreamableHttpTransport {
 			.unwrap_or("")
 			.to_lowercase();
 
+		if status == reqwest::StatusCode::UNAUTHORIZED {
+			return Err(ToolError::McpUnauthorized);
+		}
 		if !status.is_success() {
 			return Err(ToolError::McpError(format!("MCP server returned HTTP {status}")));
 		}
@@ -362,9 +400,8 @@ impl McpTransport for StreamableHttpTransport {
 	}
 
 	async fn close(&self) -> Result<(), ToolError> {
-		if let Some(session_id) = self.session_id.load_full() {
-			parse_remote_mcp_url(&self.url, self.url_policy)?;
-			let _ = self.client.delete(&self.url).header("Mcp-Session-Id", session_id.as_str()).send().await;
+		if let Some(request) = self.take_close_request() {
+			let _ = request.send().await;
 		}
 		Ok(())
 	}
@@ -488,11 +525,15 @@ fn elapsed_millis() -> u64 {
 
 /// A pooled MCP client together with the time it was last used, in milliseconds since process start.
 struct PooledClient {
+	version: ClientVersion,
 	client: Arc<McpClient>,
 	last_used: AtomicU64,
 }
 
-/// Process-lifetime cache of initialized MCP clients keyed by `mcp_server_id`.
+/// A server edit or a new bearer requires a new initialized transport.
+pub type ClientVersion = (chrono::DateTime<chrono::Utc>, Option<[u8; 32]>);
+
+/// Process-lifetime cache keyed by server ID or OAuth connection ID.
 ///
 /// Reusing a client lets a single chat's multiple tool calls share one
 /// initialized connection instead of spawning/killing a server per call.
@@ -514,16 +555,17 @@ impl McpConnectionPool {
 	}
 
 	/// Return a cached client for the server, updating its last-used time.
-	pub async fn get(&self, id: &uuid::Uuid) -> Option<Arc<McpClient>> {
+	pub async fn get(&self, id: &uuid::Uuid, version: ClientVersion) -> Option<Arc<McpClient>> {
 		let map = self.inner.load();
-		let pooled = map.get(id)?;
+		let pooled = map.get(id).filter(|entry| entry.version == version)?;
 		pooled.last_used.store(elapsed_millis(), Ordering::Relaxed);
 		Some(Arc::clone(&pooled.client))
 	}
 
 	/// Insert a freshly connected client into the pool.
-	pub async fn insert(&self, id: uuid::Uuid, client: Arc<McpClient>) {
+	pub async fn insert(&self, id: uuid::Uuid, version: ClientVersion, client: Arc<McpClient>) {
 		let pooled = Arc::new(PooledClient {
+			version,
 			client,
 			last_used: AtomicU64::new(elapsed_millis()),
 		});
@@ -534,44 +576,40 @@ impl McpConnectionPool {
 		});
 	}
 
-	/// Evict and close a client (e.g. on server update/delete or transport error).
+	/// Remove the cache reference. The transport closes when the last caller releases it.
 	pub async fn evict(&self, id: &uuid::Uuid) {
-		let mut removed = None;
-		self.inner.rcu(|map| {
-			let mut next = PoolEntries::clone(map);
-			removed = next.remove(id);
-			Arc::new(next)
-		});
-		if let Some(pooled) = removed {
-			let _ = pooled.client.close().await;
-		}
+		self.remove(id, None);
 	}
 
-	/// Close and remove clients idle for longer than `max_idle`.
-	///
-	/// Returns the number of clients reaped.
+	/// A late failure must not evict a replacement installed under the same key.
+	pub fn evict_failed(&self, id: &uuid::Uuid, failed: &Arc<McpClient>) {
+		self.remove(id, Some(failed));
+	}
+
+	fn remove(&self, id: &uuid::Uuid, expected: Option<&Arc<McpClient>>) {
+		self.inner.rcu(|map| {
+			if let Some(expected) = expected
+				&& !map.get(id).is_some_and(|entry| Arc::ptr_eq(&entry.client, expected))
+			{
+				return Arc::clone(map);
+			}
+			let mut next = PoolEntries::clone(map);
+			next.remove(id);
+			Arc::new(next)
+		});
+	}
+
+	/// Remove idle entries without closing sessions still in use by long-running calls.
 	pub async fn reap_idle(&self, max_idle: std::time::Duration) -> usize {
 		let idle_ms = u64::try_from(max_idle.as_millis()).unwrap_or(u64::MAX);
 		let now = elapsed_millis();
-		let expired: Vec<(uuid::Uuid, Arc<PooledClient>)> = self
-			.inner
-			.load()
-			.iter()
-			.filter(|(_, pooled)| now.saturating_sub(pooled.last_used.load(Ordering::Relaxed)) > idle_ms)
-			.map(|(id, pooled)| (*id, Arc::clone(pooled)))
-			.collect();
+		let mut reaped = 0;
 		self.inner.rcu(|map| {
 			let mut next = PoolEntries::clone(map);
-			for (id, pooled) in &expired {
-				if next.get(id).is_some_and(|current| Arc::ptr_eq(current, pooled)) {
-					next.remove(id);
-				}
-			}
+			next.retain(|_, pooled| now.saturating_sub(pooled.last_used.load(Ordering::Relaxed)) <= idle_ms);
+			reaped = map.len() - next.len();
 			Arc::new(next)
 		});
-		for (_, pooled) in &expired {
-			let _ = pooled.client.close().await;
-		}
-		expired.len()
+		reaped
 	}
 }

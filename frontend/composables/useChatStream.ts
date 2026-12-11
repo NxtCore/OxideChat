@@ -4,6 +4,7 @@ import {usePreferencesStore} from '~/stores/preferencesStore';
 import {useMainStore} from '~/stores';
 import {useBudgetStore} from '~/stores/budgetStore';
 import {useKnowledgeStore} from '~/stores/knowledgeStore';
+import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {baseModelId} from '~/utils/presets';
 import {localMcpRequest} from '~/utils/localMcp';
 import type {ChatMessage} from '~/types/chat';
@@ -356,6 +357,8 @@ export function useChatStream() {
 			}
 
 			if (useMainStore().base?.rag?.enabled) body.knowledge_base_ids = useKnowledgeStore().selectedFor(modelStore.selectedModel ? baseModelId(modelStore.selectedModel) : null);
+
+			body.excluded_mcp_connection_ids = useMcpConnectionStore().excluded;
 
 			if (parts && parts.length > 0) body.parts = parts;
 

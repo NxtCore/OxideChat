@@ -204,8 +204,9 @@ impl Chat {
 	) -> Result<Self, sqlx::Error> {
 		sqlx::query_as::<_, Chat>(
 			r#"
-			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling)
-			VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT sampling FROM chats WHERE id = $4 AND user_id = $1), '{}'::jsonb))
+			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling, excluded_mcp_connections)
+			VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT sampling FROM chats WHERE id = $4 AND user_id = $1), '{}'::jsonb),
+			        COALESCE((SELECT excluded_mcp_connections FROM chats WHERE id = $4 AND user_id = $1), '{}'))
 			RETURNING *
 			"#,
 		)
@@ -688,6 +689,7 @@ impl Chat {
 			messages,
 			pending_arena_round,
 			knowledge_base_ids: crate::types::rag::KnowledgeBase::chat_ids(pool, id).await?,
+			excluded_mcp_connection_ids: crate::types::tools::McpConnection::excluded_for_chat(pool, id).await?,
 			subagents,
 			parent,
 		}))

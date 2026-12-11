@@ -88,6 +88,28 @@ pub struct UpdateMcpServerRequest {
 	pub is_enabled: Option<bool>,
 }
 
+/// Starts a sign-in to an OAuth MCP server under `label`; `return_to` is a path on this site.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct StartMcpConnectionRequest {
+	pub label: String,
+	pub return_to: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RenameMcpConnectionRequest {
+	pub label: String,
+}
+
+/// What the authorization server sends back to the callback.
+#[derive(Debug, Deserialize)]
+pub struct McpOAuthCallbackParams {
+	pub code: Option<String>,
+	pub state: Option<String>,
+	pub error: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ClientDiscoveredTool {
 	pub name: String,

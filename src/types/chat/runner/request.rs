@@ -4,6 +4,7 @@ use crate::ai;
 use crate::types::models::Model;
 use crate::types::models_configs::ModelConfig;
 use crate::types::rag::KNOWLEDGE_BUILTIN;
+use crate::types::tools::{McpConnection, McpSourceConfig, with_account_argument};
 use crate::types::{ChatSampling, Message, PRESET_METADATA_KEY, Preset, PresetReasoning, PresetSampling, StreamRequest, Tool, ToolFunction, User};
 use omniference::Sampling;
 use omniference::types::{ChatRequestIR, ContentPart, Message as OmniMessage, Modality, Role, ToolChoice, ToolSpec};
@@ -148,7 +149,7 @@ fn merge_reasoning_with_priority(
 	}
 }
 
-async fn resolve_tools(db: &PgPool, user_id: Uuid, enabled_tool_ids: &[String]) -> (Vec<ToolSpec>, ToolChoice, Vec<String>) {
+async fn resolve_tools(db: &PgPool, user_id: Uuid, chat_id: &Uuid, enabled_tool_ids: &[String]) -> (Vec<ToolSpec>, ToolChoice, Vec<String>) {
 	if enabled_tool_ids.is_empty() {
 		return (vec![], ToolChoice::None, vec![]);
 	}
@@ -172,6 +173,9 @@ async fn resolve_tools(db: &PgPool, user_id: Uuid, enabled_tool_ids: &[String]) 
 		functions_by_tool.entry(f.tool_id).or_default().push(f);
 	}
 
+	let mcp_servers: Vec<Uuid> = tools.iter().filter_map(McpSourceConfig::from_tool).map(|config| config.mcp_server_id).collect();
+	let account_labels = McpConnection::labels_by_server(db, &user_id, &mcp_servers, Some(chat_id)).await.unwrap_or_default();
+
 	let mut tool_specs: Vec<ToolSpec> = vec![];
 	let mut system_prompts: Vec<String> = vec![];
 	for tool in tools {
@@ -187,7 +191,13 @@ async fn resolve_tools(db: &PgPool, user_id: Uuid, enabled_tool_ids: &[String]) 
 			system_prompts.push(format!("Instructions for the \"{label}\" tool:\n{prompt}"));
 		}
 		let funcs = functions_by_tool.get(&tool.id).map(std::vec::Vec::as_slice).unwrap_or(&[]);
-		tool_specs.extend(tool.to_tool_specs(funcs));
+		let labels = McpSourceConfig::from_tool(&tool).and_then(|config| account_labels.get(&config.mcp_server_id));
+		tool_specs.extend(tool.to_tool_specs(funcs).into_iter().map(|mut spec| {
+			if let (Some(labels), ToolSpec::JsonSchema { schema, .. }) = (labels, &mut spec) {
+				*schema = with_account_argument(schema, labels);
+			}
+			spec
+		}));
 	}
 
 	if tool_specs.is_empty() {
@@ -301,7 +311,7 @@ pub(crate) fn turn_tool_ids(enabled_tools: &[String], config: Option<&ModelConfi
 async fn apply_tools_and_system_prompt(db: &PgPool, inputs: &RequestInputs<'_>, ir: &mut ChatRequestIR) {
 	let mut tool_system_prompts: Vec<String> = Vec::new();
 	let tool_ids = turn_tool_ids(inputs.enabled_tools, inputs.system_config.filter(|_| inputs.config_tools));
-	let (specs, choice, prompts) = resolve_tools(db, inputs.user.id, &tool_ids).await;
+	let (specs, choice, prompts) = resolve_tools(db, inputs.user.id, inputs.chat_id, &tool_ids).await;
 	if !specs.is_empty() {
 		ir.tools = specs;
 		ir.tool_choice = choice;

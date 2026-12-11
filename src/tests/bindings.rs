@@ -56,7 +56,6 @@ mod tests {
 			CreateBudgetRequest,
 			CreateChatRequest,
 			CreateGatewayKeyRequest,
-			CreateMcpServerRequest,
 			CreateWorkspaceRequest,
 			DeleteWorkspaceParams,
 			EffectiveBudgetResponse,
@@ -71,8 +70,6 @@ mod tests {
 			GatewayModelResponse, AdminGatewayModelResponse, SaveGatewayModelRequest, SetGatewayModelAliasRequest, SetGatewayModelEnabledRequest, ModelAliasResponse, GatewayAliasesResponse,
 			GatewayTeamKeysResponse,
 			GatewayTeamResponse,
-			McpDiscoveryResponse,
-			McpServerResponse,
 			ModelListAdmin,
 			ModelPricing,
 			PriceSheet,
@@ -98,7 +95,6 @@ mod tests {
 			TeamResponse,
 			ToolResponse,
 			UpdateChatRequest,
-			UpdateMcpServerRequest,
 			UpdatePreferencesRequest,
 			UpdateProviderBillingRequest,
 			UpdateWorkspaceRequest,
@@ -118,7 +114,22 @@ mod tests {
 			WorkspaceResponse,
 		);
 
+		export_mcp(&cfg)?;
 		export_rag(&cfg)
+	}
+
+	fn export_mcp(cfg: &Config) -> Result<(), Box<dyn Error>> {
+		CreateMcpServerRequest::export_all(cfg)?;
+		McpDiscoveryResponse::export_all(cfg)?;
+		McpServerResponse::export_all(cfg)?;
+		McpConnectionResponse::export_all(cfg)?;
+		McpConnectionsResponse::export_all(cfg)?;
+		McpOAuthServerSummary::export_all(cfg)?;
+		RenameMcpConnectionRequest::export_all(cfg)?;
+		StartMcpConnectionRequest::export_all(cfg)?;
+		StartMcpConnectionResponse::export_all(cfg)?;
+		UpdateMcpServerRequest::export_all(cfg)?;
+		Ok(())
 	}
 
 	fn export_rag(cfg: &Config) -> Result<(), Box<dyn Error>> {

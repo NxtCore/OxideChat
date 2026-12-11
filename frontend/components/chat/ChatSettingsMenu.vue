@@ -19,7 +19,7 @@
 				<span v-if="chips.length > 0" class="text-xs font-medium tabular-nums sm:hidden" data-testid="composer-settings-count">{{ chips.length }}</span>
 			</ShadButton>
 		</ShadPopoverTrigger>
-		<ShadPopoverContent align="start" class="w-72 max-w-[calc(100vw-1rem)] space-y-1 p-2" data-testid="composer-settings-panel">
+		<ShadPopoverContent align="start" class="max-h-[var(--reka-popover-content-available-height)] w-72 overflow-y-auto max-w-[calc(100vw-1rem)] space-y-1 p-2" data-testid="composer-settings-panel">
 			<p class="px-1 pb-1 text-sm font-semibold text-foreground">{{ store.getTranslation('chat.composer.settings') }}</p>
 			<div v-if="showReasoning" role="group" :aria-label="store.getTranslation('chat.composer.reasoning')" class="flex items-center justify-between gap-3 px-1">
 				<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.composer.reasoning') }}</span>

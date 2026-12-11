@@ -17,12 +17,50 @@
 				<span v-if="modelStore.enabledTools.length > 0">{{ modelStore.enabledTools.length }}</span>
 			</button>
 		</ShadPopoverTrigger>
-		<ShadPopoverContent align="start" class="w-80 p-0">
-			<div class="flex flex-col">
+		<ShadPopoverContent align="start" class="w-80 max-w-[calc(100vw-1rem)] overflow-hidden p-0 text-xs" data-testid="tool-picker">
+			<div v-if="showAccounts" class="flex max-h-[var(--reka-popover-content-available-height)] flex-col" data-testid="composer-mcp-accounts">
+				<div class="flex items-center gap-2 border-b p-2">
+					<button ref="backButton" type="button" class="grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted" :aria-label="store.getTranslation('settings.back')" @click="switchView(false)">
+						<ArrowLeft class="size-4" />
+					</button>
+					<div class="flex-1">
+						<p class="font-semibold">{{ store.getTranslation('chat.composer.mcp_accounts') }}</p>
+						<p class="text-xs text-muted-foreground">{{ store.getTranslation('mcp.accounts.chat') }}</p>
+					</div>
+					<span class="pr-1 text-xs tabular-nums text-muted-foreground">{{ accountCount }}</span>
+				</div>
+				<div class="max-h-80 divide-y overflow-y-auto overscroll-contain px-1">
+					<section v-for="group in accountGroups" :key="group.server.id" class="py-1.5">
+						<h3 class="flex items-center gap-1.5 px-2 pb-1 text-xs font-medium text-muted-foreground">
+							<Server class="size-3.5 shrink-0" />
+							<span class="wrap-anywhere">{{ group.server.name }}</span>
+						</h3>
+						<label
+							v-for="account in group.accounts"
+							:key="account.id"
+							class="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted"
+							:data-testid="`composer-mcp-account-${account.label}`"
+						>
+							<span class="min-w-0">
+								<span class="block font-medium wrap-anywhere">{{ account.label }}</span>
+								<span v-if="account.account" class="block truncate text-xs text-muted-foreground" :title="account.account">{{ account.account }}</span>
+								<span v-if="account.needs_reconnect" class="block text-xs text-destructive">{{ store.getTranslation('mcp.accounts.needs_reconnect') }}</span>
+							</span>
+							<ShadSwitch :model-value="!mcpStore.excluded.includes(account.id)" :aria-label="`${group.server.name} · ${account.label}`" @update:model-value="mcpStore.toggle(account.id)" />
+						</label>
+					</section>
+				</div>
+				<div class="border-t p-1">
+					<button type="button" class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted" data-testid="composer-manage-accounts" @click="openMcpManager">
+						<Settings2 class="size-3.5 text-muted-foreground" /> {{ store.getTranslation('mcp.accounts.manage') }}
+					</button>
+				</div>
+			</div>
+			<div v-else class="flex max-h-[var(--reka-popover-content-available-height)] flex-col overflow-y-auto">
 				<div class="border-b border-border p-2">
-					<div class="flex items-center justify-between px-1 pb-2">
-						<span class="text-sm font-medium text-foreground">{{ store.getTranslation('chat.tool_selector.title') }}</span>
-						<span v-if="modelStore.enabledTools.length > 0" class="text-xs text-muted-foreground">
+					<div class="flex items-center justify-between px-1 pb-1.5">
+						<span class="font-semibold text-foreground">{{ store.getTranslation('chat.tool_selector.title') }}</span>
+						<span v-if="modelStore.enabledTools.length > 0" class="text-xs tabular-nums text-muted-foreground">
 							{{ store.getTranslation('chat.tool_selector.count', {count: modelStore.enabledTools.length}) }}
 						</span>
 					</div>
@@ -35,12 +73,12 @@
 						{{ store.getTranslation('presets.tools_locked', {preset: modelStore.selectedModel.preset.name}) }}
 					</p>
 					<div class="relative">
-						<Search class="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+						<Search class="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
 						<ShadInput
 							v-model="search"
 							type="text"
 							:placeholder="store.getTranslation('chat.tool_selector.search_tools')"
-							class="h-8 rounded-md border-border bg-background pl-7 pr-2 text-xs"
+							class="h-8 rounded-md border-border bg-background pl-7 pr-2 text-xs md:text-xs"
 						/>
 					</div>
 					<p v-if="!hasToolSupport" class="px-1 pt-2 text-xs text-warning">
@@ -52,7 +90,7 @@
 					<template v-if="groupedHeads.length > 0">
 						<template v-for="group in groupedHeads" :key="group.kind">
 							<div class="flex items-center gap-1.5 px-2 py-1.5">
-								<component :is="group.icon" class="h-3 w-3 text-muted-foreground" />
+								<component :is="group.icon" class="size-3 text-muted-foreground" />
 								<span class="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">{{ group.label }}</span>
 								<span class="ml-auto text-[10px] text-muted-foreground">{{ group.heads.length }}</span>
 							</div>
@@ -72,8 +110,8 @@
 									</div>
 									<div class="min-w-0 flex-1">
 										<div class="flex items-center justify-between gap-2">
-											<span class="truncate text-xs font-medium text-foreground">{{ head.label }}</span>
-											<span v-if="head.itemCount > 1" class="shrink-0 text-[10px] text-muted-foreground">{{ head.itemCount }}</span>
+											<span class="truncate font-medium text-foreground">{{ head.label }}</span>
+											<span v-if="head.itemCount > 1" class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ head.itemCount }}</span>
 										</div>
 										<p v-if="head.description" class="truncate text-[11px] text-muted-foreground">{{ head.description }}</p>
 									</div>
@@ -81,7 +119,7 @@
 
 								<ShadCollapsible v-else :open="isExpanded(head.id)" @update:open="val => setExpanded(head.id, val)" as-child>
 									<div class="rounded-md transition-colors hover:bg-muted/50">
-										<div class="flex items-center gap-1.5 px-2 py-1.5">
+										<div class="flex items-center gap-2 px-2 py-1.5">
 											<button type="button" class="shrink-0" :aria-label="store.getTranslation('chat.tool_selector.select_all')" @click="toggleHead(head)">
 												<div
 													class="flex h-4 w-4 items-center justify-center rounded border transition-colors"
@@ -96,10 +134,10 @@
 													<ChevronRight class="h-3 w-3 shrink-0 text-muted-foreground transition-transform" :class="isExpanded(head.id) ? 'rotate-90' : ''" />
 													<div class="min-w-0 flex-1">
 														<div class="flex items-center justify-between gap-2">
-															<span class="truncate text-xs font-medium text-foreground">{{ head.label }}</span>
-															<span class="shrink-0 text-[10px] text-muted-foreground">{{ head.selectedCount }}/{{ head.items.length }}</span>
+															<span class="truncate font-medium text-foreground">{{ head.label }}</span>
+															<span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ head.selectedCount }}/{{ head.items.length }}</span>
 														</div>
-														<p v-if="head.description" class="truncate text-[11px] text-muted-foreground">{{ head.description }}</p>
+														<p v-if="head.description" class="truncate text-muted-foreground">{{ head.description }}</p>
 													</div>
 												</button>
 											</ShadCollapsibleTrigger>
@@ -110,7 +148,7 @@
 													v-for="item in head.items"
 													:key="item.id"
 													type="button"
-													class="group flex w-full items-start gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-muted"
+													class="group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
 													@click="toggleTool(item.id)"
 												>
 													<div
@@ -120,8 +158,8 @@
 														<Check v-if="isSelected(item.id)" class="h-3 w-3" />
 													</div>
 													<div class="min-w-0 flex-1">
-														<span class="block truncate text-[11px] font-medium text-foreground">{{ item.name }}</span>
-														<p v-if="item.description" class="truncate text-[10px] text-muted-foreground">{{ item.description }}</p>
+														<span class="block truncate font-medium text-foreground">{{ item.name }}</span>
+														<p v-if="item.description" class="truncate text-xs text-muted-foreground">{{ item.description }}</p>
 													</div>
 												</button>
 											</div>
@@ -133,16 +171,16 @@
 					</template>
 					<div v-else class="flex flex-col items-center gap-1 px-3 py-6 text-center">
 						<Wrench class="h-6 w-6 text-muted-foreground/40" />
-						<p class="text-xs font-medium text-foreground">{{ store.getTranslation('chat.tool_selector.no_tools') }}</p>
-						<p class="text-[11px] text-muted-foreground">{{ store.getTranslation('chat.tool_selector.no_tools_hint') }}</p>
+						<p class="font-medium text-foreground">{{ store.getTranslation('chat.tool_selector.no_tools') }}</p>
+						<p class="text-xs text-muted-foreground">{{ store.getTranslation('chat.tool_selector.no_tools_hint') }}</p>
 					</div>
 				</div>
 
-				<div class="flex items-center gap-1 border-t border-border p-1">
+				<div v-if="allToolIds.length || modelStore.enabledTools.length" class="flex items-center gap-1 border-t p-1">
 					<button
 						v-if="allToolIds.length > 0"
 						type="button"
-						class="flex-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+						class="flex-1 rounded-md px-2 py-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
 						@click="selectAll"
 					>
 						{{ store.getTranslation('chat.tool_selector.select_all') }}
@@ -150,7 +188,7 @@
 					<button
 						v-if="modelStore.enabledTools.length > 0"
 						type="button"
-						class="flex-1 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+						class="flex-1 rounded-md px-2 py-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
 						@click="clearAll"
 					>
 						{{ store.getTranslation('chat.tool_selector.clear') }}
@@ -158,21 +196,34 @@
 					<button
 						v-if="allToolIds.length > 0"
 						type="button"
-						class="flex-1 rounded-md px-2 py-1.5 text-xs transition-colors hover:bg-muted"
+						class="inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 whitespace-nowrap transition-colors hover:bg-muted"
 						:class="isCurrentSelectionDefault ? 'text-primary' : 'text-muted-foreground hover:text-foreground'"
 						@click="saveAsDefaults"
 					>
-						<Bookmark class="h-3 w-3 inline-block mr-1" :class="isCurrentSelectionDefault ? 'fill-primary' : ''" />
+						<Bookmark class="size-3 shrink-0" :class="isCurrentSelectionDefault ? 'fill-primary' : ''" />
 						{{ store.getTranslation('chat.tool_selector.save_as_defaults') }}
 					</button>
 				</div>
-				<div class="border-t border-border p-1">
+				<div class="border-t border-border p-1 text-muted-foreground">
+					<button
+						v-if="accountGroups.length"
+						ref="accountsButton"
+						type="button"
+						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted hover:text-foreground"
+						data-testid="tool-picker-accounts"
+						@click="switchView(true)"
+					>
+						<UsersRound class="size-3.5" />
+						{{ store.getTranslation('chat.composer.mcp_accounts') }}
+						<span class="ml-auto tabular-nums">{{ accountCount }}</span>
+						<ChevronRight class="size-3.5" />
+					</button>
 					<button
 						type="button"
-						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+						class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted hover:text-foreground"
 						@click="openMcpManager"
 					>
-						<Server class="h-3.5 w-3.5" />
+						<Server class="size-3.5" />
 						{{ store.getTranslation('mcp.tool_selector.manage') }}
 					</button>
 				</div>
@@ -183,7 +234,8 @@
 
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue';
-import {Bookmark, Check, ChevronRight, Lock, Minus, Search, Server, Wrench, Sparkles, Globe, Code} from 'lucide-vue-next';
+import {ArrowLeft, Settings2, UsersRound, Bookmark, Check, ChevronRight, Lock, Minus, Search, Server, Wrench, Sparkles, Globe, Code} from 'lucide-vue-next';
+import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 import {useMainStore} from '~/stores';
@@ -200,6 +252,31 @@ const modelStore = useModelStore();
 const preferencesStore = usePreferencesStore();
 const search = ref('');
 const open = ref(false);
+const mcpStore = useMcpConnectionStore();
+const showAccounts = ref(false);
+const accountsButton = ref<HTMLButtonElement>();
+const backButton = ref<HTMLButtonElement>();
+
+const accountGroups = computed(() => mcpStore.servers
+	.map(server => ({server, accounts: mcpStore.connections.filter(account => account.server_id === server.id)}))
+	.filter(group => group.accounts.length));
+const accountCount = computed(() => {
+	const accounts = accountGroups.value.flatMap(group => group.accounts);
+	const allowed = accounts.filter(account => !mcpStore.excluded.includes(account.id));
+	return `${allowed.length}/${accounts.length}`;
+});
+
+async function switchView(accounts: boolean) {
+	showAccounts.value = accounts;
+	await nextTick();
+	(accounts ? backButton : accountsButton).value?.focus();
+}
+
+watch(open, isOpen => {
+	if (!isOpen) return;
+	showAccounts.value = false;
+	mcpStore.ensure(true);
+});
 
 interface SubItem {
 	id: string;

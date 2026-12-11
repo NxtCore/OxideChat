@@ -317,6 +317,8 @@ CREATE TABLE IF NOT EXISTS chats (
     subagent_model_id UUID REFERENCES models(id) ON DELETE SET NULL,
     -- What the user and a subagent said in turns the user drove, until the main chat's next turn reads it
     subagent_note TEXT,
+    -- The user's MCP accounts (mcp_connections) this chat may not use; new accounts are usable everywhere
+    excluded_mcp_connections UUID[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     CONSTRAINT chats_subagent_check CHECK ((parent_chat_id IS NULL) = (subagent_status IS NULL))
@@ -545,7 +547,8 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
 
     name VARCHAR(100) NOT NULL,
     transport VARCHAR(50) NOT NULL,  -- 'http'
-    connection_config JSONB NOT NULL,  -- {url, headers}
+    connection_config JSONB NOT NULL,  -- {url, headers, oauth?: {client_id?, scopes?}, oauth_secrets?: {client_secret}}
+    oauth_client JSONB,  -- client registered dynamically: {client_id, client_secret?, redirect_uri}; cleared when the URL moves to another host
 
     is_enabled BOOLEAN DEFAULT true,
     last_health_check TIMESTAMPTZ,
@@ -554,6 +557,38 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(owner_id, name)
+);
+
+-- A user's sign-in to an OAuth MCP server; a user may hold several per server, told apart by label
+CREATE TABLE IF NOT EXISTS mcp_connections (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    server_id UUID NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    label VARCHAR(50) NOT NULL,
+    needs_reconnect BOOLEAN NOT NULL DEFAULT FALSE,
+    account TEXT,
+    access_token TEXT NOT NULL,
+    refresh_token TEXT,
+    expires_at TIMESTAMPTZ,
+    token_endpoint TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(server_id, user_id, label)
+);
+CREATE INDEX IF NOT EXISTS idx_mcp_connections_user ON mcp_connections(user_id);
+
+-- Sign-ins to OAuth MCP servers that were started and not finished yet, keyed by the SHA-256 of their state
+CREATE TABLE IF NOT EXISTS mcp_oauth_pending (
+    state_hash TEXT PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    server_id UUID NOT NULL REFERENCES mcp_servers(id) ON DELETE CASCADE,
+    label VARCHAR(50) NOT NULL,
+    code_verifier TEXT NOT NULL,
+    token_endpoint TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    return_to TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Create tool_functions table
@@ -7217,4 +7252,95 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway_models.aliases_empty', 'Noch keine Aliase.'),
     ('en', 'gateway_models.error.alias_limit', 'A gateway model can have at most 16 aliases.'),
     ('de', 'gateway_models.error.alias_limit', 'Ein Gateway-Modell kann höchstens 16 Aliase haben.')
+ON CONFLICT (language, key_path) DO NOTHING;
+
+INSERT INTO i18n_translations (language, key_path, value) VALUES
+    ('en', 'mcp.oauth.enabled', 'Users sign in with OAuth'),
+    ('de', 'mcp.oauth.enabled', 'Nutzer melden sich mit OAuth an'),
+    ('en', 'mcp.oauth.hint', 'Each user connects their own account. Leave the client empty to register OxideChat automatically.'),
+    ('de', 'mcp.oauth.hint', 'Jede Person verbindet ihr eigenes Konto. Lass den Client leer, damit sich OxideChat automatisch registriert.'),
+    ('en', 'mcp.oauth.client_id', 'Client ID (optional)'),
+    ('de', 'mcp.oauth.client_id', 'Client-ID (optional)'),
+    ('en', 'mcp.oauth.client_secret', 'Client secret (optional)'),
+    ('de', 'mcp.oauth.client_secret', 'Client-Secret (optional)'),
+    ('en', 'mcp.oauth.scopes', 'Scopes (optional, separated by spaces)'),
+    ('de', 'mcp.oauth.scopes', 'Scopes (optional, durch Leerzeichen getrennt)'),
+    ('en', 'mcp.accounts.title', 'Accounts'),
+    ('de', 'mcp.accounts.title', 'Konten'),
+    ('en', 'mcp.accounts.servers', 'Servers'),
+    ('de', 'mcp.accounts.servers', 'Server'),
+    ('en', 'mcp.accounts.description', 'Connect an account to use its tools. In each chat, open Tools and select MCP accounts to choose which accounts to allow.'),
+    ('de', 'mcp.accounts.description', 'Verbinde ein Konto, um seine Werkzeuge zu nutzen. Wähle im Chat unter „Werkzeuge“ die „MCP-Konten“ aus, die du erlauben möchtest.'),
+    ('en', 'mcp.accounts.add', 'Add account'),
+    ('de', 'mcp.accounts.add', 'Konto hinzufügen'),
+    ('en', 'mcp.accounts.label', 'Account label'),
+    ('de', 'mcp.accounts.label', 'Kontoname'),
+    ('en', 'mcp.accounts.rename', 'Rename'),
+    ('de', 'mcp.accounts.rename', 'Umbenennen'),
+    ('en', 'mcp.accounts.rename_failed', 'Could not rename the account.'),
+    ('de', 'mcp.accounts.rename_failed', 'Das Konto konnte nicht umbenannt werden.'),
+    ('en', 'mcp.accounts.needs_reconnect', 'Sign in again'),
+    ('de', 'mcp.accounts.needs_reconnect', 'Erneut anmelden'),
+    ('en', 'mcp.error.label_taken', 'This account label is already in use.'),
+    ('de', 'mcp.error.label_taken', 'Dieser Kontoname ist bereits vergeben.'),
+    ('en', 'mcp.accounts.duplicate', 'This label is already in use. Choose another or reconnect the existing account.'),
+    ('de', 'mcp.accounts.duplicate', 'Dieser Name ist bereits vergeben. Wähle einen anderen oder verbinde das bestehende Konto erneut.'),
+    ('en', 'mcp.accounts.confirm', 'Disconnect {label} from all chats?'),
+    ('de', 'mcp.accounts.confirm', '{label} von allen Chats trennen?'),
+    ('en', 'mcp.accounts.actions', 'Actions for {label}'),
+    ('de', 'mcp.accounts.actions', 'Aktionen für {label}'),
+    ('en', 'mcp.accounts.manage', 'Manage accounts'),
+    ('de', 'mcp.accounts.manage', 'Konten verwalten'),
+    ('en', 'mcp.accounts.chat', 'Allow in this chat'),
+    ('de', 'mcp.accounts.chat', 'In diesem Chat erlauben'),
+    ('en', 'mcp.accounts.advanced', 'Client settings'),
+    ('de', 'mcp.accounts.advanced', 'Client-Einstellungen'),
+    ('en', 'mcp.accounts.shared', 'Shared'),
+    ('de', 'mcp.accounts.shared', 'Geteilt'),
+    ('en', 'mcp.accounts.none', 'No account connected yet.'),
+    ('de', 'mcp.accounts.none', 'Noch kein Konto verbunden.'),
+    ('en', 'mcp.accounts.label_placeholder', 'Label, e.g. Work'),
+    ('de', 'mcp.accounts.label_placeholder', 'Bezeichnung, z. B. Arbeit'),
+    ('en', 'mcp.accounts.connecting', 'Connecting…'),
+    ('de', 'mcp.accounts.connecting', 'Verbinden…'),
+    ('en', 'mcp.accounts.connect', 'Connect'),
+    ('de', 'mcp.accounts.connect', 'Verbinden'),
+    ('en', 'mcp.accounts.reconnect', 'Reconnect'),
+    ('de', 'mcp.accounts.reconnect', 'Neu verbinden'),
+    ('en', 'mcp.accounts.disconnect', 'Disconnect'),
+    ('de', 'mcp.accounts.disconnect', 'Trennen'),
+    ('en', 'mcp.accounts.connected', 'Account connected.'),
+    ('de', 'mcp.accounts.connected', 'Konto verbunden.'),
+    ('en', 'mcp.accounts.disconnect_failed', 'Could not disconnect the account.'),
+    ('de', 'mcp.accounts.disconnect_failed', 'Das Konto konnte nicht getrennt werden.'),
+    ('en', 'mcp.accounts.connect_failed', 'Could not start the sign-in.'),
+    ('de', 'mcp.accounts.connect_failed', 'Die Anmeldung konnte nicht gestartet werden.'),
+    ('en', 'mcp.error.not_oauth', 'This server does not use OAuth sign-in.'),
+    ('de', 'mcp.error.not_oauth', 'Dieser Server nutzt keine OAuth-Anmeldung.'),
+    ('en', 'mcp.error.not_connected', 'Connect an account to this server first.'),
+    ('de', 'mcp.error.not_connected', 'Verbinde zuerst ein Konto mit diesem Server.'),
+    ('en', 'mcp.error.expired', 'The sign-in expired. Connect the account again.'),
+    ('de', 'mcp.error.expired', 'Die Anmeldung ist abgelaufen. Verbinde das Konto erneut.'),
+    ('en', 'mcp.error.oauth_unsupported', 'The server publishes no OAuth settings OxideChat can use.'),
+    ('de', 'mcp.error.oauth_unsupported', 'Der Server veröffentlicht keine OAuth-Einstellungen, die OxideChat nutzen kann.'),
+    ('en', 'mcp.error.registration_unavailable', 'The server does not let OxideChat register. Ask an administrator to enter a client ID.'),
+    ('de', 'mcp.error.registration_unavailable', 'Der Server erlaubt OxideChat keine Registrierung. Bitte eine Administratorin oder einen Administrator, eine Client-ID einzutragen.'),
+    ('en', 'mcp.error.invalid_label', 'Enter a label of up to 50 characters.'),
+    ('de', 'mcp.error.invalid_label', 'Gib eine Bezeichnung mit höchstens 50 Zeichen ein.'),
+    ('en', 'mcp.error.base_url_missing', 'BASE_URL is not set on the server, so sign-ins cannot return here.'),
+    ('de', 'mcp.error.base_url_missing', 'BASE_URL ist auf dem Server nicht gesetzt, daher können Anmeldungen nicht hierher zurückkehren.'),
+    ('en', 'mcp.error.sign_in_rejected', 'The sign-in was refused.'),
+    ('de', 'mcp.error.sign_in_rejected', 'Die Anmeldung wurde abgelehnt.'),
+    ('en', 'mcp.error.sign_in_cancelled', 'The sign-in was cancelled.'),
+    ('de', 'mcp.error.sign_in_cancelled', 'Die Anmeldung wurde abgebrochen.'),
+    ('en', 'mcp.error.state_mismatch', 'The sign-in took too long or was started elsewhere. Try again.'),
+    ('de', 'mcp.error.state_mismatch', 'Die Anmeldung hat zu lange gedauert oder wurde woanders gestartet. Versuche es erneut.'),
+    ('en', 'mcp.error.not_found', 'The server is no longer available.'),
+    ('de', 'mcp.error.not_found', 'Der Server ist nicht mehr verfügbar.'),
+    ('en', 'mcp.error.internal', 'Something went wrong. Try again.'),
+    ('de', 'mcp.error.internal', 'Etwas ist schiefgelaufen. Versuche es erneut.'),
+    ('en', 'chat.composer.mcp_accounts', 'MCP accounts'),
+    ('de', 'chat.composer.mcp_accounts', 'MCP-Konten'),
+    ('en', 'chat.composer.mcp_accounts_chip', 'Accounts off: {count}'),
+    ('de', 'chat.composer.mcp_accounts_chip', 'Konten aus: {count}')
 ON CONFLICT (language, key_path) DO NOTHING;

@@ -113,5 +113,5 @@ pub async fn test_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Path(
 	auth.require(&state.db, ADMIN_TOOLS_EDIT).await?;
 
 	let tool = Tool::find_by_id_system(&state.db, &tool_id).await?.ok_or(ErrorCode::NotFound)?;
-	json_ok(tool.run_test(&state, &req).await?)
+	json_ok(tool.run_test(&state, &req, &auth.id).await?)
 }

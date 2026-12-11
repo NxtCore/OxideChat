@@ -3,6 +3,7 @@ import {useWorkspaceStore} from './workspaceStore';
 import {useModelStore} from './modelStore';
 import {usePreferencesStore} from './preferencesStore';
 import {useKnowledgeStore} from './knowledgeStore';
+import {useMcpConnectionStore} from './mcpConnectionStore';
 import type {ArenaRoundResponse} from '~/types/presets';
 import type {ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
 
@@ -204,6 +205,7 @@ export const useChatStore = defineStore('chat', {
 				this.subagents = chatWithMessages.subagents ?? [];
 				this.parentChat = chatWithMessages.parent ?? null;
 				useKnowledgeStore().selected = chatWithMessages.knowledge_base_ids ?? [];
+				useMcpConnectionStore().excluded = chatWithMessages.excluded_mcp_connection_ids ?? [];
 				const modelStore = useModelStore();
 				await modelStore.hydrateComposerFromMessages(this.messages);
 				const lastAssistantMessage = this.messages.findLast(m => m.role === 'assistant');
@@ -332,6 +334,7 @@ export const useChatStore = defineStore('chat', {
 				this.subagents = [];
 				this.parentChat = null;
 				useKnowledgeStore().selected = [];
+				useMcpConnectionStore().excluded = [];
 				modelStore.setContextTokens(0);
 				this.activeChat = null;
 				if (this.initialized) await modelStore.resetComposerToDefaults();

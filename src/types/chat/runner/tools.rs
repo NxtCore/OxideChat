@@ -31,7 +31,6 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 	use crate::types::ToolSourceKind;
 
 	let db = &state.db;
-	let mcp_pool = &state.mcp_pool;
 
 	let mut tool: Option<Tool>;
 	let mut function_name: Option<String> = None;
@@ -125,7 +124,7 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 			})
 		}
 		ToolSourceKind::Mcp => {
-			let output = execute_mcp_tool(db, mcp_pool, user_id, &tool, input).await.map_err(|e| format!("{e}"))?;
+			let output = execute_mcp_tool(state, user_id, chat_id, &tool, input).await.map_err(|e| format!("{e}"))?;
 			Ok(crate::types::ToolExecutionResult {
 				tool_id: tool.id,
 				function_id,
@@ -140,16 +139,17 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 /// and calling the remote tool. On transport failure the cached client is evicted
 /// so the next call reconnects.
 async fn execute_mcp_tool(
-	db: &PgPool,
-	mcp_pool: &crate::utils::tools::McpConnectionPool,
+	state: &JobState,
 	user_id: Uuid,
+	chat_id: &Uuid,
 	tool: &Tool,
 	input: serde_json::Value,
 ) -> Result<serde_json::Value, crate::utils::tools::ToolError> {
 	use crate::types::McpSourceConfig;
-	use crate::types::tools::McpServer;
+	use crate::types::tools::{McpAuthError, McpConnection, McpServer, account_argument};
 	use crate::utils::tools::ToolError;
 
+	let (db, mcp_pool) = (&state.db, &state.mcp_pool);
 	let config: McpSourceConfig = serde_json::from_value(tool.source_config.clone()).map_err(|e| ToolError::McpError(format!("Invalid MCP source config: {e}")))?;
 
 	let server = McpServer::find_owned_or_system(db, &config.mcp_server_id, &user_id)
@@ -160,13 +160,43 @@ async fn execute_mcp_tool(
 	if !server.is_enabled {
 		return Err(ToolError::ExecutionFailed("MCP server is disabled".to_string()));
 	}
+	if !server.uses_oauth() {
+		return server.call_pooled_tool(mcp_pool, (server.id, None), &config.tool_name, input).await;
+	}
 
-	let client = server.get_client(mcp_pool).await?;
-	match client.call_tool(&config.tool_name, input).await {
-		Ok(output) => Ok(output),
-		Err(e) => {
-			mcp_pool.evict(&server.id).await;
-			Err(e)
+	let connections = McpConnection::for_server(db, &server.id, &user_id, Some(chat_id))
+		.await
+		.map_err(|e| ToolError::McpError(format!("Database error: {e}")))?;
+	let mut input = input;
+	let account = if connections.len() > 1 {
+		let selector = account_argument(&tool.input_schema);
+		input.as_object_mut().and_then(|args| args.remove(&selector)).and_then(|v| v.as_str().map(str::to_string))
+	} else {
+		None
+	};
+	let connection = McpConnection::pick(&connections, &server.name, account.as_deref()).map_err(ToolError::ExecutionFailed)?;
+	let reconnect = || {
+		ToolError::ExecutionFailed(format!(
+			"The sign-in of the account \"{}\" on the MCP server \"{}\" expired or was revoked. Ask the user to connect it again in the MCP server settings.",
+			connection.label, server.name
+		))
+	};
+	let auth_error = |e: McpAuthError| match e {
+		McpAuthError::Expired | McpAuthError::NotConnected => reconnect(),
+		_ => ToolError::McpError(e.to_string()),
+	};
+	let token = connection.bearer(db, &server, false).await.map_err(auth_error)?;
+	match server.call_pooled_tool(mcp_pool, (connection.id, Some(&token)), &config.tool_name, input.clone()).await {
+		Err(ToolError::McpUnauthorized) => {
+			let token = connection.bearer(db, &server, true).await.map_err(auth_error)?;
+			match server.call_pooled_tool(mcp_pool, (connection.id, Some(&token)), &config.tool_name, input).await {
+				Err(ToolError::McpUnauthorized) => {
+					connection.mark_rejected(db, &token).await.map_err(auth_error)?;
+					Err(reconnect())
+				}
+				other => other,
+			}
 		}
+		other => other,
 	}
 }

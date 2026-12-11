@@ -30,7 +30,7 @@ fn normalize_admin_transport(transport: &str, connection_config: &serde_json::Va
 async fn validate_user_config(connection_config: &serde_json::Value) -> Result<(), ErrorCode> {
 	let config = serde_json::from_value::<McpHttpConfig>(connection_config.clone()).map_err(|_| ErrorCode::ValidationFailed)?;
 	if is_browser_mcp_url(&config.url) {
-		return Ok(());
+		return if connection_config.get("oauth").is_some() { Err(ErrorCode::ValidationFailed) } else { Ok(()) };
 	}
 	validate_remote_mcp_url(&config.url, McpUrlPolicy::PublicOnly)
 		.await
@@ -116,7 +116,7 @@ impl McpScope {
 
 		if let Some(config) = &req.connection_config {
 			let existing = McpServer::find_scoped(pool, id, self.owner_id()).await?.ok_or(ErrorCode::NotFound)?;
-			if crate::utils::encryption::config_redirects_secrets(&existing.connection_config, config, &["headers", "env"]) {
+			if crate::utils::encryption::config_redirects_secrets(&existing.connection_config, config, &super::SECRET_MAPS) {
 				return Err(ErrorCode::SecretRequiredForNewHost.into());
 			}
 		}

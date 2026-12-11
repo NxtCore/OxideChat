@@ -157,6 +157,7 @@ const chatStore = useChatStore();
 const modelStore = useModelStore();
 const preferencesStore = usePreferencesStore();
 const store = useMainStore();
+useMcpSignInResult();
 const message = ref('');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 

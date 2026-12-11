@@ -74,6 +74,11 @@ Use PowerShell for `bun run db:start` on Windows, because Git Bash rewrites the 
 
 ## CI
 
+Playwright runs on pushes to `master` and manually from **Actions → E2E → Run workflow**.
+For a pull request targeting `master`, add the `run-e2e` label to run Playwright once the
+PR is ready for review. Each new push runs it again while the label remains and the PR
+is out of draft. Remove the label to skip future PR runs.
+
 `.github/workflows/e2e.yml` reads the `E2E_LLM_API_KEY` repository secret, plus the optional
 `E2E_LLM_KIND`, `E2E_LLM_BASE_URL` and `E2E_LLM_MODEL` repository variables. Without the secret it uses
 the stand-in provider.
