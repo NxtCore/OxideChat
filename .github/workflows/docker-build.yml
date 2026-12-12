@@ -155,7 +155,8 @@ jobs:
                   push: ${{ github.event_name != 'pull_request' }}
                   cache-from: type=gha,scope=${{ matrix.suffix }}
                   cache-to: type=gha,mode=max,scope=${{ matrix.suffix }}
-                  provenance: false
+                  provenance: mode=max
+                  sbom: true
                   outputs: type=image,name=${{ needs.init.outputs.image_name }},push-by-digest=${{ github.event_name != 'pull_request' }},name-canonical=true
 
             - name: Export digest
@@ -229,6 +230,22 @@ jobs:
                   TAG: ${{ needs.init.outputs.tag }}
               run: |
                   docker buildx imagetools inspect $IMAGE_NAME:$TAG
+
+            - name: Check provenance and SBOM on every platform
+              env:
+                  IMAGE_NAME: ${{ needs.init.outputs.image_name }}
+                  TAG: ${{ needs.init.outputs.tag }}
+              run: |
+                  INDEX=$(docker buildx imagetools inspect --raw "$IMAGE_NAME:$TAG")
+                  for platform in amd64 arm64; do
+                      image=$(echo "$INDEX" | jq -r --arg arch "$platform" '.manifests[] | select(.platform.architecture == $arch) | .digest')
+                      attestation=$(echo "$INDEX" | jq -r --arg image "$image" '.manifests[] | select(.annotations["vnd.docker.reference.digest"] == $image) | .digest')
+                      [ -n "$image" ] && [ -n "$attestation" ] || { echo "::error::no attestation manifest for $platform"; exit 1; }
+                      types=$(docker buildx imagetools inspect --raw "$IMAGE_NAME@$attestation" | jq -r '.layers[].annotations["in-toto.io/predicate-type"]')
+                      echo "$types" | grep -q '^https://slsa.dev/provenance/' || { echo "::error::no provenance for $platform"; exit 1; }
+                      echo "$types" | grep -q '^https://spdx.dev/Document' || { echo "::error::no SBOM for $platform"; exit 1; }
+                      echo "✅ $platform: provenance and SBOM"
+                  done
 
             - name: Install cosign
               uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
