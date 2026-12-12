@@ -155,6 +155,7 @@ pub struct GatewayCredential {
 	pub revoked_at: Option<DateTime<Utc>>,
 	pub last_used_at: Option<DateTime<Utc>>,
 	pub is_member: bool,
+	pub owner_disabled: bool,
 	pub team_enabled: bool,
 	pub admin_disabled: bool,
 	pub team_rules: Json<Vec<GatewayRateRule>>,

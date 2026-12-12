@@ -51,6 +51,13 @@
 					<div class="flex items-center gap-2 flex-wrap">
 						<span class="font-medium text-foreground">{{ user.username }}</span>
 						<span
+							v-if="user.disabled_at"
+							class="inline-flex items-center rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive"
+							data-testid="user-row-disabled"
+						>
+							{{ store.getTranslation('settings.admin_users.disabled') }}
+						</span>
+						<span
 							v-for="role in user.roles"
 							:key="role"
 							class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"

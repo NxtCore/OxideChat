@@ -91,6 +91,20 @@ impl User {
 		}
 	}
 
+	/// The user SCIM provisioned for a sign-in provider with this `externalId`, so their first sign-in links to that account
+	/// when the provider's subject is the same value.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the lookup fails.
+	pub async fn find_by_scim_external_id(pool: &PgPool, provider: &str, external_id: &str) -> Result<Option<Self>, sqlx::Error> {
+		sqlx::query_as("SELECT u.* FROM users u JOIN scim_users su ON su.user_id = u.id WHERE su.provider = $1 AND su.external_id = $2")
+			.bind(provider)
+			.bind(external_id)
+			.fetch_optional(pool)
+			.await
+	}
+
 	/// Links a provider identity to this user.
 	///
 	/// Registration never verifies the email, so a password on the account may belong to someone who only

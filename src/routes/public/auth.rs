@@ -112,6 +112,10 @@ pub async fn login(
 		AuditLog::log(&state.db, LogEvent::UserLoginFailed, None, None, None);
 		return Err(ErrorCode::InvalidCredentials.into());
 	};
+	if user.disabled_at.is_some() {
+		AuditLog::log(&state.db, LogEvent::UserLoginFailed, Some(user.id), Some(EntityType::User), Some(user.id));
+		return Err(ErrorCode::AccountDisabled.into());
+	}
 
 	create_session(&state.db, &cookies, &user.id).await.map_err(AppError::database)?;
 

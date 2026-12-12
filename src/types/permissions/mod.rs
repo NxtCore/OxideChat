@@ -41,6 +41,7 @@ permissions! {
 	ADMIN_GUARD_EDIT = "admin.guard.edit",
 	ADMIN_GUARD_TEST = "admin.guard.test",
 	ADMIN_GUARD_EVENTS_VIEW = "admin.guard.events.view",
+	ADMIN_SCIM_EDIT = "admin.scim.edit",
 	SETTINGS_APPEARANCE_EDIT = "settings.appearance.edit",
 	SETTINGS_KNOWLEDGE_EDIT = "settings.knowledge.edit",
 	SETTINGS_PRESETS_EDIT = "settings.presets.edit",

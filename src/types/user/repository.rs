@@ -22,7 +22,7 @@ impl User {
 		sqlx::query_as(
 			"SELECT u.* FROM users u
              INNER JOIN sessions s ON u.id = s.user_id
-             WHERE s.id = $1 AND s.expires_at > NOW()",
+             WHERE s.id = $1 AND s.expires_at > NOW() AND u.disabled_at IS NULL",
 		)
 		.bind(session_id)
 		.fetch_optional(pool)
@@ -36,11 +36,11 @@ impl User {
 	pub async fn find_by_session_with_language(pool: &PgPool, session_id: &Uuid) -> Result<Option<(Self, Option<crate::i18n::Language>)>, sqlx::Error> {
 		let row = sqlx::query_as!(
 			SessionUserRow,
-			r#"SELECT u.id, u.email, u.username, u.password_hash, u.auth_method, u.created_at, up.language AS "preferred_language?"
+			r#"SELECT u.id, u.email, u.username, u.password_hash, u.auth_method, u.disabled_at, u.created_at, up.language AS "preferred_language?"
 			 FROM users u
 			 INNER JOIN sessions s ON u.id = s.user_id
 			 LEFT JOIN user_preferences up ON up.user_id = u.id
-			 WHERE s.id = $1 AND s.expires_at > NOW()"#,
+			 WHERE s.id = $1 AND s.expires_at > NOW() AND u.disabled_at IS NULL"#,
 			session_id
 		)
 		.fetch_optional(pool)
@@ -53,6 +53,7 @@ impl User {
 				username: row.username,
 				password_hash: row.password_hash,
 				auth_method: row.auth_method,
+				disabled_at: row.disabled_at,
 				created_at: row.created_at,
 			};
 			(user, language)
@@ -258,6 +259,7 @@ impl User {
 					email: u.email,
 					username: u.username,
 					auth_method: u.auth_method,
+					disabled_at: u.disabled_at,
 					roles,
 					teams,
 					created_at: u.created_at,

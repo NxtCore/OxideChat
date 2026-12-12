@@ -276,3 +276,87 @@ mod overview {
 		Ok(())
 	}
 }
+
+#[cfg(test)]
+mod disabling {
+	use crate::tests::gateway::support::{create_team, insert_key};
+	use crate::tests::support::{TestResult, create_user};
+	use crate::types::{GatewayAuthError, GatewayCredential, RoleError, User};
+	use chrono::{Duration, Utc};
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	async fn find(pool: &PgPool, id: &Uuid) -> TestResult<User> {
+		Ok(User::find_by_id(pool, id).await?.ok_or("user")?)
+	}
+
+	async fn admin(pool: &PgPool) -> TestResult<User> {
+		let id = create_user(pool).await?;
+		let user = find(pool, &id).await?;
+		user.set_roles(pool, &["admin".to_owned()]).await?;
+		Ok(user)
+	}
+
+	async fn session(pool: &PgPool, user_id: &Uuid) -> TestResult<Uuid> {
+		let id = Uuid::new_v4();
+		User::insert_session(pool, id, user_id, Utc::now() + Duration::hours(1)).await?;
+		Ok(id)
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn disabling_signs_out_and_revokes_personal_keys_for_good(pool: PgPool) -> TestResult {
+		let actor = admin(&pool).await?;
+		let user_id = create_user(&pool).await?;
+		let user = find(&pool, &user_id).await?;
+		let team_id = create_team(&pool, user.id, "Disabled Team", true).await?;
+		let (_, personal) = insert_key(&pool, Some(user.id), team_id, serde_json::json!(["inference:write"])).await?;
+		let session_id = session(&pool, &user.id).await?;
+
+		assert!(user.set_disabled(&pool, &actor.id, true).await?);
+		assert!(!user.set_disabled(&pool, &actor.id, true).await?);
+		assert!(find(&pool, &user.id).await?.disabled_at.is_some());
+		assert!(User::find_by_session(&pool, &session_id).await?.is_none());
+		let later = session(&pool, &user.id).await?;
+		assert!(User::find_by_session(&pool, &later).await?.is_none());
+		assert!(matches!(GatewayCredential::authenticate(&pool, &personal).await, Err(GatewayAuthError::Invalid)));
+
+		assert!(user.set_disabled(&pool, &actor.id, false).await?);
+		assert!(find(&pool, &user.id).await?.disabled_at.is_none());
+		assert!(User::find_by_session(&pool, &later).await?.is_some());
+		assert!(matches!(GatewayCredential::authenticate(&pool, &personal).await, Err(GatewayAuthError::Invalid)));
+
+		let events: Vec<(String, serde_json::Value)> = sqlx::query_as("SELECT event, metadata FROM audit_logs WHERE target_id = $1 ORDER BY created_at, id")
+			.bind(user.id)
+			.fetch_all(&pool)
+			.await?;
+		let names: Vec<&str> = events.iter().map(|(event, _)| event.as_str()).collect();
+		assert_eq!(names, ["user_disabled", "user_enabled"]);
+		assert_eq!(events[0].1["revoked_keys"], 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn keys_of_a_disabled_owner_stop_working_even_before_revocation(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Owner Team", true).await?;
+		let (_, personal) = insert_key(&pool, Some(user_id), team_id, serde_json::json!(["inference:write"])).await?;
+		let (_, service) = insert_key(&pool, None, team_id, serde_json::json!(["inference:write"])).await?;
+		sqlx::query("UPDATE users SET disabled_at = NOW() WHERE id = $1").bind(user_id).execute(&pool).await?;
+
+		assert!(matches!(GatewayCredential::authenticate(&pool, &personal).await, Err(GatewayAuthError::Invalid)));
+		assert!(GatewayCredential::authenticate(&pool, &service).await.is_ok());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn disabled_users_do_not_count_as_role_managers(pool: PgPool) -> TestResult {
+		let first = admin(&pool).await?;
+		let second = admin(&pool).await?;
+
+		assert!(first.set_disabled(&pool, &second.id, true).await?);
+		assert!(matches!(second.set_disabled(&pool, &first.id, true).await, Err(RoleError::LockOut)));
+		assert!(find(&pool, &second.id).await?.disabled_at.is_none());
+		assert!(matches!(second.delete(&pool).await, Err(RoleError::LockOut)));
+		Ok(())
+	}
+}
