@@ -6,7 +6,7 @@ Built in Germany, OxideChat puts European priorities first: data security, sover
 # Deployment
 OxideChat ships as one Docker image, `ghcr.io/nxtcore/oxidechat`, built for `linux/amd64` and `linux/arm64`. It contains the API, the web frontend and nginx, and serves plain HTTP on port 8080. PostgreSQL runs separately.
 
-Every release tag `vX.Y.Z` publishes `X.Y.Z` and moves `latest`; pre-releases such as `v1.0.0-rc.1` only publish their own tag. Pin a version in production.
+Every release tag `vX.Y.Z` publishes the image tag `X.Y.Z`, and pre-releases such as `v1.0.0-rc.1` their own tag. There is no `latest` tag: you always choose the version you run, and in production you pin its digest too (see [Verifying the image](#verifying-the-image)).
 
 ## First start
 
@@ -15,7 +15,7 @@ curl -O https://raw.githubusercontent.com/NxtCore/OxideChat/master/docker-compos
 curl -o .env https://raw.githubusercontent.com/NxtCore/OxideChat/master/.env.example
 ```
 
-Edit `.env`: set `POSTGRES_PASSWORD`, set `BASE_URL` to the public `https://` URL, and set `ENCRYPTION_KEY` (`openssl rand -hex 32`). Then:
+Edit `.env`: set `OXIDECHAT_VERSION` to the [release](https://github.com/NxtCore/OxideChat/releases) to run, set `POSTGRES_PASSWORD`, set `BASE_URL` to the public `https://` URL, and set `ENCRYPTION_KEY` (`openssl rand -hex 32`). Then:
 
 ```bash
 docker compose up -d
@@ -31,6 +31,8 @@ What must survive an update:
 
 ## Updating
 
+Set `OXIDECHAT_VERSION` in `.env` to the new release (with its digest, if you pin one), then:
+
 ```bash
 docker compose pull
 docker compose up -d
@@ -45,7 +47,34 @@ Back up the database first. Images older than 0.4.2, and any container whose `.e
 - `docker-compose.yml` publishes the container on `127.0.0.1:8080` only, so it is reachable through your proxy on the same host and not directly from the network. Change the port mapping only if the proxy runs on another machine.
 - Set `TRUSTED_PROXIES` to the address or range your proxy connects from (comma-separated, for example `172.18.0.1` for a proxy on the Docker host, or the proxy container's network such as `172.18.0.0/16`). Only requests from these addresses may name the client IP in `X-Forwarded-For`. It is empty by default: every request then counts as coming from the proxy's address, so all users share the per-IP rate limits until you set it. `docker compose logs oxidechat` shows the address requests arrive from.
 - The bundled `nginx.conf` adds baseline security headers (nosniff, frame-deny, referrer policy, CSP), a 25 MB request-body cap, and per-IP rate limits on `/api/v1/auth/` and the gateway. The OpenAI-compatible gateway is served under `/openai/`, the Anthropic Messages gateway (for Claude Code) under `/anthropic/`.
-- Base images in the `Dockerfile` are pinned by digest, and CI signs pushed images keylessly with cosign (GitHub OIDC). Verify with `cosign verify <image>@<digest>`.
+- Base images in the `Dockerfile` are pinned by digest. See [Verifying the image](#verifying-the-image) for how release images are signed and attested.
+
+## Verifying the image
+
+Release images are built only from `v*` tags by GitHub Actions, signed keylessly with cosign (GitHub OIDC), and carry a SLSA provenance attestation and an SPDX SBOM for each platform.
+
+A tag can be moved: whoever can push to the registry can point `X.Y.Z` at another image, and you would get it on the next `docker compose pull`. A digest names exactly one image. Pin the digest in production. Look up the digest of a version:
+
+```bash
+docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat:X.Y.Z
+```
+
+Verify the signature of that digest (it must come from this repository's release workflow on a tag):
+
+```bash
+cosign verify ghcr.io/nxtcore/oxidechat@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/NxtCore/OxideChat/\.github/workflows/docker-build\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Then set `OXIDECHAT_VERSION=X.Y.Z@sha256:<digest>` in `.env`; Docker pulls exactly that digest and the tag is only a label. To update, repeat both steps for the new version.
+
+Read the provenance and the SBOM:
+
+```bash
+docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat@sha256:<digest> --format '{{ json .Provenance }}'
+docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat@sha256:<digest> --format '{{ json .SBOM }}'
+```
 
 # Performance
 We all know theoretical perfromance benchmarks are kind of worthless, as everyone does it i'll do the same -.- 

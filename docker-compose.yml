@@ -1,6 +1,6 @@
 services:
   oxidechat:
-    image: ghcr.io/nxtcore/oxidechat:latest
+    image: ghcr.io/nxtcore/oxidechat:${OXIDECHAT_VERSION:?set OXIDECHAT_VERSION in .env}
     restart: unless-stopped
     depends_on:
       postgres:
