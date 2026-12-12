@@ -123,20 +123,28 @@ impl ScimContext {
 		Ok(changed)
 	}
 
-	/// Stores the user's SCIM link for this provider (when new: `user_name`, and the SSO subject as `externalId`, so linking keeps what
-	/// SCIM already showed) and the `userName` and `externalId` the change sets.
+	/// Stores the user's SCIM link for this provider and the `userName` and `externalId` the change sets. A new link takes
+	/// `user_name` and the change's `externalId` (also a clear); without one it keeps the SSO subject SCIM already showed,
+	/// unless another account holds that value, so only an `externalId` the request asks for can be refused as taken.
 	async fn link(&self, tx: &mut Transaction<'_, Postgres>, id: &Uuid, user_name: &str, change: &UserChange) -> Result<(), sqlx::Error> {
+		let external_id = change.external_id.as_ref();
 		sqlx::query!(
 			"INSERT INTO scim_users (provider, user_id, user_name, external_id)
-			 VALUES ($1::varchar, $2, $3, (SELECT ui.provider_user_id FROM user_identities ui WHERE ui.user_id = $2 AND ui.provider = $1::varchar ORDER BY ui.created_at LIMIT 1))
+			 VALUES ($1::varchar, $2, $3, CASE WHEN $4 THEN $5 ELSE (
+				SELECT ui.provider_user_id FROM user_identities ui
+				WHERE ui.user_id = $2 AND ui.provider = $1::varchar
+				  AND NOT EXISTS (SELECT 1 FROM scim_users s WHERE s.provider = $1::varchar AND s.external_id = ui.provider_user_id)
+				ORDER BY ui.created_at LIMIT 1
+			 ) END)
 			 ON CONFLICT (provider, user_id) DO NOTHING",
 			self.provider,
 			id,
-			user_name
+			user_name,
+			external_id.is_some(),
+			external_id.and_then(Option::as_deref)
 		)
 		.execute(&mut **tx)
 		.await?;
-		let external_id = change.external_id.as_ref();
 		sqlx::query!(
 			"UPDATE scim_users SET user_name = COALESCE($3, user_name), external_id = CASE WHEN $4 THEN $5 ELSE external_id END
 			 WHERE provider = $1 AND user_id = $2",

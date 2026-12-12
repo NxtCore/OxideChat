@@ -293,6 +293,51 @@ mod provisioning {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_subject_another_account_holds_does_not_block_the_first_write(pool: PgPool) -> TestResult {
+		let provider = provider(&pool).await?;
+		let context = context(&provider);
+		let (dana, _) = ok(context.create(&pool, &user("dana@example.com", "sub-dana")).await)?;
+		let sam = sso(&pool, &provider, "sub-sam", "sam@example.com").await?;
+		let claim = ok(UserChange::from_patch(&json!({"Operations": [{"op": "replace", "path": "externalId", "value": "sub-sam"}]})))?;
+		ok(context.update(&pool, &dana.id, &claim, "scim_user_updated").await)?;
+		let deactivate = |external_id: Option<&str>| {
+			let mut operations = vec![json!({"op": "replace", "path": "active", "value": false})];
+			if let Some(external_id) = external_id {
+				operations.push(json!({"op": "replace", "path": "externalId", "value": external_id}));
+			}
+			UserChange::from_patch(&json!({"Operations": operations})).unwrap()
+		};
+
+		let updated = ok(context.update(&pool, &sam.id, &deactivate(None), "scim_user_updated").await)?;
+		assert!(updated.disabled_at.is_some());
+		assert_eq!(updated.external_id, None);
+		let replaced = ok(context.update(&pool, &sam.id, &deactivate(Some("sub-456")), "scim_user_updated").await)?;
+		assert_eq!(replaced.external_id.as_deref(), Some("sub-456"));
+		let taken = context.update(&pool, &sam.id, &deactivate(Some("sub-sam")), "scim_user_updated").await.unwrap_err();
+		assert_eq!(taken.reason, "user_exists");
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_new_link_takes_the_requested_external_id(pool: PgPool) -> TestResult {
+		let provider = provider(&pool).await?;
+		let context = context(&provider);
+		let (dana, _) = ok(context.create(&pool, &user("dana@example.com", "sub-dana")).await)?;
+		let sam = sso(&pool, &provider, "sub-sam", "sam@example.com").await?;
+		let claim = ok(UserChange::from_patch(&json!({"Operations": [{"op": "replace", "path": "externalId", "value": "sub-sam"}]})))?;
+		ok(context.update(&pool, &dana.id, &claim, "scim_user_updated").await)?;
+		let change = ok(UserChange::from_patch(&json!({"Operations": [
+			{"op": "replace", "path": "active", "value": false},
+			{"op": "replace", "path": "externalId", "value": "sub-456"}
+		]})))?;
+
+		let updated = ok(context.update(&pool, &sam.id, &change, "scim_user_updated").await)?;
+		assert!(updated.disabled_at.is_some());
+		assert_eq!(updated.external_id.as_deref(), Some("sub-456"));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn a_refused_sso_sign_in_keeps_a_disabled_accounts_password(pool: PgPool) -> TestResult {
 		let provider = provider(&pool).await?;
 		let local = insert_user(&pool, "alex").await?;
