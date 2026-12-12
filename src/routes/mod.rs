@@ -80,6 +80,14 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 				.patch(public::scim::patch_user)
 				.delete(public::scim::delete_user),
 		)
+		.route("/Groups", get(public::scim::list_groups).post(public::scim::create_group))
+		.route(
+			"/Groups/{id}",
+			get(public::scim::get_group)
+				.put(public::scim::replace_group)
+				.patch(public::scim::patch_group)
+				.delete(public::scim::delete_group),
+		)
 		.route("/ServiceProviderConfig", get(public::scim::service_provider_config))
 		.route("/ResourceTypes", get(public::scim::list_resource_types))
 		.route("/ResourceTypes/{id}", get(public::scim::get_resource_type))

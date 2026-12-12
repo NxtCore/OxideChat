@@ -44,7 +44,7 @@ fn base_url() -> String {
 	std::env::var("BASE_URL").unwrap_or_default().trim_end_matches('/').to_owned()
 }
 
-fn user_id(id: &str) -> Result<Uuid, ScimError> {
+fn resource_id(id: &str) -> Result<Uuid, ScimError> {
 	Uuid::parse_str(id).map_err(|_| ScimError::not_found())
 }
 
@@ -75,7 +75,7 @@ pub async fn list_users(
 
 /// `GET /Users/{id}`.
 pub async fn get_user(State(state): State<Arc<JobState>>, Extension(context): Extension<ScimContext>, Path(id): Path<String>) -> Result<Response, ScimError> {
-	let user = context.find(&state.db, &user_id(&id)?).await?.ok_or(ScimError::not_found())?;
+	let user = context.find(&state.db, &resource_id(&id)?).await?.ok_or(ScimError::not_found())?;
 	Ok(user_response(StatusCode::OK, &user))
 }
 
@@ -103,7 +103,7 @@ pub async fn replace_user(
 	body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ScimError> {
 	let change = UserChange::from_resource(&json_body(body)?)?;
-	let user = context.update(&state.db, &user_id(&id)?, &change, "scim_user_updated").await?;
+	let user = context.update(&state.db, &resource_id(&id)?, &change, "scim_user_updated").await?;
 	Ok(user_response(StatusCode::OK, &user))
 }
 
@@ -115,14 +115,84 @@ pub async fn patch_user(
 	body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ScimError> {
 	let change = UserChange::from_patch(&json_body(body)?)?;
-	let user = context.update(&state.db, &user_id(&id)?, &change, "scim_user_updated").await?;
+	let user = context.update(&state.db, &resource_id(&id)?, &change, "scim_user_updated").await?;
 	Ok(user_response(StatusCode::OK, &user))
 }
 
 /// Disables the user: SCIM never deletes an account, so its chats and usage stay.
 pub async fn delete_user(State(state): State<Arc<JobState>>, Extension(context): Extension<ScimContext>, Path(id): Path<String>) -> Result<Response, ScimError> {
 	let change = UserChange { active: Some(false), ..UserChange::default() };
-	context.update(&state.db, &user_id(&id)?, &change, "scim_user_deactivated").await?;
+	context.update(&state.db, &resource_id(&id)?, &change, "scim_user_deactivated").await?;
+	Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+async fn group_response(state: &JobState, status: StatusCode, group: &ScimGroupRow, with_members: bool) -> Result<Response, ScimError> {
+	let members = if with_members { Some(ScimContext::group_members(&state.db, &[group.id]).await?) } else { None };
+	Ok(scim_json(status, &group.to_resource(&base_url(), members.as_deref())))
+}
+
+pub async fn list_groups(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<ScimContext>,
+	Query(query): Query<ScimListQuery>,
+) -> Result<Response, ScimError> {
+	let filter = query.filter.as_deref().map(GroupFilter::parse).transpose()?;
+	let start_index = query.start_index.unwrap_or(1).max(1);
+	let count = query.count.unwrap_or(100).clamp(0, MAX_PAGE_SIZE);
+	let page = context.list_groups(&state.db, filter.as_ref(), start_index, count).await?;
+	let members = if query.excludes_members() {
+		None
+	} else {
+		let ids: Vec<Uuid> = page.groups.iter().map(|group| group.id).collect();
+		Some(ScimContext::group_members(&state.db, &ids).await?)
+	};
+	let base = base_url();
+	let resources = page.groups.iter().map(|group| group.to_resource(&base, members.as_deref())).collect();
+	Ok(scim_json(StatusCode::OK, &list_response(page.total, start_index, resources)))
+}
+
+pub async fn get_group(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<ScimContext>,
+	Path(id): Path<String>,
+	Query(query): Query<ScimListQuery>,
+) -> Result<Response, ScimError> {
+	let group = context.find_group(&state.db, &resource_id(&id)?).await?.ok_or(ScimError::not_found())?;
+	group_response(&state, StatusCode::OK, &group, !query.excludes_members()).await
+}
+
+pub async fn create_group(State(state): State<Arc<JobState>>, Extension(context): Extension<ScimContext>, body: Result<Bytes, BytesRejection>) -> Result<Response, ScimError> {
+	let change = GroupChange::from_resource(&json_body(body)?)?;
+	let group = context.create_group(&state.db, &change).await?;
+	group_response(&state, StatusCode::CREATED, &group, true).await
+}
+
+pub async fn replace_group(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<ScimContext>,
+	Path(id): Path<String>,
+	body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ScimError> {
+	let change = GroupChange::from_resource(&json_body(body)?)?;
+	let group = context.update_group(&state.db, &resource_id(&id)?, &change, "scim_group_updated").await?;
+	group_response(&state, StatusCode::OK, &group, true).await
+}
+
+/// Answers 204 like Entra ID expects; the group can be read again with `GET`.
+pub async fn patch_group(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<ScimContext>,
+	Path(id): Path<String>,
+	body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ScimError> {
+	let change = GroupChange::from_patch(&json_body(body)?)?;
+	context.update_group(&state.db, &resource_id(&id)?, &change, "scim_group_updated").await?;
+	Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Unlinks the team: it stays as a normal team with its members, budgets, model access and keys.
+pub async fn delete_group(State(state): State<Arc<JobState>>, Extension(context): Extension<ScimContext>, Path(id): Path<String>) -> Result<Response, ScimError> {
+	context.delete_group(&state.db, &resource_id(&id)?).await?;
 	Ok(StatusCode::NO_CONTENT.into_response())
 }
 

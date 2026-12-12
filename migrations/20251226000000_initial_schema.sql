@@ -7504,3 +7504,42 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.scim.load_error', 'Could not load SCIM tokens'),
     ('de', 'settings.scim.load_error', 'SCIM-Tokens konnten nicht geladen werden')
 ON CONFLICT (language, key_path) DO NOTHING;
+
+-- SCIM 2.0 groups (HEN-136): a group pushed by an identity provider creates a team that SCIM manages until the group is deleted
+CREATE TABLE IF NOT EXISTS scim_groups (
+    team_id UUID PRIMARY KEY REFERENCES teams(id) ON DELETE CASCADE,
+    provider VARCHAR(50) NOT NULL REFERENCES oauth_providers(slug) ON DELETE CASCADE,
+    external_id VARCHAR(255),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (provider, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_scim_groups_provider ON scim_groups(provider);
+
+INSERT INTO i18n_translations (language, key_path, value) VALUES
+    ('en', 'scim.error.display_name_required', 'displayName is required and may have at most 100 characters.'),
+    ('de', 'scim.error.display_name_required', 'displayName ist erforderlich und darf höchstens 100 Zeichen haben.'),
+    ('en', 'scim.error.invalid_members', 'members must be a list of objects with a value.'),
+    ('de', 'scim.error.invalid_members', 'members muss eine Liste von Objekten mit value sein.'),
+    ('en', 'scim.error.unknown_member', 'A member is not a user this token manages.'),
+    ('de', 'scim.error.unknown_member', 'Ein Mitglied ist kein Benutzer, den dieses Token verwaltet.'),
+    ('en', 'scim.error.nested_group', 'Groups cannot be members of groups.'),
+    ('de', 'scim.error.nested_group', 'Gruppen können keine Mitglieder von Gruppen sein.'),
+    ('en', 'scim.error.group_exists', 'A group with this displayName or externalId already exists.'),
+    ('de', 'scim.error.group_exists', 'Eine Gruppe mit diesem displayName oder dieser externalId existiert bereits.'),
+    ('en', 'scim.error.team_exists', 'A team with this name already exists in OxideChat and is not managed by SCIM. Rename one of them.'),
+    ('de', 'scim.error.team_exists', 'In OxideChat gibt es bereits ein Team mit diesem Namen, das nicht über SCIM verwaltet wird. Benenne eines davon um.'),
+    ('en', 'scim.error.invalid_group_filter', 'Only displayName eq and externalId eq filters are supported.'),
+    ('de', 'scim.error.invalid_group_filter', 'Nur die Filter displayName eq und externalId eq werden unterstützt.'),
+    ('en', 'teams.errors.managed_by_scim', 'The members and name of this team are managed by an identity provider through SCIM.'),
+    ('de', 'teams.errors.managed_by_scim', 'Mitglieder und Name dieses Teams werden von einem Identitätsanbieter über SCIM verwaltet.'),
+    ('en', 'settings.teams.managed_badge', 'SCIM'),
+    ('de', 'settings.teams.managed_badge', 'SCIM'),
+    ('en', 'settings.teams.managed_title', 'Managed by {provider}'),
+    ('de', 'settings.teams.managed_title', 'Verwaltet von {provider}'),
+    ('en', 'settings.teams.managed_hint', '{provider} manages this team''s name and members through SCIM. Change them in the identity provider. Team roles, models, budgets and other settings can be changed here. When the group is deleted there, the team stays here as a normal team.'),
+    ('de', 'settings.teams.managed_hint', '{provider} verwaltet Name und Mitglieder dieses Teams über SCIM. Ändere sie im Identitätsanbieter. Teamrollen, Modelle, Budgets und andere Einstellungen kannst du hier ändern. Wird die Gruppe dort gelöscht, bleibt das Team hier als normales Team bestehen.'),
+    ('en', 'settings.user_detail.teams_managed_hint', '{provider} manages who belongs to this team through SCIM.'),
+    ('de', 'settings.user_detail.teams_managed_hint', '{provider} verwaltet über SCIM, wer zu diesem Team gehört.'),
+    ('en', 'settings.scim.groups_hint', 'Groups pushed through SCIM become teams. Their name and members follow the identity provider; deleting a group keeps the team as a normal one.'),
+    ('de', 'settings.scim.groups_hint', 'Über SCIM übertragene Gruppen werden zu Teams. Name und Mitglieder folgen dem Identitätsanbieter; wird eine Gruppe gelöscht, bleibt das Team als normales Team bestehen.')
+ON CONFLICT (language, key_path) DO NOTHING;

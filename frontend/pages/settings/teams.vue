@@ -41,6 +41,14 @@
 							<span v-if="team.is_default" class="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
 								{{ store.getTranslation('settings.teams.default') }}
 							</span>
+							<span
+								v-else-if="team.managed_by"
+								class="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs font-medium text-muted-foreground"
+								:title="store.getTranslation('settings.teams.managed_title', {provider: team.managed_by.name})"
+								data-testid="team-managed-badge"
+							>
+								{{ store.getTranslation('settings.teams.managed_badge') }}
+							</span>
 						</div>
 						<div class="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
 							<span class="inline-flex items-center gap-1">
@@ -57,11 +65,18 @@
 			</div>
 
 			<div v-if="selectedTeam" class="space-y-4">
+				<div v-if="manager" class="flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-4" data-testid="team-managed-note">
+					<Link2 class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+					<div class="space-y-0.5">
+						<p class="text-sm font-medium text-foreground">{{ store.getTranslation('settings.teams.managed_title', {provider: manager.name}) }}</p>
+						<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.teams.managed_hint', {provider: manager.name}) }}</p>
+					</div>
+				</div>
 				<div class="rounded-lg border border-border bg-card p-4">
 					<div class="grid gap-4 md:grid-cols-2">
 						<div class="space-y-1.5">
 							<ShadLabel>{{ store.getTranslation('settings.teams.name') }}</ShadLabel>
-							<ShadInput v-model="form.name" :disabled="!canEdit || selectedTeam.is_default" />
+							<ShadInput v-model="form.name" :disabled="!canEdit || selectedTeam.is_default || manager !== null" data-testid="team-name" />
 						</div>
 						<div class="space-y-1.5">
 							<ShadLabel>{{ store.getTranslation('settings.teams.description_field') }}</ShadLabel>
@@ -97,7 +112,8 @@
 							>
 								<ShadCheckbox
 									:model-value="form.member_ids.includes(user.id)"
-									:disabled="!canEdit || selectedTeam.is_default"
+									:disabled="!canEdit || selectedTeam.is_default || manager !== null"
+									:data-testid="`team-member-${user.username}`"
 									@update:model-value="checked => toggleMember(user.id, Boolean(checked))"
 								/>
 								<span class="min-w-0 flex-1">
@@ -305,7 +321,7 @@
 <script setup lang="ts">
 import {ADMIN_CONFIG_EDIT, ADMIN_TEAMS_EDIT} from '~/types/generated/permissions';
 import {computed, onMounted, onUnmounted, reactive, ref, watch} from 'vue';
-import {Bot, Loader2, Network, Plus, Search, Trash2, Users} from 'lucide-vue-next';
+import {Bot, Link2, Loader2, Network, Plus, Search, Trash2, Users} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';
 import {sanitizeSvg} from '@/composables/useMarkdown';
@@ -344,6 +360,7 @@ const form = reactive({
 const createForm = reactive({name: '', description: '', allow_all_models: false});
 
 const canEdit = computed(() => store.hasPermission(ADMIN_TEAMS_EDIT));
+const manager = computed(() => selectedTeam.value?.managed_by ?? null);
 
 const settingsForm = useSettingsForm({
 	value: () => form,

@@ -46,3 +46,22 @@ impl From<TokenRow> for ScimTokenResponse {
 		}
 	}
 }
+
+/// A team SCIM manages as a group for the token's sign-in provider.
+#[derive(Debug)]
+pub struct ScimGroupRow {
+	pub id: Uuid,
+	pub name: String,
+	pub external_id: Option<String>,
+	pub created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
+	pub total: i64,
+}
+
+/// A member of a SCIM group.
+#[derive(Debug)]
+pub struct ScimGroupMember {
+	pub team_id: Uuid,
+	pub user_id: Uuid,
+	pub username: String,
+}

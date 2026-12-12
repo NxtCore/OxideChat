@@ -54,6 +54,23 @@ impl ScimContext {
 		.await
 	}
 
+	/// The IDs among `ids` of users this token may see, by the same rule as [`Self::select`].
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn visible_user_ids(&self, executor: impl PgExecutor<'_>, ids: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
+		sqlx::query_scalar!(
+			r#"SELECT u.id FROM users u
+			 WHERE u.id = ANY($2) AND u.password_hash IS NULL
+			   AND (EXISTS (SELECT 1 FROM scim_users su WHERE su.user_id = u.id AND su.provider = $1)
+			     OR EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id AND ui.provider = $1))"#,
+			self.provider,
+			ids
+		)
+		.fetch_all(executor)
+		.await
+	}
+
 	/// A visible user by ID.
 	///
 	/// # Errors

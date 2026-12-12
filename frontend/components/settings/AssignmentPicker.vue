@@ -122,7 +122,7 @@
 									<span v-if="isFixed(target)" class="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-xs text-muted-foreground">{{ t(target.owner ? 'owner_badge' : 'inherited_badge') }}</span>
 								</div>
 								<p class="text-xs text-muted-foreground">
-									{{ target.inherited ? (inheritedHint ?? t('inherited')) : describe?.(target) }}
+									{{ target.inherited ? (inheritedHintOf(target) ?? t('inherited')) : describe?.(target) }}
 									<NuxtLink v-if="target.inherited && inheritedTo" :to="inheritedTo" class="text-primary hover:underline">{{ t('inherited_link') }}</NuxtLink>
 								</p>
 							</div>
@@ -176,7 +176,7 @@ const props = withDefaults(
 		disabled?: boolean;
 		description?: string;
 		describe?: (target: AssignmentOption) => string;
-		inheritedHint?: string;
+		inheritedHint?: string | ((target: AssignmentTarget) => string | undefined);
 		inheritedTo?: string;
 		emptyTitle?: string;
 		emptyHint?: string;
@@ -194,6 +194,7 @@ const store = useMainStore();
 const t = (key: string, args?: Record<string, string>) => store.getTranslation(`assignments.${key}`, args);
 
 const open = ref(false);
+const inheritedHintOf = (target: AssignmentTarget) => (typeof props.inheritedHint === 'function' ? props.inheritedHint(target) : props.inheritedHint);
 const search = ref('');
 watch(search, term => emit('search', term.trim()));
 const filter = ref<AssignmentKind | null>(null);

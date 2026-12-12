@@ -1,5 +1,5 @@
 use super::{
-	CreateTeamRequest, SaveTeamRequest, Team, TeamDetailedResponse, TeamMemberInput, TeamMemberResponse, TeamModelAccessResponse, TeamResponse, TeamSummaryResponse, UpdateTeamBudgetRequest,
+	CreateTeamRequest, SaveTeamRequest, Team, TeamDetailedResponse, TeamError, TeamManager, TeamMemberInput, TeamMemberResponse, TeamModelAccessResponse, TeamResponse, TeamSummaryResponse, UpdateTeamBudgetRequest,
 	TeamRole, UpdateTeamMembersRequest, UpdateTeamModelsRequest, UpdateTeamRequest,
 };
 use crate::types::{Page, PageQuery};
@@ -51,6 +51,8 @@ impl Team {
 				bool,
 				Option<Uuid>,
 				i64,
+				Option<String>,
+				Option<String>,
 				chrono::DateTime<chrono::Utc>,
 				chrono::DateTime<chrono::Utc>,
 			),
@@ -64,12 +66,16 @@ impl Team {
 				t.allow_all_models,
 				t.budget_id,
 				COUNT(tm.user_id) AS member_count,
+				g.provider::text,
+				op.name::text,
 				t.created_at,
 				t.updated_at
 			FROM teams t
 			LEFT JOIN team_members tm ON tm.team_id = t.id
+			LEFT JOIN scim_groups g ON g.team_id = t.id
+			LEFT JOIN oauth_providers op ON op.slug = g.provider
 			WHERE ($1::text IS NULL OR t.name ILIKE $1 ESCAPE '\')
-			GROUP BY t.id
+			GROUP BY t.id, g.provider, op.name
 			ORDER BY t.is_default DESC, t.name ASC
 			LIMIT $2 OFFSET $3
 			"#,
@@ -85,7 +91,7 @@ impl Team {
 			.into_iter()
 			.take(pagination.page_size)
 			.map(
-				|(id, name, description, is_default, allow_all_models, budget_id, member_count, created_at, updated_at)| TeamResponse {
+				|(id, name, description, is_default, allow_all_models, budget_id, member_count, provider, provider_name, created_at, updated_at)| TeamResponse {
 					id,
 					name,
 					description,
@@ -93,6 +99,7 @@ impl Team {
 					allow_all_models,
 					budget_id,
 					member_count,
+					managed_by: TeamManager::from_columns(provider, provider_name),
 					created_at,
 					updated_at,
 				},
@@ -121,7 +128,10 @@ impl Team {
 		.await?;
 
 		if let Some(member_ids) = &req.member_ids {
-			team.set_members(pool, member_ids).await?;
+			let mut tx = pool.begin().await?;
+			team.replace_members(&mut tx, member_ids).await?;
+			tx.commit().await?;
+			crate::types::gateway::cache::invalidate_access();
 		}
 		if req.provider_ids.is_some() || req.model_ids.is_some() {
 			team.set_model_access(pool, req.provider_ids.as_deref().unwrap_or(&[]), req.model_ids.as_deref().unwrap_or(&[]))
@@ -220,13 +230,51 @@ impl Team {
 		Ok(result.rows_affected() > 0)
 	}
 
+	/// The sign-in provider that manages the team through SCIM, if one does.
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn manager(executor: impl sqlx::PgExecutor<'_>, team_id: &Uuid) -> Result<Option<TeamManager>, sqlx::Error> {
+		sqlx::query_as::<_, TeamManager>(
+			"SELECT g.provider::text AS provider, COALESCE(op.name, g.provider)::text AS name FROM scim_groups g \
+			 LEFT JOIN oauth_providers op ON op.slug = g.provider WHERE g.team_id = $1",
+		)
+		.bind(team_id)
+		.fetch_optional(executor)
+		.await
+	}
+
+	/// Locks the team and refuses a change of its name or members while SCIM manages it; roles and every other setting stay editable.
+	async fn check_managed(&self, tx: &mut Transaction<'_, Postgres>, name: &str, user_ids: &[Uuid]) -> Result<(), TeamError> {
+		sqlx::query("SELECT id FROM teams WHERE id = $1 FOR UPDATE").bind(self.id).execute(&mut **tx).await?;
+		if Self::manager(&mut **tx, &self.id).await?.is_none() {
+			return Ok(());
+		}
+		let current: Vec<Uuid> = sqlx::query_scalar("SELECT user_id FROM team_members WHERE team_id = $1 ORDER BY user_id")
+			.bind(self.id)
+			.fetch_all(&mut **tx)
+			.await?;
+		let name_changed = sqlx::query_scalar::<_, bool>("SELECT name <> $2 FROM teams WHERE id = $1")
+			.bind(self.id)
+			.bind(name)
+			.fetch_one(&mut **tx)
+			.await?;
+		if name_changed || sorted_unique(user_ids) != current {
+			return Err(TeamError::Managed);
+		}
+		Ok(())
+	}
+
 	/// Saves the team's fields, members, roles and model access in one transaction.
 	///
 	/// # Errors
 	///
-	/// Returns an error when any part cannot be stored; nothing is changed then.
-	pub async fn save(&self, pool: &PgPool, actor_id: &Uuid, req: &SaveTeamRequest) -> Result<Self, sqlx::Error> {
+	/// Returns [`TeamError::Managed`] when the name or members of a team SCIM manages would change, and the database error when
+	/// any part cannot be stored; nothing is changed then.
+	pub async fn save(&self, pool: &PgPool, actor_id: &Uuid, req: &SaveTeamRequest) -> Result<Self, TeamError> {
 		let mut tx = pool.begin().await?;
+		let user_ids: Vec<Uuid> = req.members.iter().map(|member| member.user_id).collect();
+		self.check_managed(&mut tx, req.name.trim(), &user_ids).await?;
 		let updated = sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE teams
@@ -246,7 +294,6 @@ impl Team {
 		.fetch_one(&mut *tx)
 		.await?;
 
-		let user_ids: Vec<Uuid> = req.members.iter().map(|member| member.user_id).collect();
 		self.replace_members(&mut tx, &user_ids).await?;
 		self.apply_member_roles(&mut tx, actor_id, &req.members).await?;
 		let (before_providers, before_models) = Self::stored_model_access(&mut tx, &self.id).await?;
@@ -258,8 +305,14 @@ impl Team {
 		Ok(updated)
 	}
 
-	pub async fn set_members(&self, pool: &PgPool, user_ids: &[Uuid]) -> Result<(), sqlx::Error> {
+	/// Makes `user_ids` the team's members; members who stay keep their role.
+	///
+	/// # Errors
+	/// Returns [`TeamError::Managed`] when SCIM manages the team and the members would change, and the database error when a
+	/// statement fails.
+	pub async fn set_members(&self, pool: &PgPool, user_ids: &[Uuid]) -> Result<(), TeamError> {
 		let mut tx = pool.begin().await?;
+		self.check_managed(&mut tx, &self.name, user_ids).await?;
 		self.replace_members(&mut tx, user_ids).await?;
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_access();
@@ -506,6 +559,7 @@ impl Team {
 			members: self.members(pool).await?,
 			model_access: self.model_access(pool).await?,
 			provider_routing: self.provider_routing(),
+			managed_by: Self::manager(pool, &self.id).await?,
 			created_at: self.created_at,
 			updated_at: self.updated_at,
 		})

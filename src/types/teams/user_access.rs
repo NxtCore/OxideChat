@@ -1,4 +1,4 @@
-use super::{ModelGrantKind, ModelGrantTarget, Team, TeamRole, TeamSummaryResponse, UserModelAccessResponse, UserModelGrant, UserTeamResponse};
+use super::{ModelGrantKind, ModelGrantTarget, Team, TeamManager, TeamRole, TeamSummaryResponse, UserModelAccessResponse, UserModelGrant, UserTeamResponse};
 use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -32,8 +32,9 @@ impl Team {
 	/// # Errors
 	/// Returns the database error when the query fails.
 	pub async fn memberships_for_user(executor: impl PgExecutor<'_>, user_id: &Uuid) -> Result<Vec<UserTeamResponse>, sqlx::Error> {
-		let rows = sqlx::query_as::<_, (Uuid, String, bool, String)>(
-			"SELECT t.id, t.name::text, t.is_default, tm.role::text FROM teams t JOIN team_members tm ON tm.team_id = t.id \
+		let rows = sqlx::query_as::<_, (Uuid, String, bool, String, Option<String>, Option<String>)>(
+			"SELECT t.id, t.name::text, t.is_default, tm.role::text, g.provider::text, op.name::text FROM teams t JOIN team_members tm ON tm.team_id = t.id \
+			 LEFT JOIN scim_groups g ON g.team_id = t.id LEFT JOIN oauth_providers op ON op.slug = g.provider \
 			 WHERE tm.user_id = $1 ORDER BY t.is_default DESC, lower(t.name)",
 		)
 		.bind(user_id)
@@ -41,11 +42,12 @@ impl Team {
 		.await?;
 		Ok(rows
 			.into_iter()
-			.map(|(id, name, is_default, role)| UserTeamResponse {
+			.map(|(id, name, is_default, role, provider, provider_name)| UserTeamResponse {
 				id,
 				name,
 				is_default,
 				role: TeamRole::from_stored(&role),
+				managed_by: TeamManager::from_columns(provider, provider_name),
 			})
 			.collect())
 	}
@@ -107,7 +109,23 @@ impl Team {
 		})
 	}
 
+	/// Whether making `team_ids` the user's teams would make them join or leave a team SCIM manages.
+	///
+	/// # Errors
+	/// Returns the database error when the query fails.
+	pub async fn changes_managed_teams(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid, team_ids: &[Uuid]) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar(
+			"SELECT EXISTS (SELECT 1 FROM scim_groups g \
+			 WHERE (g.team_id = ANY($2)) <> EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = g.team_id AND tm.user_id = $1))",
+		)
+		.bind(user_id)
+		.bind(team_ids)
+		.fetch_one(&mut **tx)
+		.await
+	}
+
 	/// Makes the default team and `team_ids` the only teams of a user inside the caller's transaction; memberships that stay keep their role.
+	/// Teams SCIM manages are left as they are: the user neither joins nor leaves them here (see [`Self::changes_managed_teams`]).
 	///
 	/// Returns the teams the user left and the teams they joined.
 	///
@@ -116,7 +134,8 @@ impl Team {
 	pub async fn replace_user_teams(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid, team_ids: &[Uuid]) -> Result<(Vec<Uuid>, Vec<Uuid>), sqlx::Error> {
 		let left = sqlx::query_scalar(
 			"DELETE FROM team_members tm USING teams t \
-			 WHERE t.id = tm.team_id AND tm.user_id = $1 AND NOT t.is_default AND tm.team_id <> ALL($2) RETURNING tm.team_id",
+			 WHERE t.id = tm.team_id AND tm.user_id = $1 AND NOT t.is_default AND tm.team_id <> ALL($2) \
+			 AND NOT EXISTS (SELECT 1 FROM scim_groups g WHERE g.team_id = tm.team_id) RETURNING tm.team_id",
 		)
 		.bind(user_id)
 		.bind(team_ids)
@@ -124,7 +143,8 @@ impl Team {
 		.await?;
 		let joined = sqlx::query_scalar(
 			"INSERT INTO team_members (team_id, user_id) \
-			 SELECT id, $1::uuid FROM teams WHERE is_default UNION SELECT team_id, $1::uuid FROM unnest($2::uuid[]) AS team_id \
+			 SELECT id, $1::uuid FROM teams WHERE is_default UNION SELECT requested.team_id, $1::uuid FROM unnest($2::uuid[]) AS requested(team_id) \
+			 WHERE NOT EXISTS (SELECT 1 FROM scim_groups g WHERE g.team_id = requested.team_id) \
 			 ON CONFLICT DO NOTHING RETURNING team_id",
 		)
 		.bind(user_id)

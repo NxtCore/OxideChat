@@ -1,7 +1,10 @@
-//! SCIM 2.0 user provisioning (HEN-135): identity providers create, update and disable users with an admin-made token.
+//! SCIM 2.0 provisioning (HEN-135, HEN-136): identity providers create, update and disable users, and push groups that become
+//! teams, with an admin-made token.
 
 mod discovery;
 mod error;
+mod group_resource;
+mod groups;
 mod patch;
 mod repository;
 mod requests;
@@ -12,6 +15,7 @@ mod tokens;
 
 pub use discovery::*;
 pub use error::*;
+pub use group_resource::*;
 pub use requests::*;
 pub use resource::*;
 pub use responses::*;
@@ -19,6 +23,7 @@ pub use rows::*;
 pub use tokens::*;
 
 pub const USER_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:User";
+pub const GROUP_SCHEMA: &str = "urn:ietf:params:scim:schemas:core:2.0:Group";
 pub const LIST_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
 pub const ERROR_SCHEMA: &str = "urn:ietf:params:scim:api:messages:2.0:Error";
 

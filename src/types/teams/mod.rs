@@ -13,6 +13,15 @@ use sqlx::FromRow;
 use sqlx::types::Json;
 use uuid::Uuid;
 
+/// Why a team change was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum TeamError {
+	#[error("an identity provider manages this team's name and members through SCIM")]
+	Managed,
+	#[error(transparent)]
+	Database(#[from] sqlx::Error),
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[cfg_attr(test, derive(ts_rs::TS))]

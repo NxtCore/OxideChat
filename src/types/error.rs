@@ -6,7 +6,7 @@ use crate::types::guard::GuardError;
 use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
 use crate::types::tools::McpAuthError;
-use crate::types::{ArenaError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError};
+use crate::types::{ArenaError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
 use axum::response::{IntoResponse, Response};
@@ -38,6 +38,9 @@ pub enum AppError {
 	/// A role could not be saved, deleted or found.
 	#[error(transparent)]
 	Role(#[from] RoleError),
+	/// A team change was refused.
+	#[error(transparent)]
+	Team(#[from] TeamError),
 	/// An arena round could not be found or picked.
 	#[error(transparent)]
 	Arena(#[from] ArenaError),
@@ -107,6 +110,8 @@ impl AppError {
 			Self::GatewayAdmin(error) => admin_error_code(error),
 			Self::Preset(error) => preset_error_code(error),
 			Self::Role(error) => role_error_code(error),
+			Self::Team(TeamError::Managed) => ErrorCode::TeamManagedByScim,
+			Self::Team(TeamError::Database(_)) => ErrorCode::DatabaseError,
 			Self::Arena(ArenaError::NotFound) => ErrorCode::NotFound,
 			Self::Arena(ArenaError::Decided) => ErrorCode::ArenaRoundDecided,
 			Self::Arena(ArenaError::Database(_)) => ErrorCode::InternalError,
@@ -245,6 +250,7 @@ fn role_error_code(error: &RoleError) -> ErrorCode {
 		RoleError::OwnRoles => ErrorCode::Forbidden,
 		RoleError::LockOut => ErrorCode::RoleLockOut,
 		RoleError::NotFound => ErrorCode::NotFound,
+		RoleError::TeamManaged => ErrorCode::TeamManagedByScim,
 		RoleError::Database(_) => ErrorCode::InternalError,
 	}
 }
