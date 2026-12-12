@@ -441,8 +441,8 @@ mod groups {
 	use super::provisioning::{context, provider, user};
 	use crate::tests::support::{TestResult, insert_user};
 	use crate::types::{
-		AssignmentKind, AssignmentRef, GroupChange, GroupFilter, ReplaceAssignmentsRequest, RoleActor, RoleError, SaveTeamRequest, ScimContext, ScimError, ScimGroupRow, Team, TeamError,
-		TeamMemberInput, TeamRole, User,
+		AssignmentKind, AssignmentRef, CreateAdminUserRequest, CreateTeamRequest, GroupChange, GroupFilter, ReplaceAssignmentsRequest, RoleActor, RoleError, SaveTeamRequest, ScimContext, ScimError, ScimGroupRow, Team, TeamError,
+		TeamMemberInput, TeamRole, UpdateTeamRequest, User,
 	};
 	use serde_json::{Value, json};
 	use sqlx::PgPool;
@@ -466,9 +466,7 @@ mod groups {
 	}
 
 	async fn member_ids(pool: &PgPool, team_id: &Uuid) -> TestResult<Vec<Uuid>> {
-		let mut ids: Vec<Uuid> = ScimContext::group_members(pool, &[*team_id]).await?.into_iter().map(|member| member.user_id).collect();
-		ids.sort_unstable();
-		Ok(ids)
+		Ok(sqlx::query_scalar("SELECT user_id FROM team_members WHERE team_id = $1 ORDER BY user_id").bind(team_id).fetch_all(pool).await?)
 	}
 
 	fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
@@ -527,6 +525,11 @@ mod groups {
 
 		let cases = [
 			(json!([{"op": "replace", "path": "displayName", "value": "Renamed"}, {"op": "add", "path": "members", "value": [{"value": local}]}]), "unknown_member"),
+			(
+				json!([{"op": "replace", "path": "displayName", "value": "Renamed"}, {"op": "add", "path": "members", "value": [{"value": local}]}, {"op": "remove", "path": format!("members[value eq \"{local}\"]")}]),
+				"unknown_member",
+			),
+			(json!([{"op": "add", "path": "members", "value": [{"value": other.id}]}, {"op": "remove", "path": "members", "value": [{"value": other.id}]}]), "nested_group"),
 			(json!([{"op": "remove", "path": "members"}, {"op": "add", "path": "members", "value": [{"value": Uuid::new_v4()}]}]), "unknown_member"),
 			(json!([{"op": "add", "path": "members", "value": [{"value": "not-a-uuid"}]}]), "unknown_member"),
 			(json!([{"op": "add", "path": "members", "value": [{"value": other.id}]}]), "nested_group"),
@@ -561,6 +564,9 @@ mod groups {
 		assert_eq!(member_ids(&pool, &group.id).await?, sorted(vec![sam, lee]));
 		assert!(updated.updated_at > group.updated_at);
 		assert!(Team::is_admin(&pool, &group.id, &sam).await?);
+		let nobody = json!([{"op": "remove", "path": "members", "value": []}]);
+		ok(context.update_group(&pool, &group.id, &patch(nobody), "scim_group_updated").await)?;
+		assert_eq!(member_ids(&pool, &group.id).await?, sorted(vec![sam, lee]));
 		let replaced = ok(context.update_group(&pool, &group.id, &resource("Engineering", &[sam]), "scim_group_updated").await)?;
 		assert_eq!(member_ids(&pool, &replaced.id).await?, vec![sam]);
 		assert!(Team::is_admin(&pool, &group.id, &sam).await?);
@@ -624,8 +630,35 @@ mod groups {
 		let join = ReplaceAssignmentsRequest { targets: [join.targets, vec![AssignmentRef { kind: AssignmentKind::Role, id: Some(user_role), role: None }]].concat() };
 		assert!(matches!(kim_user.replace_assignments(&pool, &actor, &join).await, Err(RoleError::TeamManaged)));
 		assert_eq!(member_ids(&pool, &team.id).await?, vec![sam]);
-		let assignments = User::find_by_id(&pool, &sam).await?.ok_or("sam")?.assignments(&pool, &actor).await?;
+		let sam_user = User::find_by_id(&pool, &sam).await?.ok_or("sam")?;
+		let assignments = sam_user.assignments(&pool, &actor).await?;
 		assert!(assignments.targets.iter().any(|target| target.id == Some(team.id) && target.inherited));
+		let local_team = Team::create(&pool, &CreateTeamRequest { name: "On-call".to_owned(), description: None, allow_all_models: None, member_ids: None, provider_ids: None, model_ids: None }).await?;
+		let sam_role: Uuid = sqlx::query_scalar("SELECT role_id FROM user_roles WHERE user_id = $1").bind(sam).fetch_one(&pool).await?;
+		let local_join = ReplaceAssignmentsRequest {
+			targets: vec![
+				AssignmentRef { kind: AssignmentKind::Role, id: Some(sam_role), role: None },
+				AssignmentRef { kind: AssignmentKind::Team, id: Some(local_team.id), role: None },
+			],
+		};
+		sam_user.replace_assignments(&pool, &actor, &local_join).await?;
+		assert_eq!(member_ids(&pool, &team.id).await?, vec![sam]);
+		assert_eq!(member_ids(&pool, &local_team.id).await?, vec![sam]);
+
+		let rename = UpdateTeamRequest { name: Some("Renamed".to_owned()), description: None, allow_all_models: None, default_model_id: None };
+		assert!(matches!(team.update(&pool, &rename).await, Err(TeamError::Managed)));
+		let describe = UpdateTeamRequest { name: Some("Engineering".to_owned()), description: Some(Some("Platform".to_owned())), allow_all_models: None, default_model_id: None };
+		assert_eq!(team.update(&pool, &describe).await?.description.as_deref(), Some("Platform"));
+
+		let create = CreateAdminUserRequest {
+			email: "dana@example.com".to_owned(),
+			username: "dana".to_owned(),
+			password: "unused".to_owned(),
+			roles: Vec::new(),
+			team_ids: Some(vec![team.id]),
+		};
+		assert!(matches!(User::create_with_assignments(&pool, &create, "hash").await, Err(RoleError::TeamManaged)));
+		assert!(User::find_by_email(&pool, "dana@example.com").await?.is_none());
 		Ok(())
 	}
 }

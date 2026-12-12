@@ -100,8 +100,9 @@ impl User {
 	/// Creates a local account with its defaults, roles and teams in one transaction; nothing is stored when a step fails.
 	///
 	/// # Errors
-	/// Returns the database error when a statement fails, for example a foreign key violation for a team that does not exist.
-	pub async fn create_with_assignments(pool: &PgPool, request: &CreateAdminUserRequest, password_hash: &str) -> Result<Self, sqlx::Error> {
+	/// Returns [`RoleError::TeamManaged`] when a team SCIM manages is among the teams, and the database error when a statement
+	/// fails, for example a foreign key violation for a team that does not exist.
+	pub async fn create_with_assignments(pool: &PgPool, request: &CreateAdminUserRequest, password_hash: &str) -> Result<Self, RoleError> {
 		let mut tx = pool.begin().await?;
 		let user = Self::create(&mut *tx, &request.email, &request.username, password_hash).await?;
 		user.initialize_defaults(&mut tx).await?;
@@ -111,6 +112,9 @@ impl User {
 			.execute(&mut *tx)
 			.await?;
 		if let Some(team_ids) = &request.team_ids {
+			if Team::joins_managed_team(&mut tx, &user.id, team_ids).await? {
+				return Err(RoleError::TeamManaged);
+			}
 			Team::replace_user_teams(&mut tx, &user.id, team_ids).await?;
 		}
 		tx.commit().await?;

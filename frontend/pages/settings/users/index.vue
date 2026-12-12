@@ -144,7 +144,7 @@
 								<ShadSelectValue :placeholder="store.getTranslation('settings.admin_users.select_teams')" />
 							</ShadSelectTrigger>
 							<ShadSelectContent>
-								<ShadSelectItem v-for="team in availableTeams" :key="team.id" :value="team.id" :disabled="team.is_default">{{ team.name }}</ShadSelectItem>
+								<ShadSelectItem v-for="team in availableTeams" :key="team.id" :value="team.id" :disabled="team.is_default || !!team.managed_by">{{ team.name }}</ShadSelectItem>
 							</ShadSelectContent>
 						</ShadSelect>
 					</div>

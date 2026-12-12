@@ -57,10 +57,7 @@ pub async fn update_team(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 		.await
 		.map_err(AppError::database)?
 		.ok_or(ErrorCode::NotFound)?;
-	let updated = team
-		.update(&state.db, &req)
-		.await
-		.map_err(AppError::database)?;
+	let updated = team.update(&state.db, &req).await?;
 	let response = updated
 		.detailed_response(&state.db)
 		.await

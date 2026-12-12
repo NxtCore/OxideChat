@@ -109,23 +109,24 @@ impl Team {
 		})
 	}
 
-	/// Whether making `team_ids` the user's teams would make them join or leave a team SCIM manages.
+	/// Whether `team_ids` names a team SCIM manages that the user is not in yet. A managed team the user is in but `team_ids`
+	/// leaves out stays as it is (see [`Self::replace_user_teams`]), so callers may send only the teams they edit.
 	///
 	/// # Errors
 	/// Returns the database error when the query fails.
-	pub async fn changes_managed_teams(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid, team_ids: &[Uuid]) -> Result<bool, sqlx::Error> {
-		sqlx::query_scalar(
-			"SELECT EXISTS (SELECT 1 FROM scim_groups g \
-			 WHERE (g.team_id = ANY($2)) <> EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = g.team_id AND tm.user_id = $1))",
+	pub async fn joins_managed_team(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid, team_ids: &[Uuid]) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar!(
+			r#"SELECT EXISTS (SELECT 1 FROM scim_groups g WHERE g.team_id = ANY($2)
+			 AND NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = g.team_id AND tm.user_id = $1)) AS "joins!""#,
+			user_id,
+			team_ids
 		)
-		.bind(user_id)
-		.bind(team_ids)
 		.fetch_one(&mut **tx)
 		.await
 	}
 
 	/// Makes the default team and `team_ids` the only teams of a user inside the caller's transaction; memberships that stay keep their role.
-	/// Teams SCIM manages are left as they are: the user neither joins nor leaves them here (see [`Self::changes_managed_teams`]).
+	/// Teams SCIM manages are left as they are: the user neither joins nor leaves them here (see [`Self::joins_managed_team`]).
 	///
 	/// Returns the teams the user left and the teams they joined.
 	///

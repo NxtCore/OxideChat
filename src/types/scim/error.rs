@@ -35,12 +35,13 @@ impl ScimError {
 		Self::new(StatusCode::BAD_REQUEST, Some("invalidFilter"), "invalid_filter")
 	}
 
-	/// A PATCH `remove` without a path (400 `noTarget`).
+	/// A Groups `filter` other than `displayName eq` or `externalId eq` (400 `invalidFilter`).
 	#[must_use]
 	pub const fn invalid_group_filter() -> Self {
 		Self::new(StatusCode::BAD_REQUEST, Some("invalidFilter"), "invalid_group_filter")
 	}
 
+	/// A PATCH `remove` without a path (400 `noTarget`).
 	#[must_use]
 	pub const fn no_target() -> Self {
 		Self::new(StatusCode::BAD_REQUEST, Some("noTarget"), "no_target")

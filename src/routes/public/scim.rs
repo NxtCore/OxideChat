@@ -126,11 +126,12 @@ pub async fn delete_user(State(state): State<Arc<JobState>>, Extension(context):
 	Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn group_response(state: &JobState, status: StatusCode, group: &ScimGroupRow, with_members: bool) -> Result<Response, ScimError> {
-	let members = if with_members { Some(ScimContext::group_members(&state.db, &[group.id]).await?) } else { None };
+async fn group_response(state: &JobState, context: &ScimContext, status: StatusCode, group: &ScimGroupRow, with_members: bool) -> Result<Response, ScimError> {
+	let members = if with_members { Some(context.group_members(&state.db, &[group.id]).await?) } else { None };
 	Ok(scim_json(status, &group.to_resource(&base_url(), members.as_deref())))
 }
 
+/// `GET /Groups`: one page of the groups this token may see, optionally filtered by `displayName` or `externalId`.
 pub async fn list_groups(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<ScimContext>,
@@ -144,13 +145,14 @@ pub async fn list_groups(
 		None
 	} else {
 		let ids: Vec<Uuid> = page.groups.iter().map(|group| group.id).collect();
-		Some(ScimContext::group_members(&state.db, &ids).await?)
+		Some(context.group_members(&state.db, &ids).await?)
 	};
 	let base = base_url();
 	let resources = page.groups.iter().map(|group| group.to_resource(&base, members.as_deref())).collect();
 	Ok(scim_json(StatusCode::OK, &list_response(page.total, start_index, resources)))
 }
 
+/// `GET /Groups/{id}`.
 pub async fn get_group(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<ScimContext>,
@@ -158,15 +160,21 @@ pub async fn get_group(
 	Query(query): Query<ScimListQuery>,
 ) -> Result<Response, ScimError> {
 	let group = context.find_group(&state.db, &resource_id(&id)?).await?.ok_or(ScimError::not_found())?;
-	group_response(&state, StatusCode::OK, &group, !query.excludes_members()).await
+	group_response(&state, &context, StatusCode::OK, &group, !query.excludes_members()).await
 }
 
+/// `POST /Groups`: creates a team SCIM manages, answered with a `Location` header.
 pub async fn create_group(State(state): State<Arc<JobState>>, Extension(context): Extension<ScimContext>, body: Result<Bytes, BytesRejection>) -> Result<Response, ScimError> {
 	let change = GroupChange::from_resource(&json_body(body)?)?;
 	let group = context.create_group(&state.db, &change).await?;
-	group_response(&state, StatusCode::CREATED, &group, true).await
+	let mut response = group_response(&state, &context, StatusCode::CREATED, &group, true).await?;
+	if let Ok(location) = HeaderValue::from_str(&group.location(&base_url())) {
+		response.headers_mut().insert(header::LOCATION, location);
+	}
+	Ok(response)
 }
 
+/// `PUT /Groups/{id}`: replaces the name, `externalId` and, when sent, the members.
 pub async fn replace_group(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<ScimContext>,
@@ -175,7 +183,7 @@ pub async fn replace_group(
 ) -> Result<Response, ScimError> {
 	let change = GroupChange::from_resource(&json_body(body)?)?;
 	let group = context.update_group(&state.db, &resource_id(&id)?, &change, "scim_group_updated").await?;
-	group_response(&state, StatusCode::OK, &group, true).await
+	group_response(&state, &context, StatusCode::OK, &group, true).await
 }
 
 /// Answers 204 like Entra ID expects; the group can be read again with `GET`.

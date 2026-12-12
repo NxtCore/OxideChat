@@ -197,9 +197,9 @@ impl GroupChange {
 		match attribute(path) {
 			Attribute::ExternalId => self.external_id = Some(None),
 			Attribute::DisplayName => return Err(ScimError::mutability("required_attribute")),
-			Attribute::Members => match value.map(members).transpose()? {
-				Some(members) if !members.is_empty() => self.members.push(MemberOperation::Remove(members)),
-				_ => self.members.push(MemberOperation::Clear),
+			Attribute::Members => match value.filter(|value| !value.is_null()) {
+				Some(value) => self.members.push(MemberOperation::Remove(members(value)?)),
+				None => self.members.push(MemberOperation::Clear),
 			},
 			Attribute::Member(value) => self.members.push(MemberOperation::Remove(vec![MemberRef { value, group: false }])),
 			Attribute::Ignored => {}
@@ -229,6 +229,12 @@ impl GroupFilter {
 }
 
 impl ScimGroupRow {
+	/// The group's URL, for `meta.location` and the `Location` header.
+	#[must_use]
+	pub fn location(&self, base_url: &str) -> String {
+		format!("{base_url}/api/v1/scim/v2/Groups/{}", self.id)
+	}
+
 	/// The SCIM Group resource; `members` is `None` when the request excluded them.
 	#[must_use]
 	pub fn to_resource(&self, base_url: &str, members: Option<&[ScimGroupMember]>) -> Value {
@@ -241,7 +247,7 @@ impl ScimGroupRow {
 				"resourceType": "Group",
 				"created": self.created_at,
 				"lastModified": self.updated_at,
-				"location": format!("{base_url}/api/v1/scim/v2/Groups/{}", self.id),
+				"location": self.location(base_url),
 			},
 		});
 		if let Some(members) = members {

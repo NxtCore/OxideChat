@@ -141,7 +141,17 @@ impl Team {
 		Ok(team)
 	}
 
-	pub async fn update(&self, pool: &PgPool, req: &UpdateTeamRequest) -> Result<Self, sqlx::Error> {
+	/// Changes the fields `req` sets.
+	///
+	/// # Errors
+	/// Returns [`TeamError::Managed`] when the name of a team SCIM manages would change, and the database error when the update
+	/// fails; nothing is changed then.
+	pub async fn update(&self, pool: &PgPool, req: &UpdateTeamRequest) -> Result<Self, TeamError> {
+		let name = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+		let mut tx = pool.begin().await?;
+		if let Some(name) = name {
+			self.check_managed(&mut tx, name, None).await?;
+		}
 		let updated = sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE teams
@@ -155,14 +165,15 @@ impl Team {
 			"#,
 		)
 		.bind(self.id)
-		.bind(req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+		.bind(name)
 		.bind(req.description.is_some())
 		.bind(req.description.as_ref().and_then(|v| v.as_deref()).filter(|s| !s.trim().is_empty()))
 		.bind(req.allow_all_models)
 		.bind(req.default_model_id.is_some())
 		.bind(req.default_model_id.as_ref().and_then(|v| *v))
-		.fetch_one(pool)
+		.fetch_one(&mut *tx)
 		.await?;
+		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_access();
 		Ok(updated)
 	}
@@ -235,17 +246,19 @@ impl Team {
 	/// # Errors
 	/// Returns the database error when the query fails.
 	pub async fn manager(executor: impl sqlx::PgExecutor<'_>, team_id: &Uuid) -> Result<Option<TeamManager>, sqlx::Error> {
-		sqlx::query_as::<_, TeamManager>(
-			"SELECT g.provider::text AS provider, COALESCE(op.name, g.provider)::text AS name FROM scim_groups g \
-			 LEFT JOIN oauth_providers op ON op.slug = g.provider WHERE g.team_id = $1",
+		sqlx::query_as!(
+			TeamManager,
+			r#"SELECT g.provider::text AS "provider!", COALESCE(op.name, g.provider)::text AS "name!" FROM scim_groups g
+			 LEFT JOIN oauth_providers op ON op.slug = g.provider WHERE g.team_id = $1"#,
+			team_id
 		)
-		.bind(team_id)
 		.fetch_optional(executor)
 		.await
 	}
 
-	/// Locks the team and refuses a change of its name or members while SCIM manages it; roles and every other setting stay editable.
-	async fn check_managed(&self, tx: &mut Transaction<'_, Postgres>, name: &str, user_ids: &[Uuid]) -> Result<(), TeamError> {
+	/// Locks the team and refuses a change of its name or members (`None`: not changed) while SCIM manages it; roles and every
+	/// other setting stay editable.
+	async fn check_managed(&self, tx: &mut Transaction<'_, Postgres>, name: &str, user_ids: Option<&[Uuid]>) -> Result<(), TeamError> {
 		sqlx::query("SELECT id FROM teams WHERE id = $1 FOR UPDATE").bind(self.id).execute(&mut **tx).await?;
 		if Self::manager(&mut **tx, &self.id).await?.is_none() {
 			return Ok(());
@@ -259,7 +272,7 @@ impl Team {
 			.bind(name)
 			.fetch_one(&mut **tx)
 			.await?;
-		if name_changed || sorted_unique(user_ids) != current {
+		if name_changed || user_ids.is_some_and(|ids| sorted_unique(ids) != current) {
 			return Err(TeamError::Managed);
 		}
 		Ok(())
@@ -274,7 +287,7 @@ impl Team {
 	pub async fn save(&self, pool: &PgPool, actor_id: &Uuid, req: &SaveTeamRequest) -> Result<Self, TeamError> {
 		let mut tx = pool.begin().await?;
 		let user_ids: Vec<Uuid> = req.members.iter().map(|member| member.user_id).collect();
-		self.check_managed(&mut tx, req.name.trim(), &user_ids).await?;
+		self.check_managed(&mut tx, req.name.trim(), Some(&user_ids)).await?;
 		let updated = sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE teams
@@ -312,7 +325,7 @@ impl Team {
 	/// statement fails.
 	pub async fn set_members(&self, pool: &PgPool, user_ids: &[Uuid]) -> Result<(), TeamError> {
 		let mut tx = pool.begin().await?;
-		self.check_managed(&mut tx, &self.name, user_ids).await?;
+		self.check_managed(&mut tx, &self.name, Some(user_ids)).await?;
 		self.replace_members(&mut tx, user_ids).await?;
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_access();

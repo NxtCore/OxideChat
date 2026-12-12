@@ -19,11 +19,13 @@ pub struct ScimGroupPage {
 	pub groups: Vec<ScimGroupRow>,
 }
 
-/// How a group's members change: who joins and who leaves.
+/// How a group's members change: who joins and who leaves, and every user the operations add who was not a member before,
+/// also when a later operation removes them again.
 #[derive(Debug, Default)]
 struct MemberDiff {
 	added: Vec<Uuid>,
 	removed: Vec<Uuid>,
+	introduced: Vec<Uuid>,
 }
 
 impl MemberDiff {
@@ -43,11 +45,19 @@ fn user_member(member: &MemberRef) -> Result<Uuid, ScimError> {
 /// Applies the member operations in order to `current` and returns who joins and who leaves. Removing a member that is not in
 /// the group changes nothing.
 fn diff(current: &[Uuid], operations: &[MemberOperation]) -> Result<MemberDiff, ScimError> {
-	let mut members: HashSet<Uuid> = current.iter().copied().collect();
+	let before: HashSet<Uuid> = current.iter().copied().collect();
+	let mut members = before.clone();
+	let mut introduced = HashSet::new();
 	for operation in operations {
 		match operation {
-			MemberOperation::Replace(list) => members = list.iter().map(user_member).collect::<Result<_, _>>()?,
-			MemberOperation::Add(list) => members.extend(list.iter().map(user_member).collect::<Result<Vec<_>, _>>()?),
+			MemberOperation::Replace(list) | MemberOperation::Add(list) => {
+				let ids = list.iter().map(user_member).collect::<Result<Vec<_>, _>>()?;
+				introduced.extend(ids.iter().copied().filter(|id| !before.contains(id)));
+				if matches!(operation, MemberOperation::Replace(_)) {
+					members.clear();
+				}
+				members.extend(ids);
+			}
 			MemberOperation::Remove(list) => {
 				for member in list {
 					if let Ok(id) = Uuid::parse_str(&member.value) {
@@ -58,10 +68,10 @@ fn diff(current: &[Uuid], operations: &[MemberOperation]) -> Result<MemberDiff, 
 			MemberOperation::Clear => members.clear(),
 		}
 	}
-	let before: HashSet<Uuid> = current.iter().copied().collect();
 	Ok(MemberDiff {
 		added: members.difference(&before).copied().collect(),
 		removed: before.difference(&members).copied().collect(),
+		introduced: introduced.into_iter().collect(),
 	})
 }
 
@@ -135,16 +145,20 @@ impl ScimContext {
 		Ok(ScimGroupPage { total, groups })
 	}
 
-	/// The members of the given teams, oldest account first.
+	/// The members of the given teams this token may see (by the rule of [`Self::visible_user_ids`]), oldest account first.
 	///
 	/// # Errors
 	/// Returns the database error when the query fails.
-	pub async fn group_members(pool: &PgPool, team_ids: &[Uuid]) -> Result<Vec<ScimGroupMember>, sqlx::Error> {
+	pub async fn group_members(&self, pool: &PgPool, team_ids: &[Uuid]) -> Result<Vec<ScimGroupMember>, sqlx::Error> {
 		sqlx::query_as!(
 			ScimGroupMember,
 			"SELECT tm.team_id, u.id AS user_id, u.username FROM team_members tm JOIN users u ON u.id = tm.user_id
-			 WHERE tm.team_id = ANY($1) ORDER BY u.created_at, u.id",
-			team_ids
+			 WHERE tm.team_id = ANY($1) AND u.password_hash IS NULL
+			   AND (EXISTS (SELECT 1 FROM scim_users su WHERE su.user_id = u.id AND su.provider = $2)
+			     OR EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id AND ui.provider = $2))
+			 ORDER BY u.created_at, u.id",
+			team_ids,
+			self.provider
 		)
 		.fetch_all(pool)
 		.await
@@ -228,6 +242,7 @@ impl ScimContext {
 	/// Returns `not_found` for a group this token may not see.
 	pub async fn delete_group(&self, pool: &PgPool, id: &Uuid) -> Result<(), ScimError> {
 		let mut tx = pool.begin().await?;
+		sqlx::query!("SELECT id FROM teams WHERE id = $1 FOR UPDATE", id).fetch_optional(&mut *tx).await?;
 		let unlinked = sqlx::query_scalar!("DELETE FROM scim_groups WHERE team_id = $1 AND provider = $2 RETURNING team_id", id, self.provider)
 			.fetch_optional(&mut *tx)
 			.await?;
@@ -240,8 +255,12 @@ impl ScimContext {
 		Ok(())
 	}
 
-	/// Refuses a name another team uses (case-insensitively): this provider's group, or a team SCIM does not manage.
+	/// Refuses a name another team uses (case-insensitively): this provider's group, or a team SCIM does not manage. Holds a lock
+	/// on the name until the transaction ends, so two requests for the same name cannot both pass.
 	async fn check_name_free(&self, tx: &mut Transaction<'_, Postgres>, name: &str, except: Option<&Uuid>) -> Result<(), ScimError> {
+		sqlx::query!(r#"SELECT 1 AS "locked!" FROM pg_advisory_xact_lock(hashtext('scim_group_name:' || lower($1)))"#, name)
+			.fetch_one(&mut **tx)
+			.await?;
 		let clash = sqlx::query!(
 			r#"SELECT g.provider AS "provider?" FROM teams t LEFT JOIN scim_groups g ON g.team_id = t.id
 			 WHERE lower(t.name) = lower($1) AND ($2::uuid IS NULL OR t.id <> $2) LIMIT 1"#,
@@ -282,14 +301,14 @@ impl ScimContext {
 			.fetch_all(&mut **tx)
 			.await?;
 		let diff = diff(&current, operations)?;
-		if !diff.added.is_empty() {
-			let teams = sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM teams WHERE id = ANY($1)) AS "any!""#, &diff.added)
+		if !diff.introduced.is_empty() {
+			let teams = sqlx::query_scalar!(r#"SELECT EXISTS (SELECT 1 FROM teams WHERE id = ANY($1)) AS "any!""#, &diff.introduced)
 				.fetch_one(&mut **tx)
 				.await?;
 			if teams {
 				return Err(ScimError::invalid_value("nested_group"));
 			}
-			if self.visible_user_ids(&mut **tx, &diff.added).await?.len() != diff.added.len() {
+			if self.visible_user_ids(&mut **tx, &diff.introduced).await?.len() != diff.introduced.len() {
 				return Err(ScimError::invalid_value("unknown_member"));
 			}
 		}
