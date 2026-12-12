@@ -375,6 +375,17 @@ mod tests {
 		}
 
 		#[sqlx::test]
+		async fn disabled_accounts_cannot_sign_in(pool: PgPool) -> TestResult {
+			let provider = provider(&pool, request("keycloak")).await?;
+			let (user, _) = sign_in(&pool, &provider, &info(&provider, "1", "sam@example.com", Some(true))).await?;
+			sqlx::query("UPDATE users SET disabled_at = NOW() WHERE id = $1").bind(user.id).execute(&pool).await?;
+
+			let refused = provider.sign_in(&pool, &info(&provider, "1", "sam@example.com", Some(true))).await;
+			assert!(matches!(refused, Err(SignInError::AccountDisabled)));
+			Ok(())
+		}
+
+		#[sqlx::test]
 		async fn names_that_are_taken_get_a_number(pool: PgPool) -> TestResult {
 			crate::tests::support::insert_user(&pool, "Sam").await?;
 			let provider = provider(&pool, request("keycloak")).await?;

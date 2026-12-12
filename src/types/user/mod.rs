@@ -22,6 +22,7 @@ pub struct User {
 	pub username: String,
 	pub password_hash: Option<String>,
 	pub auth_method: String,
+	pub disabled_at: Option<chrono::DateTime<chrono::Utc>>,
 	pub created_at: chrono::DateTime<chrono::Utc>,
 }
 

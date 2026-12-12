@@ -62,6 +62,7 @@ impl User {
 				email: self.email.clone(),
 				username: self.username.clone(),
 				auth_method: self.auth_method.clone(),
+				disabled_at: self.disabled_at,
 				created_at: self.created_at,
 			},
 			can_edit: actor.can_edit_user(&roles),

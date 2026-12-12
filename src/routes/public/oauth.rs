@@ -125,6 +125,7 @@ pub async fn oauth_callback(
 			Ok(error_redirect(match refused {
 				SignInError::EmailNotVerified => "oauth_email_not_verified",
 				SignInError::RegistrationClosed => "oauth_registration_closed",
+				SignInError::AccountDisabled => "account_disabled",
 				_ => "oauth_user_info_error",
 			}))
 		}

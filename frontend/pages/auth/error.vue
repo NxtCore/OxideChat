@@ -45,6 +45,7 @@ const errorTitle = computed(() => {
 		oauth_token_error: 'auth.errors.oauth_token_error_title',
 		oauth_email_not_verified: 'auth.errors.oauth_email_not_verified_title',
 		oauth_registration_closed: 'auth.errors.oauth_registration_closed_title',
+		account_disabled: 'auth.errors.account_disabled_title',
 		oauth_user_info_error: 'auth.errors.oauth_user_info_error_title',
 		unknown: 'auth.errors.unknown_error_title',
 	};
@@ -58,6 +59,7 @@ const errorDescription = computed(() => {
 		oauth_token_error: 'auth.errors.oauth_token_error',
 		oauth_email_not_verified: 'auth.errors.oauth_email_not_verified',
 		oauth_registration_closed: 'auth.errors.oauth_registration_closed',
+		account_disabled: 'auth.errors.account_disabled',
 		oauth_user_info_error: 'auth.errors.oauth_user_info_error',
 		unknown: 'auth.errors.unknown_error',
 	};

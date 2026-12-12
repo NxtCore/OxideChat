@@ -27,6 +27,17 @@ use axum::{
 };
 use std::sync::Arc;
 
+fn user_routes() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/api/v1/admin/users", get(users::list_users).post(users::create_user))
+		.route("/api/v1/admin/users/{id}", get(users::get_user).put(users::update_user).delete(users::delete_user))
+		.route("/api/v1/admin/users/{id}/overview", get(users::get_user_overview))
+		.route("/api/v1/admin/users/{id}/assignments", get(users::get_user_assignments).put(users::replace_user_assignments))
+		.route("/api/v1/admin/users/{id}/sessions/{session_id}", delete(users::revoke_user_session))
+		.route("/api/v1/admin/users/{id}/password", put(users::reset_password))
+		.route("/api/v1/admin/users/{id}/enabled", put(users::set_user_enabled))
+}
+
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
 		// Admin i18n
@@ -111,12 +122,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/gateway-models/{id}", get(get_gateway_model).put(update_gateway_model).delete(delete_gateway_model))
 		.route("/api/v1/admin/gateway-models/{id}/enabled", put(set_gateway_model_enabled))
 		// Admin Users
-		.route("/api/v1/admin/users", get(users::list_users).post(users::create_user))
-		.route("/api/v1/admin/users/{id}", get(users::get_user).put(users::update_user).delete(users::delete_user))
-		.route("/api/v1/admin/users/{id}/overview", get(users::get_user_overview))
-		.route("/api/v1/admin/users/{id}/assignments", get(users::get_user_assignments).put(users::replace_user_assignments))
-		.route("/api/v1/admin/users/{id}/sessions/{session_id}", delete(users::revoke_user_session))
-		.route("/api/v1/admin/users/{id}/password", put(users::reset_password))
+		.merge(user_routes())
 		// Admin Roles
 		.route("/api/v1/admin/roles", get(roles::list_roles).post(roles::create_role))
 		.route("/api/v1/admin/roles/{id}", put(roles::update_role).delete(roles::delete_role))

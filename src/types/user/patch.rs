@@ -1,6 +1,9 @@
 use crate::types::user::User;
-use crate::types::{CreateAdminUserRequest, Role, RoleError, Team};
+use crate::logging::AuditLog;
+use crate::types::{AuditEntry, CreateAdminUserRequest, Role, RoleError, Team};
+use serde_json::json;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 impl User {
 	pub async fn update(&mut self, pool: &PgPool, email: Option<&str>, username: Option<&str>) -> Result<(), sqlx::Error> {
@@ -31,6 +34,51 @@ impl User {
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_access();
 		Ok(result.rows_affected() > 0)
+	}
+
+	/// Disables the user, signs them out everywhere and revokes their personal API keys, or enables them again
+	/// without bringing revoked keys back. Returns whether the state changed.
+	///
+	/// # Errors
+	/// Returns [`RoleError::LockOut`] when disabling would leave nobody able to manage roles, and the database error when a statement fails.
+	pub async fn set_disabled(&self, pool: &PgPool, actor_id: &Uuid, disabled: bool) -> Result<bool, RoleError> {
+		let mut tx = pool.begin().await?;
+		let held_before = Role::lock_managers(&mut tx).await?;
+		let changed = sqlx::query(
+			"UPDATE users SET disabled_at = CASE WHEN $2 THEN NOW() END, disabled_by = CASE WHEN $2 THEN $3 END, updated_at = NOW()
+			 WHERE id = $1 AND (disabled_at IS NULL) = $2",
+		)
+		.bind(self.id)
+		.bind(disabled)
+		.bind(actor_id)
+		.execute(&mut *tx)
+		.await?
+		.rows_affected() > 0;
+		if !changed {
+			return Ok(false);
+		}
+		let mut revoked_keys = 0;
+		if disabled {
+			sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(self.id).execute(&mut *tx).await?;
+			revoked_keys = sqlx::query("UPDATE gateway_api_keys SET revoked_at = NOW(), revoked_by = $2 WHERE user_id = $1 AND revoked_at IS NULL")
+				.bind(self.id)
+				.bind(actor_id)
+				.execute(&mut *tx)
+				.await?
+				.rows_affected();
+			Role::check_managers_kept(&mut tx, held_before).await?;
+		}
+		let entry = AuditEntry {
+			event: if disabled { "user_disabled" } else { "user_enabled" },
+			actor_id,
+			target_type: "user",
+			target_id: &self.id,
+			metadata: json!({ "revoked_keys": revoked_keys }),
+		};
+		AuditLog::write(&mut tx, entry).await?;
+		tx.commit().await?;
+		crate::types::gateway::cache::invalidate_access();
+		Ok(true)
 	}
 
 	/// Creates a local account with its defaults, roles and teams in one transaction; nothing is stored when a step fails.

@@ -96,4 +96,45 @@ test.describe('per-user admin page', () => {
 			await api.delete(`/api/v1/admin/users/${user.id}`);
 		}
 	});
+
+	test('a disabled user is signed out and cannot sign in until enabled again', async ({browser, baseURL, page, api, t}) => {
+		const username = uniqueName('disableme').replace(/-/g, '');
+		const email = `${username}@e2e.test`;
+		const password = 'Disable-Me-Passw0rd!';
+		const user = await api.post('/api/v1/admin/users', {email, username, password, roles: ['user']});
+		const visitor = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}});
+		const login = () => visitor.request.post('/api/v1/auth/login', {data: {email, password}});
+		try {
+			expect((await login()).status()).toBe(200);
+			expect((await visitor.request.get('/api/v1/users/@me')).status()).toBe(200);
+
+			await page.goto(`/settings/users/${user.id}`);
+			await expect(page.getByTestId('user-status')).toHaveText(t('settings.user_detail.status_active'));
+			await page.getByTestId('user-disable').click();
+			await expect(page.getByText(t('settings.user_detail.disable_confirm', {username}))).toBeVisible();
+			await page.getByTestId('user-disable-confirm').click();
+			await expect(page.getByText(t('settings.user_detail.disable_success')).first()).toBeVisible();
+			await expect(page.getByTestId('user-enable')).toBeVisible();
+			await expect(page.getByTestId('user-status')).toContainText(t('settings.user_detail.status_disabled', {date: ''}).trim());
+			expect(await untranslatedKeys(page)).toEqual([]);
+
+			expect((await visitor.request.get('/api/v1/users/@me')).status()).toBe(401);
+			const refused = await login();
+			expect(refused.status()).toBe(403);
+			expect((await refused.json()).errors[0].code).toBe('account_disabled');
+
+			await page.goto('/settings/users');
+			await page.getByPlaceholder(t('settings.admin_users.search_placeholder')).fill(username);
+			await expect(page.getByTestId('user-row').filter({hasText: username}).getByTestId('user-row-disabled')).toHaveText(t('settings.admin_users.disabled'));
+
+			await page.goto(`/settings/users/${user.id}`);
+			await page.getByTestId('user-enable').click();
+			await expect(page.getByText(t('settings.user_detail.enable_success')).first()).toBeVisible();
+			await expect(page.getByTestId('user-status')).toHaveText(t('settings.user_detail.status_active'));
+			expect((await login()).status()).toBe(200);
+		} finally {
+			await visitor.close();
+			await api.delete(`/api/v1/admin/users/${user.id}`);
+		}
+	});
 });

@@ -28,3 +28,8 @@ pub struct AdminResetPasswordRequest {
 	pub password: String,
 }
 
+
+#[derive(Debug, Deserialize)]
+pub struct SetUserEnabledRequest {
+	pub enabled: bool,
+}

@@ -6,7 +6,7 @@ use crate::logging::{AuditLog, EntityType, LogEvent};
 use crate::types::consts::{ADMIN_USERS_EDIT, ADMIN_USERS_VIEW};
 use crate::types::{
 	AdminResetPasswordRequest, AppError, AuthUser, CreateAdminUserRequest, JobState, ListUsersQuery, PageQuery, ReplaceAssignmentsRequest, Role, RoleError,
-	UpdateUserRequest, User, json_ok,
+	SetUserEnabledRequest, UpdateUserRequest, User, json_ok,
 };
 use crate::utils::auth::{SESSION_COOKIE_NAME, hash_password, validate_email, validate_password, validate_username};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
@@ -183,6 +183,20 @@ pub async fn delete_user(State(state): State<Arc<JobState>>, actor: AuthUser, Pa
 
 	AuditLog::log(&state.db, LogEvent::UserDeleted, Some(actor.id), Some(EntityType::User), Some(id));
 
+	Ok((StatusCode::NO_CONTENT, "").into_response())
+}
+
+/// PUT `/api/v1/admin/users/{id}/enabled`
+///
+/// Disables a user (signing them out and revoking their personal API keys) or enables them again. Admins cannot disable their own account.
+pub async fn set_user_enabled(State(state): State<Arc<JobState>>, actor: AuthUser, Path(id): Path<Uuid>, Json(req): Json<SetUserEnabledRequest>) -> Result<Response, AppError> {
+	let permissions = actor.require_permissions(&state.db, ADMIN_USERS_EDIT).await?;
+	if actor.id == id {
+		return Err(ErrorCode::Forbidden.into());
+	}
+	let target = User::find_by_id(&state.db, &id).await?.ok_or(ErrorCode::UserNotFound)?;
+	actor.role_actor(&permissions).check_outranks(&state.db, &target).await?;
+	target.set_disabled(&state.db, &actor.id, !req.enabled).await?;
 	Ok((StatusCode::NO_CONTENT, "").into_response())
 }
 
