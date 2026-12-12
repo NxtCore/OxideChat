@@ -133,6 +133,7 @@ pub enum ErrorCode {
 	ApiKeyServiceAccountForbidden,
 	RoleProtected,
 	RegistrationDisabled,
+	AccountDisabled,
 	RolePermissionNotHeld,
 
 	// 404 Not Found
@@ -217,7 +218,7 @@ impl ErrorCode {
 			| Self::OAuthStateMismatch
 			| Self::OAuthTokenError
 			| Self::OAuthUserInfoError => StatusCode::UNAUTHORIZED,
-			Self::Forbidden | Self::InsufficientPermissions | Self::ApiKeyTeamForbidden | Self::ApiKeyTeamAdminRequired | Self::ApiKeyServiceAccountForbidden | Self::RoleProtected | Self::RolePermissionNotHeld | Self::RegistrationDisabled => StatusCode::FORBIDDEN,
+			Self::Forbidden | Self::InsufficientPermissions | Self::ApiKeyTeamForbidden | Self::ApiKeyTeamAdminRequired | Self::ApiKeyServiceAccountForbidden | Self::RoleProtected | Self::RolePermissionNotHeld | Self::RegistrationDisabled | Self::AccountDisabled => StatusCode::FORBIDDEN,
 			Self::NotFound | Self::UserNotFound | Self::TranslationNotFound | Self::ApiKeyNotFound => StatusCode::NOT_FOUND,
 			Self::EmailTaken | Self::UsernameTaken | Self::EmailOrUsernameTaken | Self::AlreadyExists | Self::ApiKeyRevoked | Self::ApiKeyRuleDuplicate | Self::ApiKeyAdminDisabled | Self::PresetSlugTaken | Self::ArenaRoundDecided | Self::ArenaRoundPending | Self::SubagentRunning | Self::SubagentReadOnly | Self::GuardRuleChanged | Self::RoleNameTaken | Self::RoleLockOut => StatusCode::CONFLICT,
 			Self::RateLimited | Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
@@ -301,6 +302,7 @@ impl ErrorCode {
 			Self::RoleProtected => "roles.errors.protected",
 			Self::SecretRequiredForNewHost => "settings.errors.secret_required_for_new_host",
 			Self::RegistrationDisabled => "auth.errors.registration_disabled",
+			Self::AccountDisabled => "auth.errors.account_disabled",
 			Self::RolePermissionNotHeld => "roles.errors.permission_not_held",
 
 			Self::RateLimited => "errors.rate_limited",
@@ -386,6 +388,7 @@ impl ErrorCode {
 			Self::RoleProtected => "role_protected",
 			Self::SecretRequiredForNewHost => "secret_required_for_new_host",
 			Self::RegistrationDisabled => "registration_disabled",
+			Self::AccountDisabled => "account_disabled",
 			Self::RolePermissionNotHeld => "role_permission_not_held",
 
 			Self::RateLimited => "rate_limited",

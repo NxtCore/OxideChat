@@ -23,6 +23,7 @@ pub enum SignInError {
 	MissingEmail,
 	EmailNotVerified,
 	RegistrationClosed,
+	AccountDisabled,
 	Database(sqlx::Error),
 }
 
@@ -53,8 +54,16 @@ impl OAuthProvider {
 	///
 	/// # Errors
 	///
-	/// Returns `SignInError` when the email is missing or unverified, when this provider may not create accounts, or on a database failure.
+	/// Returns `SignInError` when the email is missing or unverified, when this provider may not create accounts, when the account is disabled, or on a database failure.
 	pub async fn sign_in(&self, pool: &PgPool, info: &OAuthUserInfo) -> Result<(User, SignInKind), SignInError> {
+		let (user, kind) = self.find_or_create(pool, info).await?;
+		if user.disabled_at.is_some() {
+			return Err(SignInError::AccountDisabled);
+		}
+		Ok((user, kind))
+	}
+
+	async fn find_or_create(&self, pool: &PgPool, info: &OAuthUserInfo) -> Result<(User, SignInKind), SignInError> {
 		if let Some(user) = User::find_by_identity(pool, &self.slug, &info.provider_user_id).await? {
 			return Ok((user, SignInKind::Existing));
 		}

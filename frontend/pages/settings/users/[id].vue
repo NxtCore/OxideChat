@@ -16,6 +16,16 @@
 					{{ store.getTranslation('settings.admin_users.view_analytics') }}
 				</NuxtLink>
 			</ShadButton>
+			<template v-if="overview.can_edit && !isSelf">
+				<ShadButton v-if="overview.profile.disabled_at" variant="outline" :disabled="togglingEnabled" data-testid="user-enable" @click="setEnabled(true)">
+					<UserCheck class="h-4 w-4" />
+					{{ t('enable') }}
+				</ShadButton>
+				<ShadButton v-else variant="outline" data-testid="user-disable" @click="disableOpen = true">
+					<UserX class="h-4 w-4" />
+					{{ t('disable') }}
+				</ShadButton>
+			</template>
 			<ShadButton v-if="overview.can_edit && !isSelf" variant="outline" data-testid="user-delete" @click="deleteOpen = true">
 				<Trash2 class="h-4 w-4" />
 				{{ store.getTranslation('settings.admin_users.delete_user') }}
@@ -53,6 +63,22 @@
 			<SettingsUsersKeysTab v-if="overview.keys" v-show="currentTab === 'keys'" :keys="overview.keys" />
 		</template>
 
+		<ShadDialog v-model:open="disableOpen">
+			<ShadDialogContent class="sm:max-w-[420px]">
+				<ShadDialogHeader>
+					<ShadDialogTitle>{{ t('disable') }}</ShadDialogTitle>
+					<ShadDialogDescription>{{ store.getTranslation('settings.user_detail.disable_confirm', {username: overview?.profile.username ?? ''}) }}</ShadDialogDescription>
+				</ShadDialogHeader>
+				<ShadDialogFooter>
+					<ShadButton variant="outline" @click="disableOpen = false">{{ store.getTranslation('common.cancel') }}</ShadButton>
+					<ShadButton variant="destructive" :disabled="togglingEnabled" data-testid="user-disable-confirm" @click="setEnabled(false)">
+						<Loader2 v-if="togglingEnabled" class="h-4 w-4 animate-spin" />
+						{{ t('disable') }}
+					</ShadButton>
+				</ShadDialogFooter>
+			</ShadDialogContent>
+		</ShadDialog>
+
 		<ShadDialog v-model:open="deleteOpen">
 			<ShadDialogContent class="sm:max-w-[420px]">
 				<ShadDialogHeader>
@@ -72,7 +98,7 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowLeft, BarChart2, Loader2, Trash2, User} from 'lucide-vue-next';
+import {ArrowLeft, BarChart2, Loader2, Trash2, User, UserCheck, UserX} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {AssignmentKind, AssignmentTarget} from '~/types/assignments';
 import {ADMIN_ANALYTICS_VIEW} from '~/types/generated/permissions';
@@ -94,6 +120,8 @@ const overview = ref<UserOverviewResponse | null>(null);
 const loading = ref(true);
 const deleteOpen = ref(false);
 const deleting = ref(false);
+const disableOpen = ref(false);
+const togglingEnabled = ref(false);
 const form = reactive({email: '', username: ''});
 const {data: assignments, targets: assignmentTargets, stage, part: assignmentsPart} = useAssignments({path: assignmentsPath, saved: load});
 
@@ -148,6 +176,20 @@ async function load() {
 
 function replaceKind(kind: AssignmentKind, targets: AssignmentTarget[]) {
 	stage([...assignmentTargets.value.filter(target => target.kind !== kind), ...targets]);
+}
+
+async function setEnabled(enabled: boolean) {
+	togglingEnabled.value = true;
+	try {
+		await updateAdminUser(userId, {enabled}, '/enabled');
+		store.toast(t(enabled ? 'enable_success' : 'disable_success'), {type: 'success'});
+		disableOpen.value = false;
+		await load();
+	} catch (e: any) {
+		store.toast(t(enabled ? 'enable_error' : 'disable_error'), {type: 'error', description: errorMessage(e, '')});
+	} finally {
+		togglingEnabled.value = false;
+	}
 }
 
 async function remove() {
