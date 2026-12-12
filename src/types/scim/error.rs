@@ -17,51 +17,67 @@ impl ScimError {
 		Self { status, scim_type, reason }
 	}
 
+	/// A body that is not JSON or not the expected shape (400 `invalidSyntax`).
 	#[must_use]
 	pub const fn invalid_syntax(reason: &'static str) -> Self {
 		Self::new(StatusCode::BAD_REQUEST, Some("invalidSyntax"), reason)
 	}
 
+	/// An attribute or query value `OxideChat` cannot accept (400 `invalidValue`).
 	#[must_use]
 	pub const fn invalid_value(reason: &'static str) -> Self {
 		Self::new(StatusCode::BAD_REQUEST, Some("invalidValue"), reason)
 	}
 
+	/// A `filter` other than `userName eq` or `externalId eq` (400 `invalidFilter`).
 	#[must_use]
 	pub const fn invalid_filter() -> Self {
 		Self::new(StatusCode::BAD_REQUEST, Some("invalidFilter"), "invalid_filter")
 	}
 
+	/// A PATCH `remove` without a path (400 `noTarget`).
 	#[must_use]
 	pub const fn no_target() -> Self {
 		Self::new(StatusCode::BAD_REQUEST, Some("noTarget"), "no_target")
 	}
 
+	/// A change to something that cannot change, or would lock everyone out of role management (400 `mutability`).
 	#[must_use]
 	pub const fn mutability(reason: &'static str) -> Self {
 		Self::new(StatusCode::BAD_REQUEST, Some("mutability"), reason)
 	}
 
+	/// A value another account already holds (409 `uniqueness`).
 	#[must_use]
 	pub const fn uniqueness(reason: &'static str) -> Self {
 		Self::new(StatusCode::CONFLICT, Some("uniqueness"), reason)
 	}
 
+	/// A resource this token may not see, or that does not exist (404).
 	#[must_use]
 	pub const fn not_found() -> Self {
 		Self::new(StatusCode::NOT_FOUND, None, "not_found")
 	}
 
+	/// A missing, invalid or revoked token (401).
 	#[must_use]
 	pub const fn unauthorized() -> Self {
 		Self::new(StatusCode::UNAUTHORIZED, None, "unauthorized")
 	}
 
+	/// More requests than one token may send per minute (429).
 	#[must_use]
 	pub const fn rate_limited() -> Self {
 		Self::new(StatusCode::TOO_MANY_REQUESTS, None, "rate_limited")
 	}
 
+	/// A body larger than the SCIM limit (413).
+	#[must_use]
+	pub const fn too_large() -> Self {
+		Self::new(StatusCode::PAYLOAD_TOO_LARGE, None, "too_large")
+	}
+
+	/// A failure on our side (500); the cause is logged, never sent.
 	#[must_use]
 	pub const fn internal() -> Self {
 		Self::new(StatusCode::INTERNAL_SERVER_ERROR, None, "internal")

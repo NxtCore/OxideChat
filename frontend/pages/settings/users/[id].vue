@@ -182,6 +182,7 @@ async function setEnabled(enabled: boolean) {
 	togglingEnabled.value = true;
 	try {
 		await updateAdminUser(userId, {enabled}, '/enabled');
+		if (overview.value) overview.value.profile.disabled_at = enabled ? null : new Date().toISOString();
 		store.toast(t(enabled ? 'enable_success' : 'disable_success'), {type: 'success'});
 		disableOpen.value = false;
 		await load();

@@ -1,5 +1,5 @@
 import type {Browser, Page} from '@playwright/test';
-import {test, expect} from './support/fixtures';
+import {test, expect, collectBrowserErrors} from './support/fixtures';
 import {MOCK_IDP_URL} from './support/constants';
 
 const SLUG = 'e2e-scim-idp';
@@ -8,9 +8,11 @@ async function signIn(browser: Browser, baseURL: string, check: (page: Page) => 
 	const visitor = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}});
 	try {
 		const page = await visitor.newPage();
+		const problems = collectBrowserErrors(page);
 		await page.goto('/auth/login');
 		await page.getByTestId(`oauth-button-${SLUG}`).click();
 		await check(page);
+		expect(problems, 'browser errors and failed API calls in the visitor page').toEqual([]);
 	} finally {
 		await visitor.close();
 	}
@@ -47,6 +49,7 @@ test('an identity provider provisions, signs in and disables a user through SCIM
 		expect(created.status).toBe(201);
 		expect(created.headers.get('content-type')).toContain('application/scim+json');
 		const user = await created.json();
+		expect(created.headers.get('location')).toBe(user.meta.location);
 		const found = await (await scim(`/Users?filter=${encodeURIComponent(`userName eq "${email}"`)}`)).json();
 		expect(found).toMatchObject({totalResults: 1, Resources: [{id: user.id, externalId: subject, active: true}]});
 		expect((await scim(`/Users/${seed.adminId}`)).status).toBe(404);

@@ -58,6 +58,23 @@ mod parsing {
 	}
 
 	#[test]
+	fn values_longer_than_the_database_keeps_are_refused() {
+		let long = "x".repeat(256);
+		assert_eq!(UserChange::from_resource(&json!({"userName": "sam@example.com", "externalId": long})).unwrap_err().reason, "invalid_external_id");
+		assert_eq!(UserChange::from_resource(&json!({"userName": format!("{long}@example.com")})).unwrap_err().reason, "invalid_user_name");
+	}
+
+	#[test]
+	fn only_the_plain_work_and_primary_email_paths_change_the_email() {
+		let patch = |path: &str| UserChange::from_patch(&json!({"Operations": [{"op": "replace", "path": path, "value": "new@example.com"}]})).unwrap().email;
+
+		assert_eq!(patch(r#"Emails[type  EQ "Work"].value"#).as_deref(), Some("new@example.com"));
+		assert_eq!(patch("emails[primary eq true].value").as_deref(), Some("new@example.com"));
+		assert_eq!(patch(r#"emails[type eq "work" and primary eq false].value"#), None);
+		assert_eq!(patch(r#"emails[type eq "home"].value"#), None);
+	}
+
+	#[test]
 	fn removing_the_external_id_clears_it() {
 		let change = UserChange::from_patch(&json!({"Operations": [{"op": "remove", "path": "externalId"}]})).unwrap();
 
@@ -210,6 +227,67 @@ mod provisioning {
 		assert!(User::find_by_id(&pool, &created.id).await?.ok_or("user")?.disabled_at.is_some());
 		let refused = provider.sign_in(&pool, &info(&provider, "e1", "sam@example.com")).await;
 		assert!(matches!(refused, Err(crate::types::oauth::SignInError::AccountDisabled)));
+		Ok(())
+	}
+
+	async fn sso(pool: &PgPool, provider: &OAuthProvider, subject: &str, email: &str) -> TestResult<User> {
+		Ok(provider.sign_in(pool, &info(provider, subject, email)).await.map_err(|e| format!("{e:?}"))?.0)
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn an_external_id_never_moves_an_account_that_already_signs_in(pool: PgPool) -> TestResult {
+		let provider = provider(&pool).await?;
+		let context = context(&provider);
+		let admin = sso(&pool, &provider, "sub-admin", "admin@example.com").await?;
+		let retarget = ok(UserChange::from_patch(&json!({"Operations": [{"op": "replace", "path": "externalId", "value": "sub-attacker"}]})))?;
+		ok(context.update(&pool, &admin.id, &retarget, "scim_user_updated").await)?;
+
+		let mut attacker = info(&provider, "sub-attacker", "attacker@example.com");
+		attacker.email_verified = Some(false);
+		let refused = provider.sign_in(&pool, &attacker).await;
+		assert!(refused.is_err());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn lookups_that_name_different_accounts_are_refused(pool: PgPool) -> TestResult {
+		let provider = provider(&pool).await?;
+		let context = context(&provider);
+		sso(&pool, &provider, "sub-sam", "sam@example.com").await?;
+		sso(&pool, &provider, "sub-dana", "dana@example.com").await?;
+
+		let refused = context.create(&pool, &user("sam@example.com", "sub-dana")).await.unwrap_err();
+		assert_eq!(refused.reason, "conflicting_match");
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_removed_external_id_no_longer_matches_the_subject(pool: PgPool) -> TestResult {
+		let provider = provider(&pool).await?;
+		let context = context(&provider);
+		let sam = sso(&pool, &provider, "sub-sam", "sam@example.com").await?;
+		let subject = UserFilter::ExternalId("sub-sam".to_owned());
+
+		assert_eq!(context.list(&pool, Some(&subject), 1, 100).await?.users.first().and_then(|user| user.external_id.clone()).as_deref(), Some("sub-sam"));
+		let remove = ok(UserChange::from_patch(&json!({"Operations": [{"op": "remove", "path": "externalId"}]})))?;
+		let updated = ok(context.update(&pool, &sam.id, &remove, "scim_user_updated").await)?;
+		assert_eq!(updated.external_id, None);
+		assert_eq!(context.list(&pool, Some(&subject), 1, 100).await?.total, 0);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_refused_sso_sign_in_keeps_a_disabled_accounts_password(pool: PgPool) -> TestResult {
+		let provider = provider(&pool).await?;
+		let local = insert_user(&pool, "alex").await?;
+		sqlx::query("UPDATE users SET disabled_at = NOW() WHERE id = $1").bind(local).execute(&pool).await?;
+		let email = User::find_by_id(&pool, &local).await?.ok_or("user")?.email;
+
+		let refused = provider.sign_in(&pool, &info(&provider, "sub-alex", &email)).await;
+		assert!(matches!(refused, Err(crate::types::oauth::SignInError::AccountDisabled)));
+		let after = User::find_by_id(&pool, &local).await?.ok_or("user")?;
+		assert!(after.password_hash.is_some());
+		assert!(User::find_by_identity(&pool, &provider.slug, "sub-alex").await?.is_none());
 		Ok(())
 	}
 

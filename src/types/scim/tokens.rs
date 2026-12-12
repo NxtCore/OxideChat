@@ -1,8 +1,9 @@
+use super::rows::TokenRow;
 use super::{CreateScimTokenRequest, CreatedScimTokenResponse, ScimContext, ScimProviderSummary, ScimTokenResponse, ScimTokensResponse};
 use crate::logging::AuditLog;
 use crate::types::AuditEntry;
 use crate::utils::auth::hash_api_secret;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use rand::{RngExt, distr::Alphanumeric};
 use serde_json::json;
 use sqlx::PgPool;
@@ -11,37 +12,6 @@ use uuid::Uuid;
 const TOKEN_PREFIX: &str = "oxs_";
 const SECRET_LENGTH: usize = 48;
 const MAX_NAME_LENGTH: usize = 100;
-
-/// A token row joined with its sign-in provider.
-struct TokenRow {
-	id: Uuid,
-	name: String,
-	provider_id: Uuid,
-	provider_name: String,
-	provider_slug: String,
-	last_four: String,
-	created_at: DateTime<Utc>,
-	last_used_at: Option<DateTime<Utc>>,
-	revoked_at: Option<DateTime<Utc>>,
-}
-
-impl TokenRow {
-	fn into_response(self) -> ScimTokenResponse {
-		ScimTokenResponse {
-			id: self.id,
-			name: self.name,
-			provider: ScimProviderSummary {
-				id: self.provider_id,
-				name: self.provider_name,
-				slug: self.provider_slug,
-			},
-			last_four: self.last_four,
-			created_at: self.created_at,
-			last_used_at: self.last_used_at,
-			revoked_at: self.revoked_at,
-		}
-	}
-}
 
 /// Admin-made bearer tokens an identity provider uses for SCIM; stored as SHA-256 like gateway keys.
 pub struct ScimToken;
@@ -62,7 +32,7 @@ impl ScimToken {
 		.await?;
 		let providers = sqlx::query_as!(ScimProviderSummary, "SELECT id, name, slug FROM oauth_providers ORDER BY name").fetch_all(pool).await?;
 		Ok(ScimTokensResponse {
-			tokens: tokens.into_iter().map(TokenRow::into_response).collect(),
+			tokens: tokens.into_iter().map(ScimTokenResponse::from).collect(),
 			providers,
 		})
 	}
@@ -117,7 +87,7 @@ impl ScimToken {
 		)
 		.fetch_optional(executor)
 		.await?;
-		Ok(row.map(TokenRow::into_response))
+		Ok(row.map(ScimTokenResponse::from))
 	}
 
 	/// Revokes a token for good. Returns whether a token that was still active was revoked.

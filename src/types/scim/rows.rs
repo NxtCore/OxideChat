@@ -1,3 +1,4 @@
+use super::{ScimProviderSummary, ScimTokenResponse};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -13,4 +14,35 @@ pub struct ScimUserRow {
 	pub user_name: Option<String>,
 	pub external_id: Option<String>,
 	pub total: i64,
+}
+
+/// A token row joined with its sign-in provider.
+pub(super) struct TokenRow {
+	pub id: Uuid,
+	pub name: String,
+	pub provider_id: Uuid,
+	pub provider_name: String,
+	pub provider_slug: String,
+	pub last_four: String,
+	pub created_at: DateTime<Utc>,
+	pub last_used_at: Option<DateTime<Utc>>,
+	pub revoked_at: Option<DateTime<Utc>>,
+}
+
+impl From<TokenRow> for ScimTokenResponse {
+	fn from(row: TokenRow) -> Self {
+		Self {
+			id: row.id,
+			name: row.name,
+			provider: ScimProviderSummary {
+				id: row.provider_id,
+				name: row.provider_name,
+				slug: row.provider_slug,
+			},
+			last_four: row.last_four,
+			created_at: row.created_at,
+			last_used_at: row.last_used_at,
+			revoked_at: row.revoked_at,
+		}
+	}
 }

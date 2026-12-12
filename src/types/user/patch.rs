@@ -1,6 +1,6 @@
 use crate::types::user::User;
 use crate::logging::AuditLog;
-use crate::types::{AuditEntry, CreateAdminUserRequest, Role, RoleError, Team};
+use crate::types::{AuditEntry, CreateAdminUserRequest, Role, RoleActor, RoleError, Team};
 use serde_json::json;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -37,12 +37,18 @@ impl User {
 	}
 
 	/// Disables the user, signs them out everywhere and revokes their personal API keys, or enables them again
-	/// without bringing revoked keys back. Returns whether the state changed.
+	/// without bringing revoked keys back. Returns whether the state changed. The actor must outrank the user, checked
+	/// under the role-manager lock and the user's row lock, so a promotion cannot slip in between.
 	///
 	/// # Errors
-	/// Returns [`RoleError::LockOut`] when disabling would leave nobody able to manage roles, and the database error when a statement fails.
-	pub async fn set_disabled(&self, pool: &PgPool, actor_id: &Uuid, disabled: bool) -> Result<bool, RoleError> {
+	/// Returns [`RoleError::Outranked`] when the user holds a permission the actor does not, [`RoleError::LockOut`] when
+	/// disabling would leave nobody able to manage roles, and the database error when a statement fails.
+	pub async fn set_disabled(&self, pool: &PgPool, actor: &RoleActor<'_>, disabled: bool) -> Result<bool, RoleError> {
+		let actor_id = actor.id;
 		let mut tx = pool.begin().await?;
+		Role::lock_managers(&mut tx).await?;
+		sqlx::query!("SELECT id FROM users WHERE id = $1 FOR UPDATE", self.id).fetch_optional(&mut *tx).await?;
+		actor.check_outranks(&mut *tx, self).await?;
 		let Some(revoked_keys) = Self::set_disabled_in(&mut tx, &self.id, Some(actor_id), disabled).await? else {
 			return Ok(false);
 		};
@@ -66,13 +72,13 @@ impl User {
 	/// Returns [`RoleError::LockOut`] when disabling would leave nobody able to manage roles, and the database error when a statement fails.
 	pub(crate) async fn set_disabled_in(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid, actor_id: Option<&Uuid>, disabled: bool) -> Result<Option<u64>, RoleError> {
 		let held_before = Role::lock_managers(tx).await?;
-		let changed = sqlx::query(
-			"UPDATE users SET disabled_at = CASE WHEN $2 THEN NOW() END, disabled_by = CASE WHEN $2 THEN $3 END, updated_at = NOW()
+		let changed = sqlx::query!(
+			"UPDATE users SET disabled_at = CASE WHEN $2 THEN NOW() END, disabled_by = CASE WHEN $2 THEN $3::uuid END, updated_at = NOW()
 			 WHERE id = $1 AND (disabled_at IS NULL) = $2",
+			user_id,
+			disabled,
+			actor_id
 		)
-		.bind(user_id)
-		.bind(disabled)
-		.bind(actor_id)
 		.execute(&mut **tx)
 		.await?
 		.rows_affected() > 0;
@@ -82,10 +88,8 @@ impl User {
 		if !disabled {
 			return Ok(Some(0));
 		}
-		sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(user_id).execute(&mut **tx).await?;
-		let revoked = sqlx::query("UPDATE gateway_api_keys SET revoked_at = NOW(), revoked_by = $2 WHERE user_id = $1 AND revoked_at IS NULL")
-			.bind(user_id)
-			.bind(actor_id)
+		sqlx::query!("DELETE FROM sessions WHERE user_id = $1", user_id).execute(&mut **tx).await?;
+		let revoked = sqlx::query!("UPDATE gateway_api_keys SET revoked_at = NOW(), revoked_by = $2 WHERE user_id = $1 AND revoked_at IS NULL", user_id, actor_id)
 			.execute(&mut **tx)
 			.await?
 			.rows_affected();

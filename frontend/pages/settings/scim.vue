@@ -6,7 +6,7 @@
 				<p class="text-sm font-medium text-foreground">{{ t('base_url') }}</p>
 				<div class="flex items-center gap-2">
 					<code class="min-w-0 flex-1 break-all rounded-md bg-muted/40 px-3 py-2 font-mono text-sm" data-testid="scim-base-url">{{ baseUrl }}</code>
-					<ShadButton variant="outline" size="sm" @click="copy(baseUrl)"><Copy class="h-4 w-4" /></ShadButton>
+					<ShadButton variant="outline" size="sm" :aria-label="t('copy_base_url')" :title="t('copy_base_url')" @click="copy(baseUrl)"><Copy class="h-4 w-4" /></ShadButton>
 				</div>
 				<p class="text-xs text-muted-foreground">{{ t('base_url_hint') }}</p>
 			</div>
@@ -15,7 +15,7 @@
 				<p class="text-sm font-medium text-foreground">{{ t('secret_title') }}</p>
 				<div class="flex items-start gap-2">
 					<code class="min-w-0 flex-1 break-all font-mono text-sm" data-testid="scim-token-secret">{{ secret }}</code>
-					<ShadButton variant="outline" size="sm" @click="copy(secret)"><Copy class="h-4 w-4" /></ShadButton>
+					<ShadButton variant="outline" size="sm" :aria-label="t('copy_secret')" :title="t('copy_secret')" @click="copy(secret)"><Copy class="h-4 w-4" /></ShadButton>
 				</div>
 				<p class="text-xs text-muted-foreground">{{ t('secret_hint') }}</p>
 			</div>
@@ -79,7 +79,7 @@ import type {ScimTokenResponse} from '~/types/generated/ScimTokenResponse';
 const store = useMainStore();
 const t = (key: string, params?: Record<string, string>) => store.getTranslation(`settings.scim.${key}`, params);
 
-const baseUrl = `${window.location.origin}/api/v1/scim/v2`;
+const baseUrl = new URL('/api/v1/scim/v2', useRuntimeConfig().public.baseURL || window.location.origin).toString();
 const tokens = ref<ScimTokenResponse[]>([]);
 const providers = ref<ScimProviderSummary[]>([]);
 const loading = ref(true);

@@ -51,6 +51,10 @@ fn attribute(name: &str, kind: &str, required: bool, uniqueness: &str) -> Value 
 }
 
 fn user_schema() -> Value {
+	let mut external_id = attribute("externalId", "string", false, "server");
+	external_id["caseExact"] = json!(true);
+	let mut display_name = attribute("displayName", "string", false, "none");
+	display_name["mutability"] = json!("readOnly");
 	json!({
 		"schemas": [SCHEMA_SCHEMA],
 		"id": USER_SCHEMA,
@@ -58,8 +62,8 @@ fn user_schema() -> Value {
 		"description": "User account",
 		"attributes": [
 			attribute("userName", "string", true, "server"),
-			attribute("externalId", "string", false, "server"),
-			attribute("displayName", "string", false, "none"),
+			external_id,
+			display_name,
 			attribute("active", "boolean", false, "none"),
 			{
 				"name": "emails",

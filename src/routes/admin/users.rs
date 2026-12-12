@@ -195,8 +195,7 @@ pub async fn set_user_enabled(State(state): State<Arc<JobState>>, actor: AuthUse
 		return Err(ErrorCode::Forbidden.into());
 	}
 	let target = User::find_by_id(&state.db, &id).await?.ok_or(ErrorCode::UserNotFound)?;
-	actor.role_actor(&permissions).check_outranks(&state.db, &target).await?;
-	target.set_disabled(&state.db, &actor.id, !req.enabled).await?;
+	target.set_disabled(&state.db, &actor.role_actor(&permissions), !req.enabled).await?;
 	Ok((StatusCode::NO_CONTENT, "").into_response())
 }
 

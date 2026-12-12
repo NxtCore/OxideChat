@@ -87,11 +87,14 @@ pub fn cookie_secure_for_base_url(base_url: &str) -> bool {
 /// This enables users to be logged in on multiple devices simultaneously.
 /// Expired sessions are automatically cleaned up by the background job scheduler.
 /// A "logout all devices" feature can be added later if needed.
-pub async fn create_session(pool: &PgPool, cookies: &Cookies, user_id: &Uuid) -> Result<(), sqlx::Error> {
+/// Returns `false` without setting a cookie when the user was disabled in the meantime.
+pub async fn create_session(pool: &PgPool, cookies: &Cookies, user_id: &Uuid) -> Result<bool, sqlx::Error> {
 	let session_id = Uuid::new_v4();
 	let expires_at = Utc::now() + Duration::days(SESSION_DURATION_DAYS);
 
-	User::insert_session(pool, session_id, user_id, expires_at).await?;
+	if !User::insert_session(pool, session_id, user_id, expires_at).await? {
+		return Ok(false);
+	}
 
 	let mut cookie = Cookie::new(SESSION_COOKIE_NAME, session_id.to_string());
 	cookie.set_path("/");
@@ -101,7 +104,7 @@ pub async fn create_session(pool: &PgPool, cookies: &Cookies, user_id: &Uuid) ->
 	cookie.set_max_age(tower_cookies::cookie::time::Duration::days(SESSION_DURATION_DAYS));
 
 	cookies.add(cookie);
-	Ok(())
+	Ok(true)
 }
 
 /// Validate email format using a simple regex pattern.

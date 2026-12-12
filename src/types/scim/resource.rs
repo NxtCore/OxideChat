@@ -3,6 +3,7 @@ use crate::utils::auth::validate_email;
 use serde_json::{Map, Value, json};
 
 const USER_URN_PREFIX: &str = "urn:ietf:params:scim:schemas:core:2.0:User:";
+const MAX_VALUE_LENGTH: usize = 255;
 
 /// What a SCIM request changes on a user. `None` leaves a field as it is; `external_id: Some(None)` clears it.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -38,19 +39,24 @@ fn attribute(path: &str) -> Attribute {
 		Some(prefix) if prefix.eq_ignore_ascii_case(USER_URN_PREFIX) => &path[USER_URN_PREFIX.len()..],
 		_ => path,
 	};
-	let lower = path.to_ascii_lowercase();
+	let lower = path.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
 	match lower.as_str() {
 		"username" => Attribute::UserName,
 		"externalid" => Attribute::ExternalId,
 		"active" => Attribute::Active,
 		"emails" => Attribute::Emails,
-		_ if lower.starts_with("emails[") && lower.ends_with("].value") && (lower.contains("primary eq true") || lower.contains("type eq \"work\"")) => Attribute::Email,
+		"emails[primary eq true].value" | "emails[type eq \"work\"].value" => Attribute::Email,
 		_ => Attribute::Ignored,
 	}
 }
 
 fn string(value: &Value, reason: &'static str) -> Result<String, ScimError> {
-	value.as_str().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned).ok_or(ScimError::invalid_value(reason))
+	value
+		.as_str()
+		.map(str::trim)
+		.filter(|value| !value.is_empty() && value.chars().count() <= MAX_VALUE_LENGTH)
+		.map(str::to_owned)
+		.ok_or(ScimError::invalid_value(reason))
 }
 
 fn email(value: &Value) -> Result<String, ScimError> {
@@ -135,7 +141,7 @@ impl UserChange {
 
 	fn set(&mut self, path: &str, value: &Value) -> Result<(), ScimError> {
 		match attribute(path) {
-			Attribute::UserName => self.user_name = Some(string(value, "user_name_required")?),
+			Attribute::UserName => self.user_name = Some(string(value, "invalid_user_name")?),
 			Attribute::ExternalId => {
 				self.external_id = Some(match value {
 					Value::Null => None,
@@ -185,7 +191,13 @@ impl UserFilter {
 }
 
 impl ScimUserRow {
-	/// The SCIM User resource. A user SCIM has not linked yet shows their email as `userName`.
+	/// Where this user is found, for `meta.location` and the `Location` header of a create.
+	#[must_use]
+	pub fn location(&self, base_url: &str) -> String {
+		format!("{base_url}/api/v1/scim/v2/Users/{}", self.id)
+	}
+
+	/// The SCIM User resource. A user SCIM has not linked yet shows their email as `userName` and their subject as `externalId`.
 	#[must_use]
 	pub fn to_resource(&self, base_url: &str) -> Value {
 		json!({
@@ -200,7 +212,7 @@ impl ScimUserRow {
 				"resourceType": "User",
 				"created": self.created_at,
 				"lastModified": self.updated_at,
-				"location": format!("{base_url}/api/v1/scim/v2/Users/{}", self.id),
+				"location": self.location(base_url),
 			},
 		})
 	}

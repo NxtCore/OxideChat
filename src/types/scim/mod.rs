@@ -2,12 +2,13 @@
 
 mod discovery;
 mod error;
+mod patch;
+mod repository;
 mod requests;
 mod resource;
 mod responses;
 mod rows;
 mod tokens;
-mod users;
 
 pub use discovery::*;
 pub use error::*;

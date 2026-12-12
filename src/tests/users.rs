@@ -281,7 +281,7 @@ mod overview {
 mod disabling {
 	use crate::tests::gateway::support::{create_team, insert_key};
 	use crate::tests::support::{TestResult, create_user};
-	use crate::types::{GatewayAuthError, GatewayCredential, RoleError, User};
+	use crate::types::{GatewayAuthError, GatewayCredential, RoleActor, RoleError, User};
 	use chrono::{Duration, Utc};
 	use sqlx::PgPool;
 	use uuid::Uuid;
@@ -295,6 +295,22 @@ mod disabling {
 		let user = find(pool, &id).await?;
 		user.set_roles(pool, &["admin".to_owned()]).await?;
 		Ok(user)
+	}
+
+	fn everything() -> Vec<String> {
+		vec!["admin.*".to_owned(), "settings.*".to_owned()]
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn an_actor_cannot_disable_someone_who_outranks_them(pool: PgPool) -> TestResult {
+		let strong = admin(&pool).await?;
+		let weak_id = create_user(&pool).await?;
+		let permissions = vec!["admin.users.edit".to_owned()];
+
+		let refused = strong.set_disabled(&pool, &RoleActor { id: &weak_id, permissions: &permissions }, true).await;
+		assert!(matches!(refused, Err(RoleError::Outranked)));
+		assert!(find(&pool, &strong.id).await?.disabled_at.is_none());
+		Ok(())
 	}
 
 	async fn session(pool: &PgPool, user_id: &Uuid) -> TestResult<Uuid> {
@@ -311,17 +327,19 @@ mod disabling {
 		let team_id = create_team(&pool, user.id, "Disabled Team", true).await?;
 		let (_, personal) = insert_key(&pool, Some(user.id), team_id, serde_json::json!(["inference:write"])).await?;
 		let session_id = session(&pool, &user.id).await?;
+		let permissions = everything();
+		let actor = RoleActor { id: &actor.id, permissions: &permissions };
 
-		assert!(user.set_disabled(&pool, &actor.id, true).await?);
-		assert!(!user.set_disabled(&pool, &actor.id, true).await?);
+		assert!(user.set_disabled(&pool, &actor, true).await?);
+		assert!(!user.set_disabled(&pool, &actor, true).await?);
 		assert!(find(&pool, &user.id).await?.disabled_at.is_some());
 		assert!(User::find_by_session(&pool, &session_id).await?.is_none());
-		let later = session(&pool, &user.id).await?;
-		assert!(User::find_by_session(&pool, &later).await?.is_none());
+		assert!(!User::insert_session(&pool, Uuid::new_v4(), &user.id, Utc::now() + Duration::hours(1)).await?);
 		assert!(matches!(GatewayCredential::authenticate(&pool, &personal).await, Err(GatewayAuthError::Invalid)));
 
-		assert!(user.set_disabled(&pool, &actor.id, false).await?);
+		assert!(user.set_disabled(&pool, &actor, false).await?);
 		assert!(find(&pool, &user.id).await?.disabled_at.is_none());
+		let later = session(&pool, &user.id).await?;
 		assert!(User::find_by_session(&pool, &later).await?.is_some());
 		assert!(matches!(GatewayCredential::authenticate(&pool, &personal).await, Err(GatewayAuthError::Invalid)));
 
@@ -352,9 +370,10 @@ mod disabling {
 	async fn disabled_users_do_not_count_as_role_managers(pool: PgPool) -> TestResult {
 		let first = admin(&pool).await?;
 		let second = admin(&pool).await?;
+		let permissions = everything();
 
-		assert!(first.set_disabled(&pool, &second.id, true).await?);
-		assert!(matches!(second.set_disabled(&pool, &first.id, true).await, Err(RoleError::LockOut)));
+		assert!(first.set_disabled(&pool, &RoleActor { id: &second.id, permissions: &permissions }, true).await?);
+		assert!(matches!(second.set_disabled(&pool, &RoleActor { id: &first.id, permissions: &permissions }, true).await, Err(RoleError::LockOut)));
 		assert!(find(&pool, &second.id).await?.disabled_at.is_none());
 		assert!(matches!(second.delete(&pool).await, Err(RoleError::LockOut)));
 		Ok(())

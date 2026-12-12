@@ -73,10 +73,6 @@ impl OAuthProvider {
 		if let Some(user) = User::find_by_identity(pool, &self.slug, &info.provider_user_id).await? {
 			return Ok((user, SignInKind::Existing));
 		}
-		if let Some(user) = User::find_by_scim_external_id(pool, &self.slug, &info.provider_user_id).await? {
-			user.link_identity(pool, info).await?;
-			return Ok((user, SignInKind::Linked));
-		}
 		match self.link_or_create(pool, info).await {
 			Err(SignInError::Database(error)) if is_unique_violation(&error) => User::find_by_identity(pool, &self.slug, &info.provider_user_id)
 				.await?
@@ -87,13 +83,15 @@ impl OAuthProvider {
 	}
 
 	async fn link_or_create(&self, pool: &PgPool, info: &OAuthUserInfo) -> Result<(User, SignInKind), SignInError> {
+		if let Some(user) = User::find_by_scim_external_id(pool, &self.slug, &info.provider_user_id).await? {
+			return Self::link(pool, user, info).await;
+		}
 		let email = info.email.as_deref().ok_or(SignInError::MissingEmail)?;
 		if !info.email_verified.unwrap_or(self.trust_email) {
 			return Err(SignInError::EmailNotVerified);
 		}
 		if let Some(user) = User::find_by_email(pool, email).await? {
-			user.link_identity(pool, info).await?;
-			return Ok((user, SignInKind::Linked));
+			return Self::link(pool, user, info).await;
 		}
 		if !self.allow_registration {
 			return Err(SignInError::RegistrationClosed);
@@ -102,5 +100,10 @@ impl OAuthProvider {
 		let user = User::create_from_oauth(pool, email, &username, info).await?;
 		user.initialize_defaults(&mut *pool.acquire().await?).await?;
 		Ok((user, SignInKind::Created))
+	}
+
+	/// Links the identity unless the account is disabled, so a refused sign-in changes nothing (not even a password).
+	async fn link(pool: &PgPool, user: User, info: &OAuthUserInfo) -> Result<(User, SignInKind), SignInError> {
+		if user.link_identity(pool, info).await? { Ok((user, SignInKind::Linked)) } else { Err(SignInError::AccountDisabled) }
 	}
 }
