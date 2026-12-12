@@ -72,6 +72,7 @@ The template in `.github/pull_request_template.md` asks for these sections. Keep
 - **How** — only the parts a reviewer would not guess from the diff: design choices, trade-offs, things you tried and dropped.
 - **Breaking changes / migrations** — new migrations, changed API responses, new environment variables, changed permissions. Write "None" when there are none.
 - **Testing** — what you ran (`cargo test`, a specific e2e spec, manual steps) and what you did not cover.
+- **Docs** — the linked PR in [NxtCore/docs_v2](https://github.com/NxtCore/docs_v2), or "None" when nothing users or admins see changes.
 - **Screenshots** — for any UI change, before and after, light and dark mode if the change affects colour.
 
 Write the description as plain prose for humans. Do not paste the full diff summary, a generated file list, or an AI chat transcript.
@@ -83,4 +84,5 @@ Write the description as plain prose for humans. Do not paste the full diff summ
 - New UI features have an e2e spec in `e2e/` (see [e2e/README.md](e2e/README.md)).
 - New user-facing strings go through i18n, not hardcoded text.
 - New modules or patterns are described in [AGENTS.md](AGENTS.md).
+- Changes users or admins can see (features, settings, permissions, environment variables, API behaviour) are documented in [NxtCore/docs_v2](https://github.com/NxtCore/docs_v2), in English and German. Open a PR there and link it in the **Docs** section of your description.
 - Migrations are additive and named `<timestamp>_<what_it_does>.sql`, e.g. `20261104120000_add_key_expiry.sql`.

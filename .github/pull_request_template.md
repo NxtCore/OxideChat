@@ -29,6 +29,10 @@ See CONTRIBUTING.md.
 - [ ] `cargo test` (generated frontend types unchanged)
 - [ ] e2e spec added or updated for UI changes
 
+## Docs
+
+<!-- Link the PR in https://github.com/NxtCore/docs_v2 (EN + DE). Write "None" if nothing users or admins see changes. -->
+
 ## Screenshots
 
 <!-- Before / after for UI changes. Delete if none. -->
