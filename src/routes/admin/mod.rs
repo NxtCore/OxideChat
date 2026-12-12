@@ -17,6 +17,7 @@ pub mod roles;
 pub mod teams;
 pub mod tools;
 pub mod upstream_providers;
+pub mod scim;
 pub mod users;
 
 use gateway_models::{create_gateway_model, delete_gateway_model, get_gateway_model, list_gateway_models, list_model_aliases, set_gateway_model_alias, set_gateway_model_enabled, update_gateway_model};
@@ -36,6 +37,8 @@ fn user_routes() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/users/{id}/sessions/{session_id}", delete(users::revoke_user_session))
 		.route("/api/v1/admin/users/{id}/password", put(users::reset_password))
 		.route("/api/v1/admin/users/{id}/enabled", put(users::set_user_enabled))
+		.route("/api/v1/admin/scim/tokens", get(scim::list_tokens).post(scim::create_token))
+		.route("/api/v1/admin/scim/tokens/{id}", delete(scim::revoke_token))
 }
 
 pub fn router() -> Router<Arc<JobState>> {
