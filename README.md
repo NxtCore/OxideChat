@@ -6,7 +6,7 @@ Built in Germany, OxideChat puts European priorities first: data security, sover
 # Deployment
 OxideChat ships as one Docker image, `ghcr.io/nxtcore/oxidechat`, built for `linux/amd64` and `linux/arm64`. It contains the API, the web frontend and nginx, and serves plain HTTP on port 8080. PostgreSQL runs separately.
 
-Every release tag `vX.Y.Z` publishes `X.Y.Z` and moves `latest`; pre-releases such as `v1.0.0-rc.1` only publish their own tag. Pin a version and its digest in production (see [Verifying the image](#verifying-the-image)).
+Every release tag `vX.Y.Z` publishes the image tag `X.Y.Z`, and pre-releases such as `v1.0.0-rc.1` their own tag. There is no `latest` tag: you always choose the version you run, and in production you pin its digest too (see [Verifying the image](#verifying-the-image)).
 
 ## First start
 
@@ -15,7 +15,7 @@ curl -O https://raw.githubusercontent.com/NxtCore/OxideChat/master/docker-compos
 curl -o .env https://raw.githubusercontent.com/NxtCore/OxideChat/master/.env.example
 ```
 
-Edit `.env`: set `POSTGRES_PASSWORD`, set `BASE_URL` to the public `https://` URL, and set `ENCRYPTION_KEY` (`openssl rand -hex 32`). Then:
+Edit `.env`: set `OXIDECHAT_VERSION` to the [release](https://github.com/NxtCore/OxideChat/releases) to run, set `POSTGRES_PASSWORD`, set `BASE_URL` to the public `https://` URL, and set `ENCRYPTION_KEY` (`openssl rand -hex 32`). Then:
 
 ```bash
 docker compose up -d
@@ -30,6 +30,8 @@ What must survive an update:
 - **`/app/uploads`** when `IMAGE_STORAGE_TYPE=file`.
 
 ## Updating
+
+Set `OXIDECHAT_VERSION` in `.env` to the new release (with its digest, if you pin one), then:
 
 ```bash
 docker compose pull
@@ -51,7 +53,7 @@ Back up the database first. Images older than 0.4.2 kept the generated key insid
 
 Release images are built only from `v*` tags by GitHub Actions, signed keylessly with cosign (GitHub OIDC), and carry a SLSA provenance attestation and an SPDX SBOM for each platform.
 
-Do not run `latest` or another moving tag in production: it changes under you on every release, and a compromised tag would reach you on the next `docker compose pull`. Pin the version and its digest instead. Look up the digest of a version:
+A tag can be moved: whoever can push to the registry can point `X.Y.Z` at another image, and you would get it on the next `docker compose pull`. A digest names exactly one image. Pin the digest in production. Look up the digest of a version:
 
 ```bash
 docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat:X.Y.Z
@@ -65,7 +67,7 @@ cosign verify ghcr.io/nxtcore/oxidechat@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Then set the image in `docker-compose.yml` to `ghcr.io/nxtcore/oxidechat:X.Y.Z@sha256:<digest>`; Docker pulls exactly that digest and the tag is only a label. To update, repeat both steps for the new version.
+Then set `OXIDECHAT_VERSION=X.Y.Z@sha256:<digest>` in `.env`; Docker pulls exactly that digest and the tag is only a label. To update, repeat both steps for the new version.
 
 Read the provenance and the SBOM:
 
