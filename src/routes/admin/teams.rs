@@ -57,10 +57,7 @@ pub async fn update_team(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 		.await
 		.map_err(AppError::database)?
 		.ok_or(ErrorCode::NotFound)?;
-	let updated = team
-		.update(&state.db, &req)
-		.await
-		.map_err(AppError::database)?;
+	let updated = team.update(&state.db, &req).await?;
 	let response = updated
 		.detailed_response(&state.db)
 		.await
@@ -80,10 +77,7 @@ pub async fn save_team(State(state): State<Arc<JobState>>, auth: AuthUser, Path(
 		.await
 		.map_err(AppError::database)?
 		.ok_or(ErrorCode::NotFound)?;
-	let saved = team
-		.save(&state.db, &auth.id, &req)
-		.await
-		.map_err(AppError::database)?;
+	let saved = team.save(&state.db, &auth.id, &req).await?;
 	let response = saved
 		.detailed_response(&state.db)
 		.await
@@ -115,9 +109,7 @@ pub async fn set_team_members(State(state): State<Arc<JobState>>, auth: AuthUser
 		.await
 		.map_err(AppError::database)?
 		.ok_or(ErrorCode::NotFound)?;
-	team.set_members(&state.db, &req.user_ids)
-		.await
-		.map_err(AppError::database)?;
+	team.set_members(&state.db, &req.user_ids).await?;
 	let response = team
 		.detailed_response(&state.db)
 		.await

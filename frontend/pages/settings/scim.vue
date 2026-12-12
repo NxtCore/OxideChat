@@ -9,6 +9,7 @@
 					<ShadButton variant="outline" size="sm" :aria-label="t('copy_base_url')" :title="t('copy_base_url')" @click="copy(baseUrl)"><Copy class="h-4 w-4" /></ShadButton>
 				</div>
 				<p class="text-xs text-muted-foreground">{{ t('base_url_hint') }}</p>
+				<p class="text-xs text-muted-foreground" data-testid="scim-groups-hint">{{ t('groups_hint') }}</p>
 			</div>
 
 			<div v-if="secret" class="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-4">

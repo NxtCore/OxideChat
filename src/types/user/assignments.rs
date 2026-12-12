@@ -23,8 +23,8 @@ impl User {
 	/// A user is assigned to roles and teams.
 	pub const ASSIGNMENT_KINDS: [AssignmentKind; 2] = [AssignmentKind::Role, AssignmentKind::Team];
 
-	/// Builds the assignments from loaded roles and teams; the default team is `inherited` because every user belongs to it, and nobody
-	/// may change their own roles.
+	/// Builds the assignments from loaded roles and teams; the default team is `inherited` because every user belongs to it, a team
+	/// SCIM manages because its identity provider decides who belongs to it, and nobody may change their own roles.
 	#[must_use]
 	pub fn assignments_from(&self, actor: &RoleActor<'_>, roles: &[RoleResponse], teams: &[UserTeamResponse]) -> AssignmentsResponse {
 		let kinds = if !actor.can_edit_user(roles) {
@@ -35,7 +35,7 @@ impl User {
 			Self::ASSIGNMENT_KINDS.to_vec()
 		};
 		let role_targets = roles.iter().map(|role| (AssignmentKind::Role, role.id, role.name.clone(), false));
-		let team_targets = teams.iter().map(|team| (AssignmentKind::Team, team.id, team.name.clone(), team.is_default));
+		let team_targets = teams.iter().map(|team| (AssignmentKind::Team, team.id, team.name.clone(), team.is_default || team.managed_by.is_some()));
 		AssignmentsResponse {
 			kinds,
 			single: false,
@@ -59,6 +59,7 @@ impl User {
 	/// # Errors
 	/// Returns [`RoleError::OwnRoles`] when the actor changes their own roles, [`RoleError::PermissionNotHeld`] when a role that is
 	/// gained or lost grants something the actor does not hold, [`RoleError::Outranked`] when the roles or teams of a stronger account change,
+	/// [`RoleError::TeamManaged`] when the user would join a team SCIM manages (managed teams left out stay as they are),
 	/// and the database error when a role or team does not exist; nothing is changed then.
 	pub async fn replace_assignments(&self, pool: &PgPool, actor: &RoleActor<'_>, request: &ReplaceAssignmentsRequest) -> Result<(), RoleError> {
 		let role_ids = request.ids(AssignmentKind::Role);
@@ -71,7 +72,7 @@ impl User {
 		if roles_change && actor.id == &self.id {
 			return Err(RoleError::OwnRoles);
 		}
-		if roles_change || self.teams_change(&mut tx, &team_ids).await? {
+		if self.teams_change(&mut tx, &team_ids).await? || roles_change {
 			actor.check_outranks(&mut *tx, self).await?;
 		}
 		if roles_change {
@@ -106,9 +107,14 @@ impl User {
 		AuditLog::write(tx, entry).await
 	}
 
-	async fn teams_change(&self, tx: &mut Transaction<'_, Postgres>, team_ids: &[Uuid]) -> Result<bool, sqlx::Error> {
+	/// Whether the user's teams change; refuses with [`RoleError::TeamManaged`] when they would join a team SCIM manages. Managed
+	/// teams left out of `team_ids` are kept, so they never count as left.
+	async fn teams_change(&self, tx: &mut Transaction<'_, Postgres>, team_ids: &[Uuid]) -> Result<bool, RoleError> {
+		if Team::joins_managed_team(tx, &self.id, team_ids).await? {
+			return Err(RoleError::TeamManaged);
+		}
 		let memberships = Team::memberships_for_user(&mut **tx, &self.id).await?;
-		let leaves = memberships.iter().any(|team| !team.is_default && !team_ids.contains(&team.id));
+		let leaves = memberships.iter().any(|team| !team.is_default && team.managed_by.is_none() && !team_ids.contains(&team.id));
 		Ok(leaves || team_ids.iter().any(|id| memberships.iter().all(|team| team.id != *id)))
 	}
 

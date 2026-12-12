@@ -158,6 +158,7 @@ pub enum ErrorCode {
 	GuardRuleChanged,
 	RoleNameTaken,
 	RoleLockOut,
+	TeamManagedByScim,
 
 	// 429 Too Many Requests
 	RateLimited,
@@ -220,7 +221,7 @@ impl ErrorCode {
 			| Self::OAuthUserInfoError => StatusCode::UNAUTHORIZED,
 			Self::Forbidden | Self::InsufficientPermissions | Self::ApiKeyTeamForbidden | Self::ApiKeyTeamAdminRequired | Self::ApiKeyServiceAccountForbidden | Self::RoleProtected | Self::RolePermissionNotHeld | Self::RegistrationDisabled | Self::AccountDisabled => StatusCode::FORBIDDEN,
 			Self::NotFound | Self::UserNotFound | Self::TranslationNotFound | Self::ApiKeyNotFound => StatusCode::NOT_FOUND,
-			Self::EmailTaken | Self::UsernameTaken | Self::EmailOrUsernameTaken | Self::AlreadyExists | Self::ApiKeyRevoked | Self::ApiKeyRuleDuplicate | Self::ApiKeyAdminDisabled | Self::PresetSlugTaken | Self::ArenaRoundDecided | Self::ArenaRoundPending | Self::SubagentRunning | Self::SubagentReadOnly | Self::GuardRuleChanged | Self::RoleNameTaken | Self::RoleLockOut => StatusCode::CONFLICT,
+			Self::EmailTaken | Self::UsernameTaken | Self::EmailOrUsernameTaken | Self::AlreadyExists | Self::ApiKeyRevoked | Self::ApiKeyRuleDuplicate | Self::ApiKeyAdminDisabled | Self::PresetSlugTaken | Self::ArenaRoundDecided | Self::ArenaRoundPending | Self::SubagentRunning | Self::SubagentReadOnly | Self::GuardRuleChanged | Self::RoleNameTaken | Self::RoleLockOut | Self::TeamManagedByScim => StatusCode::CONFLICT,
 			Self::RateLimited | Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
 			Self::InternalError | Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
 			Self::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -297,6 +298,7 @@ impl ErrorCode {
 			Self::GuardRuleChanged => "guard.error.conflict",
 			Self::RoleNameTaken => "roles.errors.name_taken",
 			Self::RoleLockOut => "roles.errors.lock_out",
+			Self::TeamManagedByScim => "teams.errors.managed_by_scim",
 			Self::RoleNameInvalid => "roles.errors.name_invalid",
 			Self::RolePermissionUnknown => "roles.errors.permission_unknown",
 			Self::RoleProtected => "roles.errors.protected",
@@ -383,6 +385,7 @@ impl ErrorCode {
 			Self::GuardRuleChanged => "guard_rule_changed",
 			Self::RoleNameTaken => "role_name_taken",
 			Self::RoleLockOut => "role_lock_out",
+			Self::TeamManagedByScim => "team_managed_by_scim",
 			Self::RoleNameInvalid => "role_name_invalid",
 			Self::RolePermissionUnknown => "role_permission_unknown",
 			Self::RoleProtected => "role_protected",

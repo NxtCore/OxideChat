@@ -7,7 +7,7 @@
 			:disabled="!editable || !canViewTeams"
 			:description="t('teams_description')"
 			:describe="describe"
-			:inherited-hint="t('teams_default_hint')"
+			:inherited-hint="inheritedHint"
 			:note="t(editable ? 'teams_note' : 'readonly_note')"
 			test-id="user-teams"
 			@update:model-value="value => emit('replace', value)"
@@ -31,6 +31,11 @@ const canViewTeams = computed(() => store.hasPermission(ADMIN_TEAMS_VIEW));
 const options = ref<AssignmentOption[]>([]);
 let loaded = false;
 
+function inheritedHint(target: AssignmentTarget): string {
+	const manager = props.overview.teams.find(member => member.id === target.id)?.managed_by;
+	return manager ? store.getTranslation('settings.user_detail.teams_managed_hint', {provider: manager.name}) : t('teams_default_hint');
+}
+
 function describe(target: AssignmentOption): string {
 	const team = props.overview.teams.find(member => member.id === target.id);
 	return team ? t(`team_role.${team.role}`) : '';
@@ -47,7 +52,7 @@ watch(
 			teams.push(...(list?.items ?? []));
 			if (!list?.has_more) break;
 		}
-		options.value = teams.map(team => ({kind: 'team' as const, id: team.id, label: team.name}));
+		options.value = teams.filter(team => !team.managed_by).map(team => ({kind: 'team' as const, id: team.id, label: team.name}));
 	},
 	{immediate: true},
 );

@@ -122,7 +122,10 @@ pub async fn create_user(State(state): State<Arc<JobState>>, actor: AuthUser, Js
 
 	let new_user = User::create_with_assignments(&state.db, &req, &password_hash)
 		.await
-		.map_err(|error| AppError::foreign_key_or(error, ErrorCode::ValidationFailed))?;
+		.map_err(|error| match error {
+			RoleError::Database(error) => AppError::foreign_key_or(error, ErrorCode::ValidationFailed),
+			error => error.into(),
+		})?;
 
 	AuditLog::log(&state.db, LogEvent::UserRegistered, Some(actor.id), Some(EntityType::User), Some(new_user.id));
 

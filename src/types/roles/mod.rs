@@ -60,6 +60,8 @@ pub enum RoleError {
 	LockOut,
 	#[error("the role does not exist")]
 	NotFound,
+	#[error("an identity provider manages the members of this team through SCIM")]
+	TeamManaged,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
