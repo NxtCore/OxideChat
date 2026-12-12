@@ -71,6 +71,23 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.route_layer(from_fn(crate::middleware::rate_limit))
 		.route("/logout", post(public::auth::logout))
 		.layer(DefaultBodyLimit::max(64 * 1024));
+	let scim_router = Router::new()
+		.route("/Users", get(public::scim::list_users).post(public::scim::create_user))
+		.route(
+			"/Users/{id}",
+			get(public::scim::get_user)
+				.put(public::scim::replace_user)
+				.patch(public::scim::patch_user)
+				.delete(public::scim::delete_user),
+		)
+		.route("/ServiceProviderConfig", get(public::scim::service_provider_config))
+		.route("/ResourceTypes", get(public::scim::list_resource_types))
+		.route("/ResourceTypes/{id}", get(public::scim::get_resource_type))
+		.route("/Schemas", get(public::scim::list_schemas))
+		.route("/Schemas/{id}", get(public::scim::get_schema))
+		.fallback(public::scim::not_found)
+		.route_layer(from_fn_with_state(state.clone(), public::scim::authenticate))
+		.layer(DefaultBodyLimit::max(crate::types::MAX_BODY_BYTES));
 	let web_router = Router::new()
 		.nest("/api/v1/auth", auth_router)
 		.merge(admin::router())
@@ -80,6 +97,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 	Router::new()
 		.nest("/openai/v1", openai_router)
 		.nest("/anthropic/v1", anthropic_router)
+		.nest("/api/v1/scim/v2", scim_router)
 		.merge(web_router)
 		.layer(crate::middleware::cors_layer())
 		.layer(from_fn(crate::middleware::security_headers))

@@ -7,6 +7,7 @@ mod tests {
 	use crate::types::providers::{ProviderBillingOverviewResponse, ProviderResponse, TestProviderResponse, UpdateProviderBillingRequest};
 	use crate::types::teams::TeamRole;
 	use crate::types::user::{SessionResponse, UserListResponse};
+	use crate::types::{CreateScimTokenRequest, CreatedScimTokenResponse, ScimTokensResponse};
 	use crate::types::*;
 	use std::error::Error;
 	use std::fmt::Write;
@@ -108,6 +109,9 @@ mod tests {
 			PermissionResponse,
 			SaveRoleRequest,
 			UserListResponse,
+			CreateScimTokenRequest,
+			CreatedScimTokenResponse,
+			ScimTokensResponse,
 			UserOverviewResponse,
 			UserResponse,
 			WorkspaceDeleteAction,
