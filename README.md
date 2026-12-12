@@ -1,9 +1,9 @@
 # OxideChat
 
-OxideChat is a modern AI chat application focused on performance and customisation, bundled with additional developer tools.
+OxideChat is a modern AI chat application with a built-in LLM gateway for developers, focused on performance and customisation.
+Built in Germany, OxideChat puts European priorities first: data security, sovereignty and compliance are core design goals. Compared to other solutions, it will offer first-class support for EU-based LLM providers, European data sources and regional regulatory requirements.
 
 # Deployment
-
 OxideChat ships as one Docker image, `ghcr.io/nxtcore/oxidechat`, built for `linux/amd64` and `linux/arm64`. It contains the API, the web frontend and nginx, and serves plain HTTP on port 8080. PostgreSQL runs separately.
 
 Every release tag `vX.Y.Z` publishes `X.Y.Z` and moves `latest`; pre-releases such as `v1.0.0-rc.1` only publish their own tag. Pin a version in production.
@@ -63,7 +63,7 @@ Measured on a release build (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1
 - **Scope:** the benchmark drives the Axum router in-process (`Router::oneshot`, no network or TLS) with warm caches and both pre-auth limits off, and the timed runs end before the cost queue is drained. The figures are response throughput; sustained usage and log write throughput depends on PostgreSQL and is not measured here.
 - **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
-# Performance and Security
+# Security
 We will run performance and security reviews of the PRs merged in the current week, as well as monthly general reviews with specialised models such as OpenAI's Daybreak Blue and Claude Mythos (CVP). 
 This is our best effort to keep the application safe and performant, in addition to the human effort we put in.
 If you think you have found a critical vulnerability or performance issue, please let us know via development@nxtcore.app or by raising a GitHub issue.
@@ -74,6 +74,17 @@ We welcome contributions under two conditions:
 2. You know what you are doing. Vibecoded slop will be yeeted without further notice.
 
 This does not mean that AI is not allowed, but please use it responsibly as a developer tool and not to achieve something you do not understand. 
+
+# Enterprise
+As you probably seen, OxideChat is built as customizable as possible, no enterprise lock for removing/changing the branding, titles and logos, free to use SSO without enterprise license an even more. Even tho there is a separate enterprise folder, we don't plan to make use of it as of now.
+In return, it would be pretty nice if you can support the project in any way, let it be financial wise on a voluntarily basis or just via recommendation and acknowledgement in your products.
+
+# Support
+You can reach out to us via:<br>
+E-Mail: mailto:development@nxtcore.app <br>
+Discord: @henrik3<br>
+Discord Support Server: <br>
+[![Discord](https://img.shields.io/discord/704231681309278228?logo=discord&logoColor=white&label=Discord&labelColor=5865F2&color=2b2d31&style=for-the-badge)](https://discord.gg/X3GaVkX2YN)
 
 # Inspiration
 This is an example coming from the following projects:
