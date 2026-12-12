@@ -123,10 +123,13 @@ impl ScimContext {
 		Ok(changed)
 	}
 
-	/// Stores the user's SCIM link for this provider (`user_name` when it is new) and the `userName` and `externalId` the change sets.
+	/// Stores the user's SCIM link for this provider (when new: `user_name`, and the SSO subject as `externalId`, so linking keeps what
+	/// SCIM already showed) and the `userName` and `externalId` the change sets.
 	async fn link(&self, tx: &mut Transaction<'_, Postgres>, id: &Uuid, user_name: &str, change: &UserChange) -> Result<(), sqlx::Error> {
 		sqlx::query!(
-			"INSERT INTO scim_users (provider, user_id, user_name) VALUES ($1, $2, $3) ON CONFLICT (provider, user_id) DO NOTHING",
+			"INSERT INTO scim_users (provider, user_id, user_name, external_id)
+			 VALUES ($1::varchar, $2, $3, (SELECT ui.provider_user_id FROM user_identities ui WHERE ui.user_id = $2 AND ui.provider = $1::varchar ORDER BY ui.created_at LIMIT 1))
+			 ON CONFLICT (provider, user_id) DO NOTHING",
 			self.provider,
 			id,
 			user_name

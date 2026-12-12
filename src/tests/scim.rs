@@ -66,12 +66,14 @@ mod parsing {
 
 	#[test]
 	fn only_the_plain_work_and_primary_email_paths_change_the_email() {
-		let patch = |path: &str| UserChange::from_patch(&json!({"Operations": [{"op": "replace", "path": path, "value": "new@example.com"}]})).unwrap().email;
+		let patch = |path: &str| UserChange::from_patch(&json!({"Operations": [{"op": "replace", "path": path, "value": "new@example.com"}]}));
+		let email = |path: &str| patch(path).unwrap().email;
 
-		assert_eq!(patch(r#"Emails[type  EQ "Work"].value"#).as_deref(), Some("new@example.com"));
-		assert_eq!(patch("emails[primary eq true].value").as_deref(), Some("new@example.com"));
-		assert_eq!(patch(r#"emails[type eq "work" and primary eq false].value"#), None);
-		assert_eq!(patch(r#"emails[type eq "home"].value"#), None);
+		assert_eq!(email(r#"Emails[type  EQ "Work"].value"#).as_deref(), Some("new@example.com"));
+		assert_eq!(email("emails[primary eq true].value").as_deref(), Some("new@example.com"));
+		assert_eq!(email(r#"emails[type eq "work" and primary eq true].value"#).as_deref(), Some("new@example.com"));
+		assert_eq!(patch(r#"emails[type eq "work" and primary eq false].value"#).unwrap_err().scim_type, Some("noTarget"));
+		assert_eq!(patch(r#"emails[type eq "home"].value"#).unwrap_err().scim_type, Some("noTarget"));
 	}
 
 	#[test]
@@ -273,6 +275,20 @@ mod provisioning {
 		let updated = ok(context.update(&pool, &sam.id, &remove, "scim_user_updated").await)?;
 		assert_eq!(updated.external_id, None);
 		assert_eq!(context.list(&pool, Some(&subject), 1, 100).await?.total, 0);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn the_first_scim_write_keeps_the_subject_as_external_id(pool: PgPool) -> TestResult {
+		let provider = provider(&pool).await?;
+		let context = context(&provider);
+		let sam = sso(&pool, &provider, "sub-sam", "sam@example.com").await?;
+		let deactivate = ok(UserChange::from_patch(&json!({"Operations": [{"op": "replace", "path": "active", "value": false}]})))?;
+
+		let updated = ok(context.update(&pool, &sam.id, &deactivate, "scim_user_updated").await)?;
+		assert_eq!(updated.external_id.as_deref(), Some("sub-sam"));
+		let found = context.list(&pool, Some(&UserFilter::ExternalId("sub-sam".to_owned())), 1, 100).await?;
+		assert_eq!(found.users.first().map(|user| user.id), Some(sam.id));
 		Ok(())
 	}
 

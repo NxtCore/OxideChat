@@ -28,6 +28,7 @@ enum Attribute {
 	Active,
 	Emails,
 	Email,
+	OtherEmail,
 	Ignored,
 }
 
@@ -45,8 +46,11 @@ fn attribute(path: &str) -> Attribute {
 		"externalid" => Attribute::ExternalId,
 		"active" => Attribute::Active,
 		"emails" => Attribute::Emails,
-		"emails[primary eq true].value" | "emails[type eq \"work\"].value" => Attribute::Email,
-		_ => Attribute::Ignored,
+		_ => match lower.strip_prefix("emails[").and_then(|rest| rest.strip_suffix("].value")) {
+			Some(filter) if filter.split(" and ").all(|predicate| matches!(predicate, "primary eq true" | "type eq \"work\"")) => Attribute::Email,
+			Some(_) => Attribute::OtherEmail,
+			None => Attribute::Ignored,
+		},
 	}
 }
 
@@ -155,6 +159,7 @@ impl UserChange {
 				}
 			}
 			Attribute::Email => self.email = Some(email(value)?),
+			Attribute::OtherEmail => return Err(ScimError::no_target()),
 			Attribute::Ignored => {}
 		}
 		Ok(())
@@ -164,6 +169,7 @@ impl UserChange {
 		match attribute(path) {
 			Attribute::ExternalId => self.external_id = Some(None),
 			Attribute::UserName | Attribute::Active | Attribute::Emails | Attribute::Email => return Err(ScimError::mutability("required_attribute")),
+			Attribute::OtherEmail => return Err(ScimError::no_target()),
 			Attribute::Ignored => {}
 		}
 		Ok(())
