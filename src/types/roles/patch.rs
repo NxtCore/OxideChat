@@ -55,7 +55,7 @@ async fn replace_permissions(tx: &mut Transaction<'_, Postgres>, role_id: &Uuid,
 /// Whether some role grants `admin.roles.edit`, and whether some user holds such a role.
 async fn role_managers(tx: &mut Transaction<'_, Postgres>) -> Result<(bool, bool), RoleError> {
 	let granted: Vec<(String, bool)> = sqlx::query_as(
-		"SELECT p.name, EXISTS (SELECT 1 FROM user_roles ur WHERE ur.role_id = rp.role_id) \
+		"SELECT p.name, EXISTS (SELECT 1 FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE ur.role_id = rp.role_id AND u.disabled_at IS NULL) \
 		 FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id",
 	)
 	.fetch_all(&mut **tx)

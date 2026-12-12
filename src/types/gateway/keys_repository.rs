@@ -197,6 +197,13 @@ async fn is_team_member(connection: &mut PgConnection, user_id: &Uuid, team_id: 
 		.await
 }
 
+/// Whether the user is enabled; share-locks their row until the transaction ends, so a disable running at the same time
+/// waits and then revokes the new key with the others.
+async fn owner_enabled(connection: &mut PgConnection, user_id: &Uuid) -> Result<bool, sqlx::Error> {
+	let enabled = sqlx::query_scalar!(r#"SELECT disabled_at IS NULL AS "enabled!" FROM users WHERE id = $1 FOR SHARE"#, user_id).fetch_optional(connection).await?;
+	Ok(enabled == Some(true))
+}
+
 async fn can_manage_team_keys(connection: &mut PgConnection, actor: &KeyActor, team_id: &Uuid) -> Result<bool, sqlx::Error> {
 	let team_exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM teams WHERE id = $1)").bind(team_id).fetch_one(&mut *connection).await?;
 	if !team_exists {
@@ -296,7 +303,7 @@ impl GatewayApiKey {
 			}
 			None
 		} else {
-			if !is_team_member(&mut tx, &actor.user_id, &request.team_id).await? {
+			if !is_team_member(&mut tx, &actor.user_id, &request.team_id).await? || !owner_enabled(&mut tx, &actor.user_id).await? {
 				return Err(GatewayKeyError::TeamForbidden);
 			}
 			Some(&actor.user_id)

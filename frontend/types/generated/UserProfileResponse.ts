@@ -3,4 +3,4 @@
 /**
  * The account itself.
  */
-export type UserProfileResponse = { id: string, email: string, username: string, auth_method: string, created_at: string, };
+export type UserProfileResponse = { id: string, email: string, username: string, auth_method: string, disabled_at: string | null, created_at: string, };

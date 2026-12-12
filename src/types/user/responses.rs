@@ -36,6 +36,7 @@ pub struct UserListResponse {
 	pub email: String,
 	pub username: String,
 	pub auth_method: String,
+	pub disabled_at: Option<chrono::DateTime<chrono::Utc>>,
 	pub roles: Vec<String>,
 	pub teams: Vec<TeamSummaryResponse>,
 	pub created_at: chrono::DateTime<chrono::Utc>,
@@ -59,6 +60,7 @@ pub struct UserProfileResponse {
 	pub email: String,
 	pub username: String,
 	pub auth_method: String,
+	pub disabled_at: Option<DateTime<Utc>>,
 	pub created_at: DateTime<Utc>,
 }
 

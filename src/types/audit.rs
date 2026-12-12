@@ -219,6 +219,23 @@ impl AuditLog {
 	}
 }
 
+impl AuditLog {
+	/// Writes an audit row without a signed-in actor (for example a SCIM token, named in `metadata`) in the caller's transaction.
+	///
+	/// # Errors
+	/// Returns the database error when the insert fails.
+	pub async fn write_without_actor(tx: &mut Transaction<'_, Postgres>, event: &str, target_type: &str, target_id: &Uuid, metadata: &Value) -> Result<(), sqlx::Error> {
+		sqlx::query("INSERT INTO audit_logs (event, target_type, target_id, metadata) VALUES ($1, $2, $3, $4)")
+			.bind(event)
+			.bind(target_type)
+			.bind(target_id)
+			.bind(redact_metadata(metadata))
+			.execute(&mut **tx)
+			.await?;
+		Ok(())
+	}
+}
+
 pub(crate) async fn write_admin_audit(tx: &mut Transaction<'_, Postgres>, entry: &AdminAudit<'_>, metadata: Value) -> Result<(), sqlx::Error> {
 	let mut metadata = match metadata {
 		Value::Object(map) => map,

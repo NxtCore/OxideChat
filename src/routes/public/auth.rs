@@ -38,7 +38,8 @@ fn hash_new_password(password: &str) -> Result<String, ErrorCode> {
 
 async fn finish_signup(state: &JobState, cookies: &Cookies, user: &User) -> Result<(), AppError> {
 	user.initialize_defaults(&mut *state.db.acquire().await?).await.map_err(AppError::database)?;
-	create_session(&state.db, cookies, &user.id).await.map_err(AppError::database)
+	create_session(&state.db, cookies, &user.id).await.map_err(AppError::database)?;
+	Ok(())
 }
 
 fn created(user_response: crate::types::UserResponse) -> Response {
@@ -112,8 +113,14 @@ pub async fn login(
 		AuditLog::log(&state.db, LogEvent::UserLoginFailed, None, None, None);
 		return Err(ErrorCode::InvalidCredentials.into());
 	};
+	if user.disabled_at.is_some() {
+		AuditLog::log(&state.db, LogEvent::UserLoginFailed, Some(user.id), Some(EntityType::User), Some(user.id));
+		return Err(ErrorCode::AccountDisabled.into());
+	}
 
-	create_session(&state.db, &cookies, &user.id).await.map_err(AppError::database)?;
+	if !create_session(&state.db, &cookies, &user.id).await.map_err(AppError::database)? {
+		return Err(ErrorCode::AccountDisabled.into());
+	}
 
 	AuditLog::log(&state.db, LogEvent::UserLogin, Some(user.id), Some(EntityType::Session), None);
 

@@ -107,11 +107,15 @@ pub async fn oauth_callback(
 
 	match provider.sign_in(&state.db, &user_info).await {
 		Ok((user, kind)) => {
-			create_session(&state.db, &cookies, &user.id).await.map_err(|e| {
+			let created = create_session(&state.db, &cookies, &user.id).await.map_err(|e| {
 				tracing::error!("[OAUTH] Failed to create session: {e}");
 				log_failure(&state, Some(&user));
 				AppError::database(e)
 			})?;
+			if !created {
+				log_failure(&state, Some(&user));
+				return Ok(error_redirect("account_disabled"));
+			}
 			log_success(&state, &user, kind);
 			Ok(Redirect::temporary("/").into_response())
 		}
@@ -125,6 +129,7 @@ pub async fn oauth_callback(
 			Ok(error_redirect(match refused {
 				SignInError::EmailNotVerified => "oauth_email_not_verified",
 				SignInError::RegistrationClosed => "oauth_registration_closed",
+				SignInError::AccountDisabled => "account_disabled",
 				_ => "oauth_user_info_error",
 			}))
 		}

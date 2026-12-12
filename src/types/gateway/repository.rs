@@ -142,6 +142,7 @@ impl GatewayCredential {
 		};
 		let credential = &entry.credential;
 		if !credential.is_member
+			|| credential.owner_disabled
 			|| !credential.team_enabled
 			|| credential.admin_disabled
 			|| !credential.key_enabled
@@ -203,6 +204,7 @@ impl GatewayCredential {
 			return Err(GatewayAuthError::Invalid.into());
 		};
 		if !credential.is_member
+			|| credential.owner_disabled
 			|| !credential.team_enabled
 			|| credential.admin_disabled
 			|| !credential.key_enabled
@@ -255,6 +257,7 @@ impl GatewayCredential {
 				k.revoked_at,
 				k.last_used_at,
 				(k.user_id IS NULL OR tm.user_id IS NOT NULL) AS "is_member!",
+				(u.disabled_at IS NOT NULL) AS "owner_disabled!",
 				t.gateway_enabled AS "team_enabled!",
 				(k.admin_disabled_at IS NOT NULL) AS "admin_disabled!",
 				t.gateway_max_concurrent_requests AS team_concurrency,
@@ -264,6 +267,7 @@ impl GatewayCredential {
 			FROM gateway_api_keys k
 			JOIN teams t ON t.id = k.team_id
 			LEFT JOIN team_members tm ON tm.team_id = k.team_id AND tm.user_id = k.user_id
+			LEFT JOIN users u ON u.id = k.user_id
 			CROSS JOIN LATERAL (
 				SELECT
 					COALESCE(jsonb_agg(r.rule ORDER BY r.id) FILTER (WHERE r.team_id = t.id), '[]'::jsonb) AS team_rules,

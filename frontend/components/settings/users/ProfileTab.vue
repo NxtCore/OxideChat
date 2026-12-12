@@ -18,6 +18,12 @@
 					<dd class="text-foreground" data-testid="user-auth-method">{{ isLocal ? t('auth_local') : overview.profile.auth_method }}</dd>
 				</div>
 				<div class="flex items-center justify-between gap-4 px-3 py-2.5">
+					<dt class="text-muted-foreground">{{ t('status') }}</dt>
+					<dd :class="overview.profile.disabled_at ? 'text-destructive' : 'text-foreground'" data-testid="user-status">
+						{{ overview.profile.disabled_at ? t('status_disabled', {date: store.formatDate(overview.profile.disabled_at, 'L LT')}) : t('status_active') }}
+					</dd>
+				</div>
+				<div class="flex items-center justify-between gap-4 px-3 py-2.5">
 					<dt class="text-muted-foreground">{{ t('created') }}</dt>
 					<dd class="text-foreground">{{ store.formatDate(overview.profile.created_at, 'L LT') }}</dd>
 				</div>

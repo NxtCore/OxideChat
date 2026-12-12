@@ -14,6 +14,7 @@ pub mod openai;
 pub mod preferences;
 pub mod presets;
 pub mod providers;
+pub mod scim;
 pub mod streaming;
 pub mod tools;
 pub mod users;

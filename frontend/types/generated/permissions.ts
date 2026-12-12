@@ -29,6 +29,7 @@ export const ADMIN_GUARD_VIEW = 'admin.guard.view';
 export const ADMIN_GUARD_EDIT = 'admin.guard.edit';
 export const ADMIN_GUARD_TEST = 'admin.guard.test';
 export const ADMIN_GUARD_EVENTS_VIEW = 'admin.guard.events.view';
+export const ADMIN_SCIM_EDIT = 'admin.scim.edit';
 export const SETTINGS_APPEARANCE_EDIT = 'settings.appearance.edit';
 export const SETTINGS_KNOWLEDGE_EDIT = 'settings.knowledge.edit';
 export const SETTINGS_PRESETS_EDIT = 'settings.presets.edit';

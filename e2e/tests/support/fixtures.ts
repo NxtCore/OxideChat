@@ -92,6 +92,22 @@ export async function untranslatedKeys(page: Page): Promise<string[]> {
 	});
 }
 
+/** Collects page errors, console errors and 5xx responses of a page, for pages a test opens in contexts of its own. */
+export function collectBrowserErrors(page: Page, isAllowed: (message: string) => boolean = () => false): string[] {
+	const problems: string[] = [];
+	page.on('pageerror', error => {
+		if (!isAllowed(error.message)) problems.push(`pageerror: ${error.message}`);
+	});
+	page.on('console', message => {
+		if (message.type() === 'error' && !message.text().startsWith('Failed to load resource') && !isAllowed(message.text())) problems.push(`console.error: ${message.text()}`);
+	});
+	page.on('response', response => {
+		const url = response.url();
+		if (response.status() >= 500 && !isAllowed(`${response.status()} ${url}`)) problems.push(`HTTP ${response.status()} ${response.request().method()} ${url}`);
+	});
+	return problems;
+}
+
 export const test = base.extend<Fixtures, WorkerFixtures>({
 	translations: [
 		async ({playwright}, use) => {
@@ -117,18 +133,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 	allowErrors: [
 		async ({page}, use, testInfo) => {
 			const allowed: RegExp[] = [];
-			const problems: string[] = [];
-			const isAllowed = (message: string) => allowed.some(pattern => pattern.test(message));
-			page.on('pageerror', error => {
-				if (!isAllowed(error.message)) problems.push(`pageerror: ${error.message}`);
-			});
-			page.on('console', message => {
-				if (message.type() === 'error' && !message.text().startsWith('Failed to load resource') && !isAllowed(message.text())) problems.push(`console.error: ${message.text()}`);
-			});
-			page.on('response', response => {
-				const url = response.url();
-				if (response.status() >= 500 && !isAllowed(`${response.status()} ${url}`)) problems.push(`HTTP ${response.status()} ${response.request().method()} ${url}`);
-			});
+			const problems = collectBrowserErrors(page, message => allowed.some(pattern => pattern.test(message)));
 			await use((...patterns) => allowed.push(...patterns));
 			if (problems.length) {
 				await testInfo.attach('browser-errors', {body: problems.join('\n'), contentType: 'text/plain'});

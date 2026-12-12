@@ -40,19 +40,22 @@ impl User {
 		Ok(Some(user))
 	}
 
-	/// Stores a new session row for a user.
+	/// Stores a new session row for a user; returns `false` and stores nothing when the user is disabled. The user's row is
+	/// share-locked by the insert, so a session can never be stored after a concurrent disable deleted the user's sessions.
 	///
 	/// # Errors
 	///
 	/// Returns a database error when the insert fails.
-	pub async fn insert_session(pool: &PgPool, session_id: Uuid, user_id: &Uuid, expires_at: DateTime<Utc>) -> Result<(), sqlx::Error> {
-		sqlx::query("INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, $3)")
-			.bind(session_id)
-			.bind(user_id)
-			.bind(expires_at)
-			.execute(pool)
-			.await?;
-		Ok(())
+	pub async fn insert_session(pool: &PgPool, session_id: Uuid, user_id: &Uuid, expires_at: DateTime<Utc>) -> Result<bool, sqlx::Error> {
+		let inserted = sqlx::query!(
+			"INSERT INTO sessions (id, user_id, expires_at) SELECT $1, id, $3 FROM users WHERE id = $2 AND disabled_at IS NULL FOR SHARE",
+			session_id,
+			user_id,
+			expires_at
+		)
+		.execute(pool)
+		.await?;
+		Ok(inserted.rows_affected() > 0)
 	}
 
 	/// Returns the owner of a session, if the session exists.
@@ -91,16 +94,44 @@ impl User {
 		}
 	}
 
+	/// The user SCIM provisioned for a sign-in provider with this `externalId`, so their first sign-in links to that account
+	/// when the provider's subject is the same value. Only accounts without a password and without an identity of this
+	/// provider count: `externalId` is writable through SCIM, so it must never move an account that already signs in.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the lookup fails.
+	pub async fn find_by_scim_external_id(pool: &PgPool, provider: &str, external_id: &str) -> Result<Option<Self>, sqlx::Error> {
+		sqlx::query_as!(
+			Self,
+			"SELECT u.id, u.email, u.username, u.password_hash, u.auth_method, u.disabled_at, u.created_at
+			 FROM users u JOIN scim_users su ON su.user_id = u.id
+			 WHERE su.provider = $1 AND su.external_id = $2 AND u.password_hash IS NULL
+			   AND NOT EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id AND ui.provider = $1)",
+			provider,
+			external_id
+		)
+		.fetch_optional(pool)
+		.await
+	}
+
 	/// Links a provider identity to this user.
 	///
 	/// Registration never verifies the email, so a password on the account may belong to someone who only
 	/// claimed the address: the password and every session are removed, and the provider is the way in from now on.
 	///
+	/// Nothing is written and `false` is returned when the account is disabled; the row stays locked until the link is
+	/// stored, so a concurrent disable cannot slip in between.
+	///
 	/// # Errors
 	///
 	/// Returns a database error when a write fails.
-	pub async fn link_identity(&self, pool: &PgPool, info: &OAuthUserInfo) -> Result<(), sqlx::Error> {
+	pub async fn link_identity(&self, pool: &PgPool, info: &OAuthUserInfo) -> Result<bool, sqlx::Error> {
 		let mut tx = pool.begin().await?;
+		let enabled = sqlx::query_scalar!("SELECT disabled_at IS NULL AS \"enabled!\" FROM users WHERE id = $1 FOR UPDATE", self.id).fetch_optional(&mut *tx).await?;
+		if enabled != Some(true) {
+			return Ok(false);
+		}
 		sqlx::query(
 			"INSERT INTO user_identities (user_id, provider, provider_user_id, provider_data)
 			 VALUES ($1, $2, $3, $4)",
@@ -118,7 +149,8 @@ impl User {
 		if cleared.rows_affected() > 0 {
 			sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(self.id).execute(&mut *tx).await?;
 		}
-		tx.commit().await
+		tx.commit().await?;
+		Ok(true)
 	}
 
 	/// Returns `base`, or `base` with the lowest free number appended when the name is taken.
