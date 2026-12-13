@@ -196,8 +196,11 @@ mod datadog {
 		assert_eq!(read(&degraded, "", "").ok_or("bad config")?.level, StatusLevel::Degraded);
 		let incomplete = COMPONENTS.replace(r#""name":"TTS","status":"operational""#, r#""name":"TTS""#);
 		assert_eq!(read(&incomplete, "", "").ok_or("lost valid siblings")?.level, StatusLevel::Operational);
-		let incident = r#"{"id":"incident","title":"Errors","currentStatus":"identified","componentsAffected":[{"id":"chat"}]}"#;
-		assert_eq!(read(&incomplete, incident, "").ok_or("missing impact")?.level, StatusLevel::Degraded);
+		let incident = r#"{"id":"incident","title":"Errors","currentStatus":"identified","componentsAffected":[{"id":"tts"}]}"#;
+		let status = read(&incomplete, incident, "").ok_or("missing impact")?;
+		assert_eq!(status.level, StatusLevel::Degraded);
+		assert_eq!(status.incidents.len(), 1);
+		assert_eq!(status.incidents[0].external_id, "incident");
 		let renamed = r#"{"id":"other","name":"Renamed","status":"major_outage"}"#;
 		assert_eq!(read(renamed, "", "").ok_or("bad config")?.level, StatusLevel::MajorOutage);
 		assert!(read(r#"{"id":"api","name":"API - Gateway"}"#, "", "").is_none());
