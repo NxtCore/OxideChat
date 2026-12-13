@@ -9,7 +9,7 @@ mod patch;
 mod repository;
 mod requests;
 mod responses;
-mod rows;
+pub(crate) mod rows;
 mod sync_error;
 
 pub use omniference::types::ProviderKind as OmniProviderKind;

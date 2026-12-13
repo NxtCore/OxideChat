@@ -158,37 +158,68 @@ mod lifecycle {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
-	async fn overlapping_url_edits_retire_incidents_from_the_intervening_page(pool: PgPool) -> Result<()> {
-		let provider: Uuid = sqlx::query_scalar("INSERT INTO providers(kind,name,base_url) VALUES ('OPENAI','Demo','https://example.org') RETURNING id")
-			.fetch_one(&pool)
+	async fn overlapping_url_edits_retire_incidents_only_on_success(pool: PgPool) -> Result<()> {
+		check_overlapping_edit(&pool, "No credentials", None, serde_json::json!({}), true).await?;
+		check_overlapping_edit(&pool, "Key", Some("test-key"), serde_json::json!({}), false).await?;
+		check_overlapping_edit(&pool, "Headers", None, serde_json::json!({"X-Token": "test-token"}), false).await
+	}
+
+	async fn commit_when_blocked(mut tx: sqlx::Transaction<'_, sqlx::Postgres>) -> std::result::Result<(), sqlx::Error> {
+		while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))")
+			.fetch_one(&mut *tx)
+			.await?
+		{
+			tokio::task::yield_now().await;
+		}
+		tx.commit().await
+	}
+
+	async fn pending_provider_edit(
+		pool: &PgPool,
+		name: &str,
+		key: Option<&str>,
+		headers: &serde_json::Value,
+	) -> Result<(Uuid, sqlx::Transaction<'static, sqlx::Postgres>)> {
+		let provider: Uuid = sqlx::query_scalar("INSERT INTO providers(kind,name,base_url) VALUES ('OPENAI',$1,'https://example.org') RETURNING id")
+			.bind(name)
+			.fetch_one(pool)
 			.await?;
 		let mut tx = pool.begin().await?;
-		sqlx::query("UPDATE providers SET base_url='https://api.openai.com' WHERE id=$1")
+		sqlx::query("UPDATE providers SET base_url='https://api.openai.com',api_key=$2,extra_headers=$3 WHERE id=$1")
 			.bind(provider)
+			.bind(key)
+			.bind(headers)
 			.execute(&mut *tx)
 			.await?;
 		sqlx::query("INSERT INTO notices(source,provider_id,external_id,level,title) VALUES ('provider_status',$1,'component','warning','Degraded')")
 			.bind(provider)
 			.execute(&mut *tx)
 			.await?;
+		Ok((provider, tx))
+	}
 
-		let patch = Provider::patch_system(&pool, &provider, None, None, Some("https://example.org/v1"), None, None, None, None, None, None);
-		let commit_when_blocked = async {
-			while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))")
-				.fetch_one(&mut *tx)
-				.await?
-			{
-				tokio::task::yield_now().await;
-			}
-			tx.commit().await
-		};
-		let (updated, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::try_join!(patch, commit_when_blocked) }).await??;
-		assert_eq!(updated.ok_or("missing provider")?.base_url, "https://example.org/v1");
+	async fn check_overlapping_edit(pool: &PgPool, name: &str, key: Option<&str>, headers: serde_json::Value, allowed: bool) -> Result<()> {
+		use crate::types::AppError;
+		use crate::utils::response::ErrorCode;
+
+		let (provider, tx) = pending_provider_edit(pool, name, key, &headers).await?;
+		let patch = Provider::patch_system(pool, &provider, None, None, Some("https://example.org/v1"), None, None, None, None, None, None);
+		let (updated, committed) = tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(patch, commit_when_blocked(tx)) }).await?;
+		committed?;
+		if allowed {
+			assert_eq!(updated?.ok_or("missing provider")?.base_url, "https://example.org/v1");
+		} else {
+			assert!(matches!(updated, Err(AppError::Code(ErrorCode::SecretRequiredForNewHost))));
+			let stored = Provider::find_for_admin(pool, &provider).await?.ok_or("missing provider")?;
+			assert_eq!(stored.base_url, "https://api.openai.com");
+			assert_eq!(stored.api_key.as_deref(), key);
+			assert_eq!(stored.extra_headers.0, headers);
+		}
 		let resolved: bool = sqlx::query_scalar("SELECT resolved_at IS NOT NULL FROM notices WHERE provider_id=$1")
 			.bind(provider)
-			.fetch_one(&pool)
+			.fetch_one(pool)
 			.await?;
-		assert!(resolved);
+		assert_eq!(resolved, allowed);
 		Ok(())
 	}
 

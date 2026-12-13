@@ -118,27 +118,14 @@ mod custom_paths {
 
 #[cfg(test)]
 mod secret_redirect {
-	use crate::types::providers::{Provider, ProviderKind};
+	use crate::types::providers::rows::ProviderCredentials;
 	use serde_json::json;
-	use sqlx::types::Json;
-	use uuid::Uuid;
 
-	fn provider(api_key: Option<&str>, headers: serde_json::Value) -> Provider {
-		Provider {
-			id: Uuid::new_v4(),
-			owner_id: None,
-			kind: ProviderKind::Openai,
-			name: "Upstream".to_string(),
+	fn provider(api_key: Option<&str>, headers: serde_json::Value) -> ProviderCredentials {
+		ProviderCredentials {
 			base_url: "https://api.example.com/v1".to_string(),
 			api_key: api_key.map(str::to_string),
-			extra_headers: Json(headers),
-			is_enabled: true,
-			reported_cost: None,
-			protocols: Json(Vec::new()),
-			paths: Json(Default::default()),
-			chat_protocol: None,
-			created_at: chrono::Utc::now(),
-			updated_at: chrono::Utc::now(),
+			extra_headers: Some(headers),
 		}
 	}
 
