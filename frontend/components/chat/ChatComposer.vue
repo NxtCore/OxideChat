@@ -1,6 +1,7 @@
 <template>
 	<div class="p-0">
 		<div class="mx-auto max-w-4xl">
+			<ProviderStatusNotice />
 			<div
 				v-if="modelStore.presetFallbackNotice"
 				data-testid="preset-fallback-notice"
@@ -147,6 +148,7 @@ import {useMainStore} from '~/stores';
 import ModelSelector from './ModelSelector.vue';
 import PresetLevelSelector from './PresetLevelSelector.vue';
 import ContextLimitIndicator from './ContextLimitIndicator.vue';
+import ProviderStatusNotice from './ProviderStatusNotice.vue';
 import ToolSelector from './ToolSelector.vue';
 import ChatSettingsMenu from './ChatSettingsMenu.vue';
 import McpManagerDialog from '../mcp/McpManagerDialog.vue';

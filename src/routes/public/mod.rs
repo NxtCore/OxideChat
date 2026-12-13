@@ -96,6 +96,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/presets/{id}/assignments", get(presets::get_preset_assignments).put(presets::replace_preset_assignments))
 		// Providers
 		.route("/api/v1/providers", get(providers::list_providers))
+		.route("/api/v1/providers/status", get(providers::list_provider_statuses))
 		// Tools
 		.route("/api/v1/tools", get(tools::list_tools))
 		// User MCP Servers

@@ -51,6 +51,7 @@ pub mod permissions;
 pub mod policy;
 pub mod presets;
 pub mod provider_routing;
+pub mod provider_status;
 pub mod providers;
 pub mod rag;
 pub mod request_logs;

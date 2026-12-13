@@ -28,6 +28,7 @@ mod tests {
 		}
 		export!(
 			crate::types::exchange_rates::ExchangeRate,
+			crate::types::provider_status::ProviderStatusResponse,
 			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest,
 			SessionResponse,
 			TestProviderResponse,
