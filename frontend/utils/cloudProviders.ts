@@ -62,8 +62,8 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 		],
 		build: ({host: resource, route}) => {
 			const origin = `https://${host(resource) || 'my-resource.openai.azure.com'}`;
-			if (route === 'claude') return base('ANTHROPIC', `${origin}/anthropic`);
-			return base(route === 'chat' ? 'OPENAI_COMPAT' : 'OPENAI', `${origin}/openai`);
+			if (route === 'claude') return base('ANTHROPIC', `${origin}/anthropic`, {fixedModels: true});
+			return base(route === 'chat' ? 'OPENAI_COMPAT' : 'OPENAI', `${origin}/openai`, {fixedModels: true});
 		},
 	},
 	{
@@ -76,6 +76,7 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 				chatProtocol: 'messages',
 				paths: {'/v1/messages': '/anthropic/v1/messages'},
 				vendor: 'amazon-bedrock',
+				fixedModels: true,
 			}),
 	},
 	{

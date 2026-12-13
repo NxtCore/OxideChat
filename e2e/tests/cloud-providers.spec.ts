@@ -39,7 +39,7 @@ test.describe('cloud providers', () => {
 		await page.getByTestId('provider-cloud-route').click();
 		await page.getByRole('option', {name: t('settings.providers.cloud.route_responses')}).click();
 		await page.locator('#api-key').fill('azure-e2e-key');
-		await page.getByTestId('provider-models-fixed').click();
+		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'checked');
 		await page.getByTestId('provider-model-id-0').fill('gpt-5-mini');
 		await saveDialog(page, t);
 

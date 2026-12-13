@@ -889,7 +889,7 @@ impl ModelPricing {
 			r#"
 			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM model_pricing_overrides mpo
-			JOIN models m ON m.id = mpo.model_id
+			JOIN models m ON m.id = mpo.model_id AND m.is_enabled
 			JOIN providers p ON p.id = m.provider_id
 			"#,
 		)

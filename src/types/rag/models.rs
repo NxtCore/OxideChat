@@ -287,7 +287,7 @@ pub(crate) async fn model_ref(model: &Model, provider: &Provider) -> Result<Mode
 	Ok(ModelRef {
 		alias: model.display_name.clone(),
 		provider: provider_config,
-		model_id: crate::types::providers::upstream_model_id(provider.models.as_deref().map(Vec::as_slice), bare).to_string(),
+		model_id: provider.fixed_upstream_id(&model.model_id).unwrap_or(bare).to_string(),
 		input_modalities: Vec::new(),
 		output_modalities: Vec::new(),
 	})
