@@ -223,11 +223,12 @@ impl StatusSource {
 		self.pages.iter().map(|page| self.feed(page))
 	}
 
-	/// What identifies the source: providers with the same key share one snapshot.
+	/// What identifies the source: providers with the same key share one snapshot. Pages that share a feed but watch
+	/// different components get different keys.
 	#[must_use]
 	pub fn key(&self) -> String {
-		let feeds: Vec<String> = self.feeds().collect();
-		format!("{}#{}", feeds.join(" "), self.region.as_deref().unwrap_or_default())
+		let pages: Vec<String> = self.pages.iter().map(|page| format!("{}[{}]", self.feed(page), page.components.join(","))).collect();
+		format!("{}#{}", pages.join(" "), self.region.as_deref().unwrap_or_default())
 	}
 
 	/// Reads every page of the source from the downloaded `bodies`; `None` when one is missing or unreadable.

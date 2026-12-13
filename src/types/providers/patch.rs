@@ -164,6 +164,7 @@ impl Provider {
 			)
 			.execute(&mut *tx)
 			.await?;
+			sqlx::query!("UPDATE providers SET status_checked_at=NULL, status_impact=NULL WHERE id=$1", id).execute(&mut *tx).await?;
 		}
 		tx.commit().await?;
 		Ok(updated)

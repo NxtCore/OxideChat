@@ -376,6 +376,10 @@ mod cloud_routing {
 		assert_ne!(ireland, virginia);
 		assert_ne!(ireland.key(), virginia.key());
 		assert!(source(&ProviderKind::OpenaiCompat, "https://bedrock-mantle.api.aws").is_none());
+		let vertex = source(&ProviderKind::OpenaiCompat, "https://europe-west4-aiplatform.googleapis.com/v1/projects/p/locations/europe-west4").ok_or("missing Vertex")?;
+		let dedicated = source(&ProviderKind::OpenaiCompat, "https://42.europe-west4-123.prediction.vertexai.goog").ok_or("missing dedicated")?;
+		assert_eq!(vertex.feeds().collect::<Vec<_>>(), dedicated.feeds().collect::<Vec<_>>());
+		assert_ne!(vertex.key(), dedicated.key());
 		assert!(source(&ProviderKind::OpenaiCompat, "https://notbedrock-mantle.eu-west-1.api.aws").is_none());
 		assert!(source(&ProviderKind::OpenaiCompat, "https://bedrock-mantle.eu-west-1.api.aws.example.org").is_none());
 		Ok(())
