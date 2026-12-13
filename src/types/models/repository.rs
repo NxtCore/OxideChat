@@ -877,6 +877,7 @@ impl ModelPricing {
 
 	/// Every manual price merged onto `catalog`, as `(provider name, model ID, pricing)`, the keys
 	/// Omniference prices requests by; `registered` holds the configs of the engine being built, by provider name.
+	/// Enabled models come last, so their price wins over a disabled row that maps to the same upstream ID.
 	///
 	/// # Errors
 	/// Returns an error when the prices cannot be loaded.
@@ -889,8 +890,9 @@ impl ModelPricing {
 			r#"
 			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM model_pricing_overrides mpo
-			JOIN models m ON m.id = mpo.model_id AND m.is_enabled
+			JOIN models m ON m.id = mpo.model_id
 			JOIN providers p ON p.id = m.provider_id
+			ORDER BY m.is_enabled
 			"#,
 		)
 		.fetch_all(pool)

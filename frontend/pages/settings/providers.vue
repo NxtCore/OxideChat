@@ -549,9 +549,9 @@ const CUSTOM_KINDS: ProviderKind[] = ['OPENAI_COMPAT', 'OPENAI', 'ANTHROPIC', 'G
 const cloudTemplate = ref<CloudTemplate | null>(null);
 const cloudValues = reactive({} as Record<CloudFieldKey, string>);
 
-watch(cloudValues, applyCloud);
+watch(cloudValues, () => applyCloud(false));
 
-function applyCloud() {
+function applyCloud(start: boolean) {
 	if (!cloudTemplate.value) return;
 	const setup = cloudTemplate.value.build(cloudValues);
 	configForm.kind = setup.kind;
@@ -559,9 +559,10 @@ function applyCloud() {
 	configForm.paths = {...setup.paths};
 	configForm.chatProtocol = setup.chatProtocol;
 	configForm.vendor = setup.vendor;
+	configForm.protocols = [];
+	if (!start) return;
 	configForm.googleAuth = setup.googleAuth;
 	configForm.fixedModels = setup.fixedModels;
-	configForm.protocols = [];
 }
 
 function matchesTemplate(conf: ConfiguredProvider, template: ProviderConfig): boolean {
@@ -1115,7 +1116,7 @@ function addCustomProvider(cloud?: CloudTemplate) {
 	cloudTemplate.value = cloud ?? null;
 	for (const key of Object.keys(cloudValues) as CloudFieldKey[]) delete cloudValues[key];
 	for (const field of cloud?.fields ?? []) cloudValues[field.key] = field.initial ?? '';
-	applyCloud();
+	applyCloud(true);
 	activeProviderTab.value = 'settings';
 	dialogOpen.value = true;
 }
