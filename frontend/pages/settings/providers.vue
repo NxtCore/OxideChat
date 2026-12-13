@@ -1,10 +1,33 @@
 <template>
 	<SettingsPage :title="store.getTranslation('settings.providers.title')" :description="store.getTranslation('settings.providers.description')">
 		<template #actions>
-			<ShadButton variant="default" size="sm" class="gap-2" @click="addCustomProvider">
-				<Plus class="h-4 w-4" />
-				<span>{{ store.getTranslation('settings.providers.add_custom') }}</span>
-			</ShadButton>
+			<ShadDropdownMenu>
+				<ShadDropdownMenuTrigger as-child>
+					<ShadButton variant="default" size="sm" class="gap-2" data-testid="provider-add">
+						<Plus class="h-4 w-4" />
+						<span>{{ store.getTranslation('settings.providers.add_provider') }}</span>
+						<ChevronDown class="h-4 w-4 opacity-70" />
+					</ShadButton>
+				</ShadDropdownMenuTrigger>
+				<ShadDropdownMenuContent align="end" class="w-64">
+					<ShadDropdownMenuItem data-testid="provider-add-custom" @select="addCustomProvider()">
+						<Server class="h-4 w-4" />
+						{{ store.getTranslation('settings.providers.add_custom') }}
+					</ShadDropdownMenuItem>
+					<ShadDropdownMenuSeparator />
+					<ShadDropdownMenuLabel class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.cloud.group') }}</ShadDropdownMenuLabel>
+					<ShadDropdownMenuItem v-for="cloud in CLOUD_TEMPLATES" :key="cloud.key" :data-testid="`provider-add-${cloud.key}`" @select="addCustomProvider(cloud)">
+						<span
+							v-if="iconsStore.getProviderIcon(cloud.icon)?.type === 'svg'"
+							v-html="sanitizeSvg(iconsStore.getProviderIcon(cloud.icon).icon)"
+							class="h-4 w-4 text-foreground [&>svg]:h-full [&>svg]:w-full"
+						></span>
+						<Cloud v-else class="h-4 w-4" />
+						<span class="flex-1">{{ store.getTranslation(`settings.providers.cloud.${cloud.key}`) }}</span>
+						<ShadBadge v-if="cloud.preview" variant="secondary">{{ store.getTranslation('settings.providers.cloud.preview') }}</ShadBadge>
+					</ShadDropdownMenuItem>
+				</ShadDropdownMenuContent>
+			</ShadDropdownMenu>
 		</template>
 
 		<section v-if="billingProviders.length > 0" class="mb-6 space-y-3">
@@ -159,7 +182,55 @@
 								<ShadInput id="provider-name" v-model="configForm.name" type="text" :placeholder="selectedProvider?.name" />
 							</div>
 
-							<div class="space-y-2">
+							<div v-if="cloudTemplate" class="space-y-3 rounded-md border border-border bg-muted/30 p-3" data-testid="provider-cloud-fields">
+								<p class="text-xs text-muted-foreground">{{ store.getTranslation(`settings.providers.cloud.${cloudTemplate.key}_hint`) }}</p>
+								<div v-for="field in cloudTemplate.fields" :key="field.key" class="space-y-1">
+									<ShadLabel :for="`provider-cloud-${field.key}`">{{ store.getTranslation(`settings.providers.cloud.field_${field.key}`) }}</ShadLabel>
+									<ShadSelect v-if="field.options" v-model="cloudValues[field.key]">
+										<ShadSelectTrigger :id="`provider-cloud-${field.key}`" class="w-full" :data-testid="`provider-cloud-${field.key}`">
+											<ShadSelectValue />
+										</ShadSelectTrigger>
+										<ShadSelectContent>
+											<ShadSelectItem v-for="option in field.options" :key="option" :value="option">
+												{{ store.getTranslation(`settings.providers.cloud.${field.key}_${option}`) }}
+											</ShadSelectItem>
+										</ShadSelectContent>
+									</ShadSelect>
+									<ShadInput
+										v-else
+										:id="`provider-cloud-${field.key}`"
+										v-model="cloudValues[field.key]"
+										type="text"
+										class="font-mono text-xs"
+										:placeholder="field.placeholder"
+										:data-testid="`provider-cloud-${field.key}`"
+									/>
+								</div>
+								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.cloud.fields_hint') }}</p>
+							</div>
+
+							<div v-if="!selectedProvider?.isPreConfigured && configForm.kind && CUSTOM_KINDS.includes(configForm.kind)" class="space-y-2">
+								<ShadLabel for="provider-kind">{{ store.getTranslation('settings.providers.kind') }}</ShadLabel>
+								<ShadSelect v-model="configForm.kind">
+									<ShadSelectTrigger id="provider-kind" class="w-full" data-testid="provider-kind">
+										<ShadSelectValue />
+									</ShadSelectTrigger>
+									<ShadSelectContent>
+										<ShadSelectItem v-for="kind in CUSTOM_KINDS" :key="kind" :value="kind">{{ store.getTranslation(`settings.providers.kind_${kind}`) }}</ShadSelectItem>
+									</ShadSelectContent>
+								</ShadSelect>
+								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.kind_hint') }}</p>
+							</div>
+
+							<div v-if="!selectedProvider?.isPreConfigured" class="space-y-2">
+								<div class="flex items-center justify-between gap-3">
+									<ShadLabel for="provider-google-auth">{{ store.getTranslation('settings.providers.google_auth') }}</ShadLabel>
+									<ShadSwitch id="provider-google-auth" v-model="configForm.googleAuth" data-testid="provider-google-auth" />
+								</div>
+								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.google_auth_hint') }}</p>
+							</div>
+
+							<div v-if="!configForm.googleAuth" class="space-y-2">
 								<ShadLabel for="api-key">{{ store.getTranslation('settings.providers.api_key') }}</ShadLabel>
 								<ShadInput
 									id="api-key"
@@ -189,6 +260,28 @@
 							<div v-if="!selectedProvider?.isPreConfigured" class="space-y-2">
 								<ShadLabel for="base-url">{{ store.getTranslation('settings.providers.base_url') }}</ShadLabel>
 								<ShadInput id="base-url" v-model="configForm.baseUrl" type="text" :placeholder="selectedProvider?.defaultBaseUrl || 'https://api.example.com'" />
+							</div>
+
+							<div v-if="!selectedProvider?.isPreConfigured" class="space-y-2">
+								<ShadLabel for="provider-vendor">{{ store.getTranslation('settings.providers.vendor') }}</ShadLabel>
+								<ShadInput
+									id="provider-vendor"
+									v-model="configForm.vendor"
+									type="text"
+									class="font-mono"
+									:placeholder="store.getTranslation('settings.providers.vendor_placeholder')"
+									data-testid="provider-vendor"
+								/>
+								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.vendor_hint') }}</p>
+							</div>
+
+							<div class="space-y-2">
+								<div class="flex items-center justify-between gap-3">
+									<ShadLabel for="provider-models-fixed">{{ store.getTranslation('settings.providers.models_fixed') }}</ShadLabel>
+									<ShadSwitch id="provider-models-fixed" v-model="configForm.fixedModels" data-testid="provider-models-fixed" />
+								</div>
+								<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.models_fixed_hint') }}</p>
+								<SettingsProviderModelsEditor v-if="configForm.fixedModels" v-model="configForm.models" />
 							</div>
 
 							<div v-if="ownProtocol !== undefined" class="space-y-2">
@@ -402,7 +495,7 @@
 
 <script setup lang="ts">
 import {ref, reactive, onMounted, computed, watch} from 'vue';
-import {Sparkles, Cpu, Zap, Server, Plus, Settings2, Loader2, BrainCircuit, Globe, AudioWaveform, Trash2, RotateCw, PlugZap, ChevronDown} from 'lucide-vue-next';
+import {Server, Plus, Settings2, Loader2, BrainCircuit, Trash2, RotateCw, PlugZap, ChevronDown, Cloud} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';
 import {sanitizeSvg} from '@/composables/useMarkdown';
@@ -413,6 +506,9 @@ import type {TestProviderResponse} from '~/types/generated/TestProviderResponse'
 import type {ExchangeRate} from '~/types/generated/ExchangeRate';
 import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
 import type {Protocol} from '~/types/generated/Protocol';
+import type {ProviderKind} from '~/types/generated/ProviderKind';
+import type {FixedModel} from '~/types/generated/FixedModel';
+import {CLOUD_TEMPLATES, type CloudFieldKey, type CloudTemplate} from '~/utils/cloudProviders';
 import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_OWN_API, KIND_OWN_PROTOCOLS, MEDIA_PROTOCOLS, UPSTREAM_PATHS} from '~/types/generated/protocols';
 
 interface ProviderConfig {
@@ -448,7 +544,39 @@ const catalogSearch = ref('');
 let catalogDebounce: ReturnType<typeof setTimeout>;
 
 const showCatalogTab = computed(() => configForm.existingProvider?.kind === 'OPENROUTER');
-const selectedProviderKind = computed(() => configForm.existingProvider?.kind ?? selectedProvider.value?.kind);
+const selectedProviderKind = computed(() => configForm.kind || undefined);
+const CUSTOM_KINDS: ProviderKind[] = ['OPENAI_COMPAT', 'OPENAI', 'ANTHROPIC', 'GOOGLE'];
+const cloudTemplate = ref<CloudTemplate | null>(null);
+const cloudValues = reactive({} as Record<CloudFieldKey, string>);
+
+watch(cloudValues, applyCloud);
+
+function applyCloud() {
+	if (!cloudTemplate.value) return;
+	const setup = cloudTemplate.value.build(cloudValues);
+	configForm.kind = setup.kind;
+	configForm.baseUrl = setup.baseUrl;
+	configForm.paths = {...setup.paths};
+	configForm.chatProtocol = setup.chatProtocol;
+	configForm.vendor = setup.vendor;
+	configForm.googleAuth = setup.googleAuth;
+	configForm.fixedModels = setup.fixedModels;
+	configForm.protocols = [];
+}
+
+function matchesTemplate(conf: ConfiguredProvider, template: ProviderConfig): boolean {
+	if (conf.kind !== template.kind) return false;
+	const urls = template.regions?.map(region => region.baseUrl) ?? [template.defaultBaseUrl ?? ''];
+	return urls.some(url => sameHost(url, conf.base_url));
+}
+
+function sameHost(first: string, second: string): boolean {
+	try {
+		return new URL(first).host === new URL(second).host;
+	} catch {
+		return false;
+	}
+}
 const supportsUpstreamBilling = computed(() => selectedProviderKind.value === 'OPENROUTER');
 
 const billingForm = reactive({
@@ -486,13 +614,7 @@ const displayProviders = computed(() => {
 
 	// 1. Add all configured providers
 	for (const conf of configuredProviders.value) {
-		const provider_template = providers.find(p => {
-			if (p.kind !== conf.kind) return false;
-			if (p.kind === 'OPENAI_COMPAT' && p.isPreConfigured) {
-				return conf.base_url === p.defaultBaseUrl;
-			}
-			return true;
-		});
+		const provider_template = providers.find(p => matchesTemplate(conf, p));
 
 		result.push({
 			...conf,
@@ -510,13 +632,7 @@ const displayProviders = computed(() => {
 
 	// 2. Add templates that aren't configured yet
 	for (const template of providers) {
-		const isAlreadyAdded = result.some(p => {
-			if (p.kind !== template.kind) return false;
-			if (template.kind === 'openai_compat') {
-				return p.base_url === template.defaultBaseUrl;
-			}
-			return true;
-		});
+		const isAlreadyAdded = configuredProviders.value.some(p => matchesTemplate(p, template));
 
 		if (!isAlreadyAdded) {
 			result.push({
@@ -593,8 +709,47 @@ const configForm = reactive({
 	protocols: [] as Protocol[],
 	chatProtocol: null as Protocol | null,
 	paths: {} as Record<string, string>,
+	kind: '' as ProviderKind | '',
+	vendor: '',
+	googleAuth: false,
+	fixedModels: false,
+	models: [] as FixedModel[],
 	existingProvider: null as ConfiguredProvider | null,
 });
+
+watch(
+	() => configForm.fixedModels,
+	fixed => {
+		if (fixed && !configForm.models.length) configForm.models = [{id: '', alias: '', capabilities: [], input_modalities: [], output_modalities: []}];
+	},
+);
+
+function applySettings(item: {kind?: ProviderKind; vendor?: string | null; google_auth?: boolean; models?: FixedModel[] | null}) {
+	configForm.kind = item.kind ?? '';
+	configForm.vendor = item.vendor ?? '';
+	configForm.googleAuth = item.google_auth ?? false;
+	configForm.fixedModels = Boolean(item.models);
+	configForm.models = (item.models ?? []).map(model => ({...model, alias: model.alias ?? ''}));
+}
+
+function fixedModels(): FixedModel[] | null | undefined {
+	if (!configForm.fixedModels) return null;
+	const models = configForm.models.map(model => ({...model, id: model.id.trim(), alias: model.alias?.trim() || null}));
+	const names = models.map(model => (model.alias ?? model.id).toLowerCase());
+	if (!models.length || models.some(model => !model.id) || new Set(models.map(model => model.id)).size !== models.length || new Set(names).size !== names.length) return undefined;
+	return models;
+}
+
+function providerSettings(models: FixedModel[] | null) {
+	return {
+		protocols: configForm.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
+		paths: customPaths(),
+		chat_protocol: chatProtocolOverride(),
+		vendor: configForm.vendor.trim() || null,
+		models,
+		google_auth: configForm.googleAuth,
+	};
+}
 
 const PROTOCOL_GROUPS = [
 	{label: 'settings.providers.protocols_group_chat', protocols: CHAT_PROTOCOLS},
@@ -640,10 +795,14 @@ function toggleProtocol(protocol: Protocol, checked: boolean) {
 }
 
 const MODELS_PATH = '/v1/models';
-const pathRoutes = computed(() => [
-	...nativeProtocols.value.map(protocol => ({key: protocol as string, path: UPSTREAM_PATHS[protocol], label: store.getTranslation(`developer.protocol.${protocol}`)})),
-	{key: 'models', path: MODELS_PATH, label: store.getTranslation('settings.providers.paths_models')},
-]);
+const pathRoutes = computed(() => {
+	const routes = [
+		...nativeProtocols.value.map(protocol => ({key: protocol as string, path: UPSTREAM_PATHS[protocol], label: store.getTranslation(`developer.protocol.${protocol}`)})),
+		{key: 'models', path: MODELS_PATH, label: store.getTranslation('settings.providers.paths_models')},
+	];
+	const extra = Object.keys(configForm.paths).filter(path => !routes.some(route => route.path === path));
+	return [...routes, ...extra.map(path => ({key: path.replace(/\W+/g, '-'), path, label: path}))];
+});
 
 function customPaths(): Record<string, string> {
 	return Object.fromEntries(
@@ -767,6 +926,8 @@ function openConfigDialog(item: any) {
 		name: item.name,
 		isPreConfigured: false,
 	};
+	cloudTemplate.value = null;
+	applySettings(item.isConfigured ? item : {kind: item.kind});
 
 	if (item.isConfigured) {
 		configForm.name = item.name;
@@ -933,21 +1094,29 @@ function saveActiveTab() {
 	return saveConfig();
 }
 
-function addCustomProvider() {
+function addCustomProvider(cloud?: CloudTemplate) {
 	selectedProvider.value = {
 		kind: 'OPENAI_COMPAT',
-		name: '',
+		name: cloud?.name ?? '',
 		description: '',
-		icon: null,
+		icon: cloud ? iconsStore.getProviderIcon(cloud.icon) : null,
 		isPreConfigured: false,
 	};
-	configForm.name = '';
+	configForm.name = cloud?.name ?? '';
 	configForm.apiKey = '';
 	configForm.baseUrl = '';
 	configForm.isEnabled = true;
 	configForm.protocols = [];
 	configForm.chatProtocol = null;
+	configForm.paths = {};
 	configForm.existingProvider = null;
+	applyReportedCost(null);
+	applySettings({kind: 'OPENAI_COMPAT'});
+	cloudTemplate.value = cloud ?? null;
+	for (const key of Object.keys(cloudValues) as CloudFieldKey[]) delete cloudValues[key];
+	for (const field of cloud?.fields ?? []) cloudValues[field.key] = field.initial ?? '';
+	applyCloud();
+	activeProviderTab.value = 'settings';
 	dialogOpen.value = true;
 }
 
@@ -990,23 +1159,26 @@ async function syncProviderModels(provider: any) {
 
 const canTestConnection = computed(() => {
 	if (configForm.existingProvider) return true;
-	return configForm.apiKey.length > 0 && Boolean(configForm.baseUrl || selectedProvider.value?.defaultBaseUrl);
+	return (configForm.apiKey.length > 0 || configForm.googleAuth) && Boolean(configForm.baseUrl || selectedProvider.value?.defaultBaseUrl);
 });
 
 async function testConnection() {
 	if (!selectedProvider.value) return;
+	const models = fixedModels();
+	if (models === undefined) {
+		store.toast(store.getTranslation('settings.providers.models_invalid'), {type: 'error'});
+		return;
+	}
 	testing.value = true;
 	try {
 		const result =
-			configForm.existingProvider && !configForm.apiKey
+			configForm.existingProvider && !configForm.apiKey && !configForm.googleAuth
 				? await testSavedProvider<TestProviderResponse>(configForm.existingProvider.id)
 				: await testProviderConfig<TestProviderResponse>({
 						kind: selectedProviderKind.value,
 						base_url: configForm.baseUrl || selectedProvider.value.defaultBaseUrl || '',
-						api_key: configForm.apiKey,
-						protocols: configForm.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
-						paths: customPaths(),
-						chat_protocol: chatProtocolOverride(),
+						...(configForm.googleAuth ? {} : {api_key: configForm.apiKey}),
+						...providerSettings(models),
 					});
 		if (result.success) {
 			store.toast(store.getTranslation('settings.providers.test_success', {count: result.models_found}), {type: 'success'});
@@ -1027,21 +1199,24 @@ async function saveConfig() {
 		store.toast(store.getTranslation('settings.providers.reported_cost_invalid'), {type: 'error'});
 		return;
 	}
+	const models = fixedModels();
+	if (models === undefined) {
+		store.toast(store.getTranslation('settings.providers.models_invalid'), {type: 'error'});
+		return;
+	}
 
 	saving.value = true;
 	try {
 		const body: any = {
-			kind: selectedProvider.value.kind,
+			kind: configForm.kind || selectedProvider.value.kind,
 			name: configForm.name || selectedProvider.value.name,
 			base_url: configForm.baseUrl || selectedProvider.value.defaultBaseUrl || '',
 			is_enabled: configForm.isEnabled,
 			reported_cost: reportedCost,
-			protocols: configForm.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
-			paths: customPaths(),
-			chat_protocol: chatProtocolOverride(),
+			...providerSettings(models),
 		};
 
-		if (configForm.apiKey) {
+		if (configForm.apiKey && !configForm.googleAuth) {
 			body.api_key = configForm.apiKey;
 		}
 
