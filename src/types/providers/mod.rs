@@ -377,4 +377,17 @@ impl Provider {
 	pub fn vendor_slug(&self) -> Option<String> {
 		self.vendor.clone().or_else(|| self.kind.catalog_slug())
 	}
+
+	/// The upstream ID a request for the stored `model_id` (`provider/model`) must send when the provider has a fixed
+	/// model list, which Omniference sends as given; `None` for a discovered provider, whose adapter strips the prefix.
+	#[must_use]
+	pub fn fixed_upstream_id<'a>(&'a self, model_id: &'a str) -> Option<&'a str> {
+		let models = self.models.as_deref()?;
+		let public_id = model_id
+			.split_at_checked(self.name.len())
+			.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(&self.name))
+			.and_then(|(_, rest)| rest.strip_prefix('/'))
+			.unwrap_or(model_id);
+		Some(upstream_model_id(Some(models), public_id))
+	}
 }

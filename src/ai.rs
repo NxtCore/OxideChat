@@ -91,7 +91,6 @@ async fn build_engine(
 	engine.service().add_middleware(routing);
 	let providers = Provider::list_enabled_system(pool).await.unwrap_or_default();
 	let usd_per_unit = crate::types::exchange_rates::ExchangeRate::usd_per_unit_map(pool).await.unwrap_or_default();
-	let mut registered = std::collections::HashMap::with_capacity(providers.len());
 
 	for provider in &providers {
 		let config = match provider_to_config(provider) {
@@ -105,26 +104,30 @@ async fn build_engine(
 			}
 		};
 
-		if let Err(e) = engine.register_provider(config.clone()).await {
+		if let Err(e) = engine.register_provider(config).await {
 			eprintln!("[AI] Failed to register provider '{}': {}", provider.name, e);
 		} else {
 			println!("[AI] Registered provider '{}'", provider.name);
-			registered.insert(config.name.clone(), config);
 		}
 	}
 
-	load_pricing_overrides(pool, &engine, &registered).await;
+	load_pricing_overrides(pool, &engine).await;
 	(engine, providers.len())
 }
 
-/// Loads every manual model price into the engine's catalog, so Omniference prices requests with it; `registered` are
-/// the configs the engine was built with, since the global engine is still the previous one.
-async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine, registered: &std::collections::HashMap<String, ProviderConfig>) {
+/// Loads every manual model price into the engine's catalog, so Omniference prices requests with it. Prices resolve
+/// against the configs this engine registered, with the vendor it resolved from each host, since the global engine is
+/// still the previous one.
+async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
 	let catalog = engine.service().catalog();
-	match ModelPricing::engine_overrides(pool, &catalog, registered).await {
+	match ModelPricing::engine_overrides(pool, &catalog, &registered_in(engine).await).await {
 		Ok(overrides) => catalog.replace_pricing_overrides(overrides).await,
 		Err(error) => tracing::error!("Failed to load manual model prices: {error}"),
 	}
+}
+
+async fn registered_in(engine: &OmniferenceEngine) -> std::collections::HashMap<String, ProviderConfig> {
+	engine.service().provider_manager().read().await.list_providers().into_iter().map(|provider| (provider.name.clone(), provider.clone())).collect()
 }
 
 /// The running engine's model catalog, or the built-in models.dev snapshot before the engine starts.
@@ -213,6 +216,7 @@ pub async fn reload_providers(pool: &PgPool) {
 	};
 	let (new_engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
 	engine_arc.store(Arc::new(new_engine));
+	load_pricing_overrides(pool, &engine_arc.load()).await;
 	crate::types::gateway::cache::invalidate_models();
 	println!("[AI] Reloaded {} providers", provider_count);
 }

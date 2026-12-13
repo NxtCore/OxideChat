@@ -298,7 +298,7 @@ impl Model {
 			ModelConfig::patch_system_config(&mut tx, id, &fields).await?;
 		}
 
-		let has_pricing = req.pricing.is_some();
+		let has_pricing = req.pricing.is_some() || req.is_enabled.is_some();
 		if let Some(pricing) = req.pricing {
 			ModelPricing::store_override(&mut tx, id, pricing, actor).await?;
 		}

@@ -210,6 +210,31 @@ mod cloud_settings {
 		assert_eq!(upstream_model_id(None, "friendly"), "friendly");
 		let priced = PricedModel { provider_name: "house", provider_kind: &ProviderKind::OpenaiCompat, vendor: Some("openai"), models: Some(&models), model_id: "house/friendly" };
 		let provider = priced.stored_provider();
+		let mut stored = crate::types::providers::Provider {
+			id: uuid::Uuid::nil(),
+			owner_id: None,
+			kind: ProviderKind::OpenaiCompat,
+			name: "House".into(),
+			base_url: String::new(),
+			api_key: None,
+			extra_headers: sqlx::types::Json(serde_json::Value::Null),
+			is_enabled: true,
+			reported_cost: None,
+			protocols: sqlx::types::Json(Vec::new()),
+			paths: sqlx::types::Json(Default::default()),
+			chat_protocol: None,
+			vendor: None,
+			models: Some(sqlx::types::Json(models.to_vec())),
+			google_auth: false,
+			created_at: chrono::Utc::now(),
+			updated_at: chrono::Utc::now(),
+		};
+		assert_eq!(stored.fixed_upstream_id("house/friendly"), Some("gpt-5"));
+		stored.name = "Research/EU".into();
+		assert_eq!(stored.fixed_upstream_id("research/eu/friendly"), Some("gpt-5"));
+		assert_eq!(stored.fixed_upstream_id("research/friendly"), Some("research/friendly"));
+		stored.models = None;
+		assert_eq!(stored.fixed_upstream_id("house/friendly"), None);
 		assert_eq!(provider.catalog_provider_slug.as_deref(), Some("openai"));
 		assert_eq!(provider.endpoint.options.models.map(|models| models[0].id.clone()).as_deref(), Some("gpt-5"));
 	}

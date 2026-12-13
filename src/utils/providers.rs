@@ -56,6 +56,7 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 		.await
 		.map_err(ProviderSyncError::SyncModels)?;
 
+	push_prices(pool, provider).await;
 	sync_catalog(pool, provider).await;
 	sync_upstream(pool, provider).await;
 
@@ -69,6 +70,13 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 }
 
 /// Syncs the gateway catalog of a routing provider; failures are logged, the runnable model sync already succeeded.
+/// Sends the provider's manual prices to the engine again, since the sync may have enabled, disabled or renamed models.
+async fn push_prices(pool: &PgPool, provider: &Provider) {
+	if let Err(error) = crate::types::models::ModelPricing::push_provider(pool, &provider.name).await {
+		tracing::warn!(provider_id = %provider.id, "Failed to push model prices after a sync: {error}");
+	}
+}
+
 async fn sync_catalog(pool: &PgPool, provider: &Provider) {
 	let catalog = match provider.kind {
 		ProviderKind::Openrouter => sync_gateway_catalog(pool, provider).await,

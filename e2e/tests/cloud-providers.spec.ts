@@ -30,6 +30,8 @@ test.describe('cloud providers', () => {
 		await page.getByTestId('provider-cloud-host').fill('https://contoso.openai.azure.com/');
 		await expect(page.locator('#base-url')).toHaveValue('https://contoso.openai.azure.com/openai');
 		await expect(page.getByTestId('provider-kind')).toContainText(t('settings.providers.kind_OPENAI'));
+		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'checked');
+		await page.getByTestId('provider-models-fixed').click();
 
 		await page.getByTestId('provider-cloud-route').click();
 		await page.getByRole('option', {name: t('settings.providers.cloud.route_claude')}).click();
@@ -39,6 +41,7 @@ test.describe('cloud providers', () => {
 		await page.getByTestId('provider-cloud-route').click();
 		await page.getByRole('option', {name: t('settings.providers.cloud.route_responses')}).click();
 		await page.locator('#api-key').fill('azure-e2e-key');
+		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'unchecked');
 		await page.getByTestId('provider-models-fixed').click();
 		await page.getByTestId('provider-model-id-0').fill('gpt-5-mini');
 		await saveDialog(page, t);

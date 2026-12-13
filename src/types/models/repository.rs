@@ -761,7 +761,7 @@ impl ModelPricing {
 	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_ids: Option<&[Uuid]>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
 		sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
@@ -785,7 +785,12 @@ impl ModelPricing {
 	/// The ID Omniference prices `provider_model_id` (`provider/model`) by: the upstream ID of a fixed model listed
 	/// under an alias, else the model's own.
 	fn upstream_id(provider: &omniference::types::ProviderConfig, provider_model_id: &str) -> String {
-		let public_id = provider_model_id.split_once('/').map_or(provider_model_id, |(_, id)| id);
+		let public_id = provider_model_id
+			.split_at_checked(provider.name.len())
+			.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(&provider.name))
+			.and_then(|(_, rest)| rest.strip_prefix('/'))
+			.or_else(|| provider_model_id.split_once('/').map(|(_, id)| id))
+			.unwrap_or(provider_model_id);
 		provider
 			.endpoint
 			.options
@@ -877,6 +882,7 @@ impl ModelPricing {
 
 	/// Every manual price merged onto `catalog`, as `(provider name, model ID, pricing)`, the keys
 	/// Omniference prices requests by; `registered` holds the configs of the engine being built, by provider name.
+	/// Disabled models are left out, so a row a sync retired cannot price the alias that replaced it.
 	///
 	/// # Errors
 	/// Returns an error when the prices cannot be loaded.
@@ -887,9 +893,9 @@ impl ModelPricing {
 	) -> Result<Vec<(String, String, omniference::catalog::ModelPricing)>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM model_pricing_overrides mpo
-			JOIN models m ON m.id = mpo.model_id
+			JOIN models m ON m.id = mpo.model_id AND m.is_enabled
 			JOIN providers p ON p.id = m.provider_id
 			"#,
 		)
@@ -913,24 +919,58 @@ impl ModelPricing {
 		Ok(overrides)
 	}
 
-	/// Sends the model's manual price, merged onto the catalog price, to the running engine, or
-	/// removes it there when none is stored.
+	/// Sends the manual prices of the model's provider, merged onto the catalog price, to the running engine.
 	///
 	/// # Errors
-	/// Returns an error when the model cannot be loaded.
+	/// Returns an error when the prices cannot be loaded.
 	pub async fn push_to_engine(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<(), sqlx::Error> {
+		match Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() {
+			Some(row) => Self::push_provider(pool, &row.provider_name).await,
+			None => Ok(()),
+		}
+	}
+
+	/// Sends every manual price of one provider to the running engine, keyed by upstream ID: when several models map to
+	/// one key, an enabled model with a price wins over an enabled one without, which wins over a disabled one, so a
+	/// retired alias row cannot price or unprice the row that replaced it. Other providers' prices stay as they are.
+	///
+	/// # Errors
+	/// Returns an error when the prices cannot be loaded.
+	pub async fn push_provider(pool: &sqlx::PgPool, provider_name: &str) -> Result<(), sqlx::Error> {
 		crate::types::gateway::cache::invalidate_models();
-		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
+		let rows = sqlx::query_as::<_, ModelPricingRow>(
+			r#"
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			FROM models m
+			JOIN providers p ON p.id = m.provider_id
+			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
+			WHERE p.name = $1
+			"#,
+		)
+		.bind(provider_name)
+		.fetch_all(pool)
+		.await?;
+		let Some(first) = rows.first() else {
 			return Ok(());
 		};
 		let catalog = crate::ai::catalog();
-		let (provider_name, has_override) = (row.provider_name.clone(), row.override_pricing.is_some());
-		let provider = Self::priced_provider(&row.priced()).await;
-		let upstream_id = Self::upstream_id(&provider, &row.provider_model_id);
-		let pricing = Self::from_priced_row(&catalog, &provider, row).await.pricing.filter(|_| has_override);
-		match pricing {
-			Some(pricing) => catalog.set_pricing_override(&provider_name, &upstream_id, pricing).await,
-			None => catalog.clear_pricing_override(&provider_name, &upstream_id).await,
+		let provider = Self::priced_provider(&first.priced()).await;
+		let mut prices: HashMap<String, (u8, Option<omniference::catalog::ModelPricing>)> = HashMap::with_capacity(rows.len());
+		for row in rows {
+			let (enabled, has_override) = (row.model_enabled, row.override_pricing.is_some());
+			let upstream_id = Self::upstream_id(&provider, &row.provider_model_id);
+			let rank = u8::from(enabled) + u8::from(enabled && has_override);
+			if prices.get(&upstream_id).is_some_and(|(held, _)| *held >= rank) {
+				continue;
+			}
+			let pricing = if rank == 2 { Self::from_priced_row(&catalog, &provider, row).await.pricing } else { None };
+			prices.insert(upstream_id, (rank, pricing));
+		}
+		for (upstream_id, (_, pricing)) in prices {
+			match pricing {
+				Some(pricing) => catalog.set_pricing_override(provider_name, &upstream_id, pricing).await,
+				None => catalog.clear_pricing_override(provider_name, &upstream_id).await,
+			}
 		}
 		Ok(())
 	}
@@ -1033,6 +1073,7 @@ impl ModelPricing {
 			provider_model_id: inference.engine_model_id.clone(),
 			provider_name: inference.provider_name.clone(),
 			provider_kind: inference.provider_kind.clone(),
+			model_enabled: true,
 			provider_vendor: None,
 			provider_models: None,
 			override_pricing: inference.override_pricing.clone(),
