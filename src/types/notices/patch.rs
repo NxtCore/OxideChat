@@ -1,8 +1,9 @@
 use super::Notice;
 use crate::types::AppError;
 use crate::types::audit::{AuditEntry, AuditLog};
-use crate::types::provider_status::sources::page_for;
+use crate::types::provider_status::sources::source_for;
 use crate::types::provider_status::{ProviderStatus, StatusLevel};
+use crate::types::providers::{ProviderKind, ProviderPaths};
 use crate::utils::response::ErrorCode;
 use serde_json::json;
 use sqlx::PgPool;
@@ -47,7 +48,7 @@ impl Notice {
 		let mut tx = pool.begin().await?;
 		let providers = sqlx::query!(
 			r#"
-			SELECT id,base_url FROM providers WHERE id = ANY($1) AND owner_id IS NULL AND is_enabled
+			SELECT id,base_url,kind AS "kind: ProviderKind",paths AS "paths: sqlx::types::Json<ProviderPaths>" FROM providers WHERE id = ANY($1) AND owner_id IS NULL AND is_enabled
 			 AND (status_checked_at IS NULL OR status_checked_at < $2) ORDER BY id FOR UPDATE"#,
 			ids,
 			status.fetched_at
@@ -56,7 +57,7 @@ impl Notice {
 		.await?;
 		let current: Vec<_> = providers
 			.into_iter()
-			.filter(|p| page_for(&p.base_url).is_some_and(|page| page.url == status.page_url))
+			.filter(|p| source_for(&p.kind, &p.base_url, &p.paths).is_some_and(|source| source.key() == status.source))
 			.map(|p| p.id)
 			.collect();
 		if current.is_empty() {

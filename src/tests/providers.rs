@@ -123,7 +123,9 @@ mod secret_redirect {
 
 	fn provider(api_key: Option<&str>, headers: serde_json::Value) -> ProviderCredentials {
 		ProviderCredentials {
+			kind: crate::types::providers::ProviderKind::Openai,
 			base_url: "https://api.example.com/v1".to_string(),
+			paths: sqlx::types::Json(crate::types::providers::ProviderPaths::new()),
 			api_key: api_key.map(str::to_string),
 			extra_headers: Some(headers),
 			google_auth: false,

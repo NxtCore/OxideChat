@@ -1,6 +1,7 @@
 use super::rows::{NoticePreset, NoticeRow, ProviderRow};
 use super::{AdminNotice, Notice, NoticeLevel, NoticeProvider, NoticeQuery, NoticeSource, NoticeState};
 use crate::types::models::{Model, ModelViewer};
+use crate::types::providers::{ProviderKind, ProviderPaths};
 use crate::types::{BaseType, Page, PageQuery, Pagination};
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -114,7 +115,7 @@ impl Notice {
 		let rows = sqlx::query_as!(
 			ProviderRow,
 			r#"
-			SELECT id, name, base_url, is_enabled IS TRUE AS "enabled!", status_checked_at AS checked_at,
+			SELECT id, name, base_url, kind AS "kind: ProviderKind", paths AS "paths: sqlx::types::Json<ProviderPaths>", is_enabled IS TRUE AS "enabled!", status_checked_at AS checked_at,
 				status_notices_muted AS muted, status_impact AS impact,
 				COALESCE(status_checked_at <= NOW() - INTERVAL '15 minutes', false) AS "stale!"
 			FROM providers WHERE owner_id IS NULL ORDER BY name,id"#

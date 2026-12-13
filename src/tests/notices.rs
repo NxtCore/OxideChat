@@ -3,7 +3,8 @@ mod lifecycle {
 	use crate::tests::support::{insert_user, paged};
 	use crate::types::notices::{ManualNoticeInput, Notice, NoticeLevel, NoticeQuery, NoticeSource, NoticeState};
 	use crate::types::provider_status::{ProviderStatus, StatusIncident, StatusLevel};
-	use crate::types::providers::{Provider, ProviderPatch};
+	use crate::types::provider_status::sources::source_for;
+	use crate::types::providers::{Provider, ProviderKind, ProviderPatch, ProviderPaths};
 	use crate::types::teams::Team;
 	use crate::types::{AssignmentKind, AssignmentRef, ReplaceAssignmentsRequest};
 	use chrono::{Duration, Utc};
@@ -226,11 +227,16 @@ mod lifecycle {
 		Ok(())
 	}
 
+	fn source_key(base_url: &str) -> String {
+		source_for(&ProviderKind::Openai, base_url, &ProviderPaths::new()).map(|source| source.key()).unwrap_or_default()
+	}
+
 	fn snapshot(level: StatusLevel) -> ProviderStatus {
 		ProviderStatus {
 			level,
 			incidents: vec![],
 			page_url: "https://status.openai.com".into(),
+			source: source_key("https://api.openai.com"),
 			fetched_at: Utc::now(),
 		}
 	}
@@ -315,6 +321,7 @@ mod lifecycle {
 		assert!(previous.is_some());
 		let mut replacement = snapshot(StatusLevel::Degraded);
 		replacement.page_url = "https://status.openrouter.ai".into();
+		replacement.source = source_key("https://openrouter.ai/api");
 		Notice::reconcile(&pool, &[provider], &replacement).await?;
 		assert_ne!(Notice::list_for_user(&pool, &user).await?[0].id, first);
 		assert!(Provider::delete_system(&pool, &provider).await?);

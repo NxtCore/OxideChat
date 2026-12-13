@@ -1,7 +1,7 @@
 //! Atlassian Statuspage's `/api/v2/summary.json`: the page's overall indicator, every component's status, open
 //! incidents and scheduled maintenances.
 
-use super::{StatusPage, component_level};
+use super::{Format, StatusPage, component_level};
 use crate::types::provider_status::{ProviderStatus, StatusIncident, StatusLevel};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -76,6 +76,9 @@ pub fn parse(body: &str, page: &StatusPage, now: DateTime<Utc>) -> Option<Provid
 					.is_some_and(|group| page.matches(group))
 		})
 		.collect();
+	if concerned.is_empty() && page.format == Format::StatuspageComponents {
+		return Some(page.status(StatusLevel::Operational, Vec::new(), now));
+	}
 	let filtered = !concerned.is_empty();
 	let components = concerned
 		.iter()

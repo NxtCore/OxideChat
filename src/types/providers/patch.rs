@@ -1,7 +1,7 @@
 use super::rows::ProviderCredentials;
 use super::{Provider, ProviderKind, ProviderReportedCost};
 use crate::types::AppError;
-use crate::types::provider_status::sources::page_for;
+use crate::types::provider_status::sources::source_for;
 use crate::utils::encryption::{encrypt_object_values, keeps_stored_secret};
 use crate::utils::outbound::same_origin;
 use crate::utils::response::ErrorCode;
@@ -90,7 +90,7 @@ impl Provider {
 		let mut tx = pool.begin().await?;
 		let existing = sqlx::query_as!(
 			ProviderCredentials,
-			"SELECT base_url, api_key, extra_headers, google_auth FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE",
+			r#"SELECT kind AS "kind: ProviderKind", base_url, paths AS "paths: sqlx::types::Json<super::ProviderPaths>", api_key, extra_headers, google_auth FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE"#,
 			id
 		)
 		.fetch_optional(&mut *tx)
@@ -155,7 +155,9 @@ impl Provider {
 		.bind(google_auth)
 		.fetch_optional(&mut *tx)
 		.await?;
-		if updated.is_some() && base_url.is_some_and(|url| page_for(url).map(|page| page.url) != page_for(&existing.base_url).map(|page| page.url)) {
+		if let Some(provider) = &updated
+			&& source_for(&provider.kind, &provider.base_url, &provider.paths) != source_for(&existing.kind, &existing.base_url, &existing.paths)
+		{
 			sqlx::query!(
 				"UPDATE notices SET resolved_at=NOW(), updated_at=NOW() WHERE provider_id=$1 AND source='provider_status' AND resolved_at IS NULL",
 				id
