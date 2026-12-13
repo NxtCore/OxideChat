@@ -12,7 +12,7 @@
 			<component :is="LEVEL_ICON[notice.level]" class="h-3.5 w-3.5 shrink-0" />
 			<div v-if="notice.source === 'manual'" class="min-w-0 flex-1 wrap-anywhere">
 				<p class="font-medium">{{ notice.title }}</p>
-				<div v-if="notice.body" class="prose prose-sm dark:prose-invert mt-1 max-w-none text-xs text-inherit" v-html="renderComplete(notice.body)" />
+				<ChatNoticeBody v-if="notice.body" :body="notice.body" />
 			</div>
 			<span v-else class="min-w-0 flex-1 truncate" :title="notice.body ? `${notice.title}: ${notice.body}` : notice.title">
 				{{ notice.title }}<template v-if="notice.body">: {{ notice.body }}</template>
@@ -55,7 +55,6 @@ const store = useMainStore();
 const modelStore = useModelStore();
 const noticeStore = useNoticeStore();
 const expanded = ref(false);
-const {renderComplete} = useMarkdown();
 const now = useNow({interval: 1000});
 
 const visible = computed<ComposerNotice[]>(() => {

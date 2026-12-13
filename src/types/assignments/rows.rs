@@ -1,8 +1,8 @@
 use uuid::Uuid;
 
 pub(super) struct OptionRow {
-	pub kind: String,
-	pub id: Uuid,
-	pub label: String,
+	pub kind: Option<String>,
+	pub id: Option<Uuid>,
+	pub label: Option<String>,
 	pub total: i64,
 }

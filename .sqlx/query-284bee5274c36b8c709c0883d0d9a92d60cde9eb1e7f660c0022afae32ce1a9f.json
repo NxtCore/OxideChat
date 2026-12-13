@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notices WHERE id=$1 AND source='manual'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "284bee5274c36b8c709c0883d0d9a92d60cde9eb1e7f660c0022afae32ce1a9f"
+}

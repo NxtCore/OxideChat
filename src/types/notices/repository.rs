@@ -1,7 +1,6 @@
-use super::rows::{NoticeRow, ProviderRow};
+use super::rows::{NoticePreset, NoticeRow, ProviderRow};
 use super::{AdminNotice, Notice, NoticeLevel, NoticeProvider, NoticeQuery, NoticeSource, NoticeState};
 use crate::types::models::{Model, ModelViewer};
-use crate::types::presets::Preset;
 use crate::types::{BaseType, Page, PageQuery, Pagination};
 use sqlx::PgPool;
 use std::collections::HashSet;
@@ -50,11 +49,24 @@ impl Notice {
 		let mut rows = Self::rows(pool, Some((user_id, &ids)), &NoticeQuery::default(), None).await?;
 		if rows.iter().any(|row| row.model_scoped) {
 			let preset_ids: Vec<_> = rows.iter().flat_map(|row| row.preset_ids.iter().copied()).collect();
-			let presets = Preset::visible_for_notices(pool, user_id, &preset_ids).await?;
+			let presets = if preset_ids.is_empty() {
+				Vec::new()
+			} else {
+				sqlx::query_as!(
+					NoticePreset,
+					r#"SELECT id, mode='arena' AS "arena!", base_model_id, levels AS "levels: _"
+					   FROM model_presets WHERE id=ANY($2) AND is_enabled AND NOT disabled_by_admin
+					     AND preset_visible_to_user(model_presets, $1)"#,
+					user_id,
+					&preset_ids
+				)
+				.fetch_all(pool)
+				.await?
+			};
 			let mut model_ids: Vec<_> = rows
 				.iter()
 				.flat_map(|row| row.model_ids.iter().copied())
-				.chain(presets.iter().flat_map(Preset::model_ids))
+				.chain(presets.iter().flat_map(NoticePreset::model_ids))
 				.collect();
 			model_ids.sort_unstable();
 			model_ids.dedup();
@@ -66,7 +78,7 @@ impl Notice {
 			let visible: HashSet<_> = presets
 				.iter()
 				.filter(|preset| {
-					if preset.is_arena() {
+					if preset.arena {
 						preset.levels.len() >= 2 && preset.levels.iter().all(|level| allowed.contains(&level.model_id))
 					} else {
 						preset.model_ids().any(|id| allowed.contains(&id))

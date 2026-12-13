@@ -176,7 +176,7 @@ mod lifecycle {
 		.bind(provider)
 		.fetch_one(&pool)
 		.await?;
-		Notice::save(&pool, &user, None, &manual(AssignmentKind::Preset, Some(preset))).await?;
+		let id = Notice::save(&pool, &user, None, &manual(AssignmentKind::Preset, Some(preset))).await?;
 		assert_eq!(Notice::list_for_user(&pool, &user).await?[0].preset_ids, [preset]);
 		assert!(Notice::list_for_user(&pool, &other).await?.is_empty());
 		sqlx::query("UPDATE model_presets SET is_enabled=false WHERE id=$1")
@@ -184,6 +184,16 @@ mod lifecycle {
 			.execute(&pool)
 			.await?;
 		assert!(Notice::list_for_user(&pool, &user).await?.is_empty());
+		sqlx::query("UPDATE model_presets SET deleted_at=NOW() WHERE id=$1")
+			.bind(preset)
+			.execute(&pool)
+			.await?;
+		let targets = Notice::assignments(&pool, &id).await?.targets;
+		assert_eq!(targets.len(), 1);
+		assert_eq!(targets[0].kind, AssignmentKind::Everyone);
+		assert!(Notice::list_for_user(&pool, &user).await?.is_empty());
+		Notice::save(&pool, &user, Some(id), &manual(AssignmentKind::Provider, Some(provider))).await?;
+		assert_eq!(Notice::assignments(&pool, &id).await?.targets.len(), 2);
 		Ok(())
 	}
 

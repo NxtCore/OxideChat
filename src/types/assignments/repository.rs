@@ -58,16 +58,22 @@ impl AssignmentOptionsQuery {
 			.map(AssignmentKind::as_str)
 			.collect();
 		let page = Self::pagination(query);
-		let mut rows = sqlx::query_as!(
+		let rows = sqlx::query_as!(
 			OptionRow,
 			r#"
-			SELECT kind AS "kind!", id AS "id!", label AS "label!", COUNT(*) OVER () AS "total!"
-			FROM assignment_candidates
-			WHERE kind = ANY($1::text[]) AND (NOT $2 OR guard_eligible)
-			  AND ($3::uuid IS NULL OR provider_id = $3)
-			  AND (strpos(lower(label), lower($4)) > 0 OR strpos(lower(model_id), lower($4)) > 0)
-			ORDER BY (kind = 'model'), kind, lower(label), id
-			LIMIT $5 OFFSET $6"#,
+			WITH matches AS (
+				SELECT kind, id, label FROM assignment_candidates
+				WHERE kind = ANY($1::text[]) AND (NOT $2 OR guard_eligible)
+				  AND ($3::uuid IS NULL OR provider_id = $3)
+				  AND (strpos(lower(label), lower($4)) > 0 OR strpos(lower(model_id), lower($4)) > 0)
+			)
+			SELECT p.kind AS "kind?", p.id AS "id?", p.label AS "label?", counts.total AS "total!"
+			FROM (SELECT COUNT(*) AS total FROM matches) counts
+			LEFT JOIN (
+				SELECT kind, id, label FROM matches
+				ORDER BY (kind = 'model'), kind, lower(label), id LIMIT $5 OFFSET $6
+			) p ON true
+			ORDER BY (p.kind = 'model'), p.kind, lower(p.label), p.id"#,
 			&allowed as &[&str],
 			guard,
 			self.provider_id,
@@ -79,8 +85,11 @@ impl AssignmentOptionsQuery {
 		.await?;
 		let total = rows.first().map_or(0, |row| row.total);
 		let has_more = rows.len() > page.page_size;
-		rows.truncate(page.page_size);
-		let items = rows.into_iter().map(|row| (row.kind, row.id, row.label, false).into()).collect();
+		let items = rows
+			.into_iter()
+			.take(page.page_size)
+			.filter_map(|row| Some((row.kind?, row.id?, row.label?, false).into()))
+			.collect();
 		let providers = if self.include_provider_filters && kinds.contains(&AssignmentKind::Model) {
 			Some(
 				sqlx::query_as!(

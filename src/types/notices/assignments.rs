@@ -28,7 +28,10 @@ fn response(everyone: bool, rows: Vec<TargetRow>) -> AssignmentsResponse {
 			role: None,
 		});
 	}
-	targets.extend(rows.into_iter().map(AssignmentTarget::from));
+	targets.extend(
+		rows.into_iter()
+			.filter_map(|row| Some(AssignmentTarget::from((row.kind?, row.id?, row.label?, false)))),
+	);
 	AssignmentsResponse {
 		kinds: Notice::ASSIGNMENT_KINDS.to_vec(),
 		single: false,
@@ -39,26 +42,21 @@ fn response(everyone: bool, rows: Vec<TargetRow>) -> AssignmentsResponse {
 
 impl Notice {
 	pub(crate) async fn assignments(pool: &PgPool, id: &Uuid) -> Result<AssignmentsResponse, AppError> {
-		let everyone = sqlx::query_scalar!("SELECT everyone FROM notices WHERE id=$1 AND source='manual'", id)
-			.fetch_optional(pool)
-			.await?
-			.ok_or(ErrorCode::NotFound)?;
 		let rows = sqlx::query_as!(
 			TargetRow,
 			r#"
-			SELECT CASE WHEN a.user_id IS NOT NULL THEN 'user' WHEN a.team_id IS NOT NULL THEN 'team'
-				    WHEN a.model_id IS NOT NULL THEN 'model' WHEN a.provider_id IS NOT NULL THEN 'provider' ELSE 'preset' END AS "kind!",
-				   COALESCE(a.user_id,a.team_id,a.model_id,a.preset_id,a.provider_id) AS "id!",
-				   COALESCE(u.username,u.email,t.name,mp.name || ' / ' || m.display_name,s.name || ' / ' || s.slug,p.name) AS "label!"
-			FROM notice_assignments a
-			LEFT JOIN users u ON u.id=a.user_id LEFT JOIN teams t ON t.id=a.team_id
-			LEFT JOIN models m ON m.id=a.model_id LEFT JOIN providers mp ON mp.id=m.provider_id
-			LEFT JOIN model_presets s ON s.id=a.preset_id LEFT JOIN providers p ON p.id=a.provider_id
-			WHERE a.notice_id=$1 ORDER BY 1,3"#,
+			SELECT n.everyone, c.kind AS "kind?", c.id AS "id?", c.label AS "label?"
+			FROM notices n
+			LEFT JOIN notice_assignments a ON a.notice_id=n.id
+			LEFT JOIN assignment_candidates c ON c.id=COALESCE(a.user_id,a.team_id,a.model_id,a.preset_id,a.provider_id)
+				AND c.kind=CASE WHEN a.user_id IS NOT NULL THEN 'user' WHEN a.team_id IS NOT NULL THEN 'team'
+				    WHEN a.model_id IS NOT NULL THEN 'model' WHEN a.provider_id IS NOT NULL THEN 'provider' ELSE 'preset' END
+			WHERE n.id=$1 AND n.source='manual' ORDER BY c.kind,c.label,c.id"#,
 			id
 		)
 		.fetch_all(pool)
 		.await?;
+		let everyone = rows.first().ok_or(ErrorCode::NotFound)?.everyone;
 		Ok(response(everyone, rows))
 	}
 

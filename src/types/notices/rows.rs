@@ -103,13 +103,21 @@ impl From<ProviderRow> for NoticeProvider {
 }
 
 pub(super) struct TargetRow {
-	pub kind: String,
-	pub id: Uuid,
-	pub label: String,
+	pub everyone: bool,
+	pub kind: Option<String>,
+	pub id: Option<Uuid>,
+	pub label: Option<String>,
 }
 
-impl From<TargetRow> for crate::types::AssignmentTarget {
-	fn from(row: TargetRow) -> Self {
-		(row.kind, row.id, row.label, false).into()
+pub(super) struct NoticePreset {
+	pub id: Uuid,
+	pub arena: bool,
+	pub base_model_id: Option<Uuid>,
+	pub levels: sqlx::types::Json<Vec<crate::types::presets::PresetLevel>>,
+}
+
+impl NoticePreset {
+	pub fn model_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
+		self.base_model_id.into_iter().chain(self.levels.iter().map(|level| level.model_id))
 	}
 }

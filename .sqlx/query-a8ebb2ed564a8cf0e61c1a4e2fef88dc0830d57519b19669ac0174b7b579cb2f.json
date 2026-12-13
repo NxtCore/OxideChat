@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n\t\t\tSELECT id AS \"id!\", provider_id, provider_name, level AS \"level!: NoticeLevel\", title AS \"title!\", body, link,\n\t\t\t       dismissible AS \"dismissible!\", source AS \"source!: NoticeSource\", state AS \"state!: NoticeState\",\n\t\t\t       muted AS \"muted!\", provider_muted AS \"provider_muted!\", created_at AS \"created_at!\",\n\t\t\t       updated_at AS \"updated_at!\", resolved_at\n\t\t\tFROM notice_details\n\t\t\tWHERE ($1::uuid[] IS NULL OR (resolved_at IS NULL AND state = 'active' AND (provider_id IS NULL OR provider_id = ANY($1))))\n\t\t\t  AND ($2::text IS NULL OR source = $2) AND ($3::text IS NULL OR level = $3) AND ($4::text IS NULL OR state = $4)\n\t\t\tORDER BY (resolved_at IS NULL) DESC, updated_at DESC, id\n\t\t\tLIMIT $5 OFFSET $6",
+  "query": "\n\t\t\tSELECT id AS \"id!\", provider_id, provider_name, level AS \"level!: NoticeLevel\", title AS \"title!\", body, link,\n\t\t\t       dismissible AS \"dismissible!\", source AS \"source!: NoticeSource\", state AS \"state!: NoticeState\",\n\t\t\t       muted AS \"muted!\", provider_muted AS \"provider_muted!\", created_at AS \"created_at!\",\n\t\t\t       updated_at AS \"updated_at!\", resolved_at, starts_at, ends_at, everyone AS \"everyone!\", model_scoped AS \"model_scoped!\",\n\t\t\t       ARRAY(SELECT model_id FROM notice_assignments WHERE notice_id=n.id AND model_id IS NOT NULL) AS \"model_ids!\",\n\t\t\t       ARRAY(SELECT preset_id FROM notice_assignments WHERE notice_id=n.id AND preset_id IS NOT NULL) AS \"preset_ids!\",\n\t\t\t       ARRAY(SELECT provider_id FROM notice_assignments WHERE notice_id=n.id AND provider_id IS NOT NULL) AS \"provider_ids!\"\n\t\t\tFROM notice_details n\n\t\t\tWHERE ($1::uuid[] IS NULL OR (resolved_at IS NULL AND state = 'active' AND (provider_id IS NULL OR provider_id = ANY($1))\n\t\t\t    AND (everyone OR EXISTS (\n\t\t\t        SELECT 1 FROM notice_assignments a WHERE a.notice_id=n.id\n\t\t\t        AND (a.user_id=$7 OR a.team_id IN (SELECT team_id FROM team_members WHERE user_id=$7))\n\t\t\t    ))))\n\t\t\t  AND ($2::text IS NULL OR source = $2) AND ($3::text IS NULL OR level = $3) AND ($4::text IS NULL OR state = $4)\n\t\t\tORDER BY (resolved_at IS NULL) DESC, updated_at DESC, id\n\t\t\tLIMIT $5 OFFSET $6",
   "describe": {
     "columns": [
       {
@@ -167,6 +167,68 @@
             "name": "resolved_at"
           }
         }
+      },
+      {
+        "ordinal": 15,
+        "name": "starts_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notice_details",
+            "name": "starts_at"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "ends_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "notice_details",
+            "name": "ends_at"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "everyone!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "notice_details",
+            "name": "everyone"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "model_scoped!",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "notice_details",
+            "name": "model_scoped"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "model_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 20,
+        "name": "preset_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 21,
+        "name": "provider_ids!",
+        "type_info": "UuidArray",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -176,7 +238,8 @@
         "Text",
         "Text",
         "Int8",
-        "Int8"
+        "Int8",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -194,8 +257,15 @@
       true,
       true,
       true,
-      true
+      true,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null,
+      null
     ]
   },
-  "hash": "ff7813def18b1efe0e9b842ce0c97b8a6755e4f715533dba015ccdeba77d3bbf"
+  "hash": "a8ebb2ed564a8cf0e61c1a4e2fef88dc0830d57519b19669ac0174b7b579cb2f"
 }

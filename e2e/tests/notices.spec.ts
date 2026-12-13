@@ -1,5 +1,5 @@
 import {test, expect} from './support/fixtures';
-import {AUTH_FILES} from './support/constants';
+import {AUTH_FILES, ADMIN, MEMBER} from './support/constants';
 
 const statusNotice = (providerId: string, title: string) => ({
 	id: `provider_status:${providerId}`,
@@ -53,6 +53,80 @@ test.describe('composer notices', () => {
 		await expect(page.getByTestId('composer-notices-toggle')).toHaveCount(0);
 		await expect(page.getByTestId('composer-notice')).toHaveCount(1);
 		await expect(page.getByTestId('composer-notice')).toHaveAttribute('data-level', 'critical');
+	});
+});
+
+test.describe('notice cache isolation', () => {
+	test.use({storageState: {cookies: [], origins: []}});
+
+	test('a late response cannot replace the next account’s notices', async ({page, t}) => {
+		const login = async (user: typeof MEMBER | typeof ADMIN) => {
+			await page.getByLabel(t('auth.login.email')).fill(user.email);
+			await page.getByLabel(t('auth.login.password')).fill(user.password);
+			await page.getByRole('button', {name: t('auth.login.submit')}).click();
+		};
+		let unblock!: () => void;
+		const blocked = new Promise<void>(resolve => { unblock = resolve; });
+		let calls = 0;
+		await page.route('**/api/v1/notices', async route => {
+			const first = ++calls === 1;
+			if (first) await blocked;
+			await route.fulfill({json: [{id: 'private', title: first ? 'Member update' : 'Admin update', level: 'info', dismissible: false}]});
+		});
+		await page.goto('/auth/login');
+		const pending = page.waitForRequest('**/api/v1/notices');
+		await login(MEMBER);
+		const memberRequest = await pending;
+		await page.getByText(MEMBER.username).first().click();
+		await page.getByText(t('sidebar.logout')).click();
+		await login(ADMIN);
+		const banner = page.getByTestId('composer-notice');
+		await expect(banner).toContainText('Admin update');
+		unblock();
+		await (await memberRequest.response())!.finished();
+		await expect(banner).toContainText('Admin update');
+	});
+});
+
+test.describe('notice scheduling', () => {
+	test.use({timezoneId: 'America/New_York'});
+
+	test('editing a title keeps both instants in a repeated minute and allows an explicit offset change', async ({page, api, t}) => {
+		const title = `Clock change ${Date.now()}`;
+		const schedule = {starts_at: '2027-11-07T06:30:10.123Z', ends_at: '2027-11-07T06:30:50Z'};
+		const id = await api.post('/api/v1/admin/notices', {
+			title, level: 'info', dismissible: true, ...schedule, assignments: {targets: [{kind: 'everyone'}]},
+		});
+		const path = `/api/v1/admin/notices/${id}`;
+		const row = page.getByTestId('admin-notice').filter({hasText: title});
+		const save = async () => {
+			const pending = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'PUT');
+			await page.getByTestId('notice-save').click();
+			const response = await pending;
+			expect(response.ok()).toBe(true);
+			return response.request().postDataJSON();
+		};
+		try {
+			await page.goto('/settings/notices');
+			await row.getByTestId('notice-edit').click();
+			await expect(page.locator('#notice-start')).toHaveValue('2027-11-07T01:30:10');
+			await expect(page.getByTestId('notice-start-offset')).toHaveText('UTC-05:00');
+			await page.locator('#notice-title').fill(title + ' edited');
+			const unchanged = await save();
+			expect(Date.parse(unchanged.starts_at)).toBe(Date.parse(schedule.starts_at));
+			expect(Date.parse(unchanged.ends_at)).toBe(Date.parse(schedule.ends_at));
+			await expect(row).toContainText(title + ' edited');
+			await row.getByTestId('notice-edit').click();
+			await page.locator('#notice-start').fill('2027-03-14T02:30');
+			await expect(page.getByText(t('notices.admin.nonexistent_time'))).toBeVisible();
+			await expect(page.getByTestId('notice-save')).toBeDisabled();
+			await page.locator('#notice-start').fill('2027-11-07T01:20');
+			await page.getByTestId('notice-start-offset').click();
+			await page.getByRole('option', {name: 'UTC-05:00'}).click();
+			expect((await save()).starts_at).toBe('2027-11-07T06:20:00.000Z');
+		} finally {
+			await api.delete(path);
+		}
 	});
 });
 

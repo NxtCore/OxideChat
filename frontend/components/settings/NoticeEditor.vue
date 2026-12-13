@@ -36,17 +36,21 @@
 					</div>
 					<div>
 						<div class="grid gap-3 sm:grid-cols-2">
-							<div class="min-w-0 space-y-1.5">
-								<ShadLabel for="notice-start">{{ t('starts') }}</ShadLabel>
-								<ShadInput id="notice-start" v-model="start" type="datetime-local" />
-							</div>
-							<div class="min-w-0 space-y-1.5">
-								<ShadLabel for="notice-end">{{ t('ends') }}</ShadLabel>
-								<ShadInput id="notice-end" v-model="end" type="datetime-local" />
+							<div v-for="field in [start, end]" :key="field.id" class="min-w-0 space-y-1.5">
+								<ShadLabel :for="field.id">{{ t(field.label) }}</ShadLabel>
+								<ShadInput :id="field.id" v-model="field.local" type="datetime-local" step="1" />
+								<ShadSelect v-if="field.choices.length > 1" v-model="field.offset">
+									<ShadSelectTrigger :aria-label="t('offset', {field: t(field.label)})" :data-testid="field.id + '-offset'">
+										<ShadSelectValue />
+									</ShadSelectTrigger>
+									<ShadSelectContent>
+										<ShadSelectItem v-for="choice in field.choices" :key="choice.offset" :value="choice.offset">{{ choice.offset }}</ShadSelectItem>
+									</ShadSelectContent>
+								</ShadSelect>
 							</div>
 						</div>
 						<p class="mt-1 text-xs text-muted-foreground">{{ t('time_hint') }} · {{ timezone }}</p>
-						<p v-if="invalidTime" role="alert" class="text-sm text-destructive">{{ t('bad_time') }}</p>
+						<p v-if="invalidTime" role="alert" class="text-sm text-destructive">{{ t(invalidTime) }}</p>
 					</div>
 					<SettingsAssignmentPicker
 						v-if="ready"
@@ -64,7 +68,7 @@
 				</div>
 				<ShadDialogFooter class="shrink-0">
 					<ShadButton type="button" variant="outline" :disabled="saving" @click="emit('close')">{{ t('cancel') }}</ShadButton>
-					<ShadButton type="submit" data-testid="notice-save" :disabled="saving || !title.trim() || invalidTime || !ready || !hasPeople || missingScope">{{ t(row ? 'save' : 'create') }}</ShadButton>
+					<ShadButton type="submit" data-testid="notice-save" :disabled="saving || !title.trim() || !!invalidTime || !ready || !hasPeople || missingScope">{{ t(row ? 'save' : 'create') }}</ShadButton>
 				</ShadDialogFooter>
 			</form>
 		</ShadDialogContent>
@@ -81,7 +85,7 @@ const props = defineProps<{row: AdminNotice | null}>();
 const emit = defineEmits<{close: []; saved: []}>();
 const store = useMainStore();
 const {$customFetch} = useNuxtApp();
-const t = (key: string) => store.getTranslation(`notices.admin.${key}`);
+const t = (key: string, args?: Record<string, string>) => store.getTranslation(`notices.admin.${key}`, args);
 const {data, targets, stage, load} = useAssignments({standalone: true});
 const everyone: AssignmentTarget = {kind: 'everyone', label: '', id: null, inherited: false, owner: false, role: null};
 const notice = props.row?.notice;
@@ -90,10 +94,14 @@ const body = ref(notice?.body ?? '');
 const link = ref(notice?.link ?? '');
 const level = ref(notice?.level ?? 'info');
 const dismissible = ref(notice?.dismissible ?? true);
-const start = ref(localTime(notice?.starts_at));
-const end = ref(localTime(notice?.ends_at));
+const start = scheduleField('notice-start', 'starts', notice?.starts_at);
+const end = scheduleField('notice-end', 'ends', notice?.ends_at);
 const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-const invalidTime = computed(() => !!start.value && !!end.value && Date.parse(start.value) >= Date.parse(end.value));
+const invalidTime = computed(() => {
+	if ((start.local && !start.instant) || (end.local && !end.instant)) return 'nonexistent_time';
+	if (start.instant && end.instant && Date.parse(start.instant) >= Date.parse(end.instant)) return 'bad_time';
+	return null;
+});
 const saving = ref(false);
 const failed = ref(false);
 const ready = computed(() => !notice || !!data.value);
@@ -102,10 +110,38 @@ const scoped = (target: AssignmentTarget) => ['model', 'preset', 'provider'].inc
 const missingScope = computed(() => props.row?.model_scoped && !data.value?.targets.some(scoped) && !targets.value.some(scoped));
 const base = '/api/v1/admin/notices';
 
-function localTime(value?: string | null) {
-	if (!value) return '';
-	const date = new Date(value);
-	return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+function localTime(date: Date) {
+	return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace(/:00$/, '');
+}
+
+function utcOffset(date: Date) {
+	const minutes = -date.getTimezoneOffset();
+	const digits = (value: number) => String(value).padStart(2, '0');
+	return `UTC${minutes < 0 ? '-' : '+'}${digits(Math.floor(Math.abs(minutes) / 60))}:${digits(Math.abs(minutes) % 60)}`;
+}
+
+function scheduleField(id: string, label: string, original?: string | null) {
+	const initial = original ? localTime(new Date(original)) : '';
+	const initialOffset = original ? utcOffset(new Date(original)) : '';
+	const local = ref(initial);
+	const offset = ref(initialOffset);
+	const choices = computed(() => {
+		const first = new Date(local.value);
+		if (!Number.isFinite(first.getTime()) || localTime(first) !== local.value) return [];
+		const tomorrow = new Date(first.getTime() + 86400000);
+		const shift = tomorrow.getTimezoneOffset() - first.getTimezoneOffset();
+		const later = new Date(first.getTime() + shift * 60000);
+		const times = shift > 0 && localTime(later) === local.value ? [first, later] : [first];
+		return times.map(date => ({offset: utcOffset(date), instant: date.toISOString()}));
+	});
+	watch(choices, options => {
+		offset.value = local.value === initial ? initialOffset : options[0]?.offset ?? '';
+	});
+	const instant = computed(() => {
+		if (original && local.value === initial && offset.value === initialOffset) return original;
+		return choices.value.find(choice => choice.offset === offset.value)?.instant ?? choices.value[0]?.instant ?? null;
+	});
+	return reactive({id, label, local, offset, choices, instant});
 }
 
 function changeTargets(next: AssignmentTarget[]) {
@@ -132,8 +168,8 @@ async function save() {
 		link: link.value || null,
 		level: level.value,
 		dismissible: level.value !== 'critical' && dismissible.value,
-		starts_at: start.value ? new Date(start.value).toISOString() : null,
-		ends_at: end.value ? new Date(end.value).toISOString() : null,
+		starts_at: start.instant,
+		ends_at: end.instant,
 		assignments: {targets: targets.value.map(({kind, id}) => ({kind, ...(id ? {id} : {})}))},
 	};
 	saving.value = true;

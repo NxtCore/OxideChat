@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notices SET muted=$2 WHERE id=$1 AND source='provider_status' AND resolved_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "240d3c1ad797812cadab53f0a0b257f9d93f61ec70528eab3b0b8c7d67391690"
+}

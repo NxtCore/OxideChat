@@ -72,6 +72,10 @@ mod tests {
 			}
 		}
 		assert_eq!(seen.len(), 634);
+		let beyond = search.options(&pool, &permissions, &paged(14, 50)).await?;
+		assert!(beyond.page.items.is_empty());
+		assert!(!beyond.page.has_more);
+		assert_eq!(beyond.total, 634);
 		search.q = Some(" VENDOR/ALIAS-634 ".into());
 		let last = search.options(&pool, &permissions, &paged(1, 50)).await?;
 		assert_eq!(last.total, 1);
@@ -101,7 +105,13 @@ mod tests {
 		assert_eq!(result.kinds, [AssignmentKind::Everyone]);
 		assert_eq!(result.total, 0);
 		assert!(result.providers.is_none());
-		for kind in [AssignmentKind::Team, AssignmentKind::User, AssignmentKind::Preset, AssignmentKind::Provider, AssignmentKind::Model] {
+		for kind in [
+			AssignmentKind::Team,
+			AssignmentKind::User,
+			AssignmentKind::Preset,
+			AssignmentKind::Provider,
+			AssignmentKind::Model,
+		] {
 			search.kind = Some(kind);
 			assert!(search.options(&pool, &editor, &page).await.is_err());
 		}

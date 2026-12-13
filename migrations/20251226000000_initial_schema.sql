@@ -933,6 +933,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS model_preset_shares_team_unique ON model_prese
 CREATE INDEX IF NOT EXISTS idx_model_preset_shares_user ON model_preset_shares(user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_model_preset_shares_team ON model_preset_shares(team_id) WHERE team_id IS NOT NULL;
 
+CREATE OR REPLACE FUNCTION preset_visible_to_user(p model_presets, viewer UUID) RETURNS BOOLEAN
+LANGUAGE SQL STABLE AS $$
+    SELECT p.deleted_at IS NULL AND (
+        (p.scope = 'personal' AND p.owner_id = viewer)
+        OR (p.scope = 'team' AND p.team_id IN (SELECT team_id FROM team_members WHERE user_id = viewer))
+        OR p.scope = 'installation'
+        OR p.shared_with_everyone
+        OR EXISTS (
+            SELECT 1 FROM model_preset_shares s WHERE s.preset_id = p.id
+            AND (s.user_id = viewer OR s.team_id IN (SELECT team_id FROM team_members WHERE user_id = viewer))
+        )
+    )
+$$;
+
 -- Arena rounds: one blind comparison of an arena preset's models; candidates are inactive assistant messages until one is picked
 CREATE TABLE IF NOT EXISTS arena_rounds (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -7699,6 +7713,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'notices.admin.ends', 'Ende'),
     ('en', 'notices.admin.time_hint', 'Leave dates blank to start now and show indefinitely.'),
     ('de', 'notices.admin.time_hint', 'Ohne Zeitangaben erscheint der Hinweis sofort und ohne Enddatum.'),
+    ('en', 'notices.admin.offset', 'UTC offset for {field}'),
+    ('de', 'notices.admin.offset', 'UTC-Versatz für {field}'),
+    ('en', 'notices.admin.nonexistent_time', 'This local time does not exist. Choose a different time.'),
+    ('de', 'notices.admin.nonexistent_time', 'Diese Ortszeit existiert nicht. Wähle eine andere Uhrzeit.'),
     ('en', 'notices.admin.bad_time', 'The end must be after the start.'),
     ('de', 'notices.admin.bad_time', 'Das Ende muss nach dem Beginn liegen.'),
     ('en', 'notices.admin.scheduled', 'Scheduled'),

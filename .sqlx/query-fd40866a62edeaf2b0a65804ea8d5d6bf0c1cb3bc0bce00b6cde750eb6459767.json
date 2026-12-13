@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tINSERT INTO notice_assignments(notice_id,user_id,team_id,model_id,preset_id,provider_id)\n\t\t\tSELECT $1, CASE WHEN kind='user' THEN id END, CASE WHEN kind='team' THEN id END,\n\t\t\t    CASE WHEN kind='model' THEN id END, CASE WHEN kind='preset' THEN id END, CASE WHEN kind='provider' THEN id END\n\t\t\tFROM assignment_candidates WHERE (kind='user' AND id=ANY($2)) OR (kind='team' AND id=ANY($3))\n\t\t\t    OR (kind='model' AND id=ANY($4)) OR (kind='preset' AND id=ANY($5)) OR (kind='provider' AND id=ANY($6))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd40866a62edeaf2b0a65804ea8d5d6bf0c1cb3bc0bce00b6cde750eb6459767"
+}
