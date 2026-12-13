@@ -933,6 +933,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS model_preset_shares_team_unique ON model_prese
 CREATE INDEX IF NOT EXISTS idx_model_preset_shares_user ON model_preset_shares(user_id) WHERE user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_model_preset_shares_team ON model_preset_shares(team_id) WHERE team_id IS NOT NULL;
 
+CREATE OR REPLACE FUNCTION preset_visible_to_user(p model_presets, viewer UUID) RETURNS BOOLEAN
+LANGUAGE SQL STABLE AS $$
+    SELECT p.deleted_at IS NULL AND (
+        (p.scope = 'personal' AND p.owner_id = viewer)
+        OR (p.scope = 'team' AND p.team_id IN (SELECT team_id FROM team_members WHERE user_id = viewer))
+        OR p.scope = 'installation'
+        OR p.shared_with_everyone
+        OR EXISTS (
+            SELECT 1 FROM model_preset_shares s WHERE s.preset_id = p.id
+            AND (s.user_id = viewer OR s.team_id IN (SELECT team_id FROM team_members WHERE user_id = viewer))
+        )
+    )
+$$;
+
 -- Arena rounds: one blind comparison of an arena preset's models; candidates are inactive assistant messages until one is picked
 CREATE TABLE IF NOT EXISTS arena_rounds (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -4902,6 +4916,20 @@ ON CONFLICT (language, key_path) DO NOTHING;
 INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'assignments.add', 'Assign'),
     ('de', 'assignments.add', 'Zuweisen'),
+    ('en', 'assignments.result_count', '{shown} of {total}'),
+    ('de', 'assignments.result_count', '{shown} von {total}'),
+    ('en', 'assignments.model_count', '{shown} of {total} models'),
+    ('de', 'assignments.model_count', '{shown} von {total} Modellen'),
+    ('en', 'assignments.all_providers', 'All providers'),
+    ('de', 'assignments.all_providers', 'Alle Anbieter'),
+    ('en', 'assignments.search_models', 'Search by model, ID or provider'),
+    ('de', 'assignments.search_models', 'Modell, ID oder Anbieter suchen'),
+    ('en', 'assignments.load_more', 'Load more'),
+    ('de', 'assignments.load_more', 'Mehr laden'),
+    ('en', 'assignments.loading', 'Loading…'),
+    ('de', 'assignments.loading', 'Wird geladen…'),
+    ('en', 'assignments.retry', 'Retry'),
+    ('de', 'assignments.retry', 'Erneut versuchen'),
     ('en', 'assignments.search', 'Search…'),
     ('de', 'assignments.search', 'Suchen…'),
     ('en', 'assignments.no_results', 'Nothing found'),
@@ -4939,7 +4967,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'assignments.inherited_link', 'Open teams'),
     ('de', 'assignments.inherited_link', 'Teams öffnen'),
     ('en', 'assignments.all', 'All'),
-    ('de', 'assignments.all', 'Alle'),
+    ('de', 'assignments.all', 'Alle Typen'),
     ('en', 'assignments.current', 'Current'),
     ('de', 'assignments.current', 'Aktuell'),
     ('en', 'assignments.move_confirm', 'Move from {from} to {to}?'),
@@ -6881,8 +6909,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'guard.settings.stat.period', 'Letzte 7 Tage'),
     ('en', 'guard.settings.editor.back', 'Back to the rules'),
     ('de', 'guard.settings.editor.back', 'Zurück zu den Regeln'),
-    ('en', 'guard.settings.editor.targets_model_add', 'Add a model or preset…'),
-    ('de', 'guard.settings.editor.targets_model_add', 'Modell oder Preset hinzufügen…'),
     ('en', 'guard.settings.editor.resize', 'Drag to resize'),
     ('de', 'guard.settings.editor.resize', 'Ziehen, um die Breite zu ändern'),
     ('en', 'guard.settings.editor.on_error_block_hint', 'Safer: nothing slips through while the check model is down.'),
@@ -7577,12 +7603,39 @@ CREATE TABLE IF NOT EXISTS notices (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     resolved_at TIMESTAMPTZ,
+    starts_at TIMESTAMPTZ,
+    ends_at TIMESTAMPTZ,
+    everyone BOOLEAN NOT NULL DEFAULT true,
+    model_scoped BOOLEAN NOT NULL DEFAULT false,
+    CHECK (starts_at IS NULL OR ends_at IS NULL OR starts_at < ends_at),
     CHECK ((source = 'manual' AND external_id IS NULL) OR
            (source = 'provider_status' AND external_id IS NOT NULL AND
             (provider_id IS NOT NULL OR (resolved_at IS NOT NULL AND retired_provider_name IS NOT NULL))))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS notices_active_external ON notices (provider_id, external_id) WHERE resolved_at IS NULL;
 CREATE INDEX IF NOT EXISTS notices_history ON notices (updated_at DESC, id);
+
+CREATE TABLE IF NOT EXISTS notice_assignments (
+    notice_id UUID NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+    team_id UUID REFERENCES teams(id) ON DELETE CASCADE,
+    model_id UUID REFERENCES models(id) ON DELETE CASCADE,
+    preset_id UUID REFERENCES model_presets(id) ON DELETE CASCADE,
+    provider_id UUID REFERENCES providers(id) ON DELETE CASCADE,
+    CHECK (num_nonnulls(user_id, team_id, model_id, preset_id, provider_id) = 1),
+    UNIQUE NULLS NOT DISTINCT (notice_id, user_id, team_id, model_id, preset_id, provider_id)
+);
+
+CREATE OR REPLACE VIEW assignment_candidates AS
+SELECT 'user' AS kind, id, COALESCE(username, email)::text AS label, NULL::uuid AS provider_id, NULL::text AS model_id, true AS guard_eligible FROM users
+UNION ALL SELECT 'team', id, name, NULL, NULL, true FROM teams
+UNION ALL SELECT 'model', m.id, p.name || ' / ' || m.display_name, m.provider_id, m.model_id,
+    m.is_enabled IS TRUE AND p.is_enabled IS TRUE FROM models m
+    JOIN providers p ON p.id = m.provider_id AND p.owner_id IS NULL
+    LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
+    WHERE model_serves_chat(COALESCE(c.capabilities, m.capabilities, '[]'::jsonb), COALESCE(c.output_modalities, m.output_modalities, '[]'::jsonb))
+UNION ALL SELECT 'preset', id, name || ' / ' || slug, NULL, NULL, mode = 'standard' FROM model_presets WHERE deleted_at IS NULL
+UNION ALL SELECT 'provider', id, name, NULL, NULL, false FROM providers WHERE owner_id IS NULL;
 
 CREATE OR REPLACE FUNCTION archive_provider_notices() RETURNS trigger AS $$
 BEGIN
@@ -7603,6 +7656,8 @@ SELECT n.*, COALESCE(p.name, n.retired_provider_name) AS provider_name,
        (n.source = 'provider_status' AND COALESCE(p.status_notices_muted, false)) AS provider_muted,
        CASE
          WHEN n.resolved_at IS NOT NULL THEN 'resolved'
+         WHEN n.ends_at <= NOW() THEN 'expired'
+         WHEN n.starts_at > NOW() THEN 'scheduled'
          WHEN n.provider_id IS NOT NULL AND p.is_enabled IS NOT TRUE THEN 'disabled'
          WHEN n.source = 'provider_status' AND (p.status_checked_at IS NULL OR p.status_checked_at <= NOW() - INTERVAL '15 minutes') THEN 'stale'
          WHEN n.muted OR (n.source = 'provider_status' AND p.status_notices_muted) THEN 'muted'
@@ -7626,8 +7681,60 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.tabs.notices', 'Hinweise'),
     ('en', 'notices.admin.title', 'Notices'),
     ('de', 'notices.admin.title', 'Hinweise'),
-    ('en', 'notices.admin.description', 'Manage notices above the chat composer. Muting hides a notice for everyone.'),
-    ('de', 'notices.admin.description', 'Verwalte Hinweise über dem Eingabefeld im Chat. Stummgeschaltete Hinweise sind für alle ausgeblendet.'),
+    ('en', 'notices.admin.create', 'Create notice'),
+    ('de', 'notices.admin.create', 'Hinweis erstellen'),
+    ('en', 'notices.admin.edit', 'Edit'),
+    ('de', 'notices.admin.edit', 'Bearbeiten'),
+    ('en', 'notices.admin.edit_notice', 'Edit notice'),
+    ('de', 'notices.admin.edit_notice', 'Hinweis bearbeiten'),
+    ('en', 'notices.admin.delete', 'Delete'),
+    ('de', 'notices.admin.delete', 'Löschen'),
+    ('en', 'notices.admin.delete_notice', 'Delete this notice?'),
+    ('de', 'notices.admin.delete_notice', 'Diesen Hinweis löschen?'),
+    ('en', 'notices.admin.save', 'Save changes'),
+    ('de', 'notices.admin.save', 'Änderungen speichern'),
+    ('en', 'notices.admin.cancel', 'Cancel'),
+    ('de', 'notices.admin.cancel', 'Abbrechen'),
+    ('en', 'notices.admin.headline', 'Title'),
+    ('de', 'notices.admin.headline', 'Titel'),
+    ('en', 'notices.admin.body', 'Message (optional)'),
+    ('de', 'notices.admin.body', 'Nachricht (optional)'),
+    ('en', 'notices.admin.link', 'Details link (optional)'),
+    ('de', 'notices.admin.link', 'Link zu Details (optional)'),
+    ('en', 'notices.admin.editor_hint', 'This notice appears above the chat input in the language you write it in.'),
+    ('de', 'notices.admin.editor_hint', 'Der Hinweis erscheint über dem Eingabefeld in der Sprache, in der du ihn verfasst.'),
+    ('en', 'notices.admin.dismissible', 'Allow people to dismiss this notice'),
+    ('de', 'notices.admin.dismissible', 'Ausblenden erlauben'),
+    ('en', 'notices.admin.critical_hint', 'Critical notices always stay visible.'),
+    ('de', 'notices.admin.critical_hint', 'Kritische Hinweise lassen sich nicht ausblenden.'),
+    ('en', 'notices.admin.starts', 'Starts'),
+    ('de', 'notices.admin.starts', 'Beginn'),
+    ('en', 'notices.admin.ends', 'Ends'),
+    ('de', 'notices.admin.ends', 'Ende'),
+    ('en', 'notices.admin.time_hint', 'Leave dates blank to start now and show indefinitely.'),
+    ('de', 'notices.admin.time_hint', 'Ohne Zeitangaben erscheint der Hinweis sofort und ohne Enddatum.'),
+    ('en', 'notices.admin.offset', 'UTC offset for {field}'),
+    ('de', 'notices.admin.offset', 'UTC-Versatz für {field}'),
+    ('en', 'notices.admin.nonexistent_time', 'This local time does not exist. Choose a different time.'),
+    ('de', 'notices.admin.nonexistent_time', 'Diese Ortszeit existiert nicht. Wähle eine andere Uhrzeit.'),
+    ('en', 'notices.admin.bad_time', 'The end must be after the start.'),
+    ('de', 'notices.admin.bad_time', 'Das Ende muss nach dem Beginn liegen.'),
+    ('en', 'notices.admin.scheduled', 'Scheduled'),
+    ('de', 'notices.admin.scheduled', 'Geplant'),
+    ('en', 'notices.admin.expired', 'Expired'),
+    ('de', 'notices.admin.expired', 'Abgelaufen'),
+    ('en', 'notices.admin.audience', 'Choose who sees the notice. Add models, presets or providers to limit where it appears.'),
+    ('de', 'notices.admin.audience', 'Wähle die Empfänger aus. Mit Modellen, Presets oder Anbietern kannst du die Anzeige weiter einschränken.'),
+    ('en', 'notices.admin.missing_scope', 'The previous selection was deleted. Assign a model, preset or provider before saving.'),
+    ('de', 'notices.admin.missing_scope', 'Die bisherige Auswahl wurde gelöscht. Wähle vor dem Speichern ein Modell, ein Preset oder einen Anbieter aus.'),
+    ('en', 'notices.admin.choose_people', 'Select everyone, a team or a user.'),
+    ('de', 'notices.admin.choose_people', 'Wähle alle, ein Team oder eine Person aus.'),
+    ('en', 'assignments.kind.provider', 'Providers'),
+    ('de', 'assignments.kind.provider', 'Anbieter'),
+    ('en', 'assignments.kind_one.provider', 'Provider'),
+    ('de', 'assignments.kind_one.provider', 'Anbieter'),
+    ('en', 'notices.admin.description', 'Schedule chat notices and manage automatic provider incidents.'),
+    ('de', 'notices.admin.description', 'Plane Hinweise für den Chat und verwalte automatische Störungsmeldungen.'),
     ('en', 'notices.admin.timeline', 'All notices'),
     ('de', 'notices.admin.timeline', 'Alle Hinweise'),
     ('en', 'notices.admin.providers', 'Provider status'),
@@ -7710,8 +7817,12 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'notices.admin.no_providers', 'Keine Anbieter eingerichtet'),
     ('en', 'notices.admin.load_error', 'Could not load notices. Try refreshing.'),
     ('de', 'notices.admin.load_error', 'Hinweise konnten nicht geladen werden. Aktualisiere die Ansicht.'),
-    ('en', 'notices.admin.save_error', 'Could not change the mute setting. Try again.'),
-    ('de', 'notices.admin.save_error', 'Die Stummschaltung konnte nicht geändert werden. Versuche es erneut.'),
+    ('en', 'notices.admin.save_error', 'Could not save the notice. Try again.'),
+    ('de', 'notices.admin.save_error', 'Der Hinweis konnte nicht gespeichert werden. Versuche es erneut.'),
+    ('en', 'notices.admin.delete_error', 'Could not delete the notice. Try again.'),
+    ('de', 'notices.admin.delete_error', 'Der Hinweis konnte nicht gelöscht werden. Versuche es erneut.'),
+    ('en', 'notices.admin.mute_error', 'Could not change the mute setting. Try again.'),
+    ('de', 'notices.admin.mute_error', 'Die Stummschaltung konnte nicht geändert werden. Versuche es erneut.'),
     ('en', 'notices.admin.saved', 'Notice settings updated'),
     ('de', 'notices.admin.saved', 'Hinweiseinstellungen aktualisiert'),
     ('en', 'notices.admin.loading', 'Loading…'),

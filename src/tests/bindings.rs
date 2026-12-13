@@ -27,7 +27,7 @@ mod tests {
 			($($ty:ty),* $(,)?) => { $(<$ty as TS>::export_all(&cfg)?;)* };
 		}
 		export!(
-			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice, crate::types::notices::AdminNotice, crate::types::notices::NoticeProvider,
+			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice, crate::types::notices::AdminNotice, crate::types::notices::ManualNoticeInput, crate::types::notices::NoticeProvider,
 			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest,
 			SessionResponse,
 			TestProviderResponse,
@@ -46,7 +46,7 @@ mod tests {
 			AssignmentKind,
 			AssignmentRef, FlowGraph, GuardEvent, GuardRule, GuardRuleInput, GuardRuleListItem, GuardSettings, GuardTestRequest, GuardTestResponse,
 			AssignmentRole,
-			AssignmentTarget,
+			AssignmentTarget, AssignmentContext, AssignmentOptionsPage,
 			AssignmentsResponse,
 			ReplaceAssignmentsRequest,
 			BudgetResetEventResponse,

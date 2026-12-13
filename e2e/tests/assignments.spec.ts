@@ -20,6 +20,8 @@ test.describe('shared assignments', () => {
 		await expect(page.getByTestId('budget-create-name')).toBeHidden();
 		await expect(page.getByTestId('budget-assignments-empty')).toBeVisible();
 		await page.getByTestId('budget-assignments-add').click();
+		await expect(page.getByTestId('budget-assignments-filter-team')).toBeVisible();
+		await expect(page.getByTestId('budget-assignments-filter-model')).toHaveCount(0);
 		await page.getByTestId(`budget-assignments-option-team:${team.id}`).click();
 		await expect(page.getByTestId('budget-assignments-label')).toHaveText([team.name]);
 		await expect(page.getByTestId('budget-assignments-row')).toContainText(t('settings.budgets.assign.effect_team_pooled'));

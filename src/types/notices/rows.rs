@@ -6,6 +6,13 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 pub(super) struct NoticeRow {
+	pub starts_at: Option<DateTime<Utc>>,
+	pub ends_at: Option<DateTime<Utc>>,
+	pub everyone: bool,
+	pub model_scoped: bool,
+	pub model_ids: Vec<Uuid>,
+	pub preset_ids: Vec<Uuid>,
+	pub provider_ids: Vec<Uuid>,
 	pub id: Uuid,
 	pub provider_id: Option<Uuid>,
 	pub provider_name: Option<String>,
@@ -32,7 +39,15 @@ impl From<NoticeRow> for AdminNotice {
 			row.title
 		};
 		Self {
+			everyone: row.everyone,
+			model_scoped: row.model_scoped,
 			notice: Notice {
+				starts_at: row.starts_at,
+				ends_at: row.ends_at,
+				source: row.source,
+				model_ids: row.model_ids,
+				preset_ids: row.preset_ids,
+				provider_ids: row.provider_ids,
 				id: row.id,
 				level: row.level,
 				title,
@@ -84,5 +99,25 @@ impl From<ProviderRow> for NoticeProvider {
 			checked_at: row.checked_at,
 			muted: row.muted,
 		}
+	}
+}
+
+pub(super) struct TargetRow {
+	pub everyone: bool,
+	pub kind: Option<String>,
+	pub id: Option<Uuid>,
+	pub label: Option<String>,
+}
+
+pub(super) struct NoticePreset {
+	pub id: Uuid,
+	pub arena: bool,
+	pub base_model_id: Option<Uuid>,
+	pub levels: sqlx::types::Json<Vec<crate::types::presets::PresetLevel>>,
+}
+
+impl NoticePreset {
+	pub fn model_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
+		self.base_model_id.into_iter().chain(self.levels.iter().map(|level| level.model_id))
 	}
 }

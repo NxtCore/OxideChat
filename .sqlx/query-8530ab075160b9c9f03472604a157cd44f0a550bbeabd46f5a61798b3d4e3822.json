@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, mode='arena' AS \"arena!\", base_model_id, levels AS \"levels: _\"\n\t\t\t\t\t   FROM model_presets WHERE id=ANY($2) AND is_enabled AND NOT disabled_by_admin\n\t\t\t\t\t     AND preset_visible_to_user(model_presets, $1)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_presets",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "arena!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "base_model_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "model_presets",
+            "name": "base_model_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "levels: _",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "model_presets",
+            "name": "levels"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      false
+    ]
+  },
+  "hash": "8530ab075160b9c9f03472604a157cd44f0a550bbeabd46f5a61798b3d4e3822"
+}

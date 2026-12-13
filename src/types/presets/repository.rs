@@ -58,21 +58,6 @@ impl Shares {
 	}
 }
 
-macro_rules! visible_to_user {
-	() => {
-		"deleted_at IS NULL AND (
-			(scope = 'personal' AND owner_id = $1)
-			OR (scope = 'team' AND team_id IN (SELECT team_id FROM team_members WHERE user_id = $1))
-			OR scope = 'installation'
-			OR shared_with_everyone
-			OR EXISTS (
-				SELECT 1 FROM model_preset_shares s WHERE s.preset_id = model_presets.id
-				AND (s.user_id = $1 OR s.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1))
-			)
-		)"
-	};
-}
-
 pub(super) fn map_write_error(error: sqlx::Error) -> PresetError {
 	if is_unique_violation(&error) {
 		PresetError::SlugTaken
@@ -186,7 +171,7 @@ impl Preset {
 	/// # Errors
 	/// Returns the database error when the query fails.
 	pub async fn list_for_user(pool: &PgPool, user_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE ", visible_to_user!(), " ORDER BY lower(name), slug"))
+		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE preset_visible_to_user(model_presets, $1) ORDER BY lower(name), slug"))
 			.bind(user_id)
 			.fetch_all(pool)
 			.await
@@ -197,7 +182,7 @@ impl Preset {
 	/// # Errors
 	/// Returns the database error when the query fails.
 	pub async fn find_visible_by_slug(pool: &PgPool, user_id: &Uuid, slug: &str) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE slug = $2 AND ", visible_to_user!()))
+		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE slug = $2 AND preset_visible_to_user(model_presets, $1)"))
 			.bind(user_id)
 			.bind(slug)
 			.fetch_optional(pool)
@@ -209,7 +194,7 @@ impl Preset {
 	/// # Errors
 	/// Returns the database error when the query fails.
 	pub async fn find_visible(pool: &PgPool, user_id: &Uuid, id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE id = $2 AND ", visible_to_user!()))
+		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE id = $2 AND preset_visible_to_user(model_presets, $1)"))
 			.bind(user_id)
 			.bind(id)
 			.fetch_optional(pool)
@@ -224,9 +209,7 @@ impl Preset {
 		sqlx::query_as::<_, Self>(concat!(
 			"SELECT ",
 			preset_columns!(),
-			" FROM model_presets WHERE id = $2 AND ((",
-			visible_to_user!(),
-			") OR ($3 AND deleted_at IS NULL AND scope <> 'personal'))"
+			" FROM model_presets WHERE id = $2 AND (preset_visible_to_user(model_presets, $1) OR ($3 AND deleted_at IS NULL AND scope <> 'personal'))"
 		))
 		.bind(actor.user_id)
 		.bind(id)

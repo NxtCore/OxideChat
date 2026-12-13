@@ -106,9 +106,13 @@ impl Notice {
 		} else {
 			(
 				"notice",
-				sqlx::query!("UPDATE notices SET muted=$2 WHERE id=$1 AND resolved_at IS NULL", id, muted)
-					.execute(&mut *tx)
-					.await?,
+				sqlx::query!(
+					"UPDATE notices SET muted=$2 WHERE id=$1 AND source='provider_status' AND resolved_at IS NULL",
+					id,
+					muted
+				)
+				.execute(&mut *tx)
+				.await?,
 			)
 		};
 		if result.rows_affected() == 0 {

@@ -55,9 +55,13 @@ test.describe('guardrails', () => {
 			expect(created.flow.nodes[0].context_messages).toBe(5);
 			await expect(page.getByTestId('guard-targets')).toBeVisible();
 
-			await page.getByTestId('guard-target-model').getByRole('button').first().click();
-			await page.getByPlaceholder(t('chat.model_selector.search_models')).last().fill(seed.model.displayName);
-			await page.getByText(seed.model.displayName, {exact: true}).last().click();
+			await page.getByTestId('guard-targets-add').click();
+			await page.getByTestId('guard-targets-filter-model').click();
+			await expect(page.getByTestId('guard-targets-filter-provider')).toHaveCount(0);
+			await expect(page.getByTestId('guard-targets-provider')).toBeVisible();
+			await page.getByTestId('guard-targets-search').fill(seed.model.displayName);
+			await page.getByTestId(`guard-targets-option-model:${seed.model.id}`).click();
+			await page.keyboard.press('Escape');
 			await expect(page.getByTestId('guard-targets')).toContainText(seed.model.displayName);
 			await saveSettings(page);
 			const forModel = await api.get(`/api/v1/admin/guard/rules/${ruleId}/assignments`);
@@ -240,10 +244,12 @@ test.describe('guardrails', () => {
 			const routed = await chatCompletion(request, key.token, {model: seed.model.publicId, max_tokens: 20, messages: [{role: 'user', content: 'Gateway BLOCKME'}]});
 			expect(routed.status(), await routed.text()).toBe(200);
 			expect(routed.headers()['x-oxide-guard']).toBe('rerouted');
-			const log = await waitForLog(api, key.id, routed.headers()['x-request-id']);
-			expect(log.model_id).toBe(safe.id);
-			expect(log.routed_from_model_id).toBe(seed.model.id);
-			expect(log.public_model_id).toBe(seed.model.publicId);
+			const requestId = routed.headers()['x-request-id'];
+			await expect.poll(() => waitForLog(api, key.id, requestId), {timeout: 15_000}).toMatchObject({
+				model_id: safe.id,
+				routed_from_model_id: seed.model.id,
+				public_model_id: seed.model.publicId,
+			});
 
 			const plain = await chatCompletion(request, key.token, {model: seed.model.publicId, max_tokens: 20, messages: [{role: 'user', content: 'Nothing to see'}]});
 			expect(plain.status()).toBe(200);

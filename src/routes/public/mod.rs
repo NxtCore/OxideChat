@@ -1,4 +1,5 @@
 pub mod anthropic;
+pub mod assignments;
 pub mod auth;
 pub mod base;
 pub mod arena;
@@ -32,6 +33,7 @@ use std::sync::Arc;
 
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
+		.route("/api/v1/assignments/options", get(assignments::options))
 		.route("/api/v1/health", get(base::health))
 		.route("/api/v1/base", get(base::get_base))
 		.route("/api/v1/users/@me", get(users::get_me))

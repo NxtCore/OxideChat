@@ -254,8 +254,7 @@
 							<SettingsAssignmentPicker
 								v-if="assignmentData"
 								:model-value="assignmentTargets"
-								:options="assignmentOptions"
-								:kinds="assignmentData.kinds"
+								context="budgets"
 								:disabled="!canEdit"
 								:description="store.getTranslation(`settings.budgets.assign.description_${selected.kind}`)"
 								:describe="describeAssignment"
@@ -392,12 +391,6 @@ import {useMainStore} from '@/stores';
 import {useBudgetStore} from '@/stores/budgetStore';
 import type {Budget, BudgetPayload, BudgetResetEvent, BudgetResetPayload, EffectiveBudget, UserBudgetOverview} from '~/types/budgets';
 import type {AssignmentOption} from '~/types/assignments';
-import type {TeamList} from '~/types/chat';
-
-interface UserEntry {
-	id: string;
-	label: string;
-}
 
 const store = useMainStore();
 const route = useRoute();
@@ -406,8 +399,6 @@ const budgetStore = useBudgetStore();
 const loading = ref(false);
 const activeTab = ref('users');
 const selected = ref<Budget | null>(null);
-const teams = ref<TeamList[]>([]);
-const users = ref<UserEntry[]>([]);
 const expandedUsers = ref(new Set<string>());
 
 const {data: assignmentData, targets: assignmentTargets, load: loadAssignments, stage: stageAssignments, reset: resetAssignments, part: assignmentsPart} = useAssignments({saved: loadOperationalData});
@@ -444,11 +435,6 @@ const settingsForm = useSettingsForm({
 	save: saveBudget,
 });
 settingsForm.register(assignmentsPart);
-
-const assignmentOptions = computed<AssignmentOption[]>(() => [
-	...users.value.map(user => ({kind: 'user' as const, id: user.id, label: user.label})),
-	...teams.value.map(team => ({kind: 'team' as const, id: team.id, label: team.name})),
-]);
 
 const filteredUserOverview = computed(() => {
 	const q = userOverviewSearch.value.trim().toLowerCase();
@@ -597,15 +583,6 @@ function assignmentsPath(budgetId: string) {
 	return `/api/v1/admin/budgets/${budgetId}/assignments`;
 }
 
-async function loadTeamsAndUsers() {
-	const [teamsRes, usersRes] = await Promise.all([
-		adminTeams({size: 200}),
-		adminUsers({size: 100}),
-	]);
-	teams.value = teamsRes?.items ?? [];
-	users.value = (usersRes?.items ?? []).map(u => ({id: u.id, label: u.username || u.email}));
-}
-
 async function loadOperationalData() {
 	await Promise.all([
 		budgetStore.fetchUserOverview(),
@@ -617,7 +594,7 @@ async function loadOperationalData() {
 onMounted(async () => {
 	loading.value = true;
 	try {
-		await Promise.all([budgetStore.fetchBudgets(), loadTeamsAndUsers(), loadOperationalData()]);
+		await Promise.all([budgetStore.fetchBudgets(), loadOperationalData()]);
 		const wanted = budgetStore.budgets.find(budget => budget.id === route.query.budget);
 		if (wanted) activeTab.value = 'budgets';
 		if (wanted ?? budgetStore.budgets[0]) await loadBudget(wanted ?? budgetStore.budgets[0]);

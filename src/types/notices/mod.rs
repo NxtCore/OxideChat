@@ -1,3 +1,5 @@
+mod assignments;
+mod manual;
 mod patch;
 mod repository;
 mod requests;

@@ -1,5 +1,13 @@
 //! The shared shape for assigning something (a budget, a model, a preset) to users, teams, roles or keys, and for
-//! guard rules also to models and presets.
+//! guard rules and notices also to models and presets. Notices can target providers too.
+
+mod repository;
+mod requests;
+mod responses;
+mod rows;
+
+pub use requests::*;
+pub use responses::*;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -87,10 +95,24 @@ pub enum AssignmentKind {
 	Model,
 	/// A preset: the thing applies to requests made through it.
 	Preset,
+	Provider,
 	Everyone,
 }
 
 impl AssignmentKind {
+	pub(crate) fn as_str(self) -> &'static str {
+		match self {
+			Self::User => "user",
+			Self::Team => "team",
+			Self::Role => "role",
+			Self::Key => "key",
+			Self::Model => "model",
+			Self::Preset => "preset",
+			Self::Provider => "provider",
+			Self::Everyone => "everyone",
+		}
+	}
+
 	/// Parses the kind a query returned; unknown values are treated as a user.
 	#[must_use]
 	pub fn from_stored(value: &str) -> Self {
@@ -100,6 +122,7 @@ impl AssignmentKind {
 			"key" => Self::Key,
 			"model" => Self::Model,
 			"preset" => Self::Preset,
+			"provider" => Self::Provider,
 			"everyone" => Self::Everyone,
 			_ => Self::User,
 		}

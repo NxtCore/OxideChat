@@ -240,7 +240,7 @@ fn share_kind(kind: AssignmentKind) -> Option<&'static str> {
 		AssignmentKind::Team => Some("team"),
 		AssignmentKind::Role => Some("role"),
 		AssignmentKind::User => Some("user"),
-		AssignmentKind::Key | AssignmentKind::Model | AssignmentKind::Preset | AssignmentKind::Everyone => None,
+		AssignmentKind::Key | AssignmentKind::Model | AssignmentKind::Preset | AssignmentKind::Provider | AssignmentKind::Everyone => None,
 	}
 }
 

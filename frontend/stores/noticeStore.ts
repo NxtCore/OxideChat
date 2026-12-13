@@ -5,7 +5,7 @@ import type {Notice} from '~/types/notices';
 
 type DismissibleNotice = Pick<Notice, 'id' | 'level'> & {updated_at?: string};
 
-const FRESH_MS = 5 * 60 * 1000;
+const FRESH_MS = 55_000;
 
 export const useNoticeStore = defineStore('notices', {
 	state: () => ({

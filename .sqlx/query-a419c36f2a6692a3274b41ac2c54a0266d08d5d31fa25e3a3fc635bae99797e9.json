@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tSELECT n.everyone, c.kind AS \"kind?\", c.id AS \"id?\", c.label AS \"label?\"\n\t\t\tFROM notices n\n\t\t\tLEFT JOIN notice_assignments a ON a.notice_id=n.id\n\t\t\tLEFT JOIN assignment_candidates c ON c.id=COALESCE(a.user_id,a.team_id,a.model_id,a.preset_id,a.provider_id)\n\t\t\t\tAND c.kind=CASE WHEN a.user_id IS NOT NULL THEN 'user' WHEN a.team_id IS NOT NULL THEN 'team'\n\t\t\t\t    WHEN a.model_id IS NOT NULL THEN 'model' WHEN a.provider_id IS NOT NULL THEN 'provider' ELSE 'preset' END\n\t\t\tWHERE n.id=$1 AND n.source='manual' ORDER BY c.kind,c.label,c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "everyone",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "notices",
+            "name": "everyone"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_candidates",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "assignment_candidates",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "label?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_candidates",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "a419c36f2a6692a3274b41ac2c54a0266d08d5d31fa25e3a3fc635bae99797e9"
+}
