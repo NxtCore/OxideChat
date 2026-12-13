@@ -158,6 +158,41 @@ mod lifecycle {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn overlapping_url_edits_retire_incidents_from_the_intervening_page(pool: PgPool) -> Result<()> {
+		let provider: Uuid = sqlx::query_scalar("INSERT INTO providers(kind,name,base_url) VALUES ('OPENAI','Demo','https://example.org') RETURNING id")
+			.fetch_one(&pool)
+			.await?;
+		let mut tx = pool.begin().await?;
+		sqlx::query("UPDATE providers SET base_url='https://api.openai.com' WHERE id=$1")
+			.bind(provider)
+			.execute(&mut *tx)
+			.await?;
+		sqlx::query("INSERT INTO notices(source,provider_id,external_id,level,title) VALUES ('provider_status',$1,'component','warning','Degraded')")
+			.bind(provider)
+			.execute(&mut *tx)
+			.await?;
+
+		let patch = Provider::patch_system(&pool, &provider, None, None, Some("https://example.org/v1"), None, None, None, None, None, None);
+		let commit_when_blocked = async {
+			while !sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))")
+				.fetch_one(&mut *tx)
+				.await?
+			{
+				tokio::task::yield_now().await;
+			}
+			tx.commit().await
+		};
+		let (updated, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::try_join!(patch, commit_when_blocked) }).await??;
+		assert_eq!(updated.ok_or("missing provider")?.base_url, "https://example.org/v1");
+		let resolved: bool = sqlx::query_scalar("SELECT resolved_at IS NOT NULL FROM notices WHERE provider_id=$1")
+			.bind(provider)
+			.fetch_one(&pool)
+			.await?;
+		assert!(resolved);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn stale_snapshots_and_provider_mutes_leave_manual_notices_alone(pool: PgPool) -> Result<()> {
 		let (user, provider) = setup(&pool).await?;
 		sqlx::query("INSERT INTO notices(source,level,title,provider_id) VALUES ('manual','info','Welcome',$1),('manual','info','Everyone',NULL)")

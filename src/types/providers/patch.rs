@@ -70,17 +70,23 @@ impl Provider {
 		paths: Option<&super::ProviderPaths>,
 		chat_protocol: Option<Option<super::Protocol>>,
 	) -> Result<Option<Self>, sqlx::Error> {
-		let Some(existing) = Self::find_for_admin(pool, id).await? else {
+		let mut tx = pool.begin().await?;
+		let existing = sqlx::query!(
+			"SELECT base_url, api_key, extra_headers FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE",
+			id
+		)
+		.fetch_optional(&mut *tx)
+		.await?;
+		let Some(existing) = existing else {
 			return Ok(None);
 		};
 
 		let api_key = api_key.unwrap_or(existing.api_key.as_deref());
 		let protected_headers = extra_headers
-			.map(|headers| encrypt_object_values(headers, Some(&existing.extra_headers.0)))
+			.map(|headers| encrypt_object_values(headers, existing.extra_headers.as_ref()))
 			.transpose()
 			.map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
 
-		let mut tx = pool.begin().await?;
 		let updated = sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE providers

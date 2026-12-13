@@ -47,9 +47,6 @@ fn component_status<'a>(components: &'a [Component], page: &StatusPage) -> Optio
 		let matches = page.matches(&group.name);
 		for component in std::iter::once(group).chain(&group.components) {
 			let level = component.status.as_deref().map(component_level);
-			if level.is_none() && component.components.is_empty() {
-				continue;
-			}
 			all = all.max(level);
 			if matches || page.matches(&component.name) {
 				wanted.insert(component.id.as_str());

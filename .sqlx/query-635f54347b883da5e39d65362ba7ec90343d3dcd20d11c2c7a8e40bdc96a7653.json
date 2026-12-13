@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT base_url, api_key, extra_headers FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "base_url",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "providers",
+            "name": "base_url"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "api_key",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "providers",
+            "name": "api_key"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "extra_headers",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "providers",
+            "name": "extra_headers"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "635f54347b883da5e39d65362ba7ec90343d3dcd20d11c2c7a8e40bdc96a7653"
+}
