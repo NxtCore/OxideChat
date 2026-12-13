@@ -8,6 +8,7 @@ pub mod guard;
 pub mod i18n;
 pub mod mcp;
 pub mod models;
+pub mod notices;
 pub mod oauth_providers;
 pub mod presets;
 pub mod provider_billing;
@@ -99,6 +100,10 @@ pub fn router() -> Router<Arc<JobState>> {
 			"/api/v1/admin/budgets/{id}/assignments",
 			get(budgets::get_budget_assignments).put(budgets::replace_budget_assignments),
 		)
+		.route("/api/v1/admin/notices", get(notices::list))
+		.route("/api/v1/admin/notices/providers", get(notices::providers))
+		.route("/api/v1/admin/notices/{id}/mute", put(notices::mute))
+		.route("/api/v1/admin/notices/providers/{id}/mute", put(notices::mute_provider))
 		// Admin Guardrails
 		.route("/api/v1/admin/guard/rules", get(guard::list_rules).post(guard::create_rule))
 		.route("/api/v1/admin/guard/rules/{id}", get(guard::get_rule).put(guard::update_rule).delete(guard::delete_rule))

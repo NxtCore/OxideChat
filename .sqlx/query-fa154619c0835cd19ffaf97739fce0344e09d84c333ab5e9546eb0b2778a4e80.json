@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE providers SET status_impact='unavailable' WHERE id=ANY($1) AND is_enabled AND status_checked_at IS NULL AND status_impact IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa154619c0835cd19ffaf97739fce0344e09d84c333ab5e9546eb0b2778a4e80"
+}

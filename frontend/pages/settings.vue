@@ -53,8 +53,8 @@
 </template>
 
 <script setup lang="ts">
-import {ADMIN_ANALYTICS_VIEW, ADMIN_BUDGETS_VIEW, ADMIN_CONFIG_VIEW, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW, ADMIN_I18N_VIEW, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, ADMIN_ROLES_VIEW, ADMIN_SCIM_EDIT, ADMIN_TEAMS_VIEW, ADMIN_TOOLS_VIEW, ADMIN_USERS_VIEW, SETTINGS_APPEARANCE_EDIT, SETTINGS_KNOWLEDGE_EDIT, SETTINGS_PRESETS_EDIT, SETTINGS_SESSIONS_VIEW} from '~/types/generated/permissions';
-import {Activity, User, Cpu, Bot, Package, Palette, Users, Network, CreditCard, BarChart3, SlidersHorizontal, Languages, MonitorSmartphone, Shield, Wand2, Swords, BookOpen, ShieldAlert, RefreshCw} from 'lucide-vue-next';
+import {ADMIN_ANALYTICS_VIEW, ADMIN_BUDGETS_VIEW, ADMIN_CONFIG_VIEW, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW, ADMIN_I18N_VIEW, ADMIN_NOTICES_VIEW, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, ADMIN_ROLES_VIEW, ADMIN_SCIM_EDIT, ADMIN_TEAMS_VIEW, ADMIN_TOOLS_VIEW, ADMIN_USERS_VIEW, SETTINGS_APPEARANCE_EDIT, SETTINGS_KNOWLEDGE_EDIT, SETTINGS_PRESETS_EDIT, SETTINGS_SESSIONS_VIEW} from '~/types/generated/permissions';
+import {Bell, Activity, User, Cpu, Bot, Package, Palette, Users, Network, CreditCard, BarChart3, SlidersHorizontal, Languages, MonitorSmartphone, Shield, Wand2, Swords, BookOpen, ShieldAlert, RefreshCw} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 
 definePageMeta({
@@ -86,6 +86,7 @@ const groups = [
 			{id: 'providers', label: 'settings.tabs.providers', icon: Cpu, permission: ADMIN_PROVIDERS_VIEW},
 			{id: 'models', label: 'settings.tabs.models', icon: Bot, permission: ADMIN_PROVIDERS_VIEW},
 			{id: 'tools', label: 'settings.tabs.tools', icon: Package, permission: [ADMIN_TOOLS_VIEW, ADMIN_RAG_VIEW, ADMIN_RAG_EDIT]},
+			{id: 'notices', label: 'settings.tabs.notices', icon: Bell, permission: ADMIN_NOTICES_VIEW},
 			{id: 'guardrails', label: 'settings.tabs.guardrails', icon: ShieldAlert, permission: [ADMIN_GUARD_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_EVENTS_VIEW]},
 		],
 	},

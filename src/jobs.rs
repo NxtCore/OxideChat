@@ -23,6 +23,7 @@ const REQUEST_LOG_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 const ATTACHMENT_CLEANUP_INTERVAL_SECS: u64 = 3600; // 1 hour
 const GUARD_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 const GATEWAY_PIN_PRUNE_INTERVAL_SECS: u64 = 3600;
+const PROVIDER_STATUS_INTERVAL_SECS: u64 = 120; // 2 minutes
 /// The ECB publishes reference rates once per banking day.
 const EXCHANGE_RATE_INTERVAL_SECS: u64 = 21600; // 6 hours
 /// How often to reap idle MCP clients and health-check system servers.
@@ -48,6 +49,7 @@ pub async fn start_job_scheduler(state: Arc<super::JobState>) {
 		tokio::spawn(attachment_cleanup_job(Arc::clone(&state))),
 		tokio::spawn(guard_prune_job(Arc::clone(&state))),
 		tokio::spawn(gateway_pin_prune_job(Arc::clone(&state))),
+		tokio::spawn(provider_status_job(Arc::clone(&state))),
 	];
 
 	for handle in handles {
@@ -200,6 +202,16 @@ async fn gateway_pin_prune_job(state: Arc<super::JobState>) {
 			tracing::error!(%error, "gateway pin prune failed");
 		}
 		tokio::time::sleep(Duration::from_secs(GATEWAY_PIN_PRUNE_INTERVAL_SECS)).await;
+	}
+}
+
+/// Reads the status pages of the enabled system providers every two minutes.
+async fn provider_status_job(state: Arc<super::JobState>) {
+	loop {
+		if let Err(error) = crate::types::provider_status::ProviderStatus::refresh(&state.db).await {
+			tracing::error!(%error, "provider status refresh failed");
+		}
+		tokio::time::sleep(Duration::from_secs(PROVIDER_STATUS_INTERVAL_SECS)).await;
 	}
 }
 

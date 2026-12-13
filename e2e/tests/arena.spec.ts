@@ -52,6 +52,9 @@ test.describe('arenas', () => {
 			await expect(page.getByText(t('presets.editor.saved')).first()).toBeVisible();
 			expect((await api.get(`/api/v1/presets/${arena.id}`)).arena).toEqual({stream_responses: false, show_reasoning: false});
 
+			await page.route('**/api/v1/notices', route => route.fulfill({json: [
+				{id: 'warning', level: 'warning', title: 'Service disruption', provider_id: null, dismissible: true},
+			]}));
 			await page.goto('/');
 			await pickArena(page, key);
 			await expect(page.getByTestId('model-selector-arena')).toBeVisible();
@@ -65,11 +68,14 @@ test.describe('arenas', () => {
 			await expect(round.getByTestId('arena-pick-1')).toBeEnabled({timeout: 60_000});
 			await expect(round.getByTestId('arena-candidate-model')).toHaveCount(0);
 			await expect(page.getByTestId('arena-pick-to-continue')).toBeVisible();
+			await expect(page.getByTestId('composer-notices-toggle')).toBeVisible();
+			await expect(page.getByTestId('composer-notice')).toHaveCount(0);
 			await expect(page.getByTestId('composer-send')).toBeDisabled();
 
 			await round.getByTestId('arena-pick-1').click();
 			await expect(page.getByTestId('arena-round')).toHaveCount(0);
 			await expect(page.getByTestId('arena-pick-to-continue')).toHaveCount(0);
+			await expect(page.getByTestId('composer-notice')).toHaveText('Service disruption');
 
 			const chatId = page.url().split('/').pop()!;
 			const chat = await api.get(`/api/v1/chats/${chatId}`);

@@ -29,6 +29,8 @@ pub mod oauth;
 pub mod presets;
 pub mod arena;
 pub mod provider_routing;
+pub mod notices;
+pub mod provider_status;
 pub mod providers;
 pub mod rag;
 pub mod request_logs;

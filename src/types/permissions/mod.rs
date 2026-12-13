@@ -37,6 +37,8 @@ permissions! {
 	ADMIN_ROLES_EDIT = "admin.roles.edit",
 	ADMIN_RAG_VIEW = "admin.rag.view",
 	ADMIN_RAG_EDIT = "admin.rag.edit",
+	ADMIN_NOTICES_VIEW = "admin.notices.view",
+	ADMIN_NOTICES_EDIT = "admin.notices.edit",
 	ADMIN_GUARD_VIEW = "admin.guard.view",
 	ADMIN_GUARD_EDIT = "admin.guard.edit",
 	ADMIN_GUARD_TEST = "admin.guard.test",
