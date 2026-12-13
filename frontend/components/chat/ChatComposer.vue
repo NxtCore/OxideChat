@@ -1,7 +1,6 @@
 <template>
 	<div class="p-0">
 		<div class="mx-auto max-w-4xl">
-			<ComposerNotices :local="localNotices" />
 			<div
 				data-testid="chat-composer"
 				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]"
@@ -11,6 +10,7 @@
 				@dragleave="handleDragLeave"
 				@drop.prevent="handleDrop"
 			>
+				<ComposerNotices :local="localNotices" />
 				<div v-if="attachedImages.length > 0 || attachedFiles.length > 0 || uploadingFiles.length > 0" class="flex flex-wrap items-center gap-2 px-4 pt-3">
 					<div v-for="(img, idx) in attachedImages" :key="img.id" data-testid="attached-image" class="group relative h-14 w-14 overflow-hidden rounded-lg border border-border">
 						<img :src="img.previewUrl" class="h-full w-full object-cover" alt="Attached image" />

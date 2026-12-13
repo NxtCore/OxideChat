@@ -1,18 +1,18 @@
 <template>
-	<div v-if="visible.length" class="mb-2 space-y-1.5">
+	<div v-if="visible.length" class="max-h-[min(30dvh,16rem)] overflow-y-auto rounded-t-[inherit]">
 		<div
 			v-for="(notice, index) in shown"
 			:key="notice.id"
 			:data-testid="notice.testid ?? 'composer-notice'"
 			:data-level="notice.level"
 			role="status"
-			class="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs"
+			class="flex items-center gap-2 border-b py-2 pr-3 pl-4 text-xs"
 			:class="LEVEL_CLASS[notice.level]"
 		>
 			<component :is="LEVEL_ICON[notice.level]" class="h-3.5 w-3.5 shrink-0" />
 			<div v-if="notice.source === 'manual'" class="min-w-0 flex-1 wrap-anywhere">
 				<p class="font-medium">{{ notice.title }}</p>
-				<div v-if="notice.body" class="prose prose-sm dark:prose-invert mt-1 max-h-28 max-w-none overflow-y-auto text-xs text-inherit" v-html="renderComplete(notice.body)" />
+				<div v-if="notice.body" class="prose prose-sm dark:prose-invert mt-1 max-w-none text-xs text-inherit" v-html="renderComplete(notice.body)" />
 			</div>
 			<span v-else class="min-w-0 flex-1 truncate" :title="notice.body ? `${notice.title}: ${notice.body}` : notice.title">
 				{{ notice.title }}<template v-if="notice.body">: {{ notice.body }}</template>
@@ -24,7 +24,7 @@
 			<button v-if="index === 0 && visible.length > 1" data-testid="composer-notices-toggle" class="shrink-0 rounded px-1 font-medium hover:bg-accent" @click="expanded = !expanded">
 				{{ expanded ? store.getTranslation('notices.less') : store.getTranslation('notices.more', {count: visible.length - 1}) }}
 			</button>
-			<button v-if="notice.dismissible && notice.level !== 'critical'" class="rounded p-0.5 hover:bg-accent" :aria-label="store.getTranslation('notices.dismiss')" @click="dismiss(notice)">
+			<button v-if="notice.dismissible && notice.level !== 'critical'" class="flex size-6 shrink-0 items-center justify-center rounded hover:bg-accent" :aria-label="store.getTranslation('notices.dismiss')" @click="dismiss(notice)">
 				<X class="h-3.5 w-3.5" />
 			</button>
 		</div>

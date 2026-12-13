@@ -28,17 +28,24 @@ test.describe('composer notices', () => {
 		await page.goto('/');
 		await selectModel();
 
-		const shown = page.getByTestId('composer-notice');
+		const composer = page.getByTestId('chat-composer');
+		const shown = composer.getByTestId('composer-notice');
 		await expect(shown).toHaveCount(1);
 		await expect(shown).toHaveAttribute('data-level', 'critical');
 		await page.getByTestId('composer-notices-toggle').click();
 		await expect(shown).toHaveCount(2);
 		await expect(shown.nth(1)).toContainText('Elevated error rates');
+		await composer.getByTestId('composer-file-input').setInputFiles({name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Meeting notes')});
+		const attachment = composer.getByTestId('attached-file');
+		await expect(attachment).toBeVisible();
+		const lastNotice = await shown.last().boundingBox();
+		expect(lastNotice!.y + lastNotice!.height).toBeLessThanOrEqual((await attachment.boundingBox())!.y);
 		await expect(shown.nth(1).getByRole('link', {name: t('notices.details')})).toHaveAttribute('href', 'https://status.example.com/incidents/1');
 		await expect(page.getByText('Other provider is down')).toHaveCount(0);
 
 		await shown.nth(1).getByRole('button', {name: t('notices.dismiss')}).click();
 		await expect(shown).toHaveCount(1);
+		await expect(attachment).toHaveText('notes.txt');
 		await page.reload();
 		await selectModel();
 		await expect(page.getByTestId('composer-notices-toggle')).toHaveCount(0);
