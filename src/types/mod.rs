@@ -45,6 +45,7 @@ pub mod i18n;
 pub mod images;
 pub mod models;
 pub mod models_configs;
+pub mod notices;
 pub mod oauth;
 pub mod page;
 pub mod permissions;

@@ -13,6 +13,7 @@ pub mod oauth;
 pub mod openai;
 pub mod preferences;
 pub mod presets;
+pub mod notices;
 pub mod providers;
 pub mod scim;
 pub mod streaming;
@@ -96,7 +97,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/presets/{id}/assignments", get(presets::get_preset_assignments).put(presets::replace_preset_assignments))
 		// Providers
 		.route("/api/v1/providers", get(providers::list_providers))
-		.route("/api/v1/providers/status", get(providers::list_provider_statuses))
+		.route("/api/v1/notices", get(notices::list_notices))
 		// Tools
 		.route("/api/v1/tools", get(tools::list_tools))
 		// User MCP Servers

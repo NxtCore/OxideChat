@@ -1,26 +1,7 @@
 <template>
 	<div class="p-0">
 		<div class="mx-auto max-w-4xl">
-			<ProviderStatusNotice />
-			<div
-				v-if="modelStore.presetFallbackNotice"
-				data-testid="preset-fallback-notice"
-				class="mb-2 flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
-			>
-				<Info class="h-3.5 w-3.5 shrink-0" />
-				<span class="flex-1">{{ store.getTranslation(modelStore.presetFallbackNotice.key, {model: modelStore.presetFallbackNotice.model}) }}</span>
-				<button class="rounded p-0.5 hover:bg-accent" :aria-label="store.getTranslation('presets.dismiss')" @click="modelStore.presetFallbackNotice = null">
-					<X class="h-3.5 w-3.5" />
-				</button>
-			</div>
-			<div
-				v-if="arenaPending"
-				data-testid="arena-pick-to-continue"
-				class="mb-2 flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground"
-			>
-				<Swords class="h-3.5 w-3.5 shrink-0" />
-				<span class="flex-1">{{ store.getTranslation('chat.arena.pick_to_continue') }}</span>
-			</div>
+			<ComposerNotices :local="localNotices" />
 			<div
 				data-testid="chat-composer"
 				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]"
@@ -139,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowUp, Loader2, X, Info, Swords, Paperclip, FileText, Square} from 'lucide-vue-next';
+import {ArrowUp, Loader2, X, Paperclip, FileText, Square} from 'lucide-vue-next';
 import {ATTACHMENT_ACCEPT, FILE_MAX_BYTES, fileErrorMessage, postFile} from '~/composables/api/files';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
@@ -148,7 +129,7 @@ import {useMainStore} from '~/stores';
 import ModelSelector from './ModelSelector.vue';
 import PresetLevelSelector from './PresetLevelSelector.vue';
 import ContextLimitIndicator from './ContextLimitIndicator.vue';
-import ProviderStatusNotice from './ProviderStatusNotice.vue';
+import ComposerNotices, {type ComposerNotice} from './ComposerNotices.vue';
 import ToolSelector from './ToolSelector.vue';
 import ChatSettingsMenu from './ChatSettingsMenu.vue';
 import McpManagerDialog from '../mcp/McpManagerDialog.vue';
@@ -219,6 +200,37 @@ const placeholder = computed(() => {
 
 const arenaSelected = computed(() => isArena(modelStore.selectedModel?.preset));
 const arenaPending = computed(() => !!chatStore.arenaRound && !chatStore.arenaRound.decided && !chatStore.isStreaming);
+
+const localNotices = computed<ComposerNotice[]>(() => {
+	const notices: ComposerNotice[] = [];
+	const fallback = modelStore.presetFallbackNotice;
+	if (fallback) {
+		notices.push({
+			id: 'preset-fallback',
+			testid: 'preset-fallback-notice',
+			level: 'info',
+			title: store.getTranslation(fallback.key, {model: fallback.model}),
+			body: null,
+			link: null,
+			dismissible: true,
+			provider_id: null,
+			onDismiss: () => (modelStore.presetFallbackNotice = null),
+		});
+	}
+	if (arenaPending.value) {
+		notices.push({
+			id: 'arena-pick',
+			testid: 'arena-pick-to-continue',
+			level: 'info',
+			title: store.getTranslation('chat.arena.pick_to_continue'),
+			body: null,
+			link: null,
+			dismissible: false,
+			provider_id: null,
+		});
+	}
+	return notices;
+});
 
 const canSend = computed(() => {
 	const hasContent = message.value.trim().length > 0 || attachedImages.value.length > 0 || attachedFiles.value.length > 0;

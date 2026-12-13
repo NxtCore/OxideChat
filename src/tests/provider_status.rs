@@ -93,3 +93,60 @@ mod statuspage {
 		assert!(parse(r#"{"page":{}}"#, &PAGE, Utc::now()).is_none());
 	}
 }
+
+#[cfg(test)]
+mod notices {
+	use crate::types::models::ProviderTab;
+	use crate::types::notices::NoticeLevel;
+	use crate::types::provider_status::{ProviderStatus, StatusIncident, StatusLevel};
+	use chrono::Utc;
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	fn status(level: StatusLevel, incidents: Vec<StatusIncident>) -> ProviderStatus {
+		ProviderStatus {
+			level,
+			incidents,
+			page_url: "https://status.example.com".to_owned(),
+			fetched_at: Utc::now(),
+		}
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn trouble_becomes_a_translated_notice_for_the_provider(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let provider = ProviderTab {
+			id: Uuid::new_v4(),
+			name: "OpenAI".to_owned(),
+		};
+		assert!(status(StatusLevel::Operational, Vec::new()).notice(&provider).is_none());
+
+		let incidents = vec![
+			StatusIncident {
+				name: "Elevated errors".to_owned(),
+				level: StatusLevel::PartialOutage,
+				url: None,
+			},
+			StatusIncident {
+				name: "Slow embeddings".to_owned(),
+				level: StatusLevel::Degraded,
+				url: Some("https://stspg.io/b".to_owned()),
+			},
+		];
+		let notice = status(StatusLevel::MajorOutage, incidents).notice(&provider).unwrap_or_else(|| panic!("no notice"));
+		assert_eq!(notice.level, NoticeLevel::Critical);
+		assert!(notice.title.contains("OpenAI") && !notice.title.starts_with("notices."), "{}", notice.title);
+		assert_eq!(notice.body.as_deref(), Some("Elevated errors · Slow embeddings"));
+		assert_eq!(notice.link.as_deref(), Some("https://stspg.io/b"));
+		assert_eq!(notice.provider_id, Some(provider.id));
+		assert!(notice.dismissible);
+
+		let maintenance = status(StatusLevel::Maintenance, Vec::new()).notice(&provider).unwrap_or_else(|| panic!("no notice"));
+		assert_eq!(
+			(maintenance.level, maintenance.body, maintenance.link.as_deref()),
+			(NoticeLevel::Info, None, Some("https://status.example.com"))
+		);
+		Ok(())
+	}
+}

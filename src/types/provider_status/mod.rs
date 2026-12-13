@@ -4,10 +4,12 @@
 
 pub mod sources;
 
+use crate::i18n::I18n;
+use crate::types::models::ProviderTab;
+use crate::types::notices::{Notice, NoticeLevel};
 use crate::types::providers::Provider;
 use arc_swap::ArcSwap;
 use chrono::{DateTime, Duration, Utc};
-use serde::Serialize;
 use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -17,9 +19,7 @@ use uuid::Uuid;
 const STALE_AFTER_MINUTES: i64 = 15;
 
 /// How a status page rates the service, from best to worst.
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StatusLevel {
 	Operational,
 	Maintenance,
@@ -29,8 +29,7 @@ pub enum StatusLevel {
 }
 
 /// An open incident or a maintenance in progress, as the provider names it.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusIncident {
 	pub name: String,
 	pub level: StatusLevel,
@@ -38,20 +37,12 @@ pub struct StatusIncident {
 }
 
 /// What a provider's status page reports right now.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderStatus {
 	pub level: StatusLevel,
 	pub incidents: Vec<StatusIncident>,
 	pub page_url: String,
 	pub fetched_at: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct ProviderStatusResponse {
-	pub provider_id: Uuid,
-	pub status: ProviderStatus,
 }
 
 static STATUSES: LazyLock<ArcSwap<HashMap<Uuid, ProviderStatus>>> = LazyLock::new(|| ArcSwap::from_pointee(HashMap::new()));
@@ -89,18 +80,38 @@ impl ProviderStatus {
 		Ok(())
 	}
 
-	/// The stored statuses of `provider_ids` that have one.
+	/// A notice for every provider in `providers` whose status page reports trouble.
 	#[must_use]
-	pub fn for_providers(provider_ids: impl IntoIterator<Item = Uuid>) -> Vec<ProviderStatusResponse> {
+	pub fn notices(providers: &[ProviderTab]) -> Vec<Notice> {
 		let statuses = STATUSES.load();
-		provider_ids
-			.into_iter()
-			.filter_map(|provider_id| {
-				statuses.get(&provider_id).map(|status| ProviderStatusResponse {
-					provider_id,
-					status: status.clone(),
-				})
-			})
-			.collect()
+		providers.iter().filter_map(|provider| statuses.get(&provider.id)?.notice(provider)).collect()
+	}
+
+	/// The notice for `provider`, or `None` while its page reports no trouble.
+	#[must_use]
+	pub fn notice(&self, provider: &ProviderTab) -> Option<Notice> {
+		let (level, key) = match self.level {
+			StatusLevel::Operational => return None,
+			StatusLevel::Maintenance => (NoticeLevel::Info, "maintenance"),
+			StatusLevel::Degraded => (NoticeLevel::Warning, "degraded"),
+			StatusLevel::PartialOutage => (NoticeLevel::Warning, "partial_outage"),
+			StatusLevel::MajorOutage => (NoticeLevel::Critical, "major_outage"),
+		};
+		let args = HashMap::from([("provider".to_owned(), provider.name.clone())]);
+		let names: Vec<&str> = self.incidents.iter().map(|incident| incident.name.as_str()).collect();
+		Some(Notice {
+			id: format!("provider_status:{}", provider.id),
+			level,
+			title: I18n::get().translate(&format!("notices.provider_status.{key}"), &Some(args)),
+			body: (!names.is_empty()).then(|| names.join(" · ")),
+			link: Some(
+				self.incidents
+					.iter()
+					.find_map(|incident| incident.url.clone())
+					.unwrap_or_else(|| self.page_url.clone()),
+			),
+			dismissible: true,
+			provider_id: Some(provider.id),
+		})
 	}
 }

@@ -3,6 +3,3 @@ export type {ProviderBillingMetricKind} from './generated/ProviderBillingMetricK
 export type {ProviderBillingMetric} from './generated/ProviderBillingMetric';
 export type {ProviderBillingOverview} from './generated/ProviderBillingOverview';
 export type {UpdateProviderBillingPayload} from './generated/UpdateProviderBillingPayload';
-export type {ProviderStatusResponse} from './generated/ProviderStatusResponse';
-export type {ProviderStatus} from './generated/ProviderStatus';
-export type {StatusLevel} from './generated/StatusLevel';
