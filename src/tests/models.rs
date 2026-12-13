@@ -791,12 +791,11 @@ mod catalog_pricing {
 		assert_eq!(overrides.len(), 1);
 		assert_eq!((overrides[0].0.as_str(), overrides[0].1.as_str()), (priced.provider_name.as_str(), "gpt-5"));
 		sqlx::query("UPDATE models SET is_enabled = false WHERE id = $1").bind(priced.model_id).execute(&pool).await?;
-		ModelPricing::reload_engine(&pool).await?;
+		ModelPricing::push_to_engine(&pool, &priced.model_id).await?;
 		assert_eq!(catalog().pricing_override(&priced_provider, "gpt-5").await, None);
+		assert!(catalog().pricing_override(&other_provider, "gpt-5").await.is_none());
 		sqlx::query("UPDATE models SET is_enabled = true WHERE id = $1").bind(priced.model_id).execute(&pool).await?;
-		let (first, second) = tokio::join!(ModelPricing::reload_engine(&pool), ModelPricing::reload_engine(&pool));
-		first?;
-		second?;
+		ModelPricing::push_provider(&pool, &priced.provider_name).await?;
 		assert!(catalog().pricing_override(&priced_provider, "gpt-5").await.is_some());
 
 		ModelPricing::delete_override(&pool, &priced.model_id, &actor).await?;

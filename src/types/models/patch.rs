@@ -306,7 +306,7 @@ impl Model {
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_models();
 		if has_pricing {
-			ModelPricing::reload_engine(pool).await?;
+			ModelPricing::push_to_engine(pool, id).await?;
 		}
 
 		Ok(())

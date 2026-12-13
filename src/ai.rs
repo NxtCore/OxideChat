@@ -126,21 +126,6 @@ async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
 	}
 }
 
-/// Loads the manual prices into the running engine again; a failure is logged and keeps the prices it has.
-pub async fn reload_prices(pool: &PgPool) {
-	if let Err(error) = ModelPricing::reload_engine(pool).await {
-		tracing::error!("Failed to reload manual model prices: {error}");
-	}
-}
-
-/// The configs the running engine registered, by provider name, with the vendors it resolved; empty before it starts.
-pub async fn registered_providers() -> std::collections::HashMap<String, ProviderConfig> {
-	match OF_ENGINE.get() {
-		Some(engine) => registered_in(&engine.load_full()).await,
-		None => std::collections::HashMap::new(),
-	}
-}
-
 async fn registered_in(engine: &OmniferenceEngine) -> std::collections::HashMap<String, ProviderConfig> {
 	engine.service().provider_manager().read().await.list_providers().into_iter().map(|provider| (provider.name.clone(), provider.clone())).collect()
 }
@@ -231,7 +216,7 @@ pub async fn reload_providers(pool: &PgPool) {
 	};
 	let (new_engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
 	engine_arc.store(Arc::new(new_engine));
-	reload_prices(pool).await;
+	load_pricing_overrides(pool, &engine_arc.load()).await;
 	crate::types::gateway::cache::invalidate_models();
 	println!("[AI] Reloaded {} providers", provider_count);
 }
