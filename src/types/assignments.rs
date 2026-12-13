@@ -87,6 +87,7 @@ pub enum AssignmentKind {
 	Model,
 	/// A preset: the thing applies to requests made through it.
 	Preset,
+	Provider,
 	Everyone,
 }
 
@@ -100,6 +101,7 @@ impl AssignmentKind {
 			"key" => Self::Key,
 			"model" => Self::Model,
 			"preset" => Self::Preset,
+			"provider" => Self::Provider,
 			"everyone" => Self::Everyone,
 			_ => Self::User,
 		}

@@ -3,4 +3,4 @@ import type { Notice } from "./Notice";
 import type { NoticeSource } from "./NoticeSource";
 import type { NoticeState } from "./NoticeState";
 
-export type AdminNotice = { notice: Notice, provider_name: string | null, source: NoticeSource, state: NoticeState, muted: boolean, provider_muted: boolean, created_at: string, resolved_at: string | null, };
+export type AdminNotice = { everyone: boolean, model_scoped: boolean, notice: Notice, provider_name: string | null, source: NoticeSource, state: NoticeState, muted: boolean, provider_muted: boolean, created_at: string, resolved_at: string | null, };

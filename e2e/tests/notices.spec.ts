@@ -48,6 +48,76 @@ test.describe('composer notices', () => {
 });
 
 test.describe('notice administration', () => {
+	test('admins can target, publish, revise and remove a Markdown notice', async ({page, seed, t, request}) => {
+		const title = `Beta preview ${Date.now()}`;
+		const row = page.getByTestId('admin-notice').filter({hasText: title});
+		const banner = page.getByTestId('composer-notice').filter({hasText: title});
+		const openChat = async () => {
+			await page.goto('/');
+			await page.getByTestId('model-selector').click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.displayName);
+			await page.getByText(seed.model.displayName, {exact: true}).last().click();
+		};
+		await page.goto('/settings/notices');
+		await page.getByTestId('notice-create').click();
+		await page.locator('#notice-title').fill(title);
+		await expect(page.getByTestId('notice-save')).toBeEnabled();
+		await page.locator('#notice-start').fill('2030-10-24T11:00');
+		await page.locator('#notice-end').fill('2030-10-24T10:00');
+		await expect(page.getByTestId('notice-save')).toBeDisabled();
+		await page.locator('#notice-start').clear();
+		await page.locator('#notice-end').clear();
+		await page.locator('#notice-body').fill('Use **with caution**.');
+		await page.locator('#notice-link').fill('https://example.org/details');
+		await page.getByTestId('notice-targets-add').click();
+		await page.getByTestId(`notice-targets-option-model:${seed.model.id}`).click();
+		await page.keyboard.press('Escape');
+		await expect(page.getByTestId('notice-save')).toBeInViewport();
+		const created = page.waitForResponse(r => r.url().endsWith('/admin/notices') && r.request().method() === 'POST');
+		await page.getByTestId('notice-save').click();
+		const response = await created;
+		expect(response.ok()).toBe(true);
+		const id = await response.json();
+		let deleted = false;
+		try {
+			await expect(row).toBeVisible();
+			await expect(row.getByTestId('notice-mute')).toHaveCount(0);
+			await openChat();
+			await expect(banner.locator('strong')).toHaveText('with caution');
+			await expect(banner.getByRole('link')).toHaveAttribute('href', 'https://example.org/details');
+			await banner.getByRole('button', {name: t('notices.dismiss')}).click();
+			await expect(banner).toHaveCount(0);
+			const assigned = await request.get(`/api/v1/admin/notices/${id}/assignments`);
+			const {targets} = await assigned.json();
+			targets.push({kind: 'provider', id: seed.providerId});
+			const update = await request.put(`/api/v1/admin/notices/${id}/assignments`, {data: {targets}});
+			expect(update.ok()).toBe(true);
+			expect((await update.json()).targets).toContainEqual(expect.objectContaining({kind: 'provider', id: seed.providerId}));
+			await openChat();
+			await expect(banner).toBeVisible();
+			await page.goto('/settings/notices');
+			await row.getByTestId('notice-edit').click();
+			await expect(page.getByTestId('notice-targets')).toContainText(seed.model.displayName);
+			await page.locator('#notice-level').click();
+			await page.getByRole('option', {name: t('notices.admin.critical')}).click();
+			await expect(page.locator('#notice-dismissible')).toBeDisabled();
+			await page.getByTestId('notice-save').click();
+			await expect(row).toContainText(t('notices.admin.critical'));
+			await openChat();
+			await expect(banner).toHaveAttribute('data-level', 'critical');
+			await expect(banner.getByRole('button', {name: t('notices.dismiss')})).toHaveCount(0);
+			await page.goto('/settings/notices');
+			await row.getByTestId('notice-delete').click();
+			await page.getByTestId('notice-confirm-delete').click();
+			await expect(row).toHaveCount(0);
+			expect((await request.get(`/api/v1/admin/notices/${id}/assignments`)).status()).toBe(404);
+			deleted = true;
+		} finally {
+			if (!deleted && typeof id === 'string') await request.delete(`/api/v1/admin/notices/${id}`);
+		}
+	});
+
+
 	test('lists providers and supports filtering the real notice history', async ({page, seed, api, t}) => {
 		const providers = await api.get('/api/v1/admin/notices/providers');
 		const provider = providers.find((row: {id: string}) => row.id === seed.providerId);
@@ -104,6 +174,8 @@ test.describe('member notice access', () => {
 
 	test('members can read composer notices but cannot list or mute admin notices', async ({request, seed}) => {
 		expect((await request.get('/api/v1/notices')).ok()).toBe(true);
+		expect((await request.get('/api/v1/admin/notices/options')).status()).toBe(403);
+		expect((await request.delete(`/api/v1/admin/notices/${seed.providerId}`)).status()).toBe(403);
 		for (const url of ['/api/v1/admin/notices', '/api/v1/admin/notices/providers']) {
 			expect((await request.get(url)).status()).toBe(403);
 			expect((await request.put(`${url}/${seed.providerId}/mute`, {data: {muted: true}})).status()).toBe(403);

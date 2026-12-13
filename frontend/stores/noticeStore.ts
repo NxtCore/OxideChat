@@ -2,9 +2,9 @@ import {defineStore} from 'pinia';
 import {useLocalStorage} from '@vueuse/core';
 import type {Notice} from '~/types/notices';
 
-type DismissibleNotice = Omit<Notice, 'updated_at'> & {updated_at?: string};
+type DismissibleNotice = Pick<Notice, 'id' | 'level' | 'title' | 'body'> & {updated_at?: string};
 
-const FRESH_MS = 5 * 60 * 1000;
+const FRESH_MS = 55_000;
 
 export function noticeKey(notice: DismissibleNotice) {
 	return `${notice.updated_at ?? ''}|${notice.level}|${notice.title}|${notice.body ?? ''}`;
@@ -28,7 +28,7 @@ export const useNoticeStore = defineStore('notices', {
 			this.dismissed[notice.id] = noticeKey(notice);
 		},
 		isDismissed(notice: DismissibleNotice) {
-			return this.dismissed[notice.id] === noticeKey(notice);
+			return notice.level !== 'critical' && this.dismissed[notice.id] === noticeKey(notice);
 		},
 	},
 });

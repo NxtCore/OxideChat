@@ -42,6 +42,17 @@ fn user_routes() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/scim/tokens/{id}", delete(scim::revoke_token))
 }
 
+fn notice_routes() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/api/v1/admin/notices", get(notices::list).post(notices::create))
+		.route("/api/v1/admin/notices/options", get(notices::options))
+		.route("/api/v1/admin/notices/{id}", put(notices::update).delete(notices::delete))
+		.route("/api/v1/admin/notices/{id}/assignments", get(notices::assignments).put(notices::replace_assignments))
+		.route("/api/v1/admin/notices/providers", get(notices::providers))
+		.route("/api/v1/admin/notices/{id}/mute", put(notices::mute))
+		.route("/api/v1/admin/notices/providers/{id}/mute", put(notices::mute_provider))
+}
+
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
 		// Admin i18n
@@ -100,10 +111,7 @@ pub fn router() -> Router<Arc<JobState>> {
 			"/api/v1/admin/budgets/{id}/assignments",
 			get(budgets::get_budget_assignments).put(budgets::replace_budget_assignments),
 		)
-		.route("/api/v1/admin/notices", get(notices::list))
-		.route("/api/v1/admin/notices/providers", get(notices::providers))
-		.route("/api/v1/admin/notices/{id}/mute", put(notices::mute))
-		.route("/api/v1/admin/notices/providers/{id}/mute", put(notices::mute_provider))
+		.merge(notice_routes())
 		// Admin Guardrails
 		.route("/api/v1/admin/guard/rules", get(guard::list_rules).post(guard::create_rule))
 		.route("/api/v1/admin/guard/rules/{id}", get(guard::get_rule).put(guard::update_rule).delete(guard::delete_rule))

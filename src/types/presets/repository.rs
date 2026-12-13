@@ -192,6 +192,17 @@ impl Preset {
 			.await
 	}
 
+	pub(crate) async fn visible_for_notices(pool: &PgPool, user_id: &Uuid, ids: &[Uuid]) -> Result<Vec<Self>, sqlx::Error> {
+		if ids.is_empty() {
+			return Ok(Vec::new());
+		}
+		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE id = ANY($2) AND is_enabled AND NOT disabled_by_admin AND ", visible_to_user!()))
+			.bind(user_id)
+			.bind(ids)
+			.fetch_all(pool)
+			.await
+	}
+
 	/// The preset behind a `presets/<slug>` key if `user_id` can see it.
 	///
 	/// # Errors

@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, sqlx::Type)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, Serialize, PartialEq, Eq, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -12,7 +12,7 @@ pub enum NoticeLevel {
 	Critical,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq, sqlx::Type)]
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -27,6 +27,8 @@ pub enum NoticeSource {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub enum NoticeState {
 	Active,
+	Scheduled,
+	Expired,
 	Muted,
 	Resolved,
 	Disabled,
@@ -45,11 +47,19 @@ pub struct Notice {
 	pub dismissible: bool,
 	pub provider_id: Option<Uuid>,
 	pub updated_at: DateTime<Utc>,
+	pub starts_at: Option<DateTime<Utc>>,
+	pub ends_at: Option<DateTime<Utc>>,
+	pub source: NoticeSource,
+	pub model_ids: Vec<Uuid>,
+	pub preset_ids: Vec<Uuid>,
+	pub provider_ids: Vec<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AdminNotice {
+	pub everyone: bool,
+	pub model_scoped: bool,
 	pub notice: Notice,
 	pub provider_name: Option<String>,
 	pub source: NoticeSource,

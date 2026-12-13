@@ -5,6 +5,9 @@
 				<RefreshCw class="size-4" :class="{'animate-spin': loading}" />
 				{{ t('refresh') }}
 			</ShadButton>
+			<ShadButton v-if="canEdit && tab === 'timeline'" size="sm" data-testid="notice-create" @click="editor = null">
+				<Plus class="size-4" />{{ t('create') }}
+			</ShadButton>
 		</template>
 
 		<ShadTabs v-model="tab" class="mb-5">
@@ -43,7 +46,9 @@
 						<p class="font-medium">{{ row.notice.title }}</p>
 						<p v-if="row.notice.body" class="whitespace-pre-line text-muted-foreground">{{ row.notice.body }}</p>
 						<div class="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-							<time :datetime="row.notice.updated_at">{{ formatDateTime(row.notice.updated_at) }}</time>
+							<time v-if="row.notice.starts_at" :datetime="row.notice.starts_at">{{ t('starts') }} {{ formatDateTime(row.notice.starts_at) }}</time>
+							<time v-if="row.notice.ends_at" :datetime="row.notice.ends_at">{{ t('ends') }} {{ formatDateTime(row.notice.ends_at) }}</time>
+							<time v-if="!row.notice.starts_at && !row.notice.ends_at" :datetime="row.notice.updated_at">{{ formatDateTime(row.notice.updated_at) }}</time>
 							<a v-if="row.notice.link" :href="row.notice.link" class="inline-flex items-center gap-1 hover:underline" target="_blank" rel="noopener noreferrer">
 								{{ store.getTranslation('notices.details') }}<ExternalLink class="size-3" />
 							</a>
@@ -57,7 +62,15 @@
 						<component :is="levelIcon[row.notice.level]" class="size-4" />{{ t(row.notice.level) }}
 					</span>
 					<span :class="row.state === 'active' ? 'font-medium' : 'text-muted-foreground'">{{ t(row.provider_muted && row.state === 'muted' ? 'provider_muted' : row.state) }}</span>
-					<div v-if="canEdit && !row.resolved_at" class="ml-auto">
+					<div v-if="canEdit && row.source === 'manual'" class="ml-auto flex gap-1">
+						<ShadButton size="sm" variant="outline" data-testid="notice-edit" :disabled="busy" @click="editor = row">
+							<Pencil class="size-4" />{{ t('edit') }}
+						</ShadButton>
+						<ShadButton size="icon" variant="ghost" class="size-8 hover:text-destructive" data-testid="notice-delete" :disabled="busy" :aria-label="t('delete')" @click="removing = row">
+							<Trash2 class="size-4" />
+						</ShadButton>
+					</div>
+					<div v-else-if="canEdit && !row.resolved_at" class="ml-auto">
 						<ShadButton size="sm" variant="outline" :disabled="busy || row.provider_muted" data-testid="notice-mute" @click="mute(row.notice.id, !row.muted)">
 							<component :is="row.muted ? Bell : BellOff" class="size-4" />
 							{{ t(row.muted ? 'unmute' : 'mute') }}
@@ -94,11 +107,24 @@
 			</div>
 		</div>
 		<p v-else class="text-sm text-muted-foreground">{{ t('no_providers') }}</p>
+		<SettingsNoticeEditor v-if="editor !== undefined" :row="editor" @close="editor = undefined" @saved="saved" />
+		<ShadDialog :open="!!removing" @update:open="open => !open && !saving && (removing = undefined)">
+			<ShadDialogContent>
+				<ShadDialogHeader>
+					<ShadDialogTitle>{{ t('delete_notice') }}</ShadDialogTitle>
+					<ShadDialogDescription class="wrap-anywhere">{{ removing?.notice.title }}</ShadDialogDescription>
+				</ShadDialogHeader>
+				<ShadDialogFooter>
+					<ShadButton variant="outline" :disabled="saving" @click="removing = undefined">{{ t('cancel') }}</ShadButton>
+					<ShadButton variant="destructive" data-testid="notice-confirm-delete" :disabled="saving" @click="remove">{{ t('delete') }}</ShadButton>
+				</ShadDialogFooter>
+			</ShadDialogContent>
+		</ShadDialog>
 	</SettingsPage>
 </template>
 
 <script setup lang="ts">
-import {Bell, BellOff, ExternalLink, Info, OctagonAlert, RefreshCw, TriangleAlert} from 'lucide-vue-next';
+import {Bell, BellOff, ExternalLink, Info, OctagonAlert, Pencil, Plus, RefreshCw, Trash2, TriangleAlert} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {AdminNotice} from '~/types/generated/AdminNotice';
 import type {NoticeProvider} from '~/types/generated/NoticeProvider';
@@ -111,7 +137,7 @@ const t = (key: string) => store.getTranslation(`notices.admin.${key}`);
 const canView = computed(() => store.hasPermission(ADMIN_NOTICES_VIEW));
 const canEdit = computed(() => store.hasPermission(ADMIN_NOTICES_EDIT));
 const tab = ref('timeline');
-const options = {source: ['provider_status', 'manual'], level: ['info', 'warning', 'critical'], state: ['active', 'muted', 'resolved', 'stale', 'disabled']};
+const options = {source: ['provider_status', 'manual'], level: ['info', 'warning', 'critical'], state: ['active', 'scheduled', 'expired', 'muted', 'resolved', 'stale', 'disabled']};
 const filters = reactive({source: 'all', level: 'all', state: 'all'});
 const filtered = computed(() => Object.values(filters).some(value => value !== 'all'));
 const levelIcon = {info: Info, warning: TriangleAlert, critical: OctagonAlert};
@@ -122,6 +148,8 @@ const items = ref<AdminNotice[]>([]);
 const providers = ref<NoticeProvider[]>([]);
 const loading = ref(true);
 const saving = ref(false);
+const editor = ref<AdminNotice | null>();
+const removing = ref<AdminNotice>();
 const busy = computed(() => loading.value || saving.value);
 const failed = ref(false);
 let request = 0;
@@ -157,6 +185,31 @@ async function load() {
 		if (request === id) failed.value = true;
 	} finally {
 		if (request === id) loading.value = false;
+	}
+}
+
+async function saved() {
+	if (editor.value === null) {
+		reset();
+		page.value = 1;
+	}
+	editor.value = undefined;
+	store.toast(t('saved'), {type: 'success'});
+	await load();
+}
+
+async function remove() {
+	if (!removing.value) return;
+	saving.value = true;
+	try {
+		await $customFetch(`/api/v1/admin/notices/${removing.value.notice.id}`, {method: 'DELETE'});
+		removing.value = undefined;
+		if (items.value.length === 1 && page.value > 1) page.value--;
+		else await load();
+	} catch {
+		store.toast(t('save_error'), {type: 'error'});
+	} finally {
+		saving.value = false;
 	}
 }
 
