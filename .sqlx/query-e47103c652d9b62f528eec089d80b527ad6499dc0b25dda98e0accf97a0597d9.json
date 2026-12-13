@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE providers SET status_notices_muted=$2 WHERE id=$1 AND owner_id IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e47103c652d9b62f528eec089d80b527ad6499dc0b25dda98e0accf97a0597d9"
+}

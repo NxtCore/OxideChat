@@ -80,15 +80,15 @@ pub fn parse(body: &str, page: &StatusPage, now: DateTime<Utc>) -> Option<Provid
 		.incidents
 		.into_iter()
 		.filter(Incident::active)
-		.map(|incident| (incident, StatusLevel::Degraded));
+		.map(|incident| (incident, StatusLevel::Degraded, ""));
 	let maintenance = summary
 		.maintenances
 		.into_iter()
 		.filter(Incident::running)
-		.map(|incident| (incident, StatusLevel::Maintenance));
+		.map(|incident| (incident, StatusLevel::Maintenance, "maintenances/"));
 	let incidents = incidents
 		.chain(maintenance)
-		.filter_map(|(incident, minimum)| {
+		.filter_map(|(incident, minimum, path)| {
 			let affected = incident.components_affected;
 			let level = if affected.is_empty() {
 				minimum
@@ -103,7 +103,7 @@ pub fn parse(body: &str, page: &StatusPage, now: DateTime<Utc>) -> Option<Provid
 			Some(StatusIncident {
 				name: incident.title,
 				level,
-				url: Some(format!("{}/{}", page.url, incident.id)),
+				url: Some(format!("{}/{path}{}", page.url, incident.id)),
 				external_id: incident.id,
 			})
 		})

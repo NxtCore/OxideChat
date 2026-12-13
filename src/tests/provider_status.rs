@@ -185,6 +185,7 @@ mod datadog {
 		assert_eq!(status.level, StatusLevel::Maintenance);
 		assert_eq!(status.incidents.len(), 1);
 		assert_eq!(status.incidents[0].name, "Upgrade");
+		assert_eq!(status.incidents[0].url.as_deref(), Some("https://status.openrouter.ai/maintenances/up"));
 		Ok(())
 	}
 

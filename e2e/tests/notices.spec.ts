@@ -3,6 +3,7 @@ import {AUTH_FILES} from './support/constants';
 
 const statusNotice = (providerId: string, title: string) => ({
 	id: `provider_status:${providerId}`,
+	updated_at: '2026-11-02T10:00:00Z',
 	level: 'warning',
 	title,
 	body: 'Elevated error rates',
@@ -46,6 +47,7 @@ test.describe('composer notices', () => {
 		await shown.nth(1).getByRole('button', {name: t('notices.dismiss')}).click();
 		await expect(shown).toHaveCount(1);
 		await expect(attachment).toHaveText('notes.txt');
+		notices[0]!.title = 'Der Anbieter meldet einen Teilausfall';
 		await page.reload();
 		await selectModel();
 		await expect(page.getByTestId('composer-notices-toggle')).toHaveCount(0);

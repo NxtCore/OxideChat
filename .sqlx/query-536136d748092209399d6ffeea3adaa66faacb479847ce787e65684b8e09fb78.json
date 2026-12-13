@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE notices SET resolved_at=NOW(), updated_at=NOW() WHERE provider_id=$1 AND source='provider_status' AND resolved_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "536136d748092209399d6ffeea3adaa66faacb479847ce787e65684b8e09fb78"
+}
