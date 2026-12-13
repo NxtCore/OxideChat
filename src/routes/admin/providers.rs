@@ -84,14 +84,14 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
-	let base_url = req.base_url.as_deref().map(|url| url.trim_end_matches('/').to_string());
-	let api_key = Provider::checked_api_key(&state.db, &id, base_url.as_deref(), &req).await?;
+	let base_url = req.base_url.as_deref().map(|url| url.trim_end_matches('/'));
+	let api_key = Provider::checked_api_key(&req)?;
 	let mut provider = Provider::patch_system(
 		&state.db,
 		&id,
 		req.kind.as_ref(),
 		req.name.as_deref(),
-		base_url.as_deref(),
+		base_url,
 		api_key.as_deref().map(Some),
 		req.extra_headers.as_ref(),
 		req.is_enabled,

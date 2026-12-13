@@ -1,7 +1,10 @@
+use super::rows::ProviderCredentials;
 use super::{Provider, ProviderKind, ProviderReportedCost};
+use crate::types::AppError;
 use crate::types::provider_status::sources::page_for;
 use crate::utils::encryption::{encrypt_object_values, keeps_stored_secret};
 use crate::utils::outbound::same_origin;
+use crate::utils::response::ErrorCode;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -33,7 +36,9 @@ impl Provider {
 			.fetch_one(pool)
 			.await
 	}
+}
 
+impl ProviderCredentials {
 	/// Whether an update would send this provider's stored key or headers to another host.
 	///
 	/// True when `base_url` names a different origin and the key is not replaced (`new_key`), or
@@ -47,15 +52,17 @@ impl Provider {
 			return false;
 		}
 		let keeps_key = self.api_key.as_deref().is_some_and(|key| !key.is_empty()) && !new_key;
-		let headers = extra_headers.unwrap_or(&self.extra_headers.0);
-		let keeps_headers = match (extra_headers, headers.as_object()) {
+		let headers = extra_headers.or(self.extra_headers.as_ref());
+		let keeps_headers = match (extra_headers, headers.and_then(Value::as_object)) {
 			(_, None) => false,
 			(None, Some(stored)) => !stored.is_empty(),
 			(Some(_), Some(sent)) => sent.values().any(|value| value.as_str().is_some_and(keeps_stored_secret)),
 		};
 		keeps_key || keeps_headers
 	}
+}
 
+impl Provider {
 	#[allow(clippy::too_many_arguments)]
 	pub async fn patch_system(
 		pool: &sqlx::PgPool,
@@ -69,9 +76,10 @@ impl Provider {
 		protocols: Option<&[super::Protocol]>,
 		paths: Option<&super::ProviderPaths>,
 		chat_protocol: Option<Option<super::Protocol>>,
-	) -> Result<Option<Self>, sqlx::Error> {
+	) -> Result<Option<Self>, AppError> {
 		let mut tx = pool.begin().await?;
-		let existing = sqlx::query!(
+		let existing = sqlx::query_as!(
+			ProviderCredentials,
 			"SELECT base_url, api_key, extra_headers FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE",
 			id
 		)
@@ -80,6 +88,9 @@ impl Provider {
 		let Some(existing) = existing else {
 			return Ok(None);
 		};
+		if existing.redirects_secrets(base_url, api_key.is_some(), extra_headers) {
+			return Err(ErrorCode::SecretRequiredForNewHost.into());
+		}
 
 		let api_key = api_key.unwrap_or(existing.api_key.as_deref());
 		let protected_headers = extra_headers

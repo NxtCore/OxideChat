@@ -312,22 +312,13 @@ impl Provider {
 }
 
 impl Provider {
-	/// Checks an update and returns the new API key, encrypted, when the request carries one.
-	///
-	/// # Errors
-	///
-	/// Returns a reserved name, invalid reported cost, unknown provider or redirected secret as an `AppError`.
-	pub async fn checked_api_key(pool: &sqlx::PgPool, id: &Uuid, base_url: Option<&str>, req: &super::UpdateProviderRequest) -> Result<Option<String>, crate::types::AppError> {
+	pub fn checked_api_key(req: &super::UpdateProviderRequest) -> Result<Option<String>, crate::types::AppError> {
 		use crate::utils::response::ErrorCode;
 		if req.name.as_deref().is_some_and(crate::types::is_reserved_provider_name) {
 			return Err(ErrorCode::ProviderNameReserved.into());
 		}
 		if req.reported_cost.as_ref().and_then(Option::as_ref).is_some_and(|cost| !cost.is_valid()) || req.paths.as_ref().is_some_and(|paths| !super::valid_paths(paths)) {
 			return Err(ErrorCode::ValidationFailed.into());
-		}
-		let existing = Self::find_for_admin(pool, id).await?.ok_or(ErrorCode::NotFound)?;
-		if existing.redirects_secrets(base_url, req.api_key.is_some(), req.extra_headers.as_ref()) {
-			return Err(ErrorCode::SecretRequiredForNewHost.into());
 		}
 		let api_key = req.api_key.as_deref().map(encrypt_api_key).transpose().map_err(|error| {
 			tracing::error!("Failed to encrypt provider credential: {error}");
