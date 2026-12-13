@@ -170,6 +170,9 @@ CREATE TABLE IF NOT EXISTS providers (
     protocols JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(protocols) = 'array'),  -- protocols served 1:1 besides the kind's own (chat, responses, messages, decisions, systemone, embeddings, rerank, images, image_edits, transcriptions, translations, speech, ocr)
     paths JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(paths) = 'object'),  -- custom path per usual path, e.g. {"/v1/responses": "/openai/v1/responses"}
     chat_protocol TEXT CHECK (chat_protocol IN ('chat', 'responses', 'messages')),  -- chat protocol the provider speaks instead of its kind's (an OpenAI-compatible server without /v1/chat/completions); NULL = the kind's
+    vendor TEXT CHECK (vendor ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),  -- Omniference vendor slug (models.dev prices and vendor profile), e.g. amazon-bedrock or google-vertex; NULL = the kind's
+    models JSONB CHECK (models IS NULL OR (jsonb_typeof(models) = 'array' AND jsonb_array_length(models) > 0)),  -- fixed model list ({id, alias, capabilities, input_modalities, output_modalities}) that replaces discovery; NULL = discovery
+    google_auth BOOLEAN NOT NULL DEFAULT false,  -- authenticate with the server's Google Application Default Credentials instead of an API key
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(owner_id, name),

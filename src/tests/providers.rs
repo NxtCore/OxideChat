@@ -126,6 +126,7 @@ mod secret_redirect {
 			base_url: "https://api.example.com/v1".to_string(),
 			api_key: api_key.map(str::to_string),
 			extra_headers: Some(headers),
+			google_auth: false,
 		}
 	}
 
@@ -157,7 +158,7 @@ mod chat_protocol {
 	#[test]
 	fn a_chat_protocol_replaces_the_kinds_in_the_listed_routes() {
 		let route = |chat_protocol, inbound| {
-			RouteResponse::all(&ProviderKind::OpenaiCompat, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
+			RouteResponse::all(&ProviderKind::OpenaiCompat, None, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
 		};
 		assert_eq!(route(None, Protocol::Chat), Some((Some(Protocol::Chat), true)));
 		assert_eq!(route(None, Protocol::Responses), Some((Some(Protocol::Chat), false)));

@@ -139,6 +139,7 @@ pub mod support {
 					protocols: Vec::new(),
 					paths: Default::default(),
 					chat_protocol: None,
+					options: Default::default(),
 				},
 				enabled: true,
 				catalog_provider_slug: None,

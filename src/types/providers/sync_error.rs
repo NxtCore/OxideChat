@@ -9,6 +9,8 @@ pub enum ProviderSyncError {
 	Credential(EncryptionError),
 	#[error("Failed to decrypt provider headers: {0}")]
 	Headers(EncryptionError),
+	#[error("{0}")]
+	Config(super::ProviderConfigError),
 	#[error("AI engine not initialized")]
 	EngineMissing,
 	#[error("Connection failed: {0}")]

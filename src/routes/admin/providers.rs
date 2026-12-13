@@ -2,15 +2,16 @@
 //!
 //! CRUD operations for system-wide AI providers.
 
-use crate::ai::{parse_extra_headers, reload_providers};
+use crate::ai::{endpoint_options, parse_extra_headers, provider_to_config, reload_providers};
 use crate::types::consts::{ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW};
 use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
 use crate::types::models::Model;
 use crate::types::providers::{
-	Protocol, CreateProviderRequest, Provider, ProviderResponse, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest, valid_paths,
+	CreateProviderRequest, Protocol, Provider, ProviderPatch, ProviderResponse, ProviderSyncError, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
+	google_auth_allowed, valid_paths, valid_settings,
 };
 
-use crate::utils::encryption::{decrypt_api_key, encrypt_api_key};
+use crate::utils::encryption::encrypt_api_key;
 use crate::utils::providers::sync_provider_models;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
@@ -54,12 +55,16 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		ErrorCode::InternalError
 	})?;
 	let base_url = req.base_url.trim_end_matches('/').to_string();
-	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid()) || !valid_paths(&req.paths) || req.chat_protocol.is_some_and(|protocol| !protocol.is_chat()) {
+	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid())
+		|| !valid_paths(&req.paths)
+		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
+		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
+		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&base_url, &req.extra_headers)))
+	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
-	let protocols = Protocol::normalized(req.protocols);
-	let mut provider = Provider::create_system(&state.db, &req.kind, &req.name, &base_url, api_key.as_deref(), &req.extra_headers, req.is_enabled, &protocols, &req.paths, req.chat_protocol)
+	let mut provider = Provider::create_system(&state.db, &req, &base_url, api_key.as_deref())
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	if req.reported_cost.is_some() {
@@ -86,21 +91,22 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 
 	let base_url = req.base_url.as_deref().map(|url| url.trim_end_matches('/'));
 	let api_key = Provider::checked_api_key(&req)?;
-	let mut provider = Provider::patch_system(
-		&state.db,
-		&id,
-		req.kind.as_ref(),
-		req.name.as_deref(),
+	let protocols = req.protocols.clone().map(Protocol::normalized);
+	let patch = ProviderPatch {
+		kind: req.kind.as_ref(),
+		name: req.name.as_deref(),
 		base_url,
-		api_key.as_deref().map(Some),
-		req.extra_headers.as_ref(),
-		req.is_enabled,
-		req.protocols.clone().map(Protocol::normalized).as_deref(),
-		req.paths.as_ref(),
-		req.chat_protocol,
-	)
-	.await?
-	.ok_or(ErrorCode::NotFound)?;
+		api_key: api_key.as_deref().map(Some),
+		extra_headers: req.extra_headers.as_ref(),
+		is_enabled: req.is_enabled,
+		protocols: protocols.as_deref(),
+		paths: req.paths.as_ref(),
+		chat_protocol: req.chat_protocol,
+		vendor: req.vendor.as_ref().map(Option::as_deref),
+		models: req.models.as_ref().map(Option::as_deref),
+		google_auth: req.google_auth,
+	};
+	let mut provider = Provider::patch_system(&state.db, &id, &patch).await?.ok_or(ErrorCode::NotFound)?;
 	if let Some(reported_cost) = &req.reported_cost {
 		provider = Provider::set_reported_cost(&state.db, &id, reported_cost.as_ref()).await?.ok_or(ErrorCode::NotFound)?;
 	}
@@ -136,35 +142,14 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 
 	let provider = Provider::find_for_admin(&state.db, &id).await?.ok_or(ErrorCode::NotFound)?;
 
-	let api_key = provider.api_key.as_deref().map(decrypt_api_key).transpose().map_err(|error| {
-		tracing::error!(provider_id=%provider.id, "Failed to decrypt provider credential: {error}");
-		ErrorCode::InternalError
-	})?;
-	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(|error| {
-		tracing::error!(provider_id=%provider.id, "Failed to decrypt provider headers: {error}");
-		ErrorCode::InternalError
-	})?;
-
-	let config = ProviderConfig {
-		name: provider.name.clone(),
-		endpoint: ProviderEndpoint {
-			kind: provider.kind.to_omni_kind(),
-			base_url: provider.base_url.clone(),
-			api_key,
-			extra_headers,
-			timeout: None,
-			reported_cost: None,
-			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
-			paths: provider.paths.0.clone(),
-			chat_protocol: provider.chat_protocol.map(Protocol::to_omni),
-		},
-		enabled: true,
-		catalog_provider_slug: provider.kind.catalog_slug(),
-		profile: None,
-		resolved_profile: None,
-	};
-
-	let result = Provider::test_connection(config).await.unwrap_or_else(|message| TestProviderResponse {
+	let result = match provider_to_config(&provider) {
+		Ok(mut config) => {
+			config.enabled = true;
+			Provider::test_connection(config).await
+		}
+		Err(error) => Err(ProviderSyncError::Config(error)),
+	}
+	.unwrap_or_else(|message| TestProviderResponse {
 		success: false,
 		models_found: 0,
 		message: message.to_string(),
@@ -176,7 +161,11 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 /// Test a provider with inline configuration (doesn't require existing provider)
 pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<TestProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
-	if !valid_paths(&req.paths) || req.chat_protocol.is_some_and(|protocol| !protocol.is_chat()) {
+	if !valid_paths(&req.paths)
+		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
+		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
+		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&req.base_url, &req.extra_headers)))
+	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
@@ -185,6 +174,17 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 		ErrorCode::InternalError
 	})?;
 
+	let options = match endpoint_options(req.models.as_deref(), req.google_auth) {
+		Ok(options) => options,
+		Err(error) => {
+			let result = TestProviderResponse {
+				success: false,
+				models_found: 0,
+				message: error.to_string(),
+			};
+			return Ok(ResponseBuilder::new(ResponseBody::Json(result)).build());
+		}
+	};
 	let config = ProviderConfig {
 		name: "test".to_string(),
 		endpoint: ProviderEndpoint {
@@ -197,9 +197,10 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 			protocols: req.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: req.paths,
 			chat_protocol: req.chat_protocol.map(Protocol::to_omni),
+			options,
 		},
 		enabled: true,
-		catalog_provider_slug: req.kind.catalog_slug(),
+		catalog_provider_slug: req.vendor.or_else(|| req.kind.catalog_slug()),
 		profile: None,
 		resolved_profile: None,
 	};

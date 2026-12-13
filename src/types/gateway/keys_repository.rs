@@ -676,6 +676,7 @@ impl GatewayModelResponse {
 				p.kind AS provider_kind,
 				p.protocols AS provider_protocols,
 				p.chat_protocol AS provider_chat_protocol,
+				p.vendor AS provider_vendor,
 				COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) AS capabilities,
 				COALESCE(sys_mc.input_modalities, m.input_modalities, '[]'::jsonb) AS input_modalities,
 				COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) AS output_modalities,
@@ -699,7 +700,7 @@ impl GatewayModelResponse {
 		for model in &mut models {
 			model.id = public_model_id(&model.provider, &model.model_id);
 			model.model_type = super::model_type(&model.capabilities, &model.output_modalities);
-			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, &model.provider_protocols, model.provider_chat_protocol, model.model_type);
+			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), &model.provider_protocols, model.provider_chat_protocol, model.model_type);
 			let sheet = ModelPricing::effective_sheet(&catalog, &model.provider, &model.provider_kind, &model.model_id, model.override_pricing.as_ref()).await;
 			model.price_input = sheet.as_ref().and_then(|sheet| sheet.rates.input).and_then(Decimal::from_f64);
 			model.price_output = sheet.as_ref().and_then(|sheet| sheet.rates.output).and_then(Decimal::from_f64);
@@ -735,6 +736,7 @@ impl GatewayModelResponse {
 					provider_kind: target.provider_kind.clone(),
 					provider_protocols: Json(target.provider_protocols.0.clone()),
 					provider_chat_protocol: target.provider_chat_protocol,
+					provider_vendor: target.provider_vendor.clone(),
 					routes: target.routes.clone(),
 					capabilities: Json(target.capabilities.0.clone()),
 					input_modalities: Json(target.input_modalities.0.clone()),

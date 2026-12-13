@@ -15,14 +15,6 @@ pub struct ModelPricingRow {
 	pub override_pricing: Option<Value>,
 }
 
-impl ModelPricingRow {
-	/// The model ID the provider knows, without the `provider/` prefix.
-	#[must_use]
-	pub fn native_model_id(&self) -> &str {
-		self.provider_model_id.split_once('/').map_or(self.provider_model_id.as_str(), |(_, id)| id)
-	}
-}
-
 #[derive(sqlx::FromRow)]
 pub(super) struct ModelListPublicRow {
 	pub id: Uuid,
