@@ -4,7 +4,10 @@ use super::{PricedModel, Model, ModelDetailed, ModelListAdmin, ModelListParams, 
 use crate::logging::AuditLog;
 use crate::types::{AUDIT_MODEL_TARGET, AuditEntry, EVENT_MODEL_PRICING_DELETED, EVENT_MODEL_PRICING_UPDATED};
 use sqlx::{Postgres, Transaction};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
+
+static PRICE_RELOADS: AtomicU64 = AtomicU64::new(0);
 use crate::types::BaseType;
 use crate::types::PolicyResolver;
 use crate::types::{Page, PageQuery};
@@ -920,16 +923,22 @@ impl ModelPricing {
 	}
 
 	/// Loads the manual price of every enabled model into the running engine's catalog again, so models that share an
-	/// upstream ID (a retired alias row and the row that replaced it) never overwrite each other's price.
+	/// upstream ID (a retired alias row and the row that replaced it) never overwrite each other's price. A reload that
+	/// another one started during loads again, so the last prices published are never older than the newest reload.
 	///
 	/// # Errors
 	/// Returns an error when the prices cannot be loaded.
 	pub async fn reload_engine(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
 		crate::types::gateway::cache::invalidate_models();
-		let catalog = crate::ai::catalog();
-		let registered = crate::ai::registered_providers().await;
-		catalog.replace_pricing_overrides(Self::engine_overrides(pool, &catalog, &registered).await?).await;
-		Ok(())
+		loop {
+			let ticket = PRICE_RELOADS.fetch_add(1, Ordering::SeqCst) + 1;
+			let catalog = crate::ai::catalog();
+			let registered = crate::ai::registered_providers().await;
+			catalog.replace_pricing_overrides(Self::engine_overrides(pool, &catalog, &registered).await?).await;
+			if PRICE_RELOADS.load(Ordering::SeqCst) == ticket {
+				return Ok(());
+			}
+		}
 	}
 
 	/// Validates `sheet` against the model's catalog price and stores it as the model's override in
