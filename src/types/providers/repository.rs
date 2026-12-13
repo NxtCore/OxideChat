@@ -327,10 +327,11 @@ impl Provider {
 	/// Reloads the engine's providers and, when this one is enabled, syncs its models.
 	pub async fn reload_and_sync(&self, pool: &sqlx::PgPool) {
 		crate::ai::reload_providers(pool).await;
-		if self.is_enabled
-			&& let Err(e) = crate::utils::providers::sync_provider_models(pool, self).await
-		{
-			tracing::warn!("Failed to sync models after provider update: {e}");
+		if self.is_enabled {
+			if let Err(e) = crate::utils::providers::sync_provider_models(pool, self).await {
+				tracing::warn!("Failed to sync models after provider update: {e}");
+			}
+			crate::ai::reload_pricing(pool).await;
 		}
 	}
 

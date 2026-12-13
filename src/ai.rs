@@ -128,6 +128,13 @@ async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
 	}
 }
 
+/// Loads the manual prices into the running engine again, after a model sync changed which models they belong to.
+pub async fn reload_pricing(pool: &PgPool) {
+	if let Some(engine) = OF_ENGINE.get() {
+		load_pricing_overrides(pool, &engine.load_full()).await;
+	}
+}
+
 /// The running engine's model catalog, or the built-in models.dev snapshot before the engine starts.
 #[must_use]
 pub fn catalog() -> Arc<Catalog> {

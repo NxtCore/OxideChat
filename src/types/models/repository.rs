@@ -761,7 +761,7 @@ impl ModelPricing {
 	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_ids: Option<&[Uuid]>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
 		sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
@@ -882,7 +882,7 @@ impl ModelPricing {
 
 	/// Every manual price merged onto `catalog`, as `(provider name, model ID, pricing)`, the keys
 	/// Omniference prices requests by; `registered` holds the configs of the engine being built, by provider name.
-	/// Enabled models come last, so their price wins over a disabled row that maps to the same upstream ID.
+	/// Disabled models are left out, so a row a sync retired cannot price the alias that replaced it.
 	///
 	/// # Errors
 	/// Returns an error when the prices cannot be loaded.
@@ -893,11 +893,10 @@ impl ModelPricing {
 	) -> Result<Vec<(String, String, omniference::catalog::ModelPricing)>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM model_pricing_overrides mpo
-			JOIN models m ON m.id = mpo.model_id
+			JOIN models m ON m.id = mpo.model_id AND m.is_enabled
 			JOIN providers p ON p.id = m.provider_id
-			ORDER BY m.is_enabled
 			"#,
 		)
 		.fetch_all(pool)
@@ -921,7 +920,8 @@ impl ModelPricing {
 	}
 
 	/// Sends the model's manual price, merged onto the catalog price, to the running engine, or
-	/// removes it there when none is stored.
+	/// removes it there when none is stored. A disabled model leaves the engine as it is, since another model may share
+	/// its upstream ID.
 	///
 	/// # Errors
 	/// Returns an error when the model cannot be loaded.
@@ -931,6 +931,9 @@ impl ModelPricing {
 			return Ok(());
 		};
 		let catalog = crate::ai::catalog();
+		if !row.model_enabled {
+			return Ok(());
+		}
 		let (provider_name, has_override) = (row.provider_name.clone(), row.override_pricing.is_some());
 		let provider = Self::priced_provider(&row.priced()).await;
 		let upstream_id = Self::upstream_id(&provider, &row.provider_model_id);
@@ -1040,6 +1043,7 @@ impl ModelPricing {
 			provider_model_id: inference.engine_model_id.clone(),
 			provider_name: inference.provider_name.clone(),
 			provider_kind: inference.provider_kind.clone(),
+			model_enabled: true,
 			provider_vendor: None,
 			provider_models: None,
 			override_pricing: inference.override_pricing.clone(),
