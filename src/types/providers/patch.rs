@@ -1,4 +1,5 @@
 use super::{Provider, ProviderKind, ProviderReportedCost};
+use crate::types::provider_status::sources::page_for;
 use crate::utils::encryption::{encrypt_object_values, keeps_stored_secret};
 use crate::utils::outbound::same_origin;
 use serde_json::Value;
@@ -79,7 +80,8 @@ impl Provider {
 			.transpose()
 			.map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
 
-		sqlx::query_as::<_, Self>(
+		let mut tx = pool.begin().await?;
+		let updated = sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE providers
 			SET
@@ -110,7 +112,17 @@ impl Provider {
 		.bind(paths.map(sqlx::types::Json))
 		.bind(chat_protocol.is_some())
 		.bind(chat_protocol.flatten())
-		.fetch_optional(pool)
-		.await
+		.fetch_optional(&mut *tx)
+		.await?;
+		if updated.is_some() && base_url.is_some_and(|url| page_for(url).map(|page| page.url) != page_for(&existing.base_url).map(|page| page.url)) {
+			sqlx::query!(
+				"UPDATE notices SET resolved_at=NOW(), updated_at=NOW() WHERE provider_id=$1 AND source='provider_status' AND resolved_at IS NULL",
+				id
+			)
+			.execute(&mut *tx)
+			.await?;
+		}
+		tx.commit().await?;
+		Ok(updated)
 	}
 }

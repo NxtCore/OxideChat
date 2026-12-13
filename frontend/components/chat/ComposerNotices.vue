@@ -56,7 +56,9 @@ const visible = computed<ComposerNotice[]>(() => {
 	const model = modelStore.selectedModel;
 	const blind = isArena(model?.preset);
 	const server = noticeStore.notices.filter(notice => !noticeStore.isDismissed(notice) && (!notice.provider_id || (!blind && notice.provider_id === model?.provider.id)));
-	return [...props.local, ...server].sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
+	const pinned = props.local.filter(notice => !notice.dismissible);
+	const remaining = [...props.local.filter(notice => notice.dismissible), ...server];
+	return [...pinned, ...remaining.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level])];
 });
 const shown = computed(() => (expanded.value ? visible.value : visible.value.slice(0, 1)));
 

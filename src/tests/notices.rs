@@ -3,6 +3,7 @@ mod lifecycle {
 	use crate::tests::support::{insert_user, paged};
 	use crate::types::notices::{Notice, NoticeLevel, NoticeQuery, NoticeSource, NoticeState};
 	use crate::types::provider_status::{ProviderStatus, StatusIncident, StatusLevel};
+	use crate::types::providers::Provider;
 	use crate::types::teams::Team;
 	use chrono::{Duration, Utc};
 	use sqlx::PgPool;
@@ -103,6 +104,27 @@ mod lifecycle {
 		status.fetched_at = Utc::now();
 		Notice::reconcile(&pool, &ids, &status).await?;
 		assert_ne!(Notice::list_for_user(&pool, &user).await?[0].id, a.id);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn changing_status_pages_retires_only_the_old_automatic_notices(pool: PgPool) -> Result<()> {
+		let (user, provider) = setup(&pool).await?;
+		sqlx::query("INSERT INTO notices(source,level,title,provider_id) VALUES ('manual','info','Welcome',$1)")
+			.bind(provider)
+			.execute(&pool)
+			.await?;
+		Notice::reconcile(&pool, &[provider], &snapshot(StatusLevel::Degraded)).await?;
+		for (url, resolved) in [("https://api.openai.com/v1", false), ("https://example.org/v1", true)] {
+			Provider::patch_system(&pool, &provider, None, None, Some(url), None, None, None, None, None, None).await?;
+			Notice::reconcile(&pool, &[provider], &snapshot(StatusLevel::Degraded)).await?;
+			let history = Notice::list_admin(&pool, &NoticeQuery::default(), &paged(1, 10)).await?;
+			assert_eq!(history.items.len(), 2);
+			for row in history.items {
+				assert_eq!(row.resolved_at.is_some(), resolved && row.source == NoticeSource::ProviderStatus);
+			}
+		}
+		assert_eq!(Notice::list_for_user(&pool, &user).await?.len(), 1);
 		Ok(())
 	}
 
