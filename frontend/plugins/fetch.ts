@@ -6,10 +6,12 @@ import {useDeveloperStore} from '~/stores/developerStore';
 import {usePresetStore} from '~/stores/presetStore';
 import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
+import {useNoticeStore} from '~/stores/noticeStore';
 import {useGuardStore} from '~/stores/guardStore';
 import {useGatewayModelsStore} from '~/stores/gatewayModelsStore';
 
 const STALE_AFTER_WRITE: {path: RegExp; markStale: () => void}[] = [
+    {path: /^\/api\/v1\/admin\/(notices|providers)(\/|$)/, markStale: () => (useNoticeStore().loadedAt = 0)},
     {path: /^\/api\/v1\/admin\/(models|image-models|providers|teams|users|config)(\/|$)/, markStale: () => (useModelStore().stale = true)},
     {path: /^\/api\/v1\/(admin\/)?(tools|mcp-servers)(\/|$)/, markStale: () => (usePreferencesStore().toolsStale = true)},
     {path: /^\/api\/v1\/((admin\/)?mcp-servers|mcp-connections)(\/|$)/, markStale: () => (useMcpConnectionStore().stale = true)},

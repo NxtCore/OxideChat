@@ -27,7 +27,7 @@ mod tests {
 			($($ty:ty),* $(,)?) => { $(<$ty as TS>::export_all(&cfg)?;)* };
 		}
 		export!(
-			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice,
+			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice, crate::types::notices::AdminNotice, crate::types::notices::NoticeProvider,
 			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest,
 			SessionResponse,
 			TestProviderResponse,

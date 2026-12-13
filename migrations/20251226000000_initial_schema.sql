@@ -7557,3 +7557,155 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.scim.groups_hint', 'Groups pushed through SCIM become teams. Their name and members follow the identity provider; deleting a group keeps the team as a normal one.'),
     ('de', 'settings.scim.groups_hint', 'Über SCIM übertragene Gruppen werden zu Teams. Name und Mitglieder folgen dem Identitätsanbieter; wird eine Gruppe gelöscht, bleibt das Team als normales Team bestehen.')
 ON CONFLICT (language, key_path) DO NOTHING;
+
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS status_notices_muted BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS status_checked_at TIMESTAMPTZ;
+ALTER TABLE providers ADD COLUMN IF NOT EXISTS status_impact TEXT;
+
+CREATE TABLE IF NOT EXISTS notices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source TEXT NOT NULL CHECK (source IN ('manual', 'provider_status')),
+    provider_id UUID REFERENCES providers(id) ON DELETE CASCADE,
+    external_id TEXT,
+    level TEXT NOT NULL CHECK (level IN ('info', 'warning', 'critical')),
+    title TEXT NOT NULL,
+    body TEXT,
+    link TEXT,
+    dismissible BOOLEAN NOT NULL DEFAULT true,
+    muted BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ,
+    CHECK ((source = 'manual' AND external_id IS NULL) OR
+           (source = 'provider_status' AND provider_id IS NOT NULL AND external_id IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS notices_active_external ON notices (provider_id, external_id) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS notices_history ON notices (updated_at DESC, id);
+
+CREATE OR REPLACE VIEW notice_details AS
+SELECT n.*, p.name AS provider_name,
+       (n.source = 'provider_status' AND COALESCE(p.status_notices_muted, false)) AS provider_muted,
+       CASE
+         WHEN n.resolved_at IS NOT NULL THEN 'resolved'
+         WHEN n.provider_id IS NOT NULL AND p.is_enabled IS NOT TRUE THEN 'disabled'
+         WHEN n.source = 'provider_status' AND (p.status_checked_at IS NULL OR p.status_checked_at <= NOW() - INTERVAL '15 minutes') THEN 'stale'
+         WHEN n.muted OR (n.source = 'provider_status' AND p.status_notices_muted) THEN 'muted'
+         ELSE 'active'
+       END AS state
+FROM notices n LEFT JOIN providers p ON p.id = n.provider_id;
+
+INSERT INTO permissions (name, description) VALUES
+    ('admin.notices.view', 'View notices and provider status'),
+    ('admin.notices.edit', 'Manage notices')
+ON CONFLICT (name) DO NOTHING;
+
+INSERT INTO i18n_translations (language, key_path, value) VALUES
+    ('en', 'roles.group.admin_notices', 'Notices'),
+    ('de', 'roles.group.admin_notices', 'Hinweise'),
+    ('en', 'roles.permission.admin.notices.view', 'View notices and provider status'),
+    ('de', 'roles.permission.admin.notices.view', 'Hinweise und Anbieterstatus ansehen'),
+    ('en', 'roles.permission.admin.notices.edit', 'Manage notices'),
+    ('de', 'roles.permission.admin.notices.edit', 'Hinweise verwalten'),
+    ('en', 'settings.tabs.notices', 'Notices'),
+    ('de', 'settings.tabs.notices', 'Hinweise'),
+    ('en', 'notices.admin.title', 'Notices'),
+    ('de', 'notices.admin.title', 'Hinweise'),
+    ('en', 'notices.admin.description', 'Manage notices above the chat composer. Muting hides a notice for everyone.'),
+    ('de', 'notices.admin.description', 'Verwalte Hinweise über dem Eingabefeld im Chat. Stummgeschaltete Hinweise sind für alle ausgeblendet.'),
+    ('en', 'notices.admin.timeline', 'All notices'),
+    ('de', 'notices.admin.timeline', 'Alle Hinweise'),
+    ('en', 'notices.admin.providers', 'Provider status'),
+    ('de', 'notices.admin.providers', 'Anbieterstatus'),
+    ('en', 'notices.admin.provider_hint', 'Turn off automatic notices for a provider without stopping its status checks. Manual notices are unaffected.'),
+    ('de', 'notices.admin.provider_hint', 'Schalte automatische Hinweise eines Anbieters aus. Statusprüfungen laufen weiter und manuelle Hinweise bleiben sichtbar.'),
+    ('en', 'notices.admin.source', 'Source'),
+    ('de', 'notices.admin.source', 'Quelle'),
+    ('en', 'notices.admin.state', 'Status'),
+    ('de', 'notices.admin.state', 'Status'),
+    ('en', 'notices.admin.level', 'Severity'),
+    ('de', 'notices.admin.level', 'Schweregrad'),
+    ('en', 'notices.admin.all_source', 'All sources'),
+    ('de', 'notices.admin.all_source', 'Alle Quellen'),
+    ('en', 'notices.admin.all_level', 'All severities'),
+    ('de', 'notices.admin.all_level', 'Alle Schweregrade'),
+    ('en', 'notices.admin.all_state', 'All statuses'),
+    ('de', 'notices.admin.all_state', 'Alle Status'),
+    ('en', 'notices.admin.provider_status', 'Provider status'),
+    ('de', 'notices.admin.provider_status', 'Anbieterstatus'),
+    ('en', 'notices.admin.manual', 'Admin'),
+    ('de', 'notices.admin.manual', 'Admin'),
+    ('en', 'notices.admin.info', 'Info'),
+    ('de', 'notices.admin.info', 'Info'),
+    ('en', 'notices.admin.warning', 'Warning'),
+    ('de', 'notices.admin.warning', 'Warnung'),
+    ('en', 'notices.admin.critical', 'Critical'),
+    ('de', 'notices.admin.critical', 'Kritisch'),
+    ('en', 'notices.admin.active', 'Active'),
+    ('de', 'notices.admin.active', 'Aktiv'),
+    ('en', 'notices.admin.muted', 'Muted'),
+    ('de', 'notices.admin.muted', 'Stumm'),
+    ('en', 'notices.admin.provider_muted', 'Provider muted'),
+    ('de', 'notices.admin.provider_muted', 'Anbieter stumm'),
+    ('en', 'notices.admin.resolved', 'Resolved'),
+    ('de', 'notices.admin.resolved', 'Behoben'),
+    ('en', 'notices.admin.disabled', 'Disabled'),
+    ('de', 'notices.admin.disabled', 'Deaktiviert'),
+    ('en', 'notices.admin.stale', 'Out of date'),
+    ('de', 'notices.admin.stale', 'Veraltet'),
+    ('en', 'notices.admin.unsupported', 'Unsupported'),
+    ('de', 'notices.admin.unsupported', 'Nicht unterstützt'),
+    ('en', 'notices.admin.unavailable', 'Check failed'),
+    ('de', 'notices.admin.unavailable', 'Prüfung fehlgeschlagen'),
+    ('en', 'notices.admin.pending', 'Awaiting first check'),
+    ('de', 'notices.admin.pending', 'Erste Prüfung steht aus'),
+    ('en', 'notices.admin.operational', 'Operational'),
+    ('de', 'notices.admin.operational', 'Verfügbar'),
+    ('en', 'notices.admin.degraded', 'Degraded'),
+    ('de', 'notices.admin.degraded', 'Eingeschränkt'),
+    ('en', 'notices.admin.partial_outage', 'Partial outage'),
+    ('de', 'notices.admin.partial_outage', 'Teilausfall'),
+    ('en', 'notices.admin.major_outage', 'Major outage'),
+    ('de', 'notices.admin.major_outage', 'Größerer Ausfall'),
+    ('en', 'notices.admin.maintenance', 'Maintenance'),
+    ('de', 'notices.admin.maintenance', 'Wartung'),
+    ('en', 'notices.admin.notice', 'Notice'),
+    ('de', 'notices.admin.notice', 'Hinweis'),
+    ('en', 'notices.admin.provider', 'Provider'),
+    ('de', 'notices.admin.provider', 'Anbieter'),
+    ('en', 'notices.admin.automatic', 'Automatic notices'),
+    ('de', 'notices.admin.automatic', 'Automatische Hinweise'),
+    ('en', 'notices.admin.checked', 'Last successful check'),
+    ('de', 'notices.admin.checked', 'Letzte erfolgreiche Prüfung'),
+    ('en', 'notices.admin.mute', 'Mute'),
+    ('de', 'notices.admin.mute', 'Stummschalten'),
+    ('en', 'notices.admin.unmute', 'Unmute'),
+    ('de', 'notices.admin.unmute', 'Stummschaltung aufheben'),
+    ('en', 'notices.admin.refresh', 'Refresh'),
+    ('de', 'notices.admin.refresh', 'Aktualisieren'),
+    ('en', 'notices.admin.empty', 'No notices yet'),
+    ('de', 'notices.admin.empty', 'Noch keine Hinweise'),
+    ('en', 'notices.admin.empty_hint', 'Provider incidents will appear here automatically.'),
+    ('de', 'notices.admin.empty_hint', 'Störungen der Anbieter erscheinen hier automatisch.'),
+    ('en', 'notices.admin.no_match', 'No matching notices'),
+    ('de', 'notices.admin.no_match', 'Keine passenden Hinweise'),
+    ('en', 'notices.admin.reset', 'Clear filters'),
+    ('de', 'notices.admin.reset', 'Filter zurücksetzen'),
+    ('en', 'notices.admin.no_providers', 'No providers configured'),
+    ('de', 'notices.admin.no_providers', 'Keine Anbieter eingerichtet'),
+    ('en', 'notices.admin.load_error', 'Could not load notices. Try refreshing.'),
+    ('de', 'notices.admin.load_error', 'Hinweise konnten nicht geladen werden. Aktualisiere die Ansicht.'),
+    ('en', 'notices.admin.save_error', 'Could not change the mute setting. Try again.'),
+    ('de', 'notices.admin.save_error', 'Die Stummschaltung konnte nicht geändert werden. Versuche es erneut.'),
+    ('en', 'notices.admin.saved', 'Notice settings updated'),
+    ('de', 'notices.admin.saved', 'Hinweiseinstellungen aktualisiert'),
+    ('en', 'notices.admin.loading', 'Loading…'),
+    ('de', 'notices.admin.loading', 'Wird geladen…'),
+    ('en', 'notices.admin.next', 'Next'),
+    ('de', 'notices.admin.next', 'Weiter'),
+    ('en', 'notices.admin.previous', 'Previous'),
+    ('de', 'notices.admin.previous', 'Zurück'),
+    ('en', 'notices.admin.on', 'On'),
+    ('de', 'notices.admin.on', 'Ein'),
+    ('en', 'notices.admin.off', 'Off'),
+    ('de', 'notices.admin.off', 'Aus')
+ON CONFLICT (language, key_path) DO NOTHING;

@@ -9,6 +9,7 @@ const ADMIN_PAGES = [
 	'/settings/sessions',
 	'/settings/translations',
 	'/settings/providers',
+	'/settings/notices',
 	'/settings/tools',
 	'/settings/tools/knowledge',
 	'/settings/knowledge',

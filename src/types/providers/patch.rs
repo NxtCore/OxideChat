@@ -85,6 +85,8 @@ impl Provider {
 			SET
 				kind = COALESCE($2, kind),
 				name = COALESCE($3, name),
+				status_checked_at = CASE WHEN COALESCE($4, base_url) <> base_url OR $7 IS FALSE THEN NULL ELSE status_checked_at END,
+				status_impact = CASE WHEN COALESCE($4, base_url) <> base_url OR $7 IS FALSE THEN NULL ELSE status_impact END,
 				base_url = COALESCE($4, base_url),
 				api_key = $5,
 				extra_headers = COALESCE($6, extra_headers),

@@ -1,0 +1,143 @@
+#[cfg(test)]
+mod lifecycle {
+	use crate::tests::support::{insert_user, paged};
+	use crate::types::notices::{Notice, NoticeLevel, NoticeQuery, NoticeSource, NoticeState};
+	use crate::types::provider_status::{ProviderStatus, StatusIncident, StatusLevel};
+	use crate::types::teams::Team;
+	use chrono::{Duration, Utc};
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+	async fn setup(pool: &PgPool) -> Result<(Uuid, Uuid)> {
+		crate::config::Config::init(pool).await?;
+		crate::i18n::I18n::init(pool).await;
+		let user = insert_user(pool, "notices").await?;
+		Team::ensure_default_membership(pool, &user).await?;
+		let provider = sqlx::query_scalar("INSERT INTO providers(kind,name,base_url) VALUES ('OPENAI','Demo','https://api.openai.com') RETURNING id")
+			.fetch_one(pool)
+			.await?;
+		sqlx::query(
+			r#"INSERT INTO models(provider_id,model_id,display_name,capabilities,input_modalities,output_modalities,is_enabled)
+			VALUES ($1,'chat','Chat','[]','["text"]','["text"]',true)"#,
+		)
+		.bind(provider)
+		.execute(pool)
+		.await?;
+		Ok((user, provider))
+	}
+
+	fn snapshot(level: StatusLevel) -> ProviderStatus {
+		ProviderStatus {
+			level,
+			incidents: vec![],
+			page_url: "https://status.openai.com".into(),
+			fetched_at: Utc::now(),
+		}
+	}
+
+	fn incident(id: &str) -> StatusIncident {
+		StatusIncident {
+			external_id: id.into(),
+			name: format!("Incident {id}"),
+			level: StatusLevel::PartialOutage,
+			url: Some(format!("https://status.openai.com/incidents/{id}")),
+		}
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn polls_preserve_identity_and_mutes_then_close_missing_incidents(pool: PgPool) -> Result<()> {
+		let (user, provider) = setup(&pool).await?;
+		let ids = [provider];
+		let mut status = snapshot(StatusLevel::PartialOutage);
+		status.incidents = vec![incident("a"), incident("b")];
+		Notice::reconcile(&pool, &ids, &status).await?;
+		let first = Notice::list_for_user(&pool, &user).await?;
+		assert_eq!(first.len(), 2);
+		let a = first.iter().find(|notice| notice.body.as_deref() == Some("Incident a")).ok_or("missing incident")?;
+		assert!(a.title.contains("Demo"));
+		assert_eq!(a.level, NoticeLevel::Warning);
+		assert_eq!(a.link.as_deref(), Some("https://status.openai.com/incidents/a"));
+		assert!(Notice::list_for_user(&pool, &Uuid::new_v4()).await?.is_empty());
+		status.fetched_at = Utc::now();
+		Notice::reconcile(&pool, &ids, &status).await?;
+		let unchanged = Notice::list_for_user(&pool, &user).await?;
+		assert!(unchanged.iter().any(|n| n.id == a.id && n.updated_at == a.updated_at));
+
+		Notice::set_muted(&pool, &user, &a.id, true, false).await?;
+		status.incidents = vec![incident("a")];
+		status.incidents[0].name = "Changed".into();
+		status.incidents[0].level = StatusLevel::MajorOutage;
+		status.level = StatusLevel::MajorOutage;
+		status.fetched_at = Utc::now();
+		Notice::reconcile(&pool, &ids, &status).await?;
+		assert!(Notice::list_for_user(&pool, &user).await?.is_empty());
+		let filters = NoticeQuery {
+			state: Some("muted".into()),
+			level: Some("critical".into()),
+			source: Some("provider_status".into()),
+		};
+		let muted = Notice::list_admin(&pool, &filters, &paged(1, 1)).await?;
+		assert_eq!(muted.items.len(), 1);
+		let row = &muted.items[0];
+		assert_eq!(row.notice.id, a.id);
+		assert_eq!(row.notice.body.as_deref(), Some("Changed"));
+		assert!(!row.notice.dismissible);
+		assert!(row.notice.updated_at > a.updated_at);
+		Notice::set_muted(&pool, &user, &a.id, false, false).await?;
+		assert_eq!(Notice::list_for_user(&pool, &user).await?.len(), 1);
+		let healthy = snapshot(StatusLevel::Operational);
+		Notice::reconcile(&pool, &ids, &healthy).await?;
+		Notice::reconcile(&pool, &ids, &status).await?;
+		assert!(Notice::list_for_user(&pool, &user).await?.is_empty());
+		let history = Notice::list_admin(&pool, &NoticeQuery::default(), &paged(1, 1)).await?;
+		assert!(history.has_more);
+		assert_eq!(history.items[0].state, NoticeState::Resolved);
+		assert!(Notice::set_muted(&pool, &user, &a.id, true, false).await.is_err());
+		let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE target_id=$1")
+			.bind(a.id)
+			.fetch_one(&pool)
+			.await?;
+		assert_eq!(count, 2);
+		status.fetched_at = Utc::now();
+		Notice::reconcile(&pool, &ids, &status).await?;
+		assert_ne!(Notice::list_for_user(&pool, &user).await?[0].id, a.id);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn stale_snapshots_and_provider_mutes_leave_manual_notices_alone(pool: PgPool) -> Result<()> {
+		let (user, provider) = setup(&pool).await?;
+		sqlx::query("INSERT INTO notices(source,level,title,provider_id) VALUES ('manual','info','Welcome',$1),('manual','info','Everyone',NULL)")
+			.bind(provider)
+			.execute(&pool)
+			.await?;
+		Notice::mark_unavailable(&pool, &[provider]).await?;
+		assert_eq!(Notice::providers(&pool).await?[0].status, "unavailable");
+		let mut status = snapshot(StatusLevel::Maintenance);
+		status.fetched_at -= Duration::minutes(16);
+		Notice::reconcile(&pool, &[provider], &status).await?;
+		assert_eq!(Notice::providers(&pool).await?[0].status, "stale");
+		assert_eq!(Notice::list_for_user(&pool, &user).await?.len(), 2);
+		assert_eq!(Notice::list_for_user(&pool, &Uuid::new_v4()).await?.len(), 1);
+		Notice::set_muted(&pool, &user, &provider, true, true).await?;
+		status.fetched_at = Utc::now();
+		Notice::reconcile(&pool, &[provider], &status).await?;
+		let overview = Notice::providers(&pool).await?;
+		assert_eq!(overview[0].status, "maintenance");
+		assert!(overview[0].muted);
+		assert_eq!(Notice::list_for_user(&pool, &user).await?.len(), 2);
+		Notice::set_muted(&pool, &user, &provider, false, true).await?;
+		let list = Notice::list_admin(&pool, &NoticeQuery::default(), &paged(1, 10)).await?;
+		assert_eq!(list.items.len(), 3);
+		let auto = list.items.iter().find(|row| row.source == NoticeSource::ProviderStatus).ok_or("missing notice")?;
+		assert_eq!(auto.state, NoticeState::Active);
+		assert_eq!(auto.notice.level, NoticeLevel::Info);
+		assert_eq!(auto.notice.link.as_deref(), Some("https://status.openai.com"));
+		assert_eq!(Notice::list_for_user(&pool, &user).await?.len(), 3);
+		Notice::reconcile(&pool, &[provider], &snapshot(StatusLevel::Operational)).await?;
+		assert_eq!(Notice::list_for_user(&pool, &user).await?.len(), 2);
+		Ok(())
+	}
+}

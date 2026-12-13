@@ -1,12 +1,20 @@
 #[cfg(test)]
 mod sources {
-	use crate::types::provider_status::sources::{PAGES, page_for};
+	use crate::types::provider_status::sources::{PAGES, fetch, page_for};
 
 	#[test]
 	fn pages_match_their_api_hosts_and_subdomains_only() {
 		assert_eq!(page_for("https://api.openai.com/v1").map(|page| page.url), Some("https://status.openai.com"));
 		assert_eq!(page_for("https://API.anthropic.com").map(|page| page.url), Some("https://status.claude.com"));
 		assert_eq!(page_for("https://eu.api.openai.com").map(|page| page.url), Some("https://status.openai.com"));
+		for host in ["api.mistral.ai", "api.eu.mistral.ai", "api.us.mistral.ai"] {
+			assert_eq!(page_for(&format!("https://{host}/v1")).map(|page| page.url), Some("https://status.mistral.ai"));
+		}
+		assert_eq!(page_for("https://openrouter.ai/api").map(|page| page.url), Some("https://status.openrouter.ai"));
+		assert_eq!(page_for("https://api.cortecs.ai/v1").map(|page| page.url), Some("https://status.cortecs.ai"));
+		assert!(page_for("https://cortecs.ai").is_none());
+		assert!(page_for("https://fakeopenrouter.ai/api").is_none());
+		assert!(page_for("https://api.mistral.ai.example.com").is_none());
 		assert!(page_for("https://notapi.openai.com").is_none());
 		assert!(page_for("https://myapi.openai.com.evil.example").is_none());
 		assert!(page_for("http://localhost:11434").is_none());
@@ -17,11 +25,21 @@ mod sources {
 	fn component_filters_are_lower_case() {
 		assert!(PAGES.iter().flat_map(|page| page.components).all(|part| part.to_lowercase() == *part));
 	}
+
+	#[tokio::test]
+	#[ignore = "requests every public provider status feed"]
+	async fn live_provider_status_feeds() -> Result<(), Box<dyn std::error::Error>> {
+		for page in PAGES {
+			let status = fetch(page).await.map_err(|error| format!("{}: {error}", page.url))?;
+			assert_eq!(status.page_url, page.url);
+		}
+		Ok(())
+	}
 }
 
 #[cfg(test)]
 mod statuspage {
-	use crate::types::provider_status::sources::{Format, StatusPage, statuspage::parse};
+	use crate::types::provider_status::sources::{Format, StatusPage, page_for, statuspage::parse};
 	use crate::types::provider_status::{ProviderStatus, StatusLevel};
 	use chrono::Utc;
 
@@ -66,6 +84,40 @@ mod statuspage {
 	}
 
 	#[test]
+	fn openai_uses_flat_inference_components_and_ignores_consumer_outages() -> Result<(), &'static str> {
+		let page = page_for("https://api.openai.com").ok_or("missing OpenAI")?;
+		let components = r#"{"id":"chat","name":"Chat Completions","status":"operational"},
+			{"id":"res","name":"Responses","status":"partial_outage"},
+			{"id":"web","name":"Conversations","status":"major_outage"},
+			{"id":"compliance","name":"Compliance API","status":"major_outage"}"#;
+		let body = summary("critical", components, "", "");
+		assert_eq!(parse(&body, page, Utc::now()).ok_or("bad summary")?.level, StatusLevel::PartialOutage);
+		let body = summary(
+			"critical",
+			&components.replace("partial_outage", "operational"),
+			r#"{"name":"ChatGPT down","impact":"critical"}"#,
+			"",
+		);
+		assert_eq!(parse(&body, page, Utc::now()).ok_or("bad summary")?.level, StatusLevel::Operational);
+		Ok(())
+	}
+
+	#[test]
+	fn mistral_filters_console_and_fine_tuning() -> Result<(), &'static str> {
+		let page = page_for("https://api.mistral.ai").ok_or("missing Mistral")?;
+		let components = r#"{"id":"api","name":"Completion API","status":"degraded_performance"},
+			{"id":"ft","name":"Fine-Tuning API","status":"major_outage"},
+			{"id":"web","name":"Console","status":"partial_outage"}"#;
+		let incidents = r#"{"name":"Slow inference","impact":"minor","components":[{"id":"api"}]},
+			{"name":"Console outage","impact":"major","components":[{"id":"web"}]}"#;
+		let status = parse(&summary("critical", components, incidents, ""), page, Utc::now()).ok_or("bad summary")?;
+		assert_eq!(status.level, StatusLevel::Degraded);
+		assert_eq!(status.incidents.len(), 1);
+		assert_eq!(status.incidents[0].name, "Slow inference");
+		Ok(())
+	}
+
+	#[test]
 	fn unknown_component_names_fall_back_to_the_whole_page() {
 		let components = r#"{"id":"x","name":"Everything","status":"operational","group_id":null}"#;
 		let incident = r#"{"name":"Something","status":"monitoring","impact":"minor","components":[{"id":"x"}]}"#;
@@ -95,58 +147,119 @@ mod statuspage {
 }
 
 #[cfg(test)]
-mod notices {
-	use crate::types::models::ProviderTab;
-	use crate::types::notices::NoticeLevel;
-	use crate::types::provider_status::{ProviderStatus, StatusIncident, StatusLevel};
+mod datadog {
+	use crate::types::provider_status::sources::{datadog::parse, page_for};
+	use crate::types::provider_status::{ProviderStatus, StatusLevel};
 	use chrono::Utc;
-	use sqlx::PgPool;
-	use uuid::Uuid;
 
-	fn status(level: StatusLevel, incidents: Vec<StatusIncident>) -> ProviderStatus {
-		ProviderStatus {
-			level,
-			incidents,
-			page_url: "https://status.example.com".to_owned(),
-			fetched_at: Utc::now(),
-		}
+	const COMPONENTS: &str = r#"{"id":"api","name":"API - Gateway","components":[
+		{"id":"chat","name":"Chat","status":"operational"},
+		{"id":"tts","name":"TTS","status":"operational"}]},
+		{"id":"web","name":"Web & Application Services","status":"major_outage"}"#;
+
+	fn read(components: &str, incidents: &str, maintenance: &str) -> Option<ProviderStatus> {
+		let body = format!(r#"{{"components":[{components}],"incidents":[{incidents}],"maintenances":[{maintenance}]}}"#);
+		parse(&body, page_for("https://openrouter.ai/api")?, Utc::now())
 	}
 
-	#[sqlx::test(migrations = "./migrations")]
-	async fn trouble_becomes_a_translated_notice_for_the_provider(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
-		crate::config::Config::init(&pool).await?;
-		crate::i18n::I18n::init(&pool).await;
-		let provider = ProviderTab {
-			id: Uuid::new_v4(),
-			name: "OpenAI".to_owned(),
-		};
-		assert!(status(StatusLevel::Operational, Vec::new()).notice(&provider).is_none());
+	#[test]
+	fn only_active_gateway_incidents_and_their_api_impact_count() -> Result<(), &'static str> {
+		let incidents = r#"{"id":"old","title":"Old","resolved":true,"currentStatus":"resolved"},
+			{"id":"login","title":"Login","currentStatus":"identified","componentsAffected":[{"id":"web","status":"major_outage"}]},
+			{"id":"active","title":"Elevated errors","currentStatus":"investigating","componentsAffected":[
+				{"id":"chat","status":"partial_outage"},{"id":"web","status":"major_outage"}]}"#;
+		let status = read(COMPONENTS, incidents, "").ok_or("bad config")?;
+		assert_eq!(status.level, StatusLevel::PartialOutage);
+		assert_eq!(status.incidents.len(), 1);
+		assert_eq!(status.incidents[0].name, "Elevated errors");
+		assert_eq!(status.incidents[0].url.as_deref(), Some("https://status.openrouter.ai/active"));
+		Ok(())
+	}
 
-		let incidents = vec![
-			StatusIncident {
-				name: "Elevated errors".to_owned(),
-				level: StatusLevel::PartialOutage,
-				url: None,
-			},
-			StatusIncident {
-				name: "Slow embeddings".to_owned(),
-				level: StatusLevel::Degraded,
-				url: Some("https://stspg.io/b".to_owned()),
-			},
-		];
-		let notice = status(StatusLevel::MajorOutage, incidents).notice(&provider).unwrap_or_else(|| panic!("no notice"));
-		assert_eq!(notice.level, NoticeLevel::Critical);
-		assert!(notice.title.contains("OpenAI") && !notice.title.starts_with("notices."), "{}", notice.title);
-		assert_eq!(notice.body.as_deref(), Some("Elevated errors · Slow embeddings"));
-		assert_eq!(notice.link.as_deref(), Some("https://stspg.io/b"));
-		assert_eq!(notice.provider_id, Some(provider.id));
-		assert!(notice.dismissible);
+	#[test]
+	fn only_current_maintenance_counts() -> Result<(), &'static str> {
+		let maintenance = r#"{"id":"up","title":"Upgrade","currentStatus":"in_progress","componentsAffected":[{"id":"tts","status":"maintenance"}]},
+			{"id":"next","title":"Future","currentStatus":"scheduled"},
+			{"id":"done","title":"Past","currentStatus":"completed"}"#;
+		let status = read(COMPONENTS, "", maintenance).ok_or("bad config")?;
+		assert_eq!(status.level, StatusLevel::Maintenance);
+		assert_eq!(status.incidents.len(), 1);
+		assert_eq!(status.incidents[0].name, "Upgrade");
+		Ok(())
+	}
 
-		let maintenance = status(StatusLevel::Maintenance, Vec::new()).notice(&provider).unwrap_or_else(|| panic!("no notice"));
-		assert_eq!(
-			(maintenance.level, maintenance.body, maintenance.link.as_deref()),
-			(NoticeLevel::Info, None, Some("https://status.example.com"))
-		);
+	#[test]
+	fn component_status_works_without_incidents_and_rejects_missing_data() -> Result<(), &'static str> {
+		assert_eq!(read(COMPONENTS, "", "").ok_or("bad config")?.level, StatusLevel::Operational);
+		let degraded = COMPONENTS.replace("operational", "degraded");
+		assert_eq!(read(&degraded, "", "").ok_or("bad config")?.level, StatusLevel::Degraded);
+		let renamed = r#"{"id":"other","name":"Renamed","status":"major_outage"}"#;
+		assert_eq!(read(renamed, "", "").ok_or("bad config")?.level, StatusLevel::MajorOutage);
+		assert!(read(r#"{"id":"api","name":"API - Gateway"}"#, "", "").is_none());
+		assert!(read("not json", "", "").is_none());
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod phare {
+	use crate::types::provider_status::sources::{page_for, phare::parse};
+	use crate::types::provider_status::{ProviderStatus, StatusLevel};
+	use chrono::Utc;
+
+	fn read(body: &str) -> Option<ProviderStatus> {
+		parse(body, page_for("https://api.cortecs.ai")?, Utc::now())
+	}
+
+	#[test]
+	fn ignores_homepage_outages_and_historical_impact() -> Result<(), &'static str> {
+		let status = read(
+			r#"{
+			"current_incident_impact":"major_outage",
+			"components":[{"name":"Homepage","current_incident_impact":"major_outage"},
+				{"name":"Chat Completions","current_incident_impact":"operational","highest_incident_impact":"partial_outage"}],
+			"active_incidents":[{"id":1,"title":"Website down","monitors":["Homepage"]}],
+			"maintenance_windows":{"2":{"id":2,"title":"Upgrade","state":"completed"}},
+			"active_maintenance_windows":[]
+		}"#,
+		)
+		.ok_or("bad Phare response")?;
+		assert_eq!(status.level, StatusLevel::Operational);
+		assert!(status.incidents.is_empty());
+		Ok(())
+	}
+
+	#[test]
+	fn shows_only_active_api_events() -> Result<(), &'static str> {
+		let status = read(
+			r#"{
+			"current_incident_impact":"major_outage",
+			"components":[{"name":"Homepage","current_incident_impact":"major_outage"},
+				{"name":"Chat Completions","current_incident_impact":"partial_outage"},
+				{"name":"Models List","current_incident_impact":"maintenance"}],
+			"active_incidents":[{"id":1,"title":"Site down","monitors":["Homepage"],"impact":"major_outage"},
+				{"id":2,"title":"Chat errors","monitors":["Chat Completions"],"impact":"partial_outage"}],
+			"active_maintenance_windows":{"3":{"id":3,"title":"Catalog","monitors":["Models List"]}}
+		}"#,
+		)
+		.ok_or("bad Phare response")?;
+		assert_eq!(status.level, StatusLevel::PartialOutage);
+		assert_eq!(status.incidents.len(), 2);
+		assert_eq!(status.incidents[0].name, "Chat errors");
+		assert_eq!(status.incidents[0].url.as_deref(), Some("https://status.cortecs.ai/incident/2"));
+		assert_eq!(status.incidents[1].level, StatusLevel::Maintenance);
+		assert_eq!(status.incidents[1].url.as_deref(), Some("https://status.cortecs.ai/maintenance/3"));
+		Ok(())
+	}
+
+	#[test]
+	fn keeps_component_status_without_event_details() -> Result<(), &'static str> {
+		let status = read(r#"{"current_incident_impact":"maintenance","components":[{"name":"Models List","current_incident_impact":"maintenance"}]}"#)
+			.ok_or("bad Phare response")?;
+		assert_eq!(status.level, StatusLevel::Maintenance);
+		assert!(status.incidents.is_empty());
+		assert!(read("<html></html>").is_none());
+		assert!(read(r#"{"components":[]}"#).is_none());
 		Ok(())
 	}
 }

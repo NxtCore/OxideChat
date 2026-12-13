@@ -28,13 +28,14 @@
 </template>
 
 <script setup lang="ts">
+import {useIntervalFn} from '@vueuse/core';
 import {ExternalLink, Info, OctagonAlert, TriangleAlert, X} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useModelStore} from '~/stores/modelStore';
 import {useNoticeStore} from '~/stores/noticeStore';
 import type {Notice, NoticeLevel} from '~/types/notices';
 
-export type ComposerNotice = Notice & {testid?: string; onDismiss?: () => void};
+export type ComposerNotice = Omit<Notice, 'updated_at'> & {updated_at?: string; testid?: string; onDismiss?: () => void};
 
 const props = defineProps<{local: ComposerNotice[]}>();
 
@@ -64,6 +65,11 @@ function dismiss(notice: ComposerNotice) {
 	else noticeStore.dismiss(notice);
 }
 
-onMounted(() => noticeStore.ensure()?.catch(() => undefined));
-watch(() => modelStore.selectedModel?.provider.id, () => noticeStore.ensure()?.catch(() => undefined));
+function refresh() {
+	noticeStore.ensure()?.catch(() => undefined);
+}
+
+onMounted(refresh);
+watch(() => modelStore.selectedModel?.provider.id, refresh);
+useIntervalFn(refresh, 60_000);
 </script>

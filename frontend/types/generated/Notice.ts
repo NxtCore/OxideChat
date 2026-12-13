@@ -2,7 +2,6 @@
 import type { NoticeLevel } from "./NoticeLevel";
 
 /**
- * A notice with its text already in the user's language. `provider_id` limits it to models of that provider;
- * without it, it concerns everyone.
+ * A localized composer notice. A provider ID restricts it to models of that provider.
  */
-export type Notice = { id: string, level: NoticeLevel, title: string, body: string | null, link: string | null, dismissible: boolean, provider_id: string | null, };
+export type Notice = { id: string, level: NoticeLevel, title: string, body: string | null, link: string | null, dismissible: boolean, provider_id: string | null, updated_at: string, };
