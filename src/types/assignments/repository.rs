@@ -19,12 +19,10 @@ impl AssignmentContext {
 		}
 	}
 
-	// Notices have their own directory of minimal labels. Other editors retain the
-	// same visibility requirements as their previous individual list requests.
 	fn kinds(self, permissions: &[String]) -> Vec<AssignmentKind> {
 		let has = |permission| permissions.iter().any(|held| User::permission_matches(held, permission));
 		let kinds: &[AssignmentKind] = match self {
-			Self::Notices => return Notice::ASSIGNMENT_KINDS.to_vec(),
+			Self::Notices => Notice::ASSIGNMENT_KINDS,
 			Self::Budgets => &Budget::ASSIGNMENT_KINDS,
 			Self::Guardrails => &GuardRule::ASSIGNMENT_KINDS,
 		};
@@ -35,9 +33,10 @@ impl AssignmentContext {
 				AssignmentKind::Everyone => true,
 				AssignmentKind::Team => has(ADMIN_TEAMS_VIEW),
 				AssignmentKind::User => has(ADMIN_USERS_VIEW),
-				AssignmentKind::Model => has(ADMIN_GUARD_VIEW) || has(ADMIN_PROVIDERS_VIEW) || has(ADMIN_DEVELOPER_MODELS_EDIT),
+				AssignmentKind::Model => has(ADMIN_PROVIDERS_VIEW) || (self == Self::Guardrails && (has(ADMIN_GUARD_VIEW) || has(ADMIN_DEVELOPER_MODELS_EDIT))),
+				AssignmentKind::Provider => has(ADMIN_PROVIDERS_VIEW),
 				AssignmentKind::Preset => has(ADMIN_PRESETS_VIEW),
-				AssignmentKind::Key | AssignmentKind::Role | AssignmentKind::Provider => false,
+				AssignmentKind::Key | AssignmentKind::Role => false,
 			})
 			.collect()
 	}

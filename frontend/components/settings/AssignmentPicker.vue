@@ -264,7 +264,6 @@ const optionGroups = computed(() => {
 		const groups = new Map<AssignmentKind, AssignmentOption[]>();
 		const everyone: AssignmentOption = {kind: 'everyone', label: '', id: null};
 		if ((!filter.value || filter.value === 'everyone') && availableKinds.value.includes('everyone') && matches(everyone)) groups.set('everyone', [everyone]);
-		// An ID can match the server search even when the display label does not.
 		for (const item of items.value) {
 			const group = groups.get(item.kind);
 			if (group) group.push(item);

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
 	use crate::tests::support::{TestResult, insert_user, paged};
-	use crate::types::consts::{ADMIN_GUARD_VIEW, ADMIN_PRESETS_VIEW, ADMIN_USERS_VIEW};
+	use crate::types::consts::{ADMIN_GUARD_VIEW, ADMIN_NOTICES_EDIT, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_USERS_VIEW};
 	use crate::types::{AssignmentContext, AssignmentKind, AssignmentOptionsQuery};
 	use sqlx::PgPool;
 	use uuid::Uuid;
@@ -46,12 +46,13 @@ mod tests {
 		.await?;
 
 		let mut search = query(AssignmentContext::Notices);
+		let permissions = [ADMIN_PROVIDERS_VIEW.to_owned()];
 		search.kind = Some(AssignmentKind::Model);
-		assert_eq!(search.options(&pool, &[], &paged(1, 50)).await?.total, 635);
+		assert_eq!(search.options(&pool, &permissions, &paged(1, 50)).await?.total, 635);
 		search.include_provider_filters = false;
 		search.kind = Some(AssignmentKind::Provider);
 		search.q = Some("opencode".into());
-		let targets = search.options(&pool, &[], &paged(1, 50)).await?;
+		let targets = search.options(&pool, &permissions, &paged(1, 50)).await?;
 		assert!(targets.providers.is_none());
 		assert_eq!(targets.total, 1);
 		assert_eq!(targets.page.items[0].id, Some(provider));
@@ -61,7 +62,7 @@ mod tests {
 		search.provider_id = Some(provider);
 		let mut seen = std::collections::HashSet::new();
 		for page in 1..=13 {
-			let result = search.options(&pool, &[], &paged(page, 50)).await?;
+			let result = search.options(&pool, &permissions, &paged(page, 50)).await?;
 			assert!(result.providers.is_none());
 			assert_eq!(result.total, 634);
 			assert_eq!(result.page.has_more, page < 13);
@@ -72,16 +73,45 @@ mod tests {
 		}
 		assert_eq!(seen.len(), 634);
 		search.q = Some(" VENDOR/ALIAS-634 ".into());
-		let last = search.options(&pool, &[], &paged(1, 50)).await?;
+		let last = search.options(&pool, &permissions, &paged(1, 50)).await?;
 		assert_eq!(last.total, 1);
 		assert_eq!(last.page.items[0].label, "OpenCode / Chat 634");
 		search.provider_id = Some(demo);
-		assert_eq!(search.options(&pool, &[], &paged(1, 50)).await?.total, 0);
+		assert_eq!(search.options(&pool, &permissions, &paged(1, 50)).await?.total, 0);
 		search.provider_id = None;
 		search.q = Some("opencode".into());
-		assert_eq!(search.options(&pool, &[], &paged(1, 50)).await?.total, 634);
+		assert_eq!(search.options(&pool, &permissions, &paged(1, 50)).await?.total, 634);
 		search.q = Some("chat 63".into());
-		assert_eq!(search.options(&pool, &[], &paged(1, 50)).await?.total, 5);
+		assert_eq!(search.options(&pool, &permissions, &paged(1, 50)).await?.total, 5);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn notice_editors_need_directory_permissions_to_browse_targets(pool: PgPool) -> TestResult {
+		let user = insert_user(&pool, "notice-editor").await?;
+		let provider = provider_with_chat(&pool).await?;
+		sqlx::query("INSERT INTO model_presets(scope,owner_id,slug,name) VALUES ('personal',$1,'private','Private')")
+			.bind(user)
+			.execute(&pool)
+			.await?;
+		let mut search = query(AssignmentContext::Notices);
+		let page = paged(1, 50);
+		let editor = [ADMIN_NOTICES_EDIT.to_owned()];
+		let result = search.options(&pool, &editor, &page).await?;
+		assert_eq!(result.kinds, [AssignmentKind::Everyone]);
+		assert_eq!(result.total, 0);
+		assert!(result.providers.is_none());
+		for kind in [AssignmentKind::Team, AssignmentKind::User, AssignmentKind::Preset, AssignmentKind::Provider, AssignmentKind::Model] {
+			search.kind = Some(kind);
+			assert!(search.options(&pool, &editor, &page).await.is_err());
+		}
+		search.kind = None;
+		search.provider_id = Some(provider);
+		assert!(search.options(&pool, &editor, &page).await.is_err());
+		search.provider_id = None;
+		let result = search.options(&pool, &[ADMIN_USERS_VIEW.to_owned()], &page).await?;
+		assert_eq!(result.kinds, [AssignmentKind::Everyone, AssignmentKind::User]);
+		assert!(result.page.items.iter().any(|target| target.id == Some(user)));
 		Ok(())
 	}
 

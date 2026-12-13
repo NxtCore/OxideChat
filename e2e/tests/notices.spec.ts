@@ -154,6 +154,9 @@ test.describe('notice administration', () => {
 		await page.getByTestId(`notice-targets-option-model:${seed.model.id}`).click();
 		await page.keyboard.press('Escape');
 		await expect(page.getByTestId('notice-save')).toBeInViewport();
+		await page.route('**/api/v1/admin/notices', route => route.fulfill({status: 400, json: {}}), {times: 1});
+		await page.getByTestId('notice-save').click();
+		await expect(page.getByText(t('notices.admin.save_error'), {exact: true})).toBeVisible();
 		const created = page.waitForResponse(r => r.url().endsWith('/admin/notices') && r.request().method() === 'POST');
 		await page.getByTestId('notice-save').click();
 		const response = await created;
@@ -174,8 +177,10 @@ test.describe('notice administration', () => {
 			const update = await request.put(`/api/v1/admin/notices/${id}/assignments`, {data: {targets}});
 			expect(update.ok()).toBe(true);
 			expect((await update.json()).targets).toContainEqual(expect.objectContaining({kind: 'provider', id: seed.providerId}));
+			const refreshed = page.waitForResponse(r => r.url().endsWith('/api/v1/notices'));
 			await openChat();
-			await expect(banner).toBeVisible();
+			expect((await (await refreshed).json()).some((notice: {id: string}) => notice.id === id)).toBe(true);
+			await expect(banner).toHaveCount(0);
 			await page.goto('/settings/notices');
 			await row.getByTestId('notice-edit').click();
 			await expect(page.getByTestId('notice-targets')).toContainText(seed.model.displayName);
@@ -189,6 +194,9 @@ test.describe('notice administration', () => {
 			await expect(banner.getByRole('button', {name: t('notices.dismiss')})).toHaveCount(0);
 			await page.goto('/settings/notices');
 			await row.getByTestId('notice-delete').click();
+			await page.route(`**/api/v1/admin/notices/${id}`, route => route.fulfill({status: 400, json: {}}), {times: 1});
+			await page.getByTestId('notice-confirm-delete').click();
+			await expect(page.getByText(t('notices.admin.delete_error'), {exact: true})).toBeVisible();
 			await page.getByTestId('notice-confirm-delete').click();
 			await expect(row).toHaveCount(0);
 			expect((await request.get(`/api/v1/admin/notices/${id}/assignments`)).status()).toBe(404);
@@ -235,6 +243,9 @@ test.describe('notice administration', () => {
 		});
 		await page.goto('/settings/notices');
 		await expect(page.getByTestId('admin-notice')).toContainText(notice.body);
+		await page.route('**/api/v1/admin/notices/incident-1/mute', route => route.fulfill({status: 400, json: {}}), {times: 1});
+		await page.getByTestId('notice-mute').click();
+		await expect(page.getByText(t('notices.admin.mute_error'), {exact: true})).toBeVisible();
 		await page.getByTestId('notice-mute').click();
 		await expect(page.getByTestId('notice-mute')).toHaveText(t('notices.admin.unmute'));
 		await page.reload();

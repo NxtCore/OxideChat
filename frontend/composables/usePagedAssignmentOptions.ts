@@ -6,7 +6,6 @@ import type {AssignmentOptionsPage} from '~/types/generated/AssignmentOptionsPag
 
 type Search = {context: AssignmentContext; kind: AssignmentKind | null; q: string; provider_id?: string};
 
-/** Keep search results independent of the selected targets in useAssignments. */
 export function usePagedAssignmentOptions(search: Ref<Search | null>) {
 	const {$customFetch} = useNuxtApp();
 	const items = shallowRef<AssignmentTarget[]>([]);
@@ -54,7 +53,6 @@ export function usePagedAssignmentOptions(search: Ref<Search | null>) {
 		total.value = 0;
 		failed.value = false;
 		loading.value = false;
-		// Everyone is localized here. Only fetch when we also need the available kinds.
 		hasMore.value = !!current && (current.kind !== 'everyone' || !kinds.value.length);
 		if (!current || !hasMore.value) return;
 		if (previous && previous.q !== current.q) {

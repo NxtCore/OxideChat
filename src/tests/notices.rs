@@ -96,6 +96,32 @@ mod lifecycle {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn assignment_changes_keep_the_notice_revision_until_content_changes(pool: PgPool) -> Result<()> {
+		let (user, _) = setup(&pool).await?;
+		let team = sqlx::query_scalar("SELECT team_id FROM team_members WHERE user_id=$1 LIMIT 1")
+			.bind(user)
+			.fetch_one(&pool)
+			.await?;
+		let mut input = manual(AssignmentKind::User, Some(user));
+		let id = Notice::save(&pool, &user, None, &input).await?;
+		let revision = Notice::list_for_user(&pool, &user).await?[0].updated_at;
+		input.assignments.targets.push(AssignmentRef {
+			kind: AssignmentKind::Team,
+			id: Some(team),
+			role: None,
+		});
+		Notice::save(&pool, &user, Some(id), &input).await?;
+		assert_eq!(Notice::list_for_user(&pool, &user).await?[0].updated_at, revision);
+		input.assignments.targets.pop();
+		Notice::replace_assignments(&pool, &user, &id, &input.assignments).await?;
+		assert_eq!(Notice::list_for_user(&pool, &user).await?[0].updated_at, revision);
+		input.link = Some("https://example.org/changed".into());
+		Notice::save(&pool, &user, Some(id), &input).await?;
+		assert!(Notice::list_for_user(&pool, &user).await?[0].updated_at > revision);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn manual_people_and_model_filters_intersect_and_fail_closed(pool: PgPool) -> Result<()> {
 		let (user, provider) = setup(&pool).await?;
 		let other = insert_user(&pool, "other").await?;
@@ -155,6 +181,35 @@ mod lifecycle {
 		assert!(Notice::list_for_user(&pool, &other).await?.is_empty());
 		sqlx::query("UPDATE model_presets SET is_enabled=false WHERE id=$1")
 			.bind(preset)
+			.execute(&pool)
+			.await?;
+		assert!(Notice::list_for_user(&pool, &user).await?.is_empty());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn an_arena_notice_requires_every_level_to_be_usable(pool: PgPool) -> Result<()> {
+		let (user, provider) = setup(&pool).await?;
+		sqlx::query(
+			r#"INSERT INTO models(provider_id,model_id,display_name,capabilities,input_modalities,output_modalities,is_enabled)
+			SELECT $1, name, name, '[]', '["text"]', '["text"]', true FROM unnest(ARRAY['second','third']) AS name"#,
+		)
+		.bind(provider)
+		.execute(&pool)
+		.await?;
+		let preset = sqlx::query_scalar(
+			"INSERT INTO model_presets(scope,slug,name,mode,base_model_id,levels)
+			SELECT 'installation','compare','Compare','arena',(array_agg(id ORDER BY model_id))[1],
+				jsonb_agg(jsonb_build_object('key',model_id,'model_id',id) ORDER BY model_id)
+			FROM models WHERE provider_id=$1 RETURNING id",
+		)
+		.bind(provider)
+		.fetch_one(&pool)
+		.await?;
+		Notice::save(&pool, &user, None, &manual(AssignmentKind::Preset, Some(preset))).await?;
+		assert_eq!(Notice::list_for_user(&pool, &user).await?[0].preset_ids, [preset]);
+		sqlx::query("UPDATE models SET is_enabled=false WHERE provider_id=$1 AND model_id='third'")
+			.bind(provider)
 			.execute(&pool)
 			.await?;
 		assert!(Notice::list_for_user(&pool, &user).await?.is_empty());

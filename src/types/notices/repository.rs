@@ -65,7 +65,13 @@ impl Notice {
 				.collect();
 			let visible: HashSet<_> = presets
 				.iter()
-				.filter(|p| p.model_ids().filter(|id| allowed.contains(id)).count() >= if p.is_arena() { 2 } else { 1 })
+				.filter(|preset| {
+					if preset.is_arena() {
+						preset.levels.len() >= 2 && preset.levels.iter().all(|level| allowed.contains(&level.model_id))
+					} else {
+						preset.model_ids().any(|id| allowed.contains(&id))
+					}
+				})
 				.map(|p| p.id)
 				.collect();
 			rows.retain_mut(|row| {
@@ -75,7 +81,6 @@ impl Notice {
 				row.model_ids.retain(|id| allowed.contains(id));
 				row.provider_ids.retain(|id| ids.contains(id));
 				row.preset_ids.retain(|id| visible.contains(id));
-				// Losing the last target must never turn a restricted notice into a global one.
 				!(row.model_ids.is_empty() && row.provider_ids.is_empty() && row.preset_ids.is_empty())
 			});
 		}

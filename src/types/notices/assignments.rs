@@ -77,7 +77,7 @@ impl Notice {
 			return Err(ErrorCode::ValidationFailed.into());
 		}
 		let result = sqlx::query!(
-			"UPDATE notices SET everyone=$2, model_scoped=$3, updated_at=clock_timestamp() WHERE id=$1 AND source='manual'",
+			"UPDATE notices SET everyone=$2, model_scoped=$3 WHERE id=$1 AND source='manual'",
 			id,
 			everyone,
 			scoped

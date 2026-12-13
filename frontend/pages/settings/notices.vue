@@ -207,7 +207,7 @@ async function remove() {
 		if (items.value.length === 1 && page.value > 1) page.value--;
 		else await load();
 	} catch {
-		store.toast(t('save_error'), {type: 'error'});
+		store.toast(t('delete_error'), {type: 'error'});
 	} finally {
 		saving.value = false;
 	}
@@ -220,7 +220,7 @@ async function mute(id: string, muted: boolean, provider = false) {
 		store.toast(t('saved'), {type: 'success'});
 		await load();
 	} catch {
-		store.toast(t('save_error'), {type: 'error'});
+		store.toast(t('mute_error'), {type: 'error'});
 	} finally {
 		saving.value = false;
 	}

@@ -244,7 +244,6 @@ test.describe('guardrails', () => {
 			const routed = await chatCompletion(request, key.token, {model: seed.model.publicId, max_tokens: 20, messages: [{role: 'user', content: 'Gateway BLOCKME'}]});
 			expect(routed.status(), await routed.text()).toBe(200);
 			expect(routed.headers()['x-oxide-guard']).toBe('rerouted');
-			// The cost sink inserts the log before marking the original model in a second write.
 			const requestId = routed.headers()['x-request-id'];
 			await expect.poll(() => waitForLog(api, key.id, requestId), {timeout: 15_000}).toMatchObject({
 				model_id: safe.id,

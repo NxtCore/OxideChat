@@ -30,7 +30,9 @@ impl ManualNoticeInput {
 
 	async fn update(&self, tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(), AppError> {
 		let updated = sqlx::query!(
-			"UPDATE notices SET title=$2,level=$3,body=$4,link=$5,dismissible=$6,starts_at=$7,ends_at=$8,provider_id=NULL
+			"UPDATE notices SET title=$2,level=$3,body=$4,link=$5,dismissible=$6,starts_at=$7,ends_at=$8,provider_id=NULL,
+				updated_at=CASE WHEN (title,level,body,link,dismissible,starts_at,ends_at) IS DISTINCT FROM ($2,$3,$4,$5,$6,$7,$8)
+					THEN clock_timestamp() ELSE updated_at END
 				WHERE id=$1 AND source='manual'",
 			id,
 			self.title.trim(),
