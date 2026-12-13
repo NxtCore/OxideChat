@@ -7,7 +7,6 @@ use crate::types::exchange_rates::ExchangeRate;
 use crate::types::models::{Model, ModelSyncInput};
 use crate::types::providers::{Provider, ProviderKind, ProviderSyncError, SyncProviderResponse};
 use crate::utils::encryption::decrypt_api_key;
-use omniference::types::{ProviderConfig, ProviderEndpoint};
 use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -16,32 +15,8 @@ use uuid::Uuid;
 const OPENROUTER_GATEWAY: &str = "openrouter";
 
 pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<SyncProviderResponse, ProviderSyncError> {
-	let api_key = provider
-		.api_key
-		.as_deref()
-		.map(decrypt_api_key)
-		.transpose()
-		.map_err(ProviderSyncError::Credential)?;
-	let extra_headers = parse_extra_headers(&provider.extra_headers.0).map_err(ProviderSyncError::Headers)?;
-
-	let config = ProviderConfig {
-		name: provider.name.clone(),
-		endpoint: ProviderEndpoint {
-			kind: provider.kind.to_omni_kind(),
-			base_url: provider.base_url.clone(),
-			api_key,
-			extra_headers,
-			timeout: None,
-			reported_cost: None,
-			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
-			paths: provider.paths.0.clone(),
-			chat_protocol: provider.chat_protocol.map(crate::types::providers::Protocol::to_omni),
-		},
-		enabled: true,
-		catalog_provider_slug: provider.kind.catalog_slug(),
-		profile: None,
-		resolved_profile: None,
-	};
+	let mut config = crate::ai::provider_to_config(provider).map_err(ProviderSyncError::Config)?;
+	config.enabled = true;
 
 	let engine = OF_ENGINE.get().ok_or(ProviderSyncError::EngineMissing)?.load();
 	let engine_service = engine.service();

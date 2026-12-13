@@ -8,15 +8,16 @@
 
 use arc_swap::ArcSwap;
 use omniference::{
-	OmniferenceEngine,
+	EndpointOptions, OmniferenceEngine,
 	catalog::Catalog,
+	google_auth::GoogleAuth,
 	types::{ProviderConfig, ProviderEndpoint},
 };
 use sqlx::PgPool;
 use std::{collections::BTreeMap, sync::Arc};
 
 use crate::types::models::ModelPricing;
-use crate::types::providers::{Provider, ProviderKind};
+use crate::types::providers::{FixedModel, Provider, ProviderConfigError, ProviderKind};
 use crate::types::{GatewayFallbackMiddleware, GuardMiddleware, JobState, ProviderRoutingMiddleware};
 use crate::utils::encryption::decrypt_api_key;
 use crate::utils::omniference_cost::OxideCostQueue;
@@ -28,6 +29,30 @@ static OF_PROVIDER_ROUTING: std::sync::OnceLock<Arc<ProviderRoutingMiddleware>> 
 static OF_GUARD: std::sync::OnceLock<Arc<GuardMiddleware>> = std::sync::OnceLock::new();
 static OF_FALLBACK: std::sync::OnceLock<Arc<GatewayFallbackMiddleware>> = std::sync::OnceLock::new();
 static BUILT_IN_CATALOG: std::sync::OnceLock<Arc<Catalog>> = std::sync::OnceLock::new();
+static GOOGLE_AUTH: std::sync::OnceLock<GoogleAuth> = std::sync::OnceLock::new();
+
+/// The server's Google Application Default Credentials, loaded once and shared by every provider that uses them, so
+/// they share one token cache and refresh task. A failed load is retried on the next call.
+fn google_auth() -> Result<GoogleAuth, ProviderConfigError> {
+	if let Some(auth) = GOOGLE_AUTH.get() {
+		return Ok(auth.clone());
+	}
+	let auth = GoogleAuth::application_default().map_err(|error| ProviderConfigError::GoogleAuth(error.to_string()))?;
+	Ok(GOOGLE_AUTH.get_or_init(|| auth).clone())
+}
+
+/// The endpoint options of a provider: its fixed model list and, when `google_auth` is set, the server's Google credentials.
+///
+/// # Errors
+/// Returns `ProviderConfigError::GoogleAuth` when the Google credentials cannot be loaded.
+pub fn endpoint_options(models: Option<&[FixedModel]>, google_auth: bool) -> Result<EndpointOptions, ProviderConfigError> {
+	let mut options = EndpointOptions::default();
+	options.models = models.map(|models| models.iter().map(FixedModel::to_omni).collect());
+	if google_auth {
+		options.google_auth = Some(self::google_auth()?);
+	}
+	Ok(options)
+}
 
 /// Initialize the AI engine with providers from the database
 pub async fn init(state: &Arc<JobState>) {
@@ -66,6 +91,7 @@ async fn build_engine(
 	engine.service().add_middleware(routing);
 	let providers = Provider::list_enabled_system(pool).await.unwrap_or_default();
 	let usd_per_unit = crate::types::exchange_rates::ExchangeRate::usd_per_unit_map(pool).await.unwrap_or_default();
+	let mut registered = std::collections::HashMap::with_capacity(providers.len());
 
 	for provider in &providers {
 		let config = match provider_to_config(provider) {
@@ -74,26 +100,28 @@ async fn build_engine(
 				config
 			}
 			Err(error) => {
-				tracing::error!(provider_id=%provider.id, "Failed to decrypt provider credential: {error}");
+				tracing::error!(provider_id=%provider.id, "Failed to configure provider: {error}");
 				continue;
 			}
 		};
 
-		if let Err(e) = engine.register_provider(config).await {
+		if let Err(e) = engine.register_provider(config.clone()).await {
 			eprintln!("[AI] Failed to register provider '{}': {}", provider.name, e);
 		} else {
 			println!("[AI] Registered provider '{}'", provider.name);
+			registered.insert(config.name.clone(), config);
 		}
 	}
 
-	load_pricing_overrides(pool, &engine).await;
+	load_pricing_overrides(pool, &engine, &registered).await;
 	(engine, providers.len())
 }
 
-/// Loads every manual model price into the engine's catalog, so Omniference prices requests with it.
-async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
+/// Loads every manual model price into the engine's catalog, so Omniference prices requests with it; `registered` are
+/// the configs the engine was built with, since the global engine is still the previous one.
+async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine, registered: &std::collections::HashMap<String, ProviderConfig>) {
 	let catalog = engine.service().catalog();
-	match ModelPricing::engine_overrides(pool, &catalog).await {
+	match ModelPricing::engine_overrides(pool, &catalog, registered).await {
 		Ok(overrides) => catalog.replace_pricing_overrides(overrides).await,
 		Err(error) => tracing::error!("Failed to load manual model prices: {error}"),
 	}
@@ -123,12 +151,28 @@ pub fn catalog_provider(name: &str, kind: &ProviderKind) -> ProviderConfig {
 			protocols: Vec::new(),
 			paths: Default::default(),
 			chat_protocol: None,
+			options: EndpointOptions::default(),
 		},
 		enabled: true,
 		catalog_provider_slug: kind.catalog_slug(),
 		profile: None,
 		resolved_profile: None,
 	}
+}
+
+/// The config the running engine registered under `name`, with the vendor it resolved, for catalog lookups.
+pub async fn registered_provider(name: &str) -> Option<ProviderConfig> {
+	let engine = OF_ENGINE.get()?.load_full();
+	let manager = engine.service().provider_manager().read().await;
+	manager.get_provider(name).cloned()
+}
+
+/// The request target the running engine resolves `model_key` (`provider/model`) to; a fixed model listed under an
+/// alias is sent as its upstream ID.
+pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelRef> {
+	let engine = OF_ENGINE.get()?.load_full();
+	let manager = engine.service().provider_manager().read().await;
+	manager.resolve_model(model_key).map(|(_, model)| model)
 }
 
 /// Whether the running engine resolves `model_id` the way the gateway skins do; `true` before the engine starts.
@@ -169,14 +213,16 @@ pub async fn reload_providers(pool: &PgPool) {
 	};
 	let (new_engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
 	engine_arc.store(Arc::new(new_engine));
-	load_pricing_overrides(pool, &engine_arc.load()).await;
 	crate::types::gateway::cache::invalidate_models();
 	println!("[AI] Reloaded {} providers", provider_count);
 }
 
 /// Convert a database provider to omniference config
-pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, crate::utils::encryption::EncryptionError> {
-	let api_key = provider.api_key.as_deref().map(decrypt_api_key).transpose()?;
+///
+/// # Errors
+/// Returns an error when a stored secret cannot be decrypted or the Google credentials cannot be loaded.
+pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, ProviderConfigError> {
+	let api_key = if provider.google_auth { None } else { provider.api_key.as_deref().map(decrypt_api_key).transpose()? };
 	let extra_headers = parse_extra_headers(&provider.extra_headers.0)?;
 
 	Ok(ProviderConfig {
@@ -191,9 +237,10 @@ pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, crate::
 			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: provider.paths.0.clone(),
 			chat_protocol: provider.chat_protocol.map(crate::types::providers::Protocol::to_omni),
+			options: endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth)?,
 		},
 		enabled: provider.is_enabled,
-		catalog_provider_slug: provider.kind.catalog_slug(),
+		catalog_provider_slug: provider.vendor_slug(),
 		profile: None,
 		resolved_profile: None,
 	})

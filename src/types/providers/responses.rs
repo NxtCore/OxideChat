@@ -25,6 +25,12 @@ pub struct ProviderResponse {
 	pub paths: super::ProviderPaths,
 	/// The chat protocol the provider speaks instead of its kind's; `None` keeps the kind's.
 	pub chat_protocol: Option<super::Protocol>,
+	/// The vendor slug set by an admin; `None` uses the kind's.
+	pub vendor: Option<String>,
+	/// The fixed model list that replaces discovery; `None` discovers models.
+	pub models: Option<Vec<super::FixedModel>>,
+	/// Whether the provider authenticates with the server's Google Application Default Credentials.
+	pub google_auth: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -49,6 +55,8 @@ pub struct TestProviderResponse {
 	pub success: bool,
 	pub models_found: usize,
 	pub message: String,
+	/// Whether the endpoint was asked for its models; a fixed model list is only validated, never sent to it.
+	pub endpoint_checked: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -75,6 +83,9 @@ impl From<Provider> for ProviderResponse {
 			protocols: provider.protocols.0,
 			paths: provider.paths.0,
 			chat_protocol: provider.chat_protocol,
+			vendor: provider.vendor,
+			models: provider.models.map(|models| models.0),
+			google_auth: provider.google_auth,
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,
 		}

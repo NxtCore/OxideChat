@@ -1,7 +1,7 @@
 use super::rows::ProviderCredentials;
 use super::{Provider, ProviderKind, ProviderReportedCost};
 use crate::types::AppError;
-use crate::types::provider_status::sources::page_for;
+use crate::types::provider_status::sources::source_for;
 use crate::utils::encryption::{encrypt_object_values, keeps_stored_secret};
 use crate::utils::outbound::same_origin;
 use crate::utils::response::ErrorCode;
@@ -18,7 +18,7 @@ impl Provider {
 			r#"
 			UPDATE providers SET reported_cost = $2, updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -62,25 +62,35 @@ impl ProviderCredentials {
 	}
 }
 
+/// The fields an admin changes on a system provider; `None` keeps the stored value, `Some(None)` clears a nullable one.
+#[derive(Debug, Default)]
+pub struct ProviderPatch<'a> {
+	pub kind: Option<&'a ProviderKind>,
+	pub name: Option<&'a str>,
+	pub base_url: Option<&'a str>,
+	pub api_key: Option<Option<&'a str>>,
+	pub extra_headers: Option<&'a Value>,
+	pub is_enabled: Option<bool>,
+	pub protocols: Option<&'a [super::Protocol]>,
+	pub paths: Option<&'a super::ProviderPaths>,
+	pub chat_protocol: Option<Option<super::Protocol>>,
+	pub vendor: Option<Option<&'a str>>,
+	pub models: Option<Option<&'a [super::FixedModel]>>,
+	pub google_auth: Option<bool>,
+}
+
 impl Provider {
-	#[allow(clippy::too_many_arguments)]
-	pub async fn patch_system(
-		pool: &sqlx::PgPool,
-		id: &Uuid,
-		kind: Option<&ProviderKind>,
-		name: Option<&str>,
-		base_url: Option<&str>,
-		api_key: Option<Option<&str>>,
-		extra_headers: Option<&Value>,
-		is_enabled: Option<bool>,
-		protocols: Option<&[super::Protocol]>,
-		paths: Option<&super::ProviderPaths>,
-		chat_protocol: Option<Option<super::Protocol>>,
-	) -> Result<Option<Self>, AppError> {
+	/// Applies `patch` to a system provider under a row lock. A provider that uses Google credentials keeps no API key
+	/// and may only point at Google Cloud hosts.
+	///
+	/// # Errors
+	/// Returns `SecretRequiredForNewHost` when a stored secret would follow a changed host, `ValidationFailed` when
+	/// Google credentials would go to another host or come with an API key, and database errors.
+	pub async fn patch_system(pool: &sqlx::PgPool, id: &Uuid, patch: &ProviderPatch<'_>) -> Result<Option<Self>, AppError> {
 		let mut tx = pool.begin().await?;
 		let existing = sqlx::query_as!(
 			ProviderCredentials,
-			"SELECT base_url, api_key, extra_headers FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE",
+			r#"SELECT kind AS "kind: ProviderKind", base_url, paths AS "paths: sqlx::types::Json<super::ProviderPaths>", api_key, extra_headers, google_auth FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE"#,
 			id
 		)
 		.fetch_optional(&mut *tx)
@@ -88,11 +98,17 @@ impl Provider {
 		let Some(existing) = existing else {
 			return Ok(None);
 		};
-		if existing.redirects_secrets(base_url, api_key.is_some(), extra_headers) {
+		let (base_url, extra_headers) = (patch.base_url, patch.extra_headers);
+		let google_auth = patch.google_auth.unwrap_or(existing.google_auth);
+		if existing.redirects_secrets(base_url, patch.api_key.is_some() || google_auth, extra_headers) {
 			return Err(ErrorCode::SecretRequiredForNewHost.into());
 		}
+		let headers = extra_headers.or(existing.extra_headers.as_ref()).unwrap_or(&Value::Null);
+		if google_auth && (patch.api_key.flatten().is_some() || !super::google_auth_allowed(base_url.unwrap_or(&existing.base_url), headers)) {
+			return Err(ErrorCode::ValidationFailed.into());
+		}
 
-		let api_key = api_key.unwrap_or(existing.api_key.as_deref());
+		let api_key = if google_auth { None } else { patch.api_key.unwrap_or(existing.api_key.as_deref()) };
 		let protected_headers = extra_headers
 			.map(|headers| encrypt_object_values(headers, existing.extra_headers.as_ref()))
 			.transpose()
@@ -113,31 +129,42 @@ impl Provider {
 				protocols = COALESCE($8, protocols),
 				paths = COALESCE($9, paths),
 				chat_protocol = CASE WHEN $10 THEN $11 ELSE chat_protocol END,
+				vendor = CASE WHEN $12 THEN $13 ELSE vendor END,
+				models = CASE WHEN $14 THEN $15 ELSE models END,
+				google_auth = $16,
 				updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
 			"#,
 		)
 		.bind(id)
-		.bind(kind)
-		.bind(name)
+		.bind(patch.kind)
+		.bind(patch.name)
 		.bind(base_url)
 		.bind(api_key)
 		.bind(protected_headers.as_ref())
-		.bind(is_enabled)
-		.bind(protocols.map(sqlx::types::Json))
-		.bind(paths.map(sqlx::types::Json))
-		.bind(chat_protocol.is_some())
-		.bind(chat_protocol.flatten())
+		.bind(patch.is_enabled)
+		.bind(patch.protocols.map(sqlx::types::Json))
+		.bind(patch.paths.map(sqlx::types::Json))
+		.bind(patch.chat_protocol.is_some())
+		.bind(patch.chat_protocol.flatten())
+		.bind(patch.vendor.is_some())
+		.bind(patch.vendor.flatten())
+		.bind(patch.models.is_some())
+		.bind(patch.models.flatten().map(sqlx::types::Json))
+		.bind(google_auth)
 		.fetch_optional(&mut *tx)
 		.await?;
-		if updated.is_some() && base_url.is_some_and(|url| page_for(url).map(|page| page.url) != page_for(&existing.base_url).map(|page| page.url)) {
+		if let Some(provider) = &updated
+			&& source_for(&provider.kind, &provider.base_url, &provider.paths) != source_for(&existing.kind, &existing.base_url, &existing.paths)
+		{
 			sqlx::query!(
 				"UPDATE notices SET resolved_at=NOW(), updated_at=NOW() WHERE provider_id=$1 AND source='provider_status' AND resolved_at IS NULL",
 				id
 			)
 			.execute(&mut *tx)
 			.await?;
+			sqlx::query!("UPDATE providers SET status_checked_at=NULL, status_impact=NULL WHERE id=$1", id).execute(&mut *tx).await?;
 		}
 		tx.commit().await?;
 		Ok(updated)

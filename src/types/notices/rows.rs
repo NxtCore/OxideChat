@@ -1,6 +1,7 @@
 use super::{AdminNotice, Notice, NoticeLevel, NoticeProvider, NoticeSource, NoticeState};
 use crate::i18n::I18n;
-use crate::types::provider_status::sources::page_for;
+use crate::types::provider_status::sources::source_for;
+use crate::types::providers::{ProviderKind, ProviderPaths};
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -72,6 +73,8 @@ pub(super) struct ProviderRow {
 	pub id: Uuid,
 	pub name: String,
 	pub base_url: String,
+	pub kind: ProviderKind,
+	pub paths: sqlx::types::Json<ProviderPaths>,
 	pub enabled: bool,
 	pub checked_at: Option<DateTime<Utc>>,
 	pub muted: bool,
@@ -81,7 +84,7 @@ pub(super) struct ProviderRow {
 
 impl From<ProviderRow> for NoticeProvider {
 	fn from(row: ProviderRow) -> Self {
-		let page_url = page_for(&row.base_url).map(|page| page.url);
+		let page_url = source_for(&row.kind, &row.base_url, &row.paths).map(|source| source.url());
 		let status = if page_url.is_none() {
 			"unsupported".to_owned()
 		} else if !row.enabled {

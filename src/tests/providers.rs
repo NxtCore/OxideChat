@@ -123,9 +123,12 @@ mod secret_redirect {
 
 	fn provider(api_key: Option<&str>, headers: serde_json::Value) -> ProviderCredentials {
 		ProviderCredentials {
+			kind: crate::types::providers::ProviderKind::Openai,
 			base_url: "https://api.example.com/v1".to_string(),
+			paths: sqlx::types::Json(crate::types::providers::ProviderPaths::new()),
 			api_key: api_key.map(str::to_string),
 			extra_headers: Some(headers),
+			google_auth: false,
 		}
 	}
 
@@ -157,7 +160,7 @@ mod chat_protocol {
 	#[test]
 	fn a_chat_protocol_replaces_the_kinds_in_the_listed_routes() {
 		let route = |chat_protocol, inbound| {
-			RouteResponse::all(&ProviderKind::OpenaiCompat, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
+			RouteResponse::all(&ProviderKind::OpenaiCompat, None, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
 		};
 		assert_eq!(route(None, Protocol::Chat), Some((Some(Protocol::Chat), true)));
 		assert_eq!(route(None, Protocol::Responses), Some((Some(Protocol::Chat), false)));
@@ -165,5 +168,83 @@ mod chat_protocol {
 		assert_eq!(route(Some(Protocol::Responses), Protocol::Responses), Some((Some(Protocol::Responses), true)));
 		assert_eq!(route(Some(Protocol::Embeddings), Protocol::Chat), Some((Some(Protocol::Chat), true)));
 		assert!(!Protocol::Embeddings.is_chat());
+	}
+}
+
+#[cfg(test)]
+mod cloud_settings {
+	use crate::types::providers::{FixedModel, google_auth_allowed, valid_models, valid_vendor};
+	use serde_json::json;
+
+	fn model(id: &str, alias: Option<&str>) -> FixedModel {
+		FixedModel {
+			id: id.to_string(),
+			alias: alias.map(str::to_string),
+			capabilities: Vec::new(),
+			input_modalities: Vec::new(),
+			output_modalities: Vec::new(),
+		}
+	}
+
+	#[test]
+	fn a_fixed_model_list_needs_unique_ids_and_names() {
+		assert!(valid_models(&[model("zai-org/glm-5.2-maas", Some("glm")), model("claude-sonnet-4-6@default", None)]));
+		assert!(valid_models(&[model("a", Some("b")), model("b", Some("a"))]));
+		assert!(!valid_models(&[]));
+		assert!(!valid_models(&[model("a", None), model("a", Some("other"))]));
+		assert!(!valid_models(&[model("a", Some("Glm")), model("b", Some("glm"))]));
+		assert!(!valid_models(&[model(" a", None)]));
+		assert!(!valid_models(&[model("a", Some(""))]));
+		assert!(!valid_models(&[model("Presets/x", None)]));
+		assert!(valid_models(&[model(&"m".repeat(150), None)]));
+		assert!(!valid_models(&[model(&"m".repeat(151), None)]));
+	}
+
+	#[test]
+	fn a_fixed_alias_is_priced_and_sent_as_its_upstream_id() {
+		use crate::types::models::PricedModel;
+		use crate::types::providers::{ProviderKind, upstream_model_id};
+		let models = [model("gpt-5", Some("friendly"))];
+		assert_eq!(upstream_model_id(Some(&models), "friendly"), "gpt-5");
+		assert_eq!(upstream_model_id(Some(&models), "gpt-5"), "gpt-5");
+		assert_eq!(upstream_model_id(None, "friendly"), "friendly");
+		let priced = PricedModel { provider_name: "house", provider_kind: &ProviderKind::OpenaiCompat, vendor: Some("openai"), models: Some(&models), model_id: "house/friendly" };
+		let provider = priced.stored_provider();
+		assert_eq!(provider.catalog_provider_slug.as_deref(), Some("openai"));
+		assert_eq!(provider.endpoint.options.models.map(|models| models[0].id.clone()).as_deref(), Some("gpt-5"));
+	}
+
+	#[test]
+	fn a_fixed_model_list_reads_omniference_codes_only() {
+		let parsed: FixedModel = serde_json::from_value(json!({"id": "m", "capabilities": ["TOOLS"], "input_modalities": ["IMAGE"]})).unwrap_or_else(|_| model("bad", None));
+		assert_eq!(parsed.id, "m");
+		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "capabilities": ["FLYING"]})).is_err());
+		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "extra": true})).is_err());
+	}
+
+	#[test]
+	fn a_vendor_is_a_lowercase_slug() {
+		assert!(valid_vendor("amazon-bedrock"));
+		assert!(valid_vendor("google-vertex"));
+		assert!(!valid_vendor(""));
+		assert!(!valid_vendor("Azure"));
+		assert!(!valid_vendor("-azure"));
+		assert!(!valid_vendor("a/b"));
+		assert!(!valid_vendor(&"a".repeat(65)));
+	}
+
+	#[test]
+	fn google_credentials_only_go_to_google_cloud_hosts() {
+		let none = json!({});
+		assert!(google_auth_allowed("https://aiplatform.googleapis.com", &none));
+		assert!(google_auth_allowed("https://us-east5-aiplatform.googleapis.com/v1/projects/p/locations/us-east5", &none));
+		assert!(google_auth_allowed("https://claude.googleapis.com/v1/projects/p/locations/global/workspaces/wrkspc_1/invoke", &none));
+		assert!(google_auth_allowed("https://1.us-west1-2.prediction.vertexai.goog", &none));
+		assert!(!google_auth_allowed("http://aiplatform.googleapis.com", &none));
+		assert!(!google_auth_allowed("https://googleapis.com.evil.example", &none));
+		assert!(!google_auth_allowed("https://evilgoogleapis.com", &none));
+		assert!(!google_auth_allowed("https://aiplatform.googleapis.com", &json!({"Authorization": "Bearer x"})));
+		assert!(!google_auth_allowed("https://aiplatform.googleapis.com", &json!({"x-goog-api-key": "x"})));
+		assert!(google_auth_allowed("https://aiplatform.googleapis.com", &json!({"x-trace": "1"})));
 	}
 }

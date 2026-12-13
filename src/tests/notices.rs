@@ -3,7 +3,8 @@ mod lifecycle {
 	use crate::tests::support::{insert_user, paged};
 	use crate::types::notices::{ManualNoticeInput, Notice, NoticeLevel, NoticeQuery, NoticeSource, NoticeState};
 	use crate::types::provider_status::{ProviderStatus, StatusIncident, StatusLevel};
-	use crate::types::providers::Provider;
+	use crate::types::provider_status::sources::source_for;
+	use crate::types::providers::{Provider, ProviderKind, ProviderPatch, ProviderPaths};
 	use crate::types::teams::Team;
 	use crate::types::{AssignmentKind, AssignmentRef, ReplaceAssignmentsRequest};
 	use chrono::{Duration, Utc};
@@ -226,11 +227,16 @@ mod lifecycle {
 		Ok(())
 	}
 
+	fn source_key(base_url: &str) -> String {
+		source_for(&ProviderKind::Openai, base_url, &ProviderPaths::new()).map(|source| source.key()).unwrap_or_default()
+	}
+
 	fn snapshot(level: StatusLevel) -> ProviderStatus {
 		ProviderStatus {
 			level,
 			incidents: vec![],
 			page_url: "https://status.openai.com".into(),
+			source: source_key("https://api.openai.com"),
 			fetched_at: Utc::now(),
 		}
 	}
@@ -310,11 +316,12 @@ mod lifecycle {
 		Notice::reconcile(&pool, &[provider], &snapshot(StatusLevel::Degraded)).await?;
 		let first = Notice::list_for_user(&pool, &user).await?[0].id;
 		Notice::set_muted(&pool, &user, &first, true, false).await?;
-		Provider::patch_system(&pool, &provider, None, None, Some("https://openrouter.ai/api"), None, None, None, None, None, None).await?;
+		Provider::patch_system(&pool, &provider, &ProviderPatch { base_url: Some("https://openrouter.ai/api"), ..Default::default() }).await?;
 		let previous = Notice::list_admin(&pool, &NoticeQuery::default(), &paged(1, 10)).await?.items[0].resolved_at;
 		assert!(previous.is_some());
 		let mut replacement = snapshot(StatusLevel::Degraded);
 		replacement.page_url = "https://status.openrouter.ai".into();
+		replacement.source = source_key("https://openrouter.ai/api");
 		Notice::reconcile(&pool, &[provider], &replacement).await?;
 		assert_ne!(Notice::list_for_user(&pool, &user).await?[0].id, first);
 		assert!(Provider::delete_system(&pool, &provider).await?);
@@ -342,7 +349,7 @@ mod lifecycle {
 			.await?;
 		Notice::reconcile(&pool, &[provider], &snapshot(StatusLevel::Degraded)).await?;
 		for (url, resolved) in [("https://api.openai.com/v1", false), ("https://example.org/v1", true)] {
-			Provider::patch_system(&pool, &provider, None, None, Some(url), None, None, None, None, None, None).await?;
+			Provider::patch_system(&pool, &provider, &ProviderPatch { base_url: Some(url), ..Default::default() }).await?;
 			Notice::reconcile(&pool, &[provider], &snapshot(StatusLevel::Degraded)).await?;
 			let history = Notice::list_admin(&pool, &NoticeQuery::default(), &paged(1, 10)).await?;
 			assert_eq!(history.items.len(), 2);
@@ -400,7 +407,8 @@ mod lifecycle {
 		use crate::utils::response::ErrorCode;
 
 		let (provider, tx) = pending_provider_edit(pool, name, key, &headers).await?;
-		let patch = Provider::patch_system(pool, &provider, None, None, Some("https://example.org/v1"), None, None, None, None, None, None);
+		let changes = ProviderPatch { base_url: Some("https://example.org/v1"), ..Default::default() };
+		let patch = Provider::patch_system(pool, &provider, &changes);
 		let (updated, committed) = tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(patch, commit_when_blocked(tx)) }).await?;
 		committed?;
 		if allowed {

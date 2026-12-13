@@ -15,6 +15,7 @@ mod sync_error;
 pub use omniference::types::ProviderKind as OmniProviderKind;
 use omniference::types::Protocol as OmniProtocol;
 use rust_decimal::Decimal;
+pub use patch::ProviderPatch;
 pub use requests::*;
 pub use responses::*;
 pub use sync_error::ProviderSyncError;
@@ -163,12 +164,12 @@ pub struct RouteResponse {
 }
 
 impl RouteResponse {
-	/// What Omniference's router does with each protocol of a `model_type` model for a provider of `kind` that lists
+	/// What Omniference's router does with each protocol of a `model_type` model for a provider of `kind` (and `vendor`, else the kind's) that lists
 	/// `protocols` and speaks `chat_protocol` instead of its kind's; routes the provider does not serve are left out.
 	#[must_use]
-	pub fn all(kind: &ProviderKind, protocols: &[Protocol], chat_protocol: Option<Protocol>, model_type: &str) -> Vec<Self> {
+	pub fn all(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, model_type: &str) -> Vec<Self> {
 		let protocols: Vec<OmniProtocol> = protocols.iter().map(|protocol| protocol.to_omni()).collect();
-		let vendor = kind.catalog_slug();
+		let vendor = vendor.map(str::to_string).or_else(|| kind.catalog_slug());
 		let omni_kind = kind.to_omni_kind();
 		let main = chat_protocol.filter(|protocol| protocol.is_chat()).map(Protocol::to_omni).or_else(|| omni_kind.chat_protocol());
 		omniference::router::Route::all_for(&omni_kind, vendor.as_deref(), &protocols, main, OmniProtocol::for_model_type(model_type))
@@ -196,6 +197,108 @@ pub fn valid_paths(paths: &ProviderPaths) -> bool {
 	paths.len() <= MAX_PATHS && paths.iter().all(|(usual, custom)| valid(usual) && valid(custom))
 }
 
+/// A model a provider serves without discovery (`providers.models`), sent to Omniference as `ConfiguredModel`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct FixedModel {
+	/// The exact upstream ID, including a publisher prefix such as `zai-org/`.
+	pub id: String,
+	/// The name clients use instead of `id`.
+	#[serde(default)]
+	pub alias: Option<String>,
+	#[serde(default)]
+	#[cfg_attr(test, ts(type = "Array<string>"))]
+	pub capabilities: Vec<omniference::types::ModelCapabilities>,
+	#[serde(default)]
+	#[cfg_attr(test, ts(type = "Array<string>"))]
+	pub input_modalities: Vec<omniference::types::Modality>,
+	#[serde(default)]
+	#[cfg_attr(test, ts(type = "Array<string>"))]
+	pub output_modalities: Vec<omniference::types::Modality>,
+}
+
+impl FixedModel {
+	/// The name the model is listed under: its alias, else its ID.
+	#[must_use]
+	pub fn public_id(&self) -> &str {
+		self.alias.as_deref().unwrap_or(&self.id)
+	}
+
+	#[must_use]
+	pub fn to_omni(&self) -> omniference::ConfiguredModel {
+		omniference::ConfiguredModel {
+			id: self.id.clone(),
+			alias: self.alias.clone(),
+			capabilities: self.capabilities.clone(),
+			input_modalities: self.input_modalities.clone(),
+			output_modalities: self.output_modalities.clone(),
+		}
+	}
+}
+
+/// The upstream ID of the fixed model listed under `public_id`, else `public_id` itself.
+#[must_use]
+pub fn upstream_model_id<'a>(models: Option<&'a [FixedModel]>, public_id: &'a str) -> &'a str {
+	models.and_then(|models| models.iter().find(|model| model.public_id() == public_id)).map_or(public_id, |model| model.id.as_str())
+}
+
+const MAX_FIXED_MODELS: usize = 500;
+/// Leaves room for the provider name (up to 100 characters) and `/` within the 255 characters of `models.model_id`.
+const MAX_MODEL_ID_LEN: usize = 150;
+
+/// Whether a fixed model list can be registered: 1 to 500 models, IDs and aliases without surrounding whitespace or
+/// control characters, unique IDs and unique names (ignoring case), none in the reserved `presets/` namespace.
+#[must_use]
+pub fn valid_models(models: &[FixedModel]) -> bool {
+	let valid = |value: &str| {
+		!value.is_empty() && value.len() <= MAX_MODEL_ID_LEN && value.trim() == value && !value.contains(char::is_control) && !value.to_ascii_lowercase().starts_with("presets/")
+	};
+	let mut ids = std::collections::HashSet::with_capacity(models.len());
+	let mut names = std::collections::HashSet::with_capacity(models.len());
+	(1..=MAX_FIXED_MODELS).contains(&models.len())
+		&& models.iter().all(|model| valid(&model.id) && valid(model.public_id()) && ids.insert(model.id.as_str()) && names.insert(model.public_id().to_ascii_lowercase()))
+}
+
+/// Whether a vendor slug is well formed: lowercase letters, digits, `.`, `_` and `-`, at most 64 characters.
+#[must_use]
+pub fn valid_vendor(vendor: &str) -> bool {
+	let mut chars = vendor.chars();
+	vendor.len() <= 64
+		&& chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+		&& chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Whether an optional vendor slug and fixed model list are well formed.
+#[must_use]
+pub fn valid_settings(vendor: Option<&str>, models: Option<&[FixedModel]>) -> bool {
+	vendor.is_none_or(valid_vendor) && models.is_none_or(valid_models)
+}
+
+/// Header names that carry a credential; Google credentials refuse a request that already has one.
+const AUTH_HEADERS: [&str; 4] = ["authorization", "x-goog-api-key", "x-api-key", "api-key"];
+
+/// Whether the server's Google credentials may be sent to `base_url`: only Google Cloud hosts over https
+/// (`*.googleapis.com` and dedicated Vertex endpoints under `*.vertexai.goog`), so a provider can never hand the
+/// server's access token to another host.
+#[must_use]
+pub fn google_auth_allowed(base_url: &str, extra_headers: &Value) -> bool {
+	let host_ok = reqwest::Url::parse(base_url).is_ok_and(|url| {
+		url.scheme() == "https" && url.host_str().is_some_and(|host| [".googleapis.com", ".vertexai.goog"].iter().any(|suffix| host.ends_with(suffix)))
+	});
+	let headers_ok = extra_headers.as_object().is_none_or(|headers| headers.keys().all(|name| !AUTH_HEADERS.contains(&name.to_ascii_lowercase().as_str())));
+	host_ok && headers_ok
+}
+
+/// Why a stored provider could not be turned into an Omniference config.
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderConfigError {
+	#[error("Failed to decrypt provider credential: {0}")]
+	Credential(#[from] crate::utils::encryption::EncryptionError),
+	#[error("{0}")]
+	GoogleAuth(String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Provider {
 	pub id: Uuid,
@@ -210,6 +313,9 @@ pub struct Provider {
 	pub protocols: Json<Vec<Protocol>>,
 	pub paths: Json<ProviderPaths>,
 	pub chat_protocol: Option<Protocol>,
+	pub vendor: Option<String>,
+	pub models: Option<Json<Vec<FixedModel>>>,
+	pub google_auth: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -264,3 +370,11 @@ pub(crate) struct ProviderBillingOverviewRow {
 }
 
 impl BaseType for Provider {}
+
+impl Provider {
+	/// The vendor Omniference prices and profiles this provider by: the admin's choice, else its kind's.
+	#[must_use]
+	pub fn vendor_slug(&self) -> Option<String> {
+		self.vendor.clone().or_else(|| self.kind.catalog_slug())
+	}
+}

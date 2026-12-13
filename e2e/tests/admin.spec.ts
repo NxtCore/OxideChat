@@ -6,7 +6,8 @@ test.describe('admin settings', () => {
 	test('an OpenAI-compatible provider can be added in the UI and syncs its models', async ({page, t, api}) => {
 		const name = uniqueName('UiProvider');
 		await page.goto('/settings/providers');
-		await page.getByRole('button', {name: t('settings.providers.add_custom')}).click();
+		await page.getByTestId('provider-add').click();
+		await page.getByRole('menuitem', {name: t('settings.providers.add_custom')}).click();
 		const dialog = page.getByRole('dialog');
 		await dialog.locator('#provider-name').fill(name);
 		await dialog.locator('#api-key').fill(LLM.apiKey);

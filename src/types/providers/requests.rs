@@ -1,4 +1,4 @@
-use super::{Protocol, ProviderKind, ProviderPaths};
+use super::{FixedModel, Protocol, ProviderKind, ProviderPaths};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -27,6 +27,15 @@ pub struct CreateProviderRequest {
 	/// The chat protocol the provider speaks instead of its kind's; `None` keeps the kind's.
 	#[serde(default)]
 	pub chat_protocol: Option<Protocol>,
+	/// The vendor slug Omniference prices and profiles the provider by; `None` keeps the kind's.
+	#[serde(default)]
+	pub vendor: Option<String>,
+	/// A fixed model list that replaces discovery; `None` discovers models.
+	#[serde(default)]
+	pub models: Option<Vec<FixedModel>>,
+	/// Authenticate with the server's Google Application Default Credentials instead of an API key.
+	#[serde(default)]
+	pub google_auth: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +52,11 @@ pub struct UpdateProviderRequest {
 	pub paths: Option<ProviderPaths>,
 	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
 	pub chat_protocol: Option<Option<Protocol>>,
+	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
+	pub vendor: Option<Option<String>>,
+	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
+	pub models: Option<Option<Vec<FixedModel>>>,
+	pub google_auth: Option<bool>,
 }
 
 /// The unit a provider reports its request cost in.
@@ -144,6 +158,12 @@ pub struct TestProviderRequest {
 	pub paths: ProviderPaths,
 	#[serde(default)]
 	pub chat_protocol: Option<Protocol>,
+	#[serde(default)]
+	pub vendor: Option<String>,
+	#[serde(default)]
+	pub models: Option<Vec<FixedModel>>,
+	#[serde(default)]
+	pub google_auth: bool,
 }
 
 fn default_true() -> bool {
