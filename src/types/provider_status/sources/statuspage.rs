@@ -80,14 +80,22 @@ pub fn parse(body: &str, page: &StatusPage, now: DateTime<Utc>) -> Option<Provid
 		.filter(|component| wanted(&component.name) || component.group_id.as_deref().and_then(|group| names.get(group)).is_some_and(|group| wanted(group)))
 		.collect();
 	let filtered = !concerned.is_empty();
-	let concerns = |incident: &Incident| !filtered || incident.components.is_empty() || incident.components.iter().any(|component| concerned.iter().any(|kept| kept.id == component.id));
+	let concerns = |incident: &Incident| {
+		!filtered || incident.components.is_empty() || incident.components.iter().any(|component| concerned.iter().any(|kept| kept.id == component.id))
+	};
 	let maintenance_running = |incident: &&Incident| matches!(incident.status.as_str(), "in_progress" | "verifying");
 	let incidents: Vec<StatusIncident> = summary
 		.incidents
 		.iter()
 		.filter(|incident| incident.status != "resolved" && incident.status != "postmortem")
 		.map(|incident| (incident, impact_level(&incident.impact).max(StatusLevel::Degraded)))
-		.chain(summary.scheduled_maintenances.iter().filter(maintenance_running).map(|incident| (incident, StatusLevel::Maintenance)))
+		.chain(
+			summary
+				.scheduled_maintenances
+				.iter()
+				.filter(maintenance_running)
+				.map(|incident| (incident, StatusLevel::Maintenance)),
+		)
 		.filter(|(incident, _)| concerns(incident))
 		.map(|(incident, level)| StatusIncident {
 			name: incident.name.clone(),
@@ -96,7 +104,11 @@ pub fn parse(body: &str, page: &StatusPage, now: DateTime<Utc>) -> Option<Provid
 		})
 		.collect();
 	let components = if filtered {
-		concerned.iter().map(|component| component_level(&component.status)).max().unwrap_or(StatusLevel::Operational)
+		concerned
+			.iter()
+			.map(|component| component_level(&component.status))
+			.max()
+			.unwrap_or(StatusLevel::Operational)
 	} else {
 		impact_level(&summary.status.indicator)
 	};

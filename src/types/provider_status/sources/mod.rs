@@ -56,7 +56,11 @@ pub enum StatusPageError {
 #[must_use]
 pub fn page_for(base_url: &str) -> Option<&'static StatusPage> {
 	let host = reqwest::Url::parse(base_url).ok()?.host_str()?.to_ascii_lowercase();
-	PAGES.iter().find(|page| page.hosts.iter().any(|known| host == *known || host.strip_suffix(known).is_some_and(|rest| rest.ends_with('.'))))
+	PAGES.iter().find(|page| {
+		page.hosts
+			.iter()
+			.any(|known| host == *known || host.strip_suffix(known).is_some_and(|rest| rest.ends_with('.')))
+	})
 }
 
 /// Reads `page` now.
@@ -67,7 +71,14 @@ pub async fn fetch(page: &StatusPage) -> Result<ProviderStatus, StatusPageError>
 	let client = omniference::adapter::shared_http_client();
 	match page.format {
 		Format::Statuspage => {
-			let body = client.get(format!("{}/api/v2/summary.json", page.url)).timeout(TIMEOUT).send().await?.error_for_status()?.text().await?;
+			let body = client
+				.get(format!("{}/api/v2/summary.json", page.url))
+				.timeout(TIMEOUT)
+				.send()
+				.await?
+				.error_for_status()?
+				.text()
+				.await?;
 			statuspage::parse(&body, page, chrono::Utc::now()).ok_or(StatusPageError::Format)
 		}
 	}

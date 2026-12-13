@@ -78,7 +78,10 @@ impl ProviderStatus {
 				Ok(status) => next.extend(ids.into_iter().map(|id| (id, status.clone()))),
 				Err(error) => {
 					tracing::warn!(page = page.url, %error, "provider status page could not be read");
-					next.extend(ids.into_iter().filter_map(|id| previous.get(&id).filter(|status| status.fetched_at > fresh_since).map(|status| (id, status.clone()))));
+					next.extend(
+						ids.into_iter()
+							.filter_map(|id| previous.get(&id).filter(|status| status.fetched_at > fresh_since).map(|status| (id, status.clone()))),
+					);
 				}
 			}
 		}
@@ -92,7 +95,12 @@ impl ProviderStatus {
 		let statuses = STATUSES.load();
 		provider_ids
 			.into_iter()
-			.filter_map(|provider_id| statuses.get(&provider_id).map(|status| ProviderStatusResponse { provider_id, status: status.clone() }))
+			.filter_map(|provider_id| {
+				statuses.get(&provider_id).map(|status| ProviderStatusResponse {
+					provider_id,
+					status: status.clone(),
+				})
+			})
 			.collect()
 	}
 }

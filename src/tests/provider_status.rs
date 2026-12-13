@@ -33,7 +33,9 @@ mod statuspage {
 	};
 
 	fn summary(indicator: &str, components: &str, incidents: &str, maintenances: &str) -> String {
-		format!(r#"{{"page":{{"id":"p"}},"status":{{"indicator":"{indicator}","description":"x"}},"components":[{components}],"incidents":[{incidents}],"scheduled_maintenances":[{maintenances}]}}"#)
+		format!(
+			r#"{{"page":{{"id":"p"}},"status":{{"indicator":"{indicator}","description":"x"}},"components":[{components}],"incidents":[{incidents}],"scheduled_maintenances":[{maintenances}]}}"#
+		)
 	}
 
 	const COMPONENTS: &str = r#"{"id":"api","name":"Claude API (api.example.com)","status":"partial_outage","group_id":null},
