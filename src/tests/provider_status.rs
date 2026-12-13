@@ -556,6 +556,12 @@ mod azure {
 		assert!(azure(r#"{"items":[]}"#, page, Utc::now()).is_none());
 		Ok(())
 	}
+
+	#[test]
+	fn an_unclosed_item_is_unreadable() {
+		assert!(read("<item><title>Active - Errors with Azure OpenAI</title>").is_none());
+		assert!(read(&openai("Active - Errors with Azure OpenAI").replace("</category>", "")).is_none());
+	}
 }
 
 #[cfg(test)]

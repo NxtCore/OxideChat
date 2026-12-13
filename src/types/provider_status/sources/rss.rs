@@ -14,27 +14,29 @@ struct Item {
 	published: Option<DateTime<FixedOffset>>,
 }
 
-fn elements<'a>(xml: &'a str, name: &str) -> impl Iterator<Item = &'a str> {
+/// The contents of every `name` element in `xml`; `None` when one is not closed, so a cut-off feed never reads as a
+/// healthy one.
+fn elements<'a>(xml: &'a str, name: &str) -> Option<Vec<&'a str>> {
 	let open = format!("<{name}");
 	let close = format!("</{name}>");
+	let mut found = Vec::new();
 	let mut rest = xml;
-	std::iter::from_fn(move || {
-		loop {
-			let after = &rest[rest.find(&open)? + open.len()..];
-			let end = after.find('>')?;
-			rest = &after[end + 1..];
-			if !after.starts_with(|c: char| c == '>' || c == '/' || c.is_whitespace()) {
-				continue;
-			}
-			if after[..end].ends_with('/') {
-				return Some("");
-			}
-			let stop = rest.find(&close)?;
-			let content = &rest[..stop];
-			rest = &rest[stop + close.len()..];
-			return Some(content);
+	while let Some(start) = rest.find(&open) {
+		let after = &rest[start + open.len()..];
+		let end = after.find('>')?;
+		rest = &after[end + 1..];
+		if !after.starts_with(|c: char| c == '>' || c == '/' || c.is_whitespace()) {
+			continue;
 		}
-	})
+		if after[..end].ends_with('/') {
+			found.push("");
+			continue;
+		}
+		let stop = rest.find(&close)?;
+		found.push(&rest[..stop]);
+		rest = &rest[stop + close.len()..];
+	}
+	Some(found)
 }
 
 fn entity(name: &str) -> Option<char> {
@@ -81,22 +83,23 @@ fn text(raw: &str) -> String {
 }
 
 fn first(xml: &str, name: &str) -> Option<String> {
-	elements(xml, name).next().map(text).filter(|value| !value.is_empty())
+	elements(xml, name)?.first().map(|value| text(value)).filter(|value| !value.is_empty())
 }
 
 fn items(body: &str) -> Option<Vec<Item>> {
-	let channel = elements(body, "channel").next()?;
-	Some(
-		elements(channel, "item")
-			.map(|item| Item {
+	let channel = *elements(body, "channel")?.first()?;
+	elements(channel, "item")?
+		.into_iter()
+		.map(|item| {
+			Some(Item {
 				title: first(item, "title").unwrap_or_default(),
 				guid: first(item, "guid"),
 				link: first(item, "link"),
-				categories: elements(item, "category").map(text).collect(),
+				categories: elements(item, "category")?.into_iter().map(text).collect(),
 				published: first(item, "pubDate").and_then(|date| DateTime::parse_from_rfc2822(&date).ok()),
 			})
-			.collect(),
-	)
+		})
+		.collect()
 }
 
 fn incident(item: &Item, name: &str, level: StatusLevel) -> StatusIncident {

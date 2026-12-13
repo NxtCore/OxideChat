@@ -1,6 +1,6 @@
 use super::SubagentModel;
 use super::rows::{ModelAccessRow, ModelDetailedRow, ModelListAdminRow, ModelListPublicRow, ModelPricingRow};
-use super::{Model, ModelDetailed, ModelListAdmin, ModelListParams, ModelListPublic, ModelPricing, ModelSyncInput, ModelSyncSummary, ModelViewer, PriceRange, PricedSheet, PriceSheet, PriceSheetError};
+use super::{PricedModel, Model, ModelDetailed, ModelListAdmin, ModelListParams, ModelListPublic, ModelPricing, ModelSyncInput, ModelSyncSummary, ModelViewer, PriceRange, PricedSheet, PriceSheet, PriceSheetError};
 use crate::logging::AuditLog;
 use crate::types::{AUDIT_MODEL_TARGET, AuditEntry, EVENT_MODEL_PRICING_DELETED, EVENT_MODEL_PRICING_UPDATED};
 use sqlx::{Postgres, Transaction};
@@ -761,7 +761,7 @@ impl ModelPricing {
 	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_ids: Option<&[Uuid]>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
 		sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
@@ -773,29 +773,32 @@ impl ModelPricing {
 		.await
 	}
 
-	/// The registered provider and the ID Omniference prices `provider_model_id` (`provider/model`) by.
-	async fn priced_provider(provider_name: &str, kind: &ProviderKind, provider_model_id: &str) -> (omniference::types::ProviderConfig, String) {
-		let provider = crate::ai::registered_provider(provider_name, kind).await;
-		let upstream_id = Self::upstream_id(&provider, provider_model_id);
-		(provider, upstream_id)
+	/// The provider config the running engine prices `model` with, or one built from its stored vendor when the
+	/// engine has not registered its provider (a disabled one, say).
+	async fn priced_provider(model: &PricedModel<'_>) -> omniference::types::ProviderConfig {
+		match crate::ai::registered_provider(model.provider_name).await {
+			Some(provider) => provider,
+			None => model.stored_provider(),
+		}
 	}
 
-	/// The upstream ID of a fixed model listed under an alias, else the model's own ID without its provider prefix.
+	/// The ID Omniference prices `provider_model_id` (`provider/model`) by: the upstream ID of a fixed model listed
+	/// under an alias, else the model's own.
 	fn upstream_id(provider: &omniference::types::ProviderConfig, provider_model_id: &str) -> String {
-		let native_model_id = provider_model_id.split_once('/').map_or(provider_model_id, |(_, id)| id);
+		let public_id = provider_model_id.split_once('/').map_or(provider_model_id, |(_, id)| id);
 		provider
 			.endpoint
 			.options
 			.models
 			.as_deref()
-			.and_then(|models| models.iter().find(|model| model.alias.as_deref().unwrap_or(&model.id) == native_model_id))
-			.map_or(native_model_id, |model| model.id.as_str())
+			.and_then(|models| models.iter().find(|model| model.alias.as_deref().unwrap_or(&model.id) == public_id))
+			.map_or(public_id, |model| model.id.as_str())
 			.to_string()
 	}
 
-	async fn catalog_price(catalog: &Catalog, provider_name: &str, kind: &ProviderKind, provider_model_id: &str) -> Option<omniference::catalog::ModelPricing> {
-		let (provider, upstream_id) = Self::priced_provider(provider_name, kind, provider_model_id).await;
-		catalog.catalog_pricing(&provider, &upstream_id).await
+	async fn catalog_price(catalog: &Catalog, model: &PricedModel<'_>) -> Option<omniference::catalog::ModelPricing> {
+		let provider = Self::priced_provider(model).await;
+		catalog.catalog_pricing(&provider, &Self::upstream_id(&provider, model.model_id)).await
 	}
 
 	/// A stored override, or `None` when it is missing or unreadable.
@@ -806,8 +809,8 @@ impl ModelPricing {
 
 	/// The price a provider's model is billed at: `override_pricing` on top of the catalog price.
 	/// `provider_model_id` is the stored `provider/model` ID.
-	pub async fn effective_sheet(catalog: &Catalog, provider_name: &str, kind: &ProviderKind, provider_model_id: &str, override_pricing: Option<&Value>) -> Option<PriceSheet> {
-		let catalog_sheet = Self::catalog_price(catalog, provider_name, kind, provider_model_id).await.map(|pricing| PriceSheet::from_engine(&pricing));
+	pub async fn effective_sheet(catalog: &Catalog, model: &PricedModel<'_>, override_pricing: Option<&Value>) -> Option<PriceSheet> {
+		let catalog_sheet = Self::catalog_price(catalog, model).await.map(|pricing| PriceSheet::from_engine(&pricing));
 		Self::merge(Self::override_sheet(override_pricing).as_ref(), catalog_sheet.as_ref())
 	}
 
@@ -819,12 +822,12 @@ impl ModelPricing {
 	}
 
 	async fn from_row(catalog: &Catalog, row: ModelPricingRow) -> Self {
-		let (provider, upstream_id) = Self::priced_provider(&row.provider_name, &row.provider_kind, &row.provider_model_id).await;
-		Self::from_priced_row(catalog, &provider, &upstream_id, row).await
+		let provider = Self::priced_provider(&row.priced()).await;
+		Self::from_priced_row(catalog, &provider, row).await
 	}
 
-	async fn from_priced_row(catalog: &Catalog, provider: &omniference::types::ProviderConfig, upstream_id: &str, row: ModelPricingRow) -> Self {
-		let catalog_sheet = catalog.catalog_pricing(provider, upstream_id).await.map(|pricing| PriceSheet::from_engine(&pricing));
+	async fn from_priced_row(catalog: &Catalog, provider: &omniference::types::ProviderConfig, row: ModelPricingRow) -> Self {
+		let catalog_sheet = catalog.catalog_pricing(provider, &Self::upstream_id(provider, &row.provider_model_id)).await.map(|pricing| PriceSheet::from_engine(&pricing));
 		let override_sheet = Self::override_sheet(row.override_pricing.as_ref());
 		let effective = Self::merge(override_sheet.as_ref(), catalog_sheet.as_ref());
 		let decimal = |value: Option<f64>| value.and_then(Decimal::from_f64);
@@ -884,7 +887,7 @@ impl ModelPricing {
 	) -> Result<Vec<(String, String, omniference::catalog::ModelPricing)>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM model_pricing_overrides mpo
 			JOIN models m ON m.id = mpo.model_id
 			JOIN providers p ON p.id = m.provider_id
@@ -898,13 +901,12 @@ impl ModelPricing {
 			let provider = match registered.get(&row.provider_name) {
 				Some(provider) => provider,
 				None => {
-					fallback = crate::ai::catalog_provider(&row.provider_name, &row.provider_kind);
+					fallback = row.priced().stored_provider();
 					&fallback
 				}
 			};
-			let upstream_id = Self::upstream_id(provider, &row.provider_model_id);
-			let provider_name = row.provider_name.clone();
-			if let Some(pricing) = Self::from_priced_row(catalog, provider, &upstream_id, row).await.pricing {
+			let (provider_name, upstream_id) = (row.provider_name.clone(), Self::upstream_id(provider, &row.provider_model_id));
+			if let Some(pricing) = Self::from_priced_row(catalog, provider, row).await.pricing {
 				overrides.push((provider_name, upstream_id, pricing));
 			}
 		}
@@ -923,8 +925,9 @@ impl ModelPricing {
 		};
 		let catalog = crate::ai::catalog();
 		let (provider_name, has_override) = (row.provider_name.clone(), row.override_pricing.is_some());
-		let (provider, upstream_id) = Self::priced_provider(&row.provider_name, &row.provider_kind, &row.provider_model_id).await;
-		let pricing = Self::from_priced_row(&catalog, &provider, &upstream_id, row).await.pricing.filter(|_| has_override);
+		let provider = Self::priced_provider(&row.priced()).await;
+		let upstream_id = Self::upstream_id(&provider, &row.provider_model_id);
+		let pricing = Self::from_priced_row(&catalog, &provider, row).await.pricing.filter(|_| has_override);
 		match pricing {
 			Some(pricing) => catalog.set_pricing_override(&provider_name, &upstream_id, pricing).await,
 			None => catalog.clear_pricing_override(&provider_name, &upstream_id).await,
@@ -940,7 +943,7 @@ impl ModelPricing {
 	/// database error.
 	pub async fn store_override(tx: &mut Transaction<'_, Postgres>, model_id: &Uuid, sheet: PriceSheet, actor_id: &Uuid) -> Result<(), PriceSheetError> {
 		let row = Self::rows(&mut **tx, Some(std::slice::from_ref(model_id))).await?.pop().ok_or(PriceSheetError::NotFound)?;
-		let catalog = Self::catalog_price(&crate::ai::catalog(), &row.provider_name, &row.provider_kind, &row.provider_model_id)
+		let catalog = Self::catalog_price(&crate::ai::catalog(), &row.priced())
 			.await
 			.map(|pricing| PriceSheet::from_engine(&pricing));
 		let sheet = sheet.normalized();
@@ -1030,6 +1033,8 @@ impl ModelPricing {
 			provider_model_id: inference.engine_model_id.clone(),
 			provider_name: inference.provider_name.clone(),
 			provider_kind: inference.provider_kind.clone(),
+			provider_vendor: None,
+			provider_models: None,
 			override_pricing: inference.override_pricing.clone(),
 		};
 		let effective = Self::from_row(&crate::ai::catalog(), row).await;

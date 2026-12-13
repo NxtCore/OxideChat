@@ -4430,6 +4430,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.test', 'Verbindung testen'),
     ('en', 'settings.providers.test_success', 'Connected, found {count} models'),
     ('de', 'settings.providers.test_success', 'Verbunden, {count} Modelle gefunden'),
+    ('en', 'settings.providers.test_fixed', 'The settings are valid. The fixed list of {count} models is not checked against the endpoint; send a request in the Playground to check the connection.'),
+    ('de', 'settings.providers.test_fixed', 'Die Einstellungen sind gültig. Die feste Liste mit {count} Modellen wird nicht beim Endpunkt geprüft; sende eine Anfrage im Playground, um die Verbindung zu prüfen.'),
     ('en', 'settings.providers.test_failed', 'Connection failed'),
     ('de', 'settings.providers.test_failed', 'Verbindung fehlgeschlagen'),
     ('en', 'settings.providers.syncing_provider_failed', 'Could not sync models'),

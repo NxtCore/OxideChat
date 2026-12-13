@@ -209,27 +209,16 @@ async fn resolve_tools(db: &PgPool, user_id: Uuid, chat_id: &Uuid, enabled_tool_
 
 /// Starts a streaming request for a model key with the model and provider filled in.
 pub(super) async fn model_request(model_key: &str) -> Result<ChatRequestIR, TurnError> {
-	let engine = ai::get();
-
-	let Some(omni_model) = engine.get_model(model_key).await else {
+	let Some(model) = ai::resolve_model(model_key).await else {
 		let msg = format!("Model '{model_key}' not found");
 		return Err(TurnError::new("model_not_found", msg));
 	};
 
-	let Some(provider) = engine.get_provider(&omni_model.provider_name).await else {
-		let msg = format!("Provider '{}' not found", omni_model.provider_name);
-		return Err(TurnError::new("provider_not_found", msg));
-	};
-
-	let mut ir = ChatRequestIR::default();
-	ir.model.alias = omni_model.id.clone();
-	let provider_prefix = format!("{}/", omni_model.provider_name.to_lowercase());
-	ir.model.model_id = omni_model.id.strip_prefix(&provider_prefix).unwrap_or(&omni_model.id).to_string();
-	ir.model.provider = provider;
-	ir.model.input_modalities = omni_model.input_modalities;
-	ir.model.output_modalities = omni_model.output_modalities;
-	ir.stream = true;
-	Ok(ir)
+	Ok(ChatRequestIR {
+		model,
+		stream: true,
+		..Default::default()
+	})
 }
 
 async fn base_request(db: &PgPool, inputs: &RequestInputs<'_>, messages: Vec<Message>) -> Result<ChatRequestIR, TurnError> {

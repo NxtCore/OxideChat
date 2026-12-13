@@ -71,6 +71,8 @@ test.describe('cloud providers', () => {
 		await page.getByRole('menuitemcheckbox', {name: 'EMBEDDINGS'}).first().click();
 		await page.getByRole('menuitemcheckbox', {name: 'EMBEDDINGS'}).last().click();
 		await page.keyboard.press('Escape');
+		await page.getByTestId('provider-test').click();
+		await expect(page.getByText(t('settings.providers.test_fixed', {count: 1}))).toBeVisible();
 		await saveDialog(page, t);
 
 		const provider = await providerNamed(api, name);

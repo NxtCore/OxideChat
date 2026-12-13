@@ -341,6 +341,7 @@ impl Provider {
 	/// Returns the failure message when connecting or discovering models fails.
 	pub async fn test_connection(config: omniference::types::ProviderConfig) -> Result<super::TestProviderResponse, super::ProviderSyncError> {
 		let mut engine = omniference::OmniferenceEngine::new();
+		let endpoint_checked = config.endpoint.options.models.is_none();
 
 		engine.register_provider(config).await.map_err(super::ProviderSyncError::Connection)?;
 
@@ -350,6 +351,7 @@ impl Provider {
 			success: true,
 			models_found: models.len(),
 			message: format!("Successfully connected, found {} models", models.len()),
+			endpoint_checked,
 		})
 	}
 }

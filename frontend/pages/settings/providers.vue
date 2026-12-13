@@ -1172,7 +1172,7 @@ async function testConnection() {
 	testing.value = true;
 	try {
 		const result =
-			configForm.existingProvider && !configForm.apiKey && !configForm.googleAuth
+			configForm.existingProvider && !configForm.apiKey && configForm.googleAuth === configForm.existingProvider.google_auth
 				? await testSavedProvider<TestProviderResponse>(configForm.existingProvider.id)
 				: await testProviderConfig<TestProviderResponse>({
 						kind: selectedProviderKind.value,
@@ -1180,7 +1180,9 @@ async function testConnection() {
 						...(configForm.googleAuth ? {} : {api_key: configForm.apiKey}),
 						...providerSettings(models),
 					});
-		if (result.success) {
+		if (result.success && !result.endpoint_checked) {
+			store.toast(store.getTranslation('settings.providers.test_fixed', {count: result.models_found}), {type: 'info'});
+		} else if (result.success) {
 			store.toast(store.getTranslation('settings.providers.test_success', {count: result.models_found}), {type: 'success'});
 		} else {
 			store.toast(store.getTranslation('settings.providers.test_failed'), {type: 'error', description: result.message});

@@ -99,10 +99,10 @@ impl Provider {
 			return Ok(None);
 		};
 		let (base_url, extra_headers) = (patch.base_url, patch.extra_headers);
-		if existing.redirects_secrets(base_url, patch.api_key.is_some(), extra_headers) {
+		let google_auth = patch.google_auth.unwrap_or(existing.google_auth);
+		if existing.redirects_secrets(base_url, patch.api_key.is_some() || google_auth, extra_headers) {
 			return Err(ErrorCode::SecretRequiredForNewHost.into());
 		}
-		let google_auth = patch.google_auth.unwrap_or(existing.google_auth);
 		let headers = extra_headers.or(existing.extra_headers.as_ref()).unwrap_or(&Value::Null);
 		if google_auth && (patch.api_key.flatten().is_some() || !super::google_auth_allowed(base_url.unwrap_or(&existing.base_url), headers)) {
 			return Err(ErrorCode::ValidationFailed.into());

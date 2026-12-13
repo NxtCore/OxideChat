@@ -153,6 +153,7 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 		success: false,
 		models_found: 0,
 		message: message.to_string(),
+		endpoint_checked: false,
 	});
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(result)).build())
@@ -181,6 +182,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 				success: false,
 				models_found: 0,
 				message: error.to_string(),
+				endpoint_checked: false,
 			};
 			return Ok(ResponseBuilder::new(ResponseBody::Json(result)).build());
 		}
@@ -209,6 +211,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 		success: false,
 		models_found: 0,
 		message: message.to_string(),
+		endpoint_checked: false,
 	});
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(result)).build())

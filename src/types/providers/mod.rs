@@ -237,8 +237,15 @@ impl FixedModel {
 	}
 }
 
+/// The upstream ID of the fixed model listed under `public_id`, else `public_id` itself.
+#[must_use]
+pub fn upstream_model_id<'a>(models: Option<&'a [FixedModel]>, public_id: &'a str) -> &'a str {
+	models.and_then(|models| models.iter().find(|model| model.public_id() == public_id)).map_or(public_id, |model| model.id.as_str())
+}
+
 const MAX_FIXED_MODELS: usize = 500;
-const MAX_MODEL_ID_LEN: usize = 200;
+/// Leaves room for the provider name (up to 100 characters) and `/` within the 255 characters of `models.model_id`.
+const MAX_MODEL_ID_LEN: usize = 150;
 
 /// Whether a fixed model list can be registered: 1 to 500 models, IDs and aliases without surrounding whitespace or
 /// control characters, unique IDs and unique names (ignoring case), none in the reserved `presets/` namespace.

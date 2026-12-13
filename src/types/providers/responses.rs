@@ -55,6 +55,8 @@ pub struct TestProviderResponse {
 	pub success: bool,
 	pub models_found: usize,
 	pub message: String,
+	/// Whether the endpoint was asked for its models; a fixed model list is only validated, never sent to it.
+	pub endpoint_checked: bool,
 }
 
 #[derive(Debug, Serialize)]

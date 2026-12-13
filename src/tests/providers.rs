@@ -196,6 +196,22 @@ mod cloud_settings {
 		assert!(!valid_models(&[model(" a", None)]));
 		assert!(!valid_models(&[model("a", Some(""))]));
 		assert!(!valid_models(&[model("Presets/x", None)]));
+		assert!(valid_models(&[model(&"m".repeat(150), None)]));
+		assert!(!valid_models(&[model(&"m".repeat(151), None)]));
+	}
+
+	#[test]
+	fn a_fixed_alias_is_priced_and_sent_as_its_upstream_id() {
+		use crate::types::models::PricedModel;
+		use crate::types::providers::{ProviderKind, upstream_model_id};
+		let models = [model("gpt-5", Some("friendly"))];
+		assert_eq!(upstream_model_id(Some(&models), "friendly"), "gpt-5");
+		assert_eq!(upstream_model_id(Some(&models), "gpt-5"), "gpt-5");
+		assert_eq!(upstream_model_id(None, "friendly"), "friendly");
+		let priced = PricedModel { provider_name: "house", provider_kind: &ProviderKind::OpenaiCompat, vendor: Some("openai"), models: Some(&models), model_id: "house/friendly" };
+		let provider = priced.stored_provider();
+		assert_eq!(provider.catalog_provider_slug.as_deref(), Some("openai"));
+		assert_eq!(provider.endpoint.options.models.map(|models| models[0].id.clone()).as_deref(), Some("gpt-5"));
 	}
 
 	#[test]

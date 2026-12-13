@@ -160,15 +160,19 @@ pub fn catalog_provider(name: &str, kind: &ProviderKind) -> ProviderConfig {
 	}
 }
 
-/// The config the running engine registered under `name`, for catalog lookups that need its vendor and fixed models;
-/// `catalog_provider` when no provider of that name is registered.
-pub async fn registered_provider(name: &str, kind: &ProviderKind) -> ProviderConfig {
-	if let Some(engine) = OF_ENGINE.get()
-		&& let Some(config) = engine.load().service().provider_manager().read().await.get_provider(name)
-	{
-		return config.clone();
-	}
-	catalog_provider(name, kind)
+/// The config the running engine registered under `name`, with the vendor it resolved, for catalog lookups.
+pub async fn registered_provider(name: &str) -> Option<ProviderConfig> {
+	let engine = OF_ENGINE.get()?.load_full();
+	let manager = engine.service().provider_manager().read().await;
+	manager.get_provider(name).cloned()
+}
+
+/// The request target the running engine resolves `model_key` (`provider/model`) to; a fixed model listed under an
+/// alias is sent as its upstream ID.
+pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelRef> {
+	let engine = OF_ENGINE.get()?.load_full();
+	let manager = engine.service().provider_manager().read().await;
+	manager.resolve_model(model_key).map(|(_, model)| model)
 }
 
 /// Whether the running engine resolves `model_id` the way the gateway skins do; `true` before the engine starts.
