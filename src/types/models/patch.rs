@@ -298,7 +298,7 @@ impl Model {
 			ModelConfig::patch_system_config(&mut tx, id, &fields).await?;
 		}
 
-		let has_pricing = req.pricing.is_some() || req.is_enabled == Some(true);
+		let has_pricing = req.pricing.is_some() || req.is_enabled.is_some();
 		if let Some(pricing) = req.pricing {
 			ModelPricing::store_override(&mut tx, id, pricing, actor).await?;
 		}
@@ -306,7 +306,7 @@ impl Model {
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_models();
 		if has_pricing {
-			ModelPricing::push_to_engine(pool, id).await?;
+			ModelPricing::reload_engine(pool).await?;
 		}
 
 		Ok(())

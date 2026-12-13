@@ -120,19 +120,22 @@ async fn build_engine(
 /// still the previous one.
 async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
 	let catalog = engine.service().catalog();
-	let registered: std::collections::HashMap<String, ProviderConfig> =
-		engine.service().provider_manager().read().await.list_providers().into_iter().map(|provider| (provider.name.clone(), provider.clone())).collect();
-	match ModelPricing::engine_overrides(pool, &catalog, &registered).await {
+	match ModelPricing::engine_overrides(pool, &catalog, &registered_in(engine).await).await {
 		Ok(overrides) => catalog.replace_pricing_overrides(overrides).await,
 		Err(error) => tracing::error!("Failed to load manual model prices: {error}"),
 	}
 }
 
-/// Loads the manual prices into the running engine again, after a model sync changed which models they belong to.
-pub async fn reload_pricing(pool: &PgPool) {
-	if let Some(engine) = OF_ENGINE.get() {
-		load_pricing_overrides(pool, &engine.load_full()).await;
+/// The configs the running engine registered, by provider name, with the vendors it resolved; empty before it starts.
+pub async fn registered_providers() -> std::collections::HashMap<String, ProviderConfig> {
+	match OF_ENGINE.get() {
+		Some(engine) => registered_in(&engine.load_full()).await,
+		None => std::collections::HashMap::new(),
 	}
+}
+
+async fn registered_in(engine: &OmniferenceEngine) -> std::collections::HashMap<String, ProviderConfig> {
+	engine.service().provider_manager().read().await.list_providers().into_iter().map(|provider| (provider.name.clone(), provider.clone())).collect()
 }
 
 /// The running engine's model catalog, or the built-in models.dev snapshot before the engine starts.

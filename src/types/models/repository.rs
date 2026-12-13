@@ -761,7 +761,7 @@ impl ModelPricing {
 	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_ids: Option<&[Uuid]>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
 		sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
@@ -893,7 +893,7 @@ impl ModelPricing {
 	) -> Result<Vec<(String, String, omniference::catalog::ModelPricing)>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM model_pricing_overrides mpo
 			JOIN models m ON m.id = mpo.model_id AND m.is_enabled
 			JOIN providers p ON p.id = m.provider_id
@@ -919,34 +919,21 @@ impl ModelPricing {
 		Ok(overrides)
 	}
 
-	/// Sends the model's manual price, merged onto the catalog price, to the running engine, or
-	/// removes it there when none is stored. A disabled model leaves the engine as it is, since another model may share
-	/// its upstream ID.
+	/// Loads the manual price of every enabled model into the running engine's catalog again, so models that share an
+	/// upstream ID (a retired alias row and the row that replaced it) never overwrite each other's price.
 	///
 	/// # Errors
-	/// Returns an error when the model cannot be loaded.
-	pub async fn push_to_engine(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<(), sqlx::Error> {
+	/// Returns an error when the prices cannot be loaded.
+	pub async fn reload_engine(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
 		crate::types::gateway::cache::invalidate_models();
-		let Some(row) = Self::rows(pool, Some(std::slice::from_ref(model_id))).await?.pop() else {
-			return Ok(());
-		};
 		let catalog = crate::ai::catalog();
-		if !row.model_enabled {
-			return Ok(());
-		}
-		let (provider_name, has_override) = (row.provider_name.clone(), row.override_pricing.is_some());
-		let provider = Self::priced_provider(&row.priced()).await;
-		let upstream_id = Self::upstream_id(&provider, &row.provider_model_id);
-		let pricing = Self::from_priced_row(&catalog, &provider, row).await.pricing.filter(|_| has_override);
-		match pricing {
-			Some(pricing) => catalog.set_pricing_override(&provider_name, &upstream_id, pricing).await,
-			None => catalog.clear_pricing_override(&provider_name, &upstream_id).await,
-		}
+		let registered = crate::ai::registered_providers().await;
+		catalog.replace_pricing_overrides(Self::engine_overrides(pool, &catalog, &registered).await?).await;
 		Ok(())
 	}
 
 	/// Validates `sheet` against the model's catalog price and stores it as the model's override in
-	/// `tx`, audited. Call [`ModelPricing::push_to_engine`] once it is committed.
+	/// `tx`, audited. Call [`ModelPricing::reload_engine`] once it is committed.
 	///
 	/// # Errors
 	/// Returns `NotFound` for an unknown model, a validation error for an invalid price, or a
@@ -985,7 +972,7 @@ impl ModelPricing {
 		let mut tx = pool.begin().await?;
 		Self::store_override(&mut tx, model_id, sheet, actor_id).await?;
 		tx.commit().await?;
-		Self::push_to_engine(pool, model_id).await?;
+		Self::reload_engine(pool).await?;
 		Self::effective(pool, model_id).await?.ok_or(PriceSheetError::NotFound)
 	}
 
@@ -1004,7 +991,7 @@ impl ModelPricing {
 			Self::audit(&mut tx, EVENT_MODEL_PRICING_DELETED, actor_id, model_id, serde_json::json!({})).await?;
 		}
 		tx.commit().await?;
-		Self::push_to_engine(pool, model_id).await
+		Self::reload_engine(pool).await
 	}
 
 	async fn audit(tx: &mut Transaction<'_, Postgres>, event: &str, actor_id: &Uuid, model_id: &Uuid, metadata: Value) -> Result<(), sqlx::Error> {
@@ -1043,7 +1030,6 @@ impl ModelPricing {
 			provider_model_id: inference.engine_model_id.clone(),
 			provider_name: inference.provider_name.clone(),
 			provider_kind: inference.provider_kind.clone(),
-			model_enabled: true,
 			provider_vendor: None,
 			provider_models: None,
 			override_pricing: inference.override_pricing.clone(),

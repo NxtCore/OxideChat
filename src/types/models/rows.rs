@@ -10,7 +10,6 @@ use uuid::Uuid;
 pub struct ModelPricingRow {
 	pub model_id: Uuid,
 	pub provider_model_id: String,
-	pub model_enabled: bool,
 	pub provider_name: String,
 	pub provider_kind: ProviderKind,
 	pub provider_vendor: Option<String>,
