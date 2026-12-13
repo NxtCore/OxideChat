@@ -170,3 +170,65 @@ mod chat_protocol {
 		assert!(!Protocol::Embeddings.is_chat());
 	}
 }
+
+#[cfg(test)]
+mod cloud_settings {
+	use crate::types::providers::{FixedModel, google_auth_allowed, valid_models, valid_vendor};
+	use serde_json::json;
+
+	fn model(id: &str, alias: Option<&str>) -> FixedModel {
+		FixedModel {
+			id: id.to_string(),
+			alias: alias.map(str::to_string),
+			capabilities: Vec::new(),
+			input_modalities: Vec::new(),
+			output_modalities: Vec::new(),
+		}
+	}
+
+	#[test]
+	fn a_fixed_model_list_needs_unique_ids_and_names() {
+		assert!(valid_models(&[model("zai-org/glm-5.2-maas", Some("glm")), model("claude-sonnet-4-6@default", None)]));
+		assert!(valid_models(&[model("a", Some("b")), model("b", Some("a"))]));
+		assert!(!valid_models(&[]));
+		assert!(!valid_models(&[model("a", None), model("a", Some("other"))]));
+		assert!(!valid_models(&[model("a", Some("Glm")), model("b", Some("glm"))]));
+		assert!(!valid_models(&[model(" a", None)]));
+		assert!(!valid_models(&[model("a", Some(""))]));
+		assert!(!valid_models(&[model("Presets/x", None)]));
+	}
+
+	#[test]
+	fn a_fixed_model_list_reads_omniference_codes_only() {
+		let parsed: FixedModel = serde_json::from_value(json!({"id": "m", "capabilities": ["TOOLS"], "input_modalities": ["IMAGE"]})).unwrap_or_else(|_| model("bad", None));
+		assert_eq!(parsed.id, "m");
+		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "capabilities": ["FLYING"]})).is_err());
+		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "extra": true})).is_err());
+	}
+
+	#[test]
+	fn a_vendor_is_a_lowercase_slug() {
+		assert!(valid_vendor("amazon-bedrock"));
+		assert!(valid_vendor("google-vertex"));
+		assert!(!valid_vendor(""));
+		assert!(!valid_vendor("Azure"));
+		assert!(!valid_vendor("-azure"));
+		assert!(!valid_vendor("a/b"));
+		assert!(!valid_vendor(&"a".repeat(65)));
+	}
+
+	#[test]
+	fn google_credentials_only_go_to_google_cloud_hosts() {
+		let none = json!({});
+		assert!(google_auth_allowed("https://aiplatform.googleapis.com", &none));
+		assert!(google_auth_allowed("https://us-east5-aiplatform.googleapis.com/v1/projects/p/locations/us-east5", &none));
+		assert!(google_auth_allowed("https://claude.googleapis.com/v1/projects/p/locations/global/workspaces/wrkspc_1/invoke", &none));
+		assert!(google_auth_allowed("https://1.us-west1-2.prediction.vertexai.goog", &none));
+		assert!(!google_auth_allowed("http://aiplatform.googleapis.com", &none));
+		assert!(!google_auth_allowed("https://googleapis.com.evil.example", &none));
+		assert!(!google_auth_allowed("https://evilgoogleapis.com", &none));
+		assert!(!google_auth_allowed("https://aiplatform.googleapis.com", &json!({"Authorization": "Bearer x"})));
+		assert!(!google_auth_allowed("https://aiplatform.googleapis.com", &json!({"x-goog-api-key": "x"})));
+		assert!(google_auth_allowed("https://aiplatform.googleapis.com", &json!({"x-trace": "1"})));
+	}
+}

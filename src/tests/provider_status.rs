@@ -635,7 +635,7 @@ mod aws {
 		assert_eq!(later.incidents.len(), 1);
 		assert_eq!(later.incidents[0].external_id, "https://status.aws.amazon.com/#multipleservices-us-east-1_1794765280");
 		assert_eq!(later.incidents[0].name, "Increased Error Rates and Latencies");
-		assert!(read("not xml").is_none());
+		assert!(aws("not xml", page_for("https://bedrock-mantle.us-east-1.api.aws").ok_or("no page")?, Utc::now()).is_none());
 		Ok(())
 	}
 }

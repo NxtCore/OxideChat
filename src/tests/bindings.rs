@@ -4,7 +4,7 @@ mod tests {
 	use crate::types::models::{ModelListAdmin, ModelListPublic, ModelPricing, PriceSheet, PriceSummary, ProviderTab};
 	use crate::types::catalog::ModelProviderOptions;
 	use crate::types::oauth::{OAuthPresetResponse, OAuthProviderResponse, PublicOAuthProvider, SaveOAuthProviderRequest};
-	use crate::types::providers::{FixedModel, ProviderBillingOverviewResponse, ProviderResponse, TestProviderResponse, UpdateProviderBillingRequest};
+	use crate::types::providers::{ProviderBillingOverviewResponse, ProviderResponse, TestProviderResponse, UpdateProviderBillingRequest};
 	use crate::types::teams::TeamRole;
 	use crate::types::user::{SessionResponse, UserListResponse};
 	use crate::types::{CreateScimTokenRequest, CreatedScimTokenResponse, ScimTokensResponse};
@@ -41,7 +41,6 @@ mod tests {
 			GlobalConfigResponse,
 			ModelProviderOptions,
 			ProviderResponse,
-			FixedModel,
 			AnalyticsRow,
 			ApiKeyAnalyticsRow,
 			AssignmentKind,
