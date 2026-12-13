@@ -930,9 +930,9 @@ impl ModelPricing {
 		}
 	}
 
-	/// Sends every manual price of one provider to the running engine, keyed by upstream ID: an enabled model's price
-	/// is set, and a key only disabled models map to is cleared, so a retired alias row cannot price or unprice the row
-	/// that replaced it. Other providers' prices stay as they are.
+	/// Sends every manual price of one provider to the running engine, keyed by upstream ID: when several models map to
+	/// one key, an enabled model with a price wins over an enabled one without, which wins over a disabled one, so a
+	/// retired alias row cannot price or unprice the row that replaced it. Other providers' prices stay as they are.
 	///
 	/// # Errors
 	/// Returns an error when the prices cannot be loaded.
@@ -945,7 +945,6 @@ impl ModelPricing {
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
 			WHERE p.name = $1
-			ORDER BY m.is_enabled
 			"#,
 		)
 		.bind(provider_name)
@@ -956,16 +955,18 @@ impl ModelPricing {
 		};
 		let catalog = crate::ai::catalog();
 		let provider = Self::priced_provider(&first.priced()).await;
-		let mut prices: HashMap<String, Option<omniference::catalog::ModelPricing>> = HashMap::with_capacity(rows.len());
+		let mut prices: HashMap<String, (u8, Option<omniference::catalog::ModelPricing>)> = HashMap::with_capacity(rows.len());
 		for row in rows {
 			let (enabled, has_override) = (row.model_enabled, row.override_pricing.is_some());
 			let upstream_id = Self::upstream_id(&provider, &row.provider_model_id);
-			let pricing = if enabled && has_override { Self::from_priced_row(&catalog, &provider, row).await.pricing } else { None };
-			if enabled || !prices.contains_key(&upstream_id) {
-				prices.insert(upstream_id, pricing);
+			let rank = u8::from(enabled) + u8::from(enabled && has_override);
+			if prices.get(&upstream_id).is_some_and(|(held, _)| *held >= rank) {
+				continue;
 			}
+			let pricing = if rank == 2 { Self::from_priced_row(&catalog, &provider, row).await.pricing } else { None };
+			prices.insert(upstream_id, (rank, pricing));
 		}
-		for (upstream_id, pricing) in prices {
+		for (upstream_id, (_, pricing)) in prices {
 			match pricing {
 				Some(pricing) => catalog.set_pricing_override(provider_name, &upstream_id, pricing).await,
 				None => catalog.clear_pricing_override(provider_name, &upstream_id).await,
