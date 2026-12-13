@@ -785,7 +785,12 @@ impl ModelPricing {
 	/// The ID Omniference prices `provider_model_id` (`provider/model`) by: the upstream ID of a fixed model listed
 	/// under an alias, else the model's own.
 	fn upstream_id(provider: &omniference::types::ProviderConfig, provider_model_id: &str) -> String {
-		let public_id = provider_model_id.split_once('/').map_or(provider_model_id, |(_, id)| id);
+		let public_id = provider_model_id
+			.split_at_checked(provider.name.len())
+			.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(&provider.name))
+			.and_then(|(_, rest)| rest.strip_prefix('/'))
+			.or_else(|| provider_model_id.split_once('/').map(|(_, id)| id))
+			.unwrap_or(provider_model_id);
 		provider
 			.endpoint
 			.options

@@ -383,7 +383,11 @@ impl Provider {
 	#[must_use]
 	pub fn fixed_upstream_id<'a>(&'a self, model_id: &'a str) -> Option<&'a str> {
 		let models = self.models.as_deref()?;
-		let public_id = model_id.split_once('/').filter(|(prefix, _)| prefix.eq_ignore_ascii_case(&self.name)).map_or(model_id, |(_, id)| id);
+		let public_id = model_id
+			.split_at_checked(self.name.len())
+			.filter(|(prefix, _)| prefix.eq_ignore_ascii_case(&self.name))
+			.and_then(|(_, rest)| rest.strip_prefix('/'))
+			.unwrap_or(model_id);
 		Some(upstream_model_id(Some(models), public_id))
 	}
 }

@@ -230,6 +230,9 @@ mod cloud_settings {
 			updated_at: chrono::Utc::now(),
 		};
 		assert_eq!(stored.fixed_upstream_id("house/friendly"), Some("gpt-5"));
+		stored.name = "Research/EU".into();
+		assert_eq!(stored.fixed_upstream_id("research/eu/friendly"), Some("gpt-5"));
+		assert_eq!(stored.fixed_upstream_id("research/friendly"), Some("research/friendly"));
 		stored.models = None;
 		assert_eq!(stored.fixed_upstream_id("house/friendly"), None);
 		assert_eq!(provider.catalog_provider_slug.as_deref(), Some("openai"));
