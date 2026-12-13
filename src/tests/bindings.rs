@@ -46,7 +46,7 @@ mod tests {
 			AssignmentKind,
 			AssignmentRef, FlowGraph, GuardEvent, GuardRule, GuardRuleInput, GuardRuleListItem, GuardSettings, GuardTestRequest, GuardTestResponse,
 			AssignmentRole,
-			AssignmentTarget,
+			AssignmentTarget, AssignmentContext, AssignmentOptionsPage,
 			AssignmentsResponse,
 			ReplaceAssignmentsRequest,
 			BudgetResetEventResponse,

@@ -4902,6 +4902,20 @@ ON CONFLICT (language, key_path) DO NOTHING;
 INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'assignments.add', 'Assign'),
     ('de', 'assignments.add', 'Zuweisen'),
+    ('en', 'assignments.result_count', '{shown} of {total}'),
+    ('de', 'assignments.result_count', '{shown} von {total}'),
+    ('en', 'assignments.model_count', '{shown} of {total} models'),
+    ('de', 'assignments.model_count', '{shown} von {total} Modellen'),
+    ('en', 'assignments.all_providers', 'All providers'),
+    ('de', 'assignments.all_providers', 'Alle Anbieter'),
+    ('en', 'assignments.search_models', 'Search by model, ID or provider'),
+    ('de', 'assignments.search_models', 'Modell, ID oder Anbieter suchen'),
+    ('en', 'assignments.load_more', 'Load more'),
+    ('de', 'assignments.load_more', 'Mehr laden'),
+    ('en', 'assignments.loading', 'Loading…'),
+    ('de', 'assignments.loading', 'Wird geladen…'),
+    ('en', 'assignments.retry', 'Retry'),
+    ('de', 'assignments.retry', 'Erneut versuchen'),
     ('en', 'assignments.search', 'Search…'),
     ('de', 'assignments.search', 'Suchen…'),
     ('en', 'assignments.no_results', 'Nothing found'),
@@ -4939,7 +4953,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'assignments.inherited_link', 'Open teams'),
     ('de', 'assignments.inherited_link', 'Teams öffnen'),
     ('en', 'assignments.all', 'All'),
-    ('de', 'assignments.all', 'Alle'),
+    ('de', 'assignments.all', 'Alle Typen'),
     ('en', 'assignments.current', 'Current'),
     ('de', 'assignments.current', 'Aktuell'),
     ('en', 'assignments.move_confirm', 'Move from {from} to {to}?'),
@@ -6881,8 +6895,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'guard.settings.stat.period', 'Letzte 7 Tage'),
     ('en', 'guard.settings.editor.back', 'Back to the rules'),
     ('de', 'guard.settings.editor.back', 'Zurück zu den Regeln'),
-    ('en', 'guard.settings.editor.targets_model_add', 'Add a model or preset…'),
-    ('de', 'guard.settings.editor.targets_model_add', 'Modell oder Preset hinzufügen…'),
     ('en', 'guard.settings.editor.resize', 'Drag to resize'),
     ('de', 'guard.settings.editor.resize', 'Ziehen, um die Breite zu ändern'),
     ('en', 'guard.settings.editor.on_error_block_hint', 'Safer: nothing slips through while the check model is down.'),
@@ -7598,15 +7610,16 @@ CREATE TABLE IF NOT EXISTS notice_assignments (
     UNIQUE NULLS NOT DISTINCT (notice_id, user_id, team_id, model_id, preset_id, provider_id)
 );
 
-CREATE OR REPLACE VIEW notice_candidates AS
-SELECT 'user' AS kind, id, COALESCE(username, email)::text AS label FROM users
-UNION ALL SELECT 'team', id, name FROM teams
-UNION ALL SELECT 'model', m.id, p.name || ' / ' || m.display_name FROM models m
+CREATE OR REPLACE VIEW assignment_candidates AS
+SELECT 'user' AS kind, id, COALESCE(username, email)::text AS label, NULL::uuid AS provider_id, NULL::text AS model_id, true AS guard_eligible FROM users
+UNION ALL SELECT 'team', id, name, NULL, NULL, true FROM teams
+UNION ALL SELECT 'model', m.id, p.name || ' / ' || m.display_name, m.provider_id, m.model_id,
+    m.is_enabled IS TRUE AND p.is_enabled IS TRUE FROM models m
     JOIN providers p ON p.id = m.provider_id AND p.owner_id IS NULL
     LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
     WHERE model_serves_chat(COALESCE(c.capabilities, m.capabilities, '[]'::jsonb), COALESCE(c.output_modalities, m.output_modalities, '[]'::jsonb))
-UNION ALL SELECT 'preset', id, name || ' / ' || slug FROM model_presets WHERE deleted_at IS NULL
-UNION ALL SELECT 'provider', id, name FROM providers WHERE owner_id IS NULL;
+UNION ALL SELECT 'preset', id, name || ' / ' || slug, NULL, NULL, mode = 'standard' FROM model_presets WHERE deleted_at IS NULL
+UNION ALL SELECT 'provider', id, name, NULL, NULL, false FROM providers WHERE owner_id IS NULL;
 
 CREATE OR REPLACE VIEW notice_details AS
 SELECT n.*, p.name AS provider_name,

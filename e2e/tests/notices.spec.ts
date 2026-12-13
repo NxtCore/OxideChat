@@ -55,6 +55,75 @@ test.describe('composer notices', () => {
 });
 
 test.describe('notice administration', () => {
+	test('page through a large model catalog and retain selections across filters', async ({page, t}) => {
+		const models = Array.from({length: 634}, (_, index) => ({
+			id: String(index + 1), kind: 'model', label: `OpenCode / Chat ${String(index + 1).padStart(3, '0')}`,
+		}));
+		const other = {id: 'other', kind: 'model', label: 'Other / Chat'};
+		const providers = [{id: 'oc', name: 'OpenCode'}, {id: 'other', name: 'Other'}];
+		const kinds = ['everyone', 'team', 'user', 'model', 'preset', 'provider'];
+		const filterRequests: (string | null)[] = [];
+		await page.route('**/api/v1/assignments/options*', route => {
+			const params = new URL(route.request().url()).searchParams;
+			expect(params.get('context')).toBe('notices');
+			const includeFilters = params.get('include_provider_filters') === 'true';
+			if (includeFilters) filterRequests.push(params.get('kind'));
+			const provider = params.get('provider_id');
+			const q = params.get('q') ?? '';
+			const rows = provider === 'oc' ? models : provider === 'other' ? [other] : [...models, other];
+			const matches = rows.filter(row => row.label.includes(q) || `vendor/alias-${row.id}` === q);
+			const start = (Number(params.get('page')) - 1) * 50;
+			return route.fulfill({json: {
+				kinds, providers: includeFilters ? providers : null,
+				items: matches.slice(start, start + 50), total: matches.length, has_more: start + 50 < matches.length,
+			}});
+		});
+
+		await page.goto('/settings/notices');
+		await page.getByTestId('notice-create').click();
+		await page.getByTestId('notice-targets-add').click();
+		const modelTab = page.getByTestId('notice-targets-filter-model');
+		await expect(modelTab).toBeVisible();
+		expect(filterRequests).toEqual([]);
+		await modelTab.click();
+		const count = page.getByTestId('notice-targets-count');
+		const option = (id: string) => page.getByTestId(`notice-targets-option-model:${id}`);
+		const selectProvider = async (name: string) => {
+			await page.getByTestId('notice-targets-provider').click();
+			await page.getByRole('option', {name, exact: true}).click();
+		};
+		await selectProvider('OpenCode');
+		await expect(count).toHaveText(t('assignments.model_count').replace('{shown}', '50').replace('{total}', '634'));
+		await expect(option('4')).toBeInViewport();
+		await option('1').click();
+		await page.getByTestId('notice-targets-results').evaluate(element => {
+			element.scrollTop = element.scrollHeight;
+		});
+		await expect(option('100')).toBeAttached();
+		await expect(count).toHaveText(t('assignments.model_count').replace('{shown}', '100').replace('{total}', '634'));
+		await option('51').click();
+		const search = page.getByTestId('notice-targets-search');
+		await search.fill('vendor/alias-634');
+		await option('634').click();
+		await search.clear();
+		await selectProvider('Other');
+		await expect(option('other')).toBeVisible();
+		await expect(option('1')).toHaveCount(0);
+		await selectProvider('OpenCode');
+		await expect(option('1')).toHaveAttribute('aria-pressed', 'true');
+		const assign = page.getByTestId('notice-targets-add');
+		await assign.click();
+		await expect(modelTab).toBeHidden();
+		await assign.click();
+		await expect(option('1')).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByTestId('notice-targets-provider')).toContainText('OpenCode');
+		expect(filterRequests).toEqual(['model']);
+		await page.setViewportSize({width: 390, height: 844});
+		await expect(count).toBeInViewport();
+		await page.keyboard.press('Escape');
+		await expect(page.getByTestId('notice-targets-label')).toContainText(['Chat 001', 'Chat 051', 'Chat 634']);
+	});
+
 	test('admins can target, publish, revise and remove a Markdown notice', async ({page, seed, t, request}) => {
 		const title = `Beta preview ${Date.now()}`;
 		const row = page.getByTestId('admin-notice').filter({hasText: title});
@@ -77,6 +146,11 @@ test.describe('notice administration', () => {
 		await page.locator('#notice-body').fill('Use **with caution**.');
 		await page.locator('#notice-link').fill('https://example.org/details');
 		await page.getByTestId('notice-targets-add').click();
+		await page.getByTestId('notice-targets-filter-everyone').click();
+		await expect(page.getByTestId('notice-targets-option-everyone')).toHaveAttribute('aria-pressed', 'true');
+		await page.keyboard.press('Escape');
+		await page.getByTestId('notice-targets-add').click();
+		await page.getByTestId('notice-targets-filter-model').click();
 		await page.getByTestId(`notice-targets-option-model:${seed.model.id}`).click();
 		await page.keyboard.press('Escape');
 		await expect(page.getByTestId('notice-save')).toBeInViewport();
@@ -181,7 +255,9 @@ test.describe('member notice access', () => {
 
 	test('members can read composer notices but cannot list or mute admin notices', async ({request, seed}) => {
 		expect((await request.get('/api/v1/notices')).ok()).toBe(true);
-		expect((await request.get('/api/v1/admin/notices/options')).status()).toBe(403);
+		for (const context of ['notices', 'budgets', 'guardrails']) {
+			expect((await request.get(`/api/v1/assignments/options?context=${context}`)).status()).toBe(403);
+		}
 		expect((await request.delete(`/api/v1/admin/notices/${seed.providerId}`)).status()).toBe(403);
 		for (const url of ['/api/v1/admin/notices', '/api/v1/admin/notices/providers']) {
 			expect((await request.get(url)).status()).toBe(403);

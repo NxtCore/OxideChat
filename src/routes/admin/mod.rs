@@ -45,7 +45,6 @@ fn user_routes() -> Router<Arc<JobState>> {
 fn notice_routes() -> Router<Arc<JobState>> {
 	Router::new()
 		.route("/api/v1/admin/notices", get(notices::list).post(notices::create))
-		.route("/api/v1/admin/notices/options", get(notices::options))
 		.route("/api/v1/admin/notices/{id}", put(notices::update).delete(notices::delete))
 		.route("/api/v1/admin/notices/{id}/assignments", get(notices::assignments).put(notices::replace_assignments))
 		.route("/api/v1/admin/notices/providers", get(notices::providers))

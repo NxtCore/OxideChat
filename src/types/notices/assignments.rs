@@ -5,14 +5,16 @@ use crate::utils::response::ErrorCode;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-const KINDS: &[AssignmentKind] = &[
-	AssignmentKind::Everyone,
-	AssignmentKind::Team,
-	AssignmentKind::User,
-	AssignmentKind::Model,
-	AssignmentKind::Preset,
-	AssignmentKind::Provider,
-];
+impl Notice {
+	pub(crate) const ASSIGNMENT_KINDS: &[AssignmentKind] = &[
+		AssignmentKind::Everyone,
+		AssignmentKind::Team,
+		AssignmentKind::User,
+		AssignmentKind::Model,
+		AssignmentKind::Preset,
+		AssignmentKind::Provider,
+	];
+}
 
 fn response(everyone: bool, rows: Vec<TargetRow>) -> AssignmentsResponse {
 	let mut targets = Vec::with_capacity(rows.len() + usize::from(everyone));
@@ -28,7 +30,7 @@ fn response(everyone: bool, rows: Vec<TargetRow>) -> AssignmentsResponse {
 	}
 	targets.extend(rows.into_iter().map(AssignmentTarget::from));
 	AssignmentsResponse {
-		kinds: KINDS.to_vec(),
+		kinds: Notice::ASSIGNMENT_KINDS.to_vec(),
 		single: false,
 		roles: Vec::new(),
 		targets,
@@ -36,21 +38,6 @@ fn response(everyone: bool, rows: Vec<TargetRow>) -> AssignmentsResponse {
 }
 
 impl Notice {
-	pub(crate) async fn options(pool: &PgPool, query: &str) -> Result<AssignmentsResponse, sqlx::Error> {
-		let rows = sqlx::query_as!(
-			TargetRow,
-			r#"
-			SELECT kind AS "kind!", id AS "id!", label AS "label!" FROM (
-				SELECT *, row_number() OVER (PARTITION BY kind ORDER BY lower(label), id) AS position
-				FROM notice_candidates WHERE strpos(lower(label),lower($1)) > 0
-			) ranked WHERE position <= 50 ORDER BY kind,position"#,
-			query.trim()
-		)
-		.fetch_all(pool)
-		.await?;
-		Ok(response(true, rows))
-	}
-
 	pub(crate) async fn assignments(pool: &PgPool, id: &Uuid) -> Result<AssignmentsResponse, AppError> {
 		let everyone = sqlx::query_scalar!("SELECT everyone FROM notices WHERE id=$1 AND source='manual'", id)
 			.fetch_optional(pool)
@@ -76,7 +63,7 @@ impl Notice {
 	}
 
 	pub(super) async fn write_targets(tx: &mut Transaction<'_, Postgres>, id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<(), AppError> {
-		if req.targets.is_empty() || !req.is_valid_for(KINDS) || req.targets.iter().any(|target| target.role.is_some()) {
+		if req.targets.is_empty() || !req.is_valid_for(Self::ASSIGNMENT_KINDS) || req.targets.iter().any(|target| target.role.is_some()) {
 			return Err(ErrorCode::ValidationFailed.into());
 		}
 		let users = req.ids(AssignmentKind::User);
@@ -106,7 +93,7 @@ impl Notice {
 			INSERT INTO notice_assignments(notice_id,user_id,team_id,model_id,preset_id,provider_id)
 			SELECT $1, CASE WHEN kind='user' THEN id END, CASE WHEN kind='team' THEN id END,
 			    CASE WHEN kind='model' THEN id END, CASE WHEN kind='preset' THEN id END, CASE WHEN kind='provider' THEN id END
-			FROM notice_candidates WHERE (kind='user' AND id=ANY($2)) OR (kind='team' AND id=ANY($3))
+			FROM assignment_candidates WHERE (kind='user' AND id=ANY($2)) OR (kind='team' AND id=ANY($3))
 			    OR (kind='model' AND id=ANY($4)) OR (kind='preset' AND id=ANY($5)) OR (kind='provider' AND id=ANY($6))"#,
 			id,
 			&users,

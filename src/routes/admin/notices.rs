@@ -1,5 +1,5 @@
 use crate::types::consts::{ADMIN_NOTICES_EDIT, ADMIN_NOTICES_VIEW};
-use crate::types::notices::{ManualNoticeInput, MuteNotice, Notice, NoticeQuery, NoticeSearch};
+use crate::types::notices::{ManualNoticeInput, MuteNotice, Notice, NoticeQuery};
 use crate::types::{AppError, AuthUser, JobState, PageQuery, ReplaceAssignmentsRequest, json_ok};
 use axum::{
 	Json,
@@ -45,11 +45,6 @@ pub async fn delete(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id)
 	auth.require(&state.db, ADMIN_NOTICES_EDIT).await?;
 	Notice::delete(&state.db, &auth.id, &id).await?;
 	json_ok(())
-}
-
-pub async fn options(State(state): State<Arc<JobState>>, auth: AuthUser, Query(search): Query<NoticeSearch>) -> Result<Response, AppError> {
-	auth.require(&state.db, ADMIN_NOTICES_EDIT).await?;
-	json_ok(Notice::options(&state.db, search.q.as_deref().unwrap_or_default()).await?)
 }
 
 pub async fn assignments(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {

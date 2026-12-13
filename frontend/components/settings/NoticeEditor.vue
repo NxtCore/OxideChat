@@ -49,24 +49,22 @@
 						<p v-if="invalidTime" role="alert" class="text-sm text-destructive">{{ t('bad_time') }}</p>
 					</div>
 					<SettingsAssignmentPicker
-						v-if="options && ready"
+						v-if="ready"
 						:model-value="targets"
-						:options="options.targets"
-						:kinds="options.kinds"
+						context="notices"
 						:description="t('audience')"
 						:disabled="saving"
 						test-id="notice-targets"
 						@update:model-value="changeTargets"
-						@search="search"
 					/>
 					<p v-if="failed" role="alert" class="text-sm text-destructive">{{ t('load_error') }}</p>
-					<p v-else-if="!ready || !options" role="status" class="text-sm text-muted-foreground">{{ t('loading') }}</p>
+					<p v-else-if="!ready" role="status" class="text-sm text-muted-foreground">{{ t('loading') }}</p>
 					<p v-else-if="!hasPeople" role="alert" class="text-sm text-destructive">{{ t('choose_people') }}</p>
 					<p v-else-if="missingScope" role="alert" class="text-sm text-destructive">{{ t('missing_scope') }}</p>
 				</div>
 				<ShadDialogFooter class="shrink-0">
 					<ShadButton type="button" variant="outline" :disabled="saving" @click="emit('close')">{{ t('cancel') }}</ShadButton>
-					<ShadButton type="submit" data-testid="notice-save" :disabled="saving || !title.trim() || invalidTime || !ready || !options || !hasPeople || missingScope">{{ t(row ? 'save' : 'create') }}</ShadButton>
+					<ShadButton type="submit" data-testid="notice-save" :disabled="saving || !title.trim() || invalidTime || !ready || !hasPeople || missingScope">{{ t(row ? 'save' : 'create') }}</ShadButton>
 				</ShadDialogFooter>
 			</form>
 		</ShadDialogContent>
@@ -74,9 +72,8 @@
 </template>
 
 <script setup lang="ts">
-import {useDebounceFn} from '@vueuse/core';
 import {useMainStore} from '~/stores';
-import type {AssignmentsResponse, AssignmentTarget} from '~/types/assignments';
+import type {AssignmentTarget} from '~/types/assignments';
 import type {AdminNotice} from '~/types/generated/AdminNotice';
 import type {ManualNoticeInput} from '~/types/generated/ManualNoticeInput';
 
@@ -86,7 +83,7 @@ const store = useMainStore();
 const {$customFetch} = useNuxtApp();
 const t = (key: string) => store.getTranslation(`notices.admin.${key}`);
 const {data, targets, stage, load} = useAssignments({standalone: true});
-const options = ref<AssignmentsResponse>();
+const everyone: AssignmentTarget = {kind: 'everyone', label: '', id: null, inherited: false, owner: false, role: null};
 const notice = props.row?.notice;
 const title = ref(notice?.title ?? '');
 const body = ref(notice?.body ?? '');
@@ -104,7 +101,6 @@ const hasPeople = computed(() => targets.value.some(({kind}) => ['everyone', 'us
 const scoped = (target: AssignmentTarget) => ['model', 'preset', 'provider'].includes(target.kind);
 const missingScope = computed(() => props.row?.model_scoped && !data.value?.targets.some(scoped) && !targets.value.some(scoped));
 const base = '/api/v1/admin/notices';
-let request = 0;
 
 function localTime(value?: string | null) {
 	if (!value) return '';
@@ -120,23 +116,12 @@ function changeTargets(next: AssignmentTarget[]) {
 	stage(next.filter(target => scoped(target) || (target.kind === 'everyone') !== wasEveryone));
 }
 
-async function fetchOptions(q = '') {
-	const id = ++request;
-	try {
-		const response = await $customFetch<AssignmentsResponse>(base + '/options', {query: {q}});
-		if (id !== request) return;
-		options.value = response;
-		failed.value = false;
-	} catch {
-		if (id === request) failed.value = true;
-	}
-}
-
-const search = useDebounceFn(fetchOptions, 200);
+if (!notice) stage([everyone]);
 onMounted(async () => {
-	await Promise.all([fetchOptions(), notice && load(`${base}/${notice.id}/assignments`)]);
-	if (!notice) stage(options.value?.targets.filter(target => target.kind === 'everyone') ?? []);
-	else if (!data.value) failed.value = true;
+	if (notice) {
+		await load(`${base}/${notice.id}/assignments`);
+		failed.value = !data.value;
+	}
 });
 
 async function save() {

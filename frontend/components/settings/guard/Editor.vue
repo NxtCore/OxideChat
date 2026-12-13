@@ -86,29 +86,14 @@
 								<SettingsAssignmentPicker
 									v-else
 									:model-value="assignmentTargets"
-									:options="assignmentOptions"
-									:kinds="(assignments?.kinds ?? []).filter(kind => !PICKED_ELSEWHERE.includes(kind))"
+									context="guardrails"
 									:disabled="!canEdit || !assignments"
 									:description="t('targets_description')"
 									:describe="describeTarget"
 									:empty-hint="t('targets_empty')"
 									test-id="guard-targets"
 									@update:model-value="stageAssignments"
-									@search="searchUsers"
 								/>
-								<div v-if="!isNew && canEdit" data-testid="guard-target-model">
-									<DefaultModelPicker
-										:model-value="null"
-										:disabled="!assignments"
-										:endpoint="adminModelsPath"
-										value-mode="uuid"
-										:placeholder="t('targets_model_add')"
-										:params="{type: 'chat'}"
-										:presets="presets.map(preset => ({id: preset.id ?? '', name: preset.label}))"
-										@update:model-value="addTarget('model', $event)"
-										@preset="addTarget('preset', $event)"
-									/>
-								</div>
 							</div>
 							<label class="flex items-center justify-between gap-3 text-sm">
 								<span class="font-medium text-foreground">{{ t('enabled') }}</span>
@@ -337,7 +322,7 @@ import type {GuardFlowStep} from '~/components/settings/guard/RuleFlow.vue';
 import {useMainStore} from '~/stores';
 import {useGuardStore} from '~/stores/guardStore';
 import {ADMIN_GUARD_EDIT, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST} from '~/types/generated/permissions';
-import type {AssignmentKind, AssignmentOption} from '~/types/assignments';
+import type {AssignmentOption} from '~/types/assignments';
 import type {FlowOutcome} from '~/types/generated/FlowOutcome';
 import type {GuardRule} from '~/types/generated/GuardRule';
 import type {GuardRuleInput} from '~/types/generated/GuardRuleInput';
@@ -485,18 +470,7 @@ function toggleSource(source: GuardSource) {
 
 const {data: assignments, targets: assignmentTargets, load: loadAssignments, stage: stageAssignments, part: assignmentsPart} = useAssignments();
 settingsForm.register(assignmentsPart);
-const {teams, users, presets, searchUsers, load: loadOptions, loadPresets} = useAssignmentOptions();
 const assignmentPath = `/api/v1/admin/guard/rules/${ruleId}/assignments`;
-const assignmentOptions = computed<AssignmentOption[]>(() => [{kind: 'everyone', id: null, label: ''}, ...teams.value, ...users.value]);
-/** Keys are not offered, and models and presets are added with the model selector, which searches and filters them. */
-const PICKED_ELSEWHERE: AssignmentKind[] = ['key', 'model', 'preset'];
-
-async function addTarget(kind: 'model' | 'preset', id: string | null) {
-	if (!id || assignmentTargets.value.some(target => target.kind === kind && target.id === id)) return;
-	const model = kind === 'model' ? await useNuxtApp().$customFetch<{display_name: string}>(`${adminModelsPath}/${id}`).catch(() => null) : null;
-	const label = model?.display_name ?? presets.value.find(preset => preset.id === id)?.label ?? '';
-	stageAssignments([...assignmentTargets.value, {kind, id, label, inherited: false, owner: false, role: null}]);
-}
 
 const targetsText = computed(() => {
 	const targets = assignmentTargets.value;
@@ -539,7 +513,7 @@ onMounted(async () => {
 		return;
 	}
 	try {
-		await Promise.all([loadAssignments(assignmentPath), ...(canEdit.value ? [loadOptions(), loadPresets()] : [])]);
+		await loadAssignments(assignmentPath);
 	} catch (e: any) {
 		store.toast(store.getTranslation('guard.settings.load_error'), {type: 'error', description: errorMessage(e, '')});
 	} finally {

@@ -24,8 +24,3 @@ pub struct ManualNoticeInput {
 	pub ends_at: Option<chrono::DateTime<chrono::Utc>>,
 	pub assignments: crate::types::ReplaceAssignmentsRequest,
 }
-
-#[derive(Deserialize)]
-pub struct NoticeSearch {
-	pub q: Option<String>,
-}
