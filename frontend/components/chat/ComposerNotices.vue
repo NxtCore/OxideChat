@@ -69,7 +69,9 @@ const visible = computed<ComposerNotice[]>(() => {
 		if (model?.preset && notice.preset_ids?.includes(model.preset.id)) return true;
 		return model && !blind && (notice.model_ids?.includes(baseModelId(model)) || notice.provider_ids?.includes(model.provider.id));
 	});
-	return [...props.local, ...server].sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
+	const pinned = props.local.filter(notice => !notice.dismissible);
+	const remaining = [...props.local.filter(notice => notice.dismissible), ...server];
+	return [...pinned, ...remaining.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level])];
 });
 const shown = computed(() => (expanded.value ? visible.value : visible.value.slice(0, 1)));
 

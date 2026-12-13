@@ -193,6 +193,10 @@ mod datadog {
 		assert_eq!(read(COMPONENTS, "", "").ok_or("bad config")?.level, StatusLevel::Operational);
 		let degraded = COMPONENTS.replace("operational", "degraded");
 		assert_eq!(read(&degraded, "", "").ok_or("bad config")?.level, StatusLevel::Degraded);
+		let incomplete = COMPONENTS.replace(r#""name":"TTS","status":"operational""#, r#""name":"TTS""#);
+		assert_eq!(read(&incomplete, "", "").ok_or("lost valid siblings")?.level, StatusLevel::Operational);
+		let incident = r#"{"id":"incident","title":"Errors","currentStatus":"identified","componentsAffected":[{"id":"chat"}]}"#;
+		assert_eq!(read(&incomplete, incident, "").ok_or("missing impact")?.level, StatusLevel::Degraded);
 		let renamed = r#"{"id":"other","name":"Renamed","status":"major_outage"}"#;
 		assert_eq!(read(renamed, "", "").ok_or("bad config")?.level, StatusLevel::MajorOutage);
 		assert!(read(r#"{"id":"api","name":"API - Gateway"}"#, "", "").is_none());
@@ -249,6 +253,25 @@ mod phare {
 		assert_eq!(status.incidents[0].url.as_deref(), Some("https://status.cortecs.ai/incident/2"));
 		assert_eq!(status.incidents[1].level, StatusLevel::Maintenance);
 		assert_eq!(status.incidents[1].url.as_deref(), Some("https://status.cortecs.ai/maintenance/3"));
+		Ok(())
+	}
+
+	#[test]
+	fn active_events_have_a_minimum_severity_even_without_a_known_impact() -> Result<(), &'static str> {
+		let status = read(
+			r#"{
+			"current_incident_impact":"none",
+			"components":[{"name":"Chat Completions","current_incident_impact":"none"}],
+			"active_incidents":[{"id":1,"title":"Errors","impact":"none"},{"id":2,"title":"Timeouts","impact":"unknown"}],
+			"active_maintenance_windows":[{"id":3,"title":"Upgrade","impact":"none"}]
+		}"#,
+		)
+		.ok_or("bad Phare response")?;
+		assert_eq!(status.level, StatusLevel::Degraded);
+		assert_eq!(status.incidents.len(), 3);
+		assert_eq!(status.incidents[0].level, StatusLevel::Degraded);
+		assert_eq!(status.incidents[1].level, StatusLevel::Degraded);
+		assert_eq!(status.incidents[2].level, StatusLevel::Maintenance);
 		Ok(())
 	}
 

@@ -36,7 +36,7 @@ struct Incident {
 #[derive(Deserialize)]
 struct Affected {
 	id: String,
-	status: String,
+	status: Option<String>,
 }
 
 fn component_status<'a>(components: &'a [Component], page: &StatusPage) -> Option<(StatusLevel, HashSet<&'a str>)> {
@@ -48,7 +48,7 @@ fn component_status<'a>(components: &'a [Component], page: &StatusPage) -> Optio
 		for component in std::iter::once(group).chain(&group.components) {
 			let level = component.status.as_deref().map(component_level);
 			if level.is_none() && component.components.is_empty() {
-				return None;
+				continue;
 			}
 			all = all.max(level);
 			if matches || page.matches(&component.name) {
@@ -96,7 +96,7 @@ pub fn parse(body: &str, page: &StatusPage, now: DateTime<Utc>) -> Option<Provid
 				affected
 					.iter()
 					.filter(|component| concerns(component))
-					.map(|component| component_level(&component.status))
+					.map(|component| component.status.as_deref().map_or(minimum, component_level))
 					.max()?
 					.max(minimum)
 			};

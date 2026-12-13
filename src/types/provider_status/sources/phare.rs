@@ -49,18 +49,15 @@ pub fn parse(body: &str, page: &StatusPage, now: DateTime<Utc>) -> Option<Provid
 		.map(|component| component_level(&component.current_incident_impact))
 		.max();
 	let level = selected.unwrap_or_else(|| component_level(&summary.current_incident_impact));
-	if level == StatusLevel::Operational {
-		return Some(page.status(level, Vec::new(), now));
-	}
-	let active = events(summary.active_incidents).map(|event| (event, "incident", level));
-	let maintenance = events(summary.active_maintenance_windows).map(|event| (event, "maintenance", StatusLevel::Maintenance));
+	let active = events(summary.active_incidents).map(|event| (event, "incident", level, StatusLevel::Degraded));
+	let maintenance = events(summary.active_maintenance_windows).map(|event| (event, "maintenance", StatusLevel::Maintenance, StatusLevel::Maintenance));
 	let incidents = active
 		.chain(maintenance)
 		.filter(|(event, ..)| selected.is_none() || event.monitors.is_empty() || event.monitors.iter().any(|name| page.matches(name)))
-		.map(|(event, kind, fallback)| StatusIncident {
+		.map(|(event, kind, fallback, minimum)| StatusIncident {
 			external_id: format!("{kind}/{}", event.id),
 			name: event.title,
-			level: event.impact.as_deref().map_or(fallback, component_level),
+			level: event.impact.as_deref().map_or(fallback, component_level).max(minimum),
 			url: Some(format!("{}/{kind}/{}", page.url, event.id)),
 		})
 		.collect();
