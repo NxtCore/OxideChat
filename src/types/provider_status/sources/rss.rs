@@ -14,8 +14,8 @@ struct Item {
 	published: Option<DateTime<FixedOffset>>,
 }
 
-/// The contents of every `name` element in `xml`; `None` when one is not closed, so a cut-off feed never reads as a
-/// healthy one.
+/// The contents of every `name` element in `xml`; `None` when one is not closed, so a cut-off or broken feed never
+/// reads as a healthy one.
 fn elements<'a>(xml: &'a str, name: &str) -> Option<Vec<&'a str>> {
 	let open = format!("<{name}");
 	let close = format!("</{name}>");
@@ -33,10 +33,20 @@ fn elements<'a>(xml: &'a str, name: &str) -> Option<Vec<&'a str>> {
 			continue;
 		}
 		let stop = rest.find(&close)?;
-		found.push(&rest[..stop]);
+		let content = &rest[..stop];
+		if opens(content, &open) {
+			return None;
+		}
+		found.push(content);
 		rest = &rest[stop + close.len()..];
 	}
 	Some(found)
+}
+
+/// Whether `xml` opens an element with the tag `open` (`<name`): these feeds never nest an element in one of its kind,
+/// so one inside another means an earlier element was not closed.
+fn opens(xml: &str, open: &str) -> bool {
+	xml.match_indices(open).any(|(index, _)| xml[index + open.len()..].starts_with(|c: char| c == '>' || c == '/' || c.is_whitespace()))
 }
 
 fn entity(name: &str) -> Option<char> {

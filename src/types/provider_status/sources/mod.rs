@@ -247,7 +247,10 @@ impl StatusSource {
 				Format::GoogleCloud => google_cloud::parse(body, page, self.region.as_deref(), now),
 			}?;
 			level = level.max(status.level);
-			incidents.extend(status.incidents);
+			incidents.extend(status.incidents.into_iter().map(|incident| StatusIncident {
+				url: incident.url.or_else(|| Some(page.url.to_owned())),
+				..incident
+			}));
 		}
 		Some(ProviderStatus {
 			level,

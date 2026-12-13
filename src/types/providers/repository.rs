@@ -350,7 +350,11 @@ impl Provider {
 		Ok(super::TestProviderResponse {
 			success: true,
 			models_found: models.len(),
-			message: format!("Successfully connected, found {} models", models.len()),
+			message: if endpoint_checked {
+				format!("Successfully connected, found {} models", models.len())
+			} else {
+				format!("Settings are valid; the fixed list of {} models was not checked against the endpoint", models.len())
+			},
 			endpoint_checked,
 		})
 	}

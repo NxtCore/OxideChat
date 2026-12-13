@@ -376,10 +376,6 @@ mod cloud_routing {
 		assert_ne!(ireland, virginia);
 		assert_ne!(ireland.key(), virginia.key());
 		assert!(source(&ProviderKind::OpenaiCompat, "https://bedrock-mantle.api.aws").is_none());
-		let vertex = source(&ProviderKind::OpenaiCompat, "https://europe-west4-aiplatform.googleapis.com/v1/projects/p/locations/europe-west4").ok_or("missing Vertex")?;
-		let dedicated = source(&ProviderKind::OpenaiCompat, "https://42.europe-west4-123.prediction.vertexai.goog").ok_or("missing dedicated")?;
-		assert_eq!(vertex.feeds().collect::<Vec<_>>(), dedicated.feeds().collect::<Vec<_>>());
-		assert_ne!(vertex.key(), dedicated.key());
 		assert!(source(&ProviderKind::OpenaiCompat, "https://notbedrock-mantle.eu-west-1.api.aws").is_none());
 		assert!(source(&ProviderKind::OpenaiCompat, "https://bedrock-mantle.eu-west-1.api.aws.example.org").is_none());
 		Ok(())
@@ -398,6 +394,10 @@ mod cloud_routing {
 		let endpoint = source_for(&ProviderKind::OpenaiCompat, "https://42.europe-west4-123.prediction.vertexai.goog", &dedicated).ok_or("missing dedicated")?;
 		assert_eq!(endpoint.region.as_deref(), Some("europe-west4"));
 		assert!(!endpoint.pages[0].components.contains(&crate::types::provider_status::sources::VERTEX_GEMINI));
+		let vertex = source_for(&ProviderKind::OpenaiCompat, "https://europe-west4-aiplatform.googleapis.com/v1/projects/p/locations/europe-west4", &none).ok_or("missing Vertex")?;
+		assert_eq!(vertex.region, endpoint.region);
+		assert_eq!(vertex.feeds().collect::<Vec<_>>(), endpoint.feeds().collect::<Vec<_>>());
+		assert_ne!(vertex.key(), endpoint.key());
 		assert_eq!(region(&ProviderKind::OpenaiCompat, "https://aiplatform.googleapis.com", &none), Some(None));
 		assert!(source(&ProviderKind::Google, "https://generativelanguage.googleapis.com/v1beta").is_none());
 		assert!(source(&ProviderKind::OpenaiCompat, "https://aiplatform.googleapis.com.example.org").is_none());
@@ -561,6 +561,7 @@ mod azure {
 	fn an_unclosed_item_is_unreadable() {
 		assert!(read("<item><title>Active - Errors with Azure OpenAI</title>").is_none());
 		assert!(read(&openai("Active - Errors with Azure OpenAI").replace("</category>", "")).is_none());
+		assert!(read(&format!("<item><title>Resolved - an earlier issue</title>{}", openai("Active - Errors with Azure OpenAI"))).is_none());
 	}
 }
 
