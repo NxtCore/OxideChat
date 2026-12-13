@@ -7565,7 +7565,8 @@ ALTER TABLE providers ADD COLUMN IF NOT EXISTS status_impact TEXT;
 CREATE TABLE IF NOT EXISTS notices (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     source TEXT NOT NULL CHECK (source IN ('manual', 'provider_status')),
-    provider_id UUID REFERENCES providers(id) ON DELETE CASCADE,
+    provider_id UUID REFERENCES providers(id),
+    retired_provider_name TEXT,
     external_id TEXT,
     level TEXT NOT NULL CHECK (level IN ('info', 'warning', 'critical')),
     title TEXT NOT NULL,
@@ -7577,13 +7578,28 @@ CREATE TABLE IF NOT EXISTS notices (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     resolved_at TIMESTAMPTZ,
     CHECK ((source = 'manual' AND external_id IS NULL) OR
-           (source = 'provider_status' AND provider_id IS NOT NULL AND external_id IS NOT NULL))
+           (source = 'provider_status' AND external_id IS NOT NULL AND
+            (provider_id IS NOT NULL OR (resolved_at IS NOT NULL AND retired_provider_name IS NOT NULL))))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS notices_active_external ON notices (provider_id, external_id) WHERE resolved_at IS NULL;
 CREATE INDEX IF NOT EXISTS notices_history ON notices (updated_at DESC, id);
 
+CREATE OR REPLACE FUNCTION archive_provider_notices() RETURNS trigger AS $$
+BEGIN
+    UPDATE notices
+       SET provider_id = NULL, retired_provider_name = OLD.name,
+           resolved_at = COALESCE(resolved_at, NOW()),
+           updated_at = CASE WHEN resolved_at IS NULL THEN NOW() ELSE updated_at END
+     WHERE provider_id = OLD.id;
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER providers_archive_notices BEFORE DELETE ON providers
+    FOR EACH ROW EXECUTE FUNCTION archive_provider_notices();
+
 CREATE OR REPLACE VIEW notice_details AS
-SELECT n.*, p.name AS provider_name,
+SELECT n.*, COALESCE(p.name, n.retired_provider_name) AS provider_name,
        (n.source = 'provider_status' AND COALESCE(p.status_notices_muted, false)) AS provider_muted,
        CASE
          WHEN n.resolved_at IS NOT NULL THEN 'resolved'

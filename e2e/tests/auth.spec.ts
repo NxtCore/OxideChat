@@ -51,17 +51,23 @@ test.describe('authentication', () => {
 		const cachedUserData = () =>
 			page.evaluate(() => {
 				const state = (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$pinia.state.value;
-				return {budget: state.budget.myStatus, tools: state.preferences.userTools.length, mcpServers: state.preferences.userMcpServers.length, models: state.model.models.length, keys: state.developer.keys.length};
+				return {notices: state.notices.notices, loadedAt: state.notices.loadedAt, budget: state.budget.myStatus, tools: state.preferences.userTools.length, mcpServers: state.preferences.userMcpServers.length, models: state.model.models.length, keys: state.developer.keys.length};
 			});
 
 		await page.goto('/auth/login');
+		const memberNotice = {id: 'member-only', title: 'Private update', level: 'info', dismissible: false};
+		await page.route('**/api/v1/notices', route => route.fulfill({json: [memberNotice]}), {times: 1});
 		await login(MEMBER);
+		await expect(page.getByTestId('composer-notice')).toContainText(memberNotice.title);
 		await page.getByText(MEMBER.username).first().click();
 		await page.getByText(t('sidebar.logout')).click();
 		await expect(page).toHaveURL(/\/auth\/login/);
-		expect(await cachedUserData()).toEqual({budget: null, tools: 0, mcpServers: 0, models: 0, keys: 0});
+		expect(await cachedUserData()).toEqual({notices: [], loadedAt: 0, budget: null, tools: 0, mcpServers: 0, models: 0, keys: 0});
 
+		const refreshed = page.waitForResponse(r => r.url().endsWith('/api/v1/notices'));
 		await login(ADMIN);
+		await refreshed;
+		await expect(page.getByText(memberNotice.title)).toHaveCount(0);
 	});
 
 	test('a visitor can register a new account', async ({page, t}) => {

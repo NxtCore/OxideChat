@@ -108,6 +108,35 @@ mod lifecycle {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn retired_providers_keep_their_incident_history(pool: PgPool) -> Result<()> {
+		let (user, provider) = setup(&pool).await?;
+		Notice::reconcile(&pool, &[provider], &snapshot(StatusLevel::Degraded)).await?;
+		let first = Notice::list_for_user(&pool, &user).await?[0].id;
+		Notice::set_muted(&pool, &user, &first, true, false).await?;
+		Provider::patch_system(&pool, &provider, None, None, Some("https://openrouter.ai/api"), None, None, None, None, None, None).await?;
+		let previous = Notice::list_admin(&pool, &NoticeQuery::default(), &paged(1, 10)).await?.items[0].resolved_at;
+		assert!(previous.is_some());
+		let mut replacement = snapshot(StatusLevel::Degraded);
+		replacement.page_url = "https://status.openrouter.ai".into();
+		Notice::reconcile(&pool, &[provider], &replacement).await?;
+		assert_ne!(Notice::list_for_user(&pool, &user).await?[0].id, first);
+		assert!(Provider::delete_system(&pool, &provider).await?);
+		assert!(Notice::list_for_user(&pool, &user).await?.is_empty());
+		let history = Notice::list_admin(&pool, &NoticeQuery::default(), &paged(1, 10)).await?;
+		assert_eq!(history.items.len(), 2);
+		for row in history.items {
+			assert_eq!(row.state, NoticeState::Resolved);
+			assert_eq!(row.provider_name.as_deref(), Some("Demo"));
+			assert!(row.notice.title.contains("Demo"));
+			assert!(row.notice.provider_id.is_none());
+			if row.notice.id == first {
+				assert_eq!(row.resolved_at, previous);
+			}
+		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn changing_status_pages_retires_only_the_old_automatic_notices(pool: PgPool) -> Result<()> {
 		let (user, provider) = setup(&pool).await?;
 		sqlx::query("INSERT INTO notices(source,level,title,provider_id) VALUES ('manual','info','Welcome',$1)")
