@@ -252,6 +252,8 @@
 - Until the first release, schema changes, translations and data fixes are folded into `migrations/20251226000000_initial_schema.sql` and development databases are recreated; after it they go into a new file under `migrations/`
 - The Docker image sets `MIMALLOC_PURGE_DELAY=0`: without it mimalloc keeps freed memory per thread until that thread allocates again, so every login's 64 MiB Argon2 buffer stayed in memory (measured on Linux; no throughput cost); deployments outside the image should set it too
 - The Docker image trusts `X-Forwarded-For` only from the ranges in `TRUSTED_PROXIES` (the start script writes them as `set_real_ip_from` lines that `nginx.conf` includes); it is empty by default
+- `bench/gateway-bench.sh` benchmarks the gateway with cost recording, usage and request logs, budgets and rate limits on, against Omniference's fake upstream and load generator (`OMNIFERENCE_DIR`); method and results are in `bench/README.md`, which a new run must update
+- The server sets `TCP_NODELAY` on accepted connections (`main.rs`): without it every SSE write after the first waits about 40 ms for the client's delayed ACK
 - Omniference is a major part of the application; developers may point Cargo at a local checkout with a patch override in `.cargo/config.toml`
 - A local reverse proxy must forward `/api`, `/openai` and `/anthropic` to the backend, as `nginx.conf` does; otherwise the Playground gets a 404 from Nuxt
 

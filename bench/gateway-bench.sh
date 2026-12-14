@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Gateway benchmark through OxideChat with cost recording, usage logging, budgets and rate limits
+# switched on (bench/README.md). Needs PostgreSQL, curl, jq and an Omniference checkout.
+#   RPS=300 DURATION=30 WARMUP=5 DELAY_MS=0 OMNIFERENCE_DIR=../omniference bench/gateway-bench.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+RPS=${RPS:-300}
+DURATION=${DURATION:-30}
+WARMUP=${WARMUP:-5}
+DELAY_MS=${DELAY_MS:-0}
+OMNIFERENCE_DIR=$(realpath "${OMNIFERENCE_DIR:-../omniference}")
+OUT=${OUT:-target/gateway-bench}
+DB=${BENCH_DB:-oxidechat_bench}
+UPSTREAM=127.0.0.1:4010
+OXIDE=127.0.0.1:4030
+export PGHOST=${POSTGRES_HOST:-127.0.0.1} PGPORT=${POSTGRES_PORT:-5432} PGUSER=${POSTGRES_USER:-postgres} PGPASSWORD=${POSTGRES_PASSWORD:-postgres}
+
+if [[ ! $DB =~ ^[a-z0-9_]*bench[a-z0-9_]*$ ]]; then
+	echo "Refusing to reset database \"$DB\": benchmark database names must contain \"bench\"" >&2
+	exit 1
+fi
+
+cargo build --release
+(cd "$OMNIFERENCE_DIR" && cargo build --release --example gateway_bench)
+BIN="$OMNIFERENCE_DIR/target/release/examples/gateway_bench"
+rm -rf "$OUT" && mkdir -p "$OUT/data"
+JAR="$OUT/cookies"
+PIDS=()
+trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT
+
+psql -d postgres -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" -c "CREATE DATABASE $DB"
+
+wait_for() {
+	for _ in $(seq 300); do curl -s -o /dev/null "$1" && return; sleep 0.1; done
+	echo "no answer from $1" >&2 && exit 1
+}
+
+api() {
+	local method=$1 path=$2
+	shift 2
+	curl -sS --fail-with-body -b "$JAR" -c "$JAR" -X "$method" -H 'content-type: application/json' "http://$OXIDE$path" "$@"
+}
+
+load() {
+	local label=$1 url=$2 model=$3 key=$4 stream=$5
+	"$BIN" load --url "$url" --model "$model" --key "$key" --rps "$RPS" --duration "$DURATION" --warmup "$WARMUP" --stream "$stream" \
+		--label "$label" --out "$OUT/$label-$stream.json" 2>/dev/null | tee -a "$OUT/results.md"
+}
+
+"$BIN" upstream --addr "$UPSTREAM" --delay-ms "$DELAY_MS" & PIDS+=($!)
+wait_for "http://$UPSTREAM/v1/models"
+
+POSTGRES_HOST=$PGHOST POSTGRES_PORT=$PGPORT POSTGRES_USER=$PGUSER POSTGRES_PASSWORD=$PGPASSWORD POSTGRES_DB=$DB \
+	HOST=127.0.0.1 PORT=${OXIDE##*:} BASE_URL="http://$OXIDE" OXIDECHAT_DATA_DIR="$OUT/data" \
+	ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef OIDC_ALLOW_PRIVATE_HOSTS=true \
+	GATEWAY_PRE_AUTH_IP_LIMIT_PER_MINUTE=100000000 RUST_LOG=${RUST_LOG:-warn} \
+	target/release/OxideChat >"$OUT/oxidechat.log" 2>&1 & PIDS+=($!)
+wait_for "http://$OXIDE/health"
+
+# Limits far above the load, so every request is metered by them and none is refused.
+RULES='[{"route_class":"inference","metric":"requests","capacity":100000000,"refill_period_seconds":60},
+	{"route_class":"inference","metric":"tokens","capacity":100000000000,"refill_period_seconds":60}]'
+
+api POST /api/v1/auth/setup -d '{"email":"bench@example.com","username":"bench","password":"Bench-benchmark-1"}' >/dev/null
+me=$(api GET /api/v1/users/@me | jq -r .id)
+provider=$(api POST /api/v1/admin/providers -d "{\"kind\":\"OPENAI_COMPAT\",\"name\":\"Bench\",\"base_url\":\"http://$UPSTREAM\",\"api_key\":\"upstream-key\"}" | jq -r .id)
+api POST "/api/v1/admin/providers/$provider/sync" | jq -e .success >/dev/null
+model=$(api GET "/api/v1/admin/providers/$provider/models" | jq -c 'map(select(.model_id | endswith("bench-model"))) | first')
+api PUT "/api/v1/admin/models/$(jq -r .id <<<"$model")/pricing" -d '{"pricing":{"input":1,"output":4}}' >/dev/null
+team=$(api POST /api/v1/admin/teams -d "{\"name\":\"Bench\",\"description\":\"Gateway benchmark\",\"allow_all_models\":true,\"member_ids\":[\"$me\"]}" | jq -r .id)
+api PUT "/api/v1/admin/gateway/teams/$team/limits" -d "{\"rules\":$RULES,\"max_concurrent_requests\":1024,\"reason\":\"benchmark\"}" >/dev/null
+budget=$(api POST /api/v1/admin/budgets -d '{"name":"Bench team","amount":"1000000","kind":"pooled","interval":"monthly","reset_strategy":"calendar","on_exceed":"block"}' | jq -r .id)
+api PUT "/api/v1/admin/budgets/$budget/assignments" -d "{\"targets\":[{\"kind\":\"team\",\"id\":\"$team\"}]}" >/dev/null
+key=$(api POST /api/v1/developer/keys -d "{\"name\":\"bench\",\"team_id\":\"$team\",\"scopes\":[\"inference:read\",\"inference:write\"],\"max_concurrent_requests\":1024}")
+key_id=$(jq -r .id <<<"$key")
+api PUT "/api/v1/developer/keys/$key_id/limits" -d "{\"rules\":$RULES}" >/dev/null
+api PUT "/api/v1/developer/keys/$key_id/budget" -d '{"amount":"1000000","interval":"daily","on_exceed":"block"}' >/dev/null
+
+{
+	echo "Target $RPS RPS for ${DURATION}s after ${WARMUP}s warm-up, upstream delay ${DELAY_MS} ms. Latency in ms from the moment each request was due."
+	echo
+	echo "| Setup | Reply | Target RPS | Achieved RPS | OK | Errors | p50 | p90 | p99 | p99.9 | max | First byte p50 |"
+	echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+} >"$OUT/results.md"
+for stream in false true; do load direct "http://$UPSTREAM/v1/chat/completions" bench-model none "$stream"; done
+for stream in false true; do load oxidechat "http://$OXIDE/openai/v1/chat/completions" "$(jq -r .model_id <<<"$model")" "$(jq -r .token <<<"$key")" "$stream"; done
+
+sleep 3
+sent=$(awk -v r="$RPS" -v d="$DURATION" -v w="$WARMUP" 'BEGIN { printf "%d", 2 * (int(w * r + 0.5) + int(d * r + 0.5)) }')
+{
+	echo
+	echo "Requests sent through OxideChat, warm-up included: $sent"
+	psql -d "$DB" -Atc "SELECT 'Usage events: ' || count(*) || ', total cost ' || round(sum(cost_total)::numeric, 6) FROM usage_events WHERE api_key_id = '$key_id'"
+	psql -d "$DB" -Atc "SELECT 'Request logs: ' || count(*) || ' (' || count(*) FILTER (WHERE status = 'success') || ' successful)' FROM gateway_request_logs WHERE api_key_id = '$key_id'"
+	echo "Key budget spent: $(api GET "/api/v1/developer/keys/$key_id/budget" | jq -r .spent)"
+} | tee -a "$OUT/results.md"
+echo "Results: $OUT/results.md"
