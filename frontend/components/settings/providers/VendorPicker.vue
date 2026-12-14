@@ -104,7 +104,9 @@ function pick(slug: string) {
 }
 
 function pickTyped() {
-	if (shown.value.length === 1) pick(shown.value[0]!);
+	const exact = query.value.trim().toLowerCase();
+	if (ALL.includes(exact)) pick(exact);
+	else if (shown.value.length === 1) pick(shown.value[0]!);
 	else if (custom.value) pick(custom.value);
 }
 </script>

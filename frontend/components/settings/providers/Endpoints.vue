@@ -1,6 +1,10 @@
 <template>
 	<SettingsProvidersSection v-if="setup.ownProtocol === undefined" :title="t('setup.endpoints_title')">
 		<p class="text-sm text-muted-foreground" data-testid="provider-endpoints-own-api">{{ t('setup.endpoints_own_api') }}</p>
+		<div v-for="path in extraPaths" :key="path" class="flex items-center gap-3">
+			<ShadLabel :for="`provider-path-${path}`" class="w-44 shrink-0 font-mono text-xs font-normal">{{ path }}</ShadLabel>
+			<ShadInput :id="`provider-path-${path}`" v-model="setup.form.paths[path]" type="text" class="h-8 font-mono text-xs" :placeholder="path" />
+		</div>
 	</SettingsProvidersSection>
 
 	<div v-else class="space-y-5">
@@ -45,6 +49,10 @@
 					</div>
 				</div>
 			</div>
+			<div v-for="path in editPaths ? extraPaths : []" :key="path" class="-mx-5 flex items-center gap-3 border-t border-border px-5 py-2.5">
+				<ShadLabel :for="`provider-path-${path}`" class="w-44 shrink-0 pl-7 font-mono text-xs font-normal">{{ path }}</ShadLabel>
+				<ShadInput :id="`provider-path-${path}`" v-model="setup.form.paths[path]" type="text" class="h-8 font-mono text-xs" :placeholder="path" />
+			</div>
 			<div v-if="editPaths" class="-mx-5 -mb-5 flex items-center gap-3 border-t border-border px-5 py-2.5">
 				<ShadLabel for="provider-path-models" class="w-44 shrink-0 pl-7 font-normal">{{ t('paths_models') }}</ShadLabel>
 				<ShadInput id="provider-path-models" v-model="setup.form.paths[MODELS_PATH]" type="text" class="h-8 font-mono text-xs" :placeholder="MODELS_PATH" data-testid="provider-path-models" />
@@ -57,7 +65,7 @@
 import {Pencil} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ROUTE_GROUPS, type ProviderSetup} from '~/composables/useProviderSetup';
-import {CHAT_PROTOCOLS} from '~/types/generated/protocols';
+import {CHAT_PROTOCOLS, UPSTREAM_PATHS} from '~/types/generated/protocols';
 import type {Protocol} from '~/types/generated/Protocol';
 
 const props = defineProps<{setup: ProviderSetup}>();
@@ -65,9 +73,11 @@ const store = useMainStore();
 const t = (key: string) => store.getTranslation(`settings.providers.${key}`);
 const MODELS_PATH = '/v1/models';
 const editPaths = ref(false);
+const KNOWN_PATHS = new Set([...Object.values(UPSTREAM_PATHS), MODELS_PATH]);
+const extraPaths = computed(() => (props.setup.editableEndpoint ? Object.keys(props.setup.form.paths).filter(path => !KNOWN_PATHS.has(path)) : []));
 
 const rowAttrs = (protocol: Protocol) => ({
-	class: 'flex items-center gap-3 px-5 py-2.5',
+	class: 'flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 sm:flex-nowrap',
 	'data-testid': `provider-protocol-${protocol}`,
 	'data-disabled': props.setup.locked(protocol) ? '' : undefined,
 });

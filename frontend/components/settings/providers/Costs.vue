@@ -14,9 +14,9 @@
 
 		<div v-if="setup.form.reportedUnit !== 'off'" class="grid gap-4 sm:grid-cols-2">
 			<div v-if="setup.form.reportedUnit === 'currency'" class="space-y-1.5">
-				<ShadLabel>{{ t('reported_cost_currency_code') }}</ShadLabel>
+				<ShadLabel for="provider-reported-cost-currency">{{ t('reported_cost_currency_code') }}</ShadLabel>
 				<ShadSelect v-model="setup.form.reportedCurrency">
-					<ShadSelectTrigger class="w-full" data-testid="provider-reported-cost-currency">
+					<ShadSelectTrigger id="provider-reported-cost-currency" class="w-full" data-testid="provider-reported-cost-currency">
 						<ShadSelectValue />
 					</ShadSelectTrigger>
 					<ShadSelectContent>

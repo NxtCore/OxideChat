@@ -34,9 +34,9 @@
 					<p class="text-xs text-muted-foreground">{{ t('setup.name_hint') }}</p>
 				</div>
 				<div v-if="setup.hosted?.regions" class="space-y-1.5">
-					<ShadLabel>{{ t('region') }}</ShadLabel>
+					<ShadLabel for="provider-region">{{ t('region') }}</ShadLabel>
 					<ShadSelect v-model="setup.form.baseUrl">
-						<ShadSelectTrigger class="w-full" data-testid="provider-region">
+						<ShadSelectTrigger id="provider-region" class="w-full" data-testid="provider-region">
 							<ShadSelectValue />
 						</ShadSelectTrigger>
 						<ShadSelectContent>

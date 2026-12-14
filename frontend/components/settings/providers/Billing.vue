@@ -1,6 +1,6 @@
 <template>
 	<div class="space-y-5">
-		<SettingsProvidersSection :title="t('billing.title')" :description="overview ? t(billingStatusKey(overview)) : t('billing.local_only')">
+		<SettingsProvidersSection :title="t('billing.title')" :description="overview ? store.getTranslation(billingStatusKey(overview)) : t('billing.local_only')">
 			<template v-if="overview?.is_enabled" #actions>
 				<ShadButton variant="outline" size="sm" :disabled="loading" @click="refresh">
 					<Loader2 v-if="loading" class="h-4 w-4 animate-spin" />
@@ -56,10 +56,10 @@ const overview = computed(() => billingStore.overviews[props.providerId]);
 const loading = computed(() => Boolean(billingStore.states[props.providerId]?.loading));
 
 inject(SETTINGS_FORM_KEY)?.register({
-	isDirty: () => credential.value.length > 0,
+	isDirty: () => credential.value.trim().length > 0,
 	reset: () => (credential.value = ''),
 	save: async () => {
-		await billingStore.updateProviderBilling(props.providerId, {credential: credential.value});
+		await billingStore.updateProviderBilling(props.providerId, {credential: credential.value.trim()});
 		credential.value = '';
 		hasCredential.value = true;
 		await refresh();
@@ -87,6 +87,7 @@ async function enable() {
 async function remove() {
 	try {
 		await billingStore.removeProviderBilling(props.providerId);
+		credential.value = '';
 		await billingStore.fetchBillingOverviews();
 		hasCredential.value = false;
 		store.toast(t('billing.removed'), {type: 'success'});

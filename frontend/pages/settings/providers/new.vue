@@ -200,8 +200,8 @@ function begin(name: string, start: () => void) {
 
 function stepProblem(): string | null {
 	const current = STEPS[step.value];
-	if (current === 'connect' && setup.editableEndpoint && !setup.form.baseUrl.trim()) return 'settings.providers.setup.base_url_required';
-	if (current === 'connect' && !setup.form.name.trim() && !setup.hosted) return 'settings.providers.setup.name_required';
+	const problem = setup.problem();
+	if (current === 'connect' && problem?.startsWith('settings.providers.setup.')) return problem;
 	if (current === 'models' && setup.form.fixedModels) return setup.problem() === 'settings.providers.models_invalid' ? 'settings.providers.models_invalid' : null;
 	if (current === 'costs' && setup.problem() === 'settings.providers.reported_cost_invalid') return 'settings.providers.reported_cost_invalid';
 	return null;

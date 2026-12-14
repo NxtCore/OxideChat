@@ -52,6 +52,15 @@ export function useProviderSetup() {
 	const rates = ref<ExchangeRate[]>([]);
 
 	watch(cloudValues, () => applyCloud(false));
+	let tested = 0;
+	watch(
+		() => [form.kind, form.baseUrl, form.apiKey, form.googleAuth, form.protocols, form.chatProtocol, form.paths, form.vendor, form.fixedModels, form.models],
+		() => {
+			tested += 1;
+			testResult.value = null;
+		},
+		{deep: true},
+	);
 	watch(
 		() => form.fixedModels,
 		fixed => {
@@ -234,6 +243,8 @@ export function useProviderSetup() {
 
 	/** The translation key of the first problem that keeps the form from being saved. */
 	function problem(): string | null {
+		if (editableEndpoint.value && !form.baseUrl.trim()) return 'settings.providers.setup.base_url_required';
+		if (!form.name.trim() && !hosted.value) return 'settings.providers.setup.name_required';
 		if (reportedCost() === undefined) return 'settings.providers.reported_cost_invalid';
 		if (fixedModels() === undefined) return 'settings.providers.models_invalid';
 		return null;
@@ -248,18 +259,21 @@ export function useProviderSetup() {
 			return null;
 		}
 		testing.value = true;
+		const run = tested;
 		try {
 			const saved = existing.value;
 			const result =
 				saved && !form.apiKey && form.googleAuth === saved.google_auth
 					? await testSavedProvider<TestProviderResponse>(saved.id)
 					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth ? {} : {api_key: form.apiKey}), ...settings(models)});
+			if (run !== tested) return null;
 			testResult.value = result;
 			if (result.success && !result.endpoint_checked) store.toast(store.getTranslation('settings.providers.test_fixed', {count: result.models_found}), {type: 'info'});
 			else if (result.success) store.toast(store.getTranslation('settings.providers.test_success', {count: result.models_found}), {type: 'success'});
 			else store.toast(store.getTranslation('settings.providers.test_failed'), {type: 'error', description: result.message});
 			return result;
 		} catch (e: any) {
+			if (run !== tested) return null;
 			testResult.value = {success: false, models_found: 0, message: e?.message ?? '', endpoint_checked: true};
 			store.toast(store.getTranslation('settings.providers.test_failed'), {type: 'error', description: e?.message});
 			return null;

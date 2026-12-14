@@ -12,6 +12,17 @@ async function providerNamed(api: {get: (url: string) => Promise<any>}, name: st
 }
 
 test.describe('cloud providers', () => {
+	test('the Vertex Gemini project path stays editable on the Endpoints step', async ({page}) => {
+		await startProvider(page, 'vertex_gemini');
+		await page.getByTestId('provider-cloud-project').fill('acme-project');
+		await continueTo(page, 'endpoints');
+		await page.getByTestId('provider-paths').click();
+		const path = page.locator('[id="provider-path-/v1/interactions"]');
+		await expect(path).toHaveValue('/v1/projects/acme-project/locations/global/interactions');
+		await path.fill('/v1/projects/other/locations/global/interactions');
+		await expect(path).toHaveValue('/v1/projects/other/locations/global/interactions');
+	});
+
 	test('the Azure template fills in an Azure-shaped provider for each deployment type', async ({page, t, api}) => {
 		const name = uniqueName('Azure');
 		await startProvider(page, 'azure');

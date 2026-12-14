@@ -30,6 +30,10 @@
 		</template>
 
 		<SettingsDetailSkeleton v-if="loading" tabs />
+		<div v-else-if="loadFailed" class="flex flex-col items-center gap-3 py-12 text-muted-foreground" data-testid="provider-load-error">
+			<p>{{ t('setup.load_error') }}</p>
+			<ShadButton variant="outline" size="sm" @click="loadProvider">{{ store.getTranslation('assignments.retry') }}</ShadButton>
+		</div>
 		<p v-else-if="!setup.existing" class="py-12 text-center text-muted-foreground">{{ t('setup.not_found') }}</p>
 		<template v-else>
 			<ShadTabs v-model="tab" class="mb-5 w-full">
@@ -77,6 +81,7 @@ const t = (key: string, params?: Record<string, string | number>) => store.getTr
 const setup = useProviderSetup();
 
 const loading = ref(true);
+const loadFailed = ref(false);
 const syncing = ref(false);
 const deleteOpen = ref(false);
 const deleting = ref(false);
@@ -114,6 +119,7 @@ async function remove() {
 	deleting.value = true;
 	try {
 		await deleteProvider(setup.existing.id);
+		settingsForm.reset();
 		settingsForm.markSaved();
 		store.toast(t('delete_success'), {type: 'success'});
 		await router.push('/settings/providers');
@@ -126,13 +132,22 @@ async function remove() {
 
 onMounted(async () => {
 	setup.loadRates();
+	await loadProvider();
+});
+
+async function loadProvider() {
+	loading.value = true;
+	loadFailed.value = false;
 	try {
 		setup.load(await adminProvider(String(route.params.id)));
 		settingsForm.markSaved();
 	} catch (e: any) {
-		if (e?.status !== 404) console.error('Failed to load provider:', e);
+		if (e?.status !== 404) {
+			loadFailed.value = true;
+			console.error('Failed to load provider:', e);
+		}
 	} finally {
 		loading.value = false;
 	}
-});
+}
 </script>
