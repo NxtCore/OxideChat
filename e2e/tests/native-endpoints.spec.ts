@@ -2,42 +2,27 @@ import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {LLM, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
+import {openProviderPage, routeCheckbox, saveProviderPage} from './support/providers';
 import {KIND_CHAT_PROTOCOL} from '../../frontend/types/generated/protocols';
 
 const own = KIND_CHAT_PROTOCOL[LLM.kind]!;
 const extra = own === 'messages' ? 'chat' : 'messages';
-
-async function openProvider(page: Page, t: (key: string) => string, providerName: string) {
-	await page.goto('/settings/providers');
-	await expect(page.getByText(t('settings.providers.configured'), {exact: true}).first()).toBeVisible();
-	const card = page
-		.locator('div')
-		.filter({has: page.getByRole('heading', {name: providerName, exact: true})})
-		.filter({has: page.locator('.lucide-settings-2')})
-		.last();
-	await card.getByRole('button').filter({has: page.locator('.lucide-settings-2')}).click();
-	await expect(page.getByTestId('provider-protocols')).toBeVisible();
-}
 
 test.describe('native endpoints', () => {
 	test.afterEach(async ({api, seed}) => {
 		await api.put(`/api/v1/admin/providers/${seed.providerId}`, {protocols: []});
 	});
 
-	test('a provider lists the protocols it serves natively from its dialog', async ({page, t, api, seed}) => {
+	test('a provider lists the chat APIs it serves natively on its page, with its own as the default', async ({page, t, api, seed}) => {
 		const provider = await api.get(`/api/v1/admin/providers/${seed.providerId}`);
-		await openProvider(page, t, provider.name);
-		await expect(page.getByTestId('provider-protocols')).toContainText(t(`developer.protocol.${own}`));
-
-		await page.getByTestId('provider-protocols').click();
+		await openProviderPage(page, seed.providerId, 'endpoints');
+		await expect(page.getByTestId(`provider-protocol-${own}`)).toContainText(t('settings.providers.setup.chat_default'));
 		await expect(page.getByTestId(`provider-protocol-${own}`)).toHaveAttribute('data-disabled', '');
 		await expect(page.getByTestId(`provider-protocol-${extra}`)).toContainText(`${provider.base_url}/v1/`);
-		await page.getByTestId(`provider-protocol-${extra}`).click();
-		await page.keyboard.press('Escape');
-		await expect(page.getByTestId('provider-protocols')).toContainText(t(`developer.protocol.${extra}`));
+		await routeCheckbox(page, extra).click();
+		await expect(routeCheckbox(page, extra)).toHaveAttribute('data-state', 'checked');
 
-		await page.getByRole('dialog').getByRole('button', {name: t('common.save'), exact: true}).click();
-		await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
+		await saveProviderPage(page, t);
 		expect((await api.get(`/api/v1/admin/providers/${seed.providerId}`)).protocols).toEqual([extra]);
 	});
 
@@ -56,16 +41,14 @@ test.describe('native endpoints', () => {
 			const synced: {model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
 			expect(synced.some(model => model.model_id.endsWith('/mock-jev'))).toBe(true);
 
-			await openProvider(page, t, provider.name);
+			await openProviderPage(page, provider.id, 'endpoints');
 			await page.getByTestId('provider-paths').click();
 			await expect(page.getByTestId('provider-path-models')).toHaveValue('/systemone/v1/models');
 			await page.getByTestId('provider-path-systemone').fill('/systemone/v1/systemone');
-			await page.getByTestId('provider-protocols').click();
+			await page.getByTestId('provider-paths').click();
 			await expect(page.getByTestId('provider-protocol-systemone')).toContainText(`${MOCK_LLM_URL}/systemone/v1/systemone`);
-			await page.keyboard.press('Escape');
 
-			await page.getByRole('dialog').getByRole('button', {name: t('common.save'), exact: true}).click();
-			await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
+			await saveProviderPage(page, t);
 			expect((await api.get(`/api/v1/admin/providers/${provider.id}`)).paths).toEqual({'/v1/models': '/systemone/v1/models', '/v1/systemone': '/systemone/v1/systemone'});
 		} finally {
 			await api.delete(`/api/v1/admin/providers/${provider.id}`);
@@ -112,14 +95,11 @@ test.describe('native endpoints', () => {
 			await expect(page.getByTestId(`model-row-${model.model_id}`)).toBeVisible();
 			await expect(page.getByTestId(`model-row-${model.model_id}`).getByTestId('model-routes-native')).toHaveCount(0);
 
-			await openProvider(page, t, provider.name);
-			await page.getByTestId('provider-protocols').click();
+			await openProviderPage(page, provider.id, 'endpoints');
 			await expect(page.getByTestId('provider-protocol-chat')).toHaveAttribute('data-disabled', '');
 			await expect(page.getByTestId('provider-protocol-embeddings')).toContainText(`${MOCK_LLM_URL}/media/v1/embeddings`);
-			await page.getByTestId('provider-protocol-embeddings').click();
-			await page.keyboard.press('Escape');
-			await page.getByRole('dialog').getByRole('button', {name: t('common.save'), exact: true}).click();
-			await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
+			await routeCheckbox(page, 'embeddings').click();
+			await saveProviderPage(page, t);
 
 			const response = await embed();
 			expect(response.status(), await response.text()).toBe(200);

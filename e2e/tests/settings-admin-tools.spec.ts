@@ -109,15 +109,14 @@ test.describe('translations', () => {
 });
 
 test.describe('connection checks', () => {
-	test('a saved provider can be tested from its dialog', async ({page, t}) => {
+	test('a saved provider can be tested from its page', async ({page, t}) => {
 		await page.goto('/settings/providers');
-		await expect(page.getByText(t('settings.providers.configured'), {exact: true}).first()).toBeVisible();
-		await page.getByRole('button').filter({has: page.locator('.lucide-settings-2')}).first().click();
+		await page.locator('[data-testid^="provider-row-"]').first().getByRole('link').click();
 		const response = page.waitForResponse(res => /\/api\/v1\/admin\/providers\/[^/]+\/test$/.test(res.url()));
 		await page.getByTestId('provider-test').click();
 		const result = await (await response).json();
 		const expected = result.success ? t('settings.providers.test_success', {count: result.models_found}) : t('settings.providers.test_failed');
-		await expect(page.getByText(expected).first()).toBeVisible();
+		await expect(page.getByText(expected).locator('visible=true').first()).toBeVisible();
 	});
 
 	test('an MCP server health check updates its status', async ({page, api, t}) => {

@@ -1,4 +1,4 @@
-import {expect} from '@playwright/test';
+import {expect, type Page} from '@playwright/test';
 import type {Api} from './fixtures';
 import {LLM, MOCK_PRICING} from './constants';
 import type {Pricing} from './cost';
@@ -32,3 +32,44 @@ export async function ensurePricing(api: Api, modelId: string): Promise<Pricing>
 	await api.put(`/api/v1/admin/models/${modelId}/pricing`, {pricing: override});
 	return override;
 }
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** Opens a saved provider's page, optionally on one of its tabs. */
+export async function openProviderPage(page: Page, providerId: string, tab?: string) {
+	await page.goto(`/settings/providers/${providerId}`);
+	await expect(page.getByTestId('provider-tab-connection')).toBeVisible();
+	if (tab) await page.getByTestId(`provider-tab-${tab}`).click();
+}
+
+/** Saves a provider's page through the save bar and waits for the confirmation. */
+export async function saveProviderPage(page: Page, t: Translate) {
+	await page.getByTestId('settings-save-bar-save').click();
+	await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
+}
+
+/** Starts the setup of a new provider from one of the choices of its first step. */
+export async function startProvider(page: Page, choice: string) {
+	await page.goto('/settings/providers');
+	await page.getByTestId('provider-add').click();
+	await page.getByTestId(`provider-add-${choice}`).click();
+}
+
+/** Clicks Continue until the setup shows the given step. */
+export async function continueTo(page: Page, step: string) {
+	const target = page.getByTestId(`provider-step-${step}`);
+	for (let i = 0; i < 6 && (await target.getAttribute('aria-current')) !== 'step'; i++) await page.getByTestId('provider-next').click();
+	await expect(target).toHaveAttribute('aria-current', 'step');
+}
+
+/** Finishes the setup from its review step and returns the new provider's ID. */
+export async function addProvider(page: Page, t: Translate): Promise<string> {
+	await continueTo(page, 'review');
+	await page.getByTestId('provider-save').click();
+	await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
+	await page.waitForURL(/\/settings\/providers\/[0-9a-f-]{36}$/);
+	return page.url().split('/').pop()!;
+}
+
+/** The checkbox of a route on a provider's endpoints step or tab. */
+export const routeCheckbox = (page: Page, protocol: string) => page.getByTestId(`provider-protocol-${protocol}`).getByRole('checkbox');

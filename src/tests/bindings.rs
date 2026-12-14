@@ -206,6 +206,33 @@ mod tests {
 		}
 		writeln!(out, "}};")?;
 		fs::write(format!("{OUT_DIR}/protocols.ts"), out)?;
+		write_vendors()
+	}
+
+	fn write_vendors() -> Result<(), Box<dyn Error>> {
+		use crate::types::providers::ProviderKind;
+		use omniference::catalog::{modelsdev, providers::builtin_profiles, snapshot::API_V2_JSON};
+		let catalog: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(API_V2_JSON)?;
+		let mut out = String::from("/** Vendors in Omniference's models.dev snapshot, with their number of models. */\nexport const CATALOG_VENDORS: Record<string, number> = {\n");
+		for (slug, provider) in &catalog {
+			let models = provider.get("models").and_then(serde_json::Value::as_object).map_or(0, serde_json::Map::len);
+			writeln!(out, "\t'{slug}': {models},")?;
+		}
+		writeln!(out, "}};\n\n/** Omniference's vendor profiles, with the API hosts that pick each one when no vendor is set. */")?;
+		writeln!(out, "export const VENDOR_PROFILES: Record<string, string[]> = {{")?;
+		for profile in builtin_profiles()? {
+			let hosts = profile.hosts.iter().flatten().map(|host| format!("'{host}'")).collect::<Vec<_>>().join(", ");
+			writeln!(out, "\t'{}': [{hosts}],", profile.slug.as_deref().ok_or("profile without slug")?)?;
+		}
+		writeln!(out, "}};\n\n/** The vendor a provider kind gets when neither its vendor nor its host names one. */")?;
+		writeln!(out, "export const KIND_VENDOR: Record<string, string | null> = {{")?;
+		for kind in ProviderKind::ALL {
+			let slug = modelsdev::provider_slug(&kind.to_omni_kind(), kind.catalog_slug().as_deref());
+			let kind = serde_json::to_value(kind)?;
+			writeln!(out, "\t{}: {},", kind.as_str().ok_or("not a string")?, slug.map_or_else(|| "null".to_owned(), |slug| format!("'{slug}'")))?;
+		}
+		writeln!(out, "}};")?;
+		fs::write(format!("{OUT_DIR}/vendors.ts"), out)?;
 		Ok(())
 	}
 

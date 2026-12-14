@@ -1,5 +1,8 @@
+import type {ProviderResponse} from '~/types/generated/ProviderResponse';
 import type {ExchangeRate} from '~/types/generated/ExchangeRate';
 export const adminProviders = () => useNuxtApp().$customFetch('/api/v1/admin/providers');
+
+export const adminProvider = (id: string) => useNuxtApp().$customFetch<ProviderResponse>(`/api/v1/admin/providers/${id}`);
 
 export const providerCatalog = (id: string, params: Record<string, string>) =>
 	useNuxtApp().$customFetch<{has_more: boolean; items: any[]}>(`/api/v1/admin/providers/${id}/catalog`, {params});

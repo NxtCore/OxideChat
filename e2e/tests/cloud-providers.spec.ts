@@ -2,18 +2,7 @@ import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
-
-async function saveDialog(page: Page, t: (key: string) => string) {
-	await page.getByRole('dialog').getByRole('button', {name: t('common.save'), exact: true}).click();
-	await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
-}
-
-async function startFrom(page: Page, template: string) {
-	await page.goto('/settings/providers');
-	await page.getByTestId('provider-add').click();
-	await page.getByTestId(`provider-add-${template}`).click();
-	await expect(page.getByRole('dialog')).toBeVisible();
-}
+import {addProvider, continueTo, routeCheckbox, startProvider} from './support/providers';
 
 async function providerNamed(api: {get: (url: string) => Promise<any>}, name: string) {
 	const providers: {id: string; name: string}[] = await api.get('/api/v1/admin/providers');
@@ -23,15 +12,24 @@ async function providerNamed(api: {get: (url: string) => Promise<any>}, name: st
 }
 
 test.describe('cloud providers', () => {
+	test('the Vertex Gemini project path stays editable on the Endpoints step', async ({page}) => {
+		await startProvider(page, 'vertex_gemini');
+		await page.getByTestId('provider-cloud-project').fill('acme-project');
+		await continueTo(page, 'endpoints');
+		await page.getByTestId('provider-paths').click();
+		const path = page.locator('[id="provider-path-/v1/interactions"]');
+		await expect(path).toHaveValue('/v1/projects/acme-project/locations/global/interactions');
+		await path.fill('/v1/projects/other/locations/global/interactions');
+		await expect(path).toHaveValue('/v1/projects/other/locations/global/interactions');
+	});
+
 	test('the Azure template fills in an Azure-shaped provider for each deployment type', async ({page, t, api}) => {
 		const name = uniqueName('Azure');
-		await startFrom(page, 'azure');
+		await startProvider(page, 'azure');
 		await page.locator('#provider-name').fill(name);
 		await page.getByTestId('provider-cloud-host').fill('https://contoso.openai.azure.com/');
 		await expect(page.locator('#base-url')).toHaveValue('https://contoso.openai.azure.com/openai');
 		await expect(page.getByTestId('provider-kind')).toContainText(t('settings.providers.kind_OPENAI'));
-		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'checked');
-		await page.getByTestId('provider-models-fixed').click();
 
 		await page.getByTestId('provider-cloud-route').click();
 		await page.getByRole('option', {name: t('settings.providers.cloud.route_claude')}).click();
@@ -41,10 +39,10 @@ test.describe('cloud providers', () => {
 		await page.getByTestId('provider-cloud-route').click();
 		await page.getByRole('option', {name: t('settings.providers.cloud.route_responses')}).click();
 		await page.locator('#api-key').fill('azure-e2e-key');
-		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'unchecked');
-		await page.getByTestId('provider-models-fixed').click();
+		await continueTo(page, 'models');
+		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'checked');
 		await page.getByTestId('provider-model-id-0').fill('gpt-5-mini');
-		await saveDialog(page, t);
+		await addProvider(page, t);
 
 		const provider = await providerNamed(api, name);
 		try {
@@ -57,16 +55,20 @@ test.describe('cloud providers', () => {
 
 	test('a fixed model list replaces discovery and sends the upstream ID behind its name', async ({page, t, api, seed}) => {
 		const name = uniqueName('Fixed');
-		await page.goto('/settings/providers');
-		await page.getByTestId('provider-add').click();
-		await page.getByTestId('provider-add-custom').click();
+		await startProvider(page, 'custom');
 		await page.locator('#provider-name').fill(name);
 		await page.locator('#base-url').fill(`${MOCK_LLM_URL}/media`);
 		await page.locator('#api-key').fill(MOCK_LLM_KEY);
-		await page.getByTestId('provider-vendor').fill('house-vendor');
-		await page.getByTestId('provider-protocols').click();
-		await page.getByTestId('provider-protocol-embeddings').click();
-		await page.keyboard.press('Escape');
+		await page.getByTestId('provider-vendor').click();
+		await page.getByTestId('provider-vendor-search').fill('amazon-bed');
+		await expect(page.getByTestId('provider-vendor-option-amazon-bedrock')).toBeVisible();
+		await page.getByTestId('provider-vendor-search').fill('house-vendor');
+		await page.getByTestId('provider-vendor-custom').click();
+		await expect(page.getByTestId('provider-vendor')).toContainText('house-vendor');
+		await expect(page.getByTestId('provider-vendor-status')).toContainText('house-vendor');
+		await continueTo(page, 'endpoints');
+		await routeCheckbox(page, 'embeddings').click();
+		await continueTo(page, 'models');
 		await page.getByTestId('provider-models-fixed').click();
 		await page.getByTestId('provider-model-id-0').fill('mock-embed');
 		await page.getByTestId('provider-model-alias-0').fill('house-embed');
@@ -74,9 +76,10 @@ test.describe('cloud providers', () => {
 		await page.getByRole('menuitemcheckbox', {name: 'EMBEDDINGS'}).first().click();
 		await page.getByRole('menuitemcheckbox', {name: 'EMBEDDINGS'}).last().click();
 		await page.keyboard.press('Escape');
+		await continueTo(page, 'review');
 		await page.getByTestId('provider-test').click();
-		await expect(page.getByText(t('settings.providers.test_fixed', {count: 1}))).toBeVisible();
-		await saveDialog(page, t);
+		await expect(page.getByText(t('settings.providers.test_fixed', {count: 1})).first()).toBeVisible();
+		await addProvider(page, t);
 
 		const provider = await providerNamed(api, name);
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('fixed-key'));
@@ -100,17 +103,19 @@ test.describe('cloud providers', () => {
 
 	test('Google credentials replace the API key and only go to Google Cloud hosts', async ({page, t, api}) => {
 		const name = uniqueName('Vertex open');
-		await startFrom(page, 'vertex_open');
+		await startProvider(page, 'vertex_open');
 		await page.locator('#provider-name').fill(name);
 		await page.getByTestId('provider-cloud-project').fill('e2e-project');
 		await expect(page.locator('#base-url')).toHaveValue('https://aiplatform.googleapis.com');
 		await expect(page.getByTestId('provider-google-auth')).toHaveAttribute('data-state', 'checked');
 		await expect(page.locator('#api-key')).toHaveCount(0);
+		await continueTo(page, 'endpoints');
+		await page.getByTestId('provider-paths').click();
+		await expect(page.getByTestId('provider-path-chat')).toHaveValue('/v1/projects/e2e-project/locations/global/endpoints/openapi/chat/completions');
+		await continueTo(page, 'models');
 		await page.getByTestId('provider-model-id-0').fill('zai-org/glm-5.2-maas');
 		await page.getByTestId('provider-model-alias-0').fill('glm');
-		await page.getByTestId('provider-paths').click();
-		await expect(page.locator('[data-testid="provider-path-chat"]')).toHaveValue('/v1/projects/e2e-project/locations/global/endpoints/openapi/chat/completions');
-		await saveDialog(page, t);
+		await addProvider(page, t);
 
 		const provider = await providerNamed(api, name);
 		try {
