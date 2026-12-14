@@ -3,28 +3,12 @@ import {test, expect} from './support/fixtures';
 import {expectedCost} from './support/cost';
 import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {LLM} from './support/constants';
+import {openProviderPage} from './support/providers';
 
 const REPORTED_CREDITS = 86;
 
-async function openProvider(page: Page, t: (key: string) => string, providerName: string) {
-	await page.goto('/settings/providers');
-	await expect(page.getByText(t('settings.providers.configured'), {exact: true}).first()).toBeVisible();
-	const card = page
-		.locator('div')
-		.filter({has: page.getByRole('heading', {name: providerName, exact: true})})
-		.filter({has: page.locator('.lucide-settings-2')})
-		.last();
-	await card.getByRole('button').filter({has: page.locator('.lucide-settings-2')}).click();
-	await expect(page.getByTestId('provider-reported-cost-unit')).toBeVisible();
-}
-
-async function pickUnit(page: Page, t: (key: string) => string, unit: string) {
-	await page.getByTestId('provider-reported-cost-unit').click();
-	await page.getByRole('option', {name: t(`settings.providers.reported_cost_${unit}`)}).click();
-}
-
-async function save(page: Page, t: (key: string) => string) {
-	await page.getByRole('dialog').getByRole('button', {name: t('common.save'), exact: true}).click();
+async function pickUnit(page: Page, unit: string) {
+	await page.getByTestId(`provider-reported-cost-unit-${unit}`).click();
 }
 
 async function gatewayRequest(page: Page, api: any, teamId: string, model: string) {
@@ -45,12 +29,11 @@ test.describe('provider reported cost', () => {
 		await api.put(`/api/v1/admin/providers/${seed.providerId}`, {reported_cost: null});
 	});
 
-	test('credits are saved from the provider dialog and converted with their value', async ({page, t, api, seed}) => {
-		const provider = await api.get(`/api/v1/admin/providers/${seed.providerId}`);
-		await openProvider(page, t, provider.name);
-		await pickUnit(page, t, 'credits');
+	test('credits are saved from the provider page and converted with their value', async ({page, t, api, seed}) => {
+		await openProviderPage(page, seed.providerId, 'costs');
+		await pickUnit(page, 'credits');
 		await page.getByTestId('provider-reported-cost-credit').fill('0.0001');
-		await save(page, t);
+		await page.getByTestId('settings-save-bar-save').click();
 		await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
 
 		const saved = await api.get(`/api/v1/admin/providers/${seed.providerId}`);
@@ -79,23 +62,21 @@ test.describe('provider reported cost', () => {
 	});
 
 	test('a currency is saved and shows its exchange rate status', async ({page, t, api, seed}) => {
-		const provider = await api.get(`/api/v1/admin/providers/${seed.providerId}`);
-		await openProvider(page, t, provider.name);
-		await pickUnit(page, t, 'currency');
+		await openProviderPage(page, seed.providerId, 'costs');
+		await pickUnit(page, 'currency');
 		await expect(page.getByTestId('provider-reported-cost-rate')).not.toBeEmpty();
 		await page.getByTestId('provider-reported-cost-source').fill('header:x-provider-cost');
 		await page.getByTestId('provider-reported-cost-scale').fill('0.000001');
-		await save(page, t);
+		await page.getByTestId('settings-save-bar-save').click();
 		await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
 		const saved = (await api.get(`/api/v1/admin/providers/${seed.providerId}`)).reported_cost;
 		expect({...saved, scale: Number(saved.scale)}).toEqual({unit: 'currency', currency: 'EUR', source: 'header:x-provider-cost', scale: 0.000001});
 	});
 
 	test('credits without a value are rejected before saving', async ({page, t, api, seed}) => {
-		const provider = await api.get(`/api/v1/admin/providers/${seed.providerId}`);
-		await openProvider(page, t, provider.name);
-		await pickUnit(page, t, 'credits');
-		await save(page, t);
+		await openProviderPage(page, seed.providerId, 'costs');
+		await pickUnit(page, 'credits');
+		await page.getByTestId('settings-save-bar-save').click();
 		await expect(page.getByText(t('settings.providers.reported_cost_invalid')).first()).toBeVisible();
 		expect((await api.get(`/api/v1/admin/providers/${seed.providerId}`)).reported_cost).toBeNull();
 	});

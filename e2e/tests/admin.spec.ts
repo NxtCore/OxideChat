@@ -1,69 +1,59 @@
 import {test, expect} from './support/fixtures';
 import {LLM} from './support/constants';
 import {uniqueName} from './support/gateway';
+import {addProvider, continueTo, routeCheckbox, startProvider} from './support/providers';
 
 test.describe('admin settings', () => {
 	test('an OpenAI-compatible provider can be added in the UI and syncs its models', async ({page, t, api}) => {
 		const name = uniqueName('UiProvider');
-		await page.goto('/settings/providers');
-		await page.getByTestId('provider-add').click();
-		await page.getByRole('menuitem', {name: t('settings.providers.add_custom')}).click();
-		const dialog = page.getByRole('dialog');
-		await dialog.locator('#provider-name').fill(name);
-		await dialog.locator('#api-key').fill(LLM.apiKey);
-		await dialog.locator('#base-url').fill(LLM.baseUrl);
-		await dialog.getByRole('button', {name: t('common.save'), exact: true}).click();
-		await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
-		await expect(page.getByText(name).first()).toBeVisible();
+		await startProvider(page, 'custom');
+		await page.locator('#provider-name').fill(name);
+		await page.locator('#api-key').fill(LLM.apiKey);
+		await page.locator('#base-url').fill(LLM.baseUrl);
+		const id = await addProvider(page, t);
+		await expect(page.getByRole('heading', {name})).toBeVisible();
+		await page.getByTestId('provider-editor-back').click();
+		await expect(page.locator(`[data-provider="${name}"]`)).toBeVisible();
 
-		const providers: {id: string; name: string}[] = await api.get('/api/v1/admin/providers');
-		const created = providers.find(provider => provider.name === name);
-		expect(created).toBeTruthy();
-		await expect
-			.poll(async () => ((await api.get(`/api/v1/admin/providers/${created!.id}/models`)) as unknown[]).length, {timeout: 15_000})
-			.toBeGreaterThan(0);
-
-		await api.delete(`/api/v1/admin/providers/${created!.id}`);
+		await expect.poll(async () => ((await api.get(`/api/v1/admin/providers/${id}/models`)) as unknown[]).length, {timeout: 15_000}).toBeGreaterThan(0);
+		await api.delete(`/api/v1/admin/providers/${id}`);
 	});
 
-	test('Mistral and Cortecs have setup cards, and Cortecs reports its credit cost in EUR', async ({page, t}) => {
-		await page.goto('/settings/providers');
-		await page.getByTestId('provider-card-MISTRAL').getByRole('button').first().click();
-		await expect(page.getByRole('dialog').getByTestId('provider-region')).toContainText(t('settings.providers.region_global'));
-		await expect(page.getByRole('dialog').getByTestId('provider-reported-cost-source')).toHaveCount(0);
-		await expect(page.getByRole('dialog').getByTestId('provider-protocols')).toContainText(t('developer.protocol.chat'));
-		await page.getByRole('dialog').getByTestId('provider-region').click();
+	test('Mistral and Cortecs start from their setup, and Cortecs reports its credit cost in EUR', async ({page, t}) => {
+		await startProvider(page, 'mistral');
+		await expect(page.getByTestId('provider-region')).toContainText(t('settings.providers.region_global'));
+		await page.getByTestId('provider-region').click();
 		await page.getByRole('option', {name: t('settings.providers.region_eu')}).click();
-		await page.getByRole('dialog').locator('#api-key').fill('e2e-mistral-key');
+		await page.locator('#api-key').fill('e2e-mistral-key');
 		let testedBody: {kind?: string; base_url?: string} = {};
 		await page.route('**/api/v1/admin/providers/test', route => {
 			testedBody = route.request().postDataJSON();
-			return route.fulfill({json: {success: true, models_found: 0, message: ''}});
+			return route.fulfill({json: {success: true, models_found: 0, message: '', endpoint_checked: true}});
 		});
-		await page.getByRole('dialog').getByTestId('provider-test').click();
+		await page.getByTestId('provider-test').click();
 		await expect.poll(() => testedBody).toMatchObject({kind: 'MISTRAL', base_url: 'https://api.eu.mistral.ai'});
-		await page.keyboard.press('Escape');
+		await continueTo(page, 'endpoints');
+		await expect(routeCheckbox(page, 'chat')).toHaveAttribute('data-state', 'checked');
+		await continueTo(page, 'costs');
+		await expect(page.getByTestId('provider-reported-cost-unit-off')).toHaveAttribute('data-state', 'checked');
+		await expect(page.getByTestId('provider-reported-cost-source')).toHaveCount(0);
 
-		await page.getByTestId('provider-card-CORTECS').getByRole('button').first().click();
-		const dialog = page.getByRole('dialog');
-		await expect(dialog.getByTestId('provider-reported-cost-currency')).toContainText('EUR');
-		await expect(dialog.getByTestId('provider-reported-cost-source')).toHaveValue('usage.cost');
-		await expect(dialog.getByTestId('provider-reported-cost-scale')).toHaveValue('0.000001');
-		for (const protocol of ['chat', 'responses', 'messages']) {
-			await expect(dialog.getByTestId('provider-protocols')).toContainText(t(`developer.protocol.${protocol}`));
-		}
-		await dialog.getByTestId('provider-protocols').click();
-		for (const protocol of ['rerank', 'ocr', 'decisions', 'speech']) {
-			await expect(page.getByTestId(`provider-protocol-${protocol}`)).toHaveAttribute('data-disabled', '');
-		}
+		await startProvider(page, 'cortecs');
+		await page.locator('#api-key').fill('e2e-cortecs-key');
+		await continueTo(page, 'endpoints');
+		for (const protocol of ['chat', 'responses', 'messages']) await expect(routeCheckbox(page, protocol)).toHaveAttribute('data-state', 'checked');
+		for (const protocol of ['rerank', 'ocr', 'decisions', 'speech']) await expect(page.getByTestId(`provider-protocol-${protocol}`)).toHaveAttribute('data-disabled', '');
 		await expect(page.getByTestId('provider-protocol-translations')).not.toHaveAttribute('data-disabled', '');
-		await page.keyboard.press('Escape');
-		await expect(page.getByRole('menu')).toHaveCount(0);
-		await page.keyboard.press('Escape');
-		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await continueTo(page, 'costs');
+		await expect(page.getByTestId('provider-reported-cost-currency')).toContainText('EUR');
+		await expect(page.getByTestId('provider-reported-cost-source')).toHaveValue('usage.cost');
+		await expect(page.getByTestId('provider-reported-cost-scale')).toHaveValue('0.000001');
 
-		await page.getByTestId('provider-card-OPENROUTER').getByRole('button').first().click();
-		await page.getByRole('dialog').getByTestId('provider-protocols').click();
+		await startProvider(page, 'openrouter');
+		const savedTab = page.getByTestId('provider-tab-endpoints');
+		await expect(savedTab.or(page.getByTestId('provider-next'))).toBeVisible();
+		if (await savedTab.isVisible()) await savedTab.click();
+		else await continueTo(page, 'endpoints');
 		await expect(page.getByTestId('provider-protocol-speech')).toHaveAttribute('data-disabled', '');
 		await expect(page.getByTestId('provider-protocol-images')).toContainText(t('settings.providers.protocols_own_api'));
 		await expect(page.getByTestId('provider-protocol-ocr')).not.toHaveAttribute('data-disabled', '');
