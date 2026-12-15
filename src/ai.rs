@@ -179,6 +179,14 @@ pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelR
 	manager.resolve_model(model_key).map(|(_, model)| model)
 }
 
+/// The chat protocol the engine discovered for one model of `provider` (Claude on Bedrock speaks Messages), if any.
+pub async fn model_chat_protocol(provider: &str, model_id: &str) -> Option<omniference::types::Protocol> {
+	let engine = OF_ENGINE.get()?.load_full();
+	let prefix = format!("{}/", provider.to_lowercase());
+	let bare = model_id.strip_prefix(&prefix).unwrap_or(model_id);
+	engine.get_model(&format!("{prefix}{bare}")).await?.chat_protocol
+}
+
 /// Whether the running engine resolves `model_id` the way the gateway skins do; `true` before the engine starts.
 pub async fn knows_model(model_id: &str) -> bool {
 	match OF_ENGINE.get() {

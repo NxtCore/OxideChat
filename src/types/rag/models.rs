@@ -278,12 +278,15 @@ pub(crate) async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, est
 pub(crate) async fn model_ref(model: &Model, provider: &Provider) -> Result<ModelRef, RagError> {
 	let engine = crate::ai::get();
 	let registered = engine.get_provider(&provider.name).await;
-	let provider_config = match registered {
+	let mut provider_config = match registered {
 		Some(config) => config,
 		None => provider_to_config(provider).map_err(|error| RagError::EmbeddingFailed(error.to_string()))?,
 	};
 	let prefix = format!("{}/", provider.name.to_lowercase());
 	let bare = model.model_id.strip_prefix(&prefix).unwrap_or(&model.model_id);
+	if let Some(protocol) = crate::ai::model_chat_protocol(&provider.name, bare).await {
+		provider_config.endpoint.chat_protocol = Some(protocol);
+	}
 	Ok(ModelRef {
 		alias: model.display_name.clone(),
 		provider: provider_config,

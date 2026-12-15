@@ -162,7 +162,10 @@ impl ToolExecutor for ImageGenExecutor {
 		};
 		let admission = reserve_budget(ctx, &model.id, image_tool_estimate(prompt.len() as u64, input_images.len() as u64)).await?;
 		let caption = prompt.clone();
-		let provider_config = provider_to_config(&provider).map_err(|error| ToolError::Internal(error.to_string()))?;
+		let mut provider_config = provider_to_config(&provider).map_err(|error| ToolError::Internal(error.to_string()))?;
+		if let Some(protocol) = crate::ai::model_chat_protocol(&provider.name, &model.model_id).await {
+			provider_config.endpoint.chat_protocol = Some(protocol);
+		}
 		let request = ImageRequestIR {
 			model: ModelRef { alias: model.display_name.clone(), provider: provider_config, model_id: provider.fixed_upstream_id(&model.model_id).unwrap_or(&model.model_id).to_string(), input_modalities: Vec::new(), output_modalities: Vec::new() },
 			operation,

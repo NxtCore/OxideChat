@@ -701,7 +701,8 @@ impl GatewayModelResponse {
 		for model in &mut models {
 			model.id = public_model_id(&model.provider, &model.model_id);
 			model.model_type = super::model_type(&model.capabilities, &model.output_modalities);
-			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), &model.provider_protocols, model.provider_chat_protocol, model.model_type);
+			let own_protocol = crate::ai::model_chat_protocol(&model.provider, &model.model_id).await.map(crate::types::providers::Protocol::from_omni);
+			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), &model.provider_protocols, own_protocol.or(model.provider_chat_protocol), model.model_type);
 			let priced = crate::types::models::PricedModel {
 				provider_name: &model.provider,
 				provider_kind: &model.provider_kind,

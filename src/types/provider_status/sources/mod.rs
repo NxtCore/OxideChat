@@ -148,7 +148,7 @@ pub const PAGES: &[StatusPage] = &[
 		components: &["claude models on google cloud (anthropic managed)"],
 	},
 	StatusPage {
-		hosts: &["bedrock-mantle.{region}.api.aws"],
+		hosts: &["bedrock-mantle.{region}.api.aws", "bedrock-runtime.{region}.amazonaws.com"],
 		kind: None,
 		url: "https://status.aws.amazon.com",
 		feed: "rss/bedrock-{region}.rss",

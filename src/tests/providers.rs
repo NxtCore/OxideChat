@@ -171,6 +171,16 @@ mod chat_protocol {
 		assert_eq!(route(Some(Protocol::Embeddings), Protocol::Chat), Some((Some(Protocol::Chat), true)));
 		assert!(!Protocol::Embeddings.is_chat());
 	}
+
+	#[test]
+	fn a_bedrock_model_with_messages_serves_messages_natively() {
+		let route = |chat_protocol, inbound| {
+			RouteResponse::all(&ProviderKind::Bedrock, None, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
+		};
+		assert_eq!(route(Some(Protocol::Messages), Protocol::Messages), Some((Some(Protocol::Messages), true)));
+		assert_eq!(route(Some(Protocol::Messages), Protocol::Chat), Some((Some(Protocol::Messages), false)));
+		assert_ne!(route(None, Protocol::Messages), Some((Some(Protocol::Messages), true)));
+	}
 }
 
 #[cfg(test)]

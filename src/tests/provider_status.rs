@@ -50,6 +50,7 @@ mod sources {
 		(ProviderKind::OpenaiCompat, "https://demo.openai.azure.com/openai/v1"),
 		(ProviderKind::Anthropic, "https://claude.googleapis.com/v1/projects/demo/locations/global/workspaces/wrkspc_1/invoke"),
 		(ProviderKind::OpenaiCompat, "https://bedrock-mantle.eu-west-1.api.aws/v1"),
+		(ProviderKind::Bedrock, "https://bedrock-runtime.eu-west-1.amazonaws.com"),
 		(ProviderKind::Anthropic, "https://europe-west4-aiplatform.googleapis.com/v1/projects/demo/locations/europe-west4"),
 		(ProviderKind::OpenaiCompat, "https://1234.us-central1-567.prediction.vertexai.goog"),
 	];
@@ -363,6 +364,18 @@ mod cloud_routing {
 		);
 		assert!(source(&ProviderKind::Openai, "https://openai.azure.com.example.org").is_none());
 		assert!(source(&ProviderKind::Openai, "https://demo.cognitiveservices.azure.com").is_none());
+		Ok(())
+	}
+
+	#[test]
+	fn bedrock_runtime_reads_the_feed_of_its_region() -> Result<(), &'static str> {
+		let runtime = source(&ProviderKind::Bedrock, "https://bedrock-runtime.eu-west-1.amazonaws.com").ok_or("missing Bedrock")?;
+		assert_eq!(runtime.region.as_deref(), Some("eu-west-1"));
+		assert_eq!(runtime.feeds().collect::<Vec<_>>(), ["https://status.aws.amazon.com/rss/bedrock-eu-west-1.rss"]);
+		let mantle = source(&ProviderKind::OpenaiCompat, "https://bedrock-mantle.eu-west-1.api.aws/v1").ok_or("missing Bedrock")?;
+		assert_eq!(runtime.key(), mantle.key());
+		assert!(source(&ProviderKind::Bedrock, "https://bedrock-runtime.amazonaws.com").is_none());
+		assert!(source(&ProviderKind::Bedrock, "https://bedrock-runtime.eu-west-1.amazonaws.com.example.org").is_none());
 		Ok(())
 	}
 

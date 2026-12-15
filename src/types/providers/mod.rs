@@ -167,7 +167,7 @@ pub struct RouteResponse {
 
 impl RouteResponse {
 	/// What Omniference's router does with each protocol of a `model_type` model for a provider of `kind` (and `vendor`, else the kind's) that lists
-	/// `protocols` and speaks `chat_protocol` instead of its kind's; routes the provider does not serve are left out.
+	/// `protocols` and speaks `chat_protocol` (the model's own, else the provider's) instead of its kind's; routes the provider does not serve are left out.
 	#[must_use]
 	pub fn all(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, model_type: &str) -> Vec<Self> {
 		let protocols: Vec<OmniProtocol> = protocols.iter().map(|protocol| protocol.to_omni()).collect();
