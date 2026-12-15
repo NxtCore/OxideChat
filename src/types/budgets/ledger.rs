@@ -219,6 +219,7 @@ pub struct BudgetCachedSpec {
 	pub action: BudgetAction,
 	pub window_start: DateTime<Utc>,
 	pub rolling: bool,
+	pub reset_cutoff: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -227,6 +228,7 @@ pub struct BudgetSeed {
 	pub check: BudgetCheck,
 	pub window_start: DateTime<Utc>,
 	pub rolling: bool,
+	pub reset_cutoff: Option<DateTime<Utc>>,
 	pub pooled_team: Option<Uuid>,
 }
 
@@ -246,14 +248,25 @@ impl SpendSnapshot {
 }
 
 #[derive(Clone, Copy, Debug)]
-/// The usage row a settled reservation stored: the transaction that wrote it and the team its spend counts for.
+/// The usage row a settled reservation stored: the transaction that wrote it, its `created_at` and the team its spend counts for.
 pub struct StoredUsage {
 	pub xid: u64,
+	pub created_at: DateTime<Utc>,
 	pub team_id: Option<Uuid>,
 }
 
-fn adds_to(stored: Option<StoredUsage>, snapshot: &SpendSnapshot, pooled_team: Option<Uuid>) -> bool {
-	stored.is_none_or(|stored| !snapshot.counted(stored.xid) && pooled_team.is_none_or(|team| stored.team_id == Some(team)))
+struct SpendRead<'a> {
+	snapshot: &'a SpendSnapshot,
+	window_start: DateTime<Utc>,
+	pooled_team: Option<Uuid>,
+}
+
+impl SpendRead<'_> {
+	fn misses(&self, stored: Option<StoredUsage>) -> bool {
+		stored.is_none_or(|stored| {
+			!self.snapshot.counted(stored.xid) && stored.created_at >= self.window_start && self.pooled_team.is_none_or(|team| stored.team_id == Some(team))
+		})
+	}
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -396,6 +409,7 @@ struct SettledEntry {
 struct CachedSpend {
 	window_start: DateTime<Utc>,
 	rolling: bool,
+	reset_cutoff: Option<DateTime<Utc>>,
 	spent: Decimal,
 	loaded_at: Instant,
 	budget_epoch: u64,
@@ -710,9 +724,15 @@ impl Owner {
 		} = request;
 		let parent = within.and_then(|id| self.records.get(&id));
 		let own = |scope: &BudgetScope| parent.filter(|record| record.scopes.contains(scope)).map_or(Decimal::ZERO, |record| record.amount);
+		let snapshot = SpendSnapshot::default();
+		let unread = SpendRead {
+			snapshot: &snapshot,
+			window_start: DateTime::<Utc>::MIN_UTC,
+			pooled_team: None,
+		};
 		let mut warn = false;
 		for check in &checks {
-			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) + self.settled_since(&check.scope, epoch, &SpendSnapshot::default(), None) < check.amount {
+			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) + self.settled_since(&check.scope, epoch, &unread) < check.amount {
 				continue;
 			}
 			match check.action {
@@ -735,7 +755,7 @@ impl Owner {
 			let Some(entry) = self.cached_spend.get_mut(&spec.scope) else {
 				return false;
 			};
-			let window_matches = if spec.rolling { entry.rolling } else { !entry.rolling && entry.window_start == spec.window_start };
+			let window_matches = if spec.rolling { entry.rolling && entry.reset_cutoff == spec.reset_cutoff } else { !entry.rolling && entry.window_start == spec.window_start };
 			if entry.budget_epoch != request.budget_epoch || !window_matches {
 				return false;
 			}
@@ -780,7 +800,12 @@ impl Owner {
 		let now = Instant::now();
 		let mut checks = Vec::with_capacity(seeds.len());
 		for seed in seeds {
-			let settled = self.settled_since(&seed.check.scope, request.epoch, &request.snapshot, seed.pooled_team);
+			let read = SpendRead {
+				snapshot: &request.snapshot,
+				window_start: seed.window_start,
+				pooled_team: seed.pooled_team,
+			};
+			let settled = self.settled_since(&seed.check.scope, request.epoch, &read);
 			let effective_spent = seed.check.spent + settled;
 			if seed.check.action != BudgetAction::Allow {
 				if self.cached_spend.len() >= MAX_CACHED_SPEND_SCOPES && !self.cached_spend.contains_key(&seed.check.scope) {
@@ -791,6 +816,7 @@ impl Owner {
 					CachedSpend {
 						window_start: seed.window_start,
 						rolling: seed.rolling,
+						reset_cutoff: seed.reset_cutoff,
 						spent: effective_spent,
 						loaded_at: now,
 						budget_epoch: request.budget_epoch,
@@ -841,7 +867,7 @@ impl Owner {
 		})
 	}
 
-	fn settled_since(&self, scope: &BudgetScope, epoch: u64, snapshot: &SpendSnapshot, pooled_team: Option<Uuid>) -> Decimal {
+	fn settled_since(&self, scope: &BudgetScope, epoch: u64, read: &SpendRead<'_>) -> Decimal {
 		if epoch >= self.last_settled_epoch {
 			return Decimal::ZERO;
 		}
@@ -850,7 +876,7 @@ impl Owner {
 		};
 		entries
 			.iter()
-			.filter(|entry| entry.epoch > epoch && adds_to(entry.stored, snapshot, pooled_team))
+			.filter(|entry| entry.epoch > epoch && read.misses(entry.stored))
 			.map(|entry| entry.amount)
 			.sum()
 	}
@@ -912,7 +938,12 @@ impl Owner {
 			let amount = record.amount;
 			for scope in &record.scopes {
 				if let Some(cached) = self.cached_spend.get_mut(scope)
-					&& adds_to(stored, &cached.snapshot, cached.pooled_team)
+					&& (SpendRead {
+						snapshot: &cached.snapshot,
+						window_start: cached.window_start,
+						pooled_team: cached.pooled_team,
+					})
+					.misses(stored)
 				{
 					cached.spent += amount;
 				}

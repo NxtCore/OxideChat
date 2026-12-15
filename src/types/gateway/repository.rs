@@ -186,15 +186,7 @@ impl GatewayCredential {
 			&& credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1))
 			&& cache.claim_key_touch(credential.key_id)
 		{
-			if credential.last_used_at.is_none() {
-				Self::touch(pool, &credential.key_id).await;
-			} else {
-				let pool = pool.clone();
-				let key_id = credential.key_id;
-				tokio::spawn(async move {
-					Self::touch(&pool, &key_id).await;
-				});
-			}
+			Self::touch(pool, &credential.key_id).await;
 		}
 		Ok(GatewayAuthContext {
 			key_id: credential.key_id,

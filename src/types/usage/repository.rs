@@ -1,4 +1,5 @@
 use super::{AnalyticsDayModelRow, AnalyticsRow, ApiKeyAnalyticsRow, UsageEvent, UsageEventRecord, UsageFilter};
+use crate::types::StoredUsage;
 use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
 use sqlx::{PgPool, Postgres};
@@ -38,28 +39,33 @@ impl UsageEvent {
 		Self::insert(pool, params).await
 	}
 
-	/// Inserts one usage event in a transaction of its own and returns that transaction's ID.
+	/// Inserts one usage event in a transaction of its own and returns how its row was stored.
 	///
 	/// # Errors
 	/// Returns a database error when the insert or commit fails.
-	pub async fn record_in_transaction(pool: &PgPool, params: UsageEventRecord<'_>) -> Result<u64, sqlx::Error> {
+	pub async fn record_in_transaction(pool: &PgPool, params: UsageEventRecord<'_>) -> Result<StoredUsage, sqlx::Error> {
+		let team_id = params.team_id;
 		let mut tx = pool.begin().await?;
 		Self::insert(&mut *tx, params).await?;
-		let xid = Self::transaction_id(&mut *tx).await?;
+		let stored = Self::stored_in(&mut *tx, team_id).await?;
 		tx.commit().await?;
-		Ok(xid)
+		Ok(stored)
 	}
 
-	/// The ID of the transaction `executor` runs in, which budget spend snapshots are compared against.
+	/// The transaction `executor` runs in and the `created_at` its usage rows get, which budget spend reads are compared against.
 	///
 	/// # Errors
 	/// Returns a database error when the query fails.
-	pub async fn transaction_id<'e, E>(executor: E) -> Result<u64, sqlx::Error>
+	pub async fn stored_in<'e, E>(executor: E, team_id: Option<Uuid>) -> Result<StoredUsage, sqlx::Error>
 	where
 		E: sqlx::Executor<'e, Database = Postgres>,
 	{
-		let xid: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint").fetch_one(executor).await?;
-		Ok(u64::try_from(xid).unwrap_or(u64::MAX))
+		let (xid, created_at): (i64, DateTime<Utc>) = sqlx::query_as("SELECT pg_current_xact_id()::text::bigint, NOW()").fetch_one(executor).await?;
+		Ok(StoredUsage {
+			xid: u64::try_from(xid).unwrap_or(u64::MAX),
+			created_at,
+			team_id,
+		})
 	}
 
 	/// Inserts a batch of usage events in a single roundtrip using PostgreSQL `UNNEST`.

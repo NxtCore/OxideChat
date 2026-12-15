@@ -16,8 +16,8 @@ UPSTREAM=127.0.0.1:4010
 OXIDE=127.0.0.1:4030
 export PGHOST=${POSTGRES_HOST:-127.0.0.1} PGPORT=${POSTGRES_PORT:-5432} PGUSER=${POSTGRES_USER:-postgres} PGPASSWORD=${POSTGRES_PASSWORD:-postgres}
 
-if [[ ! $DB =~ ^[a-z0-9_]*bench[a-z0-9_]*$ ]]; then
-	echo "Refusing to reset database \"$DB\": benchmark database names must contain \"bench\"" >&2
+if (( ${#DB} > 63 )) || [[ ! $DB =~ ^[a-z0-9_]*bench[a-z0-9_]*$ ]]; then
+	echo "Refusing to reset database \"$DB\": benchmark database names must contain \"bench\" and be at most 63 bytes" >&2
 	exit 1
 fi
 
@@ -86,7 +86,16 @@ api PUT "/api/v1/developer/keys/$key_id/budget" -d '{"amount":"1000000","interva
 for stream in false true; do load direct "http://$UPSTREAM/v1/chat/completions" bench-model none "$stream"; done
 for stream in false true; do load oxidechat "http://$OXIDE/openai/v1/chat/completions" "$(jq -r .model_id <<<"$model")" "$(jq -r .token <<<"$key")" "$stream"; done
 
-sleep 3
+count() { psql -d "$DB" -Atc "$1"; }
+usage_sql="SELECT count(*) FROM usage_events WHERE api_key_id = '$key_id'"
+logged_sql="SELECT count(*) FROM gateway_request_logs WHERE api_key_id = '$key_id' AND status = 'success'"
+previous=-1
+for _ in $(seq 30); do
+	sleep 1
+	current=$(count "$usage_sql")
+	[[ $current == "$previous" ]] && break
+	previous=$current
+done
 sent=$(awk -v r="$RPS" -v d="$DURATION" -v w="$WARMUP" 'BEGIN { printf "%d", 2 * (int(w * r + 0.5) + int(d * r + 0.5)) }')
 {
 	echo
@@ -96,3 +105,14 @@ sent=$(awk -v r="$RPS" -v d="$DURATION" -v w="$WARMUP" 'BEGIN { printf "%d", 2 *
 	echo "Key budget spent: $(api GET "/api/v1/developer/keys/$key_id/budget" | jq -r .spent)"
 } | tee -a "$OUT/results.md"
 echo "Results: $OUT/results.md"
+
+ok=$(jq -s 'map(.ok) | add' "$OUT"/oxidechat-{false,true}.json)
+usage=$(count "$usage_sql")
+logged=$(count "$logged_sql")
+cost=$(count "SELECT COALESCE(sum(cost_total), 0) FROM usage_events WHERE api_key_id = '$key_id'")
+spent=$(api GET "/api/v1/developer/keys/$key_id/budget" | jq -r .spent)
+failed=0
+(( usage == logged )) || { echo "Accounting mismatch: $usage usage events, $logged successful request logs" >&2; failed=1; }
+(( usage >= ok )) || { echo "Accounting mismatch: $ok successful requests after warm-up, only $usage usage events" >&2; failed=1; }
+awk -v a="$cost" -v b="$spent" 'BEGIN { exit (a == b) ? 0 : 1 }' || { echo "Accounting mismatch: usage cost $cost, key budget spent $spent" >&2; failed=1; }
+exit "$failed"

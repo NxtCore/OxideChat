@@ -182,8 +182,8 @@ impl OxideCostSink {
 			tracing::warn!(%error, count = log_rows.len(), "batch request log insert failed; falling back to single-row retries");
 			return false;
 		}
-		let xid = match UsageEvent::transaction_id(&mut *tx).await {
-			Ok(xid) => xid,
+		let stored = match UsageEvent::stored_in(&mut *tx, None).await {
+			Ok(stored) => stored,
 			Err(error) => {
 				tracing::warn!(%error, count = usage_rows.len(), "batch transaction ID query failed; falling back to single-row retries");
 				return false;
@@ -195,7 +195,7 @@ impl OxideCostSink {
 		}
 		for row in prepared {
 			if let Some(id) = row.budget_id {
-				self.state.budget_ledger.settle(id, Some(StoredUsage { xid, team_id: row.team_id }));
+				self.state.budget_ledger.settle(id, Some(StoredUsage { team_id: row.team_id, ..stored }));
 			}
 		}
 		true
@@ -275,11 +275,11 @@ impl OxideCostSink {
 		if let Some(id) = budget_id {
 			self.state.budget_ledger.reconcile(id, cost_total);
 		}
-		let xid = UsageEvent::record_in_transaction(&self.state.db, usage).await?;
+		let stored = UsageEvent::record_in_transaction(&self.state.db, usage).await?;
 		if let Err(error) = self.log_request(record, &usage, (model_id, fallback_model_id), finished_at).await {
 			tracing::warn!(%error, "failed to record a gateway request log");
 		}
-		Ok(Some(StoredUsage { xid, team_id }))
+		Ok(Some(stored))
 	}
 
 	/// Stores the request log of a gateway request, after its usage, so a failure here never stores the usage again.

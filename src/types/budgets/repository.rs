@@ -649,6 +649,7 @@ impl Budget {
 					},
 					window_start: spec.window_start,
 					rolling: spec.rolling,
+					reset_cutoff: spec.reset_cutoff,
 					pooled_team: def.effective.team_id.filter(|_| def.effective.api_key_id.is_none() && def.effective.budget.kind == "pooled"),
 				}
 			})
@@ -659,7 +660,8 @@ impl Budget {
 	fn spec_for_def(user_id: Option<Uuid>, def: &CachedBudgetDef) -> BudgetCachedSpec {
 		let budget = &def.effective;
 		let (base_start, _) = Self::window(budget);
-		let window_start = def.latest_reset_at.filter(|reset_at| *reset_at > base_start).unwrap_or(base_start);
+		let reset_cutoff = def.latest_reset_at.filter(|reset_at| *reset_at > base_start);
+		let window_start = reset_cutoff.unwrap_or(base_start);
 		let shared = budget.api_key_id.is_some() || (budget.team_id.is_some() && budget.budget.kind == "pooled");
 		BudgetCachedSpec {
 			scope: BudgetScope {
@@ -670,6 +672,7 @@ impl Budget {
 			action: BudgetAction::from_stored(&budget.budget.on_exceed),
 			window_start,
 			rolling: budget.budget.reset_strategy == "rolling",
+			reset_cutoff,
 		}
 	}
 

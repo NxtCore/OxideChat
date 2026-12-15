@@ -1184,10 +1184,7 @@ mod spend_rollup_and_cache {
 		.bind(Decimal::from(cost))
 		.execute(&mut *tx)
 		.await?;
-		Ok(StoredUsage {
-			xid: UsageEvent::transaction_id(&mut *tx).await?,
-			team_id: Some(team_id),
-		})
+		Ok(UsageEvent::stored_in(&mut *tx, Some(team_id)).await?)
 	}
 
 	fn cached_request(cost: i64) -> CachedAdmitRequest {
@@ -1319,6 +1316,82 @@ mod spend_rollup_and_cache {
 		Ok(())
 	}
 
+	async fn seed_spend(ledger: &BudgetLedger, spec: BudgetCachedSpec) -> TestResult {
+		let load = ledger.start_load();
+		let seed = crate::types::BudgetSeed {
+			check: BudgetCheck {
+				scope: spec.scope,
+				amount: spec.amount,
+				spent: Decimal::ZERO,
+				action: spec.action,
+			},
+			window_start: spec.window_start,
+			rolling: spec.rolling,
+			reset_cutoff: spec.reset_cutoff,
+			pooled_team: None,
+		};
+		drop(ledger.admit_and_seed(vec![seed], seed_request(0, load.epoch(), SpendSnapshot::default())).await?);
+		Ok(())
+	}
+
+	fn ledger_spec(window_start: chrono::DateTime<Utc>, rolling: bool, reset_cutoff: Option<chrono::DateTime<Utc>>) -> BudgetCachedSpec {
+		BudgetCachedSpec {
+			scope: BudgetScope {
+				assignment_id: Uuid::nil(),
+				user_id: None,
+			},
+			amount: Decimal::from(10),
+			action: BudgetAction::Block,
+			window_start,
+			rolling,
+			reset_cutoff,
+		}
+	}
+
+	#[tokio::test]
+	async fn settled_usage_from_before_the_window_adds_nothing() -> TestResult {
+		let ledger = BudgetLedger::spawn();
+		let window_start = Utc::now();
+		let spec = ledger_spec(window_start, false, None);
+		seed_spend(&ledger, spec).await?;
+		for (created_at, room) in [(window_start - chrono::Duration::hours(1), 10), (window_start, 8)] {
+			let admission = ledger.try_admit_cached(vec![spec], cached_request(2)).await?.ok_or("spend was not cached")?;
+			let id = admission.reservation.as_ref().ok_or("missing reservation")?.id;
+			ledger.reconcile(id, Decimal::from(2));
+			ledger.settle(
+				id,
+				Some(StoredUsage {
+					xid: 1,
+					created_at,
+					team_id: None,
+				}),
+			);
+			drop(admission);
+			assert_eq!(cached_room(&ledger, &[spec]).await?, room);
+		}
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn rolling_spend_is_not_shared_between_reset_cutoffs() -> TestResult {
+		let ledger = BudgetLedger::spawn();
+		let now = Utc::now();
+		let reset = ledger_spec(now - chrono::Duration::minutes(5), true, Some(now - chrono::Duration::minutes(5)));
+		let unreset = ledger_spec(now - chrono::Duration::days(1), true, None);
+		seed_spend(&ledger, reset).await?;
+		assert!(
+			ledger.try_admit_cached(vec![unreset], cached_request(1)).await?.is_none(),
+			"a member without the reset reads its own spend"
+		);
+		seed_spend(&ledger, unreset).await?;
+		assert!(
+			ledger.try_admit_cached(vec![reset], cached_request(1)).await?.is_none(),
+			"the reset member reads its own spend"
+		);
+		assert!(ledger.try_admit_cached(vec![unreset], cached_request(1)).await?.is_some());
+		Ok(())
+	}
+
 	#[tokio::test]
 	async fn ledger_settled_stays_empty_without_in_flight_loads() -> Result<(), Box<dyn std::error::Error>> {
 		let ledger = BudgetLedger::spawn();
@@ -1337,6 +1410,7 @@ mod spend_rollup_and_cache {
 			},
 			window_start: now,
 			rolling: false,
+			reset_cutoff: None,
 			pooled_team: None,
 		};
 		let seed_req = crate::types::SeedAdmitRequest {
@@ -1359,6 +1433,7 @@ mod spend_rollup_and_cache {
 			action: BudgetAction::Block,
 			window_start: now,
 			rolling: false,
+			reset_cutoff: None,
 		};
 		let req = crate::types::CachedAdmitRequest {
 			estimated_cost: Decimal::ONE,
@@ -1405,6 +1480,7 @@ mod spend_rollup_and_cache {
 				},
 				window_start: now,
 				rolling: false,
+				reset_cutoff: None,
 				pooled_team: None,
 			};
 			let req = crate::types::SeedAdmitRequest {
