@@ -1,8 +1,8 @@
 use super::rows::EffectiveBudgetRow;
 use super::{
-	Budget, BudgetResetEventResponse, BudgetResetRequest, BudgetResponse, BudgetTeamSummaryResponse, CreateBudgetRequest,
-	BudgetAction, BudgetCheck, BudgetScope, BudgetSubject, EffectiveBudget, EffectiveBudgetResponse, TeamBudgetAssignmentOverviewResponse, TeamBudgetOverviewResponse, UpdateBudgetRequest, UserBudgetOverviewResponse,
-	UserBudgetStatus,
+	Budget, BudgetAction, BudgetCachedSpec, BudgetCheck, SpendSnapshot, BudgetResetEventResponse, BudgetResetRequest, BudgetResponse, BudgetScope, BudgetSeed, BudgetSubject,
+	BudgetTeamSummaryResponse, CachedBudgetDef, CreateBudgetRequest, EffectiveBudget, EffectiveBudgetResponse, TeamBudgetAssignmentOverviewResponse,
+	TeamBudgetOverviewResponse, UpdateBudgetRequest, UserBudgetOverviewResponse, UserBudgetStatus,
 };
 use crate::logging::AuditLog;
 use crate::types::{AUDIT_BUDGET_TARGET, AUDIT_TEAM_TARGET, AUDIT_USER_TARGET, AuditEntry, BaseType, EVENT_BUDGET_CREATED, EVENT_BUDGET_DELETED, EVENT_BUDGET_UPDATED, EVENT_TEAM_BUDGET_UPDATED, EVENT_USER_BUDGET_UPDATED};
@@ -19,6 +19,8 @@ use uuid::Uuid;
 struct BudgetSpentRow {
 	assignment_id: Uuid,
 	spent: Decimal,
+	snapshot_xmax: i64,
+	snapshot_running: Vec<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -528,7 +530,7 @@ impl Budget {
 			window_starts.push(window_start);
 			resets_at.push(resets);
 		}
-		let spent_by_assignment = Self::spent_by_assignment(pool, subject.user_id.as_ref(), &effective, &window_starts).await?;
+		let (spent_by_assignment, _) = Self::spent_by_assignment(pool, subject.user_id.as_ref(), &effective, &window_starts).await?;
 		let mut budgets = Vec::with_capacity(effective.len());
 		for (index, budget) in effective.into_iter().enumerate() {
 			let spent = spent_by_assignment.get(&budget.assignment_id).copied().unwrap_or(Decimal::ZERO);
@@ -596,6 +598,84 @@ impl Budget {
 			.collect())
 	}
 
+	/// Loads effective budget definitions and their latest applicable reset timestamps for `subject`.
+	///
+	/// # Errors
+	/// Returns an error when budgets or reset events cannot be loaded.
+	pub async fn cached_defs(pool: &PgPool, subject: BudgetSubject) -> Result<Vec<CachedBudgetDef>, sqlx::Error> {
+		let effective = Self::budgets_for(pool, subject).await?;
+		if effective.is_empty() {
+			return Ok(Vec::new());
+		}
+		let reset_by_assignment = Self::latest_resets_for_user(pool, subject.user_id.as_ref(), &effective).await?;
+		Ok(effective
+			.into_iter()
+			.map(|effective| {
+				let latest_reset_at = reset_by_assignment.get(&effective.assignment_id).copied();
+				CachedBudgetDef { effective, latest_reset_at }
+			})
+			.collect())
+	}
+
+	/// Builds current-window cached specs for `defs` purely in memory.
+	#[must_use]
+	pub fn specs_from_defs(user_id: Option<Uuid>, defs: &[CachedBudgetDef]) -> Vec<BudgetCachedSpec> {
+		defs.iter().map(|def| Self::spec_for_def(user_id, def)).collect()
+	}
+
+	/// Loads exact spend for already-cached budget definitions and returns ledger seeds with the snapshot the spend was read under.
+	///
+	/// # Errors
+	/// Returns an error when spend cannot be queried.
+	pub async fn seeds_from_defs(pool: &PgPool, user_id: Option<Uuid>, defs: &[CachedBudgetDef]) -> Result<(Vec<BudgetSeed>, SpendSnapshot), sqlx::Error> {
+		if defs.is_empty() {
+			return Ok((Vec::new(), SpendSnapshot::default()));
+		}
+		let effective: Vec<EffectiveBudget> = defs.iter().map(|def| def.effective.clone()).collect();
+		let specs = Self::specs_from_defs(user_id, defs);
+		let window_starts: Vec<DateTime<Utc>> = specs.iter().map(|spec| spec.window_start).collect();
+		let (spent_by_assignment, snapshot) = Self::spent_by_assignment(pool, user_id.as_ref(), &effective, &window_starts).await?;
+		let seeds = defs
+			.iter()
+			.zip(specs)
+			.map(|(def, spec)| {
+				let spent = spent_by_assignment.get(&def.effective.assignment_id).copied().unwrap_or(Decimal::ZERO);
+				BudgetSeed {
+					check: BudgetCheck {
+						scope: spec.scope,
+						amount: spec.amount,
+						spent,
+						action: spec.action,
+					},
+					window_start: spec.window_start,
+					rolling: spec.rolling,
+					reset_cutoff: spec.reset_cutoff,
+					pooled_team: def.effective.team_id.filter(|_| def.effective.api_key_id.is_none() && def.effective.budget.kind == "pooled"),
+				}
+			})
+			.collect();
+		Ok((seeds, snapshot))
+	}
+
+	fn spec_for_def(user_id: Option<Uuid>, def: &CachedBudgetDef) -> BudgetCachedSpec {
+		let budget = &def.effective;
+		let (base_start, _) = Self::window(budget);
+		let reset_cutoff = def.latest_reset_at.filter(|reset_at| *reset_at > base_start);
+		let window_start = reset_cutoff.unwrap_or(base_start);
+		let shared = budget.api_key_id.is_some() || (budget.team_id.is_some() && budget.budget.kind == "pooled");
+		BudgetCachedSpec {
+			scope: BudgetScope {
+				assignment_id: if budget.api_key_id.is_some() { budget.budget.id } else { budget.assignment_id },
+				user_id: if shared { None } else { user_id },
+			},
+			amount: budget.budget.amount,
+			action: BudgetAction::from_stored(&budget.budget.on_exceed),
+			window_start,
+			rolling: budget.budget.reset_strategy == "rolling",
+			reset_cutoff,
+		}
+	}
+
 	async fn latest_resets_for_user(pool: &PgPool, user_id: Option<&Uuid>, budgets: &[EffectiveBudget]) -> Result<HashMap<Uuid, DateTime<Utc>>, sqlx::Error> {
 		if budgets.is_empty() {
 			return Ok(HashMap::new());
@@ -638,9 +718,9 @@ impl Budget {
 		user_id: Option<&Uuid>,
 		budgets: &[EffectiveBudget],
 		window_starts: &[DateTime<Utc>],
-	) -> Result<HashMap<Uuid, Decimal>, sqlx::Error> {
+	) -> Result<(HashMap<Uuid, Decimal>, SpendSnapshot), sqlx::Error> {
 		if budgets.is_empty() {
-			return Ok(HashMap::new());
+			return Ok((HashMap::new(), SpendSnapshot::default()));
 		}
 		let mut assignment_ids = Vec::with_capacity(budgets.len());
 		let mut team_ids = Vec::with_capacity(budgets.len());
@@ -656,16 +736,70 @@ impl Budget {
 		}
 		let rows = sqlx::query_as::<_, BudgetSpentRow>(
 			r#"
-			SELECT budget_windows.assignment_id, COALESCE(SUM(ue.cost_total), 0)::numeric AS spent
-			FROM UNNEST($1::uuid[], $2::uuid[], $3::bool[], $4::timestamptz[], $6::uuid[], $7::uuid[]) AS budget_windows(assignment_id, team_id, is_pooled_team, window_start, api_key_id, budget_id)
-			LEFT JOIN usage_events ue
-			  ON ue.created_at >= budget_windows.window_start
-			 AND (
-			     (budget_windows.api_key_id IS NOT NULL AND ue.api_key_id IN (SELECT ka.api_key_id FROM budget_assignments ka WHERE ka.budget_id = budget_windows.budget_id))
-			     OR (budget_windows.api_key_id IS NULL AND budget_windows.is_pooled_team AND ue.team_id = budget_windows.team_id)
-			     OR (budget_windows.api_key_id IS NULL AND NOT budget_windows.is_pooled_team AND ue.user_id = $5)
-			 )
-			GROUP BY budget_windows.assignment_id
+			WITH windows AS (
+				SELECT assignment_id, team_id, is_pooled_team, window_start, api_key_id, budget_id,
+				       CASE WHEN date_trunc('hour', window_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' = window_start
+				            THEN window_start
+				            ELSE (date_trunc('hour', window_start AT TIME ZONE 'UTC') + INTERVAL '1 hour') AT TIME ZONE 'UTC'
+				       END AS bucket_cutoff
+				FROM UNNEST($1::uuid[], $2::uuid[], $3::bool[], $4::timestamptz[], $6::uuid[], $7::uuid[])
+				     AS bw(assignment_id, team_id, is_pooled_team, window_start, api_key_id, budget_id)
+			),
+			scopes AS (
+				SELECT w.assignment_id, 3::smallint AS scope_kind, ka.api_key_id AS scope_id, w.window_start, w.bucket_cutoff
+				FROM windows w
+				JOIN budget_assignments ka ON ka.budget_id = w.budget_id AND ka.api_key_id IS NOT NULL
+				WHERE w.api_key_id IS NOT NULL
+				UNION ALL
+				SELECT w.assignment_id, 2::smallint, w.team_id, w.window_start, w.bucket_cutoff
+				FROM windows w
+				WHERE w.api_key_id IS NULL AND w.is_pooled_team
+				UNION ALL
+				SELECT w.assignment_id, 1::smallint, $5::uuid, w.window_start, w.bucket_cutoff
+				FROM windows w
+				WHERE w.api_key_id IS NULL AND NOT w.is_pooled_team AND $5::uuid IS NOT NULL
+			),
+			parts AS (
+				SELECT s.assignment_id, b.cost_total
+				FROM scopes s
+				JOIN usage_spend_buckets b
+				  ON b.scope_kind = s.scope_kind
+				 AND b.scope_id = s.scope_id
+				 AND b.bucket_start >= s.bucket_cutoff
+				UNION ALL
+				SELECT s.assignment_id, ue.cost_total
+				FROM scopes s
+				JOIN usage_events ue
+				  ON s.scope_kind = 1
+				 AND s.window_start < s.bucket_cutoff
+				 AND ue.user_id = s.scope_id
+				 AND ue.created_at >= s.window_start
+				 AND ue.created_at < s.bucket_cutoff
+				UNION ALL
+				SELECT s.assignment_id, ue.cost_total
+				FROM scopes s
+				JOIN usage_events ue
+				  ON s.scope_kind = 2
+				 AND s.window_start < s.bucket_cutoff
+				 AND ue.team_id = s.scope_id
+				 AND ue.created_at >= s.window_start
+				 AND ue.created_at < s.bucket_cutoff
+				UNION ALL
+				SELECT s.assignment_id, ue.cost_total
+				FROM scopes s
+				JOIN usage_events ue
+				  ON s.scope_kind = 3
+				 AND s.window_start < s.bucket_cutoff
+				 AND ue.api_key_id = s.scope_id
+				 AND ue.created_at >= s.window_start
+				 AND ue.created_at < s.bucket_cutoff
+			)
+			SELECT w.assignment_id, COALESCE(SUM(p.cost_total), 0)::numeric AS spent,
+			       pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS snapshot_xmax,
+			       ARRAY(SELECT xid::text::bigint FROM pg_snapshot_xip(pg_current_snapshot()) AS xid) AS snapshot_running
+			FROM windows w
+			LEFT JOIN parts p ON p.assignment_id = w.assignment_id
+			GROUP BY w.assignment_id
 			"#,
 		)
 		.bind(&assignment_ids)
@@ -677,7 +811,11 @@ impl Budget {
 		.bind(&budget_ids)
 		.fetch_all(pool)
 		.await?;
-		Ok(rows.into_iter().map(|row| (row.assignment_id, row.spent)).collect())
+		let snapshot = rows.first().map_or_else(SpendSnapshot::default, |row| SpendSnapshot {
+			xmax: u64::try_from(row.snapshot_xmax).unwrap_or(0),
+			running: row.snapshot_running.iter().filter_map(|xid| u64::try_from(*xid).ok()).collect(),
+		});
+		Ok((rows.into_iter().map(|row| (row.assignment_id, row.spent)).collect(), snapshot))
 	}
 
 	fn window(budget: &EffectiveBudget) -> (DateTime<Utc>, Option<DateTime<Utc>>) {
@@ -780,7 +918,7 @@ impl Budget {
 				window_starts.push(window_start);
 				resets_at_vec.push(resets);
 			}
-			let spent_by_assignment = Self::spent_by_assignment(pool, Some(&user.id), &effective, &window_starts).await?;
+			let (spent_by_assignment, _) = Self::spent_by_assignment(pool, Some(&user.id), &effective, &window_starts).await?;
 			let mut budget_responses = Vec::with_capacity(effective.len());
 			let mut should_block = false;
 			let mut should_warn = false;
@@ -1072,7 +1210,7 @@ impl Budget {
 	}
 
 	pub async fn reset(pool: &PgPool, req: &BudgetResetRequest, created_by: &Uuid) -> Result<BudgetResetEventResponse, sqlx::Error> {
-		sqlx::query_as::<_, BudgetResetEventResponse>(
+		let row = sqlx::query_as::<_, BudgetResetEventResponse>(
 			r#"
 			WITH inserted AS (
 			    INSERT INTO budget_reset_events (assignment_id, budget_id, team_id, user_id, kind, reason, created_by)
@@ -1100,7 +1238,9 @@ impl Budget {
 		.bind(req.reason.as_deref().filter(|reason| !reason.trim().is_empty()))
 		.bind(created_by)
 		.fetch_one(pool)
-		.await
+		.await?;
+		crate::types::gateway::cache::invalidate_budgets();
+		Ok(row)
 	}
 
 	pub async fn reset_history(pool: &PgPool) -> Result<Vec<BudgetResetEventResponse>, sqlx::Error> {

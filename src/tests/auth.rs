@@ -210,6 +210,16 @@ mod tests {
 		}
 
 		#[tokio::test]
+		async fn still_limits_new_keys_after_many_distinct_keys() {
+			let limiter = RateLimiter::spawn();
+			for i in 0..70_000 {
+				assert!(limiter.allow(&format!("gateway:ip:{i}"), 1, Duration::from_secs(60)).await);
+			}
+			assert!(limiter.allow("gateway:ip:attacker", 1, Duration::from_secs(60)).await);
+			assert!(!limiter.allow("gateway:ip:attacker", 1, Duration::from_secs(60)).await);
+		}
+
+		#[tokio::test]
 		async fn zero_limit_disables_limiting() {
 			let limiter = RateLimiter::spawn();
 			for _ in 0..10 {

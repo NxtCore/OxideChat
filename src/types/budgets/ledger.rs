@@ -1,10 +1,11 @@
 use super::Budget;
 use crate::types::models::ModelPricing;
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -14,6 +15,16 @@ const ADMISSION_QUEUE: usize = 4096;
 const SETTLED_WINDOW: Duration = Duration::from_secs(60);
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(300);
 const EVICTION_INTERVAL: Duration = Duration::from_secs(60);
+const SPEND_REFRESH_LEASE: Duration = Duration::from_secs(2);
+const CACHED_SPEND_IDLE_EVICT: Duration = Duration::from_secs(300);
+const MAX_CACHED_SPEND_SCOPES: usize = 4_096;
+const SHRINK_MIN_CAPACITY: usize = 256;
+
+static PROCESS_START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+
+fn monotonic_ms() -> u64 {
+	u64::try_from(PROCESS_START.elapsed().as_millis()).unwrap_or(u64::MAX).saturating_add(1)
+}
 
 // Request Types
 
@@ -200,12 +211,111 @@ pub struct BudgetCheck {
 	pub action: BudgetAction,
 }
 
+#[derive(Clone, Copy, Debug)]
+/// Budget definition and current window used for cached hot-path admission.
+pub struct BudgetCachedSpec {
+	pub scope: BudgetScope,
+	pub amount: Decimal,
+	pub action: BudgetAction,
+	pub window_start: DateTime<Utc>,
+	pub rolling: bool,
+	pub reset_cutoff: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+/// Loaded budget check paired with its window metadata for seeding the ledger spend cache.
+pub struct BudgetSeed {
+	pub check: BudgetCheck,
+	pub window_start: DateTime<Utc>,
+	pub rolling: bool,
+	pub reset_cutoff: Option<DateTime<Utc>>,
+	pub pooled_team: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Default)]
+/// The transactions a spend query counted: every committed one below `xmax` that was not still `running` when it read.
+pub struct SpendSnapshot {
+	pub xmax: u64,
+	pub running: Vec<u64>,
+}
+
+impl SpendSnapshot {
+	#[must_use]
+	/// Whether usage committed by transaction `xid` is already in the spend this snapshot read.
+	pub fn counted(&self, xid: u64) -> bool {
+		xid < self.xmax && !self.running.contains(&xid)
+	}
+}
+
+#[derive(Clone, Copy, Debug)]
+/// The usage row a settled reservation stored: the transaction that wrote it, its `created_at` and the team its spend counts for.
+pub struct StoredUsage {
+	pub xid: u64,
+	pub created_at: DateTime<Utc>,
+	pub team_id: Option<Uuid>,
+}
+
+struct SpendRead<'a> {
+	snapshot: &'a SpendSnapshot,
+	window_start: DateTime<Utc>,
+	pooled_team: Option<Uuid>,
+}
+
+impl SpendRead<'_> {
+	fn misses(&self, stored: Option<StoredUsage>) -> bool {
+		stored.is_none_or(|stored| {
+			!self.snapshot.counted(stored.xid) && stored.created_at >= self.window_start && self.pooled_team.is_none_or(|team| stored.team_id == Some(team))
+		})
+	}
+}
+
+#[derive(Clone, Copy, Debug)]
+/// Inputs for a cached budget admission attempt.
+pub struct CachedAdmitRequest {
+	pub estimated_cost: Decimal,
+	pub budget_epoch: u64,
+	pub spend_ttl: Duration,
+	pub within: Option<Uuid>,
+}
+
+#[derive(Clone, Debug)]
+/// Inputs for admitting after loading fresh spend from storage.
+pub struct SeedAdmitRequest {
+	pub estimated_cost: Decimal,
+	pub epoch: u64,
+	pub budget_epoch: u64,
+	pub within: Option<Uuid>,
+	pub snapshot: SpendSnapshot,
+}
+
 #[derive(Clone, Debug)]
 /// Channel handle for the process-local budget reservation owner.
 pub struct BudgetLedger {
 	admissions: mpsc::Sender<Admit>,
 	control: mpsc::UnboundedSender<Control>,
 	epoch: Arc<AtomicU64>,
+	in_flight_loads: Arc<AtomicUsize>,
+	raw_epoch_read_ms: Arc<AtomicU64>,
+}
+
+/// Keeps `settled` tracking active only while a database spend query is in flight.
+pub struct BudgetLoadGuard {
+	epoch: u64,
+	in_flight: Arc<AtomicUsize>,
+}
+
+impl BudgetLoadGuard {
+	#[must_use]
+	/// Epoch captured before the database spend query started.
+	pub fn epoch(&self) -> u64 {
+		self.epoch
+	}
+}
+
+impl Drop for BudgetLoadGuard {
+	fn drop(&mut self) {
+		self.in_flight.fetch_sub(1, Ordering::Release);
+	}
 }
 
 #[derive(Debug)]
@@ -222,8 +332,22 @@ impl Drop for BudgetReservation {
 }
 
 struct Admit {
-	request: Pending,
+	request: AdmitKind,
 	reply: oneshot::Sender<Reply>,
+}
+
+enum AdmitKind {
+	Direct(Pending),
+	Cached {
+		reservation: BudgetReservation,
+		specs: Vec<BudgetCachedSpec>,
+		request: CachedAdmitRequest,
+	},
+	Seeded {
+		reservation: BudgetReservation,
+		seeds: Vec<BudgetSeed>,
+		request: SeedAdmitRequest,
+	},
 }
 
 struct Pending {
@@ -237,6 +361,7 @@ struct Pending {
 enum Reply {
 	Admitted(BudgetAdmission),
 	Exceeded,
+	NeedsLoad,
 }
 
 #[derive(Debug)]
@@ -244,9 +369,11 @@ enum Control {
 	Release(Uuid),
 	Finalize(Uuid),
 	Reconcile(Uuid, Decimal),
-	Settle(Uuid, u64),
+	Settle(Uuid, u64, bool, Option<StoredUsage>),
 	#[cfg(test)]
 	Inspect(oneshot::Sender<BudgetStateCounts>),
+	#[cfg(test)]
+	InspectMemory(oneshot::Sender<BudgetMemoryCounts>),
 }
 
 #[cfg(test)]
@@ -257,6 +384,14 @@ pub struct BudgetStateCounts {
 	pub reservations: usize,
 }
 
+#[cfg(test)]
+#[derive(Debug, Eq, PartialEq)]
+/// Sizes of the ledger's bounded cache and settled tracking tables.
+pub struct BudgetMemoryCounts {
+	pub settled_entries: usize,
+	pub cached_spend: usize,
+}
+
 struct Record {
 	scopes: Vec<BudgetScope>,
 	amount: Decimal,
@@ -264,15 +399,29 @@ struct Record {
 	reconciled: bool,
 }
 
-struct Settled {
+struct SettledEntry {
 	epoch: u64,
-	scopes: Vec<BudgetScope>,
 	amount: Decimal,
 	at: Instant,
+	stored: Option<StoredUsage>,
+}
+
+struct CachedSpend {
+	window_start: DateTime<Utc>,
+	rolling: bool,
+	reset_cutoff: Option<DateTime<Utc>>,
+	spent: Decimal,
+	loaded_at: Instant,
+	budget_epoch: u64,
+	refreshing_until: Option<Instant>,
+	snapshot: SpendSnapshot,
+	pooled_team: Option<Uuid>,
 }
 
 struct Owner {
-	settled: Vec<Settled>,
+	settled: HashMap<BudgetScope, VecDeque<SettledEntry>>,
+	last_settled_epoch: u64,
+	cached_spend: HashMap<BudgetScope, CachedSpend>,
 	reserved: HashMap<BudgetScope, Decimal>,
 	records: HashMap<Uuid, Record>,
 }
@@ -284,13 +433,23 @@ impl BudgetLedger {
 		let (admissions, receiver) = mpsc::channel(ADMISSION_QUEUE);
 		let (control, controls) = mpsc::unbounded_channel();
 		let epoch = Arc::new(AtomicU64::new(0));
+		let in_flight_loads = Arc::new(AtomicUsize::new(0));
+		let raw_epoch_read_ms = Arc::new(AtomicU64::new(0));
 		let owner = Owner {
-			settled: Vec::new(),
+			settled: HashMap::new(),
+			last_settled_epoch: 0,
+			cached_spend: HashMap::new(),
 			reserved: HashMap::new(),
 			records: HashMap::new(),
 		};
 		tokio::spawn(owner.run(receiver, controls));
-		Self { admissions, control, epoch }
+		Self {
+			admissions,
+			control,
+			epoch,
+			in_flight_loads,
+			raw_epoch_read_ms,
+		}
 	}
 
 	#[cfg(test)]
@@ -301,6 +460,8 @@ impl BudgetLedger {
 			admissions,
 			control,
 			epoch: Arc::default(),
+			in_flight_loads: Arc::default(),
+			raw_epoch_read_ms: Arc::default(),
 		}
 	}
 
@@ -308,6 +469,13 @@ impl BudgetLedger {
 	pub async fn state_counts(&self) -> Result<BudgetStateCounts, BudgetError> {
 		let (reply, response) = oneshot::channel();
 		self.control.send(Control::Inspect(reply)).map_err(|_| BudgetError::Unavailable)?;
+		response.await.map_err(|_| BudgetError::Unavailable)
+	}
+
+	#[cfg(test)]
+	pub async fn memory_counts(&self) -> Result<BudgetMemoryCounts, BudgetError> {
+		let (reply, response) = oneshot::channel();
+		self.control.send(Control::InspectMemory(reply)).map_err(|_| BudgetError::Unavailable)?;
 		response.await.map_err(|_| BudgetError::Unavailable)
 	}
 
@@ -324,12 +492,14 @@ impl BudgetLedger {
 		if self.admissions.is_closed() {
 			return Err(BudgetError::Unavailable);
 		}
-		let epoch = self.epoch.load(Ordering::Acquire);
+		let load = self.start_load();
 		let checks = Budget::checks(pool, request.subject).await?;
 		if checks.is_empty() {
 			return Ok(BudgetAdmission::default());
 		}
-		admitted(self.submit(checks, request.estimated_cost, epoch, request.within).await?)
+		let reply = self.submit(checks, request.estimated_cost, load.epoch(), request.within).await?;
+		drop(load);
+		admitted(reply)
 	}
 
 	/// Prices the estimate for a model and reserves it; free models bypass budgets.
@@ -367,9 +537,22 @@ impl BudgetLedger {
 	}
 
 	#[must_use]
+	/// Marks the start of a database spend load and captures the current settle epoch.
+	/// Keep the returned guard alive until the corresponding `admit_*` call returns.
+	pub fn start_load(&self) -> BudgetLoadGuard {
+		self.in_flight_loads.fetch_add(1, Ordering::SeqCst);
+		let epoch = self.epoch.load(Ordering::SeqCst);
+		BudgetLoadGuard {
+			epoch,
+			in_flight: Arc::clone(&self.in_flight_loads),
+		}
+	}
+
+	#[must_use]
 	/// Settle counter to read before loading budget checks.
 	pub fn epoch(&self) -> u64 {
-		self.epoch.load(Ordering::Acquire)
+		self.raw_epoch_read_ms.store(monotonic_ms(), Ordering::SeqCst);
+		self.epoch.load(Ordering::SeqCst)
 	}
 
 	/// Admits against budget checks that were loaded after the given epoch was read.
@@ -381,6 +564,57 @@ impl BudgetLedger {
 	/// Returns [`BudgetError::Exceeded`] or [`BudgetError::Unavailable`].
 	pub async fn admit_at(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal, epoch: u64) -> Result<BudgetAdmission, BudgetError> {
 		admitted(self.submit(checks, estimated_cost, epoch, None).await?)
+	}
+
+	/// Attempts to admit against cached per-scope spend in the ledger without querying the database.
+	///
+	/// Returns `Ok(None)` when any required scope is uncached, invalidated, rolled over, or selected
+	/// for single-flight refresh.
+	///
+	/// # Errors
+	/// Returns [`BudgetError::Exceeded`] or [`BudgetError::Unavailable`].
+	pub async fn try_admit_cached(&self, specs: Vec<BudgetCachedSpec>, request: CachedAdmitRequest) -> Result<Option<BudgetAdmission>, BudgetError> {
+		let reservation = BudgetReservation {
+			id: Uuid::new_v4(),
+			control: self.control.clone(),
+		};
+		let (reply, response) = oneshot::channel();
+		let message = Admit {
+			request: AdmitKind::Cached {
+				reservation,
+				specs,
+				request,
+			},
+			reply,
+		};
+		self.admissions.send(message).await.map_err(|_| BudgetError::Unavailable)?;
+		match response.await.map_err(|_| BudgetError::Unavailable)? {
+			Reply::Admitted(admission) => Ok(Some(admission)),
+			Reply::Exceeded => Err(BudgetError::Exceeded),
+			Reply::NeedsLoad => Ok(None),
+		}
+	}
+
+	/// Admits against freshly loaded budget checks and seeds the ledger's per-scope spend cache.
+	///
+	/// # Errors
+	/// Returns [`BudgetError::Exceeded`] or [`BudgetError::Unavailable`].
+	pub async fn admit_and_seed(&self, seeds: Vec<BudgetSeed>, request: SeedAdmitRequest) -> Result<BudgetAdmission, BudgetError> {
+		let reservation = BudgetReservation {
+			id: Uuid::new_v4(),
+			control: self.control.clone(),
+		};
+		let (reply, response) = oneshot::channel();
+		let message = Admit {
+			request: AdmitKind::Seeded {
+				reservation,
+				seeds,
+				request,
+			},
+			reply,
+		};
+		self.admissions.send(message).await.map_err(|_| BudgetError::Unavailable)?;
+		admitted(response.await.map_err(|_| BudgetError::Unavailable)?)
 	}
 
 
@@ -400,9 +634,14 @@ impl BudgetLedger {
 	}
 
 	/// Drops a reservation after its usage was stored, where stored spend now counts instead.
-	pub fn settle(&self, id: Uuid) {
-		let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-		self.send(Control::Settle(id, epoch));
+	///
+	/// `stored` names the usage row's transaction and team; `None` counts the cost wherever it was reserved.
+	pub fn settle(&self, id: Uuid, stored: Option<StoredUsage>) {
+		let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+		let raw_ms = self.raw_epoch_read_ms.load(Ordering::SeqCst);
+		let track_settled = self.in_flight_loads.load(Ordering::SeqCst) > 0
+			|| (raw_ms != 0 && monotonic_ms().saturating_sub(raw_ms) <= u64::try_from(SETTLED_WINDOW.as_millis()).unwrap_or(u64::MAX));
+		self.send(Control::Settle(id, epoch, track_settled, stored));
 	}
 
 	fn send(&self, control: Control) {
@@ -418,13 +657,13 @@ impl BudgetLedger {
 		};
 		let (reply, response) = oneshot::channel();
 		let message = Admit {
-			request: Pending {
+			request: AdmitKind::Direct(Pending {
 				reservation,
 				checks,
 				estimated_cost,
 				epoch,
 				within,
-			},
+			}),
 			reply,
 		};
 		self.admissions.send(message).await.map_err(|_| BudgetError::Unavailable)?;
@@ -436,6 +675,7 @@ fn admitted(reply: Reply) -> Result<BudgetAdmission, BudgetError> {
 	match reply {
 		Reply::Admitted(admission) => Ok(admission),
 		Reply::Exceeded => Err(BudgetError::Exceeded),
+		Reply::NeedsLoad => Err(BudgetError::Unavailable),
 	}
 }
 
@@ -458,7 +698,19 @@ impl Owner {
 		while let Ok(control) = controls.try_recv() {
 			self.control(control);
 		}
-		let outcome = self.admit(message.request);
+		let outcome = match message.request {
+			AdmitKind::Direct(pending) => self.admit(pending),
+			AdmitKind::Cached {
+				reservation,
+				specs,
+				request,
+			} => self.admit_cached(reservation, &specs, request),
+			AdmitKind::Seeded {
+				reservation,
+				seeds,
+				request,
+			} => self.admit_seeded(reservation, seeds, request),
+		};
 		let _ = message.reply.send(outcome);
 	}
 
@@ -472,9 +724,15 @@ impl Owner {
 		} = request;
 		let parent = within.and_then(|id| self.records.get(&id));
 		let own = |scope: &BudgetScope| parent.filter(|record| record.scopes.contains(scope)).map_or(Decimal::ZERO, |record| record.amount);
+		let snapshot = SpendSnapshot::default();
+		let unread = SpendRead {
+			snapshot: &snapshot,
+			window_start: DateTime::<Utc>::MIN_UTC,
+			pooled_team: None,
+		};
 		let mut warn = false;
 		for check in &checks {
-			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) + self.settled_since(&check.scope, epoch) < check.amount {
+			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) + self.settled_since(&check.scope, epoch, &unread) < check.amount {
 				continue;
 			}
 			match check.action {
@@ -484,6 +742,113 @@ impl Owner {
 			}
 		}
 		let scopes: Vec<BudgetScope> = checks.iter().filter(|check| check.action != BudgetAction::Allow).map(|check| check.scope).collect();
+		self.commit_reservation(reservation, scopes, estimated_cost, warn)
+	}
+
+	fn cached_specs_fresh(&mut self, specs: &[BudgetCachedSpec], request: CachedAdmitRequest) -> bool {
+		let now = Instant::now();
+		let refresh_after = request.spend_ttl / 2;
+		for spec in specs {
+			if spec.action == BudgetAction::Allow {
+				continue;
+			}
+			let Some(entry) = self.cached_spend.get_mut(&spec.scope) else {
+				return false;
+			};
+			let window_matches = if spec.rolling { entry.rolling && entry.reset_cutoff == spec.reset_cutoff } else { !entry.rolling && entry.window_start == spec.window_start };
+			if entry.budget_epoch != request.budget_epoch || !window_matches {
+				return false;
+			}
+			let age = now.saturating_duration_since(entry.loaded_at);
+			if age >= request.spend_ttl {
+				return false;
+			}
+			if age >= refresh_after && entry.refreshing_until.is_none_or(|until| now >= until) {
+				entry.refreshing_until = Some(now + SPEND_REFRESH_LEASE);
+				return false;
+			}
+		}
+		true
+	}
+
+	fn admit_cached(&mut self, reservation: BudgetReservation, specs: &[BudgetCachedSpec], request: CachedAdmitRequest) -> Reply {
+		if !self.cached_specs_fresh(specs, request) {
+			return Reply::NeedsLoad;
+		}
+		let parent = request.within.and_then(|id| self.records.get(&id));
+		let own = |scope: &BudgetScope| parent.filter(|record| record.scopes.contains(scope)).map_or(Decimal::ZERO, |record| record.amount);
+		let mut warn = false;
+		for spec in specs {
+			if spec.action == BudgetAction::Allow {
+				continue;
+			}
+			let spent = self.cached_spend.get(&spec.scope).map_or(Decimal::ZERO, |entry| entry.spent);
+			if spent + self.reserved_for(&spec.scope) - own(&spec.scope) < spec.amount {
+				continue;
+			}
+			match spec.action {
+				BudgetAction::Block => return Reply::Exceeded,
+				BudgetAction::Warn => warn = true,
+				BudgetAction::Allow => {}
+			}
+		}
+		let scopes: Vec<BudgetScope> = specs.iter().filter(|spec| spec.action != BudgetAction::Allow).map(|spec| spec.scope).collect();
+		self.commit_reservation(reservation, scopes, request.estimated_cost, warn)
+	}
+
+	fn admit_seeded(&mut self, reservation: BudgetReservation, seeds: Vec<BudgetSeed>, request: SeedAdmitRequest) -> Reply {
+		let now = Instant::now();
+		let mut checks = Vec::with_capacity(seeds.len());
+		for seed in seeds {
+			let read = SpendRead {
+				snapshot: &request.snapshot,
+				window_start: seed.window_start,
+				pooled_team: seed.pooled_team,
+			};
+			let settled = self.settled_since(&seed.check.scope, request.epoch, &read);
+			let effective_spent = seed.check.spent + settled;
+			if seed.check.action != BudgetAction::Allow {
+				if self.cached_spend.len() >= MAX_CACHED_SPEND_SCOPES && !self.cached_spend.contains_key(&seed.check.scope) {
+					self.trim_cached_spend(now);
+				}
+				self.cached_spend.insert(
+					seed.check.scope,
+					CachedSpend {
+						window_start: seed.window_start,
+						rolling: seed.rolling,
+						reset_cutoff: seed.reset_cutoff,
+						spent: effective_spent,
+						loaded_at: now,
+						budget_epoch: request.budget_epoch,
+						refreshing_until: None,
+						snapshot: request.snapshot.clone(),
+						pooled_team: seed.pooled_team,
+					},
+				);
+			}
+			checks.push(BudgetCheck {
+				spent: effective_spent,
+				..seed.check
+			});
+		}
+		let parent = request.within.and_then(|id| self.records.get(&id));
+		let own = |scope: &BudgetScope| parent.filter(|record| record.scopes.contains(scope)).map_or(Decimal::ZERO, |record| record.amount);
+		let mut warn = false;
+		for check in &checks {
+			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) < check.amount {
+				continue;
+			}
+			match check.action {
+				BudgetAction::Block => return Reply::Exceeded,
+				BudgetAction::Warn => warn = true,
+				BudgetAction::Allow => {}
+			}
+		}
+		let scopes: Vec<BudgetScope> = checks.iter().filter(|check| check.action != BudgetAction::Allow).map(|check| check.scope).collect();
+		self.commit_reservation(reservation, scopes, request.estimated_cost, warn)
+	}
+
+	fn commit_reservation(&mut self, reservation: BudgetReservation, scopes: Vec<BudgetScope>, estimated_cost: Decimal, warn: bool) -> Reply {
 		for scope in &scopes {
 			*self.reserved.entry(*scope).or_default() += estimated_cost;
 		}
@@ -502,11 +867,17 @@ impl Owner {
 		})
 	}
 
-	fn settled_since(&self, scope: &BudgetScope, epoch: u64) -> Decimal {
-		self.settled
+	fn settled_since(&self, scope: &BudgetScope, epoch: u64, read: &SpendRead<'_>) -> Decimal {
+		if epoch >= self.last_settled_epoch {
+			return Decimal::ZERO;
+		}
+		let Some(entries) = self.settled.get(scope) else {
+			return Decimal::ZERO;
+		};
+		entries
 			.iter()
-			.filter(|settled| settled.epoch > epoch && settled.scopes.contains(scope))
-			.map(|settled| settled.amount)
+			.filter(|entry| entry.epoch > epoch && read.misses(entry.stored))
+			.map(|entry| entry.amount)
 			.sum()
 	}
 
@@ -527,12 +898,20 @@ impl Owner {
 				}
 			}
 			Control::Reconcile(id, actual) => self.reconcile(id, actual),
-			Control::Settle(id, epoch) => self.settle(id, epoch),
+			Control::Settle(id, epoch, track_settled, stored) => self.settle(id, epoch, track_settled, stored),
 			#[cfg(test)]
 			Control::Inspect(reply) => {
 				let _ = reply.send(BudgetStateCounts {
 					scopes: self.reserved.len(),
 					reservations: self.records.len(),
+				});
+			}
+			#[cfg(test)]
+			Control::InspectMemory(reply) => {
+				let settled_entries = self.settled.values().map(VecDeque::len).sum();
+				let _ = reply.send(BudgetMemoryCounts {
+					settled_entries,
+					cached_spend: self.cached_spend.len(),
 				});
 			}
 		}
@@ -552,16 +931,46 @@ impl Owner {
 		record.finalized.get_or_insert_with(Instant::now);
 	}
 
-	fn settle(&mut self, id: Uuid, epoch: u64) {
+	fn settle(&mut self, id: Uuid, epoch: u64, track_settled: bool, stored: Option<StoredUsage>) {
+		self.last_settled_epoch = self.last_settled_epoch.max(epoch);
+		let now = Instant::now();
 		if let Some(record) = self.records.get(&id) {
-			self.settled.push(Settled {
-				epoch,
-				scopes: record.scopes.clone(),
-				amount: record.amount,
-				at: Instant::now(),
-			});
+			let amount = record.amount;
+			for scope in &record.scopes {
+				if let Some(cached) = self.cached_spend.get_mut(scope)
+					&& (SpendRead {
+						snapshot: &cached.snapshot,
+						window_start: cached.window_start,
+						pooled_team: cached.pooled_team,
+					})
+					.misses(stored)
+				{
+					cached.spent += amount;
+				}
+				if track_settled {
+					let entries = self.settled.entry(*scope).or_default();
+					while entries.front().is_some_and(|entry| now.saturating_duration_since(entry.at) >= SETTLED_WINDOW) {
+						entries.pop_front();
+					}
+					entries.push_back(SettledEntry { epoch, amount, at: now, stored });
+				}
+			}
 		}
 		self.remove(id);
+	}
+
+	fn trim_cached_spend(&mut self, now: Instant) {
+		self.cached_spend
+			.retain(|_, entry| now.saturating_duration_since(entry.loaded_at) < CACHED_SPEND_IDLE_EVICT);
+		if self.cached_spend.len() < MAX_CACHED_SPEND_SCOPES {
+			return;
+		}
+		let mut ages: Vec<(BudgetScope, Instant)> = self.cached_spend.iter().map(|(scope, entry)| (*scope, entry.loaded_at)).collect();
+		ages.sort_unstable_by_key(|(_, loaded_at)| *loaded_at);
+		let drop_count = ages.len() / 4;
+		for (scope, _) in ages.into_iter().take(drop_count) {
+			self.cached_spend.remove(&scope);
+		}
 	}
 
 	fn remove(&mut self, id: Uuid) {
@@ -579,7 +988,18 @@ impl Owner {
 	}
 
 	fn evict(&mut self) {
-		self.settled.retain(|settled| settled.at.elapsed() < SETTLED_WINDOW);
+		let now = Instant::now();
+		self.settled.retain(|_, entries| {
+			while entries.front().is_some_and(|entry| now.saturating_duration_since(entry.at) >= SETTLED_WINDOW) {
+				entries.pop_front();
+			}
+			if entries.capacity() > SHRINK_MIN_CAPACITY && entries.len().saturating_mul(4) < entries.capacity() {
+				entries.shrink_to_fit();
+			}
+			!entries.is_empty()
+		});
+		self.cached_spend
+			.retain(|_, entry| now.saturating_duration_since(entry.loaded_at) < CACHED_SPEND_IDLE_EVICT);
 		let expired: Vec<Uuid> = self
 			.records
 			.iter()
@@ -589,5 +1009,15 @@ impl Owner {
 		for id in expired {
 			self.remove(id);
 		}
+		shrink_sparse_map(&mut self.settled);
+		shrink_sparse_map(&mut self.cached_spend);
+		shrink_sparse_map(&mut self.reserved);
+		shrink_sparse_map(&mut self.records);
+	}
+}
+
+fn shrink_sparse_map<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>) {
+	if map.capacity() > SHRINK_MIN_CAPACITY && map.len().saturating_mul(4) < map.capacity() {
+		map.shrink_to_fit();
 	}
 }

@@ -863,6 +863,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS budget_assignments_user_budget_unique
 CREATE UNIQUE INDEX IF NOT EXISTS budget_assignments_api_key_unique
     ON budget_assignments (api_key_id)
     WHERE api_key_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_budget_assignments_budget_api_key
+    ON budget_assignments (budget_id, api_key_id)
+    WHERE api_key_id IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION delete_api_key_budget() RETURNS trigger AS $$
 BEGIN
@@ -987,11 +990,153 @@ CREATE TABLE IF NOT EXISTS usage_events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_usage_events_user_created ON usage_events(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_usage_events_user_created ON usage_events(user_id, created_at) INCLUDE (cost_total);
 CREATE INDEX IF NOT EXISTS idx_usage_events_guard_event ON usage_events(guard_event_id) WHERE guard_event_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_usage_events_model_created ON usage_events(model_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_usage_events_team_created ON usage_events(team_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_usage_events_api_key_created ON usage_events(api_key_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_usage_events_team_created ON usage_events(team_id, created_at) INCLUDE (cost_total);
+CREATE INDEX IF NOT EXISTS idx_usage_events_api_key_created ON usage_events(api_key_id, created_at) INCLUDE (cost_total);
+
+CREATE TABLE IF NOT EXISTS usage_spend_buckets (
+    scope_kind SMALLINT NOT NULL CHECK (scope_kind IN (1, 2, 3)),
+    scope_id UUID NOT NULL,
+    bucket_start TIMESTAMPTZ NOT NULL,
+    cost_total NUMERIC(18,6) NOT NULL DEFAULT 0,
+    PRIMARY KEY (scope_kind, scope_id, bucket_start)
+);
+
+CREATE OR REPLACE FUNCTION usage_events_spend_insert() RETURNS trigger AS $$
+BEGIN
+    INSERT INTO usage_spend_buckets (scope_kind, scope_id, bucket_start, cost_total)
+    SELECT scope_kind, scope_id, bucket_start, SUM(cost_total)
+    FROM (
+        SELECT 1::smallint AS scope_kind, user_id AS scope_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS bucket_start,
+               cost_total
+        FROM inserted WHERE user_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 2::smallint, team_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               cost_total
+        FROM inserted WHERE team_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 3::smallint, api_key_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               cost_total
+        FROM inserted WHERE api_key_id IS NOT NULL AND cost_total <> 0
+    ) s
+    GROUP BY scope_kind, scope_id, bucket_start
+    ORDER BY scope_kind, scope_id, bucket_start
+    ON CONFLICT (scope_kind, scope_id, bucket_start)
+    DO UPDATE SET cost_total = usage_spend_buckets.cost_total + EXCLUDED.cost_total;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION usage_events_spend_delete() RETURNS trigger AS $$
+BEGIN
+    INSERT INTO usage_spend_buckets (scope_kind, scope_id, bucket_start, cost_total)
+    SELECT scope_kind, scope_id, bucket_start, -SUM(cost_total)
+    FROM (
+        SELECT 1::smallint AS scope_kind, user_id AS scope_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS bucket_start,
+               cost_total
+        FROM deleted WHERE user_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 2::smallint, team_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               cost_total
+        FROM deleted WHERE team_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 3::smallint, api_key_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               cost_total
+        FROM deleted WHERE api_key_id IS NOT NULL AND cost_total <> 0
+    ) s
+    GROUP BY scope_kind, scope_id, bucket_start
+    ORDER BY scope_kind, scope_id, bucket_start
+    ON CONFLICT (scope_kind, scope_id, bucket_start)
+    DO UPDATE SET cost_total = usage_spend_buckets.cost_total + EXCLUDED.cost_total;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION usage_events_spend_update() RETURNS trigger AS $$
+BEGIN
+    INSERT INTO usage_spend_buckets (scope_kind, scope_id, bucket_start, cost_total)
+    SELECT scope_kind, scope_id, bucket_start, SUM(delta)
+    FROM (
+        SELECT 1::smallint AS scope_kind, user_id AS scope_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS bucket_start,
+               -cost_total AS delta
+        FROM old_rows WHERE user_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 2::smallint, team_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               -cost_total
+        FROM old_rows WHERE team_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 3::smallint, api_key_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               -cost_total
+        FROM old_rows WHERE api_key_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 1::smallint, user_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               cost_total
+        FROM new_rows WHERE user_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 2::smallint, team_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               cost_total
+        FROM new_rows WHERE team_id IS NOT NULL AND cost_total <> 0
+        UNION ALL
+        SELECT 3::smallint, api_key_id,
+               date_trunc('hour', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+               cost_total
+        FROM new_rows WHERE api_key_id IS NOT NULL AND cost_total <> 0
+    ) s
+    GROUP BY scope_kind, scope_id, bucket_start
+    HAVING SUM(delta) <> 0
+    ORDER BY scope_kind, scope_id, bucket_start
+    ON CONFLICT (scope_kind, scope_id, bucket_start)
+    DO UPDATE SET cost_total = usage_spend_buckets.cost_total + EXCLUDED.cost_total;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION usage_events_spend_truncate() RETURNS trigger AS $$
+BEGIN
+    TRUNCATE usage_spend_buckets;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS usage_events_after_insert_spend ON usage_events;
+CREATE TRIGGER usage_events_after_insert_spend
+    AFTER INSERT ON usage_events
+    REFERENCING NEW TABLE AS inserted
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION usage_events_spend_insert();
+
+DROP TRIGGER IF EXISTS usage_events_after_delete_spend ON usage_events;
+CREATE TRIGGER usage_events_after_delete_spend
+    AFTER DELETE ON usage_events
+    REFERENCING OLD TABLE AS deleted
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION usage_events_spend_delete();
+
+DROP TRIGGER IF EXISTS usage_events_after_update_spend ON usage_events;
+CREATE TRIGGER usage_events_after_update_spend
+    AFTER UPDATE ON usage_events
+    REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION usage_events_spend_update();
+
+DROP TRIGGER IF EXISTS usage_events_after_truncate_spend ON usage_events;
+CREATE TRIGGER usage_events_after_truncate_spend
+    AFTER TRUNCATE ON usage_events
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION usage_events_spend_truncate();
 
 CREATE TABLE IF NOT EXISTS gateway_request_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

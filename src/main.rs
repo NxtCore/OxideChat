@@ -126,6 +126,11 @@ async fn serve() {
 	);
 
 	let listener = tokio::net::TcpListener::bind(&address).await.expect("Failed to bind to address");
+	let listener = axum::serve::ListenerExt::tap_io(listener, |stream: &mut tokio::net::TcpStream| {
+		if let Err(error) = stream.set_nodelay(true) {
+			tracing::debug!(%error, "failed to set TCP_NODELAY");
+		}
+	});
 
 	println!("[SERVER] Listening on http://{}", address);
 

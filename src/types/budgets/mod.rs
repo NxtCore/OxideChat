@@ -39,4 +39,11 @@ pub struct EffectiveBudget {
 	pub assigned_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+/// Effective budget definition paired with its latest applicable reset timestamp, cached per subject.
+pub struct CachedBudgetDef {
+	pub effective: EffectiveBudget,
+	pub latest_reset_at: Option<DateTime<Utc>>,
+}
+
 impl BaseType for Budget {}

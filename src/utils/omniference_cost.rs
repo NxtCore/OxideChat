@@ -3,7 +3,7 @@ use crate::types::models::Model;
 use crate::types::{
 	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PROVIDER_ID_METADATA_KEY,
 	PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord,
-	RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
+	RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, StoredUsage, UsageEvent, UsageEventRecord,
 };
 use chrono::{DateTime, Utc};
 use omniference::catalog::UsageBreakdown;
@@ -18,10 +18,10 @@ use std::sync::{
 use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
-/// Queued records taken at once; up to `QUEUE_WRITERS` of them are written at the same time, leaving the
-/// rest of the pool's 10 connections to requests.
-const QUEUE_BATCH: usize = 64;
+/// Queued records taken at once; up to `QUEUE_WRITERS` fallback rows are written concurrently.
+const QUEUE_BATCH: usize = 128;
 const QUEUE_WRITERS: usize = 4;
+const BATCH_LINGER: std::time::Duration = std::time::Duration::from_millis(5);
 
 struct PreparedBatchRow {
 	idx: usize,
@@ -101,13 +101,10 @@ impl OxideCostSink {
 	}
 
 	async fn persist_batch(&self, records: &[(Box<CostRecord>, DateTime<Utc>)]) {
-		if records.len() <= 1 {
-			for (record, finished_at) in records {
-				self.persist_with_retry(record, *finished_at).await;
-			}
+		if records.is_empty() {
 			return;
 		}
-		let (prepared, mut fallback) = self.prepare_batch(records);
+		let (prepared, mut fallback) = Self::prepare_batch(records);
 		if !prepared.is_empty() && !self.flush_prepared_batch(records, &prepared).await {
 			fallback.extend(prepared.iter().map(|row| row.idx));
 		}
@@ -120,7 +117,7 @@ impl OxideCostSink {
 		}
 	}
 
-	fn prepare_batch(&self, records: &[(Box<CostRecord>, DateTime<Utc>)]) -> (Vec<PreparedBatchRow>, Vec<usize>) {
+	fn prepare_batch(records: &[(Box<CostRecord>, DateTime<Utc>)]) -> (Vec<PreparedBatchRow>, Vec<usize>) {
 		let mut prepared = Vec::with_capacity(records.len());
 		let mut fallback = Vec::new();
 		let mut seen_request_ids = std::collections::HashSet::with_capacity(records.len());
@@ -146,9 +143,6 @@ impl OxideCostSink {
 			}
 			let budget_id = metadata_uuid(record, BUDGET_RESERVATION_METADATA_KEY);
 			let cost_total = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
-			if let Some(id) = budget_id {
-				self.state.budget_ledger.reconcile(id, cost_total);
-			}
 			prepared.push(PreparedBatchRow {
 				idx,
 				user_id,
@@ -171,24 +165,38 @@ impl OxideCostSink {
 			.iter()
 			.map(|row| build_batch_usage_row(&records[row.idx].0, row))
 			.collect();
-		if let Err(error) = UsageEvent::record_batch(&self.state.db, &usage_rows).await {
-			tracing::warn!(%error, count = usage_rows.len(), "batch usage insert failed; falling back to single-row retries");
-			return false;
-		}
 		let log_rows: Vec<RequestLogRecord<'_>> = prepared
 			.iter()
 			.filter_map(|row| build_batch_log_row(&records[row.idx].0, row))
 			.collect();
-		if let Err(error) = RequestLog::record_batch(&self.state.db, &log_rows).await {
-			tracing::warn!(%error, count = log_rows.len(), "batch request log insert failed; retrying rows one by one");
-			for row in log_rows {
-				if let Err(error) = RequestLog::record(&self.state.db, row).await {
-					tracing::warn!(%error, "failed to record a gateway request log");
-				}
-			}
+		let Ok(mut tx) = self.state.db.begin().await else {
+			return false;
+		};
+		if let Err(error) = UsageEvent::record_batch_fast_in(&mut *tx, &usage_rows).await {
+			tracing::warn!(%error, count = usage_rows.len(), "batch usage insert failed; falling back to single-row retries");
+			return false;
 		}
-		for id in prepared.iter().filter_map(|row| row.budget_id) {
-			self.state.budget_ledger.settle(id);
+		if !log_rows.is_empty()
+			&& let Err(error) = RequestLog::record_batch_in(&mut *tx, &log_rows).await
+		{
+			tracing::warn!(%error, count = log_rows.len(), "batch request log insert failed; falling back to single-row retries");
+			return false;
+		}
+		let stored = match UsageEvent::stored_in(&mut *tx, None).await {
+			Ok(stored) => stored,
+			Err(error) => {
+				tracing::warn!(%error, count = usage_rows.len(), "batch transaction ID query failed; falling back to single-row retries");
+				return false;
+			}
+		};
+		if let Err(error) = tx.commit().await {
+			tracing::warn!(%error, count = usage_rows.len(), "batch commit failed; falling back to single-row retries");
+			return false;
+		}
+		for row in prepared {
+			if let Some(id) = row.budget_id {
+				self.state.budget_ledger.settle(id, Some(StoredUsage { team_id: row.team_id, ..stored }));
+			}
 		}
 		true
 	}
@@ -214,28 +222,28 @@ impl OxideCostSink {
 
 	async fn persist(&self, record: &CostRecord, finished_at: DateTime<Utc>) -> Result<(), sqlx::Error> {
 		let budget_id = metadata_uuid(record, BUDGET_RESERVATION_METADATA_KEY);
-		self.store(record, budget_id, finished_at).await?;
+		let stored = self.store(record, budget_id, finished_at).await?;
 		if let Some(id) = budget_id {
-			self.state.budget_ledger.settle(id);
+			self.state.budget_ledger.settle(id, stored);
 		}
 		Ok(())
 	}
 
-	async fn store(&self, record: &CostRecord, budget_id: Option<Uuid>, finished_at: DateTime<Utc>) -> Result<(), sqlx::Error> {
+	async fn store(&self, record: &CostRecord, budget_id: Option<Uuid>, finished_at: DateTime<Utc>) -> Result<Option<StoredUsage>, sqlx::Error> {
 		let user_id = metadata_uuid(record, "oxide_user_id");
 		let api_key_id = metadata_uuid(record, "oxide_api_key_id");
 		let metadata_team_id = metadata_uuid(record, "oxide_team_id");
 		if user_id.is_none() && (metadata_team_id.is_none() || api_key_id.is_none()) {
-			return Ok(());
+			return Ok(None);
 		}
 		let Some(model_id) = metadata_uuid(record, "oxide_model_id") else {
-			return Ok(());
+			return Ok(None);
 		};
 		let (provider_id, fallback_model_id) = match metadata_uuid(record, PROVIDER_ID_METADATA_KEY) {
 			Some(provider_id) => (provider_id, record.model.as_str()),
 			None => {
 				let Some(model) = Model::find_by_id(&self.state.db, &model_id).await? else {
-					return Ok(());
+					return Ok(None);
 				};
 				(model.provider_id, record.model.as_str())
 			}
@@ -267,11 +275,11 @@ impl OxideCostSink {
 		if let Some(id) = budget_id {
 			self.state.budget_ledger.reconcile(id, cost_total);
 		}
-		UsageEvent::record(&self.state.db, usage).await?;
+		let stored = UsageEvent::record_in_transaction(&self.state.db, usage).await?;
 		if let Err(error) = self.log_request(record, &usage, (model_id, fallback_model_id), finished_at).await {
 			tracing::warn!(%error, "failed to record a gateway request log");
 		}
-		Ok(())
+		Ok(Some(stored))
 	}
 
 	/// Stores the request log of a gateway request, after its usage, so a failure here never stores the usage again.
@@ -347,16 +355,23 @@ impl OxideCostQueue {
 		let sink = OxideCostSink::new(state);
 		tokio::spawn(async move {
 			let mut messages = Vec::with_capacity(QUEUE_BATCH);
+			let mut records = Vec::with_capacity(QUEUE_BATCH);
 			while receiver.recv_many(&mut messages, QUEUE_BATCH).await > 0 {
 				let mut shutdown = None;
-				let mut records = Vec::with_capacity(messages.len());
-				for message in messages.drain(..) {
-					match message {
-						CostQueueMessage::Record(record, finished_at) => records.push((record, finished_at)),
-						CostQueueMessage::Shutdown(completion) => shutdown = Some(completion),
+				records.clear();
+				drain_messages(&mut messages, &mut records, &mut shutdown);
+				if shutdown.is_none() && records.len() < QUEUE_BATCH {
+					let deadline = tokio::time::Instant::now() + BATCH_LINGER;
+					while shutdown.is_none() && records.len() < QUEUE_BATCH {
+						let remaining = QUEUE_BATCH - records.len();
+						match tokio::time::timeout_at(deadline, receiver.recv_many(&mut messages, remaining)).await {
+							Ok(0) | Err(_) => break,
+							Ok(_) => drain_messages(&mut messages, &mut records, &mut shutdown),
+						}
 					}
 				}
 				sink.persist_batch(&records).await;
+				records.clear();
 				if let Some(completion) = shutdown {
 					let _ = completion.send(());
 					break;
@@ -398,10 +413,12 @@ impl OxideCostQueue {
 	}
 
 	fn queue_record(&self, record: CostRecord) {
-		let provider = record.provider.clone();
-		let model = record.model.clone();
-		if self.sender.send(CostQueueMessage::Record(Box::new(record), Utc::now())).is_err() {
-			tracing::error!(provider, model, "asynchronous cost sink stopped before cost could be recorded");
+		if let Some(id) = metadata_uuid(&record, BUDGET_RESERVATION_METADATA_KEY) {
+			let actual = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
+			self.ledger.reconcile(id, actual);
+		}
+		if let Err(mpsc::error::SendError(CostQueueMessage::Record(record, _))) = self.sender.send(CostQueueMessage::Record(Box::new(record), Utc::now())) {
+			tracing::error!(provider = record.provider, model = record.model, "asynchronous cost sink stopped before cost could be recorded");
 		}
 	}
 }
@@ -444,6 +461,19 @@ impl CostSink for OxideCostQueue {
 enum CostQueueMessage {
 	Record(Box<CostRecord>, DateTime<Utc>),
 	Shutdown(oneshot::Sender<()>),
+}
+
+fn drain_messages(
+	messages: &mut Vec<CostQueueMessage>,
+	records: &mut Vec<(Box<CostRecord>, DateTime<Utc>)>,
+	shutdown: &mut Option<oneshot::Sender<()>>,
+) {
+	for message in messages.drain(..) {
+		match message {
+			CostQueueMessage::Record(record, finished_at) => records.push((record, finished_at)),
+			CostQueueMessage::Shutdown(completion) => *shutdown = Some(completion),
+		}
+	}
 }
 
 fn metadata_uuid(record: &CostRecord, key: &str) -> Option<Uuid> {

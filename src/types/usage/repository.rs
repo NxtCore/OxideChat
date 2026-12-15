@@ -1,4 +1,5 @@
 use super::{AnalyticsDayModelRow, AnalyticsRow, ApiKeyAnalyticsRow, UsageEvent, UsageEventRecord, UsageFilter};
+use crate::types::StoredUsage;
 use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
 use sqlx::{PgPool, Postgres};
@@ -33,15 +34,66 @@ impl UsageEvent {
 		Ok(result)
 	}
 
+	#[cfg(test)]
 	pub async fn record(pool: &PgPool, params: UsageEventRecord<'_>) -> Result<Self, sqlx::Error> {
 		Self::insert(pool, params).await
+	}
+
+	/// Inserts one usage event in a transaction of its own and returns how its row was stored.
+	///
+	/// # Errors
+	/// Returns a database error when the insert or commit fails.
+	pub async fn record_in_transaction(pool: &PgPool, params: UsageEventRecord<'_>) -> Result<StoredUsage, sqlx::Error> {
+		let team_id = params.team_id;
+		let mut tx = pool.begin().await?;
+		Self::insert(&mut *tx, params).await?;
+		let stored = Self::stored_in(&mut *tx, team_id).await?;
+		tx.commit().await?;
+		Ok(stored)
+	}
+
+	/// The transaction `executor` runs in and the `created_at` its usage rows get, which budget spend reads are compared against.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn stored_in<'e, E>(executor: E, team_id: Option<Uuid>) -> Result<StoredUsage, sqlx::Error>
+	where
+		E: sqlx::Executor<'e, Database = Postgres>,
+	{
+		let (xid, created_at): (i64, DateTime<Utc>) = sqlx::query_as("SELECT pg_current_xact_id()::text::bigint, NOW()").fetch_one(executor).await?;
+		Ok(StoredUsage {
+			xid: u64::try_from(xid).unwrap_or(u64::MAX),
+			created_at,
+			team_id,
+		})
 	}
 
 	/// Inserts a batch of usage events in a single roundtrip using PostgreSQL `UNNEST`.
 	///
 	/// # Errors
 	/// Returns a database error when the batch insert fails.
+	#[cfg(test)]
 	pub async fn record_batch(pool: &PgPool, records: &[UsageEventRecord<'_>]) -> Result<(), sqlx::Error> {
+		Self::record_batch_with_sql(pool, records, true).await
+	}
+
+	/// Inserts a batch of usage events inside an existing transaction without per-row existence subqueries.
+	///
+	/// Callers fall back to single-row safe inserts if a concurrent entity deletion triggers a foreign-key error.
+	///
+	/// # Errors
+	/// Returns a database error when the batch insert fails (including foreign-key violations).
+	pub async fn record_batch_fast_in<'e, E>(executor: E, records: &[UsageEventRecord<'_>]) -> Result<(), sqlx::Error>
+	where
+		E: sqlx::Executor<'e, Database = Postgres>,
+	{
+		Self::record_batch_with_sql(executor, records, false).await
+	}
+
+	async fn record_batch_with_sql<'e, E>(executor: E, records: &[UsageEventRecord<'_>], check_exists: bool) -> Result<(), sqlx::Error>
+	where
+		E: sqlx::Executor<'e, Database = Postgres>,
+	{
 		if records.is_empty() {
 			return Ok(());
 		}
@@ -72,7 +124,7 @@ impl UsageEvent {
 			preset_ids.push(record.preset_id);
 			guard_event_ids.push(record.guard_event_id);
 		}
-		sqlx::query(
+		let sql = if check_exists {
 			r#"
 			INSERT INTO usage_events (
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
@@ -94,22 +146,41 @@ impl UsageEvent {
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
 				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
 			)
-			"#,
-		)
-		.bind(&user_ids)
-		.bind(&team_ids)
-		.bind(&api_key_ids)
-		.bind(&model_ids)
-		.bind(&provider_ids)
-		.bind(&request_types)
-		.bind(&input_tokens)
-		.bind(&output_tokens)
-		.bind(&reasoning_tokens)
-		.bind(&cost_totals)
-		.bind(&preset_ids)
-		.bind(&guard_event_ids)
-		.execute(pool)
-		.await?;
+			"#
+		} else {
+			r#"
+			INSERT INTO usage_events (
+				user_id, team_id, api_key_id, model_id, provider_id, request_type,
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+			)
+			SELECT
+				r.user_id, r.team_id, r.api_key_id, r.model_id, r.provider_id,
+				r.request_type, r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total,
+				r.preset_id, r.guard_event_id
+			FROM UNNEST(
+				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::text[],
+				$7::int4[], $8::int4[], $9::int4[], $10::numeric[], $11::uuid[], $12::uuid[]
+			) AS r(
+				user_id, team_id, api_key_id, model_id, provider_id, request_type,
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+			)
+			"#
+		};
+		sqlx::query(sql)
+			.bind(&user_ids)
+			.bind(&team_ids)
+			.bind(&api_key_ids)
+			.bind(&model_ids)
+			.bind(&provider_ids)
+			.bind(&request_types)
+			.bind(&input_tokens)
+			.bind(&output_tokens)
+			.bind(&reasoning_tokens)
+			.bind(&cost_totals)
+			.bind(&preset_ids)
+			.bind(&guard_event_ids)
+			.execute(executor)
+			.await?;
 		Ok(())
 	}
 

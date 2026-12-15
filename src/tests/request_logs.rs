@@ -1167,6 +1167,7 @@ mod unlogged_failures {
 			provider_id,
 			provider_kind: crate::types::providers::ProviderKind::Openai,
 			override_pricing: None,
+			cached_pricing: None,
 			engine_model_id: "model".to_string(),
 			public_model_id: "provider/model".to_string(),
 			provider_name: "Provider".to_string(),
