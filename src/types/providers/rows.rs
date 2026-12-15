@@ -5,4 +5,6 @@ pub(crate) struct ProviderCredentials {
 	pub api_key: Option<String>,
 	pub extra_headers: Option<serde_json::Value>,
 	pub google_auth: bool,
+	pub aws_region: Option<String>,
+	pub aws_credentials: Option<String>,
 }

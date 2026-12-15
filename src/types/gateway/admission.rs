@@ -347,6 +347,7 @@ fn provider_kind_str(kind: &crate::types::providers::ProviderKind) -> &'static s
 		ProviderKind::Custom => "CUSTOM",
 		ProviderKind::Cortecs => "CORTECS",
 		ProviderKind::Mistral => "MISTRAL",
+		ProviderKind::Bedrock => "BEDROCK",
 	}
 }
 

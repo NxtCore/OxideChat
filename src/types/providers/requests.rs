@@ -8,6 +8,34 @@ pub struct UpdateProviderBillingRequest {
 	pub credential: Option<String>,
 }
 
+/// AWS credentials a Bedrock provider signs its requests with (`SigV4`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct AwsRequest {
+	pub region: String,
+	pub access_key_id: String,
+	pub secret_access_key: String,
+}
+
+impl AwsRequest {
+	/// Whether the region is a plain lowercase segment (`eu-central-1`) and both keys are non-empty without whitespace or control characters.
+	#[must_use]
+	pub fn is_valid(&self) -> bool {
+		let key = |value: &str| !value.is_empty() && value.len() <= 512 && !value.contains(|c: char| c.is_whitespace() || c.is_control());
+		(1..=32).contains(&self.region.len())
+			&& self.region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+			&& key(&self.access_key_id)
+			&& key(&self.secret_access_key)
+	}
+
+	/// The keys as the encrypted JSON that `providers.aws_credentials` stores.
+	///
+	/// # Errors
+	/// Returns an encryption error when the keys cannot be encrypted.
+	pub fn encrypted_keys(&self) -> Result<String, crate::utils::encryption::EncryptionError> {
+		crate::utils::encryption::encrypt_api_key(&serde_json::json!({"access_key_id": self.access_key_id, "secret_access_key": self.secret_access_key}).to_string())
+	}
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateProviderRequest {
 	pub kind: ProviderKind,
@@ -36,6 +64,9 @@ pub struct CreateProviderRequest {
 	/// Authenticate with the server's Google Application Default Credentials instead of an API key.
 	#[serde(default)]
 	pub google_auth: bool,
+	/// Amazon Bedrock only: sign requests with these AWS credentials (`SigV4`) instead of an API key.
+	#[serde(default)]
+	pub aws: Option<AwsRequest>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +88,9 @@ pub struct UpdateProviderRequest {
 	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
 	pub models: Option<Option<Vec<FixedModel>>>,
 	pub google_auth: Option<bool>,
+	/// `null` removes the stored AWS credentials, absent keeps them.
+	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
+	pub aws: Option<Option<AwsRequest>>,
 }
 
 /// The unit a provider reports its request cost in.
@@ -164,6 +198,8 @@ pub struct TestProviderRequest {
 	pub models: Option<Vec<FixedModel>>,
 	#[serde(default)]
 	pub google_auth: bool,
+	#[serde(default)]
+	pub aws: Option<AwsRequest>,
 }
 
 fn default_true() -> bool {

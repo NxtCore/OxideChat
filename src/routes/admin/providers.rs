@@ -7,8 +7,8 @@ use crate::types::consts::{ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW};
 use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
 use crate::types::models::Model;
 use crate::types::providers::{
-	CreateProviderRequest, Protocol, Provider, ProviderPatch, ProviderResponse, ProviderSyncError, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
-	google_auth_allowed, valid_paths, valid_settings,
+	AwsRequest, CreateProviderRequest, Protocol, Provider, ProviderPatch, ProviderResponse, ProviderSyncError, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
+	google_auth_allowed, valid_aws, valid_paths, valid_settings,
 };
 
 use crate::utils::encryption::encrypt_api_key;
@@ -20,7 +20,7 @@ use axum::{
 	http::StatusCode,
 	response::{IntoResponse, Response},
 };
-use omniference::types::{ProviderConfig, ProviderEndpoint};
+use omniference::types::{AwsCredentials, ProviderConfig, ProviderEndpoint};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -60,6 +60,7 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
 		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
 		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&base_url, &req.extra_headers)))
+		|| !valid_aws(&req.kind, req.google_auth, req.aws.as_ref())
 	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}
@@ -89,6 +90,13 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
+	if req.aws.as_ref().and_then(Option::as_ref).is_some_and(|aws| !aws.is_valid()) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
+	let aws_keys = req.aws.as_ref().and_then(Option::as_ref).map(AwsRequest::encrypted_keys).transpose().map_err(|error| {
+		tracing::error!("Failed to encrypt provider credential: {error}");
+		ErrorCode::InternalError
+	})?;
 	let base_url = req.base_url.as_deref().map(|url| url.trim_end_matches('/'));
 	let api_key = Provider::checked_api_key(&req)?;
 	let protocols = req.protocols.clone().map(Protocol::normalized);
@@ -105,6 +113,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		vendor: req.vendor.as_ref().map(Option::as_deref),
 		models: req.models.as_ref().map(Option::as_deref),
 		google_auth: req.google_auth,
+		aws: req.aws.as_ref().map(|aws| aws.as_ref().zip(aws_keys.as_deref()).map(|(aws, keys)| (aws.region.as_str(), keys))),
 	};
 	let mut provider = Provider::patch_system(&state.db, &id, &patch).await?.ok_or(ErrorCode::NotFound)?;
 	if let Some(reported_cost) = &req.reported_cost {
@@ -166,6 +175,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
 		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
 		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&req.base_url, &req.extra_headers)))
+		|| !valid_aws(&req.kind, req.google_auth, req.aws.as_ref())
 	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}
@@ -175,7 +185,13 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 		ErrorCode::InternalError
 	})?;
 
-	let options = match endpoint_options(req.models.as_deref(), req.google_auth) {
+	let aws = req.aws.as_ref().map(|aws| AwsCredentials {
+		region: aws.region.clone(),
+		access_key_id: aws.access_key_id.clone(),
+		secret_access_key: aws.secret_access_key.clone(),
+		session_token: None,
+	});
+	let options = match endpoint_options(req.models.as_deref(), req.google_auth, aws) {
 		Ok(options) => options,
 		Err(error) => {
 			let result = TestProviderResponse {

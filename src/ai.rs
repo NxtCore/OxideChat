@@ -11,7 +11,7 @@ use omniference::{
 	EndpointOptions, OmniferenceEngine,
 	catalog::Catalog,
 	google_auth::GoogleAuth,
-	types::{ProviderConfig, ProviderEndpoint},
+	types::{AwsCredentials, ProviderConfig, ProviderEndpoint},
 };
 use sqlx::PgPool;
 use std::{collections::BTreeMap, sync::Arc};
@@ -41,13 +41,14 @@ fn google_auth() -> Result<GoogleAuth, ProviderConfigError> {
 	Ok(GOOGLE_AUTH.get_or_init(|| auth).clone())
 }
 
-/// The endpoint options of a provider: its fixed model list and, when `google_auth` is set, the server's Google credentials.
+/// The endpoint options of a provider: its fixed model list, the server's Google credentials when `google_auth` is set and its AWS credentials.
 ///
 /// # Errors
 /// Returns `ProviderConfigError::GoogleAuth` when the Google credentials cannot be loaded.
-pub fn endpoint_options(models: Option<&[FixedModel]>, google_auth: bool) -> Result<EndpointOptions, ProviderConfigError> {
+pub fn endpoint_options(models: Option<&[FixedModel]>, google_auth: bool, aws: Option<AwsCredentials>) -> Result<EndpointOptions, ProviderConfigError> {
 	let mut options = EndpointOptions::default();
 	options.models = models.map(|models| models.iter().map(FixedModel::to_omni).collect());
+	options.aws = aws;
 	if google_auth {
 		options.google_auth = Some(self::google_auth()?);
 	}
@@ -241,7 +242,7 @@ pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, Provide
 			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: provider.paths.0.clone(),
 			chat_protocol: provider.chat_protocol.map(crate::types::providers::Protocol::to_omni),
-			options: endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth)?,
+			options: endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth, provider.aws()?)?,
 		},
 		enabled: provider.is_enabled,
 		catalog_provider_slug: provider.vendor_slug(),
