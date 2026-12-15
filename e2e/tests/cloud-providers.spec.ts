@@ -53,6 +53,42 @@ test.describe('cloud providers', () => {
 		}
 	});
 
+	test('the Bedrock Runtime template signs in with AWS access keys', async ({page, t}) => {
+		await startProvider(page, 'bedrock');
+		await page.locator('#provider-name').fill(uniqueName('Bedrock'));
+		await page.getByTestId('provider-cloud-region').fill('eu-central-1');
+		await expect(page.locator('#base-url')).toHaveValue('https://bedrock-runtime.eu-central-1.amazonaws.com');
+		await expect(page.getByTestId('provider-kind')).toContainText(t('settings.providers.kind_BEDROCK'));
+		await expect(page.locator('#api-key')).toBeVisible();
+
+		await page.getByTestId('provider-aws-auth').click();
+		await expect(page.locator('#api-key')).toHaveCount(0);
+		await expect(page.getByTestId('provider-aws-region')).toHaveValue('eu-central-1');
+		await page.getByTestId('provider-aws-key-id').fill('AKIAE2ETEST');
+		await page.getByTestId('provider-aws-secret').fill('e2e-secret');
+
+		const bodies: any[] = [];
+		await page.route('**/api/v1/admin/providers**', async route => {
+			const request = route.request();
+			if (request.method() !== 'POST') return route.continue();
+			bodies.push({url: request.url(), body: request.postDataJSON()});
+			if (request.url().endsWith('/providers/test')) return route.fulfill({json: {success: true, models_found: 0, message: '', endpoint_checked: false}});
+			return route.fulfill({status: 400, json: {code: 'invalid_request', message: 'stopped by e2e'}});
+		});
+		await continueTo(page, 'review');
+		await page.getByTestId('provider-test').click();
+		await expect.poll(() => bodies.length).toBe(1);
+		await page.getByTestId('provider-save').click();
+		await expect.poll(() => bodies.length).toBe(2);
+
+		const aws = {region: 'eu-central-1', access_key_id: 'AKIAE2ETEST', secret_access_key: 'e2e-secret'};
+		for (const {body} of bodies) {
+			expect(body).toMatchObject({kind: 'BEDROCK', base_url: 'https://bedrock-runtime.eu-central-1.amazonaws.com', aws});
+			expect(body.api_key).toBeUndefined();
+		}
+		expect(bodies[1].body.models).toBeNull();
+	});
+
 	test('a fixed model list replaces discovery and sends the upstream ID behind its name', async ({page, t, api, seed}) => {
 		const name = uniqueName('Fixed');
 		await startProvider(page, 'custom');

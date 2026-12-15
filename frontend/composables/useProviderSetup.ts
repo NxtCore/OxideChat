@@ -12,7 +12,7 @@ import {hostedTemplateOf, type HostedTemplate} from '~/utils/providerTemplates';
 
 export type ReportedUnitOption = 'off' | ProviderReportedCost['unit'];
 export const REPORTED_COST_UNITS: ReportedUnitOption[] = ['off', 'usd', 'currency', 'credits'];
-export const CUSTOM_KINDS: ProviderKind[] = ['OPENAI_COMPAT', 'OPENAI', 'ANTHROPIC', 'GOOGLE'];
+export const CUSTOM_KINDS: ProviderKind[] = ['OPENAI_COMPAT', 'OPENAI', 'ANTHROPIC', 'GOOGLE', 'BEDROCK'];
 export const ROUTE_GROUPS = [
 	{label: 'settings.providers.setup.group_media', protocols: MEDIA_PROTOCOLS},
 	{label: 'settings.providers.protocols_group_decisions', protocols: DECISION_PROTOCOLS},
@@ -40,6 +40,10 @@ export function useProviderSetup() {
 		kind: '' as ProviderKind | '',
 		vendor: '',
 		googleAuth: false,
+		awsAuth: false,
+		awsRegion: '',
+		awsKeyId: '',
+		awsSecret: '',
 		fixedModels: false,
 		models: [] as FixedModel[],
 	});
@@ -54,12 +58,19 @@ export function useProviderSetup() {
 	watch(cloudValues, () => applyCloud(false));
 	let tested = 0;
 	watch(
-		() => [form.kind, form.baseUrl, form.apiKey, form.googleAuth, form.protocols, form.chatProtocol, form.paths, form.vendor, form.fixedModels, form.models],
+		() => [form.kind, form.baseUrl, form.apiKey, form.googleAuth, form.awsAuth, form.awsRegion, form.awsKeyId, form.awsSecret, form.protocols, form.chatProtocol, form.paths, form.vendor, form.fixedModels, form.models],
 		() => {
 			tested += 1;
 			testResult.value = null;
 		},
 		{deep: true},
+	);
+	watch(
+		() => form.kind,
+		value => {
+			if (value === 'BEDROCK') form.googleAuth = false;
+			else form.awsAuth = false;
+		},
 	);
 	watch(
 		() => form.fixedModels,
@@ -77,6 +88,7 @@ export function useProviderSetup() {
 		form.chatProtocol = setup.chatProtocol;
 		form.vendor = setup.vendor;
 		form.protocols = [];
+		if (setup.awsRegion) form.awsRegion = setup.awsRegion;
 		if (!start) return;
 		form.googleAuth = setup.googleAuth;
 		form.fixedModels = setup.fixedModels;
@@ -91,7 +103,7 @@ export function useProviderSetup() {
 	}
 
 	function reset(kind: ProviderKind | '') {
-		Object.assign(form, {name: '', apiKey: '', baseUrl: '', isEnabled: true, protocols: [], chatProtocol: null, paths: {}, kind, vendor: '', googleAuth: false, fixedModels: false, models: []});
+		Object.assign(form, {name: '', apiKey: '', baseUrl: '', isEnabled: true, protocols: [], chatProtocol: null, paths: {}, kind, vendor: '', googleAuth: false, awsAuth: false, awsRegion: '', awsKeyId: '', awsSecret: '', fixedModels: false, models: []});
 		applyReportedCost(null);
 		existing.value = null;
 		testResult.value = null;
@@ -131,6 +143,8 @@ export function useProviderSetup() {
 			paths: {...(provider.paths ?? {})},
 			vendor: provider.vendor ?? '',
 			googleAuth: provider.google_auth ?? false,
+			awsAuth: Boolean(provider.aws),
+			awsRegion: provider.aws?.region ?? '',
 			fixedModels: Boolean(provider.models),
 			models: (provider.models ?? []).map(model => ({...model, alias: model.alias ?? ''})),
 		});
@@ -224,7 +238,7 @@ export function useProviderSetup() {
 
 	function fixedModels(): FixedModel[] | null | undefined {
 		if (!form.fixedModels) return null;
-		const models = form.models.map(model => ({...model, id: model.id.trim(), alias: model.alias?.trim() || null}));
+		const models = form.models.map(model => ({...model, id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
 		const names = models.map(model => (model.alias ?? model.id).toLowerCase());
 		if (!models.length || models.some(model => !model.id) || new Set(models.map(model => model.id)).size !== models.length || new Set(names).size !== names.length) return undefined;
 		return models;
@@ -247,10 +261,19 @@ export function useProviderSetup() {
 		if (!form.name.trim() && !hosted.value) return 'settings.providers.setup.name_required';
 		if (reportedCost() === undefined) return 'settings.providers.reported_cost_invalid';
 		if (fixedModels() === undefined) return 'settings.providers.models_invalid';
+		if (form.awsAuth && awsBody() === undefined) return 'settings.providers.setup.aws_required';
 		return null;
 	}
 
-	const canTest = computed(() => Boolean(existing.value) || ((form.apiKey.length > 0 || form.googleAuth) && Boolean(baseUrl.value)));
+	/** The AWS credentials to send: undefined when incomplete, null when the stored ones stay. */
+	function awsBody(): {region: string; access_key_id: string; secret_access_key: string} | null | undefined {
+		const typed = form.awsKeyId.trim() || form.awsSecret;
+		if (!typed && existing.value?.aws?.region === form.awsRegion.trim()) return null;
+		if (!form.awsRegion.trim() || !form.awsKeyId.trim() || !form.awsSecret) return undefined;
+		return {region: form.awsRegion.trim(), access_key_id: form.awsKeyId.trim(), secret_access_key: form.awsSecret};
+	}
+
+	const canTest = computed(() => Boolean(existing.value) || ((form.apiKey.length > 0 || form.googleAuth || (form.awsAuth && Boolean(awsBody()))) && Boolean(baseUrl.value)));
 
 	async function test(): Promise<TestProviderResponse | null> {
 		const models = fixedModels();
@@ -263,9 +286,9 @@ export function useProviderSetup() {
 		try {
 			const saved = existing.value;
 			const result =
-				saved && !form.apiKey && form.googleAuth === saved.google_auth
+				saved && !form.apiKey && form.googleAuth === saved.google_auth && form.awsAuth === Boolean(saved.aws) && !awsBody()
 					? await testSavedProvider<TestProviderResponse>(saved.id)
-					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth ? {} : {api_key: form.apiKey}), ...settings(models)});
+					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth || form.awsAuth ? {} : {api_key: form.apiKey}), ...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}), ...settings(models)});
 			if (run !== tested) return null;
 			testResult.value = result;
 			if (result.success && !result.endpoint_checked) store.toast(store.getTranslation('settings.providers.test_fixed', {count: result.models_found}), {type: 'info'});
@@ -292,9 +315,15 @@ export function useProviderSetup() {
 			reported_cost: reportedCost(),
 			...settings(fixedModels() ?? null),
 		};
-		if (form.apiKey && !form.googleAuth) body.api_key = form.apiKey;
+		if (form.apiKey && !form.googleAuth && !form.awsAuth) body.api_key = form.apiKey;
+		if (form.awsAuth) {
+			const aws = awsBody();
+			if (aws) body.aws = aws;
+		} else if (existing.value?.aws) body.aws = null;
 		const saved = (await saveProvider(existing.value?.id, body)) as ProviderResponse;
 		form.apiKey = '';
+		form.awsKeyId = '';
+		form.awsSecret = '';
 		if (saved?.id) existing.value = saved;
 		return saved;
 	}

@@ -127,7 +127,7 @@ const visible = computed(() => {
 		.filter(provider => !query || [provider.name, provider.base_url, provider.kind, provider.vendor ?? ''].some(value => value.toLowerCase().includes(query)));
 });
 
-const iconOf = (provider: ProviderResponse) => hostedTemplateOf(provider)?.icon ?? provider.vendor ?? provider.name;
+const iconOf = (provider: ProviderResponse) => hostedTemplateOf(provider)?.icon ?? (provider.kind === 'BEDROCK' ? 'bedrock' : (provider.vendor ?? provider.name));
 
 function typeLabel(provider: ProviderResponse): string {
 	if (hostedTemplateOf(provider)) return t('list.type_hosted');
