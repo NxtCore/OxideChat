@@ -103,7 +103,7 @@ impl Provider {
 		};
 		let (base_url, extra_headers) = (patch.base_url, patch.extra_headers);
 		let google_auth = patch.google_auth.unwrap_or(existing.google_auth);
-		if existing.redirects_secrets(base_url, patch.api_key.is_some() || google_auth, extra_headers, patch.aws.is_some()) {
+		if existing.redirects_secrets(base_url, patch.api_key.is_some() || google_auth || matches!(patch.aws, Some(Some(_))), extra_headers, patch.aws.is_some()) {
 			return Err(ErrorCode::SecretRequiredForNewHost.into());
 		}
 		let aws = match patch.aws {
@@ -118,7 +118,7 @@ impl Provider {
 			return Err(ErrorCode::ValidationFailed.into());
 		}
 
-		let api_key = if google_auth { None } else { patch.api_key.unwrap_or(existing.api_key.as_deref()) };
+		let api_key = if google_auth || aws.is_some() { None } else { patch.api_key.unwrap_or(existing.api_key.as_deref()) };
 		let protected_headers = extra_headers
 			.map(|headers| encrypt_object_values(headers, existing.extra_headers.as_ref()))
 			.transpose()

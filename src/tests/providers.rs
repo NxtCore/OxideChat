@@ -375,6 +375,28 @@ mod bedrock {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn switching_to_aws_credentials_drops_the_api_key_so_a_new_host_only_needs_new_keys(pool: PgPool) -> TestResult {
+		let provider = Provider::create_system(&pool, &create("BEDROCK", false)?, URL, Some("encrypted-key")).await?;
+		let keys = aws("eu-central-1").encrypted_keys()?;
+		let switched = ProviderPatch { aws: Some(Some(("eu-central-1", &keys))), ..Default::default() };
+		let updated = Provider::patch_system(&pool, &provider.id, &switched).await?.ok_or("provider missing")?;
+		assert!(updated.api_key.is_none());
+
+		let moved = "https://bedrock-runtime.us-east-1.amazonaws.com";
+		let keys = aws("us-east-1").encrypted_keys()?;
+		let resent = ProviderPatch { base_url: Some(moved), aws: Some(Some(("us-east-1", &keys))), ..Default::default() };
+		assert!(Provider::patch_system(&pool, &provider.id, &resent).await?.is_some());
+		Ok(())
+	}
+
+	#[test]
+	fn an_unset_fixed_model_chat_protocol_is_left_out_of_json() -> Result<(), serde_json::Error> {
+		let model: FixedModel = serde_json::from_value(json!({"id": "nova"}))?;
+		assert!(serde_json::to_value(&model)?.get("chat_protocol").is_none());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn an_update_cannot_put_aws_credentials_on_another_kind_or_beside_google_auth(pool: PgPool) -> TestResult {
 		let provider = Provider::create_system(&pool, &create("OPENAI", false)?, "https://api.openai.com", None).await?;
 		let keys = aws("us-east-1").encrypted_keys()?;

@@ -219,7 +219,7 @@ pub struct FixedModel {
 	#[cfg_attr(test, ts(type = "Array<string>"))]
 	pub output_modalities: Vec<omniference::types::Modality>,
 	/// The chat protocol this model uses instead of the provider's, e.g. `messages` for Claude on Bedrock.
-	#[serde(default)]
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub chat_protocol: Option<Protocol>,
 }
 

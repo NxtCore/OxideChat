@@ -65,7 +65,7 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 
-	let mut provider = Provider::create_system(&state.db, &req, &base_url, api_key.as_deref())
+	let mut provider = Provider::create_system(&state.db, &req, &base_url, api_key.as_deref().filter(|_| req.aws.is_none()))
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	if req.reported_cost.is_some() {

@@ -82,6 +82,7 @@ export function useProviderSetup() {
 	function applyCloud(start: boolean) {
 		if (!cloud.value) return;
 		const setup = cloud.value.build(cloudValues);
+		const kindChanged = form.kind !== setup.kind;
 		form.kind = setup.kind;
 		form.baseUrl = setup.baseUrl;
 		form.paths = {...setup.paths};
@@ -89,9 +90,8 @@ export function useProviderSetup() {
 		form.vendor = setup.vendor;
 		form.protocols = [];
 		if (setup.awsRegion) form.awsRegion = setup.awsRegion;
-		if (!start) return;
-		form.googleAuth = setup.googleAuth;
-		form.fixedModels = setup.fixedModels;
+		if (start || kindChanged) form.fixedModels = setup.fixedModels;
+		if (start) form.googleAuth = setup.googleAuth;
 	}
 
 	function applyReportedCost(cost: ProviderReportedCost | null | undefined) {
@@ -273,7 +273,7 @@ export function useProviderSetup() {
 		return {region: form.awsRegion.trim(), access_key_id: form.awsKeyId.trim(), secret_access_key: form.awsSecret};
 	}
 
-	const canTest = computed(() => Boolean(existing.value) || ((form.apiKey.length > 0 || form.googleAuth || (form.awsAuth && Boolean(awsBody()))) && Boolean(baseUrl.value)));
+	const canTest = computed(() => (!form.awsAuth || awsBody() !== undefined) && (Boolean(existing.value) || ((form.apiKey.length > 0 || form.googleAuth || (form.awsAuth && Boolean(awsBody()))) && Boolean(baseUrl.value))));
 
 	async function test(): Promise<TestProviderResponse | null> {
 		const models = fixedModels();
@@ -286,7 +286,7 @@ export function useProviderSetup() {
 		try {
 			const saved = existing.value;
 			const result =
-				saved && !form.apiKey && form.googleAuth === saved.google_auth && form.awsAuth === Boolean(saved.aws) && !awsBody()
+				saved && !form.apiKey && form.googleAuth === saved.google_auth && form.awsAuth === Boolean(saved.aws) && (!form.awsAuth || awsBody() === null)
 					? await testSavedProvider<TestProviderResponse>(saved.id)
 					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth || form.awsAuth ? {} : {api_key: form.apiKey}), ...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}), ...settings(models)});
 			if (run !== tested) return null;
