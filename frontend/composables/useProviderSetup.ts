@@ -276,6 +276,7 @@ export function useProviderSetup() {
 	const canTest = computed(() => (!form.awsAuth || awsBody() !== undefined) && (Boolean(existing.value) || ((form.apiKey.length > 0 || form.googleAuth || (form.awsAuth && Boolean(awsBody()))) && Boolean(baseUrl.value))));
 
 	async function test(): Promise<TestProviderResponse | null> {
+		if (!canTest.value) return null;
 		const models = fixedModels();
 		if (models === undefined) {
 			store.toast(store.getTranslation('settings.providers.models_invalid'), {type: 'error'});

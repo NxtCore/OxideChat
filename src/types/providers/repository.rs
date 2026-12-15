@@ -348,7 +348,11 @@ impl Provider {
 
 		engine.register_provider(config).await.map_err(super::ProviderSyncError::Connection)?;
 
-		let models = engine.discover_models().await.map_err(super::ProviderSyncError::Discovery)?;
+		let report = engine.discover_models_report().await.map_err(super::ProviderSyncError::Discovery)?;
+		if let Some(failure) = report.failures.into_iter().next() {
+			return Err(super::ProviderSyncError::DiscoveryFailed(failure.message));
+		}
+		let models = report.models;
 
 		Ok(super::TestProviderResponse {
 			success: true,
