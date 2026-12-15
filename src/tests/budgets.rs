@@ -155,7 +155,7 @@ mod ledger {
 		let third = ledger.admit_checks(blocking(), Decimal::from(8)).await?;
 		assert!(matches!(ledger.admit_checks(blocking(), Decimal::from(1)).await, Err(BudgetError::Exceeded)));
 		drop((second, third));
-		ledger.settle(id);
+		ledger.settle(id, None);
 		drop(first);
 		let counts = ledger.state_counts().await?;
 		assert_eq!(counts, BudgetStateCounts { scopes: 0, reservations: 0 });
@@ -170,7 +170,7 @@ mod ledger {
 		ledger.finalize(id);
 		drop(admission);
 		assert!(matches!(ledger.admit_checks(vec![check(1, 5, 0, BudgetAction::Block)], Decimal::from(1)).await, Err(BudgetError::Exceeded)));
-		ledger.settle(id);
+		ledger.settle(id, None);
 		assert!(ledger.admit_checks(vec![check(1, 5, 0, BudgetAction::Block)], Decimal::from(1)).await.is_ok());
 		Ok(())
 	}
@@ -192,7 +192,7 @@ mod ledger {
 		let first = ledger.admit_checks(vec![check(1, 6, 0, BudgetAction::Block)], Decimal::from(3)).await?;
 		let id = reservation_id(&first)?;
 		let epoch = ledger.epoch();
-		ledger.settle(id);
+		ledger.settle(id, None);
 		let stale = || vec![check(1, 6, 0, BudgetAction::Block)];
 		let second = ledger.admit_at(stale(), Decimal::from(3), epoch).await?;
 		assert!(matches!(ledger.admit_at(stale(), Decimal::from(3), epoch).await, Err(BudgetError::Exceeded)));
@@ -397,7 +397,7 @@ mod scope {
 						.await
 						.ok()?;
 					ledger.reconcile(id, Decimal::from(3));
-					ledger.settle(id);
+					ledger.settle(id, None);
 					Some(admission)
 				})
 			})
@@ -1102,7 +1102,7 @@ mod spend_rollup_and_cache {
 		state.budget_ledger.finalize(id1);
 		state.budget_ledger.reconcile(id1, Decimal::from(4));
 		spend(&pool, &fixture, Some(fixture.key_id), 4).await?;
-		state.budget_ledger.settle(id1);
+		state.budget_ledger.settle(id1, None);
 		drop(inf1);
 
 		let web_chat = state
@@ -1113,7 +1113,7 @@ mod spend_rollup_and_cache {
 		state.budget_ledger.finalize(web_id);
 		state.budget_ledger.reconcile(web_id, Decimal::from(6));
 		spend(&pool, &fixture, None, 6).await?;
-		state.budget_ledger.settle(web_id);
+		state.budget_ledger.settle(web_id, None);
 		drop(web_chat);
 
 		let mut inf2 = GatewayProviderModel::resolve_inference_with_pin_cached(&pool, &state.gateway_cache, &context, "budget provider/paid", None).await?;
@@ -1151,7 +1151,7 @@ mod spend_rollup_and_cache {
 
 	#[test]
 	fn gateway_cache_single_flight_and_touch_claim_prevent_stampede() {
-		let cache = GatewayCache::with_ttl(std::time::Duration::from_millis(25));
+		let cache = GatewayCache::with_ttl(std::time::Duration::from_millis(200));
 		let key_id = Uuid::new_v4();
 		assert!(cache.claim_key_touch(key_id));
 		assert!(!cache.claim_key_touch(key_id));
@@ -1161,11 +1161,162 @@ mod spend_rollup_and_cache {
 		cache.set_budgets_empty(subj, epoch);
 		assert!(cache.get_budgets(subj).is_some());
 
-		std::thread::sleep(std::time::Duration::from_millis(30));
+		std::thread::sleep(std::time::Duration::from_millis(120));
 		let first = cache.get_budgets(subj);
 		let second = cache.get_budgets(subj);
 		assert!(first.is_none());
 		assert!(second.is_some());
+
+		std::thread::sleep(std::time::Duration::from_millis(100));
+		assert!(cache.get_budgets(subj).is_none(), "nothing is served past the TTL");
+	}
+
+	async fn insert_usage_in(tx: &mut sqlx::PgConnection, fixture: &Fixture, team_id: Uuid, cost: i64) -> TestResult<StoredUsage> {
+		sqlx::query(
+			"INSERT INTO usage_events (user_id, team_id, api_key_id, model_id, provider_id, request_type, cost_total)
+			 VALUES ($1, $2, $3, $4, $5, 'gateway', $6)",
+		)
+		.bind(fixture.user_id)
+		.bind(team_id)
+		.bind(fixture.key_id)
+		.bind(fixture.model_id)
+		.bind(fixture.provider_id)
+		.bind(Decimal::from(cost))
+		.execute(&mut *tx)
+		.await?;
+		Ok(StoredUsage {
+			xid: UsageEvent::transaction_id(&mut *tx).await?,
+			team_id: Some(team_id),
+		})
+	}
+
+	fn cached_request(cost: i64) -> CachedAdmitRequest {
+		CachedAdmitRequest {
+			estimated_cost: Decimal::from(cost),
+			budget_epoch: crate::types::gateway::cache::budgets_epoch(),
+			spend_ttl: std::time::Duration::from_secs(60),
+			within: None,
+		}
+	}
+
+	fn seed_request(cost: i64, epoch: u64, snapshot: SpendSnapshot) -> SeedAdmitRequest {
+		SeedAdmitRequest {
+			estimated_cost: Decimal::from(cost),
+			epoch,
+			budget_epoch: crate::types::gateway::cache::budgets_epoch(),
+			within: None,
+			snapshot,
+		}
+	}
+
+	async fn cached_room(ledger: &BudgetLedger, specs: &[BudgetCachedSpec]) -> TestResult<usize> {
+		let mut admitted = Vec::new();
+		while admitted.len() < 50 {
+			match ledger.try_admit_cached(specs.to_vec(), cached_request(1)).await {
+				Ok(Some(admission)) => admitted.push(admission),
+				Ok(None) => return Err("spend was not cached".into()),
+				Err(BudgetError::Exceeded) => return Ok(admitted.len()),
+				Err(error) => return Err(error.into()),
+			}
+		}
+		Err("the budget never refused".into())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn reload_counts_each_settle_once_whether_or_not_it_read_the_row(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool, 1_000_000.0).await?;
+		let budget = create_typed_budget(&pool, "20", "pooled", "daily", "calendar").await?;
+		assign(&pool, budget, Some(fixture.user_id), None, None).await?;
+		let subject = context(&pool, &fixture.token).await?.budget_subject();
+		let ledger = BudgetLedger::spawn();
+		let defs = Budget::cached_defs(&pool, subject).await?;
+		let specs = Budget::specs_from_defs(subject.user_id, &defs);
+
+		let load = ledger.start_load();
+		let (seeds, snapshot) = Budget::seeds_from_defs(&pool, subject.user_id, &defs).await?;
+		let first = ledger.admit_and_seed(seeds, seed_request(6, load.epoch(), snapshot)).await?;
+		drop(load);
+		let first_id = first.reservation.as_ref().ok_or("missing reservation")?.id;
+		let reload = ledger.start_load();
+		let mut tx = pool.begin().await?;
+		let stored = insert_usage_in(&mut tx, &fixture, fixture.team_id, 6).await?;
+		tx.commit().await?;
+		ledger.reconcile(first_id, Decimal::from(6));
+		ledger.settle(first_id, Some(stored));
+		drop(first);
+		let (seeds, snapshot) = Budget::seeds_from_defs(&pool, subject.user_id, &defs).await?;
+		assert!(snapshot.counted(stored.xid));
+		drop(ledger.admit_and_seed(seeds, seed_request(0, reload.epoch(), snapshot)).await?);
+		drop(reload);
+		assert_eq!(cached_room(&ledger, &specs).await?, 14, "a settle the reload already read counts once");
+
+		let second = ledger.try_admit_cached(specs.clone(), cached_request(3)).await?.ok_or("spend was not cached")?;
+		let second_id = second.reservation.as_ref().ok_or("missing reservation")?.id;
+		let reload = ledger.start_load();
+		let mut tx = pool.begin().await?;
+		let stored = insert_usage_in(&mut tx, &fixture, fixture.team_id, 3).await?;
+		let (seeds, snapshot) = Budget::seeds_from_defs(&pool, subject.user_id, &defs).await?;
+		assert!(!snapshot.counted(stored.xid));
+		tx.commit().await?;
+		ledger.reconcile(second_id, Decimal::from(3));
+		ledger.settle(second_id, Some(stored));
+		drop(second);
+		drop(ledger.admit_and_seed(seeds, seed_request(0, reload.epoch(), snapshot)).await?);
+		drop(reload);
+		assert_eq!(cached_room(&ledger, &specs).await?, 11, "a settle the reload did not read still counts");
+
+		let third = ledger.try_admit_cached(specs.clone(), cached_request(1)).await?.ok_or("spend was not cached")?;
+		let third_id = third.reservation.as_ref().ok_or("missing reservation")?.id;
+		let reload = ledger.start_load();
+		let mut tx = pool.begin().await?;
+		let stored = insert_usage_in(&mut tx, &fixture, fixture.team_id, 1).await?;
+		tx.commit().await?;
+		let (seeds, snapshot) = Budget::seeds_from_defs(&pool, subject.user_id, &defs).await?;
+		drop(ledger.admit_and_seed(seeds, seed_request(0, reload.epoch(), snapshot)).await?);
+		drop(reload);
+		ledger.reconcile(third_id, Decimal::ONE);
+		ledger.settle(third_id, Some(stored));
+		drop(third);
+		assert_eq!(cached_room(&ledger, &specs).await?, 10, "a late settle of a row the reload read adds nothing");
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn settled_usage_only_counts_for_the_pooled_budget_of_its_own_team(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool, 1_000_000.0).await?;
+		let other_team = crate::tests::gateway::support::create_team(&pool, fixture.user_id, "Other team", true).await?;
+		let budget = create_typed_budget(&pool, "4", "pooled", "daily", "calendar").await?;
+		assign(&pool, budget, None, Some(other_team), None).await?;
+		let subject = context(&pool, &fixture.token).await?.budget_subject();
+		let ledger = BudgetLedger::spawn();
+		let defs = Budget::cached_defs(&pool, subject).await?;
+		let specs = Budget::specs_from_defs(subject.user_id, &defs);
+
+		let load = ledger.start_load();
+		let (seeds, snapshot) = Budget::seeds_from_defs(&pool, subject.user_id, &defs).await?;
+		let own_team = ledger.admit_and_seed(seeds, seed_request(4, load.epoch(), snapshot)).await?;
+		drop(load);
+		let own_id = own_team.reservation.as_ref().ok_or("missing reservation")?.id;
+		let mut tx = pool.begin().await?;
+		let stored = insert_usage_in(&mut tx, &fixture, fixture.team_id, 4).await?;
+		tx.commit().await?;
+		ledger.reconcile(own_id, Decimal::from(4));
+		ledger.settle(own_id, Some(stored));
+		drop(own_team);
+		assert_eq!(cached_room(&ledger, &specs).await?, 4, "the other team's pool is untouched");
+		let evaluated = Budget::evaluate(&pool, subject).await?;
+		assert_eq!(evaluated[0].spent, Decimal::ZERO);
+
+		let pooled = ledger.try_admit_cached(specs.clone(), cached_request(1)).await?.ok_or("spend was not cached")?;
+		let pooled_id = pooled.reservation.as_ref().ok_or("missing reservation")?.id;
+		let mut tx = pool.begin().await?;
+		let stored = insert_usage_in(&mut tx, &fixture, other_team, 1).await?;
+		tx.commit().await?;
+		ledger.reconcile(pooled_id, Decimal::ONE);
+		ledger.settle(pooled_id, Some(stored));
+		drop(pooled);
+		assert_eq!(cached_room(&ledger, &specs).await?, 3, "usage stored for the other team counts there");
+		Ok(())
 	}
 
 	#[tokio::test]
@@ -1186,18 +1337,20 @@ mod spend_rollup_and_cache {
 			},
 			window_start: now,
 			rolling: false,
+			pooled_team: None,
 		};
 		let seed_req = crate::types::SeedAdmitRequest {
 			estimated_cost: Decimal::ONE,
 			epoch: seed_load.epoch(),
 			budget_epoch: 1,
 			within: None,
+			snapshot: crate::types::SpendSnapshot::default(),
 		};
 		let seeded = ledger.admit_and_seed(vec![seed], seed_req).await?;
 		drop(seed_load);
 		let first_id = seeded.reservation.as_ref().ok_or("missing seed reservation")?.id;
 		ledger.reconcile(first_id, Decimal::ONE);
-		ledger.settle(first_id);
+		ledger.settle(first_id, None);
 		drop(seeded);
 
 		let spec = crate::types::BudgetCachedSpec {
@@ -1217,7 +1370,7 @@ mod spend_rollup_and_cache {
 			let admission = ledger.try_admit_cached(vec![spec], req).await?.ok_or("expected cached admission")?;
 			let id = admission.reservation.as_ref().ok_or("missing reservation")?.id;
 			ledger.reconcile(id, Decimal::ONE);
-			ledger.settle(id);
+			ledger.settle(id, None);
 		}
 		let idle_counts = ledger.memory_counts().await?;
 		assert_eq!(idle_counts.settled_entries, 0, "no settled entries should accumulate without in-flight DB loads");
@@ -1227,7 +1380,7 @@ mod spend_rollup_and_cache {
 		let during = ledger.try_admit_cached(vec![spec], req).await?.ok_or("expected cached admission")?;
 		let during_id = during.reservation.as_ref().ok_or("missing reservation")?.id;
 		ledger.reconcile(during_id, Decimal::from(5));
-		ledger.settle(during_id);
+		ledger.settle(during_id, None);
 		assert_eq!(ledger.memory_counts().await?.settled_entries, 1);
 		drop(in_flight);
 		Ok(())
@@ -1252,12 +1405,14 @@ mod spend_rollup_and_cache {
 				},
 				window_start: now,
 				rolling: false,
+				pooled_team: None,
 			};
 			let req = crate::types::SeedAdmitRequest {
 				estimated_cost: Decimal::ONE,
 				epoch: g.epoch(),
 				budget_epoch: 1,
 				within: None,
+				snapshot: crate::types::SpendSnapshot::default(),
 			};
 			let a = ledger.admit_and_seed(vec![seed], req).await?;
 			drop(g);

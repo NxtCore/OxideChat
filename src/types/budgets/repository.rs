@@ -1,6 +1,6 @@
 use super::rows::EffectiveBudgetRow;
 use super::{
-	Budget, BudgetAction, BudgetCachedSpec, BudgetCheck, BudgetResetEventResponse, BudgetResetRequest, BudgetResponse, BudgetScope, BudgetSeed, BudgetSubject,
+	Budget, BudgetAction, BudgetCachedSpec, BudgetCheck, SpendSnapshot, BudgetResetEventResponse, BudgetResetRequest, BudgetResponse, BudgetScope, BudgetSeed, BudgetSubject,
 	BudgetTeamSummaryResponse, CachedBudgetDef, CreateBudgetRequest, EffectiveBudget, EffectiveBudgetResponse, TeamBudgetAssignmentOverviewResponse,
 	TeamBudgetOverviewResponse, UpdateBudgetRequest, UserBudgetOverviewResponse, UserBudgetStatus,
 };
@@ -19,6 +19,8 @@ use uuid::Uuid;
 struct BudgetSpentRow {
 	assignment_id: Uuid,
 	spent: Decimal,
+	snapshot_xmax: i64,
+	snapshot_running: Vec<i64>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -528,7 +530,7 @@ impl Budget {
 			window_starts.push(window_start);
 			resets_at.push(resets);
 		}
-		let spent_by_assignment = Self::spent_by_assignment(pool, subject.user_id.as_ref(), &effective, &window_starts).await?;
+		let (spent_by_assignment, _) = Self::spent_by_assignment(pool, subject.user_id.as_ref(), &effective, &window_starts).await?;
 		let mut budgets = Vec::with_capacity(effective.len());
 		for (index, budget) in effective.into_iter().enumerate() {
 			let spent = spent_by_assignment.get(&budget.assignment_id).copied().unwrap_or(Decimal::ZERO);
@@ -621,19 +623,19 @@ impl Budget {
 		defs.iter().map(|def| Self::spec_for_def(user_id, def)).collect()
 	}
 
-	/// Loads exact spend for already-cached budget definitions and returns ledger seeds.
+	/// Loads exact spend for already-cached budget definitions and returns ledger seeds with the snapshot the spend was read under.
 	///
 	/// # Errors
 	/// Returns an error when spend cannot be queried.
-	pub async fn seeds_from_defs(pool: &PgPool, user_id: Option<Uuid>, defs: &[CachedBudgetDef]) -> Result<Vec<BudgetSeed>, sqlx::Error> {
+	pub async fn seeds_from_defs(pool: &PgPool, user_id: Option<Uuid>, defs: &[CachedBudgetDef]) -> Result<(Vec<BudgetSeed>, SpendSnapshot), sqlx::Error> {
 		if defs.is_empty() {
-			return Ok(Vec::new());
+			return Ok((Vec::new(), SpendSnapshot::default()));
 		}
 		let effective: Vec<EffectiveBudget> = defs.iter().map(|def| def.effective.clone()).collect();
 		let specs = Self::specs_from_defs(user_id, defs);
 		let window_starts: Vec<DateTime<Utc>> = specs.iter().map(|spec| spec.window_start).collect();
-		let spent_by_assignment = Self::spent_by_assignment(pool, user_id.as_ref(), &effective, &window_starts).await?;
-		Ok(defs
+		let (spent_by_assignment, snapshot) = Self::spent_by_assignment(pool, user_id.as_ref(), &effective, &window_starts).await?;
+		let seeds = defs
 			.iter()
 			.zip(specs)
 			.map(|(def, spec)| {
@@ -647,9 +649,11 @@ impl Budget {
 					},
 					window_start: spec.window_start,
 					rolling: spec.rolling,
+					pooled_team: def.effective.team_id.filter(|_| def.effective.api_key_id.is_none() && def.effective.budget.kind == "pooled"),
 				}
 			})
-			.collect())
+			.collect();
+		Ok((seeds, snapshot))
 	}
 
 	fn spec_for_def(user_id: Option<Uuid>, def: &CachedBudgetDef) -> BudgetCachedSpec {
@@ -711,9 +715,9 @@ impl Budget {
 		user_id: Option<&Uuid>,
 		budgets: &[EffectiveBudget],
 		window_starts: &[DateTime<Utc>],
-	) -> Result<HashMap<Uuid, Decimal>, sqlx::Error> {
+	) -> Result<(HashMap<Uuid, Decimal>, SpendSnapshot), sqlx::Error> {
 		if budgets.is_empty() {
-			return Ok(HashMap::new());
+			return Ok((HashMap::new(), SpendSnapshot::default()));
 		}
 		let mut assignment_ids = Vec::with_capacity(budgets.len());
 		let mut team_ids = Vec::with_capacity(budgets.len());
@@ -787,7 +791,9 @@ impl Budget {
 				 AND ue.created_at >= s.window_start
 				 AND ue.created_at < s.bucket_cutoff
 			)
-			SELECT w.assignment_id, COALESCE(SUM(p.cost_total), 0)::numeric AS spent
+			SELECT w.assignment_id, COALESCE(SUM(p.cost_total), 0)::numeric AS spent,
+			       pg_snapshot_xmax(pg_current_snapshot())::text::bigint AS snapshot_xmax,
+			       ARRAY(SELECT xid::text::bigint FROM pg_snapshot_xip(pg_current_snapshot()) AS xid) AS snapshot_running
 			FROM windows w
 			LEFT JOIN parts p ON p.assignment_id = w.assignment_id
 			GROUP BY w.assignment_id
@@ -802,7 +808,11 @@ impl Budget {
 		.bind(&budget_ids)
 		.fetch_all(pool)
 		.await?;
-		Ok(rows.into_iter().map(|row| (row.assignment_id, row.spent)).collect())
+		let snapshot = rows.first().map_or_else(SpendSnapshot::default, |row| SpendSnapshot {
+			xmax: u64::try_from(row.snapshot_xmax).unwrap_or(0),
+			running: row.snapshot_running.iter().filter_map(|xid| u64::try_from(*xid).ok()).collect(),
+		});
+		Ok((rows.into_iter().map(|row| (row.assignment_id, row.spent)).collect(), snapshot))
 	}
 
 	fn window(budget: &EffectiveBudget) -> (DateTime<Utc>, Option<DateTime<Utc>>) {
@@ -905,7 +915,7 @@ impl Budget {
 				window_starts.push(window_start);
 				resets_at_vec.push(resets);
 			}
-			let spent_by_assignment = Self::spent_by_assignment(pool, Some(&user.id), &effective, &window_starts).await?;
+			let (spent_by_assignment, _) = Self::spent_by_assignment(pool, Some(&user.id), &effective, &window_starts).await?;
 			let mut budget_responses = Vec::with_capacity(effective.len());
 			let mut should_block = false;
 			let mut should_warn = false;

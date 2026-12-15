@@ -147,8 +147,8 @@ where
 		}
 		let entry = Arc::new(Entry {
 			value,
-			soft_expires_at: now + ttl,
-			hard_expires_at: now + ttl.saturating_mul(2),
+			soft_expires_at: now + ttl / 2,
+			hard_expires_at: now + ttl,
 			epoch,
 			refreshing: AtomicBool::new(false),
 		});
@@ -249,9 +249,9 @@ type BudgetCacheKey = (Option<Uuid>, Option<Uuid>, Option<Uuid>);
 /// Lock-free (`ArcSwap`) hot-path cache for gateway authentication, model resolution,
 /// guard rule presence, and effective budget definitions.
 ///
-/// Entries expire after `ttl` (default `GATEWAY_CACHE_TTL_MS` = 5000ms in production, 0ms in tests),
-/// use sharded lock-free single-flight stale-while-revalidate on TTL boundaries to avoid DB stampedes
-/// and large map copies, and are invalidated immediately on local mutations via per-domain atomic epochs.
+/// Entries expire after `ttl` (default `GATEWAY_CACHE_TTL_MS` = 5000ms in production, 0ms in tests);
+/// after half of it one caller reloads while the others keep the entry (sharded, lock-free, single-flight),
+/// so no entry is served past `ttl`. Local mutations invalidate them at once via per-domain atomic epochs.
 pub struct GatewayCache {
 	ttl: Duration,
 	credentials: LockFreeMap<Uuid, Option<Arc<CachedCredential>>>,

@@ -227,6 +227,33 @@ pub struct BudgetSeed {
 	pub check: BudgetCheck,
 	pub window_start: DateTime<Utc>,
 	pub rolling: bool,
+	pub pooled_team: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, Default)]
+/// The transactions a spend query counted: every committed one below `xmax` that was not still `running` when it read.
+pub struct SpendSnapshot {
+	pub xmax: u64,
+	pub running: Vec<u64>,
+}
+
+impl SpendSnapshot {
+	#[must_use]
+	/// Whether usage committed by transaction `xid` is already in the spend this snapshot read.
+	pub fn counted(&self, xid: u64) -> bool {
+		xid < self.xmax && !self.running.contains(&xid)
+	}
+}
+
+#[derive(Clone, Copy, Debug)]
+/// The usage row a settled reservation stored: the transaction that wrote it and the team its spend counts for.
+pub struct StoredUsage {
+	pub xid: u64,
+	pub team_id: Option<Uuid>,
+}
+
+fn adds_to(stored: Option<StoredUsage>, snapshot: &SpendSnapshot, pooled_team: Option<Uuid>) -> bool {
+	stored.is_none_or(|stored| !snapshot.counted(stored.xid) && pooled_team.is_none_or(|team| stored.team_id == Some(team)))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -238,13 +265,14 @@ pub struct CachedAdmitRequest {
 	pub within: Option<Uuid>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 /// Inputs for admitting after loading fresh spend from storage.
 pub struct SeedAdmitRequest {
 	pub estimated_cost: Decimal,
 	pub epoch: u64,
 	pub budget_epoch: u64,
 	pub within: Option<Uuid>,
+	pub snapshot: SpendSnapshot,
 }
 
 #[derive(Clone, Debug)]
@@ -328,7 +356,7 @@ enum Control {
 	Release(Uuid),
 	Finalize(Uuid),
 	Reconcile(Uuid, Decimal),
-	Settle(Uuid, u64, bool),
+	Settle(Uuid, u64, bool, Option<StoredUsage>),
 	#[cfg(test)]
 	Inspect(oneshot::Sender<BudgetStateCounts>),
 	#[cfg(test)]
@@ -362,6 +390,7 @@ struct SettledEntry {
 	epoch: u64,
 	amount: Decimal,
 	at: Instant,
+	stored: Option<StoredUsage>,
 }
 
 struct CachedSpend {
@@ -371,6 +400,8 @@ struct CachedSpend {
 	loaded_at: Instant,
 	budget_epoch: u64,
 	refreshing_until: Option<Instant>,
+	snapshot: SpendSnapshot,
+	pooled_team: Option<Uuid>,
 }
 
 struct Owner {
@@ -589,12 +620,14 @@ impl BudgetLedger {
 	}
 
 	/// Drops a reservation after its usage was stored, where stored spend now counts instead.
-	pub fn settle(&self, id: Uuid) {
+	///
+	/// `stored` names the usage row's transaction and team; `None` counts the cost wherever it was reserved.
+	pub fn settle(&self, id: Uuid, stored: Option<StoredUsage>) {
 		let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
 		let raw_ms = self.raw_epoch_read_ms.load(Ordering::SeqCst);
 		let track_settled = self.in_flight_loads.load(Ordering::SeqCst) > 0
 			|| (raw_ms != 0 && monotonic_ms().saturating_sub(raw_ms) <= u64::try_from(SETTLED_WINDOW.as_millis()).unwrap_or(u64::MAX));
-		self.send(Control::Settle(id, epoch, track_settled));
+		self.send(Control::Settle(id, epoch, track_settled, stored));
 	}
 
 	fn send(&self, control: Control) {
@@ -679,7 +712,7 @@ impl Owner {
 		let own = |scope: &BudgetScope| parent.filter(|record| record.scopes.contains(scope)).map_or(Decimal::ZERO, |record| record.amount);
 		let mut warn = false;
 		for check in &checks {
-			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) + self.settled_since(&check.scope, epoch) < check.amount {
+			if check.spent + self.reserved_for(&check.scope) - own(&check.scope) + self.settled_since(&check.scope, epoch, &SpendSnapshot::default(), None) < check.amount {
 				continue;
 			}
 			match check.action {
@@ -694,7 +727,7 @@ impl Owner {
 
 	fn cached_specs_fresh(&mut self, specs: &[BudgetCachedSpec], request: CachedAdmitRequest) -> bool {
 		let now = Instant::now();
-		let hard_ttl = request.spend_ttl.saturating_mul(2);
+		let refresh_after = request.spend_ttl / 2;
 		for spec in specs {
 			if spec.action == BudgetAction::Allow {
 				continue;
@@ -707,10 +740,10 @@ impl Owner {
 				return false;
 			}
 			let age = now.saturating_duration_since(entry.loaded_at);
-			if age >= hard_ttl {
+			if age >= request.spend_ttl {
 				return false;
 			}
-			if age >= request.spend_ttl && entry.refreshing_until.is_none_or(|until| now >= until) {
+			if age >= refresh_after && entry.refreshing_until.is_none_or(|until| now >= until) {
 				entry.refreshing_until = Some(now + SPEND_REFRESH_LEASE);
 				return false;
 			}
@@ -747,7 +780,7 @@ impl Owner {
 		let now = Instant::now();
 		let mut checks = Vec::with_capacity(seeds.len());
 		for seed in seeds {
-			let settled = self.settled_since(&seed.check.scope, request.epoch);
+			let settled = self.settled_since(&seed.check.scope, request.epoch, &request.snapshot, seed.pooled_team);
 			let effective_spent = seed.check.spent + settled;
 			if seed.check.action != BudgetAction::Allow {
 				if self.cached_spend.len() >= MAX_CACHED_SPEND_SCOPES && !self.cached_spend.contains_key(&seed.check.scope) {
@@ -762,6 +795,8 @@ impl Owner {
 						loaded_at: now,
 						budget_epoch: request.budget_epoch,
 						refreshing_until: None,
+						snapshot: request.snapshot.clone(),
+						pooled_team: seed.pooled_team,
 					},
 				);
 			}
@@ -806,14 +841,18 @@ impl Owner {
 		})
 	}
 
-	fn settled_since(&self, scope: &BudgetScope, epoch: u64) -> Decimal {
+	fn settled_since(&self, scope: &BudgetScope, epoch: u64, snapshot: &SpendSnapshot, pooled_team: Option<Uuid>) -> Decimal {
 		if epoch >= self.last_settled_epoch {
 			return Decimal::ZERO;
 		}
 		let Some(entries) = self.settled.get(scope) else {
 			return Decimal::ZERO;
 		};
-		entries.iter().filter(|entry| entry.epoch > epoch).map(|entry| entry.amount).sum()
+		entries
+			.iter()
+			.filter(|entry| entry.epoch > epoch && adds_to(entry.stored, snapshot, pooled_team))
+			.map(|entry| entry.amount)
+			.sum()
 	}
 
 	fn reserved_for(&self, scope: &BudgetScope) -> Decimal {
@@ -833,7 +872,7 @@ impl Owner {
 				}
 			}
 			Control::Reconcile(id, actual) => self.reconcile(id, actual),
-			Control::Settle(id, epoch, track_settled) => self.settle(id, epoch, track_settled),
+			Control::Settle(id, epoch, track_settled, stored) => self.settle(id, epoch, track_settled, stored),
 			#[cfg(test)]
 			Control::Inspect(reply) => {
 				let _ = reply.send(BudgetStateCounts {
@@ -866,13 +905,15 @@ impl Owner {
 		record.finalized.get_or_insert_with(Instant::now);
 	}
 
-	fn settle(&mut self, id: Uuid, epoch: u64, track_settled: bool) {
+	fn settle(&mut self, id: Uuid, epoch: u64, track_settled: bool, stored: Option<StoredUsage>) {
 		self.last_settled_epoch = self.last_settled_epoch.max(epoch);
 		let now = Instant::now();
 		if let Some(record) = self.records.get(&id) {
 			let amount = record.amount;
 			for scope in &record.scopes {
-				if let Some(cached) = self.cached_spend.get_mut(scope) {
+				if let Some(cached) = self.cached_spend.get_mut(scope)
+					&& adds_to(stored, &cached.snapshot, cached.pooled_team)
+				{
 					cached.spent += amount;
 				}
 				if track_settled {
@@ -880,7 +921,7 @@ impl Owner {
 					while entries.front().is_some_and(|entry| now.saturating_duration_since(entry.at) >= SETTLED_WINDOW) {
 						entries.pop_front();
 					}
-					entries.push_back(SettledEntry { epoch, amount, at: now });
+					entries.push_back(SettledEntry { epoch, amount, at: now, stored });
 				}
 			}
 		}

@@ -33,8 +33,33 @@ impl UsageEvent {
 		Ok(result)
 	}
 
+	#[cfg(test)]
 	pub async fn record(pool: &PgPool, params: UsageEventRecord<'_>) -> Result<Self, sqlx::Error> {
 		Self::insert(pool, params).await
+	}
+
+	/// Inserts one usage event in a transaction of its own and returns that transaction's ID.
+	///
+	/// # Errors
+	/// Returns a database error when the insert or commit fails.
+	pub async fn record_in_transaction(pool: &PgPool, params: UsageEventRecord<'_>) -> Result<u64, sqlx::Error> {
+		let mut tx = pool.begin().await?;
+		Self::insert(&mut *tx, params).await?;
+		let xid = Self::transaction_id(&mut *tx).await?;
+		tx.commit().await?;
+		Ok(xid)
+	}
+
+	/// The ID of the transaction `executor` runs in, which budget spend snapshots are compared against.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn transaction_id<'e, E>(executor: E) -> Result<u64, sqlx::Error>
+	where
+		E: sqlx::Executor<'e, Database = Postgres>,
+	{
+		let xid: i64 = sqlx::query_scalar("SELECT pg_current_xact_id()::text::bigint").fetch_one(executor).await?;
+		Ok(u64::try_from(xid).unwrap_or(u64::MAX))
 	}
 
 	/// Inserts a batch of usage events in a single roundtrip using PostgreSQL `UNNEST`.

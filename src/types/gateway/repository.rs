@@ -692,12 +692,13 @@ impl GatewayProviderModel {
 			inference.budget = BudgetAdmission::default();
 			return Ok(());
 		}
-		let seeds = crate::types::Budget::seeds_from_defs(&state.db, subject.user_id, &defs).await?;
+		let (seeds, snapshot) = crate::types::Budget::seeds_from_defs(&state.db, subject.user_id, &defs).await?;
 		let request = crate::types::SeedAdmitRequest {
 			estimated_cost,
 			epoch: load.epoch(),
 			budget_epoch,
 			within: None,
+			snapshot,
 		};
 		inference.budget = state.budget_ledger.admit_and_seed(seeds, request).await?;
 		drop(load);

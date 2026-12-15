@@ -3,7 +3,7 @@ use crate::types::models::Model;
 use crate::types::{
 	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PROVIDER_ID_METADATA_KEY,
 	PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord,
-	RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, UsageEvent, UsageEventRecord,
+	RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, StoredUsage, UsageEvent, UsageEventRecord,
 };
 use chrono::{DateTime, Utc};
 use omniference::catalog::UsageBreakdown;
@@ -182,12 +182,21 @@ impl OxideCostSink {
 			tracing::warn!(%error, count = log_rows.len(), "batch request log insert failed; falling back to single-row retries");
 			return false;
 		}
+		let xid = match UsageEvent::transaction_id(&mut *tx).await {
+			Ok(xid) => xid,
+			Err(error) => {
+				tracing::warn!(%error, count = usage_rows.len(), "batch transaction ID query failed; falling back to single-row retries");
+				return false;
+			}
+		};
 		if let Err(error) = tx.commit().await {
 			tracing::warn!(%error, count = usage_rows.len(), "batch commit failed; falling back to single-row retries");
 			return false;
 		}
-		for id in prepared.iter().filter_map(|row| row.budget_id) {
-			self.state.budget_ledger.settle(id);
+		for row in prepared {
+			if let Some(id) = row.budget_id {
+				self.state.budget_ledger.settle(id, Some(StoredUsage { xid, team_id: row.team_id }));
+			}
 		}
 		true
 	}
@@ -213,28 +222,28 @@ impl OxideCostSink {
 
 	async fn persist(&self, record: &CostRecord, finished_at: DateTime<Utc>) -> Result<(), sqlx::Error> {
 		let budget_id = metadata_uuid(record, BUDGET_RESERVATION_METADATA_KEY);
-		self.store(record, budget_id, finished_at).await?;
+		let stored = self.store(record, budget_id, finished_at).await?;
 		if let Some(id) = budget_id {
-			self.state.budget_ledger.settle(id);
+			self.state.budget_ledger.settle(id, stored);
 		}
 		Ok(())
 	}
 
-	async fn store(&self, record: &CostRecord, budget_id: Option<Uuid>, finished_at: DateTime<Utc>) -> Result<(), sqlx::Error> {
+	async fn store(&self, record: &CostRecord, budget_id: Option<Uuid>, finished_at: DateTime<Utc>) -> Result<Option<StoredUsage>, sqlx::Error> {
 		let user_id = metadata_uuid(record, "oxide_user_id");
 		let api_key_id = metadata_uuid(record, "oxide_api_key_id");
 		let metadata_team_id = metadata_uuid(record, "oxide_team_id");
 		if user_id.is_none() && (metadata_team_id.is_none() || api_key_id.is_none()) {
-			return Ok(());
+			return Ok(None);
 		}
 		let Some(model_id) = metadata_uuid(record, "oxide_model_id") else {
-			return Ok(());
+			return Ok(None);
 		};
 		let (provider_id, fallback_model_id) = match metadata_uuid(record, PROVIDER_ID_METADATA_KEY) {
 			Some(provider_id) => (provider_id, record.model.as_str()),
 			None => {
 				let Some(model) = Model::find_by_id(&self.state.db, &model_id).await? else {
-					return Ok(());
+					return Ok(None);
 				};
 				(model.provider_id, record.model.as_str())
 			}
@@ -266,11 +275,11 @@ impl OxideCostSink {
 		if let Some(id) = budget_id {
 			self.state.budget_ledger.reconcile(id, cost_total);
 		}
-		UsageEvent::record(&self.state.db, usage).await?;
+		let xid = UsageEvent::record_in_transaction(&self.state.db, usage).await?;
 		if let Err(error) = self.log_request(record, &usage, (model_id, fallback_model_id), finished_at).await {
 			tracing::warn!(%error, "failed to record a gateway request log");
 		}
-		Ok(())
+		Ok(Some(StoredUsage { xid, team_id }))
 	}
 
 	/// Stores the request log of a gateway request, after its usage, so a failure here never stores the usage again.

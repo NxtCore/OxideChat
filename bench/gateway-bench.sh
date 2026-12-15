@@ -24,7 +24,7 @@ fi
 cargo build --release
 (cd "$OMNIFERENCE_DIR" && cargo build --release --example gateway_bench)
 BIN="$OMNIFERENCE_DIR/target/release/examples/gateway_bench"
-rm -rf "$OUT" && mkdir -p "$OUT/data"
+rm -rf "$OUT/oxidechat-data" && rm -f "$OUT"/{direct,oxidechat}-{false,true}.json "$OUT/cookies" "$OUT/oxidechat.log" "$OUT/results.md" && mkdir -p "$OUT/oxidechat-data"
 JAR="$OUT/cookies"
 PIDS=()
 trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT
@@ -52,7 +52,7 @@ load() {
 wait_for "http://$UPSTREAM/v1/models"
 
 POSTGRES_HOST=$PGHOST POSTGRES_PORT=$PGPORT POSTGRES_USER=$PGUSER POSTGRES_PASSWORD=$PGPASSWORD POSTGRES_DB=$DB \
-	HOST=127.0.0.1 PORT=${OXIDE##*:} BASE_URL="http://$OXIDE" OXIDECHAT_DATA_DIR="$OUT/data" \
+	HOST=127.0.0.1 PORT=${OXIDE##*:} BASE_URL="http://$OXIDE" OXIDECHAT_DATA_DIR="$OUT/oxidechat-data" \
 	ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef OIDC_ALLOW_PRIVATE_HOSTS=true \
 	GATEWAY_PRE_AUTH_IP_LIMIT_PER_MINUTE=100000000 RUST_LOG=${RUST_LOG:-warn} \
 	target/release/OxideChat >"$OUT/oxidechat.log" 2>&1 & PIDS+=($!)
