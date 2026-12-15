@@ -7,7 +7,6 @@ use tokio::time::Instant;
 
 const MESSAGE_QUEUE: usize = 4096;
 const EVICTION_INTERVAL: Duration = Duration::from_secs(60);
-const MAX_WINDOWS: usize = 65_536;
 
 /// Fixed window applied to every pre-authentication rate limit.
 pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
@@ -199,12 +198,6 @@ impl Owner {
 	}
 
 	fn allow_key(&mut self, key: RateKey, limit: u64, duration: Duration, now: Instant) -> bool {
-		if self.windows.len() >= MAX_WINDOWS && !self.windows.contains_key(&key) {
-			self.evict_at(now);
-			if self.windows.len() >= MAX_WINDOWS {
-				return true;
-			}
-		}
 		match self.windows.entry(key) {
 			Entry::Occupied(mut entry) => {
 				let window = entry.get_mut();
@@ -230,10 +223,7 @@ impl Owner {
 	}
 
 	fn evict(&mut self) {
-		self.evict_at(Instant::now());
-	}
-
-	fn evict_at(&mut self, now: Instant) {
+		let now = Instant::now();
 		self.windows.retain(|_, window| now < window.reset_at);
 		if self.windows.capacity() > 256 && self.windows.len().saturating_mul(4) < self.windows.capacity() {
 			self.windows.shrink_to_fit();

@@ -813,12 +813,7 @@ impl Owner {
 		let Some(entries) = self.settled.get(scope) else {
 			return Decimal::ZERO;
 		};
-		entries
-			.iter()
-			.rev()
-			.take_while(|entry| entry.epoch > epoch)
-			.map(|entry| entry.amount)
-			.sum()
+		entries.iter().filter(|entry| entry.epoch > epoch).map(|entry| entry.amount).sum()
 	}
 
 	fn reserved_for(&self, scope: &BudgetScope) -> Decimal {

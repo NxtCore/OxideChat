@@ -1001,7 +1001,7 @@ CREATE TABLE IF NOT EXISTS usage_spend_buckets (
     scope_id UUID NOT NULL,
     bucket_start TIMESTAMPTZ NOT NULL,
     cost_total NUMERIC(18,6) NOT NULL DEFAULT 0,
-    PRIMARY KEY (scope_kind, scope_id, bucket_start) INCLUDE (cost_total)
+    PRIMARY KEY (scope_kind, scope_id, bucket_start)
 );
 
 CREATE OR REPLACE FUNCTION usage_events_spend_insert() RETURNS trigger AS $$

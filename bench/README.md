@@ -165,7 +165,7 @@ Sampled every 1 s (`ps -o rss,pcpu,cputime` on `OxideChat`, `docker stats` on Po
 | 300 RPS (after) | 238.1 → 241.1 MiB (+3.0 MiB) | 21.7% / 30.4% / 15.74 s (300 RPS) | 10.8% / 28.5% | 250.5 MiB |
 | 1,000 RPS (after) | 225.6 → 228.9 MiB (+3.3 MiB) | 53.7% / 76.9% / 37.37 s (1,000 RPS) | 14.3% / 31.0% | 416.7 MiB |
 
-At 300 RPS before the fix, database pool queueing piled up thousands of waiting Tokio tasks and spiked OxideChat RSS by +375 MiB while pegging ~3 Postgres cores. After the fix, OxideChat RSS stays flat (+3.3 MiB above idle across 70,000 requests at 1,000 RPS), Postgres uses 14.3% of one core, and `usage_spend_buckets` stays at 600 kB (584 kB table + 16 kB index via PG 16 bottom-up index deletion). All in-memory caches and actors enforce hard entry caps (`GatewayCache`: 64 shards × 64 entries = 4,096 max per map; `BudgetLedger::cached_spend`: 4,096 max; `BudgetLedger::settled`: 0 entries when no DB spend query is in flight; `RateLimiter::windows`: 65,536 max) and shrink sparse maps/deques during periodic eviction.
+At 300 RPS before the fix, database pool queueing piled up thousands of waiting Tokio tasks and spiked OxideChat RSS by +375 MiB while pegging ~3 Postgres cores. After the fix, OxideChat RSS stays flat (+3.3 MiB above idle across 70,000 requests at 1,000 RPS), Postgres uses 14.3% of one core, and `usage_spend_buckets` stays at 600 kB (584 kB table + 16 kB index via PG 16 bottom-up index deletion). All in-memory caches and actors enforce hard entry caps (`GatewayCache`: 64 shards × 64 entries = 4,096 max per map; `BudgetLedger::cached_spend`: 4,096 max; `BudgetLedger::settled`: 0 entries when no DB spend query is in flight) and shrink sparse maps/deques during periodic eviction.
 
 ## Streamed replies waited 40 ms per event
 
