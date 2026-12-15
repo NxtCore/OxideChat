@@ -284,7 +284,7 @@ pub(crate) async fn model_ref(model: &Model, provider: &Provider) -> Result<Mode
 	};
 	let prefix = format!("{}/", provider.name.to_lowercase());
 	let bare = model.model_id.strip_prefix(&prefix).unwrap_or(&model.model_id);
-	if let Some(protocol) = crate::ai::model_chat_protocol(&provider.name, bare).await {
+	if let Some(protocol) = crate::ai::model_chat_protocol(&engine, &provider.name, &model.model_id).await {
 		provider_config.endpoint.chat_protocol = Some(protocol);
 	}
 	Ok(ModelRef {

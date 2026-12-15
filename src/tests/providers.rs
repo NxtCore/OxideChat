@@ -343,6 +343,7 @@ mod bedrock {
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn stored_aws_credentials_reach_the_endpoint_options_and_never_the_response(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
 		let request = create("BEDROCK", true)?;
 		let provider = Provider::create_system(&pool, &request, URL, None).await?;
 		assert_ne!(provider.aws_credentials.as_deref(), Some("secret"));
@@ -357,6 +358,7 @@ mod bedrock {
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn a_new_host_needs_the_aws_credentials_again_and_null_removes_them(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
 		let provider = Provider::create_system(&pool, &create("BEDROCK", true)?, URL, None).await?;
 		let moved = "https://bedrock-runtime.us-east-1.amazonaws.com";
 		let keep = ProviderPatch { base_url: Some(moved), ..Default::default() };
@@ -376,6 +378,7 @@ mod bedrock {
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn switching_to_aws_credentials_drops_the_api_key_so_a_new_host_only_needs_new_keys(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
 		let provider = Provider::create_system(&pool, &create("BEDROCK", false)?, URL, Some("encrypted-key")).await?;
 		let keys = aws("eu-central-1").encrypted_keys()?;
 		let switched = ProviderPatch { aws: Some(Some(("eu-central-1", &keys))), ..Default::default() };
@@ -398,6 +401,7 @@ mod bedrock {
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn an_update_cannot_put_aws_credentials_on_another_kind_or_beside_google_auth(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
 		let provider = Provider::create_system(&pool, &create("OPENAI", false)?, "https://api.openai.com", None).await?;
 		let keys = aws("us-east-1").encrypted_keys()?;
 		let patch = ProviderPatch { aws: Some(Some(("us-east-1", &keys))), ..Default::default() };

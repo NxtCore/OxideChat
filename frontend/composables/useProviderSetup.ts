@@ -286,7 +286,7 @@ export function useProviderSetup() {
 		try {
 			const saved = existing.value;
 			const result =
-				saved && !form.apiKey && form.googleAuth === saved.google_auth && form.awsAuth === Boolean(saved.aws) && (!form.awsAuth || awsBody() === null)
+				saved && (form.awsAuth || !form.apiKey) && form.googleAuth === saved.google_auth && form.awsAuth === Boolean(saved.aws) && (!form.awsAuth || awsBody() === null)
 					? await testSavedProvider<TestProviderResponse>(saved.id)
 					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth || form.awsAuth ? {} : {api_key: form.apiKey}), ...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}), ...settings(models)});
 			if (run !== tested) return null;

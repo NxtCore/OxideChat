@@ -179,9 +179,8 @@ pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelR
 	manager.resolve_model(model_key).map(|(_, model)| model)
 }
 
-/// The chat protocol the engine discovered for one model of `provider` (Claude on Bedrock speaks Messages), if any.
-pub async fn model_chat_protocol(provider: &str, model_id: &str) -> Option<omniference::types::Protocol> {
-	let engine = OF_ENGINE.get()?.load_full();
+/// The chat protocol `engine` discovered for one model of `provider` (Claude on Bedrock speaks Messages), if any.
+pub async fn model_chat_protocol(engine: &OmniferenceEngine, provider: &str, model_id: &str) -> Option<omniference::types::Protocol> {
 	let prefix = format!("{}/", provider.to_lowercase());
 	let bare = model_id.strip_prefix(&prefix).unwrap_or(model_id);
 	engine.get_model(&format!("{prefix}{bare}")).await?.chat_protocol
@@ -193,6 +192,12 @@ pub async fn knows_model(model_id: &str) -> bool {
 		Some(engine) => engine.load().get_model(model_id).await.is_some(),
 		None => true,
 	}
+}
+
+/// The global AI engine, or `None` before it starts.
+#[must_use]
+pub fn try_get() -> Option<Arc<OmniferenceEngine>> {
+	OF_ENGINE.get().map(arc_swap::ArcSwapAny::load_full)
 }
 
 /// Get the global AI engine
