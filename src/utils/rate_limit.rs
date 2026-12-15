@@ -7,6 +7,7 @@ use tokio::time::Instant;
 
 const MESSAGE_QUEUE: usize = 4096;
 const EVICTION_INTERVAL: Duration = Duration::from_secs(60);
+const MAX_WINDOWS: usize = 65_536;
 
 /// Fixed window applied to every pre-authentication rate limit.
 pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
@@ -50,17 +51,24 @@ pub struct RateLimiter {
 	requests: mpsc::Sender<Message>,
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum RateKey {
+	GatewayIp(String),
+	GatewayKey(String),
+	Custom(String),
+}
+
 enum Message {
 	Single {
-		key: String,
+		key: RateKey,
 		limit: u64,
 		window: Duration,
 		count: bool,
 		reply: oneshot::Sender<bool>,
 	},
 	Gateway {
-		ip_key: Option<(String, u64)>,
-		key_check: Option<(String, u64)>,
+		ip_key: Option<(RateKey, u64)>,
+		key_check: Option<(RateKey, u64)>,
 		window: Duration,
 		reply: oneshot::Sender<bool>,
 	},
@@ -73,7 +81,7 @@ struct Window {
 
 #[derive(Default)]
 struct Owner {
-	windows: HashMap<String, Window>,
+	windows: HashMap<RateKey, Window>,
 }
 
 impl RateLimiter {
@@ -107,8 +115,8 @@ impl RateLimiter {
 	#[must_use]
 	pub async fn check_gateway(&self, ip: (&str, u64), key: Option<(&str, u64)>, window: Duration) -> bool {
 		let (ip, ip_limit) = ip;
-		let ip_key = (ip_limit > 0).then(|| (format!("gateway:ip:{ip}"), ip_limit));
-		let key_check = key.filter(|(_, limit)| *limit > 0).map(|(prefix, limit)| (format!("gateway:key:{prefix}"), limit));
+		let ip_key = (ip_limit > 0).then(|| (RateKey::GatewayIp(ip.to_owned()), ip_limit));
+		let key_check = key.filter(|(_, limit)| *limit > 0).map(|(prefix, limit)| (RateKey::GatewayKey(prefix.to_owned()), limit));
 		if ip_key.is_none() && key_check.is_none() {
 			return true;
 		}
@@ -130,9 +138,16 @@ impl RateLimiter {
 		if limit == 0 {
 			return true;
 		}
+		let rate_key = if let Some(prefix) = key.strip_prefix("gateway:key:") {
+			RateKey::GatewayKey(prefix.to_owned())
+		} else if let Some(ip) = key.strip_prefix("gateway:ip:") {
+			RateKey::GatewayIp(ip.to_owned())
+		} else {
+			RateKey::Custom(key.to_owned())
+		};
 		let (reply, response) = oneshot::channel();
 		let message = Message::Single {
-			key: key.to_string(),
+			key: rate_key,
 			limit,
 			window,
 			count,
@@ -179,11 +194,17 @@ impl Owner {
 		}
 	}
 
-	fn has_room_key(&self, key: &str, limit: u64, now: Instant) -> bool {
+	fn has_room_key(&self, key: &RateKey, limit: u64, now: Instant) -> bool {
 		!self.windows.get(key).is_some_and(|window| now < window.reset_at && window.count >= limit)
 	}
 
-	fn allow_key(&mut self, key: String, limit: u64, duration: Duration, now: Instant) -> bool {
+	fn allow_key(&mut self, key: RateKey, limit: u64, duration: Duration, now: Instant) -> bool {
+		if self.windows.len() >= MAX_WINDOWS && !self.windows.contains_key(&key) {
+			self.evict_at(now);
+			if self.windows.len() >= MAX_WINDOWS {
+				return true;
+			}
+		}
 		match self.windows.entry(key) {
 			Entry::Occupied(mut entry) => {
 				let window = entry.get_mut();
@@ -209,7 +230,13 @@ impl Owner {
 	}
 
 	fn evict(&mut self) {
-		let now = Instant::now();
+		self.evict_at(Instant::now());
+	}
+
+	fn evict_at(&mut self, now: Instant) {
 		self.windows.retain(|_, window| now < window.reset_at);
+		if self.windows.capacity() > 256 && self.windows.len().saturating_mul(4) < self.windows.capacity() {
+			self.windows.shrink_to_fit();
+		}
 	}
 }

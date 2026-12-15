@@ -1066,8 +1066,9 @@ impl ModelPricing {
 		Ok(Self::effective(pool, model_id).await?.and_then(|pricing| pricing.pricing).map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens)))
 	}
 
-	/// [`ModelPricing::charged_estimate`] computed in memory from already-resolved model metadata, avoiding a DB query.
-	pub async fn charged_estimate_resolved(inference: &crate::types::GatewayInference, tokens: crate::types::TokenEstimate) -> Option<Decimal> {
+	/// Pre-resolved effective pricing stored inside cached gateway models so per-request cost estimates
+	/// avoid acquiring engine/catalog locks or reparsing `PriceSheet` JSON.
+	pub async fn resolve_cached_pricing(inference: &crate::types::GatewayInference) -> crate::types::CachedModelPricing {
 		let row = ModelPricingRow {
 			model_id: inference.model_id,
 			provider_model_id: inference.engine_model_id.clone(),
@@ -1079,10 +1080,26 @@ impl ModelPricing {
 			override_pricing: inference.override_pricing.clone(),
 		};
 		let effective = Self::from_row(&crate::ai::catalog(), row).await;
-		if effective.free() {
+		let is_free = effective.free();
+		crate::types::CachedModelPricing {
+			pricing: effective.pricing.map(std::sync::Arc::new),
+			is_free,
+		}
+	}
+
+	/// [`ModelPricing::charged_estimate`] computed in memory from already-resolved model metadata, avoiding a DB query.
+	pub async fn charged_estimate_resolved(inference: &crate::types::GatewayInference, tokens: crate::types::TokenEstimate) -> Option<Decimal> {
+		if let Some(cached) = inference.cached_pricing.as_ref() {
+			if cached.is_free {
+				return None;
+			}
+			return Some(cached.pricing.as_deref().map_or(Decimal::ZERO, |pricing| Self::price(pricing, &tokens)));
+		}
+		let cached = Self::resolve_cached_pricing(inference).await;
+		if cached.is_free {
 			return None;
 		}
-		Some(effective.pricing.map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens)))
+		Some(cached.pricing.as_deref().map_or(Decimal::ZERO, |pricing| Self::price(pricing, &tokens)))
 	}
 
 	/// [`ModelPricing::estimate_cost`] from one pricing lookup, or `None` when the model's known price is zero;

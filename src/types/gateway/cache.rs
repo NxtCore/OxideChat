@@ -1,16 +1,22 @@
 use super::repository::ResolvedModel;
 use super::{GatewayAuthContext, GatewayCredential, GatewayRatePolicy};
-use crate::types::{BudgetSubject, GuardSource, GuardStage, GuardSubject};
+use crate::types::{BudgetSubject, CachedBudgetDef, GuardSource, GuardStage, GuardSubject};
 use arc_swap::ArcSwap;
+use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::hash::Hash;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const DEFAULT_CACHE_TTL_MS: u64 = 5_000;
-const MAX_CACHE_ENTRIES: usize = 4_096;
+const SHARD_COUNT: usize = 64;
+const MAX_SHARD_ENTRIES: usize = 64;
+const TOUCH_INTERVAL_SECS: u64 = 60;
+
+static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 static CREDENTIAL_EPOCH: AtomicU64 = AtomicU64::new(1);
 static MODEL_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -32,7 +38,7 @@ pub fn invalidate_guards() {
 	GUARD_EPOCH.fetch_add(1, Ordering::Release);
 }
 
-/// Invalidates cached empty-budget checks immediately.
+/// Invalidates cached budget definitions and spend immediately.
 pub fn invalidate_budgets() {
 	BUDGET_EPOCH.fetch_add(1, Ordering::Release);
 }
@@ -73,15 +79,20 @@ pub struct CachedCredential {
 	pub policy: Arc<GatewayRatePolicy>,
 }
 
-#[derive(Clone)]
 struct Entry<V> {
 	value: V,
-	expires_at: Instant,
+	soft_expires_at: Instant,
+	hard_expires_at: Instant,
 	epoch: u64,
+	refreshing: AtomicBool,
 }
 
+type Shard<K, V> = ArcSwap<HashMap<K, Arc<Entry<V>>>>;
+type TouchShard = ArcSwap<HashMap<Uuid, Arc<AtomicU64>>>;
+
 struct LockFreeMap<K, V> {
-	inner: ArcSwap<HashMap<K, Arc<Entry<V>>>>,
+	shards: Box<[Shard<K, V>]>,
+	hasher: RandomState,
 	epoch: &'static AtomicU64,
 }
 
@@ -91,20 +102,40 @@ where
 	V: Clone,
 {
 	fn new(epoch: &'static AtomicU64) -> Self {
+		let shards = (0..SHARD_COUNT)
+			.map(|_| ArcSwap::from_pointee(HashMap::new()))
+			.collect::<Vec<_>>()
+			.into_boxed_slice();
 		Self {
-			inner: ArcSwap::from_pointee(HashMap::new()),
+			shards,
+			hasher: RandomState::new(),
 			epoch,
 		}
 	}
 
-	fn get(&self, key: &K, now: Instant) -> Option<V> {
+	fn shard_for<Q: Hash + ?Sized>(&self, key: &Q) -> &Shard<K, V> {
+		let index = (self.hasher.hash_one(key) as usize) & (SHARD_COUNT - 1);
+		&self.shards[index]
+	}
+
+	fn get<Q>(&self, key: &Q, now: Instant) -> Option<V>
+	where
+		K: Borrow<Q>,
+		Q: Eq + Hash + ?Sized,
+	{
 		let current_epoch = self.epoch.load(Ordering::Acquire);
-		let guard = self.inner.load();
+		let guard = self.shard_for(key).load();
 		let entry = guard.get(key)?;
-		if entry.epoch == current_epoch && now < entry.expires_at {
-			Some(entry.value.clone())
-		} else {
+		if entry.epoch != current_epoch || now >= entry.hard_expires_at {
+			return None;
+		}
+		if now < entry.soft_expires_at {
+			return Some(entry.value.clone());
+		}
+		if entry.refreshing.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
 			None
+		} else {
+			Some(entry.value.clone())
 		}
 	}
 
@@ -116,43 +147,119 @@ where
 		}
 		let entry = Arc::new(Entry {
 			value,
-			expires_at: now + ttl,
+			soft_expires_at: now + ttl,
+			hard_expires_at: now + ttl.saturating_mul(2),
 			epoch,
+			refreshing: AtomicBool::new(false),
 		});
-		self.inner.rcu(|current| {
-			let mut next = if current.len() >= MAX_CACHE_ENTRIES {
-				current
-					.iter()
-					.filter(|(_, entry)| entry.epoch == current_epoch && now < entry.expires_at)
-					.map(|(k, v)| (k.clone(), Arc::clone(v)))
-					.collect()
+		self.shard_for(&key).rcu(|current| {
+			let mut next = if current.len() >= MAX_SHARD_ENTRIES && !current.contains_key(&key) {
+				prune_shard(current, current_epoch, now)
 			} else {
 				(**current).clone()
 			};
-			if next.len() >= MAX_CACHE_ENTRIES {
-				next.clear();
-			}
 			next.insert(key.clone(), Arc::clone(&entry));
 			Arc::new(next)
 		});
 	}
+
+	#[cfg(test)]
+	fn len(&self) -> usize {
+		self.shards.iter().map(|shard| shard.load().len()).sum()
+	}
 }
 
-type ModelCacheKey = (Option<Uuid>, Uuid, String);
+fn prune_shard<K, V>(current: &HashMap<K, Arc<Entry<V>>>, current_epoch: u64, now: Instant) -> HashMap<K, Arc<Entry<V>>>
+where
+	K: Eq + Hash + Clone,
+{
+	let mut live: Vec<(K, Arc<Entry<V>>)> = current
+		.iter()
+		.filter(|(_, entry)| entry.epoch == current_epoch && now < entry.hard_expires_at)
+		.map(|(k, v)| (k.clone(), Arc::clone(v)))
+		.collect();
+	if live.len() >= MAX_SHARD_ENTRIES {
+		live.sort_unstable_by_key(|(_, entry)| entry.soft_expires_at);
+		let drop_count = live.len() / 2;
+		live.drain(..drop_count);
+	}
+	live.into_iter().collect()
+}
+
+#[derive(Clone, Eq)]
+struct ModelCacheKey {
+	user_id: Option<Uuid>,
+	team_id: Uuid,
+	requested: String,
+}
+
+trait ModelKeyLookup {
+	fn parts(&self) -> (Option<Uuid>, Uuid, &str);
+}
+
+impl ModelKeyLookup for ModelCacheKey {
+	fn parts(&self) -> (Option<Uuid>, Uuid, &str) {
+		(self.user_id, self.team_id, self.requested.as_str())
+	}
+}
+
+impl PartialEq for ModelCacheKey {
+	fn eq(&self, other: &Self) -> bool {
+		self.parts() == other.parts()
+	}
+}
+
+impl Hash for ModelCacheKey {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		self.parts().hash(state);
+	}
+}
+
+struct ModelKeyRef<'a>(Option<Uuid>, Uuid, &'a str);
+
+impl ModelKeyLookup for ModelKeyRef<'_> {
+	fn parts(&self) -> (Option<Uuid>, Uuid, &str) {
+		(self.0, self.1, self.2)
+	}
+}
+
+impl<'a> Borrow<dyn ModelKeyLookup + 'a> for ModelCacheKey {
+	fn borrow(&self) -> &(dyn ModelKeyLookup + 'a) {
+		self
+	}
+}
+
+impl PartialEq for dyn ModelKeyLookup + '_ {
+	fn eq(&self, other: &Self) -> bool {
+		self.parts() == other.parts()
+	}
+}
+
+impl Eq for dyn ModelKeyLookup + '_ {}
+
+impl Hash for dyn ModelKeyLookup + '_ {
+	fn hash<H: Hasher>(&self, state: &mut H) {
+		self.parts().hash(state);
+	}
+}
+
 type GuardCacheKey = (GuardSource, GuardStage, Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Uuid>, Option<Uuid>);
 type BudgetCacheKey = (Option<Uuid>, Option<Uuid>, Option<Uuid>);
 
 /// Lock-free (`ArcSwap`) hot-path cache for gateway authentication, model resolution,
-/// guard rule presence, and empty-budget fast paths.
+/// guard rule presence, and effective budget definitions.
 ///
-/// Entries expire after `ttl` (default `GATEWAY_CACHE_TTL_MS` = 5000ms in production, 0ms in tests)
-/// and are invalidated immediately on local mutations via per-domain atomic epochs.
+/// Entries expire after `ttl` (default `GATEWAY_CACHE_TTL_MS` = 5000ms in production, 0ms in tests),
+/// use sharded lock-free single-flight stale-while-revalidate on TTL boundaries to avoid DB stampedes
+/// and large map copies, and are invalidated immediately on local mutations via per-domain atomic epochs.
 pub struct GatewayCache {
 	ttl: Duration,
-	credentials: LockFreeMap<Uuid, Option<CachedCredential>>,
-	models: LockFreeMap<ModelCacheKey, ResolvedModel>,
+	credentials: LockFreeMap<Uuid, Option<Arc<CachedCredential>>>,
+	models: LockFreeMap<ModelCacheKey, Arc<ResolvedModel>>,
 	guards_empty: LockFreeMap<GuardCacheKey, bool>,
-	budgets_empty: LockFreeMap<BudgetCacheKey, bool>,
+	budgets: LockFreeMap<BudgetCacheKey, Arc<Vec<CachedBudgetDef>>>,
+	last_touched: Box<[TouchShard]>,
+	touch_hasher: RandomState,
 }
 
 impl std::fmt::Debug for GatewayCache {
@@ -182,13 +289,32 @@ impl GatewayCache {
 	/// Builds a cache with an explicit TTL (`Duration::ZERO` disables caching).
 	#[must_use]
 	pub fn with_ttl(ttl: Duration) -> Self {
+		let last_touched = (0..SHARD_COUNT)
+			.map(|_| ArcSwap::from_pointee(HashMap::new()))
+			.collect::<Vec<_>>()
+			.into_boxed_slice();
 		Self {
 			ttl,
 			credentials: LockFreeMap::new(&CREDENTIAL_EPOCH),
 			models: LockFreeMap::new(&MODEL_EPOCH),
 			guards_empty: LockFreeMap::new(&GUARD_EPOCH),
-			budgets_empty: LockFreeMap::new(&BUDGET_EPOCH),
+			budgets: LockFreeMap::new(&BUDGET_EPOCH),
+			last_touched,
+			touch_hasher: RandomState::new(),
 		}
+	}
+
+	#[cfg(test)]
+	#[must_use]
+	pub fn entry_counts(&self) -> (usize, usize, usize, usize, usize) {
+		let touched = self.last_touched.iter().map(|shard| shard.load().len()).sum();
+		(
+			self.credentials.len(),
+			self.models.len(),
+			self.guards_empty.len(),
+			self.budgets.len(),
+			touched,
+		)
 	}
 
 	#[must_use]
@@ -197,31 +323,79 @@ impl GatewayCache {
 	}
 
 	#[must_use]
-	pub fn get_credential(&self, key_id: &Uuid) -> Option<Option<CachedCredential>> {
+	pub fn ttl(&self) -> Duration {
+		self.ttl
+	}
+
+	#[must_use]
+	pub fn get_credential(&self, key_id: &Uuid) -> Option<Option<Arc<CachedCredential>>> {
 		if !self.is_enabled() {
 			return None;
 		}
 		self.credentials.get(key_id, Instant::now())
 	}
 
-	pub fn put_credential(&self, key_id: Uuid, value: Option<CachedCredential>, epoch: u64) {
+	pub fn put_credential(&self, key_id: Uuid, value: Option<Arc<CachedCredential>>, epoch: u64) {
 		if self.is_enabled() {
 			self.credentials.insert(key_id, value, epoch, self.ttl);
 		}
 	}
 
+	/// Returns `true` for at most one caller per key every 60 seconds, preventing concurrent `last_used_at` updates.
 	#[must_use]
-	pub(crate) fn get_model(&self, context: &GatewayAuthContext, requested: &str) -> Option<ResolvedModel> {
+	pub fn claim_key_touch(&self, key_id: Uuid) -> bool {
+		let now_secs = PROCESS_START.elapsed().as_secs() + 1;
+		let shard_idx = (self.touch_hasher.hash_one(key_id) as usize) & (SHARD_COUNT - 1);
+		let shard = &self.last_touched[shard_idx];
+		let slot = {
+			let current = shard.load();
+			if let Some(existing) = current.get(&key_id) {
+				Arc::clone(existing)
+			} else {
+				let fresh = Arc::new(AtomicU64::new(0));
+				shard.rcu(|map| {
+					if map.contains_key(&key_id) {
+						return Arc::clone(map);
+					}
+					let mut next = if map.len() >= MAX_SHARD_ENTRIES {
+						prune_touch_shard(map, now_secs)
+					} else {
+						(**map).clone()
+					};
+					next.insert(key_id, Arc::clone(&fresh));
+					Arc::new(next)
+				});
+				shard.load().get(&key_id).map_or(fresh, Arc::clone)
+			}
+		};
+		let mut prev = slot.load(Ordering::Acquire);
+		loop {
+			if prev != 0 && now_secs < prev.saturating_add(TOUCH_INTERVAL_SECS) {
+				return false;
+			}
+			match slot.compare_exchange(prev, now_secs, Ordering::AcqRel, Ordering::Acquire) {
+				Ok(_) => return true,
+				Err(actual) => prev = actual,
+			}
+		}
+	}
+
+	#[must_use]
+	pub(crate) fn get_model(&self, context: &GatewayAuthContext, requested: &str) -> Option<Arc<ResolvedModel>> {
 		if !self.is_enabled() {
 			return None;
 		}
-		let key = (context.user_id, context.team_id, requested.to_string());
-		self.models.get(&key, Instant::now())
+		let key = ModelKeyRef(context.user_id, context.team_id, requested);
+		self.models.get(&key as &dyn ModelKeyLookup, Instant::now())
 	}
 
-	pub(crate) fn put_model(&self, context: &GatewayAuthContext, requested: &str, model: ResolvedModel, epoch: u64) {
+	pub(crate) fn put_model(&self, context: &GatewayAuthContext, requested: &str, model: Arc<ResolvedModel>, epoch: u64) {
 		if self.is_enabled() {
-			let key = (context.user_id, context.team_id, requested.to_string());
+			let key = ModelCacheKey {
+				user_id: context.user_id,
+				team_id: context.team_id,
+				requested: requested.to_string(),
+			};
 			self.models.insert(key, model, epoch, self.ttl);
 		}
 	}
@@ -243,20 +417,47 @@ impl GatewayCache {
 		}
 	}
 
+	/// Returns cached effective budget definitions for `subject` when present and valid.
+	#[must_use]
+	pub fn get_budgets(&self, subject: BudgetSubject) -> Option<Arc<Vec<CachedBudgetDef>>> {
+		if !self.is_enabled() {
+			return None;
+		}
+		let key = (subject.user_id, subject.api_key_id, subject.service_team_id);
+		self.budgets.get(&key, Instant::now())
+	}
+
+	/// Stores effective budget definitions for `subject`.
+	pub fn put_budgets(&self, subject: BudgetSubject, defs: Arc<Vec<CachedBudgetDef>>, epoch: u64) {
+		if self.is_enabled() {
+			let key = (subject.user_id, subject.api_key_id, subject.service_team_id);
+			self.budgets.insert(key, defs, epoch, self.ttl);
+		}
+	}
+
 	/// Returns `true` when the subject is known to have no enabled budgets.
 	#[must_use]
 	pub fn budgets_are_empty(&self, subject: BudgetSubject) -> bool {
-		if !self.is_enabled() {
-			return false;
-		}
-		let key = (subject.user_id, subject.api_key_id, subject.service_team_id);
-		self.budgets_empty.get(&key, Instant::now()).unwrap_or(false)
+		self.get_budgets(subject).is_some_and(|defs| defs.is_empty())
 	}
 
 	pub fn set_budgets_empty(&self, subject: BudgetSubject, epoch: u64) {
-		if self.is_enabled() {
-			let key = (subject.user_id, subject.api_key_id, subject.service_team_id);
-			self.budgets_empty.insert(key, true, epoch, self.ttl);
-		}
+		self.put_budgets(subject, Arc::new(Vec::new()), epoch);
 	}
+}
+
+fn prune_touch_shard(map: &HashMap<Uuid, Arc<AtomicU64>>, now_secs: u64) -> HashMap<Uuid, Arc<AtomicU64>> {
+	let mut live: Vec<(Uuid, Arc<AtomicU64>, u64)> = map
+		.iter()
+		.filter_map(|(k, v)| {
+			let last = v.load(Ordering::Relaxed);
+			(last == 0 || now_secs < last.saturating_add(TOUCH_INTERVAL_SECS)).then(|| (*k, Arc::clone(v), last))
+		})
+		.collect();
+	if live.len() >= MAX_SHARD_ENTRIES {
+		live.sort_unstable_by_key(|(_, _, last)| *last);
+		let drop_count = live.len() / 2;
+		live.drain(..drop_count);
+	}
+	live.into_iter().map(|(k, v, _)| (k, v)).collect()
 }

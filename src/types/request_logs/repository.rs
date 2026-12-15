@@ -6,7 +6,7 @@ use super::{
 use crate::types::{BaseType, Page, PageQuery, Team};
 use chrono::Utc;
 use rust_decimal::Decimal;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres};
 use uuid::Uuid;
 
 impl BaseType for RequestLog {}
@@ -165,11 +165,14 @@ impl RequestLog {
 		.await
 	}
 
-	/// Inserts a batch of gateway request logs in a single roundtrip using PostgreSQL `UNNEST`.
+	/// Inserts a batch of gateway request logs using an existing pool or transaction.
 	///
 	/// # Errors
 	/// Returns a database error when the batch insert fails (for example if two rows in the same batch share a `request_id`).
-	pub async fn record_batch(pool: &PgPool, records: &[RequestLogRecord<'_>]) -> Result<(), sqlx::Error> {
+	pub async fn record_batch_in<'e, E>(executor: E, records: &[RequestLogRecord<'_>]) -> Result<(), sqlx::Error>
+	where
+		E: sqlx::Executor<'e, Database = Postgres>,
+	{
 		if records.is_empty() {
 			return Ok(());
 		}
@@ -185,7 +188,7 @@ impl RequestLog {
 				r.user_id, r.team_id, r.api_key_id, r.model_id, r.public_model_id, r.request_type, r.status, r.status_code,
 				r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total, r.request_id, r.provider, r.error_category,
 				r.streaming, r.latency_ms, r.finish_reason, r.time_to_first_token_ms, r.preset_id,
-				(SELECT gm.id FROM gateway_models gm WHERE gm.id = r.gateway_model_id)
+				CASE WHEN r.gateway_model_id IS NOT NULL THEN (SELECT gm.id FROM gateway_models gm WHERE gm.id = r.gateway_model_id) END
 			FROM UNNEST(
 				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::int4[],
 				$9::int4[], $10::int4[], $11::int4[], $12::numeric[], $13::uuid[], $14::text[], $15::text[],
@@ -243,7 +246,7 @@ impl RequestLog {
 		.bind(&cols.ttfts)
 		.bind(&cols.preset_ids)
 		.bind(&cols.gateway_model_ids)
-		.execute(pool)
+		.execute(executor)
 		.await?;
 		Ok(())
 	}

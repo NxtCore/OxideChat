@@ -949,3 +949,340 @@ mod budget_audit {
 		Ok(())
 	}
 }
+
+#[cfg(test)]
+mod spend_rollup_and_cache {
+	use super::support::*;
+	use crate::tests::gateway::support::job_state;
+	use crate::types::*;
+	use chrono::{Duration, Utc};
+	use rust_decimal::Decimal;
+	use sqlx::PgPool;
+	use std::sync::Arc;
+	use uuid::Uuid;
+
+	async fn insert_usage_at(
+		pool: &PgPool,
+		(user_id, team_id, key_id): (Option<Uuid>, Option<Uuid>, Option<Uuid>),
+		fixture: &Fixture,
+		cost: Decimal,
+		created_at: chrono::DateTime<Utc>,
+	) -> TestResult {
+		sqlx::query(
+			"INSERT INTO usage_events (user_id, team_id, api_key_id, model_id, provider_id, request_type, cost_total, created_at)
+			 VALUES ($1, $2, $3, $4, $5, 'gateway', $6, $7)",
+		)
+		.bind(user_id)
+		.bind(team_id)
+		.bind(key_id)
+		.bind(fixture.model_id)
+		.bind(fixture.provider_id)
+		.bind(cost)
+		.bind(created_at)
+		.execute(pool)
+		.await?;
+		Ok(())
+	}
+
+	async fn create_typed_budget(pool: &PgPool, amount: &str, kind: &str, interval: &str, reset_strategy: &str) -> TestResult<Uuid> {
+		Ok(sqlx::query_scalar(
+			"INSERT INTO budgets (name, amount, kind, interval, reset_strategy, on_exceed)
+			 VALUES ($1, $2::numeric, $3::budget_kind, $4::budget_interval, $5::budget_reset_strategy, 'block')
+			 RETURNING id",
+		)
+		.bind(format!("Budget {}", Uuid::new_v4()))
+		.bind(amount)
+		.bind(kind)
+		.bind(interval)
+		.bind(reset_strategy)
+		.fetch_one(pool)
+		.await?)
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn rollup_matches_calendar_rolling_anchored_and_mid_hour_resets(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool, 1_000_000.0).await?;
+		let now = Utc::now();
+		let rolling = create_typed_budget(&pool, "100", "pooled", "daily", "rolling").await?;
+		let anchored = create_typed_budget(&pool, "100", "pooled", "weekly", "anchored").await?;
+		let calendar = create_typed_budget(&pool, "100", "pooled", "monthly", "calendar").await?;
+
+		let rolling_assign = assign(&pool, rolling, Some(fixture.user_id), None, None).await?;
+		let anchored_assign = assign(&pool, anchored, None, Some(fixture.team_id), None).await?;
+		let calendar_assign = assign(&pool, calendar, None, None, Some(fixture.key_id)).await?;
+
+		sqlx::query("UPDATE budget_assignments SET assigned_at = $1 WHERE id = $2")
+			.bind(now - Duration::days(10) - Duration::minutes(15))
+			.bind(anchored_assign)
+			.execute(&pool)
+			.await?;
+
+		let ids = (Some(fixture.user_id), Some(fixture.team_id), Some(fixture.key_id));
+		insert_usage_at(&pool, ids, &fixture, Decimal::new(111, 2), now - Duration::days(2)).await?;
+		insert_usage_at(&pool, ids, &fixture, Decimal::new(222, 2), now - Duration::hours(24) - Duration::minutes(5)).await?;
+		insert_usage_at(&pool, ids, &fixture, Decimal::new(333, 2), now - Duration::hours(23) - Duration::minutes(40)).await?;
+		insert_usage_at(&pool, ids, &fixture, Decimal::new(444, 2), now - Duration::minutes(10)).await?;
+
+		let evaluated = Budget::evaluate(&pool, BudgetSubject::user_key(fixture.user_id, fixture.key_id)).await?;
+		let by_assign = |id: Uuid| evaluated.iter().find(|row| row.assignment_id == id).map(|row| row.spent);
+		assert_eq!(by_assign(rolling_assign), Some(Decimal::new(777, 2)));
+		assert_eq!(by_assign(anchored_assign), Some(Decimal::new(1110, 2)));
+
+		let raw_month_key: Decimal = sqlx::query_scalar(
+			"SELECT COALESCE(SUM(cost_total), 0) FROM usage_events WHERE api_key_id = $1 AND created_at >= date_trunc('month', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",
+		)
+		.bind(fixture.key_id)
+		.fetch_one(&pool)
+		.await?;
+		assert_eq!(by_assign(calendar_assign), Some(raw_month_key));
+
+		let reset_at = now - Duration::minutes(20);
+		sqlx::query("INSERT INTO budget_reset_events (assignment_id, reset_at) VALUES ($1, $2)")
+			.bind(calendar_assign)
+			.bind(reset_at)
+			.execute(&pool)
+			.await?;
+		let after_reset = Budget::evaluate(&pool, BudgetSubject::key(fixture.key_id)).await?;
+		assert_eq!(after_reset[0].spent, Decimal::new(444, 2));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn rollup_handles_rotated_keys_service_keys_and_mutations(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool, 1_000_000.0).await?;
+		let (rotated_key, _) = create_key(&pool, fixture.user_id, fixture.team_id, serde_json::json!(["inference:write"])).await?;
+		let key_budget = create_typed_budget(&pool, "50", "pooled", "total", "calendar").await?;
+		assign(&pool, key_budget, None, None, Some(fixture.key_id)).await?;
+		assign(&pool, key_budget, None, None, Some(rotated_key)).await?;
+
+		let now = Utc::now();
+		insert_usage_at(&pool, (Some(fixture.user_id), Some(fixture.team_id), Some(fixture.key_id)), &fixture, Decimal::from(4), now).await?;
+		insert_usage_at(&pool, (Some(fixture.user_id), Some(fixture.team_id), Some(rotated_key)), &fixture, Decimal::from(6), now).await?;
+		let key_eval = Budget::evaluate(&pool, BudgetSubject::key(rotated_key)).await?;
+		assert_eq!(key_eval[0].spent, Decimal::from(10));
+
+		sqlx::query("UPDATE usage_events SET cost_total = 9 WHERE api_key_id = $1").bind(rotated_key).execute(&pool).await?;
+		assert_eq!(Budget::evaluate(&pool, BudgetSubject::key(rotated_key)).await?[0].spent, Decimal::from(13));
+
+		sqlx::query("DELETE FROM usage_events WHERE api_key_id = $1").bind(fixture.key_id).execute(&pool).await?;
+		assert_eq!(Budget::evaluate(&pool, BudgetSubject::key(rotated_key)).await?[0].spent, Decimal::from(9));
+
+		let svc_key = Uuid::new_v4();
+		sqlx::query(
+			"INSERT INTO gateway_api_keys (id, user_id, team_id, name, key_prefix, last_four, secret_hash, scopes)
+			 VALUES ($1, NULL, $2, 'svc', 'oxc_svc', '0000', 'hash', '[\"inference:write\"]'::jsonb)",
+		)
+		.bind(svc_key)
+		.bind(fixture.team_id)
+		.execute(&pool)
+		.await?;
+		let team_budget = create_typed_budget(&pool, "20", "pooled", "daily", "calendar").await?;
+		assign(&pool, team_budget, None, Some(fixture.team_id), None).await?;
+		insert_usage_at(&pool, (None, Some(fixture.team_id), Some(svc_key)), &fixture, Decimal::from(5), now).await?;
+		let svc_eval = Budget::evaluate(&pool, BudgetSubject::service_key(fixture.team_id, svc_key)).await?;
+		assert_eq!(svc_eval.len(), 1);
+		assert_eq!(svc_eval[0].spent, Decimal::from(14));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn cached_budget_admission_shares_ledger_with_web_chat_handles_resets_and_restarts(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool, 1_000_000.0).await?;
+		let budget_id = create_typed_budget(&pool, "10", "pooled", "daily", "calendar").await?;
+		let assignment_id = assign(&pool, budget_id, Some(fixture.user_id), None, None).await?;
+
+		let mut state_val = (*job_state(pool.clone())).clone();
+		state_val.gateway_cache = Arc::new(GatewayCache::with_ttl(std::time::Duration::from_secs(5)));
+		let state = Arc::new(state_val);
+
+		let context = context(&pool, &fixture.token).await?;
+		let mut inf1 = GatewayProviderModel::resolve_inference_with_pin_cached(&pool, &state.gateway_cache, &context, "budget provider/paid", None).await?;
+		GatewayProviderModel::reserve_budget_cached(&state, &context, &mut inf1, tokens(4)).await?;
+		let id1 = inf1.budget_reservation_id().ok_or("missing reservation")?;
+		state.budget_ledger.finalize(id1);
+		state.budget_ledger.reconcile(id1, Decimal::from(4));
+		spend(&pool, &fixture, Some(fixture.key_id), 4).await?;
+		state.budget_ledger.settle(id1);
+		drop(inf1);
+
+		let web_chat = state
+			.budget_ledger
+			.reserve_for_model(&pool, BudgetSubject::user(fixture.user_id), &fixture.model_id, tokens(6))
+			.await?;
+		let web_id = web_chat.reservation.as_ref().ok_or("missing web reservation")?.id;
+		state.budget_ledger.finalize(web_id);
+		state.budget_ledger.reconcile(web_id, Decimal::from(6));
+		spend(&pool, &fixture, None, 6).await?;
+		state.budget_ledger.settle(web_id);
+		drop(web_chat);
+
+		let mut inf2 = GatewayProviderModel::resolve_inference_with_pin_cached(&pool, &state.gateway_cache, &context, "budget provider/paid", None).await?;
+		assert!(matches!(
+			GatewayProviderModel::reserve_budget_cached(&state, &context, &mut inf2, tokens(1)).await,
+			Err(GatewayModelAccessError::BudgetExceeded)
+		));
+
+		Budget::reset(
+			&pool,
+			&BudgetResetRequest {
+				assignment_id: Some(assignment_id),
+				budget_id: None,
+				team_id: None,
+				user_id: None,
+				kind: None,
+				reason: Some("test reset".to_string()),
+			},
+			&fixture.user_id,
+		)
+		.await?;
+		let mut inf3 = GatewayProviderModel::resolve_inference_with_pin_cached(&pool, &state.gateway_cache, &context, "budget provider/paid", None).await?;
+		GatewayProviderModel::reserve_budget_cached(&state, &context, &mut inf3, tokens(2)).await?;
+		drop(inf3);
+
+		let restarted_ledger = BudgetLedger::spawn();
+		let mut restarted_state = (*job_state(pool.clone())).clone();
+		restarted_state.budget_ledger = restarted_ledger;
+		restarted_state.gateway_cache = Arc::new(GatewayCache::with_ttl(std::time::Duration::from_secs(5)));
+		let restarted = Arc::new(restarted_state);
+		let mut inf4 = GatewayProviderModel::resolve_inference_with_pin_cached(&pool, &restarted.gateway_cache, &context, "budget provider/paid", None).await?;
+		GatewayProviderModel::reserve_budget_cached(&restarted, &context, &mut inf4, tokens(9)).await?;
+		Ok(())
+	}
+
+	#[test]
+	fn gateway_cache_single_flight_and_touch_claim_prevent_stampede() {
+		let cache = GatewayCache::with_ttl(std::time::Duration::from_millis(25));
+		let key_id = Uuid::new_v4();
+		assert!(cache.claim_key_touch(key_id));
+		assert!(!cache.claim_key_touch(key_id));
+
+		let subj = BudgetSubject::user(Uuid::new_v4());
+		let epoch = crate::types::gateway::cache::budgets_epoch();
+		cache.set_budgets_empty(subj, epoch);
+		assert!(cache.get_budgets(subj).is_some());
+
+		std::thread::sleep(std::time::Duration::from_millis(30));
+		let first = cache.get_budgets(subj);
+		let second = cache.get_budgets(subj);
+		assert!(first.is_none());
+		assert!(second.is_some());
+	}
+
+	#[tokio::test]
+	async fn ledger_settled_stays_empty_without_in_flight_loads() -> Result<(), Box<dyn std::error::Error>> {
+		let ledger = BudgetLedger::spawn();
+		let now = Utc::now();
+		let scope = BudgetScope {
+			assignment_id: Uuid::new_v4(),
+			user_id: Some(Uuid::new_v4()),
+		};
+		let seed_load = ledger.start_load();
+		let seed = crate::types::BudgetSeed {
+			check: BudgetCheck {
+				scope,
+				amount: Decimal::from(10_000),
+				spent: Decimal::ZERO,
+				action: BudgetAction::Block,
+			},
+			window_start: now,
+			rolling: false,
+		};
+		let seed_req = crate::types::SeedAdmitRequest {
+			estimated_cost: Decimal::ONE,
+			epoch: seed_load.epoch(),
+			budget_epoch: 1,
+			within: None,
+		};
+		let seeded = ledger.admit_and_seed(vec![seed], seed_req).await?;
+		drop(seed_load);
+		let first_id = seeded.reservation.as_ref().ok_or("missing seed reservation")?.id;
+		ledger.reconcile(first_id, Decimal::ONE);
+		ledger.settle(first_id);
+		drop(seeded);
+
+		let spec = crate::types::BudgetCachedSpec {
+			scope,
+			amount: Decimal::from(10_000),
+			action: BudgetAction::Block,
+			window_start: now,
+			rolling: false,
+		};
+		let req = crate::types::CachedAdmitRequest {
+			estimated_cost: Decimal::ONE,
+			budget_epoch: 1,
+			spend_ttl: std::time::Duration::from_secs(60),
+			within: None,
+		};
+		for _ in 0..500 {
+			let admission = ledger.try_admit_cached(vec![spec], req).await?.ok_or("expected cached admission")?;
+			let id = admission.reservation.as_ref().ok_or("missing reservation")?.id;
+			ledger.reconcile(id, Decimal::ONE);
+			ledger.settle(id);
+		}
+		let idle_counts = ledger.memory_counts().await?;
+		assert_eq!(idle_counts.settled_entries, 0, "no settled entries should accumulate without in-flight DB loads");
+		assert_eq!(idle_counts.cached_spend, 1);
+
+		let in_flight = ledger.start_load();
+		let during = ledger.try_admit_cached(vec![spec], req).await?.ok_or("expected cached admission")?;
+		let during_id = during.reservation.as_ref().ok_or("missing reservation")?.id;
+		ledger.reconcile(during_id, Decimal::from(5));
+		ledger.settle(during_id);
+		assert_eq!(ledger.memory_counts().await?.settled_entries, 1);
+		drop(in_flight);
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn ledger_cached_spend_stays_capped_under_high_cardinality() -> Result<(), Box<dyn std::error::Error>> {
+		let ledger = BudgetLedger::spawn();
+		let now = Utc::now();
+		for _ in 0..5_000 {
+			let s = BudgetScope {
+				assignment_id: Uuid::new_v4(),
+				user_id: None,
+			};
+			let g = ledger.start_load();
+			let seed = crate::types::BudgetSeed {
+				check: BudgetCheck {
+					scope: s,
+					amount: Decimal::from(100),
+					spent: Decimal::ZERO,
+					action: BudgetAction::Block,
+				},
+				window_start: now,
+				rolling: false,
+			};
+			let req = crate::types::SeedAdmitRequest {
+				estimated_cost: Decimal::ONE,
+				epoch: g.epoch(),
+				budget_epoch: 1,
+				within: None,
+			};
+			let a = ledger.admit_and_seed(vec![seed], req).await?;
+			drop(g);
+			drop(a);
+		}
+		let capped = ledger.memory_counts().await?;
+		assert!(capped.cached_spend <= 4_096, "cached_spend must stay capped: got {}", capped.cached_spend);
+		Ok(())
+	}
+
+	#[test]
+	fn sharded_gateway_cache_stays_bounded_under_high_cardinality() {
+		let cache = GatewayCache::with_ttl(std::time::Duration::from_secs(60));
+		let cred_epoch = crate::types::gateway::cache::credentials_epoch();
+		let budget_epoch = crate::types::gateway::cache::budgets_epoch();
+		for _ in 0..10_000 {
+			let key_id = Uuid::new_v4();
+			cache.put_credential(key_id, None, cred_epoch);
+			cache.set_budgets_empty(BudgetSubject::key(key_id), budget_epoch);
+			let _ = cache.claim_key_touch(key_id);
+		}
+		let (creds, _models, _guards, budgets, touched) = cache.entry_counts();
+		assert!(creds <= 4_096, "credentials exceeded cap: {creds}");
+		assert!(budgets <= 4_096, "budgets exceeded cap: {budgets}");
+		assert!(touched <= 4_096, "last_touched exceeded cap: {touched}");
+		assert!(creds >= 2_048, "partial shard eviction should preserve at least half the cache, not wipe it: {creds}");
+	}
+}

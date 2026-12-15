@@ -533,5 +533,14 @@ impl Owner {
 		self.buckets
 			.retain(|key, bucket| !bucket.is_full() || retained.contains(key) || self.concurrency.get(&key.0).is_some_and(|count| *count > 0));
 		self.concurrency.retain(|_, count| *count != 0);
+		shrink_sparse_map(&mut self.buckets);
+		shrink_sparse_map(&mut self.concurrency);
+		shrink_sparse_map(&mut self.reservations);
+	}
+}
+
+fn shrink_sparse_map<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>) {
+	if map.capacity() > 256 && map.len().saturating_mul(4) < map.capacity() {
+		map.shrink_to_fit();
 	}
 }

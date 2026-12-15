@@ -48,6 +48,8 @@ pub(crate) struct ResolvedModel {
 	pub(crate) provider_id: Uuid,
 	pub(crate) provider_kind: crate::types::providers::ProviderKind,
 	pub(crate) override_pricing: Option<serde_json::Value>,
+	#[sqlx(skip)]
+	pub(crate) cached_pricing: Option<super::CachedModelPricing>,
 	pub(crate) engine_model_id: String,
 	pub(crate) provider_name: String,
 	pub(crate) max_tokens: Option<i32>,
@@ -61,9 +63,31 @@ impl From<ResolvedModel> for GatewayInference {
 			provider_id: model.provider_id,
 			provider_kind: model.provider_kind,
 			override_pricing: model.override_pricing,
+			cached_pricing: model.cached_pricing,
 			engine_model_id: model.engine_model_id.clone(),
 			public_model_id: public_model_id(&model.provider_name, &model.engine_model_id),
 			provider_name: model.provider_name,
+			max_output_tokens: model.max_tokens.and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0),
+			context_length: model.context_length.and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0),
+			budget: BudgetAdmission::default(),
+			preset: None,
+			gateway: None,
+			estimate: TokenEstimate::default(),
+		}
+	}
+}
+
+impl From<&ResolvedModel> for GatewayInference {
+	fn from(model: &ResolvedModel) -> Self {
+		Self {
+			model_id: model.id,
+			provider_id: model.provider_id,
+			provider_kind: model.provider_kind.clone(),
+			override_pricing: None,
+			cached_pricing: model.cached_pricing.clone(),
+			engine_model_id: model.engine_model_id.clone(),
+			public_model_id: public_model_id(&model.provider_name, &model.engine_model_id),
+			provider_name: model.provider_name.clone(),
 			max_output_tokens: model.max_tokens.and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0),
 			context_length: model.context_length.and_then(|value| u32::try_from(value).ok()).filter(|value| *value > 0),
 			budget: BudgetAdmission::default(),
@@ -122,10 +146,10 @@ impl GatewayCredential {
 								tracing::error!(%error, team_id = %credential.team_id, key_id = %credential.key_id, "invalid gateway rate policy");
 								GatewayAuthFailure::from(GatewayAuthError::Unavailable)
 							})?;
-							Some(super::CachedCredential {
+							Some(Arc::new(super::CachedCredential {
 								credential,
 								policy: Arc::new(policy),
-							})
+							}))
 						}
 						None => None,
 					};
@@ -158,8 +182,19 @@ impl GatewayCredential {
 				}),
 			});
 		}
-		if loaded_now && credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
-			Self::touch(pool, &credential.key_id).await;
+		if loaded_now
+			&& credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1))
+			&& cache.claim_key_touch(credential.key_id)
+		{
+			if credential.last_used_at.is_none() {
+				Self::touch(pool, &credential.key_id).await;
+			} else {
+				let pool = pool.clone();
+				let key_id = credential.key_id;
+				tokio::spawn(async move {
+					Self::touch(&pool, &key_id).await;
+				});
+			}
 		}
 		Ok(GatewayAuthContext {
 			key_id: credential.key_id,
@@ -528,24 +563,27 @@ impl GatewayProviderModel {
 		pin_key: Option<&crate::types::conversation::MessageHash>,
 	) -> Result<GatewayInference, GatewayModelAccessError> {
 		if let Some(model) = cache.get_model(context, requested_id) {
-			return Ok(model.into());
+			return Ok(GatewayInference::from(model.as_ref()));
 		}
 		let epoch = super::cache::models_epoch();
-		let inference = Self::resolve_inference_with_pin(pool, context, requested_id, pin_key).await?;
+		let mut inference = Self::resolve_inference_with_pin(pool, context, requested_id, pin_key).await?;
 		if cache.is_enabled() && inference.preset.is_none() && inference.gateway.is_none() {
+			let cached_pricing = crate::types::models::ModelPricing::resolve_cached_pricing(&inference).await;
+			inference.cached_pricing = Some(cached_pricing.clone());
 			cache.put_model(
 				context,
 				requested_id,
-				ResolvedModel {
+				Arc::new(ResolvedModel {
 					id: inference.model_id,
 					provider_id: inference.provider_id,
 					provider_kind: inference.provider_kind.clone(),
-					override_pricing: inference.override_pricing.clone(),
+					override_pricing: None,
+					cached_pricing: Some(cached_pricing),
 					engine_model_id: inference.engine_model_id.clone(),
 					provider_name: inference.provider_name.clone(),
 					max_tokens: inference.max_output_tokens.and_then(|value| i32::try_from(value).ok()),
 					context_length: inference.context_length.and_then(|value| i32::try_from(value).ok()),
-				},
+				}),
 				epoch,
 			);
 		}
@@ -601,7 +639,7 @@ impl GatewayProviderModel {
 		Ok(inference)
 	}
 
-	/// Reserves budget for an inference in place, skipping DB queries when `cache` knows the subject has no budgets.
+	/// Reserves budget for an inference in place, using cached budget definitions and ledger spend when enabled.
 	///
 	/// # Errors
 	/// Fails like [`GatewayProviderModel::authorize_inference`].
@@ -614,8 +652,12 @@ impl GatewayProviderModel {
 		if state.budget_ledger.is_closed() {
 			return Err(GatewayModelAccessError::BudgetUnavailable);
 		}
+		if !state.gateway_cache.is_enabled() {
+			return Self::reserve_budget(&state.db, &state.budget_ledger, context, inference, tokens).await;
+		}
 		let subject = context.budget_subject();
-		if state.gateway_cache.budgets_are_empty(subject) {
+		let cached_defs = state.gateway_cache.get_budgets(subject);
+		if cached_defs.as_ref().is_some_and(|defs| defs.is_empty()) {
 			inference.budget = BudgetAdmission::default();
 			return Ok(());
 		}
@@ -623,15 +665,42 @@ impl GatewayProviderModel {
 			inference.budget = BudgetAdmission::default();
 			return Ok(());
 		};
-		let epoch = state.budget_ledger.epoch();
-		let cache_epoch = super::cache::budgets_epoch();
-		let checks = crate::types::Budget::checks(&state.db, subject).await?;
-		if checks.is_empty() {
-			state.gateway_cache.set_budgets_empty(subject, cache_epoch);
+		let budget_epoch = super::cache::budgets_epoch();
+		if let Some(defs) = cached_defs.as_ref() {
+			let specs = crate::types::Budget::specs_from_defs(subject.user_id, defs);
+			let request = crate::types::CachedAdmitRequest {
+				estimated_cost,
+				budget_epoch,
+				spend_ttl: state.gateway_cache.ttl(),
+				within: None,
+			};
+			if let Some(admission) = state.budget_ledger.try_admit_cached(specs, request).await? {
+				inference.budget = admission;
+				return Ok(());
+			}
+		}
+		let load = state.budget_ledger.start_load();
+		let defs = match cached_defs {
+			Some(defs) => defs,
+			None => {
+				let loaded = Arc::new(crate::types::Budget::cached_defs(&state.db, subject).await?);
+				state.gateway_cache.put_budgets(subject, Arc::clone(&loaded), budget_epoch);
+				loaded
+			}
+		};
+		if defs.is_empty() {
 			inference.budget = BudgetAdmission::default();
 			return Ok(());
 		}
-		inference.budget = state.budget_ledger.admit_at(checks, estimated_cost, epoch).await?;
+		let seeds = crate::types::Budget::seeds_from_defs(&state.db, subject.user_id, &defs).await?;
+		let request = crate::types::SeedAdmitRequest {
+			estimated_cost,
+			epoch: load.epoch(),
+			budget_epoch,
+			within: None,
+		};
+		inference.budget = state.budget_ledger.admit_and_seed(seeds, request).await?;
+		drop(load);
 		Ok(())
 	}
 

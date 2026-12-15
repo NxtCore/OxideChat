@@ -210,6 +210,13 @@ impl GatewayAuthContext {
 	}
 }
 
+/// Pre-resolved effective pricing attached to cached gateway models.
+#[derive(Clone, Debug)]
+pub struct CachedModelPricing {
+	pub pricing: Option<Arc<omniference::catalog::ModelPricing>>,
+	pub is_free: bool,
+}
+
 /// Model authorized for gateway inference.
 #[derive(Debug)]
 pub struct GatewayInference {
@@ -217,6 +224,7 @@ pub struct GatewayInference {
 	pub provider_id: Uuid,
 	pub provider_kind: crate::types::providers::ProviderKind,
 	pub override_pricing: Option<serde_json::Value>,
+	pub cached_pricing: Option<CachedModelPricing>,
 	pub engine_model_id: String,
 	pub public_model_id: String,
 	pub provider_name: String,
@@ -262,6 +270,7 @@ impl GatewayInference {
 		self.provider_id = resolved.provider_id;
 		self.provider_kind = resolved.provider_kind;
 		self.override_pricing = resolved.override_pricing;
+		self.cached_pricing = resolved.cached_pricing;
 		self.engine_model_id = resolved.engine_model_id;
 		self.provider_name = resolved.provider_name;
 		self.max_output_tokens = resolved.max_output_tokens;
@@ -271,7 +280,7 @@ impl GatewayInference {
 	#[must_use]
 	/// Adds the budget warning header and ties the budget reservation to the response body.
 	///
-	/// A successful response dropped before its body ends is logged as interrupted.
+	/// A successful streaming response dropped before its body ends is logged as interrupted.
 	pub fn finish(self, mut response: Response, scope: &GatewayRequestScope<'_>) -> Response {
 		if self.budget.warn {
 			response.headers_mut().insert(BUDGET_WARNING_HEADER, HeaderValue::from_static("exceeded"));
@@ -279,7 +288,7 @@ impl GatewayInference {
 		if let Ok(served) = HeaderValue::from_str(&public_model_id(&self.provider_name, &self.engine_model_id)) {
 			response.headers_mut().insert(crate::types::SERVED_MODEL_HEADER, served);
 		}
-		let abort_log = response.status().is_success().then(|| RequestLogAbort::new(scope.db, &scope.inference_trace(&self)));
+		let abort_log = (scope.streaming && response.status().is_success()).then(|| RequestLogAbort::new(scope.db, &scope.inference_trace(&self)));
 		let (parts, body) = response.into_parts();
 		let mut body = ReservedBody::new(body, self.budget.reservation);
 		if let Some(abort_log) = abort_log {
