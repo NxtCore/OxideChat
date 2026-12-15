@@ -233,6 +233,7 @@ impl FixedModel {
 			capabilities: self.capabilities.clone(),
 			input_modalities: self.input_modalities.clone(),
 			output_modalities: self.output_modalities.clone(),
+			chat_protocol: None,
 		}
 	}
 }

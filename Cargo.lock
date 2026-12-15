@@ -2998,9 +2998,8 @@ dependencies = [
 
 [[package]]
 name = "omniference"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e47e09b8f53454cd86c424a9a3770c26207c761e69b54db149d70312eaefba6b"
+version = "0.17.0"
+source = "git+https://github.com/Henrik-3/omniference?branch=feat%2Fbedrock-converse-adapter#6434ec7f2a4398c2355f26d3a4a14a3c04a9089a"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -3010,17 +3009,22 @@ dependencies = [
  "bytes",
  "chrono",
  "chrono-tz",
+ "crc32fast",
  "dotenvy",
  "futures",
  "futures-util",
  "google-cloud-auth",
+ "hex",
+ "hmac",
  "hyper",
  "include_dir",
+ "percent-encoding",
  "regex",
  "reqwest",
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
