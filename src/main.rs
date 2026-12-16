@@ -100,6 +100,8 @@ async fn serve() {
 	i18n::I18n::init(&pool).await;
 	println!("[I18N] Translations loaded");
 
+	utils::auth::warm_dummy_password_hash().await;
+
 	let app_state = Arc::new(JobState {
 		gateway_limiter: GatewayLimiter::spawn(),
 		gateway_cache: Arc::new(GatewayCache::from_env()),

@@ -55,8 +55,8 @@ export function useChatStream() {
 	const modelStore = useModelStore();
 	const preferencesStore = usePreferencesStore();
 
-	function applyEvent(data: any, chatId: string, userMessageId: string | null, msg: ChatMessage | undefined): Promise<void> | void {
-		const userMsg = userMessageId ? chatStore.messages.find(m => m.id === userMessageId) : undefined;
+	function applyEvent(data: any, chatId: string, userMessageId: string | null, msg: ChatMessage | undefined, cachedUserMsg?: ChatMessage): Promise<void> | void {
+		const userMsg = cachedUserMsg ?? (userMessageId ? chatStore.messages.find(m => m.id === userMessageId) : undefined);
 
 		switch (data.type) {
 			case 'user_message_saved':
@@ -333,10 +333,15 @@ export function useChatStream() {
 		chatStore.waitingForAgents = false;
 
 		const userMessageId = skipUserMessage ? null : `user-${Date.now()}`;
-		if (userMessageId) chatStore.messages.push(newMessage(modelStore, userMessageId, 'user', content));
+		let userMsgRef: ChatMessage | undefined;
+		if (userMessageId) {
+			chatStore.messages.push(newMessage(modelStore, userMessageId, 'user', content));
+			userMsgRef = chatStore.messages[chatStore.messages.length - 1];
+		}
 
 		const streamingMessageId = `streaming-${Date.now()}`;
 		chatStore.messages.push(newMessage(modelStore, streamingMessageId, 'assistant', ''));
+		const streamingMsgRef = chatStore.messages[chatStore.messages.length - 1];
 
 		try {
 			const baseUrl = useRuntimeConfig().public.apiBase || '';
@@ -391,7 +396,8 @@ export function useChatStream() {
 					if (!jsonStr) continue;
 
 					try {
-						await applyEvent(JSON.parse(jsonStr), chatId, userMessageId, chatStore.messages.find(m => m.id === streamingMessageId));
+						const maybePromise = applyEvent(JSON.parse(jsonStr), chatId, userMessageId, streamingMsgRef, userMsgRef);
+						if (maybePromise) await maybePromise;
 					} catch (e) {
 						console.error('Failed to parse SSE event:', e);
 					}

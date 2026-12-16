@@ -1,6 +1,7 @@
 use crate::logging::{AuditLog, EntityType, LogEvent};
-use crate::types::{AppError, AuthResponse, JobState, LoginRequest, RegisterRequest, SetupRequest, User, is_unique_violation};
-use crate::utils::auth::{SESSION_COOKIE_NAME, create_session, hash_password, validate_email, validate_password, validate_username, verify_login_password};
+use crate::types::providers::ProviderKind;
+use crate::types::{AppError, AuthResponse, ChatProviderSelectorResponse, EffectiveProviderRouting, JobState, LoginRequest, RegisterRequest, SetupRequest, User, is_unique_violation};
+use crate::utils::auth::{SESSION_COOKIE_NAME, create_session, hash_password_async, validate_email, validate_password, validate_username, verify_login_password_async};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
@@ -32,8 +33,8 @@ fn validate_credentials(email: &str, username: &str, password: &str) -> Result<(
 	validate_password(password)
 }
 
-fn hash_new_password(password: &str) -> Result<String, ErrorCode> {
-	hash_password(password).map_err(|_| ErrorCode::InternalError)
+async fn hash_new_password(password: &str) -> Result<String, ErrorCode> {
+	hash_password_async(password.to_owned()).await
 }
 
 async fn finish_signup(state: &JobState, cookies: &Cookies, user: &User) -> Result<(), AppError> {
@@ -42,8 +43,21 @@ async fn finish_signup(state: &JobState, cookies: &Cookies, user: &User) -> Resu
 	Ok(())
 }
 
-fn created(user_response: crate::types::UserResponse) -> Response {
-	ResponseBuilder::new(ResponseBody::Json(AuthResponse { user: user_response })).status(StatusCode::CREATED).build()
+async fn chat_provider_selector(state: &JobState, user_id: &Uuid) -> Result<ChatProviderSelectorResponse, AppError> {
+	let enabled = EffectiveProviderRouting::for_user(&state.db, user_id).await.map_err(AppError::database)?.selector_enabled;
+	Ok(ChatProviderSelectorResponse {
+		enabled,
+		provider_kinds: ProviderKind::UPSTREAM_ROUTING.to_vec(),
+	})
+}
+
+fn created(user_response: crate::types::UserResponse, chat_provider_selector: ChatProviderSelectorResponse) -> Response {
+	ResponseBuilder::new(ResponseBody::Json(AuthResponse {
+		user: user_response,
+		chat_provider_selector,
+	}))
+	.status(StatusCode::CREATED)
+	.build()
 }
 
 /// POST /api/v1/auth/setup
@@ -53,7 +67,7 @@ pub async fn setup(State(state): State<Arc<JobState>>, cookies: Cookies, Json(pa
 	}
 
 	validate_credentials(&payload.email, &payload.username, &payload.password)?;
-	let password_hash = hash_new_password(&payload.password)?;
+	let password_hash = hash_new_password(&payload.password).await?;
 
 	let user = User::create_first_admin(&state.db, &payload.email, &payload.username, &password_hash)
 		.await
@@ -64,7 +78,8 @@ pub async fn setup(State(state): State<Arc<JobState>>, cookies: Cookies, Json(pa
 
 	AuditLog::log(&state.db, LogEvent::AdminSetup, Some(user.id), Some(EntityType::User), Some(user.id));
 
-	Ok(created(user.to_response(&state.db).await?))
+	let selector = chat_provider_selector(&state, &user.id).await?;
+	Ok(created(user.to_response(&state.db).await?, selector))
 }
 
 /// POST /api/v1/auth/register
@@ -77,7 +92,7 @@ pub async fn register(State(state): State<Arc<JobState>>, cookies: Cookies, Json
 	}
 
 	validate_credentials(&payload.email, &payload.username, &payload.password)?;
-	let password_hash = hash_new_password(&payload.password)?;
+	let password_hash = hash_new_password(&payload.password).await?;
 
 	let user = User::create(&state.db, &payload.email, &payload.username, &password_hash)
 		.await
@@ -88,7 +103,8 @@ pub async fn register(State(state): State<Arc<JobState>>, cookies: Cookies, Json
 
 	AuditLog::log(&state.db, LogEvent::UserRegistered, Some(user.id), Some(EntityType::User), Some(user.id));
 
-	Ok(created(user.to_response(&state.db).await?))
+	let selector = chat_provider_selector(&state, &user.id).await?;
+	Ok(created(user.to_response(&state.db).await?, selector))
 }
 
 /// POST /api/v1/auth/login
@@ -106,8 +122,8 @@ pub async fn login(
 	}
 
 	let found = User::find_by_email(&state.db, &payload.email).await.map_err(AppError::database)?;
-	let password_hash = found.as_ref().and_then(|user| user.password_hash.as_deref());
-	let verified = verify_login_password(&payload.password, password_hash);
+	let password_hash = found.as_ref().and_then(|user| user.password_hash.clone());
+	let verified = verify_login_password_async(payload.password.clone(), password_hash).await?;
 	let Some(user) = found.filter(|_| verified) else {
 		state.login_limiter.record_failure(ip, &payload.email);
 		AuditLog::log(&state.db, LogEvent::UserLoginFailed, None, None, None);
@@ -124,7 +140,12 @@ pub async fn login(
 
 	AuditLog::log(&state.db, LogEvent::UserLogin, Some(user.id), Some(EntityType::Session), None);
 
-	Ok(ResponseBuilder::new(ResponseBody::Json(AuthResponse { user: user.to_response(&state.db).await? })).build())
+	let selector = chat_provider_selector(&state, &user.id).await?;
+	Ok(ResponseBuilder::new(ResponseBody::Json(AuthResponse {
+		user: user.to_response(&state.db).await?,
+		chat_provider_selector: selector,
+	}))
+	.build())
 }
 
 /// POST /api/v1/auth/logout

@@ -8,7 +8,7 @@ use crate::types::{
 	AdminResetPasswordRequest, AppError, AuthUser, CreateAdminUserRequest, JobState, ListUsersQuery, PageQuery, ReplaceAssignmentsRequest, Role, RoleError,
 	SetUserEnabledRequest, UpdateUserRequest, User, json_ok,
 };
-use crate::utils::auth::{SESSION_COOKIE_NAME, hash_password, validate_email, validate_password, validate_username};
+use crate::utils::auth::{SESSION_COOKIE_NAME, hash_password_async, validate_email, validate_password, validate_username};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
@@ -107,10 +107,7 @@ pub async fn create_user(State(state): State<Arc<JobState>>, actor: AuthUser, Js
 		return Err(ErrorCode::UsernameTaken.into());
 	}
 
-	let password_hash = hash_password(&req.password).map_err(|error| {
-		tracing::error!("Failed to hash password: {error}");
-		ErrorCode::InternalError
-	})?;
+	let password_hash = hash_password_async(req.password.clone()).await?;
 
 	for role_name in &req.roles {
 		if !Role::exists(&state.db, role_name).await.map_err(AppError::database)? {
@@ -216,10 +213,7 @@ pub async fn reset_password(State(state): State<Arc<JobState>>, actor: AuthUser,
 
 	validate_password(&req.password)?;
 
-	let password_hash = hash_password(&req.password).map_err(|error| {
-		tracing::error!("Failed to hash password: {error}");
-		ErrorCode::InternalError
-	})?;
+	let password_hash = hash_password_async(req.password.clone()).await?;
 
 	target.set_password(&state.db, &password_hash).await.map_err(AppError::database)?;
 

@@ -274,7 +274,7 @@ import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 import {useMainStore} from '~/stores';
 import {useIconsStore} from '~/stores/icons';
-import {sanitizeSvg} from '~/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 import {cn} from '~/lib/utils';
 import {Popover, PopoverContent, PopoverTrigger} from '~/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '~/components/ui/tooltip';

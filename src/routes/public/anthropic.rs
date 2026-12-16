@@ -67,7 +67,8 @@ pub async fn messages(
 		usage_type: route.usage_type,
 		streaming: body.get("stream").and_then(Value::as_bool).unwrap_or(false),
 	};
-	let estimate = |inference: &mut GatewayInference| inference.messages_estimate(&context.policy, &mut body);
+	let mut cached_stats = None;
+	let estimate = |inference: &mut GatewayInference| inference.messages_estimate_cached(&context.policy, &mut body, &mut cached_stats);
 	let admitted = match admit_inference(&state, scope, route, &requested, estimate).await {
 		Ok(admitted) => admitted,
 		Err(response) => return *response,

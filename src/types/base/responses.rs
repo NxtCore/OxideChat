@@ -1,15 +1,13 @@
 use crate::types::oauth::PublicOAuthProvider;
 use crate::types::{ChatProviderSelectorResponse, ProviderRoutingSettings, Role, ThemeCssVars};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Base"))]
 pub struct BaseResponse {
-	#[cfg_attr(test, ts(type = "any"))]
-	pub i18n: Arc<Value>,
+	/// Content-hash version of the active translation catalog, used by clients to revalidate locale bundles.
+	pub i18n_version: String,
 	/// The language for this request: the user's own choice, else the installation default.
 	pub language: String,
 	/// The installation's default language.

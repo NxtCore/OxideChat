@@ -52,9 +52,13 @@ pub async fn chat_completions(
 		streaming: request.stream.unwrap_or(false),
 	};
 	let requested = request.model.clone();
+	let mut cached_stats = None;
 	let estimate = |inference: &mut GatewayInference| {
-		inference.apply_preset_to_chat(&mut request);
-		inference.chat_estimate(&context.policy, &mut request)
+		if inference.preset.is_some() {
+			inference.apply_preset_to_chat(&mut request);
+			cached_stats = None;
+		}
+		inference.chat_estimate_cached(&context.policy, &mut request, &mut cached_stats)
 	};
 	let admitted = match admit_inference(&state, scope, GatewayRoute::CHAT, &requested, estimate).await {
 		Ok(admitted) => admitted,
@@ -88,9 +92,13 @@ pub async fn responses(
 			"missing_required_parameter",
 		);
 	};
+	let mut cached_stats = None;
 	let estimate = |inference: &mut GatewayInference| {
-		inference.apply_preset_to_responses(&mut request);
-		inference.responses_estimate(&context.policy, &mut request)
+		if inference.preset.is_some() {
+			inference.apply_preset_to_responses(&mut request);
+			cached_stats = None;
+		}
+		inference.responses_estimate_cached(&context.policy, &mut request, &mut cached_stats)
 	};
 	let admitted = match admit_inference(&state, scope, GatewayRoute::RESPONSES, &requested, estimate).await {
 		Ok(admitted) => admitted,

@@ -7,7 +7,10 @@
 		</button>
 		<Transition name="expand">
 			<div v-if="open" class="rounded-xl bg-muted/50 border p-4" data-testid="reasoning-content">
-				<div class="prose prose-sm dark:prose-invert max-w-none opacity-80" v-html="html" @click="emit('code-click', $event)" />
+				<div v-if="blocks && blocks.length > 0" class="prose prose-sm dark:prose-invert max-w-none opacity-80" @click="emit('code-click', $event)">
+					<div v-for="block in blocks" :key="block.key" v-html="block.html" />
+				</div>
+				<div v-else class="prose prose-sm dark:prose-invert max-w-none opacity-80" v-html="html" @click="emit('code-click', $event)" />
 			</div>
 		</Transition>
 	</div>
@@ -16,8 +19,9 @@
 <script setup lang="ts">
 import {Brain, ChevronDown} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
+import type {RenderedMarkdownBlock} from '~/composables/useMarkdown';
 
-defineProps<{html: string}>();
+defineProps<{html?: string; blocks?: RenderedMarkdownBlock[]}>();
 const emit = defineEmits<{'code-click': [event: MouseEvent]}>();
 const open = defineModel<boolean>('open', {default: false});
 const store = useMainStore();

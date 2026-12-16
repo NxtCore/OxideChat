@@ -48,6 +48,65 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, argon2::passw
 
 static DUMMY_PASSWORD_HASH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| hash_password("oxide-login-no-such-account").unwrap_or_default());
 
+const PASSWORD_HASH_ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn password_hash_concurrency() -> usize {
+	let cores = std::thread::available_parallelism().map(std::num::NonZeroUsize::get).unwrap_or(2);
+	cores.saturating_sub(2).clamp(1, 8)
+}
+
+static PASSWORD_HASH_SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(password_hash_concurrency()));
+
+/// Pre-computes `DUMMY_PASSWORD_HASH` on a blocking thread during server startup so the first
+/// unknown-email login does not execute two Argon2id operations.
+pub async fn warm_dummy_password_hash() {
+	if let Err(error) = tokio::task::spawn_blocking(|| {
+		let _ = DUMMY_PASSWORD_HASH.as_str();
+	})
+	.await
+	{
+		tracing::warn!(%error, "failed to warm dummy password hash");
+	}
+}
+
+pub(crate) async fn run_password_hash_on<T: Send + 'static>(
+	semaphore: &tokio::sync::Semaphore,
+	timeout: std::time::Duration,
+	work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ErrorCode> {
+	let _permit = tokio::time::timeout(timeout, semaphore.acquire())
+		.await
+		.map_err(|_| ErrorCode::ServiceUnavailable)?
+		.map_err(|_| ErrorCode::ServiceUnavailable)?;
+	tokio::task::spawn_blocking(work).await.map_err(|error| {
+		tracing::error!(%error, "password hashing task failed");
+		ErrorCode::InternalError
+	})
+}
+
+/// Hash a password with Argon2id on a bounded blocking thread pool.
+///
+/// # Errors
+/// Returns `ErrorCode::ServiceUnavailable` if all hashing slots remain busy past the timeout, or
+/// `ErrorCode::InternalError` if hashing fails.
+pub async fn hash_password_async(password: String) -> Result<String, ErrorCode> {
+	run_password_hash_on(&PASSWORD_HASH_SLOTS, PASSWORD_HASH_ACQUIRE_TIMEOUT, move || hash_password(&password))
+		.await?
+		.map_err(|error| {
+			tracing::error!("Failed to hash password: {error}");
+			ErrorCode::InternalError
+		})
+}
+
+/// Verify a login password with Argon2id on a bounded blocking thread pool.
+///
+/// # Errors
+/// Returns `ErrorCode::ServiceUnavailable` if all hashing slots remain busy past the timeout, or
+/// `ErrorCode::InternalError` if the blocking task fails.
+pub async fn verify_login_password_async(password: String, hash: Option<String>) -> Result<bool, ErrorCode> {
+	run_password_hash_on(&PASSWORD_HASH_SLOTS, PASSWORD_HASH_ACQUIRE_TIMEOUT, move || verify_login_password(&password, hash.as_deref())).await
+}
+
 /// Verify a login password. Without a stored hash (unknown email, or an account that signs in
 /// through a provider) the same work is spent on a dummy hash and the result is `false`, so the
 /// response time does not tell which emails have an account.

@@ -83,37 +83,6 @@
 	--shadow-2xl: 0px 1px 3px 0px hsl(0 0% 0% / 0.43);
 	--tracking-normal: 0.025em;
 	--spacing: 0.25rem;
-
-	/* --- CHART COLORS (Matching your Tailwind theme) --- */
-	/* --vis-color0 is the default first color used in charts */
-	--vis-color0: rgb(114, 227, 173) !important; /* Your Primary Mint Green */
-	--vis-color1: rgb(59, 130, 246) !important; /* Blue */
-	--vis-color2: rgb(234, 179, 8) !important; /* Yellow */
-	--vis-color3: rgb(239, 68, 68) !important; /* Red */
-
-	/* --- AXIS & GRID --- */
-	/* Make grid lines very subtle or invisible for a cleaner look */
-	--vis-axis-grid-color: rgba(255, 255, 255, 0.03) !important;
-	--vis-axis-tick-label-color: rgb(163, 163, 163) !important; /* Neutral-400 */
-	--vis-axis-tick-color: transparent !important; /* Hide tick marks */
-	--vis-axis-label-font-size: 12px !important;
-	--vis-font-family: 'Outfit Variable', sans-serif !important;
-
-	/* --- TOOLTIPS (Glassmorphism) --- */
-	--vis-tooltip-background-color: rgba(23, 23, 23, 0.8) !important; /* Dark background with opacity */
-	--vis-tooltip-backdrop-filter: blur(8px) !important; /* Blur effect */
-	--vis-tooltip-border-color: rgba(114, 227, 173, 0.2) !important; /* Subtle Green Border */
-	--vis-tooltip-text-color: #fff !important;
-	--vis-tooltip-border-radius: 12px !important;
-	--vis-tooltip-padding: 8px 12px !important;
-	--vis-tooltip-box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5) !important;
-
-	/* Remove default tooltip divider for cleaner look */
-	--vis-tooltip-title-border-bottom: none !important;
-	--vis-tooltip-title-font-weight: 700 !important;
-	--vis-tooltip-title-font-size: 13px !important;
-	--vis-tooltip-title-color: rgb(163, 163, 163) !important;
-	--vis-tooltip-title-margin-bottom: 0px !important;
 }
 
 .dark {

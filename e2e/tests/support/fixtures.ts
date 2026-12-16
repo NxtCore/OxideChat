@@ -112,9 +112,12 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 	translations: [
 		async ({playwright}, use) => {
 			const request = await playwright.request.newContext({baseURL: `http://localhost:${process.env.E2E_PORT ?? 3100}`});
-			const base = await (await request.get('/api/v1/base')).json();
+			const [en, de] = await Promise.all([
+				request.get('/api/v1/i18n/en').then(r => r.json()),
+				request.get('/api/v1/i18n/de').then(r => r.json()),
+			]);
 			await request.dispose();
-			await use(base.i18n);
+			await use({en, de});
 		},
 		{scope: 'worker'},
 	],

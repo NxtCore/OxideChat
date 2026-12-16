@@ -45,6 +45,7 @@ pub struct UserListResponse {
 #[derive(Debug, Serialize)]
 pub struct AuthResponse {
 	pub user: UserResponse,
+	pub chat_provider_selector: crate::types::ChatProviderSelectorResponse,
 }
 
 #[derive(Debug, Serialize)]

@@ -8,7 +8,7 @@
 </template>
 
 <script lang="ts">
-import {sanitizeSvg} from '~/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 
 const cache = new Map<string, string>();
 

@@ -2,39 +2,47 @@
  * Markdown rendering composable.
  *
  * Uses:
- * - `remend` for self-healing markdown during streaming
- * - `marked` for parsing markdown to HTML
- * - `nuxt-shiki` for syntax highlighting in code blocks
- * - `DOMPurify` for sanitizing HTML output to prevent XSS
+ * - `remend` for self-healing markdown on the active streaming tail
+ * - `marked` for parsing markdown to HTML and lexing top-level blocks
+ * - lazy `shiki/core` (`~/utils/shikiLoader`) for on-demand syntax highlighting
+ * - dedicated `DOMPurify` instance for sanitizing HTML output to prevent XSS
  */
 import DOMPurify from 'dompurify';
-import {Marked} from 'marked';
+import {Marked, type Token, type TokensList} from 'marked';
 import remend from 'remend';
 import {useMainStore} from '~/stores';
+import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLanguage} from '~/utils/shikiLoader';
 
 // Inline styles the syntax highlighter and the streaming animation write: colours, font variants and animation delays only, nothing that moves or resizes an element.
 const SAFE_STYLE = /^(?:\s*(?:color|background-color|font-style|font-weight|text-decoration|animation-delay|--shiki-[\w-]+)\s*:\s*[#\w\s(),.%-]+;?)*\s*$/i;
 
-/**
- * Sanitize rendered markdown, which contains model output.
- *
- * Beyond DOMPurify's defaults this drops everything a model could use to draw
- * its own interface inside a message: style sheets, forms and form fields
- * (task-list checkboxes stay, disabled), and inline styles other than the
- * highlighter's colours.
- */
-function sanitize(html: string): string {
-	DOMPurify.addHook('uponSanitizeElement', (node, data) => {
+const SANITIZE_CONFIG = {
+	ADD_ATTR: ['data-language', 'data-previewable', 'title', 'src', 'alt'],
+	ADD_TAGS: ['button', 'img'],
+	FORBID_TAGS: ['style', 'form', 'textarea', 'select'],
+	FORBID_ATTR: ['action', 'formaction'],
+	ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|data):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
+};
+
+type PurifierInstance = ReturnType<typeof DOMPurify>;
+let markdownPurifier: PurifierInstance | null = null;
+
+function getMarkdownPurifier(): PurifierInstance | null {
+	if (markdownPurifier) return markdownPurifier;
+	if (typeof window === 'undefined' || !DOMPurify.isSupported) return null;
+
+	const purifier = DOMPurify(window);
+	purifier.addHook('uponSanitizeElement', (node, data) => {
 		if (data.tagName === 'input' && (node as Element).getAttribute('type') !== 'checkbox') {
 			node.parentNode?.removeChild(node);
 		}
 	});
-	DOMPurify.addHook('uponSanitizeAttribute', (_node, data) => {
+	purifier.addHook('uponSanitizeAttribute', (_node, data) => {
 		if (data.attrName === 'style' && !SAFE_STYLE.test(data.attrValue)) {
 			data.keepAttr = false;
 		}
 	});
-	DOMPurify.addHook('afterSanitizeAttributes', node => {
+	purifier.addHook('afterSanitizeAttributes', node => {
 		if (node.tagName === 'A' && node.hasAttribute('href')) {
 			const href = node.getAttribute('href') || '';
 			if (href.startsWith('data:')) {
@@ -47,48 +55,17 @@ function sanitize(html: string): string {
 		}
 	});
 
-	const result = DOMPurify.sanitize(html, {
-		ADD_ATTR: ['data-language', 'data-previewable', 'title', 'src', 'alt'],
-		ADD_TAGS: ['button', 'img'],
-		FORBID_TAGS: ['style', 'form', 'textarea', 'select'],
-		FORBID_ATTR: ['action', 'formaction'],
-		ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|data):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
-	});
-
-	DOMPurify.removeHook('uponSanitizeElement');
-	DOMPurify.removeHook('uponSanitizeAttribute');
-	DOMPurify.removeHook('afterSanitizeAttributes');
-	return result;
+	markdownPurifier = purifier;
+	return purifier;
 }
 
 /**
- * Sanitize an SVG icon string for safe use with `v-html`.
- *
- * Restricts DOMPurify to the SVG profile, which strips event handler
- * attributes, `script` elements, and dangerous URL schemes while keeping
- * the SVG markup itself.
+ * Sanitize rendered markdown, which contains model output.
  */
-export function sanitizeSvg(html: string): string {
-	if (!html || !DOMPurify.isSupported) return '';
-	return DOMPurify.sanitize(html, {USE_PROFILES: {svg: true, svgFilters: true}});
-}
-
-// Language aliases for normalization
-const LANG_ALIASES: Record<string, string> = {
-	js: 'javascript',
-	ts: 'typescript',
-	py: 'python',
-	rs: 'rust',
-	sh: 'bash',
-	shell: 'bash',
-	yml: 'yaml',
-};
-
-/**
- * Normalize language name.
- */
-function normalizeLanguage(lang: string): string {
-	return LANG_ALIASES[lang] || lang || 'text';
+export function sanitizeMarkdownHtml(html: string): string {
+	const purifier = getMarkdownPurifier();
+	if (!purifier) return '';
+	return purifier.sanitize(html, SANITIZE_CONFIG);
 }
 
 /**
@@ -100,68 +77,65 @@ export const ICON_COPY = `<svg xmlns="http://www.w3.org/2000/svg" width="14" hei
 export const ICON_CHECK = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check"><path d="M20 6 9 17l-5-5"/></svg>`;
 export const ICON_PLAY = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
 
-/**
- * Escape HTML entities.
- */
 function escapeHtml(text: string): string {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
 }
 
-const isDark = () => {
-	if (typeof document === 'undefined') return true;
-	return document.body.classList.contains('dark');
-};
-
-// Global highlighter state
-let highlighterInstance: Awaited<ReturnType<typeof getShikiHighlighter>> | null = null;
-let highlighterPromise: Promise<Awaited<ReturnType<typeof getShikiHighlighter>>> | null = null;
-const globalHighlighterReady = ref(false);
-let globalMarkedInstance: Marked | null = null;
-
-/**
- * Get the shiki highlighter instance (lazy singleton).
- */
-async function ensureHighlighter() {
-	if (highlighterInstance) return highlighterInstance;
-
-	if (!highlighterPromise) {
-		highlighterPromise = getShikiHighlighter();
-	}
-
-	highlighterInstance = await highlighterPromise;
-	return highlighterInstance;
+function currentTheme(): 'github-dark' | 'github-light' {
+	if (typeof document === 'undefined') return 'github-dark';
+	return document.body.classList.contains('dark') ? 'github-dark' : 'github-light';
 }
 
-/**
- * Create a marked instance with shiki syntax highlighting.
- */
-function createMarkedInstance(hl: Awaited<ReturnType<typeof getShikiHighlighter>>) {
+// Bounded LRU cache for highlighted code blocks.
+const CODE_CACHE_MAX = 512;
+const codeHighlightCache = new Map<string, string>();
+
+function getCachedHighlight(key: string): string | undefined {
+	const value = codeHighlightCache.get(key);
+	if (value !== undefined) {
+		codeHighlightCache.delete(key);
+		codeHighlightCache.set(key, value);
+	}
+	return value;
+}
+
+function setCachedHighlight(key: string, html: string) {
+	if (codeHighlightCache.size >= CODE_CACHE_MAX) {
+		const oldest = codeHighlightCache.keys().next().value;
+		if (oldest !== undefined) codeHighlightCache.delete(oldest);
+	}
+	codeHighlightCache.set(key, html);
+}
+
+function createMarkedInstance(): Marked {
 	const marked = new Marked();
 
 	marked.use({
 		renderer: {
 			code({text, lang}) {
-				const language = normalizeLanguage(lang || 'text');
-				const isPreviewable = PREVIEWABLE_LANGUAGES.includes(lang || '');
+				const rawLang = lang || '';
+				const language = normalizeShikiLanguage(rawLang);
+				const isPreviewable = PREVIEWABLE_LANGUAGES.includes(rawLang.toLowerCase());
+				const theme = currentTheme();
+				const cacheKey = `${theme}\0${language}\0${text}`;
 
-				let highlightedCode: string;
-
-				try {
-					highlightedCode = hl.highlight(text, {
-						lang: language,
-						theme: isDark() ? 'github-dark' : 'github-light',
-					});
-				} catch {
-					// Fallback for unsupported languages
-					highlightedCode = `<pre class="shiki"><code>${escapeHtml(text)}</code></pre>`;
+				let highlightedCode = getCachedHighlight(cacheKey);
+				if (highlightedCode === undefined) {
+					const shikiHtml = highlightCodeSync(text, language, theme);
+					if (shikiHtml !== null) {
+						highlightedCode = shikiHtml;
+						setCachedHighlight(cacheKey, shikiHtml);
+					} else {
+						highlightedCode = `<pre class="shiki"><code>${escapeHtml(text)}</code></pre>`;
+					}
 				}
 
 				const previewAttr = isPreviewable ? `data-previewable="true"` : '';
-				const langAttr = lang ? `data-language="${escapeHtml(lang)}"` : '';
+				const langAttr = rawLang ? `data-language="${escapeHtml(rawLang)}"` : '';
 
 				return `<div class="code-block-wrapper relative my-4 rounded-lg overflow-hidden bg-card border border-border" ${langAttr} ${previewAttr}>
 					<div class="flex items-center justify-between px-4 py-2 bg-muted border-b border-border">
-						<span class="text-xs font-mono font-medium text-muted-foreground uppercase tracking-wide">${escapeHtml(lang || 'text')}</span>
+						<span class="text-xs font-mono font-medium text-muted-foreground uppercase tracking-wide">${escapeHtml(rawLang || 'text')}</span>
 						<div class="flex gap-1">
 							${isPreviewable ? `<button class="code-block-preview-btn inline-flex items-center justify-center p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors" title="Preview">${ICON_PLAY}</button>` : ''}
 							<button class="code-block-copy-btn inline-flex items-center justify-center p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors" title="Copy">${ICON_COPY}</button>
@@ -176,69 +150,135 @@ function createMarkedInstance(hl: Awaited<ReturnType<typeof getShikiHighlighter>
 	return marked;
 }
 
-/**
- * Initialize the syntax highlighter globally (called once).
- */
-let initializationStarted = false;
-async function initializeHighlighter(): Promise<void> {
-	if (initializationStarted) return;
-	initializationStarted = true;
+const globalMarkedInstance = createMarkedInstance();
 
-	console.log('Initializing nuxt-shiki highlighter...');
+export interface RenderedMarkdownBlock {
+	key: string;
+	html: string;
+}
+
+export interface StreamingBlockCache {
+	settledRaw: string[];
+	settledHtml: string[];
+	theme: string;
+	highlightRev: number;
+}
+
+export function createStreamingBlockCache(): StreamingBlockCache {
+	return {
+		settledRaw: [],
+		settledHtml: [],
+		theme: '',
+		highlightRev: -1,
+	};
+}
+
+function shouldUseRemend(): boolean {
 	try {
-		const hl = await ensureHighlighter();
-		globalMarkedInstance = createMarkedInstance(hl);
-		globalHighlighterReady.value = true;
-		console.log('Syntax highlighter ready');
-	} catch (e) {
-		console.error('Failed to initialize syntax highlighter:', e);
-		// Create a fallback marked instance without highlighting
-		globalMarkedInstance = new Marked();
-		globalHighlighterReady.value = true;
+		return useMainStore().preferences?.use_remend !== false;
+	} catch {
+		return true;
 	}
 }
 
+function hasReferenceDefs(tokens: TokensList): boolean {
+	if (tokens.links && Object.keys(tokens.links).length > 0) return true;
+	for (const token of tokens) {
+		if (token.type === 'def') return true;
+	}
+	return false;
+}
+
+function parseSingleToken(token: Token): string {
+	return globalMarkedInstance.parse(token.raw, {async: false}) as string;
+}
+
 /**
- * Fallback renderer when marked isn't ready.
+ * Partition streaming markdown into cached settled blocks and a single active tail block.
+ * Settled blocks are parsed/highlighted/sanitized once; only the tail block runs `remend` and `decorate`.
  */
-function renderFallback(text: string): string {
-	return text
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;')
-		.replace(
-			/```(\w*)\n([\s\S]*?)```/g,
-			'<pre class="my-4 p-4 bg-muted rounded-lg overflow-x-auto border border-border"><code class="font-mono text-sm leading-relaxed">$2</code></pre>'
-		)
-		.replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 bg-muted rounded text-sm font-mono">$1</code>')
-		.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-		.replace(/\*([^*]+)\*/g, '<em>$1</em>')
-		.replace(/\n/g, '<br>');
+export function renderStreamingBlocks(
+	content: string,
+	cache: StreamingBlockCache,
+	decorate: (html: string, blockIndex: number) => string = html => html,
+	useRemendOverride?: boolean
+): RenderedMarkdownBlock[] {
+	const rev = highlightRevision.value;
+	if (!content) {
+		cache.settledRaw = [];
+		cache.settledHtml = [];
+		return [];
+	}
+
+	const theme = currentTheme();
+	if (cache.theme !== theme || cache.highlightRev !== rev) {
+		cache.settledRaw = [];
+		cache.settledHtml = [];
+		cache.theme = theme;
+		cache.highlightRev = rev;
+	}
+
+	const useRemend = useRemendOverride ?? shouldUseRemend();
+	const tokens = globalMarkedInstance.lexer(content);
+	if (tokens.length === 0) return [];
+
+	// Reference link definitions can span blocks; fall back to single-block render to preserve exact semantics.
+	if (hasReferenceDefs(tokens)) {
+		const healed = useRemend ? remend(content) : content;
+		const html = sanitizeMarkdownHtml(decorate(globalMarkedInstance.parse(healed, {async: false}) as string, 0));
+		return [{key: 'full-0', html}];
+	}
+
+	// Keep only non-space tokens as blocks; attach trailing whitespace to the tail.
+	const settledCount = Math.max(0, tokens.length - 1);
+	const blocks: RenderedMarkdownBlock[] = [];
+
+	// Reuse matching prefix of settled blocks; invalidate from first divergence.
+	let prefixMatch = 0;
+	while (prefixMatch < settledCount && prefixMatch < cache.settledRaw.length && cache.settledRaw[prefixMatch] === tokens[prefixMatch]!.raw) {
+		const html = cache.settledHtml[prefixMatch]!;
+		if (html) blocks.push({key: `settled-${prefixMatch}`, html});
+		prefixMatch += 1;
+	}
+
+	if (prefixMatch < cache.settledRaw.length) {
+		cache.settledRaw.length = prefixMatch;
+		cache.settledHtml.length = prefixMatch;
+	}
+
+	for (let i = prefixMatch; i < settledCount; i++) {
+		const token = tokens[i]!;
+		const html = token.type === 'space' ? '' : sanitizeMarkdownHtml(parseSingleToken(token));
+		cache.settledRaw.push(token.raw);
+		cache.settledHtml.push(html);
+		if (html) blocks.push({key: `settled-${i}`, html});
+	}
+
+	const tailToken = tokens[tokens.length - 1]!;
+	if (tailToken.type !== 'space') {
+		const tailRaw = useRemend ? remend(tailToken.raw) : tailToken.raw;
+		const tailHtml = sanitizeMarkdownHtml(decorate(globalMarkedInstance.parse(tailRaw, {async: false}) as string, settledCount));
+		if (tailHtml) {
+			blocks.push({key: `tail-${settledCount}`, html: tailHtml});
+		}
+	}
+
+	return blocks;
 }
 
 export function useMarkdown() {
-	// Trigger initialization if not already started
-	if (!globalHighlighterReady.value && !initializationStarted) {
-		initializeHighlighter();
-	}
-
 	/**
-	 * Render markdown for streaming content.
+	 * Render markdown for streaming content as a single HTML string.
 	 * Heals incomplete markdown with remend unless the user turned it off
 	 * (`use_remend`); `decorate` runs on the HTML before it is sanitized.
 	 */
 	function renderStreaming(content: string, decorate: (html: string) => string = html => html): string {
-		// Access the reactive ref to ensure Vue tracks this dependency
-		const ready = globalHighlighterReady.value;
-
+		// Track reactive Shiki revision so Vue re-renders when a grammar loads.
+		void highlightRevision.value;
 		if (!content) return '';
 
-		const healed = useMainStore().preferences?.use_remend === false ? content : remend(content);
-		if (ready && globalMarkedInstance) {
-			return sanitize(decorate(globalMarkedInstance.parse(healed, {async: false}) as string));
-		}
-
-		return sanitize(decorate(renderFallback(healed)));
+		const healed = shouldUseRemend() ? remend(content) : content;
+		return sanitizeMarkdownHtml(decorate(globalMarkedInstance.parse(healed, {async: false}) as string));
 	}
 
 	/**
@@ -246,20 +286,18 @@ export function useMarkdown() {
 	 * No healing needed since content is complete.
 	 */
 	function renderComplete(content: string): string {
-		// Access the reactive ref to ensure Vue tracks this dependency
-		const ready = globalHighlighterReady.value;
+		void highlightRevision.value;
 		if (!content) return '';
-		if (ready && globalMarkedInstance) {
-			return sanitize(globalMarkedInstance.parse(content, {async: false}) as string);
-		}
-
-		return sanitize(renderFallback(content));
+		return sanitizeMarkdownHtml(globalMarkedInstance.parse(content, {async: false}) as string);
 	}
 
 	return {
 		renderStreaming,
+		renderStreamingBlocks,
 		renderComplete,
-		isHighlighterReady: globalHighlighterReady,
+		createStreamingBlockCache,
+		highlightRevision,
+		isHighlighterReady: isShikiCoreReady,
 	};
 }
 

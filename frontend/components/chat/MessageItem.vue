@@ -13,7 +13,8 @@
 			<ReasoningBlock
 				v-if="!isUser && !hasInterleavedParts && message.reasoning_content"
 				v-model:open="showReasoning"
-				:html="renderedReasoning"
+				:html="isStreaming ? undefined : renderedReasoning"
+				:blocks="isStreaming ? renderedReasoningBlocks : undefined"
 				@code-click="handleCodeBlockClick"
 			/>
 
@@ -22,10 +23,18 @@
 					<ReasoningBlock
 						v-if="part.type === 'reasoning'"
 						:open="isReasoningOpen(idx)"
-						:html="part.html"
+						:html="part.blocks ? undefined : part.html"
+						:blocks="part.blocks"
 						@update:open="toggleReasoning(idx)"
 						@code-click="handleCodeBlockClick"
 					/>
+					<div
+						v-else-if="part.type === 'text' && part.blocks"
+						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+						@click="handleCodeBlockClick"
+					>
+						<div v-for="block in part.blocks" :key="block.key" v-html="block.html" />
+					</div>
 					<div
 						v-else-if="part.type === 'text'"
 						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
@@ -230,6 +239,13 @@
 
 			<!-- Assistant message content -->
 			<div
+				v-else-if="!isUser && !hasInterleavedParts && isStreaming && message.content"
+				class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+				@click="handleCodeBlockClick"
+			>
+				<div v-for="block in renderedContentBlocks" :key="block.key" v-html="block.html" />
+			</div>
+			<div
 				v-else-if="!isUser && !hasInterleavedParts && (message.content || !isStreaming)"
 				class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
 				v-html="renderedContent"
@@ -284,7 +300,16 @@ import {usePresetStore} from '~/stores/presetStore';
 import {isPresetKey, presetAsModel, providerModelId, splitPresetKey} from '~/utils/presets';
 import {useIconsStore} from '~/stores/icons';
 import {useMainStore} from '~/stores';
-import {useMarkdown, extractCodeForPreview, sanitizeSvg, ICON_COPY, ICON_CHECK} from '~/composables/useMarkdown';
+import {
+	useMarkdown,
+	extractCodeForPreview,
+	ICON_COPY,
+	ICON_CHECK,
+	createStreamingBlockCache,
+	type RenderedMarkdownBlock,
+	type StreamingBlockCache,
+} from '~/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 
 const store = useMainStore();
 
@@ -299,11 +324,59 @@ const modelStore = useModelStore();
 const presetStore = usePresetStore();
 const {sendAndStream} = useChatStream();
 const iconStore = useIconsStore();
-const {renderStreaming, renderComplete, isHighlighterReady} = useMarkdown();
+const {renderStreamingBlocks, renderComplete, highlightRevision} = useMarkdown();
 const stream = useStreamAnimation(() => store.preferences?.streaming_animation);
 
-function renderStreamingText(key: string | number, text: string): string {
-	return renderStreaming(stream.reveal(key, text), html => stream.decorate(key, html));
+// Coalesce streaming markdown renders to at most once per animation frame.
+const streamFrameTick = ref(0);
+const framedContent = ref(props.message.content || '');
+const framedReasoning = ref(props.message.reasoning_content || '');
+let streamRafId: number | null = null;
+
+function syncStreamSnapshots() {
+	framedContent.value = props.message.content || '';
+	framedReasoning.value = props.message.reasoning_content || '';
+	streamFrameTick.value += 1;
+}
+
+function scheduleStreamFrame() {
+	if (typeof requestAnimationFrame === 'undefined') {
+		syncStreamSnapshots();
+		return;
+	}
+	if (streamRafId !== null) return;
+	streamRafId = requestAnimationFrame(() => {
+		streamRafId = null;
+		syncStreamSnapshots();
+	});
+}
+
+function flushStreamFrame() {
+	if (streamRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+		cancelAnimationFrame(streamRafId);
+		streamRafId = null;
+	}
+	syncStreamSnapshots();
+}
+
+onUnmounted(() => {
+	if (streamRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+		cancelAnimationFrame(streamRafId);
+		streamRafId = null;
+	}
+});
+
+const contentBlockCache = createStreamingBlockCache();
+const reasoningBlockCache = createStreamingBlockCache();
+const partBlockCaches = new Map<number, StreamingBlockCache>();
+
+function getPartBlockCache(index: number): StreamingBlockCache {
+	let cache = partBlockCaches.get(index);
+	if (!cache) {
+		cache = createStreamingBlockCache();
+		partBlockCaches.set(index, cache);
+	}
+	return cache;
 }
 
 const showReasoning = ref(false);
@@ -406,10 +479,15 @@ watch(
 
 const renderedContent = computed(() => {
 	if (!props.message.content) return '';
-	if (isStreaming.value) {
-		return renderStreamingText('content', props.message.content);
-	}
+	if (isStreaming.value) return '';
 	return renderComplete(props.message.content);
+});
+
+const renderedContentBlocks = computed<RenderedMarkdownBlock[]>(() => {
+	if (!isStreaming.value || !framedContent.value) return [];
+	void highlightRevision.value;
+	const revealed = stream.reveal('content', framedContent.value);
+	return renderStreamingBlocks(revealed, contentBlockCache, (html, blockIdx) => stream.decorate(`content:${blockIdx}`, html));
 });
 
 const hasInterleavedParts = computed(() => {
@@ -418,22 +496,49 @@ const hasInterleavedParts = computed(() => {
 	return Array.isArray(parts) && parts.some(p => p.type === 'tool_call' || p.type === 'agent_result');
 });
 
-const partHtmlCache = new Map<number, {text: string; streaming: boolean; highlighted: boolean; html: string}>();
+const partHtmlCache = new Map<number, {text: string; highlightRev: number; html: string}>();
 
-function renderPart(index: number, fullText: string, animated: boolean): string {
-	const streaming = isStreaming.value;
-	const highlighted = isHighlighterReady.value;
-	const text = streaming && animated ? stream.reveal(index, fullText) : fullText;
+function renderPartComplete(index: number, fullText: string): string {
+	const highlightRev = highlightRevision.value;
 	const cached = partHtmlCache.get(index);
-	if (cached?.text === text && cached.streaming === streaming && cached.highlighted === highlighted) return cached.html;
-	const html = !streaming ? renderComplete(text) : animated ? renderStreaming(text, markup => stream.decorate(index, markup)) : renderStreaming(text);
-	partHtmlCache.set(index, {text, streaming, highlighted, html});
+	if (cached?.text === fullText && cached.highlightRev === highlightRev) return cached.html;
+	const html = renderComplete(fullText);
+	partHtmlCache.set(index, {text: fullText, highlightRev, html});
 	return html;
 }
+
+function renderPartStreamingBlocks(index: number, fullText: string, animated: boolean): RenderedMarkdownBlock[] {
+	void streamFrameTick.value;
+	void highlightRevision.value;
+	const text = animated ? stream.reveal(index, fullText) : fullText;
+	const cache = getPartBlockCache(index);
+	return animated
+		? renderStreamingBlocks(text, cache, (markup, blockIdx) => stream.decorate(`part:${index}:${blockIdx}`, markup))
+		: renderStreamingBlocks(text, cache);
+}
+
+watch(
+	() => {
+		if (!isStreaming.value) return null;
+		const parts = props.message.content_parts;
+		const lastPart = Array.isArray(parts) && parts.length > 0 ? parts[parts.length - 1] : null;
+		const lastPartLen = lastPart && 'text' in lastPart && typeof lastPart.text === 'string' ? lastPart.text.length : 0;
+		return `${props.message.content.length}:${props.message.reasoning_content?.length ?? 0}:${parts?.length ?? 0}:${lastPartLen}`;
+	},
+	val => {
+		if (val !== null) scheduleStreamFrame();
+	}
+);
+
+watch(isStreaming, streaming => {
+	if (!streaming) flushStreamFrame();
+});
 
 const orderedParts = computed(() => {
 	const parts = props.message.content_parts;
 	if (!Array.isArray(parts)) return [];
+	const streaming = isStreaming.value;
+	if (streaming) void streamFrameTick.value;
 	const results = new Map(parts.flatMap(part => (part.type === 'agent_result' ? [[part.agent_id, {status: part.status, result: part.result}] as const] : [])));
 	return parts.filter(part => part.type !== 'tool_result' && part.type !== 'file').map((part, index) => {
 		if (part.type === 'agent_result') {
@@ -456,9 +561,15 @@ const orderedParts = computed(() => {
 			};
 		}
 		if (part.type === 'reasoning') {
-			return {type: 'reasoning' as const, html: renderPart(index, part.text, false)};
+			if (streaming) {
+				return {type: 'reasoning' as const, html: '', blocks: renderPartStreamingBlocks(index, part.text, false)};
+			}
+			return {type: 'reasoning' as const, html: renderPartComplete(index, part.text), blocks: undefined};
 		}
-		return {type: 'text' as const, html: renderPart(index, part.text, true)};
+		if (streaming) {
+			return {type: 'text' as const, html: '', blocks: renderPartStreamingBlocks(index, part.text, true)};
+		}
+		return {type: 'text' as const, html: renderPartComplete(index, part.text), blocks: undefined};
 	});
 });
 
@@ -474,12 +585,14 @@ function toggleReasoning(idx: number) {
 }
 
 const renderedReasoning = computed(() => {
-	if (!props.message.reasoning_content) return '';
-
-	if (isStreaming.value) {
-		return renderStreaming(props.message.reasoning_content);
-	}
+	if (!props.message.reasoning_content || isStreaming.value) return '';
 	return renderComplete(props.message.reasoning_content);
+});
+
+const renderedReasoningBlocks = computed<RenderedMarkdownBlock[]>(() => {
+	if (!isStreaming.value || !framedReasoning.value) return [];
+	void highlightRevision.value;
+	return renderStreamingBlocks(framedReasoning.value, reasoningBlockCache);
 });
 
 function handleCodeBlockClick(event: MouseEvent) {

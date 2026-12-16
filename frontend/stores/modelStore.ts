@@ -119,7 +119,7 @@ export const useModelStore = defineStore('model', {
 			this.enabledTools = model?.preset ? [...model.preset.tool_ids] : prefs?.default_tools ? [...prefs.default_tools] : [];
 		},
 
-		async fetchModels() {
+		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
 			this.modelsLoading = true;
 			try {
 				const {$customFetch} = useNuxtApp();
@@ -127,7 +127,7 @@ export const useModelStore = defineStore('model', {
 				this.models = models.items;
 				this.stale = false;
 
-				if (!this.selectedModel && this.models.length > 0) {
+				if (!opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
 					await this.resetComposerToDefaults();
 				}
 			} catch (e) {

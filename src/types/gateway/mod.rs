@@ -5,7 +5,7 @@ mod admin_teams;
 mod admission;
 mod body;
 pub mod cache;
-mod estimate;
+pub(crate) mod estimate;
 mod form;
 mod keys;
 mod keys_repository;

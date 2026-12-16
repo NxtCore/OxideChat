@@ -89,6 +89,7 @@ async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kin
 		)));
 	};
 	let context = scope.context;
-	let estimate = |inference: &mut GatewayInference| inference.media_estimate(&context.policy, kind, fields);
+	let mut cached_stats = None;
+	let estimate = |inference: &mut GatewayInference| inference.media_estimate_cached(&context.policy, kind, fields, &mut cached_stats);
 	admit_inference(state, scope, route, &requested, estimate).await
 }

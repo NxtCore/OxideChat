@@ -45,7 +45,7 @@
 								<ReasoningBlock
 									v-if="message.reasoning"
 									class="mb-2"
-									:html="renderStreaming(message.reasoning)"
+									:html="renderedReasoningFor(index, message.reasoning)"
 									:open="message.reasoningOpen ?? !message.content"
 									@update:open="message.reasoningOpen = $event"
 								/>
@@ -198,7 +198,16 @@ const prompt = ref('');
 const scroller = ref<HTMLElement | null>(null);
 const settings = reactive({model: '', system: '', temperature: '' as string | number, maxTokens: '' as string | number, stream: true});
 const chat = usePlaygroundChat(settings, () => store.getTranslation('developer.playground.error'));
-const {renderStreaming} = useMarkdown();
+const {renderStreaming, highlightRevision} = useMarkdown();
+const reasoningHtmlCache = new Map<number, {text: string; rev: number; html: string}>();
+function renderedReasoningFor(index: number, reasoning: string): string {
+	const rev = highlightRevision.value;
+	const cached = reasoningHtmlCache.get(index);
+	if (cached && cached.text === reasoning && cached.rev === rev) return cached.html;
+	const html = renderStreaming(reasoning);
+	reasoningHtmlCache.set(index, {text: reasoning, rev, html});
+	return html;
+}
 
 const usableKeys = computed(() => developer.activeKeys.filter(key => key.scopes.includes('inference:write')));
 const selectedKey = computed(() => developer.keys.find(key => key.id === keyId.value));

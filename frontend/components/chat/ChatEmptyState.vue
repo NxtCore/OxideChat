@@ -59,7 +59,7 @@ import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {useIconsStore} from '~/stores/icons';
-import {sanitizeSvg} from '~/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 
 const emit = defineEmits<{
 	send: [content: string, parts?: any[]];

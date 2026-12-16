@@ -404,25 +404,57 @@ impl RequestLog {
 		Ok(())
 	}
 
-	/// Deletes request logs past each user's retention.
+	/// Deletes request logs past each user's retention in bounded batches.
 	///
 	/// # Errors
 	///
 	/// Returns an error when the rows cannot be deleted.
 	pub async fn prune(pool: &PgPool) -> Result<u64, sqlx::Error> {
-		let result = sqlx::query(
+		Self::prune_batched(pool, 5_000).await
+	}
+
+	pub(crate) async fn prune_batched(pool: &PgPool, batch_size: i64) -> Result<u64, sqlx::Error> {
+		let batch_size = batch_size.max(1);
+		let min_retention_days: i32 = sqlx::query_scalar(
 			r#"
-			DELETE FROM gateway_request_logs r
-			WHERE r.created_at < NOW() - COALESCE(
-				(SELECT make_interval(days => rr.retention_days) FROM request_log_retention rr WHERE rr.user_id = r.user_id),
-				make_interval(days => $1)
-			)
+			SELECT LEAST($1::int, COALESCE(MIN(retention_days), $1::int))
+			FROM request_log_retention
 			"#,
 		)
 		.bind(DEFAULT_REQUEST_LOG_RETENTION_DAYS)
-		.execute(pool)
+		.fetch_one(pool)
 		.await?;
-		Ok(result.rows_affected())
+
+		let mut total_deleted: u64 = 0;
+		loop {
+			let result = sqlx::query(
+				r#"
+				WITH expired AS (
+					SELECT r.id
+					FROM gateway_request_logs r
+					LEFT JOIN request_log_retention rr ON rr.user_id = r.user_id
+					WHERE r.created_at < NOW() - make_interval(days => $1)
+					  AND r.created_at < NOW() - make_interval(days => COALESCE(rr.retention_days, $2))
+					ORDER BY r.created_at ASC
+					LIMIT $3
+				)
+				DELETE FROM gateway_request_logs r
+				USING expired
+				WHERE r.id = expired.id
+				"#,
+			)
+			.bind(min_retention_days)
+			.bind(DEFAULT_REQUEST_LOG_RETENTION_DAYS)
+			.bind(batch_size)
+			.execute(pool)
+			.await?;
+			let deleted = result.rows_affected();
+			total_deleted = total_deleted.saturating_add(deleted);
+			if deleted < u64::try_from(batch_size).unwrap_or(u64::MAX) {
+				break;
+			}
+		}
+		Ok(total_deleted)
 	}
 }
 

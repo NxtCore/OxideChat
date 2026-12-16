@@ -45,15 +45,25 @@ const containerRef = ref<HTMLElement>();
 const showScrollButton = ref(false);
 const isAutoScrolling = ref(true);
 
+let scrollRafId: number | null = null;
+let pendingSmooth = false;
+
 function scrollToBottom(smooth = true) {
 	const container = containerRef.value;
 	if (!container) return;
 
-	// Use requestAnimationFrame for smoother scrolling
-	requestAnimationFrame(() => {
-		container.scrollTo({
-			top: container.scrollHeight,
-			behavior: smooth ? 'smooth' : 'auto',
+	pendingSmooth = pendingSmooth || smooth;
+	if (scrollRafId !== null) return;
+
+	scrollRafId = requestAnimationFrame(() => {
+		const useSmooth = pendingSmooth;
+		scrollRafId = null;
+		pendingSmooth = false;
+		const el = containerRef.value;
+		if (!el) return;
+		el.scrollTo({
+			top: el.scrollHeight,
+			behavior: useSmooth ? 'smooth' : 'instant',
 		});
 	});
 }
@@ -72,15 +82,30 @@ function handleScrollButtonClick() {
 	isAutoScrolling.value = true;
 }
 
-// Watch for message content changes (during streaming)
+// O(1) shallow watch on streaming tail lengths instead of concatenating full history.
 watch(
-	() => [...props.messages, ...(chatStore.arenaRound?.candidates.map(candidate => candidate.message) ?? [])].map(m => `${m.content || ''}${m.reasoning_content || ''}`).join(''),
+	() => {
+		const last = props.messages[props.messages.length - 1];
+		const parts = last?.content_parts;
+		const lastPart = Array.isArray(parts) && parts.length > 0 ? parts[parts.length - 1] : null;
+		const lastPartLen = lastPart && 'text' in lastPart && typeof lastPart.text === 'string' ? lastPart.text.length : 0;
+		let arenaLen = 0;
+		const candidates = chatStore.arenaRound?.candidates;
+		if (candidates) {
+			for (const candidate of candidates) {
+				arenaLen +=
+					(candidate.message.content?.length ?? 0) +
+					(candidate.message.reasoning_content?.length ?? 0) +
+					(candidate.message.content_parts?.length ?? 0);
+			}
+		}
+		return `${props.messages.length}:${last?.id ?? ''}:${last?.content?.length ?? 0}:${last?.reasoning_content?.length ?? 0}:${parts?.length ?? 0}:${lastPartLen}:${arenaLen}`;
+	},
 	() => {
 		if (isAutoScrolling.value && chatStore.isStreaming) {
-			nextTick(() => scrollToBottom(true));
+			nextTick(() => scrollToBottom(false));
 		}
-	},
-	{deep: true}
+	}
 );
 
 onMounted(() => {
@@ -92,6 +117,11 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+	if (scrollRafId !== null) {
+		cancelAnimationFrame(scrollRafId);
+		scrollRafId = null;
+		pendingSmooth = false;
+	}
 	const container = containerRef.value;
 	if (container) {
 		container.removeEventListener('scroll', checkScrollPosition);
@@ -128,10 +158,5 @@ defineExpose({
 .fade-enter-from,
 .fade-leave-to {
 	opacity: 0;
-}
-
-/* Ensure smooth scrolling container */
-.flex-1.overflow-y-auto {
-	scroll-behavior: smooth;
 }
 </style>

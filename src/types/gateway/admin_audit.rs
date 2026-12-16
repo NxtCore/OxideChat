@@ -4,7 +4,7 @@ use super::{
 	EVENT_USER_BUDGET_UPDATED, MAX_EVENT_BUDGET_KEYS, MAX_EVENT_WINDOW_DAYS, redact_metadata,
 };
 use crate::types::{Page, PageQuery};
-use crate::types::{BaseType, Budget, BudgetSubject};
+use crate::types::{BaseType, Budget};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -53,13 +53,6 @@ struct ExpiringKeyRow {
 	name: String,
 	team_id: Uuid,
 	expires_at: DateTime<Utc>,
-}
-
-#[derive(sqlx::FromRow)]
-struct BudgetKeyRow {
-	id: Uuid,
-	name: String,
-	team_id: Uuid,
 }
 
 impl BaseType for GatewayAuditEntryResponse {}
@@ -237,23 +230,9 @@ impl GatewayEventResponse {
 
 	async fn budget_thresholds(pool: &PgPool, threshold: Decimal) -> Result<Vec<Self>, sqlx::Error> {
 		let mut events = Vec::new();
-		let keys = sqlx::query_as::<_, BudgetKeyRow>(
-			r#"
-			SELECT DISTINCT k.id, k.name, k.team_id
-			FROM gateway_api_keys k
-			JOIN budget_assignments ba ON ba.api_key_id = k.id
-			JOIN budgets b ON b.id = ba.budget_id AND b.is_enabled
-			WHERE k.revoked_at IS NULL
-			ORDER BY k.id
-			LIMIT $1
-			"#,
-		)
-		.bind(MAX_EVENT_BUDGET_KEYS)
-		.fetch_all(pool)
-		.await?;
-		for key in keys {
-			for budget in Budget::evaluate(pool, BudgetSubject::key(key.id)).await? {
-				events.extend(budget_event("key", (key.id, key.name.clone(), Some(key.team_id)), budget.amount, budget.spent, threshold));
+		for key in Budget::evaluate_active_key_budgets(pool, MAX_EVENT_BUDGET_KEYS).await? {
+			for budget in key.budgets {
+				events.extend(budget_event("key", (key.key_id, key.key_name.clone(), Some(key.team_id)), budget.amount, budget.spent, threshold));
 			}
 		}
 		for team in Budget::team_overview(pool).await? {
