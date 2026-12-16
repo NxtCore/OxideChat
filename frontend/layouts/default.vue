@@ -62,10 +62,6 @@ onMounted(async () => {
 		return;
 	}
 	const routeChatId = typeof route.params.id === 'string' && route.path.startsWith('/chats/') ? route.params.id : null;
-	if (routeChatId) {
-		await Promise.all([chatStore.init(), chatStore.fetchChat(routeChatId)]);
-		return;
-	}
-	await chatStore.init();
+	await chatStore.init({initialChatId: routeChatId});
 });
 </script>

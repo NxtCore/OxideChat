@@ -4,6 +4,8 @@ import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, Provider
 import type {ComposerModel, PresetResponse} from '~/types/presets';
 import {usePresetStore} from './presetStore';
 
+let composerSyncEpoch = 0;
+
 export const useModelStore = defineStore('model', {
 	state: () => ({
 		models: [] as ModelList[],
@@ -108,13 +110,15 @@ export const useModelStore = defineStore('model', {
 	},
 
 	actions: {
-		async resetComposerToDefaults() {
+		async resetComposerToDefaults(expectedEpoch?: number) {
+			const epoch = expectedEpoch ?? ++composerSyncEpoch;
 			const prefs = useMainStore().preferences;
 			const key = prefs?.effective_default_model_key;
 			if (this.models.length === 0) {
 				await this.fetchModels({skipDefaultReset: true});
 			}
 			const model = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
+			if (epoch !== composerSyncEpoch) return;
 			this.presetFallbackNotice = null;
 			this.setSelectedModel(model);
 			this.selectedProviderSlug = prefs?.default_provider_slug ?? null;
@@ -173,9 +177,10 @@ export const useModelStore = defineStore('model', {
 		},
 
 		async hydrateComposerFromMessages(messages: ChatMessage[]) {
+			const epoch = ++composerSyncEpoch;
 			const source = messages.findLast(m => m.role === 'assistant') ?? messages.findLast(m => m.role === 'user');
 			if (!source) {
-				if (!this.selectedModel) await this.resetComposerToDefaults();
+				if (!this.selectedModel) await this.resetComposerToDefaults(epoch);
 				return;
 			}
 
@@ -184,12 +189,14 @@ export const useModelStore = defineStore('model', {
 			this.presetFallbackNotice = null;
 			if (modelKey) {
 				let model = await this.findModelByKey(modelKey);
+				if (epoch !== composerSyncEpoch) return;
 				if (!model && isPresetKey(modelKey)) {
 					const base = source.model_id ? (this.models.find(m => m.id === source.model_id) ?? null) : null;
 					if (base) {
 						model = base;
 					} else {
-						await this.resetComposerToDefaults();
+						await this.resetComposerToDefaults(epoch);
+						if (epoch !== composerSyncEpoch) return;
 						model = this.selectedModel;
 					}
 					this.presetFallbackNotice = model ? {key: 'presets.fallback_notice', model: model.display_name} : null;
@@ -205,7 +212,8 @@ export const useModelStore = defineStore('model', {
 				}
 			}
 			if (!this.selectedModel) {
-				await this.resetComposerToDefaults();
+				await this.resetComposerToDefaults(epoch);
+				if (epoch !== composerSyncEpoch) return;
 			}
 
 			this.reasoningEffort = source.reasoning_details?.effort ?? null;

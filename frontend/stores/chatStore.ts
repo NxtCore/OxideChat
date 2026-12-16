@@ -436,7 +436,7 @@ export const useChatStore = defineStore('chat', {
 			this.pendingBranchParts = null;
 		},
 
-		async init() {
+		async init(opts: {initialChatId?: string | null} = {}) {
 			const workspaceStore = useWorkspaceStore();
 			const modelStore = useModelStore();
 			const mainStore = useMainStore();
@@ -451,6 +451,10 @@ export const useChatStore = defineStore('chat', {
 			];
 			if (defaultKey && isPresetKey(defaultKey)) {
 				tasks.push(usePresetStore().ensurePresets());
+			}
+			const initialChatId = opts.initialChatId || null;
+			if (initialChatId) {
+				tasks.push(this.fetchChat(initialChatId));
 			}
 			await Promise.all(tasks);
 			workspaceStore.clearActiveIfMissing();
