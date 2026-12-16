@@ -254,6 +254,7 @@
 - The Docker image trusts `X-Forwarded-For` only from the ranges in `TRUSTED_PROXIES` (the start script writes them as `set_real_ip_from` lines that `nginx.conf` includes); it is empty by default
 - `bench/gateway-bench.sh` benchmarks the gateway with cost recording, usage and request logs, budgets and rate limits on, against Omniference's fake upstream and load generator (`OMNIFERENCE_DIR`); method and results are in `bench/README.md`, which a new run must update
 - The server sets `TCP_NODELAY` on accepted connections (`main.rs`): without it every SSE write after the first waits about 40 ms for the client's delayed ACK
+- sqlx stays at 0.9.1 or later (`Cargo.toml`): 0.9.0 left Nagle's algorithm on for PostgreSQL connections, so every query larger than the socket send buffer (a usage batch, a long message, knowledge vectors) waited about 40 ms for the delayed ACK
 - Omniference is a major part of the application; developers may point Cargo at a local checkout with a patch override in `.cargo/config.toml`
 - A local reverse proxy must forward `/api`, `/openai` and `/anthropic` to the backend, as `nginx.conf` does; otherwise the Playground gets a 404 from Nuxt
 

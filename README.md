@@ -92,7 +92,7 @@ Apple M4 (10 cores), PostgreSQL 16, latency in ms (p50 / p99):
 
 - **Accounting:** 70,000 requests at 1,000 RPS gave 70,000 usage events, 70,000 request logs and a key budget `spent` equal to their sum.
 - **Memory and CPU at 1,000 RPS:** OxideChat stayed at about 229 MiB RSS (+3.3 MiB over idle) and used about half of one core; PostgreSQL used 14 % of one core.
-- **Limit:** on a 4-vCPU VM, responses kept up to 4,000 RPS (p50 2.6 ms), but usage is written by one worker at about 1,200 to 1,400 rows a second there, so above roughly 1,000 to 1,300 RPS the database falls behind and catches up after the load ends (85 s after a 36 s run at 4,000 RPS). Budgets stay exact meanwhile. Details in [bench/README.md](bench/README.md#how-far-it-scales-4-vcpu-xeon-vm).
+- **Limit:** on a 4-vCPU VM that also runs PostgreSQL, the load generator and the upstream, 4,000 RPS ran with no errors and every usage event, request log and budget spend stored as the load ended (p50 2.8 ms JSON, 5.7 ms streamed; OxideChat used 1.6 cores and peaked at 262 MiB RSS). At 6,000 RPS the VM ran out of CPU. Details in [bench/README.md](bench/README.md#how-far-it-scales-4-vcpu-xeon-vm).
 - **Scope:** a real provider adds hundreds of milliseconds per request, so these numbers are the gateway's overhead, not what a user waits for.
 - **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 

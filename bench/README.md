@@ -24,7 +24,7 @@ RPS=300 DURATION=30 WARMUP=5 OMNIFERENCE_DIR=../omniference bench/gateway-bench.
 
    The limits are far above the load, so every request is metered and reserved against them, and none is refused.
 3. It runs the load generator at a fixed rate against the upstream directly (the floor) and against `/openai/v1/chat/completions`, with JSON and with streamed replies.
-4. It waits until every request sent has its usage event (or until the count stops moving for 5 s), reports how long that took after the load ended, then reads back the usage events, request logs and the key budget's `spent` and compares them with the number of requests sent. It waits for OxideChat to exit, so a run started right after cannot receive the previous run's late writes.
+4. It waits until every request sent has its usage event (or until the count stops moving for 5 s), reports how long that took after the load ended and how much memory (peak RSS, sampled every 0.5 s) and CPU OxideChat and PostgreSQL used from the first OxideChat request until then (PostgreSQL only when it runs as local processes, not in Docker on macOS), then reads back the usage events, request logs and the key budget's `spent` and compares them with the number of requests sent. It waits for OxideChat to exit, so a run started right after cannot receive the previous run's late writes.
 
 Every gateway request goes through the production path: key authentication and the gateway cache, model access, budget reservation (`BudgetLedger`, which evaluates the key and team budgets), limiter admission, Omniference with `OxideCostSink`, one `usage_events` row and one `gateway_request_logs` row per request, and the reconciliation of the reservation.
 
@@ -107,18 +107,21 @@ Paired before/after runs on the same machine, after adding the hourly `usage_spe
 
 ## How far it scales (4 vCPU Xeon VM)
 
-One run per rate, 15 s after 3 s of warm-up, on the 4-vCPU cloud VM described under Machine (load generator, upstream, OxideChat and PostgreSQL 16 share the 4 vCPUs). Each run starts on a fresh database.
+One run per rate, 15 s after 3 s of warm-up, on the 4-vCPU cloud VM described under Machine (load generator, upstream, OxideChat and PostgreSQL 16 share the 4 vCPUs). Each run starts on a fresh database. Latency in ms; resources from the first OxideChat request until its usage was stored.
 
-| Target RPS | direct json p50 / p99 | oxidechat json p50 / p99 | oxidechat stream p50 / p99 | Usage caught up after the load ended |
-| --- | --- | --- | --- | --- |
-| 1,000 | 1.25 / 5.22 | 1.78 / 5.81 | 1.79 / 4.78 | at once |
-| 2,000 | 1.31 / 3.30 | 1.94 / 4.79 | 2.02 / 6.22 | 21 s |
-| 3,000 | 1.48 / 5.51 | 2.40 / 319.30 | 2.44 / 67.53 | 58 s |
-| 4,000 | 1.50 / 3.57 | 2.60 / 335.06 | 4.23 / 14.67 | 85 s |
+| Target RPS | direct json p50 / p99 | oxidechat json p50 / p99 | oxidechat stream p50 / p99 | Usage stored | OxideChat RSS idle → peak | OxideChat CPU | PostgreSQL CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 1.23 / 2.45 | 2.15 / 4.00 | 2.19 / 4.11 | with the load | 125 → 141 MiB | 0.77 cores | 0.25 cores |
+| 2,000 | 1.59 / 2.87 | 1.72 / 4.02 | 2.07 / 5.50 | with the load | 128 → 147 MiB | 1.09 cores | 0.31 cores |
+| 3,000 | 1.48 / 2.53 | 2.16 / 6.69 | 2.36 / 8.01 | with the load | 116 → 198 MiB | 1.39 cores | 0.39 cores |
+| 4,000 | 1.30 / 2.78 | 2.75 / 9.80 | 5.67 / 18.37 | with the load | 117 → 262 MiB | 1.64 cores | 0.50 cores |
+| 6,000 | 1.47 / 3.60 | 4.60 / 14.28 | 14.96 / 71.09 | 7 s after | 119 → 348 MiB | 1.58 cores | 0.52 cores |
 
-Every rate reached its target with no errors after warm-up, and every run ended with one usage event and one request log per successful request and a key budget `spent` equal to their sum. At 3,000 and 4,000 RPS the key's concurrency cap of 1,024 was reached during warm-up (240 and 2,607 refused requests), and the p99 rises to about 300 ms as the VM runs out of CPU.
+Up to 4,000 RPS every request had its usage event, request log and budget spend stored as the load ended, with no errors. At 6,000 RPS the VM runs out of CPU: the four processes need more than its 4 vCPUs, the key's concurrency cap of 1,024 refused 689 requests during warm-up, streamed p99 reached 71 ms and the usage writes finished 7 s after the load. The accounting still matched exactly. On this VM the sustained rate with full accounting is about 4,000 RPS, set by CPU, not by OxideChat's design; a separate database host and load generator would move it.
 
-The responses keep up to at least 4,000 RPS. The accounting does not: usage is written behind the responses by one `OxideCostQueue` worker, one transaction of up to 128 rows at a time, and on this VM it stores about 1,200 to 1,400 rows a second. Above that the records wait in its unbounded queue and memory grows with the backlog. Budgets stay exact, because `BudgetLedger` reconciles each reservation to the actual cost when the record is queued, but usage, request logs and spend in the database lag behind. At 2,000 RPS, `pg_stat_statements` counted 563 batches of 128 rows at 7.6 ms (`usage_events`) and 6.8 ms (`gateway_request_logs`) each, about 15 ms of SQL in a batch that takes about 90 ms; `fsync` costs 0.05 ms on this disk. Where the other 75 ms go is not profiled yet. The sustained rate with accounting is therefore about 1,000 to 1,300 requests a second on 4 vCPUs, set by the usage writer, not by the request path.
+### The usage writes waited 40 ms per batch (fixed)
+
+With sqlx 0.9.0 the same VM stored only about 1,200 to 1,400 usage rows a second, so above roughly 1,300 RPS the usage, request logs and stored spend fell behind (21 s after a 2,000 RPS run, 85 s after 4,000) while the backlog grew in memory (peak RSS 270 MiB at 2,000 RPS). Timing the batch writer showed each 128-row batch took about 105 ms: about 50 ms for each of its two inserts, which PostgreSQL itself ran in about 7 ms, while a 62-row batch took 4.5 ms. sqlx 0.9.0 left Nagle's algorithm on for its PostgreSQL connections, so a query larger than the socket's send buffer went out in two writes and the second waited for PostgreSQL's delayed ACK, about 40 ms. sqlx 0.9.1 sets `TCP_NODELAY` ([launchbadge/sqlx#4336](https://github.com/launchbadge/sqlx/pull/4336)), and OxideChat now uses it. Every other large query (long chat messages, knowledge vectors) had the same stall.
 
 ## Where the time went (before vs. after)
 

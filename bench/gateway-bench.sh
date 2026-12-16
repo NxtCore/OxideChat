@@ -42,6 +42,21 @@ api() {
 	curl -sS --fail-with-body -b "$JAR" -c "$JAR" -X "$method" -H 'content-type: application/json' "http://$OXIDE$path" "$@"
 }
 
+# CPU seconds used so far by one process (pid) or by every process whose name matches (pattern).
+cpu_of() {
+	local pids=$1
+	[[ -n $2 ]] && pids=$(pgrep -d ' ' "$2" || true)
+	if [[ -d /proc/self ]]; then
+		for pid in $pids; do cat "/proc/$pid/stat" 2>/dev/null || true; done |
+			awk -v hz="$(getconf CLK_TCK)" '{ sub(/.*\) /, ""); sum += $12 + $13 } END { printf "%.2f", sum / hz }'
+	else
+		for pid in $pids; do ps -o time= -p "$pid" || true; done | awk '
+			{ t = $1; d = 0; if (index(t, "-")) { split(t, a, "-"); d = a[1]; t = a[2] } n = split(t, p, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + p[i]; sum += d * 86400 + s }
+			END { printf "%.2f", sum }'
+	fi
+}
+now() { echo "${EPOCHREALTIME:-$(date +%s)}"; }
+
 load() {
 	local label=$1 url=$2 model=$3 key=$4 stream=$5
 	"$BIN" load --url "$url" --model "$model" --key "$key" --rps "$RPS" --duration "$DURATION" --warmup "$WARMUP" --stream "$stream" \
@@ -56,6 +71,7 @@ POSTGRES_HOST=$PGHOST POSTGRES_PORT=$PGPORT POSTGRES_USER=$PGUSER POSTGRES_PASSW
 	ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef OIDC_ALLOW_PRIVATE_HOSTS=true \
 	GATEWAY_PRE_AUTH_IP_LIMIT_PER_MINUTE=100000000 RUST_LOG=${RUST_LOG:-warn} \
 	target/release/OxideChat >"$OUT/oxidechat.log" 2>&1 & PIDS+=($!)
+OXIDE_PID=$!
 wait_for "http://$OXIDE/health"
 
 # Limits far above the load, so every request is metered by them and none is refused.
@@ -84,6 +100,9 @@ api PUT "/api/v1/developer/keys/$key_id/budget" -d '{"amount":"1000000","interva
 	echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
 } >"$OUT/results.md"
 for stream in false true; do load direct "http://$UPSTREAM/v1/chat/completions" bench-model none "$stream"; done
+# Resources from the first OxideChat request until its usage has caught up (PostgreSQL only when it runs as local processes).
+cpu0=$(cpu_of "$OXIDE_PID" "") pg0=$(cpu_of "" '^postgres') t0=$(now)
+(while kill -0 "$OXIDE_PID" 2>/dev/null; do ps -o rss= -p "$OXIDE_PID"; sleep 0.5; done >"$OUT/rss.txt") & PIDS+=($!)
 for stream in false true; do load oxidechat "http://$OXIDE/openai/v1/chat/completions" "$(jq -r .model_id <<<"$model")" "$(jq -r .token <<<"$key")" "$stream"; done
 
 count() { psql -d "$DB" -Atc "$1"; }
@@ -99,9 +118,14 @@ while (( still < 5 )); do
 	previous=$current
 	sleep 1 && waited=$((waited + 1))
 done
+wall=$(awk -v a="$t0" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }')
+cpu=$(awk -v a="$cpu0" -v b="$(cpu_of "$OXIDE_PID" "")" 'BEGIN { printf "%.1f", b - a }')
+pg=$(awk -v a="$pg0" -v b="$(cpu_of "" '^postgres')" 'BEGIN { printf "%.1f", b - a }')
 {
 	echo
 	echo "Requests sent through OxideChat, warm-up included: $sent"
+	awk -v cpu="$cpu" -v wall="$wall" 'NR == 1 { idle = $1 } $1 > peak { peak = $1 } END { printf "OxideChat: RSS %.1f MiB before the load, peak %.1f MiB; CPU %.1f s in %.1f s (%.2f cores on average)\n", idle / 1024, peak / 1024, cpu, wall, cpu / wall }' "$OUT/rss.txt"
+	awk -v cpu="$pg" -v wall="$wall" 'BEGIN { if (cpu > 0) printf "PostgreSQL: CPU %.1f s (%.2f cores on average)\n", cpu, cpu / wall; else print "PostgreSQL: not a local process, CPU not measured" }'
 	echo "Usage caught up ${waited}s after the load ended"
 	psql -d "$DB" -Atc "SELECT 'Usage events: ' || count(*) || ', total cost ' || round(sum(cost_total)::numeric, 6) FROM usage_events WHERE api_key_id = '$key_id'"
 	psql -d "$DB" -Atc "SELECT 'Request logs: ' || count(*) || ' (' || count(*) FILTER (WHERE status = 'success') || ' successful)' FROM gateway_request_logs WHERE api_key_id = '$key_id'"
