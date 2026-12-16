@@ -456,7 +456,7 @@ export const useChatStore = defineStore('chat', {
 			workspaceStore.clearActiveIfMissing();
 			if (restoredWorkspaceId && !workspaceStore.activeWorkspaceId) await this.fetchChats();
 			workspaceStore.applyWorkspaceAccent();
-			if (!this.activeChat) await modelStore.resetComposerToDefaults();
+			if (!this.activeChat || !modelStore.selectedModel) await modelStore.resetComposerToDefaults();
 			this.initialized = true;
 		},
 

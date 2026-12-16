@@ -608,9 +608,10 @@ function assignmentsPath(budgetId: string) {
 	return `/api/v1/admin/budgets/${budgetId}/assignments`;
 }
 
-async function loadOperationalData() {
+async function loadOperationalData(opts: {resetPage?: boolean} = {}) {
+	const page = opts.resetPage ? 1 : budgetStore.userOverviewPage;
 	await Promise.all([
-		budgetStore.fetchUserOverview(),
+		budgetStore.fetchUserOverview({page, search: userOverviewSearch.value}),
 		budgetStore.fetchTeamOverview(),
 		budgetStore.fetchResetHistory(),
 	]);
@@ -619,7 +620,7 @@ async function loadOperationalData() {
 onMounted(async () => {
 	loading.value = true;
 	try {
-		await Promise.all([budgetStore.fetchBudgets(), loadOperationalData()]);
+		await Promise.all([budgetStore.fetchBudgets(), loadOperationalData({resetPage: true})]);
 		const wanted = budgetStore.budgets.find(budget => budget.id === route.query.budget);
 		if (wanted) activeTab.value = 'budgets';
 		if (wanted ?? budgetStore.budgets[0]) await loadBudget(wanted ?? budgetStore.budgets[0]);

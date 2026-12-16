@@ -86,9 +86,25 @@ function currentTheme(): 'github-dark' | 'github-light' {
 	return document.body.classList.contains('dark') ? 'github-dark' : 'github-light';
 }
 
-// Bounded LRU cache for highlighted code blocks.
-const CODE_CACHE_MAX = 512;
+// Bounded LRU cache for highlighted code blocks (settled/completed blocks only).
+const CODE_CACHE_MAX_ENTRIES = 256;
+const CODE_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const CODE_CACHE_MAX_ENTRY_CHARS = 512 * 1024;
 const codeHighlightCache = new Map<string, string>();
+let codeHighlightCacheChars = 0;
+let allowCodeCacheWrite = true;
+
+export function getCodeHighlightCacheStats() {
+	return {
+		entries: codeHighlightCache.size,
+		chars: codeHighlightCacheChars,
+	};
+}
+
+export function clearCodeHighlightCache() {
+	codeHighlightCache.clear();
+	codeHighlightCacheChars = 0;
+}
 
 function getCachedHighlight(key: string): string | undefined {
 	const value = codeHighlightCache.get(key);
@@ -100,11 +116,24 @@ function getCachedHighlight(key: string): string | undefined {
 }
 
 function setCachedHighlight(key: string, html: string) {
-	if (codeHighlightCache.size >= CODE_CACHE_MAX) {
-		const oldest = codeHighlightCache.keys().next().value;
-		if (oldest !== undefined) codeHighlightCache.delete(oldest);
+	const entryChars = key.length + html.length;
+	if (entryChars > CODE_CACHE_MAX_ENTRY_CHARS) return;
+
+	const existing = codeHighlightCache.get(key);
+	if (existing !== undefined) {
+		codeHighlightCacheChars -= key.length + existing.length;
+		codeHighlightCache.delete(key);
 	}
+
+	while (codeHighlightCache.size >= CODE_CACHE_MAX_ENTRIES || (codeHighlightCache.size > 0 && codeHighlightCacheChars + entryChars > CODE_CACHE_MAX_CHARS)) {
+		const oldest = codeHighlightCache.entries().next().value;
+		if (!oldest) break;
+		codeHighlightCache.delete(oldest[0]);
+		codeHighlightCacheChars -= oldest[0].length + oldest[1].length;
+	}
+
 	codeHighlightCache.set(key, html);
+	codeHighlightCacheChars += entryChars;
 }
 
 function createMarkedInstance(): Marked {
@@ -124,7 +153,9 @@ function createMarkedInstance(): Marked {
 					const shikiHtml = highlightCodeSync(text, language, theme);
 					if (shikiHtml !== null) {
 						highlightedCode = shikiHtml;
-						setCachedHighlight(cacheKey, shikiHtml);
+						if (allowCodeCacheWrite) {
+							setCachedHighlight(cacheKey, shikiHtml);
+						}
 					} else {
 						highlightedCode = `<pre class="shiki"><code>${escapeHtml(text)}</code></pre>`;
 					}
@@ -152,6 +183,16 @@ function createMarkedInstance(): Marked {
 
 const globalMarkedInstance = createMarkedInstance();
 
+function parseMarkdown(markdown: string, cacheCodeHighlights: boolean): string {
+	const previous = allowCodeCacheWrite;
+	allowCodeCacheWrite = cacheCodeHighlights;
+	try {
+		return globalMarkedInstance.parse(markdown, {async: false}) as string;
+	} finally {
+		allowCodeCacheWrite = previous;
+	}
+}
+
 export interface RenderedMarkdownBlock {
 	key: string;
 	html: string;
@@ -160,6 +201,8 @@ export interface RenderedMarkdownBlock {
 export interface StreamingBlockCache {
 	settledRaw: string[];
 	settledHtml: string[];
+	lockedPrefix: string;
+	lockedCount: number;
 	theme: string;
 	highlightRev: number;
 }
@@ -168,9 +211,18 @@ export function createStreamingBlockCache(): StreamingBlockCache {
 	return {
 		settledRaw: [],
 		settledHtml: [],
+		lockedPrefix: '',
+		lockedCount: 0,
 		theme: '',
 		highlightRev: -1,
 	};
+}
+
+function resetStreamingBlockCache(cache: StreamingBlockCache) {
+	cache.settledRaw = [];
+	cache.settledHtml = [];
+	cache.lockedPrefix = '';
+	cache.lockedCount = 0;
 }
 
 function shouldUseRemend(): boolean {
@@ -190,12 +242,13 @@ function hasReferenceDefs(tokens: TokensList): boolean {
 }
 
 function parseSingleToken(token: Token): string {
-	return globalMarkedInstance.parse(token.raw, {async: false}) as string;
+	return parseMarkdown(token.raw, true);
 }
 
 /**
  * Partition streaming markdown into cached settled blocks and a single active tail block.
- * Settled blocks are parsed/highlighted/sanitized once; only the tail block runs `remend` and `decorate`.
+ * Settled blocks are parsed/highlighted/sanitized once; only the tail block runs `remend` and `decorate`,
+ * and growing tail code fences are excluded from the global highlight cache.
  */
 export function renderStreamingBlocks(
 	content: string,
@@ -205,61 +258,97 @@ export function renderStreamingBlocks(
 ): RenderedMarkdownBlock[] {
 	const rev = highlightRevision.value;
 	if (!content) {
-		cache.settledRaw = [];
-		cache.settledHtml = [];
+		resetStreamingBlockCache(cache);
 		return [];
 	}
 
 	const theme = currentTheme();
 	if (cache.theme !== theme || cache.highlightRev !== rev) {
-		cache.settledRaw = [];
-		cache.settledHtml = [];
+		resetStreamingBlockCache(cache);
 		cache.theme = theme;
 		cache.highlightRev = rev;
 	}
 
 	const useRemend = useRemendOverride ?? shouldUseRemend();
-	const tokens = globalMarkedInstance.lexer(content);
-	if (tokens.length === 0) return [];
+	const canUseLockedPrefix = cache.lockedCount > 0 && content.startsWith(cache.lockedPrefix);
+	if (!canUseLockedPrefix && cache.lockedCount > 0) {
+		resetStreamingBlockCache(cache);
+	}
+
+	const baseIndex = canUseLockedPrefix ? cache.lockedCount : 0;
+	const suffix = baseIndex > 0 ? content.slice(cache.lockedPrefix.length) : content;
+	const tokens = globalMarkedInstance.lexer(suffix);
 
 	// Reference link definitions can span blocks; fall back to single-block render to preserve exact semantics.
 	if (hasReferenceDefs(tokens)) {
 		const healed = useRemend ? remend(content) : content;
-		const html = sanitizeMarkdownHtml(decorate(globalMarkedInstance.parse(healed, {async: false}) as string, 0));
+		const html = sanitizeMarkdownHtml(decorate(parseMarkdown(healed, false), 0));
 		return [{key: 'full-0', html}];
 	}
 
-	// Keep only non-space tokens as blocks; attach trailing whitespace to the tail.
-	const settledCount = Math.max(0, tokens.length - 1);
 	const blocks: RenderedMarkdownBlock[] = [];
-
-	// Reuse matching prefix of settled blocks; invalidate from first divergence.
-	let prefixMatch = 0;
-	while (prefixMatch < settledCount && prefixMatch < cache.settledRaw.length && cache.settledRaw[prefixMatch] === tokens[prefixMatch]!.raw) {
-		const html = cache.settledHtml[prefixMatch]!;
-		if (html) blocks.push({key: `settled-${prefixMatch}`, html});
-		prefixMatch += 1;
+	for (let i = 0; i < baseIndex; i++) {
+		const html = cache.settledHtml[i]!;
+		if (html) blocks.push({key: `settled-${i}`, html});
 	}
 
-	if (prefixMatch < cache.settledRaw.length) {
-		cache.settledRaw.length = prefixMatch;
-		cache.settledHtml.length = prefixMatch;
+	if (tokens.length === 0) return blocks;
+
+	// Keep only non-space tokens as blocks; attach trailing whitespace to the tail.
+	const suffixSettledCount = Math.max(0, tokens.length - 1);
+	const totalSettledCount = baseIndex + suffixSettledCount;
+
+	// Reuse matching prefix of unlocked settled blocks; invalidate from first divergence.
+	let suffixMatch = 0;
+	while (
+		suffixMatch < suffixSettledCount &&
+		baseIndex + suffixMatch < cache.settledRaw.length &&
+		cache.settledRaw[baseIndex + suffixMatch] === tokens[suffixMatch]!.raw
+	) {
+		const idx = baseIndex + suffixMatch;
+		const html = cache.settledHtml[idx]!;
+		if (html) blocks.push({key: `settled-${idx}`, html});
+		suffixMatch += 1;
 	}
 
-	for (let i = prefixMatch; i < settledCount; i++) {
-		const token = tokens[i]!;
+	if (baseIndex + suffixMatch < cache.settledRaw.length) {
+		cache.settledRaw.length = baseIndex + suffixMatch;
+		cache.settledHtml.length = baseIndex + suffixMatch;
+	}
+
+	for (let j = suffixMatch; j < suffixSettledCount; j++) {
+		const idx = baseIndex + j;
+		const token = tokens[j]!;
 		const html = token.type === 'space' ? '' : sanitizeMarkdownHtml(parseSingleToken(token));
 		cache.settledRaw.push(token.raw);
 		cache.settledHtml.push(html);
-		if (html) blocks.push({key: `settled-${i}`, html});
+		if (html) blocks.push({key: `settled-${idx}`, html});
+	}
+
+	// Lock settled blocks while keeping at least the last settled non-space block + any trailing space
+	// in the suffix buffer so continuations (lists, blockquotes, setext headings) still lex accurately.
+	let lastNonSpaceInSuffix = -1;
+	for (let j = suffixSettledCount - 1; j >= 0; j--) {
+		if (tokens[j]!.type !== 'space') {
+			lastNonSpaceInSuffix = j;
+			break;
+		}
+	}
+	if (lastNonSpaceInSuffix > 0) {
+		let newlyLocked = '';
+		for (let j = 0; j < lastNonSpaceInSuffix; j++) {
+			newlyLocked += tokens[j]!.raw;
+		}
+		cache.lockedPrefix += newlyLocked;
+		cache.lockedCount = baseIndex + lastNonSpaceInSuffix;
 	}
 
 	const tailToken = tokens[tokens.length - 1]!;
 	if (tailToken.type !== 'space') {
 		const tailRaw = useRemend ? remend(tailToken.raw) : tailToken.raw;
-		const tailHtml = sanitizeMarkdownHtml(decorate(globalMarkedInstance.parse(tailRaw, {async: false}) as string, settledCount));
+		const tailHtml = sanitizeMarkdownHtml(decorate(parseMarkdown(tailRaw, false), totalSettledCount));
 		if (tailHtml) {
-			blocks.push({key: `tail-${settledCount}`, html: tailHtml});
+			blocks.push({key: `tail-${totalSettledCount}`, html: tailHtml});
 		}
 	}
 
@@ -278,7 +367,7 @@ export function useMarkdown() {
 		if (!content) return '';
 
 		const healed = shouldUseRemend() ? remend(content) : content;
-		return sanitizeMarkdownHtml(decorate(globalMarkedInstance.parse(healed, {async: false}) as string));
+		return sanitizeMarkdownHtml(decorate(parseMarkdown(healed, false)));
 	}
 
 	/**
@@ -288,7 +377,7 @@ export function useMarkdown() {
 	function renderComplete(content: string): string {
 		void highlightRevision.value;
 		if (!content) return '';
-		return sanitizeMarkdownHtml(globalMarkedInstance.parse(content, {async: false}) as string);
+		return sanitizeMarkdownHtml(parseMarkdown(content, true));
 	}
 
 	return {

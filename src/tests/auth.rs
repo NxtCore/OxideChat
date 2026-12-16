@@ -355,6 +355,36 @@ mod tests {
 		}
 
 		#[tokio::test]
+		async fn cancelling_waiter_keeps_permit_until_blocking_job_exits() {
+			let sem = Arc::new(Semaphore::new(1));
+			let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+			let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+			let sem_first = Arc::clone(&sem);
+			let first = tokio::spawn(async move {
+				run_password_hash_on(&sem_first, Duration::from_secs(1), move || {
+					let _ = started_tx.send(());
+					let _ = release_rx.recv();
+					1usize
+				})
+				.await
+			});
+
+			started_rx.await.unwrap();
+			first.abort();
+			let _ = first.await;
+
+			let err = run_password_hash_on(&sem, Duration::from_millis(40), || 2usize)
+				.await
+				.unwrap_err();
+			assert_eq!(err.code(), ErrorCode::ServiceUnavailable.code());
+
+			release_tx.send(()).unwrap();
+			let ok = run_password_hash_on(&sem, Duration::from_secs(1), || 3usize).await.unwrap();
+			assert_eq!(ok, 3);
+		}
+
+		#[tokio::test]
 		async fn async_hash_and_verify_roundtrip_without_blocking_runtime() {
 			let hash = hash_password_async("correct horse battery staple".to_string()).await.unwrap();
 			let (valid, invalid, ticked) = tokio::join!(

@@ -58,9 +58,14 @@ export function useBootAuth() {
 				await store.getMe();
 			}
 
-			// Ensure the resolved user/instance language bundle is loaded if it differs from the optimistic initial locale.
+			// Ensure the resolved user/instance language bundle is loaded and matches the catalog version.
 			const resolvedLocale = store.base?.language ?? initialLocale;
-			if (resolvedLocale !== initialLocale || !store.i18n[resolvedLocale]) {
+			const expectedVersion = store.base?.i18n_version ?? '';
+			if (
+				resolvedLocale !== initialLocale ||
+				!store.i18n[resolvedLocale] ||
+				(expectedVersion && store.i18nVersions[resolvedLocale] !== expectedVersion)
+			) {
 				await store.ensureI18n(resolvedLocale);
 			}
 

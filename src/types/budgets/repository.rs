@@ -1214,10 +1214,20 @@ impl Budget {
 		let search = Self::search_pattern(search);
 		let users = sqlx::query_as::<_, BudgetUserRow>(
 			r#"
-			SELECT id, email, username
-			FROM users
-			WHERE ($1::text IS NULL OR username ILIKE $1 ESCAPE '\' OR email ILIKE $1 ESCAPE '\')
-			ORDER BY username ASC, email ASC
+			SELECT u.id, u.email, u.username
+			FROM users u
+			WHERE (
+				$1::text IS NULL
+				OR u.username ILIKE $1 ESCAPE '\'
+				OR u.email ILIKE $1 ESCAPE '\'
+				OR EXISTS (
+					SELECT 1
+					FROM team_members tm
+					JOIN teams t ON t.id = tm.team_id
+					WHERE tm.user_id = u.id AND t.name ILIKE $1 ESCAPE '\'
+				)
+			)
+			ORDER BY u.username ASC, u.email ASC
 			LIMIT $2 OFFSET $3
 			"#,
 		)

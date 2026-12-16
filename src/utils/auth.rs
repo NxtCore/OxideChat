@@ -55,7 +55,8 @@ fn password_hash_concurrency() -> usize {
 	cores.saturating_sub(2).clamp(1, 8)
 }
 
-static PASSWORD_HASH_SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(password_hash_concurrency()));
+static PASSWORD_HASH_SLOTS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+	std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(password_hash_concurrency())));
 
 /// Pre-computes `DUMMY_PASSWORD_HASH` on a blocking thread during server startup so the first
 /// unknown-email login does not execute two Argon2id operations.
@@ -70,15 +71,20 @@ pub async fn warm_dummy_password_hash() {
 }
 
 pub(crate) async fn run_password_hash_on<T: Send + 'static>(
-	semaphore: &tokio::sync::Semaphore,
+	semaphore: &std::sync::Arc<tokio::sync::Semaphore>,
 	timeout: std::time::Duration,
 	work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ErrorCode> {
-	let _permit = tokio::time::timeout(timeout, semaphore.acquire())
+	let permit = tokio::time::timeout(timeout, std::sync::Arc::clone(semaphore).acquire_owned())
 		.await
 		.map_err(|_| ErrorCode::ServiceUnavailable)?
 		.map_err(|_| ErrorCode::ServiceUnavailable)?;
-	tokio::task::spawn_blocking(work).await.map_err(|error| {
+	tokio::task::spawn_blocking(move || {
+		let _permit = permit;
+		work()
+	})
+	.await
+	.map_err(|error| {
 		tracing::error!(%error, "password hashing task failed");
 		ErrorCode::InternalError
 	})

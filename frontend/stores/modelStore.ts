@@ -111,6 +111,9 @@ export const useModelStore = defineStore('model', {
 		async resetComposerToDefaults() {
 			const prefs = useMainStore().preferences;
 			const key = prefs?.effective_default_model_key;
+			if (this.models.length === 0) {
+				await this.fetchModels({skipDefaultReset: true});
+			}
 			const model = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
 			this.presetFallbackNotice = null;
 			this.setSelectedModel(model);
@@ -120,20 +123,22 @@ export const useModelStore = defineStore('model', {
 		},
 
 		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
-			this.modelsLoading = true;
-			try {
-				const {$customFetch} = useNuxtApp();
-				const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
-				this.models = models.items;
-				this.stale = false;
-
-				if (!opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
-					await this.resetComposerToDefaults();
+			await inflight('models', async () => {
+				this.modelsLoading = true;
+				try {
+					const {$customFetch} = useNuxtApp();
+					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
+					this.models = models.items;
+					this.stale = false;
+				} catch (e) {
+					console.error('Failed to fetch models:', e);
+				} finally {
+					this.modelsLoading = false;
 				}
-			} catch (e) {
-				console.error('Failed to fetch models:', e);
-			} finally {
-				this.modelsLoading = false;
+			});
+
+			if (!opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
+				await this.resetComposerToDefaults();
 			}
 		},
 
@@ -143,7 +148,7 @@ export const useModelStore = defineStore('model', {
 			if (model) return model;
 
 			if (this.models.length === 0) {
-				await this.fetchModels();
+				await this.fetchModels({skipDefaultReset: true});
 				model = this.models.find(m => m.model_id === modelKey) ?? null;
 				if (model) return model;
 			}
@@ -169,7 +174,10 @@ export const useModelStore = defineStore('model', {
 
 		async hydrateComposerFromMessages(messages: ChatMessage[]) {
 			const source = messages.findLast(m => m.role === 'assistant') ?? messages.findLast(m => m.role === 'user');
-			if (!source) return;
+			if (!source) {
+				if (!this.selectedModel) await this.resetComposerToDefaults();
+				return;
+			}
 
 			const settings = source.request_settings ?? {};
 			const modelKey = source.model_key ?? settings.model_key ?? null;
@@ -195,6 +203,9 @@ export const useModelStore = defineStore('model', {
 				if (model && model.model_id !== this.selectedModel?.model_id) {
 					this.setSelectedModel(model);
 				}
+			}
+			if (!this.selectedModel) {
+				await this.resetComposerToDefaults();
 			}
 
 			this.reasoningEffort = source.reasoning_details?.effort ?? null;

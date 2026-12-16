@@ -114,26 +114,36 @@ export const useMainStore = defineStore('main', {
 			if (this.i18n[lang] && (!expectedVersion || this.i18nVersions[lang] === expectedVersion)) {
 				return;
 			}
-			const existing = inflightI18n.get(lang);
+			const requestKey = `${lang}:${expectedVersion}`;
+			const existing = inflightI18n.get(requestKey);
 			if (existing) return existing;
 
 			const task = (async () => {
 				try {
 					const {$customFetch} = useNuxtApp();
-					const bundle = await $customFetch<Record<string, any>>(`/api/v1/i18n/${lang}`);
+					let responseVersion: string | null = null;
+					const url = expectedVersion ? `/api/v1/i18n/${lang}?v=${encodeURIComponent(expectedVersion)}` : `/api/v1/i18n/${lang}`;
+					const bundle = await $customFetch<Record<string, any>>(url, {
+						onResponse({response}) {
+							responseVersion = response?.headers?.get?.('x-i18n-version') ?? null;
+						},
+					});
 					if (bundle) {
 						this.i18n[lang] = bundle;
-						if (this.base?.i18n_version) {
-							this.i18nVersions[lang] = this.base.i18n_version;
+						const verifiedVersion = responseVersion || expectedVersion || '';
+						if (verifiedVersion) {
+							this.i18nVersions[lang] = verifiedVersion;
+						} else {
+							delete this.i18nVersions[lang];
 						}
 					}
 				} catch (e: any) {
 					console.error(`Failed to fetch i18n bundle (${lang}):`, e?.toString?.() ?? e);
 				} finally {
-					inflightI18n.delete(lang);
+					inflightI18n.delete(requestKey);
 				}
 			})();
-			inflightI18n.set(lang, task);
+			inflightI18n.set(requestKey, task);
 			return task;
 		},
 		updateBreadcrumbs(breadcrumbs: BreadcrumbType[]) {

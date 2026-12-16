@@ -6,7 +6,7 @@ mod tests {
 	use crate::types::oauth::{OAuthPresetResponse, OAuthProviderResponse, PublicOAuthProvider, SaveOAuthProviderRequest};
 	use crate::types::providers::{ProviderBillingOverviewResponse, ProviderResponse, TestProviderResponse, UpdateProviderBillingRequest};
 	use crate::types::teams::TeamRole;
-	use crate::types::user::{SessionResponse, UserListResponse};
+	use crate::types::user::{AuthResponse, SessionResponse, UserListResponse};
 	use crate::types::{CreateScimTokenRequest, CreatedScimTokenResponse, ScimTokensResponse};
 	use crate::types::*;
 	use std::error::Error;
@@ -29,7 +29,7 @@ mod tests {
 		export!(
 			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice, crate::types::notices::AdminNotice, crate::types::notices::ManualNoticeInput, crate::types::notices::NoticeProvider,
 			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest,
-			SessionResponse,
+			SessionResponse, AuthResponse,
 			TestProviderResponse,
 			TranslationsResponse,
 			AnalyticsDayModelRow,

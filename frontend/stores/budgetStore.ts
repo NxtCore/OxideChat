@@ -14,6 +14,7 @@ import type {
 import type {PaginatedResponse} from '~/types/chat';
 
 const PINNED_BUDGET_KEY = 'oxide-budget-pinned';
+let userOverviewRequestSeq = 0;
 
 function loadBudgetPinned(): boolean {
 	if (typeof window === 'undefined') return false;
@@ -112,12 +113,14 @@ export const useBudgetStore = defineStore('budget', {
 		},
 		async fetchUserOverview(opts: {page?: number; size?: number; search?: string} = {}) {
 			const {$customFetch} = useNuxtApp();
+			const requestId = ++userOverviewRequestSeq;
 			const page = opts.page ?? this.userOverviewPage ?? 1;
 			const size = opts.size ?? 25;
 			const search = opts.search !== undefined ? opts.search : this.userOverviewSearch;
 			const params: Record<string, string | number> = {page, size};
 			if (search.trim()) params.search = search.trim();
 			const response = await $customFetch<PaginatedResponse<UserBudgetOverview>>('/api/v1/admin/budgets/overview/users', {params});
+			if (requestId !== userOverviewRequestSeq) return this.userOverview;
 			this.userOverview = response?.items ?? [];
 			this.userOverviewHasMore = Boolean(response?.has_more);
 			this.userOverviewPage = page;

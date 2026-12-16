@@ -1542,6 +1542,13 @@ mod spend_rollup_and_cache {
 		assert_eq!(row1.spent, direct_spent);
 		assert_eq!(row1.spent, Decimal::from(50));
 
+		// Searching by team name matches team members before pagination.
+		sqlx::query("UPDATE teams SET name = 'Platform Alpha' WHERE id = $1").bind(f1.team_id).execute(&pool).await?;
+		let by_team = Budget::user_overview(&pool, &PageQuery { page: Some(1), size: Some(1) }, Some("Platform Alpha")).await?;
+		assert_eq!(by_team.items.len(), 1);
+		assert_eq!(by_team.items[0].user_id, f1.user_id);
+		assert!(!by_team.has_more);
+
 		let key_budget = create_budget(&pool, "20", "block").await?;
 		assign(&pool, key_budget, None, None, Some(f1.key_id)).await?;
 		let key_evals = Budget::evaluate_active_key_budgets(&pool, 100).await?;
