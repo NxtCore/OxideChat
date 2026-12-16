@@ -4,3 +4,4 @@ type-complexity-threshold = 250
 too-many-lines-threshold = 100
 single-char-binding-names-threshold = 4
 missing-docs-in-crate-items = false
+doc-valid-idents = ["PostgreSQL", ".."]
