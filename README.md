@@ -98,9 +98,10 @@ This is our best effort to keep the application safe and performant, in addition
 If you think you have found a critical vulnerability or performance issue, please let us know via development@nxtcore.app or by raising a GitHub issue.
 
 # Contribution
-We welcome contributions under two conditions:
+We welcome contributions under three conditions:
 1. You adhere to the PR guidelines and the current code architecture.
-2. You know what you are doing. Vibecoded slop will be yeeted without further notice.
+2. Usability over feature bloat. We prioritize usability and production readiness, so new features will undergo stricter review and may not be merged at all.
+3. You know what you are doing. Vibecoded slop will be yeeted without further notice.
 
 This does not mean that AI is not allowed, but please use it responsibly as a developer tool and not to achieve something you do not understand. 
 
