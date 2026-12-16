@@ -1190,7 +1190,7 @@ mod spend_rollup_and_cache {
 	fn cached_request(cost: i64) -> CachedAdmitRequest {
 		CachedAdmitRequest {
 			estimated_cost: Decimal::from(cost),
-			budget_epoch: crate::types::gateway::cache::budgets_epoch(),
+			budget_epoch: 1,
 			spend_ttl: std::time::Duration::from_secs(60),
 			within: None,
 		}
@@ -1200,7 +1200,7 @@ mod spend_rollup_and_cache {
 		SeedAdmitRequest {
 			estimated_cost: Decimal::from(cost),
 			epoch,
-			budget_epoch: crate::types::gateway::cache::budgets_epoch(),
+			budget_epoch: 1,
 			within: None,
 			snapshot,
 		}
