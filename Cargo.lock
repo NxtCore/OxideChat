@@ -20,6 +20,8 @@ dependencies = [
  "futures-util",
  "html2text",
  "http-body",
+ "hyper",
+ "hyper-util",
  "infer",
  "libc",
  "mimalloc",

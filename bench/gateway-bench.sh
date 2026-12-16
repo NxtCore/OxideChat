@@ -19,6 +19,15 @@ for default in "${defaults[@]}"; do
 done
 RPS=${RPS:-300}
 DURATION=${DURATION:-30}
+# Which replies to run, each first straight to the upstream and then through OxideChat: json, stream or both.
+STREAM_FLAGS=()
+for reply in ${REPLIES:-json stream}; do
+	case $reply in
+	json) STREAM_FLAGS+=(false) ;;
+	stream) STREAM_FLAGS+=(true) ;;
+	*) echo "REPLIES must list json and/or stream" >&2 && exit 1 ;;
+	esac
+done
 WARMUP=${WARMUP:-5}
 OUT=$(mkdir -p "${OUT:-target/gateway-bench}" && realpath "${OUT:-target/gateway-bench}")
 DB=${BENCH_DB:-oxidechat_bench}
@@ -203,7 +212,7 @@ load() {
 		--label "$label" --out "$OUT/$label-$stream.json" 2>"$OUT/load-$label-$stream.log" | tee -a "$OUT/results.md"
 	echo "$label $stream $before $(snapshot)" >>"$OUT/phases.txt"
 }
-for stream in false true; do load direct "$PROVIDER_URL/v1/chat/completions" bench-model "$stream"; done
+for stream in "${STREAM_FLAGS[@]}"; do load direct "$PROVIDER_URL/v1/chat/completions" bench-model "$stream"; done
 
 # Accounting is checked on the requests from here on, and on the spend of a few keys before and after.
 sample_keys=("${key_ids[@]:0:3}")
@@ -215,12 +224,12 @@ started=$(count "SELECT now()")
 # Resources from the first OxideChat request until its usage has caught up (PostgreSQL only when it runs as local processes).
 cpu0=$(cpu_of "$OXIDE_PID") pg0=$(cpu_of -n '^postgres') app0=$(cpu_of $(nginx_pids "${APP_NGINX:-}")) edge0=$(cpu_of $(nginx_pids "${EDGE_NGINX:-}")) up0=$(cpu_of "$UPSTREAM_PID") box0=$(machine_busy) t0=$(now)
 (while kill -0 "$OXIDE_PID" 2>/dev/null; do ps -o rss= -p "$OXIDE_PID"; sleep 0.5; done >"$OUT/rss.txt") & PIDS+=($!)
-for stream in false true; do load oxidechat "$GATEWAY_URL" "$(jq -r .model_id <<<"$model")" "$stream"; done
+for stream in "${STREAM_FLAGS[@]}"; do load oxidechat "$GATEWAY_URL" "$(jq -r .model_id <<<"$model")" "$stream"; done
 
 usage_sql="SELECT count(*) FROM usage_events WHERE created_at >= '$started'"
 logged_sql="SELECT count(*) FROM gateway_request_logs WHERE created_at >= '$started' AND status = 'success'"
 # Usage is written behind the responses; wait until it caught up, or until it stopped moving for 5 s.
-sent=$(awk -v r="$RPS" -v d="$DURATION" -v w="$WARMUP" 'BEGIN { printf "%d", 2 * (int(w * r + 0.5) + int(d * r + 0.5)) }')
+sent=$(awk -v n="${#STREAM_FLAGS[@]}" -v r="$RPS" -v d="$DURATION" -v w="$WARMUP" 'BEGIN { printf "%d", n * (int(w * r + 0.5) + int(d * r + 0.5)) }')
 previous=-1 still=0 waited=0
 while (( still < 5 )); do
 	current=$(count "$usage_sql")
@@ -268,7 +277,7 @@ cores() { awk -v a="$1" -v b="$2" -v wall="$wall" 'BEGIN { printf "CPU %.1f s (%
 } | tee -a "$OUT/results.md"
 echo "Results: $OUT/results.md"
 
-ok=$(jq -s 'map(.ok) | add' "$OUT"/oxidechat-{false,true}.json)
+ok=$(jq -s 'map(.ok) | add' "$OUT"/oxidechat-*.json)
 usage=$(count "$usage_sql")
 logged=$(count "$logged_sql")
 failed=0

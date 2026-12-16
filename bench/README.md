@@ -27,7 +27,7 @@ PROFILE=production RPS=1000 DURATION=30 WARMUP=5 bench/gateway-bench.sh
 
 `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER` and `POSTGRES_PASSWORD` select the server (default `127.0.0.1:5432`, user and password `postgres`). The script drops and recreates the database `BENCH_DB` (default `oxidechat_bench`) and refuses any name without `bench` in it. `cargo build --release` needs the `DATABASE_URL` that you use for development. It uses an Omniference checkout next to this one (`../omniference`) or `OMNIFERENCE_DIR`, and otherwise clones Omniference into the output folder (`OMNIFERENCE_REF`, default `main`). Results go to `target/gateway-bench/` (`OUT`).
 
-Every setting in the table can be changed: `DELAY_MS`, `TOKENS`, `TOKEN_MS`, `SIZES_KB`, `CLIENTS`, `FRESH_SHARE`, `TEAMS`, `USERS`, `KEYS` and `PREFILL_ROWS`. `PG_STATS=1` adds the ten most expensive statements of the run from `pg_stat_statements` (see below for setting it up).
+Every setting in the table can be changed: `DELAY_MS`, `TOKENS`, `TOKEN_MS`, `SIZES_KB`, `CLIENTS`, `FRESH_SHARE`, `TEAMS`, `USERS`, `KEYS` and `PREFILL_ROWS`. `REPLIES=json` or `REPLIES=stream` runs one kind of reply alone (default both), so the peak RSS the script reports belongs to it. `PG_STATS=1` adds the ten most expensive statements of the run from `pg_stat_statements` (see below for setting it up).
 
 The production profile needs an Omniference with the options `--tokens`, `--clients`, `--sizes-kb` and `--fresh-share` ([Henrik-3/omniference#71](https://github.com/Henrik-3/omniference/pull/71); until it is merged, set `OMNIFERENCE_REF=feat/bench-production-profile`).
 
@@ -64,7 +64,7 @@ One run per rate on the VM above, 30 s after 5 s of warm-up, each on a fresh dat
 | 1,000 RPS | JSON | 3,503 / 3,545 | 3,518 / 4,220 | | 4,481 × 502 (764 RPS achieved) |
 | 1,000 RPS | stream | 8,955 / 33,389, 9,548 errors | 26,522 / 40,763 | | 17,547 (226 RPS achieved) |
 
-In every run each request that succeeded had exactly one usage event and one request log, and the budget `spent` of the sampled keys grew by exactly the cost of their usage. OxideChat's memory peaked at 549 MiB at 250 RPS (about 1,150 streams open at once), 1,037 MiB at 500 and 1,773 MiB at 1,000 RPS, where requests queued.
+In every run each request that succeeded had exactly one usage event and one request log, and the budget `spent` of the sampled keys grew by exactly the cost of their usage. OxideChat's memory peaked at 549 MiB at 250 RPS (JSON and streamed replies in one run, before the changes in [Memory per open request](#memory-per-open-request-4-vcpu-xeon-vm)), 1,037 MiB at 500 and 1,773 MiB at 1,000 RPS, where requests queued.
 
 CPU in cores while each run's load was sent:
 
@@ -104,6 +104,34 @@ The cache loads fell from about 6,000 to 750 of each kind. Changes made through 
 ### Budget checks read every team of the key's owner
 
 The first production runs created all 500 keys for one admin who was a member of all 50 teams. A key's budget check reads the budgets of every team its owner belongs to (`Budget::budgets_for`), so each check summed 50 pooled team budgets over 2,000,000 stored rows: 25 ms per check instead of 0.4 ms. At 500 RPS PostgreSQL then used 2 of the 4 cores on these checks alone and 4,967 JSON requests failed. With each user in one team, as above, the same check takes 0.43 ms. Deployments where users belong to many teams with pooled budgets pay this on every budget refresh (every 2.5 to 5 s per active key).
+
+## Memory per open request (4 vCPU Xeon VM)
+
+Peak RSS of OxideChat in the production profile, one kind of reply per run, two runs each (`PREFILL_ROWS=0`; OxideChat idles at about 140 MiB). "Open" is the achieved rate times the p50 latency.
+
+```bash
+PROFILE=production PREFILL_ROWS=0 REPLIES=json RPS=250 bench/gateway-bench.sh
+PROFILE=production PREFILL_ROWS=0 REPLIES=stream RPS=250 bench/gateway-bench.sh
+PROFILE=production PREFILL_ROWS=0 REPLIES=stream RPS=150 SIZES_KB=256 bench/gateway-bench.sh
+```
+
+| Run | Open | Before | Now | Also with the Omniference change |
+| --- | --- | --- | --- | --- |
+| JSON, 250 RPS, 1 to 64 KiB bodies | ~875 | 551 / 551 MiB | 516 / 501 MiB | 350 / 349 MiB |
+| Stream, 250 RPS, 1 to 64 KiB bodies | ~1,050 | 281 / 285 MiB | 249 / 245 MiB | 252 / 239 MiB |
+| Stream, 150 RPS, 256 KiB bodies | ~590 | 471 / 441 MiB | 282 / 243 MiB | 254 / 238 MiB |
+
+Per open request that is 0.47 → 0.42 → 0.24 MiB for JSON replies, 0.14 → 0.10 MiB for streams with small bodies and 0.54 → 0.21 → 0.18 MiB for streams with 256 KiB bodies, such as an agent's conversation. Latency and errors did not change.
+
+Where the memory went, from `heaptrack` on a build with the system allocator (`#[global_allocator]` removed, `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`); RSS was about twice the live heap in every run:
+
+- **Streams: hyper's read buffer on the connection from nginx.** hyper keeps reading a connection while its response streams, to notice a client that went away, and reserves as much as its largest earlier read: a large request body left up to 408 KiB reserved for the whole stream (about 45 KiB with 1 to 64 KiB bodies). `serve_http` in `main.rs` now caps it at 32 KiB (`READ_BUFFER_LIMIT`), which also limits request headers to 32 KiB; behind the image's nginx, whose header buffers stop at 4 × 8 KiB, that changes nothing.
+- **Streams: the rest** is the provider connection (about 25 to 30 KiB each, with idle ones kept in the pool for reuse), the two 8 KiB buffers of the nginx connection and about 10 KiB of stream state.
+- **JSON replies: copies of the request while the provider answers.** Omniference kept the parsed request, its IR, a clone of the IR, the typed provider request and its JSON copy until the reply arrived, about half of what an open JSON request held. A pending Omniference change frees them once the body is written (last column); OxideChat gets it with the Omniference release that contains it. The serialized body itself stays until the reply, because the HTTP client keeps it to resend on a redirect.
+- **JSON replies: the handler's future** is about 37 KiB per open request.
+- **Gateway guard checks** copied the text of every message before asking the database whether any guard rule applies, which with 500 keys and a 5 s cache was most requests. They now copy only when a rule applies.
+
+Also seen: OxideChat makes about 115 heap allocations per streamed event, and parsing the models.dev catalog at startup holds about 80 MiB of JSON for a moment.
 
 ## Overhead profile: earlier results
 
