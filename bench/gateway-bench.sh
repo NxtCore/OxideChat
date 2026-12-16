@@ -27,7 +27,7 @@ BIN="$OMNIFERENCE_DIR/target/release/examples/gateway_bench"
 rm -rf "$OUT/oxidechat-data" && rm -f "$OUT"/{direct,oxidechat}-{false,true}.json "$OUT/cookies" "$OUT/oxidechat.log" "$OUT/results.md" && mkdir -p "$OUT/oxidechat-data"
 JAR="$OUT/cookies"
 PIDS=()
-trap 'kill "${PIDS[@]}" 2>/dev/null || true' EXIT
+trap 'kill "${PIDS[@]}" 2>/dev/null; wait' EXIT
 
 psql -d postgres -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" -c "CREATE DATABASE $DB"
 
@@ -89,17 +89,20 @@ for stream in false true; do load oxidechat "http://$OXIDE/openai/v1/chat/comple
 count() { psql -d "$DB" -Atc "$1"; }
 usage_sql="SELECT count(*) FROM usage_events WHERE api_key_id = '$key_id'"
 logged_sql="SELECT count(*) FROM gateway_request_logs WHERE api_key_id = '$key_id' AND status = 'success'"
-previous=-1
-for _ in $(seq 30); do
-	sleep 1
-	current=$(count "$usage_sql")
-	[[ $current == "$previous" ]] && break
-	previous=$current
-done
+# Usage is written behind the responses; wait until it caught up, or until it stopped moving for 5 s.
 sent=$(awk -v r="$RPS" -v d="$DURATION" -v w="$WARMUP" 'BEGIN { printf "%d", 2 * (int(w * r + 0.5) + int(d * r + 0.5)) }')
+previous=-1 still=0 waited=0
+while (( still < 5 )); do
+	current=$(count "$usage_sql")
+	(( current >= sent )) && break
+	if [[ $current == "$previous" ]]; then still=$((still + 1)); else still=0; fi
+	previous=$current
+	sleep 1 && waited=$((waited + 1))
+done
 {
 	echo
 	echo "Requests sent through OxideChat, warm-up included: $sent"
+	echo "Usage caught up ${waited}s after the load ended"
 	psql -d "$DB" -Atc "SELECT 'Usage events: ' || count(*) || ', total cost ' || round(sum(cost_total)::numeric, 6) FROM usage_events WHERE api_key_id = '$key_id'"
 	psql -d "$DB" -Atc "SELECT 'Request logs: ' || count(*) || ' (' || count(*) FILTER (WHERE status = 'success') || ' successful)' FROM gateway_request_logs WHERE api_key_id = '$key_id'"
 	echo "Key budget spent: $(api GET "/api/v1/developer/keys/$key_id/budget" | jq -r .spent)"

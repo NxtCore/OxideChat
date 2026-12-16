@@ -79,17 +79,21 @@ docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat@sha256:<digest> --for
 # Performance
 We all know theoretical perfromance benchmarks are kind of worthless, as everyone does it i'll do the same -.- 
 
-Measured on a release build (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`) against a local mock OpenAI upstream (`/openai/v1/chat/completions`, including auth, model resolution, guardrails/budget checks, routing middleware, JSON handling, and async batched Postgres persistence):
+Measured end to end over loopback with [`bench/gateway-bench.sh`](bench/README.md): an open-loop load generator at a fixed rate against `/openai/v1/chat/completions`, with every accounting feature on. Each request goes through key authentication, model access, budget reservation against a key budget and a pooled team budget, key and team rate limits and concurrency caps, cost recording, and one `usage_events` and one `gateway_request_logs` row in PostgreSQL. The upstream is Omniference's fake OpenAI server with no delay, so the difference to `direct` (load generator straight to the upstream) is the gateway's own cost.
 
-| Concurrency | Throughput | p50 Latency | p95 Latency | p99 Latency |
-| :--- | ---: | ---: | ---: | ---: |
-| `c=1` (200 reqs) | **8,319–8,542 RPS** | **0.11 ms** | **0.14 ms** | **0.17 ms** |
-| `c=50` (500 reqs) | **12,336–12,552 RPS** | **2.65–2.68 ms** | **4.42–4.71 ms** | **5.28–5.67 ms** |
-| `c=200` (1,000 reqs) | **10,345–10,946 RPS** | **13.32–13.67 ms** | **19.44–20.54 ms** | **20.97–22.17 ms** |
+Apple M4 (10 cores), PostgreSQL 16, latency in ms (p50 / p99):
 
-- **Memory:** ~**119 MB** peak memory footprint / ~**147 MB** peak RSS (including the full application, embedded model catalog, DB migrations, and in-process mock upstream).
-- **CPU:** **0.41 s** total CPU time (`0.30 s` user, `0.11 s` sys) across all 1,720 requests (~**0.24 ms CPU/req**), `0` major page faults, `0` swaps.
-- **Scope:** the benchmark drives the Axum router in-process (`Router::oneshot`, no network or TLS) with warm caches and both pre-auth limits off, and the timed runs end before the cost queue is drained. The figures are response throughput; sustained usage and log write throughput depends on PostgreSQL and is not measured here.
+| Rate | Reply | direct | OxideChat | Added |
+| :--- | :--- | ---: | ---: | ---: |
+| 300 RPS | JSON | 1.54 / 2.53 | 2.05 / 3.36 | +0.5 / +0.8 |
+| 300 RPS | stream | 1.48 / 2.49 | 2.24 / 3.63 | +0.8 / +1.1 |
+| 1,000 RPS | JSON | 1.55 / 2.25 | 1.78 / 2.81 | +0.2 / +0.6 |
+| 1,000 RPS | stream | 1.65 / 2.36 | 1.84 / 3.06 | +0.2 / +0.7 |
+
+- **Accounting:** 70,000 requests at 1,000 RPS gave 70,000 usage events, 70,000 request logs and a key budget `spent` equal to their sum.
+- **Memory and CPU at 1,000 RPS:** OxideChat stayed at about 229 MiB RSS (+3.3 MiB over idle) and used about half of one core; PostgreSQL used 14 % of one core.
+- **Limit:** on a 4-vCPU VM, responses kept up to 4,000 RPS (p50 2.6 ms), but usage is written by one worker at about 1,200 to 1,400 rows a second there, so above roughly 1,000 to 1,300 RPS the database falls behind and catches up after the load ends (85 s after a 36 s run at 4,000 RPS). Budgets stay exact meanwhile. Details in [bench/README.md](bench/README.md#how-far-it-scales-4-vcpu-xeon-vm).
+- **Scope:** a real provider adds hundreds of milliseconds per request, so these numbers are the gateway's overhead, not what a user waits for.
 - **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
 # Security

@@ -24,7 +24,7 @@ RPS=300 DURATION=30 WARMUP=5 OMNIFERENCE_DIR=../omniference bench/gateway-bench.
 
    The limits are far above the load, so every request is metered and reserved against them, and none is refused.
 3. It runs the load generator at a fixed rate against the upstream directly (the floor) and against `/openai/v1/chat/completions`, with JSON and with streamed replies.
-4. It reads back the usage events, request logs and the key budget's `spent`, and compares them with the number of requests sent.
+4. It waits until every request sent has its usage event (or until the count stops moving for 5 s), reports how long that took after the load ended, then reads back the usage events, request logs and the key budget's `spent` and compares them with the number of requests sent. It waits for OxideChat to exit, so a run started right after cannot receive the previous run's late writes.
 
 Every gateway request goes through the production path: key authentication and the gateway cache, model access, budget reservation (`BudgetLedger`, which evaluates the key and team budgets), limiter admission, Omniference with `OxideCostSink`, one `usage_events` row and one `gateway_request_logs` row per request, and the reconciliation of the reservation.
 
@@ -104,6 +104,21 @@ Paired before/after runs on the same machine, after adding the hourly `usage_spe
 | oxidechat | stream | 1000 | 1000.0 | 30000 | 0 | 1.84 | 2.70 | 3.06 | 4.18 | 11.97 | 1.69 |
 
 70,000/70,000 usage events, 70,000/70,000 successful request logs, exact key budget spent `6.160000` (+0.19–0.23 ms p50 and +0.56–0.70 ms p99 over the direct upstream floor).
+
+## How far it scales (4 vCPU Xeon VM)
+
+One run per rate, 15 s after 3 s of warm-up, on the 4-vCPU cloud VM described under Machine (load generator, upstream, OxideChat and PostgreSQL 16 share the 4 vCPUs). Each run starts on a fresh database.
+
+| Target RPS | direct json p50 / p99 | oxidechat json p50 / p99 | oxidechat stream p50 / p99 | Usage caught up after the load ended |
+| --- | --- | --- | --- | --- |
+| 1,000 | 1.25 / 5.22 | 1.78 / 5.81 | 1.79 / 4.78 | at once |
+| 2,000 | 1.31 / 3.30 | 1.94 / 4.79 | 2.02 / 6.22 | 21 s |
+| 3,000 | 1.48 / 5.51 | 2.40 / 319.30 | 2.44 / 67.53 | 58 s |
+| 4,000 | 1.50 / 3.57 | 2.60 / 335.06 | 4.23 / 14.67 | 85 s |
+
+Every rate reached its target with no errors after warm-up, and every run ended with one usage event and one request log per successful request and a key budget `spent` equal to their sum. At 3,000 and 4,000 RPS the key's concurrency cap of 1,024 was reached during warm-up (240 and 2,607 refused requests), and the p99 rises to about 300 ms as the VM runs out of CPU.
+
+The responses keep up to at least 4,000 RPS. The accounting does not: usage is written behind the responses by one `OxideCostQueue` worker, one transaction of up to 128 rows at a time, and on this VM it stores about 1,200 to 1,400 rows a second. Above that the records wait in its unbounded queue and memory grows with the backlog. Budgets stay exact, because `BudgetLedger` reconciles each reservation to the actual cost when the record is queued, but usage, request logs and spend in the database lag behind. At 2,000 RPS, `pg_stat_statements` counted 563 batches of 128 rows at 7.6 ms (`usage_events`) and 6.8 ms (`gateway_request_logs`) each, about 15 ms of SQL in a batch that takes about 90 ms; `fsync` costs 0.05 ms on this disk. Where the other 75 ms go is not profiled yet. The sustained rate with accounting is therefore about 1,000 to 1,300 requests a second on 4 vCPUs, set by the usage writer, not by the request path.
 
 ## Where the time went (before vs. after)
 
