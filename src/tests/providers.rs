@@ -95,6 +95,22 @@ mod storage {
 		assert!(!Provider::any_reports_cost_in_currency(&pool).await?);
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn the_pricing_region_is_saved_and_reaches_omniference(pool: PgPool) -> TestResult {
+		use crate::types::providers::ProviderPatch;
+		let (provider_id, _) = create_provider_model(&pool, "Azure", "gpt-5").await?;
+		let patch = ProviderPatch { region: Some(Some("eu")), ..Default::default() };
+		let saved = Provider::patch_system(&pool, &provider_id, &patch).await?.ok_or("provider missing")?;
+		assert_eq!(saved.region.as_deref(), Some("eu"));
+		assert_eq!(crate::ai::provider_to_config(&saved)?.endpoint.options.region.as_deref(), Some("eu"));
+
+		let untouched = Provider::patch_system(&pool, &provider_id, &ProviderPatch { name: Some("Azure EU"), ..Default::default() }).await?.ok_or("provider missing")?;
+		assert_eq!(untouched.region.as_deref(), Some("eu"), "a patch without a region keeps it");
+		let cleared = Provider::patch_system(&pool, &provider_id, &ProviderPatch { region: Some(None), ..Default::default() }).await?.ok_or("provider missing")?;
+		assert!(cleared.region.is_none());
+		Ok(())
+	}
 }
 
 #[cfg(test)]
@@ -173,7 +189,7 @@ mod chat_protocol {
 
 #[cfg(test)]
 mod cloud_settings {
-	use crate::types::providers::{FixedModel, google_auth_allowed, valid_models, valid_vendor};
+	use crate::types::providers::{FixedModel, google_auth_allowed, valid_models, valid_region, valid_vendor};
 	use serde_json::json;
 
 	fn model(id: &str, alias: Option<&str>) -> FixedModel {
@@ -226,6 +242,7 @@ mod cloud_settings {
 			vendor: None,
 			models: Some(sqlx::types::Json(models.to_vec())),
 			google_auth: false,
+			region: None,
 			created_at: chrono::Utc::now(),
 			updated_at: chrono::Utc::now(),
 		};
@@ -245,6 +262,15 @@ mod cloud_settings {
 		assert_eq!(parsed.id, "m");
 		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "capabilities": ["FLYING"]})).is_err());
 		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "extra": true})).is_err());
+	}
+
+	#[test]
+	fn a_pricing_region_is_one_omniference_prices_by() {
+		assert!(valid_region(None));
+		assert!(valid_region(Some("eu")));
+		assert!(valid_region(Some("global")));
+		assert!(!valid_region(Some("EU")));
+		assert!(!valid_region(Some("eu-west-1")));
 	}
 
 	#[test]

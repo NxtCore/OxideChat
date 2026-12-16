@@ -231,7 +231,9 @@ mod tests {
 			let kind = serde_json::to_value(kind)?;
 			writeln!(out, "\t{}: {},", kind.as_str().ok_or("not a string")?, slug.map_or_else(|| "null".to_owned(), |slug| format!("'{slug}'")))?;
 		}
-		writeln!(out, "}};")?;
+		writeln!(out, "}};\n\n/** The regions Omniference prices by; a provider without one is priced as global. */")?;
+		let regions = omniference::catalog::PRICING_REGIONS.iter().map(|region| format!("'{region}'")).collect::<Vec<_>>().join(", ");
+		writeln!(out, "export const PRICING_REGIONS = [{regions}] as const;")?;
 		fs::write(format!("{OUT_DIR}/vendors.ts"), out)?;
 		Ok(())
 	}

@@ -353,3 +353,6 @@ export const KIND_VENDOR: Record<string, string | null> = {
 	CORTECS: 'cortecs',
 	MISTRAL: 'mistral',
 };
+
+/** The regions Omniference prices by; a provider without one is priced as global. */
+export const PRICING_REGIONS = ['global', 'us', 'eu', 'apac'] as const;

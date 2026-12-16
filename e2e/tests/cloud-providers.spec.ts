@@ -42,11 +42,14 @@ test.describe('cloud providers', () => {
 		await continueTo(page, 'models');
 		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'checked');
 		await page.getByTestId('provider-model-id-0').fill('gpt-5-mini');
+		await continueTo(page, 'costs');
+		await page.getByTestId('provider-pricing-region').click();
+		await page.getByTestId('provider-pricing-region-eu').click();
 		await addProvider(page, t);
 
 		const provider = await providerNamed(api, name);
 		try {
-			expect(provider).toMatchObject({kind: 'OPENAI', base_url: 'https://contoso.openai.azure.com/openai', has_api_key: true, vendor: null, google_auth: false});
+			expect(provider).toMatchObject({kind: 'OPENAI', base_url: 'https://contoso.openai.azure.com/openai', has_api_key: true, vendor: null, google_auth: false, region: 'eu'});
 			expect(provider.models).toEqual([{id: 'gpt-5-mini', alias: null, capabilities: [], input_modalities: [], output_modalities: []}]);
 		} finally {
 			await api.delete(`/api/v1/admin/providers/${provider.id}`);

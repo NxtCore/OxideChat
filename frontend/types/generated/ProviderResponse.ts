@@ -28,4 +28,8 @@ models: Array<FixedModel> | null,
 /**
  * Whether the provider authenticates with the server's Google Application Default Credentials.
  */
-google_auth: boolean, created_at: string, updated_at: string, };
+google_auth: boolean, 
+/**
+ * Where the provider processes requests, for regional catalog prices; `None` is global.
+ */
+region: string | null, created_at: string, updated_at: string, };

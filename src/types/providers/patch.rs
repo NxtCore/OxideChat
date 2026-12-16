@@ -18,7 +18,7 @@ impl Provider {
 			r#"
 			UPDATE providers SET reported_cost = $2, updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -77,6 +77,7 @@ pub struct ProviderPatch<'a> {
 	pub vendor: Option<Option<&'a str>>,
 	pub models: Option<Option<&'a [super::FixedModel]>>,
 	pub google_auth: Option<bool>,
+	pub region: Option<Option<&'a str>>,
 }
 
 impl Provider {
@@ -132,9 +133,10 @@ impl Provider {
 				vendor = CASE WHEN $12 THEN $13 ELSE vendor END,
 				models = CASE WHEN $14 THEN $15 ELSE models END,
 				google_auth = $16,
+				region = CASE WHEN $17 THEN $18 ELSE region END,
 				updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -153,6 +155,8 @@ impl Provider {
 		.bind(patch.models.is_some())
 		.bind(patch.models.flatten().map(sqlx::types::Json))
 		.bind(google_auth)
+		.bind(patch.region.is_some())
+		.bind(patch.region.flatten())
 		.fetch_optional(&mut *tx)
 		.await?;
 		if let Some(provider) = &updated

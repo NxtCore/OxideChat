@@ -15,7 +15,7 @@ impl Provider {
 	pub async fn list_for_admin(pool: &sqlx::PgPool) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
-			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, created_at, updated_at
 			FROM providers
 			WHERE owner_id IS NULL
 			ORDER BY name
@@ -28,7 +28,7 @@ impl Provider {
 	pub async fn list_enabled_system(pool: &sqlx::PgPool) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
-			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, created_at, updated_at
 			FROM providers
 			WHERE owner_id IS NULL AND is_enabled = true
 			ORDER BY name
@@ -41,7 +41,7 @@ impl Provider {
 	pub async fn find_for_admin(pool: &sqlx::PgPool, id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
-			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, created_at, updated_at
 			FROM providers
 			WHERE id = $1 AND owner_id IS NULL
 			"#,
@@ -59,9 +59,9 @@ impl Provider {
 		let protected_headers = encrypt_object_values(&req.extra_headers, None).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
 		sqlx::query_as::<_, Self>(
 			r#"
-			INSERT INTO providers (owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, protocols, paths, chat_protocol, vendor, models, google_auth)
-			VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			INSERT INTO providers (owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, protocols, paths, chat_protocol, vendor, models, google_auth, region)
+			VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, created_at, updated_at
 			"#,
 		)
 		.bind(&req.kind)
@@ -76,6 +76,7 @@ impl Provider {
 		.bind(req.vendor.as_deref())
 		.bind(req.models.as_ref().map(sqlx::types::Json))
 		.bind(req.google_auth)
+		.bind(req.region.as_deref())
 		.fetch_one(pool)
 		.await
 	}
@@ -292,7 +293,7 @@ impl Provider {
 
 	pub async fn list_enabled_billing_connections(pool: &PgPool) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
-			r#"SELECT p.id, p.owner_id, p.kind, p.name, p.base_url, p.api_key, p.extra_headers, p.is_enabled, p.reported_cost, p.protocols, p.paths, p.chat_protocol, p.vendor, p.models, p.google_auth, p.created_at, p.updated_at
+			r#"SELECT p.id, p.owner_id, p.kind, p.name, p.base_url, p.api_key, p.extra_headers, p.is_enabled, p.reported_cost, p.protocols, p.paths, p.chat_protocol, p.vendor, p.models, p.google_auth, p.region, p.created_at, p.updated_at
 			   FROM providers p
 			   LEFT JOIN provider_billing_connections c ON c.provider_id=p.id
 			   WHERE p.owner_id IS NULL
@@ -314,6 +315,7 @@ impl Provider {
 		}
 		if req.reported_cost.as_ref().and_then(Option::as_ref).is_some_and(|cost| !cost.is_valid()) || req.paths.as_ref().is_some_and(|paths| !super::valid_paths(paths))
 			|| !super::valid_settings(req.vendor.as_ref().and_then(Option::as_deref), req.models.as_ref().and_then(Option::as_deref))
+			|| !super::valid_region(req.region.as_ref().and_then(Option::as_deref))
 		{
 			return Err(ErrorCode::ValidationFailed.into());
 		}
