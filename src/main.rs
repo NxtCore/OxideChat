@@ -13,10 +13,19 @@ mod utils;
 
 use crate::types::{BudgetLedger, GatewayCache, GatewayLimiter, JobState};
 use crate::utils::login_limit::LoginRateLimiter;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::Request;
 use axum::{Router, extract::DefaultBodyLimit};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use hyper_util::server::conn::auto::Builder;
+use hyper_util::server::graceful::GracefulShutdown;
 use sqlx::postgres::PgPoolOptions;
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use tokio::net::{TcpListener, TcpStream};
+use tower::ServiceExt;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -125,29 +134,71 @@ async fn serve() {
 		std::env::var("PORT").unwrap_or_else(|_| "8080".to_string())
 	);
 
-	let listener = tokio::net::TcpListener::bind(&address).await.expect("Failed to bind to address");
-	let listener = axum::serve::ListenerExt::tap_io(listener, |stream: &mut tokio::net::TcpStream| {
-		if let Err(error) = stream.set_nodelay(true) {
-			tracing::debug!(%error, "failed to set TCP_NODELAY");
-		}
-	});
-
+	let listener = TcpListener::bind(&address).await.expect("Failed to bind to address");
 	println!("[SERVER] Listening on http://{}", address);
-
-	let server = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).with_graceful_shutdown(async {
-		shutdown_signal().await;
-		println!("[SERVER] Shutdown signal received");
-	});
-
-	if let Err(e) = server.await {
-		eprintln!("[SERVER] Error: {}", e);
-	}
+	serve_http(listener, app).await;
 
 	println!("[AI] Draining usage queue...");
 	ai::shutdown().await;
 	println!("[DATABASE] Closing pool...");
 	app_state.db.close().await;
 	println!("[DATABASE] Pool closed");
+}
+
+/// The largest HTTP/1 read buffer of a connection, which also caps the size of request headers. hyper keeps reading a
+/// connection while its response streams, reserving as much as its largest earlier read: by default a large request
+/// body left up to 408 KiB reserved for every open stream.
+const READ_BUFFER_LIMIT: usize = 32 * 1024;
+
+/// Serves the app like `axum::serve`, with `TCP_NODELAY` (without it every SSE write after the first waits about
+/// 40 ms for the client's delayed ACK), the client's address as `ConnectInfo` and the HTTP/1 read buffer capped.
+async fn serve_http(listener: TcpListener, app: Router) {
+	let mut builder = Builder::new(TokioExecutor::new());
+	builder.http1().max_buf_size(READ_BUFFER_LIMIT);
+	builder.http2().enable_connect_protocol();
+	let graceful = GracefulShutdown::new();
+	let mut shutdown = std::pin::pin!(shutdown_signal());
+	loop {
+		let (stream, remote) = tokio::select! {
+			accepted = accept(&listener) => accepted,
+			() = &mut shutdown => break,
+		};
+		serve_connection(&builder, &graceful, stream, remote, app.clone());
+	}
+	println!("[SERVER] Shutdown signal received");
+	graceful.shutdown().await;
+}
+
+/// The next connection. A failed accept that concerns only that connection is skipped; others, such as running out of
+/// file descriptors, are retried after a second.
+async fn accept(listener: &TcpListener) -> (TcpStream, SocketAddr) {
+	loop {
+		match listener.accept().await {
+			Ok(accepted) => return accepted,
+			Err(error) if matches!(error.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused) => {}
+			Err(error) => {
+				tracing::error!(%error, "failed to accept a connection");
+				tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+			}
+		}
+	}
+}
+
+fn serve_connection(builder: &Builder<TokioExecutor>, graceful: &GracefulShutdown, stream: TcpStream, remote: SocketAddr, app: Router) {
+	if let Err(error) = stream.set_nodelay(true) {
+		tracing::debug!(%error, "failed to set TCP_NODELAY");
+	}
+	let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
+		let mut request = request.map(Body::new);
+		request.extensions_mut().insert(ConnectInfo(remote));
+		app.clone().oneshot(request)
+	});
+	let connection = graceful.watch(builder.serve_connection_with_upgrades(TokioIo::new(stream), service).into_owned());
+	tokio::spawn(async move {
+		if let Err(error) = connection.await {
+			tracing::trace!(%error, "failed to serve a connection");
+		}
+	});
 }
 
 #[cfg(unix)]

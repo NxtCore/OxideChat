@@ -79,18 +79,24 @@ docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat@sha256:<digest> --for
 # Performance
 We all know theoretical perfromance benchmarks are kind of worthless, as everyone does it i'll do the same -.- 
 
-Measured on a release build (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`) against a local mock OpenAI upstream (`/openai/v1/chat/completions`, including auth, model resolution, guardrails/budget checks, routing middleware, JSON handling, and async batched Postgres persistence):
+[`bench/gateway-bench.sh`](bench/README.md) measures `/openai/v1/chat/completions` with every accounting feature on: key authentication, model access, budget reservation against a key budget and a pooled team budget, key and team rate limits and concurrency caps, cost recording, and one `usage_events` and one `gateway_request_logs` row in PostgreSQL per request. The provider is a fake OpenAI server in both profiles, so neither shows what a real model adds.
 
-| Concurrency | Throughput | p50 Latency | p95 Latency | p99 Latency |
-| :--- | ---: | ---: | ---: | ---: |
-| `c=1` (200 reqs) | **8,319–8,542 RPS** | **0.11 ms** | **0.14 ms** | **0.17 ms** |
-| `c=50` (500 reqs) | **12,336–12,552 RPS** | **2.65–2.68 ms** | **4.42–4.71 ms** | **5.28–5.67 ms** |
-| `c=200` (1,000 reqs) | **10,345–10,946 RPS** | **13.32–13.67 ms** | **19.44–20.54 ms** | **20.97–22.17 ms** |
+**Production-like** (`PROFILE=production`): clients over TLS through the Docker image's `nginx.conf`, OxideChat calling the provider over TLS, replies that take 3.5 s (500 ms to the first token, then 150 tokens 20 ms apart), request bodies of 1 to 64 KiB, 250 users with 500 keys in 50 teams, 2,000,000 stored usage events and request logs. One 4-vCPU VM runs everything, latency in ms (p50 / p99):
 
-- **Memory:** ~**119 MB** peak memory footprint / ~**147 MB** peak RSS (including the full application, embedded model catalog, DB migrations, and in-process mock upstream).
-- **CPU:** **0.41 s** total CPU time (`0.30 s` user, `0.11 s` sys) across all 1,720 requests (~**0.24 ms CPU/req**), `0` major page faults, `0` swaps.
-- **Scope:** the benchmark drives the Axum router in-process (`Router::oneshot`, no network or TLS) with warm caches and both pre-auth limits off, and the timed runs end before the cost queue is drained. The figures are response throughput; sustained usage and log write throughput depends on PostgreSQL and is not measured here.
-- **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
+| Rate | Reply | direct | OxideChat | Errors |
+| :--- | :--- | ---: | ---: | ---: |
+| 250 RPS | JSON | 3,503 / 3,507 | 3,506 / 3,520 | 0 |
+| 250 RPS | stream | 3,743 / 3,790 | 4,646 / 5,749 | 0 |
+| 500 RPS | JSON | 3,503 / 3,544 | 3,510 / 3,565 | 0 |
+
+- **What one request costs:** OxideChat used 1.7 ms of CPU per JSON reply and 4.7 ms per streamed reply of 150 events, PostgreSQL 1.6 to 2.3 ms. Accounting was exact in every run.
+- **Where this VM stops:** streamed replies above 250 RPS. At 250 RPS the machine was 3.7 of 4 cores busy, which is where the 0.9 s added to the streamed p50 comes from, and at 500 RPS the clients and the fake provider alone took 3.4 cores. Higher rates need the clients and the fake provider on other machines.
+- **Memory:** about 140 MiB idle, plus about 0.1 MiB per open stream (0.2 MiB with 256 KiB request bodies) and 0.4 MiB per open JSON request. Details in [bench/README.md](bench/README.md#memory-per-open-request-4-vcpu-xeon-vm).
+- **Limits of the shipped `nginx.conf`:** about 3,500 open requests (`worker_connections`; at 1,000 RPS of 3.5 s replies the rest got 502), and 120 gateway requests a minute per client address. Put the addresses of proxies in front of it into `TRUSTED_PROXIES`, or all users share that limit.
+
+**Gateway overhead** (default profile): plain HTTP, one key, and a fake provider that answers at once, so the difference to `direct` is OxideChat's own latency. On the 4-vCPU VM it added about 0.9 ms at p50 and 1.6 ms at p99 at 1,000 RPS, and 4,000 RPS ran with no errors and all accounting stored as the load ended. Details in [bench/README.md](bench/README.md#overhead-profile-how-far-it-scales-4-vcpu-xeon-vm).
+
+**Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
 # Security
 We will run performance and security reviews of the PRs merged in the current week, as well as monthly general reviews with specialised models such as OpenAI's Daybreak Blue and Claude Mythos (CVP). 
