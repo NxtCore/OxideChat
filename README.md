@@ -79,22 +79,23 @@ docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat@sha256:<digest> --for
 # Performance
 We all know theoretical perfromance benchmarks are kind of worthless, as everyone does it i'll do the same -.- 
 
-Measured end to end over loopback with [`bench/gateway-bench.sh`](bench/README.md): an open-loop load generator at a fixed rate against `/openai/v1/chat/completions`, with every accounting feature on. Each request goes through key authentication, model access, budget reservation against a key budget and a pooled team budget, key and team rate limits and concurrency caps, cost recording, and one `usage_events` and one `gateway_request_logs` row in PostgreSQL. The upstream is Omniference's fake OpenAI server with no delay, so the difference to `direct` (load generator straight to the upstream) is the gateway's own cost.
+[`bench/gateway-bench.sh`](bench/README.md) measures `/openai/v1/chat/completions` with every accounting feature on: key authentication, model access, budget reservation against a key budget and a pooled team budget, key and team rate limits and concurrency caps, cost recording, and one `usage_events` and one `gateway_request_logs` row in PostgreSQL per request. The provider is a fake OpenAI server in both profiles, so neither shows what a real model adds.
 
-Apple M4 (10 cores), PostgreSQL 16, latency in ms (p50 / p99):
+**Production-like** (`PROFILE=production`): clients over TLS through the Docker image's `nginx.conf`, OxideChat calling the provider over TLS, replies that take 3.5 s (500 ms to the first token, then 150 tokens 20 ms apart), request bodies of 1 to 64 KiB, 250 users with 500 keys in 50 teams, 2,000,000 stored usage events and request logs. One 4-vCPU VM runs everything, latency in ms (p50 / p99):
 
-| Rate | Reply | direct | OxideChat | Added |
+| Rate | Reply | direct | OxideChat | Errors |
 | :--- | :--- | ---: | ---: | ---: |
-| 300 RPS | JSON | 1.54 / 2.53 | 2.05 / 3.36 | +0.5 / +0.8 |
-| 300 RPS | stream | 1.48 / 2.49 | 2.24 / 3.63 | +0.8 / +1.1 |
-| 1,000 RPS | JSON | 1.55 / 2.25 | 1.78 / 2.81 | +0.2 / +0.6 |
-| 1,000 RPS | stream | 1.65 / 2.36 | 1.84 / 3.06 | +0.2 / +0.7 |
+| 250 RPS | JSON | 3,503 / 3,507 | 3,506 / 3,520 | 0 |
+| 250 RPS | stream | 3,743 / 3,790 | 4,646 / 5,749 | 0 |
+| 500 RPS | JSON | 3,503 / 3,544 | 3,510 / 3,565 | 0 |
 
-- **Accounting:** 70,000 requests at 1,000 RPS gave 70,000 usage events, 70,000 request logs and a key budget `spent` equal to their sum.
-- **Memory and CPU at 1,000 RPS:** OxideChat stayed at about 229 MiB RSS (+3.3 MiB over idle) and used about half of one core; PostgreSQL used 14 % of one core.
-- **Limit:** on a 4-vCPU VM that also runs PostgreSQL, the load generator and the upstream, 4,000 RPS ran with no errors and every usage event, request log and budget spend stored as the load ended (p50 2.8 ms JSON, 5.7 ms streamed; OxideChat used 1.6 cores and peaked at 262 MiB RSS). At 6,000 RPS the VM ran out of CPU. Details in [bench/README.md](bench/README.md#how-far-it-scales-4-vcpu-xeon-vm).
-- **Scope:** a real provider adds hundreds of milliseconds per request, so these numbers are the gateway's overhead, not what a user waits for.
-- **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
+- **What one request costs:** OxideChat used 1.7 ms of CPU per JSON reply and 4.7 ms per streamed reply of 150 events, PostgreSQL 1.6 to 2.3 ms. Accounting was exact in every run.
+- **Where this VM stops:** streamed replies above 250 RPS. At 250 RPS the machine was 3.7 of 4 cores busy, which is where the 0.9 s added to the streamed p50 comes from, and at 500 RPS the clients and the fake provider alone took 3.4 cores. Higher rates need the clients and the fake provider on other machines.
+- **Limits of the shipped `nginx.conf`:** about 3,500 open requests (`worker_connections`; at 1,000 RPS of 3.5 s replies the rest got 502), and 120 gateway requests a minute per client address. Put the addresses of proxies in front of it into `TRUSTED_PROXIES`, or all users share that limit.
+
+**Gateway overhead** (default profile): plain HTTP, one key, and a fake provider that answers at once, so the difference to `direct` is OxideChat's own latency. On an Apple M4 (10 cores) at 1,000 RPS it added 0.2 ms at p50 and 0.6 to 0.7 ms at p99, and on the 4-vCPU VM 4,000 RPS ran with no errors and all accounting stored as the load ended. Details in [bench/README.md](bench/README.md#overhead-profile-how-far-it-scales-4-vcpu-xeon-vm).
+
+**Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
 # Security
 We will run performance and security reviews of the PRs merged in the current week, as well as monthly general reviews with specialised models such as OpenAI's Daybreak Blue and Claude Mythos (CVP). 
