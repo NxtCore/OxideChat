@@ -995,6 +995,7 @@ CREATE INDEX IF NOT EXISTS idx_usage_events_guard_event ON usage_events(guard_ev
 CREATE INDEX IF NOT EXISTS idx_usage_events_model_created ON usage_events(model_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_usage_events_team_created ON usage_events(team_id, created_at) INCLUDE (cost_total);
 CREATE INDEX IF NOT EXISTS idx_usage_events_api_key_created ON usage_events(api_key_id, created_at) INCLUDE (cost_total);
+CREATE INDEX IF NOT EXISTS idx_usage_events_created_at ON usage_events(created_at);
 
 CREATE TABLE IF NOT EXISTS usage_spend_buckets (
     scope_kind SMALLINT NOT NULL CHECK (scope_kind IN (1, 2, 3)),
@@ -1171,6 +1172,8 @@ CREATE INDEX IF NOT EXISTS idx_gateway_request_logs_user_created ON gateway_requ
 CREATE INDEX IF NOT EXISTS idx_gateway_request_logs_key_created ON gateway_request_logs(api_key_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gateway_request_logs_request_id ON gateway_request_logs(request_id) WHERE request_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_gateway_request_logs_preset ON gateway_request_logs(preset_id) WHERE preset_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_gateway_request_logs_created_at ON gateway_request_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_gateway_request_logs_team_created ON gateway_request_logs(team_id, created_at) WHERE team_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS request_log_retention (
     user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
