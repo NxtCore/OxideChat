@@ -16,7 +16,7 @@
 
 <script setup lang="ts">
 import {Bot, Loader2} from 'lucide-vue-next';
-import {useNow} from '@vueuse/core';
+import {useSharedSecondClock} from '~/composables/useSharedSecondClock';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import type {SubagentSummary} from '~/types/chat';
@@ -26,12 +26,15 @@ const props = defineProps<{agent: SubagentSummary; active: boolean}>();
 
 const store = useMainStore();
 const chatStore = useChatStore();
-const now = useNow({interval: 1000});
+const nowMs = useSharedSecondClock(() => {
+	const live = chatStore.subagentLive[props.agent.id];
+	return Boolean(live && live.finishedAt == null);
+});
 
 const status = computed(() => chatStore.subagentStatus(props.agent.id) ?? props.agent.status);
 const elapsed = computed(() => {
 	const live = chatStore.subagentLive[props.agent.id];
-	if (live) return formatElapsed(live.startedAt, live.finishedAt ?? now.value.getTime());
+	if (live) return formatElapsed(live.startedAt, live.finishedAt ?? nowMs.value);
 	if (props.agent.finished_at) return formatElapsed(Date.parse(props.agent.created_at), Date.parse(props.agent.finished_at));
 	return null;
 });

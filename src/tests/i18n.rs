@@ -27,6 +27,31 @@ mod tests {
 			I18n::set_nested_value(&mut obj, "common.save", "Save");
 			assert_eq!(obj["common"]["save"], "Save");
 		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn locale_bundles_have_distinct_strong_etags_and_update_on_reload(pool: sqlx::PgPool) {
+			I18n::init(&pool).await;
+			let i18n = I18n::get();
+			let (en, en_etag) = i18n.locale_bundle(Language::En);
+			let (de, de_etag) = i18n.locale_bundle(Language::De);
+			assert!(en.is_object());
+			assert!(de.is_object());
+			assert!(en_etag.starts_with('"') && en_etag.ends_with('"'));
+			assert!(de_etag.starts_with('"') && de_etag.ends_with('"'));
+			assert_ne!(en_etag, de_etag);
+			let v1 = i18n.version();
+			assert!(!v1.is_empty());
+
+			sqlx::query("INSERT INTO i18n_translations (language, key_path, value, is_override) VALUES ('en', 'perf.test_key', 'Updated', true) ON CONFLICT (language, key_path) DO UPDATE SET value = EXCLUDED.value, is_override = true")
+				.execute(&pool)
+				.await
+				.unwrap();
+			i18n.reload(&pool).await;
+			let (en_after, en_etag_after) = i18n.locale_bundle(Language::En);
+			assert_eq!(en_after["perf"]["test_key"], "Updated");
+			assert_ne!(en_etag, en_etag_after);
+			assert_ne!(v1, i18n.version());
+		}
 	}
 
 	mod types {

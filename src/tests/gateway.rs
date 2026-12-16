@@ -1427,3 +1427,46 @@ mod skins {
 					assert_eq!(bearer_token_prefix(&request), None);
 				}
 			}
+
+			#[cfg(test)]
+			mod zero_alloc_estimate_parity {
+				use crate::types::gateway::estimate::{has_external_input, inspect_map, inspect_serializable};
+				use serde_json::{Value, json};
+
+				fn reference_has_external(value: &Value) -> bool {
+					match value {
+						Value::Object(map) => map.iter().any(|(key, val)| {
+							if matches!(key.as_str(), "previous_response_id" | "conversation" | "prompt" | "file_id" | "image_url" | "file_data" | "file_url") {
+								!val.is_null()
+							} else {
+								reference_has_external(val)
+							}
+						}),
+						Value::Array(items) => items.iter().any(reference_has_external),
+						_ => false,
+					}
+				}
+
+				#[test]
+				fn inspect_serializable_and_map_match_serde_json_to_vec_and_external_scan() {
+					let cases = [
+						json!({"model": "gpt-4o", "messages": [{"role": "user", "content": "Hello \"world\"\n\t\\🚀\u{0007}"}]}),
+						json!({"model": "gpt-4o", "messages": [{"role": "user", "content": "mentions \"prompt\" and \"conversation\" inside string"}], "previous_response_id": null}),
+						json!({"model": "gpt-4o", "input": [{"type": "input_image", "image_url": "https://example.com/a.png"}], "nested": [1, true, false, null, -42, 3.5]}),
+						json!({"model": "claude", "messages": [{"role": "user", "content": [{"type": "document", "source": {"file_id": "file_123"}}]}]}),
+						json!({"model": "gpt-4o", "prompt": {"id": "p_1"}, "empty_obj": {}, "empty_arr": []}),
+					];
+					for case in cases {
+						let bytes = serde_json::to_vec(&case).unwrap();
+						let expected_external = reference_has_external(&case);
+						let from_ser = inspect_serializable(&case).unwrap();
+						assert_eq!(from_ser.bytes as usize, bytes.len(), "byte count mismatch for {case}");
+						assert_eq!(from_ser.has_external_input, expected_external, "external mismatch for {case}");
+						let from_map = inspect_map(case.as_object().unwrap());
+						assert_eq!(from_map.bytes as usize, bytes.len(), "map byte count mismatch for {case}");
+						assert_eq!(from_map.has_external_input, expected_external, "map external mismatch for {case}");
+						assert_eq!(has_external_input(&bytes), expected_external, "streaming scan mismatch for {case}");
+					}
+					assert!(!has_external_input(b"not valid json"));
+				}
+			}

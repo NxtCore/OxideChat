@@ -14,6 +14,7 @@ import type {
 import type {PaginatedResponse} from '~/types/chat';
 
 const PINNED_BUDGET_KEY = 'oxide-budget-pinned';
+let userOverviewRequestSeq = 0;
 
 function loadBudgetPinned(): boolean {
 	if (typeof window === 'undefined') return false;
@@ -49,6 +50,9 @@ export const useBudgetStore = defineStore('budget', {
 			byDayModel: [] as AnalyticsDayModelRow[],
 		},
 		userOverview: [] as UserBudgetOverview[],
+		userOverviewHasMore: false,
+		userOverviewPage: 1,
+		userOverviewSearch: '',
 		teamOverview: [] as TeamBudgetOverview[],
 		resetHistory: [] as BudgetResetEvent[],
 		loading: false,
@@ -107,9 +111,20 @@ export const useBudgetStore = defineStore('budget', {
 			await $customFetch(`/api/v1/admin/budgets/${id}`, {method: 'DELETE'});
 			await this.fetchBudgets();
 		},
-		async fetchUserOverview() {
+		async fetchUserOverview(opts: {page?: number; size?: number; search?: string} = {}) {
 			const {$customFetch} = useNuxtApp();
-			this.userOverview = await $customFetch<UserBudgetOverview[]>('/api/v1/admin/budgets/overview/users');
+			const requestId = ++userOverviewRequestSeq;
+			const page = opts.page ?? this.userOverviewPage ?? 1;
+			const size = opts.size ?? 25;
+			const search = opts.search !== undefined ? opts.search : this.userOverviewSearch;
+			const params: Record<string, string | number> = {page, size};
+			if (search.trim()) params.search = search.trim();
+			const response = await $customFetch<PaginatedResponse<UserBudgetOverview>>('/api/v1/admin/budgets/overview/users', {params});
+			if (requestId !== userOverviewRequestSeq) return this.userOverview;
+			this.userOverview = response?.items ?? [];
+			this.userOverviewHasMore = Boolean(response?.has_more);
+			this.userOverviewPage = page;
+			this.userOverviewSearch = search;
 			return this.userOverview;
 		},
 		async fetchTeamOverview() {

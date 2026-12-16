@@ -79,7 +79,7 @@
 import {Bot, ChevronRight} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';
-import {sanitizeSvg} from '@/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 import {useNuxtApp} from '#app';
 import type {ModelListAdmin} from '~/types/chat';
 import {MODEL_TYPES} from '~/types/generated/protocols';

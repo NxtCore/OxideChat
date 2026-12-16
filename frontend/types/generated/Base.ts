@@ -12,7 +12,11 @@ import type { SubagentSettings } from "./SubagentSettings";
 import type { ThemeCssVars } from "./ThemeCssVars";
 import type { TitleGeneration } from "./TitleGeneration";
 
-export type Base = { i18n: any, 
+export type Base = { 
+/**
+ * Content-hash version of the active translation catalog, used by clients to revalidate locale bundles.
+ */
+i18n_version: string, 
 /**
  * The language for this request: the user's own choice, else the installation default.
  */

@@ -15,6 +15,10 @@ use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
+type BudgetWindow = (DateTime<Utc>, Option<DateTime<Utc>>);
+type BudgetWindowMap = HashMap<(Uuid, Uuid), BudgetWindow>;
+type SpentEntry<'a> = (Uuid, Option<Uuid>, &'a EffectiveBudget, DateTime<Utc>);
+
 #[derive(sqlx::FromRow)]
 struct BudgetSpentRow {
 	assignment_id: Uuid,
@@ -27,6 +31,51 @@ struct BudgetSpentRow {
 struct BudgetResetRow {
 	assignment_id: Uuid,
 	reset_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct BatchResetRow {
+	subject_key: Uuid,
+	assignment_id: Uuid,
+	reset_at: DateTime<Utc>,
+}
+
+#[derive(sqlx::FromRow)]
+struct BatchSpentRow {
+	subject_key: Uuid,
+	assignment_id: Uuid,
+	spent: Decimal,
+}
+
+#[derive(sqlx::FromRow)]
+struct ActiveKeyBudgetRow {
+	key_id: Uuid,
+	key_name: String,
+	key_team_id: Uuid,
+	id: Uuid,
+	name: String,
+	description: Option<String>,
+	amount: Decimal,
+	kind: String,
+	interval: String,
+	reset_strategy: String,
+	on_exceed: String,
+	is_enabled: bool,
+	created_at: DateTime<Utc>,
+	updated_at: DateTime<Utc>,
+	assignment_id: Uuid,
+	team_id: Option<Uuid>,
+	user_id: Option<Uuid>,
+	api_key_id: Option<Uuid>,
+	assigned_at: DateTime<Utc>,
+}
+
+/// Active API key metadata alongside its evaluated budgets, loaded in constant SQL round-trips.
+pub struct KeyBudgetEvaluation {
+	pub key_id: Uuid,
+	pub key_name: String,
+	pub team_id: Uuid,
+	pub budgets: Vec<EffectiveBudgetResponse>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -884,68 +933,345 @@ impl Budget {
 		}
 	}
 
-	pub async fn user_overview(pool: &PgPool) -> Result<Vec<UserBudgetOverviewResponse>, sqlx::Error> {
-		let users = sqlx::query_as::<_, BudgetUserRow>(
+	async fn batch_latest_resets(
+		pool: &PgPool,
+		entries: &[(Uuid, Option<Uuid>, &EffectiveBudget)],
+	) -> Result<HashMap<(Uuid, Uuid), DateTime<Utc>>, sqlx::Error> {
+		if entries.is_empty() {
+			return Ok(HashMap::new());
+		}
+		let mut subject_keys = Vec::with_capacity(entries.len());
+		let mut assignment_ids = Vec::with_capacity(entries.len());
+		let mut budget_ids = Vec::with_capacity(entries.len());
+		let mut team_ids = Vec::with_capacity(entries.len());
+		let mut kinds = Vec::with_capacity(entries.len());
+		let mut subject_user_ids = Vec::with_capacity(entries.len());
+		for &(subject_key, user_id, budget) in entries {
+			subject_keys.push(subject_key);
+			assignment_ids.push(budget.assignment_id);
+			budget_ids.push(budget.budget.id);
+			team_ids.push(budget.team_id.unwrap_or_else(Uuid::nil));
+			kinds.push(budget.budget.kind.clone());
+			subject_user_ids.push(user_id);
+		}
+		let rows = sqlx::query_as::<_, BatchResetRow>(
 			r#"
-			SELECT id, email, username
-			FROM users
-			ORDER BY username ASC, email ASC
+			SELECT bw.subject_key, bw.assignment_id, MAX(bre.reset_at) AS reset_at
+			FROM UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::uuid[])
+			     AS bw(subject_key, assignment_id, budget_id, team_id, kind, subject_user_id)
+			JOIN budget_reset_events bre
+			  ON (bre.assignment_id = bw.assignment_id AND (bre.user_id IS NULL OR bre.user_id = bw.subject_user_id))
+			  OR bre.budget_id = bw.budget_id
+			  OR (bre.user_id = bw.subject_user_id AND (bre.kind IS NULL OR bre.kind::text = bw.kind))
+			  OR (bre.team_id = bw.team_id AND bw.team_id <> $7 AND (bre.kind IS NULL OR bre.kind::text = bw.kind))
+			GROUP BY bw.subject_key, bw.assignment_id
 			"#,
 		)
+		.bind(&subject_keys)
+		.bind(&assignment_ids)
+		.bind(&budget_ids)
+		.bind(&team_ids)
+		.bind(&kinds)
+		.bind(&subject_user_ids)
+		.bind(Uuid::nil())
 		.fetch_all(pool)
 		.await?;
-		if users.is_empty() {
+		Ok(rows.into_iter().map(|row| ((row.subject_key, row.assignment_id), row.reset_at)).collect())
+	}
+
+	async fn batch_spent_by_assignment(
+		pool: &PgPool,
+		entries: &[(Uuid, Option<Uuid>, &EffectiveBudget, DateTime<Utc>)],
+	) -> Result<HashMap<(Uuid, Uuid), Decimal>, sqlx::Error> {
+		if entries.is_empty() {
+			return Ok(HashMap::new());
+		}
+		let mut subject_keys = Vec::with_capacity(entries.len());
+		let mut assignment_ids = Vec::with_capacity(entries.len());
+		let mut team_ids = Vec::with_capacity(entries.len());
+		let mut is_pooled_team = Vec::with_capacity(entries.len());
+		let mut window_starts = Vec::with_capacity(entries.len());
+		let mut subject_user_ids = Vec::with_capacity(entries.len());
+		let mut api_key_ids = Vec::with_capacity(entries.len());
+		let mut budget_ids = Vec::with_capacity(entries.len());
+		for &(subject_key, user_id, budget, window_start) in entries {
+			subject_keys.push(subject_key);
+			assignment_ids.push(budget.assignment_id);
+			team_ids.push(budget.team_id.unwrap_or_else(Uuid::nil));
+			is_pooled_team.push(budget.budget.kind == "pooled" && budget.team_id.is_some());
+			window_starts.push(window_start);
+			subject_user_ids.push(user_id);
+			api_key_ids.push(budget.api_key_id);
+			budget_ids.push(budget.budget.id);
+		}
+		let rows = sqlx::query_as::<_, BatchSpentRow>(
+			r#"
+			WITH windows AS (
+				SELECT subject_key, assignment_id, team_id, is_pooled_team, window_start, subject_user_id, api_key_id, budget_id,
+				       CASE WHEN date_trunc('hour', window_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' = window_start
+				            THEN window_start
+				            ELSE (date_trunc('hour', window_start AT TIME ZONE 'UTC') + INTERVAL '1 hour') AT TIME ZONE 'UTC'
+				       END AS bucket_cutoff
+				FROM UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::bool[], $5::timestamptz[], $6::uuid[], $7::uuid[], $8::uuid[])
+				     AS bw(subject_key, assignment_id, team_id, is_pooled_team, window_start, subject_user_id, api_key_id, budget_id)
+			),
+			scopes AS (
+				SELECT w.subject_key, w.assignment_id, 3::smallint AS scope_kind, ka.api_key_id AS scope_id, w.window_start, w.bucket_cutoff
+				FROM windows w
+				JOIN budget_assignments ka ON ka.budget_id = w.budget_id AND ka.api_key_id IS NOT NULL
+				WHERE w.api_key_id IS NOT NULL
+				UNION ALL
+				SELECT w.subject_key, w.assignment_id, 2::smallint, w.team_id, w.window_start, w.bucket_cutoff
+				FROM windows w
+				WHERE w.api_key_id IS NULL AND w.is_pooled_team
+				UNION ALL
+				SELECT w.subject_key, w.assignment_id, 1::smallint, w.subject_user_id, w.window_start, w.bucket_cutoff
+				FROM windows w
+				WHERE w.api_key_id IS NULL AND NOT w.is_pooled_team AND w.subject_user_id IS NOT NULL
+			),
+			parts AS (
+				SELECT s.subject_key, s.assignment_id, b.cost_total
+				FROM scopes s
+				JOIN usage_spend_buckets b
+				  ON b.scope_kind = s.scope_kind
+				 AND b.scope_id = s.scope_id
+				 AND b.bucket_start >= s.bucket_cutoff
+				UNION ALL
+				SELECT s.subject_key, s.assignment_id, ue.cost_total
+				FROM scopes s
+				JOIN usage_events ue
+				  ON s.scope_kind = 1
+				 AND s.window_start < s.bucket_cutoff
+				 AND ue.user_id = s.scope_id
+				 AND ue.created_at >= s.window_start
+				 AND ue.created_at < s.bucket_cutoff
+				UNION ALL
+				SELECT s.subject_key, s.assignment_id, ue.cost_total
+				FROM scopes s
+				JOIN usage_events ue
+				  ON s.scope_kind = 2
+				 AND s.window_start < s.bucket_cutoff
+				 AND ue.team_id = s.scope_id
+				 AND ue.created_at >= s.window_start
+				 AND ue.created_at < s.bucket_cutoff
+				UNION ALL
+				SELECT s.subject_key, s.assignment_id, ue.cost_total
+				FROM scopes s
+				JOIN usage_events ue
+				  ON s.scope_kind = 3
+				 AND s.window_start < s.bucket_cutoff
+				 AND ue.api_key_id = s.scope_id
+				 AND ue.created_at >= s.window_start
+				 AND ue.created_at < s.bucket_cutoff
+			)
+			SELECT w.subject_key, w.assignment_id, COALESCE(SUM(p.cost_total), 0)::numeric AS spent
+			FROM windows w
+			LEFT JOIN parts p ON p.subject_key = w.subject_key AND p.assignment_id = w.assignment_id
+			GROUP BY w.subject_key, w.assignment_id
+			"#,
+		)
+		.bind(&subject_keys)
+		.bind(&assignment_ids)
+		.bind(&team_ids)
+		.bind(&is_pooled_team)
+		.bind(&window_starts)
+		.bind(&subject_user_ids)
+		.bind(&api_key_ids)
+		.bind(&budget_ids)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows.into_iter().map(|row| ((row.subject_key, row.assignment_id), row.spent)).collect())
+	}
+
+	/// Evaluates enabled budgets for up to `limit` active (non-revoked) API keys in constant SQL round-trips (3 queries max).
+	///
+	/// # Errors
+	/// Returns an error when key budgets, resets, or spend cannot be loaded.
+	pub async fn evaluate_active_key_budgets(pool: &PgPool, limit: i64) -> Result<Vec<KeyBudgetEvaluation>, sqlx::Error> {
+		let rows = sqlx::query_as::<_, ActiveKeyBudgetRow>(
+			r#"
+			WITH top_keys AS (
+				SELECT DISTINCT k.id, k.name, k.team_id
+				FROM gateway_api_keys k
+				JOIN budget_assignments ba ON ba.api_key_id = k.id
+				JOIN budgets b ON b.id = ba.budget_id AND b.is_enabled
+				WHERE k.revoked_at IS NULL
+				ORDER BY k.id
+				LIMIT $1
+			)
+			SELECT tk.id AS key_id, tk.name AS key_name, tk.team_id AS key_team_id,
+			       b.id, b.name, b.description, b.amount, b.kind::text AS kind, b.interval::text AS interval,
+			       b.reset_strategy::text AS reset_strategy, b.on_exceed::text AS on_exceed, b.is_enabled, b.created_at, b.updated_at,
+			       ba.id AS assignment_id, ba.team_id, ba.user_id, ba.api_key_id, ba.assigned_at
+			FROM top_keys tk
+			JOIN budget_assignments ba ON ba.api_key_id = tk.id
+			JOIN budgets b ON b.id = ba.budget_id AND b.is_enabled
+			ORDER BY tk.id, b.name ASC
+			"#,
+		)
+		.bind(limit)
+		.fetch_all(pool)
+		.await?;
+		if rows.is_empty() {
 			return Ok(Vec::new());
 		}
+
+		let mut key_order: Vec<(Uuid, String, Uuid)> = Vec::new();
+		let mut budgets_by_key: HashMap<Uuid, Vec<EffectiveBudget>> = HashMap::new();
+		for row in rows {
+			if !budgets_by_key.contains_key(&row.key_id) {
+				key_order.push((row.key_id, row.key_name, row.key_team_id));
+			}
+			budgets_by_key.entry(row.key_id).or_default().push(EffectiveBudget {
+				budget: Budget {
+					id: row.id,
+					name: row.name,
+					description: row.description,
+					amount: row.amount,
+					kind: row.kind,
+					interval: row.interval,
+					reset_strategy: row.reset_strategy,
+					on_exceed: row.on_exceed,
+					is_enabled: row.is_enabled,
+					created_at: row.created_at,
+					updated_at: row.updated_at,
+				},
+				assignment_id: row.assignment_id,
+				team_id: row.team_id,
+				user_id: row.user_id,
+				api_key_id: row.api_key_id,
+				assigned_at: row.assigned_at,
+			});
+		}
+
+		let reset_entries: Vec<(Uuid, Option<Uuid>, &EffectiveBudget)> = key_order
+			.iter()
+			.flat_map(|(key_id, _, _)| budgets_by_key.get(key_id).into_iter().flatten().map(move |b| (*key_id, None, b)))
+			.collect();
+		let reset_map = Self::batch_latest_resets(pool, &reset_entries).await?;
+		let (windows, spent_entries) = Self::resolve_budget_windows(&reset_entries, &reset_map);
+		let spent_map = Self::batch_spent_by_assignment(pool, &spent_entries).await?;
+
+		let mut evaluations = Vec::with_capacity(key_order.len());
+		for (key_id, key_name, team_id) in key_order {
+			let effective = budgets_by_key.remove(&key_id).unwrap_or_default();
+			let budgets = effective
+				.into_iter()
+				.map(|budget| {
+					let (window_start, resets_at) = windows[&(key_id, budget.assignment_id)];
+					let spent = spent_map.get(&(key_id, budget.assignment_id)).copied().unwrap_or(Decimal::ZERO);
+					Self::build_effective_response(budget, spent, window_start, resets_at)
+				})
+				.collect();
+			evaluations.push(KeyBudgetEvaluation {
+				key_id,
+				key_name,
+				team_id,
+				budgets,
+			});
+		}
+		Ok(evaluations)
+	}
+
+	fn resolve_budget_windows<'a>(
+		reset_entries: &[(Uuid, Option<Uuid>, &'a EffectiveBudget)],
+		reset_map: &HashMap<(Uuid, Uuid), DateTime<Utc>>,
+	) -> (BudgetWindowMap, Vec<SpentEntry<'a>>) {
+		let mut windows = HashMap::with_capacity(reset_entries.len());
+		let mut spent_entries = Vec::with_capacity(reset_entries.len());
+		for &(subject_key, subject_user, budget) in reset_entries {
+			let (base_start, resets_at) = Self::window(budget);
+			let window_start = reset_map
+				.get(&(subject_key, budget.assignment_id))
+				.copied()
+				.filter(|reset_at| *reset_at > base_start)
+				.unwrap_or(base_start);
+			windows.insert((subject_key, budget.assignment_id), (window_start, resets_at));
+			spent_entries.push((subject_key, subject_user, budget, window_start));
+		}
+		(windows, spent_entries)
+	}
+
+	fn build_effective_response(budget: EffectiveBudget, spent: Decimal, window_start: DateTime<Utc>, resets_at: Option<DateTime<Utc>>) -> EffectiveBudgetResponse {
+		EffectiveBudgetResponse {
+			amount: budget.budget.amount,
+			spent,
+			remaining: (budget.budget.amount - spent).max(Decimal::ZERO),
+			window_start,
+			resets_at,
+			on_exceed: budget.budget.on_exceed.clone(),
+			exhausted: spent >= budget.budget.amount,
+			assignment_id: budget.assignment_id,
+			team_id: budget.team_id,
+			user_id: budget.user_id,
+			api_key_id: budget.api_key_id,
+			budget: BudgetResponse::from(budget.budget),
+		}
+	}
+
+	pub async fn user_overview(pool: &PgPool, page: &PageQuery, search: Option<&str>) -> Result<Page<UserBudgetOverviewResponse>, sqlx::Error> {
+		let pagination = Self::pagination(page);
+		let search = Self::search_pattern(search);
+		let users = sqlx::query_as::<_, BudgetUserRow>(
+			r#"
+			SELECT u.id, u.email, u.username
+			FROM users u
+			WHERE (
+				$1::text IS NULL
+				OR u.username ILIKE $1 ESCAPE '\'
+				OR u.email ILIKE $1 ESCAPE '\'
+				OR EXISTS (
+					SELECT 1
+					FROM team_members tm
+					JOIN teams t ON t.id = tm.team_id
+					WHERE tm.user_id = u.id AND t.name ILIKE $1 ESCAPE '\'
+				)
+			)
+			ORDER BY u.username ASC, u.email ASC
+			LIMIT $2 OFFSET $3
+			"#,
+		)
+		.bind(search.as_deref())
+		.bind(pagination.limit)
+		.bind(pagination.offset)
+		.fetch_all(pool)
+		.await?;
+		let has_more = users.len() > pagination.page_size;
+		let users: Vec<BudgetUserRow> = users.into_iter().take(pagination.page_size).collect();
+		if users.is_empty() {
+			return Ok(Page { has_more: false, items: Vec::new() });
+		}
+
 		let user_ids: Vec<Uuid> = users.iter().map(|u| u.id).collect();
 		let mut all_budgets = Self::budgets_for_all_users(pool, &user_ids).await?;
 		let mut all_teams = Self::teams_for_all_users(pool, &user_ids).await?;
-		let priced_model_ids = ModelPricing::priced_model_ids(pool).await?;
+
+		let reset_entries: Vec<(Uuid, Option<Uuid>, &EffectiveBudget)> = users
+			.iter()
+			.flat_map(|user| all_budgets.get(&user.id).into_iter().flatten().map(move |b| (user.id, Some(user.id), b)))
+			.collect();
+		let reset_map = Self::batch_latest_resets(pool, &reset_entries).await?;
+		let (windows, spent_entries) = Self::resolve_budget_windows(&reset_entries, &reset_map);
+		let spent_map = Self::batch_spent_by_assignment(pool, &spent_entries).await?;
+
 		let mut rows = Vec::with_capacity(users.len());
+		let mut any_blocked = false;
+		let mut blocked_flags = Vec::with_capacity(users.len());
 		for user in users {
 			let effective = all_budgets.remove(&user.id).unwrap_or_default();
 			let teams = all_teams.remove(&user.id).unwrap_or_default();
-			let mut window_starts = Vec::with_capacity(effective.len());
-			let mut resets_at_vec = Vec::with_capacity(effective.len());
-			let reset_by_assignment = Self::latest_resets_for_user(pool, Some(&user.id), &effective).await?;
-			for budget in &effective {
-				let (window_start, resets) = Self::window(budget);
-				let window_start = reset_by_assignment
-					.get(&budget.assignment_id)
-					.copied()
-					.filter(|reset_at| *reset_at > window_start)
-					.unwrap_or(window_start);
-				window_starts.push(window_start);
-				resets_at_vec.push(resets);
-			}
-			let (spent_by_assignment, _) = Self::spent_by_assignment(pool, Some(&user.id), &effective, &window_starts).await?;
-			let mut budget_responses = Vec::with_capacity(effective.len());
-			let mut should_block = false;
-			let mut should_warn = false;
-			for (index, budget) in effective.into_iter().enumerate() {
-				let window_start = window_starts[index];
-				let resets_at = resets_at_vec[index];
-				let spent = spent_by_assignment.get(&budget.assignment_id).copied().unwrap_or(Decimal::ZERO);
-				let remaining = (budget.budget.amount - spent).max(Decimal::ZERO);
-				let exhausted = spent >= budget.budget.amount;
-				should_block |= exhausted && budget.budget.on_exceed == "block";
-				should_warn |= exhausted && budget.budget.on_exceed == "warn";
-				budget_responses.push(EffectiveBudgetResponse {
-					amount: budget.budget.amount,
-					spent,
-					remaining,
-					window_start,
-					resets_at,
-					on_exceed: budget.budget.on_exceed.clone(),
-					exhausted,
-					assignment_id: budget.assignment_id,
-					team_id: budget.team_id,
-					user_id: budget.user_id,
-					api_key_id: budget.api_key_id,
-					budget: BudgetResponse::from(budget.budget),
-				});
-			}
-			let blocked_model_ids = if should_block { priced_model_ids.clone() } else { Vec::new() };
+			let budget_responses: Vec<EffectiveBudgetResponse> = effective
+				.into_iter()
+				.map(|budget| {
+					let (window_start, resets_at) = windows[&(user.id, budget.assignment_id)];
+					let spent = spent_map.get(&(user.id, budget.assignment_id)).copied().unwrap_or(Decimal::ZERO);
+					Self::build_effective_response(budget, spent, window_start, resets_at)
+				})
+				.collect();
+			let should_block = budget_responses.iter().any(|b| b.exhausted && b.on_exceed == "block");
+			let should_warn = budget_responses.iter().any(|b| b.exhausted && b.on_exceed == "warn");
+			any_blocked |= should_block;
+			blocked_flags.push(should_block);
 			let decision = if should_block { "block" } else if should_warn { "warn" } else { "allow" };
 			let total_spent = budget_responses.iter().map(|b| b.spent).sum();
 			let total_remaining = budget_responses.iter().map(|b| b.remaining).sum();
@@ -957,10 +1283,18 @@ impl Budget {
 				spent: total_spent,
 				remaining: total_remaining,
 				decision: decision.to_string(),
-				blocked_model_ids,
+				blocked_model_ids: Vec::new(),
 			});
 		}
-		Ok(rows)
+		if any_blocked {
+			let priced_model_ids = ModelPricing::priced_model_ids(pool).await?;
+			for (row, is_blocked) in rows.iter_mut().zip(blocked_flags) {
+				if is_blocked {
+					row.blocked_model_ids = priced_model_ids.clone();
+				}
+			}
+		}
+		Ok(Page { has_more, items: rows })
 	}
 
 	async fn budgets_for_all_users(pool: &PgPool, user_ids: &[Uuid]) -> Result<HashMap<Uuid, Vec<EffectiveBudget>>, sqlx::Error> {

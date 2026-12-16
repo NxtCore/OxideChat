@@ -22,6 +22,8 @@ static CREDENTIAL_EPOCH: AtomicU64 = AtomicU64::new(1);
 static MODEL_EPOCH: AtomicU64 = AtomicU64::new(1);
 static GUARD_EPOCH: AtomicU64 = AtomicU64::new(1);
 static BUDGET_EPOCH: AtomicU64 = AtomicU64::new(1);
+#[cfg(test)]
+static ISOLATED_TEST_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 /// Invalidates all cached gateway API key credentials and rate policies immediately.
 pub fn invalidate_credentials() {
@@ -140,7 +142,10 @@ where
 	}
 
 	fn insert(&self, key: K, value: V, epoch: u64, ttl: Duration) {
-		let now = Instant::now();
+		self.insert_at(key, value, epoch, (Instant::now(), ttl));
+	}
+
+	fn insert_at(&self, key: K, value: V, epoch: u64, (now, ttl): (Instant, Duration)) {
 		let current_epoch = self.epoch.load(Ordering::Acquire);
 		if epoch != current_epoch {
 			return;
@@ -304,6 +309,26 @@ impl GatewayCache {
 		}
 	}
 
+	/// Builds a cache with an explicit TTL backed by an isolated test epoch that
+	/// concurrent tests calling `invalidate_*` cannot disturb.
+	#[cfg(test)]
+	#[must_use]
+	pub fn with_ttl_isolated(ttl: Duration) -> Self {
+		let last_touched = (0..SHARD_COUNT)
+			.map(|_| ArcSwap::from_pointee(HashMap::new()))
+			.collect::<Vec<_>>()
+			.into_boxed_slice();
+		Self {
+			ttl,
+			credentials: LockFreeMap::new(&ISOLATED_TEST_EPOCH),
+			models: LockFreeMap::new(&ISOLATED_TEST_EPOCH),
+			guards_empty: LockFreeMap::new(&ISOLATED_TEST_EPOCH),
+			budgets: LockFreeMap::new(&ISOLATED_TEST_EPOCH),
+			last_touched,
+			touch_hasher: RandomState::new(),
+		}
+	}
+
 	#[cfg(test)]
 	#[must_use]
 	pub fn entry_counts(&self) -> (usize, usize, usize, usize, usize) {
@@ -443,6 +468,24 @@ impl GatewayCache {
 
 	pub fn set_budgets_empty(&self, subject: BudgetSubject, epoch: u64) {
 		self.put_budgets(subject, Arc::new(Vec::new()), epoch);
+	}
+
+	#[cfg(test)]
+	#[must_use]
+	pub fn get_budgets_at(&self, subject: BudgetSubject, now: Instant) -> Option<Arc<Vec<CachedBudgetDef>>> {
+		if !self.is_enabled() {
+			return None;
+		}
+		let key = (subject.user_id, subject.api_key_id, subject.service_team_id);
+		self.budgets.get(&key, now)
+	}
+
+	#[cfg(test)]
+	pub fn set_budgets_empty_at(&self, subject: BudgetSubject, epoch: u64, now: Instant) {
+		if self.is_enabled() {
+			let key = (subject.user_id, subject.api_key_id, subject.service_team_id);
+			self.budgets.insert_at(key, Arc::new(Vec::new()), epoch, (now, self.ttl));
+		}
 	}
 }
 

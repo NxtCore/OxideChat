@@ -93,10 +93,10 @@ pub async fn replace_budget_assignments(State(state): State<Arc<JobState>>, auth
 	json_ok(Budget::assignments(&state.db, &id).await?)
 }
 
-pub async fn user_overview(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
+pub async fn user_overview(State(state): State<Arc<JobState>>, auth: AuthUser, Query(page): Query<PageQuery>, Query(params): Query<ListBudgetsQuery>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_BUDGETS_VIEW).await?;
 
-	let rows = Budget::user_overview(&state.db)
+	let rows = Budget::user_overview(&state.db, &page, params.search.as_deref())
 		.await
 		.map_err(AppError::database)?;
 	json_ok(rows)

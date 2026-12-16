@@ -1,11 +1,16 @@
 import {defineStore} from 'pinia';
+import {useMainStore} from './index';
 import {useWorkspaceStore} from './workspaceStore';
 import {useModelStore} from './modelStore';
+import {usePresetStore} from './presetStore';
 import {usePreferencesStore} from './preferencesStore';
 import {useKnowledgeStore} from './knowledgeStore';
 import {useMcpConnectionStore} from './mcpConnectionStore';
+import {isPresetKey} from '~/utils/presets';
 import type {ArenaRoundResponse} from '~/types/presets';
 import type {ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
+
+const inflightChatFetches = new Map<string, Promise<ChatWithMessages | null>>();
 
 interface ChatState {
 	chats: Chat[];
@@ -162,6 +167,21 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		async fetchChat(id: string, opts: { silent?: boolean } = {}): Promise<ChatWithMessages | null> {
+			if (!opts.silent) {
+				const existing = inflightChatFetches.get(id);
+				if (existing) return existing;
+			}
+			const task = this._fetchChatImpl(id, opts);
+			if (!opts.silent) {
+				inflightChatFetches.set(id, task);
+				task.finally(() => {
+					if (inflightChatFetches.get(id) === task) inflightChatFetches.delete(id);
+				});
+			}
+			return task;
+		},
+
+		async _fetchChatImpl(id: string, opts: { silent?: boolean } = {}): Promise<ChatWithMessages | null> {
 			if (!opts.silent) this.messagesLoading = true;
 			try {
 			const {$customFetch} = useNuxtApp();
@@ -416,21 +436,31 @@ export const useChatStore = defineStore('chat', {
 			this.pendingBranchParts = null;
 		},
 
-		async init() {
+		async init(opts: {initialChatId?: string | null} = {}) {
 			const workspaceStore = useWorkspaceStore();
 			const modelStore = useModelStore();
+			const mainStore = useMainStore();
 			this.initialized = false;
 			workspaceStore.restoreActive();
 			const restoredWorkspaceId = workspaceStore.activeWorkspaceId;
-			await Promise.all([
+			const defaultKey = mainStore.preferences?.effective_default_model_key;
+			const tasks: Promise<unknown>[] = [
 				workspaceStore.fetchWorkspaces(),
 				this.fetchChats({workspace_id: restoredWorkspaceId || undefined}),
-				modelStore.fetchModels(),
-			]);
+				modelStore.fetchModels({skipDefaultReset: true}),
+			];
+			if (defaultKey && isPresetKey(defaultKey)) {
+				tasks.push(usePresetStore().ensurePresets());
+			}
+			const initialChatId = opts.initialChatId || null;
+			if (initialChatId) {
+				tasks.push(this.fetchChat(initialChatId));
+			}
+			await Promise.all(tasks);
 			workspaceStore.clearActiveIfMissing();
 			if (restoredWorkspaceId && !workspaceStore.activeWorkspaceId) await this.fetchChats();
 			workspaceStore.applyWorkspaceAccent();
-			if (!this.activeChat) await modelStore.resetComposerToDefaults();
+			if (!this.activeChat || !modelStore.selectedModel) await modelStore.resetComposerToDefaults();
 			this.initialized = true;
 		},
 

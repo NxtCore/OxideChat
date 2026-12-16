@@ -40,7 +40,7 @@
 import {ArrowUpRight, Loader2} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
 import {useModelStore} from '~/stores/modelStore';
-import {useNow} from '@vueuse/core';
+import {useSharedSecondClock} from '~/composables/useSharedSecondClock';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import type {SubagentStatus} from '~/types/chat';
@@ -58,7 +58,6 @@ const props = defineProps<{
 const store = useMainStore();
 const chatStore = useChatStore();
 const router = useRouter();
-const now = useNow({interval: 1000});
 
 function parse(value: unknown): Record<string, any> {
 	if (value && typeof value === 'object') return value as Record<string, any>;
@@ -87,8 +86,9 @@ const status = computed<SubagentStatus | null>(() => {
 	if (!agentId.value) return 'running';
 	return live.value?.status ?? props.savedResult?.status ?? chatStore.subagentStatus(agentId.value);
 });
+const nowMs = useSharedSecondClock(() => Boolean(live.value && live.value.finishedAt == null));
 const elapsed = computed(() => {
-	if (live.value) return formatElapsed(live.value.startedAt, live.value.finishedAt ?? now.value.getTime());
+	if (live.value) return formatElapsed(live.value.startedAt, live.value.finishedAt ?? nowMs.value);
 	if (summary.value?.finished_at) return formatElapsed(Date.parse(summary.value.created_at), Date.parse(summary.value.finished_at));
 	return null;
 });

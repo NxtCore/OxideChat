@@ -63,34 +63,12 @@
 		<div class="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-2 [&>*]:min-w-0">
 			<div v-if="byDay.length" class="rounded-lg border border-border bg-card p-4">
 				<h3 class="mb-4 text-sm font-semibold text-foreground">{{ store.getTranslation('settings.analytics.token_split') }}</h3>
-				<AreaChart
-					:stacked="true"
-					:data="tokenAreaData"
-					:categories="tokenAreaCategories"
-					:height="200"
-					:x-formatter="(i: number) => tokenAreaData[i]?.day ?? ''"
-					:x-axis-config="{tickTextFitMode: 'trim', tickTextWidth: 96}"
-					:y-formatter="(v: number) => formatTokens(v)"
-					:y-domain="[0, tokenTicks.at(-1)]"
-					:y-axis-config="{tickValues: tokenTicks}"
-					:y-grid-line="true"
-					:x-num-ticks="6"
-				/>
+				<SettingsTokenAreaChart :data="tokenAreaData" :categories="tokenAreaCategories" />
 			</div>
 
 			<div class="rounded-lg border border-border bg-card p-4">
 				<h3 class="mb-4 text-sm font-semibold text-foreground">{{ store.getTranslation('settings.analytics.request_volume') }}</h3>
-				<BarChart
-					v-if="byModel.length"
-					:data="requestVolumeData"
-					:categories="requestVolumeCategories"
-					:height="200"
-					:y-axis="['requests']"
-					:x-formatter="(i: number) => requestVolumeData[i]?.label ?? ''"
-					:y-formatter="(v: number) => formatNumber(v)"
-					:hide-legend="true"
-					:radius="4"
-				/>
+				<SettingsRequestVolumeBarChart v-if="byModel.length" :data="requestVolumeData" />
 				<p v-else class="py-8 text-center text-sm text-muted-foreground">{{ store.getTranslation('settings.analytics.no_data') }}</p>
 			</div>
 		</div>
@@ -131,7 +109,6 @@
 
 <script setup lang="ts">
 import {TrendingUp, TrendingDown, KeyRound} from 'lucide-vue-next';
-import {AreaChart, BarChart} from 'vue-chrts';
 import {useMainStore} from '@/stores';
 import type {AnalyticsRow, ApiKeyAnalyticsRow} from '~/types/budgets';
 
@@ -198,17 +175,11 @@ const tokenAreaData = computed(() =>
 	})),
 );
 
-const tokenTicks = computed(() => niceTicks(Math.max(0, ...tokenAreaData.value.map(r => r.input + r.output + r.reasoning))));
-
 const tokenAreaCategories = {
-	input: {name: 'Input', color: ANALYTICS_COLORS[0]},
-	output: {name: 'Output', color: ANALYTICS_COLORS[1]},
-	reasoning: {name: 'Reasoning', color: ANALYTICS_COLORS[2]},
+	input: {name: 'Input', color: ANALYTICS_COLORS[0]!},
+	output: {name: 'Output', color: ANALYTICS_COLORS[1]!},
+	reasoning: {name: 'Reasoning', color: ANALYTICS_COLORS[2]!},
 };
 
 const requestVolumeData = computed(() => props.byModel.slice(0, 10).map(r => ({label: r.label, requests: r.request_count})));
-
-const requestVolumeCategories = {
-	requests: {name: 'Requests', color: 'var(--primary)'},
-};
 </script>

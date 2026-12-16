@@ -67,6 +67,10 @@ mod tests {
 					preferences: Default::default(),
 					created_at: chrono::Utc::now(),
 				},
+				chat_provider_selector: crate::types::ChatProviderSelectorResponse {
+					enabled: false,
+					provider_kinds: vec![],
+				},
 			};
 
 			let json = serde_json::to_string(&response).unwrap();
@@ -329,6 +333,71 @@ mod tests {
 			}
 			limiter.record_failure(IP_A, "a@example.com");
 			assert!(limiter.allow(IP_A, "a@example.com").await);
+		}
+	}
+
+	mod password_hash_concurrency {
+		use crate::types::AppError;
+		use crate::utils::response::ErrorCode;
+		use crate::utils::auth::{hash_password_async, run_password_hash_on, verify_login_password_async};
+		use std::sync::Arc;
+		use std::time::Duration;
+		use tokio::sync::Semaphore;
+
+		#[tokio::test]
+		async fn semaphore_timeout_returns_service_unavailable() {
+			let sem = Arc::new(Semaphore::new(1));
+			let _held = sem.acquire().await.unwrap();
+			let err = run_password_hash_on(&sem, Duration::from_millis(20), || Ok::<_, AppError>(42))
+				.await
+				.unwrap_err();
+			assert_eq!(err.code(), ErrorCode::ServiceUnavailable.code());
+		}
+
+		#[tokio::test]
+		async fn cancelling_waiter_keeps_permit_until_blocking_job_exits() {
+			let sem = Arc::new(Semaphore::new(1));
+			let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+			let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+			let sem_first = Arc::clone(&sem);
+			let first = tokio::spawn(async move {
+				run_password_hash_on(&sem_first, Duration::from_secs(1), move || {
+					let _ = started_tx.send(());
+					let _ = release_rx.recv();
+					1usize
+				})
+				.await
+			});
+
+			started_rx.await.unwrap();
+			first.abort();
+			let _ = first.await;
+
+			let err = run_password_hash_on(&sem, Duration::from_millis(40), || 2usize)
+				.await
+				.unwrap_err();
+			assert_eq!(err.code(), ErrorCode::ServiceUnavailable.code());
+
+			release_tx.send(()).unwrap();
+			let ok = run_password_hash_on(&sem, Duration::from_secs(1), || 3usize).await.unwrap();
+			assert_eq!(ok, 3);
+		}
+
+		#[tokio::test]
+		async fn async_hash_and_verify_roundtrip_without_blocking_runtime() {
+			let hash = hash_password_async("correct horse battery staple".to_string()).await.unwrap();
+			let (valid, invalid, ticked) = tokio::join!(
+				verify_login_password_async("correct horse battery staple".to_string(), Some(hash.clone())),
+				verify_login_password_async("wrong password".to_string(), Some(hash)),
+				async {
+					tokio::time::sleep(Duration::from_millis(1)).await;
+					true
+				}
+			);
+			assert!(valid.unwrap());
+			assert!(!invalid.unwrap());
+			assert!(ticked);
 		}
 	}
 }

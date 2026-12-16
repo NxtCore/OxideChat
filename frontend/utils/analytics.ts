@@ -1,5 +1,5 @@
 import {useIconsStore} from '@/stores/icons';
-import {sanitizeSvg} from '@/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 import type {AnalyticsDayModelRow, AnalyticsRow, ApiKeyAnalyticsRow} from '~/types/budgets';
 
 export const ANALYTICS_COLORS = Array.from({length: 8}, (_, i) => `var(--viz-${i + 1})`);

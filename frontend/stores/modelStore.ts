@@ -4,6 +4,8 @@ import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, Provider
 import type {ComposerModel, PresetResponse} from '~/types/presets';
 import {usePresetStore} from './presetStore';
 
+let composerSyncEpoch = 0;
+
 export const useModelStore = defineStore('model', {
 	state: () => ({
 		models: [] as ModelList[],
@@ -108,10 +110,15 @@ export const useModelStore = defineStore('model', {
 	},
 
 	actions: {
-		async resetComposerToDefaults() {
+		async resetComposerToDefaults(expectedEpoch?: number) {
+			const epoch = expectedEpoch ?? ++composerSyncEpoch;
 			const prefs = useMainStore().preferences;
 			const key = prefs?.effective_default_model_key;
+			if (this.models.length === 0) {
+				await this.fetchModels({skipDefaultReset: true});
+			}
 			const model = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
+			if (epoch !== composerSyncEpoch) return;
 			this.presetFallbackNotice = null;
 			this.setSelectedModel(model);
 			this.selectedProviderSlug = prefs?.default_provider_slug ?? null;
@@ -119,21 +126,23 @@ export const useModelStore = defineStore('model', {
 			this.enabledTools = model?.preset ? [...model.preset.tool_ids] : prefs?.default_tools ? [...prefs.default_tools] : [];
 		},
 
-		async fetchModels() {
-			this.modelsLoading = true;
-			try {
-				const {$customFetch} = useNuxtApp();
-				const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
-				this.models = models.items;
-				this.stale = false;
-
-				if (!this.selectedModel && this.models.length > 0) {
-					await this.resetComposerToDefaults();
+		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
+			await inflight('models', async () => {
+				this.modelsLoading = true;
+				try {
+					const {$customFetch} = useNuxtApp();
+					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
+					this.models = models.items;
+					this.stale = false;
+				} catch (e) {
+					console.error('Failed to fetch models:', e);
+				} finally {
+					this.modelsLoading = false;
 				}
-			} catch (e) {
-				console.error('Failed to fetch models:', e);
-			} finally {
-				this.modelsLoading = false;
+			});
+
+			if (!opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
+				await this.resetComposerToDefaults();
 			}
 		},
 
@@ -143,7 +152,7 @@ export const useModelStore = defineStore('model', {
 			if (model) return model;
 
 			if (this.models.length === 0) {
-				await this.fetchModels();
+				await this.fetchModels({skipDefaultReset: true});
 				model = this.models.find(m => m.model_id === modelKey) ?? null;
 				if (model) return model;
 			}
@@ -168,20 +177,26 @@ export const useModelStore = defineStore('model', {
 		},
 
 		async hydrateComposerFromMessages(messages: ChatMessage[]) {
+			const epoch = ++composerSyncEpoch;
 			const source = messages.findLast(m => m.role === 'assistant') ?? messages.findLast(m => m.role === 'user');
-			if (!source) return;
+			if (!source) {
+				if (!this.selectedModel) await this.resetComposerToDefaults(epoch);
+				return;
+			}
 
 			const settings = source.request_settings ?? {};
 			const modelKey = source.model_key ?? settings.model_key ?? null;
 			this.presetFallbackNotice = null;
 			if (modelKey) {
 				let model = await this.findModelByKey(modelKey);
+				if (epoch !== composerSyncEpoch) return;
 				if (!model && isPresetKey(modelKey)) {
 					const base = source.model_id ? (this.models.find(m => m.id === source.model_id) ?? null) : null;
 					if (base) {
 						model = base;
 					} else {
-						await this.resetComposerToDefaults();
+						await this.resetComposerToDefaults(epoch);
+						if (epoch !== composerSyncEpoch) return;
 						model = this.selectedModel;
 					}
 					this.presetFallbackNotice = model ? {key: 'presets.fallback_notice', model: model.display_name} : null;
@@ -195,6 +210,10 @@ export const useModelStore = defineStore('model', {
 				if (model && model.model_id !== this.selectedModel?.model_id) {
 					this.setSelectedModel(model);
 				}
+			}
+			if (!this.selectedModel) {
+				await this.resetComposerToDefaults(epoch);
+				if (epoch !== composerSyncEpoch) return;
 			}
 
 			this.reasoningEffort = source.reasoning_details?.effort ?? null;

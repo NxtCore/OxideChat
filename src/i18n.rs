@@ -8,6 +8,7 @@
 
 use arc_swap::ArcSwap;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -72,11 +73,49 @@ struct TranslationRow {
 	value: String,
 }
 
+struct I18nSnapshot {
+	translations: Arc<Value>,
+	en: Arc<Value>,
+	de: Arc<Value>,
+	en_etag: String,
+	de_etag: String,
+	version: String,
+}
+
+impl I18nSnapshot {
+	fn from_value(translations: Value) -> Self {
+		let en = Arc::new(translations.get("en").cloned().unwrap_or_else(|| serde_json::json!({})));
+		let de = Arc::new(translations.get("de").cloned().unwrap_or_else(|| serde_json::json!({})));
+		let en_bytes = serde_json::to_vec(en.as_ref()).unwrap_or_default();
+		let de_bytes = serde_json::to_vec(de.as_ref()).unwrap_or_default();
+		let en_hash = hex_sha256_short(&en_bytes);
+		let de_hash = hex_sha256_short(&de_bytes);
+		let mut all_hasher = Sha256::new();
+		all_hasher.update(en_hash.as_bytes());
+		all_hasher.update(b":");
+		all_hasher.update(de_hash.as_bytes());
+		let version = crate::utils::encryption::hex_encode(&all_hasher.finalize()[..8]);
+		Self {
+			translations: Arc::new(translations),
+			en,
+			de,
+			en_etag: format!("\"{en_hash}\""),
+			de_etag: format!("\"{de_hash}\""),
+			version,
+		}
+	}
+}
+
+fn hex_sha256_short(bytes: &[u8]) -> String {
+	let digest = Sha256::digest(bytes);
+	crate::utils::encryption::hex_encode(&digest[..12])
+}
+
 /// Global translation service.
 ///
 /// Initialize once at startup with `I18n::init()`, then access via `I18n::get()`.
 pub struct I18n {
-	translations: ArcSwap<Value>,
+	snapshot: ArcSwap<I18nSnapshot>,
 }
 
 impl std::fmt::Debug for I18n {
@@ -93,7 +132,7 @@ impl I18n {
 	pub async fn init(pool: &PgPool) {
 		let translations = Self::load_from_db(pool).await;
 		let instance = Self {
-			translations: ArcSwap::new(Arc::new(translations)),
+			snapshot: ArcSwap::new(Arc::new(I18nSnapshot::from_value(translations))),
 		};
 		let _ = I18N.set(instance);
 	}
@@ -111,7 +150,7 @@ impl I18n {
 	/// Use this when translations have been modified via admin endpoints.
 	pub async fn reload(&self, pool: &PgPool) {
 		let translations = Self::load_from_db(pool).await;
-		self.translations.store(Arc::new(translations));
+		self.snapshot.store(Arc::new(I18nSnapshot::from_value(translations)));
 	}
 
 	/// Get a translation by key path with optional variable interpolation.
@@ -124,10 +163,10 @@ impl I18n {
 	/// The translated string, or the key if not found.
 	#[must_use]
 	pub fn translate(&self, key: &str, args: &Option<HashMap<String, String>>) -> String {
-		let lock = self.translations.load();
+		let lock = self.snapshot.load();
 		let lang_key = Language::current().as_str();
 
-		let mut current: &Value = match lock.get(lang_key) {
+		let mut current: &Value = match lock.translations.get(lang_key) {
 			Some(v) => v,
 			None => return key.to_string(),
 		};
@@ -148,10 +187,20 @@ impl I18n {
 		}
 	}
 
-	/// Get all translations as JSON (for the /base endpoint).
+	/// Get a single locale's translation tree alongside its quoted strong `ETag`.
 	#[must_use]
-	pub fn all(&self) -> Arc<Value> {
-		self.translations.load_full()
+	pub fn locale_bundle(&self, language: Language) -> (Arc<Value>, String) {
+		let snap = self.snapshot.load();
+		match language {
+			Language::En => (Arc::clone(&snap.en), snap.en_etag.clone()),
+			Language::De => (Arc::clone(&snap.de), snap.de_etag.clone()),
+		}
+	}
+
+	/// Content-hash version of the active translation catalog.
+	#[must_use]
+	pub fn version(&self) -> String {
+		self.snapshot.load().version.clone()
 	}
 
 	/// Load translations from database.

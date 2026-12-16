@@ -49,7 +49,7 @@
 import {ArrowLeft, Bot} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';
-import {sanitizeSvg} from '@/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 import {ADMIN_TEAMS_VIEW} from '~/types/generated/permissions';
 import type {ModelPricing} from '~/types/generated/ModelPricing';
 

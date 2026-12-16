@@ -324,7 +324,7 @@ import {computed, onMounted, onUnmounted, reactive, ref, watch} from 'vue';
 import {Bot, Link2, Loader2, Network, Plus, Search, Trash2, Users} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';
-import {sanitizeSvg} from '@/composables/useMarkdown';
+import {sanitizeSvg} from '~/utils/sanitizeSvg';
 import DefaultModelPicker from '~/components/settings/DefaultModelPicker.vue';
 import ProviderAllowlistEditor from '~/components/settings/ProviderAllowlistEditor.vue';
 import type {TeamProviderRouting} from '~/types/generated/TeamProviderRouting';

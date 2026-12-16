@@ -28,54 +28,8 @@ useHead({
 	},
 });
 
-const router = useRouter();
 const route = useRoute();
-
-let getMePromise: Promise<void> | null = null;
-
-const checkAuth = async () => {
-	try {
-		if (store.bootState !== 'online') {
-			await store.getBaseData();
-		}
-
-		if (store.base?.needs_setup) {
-			if (route.path !== '/auth/setup') {
-				return router.push('/auth/setup');
-			}
-			return;
-		}
-
-		if (route.path === '/auth/setup') {
-			return router.push('/auth/login');
-		}
-
-		if (!store.auth.user && !store.auth.isAuthenticated) {
-			if (!getMePromise) {
-				getMePromise = store.getMe().finally(() => {
-					getMePromise = null;
-				});
-			}
-			await getMePromise;
-		}
-
-		const isAuthPage = route.path.startsWith('/auth');
-
-		if (store.auth.isAuthenticated && isAuthPage) {
-			return router.push('/');
-		}
-
-		if (!store.auth.isAuthenticated && !isAuthPage) {
-			return router.push('/auth/login');
-		}
-	} catch (error) {
-		console.error('Auth check error:', error);
-		const isAuthPage = route.path.startsWith('/auth');
-		if (!isAuthPage) {
-			return router.push('/auth/login');
-		}
-	}
-};
+const {checkAuth} = useBootAuth();
 
 watch(
 	() => route.path,

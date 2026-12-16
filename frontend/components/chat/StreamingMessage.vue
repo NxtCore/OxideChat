@@ -9,7 +9,7 @@
 		<div class="flex max-w-[80%] flex-col gap-1">
 			<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.streaming_message.assistant') }}</span>
 
-			<ReasoningBlock v-if="reasoningContent" v-model:open="showReasoning" :html="renderedReasoning" @code-click="handleCodeBlockClick" />
+			<ReasoningBlock v-if="reasoningContent" v-model:open="showReasoning" :blocks="renderedReasoningBlocks" @code-click="handleCodeBlockClick" />
 
 			<div v-if="Object.keys(toolCalls).length > 0" class="flex flex-col gap-2 mt-2">
 				<ToolExecutionDisplay
@@ -35,9 +35,10 @@
 					v-else-if="content"
 					class="prose prose-sm dark:prose-invert max-w-none"
 					:class="animationClass"
-					v-html="renderedContent"
 					@click="handleCodeBlockClick"
-				/>
+				>
+					<div v-for="block in renderedContentBlocks" :key="block.key" v-html="block.html" />
+				</div>
 			</div>
 		</div>
 	</div>
@@ -50,7 +51,14 @@ import {Bot} from 'lucide-vue-next';
 import ReasoningBlock from './ReasoningBlock.vue';
 import CodePreview from './CodePreview.vue';
 import ToolExecutionDisplay from './ToolExecutionDisplay.vue';
-import {useMarkdown, extractCodeForPreview, ICON_COPY, ICON_CHECK} from '~/composables/useMarkdown';
+import {
+	useMarkdown,
+	extractCodeForPreview,
+	ICON_COPY,
+	ICON_CHECK,
+	createStreamingBlockCache,
+	type RenderedMarkdownBlock,
+} from '~/composables/useMarkdown';
 import {useMainStore} from '~/stores';
 
 interface ToolCallState {
@@ -73,7 +81,39 @@ const showReasoning = ref(false);
 const previewData = ref<{code: string; language: string} | null>(null);
 const toolCalls = ref<Record<string, ToolCallState>>({});
 
-const {renderStreaming} = useMarkdown();
+const {renderStreamingBlocks, highlightRevision} = useMarkdown();
+const contentBlockCache = createStreamingBlockCache();
+const reasoningBlockCache = createStreamingBlockCache();
+
+const framedContent = ref('');
+const framedReasoning = ref('');
+let rafId: number | null = null;
+function syncFrameSnapshots() {
+	framedContent.value = content.value;
+	framedReasoning.value = reasoningContent.value;
+}
+function scheduleFrame() {
+	if (typeof requestAnimationFrame === 'undefined') {
+		syncFrameSnapshots();
+		return;
+	}
+	if (rafId !== null) return;
+	rafId = requestAnimationFrame(() => {
+		rafId = null;
+		syncFrameSnapshots();
+	});
+}
+
+onUnmounted(() => {
+	if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+		cancelAnimationFrame(rafId);
+		rafId = null;
+	}
+});
+
+watch([() => content.value.length, () => reasoningContent.value.length], () => {
+	scheduleFrame();
+});
 
 const animationClass = computed(() => {
 	switch (props.animation) {
@@ -88,12 +128,14 @@ const animationClass = computed(() => {
 	}
 });
 
-const renderedContent = computed(() => {
-	return renderStreaming(content.value);
+const renderedContentBlocks = computed<RenderedMarkdownBlock[]>(() => {
+	void highlightRevision.value;
+	return renderStreamingBlocks(framedContent.value, contentBlockCache);
 });
 
-const renderedReasoning = computed(() => {
-	return renderStreaming(reasoningContent.value);
+const renderedReasoningBlocks = computed<RenderedMarkdownBlock[]>(() => {
+	void highlightRevision.value;
+	return renderStreamingBlocks(framedReasoning.value, reasoningBlockCache);
 });
 
 watch(

@@ -3,6 +3,7 @@ import localizedFormat from 'dayjs/plugin/localizedFormat';
 import dayjs from 'dayjs';
 import 'dayjs/locale/de';
 import type {Base, Role, UserPreferences, UserResponse as User} from '~/types/chat';
+import type {AuthResponse} from '~/types/generated/AuthResponse';
 import {useThemeStore} from './theme';
 import type {RoleResponse} from '~/types/generated/RoleResponse';
 
@@ -10,6 +11,7 @@ dayjs.extend(localizedFormat);
 
 // Module-level signal for the retry loop — set by retryBoot(), read by _pollUntilHealthy()
 let _retryNow = false;
+const inflightI18n = new Map<string, Promise<void>>();
 
 type BootState = 'idle' | 'booting' | 'server-starting' | 'online';
 
@@ -30,6 +32,8 @@ export const useMainStore = defineStore('main', {
 	state: (): {
 		breadcrumbs: BreadcrumbType[];
 		base: Base | null;
+		i18n: Record<string, Record<string, any>>;
+		i18nVersions: Record<string, string>;
 		bootState: BootState;
 		retryCount: number;
 		lastBootError: string | null;
@@ -41,6 +45,8 @@ export const useMainStore = defineStore('main', {
 		return {
 			breadcrumbs: [],
 			base: null,
+			i18n: {},
+			i18nVersions: {},
 			bootState: 'idle',
 			retryCount: 0,
 			lastBootError: null,
@@ -85,7 +91,7 @@ export const useMainStore = defineStore('main', {
 		},
 		getTranslation(name: string, args: {[key: string]: any} = {}, language?: string): string {
 			const lang = language ?? this.base?.language ?? 'en';
-			let currentTranslation: any = this.base?.i18n?.[lang];
+			let currentTranslation: any = this.i18n[lang];
 
 			for (const translationKey of name.split('.')) {
 				const field = currentTranslation?.[translationKey];
@@ -101,6 +107,44 @@ export const useMainStore = defineStore('main', {
 				}
 			}
 			return name;
+		},
+		async ensureI18n(language?: string) {
+			const lang = language === 'de' ? 'de' : 'en';
+			const expectedVersion = this.base?.i18n_version ?? '';
+			if (this.i18n[lang] && (!expectedVersion || this.i18nVersions[lang] === expectedVersion)) {
+				return;
+			}
+			const requestKey = `${lang}:${expectedVersion}`;
+			const existing = inflightI18n.get(requestKey);
+			if (existing) return existing;
+
+			const task = (async () => {
+				try {
+					const {$customFetch} = useNuxtApp();
+					let responseVersion: string | null = null;
+					const url = expectedVersion ? `/api/v1/i18n/${lang}?v=${encodeURIComponent(expectedVersion)}` : `/api/v1/i18n/${lang}`;
+					const bundle = await $customFetch<Record<string, any>>(url, {
+						onResponse({response}) {
+							responseVersion = response?.headers?.get?.('x-i18n-version') ?? null;
+						},
+					});
+					if (bundle) {
+						this.i18n[lang] = bundle;
+						const verifiedVersion = responseVersion || expectedVersion || '';
+						if (verifiedVersion) {
+							this.i18nVersions[lang] = verifiedVersion;
+						} else {
+							delete this.i18nVersions[lang];
+						}
+					}
+				} catch (e: any) {
+					console.error(`Failed to fetch i18n bundle (${lang}):`, e?.toString?.() ?? e);
+				} finally {
+					inflightI18n.delete(requestKey);
+				}
+			})();
+			inflightI18n.set(requestKey, task);
+			return task;
 		},
 		updateBreadcrumbs(breadcrumbs: BreadcrumbType[]) {
 			this.breadcrumbs = breadcrumbs;
@@ -203,39 +247,46 @@ export const useMainStore = defineStore('main', {
 		async setup(email: string, username: string, password: string) {
 			const {$customFetch} = useNuxtApp();
 			const chatStore = useChatStore();
-			const response = await $customFetch<{user: User}>('/api/v1/auth/setup', {
+			const response = await $customFetch<AuthResponse>('/api/v1/auth/setup', {
 				method: 'POST',
 				body: {email, username, password},
 			});
 			if (response) {
 				this.setUser(response.user);
-				await this.getBaseData();
-				await chatStore.init();
+				if (this.base && response.chat_provider_selector) {
+					this.base.chat_provider_selector = response.chat_provider_selector;
+				}
+				await Promise.all([this.getBaseData(), chatStore.init()]);
 			}
 			return response;
 		},
 		async register(email: string, username: string, password: string) {
 			const {$customFetch} = useNuxtApp();
-			const response = await $customFetch<{user: User}>('/api/v1/auth/register', {
+			const response = await $customFetch<AuthResponse>('/api/v1/auth/register', {
 				method: 'POST',
 				body: {email, username, password},
 			});
 			if (response) {
 				this.setUser(response.user);
-				await this.refreshChatProviderSelector();
+				if (this.base && response.chat_provider_selector) {
+					this.base.chat_provider_selector = response.chat_provider_selector;
+				}
 			}
 			return response;
 		},
 		async login(email: string, password: string) {
 			const {$customFetch} = useNuxtApp();
 			const chatStore = useChatStore();
-			const response = await $customFetch<{user: User}>('/api/v1/auth/login', {
+			const response = await $customFetch<AuthResponse>('/api/v1/auth/login', {
 				method: 'POST',
 				body: {email, password},
 			});
 			if (response) {
 				this.setUser(response.user);
-				await Promise.all([chatStore.init(), this.refreshChatProviderSelector()]);
+				if (this.base && response.chat_provider_selector) {
+					this.base.chat_provider_selector = response.chat_provider_selector;
+				}
+				await chatStore.init();
 			}
 			return response;
 		},
@@ -264,7 +315,10 @@ export const useMainStore = defineStore('main', {
 			useNoticeStore().reset();
 		},
 		applyLanguage() {
-			if (this.base) this.base.language = this.preferences?.language ?? this.base.default_language;
+			if (this.base) {
+				this.base.language = this.preferences?.language ?? this.base.default_language;
+				void this.ensureI18n(this.base.language);
+			}
 		},
 		async copyToClipboard(text: string) {
 			try {

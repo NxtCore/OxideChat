@@ -88,6 +88,17 @@
 							</div>
 						</div>
 					</div>
+					<div v-if="budgetStore.userOverviewPage > 1 || budgetStore.userOverviewHasMore" class="flex items-center justify-between pt-2 text-sm text-muted-foreground">
+						<span>{{ budgetStore.userOverviewPage }}</span>
+						<div class="flex items-center gap-2">
+							<ShadButton variant="outline" size="sm" :disabled="budgetStore.userOverviewPage <= 1" @click="goToUserOverviewPage(budgetStore.userOverviewPage - 1)">
+								{{ store.getTranslation('common.previous') }}
+							</ShadButton>
+							<ShadButton variant="outline" size="sm" :disabled="!budgetStore.userOverviewHasMore" @click="goToUserOverviewPage(budgetStore.userOverviewPage + 1)">
+								{{ store.getTranslation('common.next') }}
+							</ShadButton>
+						</div>
+					</div>
 				</div>
 			</ShadTabsContent>
 
@@ -436,10 +447,24 @@ const settingsForm = useSettingsForm({
 });
 settingsForm.register(assignmentsPart);
 
-const filteredUserOverview = computed(() => {
-	const q = userOverviewSearch.value.trim().toLowerCase();
-	return q ? budgetStore.userOverview.filter(row => `${row.user_label} ${row.teams.map(team => team.name).join(' ')}`.toLowerCase().includes(q)) : budgetStore.userOverview;
+const filteredUserOverview = computed(() => budgetStore.userOverview);
+
+let userSearchTimer: ReturnType<typeof setTimeout> | null = null;
+watch(userOverviewSearch, value => {
+	if (userSearchTimer) clearTimeout(userSearchTimer);
+	userSearchTimer = setTimeout(() => {
+		budgetStore.fetchUserOverview({page: 1, search: value}).catch(console.error);
+	}, 250);
 });
+
+onScopeDispose(() => {
+	if (userSearchTimer) clearTimeout(userSearchTimer);
+});
+
+async function goToUserOverviewPage(page: number) {
+	if (page < 1) return;
+	await budgetStore.fetchUserOverview({page, search: userOverviewSearch.value});
+}
 
 const filteredTeamOverview = computed(() => {
 	const q = teamOverviewSearch.value.trim().toLowerCase();
@@ -583,9 +608,10 @@ function assignmentsPath(budgetId: string) {
 	return `/api/v1/admin/budgets/${budgetId}/assignments`;
 }
 
-async function loadOperationalData() {
+async function loadOperationalData(opts: {resetPage?: boolean} = {}) {
+	const page = opts.resetPage ? 1 : budgetStore.userOverviewPage;
 	await Promise.all([
-		budgetStore.fetchUserOverview(),
+		budgetStore.fetchUserOverview({page, search: userOverviewSearch.value}),
 		budgetStore.fetchTeamOverview(),
 		budgetStore.fetchResetHistory(),
 	]);
@@ -594,7 +620,7 @@ async function loadOperationalData() {
 onMounted(async () => {
 	loading.value = true;
 	try {
-		await Promise.all([budgetStore.fetchBudgets(), loadOperationalData()]);
+		await Promise.all([budgetStore.fetchBudgets(), loadOperationalData({resetPage: true})]);
 		const wanted = budgetStore.budgets.find(budget => budget.id === route.query.budget);
 		if (wanted) activeTab.value = 'budgets';
 		if (wanted ?? budgetStore.budgets[0]) await loadBudget(wanted ?? budgetStore.budgets[0]);

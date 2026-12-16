@@ -1151,24 +1151,24 @@ mod spend_rollup_and_cache {
 
 	#[test]
 	fn gateway_cache_single_flight_and_touch_claim_prevent_stampede() {
-		let cache = GatewayCache::with_ttl(std::time::Duration::from_millis(200));
+		let cache = GatewayCache::with_ttl_isolated(std::time::Duration::from_millis(200));
 		let key_id = Uuid::new_v4();
 		assert!(cache.claim_key_touch(key_id));
 		assert!(!cache.claim_key_touch(key_id));
 
 		let subj = BudgetSubject::user(Uuid::new_v4());
-		let epoch = crate::types::gateway::cache::budgets_epoch();
-		cache.set_budgets_empty(subj, epoch);
-		assert!(cache.get_budgets(subj).is_some());
+		let now = std::time::Instant::now();
+		cache.set_budgets_empty_at(subj, 1, now);
+		assert!(cache.get_budgets_at(subj, now).is_some());
 
-		std::thread::sleep(std::time::Duration::from_millis(120));
-		let first = cache.get_budgets(subj);
-		let second = cache.get_budgets(subj);
+		let soft_expired = now + std::time::Duration::from_millis(120);
+		let first = cache.get_budgets_at(subj, soft_expired);
+		let second = cache.get_budgets_at(subj, soft_expired);
 		assert!(first.is_none());
 		assert!(second.is_some());
 
-		std::thread::sleep(std::time::Duration::from_millis(100));
-		assert!(cache.get_budgets(subj).is_none(), "nothing is served past the TTL");
+		let hard_expired = now + std::time::Duration::from_millis(220);
+		assert!(cache.get_budgets_at(subj, hard_expired).is_none(), "nothing is served past the TTL");
 	}
 
 	async fn insert_usage_in(tx: &mut sqlx::PgConnection, fixture: &Fixture, team_id: Uuid, cost: i64) -> TestResult<StoredUsage> {
@@ -1190,7 +1190,7 @@ mod spend_rollup_and_cache {
 	fn cached_request(cost: i64) -> CachedAdmitRequest {
 		CachedAdmitRequest {
 			estimated_cost: Decimal::from(cost),
-			budget_epoch: crate::types::gateway::cache::budgets_epoch(),
+			budget_epoch: 1,
 			spend_ttl: std::time::Duration::from_secs(60),
 			within: None,
 		}
@@ -1200,7 +1200,7 @@ mod spend_rollup_and_cache {
 		SeedAdmitRequest {
 			estimated_cost: Decimal::from(cost),
 			epoch,
-			budget_epoch: crate::types::gateway::cache::budgets_epoch(),
+			budget_epoch: 1,
 			within: None,
 			snapshot,
 		}
@@ -1515,5 +1515,47 @@ mod spend_rollup_and_cache {
 		assert!(budgets <= 4_096, "budgets exceeded cap: {budgets}");
 		assert!(touched <= 4_096, "last_touched exceeded cap: {touched}");
 		assert!(creds >= 2_048, "partial shard eviction should preserve at least half the cache, not wipe it: {creds}");
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn batched_user_overview_matches_evaluate_and_paginates(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+		use super::support::{assign, create_budget, fixture, spend};
+		let f1 = fixture(&pool, 1_000_000.0).await?;
+		let _user2: Uuid = sqlx::query_scalar("INSERT INTO users (email, username, password_hash) VALUES ('second@example.com', 'second', 'x') RETURNING id")
+			.fetch_one(&pool)
+			.await?;
+		let b_user = create_budget(&pool, "100", "block").await?;
+		let b_team = create_budget(&pool, "50", "warn").await?;
+		assign(&pool, b_user, Some(f1.user_id), None, None).await?;
+		assign(&pool, b_team, None, Some(f1.team_id), None).await?;
+		spend(&pool, &f1, Some(f1.key_id), 25).await?;
+
+		let page1 = Budget::user_overview(&pool, &PageQuery { page: Some(1), size: Some(1) }, None).await?;
+		assert_eq!(page1.items.len(), 1);
+		assert!(page1.has_more);
+
+		let all = Budget::user_overview(&pool, &PageQuery { page: Some(1), size: Some(50) }, None).await?;
+		let row1 = all.items.iter().find(|r| r.user_id == f1.user_id).ok_or("missing f1")?;
+		let direct = Budget::evaluate(&pool, BudgetSubject::user(f1.user_id)).await?;
+		assert_eq!(row1.budgets.len(), direct.len());
+		let direct_spent: Decimal = direct.iter().map(|b| b.spent).sum();
+		assert_eq!(row1.spent, direct_spent);
+		assert_eq!(row1.spent, Decimal::from(50));
+
+		// Searching by team name matches team members before pagination.
+		sqlx::query("UPDATE teams SET name = 'Platform Alpha' WHERE id = $1").bind(f1.team_id).execute(&pool).await?;
+		let by_team = Budget::user_overview(&pool, &PageQuery { page: Some(1), size: Some(1) }, Some("Platform Alpha")).await?;
+		assert_eq!(by_team.items.len(), 1);
+		assert_eq!(by_team.items[0].user_id, f1.user_id);
+		assert!(!by_team.has_more);
+
+		let key_budget = create_budget(&pool, "20", "block").await?;
+		assign(&pool, key_budget, None, None, Some(f1.key_id)).await?;
+		let key_evals = Budget::evaluate_active_key_budgets(&pool, 100).await?;
+		let key_eval = key_evals.iter().find(|k| k.key_id == f1.key_id).ok_or("missing key eval")?;
+		let direct_key = Budget::evaluate(&pool, BudgetSubject::key(f1.key_id)).await?;
+		assert_eq!(key_eval.budgets.len(), direct_key.len());
+		assert_eq!(key_eval.budgets[0].spent, direct_key[0].spent);
+		Ok(())
 	}
 }

@@ -113,7 +113,7 @@ function openEditor(row: Translation) {
 function updateLoadedText(row: Translation) {
 	const parts = row.key_path.split('.');
 	const last = parts.pop();
-	let current = store.base?.i18n?.[row.language];
+	let current = store.i18n[row.language];
 	for (const part of parts) current = current?.[part];
 	if (current && last) current[last] = row.value;
 }

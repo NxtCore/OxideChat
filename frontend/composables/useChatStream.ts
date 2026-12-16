@@ -55,8 +55,8 @@ export function useChatStream() {
 	const modelStore = useModelStore();
 	const preferencesStore = usePreferencesStore();
 
-	function applyEvent(data: any, chatId: string, userMessageId: string | null, msg: ChatMessage | undefined): Promise<void> | void {
-		const userMsg = userMessageId ? chatStore.messages.find(m => m.id === userMessageId) : undefined;
+	function applyEvent(data: any, chatId: string, userMessageId: string | null, msg: ChatMessage | undefined, cachedUserMsg?: ChatMessage, streamingMessageId?: string): Promise<void> | void {
+		const userMsg = cachedUserMsg ?? (userMessageId ? chatStore.messages.find(m => m.id === userMessageId) : undefined);
 
 		switch (data.type) {
 			case 'user_message_saved':
@@ -132,7 +132,8 @@ export function useChatStream() {
 				if (msg) Object.assign(msg.cost_details, data.cost_details);
 				break;
 			case 'done': {
-				if (msg) Object.assign(msg, data.message);
+				const liveMsg = streamingMessageId ? chatStore.messages.find(m => m.id === streamingMessageId) : msg;
+				if (liveMsg) Object.assign(liveMsg, data.message);
 				else if (chatStore.activeChat?.id === chatId) chatStore.fetchChat(chatId, {silent: true});
 				chatStore.streamingChatId = null;
 				const chat = chatStore.chats.find(c => c.id === chatId);
@@ -219,17 +220,19 @@ export function useChatStream() {
 				if (chatStore.activeChat?.id === data.agent_id) chatStore.fetchChat(data.agent_id, {silent: true});
 				break;
 			}
-			case 'error':
+			case 'error': {
+				const liveMsg = streamingMessageId ? chatStore.messages.find(m => m.id === streamingMessageId) : msg;
 				if (data.code === 'guard_blocked') {
-					if (msg) msg.guard_blocked = data.message;
+					if (liveMsg) liveMsg.guard_blocked = data.message;
 					chatStore.streamingChatId = null;
 					break;
 				}
 				useMainStore().toast(data.message, {type: 'error'});
 				console.error('Stream error:', data.code, data.message);
-				if (msg) msg.content = `Error: ${data.message}`;
+				if (liveMsg) liveMsg.content = `Error: ${data.message}`;
 				chatStore.streamingChatId = null;
 				break;
+			}
 		}
 	}
 
@@ -333,10 +336,15 @@ export function useChatStream() {
 		chatStore.waitingForAgents = false;
 
 		const userMessageId = skipUserMessage ? null : `user-${Date.now()}`;
-		if (userMessageId) chatStore.messages.push(newMessage(modelStore, userMessageId, 'user', content));
+		let userMsgRef: ChatMessage | undefined;
+		if (userMessageId) {
+			chatStore.messages.push(newMessage(modelStore, userMessageId, 'user', content));
+			userMsgRef = chatStore.messages[chatStore.messages.length - 1];
+		}
 
 		const streamingMessageId = `streaming-${Date.now()}`;
 		chatStore.messages.push(newMessage(modelStore, streamingMessageId, 'assistant', ''));
+		const streamingMsgRef = chatStore.messages[chatStore.messages.length - 1];
 
 		try {
 			const baseUrl = useRuntimeConfig().public.apiBase || '';
@@ -391,7 +399,8 @@ export function useChatStream() {
 					if (!jsonStr) continue;
 
 					try {
-						await applyEvent(JSON.parse(jsonStr), chatId, userMessageId, chatStore.messages.find(m => m.id === streamingMessageId));
+						const maybePromise = applyEvent(JSON.parse(jsonStr), chatId, userMessageId, streamingMsgRef, userMsgRef, streamingMessageId);
+						if (maybePromise) await maybePromise;
 					} catch (e) {
 						console.error('Failed to parse SSE event:', e);
 					}

@@ -1421,4 +1421,68 @@ mod usage_rows {
 		assert_eq!((count, total, linked), (3, Decimal::new(6, 0), 0));
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn telemetry_time_range_indexes_exist(pool: PgPool) -> TestResult {
+		let indexes: Vec<String> = sqlx::query_scalar(
+			"SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY($1) ORDER BY indexname",
+		)
+		.bind(vec![
+			"idx_gateway_request_logs_created_at",
+			"idx_gateway_request_logs_team_created",
+			"idx_usage_events_created_at",
+		])
+		.fetch_all(&pool)
+		.await?;
+		assert_eq!(
+			indexes,
+			vec![
+				"idx_gateway_request_logs_created_at",
+				"idx_gateway_request_logs_team_created",
+				"idx_usage_events_created_at",
+			]
+		);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn batched_prune_respects_custom_default_and_null_user_retention(pool: PgPool) -> TestResult {
+		let short_user = create_user(&pool).await?;
+		let default_user = create_user(&pool).await?;
+		sqlx::query("INSERT INTO request_log_retention (user_id, retention_days) VALUES ($1, 7)")
+			.bind(short_user)
+			.execute(&pool)
+			.await?;
+
+		let insert_log = |user_id: Option<Uuid>, model: &'static str, days_ago: i32| {
+			let pool = pool.clone();
+			async move {
+				let id: Uuid = sqlx::query_scalar(
+					"INSERT INTO gateway_request_logs (user_id, request_type, public_model_id, status, created_at)
+					 VALUES ($1, 'chat', $2, 'success', NOW() - ($3 * INTERVAL '1 day')) RETURNING id",
+				)
+				.bind(user_id)
+				.bind(model)
+				.bind(days_ago)
+				.fetch_one(&pool)
+				.await?;
+				Ok::<_, sqlx::Error>(id)
+			}
+		};
+
+		for model in ["short-old-0", "short-old-1", "short-old-2", "short-old-3", "short-old-4"] {
+			insert_log(Some(short_user), model, 10).await?;
+		}
+		insert_log(Some(short_user), "short-fresh", 2).await?;
+		insert_log(Some(default_user), "default-kept", 10).await?;
+		insert_log(None, "service-old", 40).await?;
+
+		let deleted = crate::types::RequestLog::prune_batched(&pool, 2).await?;
+		assert_eq!(deleted, 6, "expected 5 short-user expired rows + 1 NULL-user expired row");
+		let remaining: Vec<String> = sqlx::query_scalar("SELECT public_model_id FROM gateway_request_logs ORDER BY public_model_id")
+			.fetch_all(&pool)
+			.await?;
+		assert_eq!(remaining, vec!["default-kept", "short-fresh"]);
+		Ok(())
+	}
 }

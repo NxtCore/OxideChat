@@ -32,7 +32,7 @@
 </template>
 
 <script setup lang="ts">
-import {useIntervalFn, useNow} from '@vueuse/core';
+import {useIntervalFn} from '@vueuse/core';
 import {ExternalLink, Info, OctagonAlert, TriangleAlert, X} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useModelStore} from '~/stores/modelStore';
@@ -55,14 +55,47 @@ const store = useMainStore();
 const modelStore = useModelStore();
 const noticeStore = useNoticeStore();
 const expanded = ref(false);
-const now = useNow({interval: 1000});
+const expiryTick = ref(0);
+const MAX_TIMEOUT_MS = 2_147_483_647;
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearExpiryTimer() {
+	if (expiryTimer !== null) {
+		clearTimeout(expiryTimer);
+		expiryTimer = null;
+	}
+}
+
+function scheduleNextExpiry() {
+	clearExpiryTimer();
+	if (!import.meta.client) return;
+	const nowMs = Date.now();
+	let earliest = Infinity;
+	for (const notice of noticeStore.notices) {
+		if (!notice.ends_at) continue;
+		const endMs = Date.parse(notice.ends_at);
+		if (!Number.isFinite(endMs) || endMs <= nowMs) continue;
+		if (endMs < earliest) earliest = endMs;
+	}
+	if (!Number.isFinite(earliest)) return;
+	const delay = Math.min(Math.max(1, earliest - nowMs), MAX_TIMEOUT_MS);
+	expiryTimer = setTimeout(() => {
+		expiryTimer = null;
+		expiryTick.value += 1;
+	}, delay);
+}
+
+watch([() => noticeStore.notices, expiryTick], scheduleNextExpiry, {immediate: true});
+onScopeDispose(clearExpiryTimer);
 
 const visible = computed<ComposerNotice[]>(() => {
+	void expiryTick.value;
+	const nowMs = Date.now();
 	const model = modelStore.selectedModel;
 	const blind = isArena(model?.preset);
 	const server = noticeStore.notices.filter(notice => {
 		if (notice.dismissible && noticeStore.isDismissed(notice)) return false;
-		if (notice.ends_at && Date.parse(notice.ends_at) <= now.value.getTime()) return false;
+		if (notice.ends_at && Date.parse(notice.ends_at) <= nowMs) return false;
 		if (notice.provider_id) return !blind && notice.provider_id === model?.provider.id;
 		if (!notice.model_ids?.length && !notice.provider_ids?.length && !notice.preset_ids?.length) return true;
 		if (model?.preset && notice.preset_ids?.includes(model.preset.id)) return true;
