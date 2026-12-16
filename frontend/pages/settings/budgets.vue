@@ -89,13 +89,13 @@
 						</div>
 					</div>
 					<div v-if="budgetStore.userOverviewPage > 1 || budgetStore.userOverviewHasMore" class="flex items-center justify-between pt-2 text-sm text-muted-foreground">
-						<span>Page {{ budgetStore.userOverviewPage }}</span>
+						<span>{{ budgetStore.userOverviewPage }}</span>
 						<div class="flex items-center gap-2">
 							<ShadButton variant="outline" size="sm" :disabled="budgetStore.userOverviewPage <= 1" @click="goToUserOverviewPage(budgetStore.userOverviewPage - 1)">
-								Previous
+								{{ store.getTranslation('common.previous') }}
 							</ShadButton>
 							<ShadButton variant="outline" size="sm" :disabled="!budgetStore.userOverviewHasMore" @click="goToUserOverviewPage(budgetStore.userOverviewPage + 1)">
-								Next
+								{{ store.getTranslation('common.next') }}
 							</ShadButton>
 						</div>
 					</div>
