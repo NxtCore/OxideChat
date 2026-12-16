@@ -29,7 +29,7 @@ PROFILE=production RPS=1000 DURATION=30 WARMUP=5 bench/gateway-bench.sh
 
 Every setting in the table can be changed: `DELAY_MS`, `TOKENS`, `TOKEN_MS`, `SIZES_KB`, `CLIENTS`, `FRESH_SHARE`, `TEAMS`, `USERS`, `KEYS` and `PREFILL_ROWS`. `PG_STATS=1` adds the ten most expensive statements of the run from `pg_stat_statements` (see below for setting it up).
 
-The production profile needs an Omniference with the options `--tokens`, `--clients`, `--sizes-kb` and `--fresh-share` (branch `claude/loving-heisenberg-ewyf1v` until it is merged; set `OMNIFERENCE_REF`).
+The production profile needs an Omniference with the options `--tokens`, `--clients`, `--sizes-kb` and `--fresh-share` ([Henrik-3/omniference#71](https://github.com/Henrik-3/omniference/pull/71); until it is merged, set `OMNIFERENCE_REF=feat/bench-production-profile`).
 
 ## What the script sets up
 
@@ -84,6 +84,22 @@ What this shows:
 - **What one request costs** (at 250 RPS): OxideChat 1.7 ms of CPU for a JSON reply and 4.7 ms for a streamed reply of 150 events, PostgreSQL 1.6 to 2.3 ms, the deployment's nginx 0.3 ms (JSON) to 1.6 ms (streamed). Estimated from these, not measured: 1,000 streamed RPS of this shape need about 8 cores for OxideChat, PostgreSQL and nginx together, plus TLS.
 - **The shipped `nginx.conf` holds about 3,500 open requests.** At 1,000 RPS of 3.5 s replies its two workers ran out of `worker_connections` (4,096 each, two per proxied request; nginx logged it 365 times), and those requests got 502.
 - **The shipped `nginx.conf` limits each client address to 120 requests a minute** (burst 60) on `/openai/` and `/anthropic/`. The clients here send one request a second each, from addresses of their own. A backend that calls the gateway from one address faster than 2 requests a second gets 429s, and so does every user when OxideChat sits behind another proxy whose address is not in `TRUSTED_PROXIES`.
+
+### Where OxideChat's time goes (profile at 250 RPS)
+
+`perf` sampled OxideChat for 15 s in each OxideChat run, built with symbols (`CARGO_PROFILE_RELEASE_STRIP=false`).
+
+- **Streamed replies:** the Omniference chat skin's event stream takes 37 % of OxideChat's CPU, socket system calls 25 % (one write per event to nginx), and reading the provider over TLS 15 %. Each upstream event is parsed into a `serde_json::Value`, deep-copied for the raw relay, deserialized again into the typed chunk and serialized back for the client. That JSON work and its allocations are most of the skin's share.
+- **JSON replies:** socket system calls take 29 %, the database client (sqlx) about a quarter, the usage writer 8 % and key authentication 6 %. The database work is mostly cache refreshes: with 500 keys at about 0.5 requests a second each, the 5 s gateway caches (`GATEWAY_CACHE_TTL_MS`) reload a key's credential, budgets, budget resets, spend and model about every other request. That came to 6,000 loads of each kind for 17,500 requests.
+
+The same run with `GATEWAY_CACHE_TTL_MS=60000` (one run, 250 RPS):
+
+| Run | PostgreSQL, 5 s cache | PostgreSQL, 60 s cache | OxideChat, 5 s cache | OxideChat, 60 s cache |
+| --- | --- | --- | --- | --- |
+| JSON | 0.58 cores | 0.30 cores | 0.42 cores | 0.34 cores |
+| Stream | 0.41 cores | 0.16 cores | 1.17 cores | 1.19 cores |
+
+The cache loads fell from about 6,000 to 750 of each kind. Changes made through OxideChat clear its caches at once, so the TTL only delays changes made by another OxideChat instance or directly in the database: a revoked key keeps working on other instances, and their spend syncs, for up to the TTL.
 
 ### Budget checks read every team of the key's owner
 
