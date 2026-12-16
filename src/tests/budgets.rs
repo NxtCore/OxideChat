@@ -1151,24 +1151,24 @@ mod spend_rollup_and_cache {
 
 	#[test]
 	fn gateway_cache_single_flight_and_touch_claim_prevent_stampede() {
-		let cache = GatewayCache::with_ttl(std::time::Duration::from_millis(200));
+		let cache = GatewayCache::with_ttl_isolated(std::time::Duration::from_millis(200));
 		let key_id = Uuid::new_v4();
 		assert!(cache.claim_key_touch(key_id));
 		assert!(!cache.claim_key_touch(key_id));
 
 		let subj = BudgetSubject::user(Uuid::new_v4());
-		let epoch = crate::types::gateway::cache::budgets_epoch();
-		cache.set_budgets_empty(subj, epoch);
-		assert!(cache.get_budgets(subj).is_some());
+		let now = std::time::Instant::now();
+		cache.set_budgets_empty_at(subj, 1, now);
+		assert!(cache.get_budgets_at(subj, now).is_some());
 
-		std::thread::sleep(std::time::Duration::from_millis(120));
-		let first = cache.get_budgets(subj);
-		let second = cache.get_budgets(subj);
+		let soft_expired = now + std::time::Duration::from_millis(120);
+		let first = cache.get_budgets_at(subj, soft_expired);
+		let second = cache.get_budgets_at(subj, soft_expired);
 		assert!(first.is_none());
 		assert!(second.is_some());
 
-		std::thread::sleep(std::time::Duration::from_millis(100));
-		assert!(cache.get_budgets(subj).is_none(), "nothing is served past the TTL");
+		let hard_expired = now + std::time::Duration::from_millis(220);
+		assert!(cache.get_budgets_at(subj, hard_expired).is_none(), "nothing is served past the TTL");
 	}
 
 	async fn insert_usage_in(tx: &mut sqlx::PgConnection, fixture: &Fixture, team_id: Uuid, cost: i64) -> TestResult<StoredUsage> {
