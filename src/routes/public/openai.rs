@@ -9,7 +9,7 @@ use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIRerankSkin, SkinErrorHandler, SystemOneSkin};
+use omniference::skins::{OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, SkinErrorHandler, SystemOneSkin};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -141,6 +141,18 @@ pub async fn rerank(
 	let route = GatewayRoute::RERANK;
 	let scope = media_scope(&state, &context, log, route, false);
 	run_json(&state, scope, (route, MediaKind::Rerank), body, OpenAIRerankSkin::handle_rerank).await
+}
+
+/// Runs an authorized OCR request (Mistral shape).
+pub async fn ocr(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::OCR;
+	let scope = media_scope(&state, &context, log, route, false);
+	run_json(&state, scope, (route, MediaKind::Ocr), body, OpenAIOcrSkin::handle_ocr).await
 }
 
 /// Runs an authorized OpenAI-compatible decisions request.
