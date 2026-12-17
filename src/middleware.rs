@@ -8,12 +8,130 @@ use axum::{
 	middleware::Next,
 	response::Response,
 };
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock};
 use tower_cookies::Cookies;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-static TRUST_PROXY: LazyLock<bool> = LazyLock::new(|| std::env::var("TRUST_PROXY").is_ok_and(|value| value == "true"));
+/// An IPv4 or IPv6 CIDR range (or single host IP) used to match trusted reverse proxies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct IpNet {
+	network: IpAddr,
+	prefix_len: u8,
+}
+
+impl IpNet {
+	fn parse(text: &str) -> Option<Self> {
+		let text = text.trim();
+		if text.is_empty() {
+			return None;
+		}
+		if let Some((ip_str, prefix_str)) = text.split_once('/') {
+			let ip: IpAddr = ip_str.trim().parse().ok()?;
+			let prefix_len: u8 = prefix_str.trim().parse().ok()?;
+			let max_prefix = match ip {
+				IpAddr::V4(_) => 32,
+				IpAddr::V6(_) => 128,
+			};
+			if prefix_len > max_prefix {
+				return None;
+			}
+			Some(Self { network: ip, prefix_len })
+		} else {
+			let ip: IpAddr = text.parse().ok()?;
+			let prefix_len = match ip {
+				IpAddr::V4(_) => 32,
+				IpAddr::V6(_) => 128,
+			};
+			Some(Self { network: ip, prefix_len })
+		}
+	}
+
+	fn contains(&self, ip: IpAddr) -> bool {
+		match (self.network, ip) {
+			(IpAddr::V4(net), IpAddr::V4(candidate)) => {
+				if self.prefix_len == 0 {
+					return true;
+				}
+				let mask = u32::MAX << (32 - u32::from(self.prefix_len));
+				(u32::from(net) & mask) == (u32::from(candidate) & mask)
+			}
+			(IpAddr::V6(net), IpAddr::V6(candidate)) => {
+				if self.prefix_len == 0 {
+					return true;
+				}
+				let mask = u128::MAX << (128 - u32::from(self.prefix_len));
+				(u128::from(net) & mask) == (u128::from(candidate) & mask)
+			}
+			(IpAddr::V4(_), IpAddr::V6(candidate)) => candidate.to_ipv4_mapped().is_some_and(|v4| self.contains(IpAddr::V4(v4))),
+			(IpAddr::V6(_), IpAddr::V4(candidate)) => self.contains(IpAddr::V6(candidate.to_ipv6_mapped())),
+		}
+	}
+}
+
+/// Trusted reverse proxy policy parsed once from `TRUST_PROXY` and `TRUSTED_PROXIES`.
+#[derive(Debug, Clone)]
+pub(crate) struct ProxyTrust {
+	trust_loopback: bool,
+	cidrs: Vec<IpNet>,
+}
+
+impl ProxyTrust {
+	pub(crate) fn from_config(trust_proxy: bool, trusted_proxies: &str) -> Self {
+		let cidrs = trusted_proxies.split(',').filter_map(IpNet::parse).collect();
+		Self {
+			trust_loopback: trust_proxy,
+			cidrs,
+		}
+	}
+
+	fn is_trusted(&self, ip: IpAddr) -> bool {
+		let is_loopback = match ip {
+			IpAddr::V4(v4) => v4.is_loopback(),
+			IpAddr::V6(v6) => v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+		};
+		(self.trust_loopback && is_loopback) || self.cidrs.iter().any(|cidr| cidr.contains(ip))
+	}
+
+	/// Resolves the client IP from `peer` and `X-Forwarded-For` right-to-left.
+	///
+	/// Only inspects `X-Forwarded-For` when `peer` is a trusted proxy. Strips trusted proxy hops
+	/// from right to left and returns the first untrusted valid IP address, falling back to `peer`
+	/// when the header is missing, malformed, or contains only trusted proxy addresses.
+	#[must_use]
+	pub(crate) fn resolve_client_ip(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+		if !self.is_trusted(peer) {
+			return peer;
+		}
+		let mut saw_header = false;
+		for value in headers.get_all("x-forwarded-for").iter().rev() {
+			let Ok(header_str) = value.to_str() else {
+				return peer;
+			};
+			saw_header = true;
+			for token in header_str.rsplit(',') {
+				let trimmed = token.trim();
+				if trimmed.is_empty() {
+					return peer;
+				}
+				let Ok(ip) = trimmed.parse::<IpAddr>() else {
+					return peer;
+				};
+				if !self.is_trusted(ip) {
+					return ip;
+				}
+			}
+		}
+		let _ = saw_header;
+		peer
+	}
+}
+
+static PROXY_TRUST: LazyLock<ProxyTrust> = LazyLock::new(|| {
+	let trust_proxy = std::env::var("TRUST_PROXY").is_ok_and(|value| value == "true");
+	let trusted_proxies = std::env::var("TRUSTED_PROXIES").unwrap_or_default();
+	ProxyTrust::from_config(trust_proxy, &trusted_proxies)
+});
 
 /// Loads the session user once, makes it available to downstream handlers and runs them in the user's language.
 pub async fn load_current_user(
@@ -33,26 +151,21 @@ pub async fn load_current_user(
 	}
 }
 
-/// Returns the first `X-Forwarded-For` value when `TRUST_PROXY=true`.
+/// Resolves the client IP for a known TCP peer address, honoring `X-Forwarded-For` right-to-left
+/// only when the peer is a trusted proxy (`TRUSTED_PROXIES` or loopback with `TRUST_PROXY=true`).
 #[must_use]
-pub fn forwarded_ip(headers: &HeaderMap) -> Option<&str> {
-	if !*TRUST_PROXY {
-		return None;
-	}
-	let forwarded = headers.get("x-forwarded-for")?.to_str().ok()?;
-	forwarded.split(',').next().map(str::trim).filter(|first| !first.is_empty())
+pub fn client_ip_for_peer(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+	PROXY_TRUST.resolve_client_ip(peer, headers)
 }
 
-/// Returns the client IP, honoring `X-Forwarded-For` only when `TRUST_PROXY=true`.
+/// Returns the client IP, honoring `X-Forwarded-For` right-to-left only when the direct peer
+/// is a trusted proxy (`TRUSTED_PROXIES` or loopback with `TRUST_PROXY=true`).
 #[must_use]
 pub fn client_ip(request: &Request) -> String {
-	if let Some(first) = forwarded_ip(request.headers()) {
-		return first.to_string();
-	}
 	request
 		.extensions()
 		.get::<ConnectInfo<SocketAddr>>()
-		.map(|connect_info| connect_info.0.ip().to_string())
+		.map(|connect_info| client_ip_for_peer(connect_info.0.ip(), request.headers()).to_string())
 		.unwrap_or_else(|| "unknown".to_string())
 }
 

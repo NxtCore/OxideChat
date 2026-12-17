@@ -120,12 +120,12 @@ pub async fn validate_and_resolve_remote_mcp_url(url: &str, policy: McpUrlPolicy
 		return Err(ToolError::McpError("MCP URL host did not resolve".to_string()));
 	}
 
-	if policy == McpUrlPolicy::TrustedAdmin {
-		return Ok(addrs);
-	}
-
 	for addr in &addrs {
-		if !is_public_ip(addr.ip()) {
+		let allowed = match policy {
+			McpUrlPolicy::TrustedAdmin => crate::utils::outbound::is_allowed_ip(addr.ip(), true),
+			McpUrlPolicy::PublicOnly => is_public_ip(addr.ip()),
+		};
+		if !allowed {
 			return Err(ToolError::McpError("MCP URL resolves to a restricted network address".to_string()));
 		}
 	}

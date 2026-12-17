@@ -250,6 +250,23 @@ pub(crate) fn mask_schema_secrets(value: &Value, schema: &Value) -> Result<Value
 	transform_schema_secrets(value, schema, None, SecretTransform::Mask)
 }
 
+/// Whether `value` contains any non-empty string at a field marked `secret: true` in `schema`.
+#[must_use]
+pub(crate) fn has_schema_secrets(value: &Value, schema: &Value) -> bool {
+	if schema.get("secret").and_then(Value::as_bool) == Some(true) {
+		return value.as_str().is_some_and(|secret| !secret.is_empty());
+	}
+	if let (Some(values), Some(properties)) = (value.as_object(), schema.get("properties").and_then(Value::as_object)) {
+		return properties
+			.iter()
+			.any(|(key, property_schema)| values.get(key).is_some_and(|property_value| has_schema_secrets(property_value, property_schema)));
+	}
+	if let (Some(values), Some(item_schema)) = (value.as_array(), schema.get("items")) {
+		return values.iter().any(|item| has_schema_secrets(item, item_schema));
+	}
+	false
+}
+
 #[derive(Clone, Copy)]
 enum SecretTransform {
 	Encrypt,

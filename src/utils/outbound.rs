@@ -119,14 +119,8 @@ pub fn is_allowed_ip(ip: IpAddr, allow_private: bool) -> bool {
 	}
 }
 
-/// Builds a client that can only reach the checked addresses of `url`.
-///
-/// # Errors
-///
-/// Returns an error when the URL is not allowed, cannot be resolved or resolves to a blocked address.
-pub async fn guarded_client(url: &str) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+async fn resolve_and_validate_url(url: &str, allow_private: bool) -> Result<(reqwest::Url, String, Vec<SocketAddr>), OutboundError> {
 	let url = reqwest::Url::parse(url).map_err(|_| OutboundError::InvalidUrl)?;
-	let allow_private = private_hosts_allowed();
 	if url.scheme() != "https" && !(allow_private && url.scheme() == "http") {
 		return Err(OutboundError::InvalidUrl);
 	}
@@ -140,11 +134,72 @@ pub async fn guarded_client(url: &str) -> Result<(reqwest::Client, reqwest::Url)
 	if addresses.is_empty() || addresses.iter().any(|address| !is_allowed_ip(address.ip(), allow_private)) {
 		return Err(OutboundError::Blocked);
 	}
+	Ok((url, host, addresses))
+}
+
+/// Validates an outbound URL against scheme, DNS resolution, and IP allowlist rules.
+///
+/// Link-local and metadata addresses are always refused. Private and loopback addresses
+/// and plain `http` are only allowed when `OIDC_ALLOW_PRIVATE_HOSTS=true`.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, cannot be resolved, or resolves to a blocked address.
+pub async fn validate_outbound_url(url: &str) -> Result<reqwest::Url, OutboundError> {
+	validate_outbound_url_with_policy(url, private_hosts_allowed()).await
+}
+
+pub(crate) async fn validate_outbound_url_with_policy(url: &str, allow_private: bool) -> Result<reqwest::Url, OutboundError> {
+	let (url, _, _) = resolve_and_validate_url(url, allow_private).await?;
+	Ok(url)
+}
+
+/// Builds a client that can only reach the checked addresses of `url`.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, cannot be resolved or resolves to a blocked address.
+pub async fn guarded_client(url: &str) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+	guarded_client_with_timeout(url, REQUEST_TIMEOUT).await
+}
+
+/// Builds a client with a custom request timeout that can only reach the checked addresses of `url`.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, cannot be resolved or resolves to a blocked address.
+pub async fn guarded_client_with_timeout(url: &str, timeout: Duration) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+	guarded_client_with_options(url, timeout, private_hosts_allowed()).await
+}
+
+pub(crate) async fn guarded_client_with_options(url: &str, timeout: Duration, allow_private: bool) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+	let (url, host, addresses) = resolve_and_validate_url(url, allow_private).await?;
 	let client = reqwest::Client::builder()
 		.redirect(reqwest::redirect::Policy::none())
-		.timeout(REQUEST_TIMEOUT)
+		.timeout(timeout)
 		.user_agent("OxideChat")
 		.resolve_to_addrs(&host, &addresses)
 		.build()?;
 	Ok((client, url))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{OutboundError, validate_outbound_url_with_policy};
+
+	#[tokio::test]
+	async fn validate_outbound_url_enforces_private_and_link_local_policy() {
+		// Default (allow_private = false): rejects loopback, private, link-local, and plain http.
+		assert!(matches!(validate_outbound_url_with_policy("http://127.0.0.1:8080/v1", false).await, Err(OutboundError::InvalidUrl)));
+		assert!(matches!(validate_outbound_url_with_policy("https://127.0.0.1:8080/v1", false).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://10.0.0.5/v1", false).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://169.254.169.254/latest", false).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://[fe80::1]/v1", false).await, Err(OutboundError::Blocked)));
+
+		// allow_private = true: allows loopback and private http/https, but still blocks link-local/metadata.
+		assert!(validate_outbound_url_with_policy("http://127.0.0.1:8080/v1", true).await.is_ok());
+		assert!(validate_outbound_url_with_policy("http://10.0.0.5/v1", true).await.is_ok());
+		assert!(matches!(validate_outbound_url_with_policy("http://169.254.169.254/latest", true).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://[fe80::1]/v1", true).await, Err(OutboundError::Blocked)));
+	}
 }

@@ -92,7 +92,7 @@ mod tests {
 	async fn json_body_placeholder_is_substituted_as_typed_escaped_value() {
 		let server = spawn_server(ok_response()).await;
 		let config = http_config(&format!("{}/hook", server.base_url), Some(r#"{"q": "{{input.q}}"}"#), &[]);
-		let executor = HttpExecutor::new("t".to_string(), config).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), config).unwrap().with_allow_private(true);
 
 		let result = executor.execute(json!({ "q": "x\", \"evil\": true" }), &ctx()).await.unwrap();
 		assert_eq!(result, json!({ "ok": true }));
@@ -111,7 +111,7 @@ mod tests {
 			Some(r#"{"n": "{{input.n}}", "s": "pre {{input.s}} post"}"#),
 			&[],
 		);
-		let executor = HttpExecutor::new("t".to_string(), config).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), config).unwrap().with_allow_private(true);
 
 		executor.execute(json!({ "n": 42, "s": "va\"l" }), &ctx()).await.unwrap();
 
@@ -125,7 +125,7 @@ mod tests {
 	async fn non_json_body_template_uses_raw_substitution() {
 		let server = spawn_server(ok_response()).await;
 		let config = http_config(&format!("{}/hook", server.base_url), Some("q={{input.q}}"), &[]);
-		let executor = HttpExecutor::new("t".to_string(), config).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), config).unwrap().with_allow_private(true);
 
 		executor.execute(json!({ "q": "x\", \"evil\": true" }), &ctx()).await.unwrap();
 
@@ -154,7 +154,7 @@ mod tests {
 	async fn same_host_path_and_query_substitution_is_allowed() {
 		let server = spawn_server(ok_response()).await;
 		let url = format!("{}/{{{{input.path}}}}?q={{{{input.q}}}}", server.base_url);
-		let executor = HttpExecutor::new("t".to_string(), http_config(&url, None, &[])).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), http_config(&url, None, &[])).unwrap().with_allow_private(true);
 
 		let result = executor.execute(json!({ "path": "hook", "q": "a b" }), &ctx()).await.unwrap();
 		assert_eq!(result, json!({ "ok": true }));
@@ -167,7 +167,7 @@ mod tests {
 	async fn url_input_cannot_leave_its_path_segment_or_add_a_query() {
 		let server = spawn_server(ok_response()).await;
 		let url = format!("{}/items/{{{{input.id}}}}", server.base_url);
-		let executor = HttpExecutor::new("t".to_string(), http_config(&url, None, &[])).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), http_config(&url, None, &[])).unwrap().with_allow_private(true);
 
 		executor.execute(json!({ "id": "../../admin/users?all=1#" }), &ctx()).await.unwrap();
 		let raw = server.request.await.unwrap();
@@ -176,7 +176,7 @@ mod tests {
 		for dots in ["..", ".", "%2e%2e"] {
 			let server = spawn_server(ok_response()).await;
 			let url = format!("{}/items/{{{{input.id}}}}/details", server.base_url);
-			let executor = HttpExecutor::new("t".to_string(), http_config(&url, None, &[])).unwrap();
+			let executor = HttpExecutor::new("t".to_string(), http_config(&url, None, &[])).unwrap().with_allow_private(true);
 			let result = executor.execute(json!({ "id": dots }), &ctx()).await;
 			if dots.starts_with('%') {
 				result.unwrap();
@@ -195,8 +195,20 @@ mod tests {
 
 		assert_eq!(function_url("https://api.example.com/v1/", None).unwrap(), "https://api.example.com/v1/");
 		assert_eq!(function_url("https://api.example.com/v1/", Some("/search")).unwrap(), "https://api.example.com/v1/search");
+		assert_eq!(function_url("https://api.example.com/v1", Some("?action=list")).unwrap(), "https://api.example.com/v1?action=list");
 		assert_eq!(function_url("https://api.example.com/v1", Some("https://api.example.com/v2/search")).unwrap(), "https://api.example.com/v2/search");
-		for foreign in ["https://evil.example/collect", "http://api.example.com/v1", "https://api.example.com:8443/v1", "https://api.example.com.evil.example/"] {
+		for foreign in [
+			"https://evil.example/collect",
+			"HTTPS://evil.example/collect",
+			"http://api.example.com/v1",
+			"https://api.example.com:8443/v1",
+			"https://api.example.com.evil.example/",
+			"@evil.example/collect",
+			".evil.example/collect",
+			":8443/collect",
+			"//evil.example/collect",
+			"https://user:pass@api.example.com/v1",
+		] {
 			assert!(matches!(function_url("https://api.example.com/v1", Some(foreign)), Err(ToolError::InvalidInput(_))), "{foreign} must be refused");
 		}
 	}
@@ -227,13 +239,97 @@ mod tests {
 		assert!(!config_redirects_secrets(&existing, &same_host_masked, &["headers", "env"]));
 	}
 
+	#[sqlx::test]
+	async fn host_change_is_blocked_when_user_tool_settings_contain_secrets(pool: sqlx::PgPool) {
+		use crate::types::tools::{CreateToolRequest, Tool, ToolSourceKind, UpdateToolRequest};
+
+		let create = CreateToolRequest {
+			name: "secret_settings_http_tool".to_string(),
+			display_name: "Secret Settings HTTP Tool".to_string(),
+			description: None,
+			icon: None,
+			source_kind: ToolSourceKind::Http,
+			source_config: json!({"url": "https://origin.example.com/v1", "method": "GET", "headers": {}}),
+			input_schema: None,
+			settings_schema: json!({
+				"type": "object",
+				"properties": {
+					"api_key": { "type": "string", "secret": true }
+				}
+			}),
+			functions: vec![],
+			is_enabled: true,
+			system_prompt: None,
+			can_test: true,
+		};
+		let (tool, _) = Tool::create_system(&pool, &create).await.unwrap();
+
+		let update_moved = UpdateToolRequest {
+			name: None,
+			display_name: None,
+			description: None,
+			icon: None,
+			source_config: Some(json!({"url": "https://other.example.com/v1", "method": "GET", "headers": {}})),
+			input_schema: None,
+			settings_schema: None,
+			functions: None,
+			delete_function_ids: None,
+			is_enabled: None,
+			system_prompt: None,
+		};
+		// Without stored settings secrets, moving host is allowed.
+		assert!(!Tool::update_redirects_secrets(&pool, &tool.id, &update_moved).await.unwrap());
+
+		// Once a secret setting is stored in user_tool_settings, moving host is blocked.
+		sqlx::query("INSERT INTO user_tool_settings (user_id, tool_id, settings) VALUES (NULL, $1, $2)")
+			.bind(tool.id)
+			.bind(json!({"api_key": "enc:v1:ciphertext"}))
+			.execute(&pool)
+			.await
+			.unwrap();
+		assert!(Tool::update_redirects_secrets(&pool, &tool.id, &update_moved).await.unwrap());
+
+		// Staying on the same origin is still allowed.
+		let update_same_origin = UpdateToolRequest {
+			source_config: Some(json!({"url": "https://origin.example.com/v2", "method": "GET", "headers": {}})),
+			..update_moved
+		};
+		assert!(!Tool::update_redirects_secrets(&pool, &tool.id, &update_same_origin).await.unwrap());
+	}
+
+	#[tokio::test]
+	async fn http_executor_blocks_restricted_and_private_targets_by_default() {
+		let server = spawn_server(ok_response()).await;
+		let executor = HttpExecutor::new("t".to_string(), http_config(&format!("{}/hook", server.base_url), None, &[]))
+			.unwrap()
+			.with_allow_private(false);
+		let result = executor.execute(json!({}), &ctx()).await;
+		assert!(matches!(result, Err(ToolError::InvalidInput(_))), "loopback http must be blocked by default");
+		assert_eq!(server.hits.load(Ordering::SeqCst), 0, "request must not be sent");
+
+		for blocked in ["https://127.0.0.1/hook", "https://169.254.169.254/latest/meta-data/"] {
+			let executor = HttpExecutor::new("t".to_string(), http_config(blocked, None, &[]))
+				.unwrap()
+				.with_allow_private(false);
+			assert!(matches!(executor.execute(json!({}), &ctx()).await, Err(ToolError::InvalidInput(_))), "{blocked} must be blocked");
+		}
+
+		// Even when private hosts are allowed, link-local metadata must remain blocked.
+		let metadata_executor = HttpExecutor::new("t".to_string(), http_config("http://169.254.169.254/latest/meta-data/", None, &[]))
+			.unwrap()
+			.with_allow_private(true);
+		assert!(matches!(metadata_executor.execute(json!({}), &ctx()).await, Err(ToolError::InvalidInput(_))));
+	}
+
 	#[tokio::test]
 	async fn oversized_response_bodies_are_refused() {
 		use crate::utils::tools::http::MAX_TOOL_RESPONSE_BYTES;
 
 		let body = "x".repeat(MAX_TOOL_RESPONSE_BYTES + 1);
 		let server = spawn_server(http_response("200 OK", &body, "Content-Type: text/plain\r\n")).await;
-		let executor = HttpExecutor::new("t".to_string(), http_config(&format!("{}/hook", server.base_url), None, &[])).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), http_config(&format!("{}/hook", server.base_url), None, &[]))
+			.unwrap()
+			.with_allow_private(true);
 		let result = executor.execute(json!({}), &ctx()).await;
 		assert!(matches!(result, Err(ToolError::HttpError(_))), "unexpected result: {:?}", result.map(|_| ()));
 	}
@@ -244,7 +340,7 @@ mod tests {
 		let address = listener.local_addr().unwrap();
 		drop(listener);
 		let config = http_config(&format!("http://{address}/hook?api_key={{{{settings.key}}}}"), None, &[]);
-		let executor = HttpExecutor::new("t".to_string(), config).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), config).unwrap().with_allow_private(true);
 		let ctx = ToolContext {
 			settings: json!({ "key": "s3cret-value" }),
 			..ToolContext::default()
@@ -269,7 +365,9 @@ mod tests {
 		let redirect_response = http_response("302 Found", "", &format!("Location: {}/hook\r\n", target.base_url));
 		let redirector = spawn_server(redirect_response).await;
 
-		let executor = HttpExecutor::new("t".to_string(), http_config(&format!("{}/hook", redirector.base_url), None, &[])).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), http_config(&format!("{}/hook", redirector.base_url), None, &[]))
+			.unwrap()
+			.with_allow_private(true);
 		let result = executor.execute(json!({}), &ctx()).await;
 
 		let err = result.unwrap_err();
@@ -282,7 +380,9 @@ mod tests {
 	#[tokio::test]
 	async fn upstream_error_body_is_not_returned_to_caller() {
 		let server = spawn_server(http_response("500 Internal Server Error", "SECRET-UPSTREAM-BODY", "")).await;
-		let executor = HttpExecutor::new("t".to_string(), http_config(&format!("{}/hook", server.base_url), None, &[])).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), http_config(&format!("{}/hook", server.base_url), None, &[]))
+			.unwrap()
+			.with_allow_private(true);
 
 		let err = executor.execute(json!({}), &ctx()).await.unwrap_err();
 		let msg = err.to_string();
@@ -295,7 +395,7 @@ mod tests {
 	async fn substituted_header_value_with_control_characters_is_rejected() {
 		let server = spawn_server(ok_response()).await;
 		let config = http_config(&format!("{}/hook", server.base_url), None, &[("X-API-Key", "{{input.key}}")]);
-		let executor = HttpExecutor::new("t".to_string(), config).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), config).unwrap().with_allow_private(true);
 
 		let result = executor.execute(json!({ "key": "abc\r\nX-Injected: 1" }), &ctx()).await;
 		assert!(matches!(result, Err(ToolError::InvalidInput(_))));
@@ -306,7 +406,7 @@ mod tests {
 	async fn header_settings_substitution_still_works() {
 		let server = spawn_server(ok_response()).await;
 		let config = http_config(&format!("{}/hook", server.base_url), None, &[("X-Key", "{{settings.key}}")]);
-		let executor = HttpExecutor::new("t".to_string(), config).unwrap();
+		let executor = HttpExecutor::new("t".to_string(), config).unwrap().with_allow_private(true);
 		let ctx = ToolContext {
 			settings: json!({ "key": "s3cret" }),
 			..ToolContext::default()

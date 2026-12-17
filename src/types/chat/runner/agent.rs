@@ -12,10 +12,10 @@ use axum::response::sse::Event;
 use futures_util::{Stream, StreamExt};
 use omniference::{
 	stream::{FinishReason, StreamEvent},
-	types::{ChatRequestIR, ContentPart, Message as OmniMessage, Role},
+	types::{ChatRequestIR, ContentPart, Message as OmniMessage, Role, ToolSpec},
 };
 use std::{
-	collections::HashMap,
+	collections::{HashMap, HashSet},
 	convert::Infallible,
 	sync::Arc,
 	time::{Duration, Instant},
@@ -86,6 +86,7 @@ pub(crate) struct AgentRun {
 	knowledge_base_ids: Vec<Uuid>,
 	start_time: Instant,
 	base_ir: ChatRequestIR,
+	allowed_tool_names: HashSet<String>,
 	current_messages: Vec<OmniMessage>,
 	iteration: usize,
 	full_content: String,
@@ -159,9 +160,19 @@ pub(crate) fn prompt_bytes(messages: &[OmniMessage]) -> u64 {
 	messages.iter().flat_map(|message| &message.parts).map(part_bytes).sum::<usize>() as u64
 }
 
+fn offered_tool_names(tools: &[ToolSpec]) -> HashSet<String> {
+	tools
+		.iter()
+		.map(|spec| match spec {
+			ToolSpec::JsonSchema { name, .. } => name.clone(),
+		})
+		.collect()
+}
+
 impl AgentRun {
 	pub(crate) fn new(state: Arc<JobState>, mut turn: PreparedTurn, start_time: Instant) -> Self {
 		let mut base_ir = turn.ir;
+		let allowed_tool_names = offered_tool_names(&base_ir.tools);
 		let current_messages = std::mem::take(&mut base_ir.messages);
 		Self {
 			state,
@@ -182,6 +193,7 @@ impl AgentRun {
 			knowledge_base_ids: turn.knowledge_base_ids,
 			start_time,
 			base_ir,
+			allowed_tool_names,
 			current_messages,
 			iteration: 0,
 			full_content: String::new(),
@@ -387,13 +399,29 @@ impl AgentRun {
 		Some(ToolCall { id, name, args })
 	}
 
+	/// Whether `name` was offered to the model in `base_ir.tools` for this turn.
+	#[must_use]
+	pub(crate) fn is_offered_tool(&self, name: &str) -> bool {
+		self.allowed_tool_names.contains(name)
+	}
+
+	fn refused_unoffered_tool(name: &str) -> ToolOutput {
+		let message = format!("Tool '{name}' is not enabled for this turn");
+		ToolOutput {
+			output: serde_json::json!({"error": message}),
+			error: Some(message),
+			tool_id: None,
+			function_id: None,
+		}
+	}
+
 	/// Whether `call` is the knowledge tool this turn offered; it wins over a user tool of the same name.
 	fn is_knowledge_call(&self, call: &ToolCall) -> bool {
 		call.name == KNOWLEDGE_TOOL && !self.knowledge_base_ids.is_empty()
 	}
 
 	async fn client_tool(&self, call: &ToolCall) -> Option<(StreamData, Uuid, PendingCall)> {
-		if self.is_knowledge_call(call) || self.role == TurnRole::Background {
+		if !self.is_offered_tool(&call.name) || self.is_knowledge_call(call) || self.role == TurnRole::Background {
 			return None;
 		}
 		let (mcp_server_id, mcp_tool_name, tool_id) = get_client_tool_info(&self.state.db, &call.name, self.user_id).await?;
@@ -439,6 +467,9 @@ impl AgentRun {
 	}
 
 	async fn run_server_tool(&self, call: &ToolCall) -> ToolOutput {
+		if !self.is_offered_tool(&call.name) {
+			return Self::refused_unoffered_tool(&call.name);
+		}
 		if self.is_knowledge_call(call) {
 			let result = match run_knowledge_tool(&self.state, &self.user_id, Some(&self.chat_id), &self.knowledge_base_ids, &call.args).await {
 				Ok(output) => {
@@ -862,22 +893,26 @@ impl TurnLoop {
 			yield StreamData::ToolCallEnd { id: id.clone() };
 			if let Some(call) = self.run.take_pending_call(id, args_json) {
 				let started = Instant::now();
-				let result = match self.agents.as_mut().filter(|_| is_agent_tool(&call.name)) {
-					Some(agents) => {
-						let (event, output) = agents.call(&call).await;
-						if let Some(event) = event {
-							self.run.allow_step();
-							yield event;
+				let result = if !self.run.is_offered_tool(&call.name) {
+					AgentRun::refused_unoffered_tool(&call.name)
+				} else {
+					match self.agents.as_mut().filter(|_| is_agent_tool(&call.name)) {
+						Some(agents) => {
+							let (event, output) = agents.call(&call).await;
+							if let Some(event) = event {
+								self.run.allow_step();
+								yield event;
+							}
+							output
 						}
-						output
+						None => match self.run.client_tool(&call).await {
+							Some((event, tool_id, pending)) => {
+								yield event;
+								self.run.await_client_result(&call.id, tool_id, pending).await
+							}
+							None => self.server_tool(&call).await,
+						},
 					}
-					None => match self.run.client_tool(&call).await {
-						Some((event, tool_id, pending)) => {
-							yield event;
-							self.run.await_client_result(&call.id, tool_id, pending).await
-						}
-						None => self.server_tool(&call).await,
-					},
 				};
 				yield self.run.record_tool_result(call, started, result);
 			}
@@ -1035,5 +1070,42 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 		while let Some(data) = finish.next().await {
 			yield data;
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn tool_spec(name: &str) -> ToolSpec {
+		ToolSpec::JsonSchema {
+			name: name.to_string(),
+			description: None,
+			schema: serde_json::json!({"type": "object"}),
+			strict: None,
+			defer_loading: false,
+		}
+	}
+
+	#[test]
+	fn refused_unoffered_tool_returns_structured_error_output() {
+		let output = AgentRun::refused_unoffered_tool("marker_http_tool");
+		assert_eq!(output.error.as_deref(), Some("Tool 'marker_http_tool' is not enabled for this turn"));
+		assert_eq!(output.output, serde_json::json!({"error": "Tool 'marker_http_tool' is not enabled for this turn"}));
+		assert!(output.tool_id.is_none());
+		assert!(output.function_id.is_none());
+	}
+
+	#[test]
+	fn allowlist_matches_exact_offered_tool_and_multifunction_names() {
+		let empty = offered_tool_names(&[]);
+		assert!(!empty.contains("marker_http_tool"));
+
+		let specs = vec![tool_spec("weather_forecast"), tool_spec(KNOWLEDGE_TOOL)];
+		let allowed = offered_tool_names(&specs);
+		assert!(allowed.contains("weather_forecast"));
+		assert!(allowed.contains(KNOWLEDGE_TOOL));
+		assert!(!allowed.contains("weather"));
+		assert!(!allowed.contains("marker_http_tool"));
 	}
 }

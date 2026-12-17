@@ -43,9 +43,10 @@ function getMarkdownPurifier(): PurifierInstance | null {
 		}
 	});
 	purifier.addHook('afterSanitizeAttributes', node => {
-		if (node.tagName === 'A' && node.hasAttribute('href')) {
+		if (node.hasAttribute('href')) {
 			const href = node.getAttribute('href') || '';
-			if (href.startsWith('data:')) {
+			const normalized = href.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+			if (normalized.startsWith('data:')) {
 				node.removeAttribute('href');
 			}
 		}

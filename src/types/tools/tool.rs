@@ -97,20 +97,42 @@ impl Tool {
 		Ok((tool, functions))
 	}
 
-	/// Whether an update would point a system HTTP tool at another host while keeping its stored header secrets.
+	/// Whether an update would point a system HTTP tool at another host while keeping stored header or settings secrets.
 	///
 	/// # Errors
 	///
-	/// Returns a database error when the tool cannot be loaded.
+	/// Returns a database error when the tool or its settings cannot be loaded.
 	pub async fn update_redirects_secrets(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<bool, sqlx::Error> {
 		let Some(updated) = &request.source_config else {
 			return Ok(false);
 		};
-		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>)>("SELECT source_kind, source_config FROM tools WHERE id = $1 AND owner_id IS NULL")
+		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>, Json<Value>)>(
+			"SELECT source_kind, source_config, settings_schema FROM tools WHERE id = $1 AND owner_id IS NULL",
+		)
+		.bind(tool_id)
+		.fetch_optional(pool)
+		.await?;
+		let Some((kind, config, settings_schema)) = existing else {
+			return Ok(false);
+		};
+		if kind != ToolSourceKind::Http {
+			return Ok(false);
+		}
+		if crate::utils::encryption::config_redirects_secrets(&config.0, updated, &["headers"]) {
+			return Ok(true);
+		}
+		let old_url = config.0.get("url").and_then(Value::as_str).unwrap_or_default();
+		let new_url = updated.get("url").and_then(Value::as_str).unwrap_or_default();
+		if old_url == new_url || crate::utils::outbound::same_origin(old_url, new_url) {
+			return Ok(false);
+		}
+		let stored_settings = sqlx::query_scalar::<_, Json<Value>>("SELECT settings FROM user_tool_settings WHERE tool_id = $1")
 			.bind(tool_id)
-			.fetch_optional(pool)
+			.fetch_all(pool)
 			.await?;
-		Ok(existing.is_some_and(|(kind, config)| kind == ToolSourceKind::Http && crate::utils::encryption::config_redirects_secrets(&config.0, updated, &["headers"])))
+		Ok(stored_settings
+			.iter()
+			.any(|row| crate::utils::encryption::has_schema_secrets(&row.0, &settings_schema.0)))
 	}
 
 	/// Update a system tool and its functions atomically.
