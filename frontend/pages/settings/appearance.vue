@@ -25,6 +25,7 @@ const languageChoice = computed({
 
 const streamingAnimation = ref<StreamingAnimation>((mainStore.preferences?.streaming_animation as StreamingAnimation) ?? 'fade');
 const useRemend = ref(mainStore.preferences?.use_remend ?? true);
+const easterEggs = ref(mainStore.preferences?.easter_eggs.enabled ?? true);
 
 const searchQuery = ref('');
 const showImportDialog = ref(false);
@@ -45,13 +46,14 @@ const filteredCustomThemes = computed(() => {
 	return themeStore.customThemes.filter(t => t.name.toLowerCase().includes(searchQuery.value.toLowerCase()));
 });
 
-type ChatDisplay = {streamingAnimation: StreamingAnimation; useRemend: boolean};
+type ChatDisplay = {streamingAnimation: StreamingAnimation; useRemend: boolean; easterEggs: boolean};
 
 const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: Language | null}>({
 	value: () => ({
 		language: language.value,
 		streamingAnimation: streamingAnimation.value,
 		useRemend: useRemend.value,
+		easterEggs: easterEggs.value,
 		currentMode: themeStore.currentMode,
 		modePreference: themeStore.modePreference,
 		cssVars: themeStore.cssVars,
@@ -59,10 +61,11 @@ const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: La
 		customThemeUrls: themeStore.customThemeUrls,
 	}),
 	normalize: ({currentMode, ...rest}) => rest,
-	restore: ({language: savedLanguage, streamingAnimation: savedAnimation, useRemend: savedRemend, ...saved}) => {
+	restore: ({language: savedLanguage, streamingAnimation: savedAnimation, useRemend: savedRemend, easterEggs: savedEasterEggs, ...saved}) => {
 		language.value = savedLanguage;
 		streamingAnimation.value = savedAnimation;
 		useRemend.value = savedRemend;
+		easterEggs.value = savedEasterEggs;
 		const customThemesChanged = JSON.stringify(saved.customThemeUrls) !== JSON.stringify(themeStore.customThemeUrls);
 		themeStore.restoreSnapshot(saved);
 		if (customThemesChanged) themeStore.fetchAllThemes();
@@ -76,6 +79,7 @@ const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: La
 			language: language.value,
 			streaming_animation: streamingAnimation.value,
 			use_remend: useRemend.value,
+			easter_eggs: {enabled: easterEggs.value},
 		});
 		if (!saved) throw new Error();
 		mainStore.applyLanguage();
@@ -89,6 +93,7 @@ watch(
 		language.value = preferences?.language ?? null;
 		streamingAnimation.value = (preferences?.streaming_animation as StreamingAnimation) ?? 'fade';
 		useRemend.value = preferences?.use_remend ?? true;
+		easterEggs.value = preferences?.easter_eggs.enabled ?? true;
 		settingsForm.markSaved();
 		themeStore.fetchAllThemes();
 	}
@@ -179,6 +184,14 @@ onMounted(() => {
 						<p class="mt-1 text-xs text-muted-foreground">{{ mainStore.getTranslation('settings.appearance.use_remend_description') }}</p>
 					</div>
 					<ShadSwitch id="appearance-remend" v-model="useRemend" data-testid="appearance-remend" />
+				</div>
+
+				<div class="flex max-w-2xl items-center justify-between gap-4 rounded-lg bg-muted/20 p-4">
+					<div>
+						<ShadLabel for="appearance-easter-eggs" class="font-medium text-foreground">{{ mainStore.getTranslation('settings.appearance.easter_eggs') }}</ShadLabel>
+						<p class="mt-1 text-xs text-muted-foreground">{{ mainStore.getTranslation('settings.appearance.easter_eggs_description') }}</p>
+					</div>
+					<ShadSwitch id="appearance-easter-eggs" v-model="easterEggs" data-testid="appearance-easter-eggs" />
 				</div>
 			</div>
 

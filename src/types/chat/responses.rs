@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::i18n::Language;
 use crate::types::ProviderRoutingSettings;
 use crate::types::models::Model;
-use super::{ChatSampling, CostDetails, Message, ReasoningDetails, RequestSettings, ThemeCssVars, ToolExecutionResponse, UsageDetails, UserPreferences};
+use super::{ChatSampling, EasterEgg, CostDetails, Message, ReasoningDetails, RequestSettings, ThemeCssVars, ToolExecutionResponse, UsageDetails, UserPreferences};
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Workspace"))]
@@ -206,6 +206,14 @@ pub struct PreferencesResponse {
 	pub custom_theme_urls: Vec<String>,
 	/// The user's own language; `None` follows the installation default.
 	pub language: Option<Language>,
+	pub easter_eggs: EasterEggs,
+}
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct EasterEggs {
+	pub enabled: bool,
+	pub found: Vec<EasterEgg>,
 }
 
 impl From<UserPreferences> for PreferencesResponse {
@@ -221,6 +229,7 @@ impl From<UserPreferences> for PreferencesResponse {
 			theme_css_vars: serde_json::from_value(p.theme_css_vars).unwrap_or_default(),
 			custom_theme_urls: serde_json::from_value(p.custom_theme_urls).unwrap_or_default(),
 			language: p.language.as_deref().map(Language::from_str),
+			easter_eggs: EasterEggs { enabled: p.easter_eggs, found: p.easter_eggs_found.iter().filter_map(|egg| EasterEgg::parse(egg)).collect() },
 		}
 	}
 }
@@ -238,6 +247,7 @@ impl Default for PreferencesResponse {
 			theme_css_vars: ThemeCssVars::default(),
 			custom_theme_urls: Vec::new(),
 			language: None,
+			easter_eggs: EasterEggs { enabled: true, found: Vec::new() },
 		}
 	}
 }
