@@ -24,6 +24,7 @@ export const GATEWAY_ENDPOINTS = [
 			{method: 'POST', path: '/responses', type: 'chat', protocol: 'responses'},
 			{method: 'POST', path: '/embeddings', type: 'embedding', protocol: 'embeddings'},
 			{method: 'POST', path: '/rerank', type: 'reranking', protocol: 'rerank'},
+			{method: 'POST', path: '/ocr', type: 'ocr', protocol: 'ocr'},
 			{method: 'POST', path: '/decisions', type: 'decision', protocol: 'decisions'},
 			{method: 'POST', path: '/systemone', type: 'systemone', protocol: 'systemone'},
 			{method: 'POST', path: '/images/generations', type: 'image', protocol: 'images'},

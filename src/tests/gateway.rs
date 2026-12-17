@@ -663,6 +663,10 @@ mod estimate {
 		assert_eq!((embeddings.output, embeddings.units), (0, one_request));
 		let rerank = estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": ["a", "b"]}));
 		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request });
+		let document = serde_json::json!({"type": "document_url", "document_url": "data:application/pdf;base64,JVBERi0xLjQK"});
+		let ocr = estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document, "pages": [0, 2, 4]}));
+		assert_eq!((ocr.input, ocr.output, ocr.units), (0, 0, UnitEstimate { pages: 3, ..one_request }));
+		assert_eq!(estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document})).units.pages, 1);
 
 		let image = estimate(MediaKind::Image { images: 1 }, serde_json::json!({"model": "m", "prompt": "a cat", "n": "2"}));
 		assert_eq!((image.units.requests, image.output), (2, 16_000));
@@ -1243,6 +1247,7 @@ mod http {
 		let requests = [
 			("/openai/v1/embeddings", json_request(&json!({"model": "absent/model", "input": "hello"}))),
 			("/openai/v1/rerank", json_request(&json!({"model": "absent/model", "query": "q", "documents": ["a"]}))),
+			("/openai/v1/ocr", json_request(&json!({"model": "absent/model", "document": {"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"}}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1261,6 +1266,7 @@ mod http {
 				"gateway.decisions Some(404) absent/model",
 				"gateway.embeddings Some(404) absent/model",
 				"gateway.image_generations Some(404) absent/model",
+				"gateway.ocr Some(404) absent/model",
 				"gateway.rerank Some(404) absent/model",
 				"gateway.speech Some(404) absent/model",
 				"gateway.systemone Some(404) absent/model",
