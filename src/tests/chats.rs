@@ -242,3 +242,39 @@ mod guard_blocked_history {
 		Ok(())
 	}
 }
+
+#[cfg(test)]
+mod easter_eggs {
+	use crate::tests::support::{TestResult, create_user};
+	use crate::types::{EasterEgg, PreferencesResponse, UpdatePreferencesRequest, UserPreferences};
+	use sqlx::PgPool;
+
+	fn request(json: &str) -> serde_json::Result<UpdatePreferencesRequest> {
+		serde_json::from_str(json)
+	}
+
+	#[sqlx::test]
+	async fn found_eggs_are_added_and_kept_when_turned_off(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		sqlx::query("INSERT INTO user_preferences (user_id) VALUES ($1)").bind(user_id).execute(&pool).await?;
+		let fresh = PreferencesResponse::from(UserPreferences::upsert(&pool, &user_id, &request("{}")?).await?);
+		assert!(fresh.easter_eggs.enabled);
+		assert!(fresh.easter_eggs.found.is_empty());
+
+		UserPreferences::upsert(&pool, &user_id, &request(r#"{"easter_eggs": {"found": ["le_chonk", "nano"]}}"#)?).await?;
+		let prefs = UserPreferences::upsert(&pool, &user_id, &request(r#"{"easter_eggs": {"enabled": false, "found": ["nano", "flash"]}}"#)?).await?;
+		let mut found = PreferencesResponse::from(prefs).easter_eggs.found;
+		found.sort_by_key(|egg| egg.as_str());
+		assert_eq!(found, [EasterEgg::Flash, EasterEgg::LeChonk, EasterEgg::Nano]);
+
+		let prefs = PreferencesResponse::from(UserPreferences::upsert(&pool, &user_id, &request(r#"{"easter_eggs": {"enabled": true}}"#)?).await?);
+		assert!(prefs.easter_eggs.enabled);
+		assert_eq!(prefs.easter_eggs.found.len(), 3);
+		Ok(())
+	}
+
+	#[test]
+	fn unknown_egg_is_rejected() {
+		assert!(request(r#"{"easter_eggs": {"found": ["wumpus"]}}"#).is_err());
+	}
+}

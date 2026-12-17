@@ -393,6 +393,8 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     default_provider_slug VARCHAR(255),
     default_tools JSONB DEFAULT '[]',
     language VARCHAR(10),  -- NULL = installation default
+    easter_eggs BOOLEAN NOT NULL DEFAULT true,
+    easter_eggs_found TEXT[] NOT NULL DEFAULT '{}' CHECK (easter_eggs_found <@ ARRAY['le_chonk', 'nano', 'flash']::TEXT[]),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -2153,6 +2155,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.appearance.animation_typewriter_description', 'Text wird Zeichen für Zeichen mit einem Cursor getippt'),
     ('de', 'settings.appearance.streaming_animation', 'Antwort-Animation'),
     ('de', 'settings.appearance.streaming_animation_description', 'Wie neuer Text erscheint, während eine Antwort gestreamt wird'),
+    ('de', 'settings.appearance.easter_eggs', 'Easter Eggs'),
+    ('de', 'settings.appearance.easter_eggs_description', 'Kleine Überraschungen in der Oberfläche, etwa die Chonk-Katzen bei den Chonk-Modellen von Mistral'),
+    ('de', 'easter_eggs.progress', '{count} von 3 Chonks getroffen'),
+    ('de', 'easter_eggs.family_complete', 'La famille Chonk est au complet.'),
     ('de', 'settings.appearance.use_remend', 'Unvollständiges Markdown reparieren'),
     ('de', 'settings.appearance.use_remend_description', 'Schließt offene Formatierungen wie Fettdruck oder Codeblöcke während des Streamings, damit die Antwort nicht springt'),
     ('de', 'settings.appearance.built_in_themes', 'Eingebaute Themes'),
@@ -3261,6 +3267,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.appearance.animation_typewriter_description', 'Text is typed out character by character with a cursor'),
     ('en', 'settings.appearance.streaming_animation', 'Reply animation'),
     ('en', 'settings.appearance.streaming_animation_description', 'How new text appears while a reply is streaming'),
+    ('en', 'settings.appearance.easter_eggs', 'Easter eggs'),
+    ('en', 'settings.appearance.easter_eggs_description', 'Small surprises in the interface, such as the Chonk cats on Mistral''s Chonk models'),
+    ('en', 'easter_eggs.progress', '{count} of 3 Chonks met'),
+    ('en', 'easter_eggs.family_complete', 'La famille Chonk est au complet.'),
     ('en', 'settings.appearance.use_remend', 'Repair incomplete Markdown'),
     ('en', 'settings.appearance.use_remend_description', 'Closes open formatting such as bold text or code blocks while streaming, so the reply does not jump'),
     ('en', 'settings.appearance.built_in_themes', 'Built-in Themes'),

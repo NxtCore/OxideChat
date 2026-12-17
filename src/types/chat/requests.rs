@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
-use crate::types::{AttachmentSettings, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration};
+use crate::types::{AttachmentSettings, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration};
 use crate::i18n::Language;
 
 /// Distinguishes an absent field (`None`) from an explicit JSON `null` (`Some(None)`),
@@ -117,6 +117,15 @@ pub struct UpdatePreferencesRequest {
 	pub custom_theme_urls: Option<Vec<String>>,
 	#[serde(default, deserialize_with = "deserialize_nullable_field")]
 	pub language: Option<Option<Language>>,
+	pub easter_eggs: Option<UpdateEasterEggs>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct UpdateEasterEggs {
+	pub enabled: Option<bool>,
+	/// Added to the ones already found; found ones are never forgotten.
+	pub found: Option<Vec<EasterEgg>>,
 }
 
 #[derive(Debug, Deserialize)]

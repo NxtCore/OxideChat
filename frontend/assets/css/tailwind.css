@@ -307,11 +307,75 @@ body {
 	}
 }
 
+/* Easter eggs: the Chonk cats, see ChonkCat */
+.chonk-breathe {
+	transform-origin: bottom;
+	animation: chonk-breathe 3.2s ease-in-out infinite;
+}
+
+.chonk-hop {
+	animation: chonk-hop 1.4s ease-in-out infinite;
+}
+
+.chonk-peek {
+	animation: chonk-peek 300ms ease-out both;
+}
+
+.chonk-run {
+	animation: chonk-run 1.6s linear both;
+}
+
+@keyframes chonk-breathe {
+	50% {
+		transform: scaleY(1.06);
+	}
+}
+
+@keyframes chonk-hop {
+	0%,
+	60%,
+	100% {
+		transform: translateY(0);
+	}
+	30% {
+		transform: translateY(-20%);
+	}
+}
+
+@keyframes chonk-peek {
+	from {
+		opacity: 0;
+		transform: translateY(60%);
+	}
+}
+
+@keyframes chonk-run {
+	from {
+		left: 0;
+		opacity: 0;
+	}
+	10%,
+	90% {
+		opacity: 1;
+	}
+	to {
+		left: calc(100% - 2.5rem);
+		opacity: 0;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.stream-fade,
 	.stream-slide,
-	.stream-caret {
+	.stream-caret,
+	.chonk-breathe,
+	.chonk-hop,
+	.chonk-peek {
 		animation: none;
+	}
+
+	.chonk-run {
+		display: none;
 	}
 }
 
