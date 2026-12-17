@@ -10,7 +10,7 @@
 				@dragleave="handleDragLeave"
 				@drop.prevent="handleDrop"
 			>
-				<ChonkCat v-if="zoomies" :key="zoomies" kind="flash" class="chonk-run pointer-events-none absolute -top-5 h-5" @animationend="zoomies = 0" />
+				<ComposerCats :message="message" />
 				<ComposerNotices :local="localNotices" />
 				<div v-if="attachedImages.length > 0 || attachedFiles.length > 0 || uploadingFiles.length > 0" class="flex flex-wrap items-center gap-2 px-4 pt-3">
 					<div v-for="(img, idx) in attachedImages" :key="img.id" data-testid="attached-image" class="group relative h-14 w-14 overflow-hidden rounded-lg border border-border">
@@ -134,7 +134,7 @@ import ComposerNotices, {type ComposerNotice} from './ComposerNotices.vue';
 import ToolSelector from './ToolSelector.vue';
 import ChatSettingsMenu from './ChatSettingsMenu.vue';
 import McpManagerDialog from '../mcp/McpManagerDialog.vue';
-import ChonkCat from './ChonkCat.vue';
+import ComposerCats from './ComposerCats.vue';
 
 const emit = defineEmits<{send: (content: string, parts?: any[]) => void}>();
 
@@ -143,14 +143,6 @@ const modelStore = useModelStore();
 const preferencesStore = usePreferencesStore();
 const store = useMainStore();
 useMcpSignInResult();
-const easterEggs = useEasterEggs();
-const zoomies = ref(0);
-watch(
-	() => chatStore.isStreaming,
-	streaming => {
-		if (streaming && easterEggs.enabled.value && chonkOf(modelStore.selectedModel) === 'flash') zoomies.value++;
-	}
-);
 const message = ref('');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 
