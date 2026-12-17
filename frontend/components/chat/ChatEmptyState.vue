@@ -20,19 +20,6 @@
 				<img v-else-if="providerIcon?.type === 'png'" :src="providerIcon.icon" alt="" class="h-full w-full object-contain p-3" />
 				<Bot v-else class="h-8 w-8 text-muted-foreground" />
 			</div>
-			<div v-if="chonk" class="mb-4 flex flex-col items-center gap-2" data-testid="easter-egg-scene">
-				<div v-if="familyComplete" class="flex items-end gap-1">
-					<ChonkCat kind="flash" asleep class="chonk-breathe h-6" />
-					<div class="relative">
-						<ChonkCat kind="nano" asleep class="chonk-breathe absolute -top-4 left-6 h-5" />
-						<ChonkCat kind="le_chonk" asleep class="chonk-breathe h-12" />
-					</div>
-				</div>
-				<ChonkCat v-else :kind="chonk" :asleep="chonk === 'le_chonk'" :class="chonk === 'le_chonk' ? 'chonk-breathe h-14' : 'chonk-hop h-7'" />
-				<p class="text-xs text-muted-foreground" data-testid="easter-egg-progress">
-					{{ familyComplete ? store.getTranslation('easter_eggs.family_complete') : store.getTranslation('easter_eggs.progress', {count: String(found.length)}) }}
-				</p>
-			</div>
 			<h1 class="text-2xl font-semibold text-foreground" :class="{'mb-8': !modelDescription}" data-testid="model-empty-state-name">{{ modelName }}</h1>
 			<template v-if="modelDescription">
 				<ShadSeparator class="my-6 max-w-2xl" />
@@ -67,7 +54,6 @@
 <script setup lang="ts">
 import {Bot, Swords, Wand2} from 'lucide-vue-next';
 import ChatComposer from './ChatComposer.vue';
-import ChonkCat from './ChonkCat.vue';
 
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
@@ -89,10 +75,6 @@ const preset = computed(() => modelStore.selectedModel?.preset ?? null);
 const level = computed(() => modelStore.selectedModel?.level ?? null);
 
 const model = computed(() => modelStore.selectedModel);
-
-const easterEggs = useEasterEggs();
-const {familyComplete, found} = easterEggs;
-const chonk = computed(() => (easterEggs.enabled.value ? chonkOf(model.value) : null));
 
 const presetSubtitle = computed(() => {
 	const value = preset.value;

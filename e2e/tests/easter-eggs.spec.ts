@@ -28,28 +28,38 @@ test.describe('easter eggs', () => {
 		await api.patch('/api/v1/users/@me/preferences', {easter_eggs: {enabled: true}});
 	});
 
-	test('the Chonk cats are met, remembered and can be switched off', async ({page, api, t}) => {
+	test('the Chonk cats are met around the composer, collected and can be switched off', async ({page, api, t}) => {
 		const {providerId, models} = await chonkProvider(api);
 		try {
 			await page.goto('/');
-			await page.getByTestId('model-selector').click();
-			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(models.le_chonk.display_name);
-			const row = page.getByTestId('picker-model').filter({hasText: models.le_chonk.model_id}).first();
-			await row.hover();
-			await expect(row.getByTestId('easter-egg-le_chonk')).toBeVisible();
-			await page.keyboard.press('Escape');
-
-			for (const kind of ['le_chonk', 'nano', 'flash'] as const) {
-				await selectModel(page, t, models[kind]);
-				await expect(page.getByTestId('easter-egg-scene')).toBeVisible();
+			for (const kind of ['le_chonk', 'flash'] as const) {
+				await page.getByTestId('model-selector').click();
+				await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(models[kind].display_name);
+				const row = page.getByTestId('picker-model').filter({hasText: models[kind].model_id}).first();
+				await row.hover();
+				await expect(row.getByTestId(`easter-egg-${kind}`)).toBeVisible();
+				await page.keyboard.press('Escape');
 			}
-			await expect(page.getByTestId('easter-egg-progress')).toHaveText(t('easter_eggs.family_complete'));
-			await expect(page.getByTestId('easter-egg-scene').locator('svg[data-asleep="true"]')).toHaveCount(3);
 
-			const saved = await api.get('/api/v1/users/@me/preferences');
-			expect([...saved.easter_eggs.found].sort()).toEqual(['flash', 'le_chonk', 'nano']);
+			const composer = page.getByTestId('chat-composer');
+			await selectModel(page, t, models.le_chonk);
+			await expect(composer.getByTestId('easter-egg-le_chonk').first()).toBeVisible();
+
+			await selectModel(page, t, models.nano);
+			await expect(composer.getByTestId('easter-egg-nano')).toBeAttached();
+			await expect.poll(async () => (await api.get('/api/v1/users/@me/preferences')).easter_eggs.found, {timeout: 10_000}).toContain('nano');
+
+			await selectModel(page, t, models.le_chonk);
+			const family = composer.getByTestId('easter-egg-family');
+			await expect(family).toBeVisible();
+			await family.click();
+			await expect(composer.getByTestId('easter-egg-purr')).toHaveText(t('easter_eggs.purr'));
 
 			await page.goto('/settings/appearance');
+			const collection = page.getByTestId('easter-egg-collection');
+			await expect(collection.locator('svg[data-found="true"]')).toHaveCount(3);
+			await expect(collection.getByTestId('easter-egg-progress')).toHaveText(t('easter_eggs.family_complete'));
+
 			await page.getByTestId('appearance-easter-eggs').click();
 			await page.getByTestId('settings-save-bar-save').click();
 			await expect(page.getByText(t('settings.appearance.saved')).first()).toBeVisible();
@@ -58,7 +68,7 @@ test.describe('easter eggs', () => {
 			await page.goto('/');
 			await selectModel(page, t, models.le_chonk);
 			await expect(page.getByTestId('model-empty-state-name')).toBeVisible();
-			await expect(page.getByTestId('easter-egg-scene')).toHaveCount(0);
+			await expect(page.getByTestId('chat-composer').locator('[data-testid^="easter-egg"]')).toHaveCount(0);
 		} finally {
 			await api.delete(`/api/v1/admin/providers/${providerId}`);
 		}

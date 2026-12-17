@@ -5,6 +5,8 @@ import {useMainStore} from '~/stores';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 
 import ThemeCard from '~/components/themes/ThemeCard.vue';
+import ChonkCat from '~/components/chat/ChonkCat.vue';
+import {CHONKS} from '~/utils/easterEggs';
 import ImportThemeDialog from '~/components/themes/ImportThemeDialog.vue';
 import type {ThemePreference} from '~/lib/apply-theme';
 import type {Language} from '~/types/generated/Language';
@@ -26,6 +28,7 @@ const languageChoice = computed({
 const streamingAnimation = ref<StreamingAnimation>((mainStore.preferences?.streaming_animation as StreamingAnimation) ?? 'fade');
 const useRemend = ref(mainStore.preferences?.use_remend ?? true);
 const easterEggs = ref(mainStore.preferences?.easter_eggs.enabled ?? true);
+const eggs = useEasterEggs();
 
 const searchQuery = ref('');
 const showImportDialog = ref(false);
@@ -192,6 +195,13 @@ onMounted(() => {
 						<p class="mt-1 text-xs text-muted-foreground">{{ mainStore.getTranslation('settings.appearance.easter_eggs_description') }}</p>
 					</div>
 					<ShadSwitch id="appearance-easter-eggs" v-model="easterEggs" data-testid="appearance-easter-eggs" />
+				</div>
+
+				<div v-if="easterEggs" class="flex max-w-2xl items-end gap-4 rounded-lg bg-muted/20 p-4" data-testid="easter-egg-collection">
+					<ChonkCat v-for="kind in CHONKS" :key="kind" :kind="kind" display asleep :silhouette="!eggs.found.value.includes(kind)" :class="kind === 'le_chonk' ? 'h-8' : 'h-5'" />
+					<p class="ml-auto text-xs text-muted-foreground" data-testid="easter-egg-progress">
+						{{ eggs.familyComplete.value ? mainStore.getTranslation('easter_eggs.family_complete') : mainStore.getTranslation('easter_eggs.progress', {count: String(eggs.found.value.length)}) }}
+					</p>
 				</div>
 			</div>
 
