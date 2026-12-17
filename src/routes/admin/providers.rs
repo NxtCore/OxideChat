@@ -4,7 +4,7 @@
 
 use crate::ai::{endpoint_options, parse_extra_headers, provider_to_config, reload_providers};
 use crate::types::consts::{ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW};
-use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
+use crate::types::{AppError, AuthUser, JobState};
 use crate::types::models::Model;
 use crate::types::providers::{
 	CreateProviderRequest, Protocol, Provider, ProviderPatch, ProviderResponse, ProviderSyncError, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
@@ -44,27 +44,11 @@ pub async fn get_provider(State(state): State<Arc<JobState>>, auth: AuthUser, Pa
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).build())
 }
 
-async fn validate_create_provider(req: &CreateProviderRequest, base_url: &str) -> Result<(), AppError> {
-	if is_reserved_provider_name(&req.name) {
-		return Err(ErrorCode::ProviderNameReserved.into());
-	}
-	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid())
-		|| !valid_paths(&req.paths)
-		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
-		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
-		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(base_url, &req.extra_headers)))
-	{
-		return Err(ErrorCode::ValidationFailed.into());
-	}
-	validate_outbound_url(base_url).await.map_err(|_| ErrorCode::ValidationFailed)?;
-	Ok(())
-}
-
 /// Create a new system provider
 pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<CreateProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
 	let base_url = req.base_url.trim_end_matches('/').to_string();
-	validate_create_provider(&req, &base_url).await?;
+	Provider::validate_create(&req, &base_url).await?;
 
 	let api_key = req.api_key.as_deref().map(encrypt_api_key).transpose().map_err(|error| {
 		tracing::error!("Failed to encrypt provider credential: {error}");
@@ -78,19 +62,10 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		provider = Provider::set_reported_cost(&state.db, &provider.id, req.reported_cost.as_ref()).await?.ok_or(ErrorCode::NotFound)?;
 	}
 
-	reload_and_sync_new_provider(&state.db, &provider).await;
+	provider.reload_and_sync(&state.db).await;
 	let response: ProviderResponse = provider.into();
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).status(StatusCode::CREATED).build())
-}
-
-async fn reload_and_sync_new_provider(db: &sqlx::PgPool, provider: &Provider) {
-	reload_providers(db).await;
-	if provider.is_enabled
-		&& let Err(e) = sync_provider_models(db, provider).await
-	{
-		tracing::warn!("Failed to sync models for new provider: {e}");
-	}
 }
 
 /// Update an existing provider

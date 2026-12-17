@@ -14,7 +14,51 @@ fn protect_tool_source_config(kind: &ToolSourceKind, config: &Value, existing: O
 	Ok(protected)
 }
 
+fn validate_http_entrypoints<'a>(base_url: Option<&str>, entrypoints: impl IntoIterator<Item = Option<&'a str>>) -> Result<(), crate::types::AppError> {
+	let Some(base_url) = base_url else {
+		return Ok(());
+	};
+	for entrypoint in entrypoints {
+		crate::utils::tools::http::function_url(base_url, entrypoint).map_err(|_| crate::utils::response::ErrorCode::ValidationFailed)?;
+	}
+	Ok(())
+}
+
 impl Tool {
+	/// Validates HTTP function entrypoints on a create request against the tool's `source_config.url`.
+	///
+	/// # Errors
+	///
+	/// Returns `ValidationFailed` when any entrypoint leaves the base URL's origin or is malformed.
+	pub fn validate_create_entrypoints(request: &CreateToolRequest) -> Result<(), crate::types::AppError> {
+		if request.source_kind == ToolSourceKind::Http {
+			let base_url = request.source_config.get("url").and_then(Value::as_str);
+			validate_http_entrypoints(base_url, request.functions.iter().map(|f| f.entrypoint.as_deref()))?;
+		}
+		Ok(())
+	}
+
+	/// Validates HTTP function entrypoints on an update request against the effective `source_config.url`.
+	///
+	/// # Errors
+	///
+	/// Returns `ValidationFailed` when any entrypoint leaves the effective base URL's origin, or a database error when loading the existing tool fails.
+	pub async fn validate_update_entrypoints(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<(), crate::types::AppError> {
+		if let Some(functions) = &request.functions
+			&& let Some(existing) = Self::find_by_id_system(pool, tool_id).await?
+			&& existing.source_kind == ToolSourceKind::Http
+		{
+			let effective_url = request
+				.source_config
+				.as_ref()
+				.and_then(|config| config.get("url"))
+				.and_then(Value::as_str)
+				.or_else(|| existing.source_config.get("url").and_then(Value::as_str));
+			validate_http_entrypoints(effective_url, functions.iter().map(|f| f.entrypoint.as_deref()))?;
+		}
+		Ok(())
+	}
+
 	/// Create a system tool and its functions atomically.
 	///
 	/// # Errors

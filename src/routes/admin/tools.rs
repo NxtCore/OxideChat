@@ -27,23 +27,9 @@ pub async fn get_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Path(t
 	json_ok(ToolResponse::from_tool_with_functions(tool, functions))
 }
 
-fn validate_http_entrypoints<'a>(base_url: Option<&str>, entrypoints: impl IntoIterator<Item = Option<&'a str>>) -> Result<(), AppError> {
-	let Some(base_url) = base_url else {
-		return Ok(());
-	};
-	for entrypoint in entrypoints {
-		crate::utils::tools::http::function_url(base_url, entrypoint).map_err(|_| ErrorCode::ValidationFailed)?;
-	}
-	Ok(())
-}
-
 pub async fn create_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<CreateToolRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_TOOLS_EDIT).await?;
-
-	if req.source_kind == ToolSourceKind::Http {
-		let base_url = req.source_config.get("url").and_then(serde_json::Value::as_str);
-		validate_http_entrypoints(base_url, req.functions.iter().map(|f| f.entrypoint.as_deref()))?;
-	}
+	Tool::validate_create_entrypoints(&req)?;
 
 	let (tool, functions) = Tool::create_system(&state.db, &req).await?;
 	Ok(ResponseBuilder::new(ResponseBody::Json(ToolResponse::from_tool_with_functions(tool, functions)))
@@ -57,18 +43,7 @@ pub async fn update_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 	if Tool::update_redirects_secrets(&state.db, &tool_id, &req).await? {
 		return Err(ErrorCode::SecretRequiredForNewHost.into());
 	}
-	if let Some(functions) = &req.functions
-		&& let Some(existing) = Tool::find_by_id_system(&state.db, &tool_id).await?
-		&& existing.source_kind == ToolSourceKind::Http
-	{
-		let effective_url = req
-			.source_config
-			.as_ref()
-			.and_then(|config| config.get("url"))
-			.and_then(serde_json::Value::as_str)
-			.or_else(|| existing.source_config.get("url").and_then(serde_json::Value::as_str));
-		validate_http_entrypoints(effective_url, functions.iter().map(|f| f.entrypoint.as_deref()))?;
-	}
+	Tool::validate_update_entrypoints(&state.db, &tool_id, &req).await?;
 	let (tool, functions) = Tool::update_system(&state.db, &tool_id, &req).await?.ok_or(ErrorCode::NotFound)?;
 	json_ok(ToolResponse::from_tool_with_functions(tool, functions))
 }
