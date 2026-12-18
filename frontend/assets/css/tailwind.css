@@ -307,11 +307,108 @@ body {
 	}
 }
 
+/* Easter eggs: the Chonk cats, see ChonkCat */
+.chonk-breathe {
+	transform-origin: bottom;
+	animation: chonk-breathe 3.2s ease-in-out infinite;
+}
+
+.chonk-settle {
+	transform-origin: bottom;
+	animation: chonk-settle 1.6s ease-out both;
+}
+
+.chonk-twitch {
+	transform-origin: bottom;
+	animation: chonk-twitch 1.2s ease-in-out infinite;
+}
+
+.chonk-peek {
+	animation: chonk-peek 300ms ease-out both;
+}
+
+.chonk-run {
+	animation: chonk-run 1.6s linear both;
+}
+
+@keyframes chonk-breathe {
+	50% {
+		transform: scaleY(1.06);
+	}
+}
+
+@keyframes chonk-settle {
+	0% {
+		opacity: 0;
+		transform: translateX(5rem);
+	}
+	15% {
+		opacity: 1;
+	}
+	20%,
+	60% {
+		transform: translate(3.5rem, -2px);
+	}
+	40% {
+		transform: translateX(2.25rem);
+	}
+	75% {
+		transform: translateX(0) scale(0.9, 1.15);
+	}
+	88% {
+		transform: scale(1.1, 0.85);
+	}
+}
+
+@keyframes chonk-twitch {
+	0%,
+	80%,
+	100% {
+		transform: rotate(0);
+	}
+	85% {
+		transform: rotate(-3deg);
+	}
+	90% {
+		transform: rotate(2deg);
+	}
+}
+
+@keyframes chonk-peek {
+	from {
+		opacity: 0;
+		transform: translateY(60%);
+	}
+}
+
+@keyframes chonk-run {
+	from {
+		left: 0;
+		opacity: 0;
+	}
+	10%,
+	90% {
+		opacity: 1;
+	}
+	to {
+		left: calc(100% - 2.5rem);
+		opacity: 0;
+	}
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.stream-fade,
 	.stream-slide,
-	.stream-caret {
+	.stream-caret,
+	.chonk-breathe,
+	.chonk-settle,
+	.chonk-twitch,
+	.chonk-peek {
 		animation: none;
+	}
+
+	.chonk-run {
+		display: none;
 	}
 }
 

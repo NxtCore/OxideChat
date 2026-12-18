@@ -581,8 +581,8 @@ impl UserPreferences {
 			r#"
 			INSERT INTO user_preferences (user_id, default_model_key, favorite_model_keys,
 			                              streaming_animation, use_remend, theme_css_vars, custom_theme_urls,
-			                              default_provider_slug, default_tools, language)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $12)
+			                              default_provider_slug, default_tools, language, easter_eggs, easter_eggs_found)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $12, COALESCE($14, true), ARRAY(SELECT DISTINCT unnest(COALESCE($15::text[], '{}'))))
 			ON CONFLICT (user_id) DO UPDATE
 				SET default_model_key = CASE WHEN $10 THEN $2 ELSE user_preferences.default_model_key END,
 				    favorite_model_keys = CASE WHEN $3::jsonb = 'null'::jsonb THEN user_preferences.favorite_model_keys ELSE $3::jsonb END,
@@ -593,6 +593,8 @@ impl UserPreferences {
 				    default_provider_slug = CASE WHEN $11 THEN $8 ELSE user_preferences.default_provider_slug END,
 				    default_tools = CASE WHEN $9::jsonb = 'null'::jsonb THEN user_preferences.default_tools ELSE $9::jsonb END,
 				    language = CASE WHEN $13 THEN $12 ELSE user_preferences.language END,
+				    easter_eggs = COALESCE($14, user_preferences.easter_eggs),
+				    easter_eggs_found = ARRAY(SELECT DISTINCT unnest(user_preferences.easter_eggs_found || COALESCE($15::text[], '{}'))),
 				    updated_at = NOW()
 			RETURNING *
 			"#,
@@ -610,6 +612,8 @@ impl UserPreferences {
 		.bind(prefs.default_provider_slug.is_some())
 		.bind(prefs.language.flatten().map(|language| language.as_str()))
 		.bind(prefs.language.is_some())
+		.bind(prefs.easter_eggs.as_ref().and_then(|eggs| eggs.enabled))
+		.bind(prefs.easter_eggs.as_ref().and_then(|eggs| eggs.found.as_ref()).map(|found| found.iter().map(|egg| egg.as_str()).collect::<Vec<_>>()))
 		.fetch_one(pool)
 		.await
 	}

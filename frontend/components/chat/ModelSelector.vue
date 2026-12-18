@@ -84,6 +84,7 @@
 		</template>
 
 		<template #model-actions="{model, active}">
+										<ChonkCat v-if="active && easterEggs.enabled.value && chonkOf(model)" :kind="chonkOf(model)!" class="chonk-peek h-5" />
 										<div v-if="model.capabilities.length > 0" class="p-1 gap-1 rounded-4xl bg-muted">
 											<RowTooltip v-if="model.capabilities.includes('TOOLS')" :active="active" :text="store.getTranslation('chat.model_selector.tool_calling')">
 												<button class="rounded p-1">
@@ -173,6 +174,7 @@
 <script setup lang="ts">
 import {Star, Bookmark, BookmarkPlus, ChevronDown, Wrench, Sparkles, Eye, Pencil, ScrollText, Wand2, Gauge, Swords} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
+import ChonkCat from './ChonkCat.vue';
 import ModelPickerPopover from '~/components/ModelPickerPopover.vue';
 import type {ModelList, UpdatePreferencesRequest} from '~/types/chat';
 import type {PresetResponse} from '~/types/presets';
@@ -194,6 +196,7 @@ const modelStore = useModelStore();
 const presetStore = usePresetStore();
 const preferencesStore = usePreferencesStore();
 const store = useMainStore();
+const easterEggs = useEasterEggs();
 
 const selected = computed(() => modelStore.selectedModel);
 const fullName = computed(() => modelStore.selectedModel?.display_name || store.getTranslation('chat.model_selector.select_model'));

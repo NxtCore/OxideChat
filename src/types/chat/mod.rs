@@ -209,6 +209,8 @@ pub struct UserPreferences {
 	pub theme_css_vars: serde_json::Value,
 	pub custom_theme_urls: serde_json::Value,
 	pub language: Option<String>,
+	pub easter_eggs: bool,
+	pub easter_eggs_found: Vec<String>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -228,6 +230,8 @@ impl UserPreferences {
 			theme_css_vars: serde_json::json!({}),
 			custom_theme_urls: serde_json::json!([]),
 			language: None,
+			easter_eggs: true,
+			easter_eggs_found: Vec::new(),
 			created_at: now,
 			updated_at: now,
 		}
@@ -238,3 +242,29 @@ impl crate::types::BaseType for Workspace {}
 impl crate::types::BaseType for Chat {}
 impl crate::types::BaseType for Message {}
 impl crate::types::BaseType for UserPreferences {}
+
+/// A hidden character a user can meet in chat, kept in `user_preferences.easter_eggs_found` once met.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum EasterEgg {
+	LeChonk,
+	Nano,
+	Flash,
+}
+
+impl EasterEgg {
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::LeChonk => "le_chonk",
+			Self::Nano => "nano",
+			Self::Flash => "flash",
+		}
+	}
+
+	#[must_use]
+	pub fn parse(value: &str) -> Option<Self> {
+		[Self::LeChonk, Self::Nano, Self::Flash].into_iter().find(|egg| egg.as_str() == value)
+	}
+}
