@@ -749,12 +749,14 @@ async fn connect_postgres(connection: &RagConnection, url: &str, password: Optio
 	let mode = connection.mode;
 	let epoch = POOLS_FORGOTTEN.load(Ordering::SeqCst);
 	let mut options = PgConnectOptions::from_str(url).map_err(|_| StoreError::InvalidUrl)?;
-	if !trusted {
+	let validated_addrs = if trusted {
+		None
+	} else {
 		if options.get_socket().is_some() {
 			return Err(StoreError::InvalidUrl);
 		}
-		check_host(options.get_host(), options.get_port()).await?;
-	}
+		Some(check_host(options.get_host(), options.get_port()).await?)
+	};
 	let key = pool_key(url, password, mode);
 	if let Some((_, pool)) = PG_POOLS.load().get(&connection.id).filter(|(cached, _)| *cached == key) {
 		return Ok(VectorStore::Pgvector(Cow::Owned(pool.clone())));
@@ -765,33 +767,59 @@ async fn connect_postgres(connection: &RagConnection, url: &str, password: Optio
 	if mode == ConnectionMode::ReadOnly {
 		options = options.options([("default_transaction_read_only", "on")]);
 	}
-	let pool = PgPoolOptions::new()
-		.max_connections(POOL_SIZE)
-		.min_connections(0)
-		.idle_timeout(POOL_IDLE)
-		.acquire_timeout(TIMEOUT)
-		.connect_with(options)
-		.await
-		.map_err(|error| store_error(&error))?;
+	let pool = match validated_addrs {
+		Some(addrs) => connect_pinned_pool(options, &addrs).await?,
+		None => PgPoolOptions::new()
+			.max_connections(POOL_SIZE)
+			.min_connections(0)
+			.idle_timeout(POOL_IDLE)
+			.acquire_timeout(TIMEOUT)
+			.connect_with(options)
+			.await
+			.map_err(|error| store_error(&error))?,
+	};
 	Ok(VectorStore::Pgvector(Cow::Owned(cache_pool(connection.id, key, pool, epoch))))
 }
 
-/// Refuses hosts that resolve to blocked addresses. sqlx resolves the host again when it connects, so a DNS answer that
-/// changes in between is not caught; pin the address once sqlx can keep TLS host verification with it.
-async fn check_host(host: &str, port: u16) -> Result<(), StoreError> {
+async fn connect_pinned_pool(base_options: PgConnectOptions, addrs: &[std::net::SocketAddr]) -> Result<PgPool, StoreError> {
+	let mut last_error = StoreError::Unreachable;
+	for addr in addrs {
+		let pinned = base_options.clone().hostaddr(addr.ip());
+		match PgPoolOptions::new()
+			.max_connections(POOL_SIZE)
+			.min_connections(0)
+			.idle_timeout(POOL_IDLE)
+			.acquire_timeout(TIMEOUT)
+			.connect_with(pinned)
+			.await
+		{
+			Ok(pool) => return Ok(pool),
+			Err(error) => last_error = store_error(&error),
+		}
+	}
+	Err(last_error)
+}
+
+/// Resolves `host:port` once, validates every returned IP against outbound rules, and returns the
+/// validated socket addresses so callers can pin TCP dials via `PgConnectOptions::hostaddr` without
+/// triggering a second DNS lookup while preserving the original hostname for TLS SNI / `verify-full`.
+async fn check_host(host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>, StoreError> {
+	check_host_with_policy(host, port, private_hosts_allowed()).await
+}
+
+async fn check_host_with_policy(host: &str, port: u16, allow_private: bool) -> Result<Vec<std::net::SocketAddr>, StoreError> {
 	if host.is_empty() || host.starts_with('/') {
 		return Err(StoreError::InvalidUrl);
 	}
-	let addresses: Vec<_> = tokio::time::timeout(TIMEOUT, tokio::net::lookup_host((host.trim_matches(['[', ']']), port)))
+	let addresses: Vec<std::net::SocketAddr> = tokio::time::timeout(TIMEOUT, tokio::net::lookup_host((host.trim_matches(['[', ']']), port)))
 		.await
 		.map_err(|_| StoreError::Unreachable)?
 		.map_err(|_| StoreError::Unreachable)?
 		.collect();
-	let allow_private = private_hosts_allowed();
 	if addresses.is_empty() || addresses.iter().any(|address| !is_allowed_ip(address.ip(), allow_private)) {
 		return Err(StoreError::Blocked);
 	}
-	Ok(())
+	Ok(addresses)
 }
 
 impl Qdrant {
@@ -849,4 +877,33 @@ fn store_error(error: &sqlx::Error) -> StoreError {
 pub fn parse_version(version: &str) -> (u32, u32) {
 	let mut parts = version.split('.').map(|part| part.parse().unwrap_or(0));
 	(parts.next().unwrap_or(0), parts.next().unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{PgConnectOptions, StoreError, check_host_with_policy};
+	use std::net::{IpAddr, Ipv4Addr};
+	use std::str::FromStr;
+
+	#[tokio::test]
+	async fn check_host_returns_validated_addrs_and_blocks_disallowed_ips() {
+		assert_eq!(check_host_with_policy("127.0.0.1", 5432, false).await, Err(StoreError::Blocked));
+		assert_eq!(check_host_with_policy("10.0.0.1", 5432, false).await, Err(StoreError::Blocked));
+		assert_eq!(check_host_with_policy("169.254.169.254", 5432, false).await, Err(StoreError::Blocked));
+		assert_eq!(check_host_with_policy("169.254.169.254", 5432, true).await, Err(StoreError::Blocked));
+		assert_eq!(check_host_with_policy("/var/run/postgresql", 5432, true).await, Err(StoreError::InvalidUrl));
+
+		let addrs = check_host_with_policy("127.0.0.1", 5432, true).await.unwrap();
+		assert_eq!(addrs.len(), 1);
+		assert_eq!(addrs[0].ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+	}
+
+	#[test]
+	fn hostaddr_pins_ip_while_preserving_original_tls_hostname() {
+		let options = PgConnectOptions::from_str("postgres://user@db.example.com:5432/vectors?sslmode=verify-full")
+			.unwrap()
+			.hostaddr(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)));
+		assert_eq!(options.get_host(), "db.example.com");
+		assert_eq!(options.get_port(), 5432);
+	}
 }

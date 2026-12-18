@@ -29,6 +29,7 @@ pub async fn get_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Path(t
 
 pub async fn create_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<CreateToolRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_TOOLS_EDIT).await?;
+	Tool::validate_create_entrypoints(&req)?;
 
 	let (tool, functions) = Tool::create_system(&state.db, &req).await?;
 	Ok(ResponseBuilder::new(ResponseBody::Json(ToolResponse::from_tool_with_functions(tool, functions)))
@@ -42,6 +43,7 @@ pub async fn update_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 	if Tool::update_redirects_secrets(&state.db, &tool_id, &req).await? {
 		return Err(ErrorCode::SecretRequiredForNewHost.into());
 	}
+	Tool::validate_update_entrypoints(&state.db, &tool_id, &req).await?;
 	let (tool, functions) = Tool::update_system(&state.db, &tool_id, &req).await?.ok_or(ErrorCode::NotFound)?;
 	json_ok(ToolResponse::from_tool_with_functions(tool, functions))
 }

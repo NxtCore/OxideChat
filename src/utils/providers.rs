@@ -7,6 +7,7 @@ use crate::types::exchange_rates::ExchangeRate;
 use crate::types::models::{Model, ModelSyncInput};
 use crate::types::providers::{Provider, ProviderKind, ProviderSyncError, SyncProviderResponse};
 use crate::utils::encryption::decrypt_api_key;
+use crate::utils::outbound::validate_outbound_url;
 use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -15,6 +16,7 @@ use uuid::Uuid;
 const OPENROUTER_GATEWAY: &str = "openrouter";
 
 pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<SyncProviderResponse, ProviderSyncError> {
+	validate_outbound_url(&provider.base_url).await?;
 	let mut config = crate::ai::provider_to_config(provider).map_err(ProviderSyncError::Config)?;
 	config.enabled = true;
 
@@ -101,6 +103,7 @@ async fn sync_upstream(pool: &PgPool, provider: &Provider) {
 /// key cannot run as `USER_UNAVAILABLE`, prune rows absent from the public catalog, and relink
 /// `local_model_id` to runnable `models`.
 pub async fn sync_gateway_catalog(pool: &PgPool, provider: &Provider) -> Result<(), ProviderSyncError> {
+	validate_outbound_url(&provider.base_url).await?;
 	let api_key = provider
 		.api_key
 		.as_deref()
@@ -172,6 +175,7 @@ pub async fn sync_endpoint_options(pool: &PgPool, model_id: &Uuid) -> Result<(),
 	if provider.kind == ProviderKind::Cortecs {
 		return sync_cortecs_catalog(pool, &provider).await;
 	}
+	validate_outbound_url(&provider.base_url).await?;
 
 	let api_key = provider
 		.api_key
@@ -231,6 +235,7 @@ pub async fn sync_endpoint_options(pool: &PgPool, model_id: &Uuid) -> Result<(),
 /// Sync the Cortecs catalog: one `/v1/models?extended=true` call lists every model the key can run with its
 /// upstream providers, so the catalog rows and every model's provider options are written together.
 pub async fn sync_cortecs_catalog(pool: &PgPool, provider: &Provider) -> Result<(), ProviderSyncError> {
+	validate_outbound_url(&provider.base_url).await?;
 	let api_key = provider
 		.api_key
 		.as_deref()

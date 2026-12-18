@@ -4,7 +4,7 @@
 //! - `GET /api/v1/files/{id}` - Serve an image's bytes; the instance icon is served without a session
 
 use crate::config::Config;
-use crate::types::{AppError, AuthUser, FileError, FileUpload, JobState, RequestContext, UploadFileQuery, get_image, get_image_for_user, json_ok};
+use crate::types::{AppError, AuthUser, FileError, FileUpload, JobState, RequestContext, UploadFileQuery, get_icon_image, get_image_for_user, json_ok};
 use crate::utils::images::safe_image_mime;
 use crate::utils::response::ErrorCode;
 use axum::{
@@ -34,7 +34,7 @@ pub async fn upload_file(State(state): State<Arc<JobState>>, user: AuthUser, Que
 pub async fn serve_file(State(state): State<Arc<JobState>>, Extension(RequestContext { user }): Extension<RequestContext>, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	let is_instance_icon = Config::get().instance_icon_id() == Some(id);
 	let found = match (is_instance_icon, user) {
-		(true, _) => get_image(&state.db, id).await,
+		(true, _) => get_icon_image(&state.db, id).await,
 		(false, Some(user)) => get_image_for_user(&state.db, id, user.id).await,
 		(false, None) => return Err(ErrorCode::NotAuthenticated.into()),
 	};

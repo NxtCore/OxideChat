@@ -14,7 +14,51 @@ fn protect_tool_source_config(kind: &ToolSourceKind, config: &Value, existing: O
 	Ok(protected)
 }
 
+fn validate_http_entrypoints<'a>(base_url: Option<&str>, entrypoints: impl IntoIterator<Item = Option<&'a str>>) -> Result<(), crate::types::AppError> {
+	let Some(base_url) = base_url else {
+		return Ok(());
+	};
+	for entrypoint in entrypoints {
+		crate::utils::tools::http::function_url(base_url, entrypoint).map_err(|_| crate::utils::response::ErrorCode::ValidationFailed)?;
+	}
+	Ok(())
+}
+
 impl Tool {
+	/// Validates HTTP function entrypoints on a create request against the tool's `source_config.url`.
+	///
+	/// # Errors
+	///
+	/// Returns `ValidationFailed` when any entrypoint leaves the base URL's origin or is malformed.
+	pub fn validate_create_entrypoints(request: &CreateToolRequest) -> Result<(), crate::types::AppError> {
+		if request.source_kind == ToolSourceKind::Http {
+			let base_url = request.source_config.get("url").and_then(Value::as_str);
+			validate_http_entrypoints(base_url, request.functions.iter().map(|f| f.entrypoint.as_deref()))?;
+		}
+		Ok(())
+	}
+
+	/// Validates HTTP function entrypoints on an update request against the effective `source_config.url`.
+	///
+	/// # Errors
+	///
+	/// Returns `ValidationFailed` when any entrypoint leaves the effective base URL's origin, or a database error when loading the existing tool fails.
+	pub async fn validate_update_entrypoints(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<(), crate::types::AppError> {
+		if let Some(functions) = &request.functions
+			&& let Some(existing) = Self::find_by_id_system(pool, tool_id).await?
+			&& existing.source_kind == ToolSourceKind::Http
+		{
+			let effective_url = request
+				.source_config
+				.as_ref()
+				.and_then(|config| config.get("url"))
+				.and_then(Value::as_str)
+				.or_else(|| existing.source_config.get("url").and_then(Value::as_str));
+			validate_http_entrypoints(effective_url, functions.iter().map(|f| f.entrypoint.as_deref()))?;
+		}
+		Ok(())
+	}
+
 	/// Create a system tool and its functions atomically.
 	///
 	/// # Errors
@@ -97,20 +141,42 @@ impl Tool {
 		Ok((tool, functions))
 	}
 
-	/// Whether an update would point a system HTTP tool at another host while keeping its stored header secrets.
+	/// Whether an update would point a system HTTP tool at another host while keeping stored header or settings secrets.
 	///
 	/// # Errors
 	///
-	/// Returns a database error when the tool cannot be loaded.
+	/// Returns a database error when the tool or its settings cannot be loaded.
 	pub async fn update_redirects_secrets(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<bool, sqlx::Error> {
 		let Some(updated) = &request.source_config else {
 			return Ok(false);
 		};
-		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>)>("SELECT source_kind, source_config FROM tools WHERE id = $1 AND owner_id IS NULL")
+		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>, Json<Value>)>(
+			"SELECT source_kind, source_config, settings_schema FROM tools WHERE id = $1 AND owner_id IS NULL",
+		)
+		.bind(tool_id)
+		.fetch_optional(pool)
+		.await?;
+		let Some((kind, config, settings_schema)) = existing else {
+			return Ok(false);
+		};
+		if kind != ToolSourceKind::Http {
+			return Ok(false);
+		}
+		if crate::utils::encryption::config_redirects_secrets(&config.0, updated, &["headers"]) {
+			return Ok(true);
+		}
+		let old_url = config.0.get("url").and_then(Value::as_str).unwrap_or_default();
+		let new_url = updated.get("url").and_then(Value::as_str).unwrap_or_default();
+		if old_url == new_url || crate::utils::outbound::same_origin(old_url, new_url) {
+			return Ok(false);
+		}
+		let stored_settings = sqlx::query_scalar::<_, Json<Value>>("SELECT settings FROM user_tool_settings WHERE tool_id = $1")
 			.bind(tool_id)
-			.fetch_optional(pool)
+			.fetch_all(pool)
 			.await?;
-		Ok(existing.is_some_and(|(kind, config)| kind == ToolSourceKind::Http && crate::utils::encryption::config_redirects_secrets(&config.0, updated, &["headers"])))
+		Ok(stored_settings
+			.iter()
+			.any(|row| crate::utils::encryption::has_schema_secrets(&row.0, &settings_schema.0)))
 	}
 
 	/// Update a system tool and its functions atomically.

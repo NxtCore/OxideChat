@@ -307,6 +307,30 @@ impl Provider {
 }
 
 impl Provider {
+	/// Validates a new system provider request and its outbound `base_url`.
+	///
+	/// # Errors
+	///
+	/// Returns `ProviderNameReserved` when the name is reserved, or `ValidationFailed` when any field or outbound URL is invalid.
+	pub async fn validate_create(req: &super::CreateProviderRequest, base_url: &str) -> Result<(), crate::types::AppError> {
+		use crate::utils::response::ErrorCode;
+		if crate::types::is_reserved_provider_name(&req.name) {
+			return Err(ErrorCode::ProviderNameReserved.into());
+		}
+		if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid())
+			|| !super::valid_paths(&req.paths)
+			|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
+			|| !super::valid_settings(req.vendor.as_deref(), req.models.as_deref())
+			|| (req.google_auth && (req.api_key.is_some() || !super::google_auth_allowed(base_url, &req.extra_headers)))
+		{
+			return Err(ErrorCode::ValidationFailed.into());
+		}
+		crate::utils::outbound::validate_outbound_url(base_url)
+			.await
+			.map_err(|_| ErrorCode::ValidationFailed)?;
+		Ok(())
+	}
+
 	pub fn checked_api_key(req: &super::UpdateProviderRequest) -> Result<Option<String>, crate::types::AppError> {
 		use crate::utils::response::ErrorCode;
 		if req.name.as_deref().is_some_and(crate::types::is_reserved_provider_name) {

@@ -67,13 +67,23 @@ impl ImageInsert<'_> {
 }
 
 impl ImageContent {
-	/// Loads the stored content of an image.
+	/// Loads the stored content of an image (tests only).
+	#[cfg(test)]
+	pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
+		sqlx::query_as("SELECT data, file_path, mime_type FROM files WHERE id = $1 AND kind = 'image'").bind(id).fetch_optional(pool).await
+	}
+
+	/// Loads the stored content of an image uploaded with `source = 'icon'`.
 	///
 	/// # Errors
 	///
 	/// Returns a database error when the query fails.
-	pub async fn find(pool: &PgPool, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as("SELECT data, file_path, mime_type FROM files WHERE id = $1 AND kind = 'image'").bind(id).fetch_optional(pool).await
+	pub async fn find_icon(pool: &PgPool, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
+		sqlx::query_as("SELECT data, file_path, mime_type FROM files WHERE id = $1 AND kind = 'image' AND source = $2")
+			.bind(id)
+			.bind(crate::types::ICON_SOURCE)
+			.fetch_optional(pool)
+			.await
 	}
 
 	/// Loads an image only when the user may read it: their own images and icons, which every signed-in user sees.

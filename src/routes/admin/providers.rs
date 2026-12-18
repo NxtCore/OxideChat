@@ -4,7 +4,7 @@
 
 use crate::ai::{endpoint_options, parse_extra_headers, provider_to_config, reload_providers};
 use crate::types::consts::{ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW};
-use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
+use crate::types::{AppError, AuthUser, JobState};
 use crate::types::models::Model;
 use crate::types::providers::{
 	CreateProviderRequest, Protocol, Provider, ProviderPatch, ProviderResponse, ProviderSyncError, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
@@ -12,6 +12,7 @@ use crate::types::providers::{
 };
 
 use crate::utils::encryption::encrypt_api_key;
+use crate::utils::outbound::validate_outbound_url;
 use crate::utils::providers::sync_provider_models;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
@@ -46,23 +47,13 @@ pub async fn get_provider(State(state): State<Arc<JobState>>, auth: AuthUser, Pa
 /// Create a new system provider
 pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<CreateProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
-	if is_reserved_provider_name(&req.name) {
-		return Err(ErrorCode::ProviderNameReserved.into());
-	}
+	let base_url = req.base_url.trim_end_matches('/').to_string();
+	Provider::validate_create(&req, &base_url).await?;
 
 	let api_key = req.api_key.as_deref().map(encrypt_api_key).transpose().map_err(|error| {
 		tracing::error!("Failed to encrypt provider credential: {error}");
 		ErrorCode::InternalError
 	})?;
-	let base_url = req.base_url.trim_end_matches('/').to_string();
-	if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid())
-		|| !valid_paths(&req.paths)
-		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
-		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
-		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&base_url, &req.extra_headers)))
-	{
-		return Err(ErrorCode::ValidationFailed.into());
-	}
 
 	let mut provider = Provider::create_system(&state.db, &req, &base_url, api_key.as_deref())
 		.await
@@ -71,12 +62,7 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		provider = Provider::set_reported_cost(&state.db, &provider.id, req.reported_cost.as_ref()).await?.ok_or(ErrorCode::NotFound)?;
 	}
 
-	reload_providers(&state.db).await;
-	if provider.is_enabled
-		&& let Err(e) = sync_provider_models(&state.db, &provider).await
-	{
-		tracing::warn!("Failed to sync models for new provider: {e}");
-	}
+	provider.reload_and_sync(&state.db).await;
 	let response: ProviderResponse = provider.into();
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).status(StatusCode::CREATED).build())
@@ -90,6 +76,9 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 	}
 
 	let base_url = req.base_url.as_deref().map(|url| url.trim_end_matches('/'));
+	if let Some(url) = base_url {
+		validate_outbound_url(url).await.map_err(|_| ErrorCode::ValidationFailed)?;
+	}
 	let api_key = Provider::checked_api_key(&req)?;
 	let protocols = req.protocols.clone().map(Protocol::normalized);
 	let patch = ProviderPatch {
@@ -141,6 +130,7 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 	auth.require(&state.db, ADMIN_PROVIDERS_VIEW).await?;
 
 	let provider = Provider::find_for_admin(&state.db, &id).await?.ok_or(ErrorCode::NotFound)?;
+	validate_outbound_url(&provider.base_url).await.map_err(|_| ErrorCode::ValidationFailed)?;
 
 	let result = match provider_to_config(&provider) {
 		Ok(mut config) => {
@@ -169,6 +159,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}
+	validate_outbound_url(&req.base_url).await.map_err(|_| ErrorCode::ValidationFailed)?;
 
 	let extra_headers = parse_extra_headers(&req.extra_headers).map_err(|error| {
 		tracing::error!("Failed to read provider headers: {error}");
@@ -222,6 +213,7 @@ pub async fn sync_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
 
 	let provider = Provider::find_for_admin(&state.db, &id).await?.ok_or(ErrorCode::NotFound)?;
+	validate_outbound_url(&provider.base_url).await.map_err(|_| ErrorCode::ValidationFailed)?;
 
 	let response = sync_provider_models(&state.db, &provider).await.unwrap_or_else(|message| SyncProviderResponse {
 		success: false,
