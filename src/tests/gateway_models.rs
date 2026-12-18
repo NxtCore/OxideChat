@@ -771,7 +771,8 @@ mod routing {
 		let context = GatewayCredential::authenticate(&pool, &setup.token).await?;
 		let failing = HashMap::from([(first, 502_u16), (second, 401), (third, 503)]);
 		let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-		let handler = |_: State<SkinContext>, metadata: Option<Extension<SkinRequestMetadata>>, (): ()| {
+		let handler = |_: State<SkinContext>, metadata: Option<Extension<SkinRequestMetadata>>, body: serde_json::Value| {
+			assert_eq!(body["input"], "hello");
 			let model_id: Uuid = metadata.and_then(|Extension(metadata)| metadata.0.get("oxide_model_id")?.parse().ok()).unwrap_or_default();
 			let _ = sender.send(model_id);
 			let status = failing.get(&model_id).copied().unwrap_or(200);
@@ -792,7 +793,8 @@ mod routing {
 		let admission = crate::utils::gateway_limits::admit(&state, &context, route, Ok(10)).await.map_err(|error| anyhow::anyhow!("{error:?}"))?;
 		let run = GatewayRun { scope, reservation_id: admission.reservation.id };
 		let admitted = AdmittedInference { inference, run, admission };
-		let response = run_with_fallback(&state, admitted, |_| std::future::ready(()), handler).await;
+		let body = json!({"input": "hello"});
+		let response = run_with_fallback(&state, admitted, move |_| std::future::ready(body), handler).await;
 		let attempts: Vec<Uuid> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
 		assert_eq!(attempts, [first, second, third, first, third], "a refused key is tried only once");
 		assert_eq!(response.status().as_u16(), 503, "the last failure is answered");
