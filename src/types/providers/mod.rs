@@ -33,6 +33,7 @@ pub enum ProviderKind {
 	Custom,
 	Cortecs,
 	Mistral,
+	Bedrock,
 }
 
 impl ProviderKind {
@@ -42,7 +43,7 @@ impl ProviderKind {
 	pub const UPSTREAM_ROUTING: &[Self] = &[Self::Openrouter, Self::Cortecs];
 
 	/// Every kind, for the generated frontend constants.
-	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral];
+	pub const ALL: &[Self] = &[Self::Openai, Self::OpenaiCompat, Self::Openrouter, Self::Anthropic, Self::Google, Self::Custom, Self::Cortecs, Self::Mistral, Self::Bedrock];
 
 	/// Whether requests to this kind can be routed to a chosen upstream provider.
 	#[must_use]
@@ -60,6 +61,7 @@ impl ProviderKind {
 			Self::Openrouter => OmniProviderKind::OpenRouter,
 			Self::Custom => OmniProviderKind::Custom("CUSTOM".to_string()),
 			Self::Cortecs | Self::Mistral => OmniProviderKind::OpenAI,
+			Self::Bedrock => OmniProviderKind::Bedrock,
 		}
 	}
 
@@ -165,7 +167,7 @@ pub struct RouteResponse {
 
 impl RouteResponse {
 	/// What Omniference's router does with each protocol of a `model_type` model for a provider of `kind` (and `vendor`, else the kind's) that lists
-	/// `protocols` and speaks `chat_protocol` instead of its kind's; routes the provider does not serve are left out.
+	/// `protocols` and speaks `chat_protocol` (the model's own, else the provider's) instead of its kind's; routes the provider does not serve are left out.
 	#[must_use]
 	pub fn all(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, model_type: &str) -> Vec<Self> {
 		let protocols: Vec<OmniProtocol> = protocols.iter().map(|protocol| protocol.to_omni()).collect();
@@ -216,6 +218,9 @@ pub struct FixedModel {
 	#[serde(default)]
 	#[cfg_attr(test, ts(type = "Array<string>"))]
 	pub output_modalities: Vec<omniference::types::Modality>,
+	/// The chat protocol this model uses instead of the provider's, e.g. `messages` for Claude on Bedrock.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub chat_protocol: Option<Protocol>,
 }
 
 impl FixedModel {
@@ -233,6 +238,7 @@ impl FixedModel {
 			capabilities: self.capabilities.clone(),
 			input_modalities: self.input_modalities.clone(),
 			output_modalities: self.output_modalities.clone(),
+			chat_protocol: self.chat_protocol.map(Protocol::to_omni),
 		}
 	}
 }
@@ -257,7 +263,7 @@ pub fn valid_models(models: &[FixedModel]) -> bool {
 	let mut ids = std::collections::HashSet::with_capacity(models.len());
 	let mut names = std::collections::HashSet::with_capacity(models.len());
 	(1..=MAX_FIXED_MODELS).contains(&models.len())
-		&& models.iter().all(|model| valid(&model.id) && valid(model.public_id()) && ids.insert(model.id.as_str()) && names.insert(model.public_id().to_ascii_lowercase()))
+		&& models.iter().all(|model| valid(&model.id) && valid(model.public_id()) && model.chat_protocol.is_none_or(Protocol::is_chat) && ids.insert(model.id.as_str()) && names.insert(model.public_id().to_ascii_lowercase()))
 }
 
 /// Whether a vendor slug is well formed: lowercase letters, digits, `.`, `_` and `-`, at most 64 characters.
@@ -290,6 +296,18 @@ pub fn google_auth_allowed(base_url: &str, extra_headers: &Value) -> bool {
 	host_ok && headers_ok
 }
 
+#[derive(Deserialize)]
+struct AwsKeys {
+	access_key_id: String,
+	secret_access_key: String,
+}
+
+/// Whether optional AWS credentials fit the provider: well formed, only for Bedrock and never with Google credentials.
+#[must_use]
+pub fn valid_aws(kind: &ProviderKind, google_auth: bool, aws: Option<&AwsRequest>) -> bool {
+	aws.is_none_or(|aws| *kind == ProviderKind::Bedrock && !google_auth && aws.is_valid())
+}
+
 /// Why a stored provider could not be turned into an Omniference config.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderConfigError {
@@ -297,6 +315,8 @@ pub enum ProviderConfigError {
 	Credential(#[from] crate::utils::encryption::EncryptionError),
 	#[error("{0}")]
 	GoogleAuth(String),
+	#[error("Failed to read AWS credentials: {0}")]
+	Aws(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -316,6 +336,8 @@ pub struct Provider {
 	pub vendor: Option<String>,
 	pub models: Option<Json<Vec<FixedModel>>>,
 	pub google_auth: bool,
+	pub aws_region: Option<String>,
+	pub aws_credentials: Option<String>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -376,6 +398,23 @@ impl Provider {
 	#[must_use]
 	pub fn vendor_slug(&self) -> Option<String> {
 		self.vendor.clone().or_else(|| self.kind.catalog_slug())
+	}
+
+	/// The stored AWS credentials, decrypted, for a provider that signs requests with `SigV4`.
+	///
+	/// # Errors
+	/// Returns `ProviderConfigError` when the stored credentials cannot be decrypted or read.
+	pub fn aws(&self) -> Result<Option<omniference::types::AwsCredentials>, ProviderConfigError> {
+		let (Some(region), Some(stored)) = (&self.aws_region, &self.aws_credentials) else {
+			return Ok(None);
+		};
+		let keys: AwsKeys = serde_json::from_str(&crate::utils::encryption::decrypt_api_key(stored)?).map_err(|error| ProviderConfigError::Aws(error.to_string()))?;
+		Ok(Some(omniference::types::AwsCredentials {
+			region: region.clone(),
+			access_key_id: keys.access_key_id,
+			secret_access_key: keys.secret_access_key,
+			session_token: None,
+		}))
 	}
 
 	/// The upstream ID a request for the stored `model_id` (`provider/model`) must send when the provider has a fixed

@@ -136,6 +136,7 @@ pub fn model_type(capabilities: &[String], output_modalities: &[String]) -> &'st
 		capabilities,
 		pricing: None,
 		reasoning_budget: None,
+		chat_protocol: None,
 	}
 	.model_type()
 }
