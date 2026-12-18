@@ -19,6 +19,8 @@ export interface CloudSetup {
 	vendor: string;
 	googleAuth: boolean;
 	fixedModels: boolean;
+	/** The pricing region the address implies; left out when it implies none. */
+	region?: string;
 }
 
 export interface CloudTemplate {
@@ -37,6 +39,15 @@ function vertexHost(location: string): string {
 	if (location === 'global') return 'aiplatform.googleapis.com';
 	if (location === 'eu' || location === 'us') return `aiplatform.${location}.rep.googleapis.com`;
 	return `${location}-aiplatform.googleapis.com`;
+}
+
+/** The pricing region of a Vertex location, as Omniference's Vertex builders map it: only `global` is unregional. */
+function vertexRegion(location: string): string {
+	const area = location.split('-')[0];
+	if (area === 'global') return 'global';
+	if (area === 'eu' || area === 'europe') return 'eu';
+	if (area === 'asia' || area === 'australia') return 'apac';
+	return 'us';
 }
 
 const base = (kind: ProviderKind, baseUrl: string, rest: Partial<CloudSetup> = {}): CloudSetup => ({
@@ -90,6 +101,7 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 				vendor: 'google-vertex',
 				googleAuth: true,
 				fixedModels: true,
+				region: vertexRegion(loc),
 			});
 		},
 	},
@@ -129,6 +141,7 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 				paths: {'/v1/chat/completions': `/v1/projects/${project.trim() || 'my-project'}/locations/${loc}/endpoints/openapi/chat/completions`},
 				googleAuth: true,
 				fixedModels: true,
+				region: vertexRegion(loc),
 			});
 		},
 	},
@@ -149,6 +162,7 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 				},
 				googleAuth: true,
 				fixedModels: true,
+				region: vertexRegion(segment(region, 'us-west1')),
 			}),
 	},
 ];

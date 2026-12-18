@@ -149,6 +149,7 @@ pub mod support {
 			model_id: "test-model".to_string(),
 			input_modalities: Vec::new(),
 			output_modalities: Vec::new(),
+			source_model: None,
 		}
 	}
 }

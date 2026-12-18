@@ -78,6 +78,7 @@ export function useProviderSetup() {
 		form.chatProtocol = setup.chatProtocol;
 		form.vendor = setup.vendor;
 		form.protocols = [];
+		if (setup.region) form.region = setup.region;
 		if (!start) return;
 		form.googleAuth = setup.googleAuth;
 		form.fixedModels = setup.fixedModels;
