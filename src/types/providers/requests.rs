@@ -36,6 +36,9 @@ pub struct CreateProviderRequest {
 	/// Authenticate with the server's Google Application Default Credentials instead of an API key.
 	#[serde(default)]
 	pub google_auth: bool,
+	/// Where the provider processes requests, for regional catalog prices; `None` is global.
+	#[serde(default)]
+	pub region: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,6 +60,8 @@ pub struct UpdateProviderRequest {
 	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
 	pub models: Option<Option<Vec<FixedModel>>>,
 	pub google_auth: Option<bool>,
+	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
+	pub region: Option<Option<String>>,
 }
 
 /// The unit a provider reports its request cost in.

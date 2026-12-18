@@ -40,6 +40,7 @@ export function useProviderSetup() {
 		kind: '' as ProviderKind | '',
 		vendor: '',
 		googleAuth: false,
+		region: 'global',
 		fixedModels: false,
 		models: [] as FixedModel[],
 	});
@@ -77,6 +78,7 @@ export function useProviderSetup() {
 		form.chatProtocol = setup.chatProtocol;
 		form.vendor = setup.vendor;
 		form.protocols = [];
+		if (setup.region) form.region = setup.region;
 		if (!start) return;
 		form.googleAuth = setup.googleAuth;
 		form.fixedModels = setup.fixedModels;
@@ -91,7 +93,7 @@ export function useProviderSetup() {
 	}
 
 	function reset(kind: ProviderKind | '') {
-		Object.assign(form, {name: '', apiKey: '', baseUrl: '', isEnabled: true, protocols: [], chatProtocol: null, paths: {}, kind, vendor: '', googleAuth: false, fixedModels: false, models: []});
+		Object.assign(form, {name: '', apiKey: '', baseUrl: '', isEnabled: true, protocols: [], chatProtocol: null, paths: {}, kind, vendor: '', googleAuth: false, region: 'global', fixedModels: false, models: []});
 		applyReportedCost(null);
 		existing.value = null;
 		testResult.value = null;
@@ -131,6 +133,7 @@ export function useProviderSetup() {
 			paths: {...(provider.paths ?? {})},
 			vendor: provider.vendor ?? '',
 			googleAuth: provider.google_auth ?? false,
+			region: provider.region ?? 'global',
 			fixedModels: Boolean(provider.models),
 			models: (provider.models ?? []).map(model => ({...model, alias: model.alias ?? ''})),
 		});
@@ -290,6 +293,7 @@ export function useProviderSetup() {
 			base_url: baseUrl.value,
 			is_enabled: form.isEnabled,
 			reported_cost: reportedCost(),
+			region: form.region === 'global' ? null : form.region,
 			...settings(fixedModels() ?? null),
 		};
 		if (form.apiKey && !form.googleAuth) body.api_key = form.apiKey;

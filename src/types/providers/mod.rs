@@ -233,6 +233,8 @@ impl FixedModel {
 			capabilities: self.capabilities.clone(),
 			input_modalities: self.input_modalities.clone(),
 			output_modalities: self.output_modalities.clone(),
+			chat_protocol: None,
+			source_model: None,
 		}
 	}
 }
@@ -273,6 +275,12 @@ pub fn valid_vendor(vendor: &str) -> bool {
 #[must_use]
 pub fn valid_settings(vendor: Option<&str>, models: Option<&[FixedModel]>) -> bool {
 	vendor.is_none_or(valid_vendor) && models.is_none_or(valid_models)
+}
+
+/// Whether an optional pricing region is one Omniference prices by (`global`, `us`, `eu`, `apac`).
+#[must_use]
+pub fn valid_region(region: Option<&str>) -> bool {
+	region.is_none_or(|region| omniference::catalog::PRICING_REGIONS.contains(&region))
 }
 
 /// Header names that carry a credential; Google credentials refuse a request that already has one.
@@ -316,6 +324,7 @@ pub struct Provider {
 	pub vendor: Option<String>,
 	pub models: Option<Json<Vec<FixedModel>>>,
 	pub google_auth: bool,
+	pub region: Option<String>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

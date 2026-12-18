@@ -228,6 +228,8 @@ pub async fn reload_providers(pool: &PgPool) {
 pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, ProviderConfigError> {
 	let api_key = if provider.google_auth { None } else { provider.api_key.as_deref().map(decrypt_api_key).transpose()? };
 	let extra_headers = parse_extra_headers(&provider.extra_headers.0)?;
+	let mut options = endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth)?;
+	options.region.clone_from(&provider.region);
 
 	Ok(ProviderConfig {
 		name: provider.name.clone(),
@@ -241,7 +243,7 @@ pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, Provide
 			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: provider.paths.0.clone(),
 			chat_protocol: provider.chat_protocol.map(crate::types::providers::Protocol::to_omni),
-			options: endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth)?,
+			options,
 		},
 		enabled: provider.is_enabled,
 		catalog_provider_slug: provider.vendor_slug(),
