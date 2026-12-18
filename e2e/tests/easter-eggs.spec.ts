@@ -12,7 +12,7 @@ async function chonkProvider(api: Api): Promise<{providerId: string; models: Rec
 	expect(sync.success).toBe(true);
 	const list: Model[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
 	const find = (id: string) => list.find(model => model.model_id === id || model.model_id.endsWith(`/${id}`))!;
-	return {providerId: provider.id, models: {le_chonk: find('mock-chonk'), nano: find('mock-chonk-nano'), flash: find('mock-chonk-flash')}};
+	return {providerId: provider.id, models: {le_chonk: find('mistral-large-4'), nano: find('mistral-5-nano'), flash: find('mistral-5-flash')}};
 }
 
 async function selectModel(page: Page, t: (key: string) => string, model: Model) {

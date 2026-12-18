@@ -34,16 +34,15 @@ export const CHONK_PIXELS: Record<EasterEgg, string[]> = {
 	],
 };
 
-/**
- * The cat behind a model of the Mistral "Chonk" family, or `null`.
- * shortcut: the IDs of Nano and Flash are not published yet, so any model whose ID or name says "chonk" counts; add their IDs once known.
- */
+const CHONK_IDS: [RegExp, EasterEgg][] = [
+	[/mistral-large-4(?!\d)/, 'le_chonk'],
+	[/mistral-5(-0)?-nano/, 'nano'],
+	[/mistral-5(-0)?-flash/, 'flash'],
+];
+
+/** The cat behind a model of Mistral's Chonk family, by its provider model ID (`mistral-large-4`, `mistralai/mistral-5-nano`, ...), or `null`. */
 export function chonkOf(model: ComposerModel | null | undefined): EasterEgg | null {
 	if (!model || isArena(model.preset)) return null;
-	const name = model.level?.model?.display_name ?? model.preset?.base_model?.display_name ?? model.display_name;
-	const text = `${providerModelId(model)} ${name}`.toLowerCase();
-	if (!text.includes('chonk') && !text.includes('mistral-large-4')) return null;
-	if (text.includes('nano')) return 'nano';
-	if (text.includes('flash')) return 'flash';
-	return 'le_chonk';
+	const id = providerModelId(model).toLowerCase();
+	return CHONK_IDS.find(([pattern]) => pattern.test(id))?.[1] ?? null;
 }
