@@ -24,8 +24,7 @@ where
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
-	let body = |model: String| {
-		let mut body = body.clone();
+	let body = move |model: String| {
 		body.insert("model".to_owned(), Value::String(model));
 		std::future::ready(SkinAwareJson(body))
 	};
@@ -50,7 +49,12 @@ where
 }
 
 /// Runs a non-chat request through [`MediaFallback`] and finalizes its skin response and rate-limit reservation.
-pub(crate) async fn run_with_fallback<B, BFut, F, Fut>(state: &JobState, admitted: AdmittedInference<'_>, body: impl Fn(String) -> BFut + Send + Sync, handler: F) -> Response
+pub(crate) async fn run_with_fallback<B, BFut, F, Fut>(
+	state: &JobState,
+	admitted: AdmittedInference<'_>,
+	body: impl FnOnce(String) -> BFut + Clone + Send + Sync,
+	handler: F,
+) -> Response
 where
 	B: Send,
 	BFut: Future<Output = B> + Send,
@@ -64,7 +68,8 @@ where
 		return gateway_limits::complete(state, admission, response);
 	};
 	while let Some(model_id) = fallback.next_target(state, &run, &mut inference).await {
-		let (response, _) = send_skin(&inference, &run, body(inference.engine_model_id.clone()).await, &handler).await;
+		let payload = body.clone()(inference.engine_model_id.clone()).await;
+		let (response, _) = send_skin(&inference, &run, payload, &handler).await;
 		if fallback.record(model_id, &inference, response) {
 			break;
 		}
