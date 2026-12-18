@@ -9,8 +9,8 @@ export const REPORTED_COST = 86;
 const MODELS = ['mock-chat', 'mock-error', 'mock-slow'];
 const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr'];
 const SYSTEM_ONE_MODELS = ['mock-jev'];
-// Under /chonk: one model per cat of the Chonk easter egg, which looks for "chonk" in the model ID.
-const CHONK_MODELS = ['mock-chonk', 'mock-chonk-nano', 'mock-chonk-flash'];
+// Under /chonk: the Mistral models of the Chonk easter egg, one per cat.
+const CHONK_MODELS = ['mistral-large-4', 'mistral-5-nano', 'mistral-5-flash'];
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 // What Cortecs adds to every model with `?extended=true`: its upstream providers, EUR prices and latency in seconds.
