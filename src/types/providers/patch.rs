@@ -18,7 +18,7 @@ impl Provider {
 			r#"
 			UPDATE providers SET reported_cost = $2, updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, aws_region, aws_credentials, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -39,12 +39,13 @@ impl Provider {
 }
 
 impl ProviderCredentials {
-	/// Whether an update would send this provider's stored key or headers to another host.
+	/// Whether an update would send this provider's stored key, headers or AWS credentials to another host.
 	///
-	/// True when `base_url` names a different origin and the key is not replaced (`new_key`), or
-	/// the headers are left as they are or still contain masked values.
+	/// True when `base_url` names a different origin and the key is not replaced (`new_key`), the headers
+	/// are left as they are or still contain masked values, or stored AWS credentials are neither replaced
+	/// nor removed (`new_aws`).
 	#[must_use]
-	pub fn redirects_secrets(&self, base_url: Option<&str>, new_key: bool, extra_headers: Option<&Value>) -> bool {
+	pub fn redirects_secrets(&self, base_url: Option<&str>, new_key: bool, extra_headers: Option<&Value>, new_aws: bool) -> bool {
 		let Some(base_url) = base_url else {
 			return false;
 		};
@@ -58,7 +59,8 @@ impl ProviderCredentials {
 			(None, Some(stored)) => !stored.is_empty(),
 			(Some(_), Some(sent)) => sent.values().any(|value| value.as_str().is_some_and(keeps_stored_secret)),
 		};
-		keeps_key || keeps_headers
+		let keeps_aws = self.aws_credentials.is_some() && !new_aws;
+		keeps_key || keeps_headers || keeps_aws
 	}
 }
 
@@ -77,6 +79,8 @@ pub struct ProviderPatch<'a> {
 	pub vendor: Option<Option<&'a str>>,
 	pub models: Option<Option<&'a [super::FixedModel]>>,
 	pub google_auth: Option<bool>,
+	/// The region and encrypted keys of new AWS credentials, or `Some(None)` to remove them.
+	pub aws: Option<Option<(&'a str, &'a str)>>,
 }
 
 impl Provider {
@@ -90,7 +94,7 @@ impl Provider {
 		let mut tx = pool.begin().await?;
 		let existing = sqlx::query_as!(
 			ProviderCredentials,
-			r#"SELECT kind AS "kind: ProviderKind", base_url, paths AS "paths: sqlx::types::Json<super::ProviderPaths>", api_key, extra_headers, google_auth FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE"#,
+			r#"SELECT kind AS "kind: ProviderKind", base_url, paths AS "paths: sqlx::types::Json<super::ProviderPaths>", api_key, extra_headers, google_auth, aws_region, aws_credentials FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE"#,
 			id
 		)
 		.fetch_optional(&mut *tx)
@@ -100,15 +104,23 @@ impl Provider {
 		};
 		let (base_url, extra_headers) = (patch.base_url, patch.extra_headers);
 		let google_auth = patch.google_auth.unwrap_or(existing.google_auth);
-		if existing.redirects_secrets(base_url, patch.api_key.is_some() || google_auth, extra_headers) {
+		if existing.redirects_secrets(base_url, patch.api_key.is_some() || google_auth || matches!(patch.aws, Some(Some(_))), extra_headers, patch.aws.is_some()) {
 			return Err(ErrorCode::SecretRequiredForNewHost.into());
+		}
+		let aws = match patch.aws {
+			Some(aws) => aws,
+			None => existing.aws_region.as_deref().zip(existing.aws_credentials.as_deref()),
+		};
+		let signs_elsewhere = aws.is_some_and(|(region, _)| !super::aws_region_fits(base_url.unwrap_or(&existing.base_url), region));
+		if aws.is_some() && (google_auth || patch.kind.unwrap_or(&existing.kind) != &ProviderKind::Bedrock || patch.api_key.flatten().is_some() || signs_elsewhere) {
+			return Err(ErrorCode::ValidationFailed.into());
 		}
 		let headers = extra_headers.or(existing.extra_headers.as_ref()).unwrap_or(&Value::Null);
 		if google_auth && (patch.api_key.flatten().is_some() || !super::google_auth_allowed(base_url.unwrap_or(&existing.base_url), headers)) {
 			return Err(ErrorCode::ValidationFailed.into());
 		}
 
-		let api_key = if google_auth { None } else { patch.api_key.unwrap_or(existing.api_key.as_deref()) };
+		let api_key = if google_auth || aws.is_some() { None } else { patch.api_key.unwrap_or(existing.api_key.as_deref()) };
 		let protected_headers = extra_headers
 			.map(|headers| encrypt_object_values(headers, existing.extra_headers.as_ref()))
 			.transpose()
@@ -132,9 +144,11 @@ impl Provider {
 				vendor = CASE WHEN $12 THEN $13 ELSE vendor END,
 				models = CASE WHEN $14 THEN $15 ELSE models END,
 				google_auth = $16,
+				aws_region = $17,
+				aws_credentials = $18,
 				updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, aws_region, aws_credentials, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -153,6 +167,8 @@ impl Provider {
 		.bind(patch.models.is_some())
 		.bind(patch.models.flatten().map(sqlx::types::Json))
 		.bind(google_auth)
+		.bind(aws.map(|(region, _)| region))
+		.bind(aws.map(|(_, credentials)| credentials))
 		.fetch_optional(&mut *tx)
 		.await?;
 		if let Some(provider) = &updated

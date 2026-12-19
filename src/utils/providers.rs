@@ -27,12 +27,12 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 			return Err(ProviderSyncError::Connection(e));
 		}
 
-	let all_discovered = match engine_service.discover_models().await {
-		Ok(models) => models,
-		Err(e) => return Err(ProviderSyncError::Discovery(e)),
-	};
+	let report = engine_service.discover_models_for_provider_report(&config.name).await.map_err(ProviderSyncError::Discovery)?;
+	if let Some(failure) = report.failures.into_iter().next() {
+		return Err(ProviderSyncError::DiscoveryFailed(failure.message));
+	}
 
-	let discovered: Vec<_> = all_discovered.into_iter().filter(|m| m.provider_name == provider.name).collect();
+	let discovered: Vec<_> = report.models.into_iter().filter(|m| m.provider_name == provider.name).collect();
 
 	let mut sync_models = Vec::with_capacity(discovered.len());
 	for model in discovered {

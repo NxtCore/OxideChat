@@ -6,6 +6,13 @@ use serde_json::Value;
 use uuid::Uuid;
 use crate::utils::encryption::mask_object_values;
 
+/// The AWS region of a Bedrock provider's credentials; the keys are never returned.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct AwsResponse {
+	pub region: String,
+}
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProviderResponse {
@@ -31,6 +38,8 @@ pub struct ProviderResponse {
 	pub models: Option<Vec<super::FixedModel>>,
 	/// Whether the provider authenticates with the server's Google Application Default Credentials.
 	pub google_auth: bool,
+	/// The AWS region when the provider signs requests with stored AWS credentials.
+	pub aws: Option<AwsResponse>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -86,6 +95,7 @@ impl From<Provider> for ProviderResponse {
 			vendor: provider.vendor,
 			models: provider.models.map(|models| models.0),
 			google_auth: provider.google_auth,
+			aws: provider.aws_region.map(|region| AwsResponse { region }),
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,
 		}

@@ -19,6 +19,7 @@ export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
 	CUSTOM: null,
 	CORTECS: 'responses',
 	MISTRAL: 'responses',
+	BEDROCK: null,
 };
 
 /** The protocols each provider kind serves 1:1 without listing them. */
@@ -31,6 +32,7 @@ export const KIND_OWN_PROTOCOLS: Record<string, Protocol[]> = {
 	CUSTOM: [],
 	CORTECS: ['responses', 'decisions', 'systemone', 'embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'speech', 'ocr'],
 	MISTRAL: ['responses', 'embeddings', 'transcriptions', 'speech', 'ocr'],
+	BEDROCK: [],
 };
 
 /** The routes each provider kind serves through an API of its own instead of the OpenAI shape. */
@@ -43,6 +45,7 @@ export const KIND_OWN_API: Record<string, Protocol[]> = {
 	CUSTOM: [],
 	CORTECS: [],
 	MISTRAL: [],
+	BEDROCK: [],
 };
 
 /** The path Omniference appends to a provider's base URL for each protocol. */

@@ -132,6 +132,7 @@ fn parse_provider_kind(value: &str) -> Option<ProviderKind> {
 		"CUSTOM" => Some(ProviderKind::Custom),
 		"CORTECS" => Some(ProviderKind::Cortecs),
 		"MISTRAL" => Some(ProviderKind::Mistral),
+		"BEDROCK" => Some(ProviderKind::Bedrock),
 		_ => None,
 	}
 }

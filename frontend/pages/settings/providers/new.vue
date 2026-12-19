@@ -232,7 +232,7 @@ const summary = computed(() => {
 	return [
 		{step: 'connect', label: t('name'), value: setup.form.name || setup.hosted?.name || ''},
 		{step: 'connect', label: t('base_url'), value: setup.baseUrl},
-		{step: 'connect', label: t('setup.auth_title'), value: setup.form.googleAuth ? t('google_auth') : setup.form.apiKey ? t('api_key') : t('setup.no_key')},
+		{step: 'connect', label: t('setup.auth_title'), value: setup.form.googleAuth ? t('google_auth') : setup.form.awsAuth ? t('aws_keys') : setup.form.apiKey ? t('api_key') : t('setup.no_key')},
 		{
 			step: 'endpoints',
 			label: t('setup.chat_title'),

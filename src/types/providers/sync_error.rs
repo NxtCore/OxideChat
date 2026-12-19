@@ -20,6 +20,8 @@ pub enum ProviderSyncError {
 	Connection(ProviderRegistrationError),
 	#[error("Discovery failed: {0}")]
 	Discovery(DiscoveryError),
+	#[error("Discovery failed: {0}")]
+	DiscoveryFailed(String),
 	#[error("Failed to serialize {field} for model {model}: {source}")]
 	Serialize {
 		field: &'static str,
