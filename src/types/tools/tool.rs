@@ -151,12 +151,68 @@ impl Tool {
 		Ok(())
 	}
 
+	async fn sync_system_functions(tx: &mut sqlx::PgConnection, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<Vec<ToolFunction>, sqlx::Error> {
+		if let Some(delete_ids) = request.delete_function_ids.as_deref().filter(|ids| !ids.is_empty()) {
+			sqlx::query("DELETE FROM tool_functions WHERE id = ANY($1) AND tool_id = $2")
+				.bind(delete_ids)
+				.bind(tool_id)
+				.execute(&mut *tx)
+				.await?;
+		}
+
+		if let Some(functions) = &request.functions {
+			for (index, function) in functions.iter().enumerate() {
+				if let Some(function_id) = function.id {
+					sqlx::query(
+						r#"
+						UPDATE tool_functions SET
+							name = $2,
+							description = $3,
+							input_schema = $4,
+							entrypoint = $5,
+							sort_order = $6
+						WHERE id = $1 AND tool_id = $7
+						"#,
+					)
+					.bind(function_id)
+					.bind(&function.name)
+					.bind(&function.description)
+					.bind(&function.input_schema)
+					.bind(&function.entrypoint)
+					.bind(index as i32)
+					.bind(tool_id)
+					.execute(&mut *tx)
+					.await?;
+				} else {
+					sqlx::query(
+						r#"
+						INSERT INTO tool_functions (tool_id, name, description, input_schema, entrypoint, sort_order)
+						VALUES ($1, $2, $3, $4, $5, $6)
+						"#,
+					)
+					.bind(tool_id)
+					.bind(&function.name)
+					.bind(&function.description)
+					.bind(&function.input_schema)
+					.bind(&function.entrypoint)
+					.bind(index as i32)
+					.execute(&mut *tx)
+					.await?;
+				}
+			}
+		}
+
+		sqlx::query_as::<_, ToolFunction>("SELECT * FROM tool_functions WHERE tool_id = $1 ORDER BY sort_order, created_at")
+			.bind(tool_id)
+			.fetch_all(&mut *tx)
+			.await
+	}
+
 	/// Update a system tool and its functions atomically.
 	///
 	/// # Errors
 	///
 	/// Returns an error when the transaction or a database operation fails.
-	#[allow(clippy::too_many_lines)]
 	pub async fn update_system(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<Option<(Self, Vec<ToolFunction>)>, crate::types::AppError> {
 		let mut tx = pool.begin().await?;
 		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>, Json<Value>)>(
@@ -222,60 +278,7 @@ impl Tool {
 			return Ok(None);
 		};
 
-		if let Some(delete_ids) = request.delete_function_ids.as_deref().filter(|ids| !ids.is_empty()) {
-			sqlx::query("DELETE FROM tool_functions WHERE id = ANY($1) AND tool_id = $2")
-				.bind(delete_ids)
-				.bind(tool_id)
-				.execute(&mut *tx)
-				.await?;
-		}
-
-		if let Some(functions) = &request.functions {
-			for (index, function) in functions.iter().enumerate() {
-				if let Some(function_id) = function.id {
-					sqlx::query(
-						r#"
-						UPDATE tool_functions SET
-							name = $2,
-							description = $3,
-							input_schema = $4,
-							entrypoint = $5,
-							sort_order = $6
-						WHERE id = $1 AND tool_id = $7
-						"#,
-					)
-					.bind(function_id)
-					.bind(&function.name)
-					.bind(&function.description)
-					.bind(&function.input_schema)
-					.bind(&function.entrypoint)
-					.bind(index as i32)
-					.bind(tool_id)
-					.execute(&mut *tx)
-					.await?;
-				} else {
-					sqlx::query(
-						r#"
-						INSERT INTO tool_functions (tool_id, name, description, input_schema, entrypoint, sort_order)
-						VALUES ($1, $2, $3, $4, $5, $6)
-						"#,
-					)
-					.bind(tool_id)
-					.bind(&function.name)
-					.bind(&function.description)
-					.bind(&function.input_schema)
-					.bind(&function.entrypoint)
-					.bind(index as i32)
-					.execute(&mut *tx)
-					.await?;
-				}
-			}
-		}
-
-		let functions = sqlx::query_as::<_, ToolFunction>("SELECT * FROM tool_functions WHERE tool_id = $1 ORDER BY sort_order, created_at")
-			.bind(tool_id)
-			.fetch_all(&mut *tx)
-			.await?;
+		let functions = Self::sync_system_functions(&mut tx, tool_id, request).await?;
 		if tool.source_kind == ToolSourceKind::Http && (request.source_config.is_some() || request.functions.is_some()) {
 			let base_url = tool.source_config.get("url").and_then(Value::as_str).ok_or(crate::utils::response::ErrorCode::ValidationFailed)?;
 			validate_http_entrypoints(Some(base_url), functions.iter().map(|f| f.entrypoint.as_deref()))?;
