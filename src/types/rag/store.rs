@@ -13,6 +13,7 @@ use arc_swap::ArcSwap;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::str::FromStr;
@@ -703,7 +704,22 @@ static PG_POOLS: LazyLock<ArcSwap<HashMap<Uuid, CachedPool>>> = LazyLock::new(Ar
 static POOLS_FORGOTTEN: AtomicU64 = AtomicU64::new(0);
 
 /// A pool and the hash of the settings it connects with.
-type CachedPool = ([u8; 32], PgPool);
+#[derive(Clone)]
+struct CachedPool {
+	key: [u8; 32],
+	pinned: Option<SocketAddr>,
+	pool: PgPool,
+}
+
+impl CachedPool {
+	fn matches(&self, key: &[u8; 32], addresses: Option<&[SocketAddr]>) -> bool {
+		self.key == *key && match (self.pinned, addresses) {
+			(None, None) => true,
+			(Some(addr), Some(valid)) => valid.contains(&addr),
+			_ => false,
+		}
+	}
+}
 
 /// Drops the cached pool of a connection that was changed or deleted.
 pub fn forget_pool(connection_id: &Uuid) {
@@ -716,21 +732,21 @@ pub fn forget_pool(connection_id: &Uuid) {
 }
 
 /// Caches `pool` unless a pool was forgotten since `epoch`; returns the cached pool when another search cached one first.
-fn cache_pool(connection_id: Uuid, key: [u8; 32], pool: PgPool, epoch: u64) -> PgPool {
-	let mut cached = pool.clone();
+fn cache_pool(connection_id: Uuid, candidate: CachedPool, addresses: Option<&[SocketAddr]>, epoch: u64) -> PgPool {
+	let mut cached = candidate.pool.clone();
 	PG_POOLS.rcu(|pools| {
 		if POOLS_FORGOTTEN.load(Ordering::SeqCst) != epoch {
 			return HashMap::clone(pools);
 		}
-		if let Some((existing, existing_pool)) = pools.get(&connection_id)
-			&& *existing == key
+		if let Some(existing) = pools.get(&connection_id)
+			&& existing.matches(&candidate.key, addresses)
 		{
-			cached = existing_pool.clone();
+			cached = existing.pool.clone();
 			return HashMap::clone(pools);
 		}
-		cached = pool.clone();
+		cached = candidate.pool.clone();
 		let mut pools = HashMap::clone(pools);
-		pools.insert(connection_id, (key, pool.clone()));
+		pools.insert(connection_id, candidate.clone());
 		pools
 	});
 	cached
@@ -758,8 +774,9 @@ async fn connect_postgres(connection: &RagConnection, url: &str, password: Optio
 		Some(check_host(options.get_host(), options.get_port()).await?)
 	};
 	let key = pool_key(url, password, mode);
-	if let Some((_, pool)) = PG_POOLS.load().get(&connection.id).filter(|(cached, _)| *cached == key) {
-		return Ok(VectorStore::Pgvector(Cow::Owned(pool.clone())));
+	let addresses = validated_addrs.as_deref();
+	if let Some(cached) = PG_POOLS.load().get(&connection.id).filter(|cached| cached.matches(&key, addresses)) {
+		return Ok(VectorStore::Pgvector(Cow::Owned(cached.pool.clone())));
 	}
 	if !trusted || password.is_some() {
 		options = options.password(password.unwrap_or_default());
@@ -767,21 +784,25 @@ async fn connect_postgres(connection: &RagConnection, url: &str, password: Optio
 	if mode == ConnectionMode::ReadOnly {
 		options = options.options([("default_transaction_read_only", "on")]);
 	}
-	let pool = match validated_addrs {
-		Some(addrs) => connect_pinned_pool(options, &addrs).await?,
-		None => PgPoolOptions::new()
+	let (pool, pinned) = match addresses {
+		Some(addrs) => {
+			let (pool, addr) = connect_pinned_pool(options, addrs).await?;
+			(pool, Some(addr))
+		}
+		None => (PgPoolOptions::new()
 			.max_connections(POOL_SIZE)
 			.min_connections(0)
 			.idle_timeout(POOL_IDLE)
 			.acquire_timeout(TIMEOUT)
 			.connect_with(options)
 			.await
-			.map_err(|error| store_error(&error))?,
+			.map_err(|error| store_error(&error))?, None),
 	};
-	Ok(VectorStore::Pgvector(Cow::Owned(cache_pool(connection.id, key, pool, epoch))))
+	let candidate = CachedPool { key, pinned, pool };
+	Ok(VectorStore::Pgvector(Cow::Owned(cache_pool(connection.id, candidate, addresses, epoch))))
 }
 
-async fn connect_pinned_pool(base_options: PgConnectOptions, addrs: &[std::net::SocketAddr]) -> Result<PgPool, StoreError> {
+async fn connect_pinned_pool(base_options: PgConnectOptions, addrs: &[SocketAddr]) -> Result<(PgPool, SocketAddr), StoreError> {
 	let mut last_error = StoreError::Unreachable;
 	for addr in addrs {
 		let pinned = base_options.clone().hostaddr(addr.ip());
@@ -793,7 +814,7 @@ async fn connect_pinned_pool(base_options: PgConnectOptions, addrs: &[std::net::
 			.connect_with(pinned)
 			.await
 		{
-			Ok(pool) => return Ok(pool),
+			Ok(pool) => return Ok((pool, *addr)),
 			Err(error) => last_error = store_error(&error),
 		}
 	}

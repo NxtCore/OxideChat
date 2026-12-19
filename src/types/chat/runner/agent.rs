@@ -1073,4 +1073,3 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 		}
 	}
 }
-
