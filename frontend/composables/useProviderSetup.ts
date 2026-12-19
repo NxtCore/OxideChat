@@ -6,6 +6,7 @@ import type {ProviderKind} from '~/types/generated/ProviderKind';
 import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
 import type {ProviderResponse} from '~/types/generated/ProviderResponse';
 import type {TestProviderResponse} from '~/types/generated/TestProviderResponse';
+import {KIND_VENDOR, PRICING_REGIONS, REGIONAL_VENDORS, VENDOR_PROFILES} from '~/types/generated/vendors';
 import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_OWN_API, KIND_OWN_PROTOCOLS, MEDIA_PROTOCOLS, UPSTREAM_PATHS} from '~/types/generated/protocols';
 import type {CloudFieldKey, CloudTemplate} from '~/utils/cloudProviders';
 import {hostedTemplateOf, type HostedTemplate} from '~/utils/providerTemplates';
@@ -40,6 +41,7 @@ export function useProviderSetup() {
 		kind: '' as ProviderKind | '',
 		vendor: '',
 		googleAuth: false,
+		region: 'global',
 		awsAuth: false,
 		awsRegion: '',
 		awsKeyId: '',
@@ -80,6 +82,8 @@ export function useProviderSetup() {
 		},
 	);
 
+	let templateRegion: string | undefined;
+
 	function applyCloud(start: boolean) {
 		if (!cloud.value) return;
 		const setup = cloud.value.build(cloudValues);
@@ -90,6 +94,8 @@ export function useProviderSetup() {
 		form.chatProtocol = setup.chatProtocol;
 		form.vendor = setup.vendor;
 		form.protocols = [];
+		if (setup.region && (start || setup.region !== templateRegion)) form.region = setup.region;
+		templateRegion = setup.region;
 		if (setup.awsRegion) form.awsRegion = setup.awsRegion;
 		if (start || kindChanged) form.fixedModels = setup.fixedModels;
 		if (start) form.googleAuth = setup.googleAuth;
@@ -104,7 +110,7 @@ export function useProviderSetup() {
 	}
 
 	function reset(kind: ProviderKind | '') {
-		Object.assign(form, {name: '', apiKey: '', baseUrl: '', isEnabled: true, protocols: [], chatProtocol: null, paths: {}, kind, vendor: '', googleAuth: false, awsAuth: false, awsRegion: '', awsKeyId: '', awsSecret: '', fixedModels: false, models: []});
+		Object.assign(form, {name: '', apiKey: '', baseUrl: '', isEnabled: true, protocols: [], chatProtocol: null, paths: {}, kind, vendor: '', googleAuth: false, region: 'global', awsAuth: false, awsRegion: '', awsKeyId: '', awsSecret: '', fixedModels: false, models: []});
 		applyReportedCost(null);
 		existing.value = null;
 		testResult.value = null;
@@ -144,6 +150,7 @@ export function useProviderSetup() {
 			paths: {...(provider.paths ?? {})},
 			vendor: provider.vendor ?? '',
 			googleAuth: provider.google_auth ?? false,
+			region: provider.region ?? 'global',
 			awsAuth: Boolean(provider.aws),
 			awsRegion: provider.aws?.region ?? '',
 			fixedModels: Boolean(provider.models),
@@ -156,6 +163,20 @@ export function useProviderSetup() {
 	const kind = computed(() => form.kind || undefined);
 	const editableEndpoint = computed(() => !hosted.value);
 	const baseUrl = computed(() => form.baseUrl || hosted.value?.defaultBaseUrl || '');
+	const host = computed(() => {
+		try {
+			return new URL(baseUrl.value).hostname.toLowerCase();
+		} catch {
+			return '';
+		}
+	});
+	const hostVendor = computed(() => Object.entries(VENDOR_PROFILES).find(([, hosts]) => hosts.some(h => (h.startsWith('.') ? host.value.endsWith(h) : host.value === h)))?.[0]);
+	const autoVendor = computed(() => hostVendor.value ?? (kind.value ? KIND_VENDOR[kind.value] : null) ?? null);
+	const vendor = computed(() => form.vendor.trim() || autoVendor.value);
+	const pricingRegions = computed(() => (vendor.value ? (REGIONAL_VENDORS[vendor.value] ?? []) : []));
+	watch(pricingRegions, regions => {
+		if (!regions.includes(form.region as (typeof PRICING_REGIONS)[number])) form.region = 'global';
+	});
 
 	const ownProtocol = computed(() => (kind.value ? KIND_CHAT_PROTOCOL[kind.value] : undefined));
 	const mainProtocol = computed(() => form.chatProtocol ?? ownProtocol.value ?? null);
@@ -335,6 +356,7 @@ export function useProviderSetup() {
 			base_url: baseUrl.value,
 			is_enabled: form.isEnabled,
 			reported_cost: reportedCost(),
+			region: pricingRegions.value.includes(form.region as (typeof PRICING_REGIONS)[number]) ? form.region : null,
 			...settings(fixedModels() ?? null),
 		};
 		if (form.apiKey && !form.googleAuth && !form.awsAuth) body.api_key = form.apiKey;
@@ -361,6 +383,11 @@ export function useProviderSetup() {
 		kind,
 		editableEndpoint,
 		baseUrl,
+		host,
+		hostVendor,
+		autoVendor,
+		vendor,
+		pricingRegions,
 		ownProtocol,
 		mainProtocol,
 		ownProtocols,

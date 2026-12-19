@@ -18,7 +18,7 @@ impl Provider {
 			r#"
 			UPDATE providers SET reported_cost = $2, updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, aws_region, aws_credentials, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, aws_region, aws_credentials, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -79,6 +79,7 @@ pub struct ProviderPatch<'a> {
 	pub vendor: Option<Option<&'a str>>,
 	pub models: Option<Option<&'a [super::FixedModel]>>,
 	pub google_auth: Option<bool>,
+	pub region: Option<Option<&'a str>>,
 	/// The region and encrypted keys of new AWS credentials, or `Some(None)` to remove them.
 	pub aws: Option<Option<(&'a str, &'a str)>>,
 }
@@ -146,9 +147,10 @@ impl Provider {
 				google_auth = $16,
 				aws_region = $17,
 				aws_credentials = $18,
+				region = CASE WHEN $19 THEN $20 ELSE region END,
 				updated_at = NOW()
 			WHERE id = $1 AND owner_id IS NULL
-			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, aws_region, aws_credentials, created_at, updated_at
+			RETURNING id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, aws_region, aws_credentials, created_at, updated_at
 			"#,
 		)
 		.bind(id)
@@ -169,8 +171,13 @@ impl Provider {
 		.bind(google_auth)
 		.bind(aws.map(|(region, _)| region))
 		.bind(aws.map(|(_, credentials)| credentials))
+		.bind(patch.region.is_some())
+		.bind(patch.region.flatten())
 		.fetch_optional(&mut *tx)
 		.await?;
+		if updated.as_ref().is_some_and(|provider| !provider.region_fits()) {
+			return Err(ErrorCode::ValidationFailed.into());
+		}
 		if let Some(provider) = &updated
 			&& source_for(&provider.kind, &provider.base_url, &provider.paths) != source_for(&existing.kind, &existing.base_url, &existing.paths)
 		{

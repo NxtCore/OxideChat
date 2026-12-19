@@ -74,6 +74,8 @@ mod reported_cost {
 mod storage {
 	use crate::tests::gateway::support::{TestResult, create_provider_model};
 	use crate::types::providers::{Provider, ProviderReportedCost, ProviderResponse};
+	use crate::types::AppError;
+	use crate::utils::response::ErrorCode;
 	use serde_json::json;
 	use sqlx::PgPool;
 
@@ -93,6 +95,26 @@ mod storage {
 		let cleared = Provider::set_reported_cost(&pool, &provider_id, None).await?.ok_or("provider missing")?;
 		assert!(cleared.reported_cost.is_none());
 		assert!(!Provider::any_reports_cost_in_currency(&pool).await?);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn the_pricing_region_is_saved_and_reaches_omniference(pool: PgPool) -> TestResult {
+		use crate::types::providers::ProviderPatch;
+		let (provider_id, _) = create_provider_model(&pool, "Azure", "gpt-5").await?;
+		let patch = ProviderPatch { vendor: Some(Some("openai")), region: Some(Some("eu")), ..Default::default() };
+		let saved = Provider::patch_system(&pool, &provider_id, &patch).await?.ok_or("provider missing")?;
+		assert_eq!(saved.region.as_deref(), Some("eu"));
+		assert_eq!(crate::ai::provider_to_config(&saved)?.endpoint.options.region.as_deref(), Some("eu"));
+
+		let untouched = Provider::patch_system(&pool, &provider_id, &ProviderPatch { name: Some("Azure EU"), ..Default::default() }).await?.ok_or("provider missing")?;
+		assert_eq!(untouched.region.as_deref(), Some("eu"), "a patch without a region keeps it");
+		let unpriced = ProviderPatch { vendor: Some(Some("mistral")), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &provider_id, &unpriced).await, Err(AppError::Code(ErrorCode::ValidationFailed))), "a vendor without regional prices keeps no region");
+		let us_only = ProviderPatch { vendor: Some(Some("anthropic")), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &provider_id, &us_only).await, Err(AppError::Code(ErrorCode::ValidationFailed))), "Anthropic prices only US processing apart");
+		let cleared = Provider::patch_system(&pool, &provider_id, &ProviderPatch { region: Some(None), ..Default::default() }).await?.ok_or("provider missing")?;
+		assert!(cleared.region.is_none());
 		Ok(())
 	}
 }
@@ -185,7 +207,7 @@ mod chat_protocol {
 
 #[cfg(test)]
 mod cloud_settings {
-	use crate::types::providers::{FixedModel, google_auth_allowed, valid_models, valid_vendor};
+	use crate::types::providers::{FixedModel, google_auth_allowed, valid_models, valid_region, valid_vendor};
 	use serde_json::json;
 
 	fn model(id: &str, alias: Option<&str>) -> FixedModel {
@@ -221,7 +243,7 @@ mod cloud_settings {
 		assert_eq!(upstream_model_id(Some(&models), "friendly"), "gpt-5");
 		assert_eq!(upstream_model_id(Some(&models), "gpt-5"), "gpt-5");
 		assert_eq!(upstream_model_id(None, "friendly"), "friendly");
-		let priced = PricedModel { provider_name: "house", provider_kind: &ProviderKind::OpenaiCompat, vendor: Some("openai"), models: Some(&models), model_id: "house/friendly" };
+		let priced = PricedModel { provider_name: "house", provider_kind: &ProviderKind::OpenaiCompat, vendor: Some("openai"), region: Some("eu"), models: Some(&models), model_id: "house/friendly" };
 		let provider = priced.stored_provider();
 		let mut stored = crate::types::providers::Provider {
 			id: uuid::Uuid::nil(),
@@ -239,6 +261,7 @@ mod cloud_settings {
 			vendor: None,
 			models: Some(sqlx::types::Json(models.to_vec())),
 			google_auth: false,
+			region: None,
 			aws_region: None,
 			aws_credentials: None,
 			created_at: chrono::Utc::now(),
@@ -251,6 +274,7 @@ mod cloud_settings {
 		stored.models = None;
 		assert_eq!(stored.fixed_upstream_id("house/friendly"), None);
 		assert_eq!(provider.catalog_provider_slug.as_deref(), Some("openai"));
+		assert_eq!(provider.endpoint.options.region.as_deref(), Some("eu"));
 		assert_eq!(provider.endpoint.options.models.map(|models| models[0].id.clone()).as_deref(), Some("gpt-5"));
 	}
 
@@ -260,6 +284,21 @@ mod cloud_settings {
 		assert_eq!(parsed.id, "m");
 		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "capabilities": ["FLYING"]})).is_err());
 		assert!(serde_json::from_value::<FixedModel>(json!({"id": "m", "extra": true})).is_err());
+	}
+
+	#[test]
+	fn a_pricing_region_is_one_omniference_prices_by() {
+		assert!(valid_region(None, None));
+		assert!(valid_region(Some("global"), Some("cortecs")));
+		assert!(valid_region(Some("eu"), Some("openai")));
+		assert!(valid_region(Some("apac"), Some("google-vertex")));
+		assert!(valid_region(Some("us"), Some("anthropic")));
+		assert!(!valid_region(Some("eu"), Some("anthropic")));
+		assert!(!valid_region(Some("eu"), Some("cortecs")));
+		assert!(!valid_region(Some("eu"), None));
+		assert!(!valid_region(Some("EU"), Some("openai")));
+		assert!(!valid_region(Some("eu-west-1"), Some("openai")));
+		assert_eq!(crate::ai::priced_vendor(&crate::types::providers::ProviderKind::OpenaiCompat, "https://contoso.openai.azure.com/openai", None).as_deref(), Some("azure"));
 	}
 
 	#[test]

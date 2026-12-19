@@ -101,6 +101,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		vendor: req.vendor.as_ref().map(Option::as_deref),
 		models: req.models.as_ref().map(Option::as_deref),
 		google_auth: req.google_auth,
+		region: req.region.as_ref().map(Option::as_deref),
 		aws: req.aws.as_ref().map(|aws| aws.as_ref().zip(aws_keys.as_deref()).map(|(aws, keys)| (aws.region.as_str(), keys))),
 	};
 	let mut provider = Provider::patch_system(&state.db, &id, &patch).await?.ok_or(ErrorCode::NotFound)?;
