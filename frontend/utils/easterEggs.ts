@@ -4,33 +4,76 @@ import {isArena, providerModelId} from '~/utils/presets';
 
 export const CHONKS: EasterEgg[] = ['le_chonk', 'nano', 'flash'];
 
-/** Pixel rows of each cat: `o` outline, `b` fur, `p` nose and ears, `E` eye only while awake, `X` eye always. */
+/** Mistral fire-ramp palette for the Chonk cats (`E` blends into orange fur `o` while asleep). */
+export const CHONK_PALETTE: Record<string, string> = {
+	y: '#FFD800',
+	a: '#FFAF00',
+	o: '#FF8205',
+	d: '#FA500F',
+	r: '#E10500',
+	c: '#FFF3D6',
+	k: '#1C1917',
+	E: '#1C1917',
+	X: '#1C1917',
+};
+
+/** Pixel rows of each cat in Mistral's 5-band warm palette (`y`/`a`/`o`/`d`/`r`), cream (`c`), ink (`k`), awake eye (`E`), and eye/eyelid (`X`). */
 export const CHONK_PIXELS: Record<EasterEgg, string[]> = {
 	le_chonk: [
-		'.....o..........o.......',
-		'....opo........opo......',
-		'...obbboooooooobbbo.....',
-		'..obbbbbbbbbbbbbbbbo....',
-		'.obbbEEbbbbbbbEEbbbbo...',
-		'.obbbXXbbbbbbbXXbbbbbo..',
-		'obbbbbbbbbpbbbbbbbbbbbo.',
-		'obbbbbbbbbbbbbbbbbbbbbbo',
-		'obbbbbbbbbbbbbbbbbbbbbbo',
-		'obbbbbbbbbbbbbbbbbbbbbbo',
-		'.obbbbbbbbbbbbbbbbbbbbo.',
-		'..oooooooooooooooooooo..',
+		'..yy.......yy.........',
+		'..yryy...yyry.........',
+		'.aaaaaaaaaaaaa........',
+		'.aaadaadaadaaa....yy..',
+		'.oooEEoooEEooo....aaa.',
+		'.oooXXoooXXoooooo..oo.',
+		'ooooccckcccooooooo.oo.',
+		'ddddccccccdddrddrdddd.',
+		'ddddccccccdddrddrddd..',
+		'ddddccccccdddrddrddd..',
+		'.rrrrccccrrrrrrrrrr...',
+		'..rrccrrccrrrrrrrr....',
 	],
-	nano: ['.o.....o.', 'opo...opo', 'obbooobbo', 'obEbbbEbo', 'obXbpbXbo', 'obbbbbbbo', '.obbbbbo.', '..ooooo..'],
+	nano: [
+		'.yy.......yy.',
+		'.yryy...yyry.',
+		'.aaaaaaaaaaa.',
+		'.aaadadadaaa.',
+		'oooEEoooEEooo',
+		'oooXXoooXXooo',
+		'oooccckcccooo',
+		'.dddcccccddd.',
+		'.rrrrrrrrrrr.',
+		'..ccrrrrrcc..',
+	],
 	flash: [
-		'..............o.o.',
-		'.............opopo',
-		'oo..........obbbbo',
-		'.ooooooooooobbEbbo',
-		'..obbbbbbbbbbbXbpo',
-		'..obbbbbbbbbbbbbo.',
-		'..obbbbbbbbbbbbo..',
-		'.obo.obo...obo.obo',
-		'oo..oo.....oo..oo.',
+		'............yy..yy..',
+		'............yryyry..',
+		'yyy........aaaaaaaa.',
+		'..aaa.....aaadadaaa.',
+		'...oooo...oooooEEoo.',
+		'....oooooooooooXXoor',
+		'....dddrddrdddddccc.',
+		'....dddrddrdddddcc..',
+		'....rrrrrrrrrrrrr...',
+		'...rr..rr...rr..rr..',
+		'..cc..cc.....cc..cc.',
+	],
+};
+
+/** Alternate stride frame for running cats (tucked mid-gallop). */
+export const CHONK_RUN_PIXELS: Partial<Record<EasterEgg, string[]>> = {
+	flash: [
+		'............yy..yy..',
+		'............yryyry..',
+		'.yyy.......aaaaaaaa.',
+		'...aaa....aaadadaaa.',
+		'...oooo...oooooEEoo.',
+		'....oooooooooooXXoor',
+		'....dddrddrdddddccc.',
+		'....dddrddrdddddcc..',
+		'....rrrrrrrrrrrrr...',
+		'.....rr.rr.rr.rr....',
+		'.....cc.cc.cc.cc....',
 	],
 };
 

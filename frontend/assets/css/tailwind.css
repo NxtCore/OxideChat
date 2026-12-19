@@ -328,7 +328,20 @@ body {
 }
 
 .chonk-run {
-	animation: chonk-run 1.6s linear both;
+	transform-origin: bottom center;
+	animation: chonk-run 1.35s linear both;
+}
+
+.chonk-run-family {
+	animation-name: chonk-run-family;
+}
+
+.chonk-stride-a {
+	animation: chonk-stride-a 220ms steps(1) infinite;
+}
+
+.chonk-stride-b {
+	animation: chonk-stride-b 220ms steps(1) infinite;
 }
 
 @keyframes chonk-breathe {
@@ -382,17 +395,85 @@ body {
 }
 
 @keyframes chonk-run {
-	from {
-		left: 0;
+	0% {
+		left: 0.75rem;
 		opacity: 0;
+		transform: translateY(0) rotate(0deg);
 	}
-	10%,
+	10% {
+		opacity: 1;
+	}
+	12%,
+	37%,
+	62%,
+	87% {
+		transform: translateY(-4px) rotate(-4deg);
+	}
+	25%,
+	50%,
+	75% {
+		transform: translateY(0) rotate(2deg);
+	}
 	90% {
 		opacity: 1;
 	}
-	to {
-		left: calc(100% - 2.5rem);
+	100% {
+		left: calc(100% - 3.5rem);
 		opacity: 0;
+		transform: translateY(0) rotate(0deg);
+	}
+}
+
+@keyframes chonk-run-family {
+	0% {
+		left: 0.75rem;
+		opacity: 0;
+		transform: translateY(0) rotate(0deg) scale(1);
+	}
+	10% {
+		opacity: 1;
+	}
+	12%,
+	37%,
+	62%,
+	84% {
+		transform: translateY(-4px) rotate(-4deg) scale(1);
+	}
+	25%,
+	50%,
+	75% {
+		transform: translateY(0) rotate(2deg) scale(1);
+	}
+	92% {
+		opacity: 1;
+		transform: translateY(0) rotate(0deg) scale(0.9);
+	}
+	100% {
+		left: calc(100% - 8.34rem);
+		opacity: 1;
+		transform: translateY(0) rotate(0deg) scale(0.8);
+	}
+}
+
+@keyframes chonk-stride-a {
+	0%,
+	49.9% {
+		opacity: 1;
+	}
+	50%,
+	100% {
+		opacity: 0;
+	}
+}
+
+@keyframes chonk-stride-b {
+	0%,
+	49.9% {
+		opacity: 0;
+	}
+	50%,
+	100% {
+		opacity: 1;
 	}
 }
 
@@ -403,11 +484,13 @@ body {
 	.chonk-breathe,
 	.chonk-settle,
 	.chonk-twitch,
-	.chonk-peek {
+	.chonk-peek,
+	.chonk-stride-a {
 		animation: none;
 	}
 
-	.chonk-run {
+	.chonk-run,
+	.chonk-stride-b {
 		display: none;
 	}
 }

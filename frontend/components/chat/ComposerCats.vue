@@ -8,10 +8,10 @@
 			data-testid="easter-egg-family"
 			@click="purr"
 		>
-			<ChonkCat kind="flash" asleep class="chonk-breathe h-4" />
-			<span class="relative">
-				<ChonkCat kind="nano" asleep class="chonk-breathe absolute -top-3 left-5 h-4" />
-				<ChonkCat kind="le_chonk" :asleep="!streaming" :class="chonkClass" class="h-8" @animationend="settled = true" />
+			<ChonkCat v-if="!zoomies" kind="flash" asleep class="chonk-breathe h-4" />
+			<span class="relative" :class="chonk === 'le_chonk' && !settled && !streaming ? 'chonk-settle' : ''" @animationend="onSettleEnd">
+				<ChonkCat v-if="!(chonk === 'nano' && peeking)" kind="nano" asleep class="chonk-breathe absolute -top-1 left-7 h-4" />
+				<ChonkCat kind="le_chonk" :asleep="chonk !== 'le_chonk' || !streaming" :class="chonk === 'le_chonk' && streaming ? 'chonk-twitch' : 'chonk-breathe'" class="h-8" />
 			</span>
 			<span v-if="purring" class="absolute right-0 -top-6 rounded-full border border-border bg-card px-2 text-xs text-muted-foreground" data-testid="easter-egg-purr">
 				{{ store.getTranslation('easter_eggs.purr') }}
@@ -23,17 +23,35 @@
 			:asleep="!streaming"
 			:class="chonkClass"
 			class="pointer-events-none absolute right-10 bottom-full h-8"
-			@animationend="settled = true"
+			@animationend="onSettleEnd"
 		/>
-		<div v-else-if="chonk === 'nano' && wide" class="absolute top-1/2 left-full h-6 w-6 -translate-y-1/2 overflow-hidden" @pointerenter="duck">
-			<ChonkCat kind="nano" display class="h-6 transition-transform duration-700 motion-reduce:transition-none" :class="peeking ? '-translate-x-1/2' : '-translate-x-full'" />
+		<div
+			v-if="chonk === 'nano'"
+			class="absolute bottom-full h-6 w-8 overflow-hidden"
+			:class="familyComplete ? 'left-10' : 'right-10'"
+			@pointerenter="duck"
+		>
+			<ChonkCat
+				kind="nano"
+				display
+				class="h-6 w-auto transition-transform duration-500 ease-out motion-reduce:transition-none"
+				:class="peeking ? 'translate-y-0' : 'translate-y-full'"
+			/>
 		</div>
-		<ChonkCat v-if="zoomies" :key="zoomies" kind="flash" class="chonk-run pointer-events-none absolute -top-5 h-5" @animationend="zoomies = 0" />
+		<ChonkCat
+			v-if="zoomies"
+			:key="zoomies"
+			kind="flash"
+			running
+			class="chonk-run pointer-events-none absolute bottom-full h-5 w-auto"
+			:class="{'chonk-run-family': familyComplete}"
+			@animationend="onZoomEnd"
+		/>
 	</template>
 </template>
 
 <script setup lang="ts">
-import {useDebounceFn, useMediaQuery} from '@vueuse/core';
+import {useDebounceFn} from '@vueuse/core';
 import ChonkCat from './ChonkCat.vue';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
@@ -53,21 +71,34 @@ const settled = ref(false);
 const chonkClass = computed(() => (streaming.value ? 'chonk-twitch' : settled.value ? 'chonk-breathe' : 'chonk-settle'));
 watch(chonk, () => (settled.value = false));
 
-const wide = useMediaQuery('(min-width: 1024px)');
+function onSettleEnd(event: AnimationEvent) {
+	if (event.animationName === 'chonk-settle') settled.value = true;
+}
+
 const peeking = ref(false);
-const peekLater = useDebounceFn(() => (peeking.value = true), 4000);
+const peekLater = useDebounceFn(() => {
+	if (chonk.value === 'nano') peeking.value = true;
+}, 2500);
 function duck() {
 	peeking.value = false;
-	peekLater();
+	if (chonk.value === 'nano') peekLater();
 }
 watch(() => props.message, duck);
 watch(chonk, duck, {immediate: true});
-watch(peeking, shown => shown && wide.value && chonk.value === 'nano' && meet('nano'));
+watch(peeking, shown => shown && chonk.value === 'nano' && meet('nano'));
 
 const zoomies = ref(0);
-watch(streaming, now => {
-	if (now && chonk.value === 'flash') zoomies.value++;
-});
+watch(
+	streaming,
+	now => {
+		if (now && chonk.value === 'flash') zoomies.value++;
+	},
+	{immediate: true}
+);
+
+function onZoomEnd(event: AnimationEvent) {
+	if (event.animationName === 'chonk-run' || event.animationName === 'chonk-run-family') zoomies.value = 0;
+}
 
 const purring = ref(false);
 const stopPurring = useDebounceFn(() => (purring.value = false), 1500);
