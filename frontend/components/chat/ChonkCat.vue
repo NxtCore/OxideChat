@@ -50,7 +50,9 @@ const strideRuns = computed(() => {
 });
 
 const {meet} = useEasterEggs();
-onMounted(() => {
-	if (!props.display) watch(() => props.kind, meet, {immediate: true});
+const mounted = ref(false);
+onMounted(() => (mounted.value = true));
+watch([mounted, () => props.kind, () => props.display], ([ready, kind, display]) => {
+	if (ready && !display) meet(kind);
 });
 </script>

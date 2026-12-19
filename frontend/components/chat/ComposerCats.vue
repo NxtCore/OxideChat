@@ -51,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import {useDebounceFn} from '@vueuse/core';
+import {useDebounceFn, usePreferredReducedMotion} from '@vueuse/core';
 import ChonkCat from './ChonkCat.vue';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
@@ -66,6 +66,7 @@ const {enabled, familyComplete, meet} = useEasterEggs();
 
 const chonk = computed(() => (enabled.value ? chonkOf(modelStore.selectedModel) : null));
 const streaming = computed(() => chatStore.isStreaming);
+const reducedMotion = usePreferredReducedMotion();
 
 const settled = ref(false);
 const chonkClass = computed(() => (streaming.value ? 'chonk-twitch' : settled.value ? 'chonk-breathe' : 'chonk-settle'));
@@ -88,13 +89,22 @@ watch(chonk, duck, {immediate: true});
 watch(peeking, shown => shown && chonk.value === 'nano' && meet('nano'));
 
 const zoomies = ref(0);
+watch(chonk, () => (zoomies.value = 0));
 watch(
 	streaming,
 	now => {
-		if (now && chonk.value === 'flash') zoomies.value++;
+		if (!now || chonk.value !== 'flash') return;
+		if (reducedMotion.value === 'reduce') {
+			meet('flash');
+			return;
+		}
+		zoomies.value++;
 	},
 	{immediate: true}
 );
+watch(reducedMotion, mode => {
+	if (mode === 'reduce') zoomies.value = 0;
+});
 
 function onZoomEnd(event: AnimationEvent) {
 	if (event.animationName === 'chonk-run' || event.animationName === 'chonk-run-family') zoomies.value = 0;

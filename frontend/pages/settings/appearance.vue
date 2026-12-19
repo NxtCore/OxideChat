@@ -200,7 +200,7 @@ onMounted(() => {
 				<div v-if="easterEggs" class="flex max-w-2xl items-end gap-4 rounded-lg bg-muted/20 p-4" data-testid="easter-egg-collection">
 					<ChonkCat v-for="kind in CHONKS" :key="kind" :kind="kind" display asleep :silhouette="!eggs.found.value.includes(kind)" :class="kind === 'le_chonk' ? 'h-8' : 'h-5'" />
 					<p class="ml-auto text-xs text-muted-foreground" data-testid="easter-egg-progress">
-						{{ eggs.familyComplete.value ? mainStore.getTranslation('easter_eggs.family_complete') : mainStore.getTranslation('easter_eggs.progress', {count: String(eggs.found.value.length)}) }}
+						{{ eggs.familyComplete.value ? mainStore.getTranslation('easter_eggs.family_complete') : mainStore.getTranslation('easter_eggs.progress', {count: String(eggs.foundChonks.value.length)}) }}
 					</p>
 				</div>
 			</div>

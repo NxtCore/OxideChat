@@ -84,7 +84,7 @@
 		</template>
 
 		<template #model-actions="{model, active}">
-										<ChonkCat v-if="active && easterEggs.enabled.value && chonkOf(model)" :kind="chonkOf(model)!" class="chonk-peek h-5" />
+										<ChonkCat v-if="active && easterEggs.enabled.value && chonkOf(model)" :kind="chonkOf(model)!" :display="chonkOf(model) === 'nano'" class="chonk-peek h-5" />
 										<div v-if="model.capabilities.length > 0" class="p-1 gap-1 rounded-4xl bg-muted">
 											<RowTooltip v-if="model.capabilities.includes('TOOLS')" :active="active" :text="store.getTranslation('chat.model_selector.tool_calling')">
 												<button class="rounded p-1">
