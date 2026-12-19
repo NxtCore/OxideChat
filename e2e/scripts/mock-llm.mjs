@@ -7,7 +7,7 @@ export const USAGE = {prompt_tokens: 1000, completion_tokens: 2000};
 export const REPORTED_COST = 86;
 
 const MODELS = ['mock-chat', 'mock-error', 'mock-slow'];
-const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts'];
+const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr'];
 const SYSTEM_ONE_MODELS = ['mock-jev'];
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -228,6 +228,13 @@ async function media(req, res, path) {
 				model,
 				results: body.documents.map((_, index) => ({index, relevance_score: 1 / (index + 1)})),
 				usage: {total_tokens: MEDIA_USAGE.rerankTokens, search_units: MEDIA_USAGE.searchUnits},
+			});
+		case '/v1/ocr':
+			if (body.document?.type !== 'document_url') return sendJson(res, 400, {error: {message: "mock: expected a 'document_url' document", type: 'invalid_request_error'}});
+			return sendJson(res, 200, {
+				model,
+				pages: Array.from({length: MEDIA_USAGE.ocrPages}, (_, index) => ({index, markdown: `# Page ${index + 1}`})),
+				usage_info: {pages_processed: MEDIA_USAGE.ocrPages},
 			});
 		case '/v1/decisions':
 			return sendJson(res, 200, {

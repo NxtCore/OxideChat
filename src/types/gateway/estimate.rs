@@ -40,6 +40,8 @@ pub enum MediaKind {
 	Embeddings,
 	/// `/rerank`, billed per search where the model has that rate.
 	Rerank,
+	/// `/ocr`, billed per page; the document is not text input.
+	Ocr,
 	/// `/decisions`, whose input may carry images.
 	Decision,
 	/// `/images/generations` and `/images/edits`, with the number of uploaded images.
@@ -139,6 +141,7 @@ impl GatewayInference {
 		let stats = *cached.get_or_insert_with(|| inspect_map(fields));
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
+			MediaKind::Ocr => Ok(0),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -261,6 +264,8 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	match kind {
 		MediaKind::Embeddings | MediaKind::Decision => {}
 		MediaKind::Rerank => units.searches = 1,
+		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
+		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
 		MediaKind::Image { images } => {
 			let count = image_count(fields);
 			units.requests = u32::try_from(count).unwrap_or(u32::MAX);

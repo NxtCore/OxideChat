@@ -10,6 +10,7 @@ const PRICES = {
 	'mock-image': {input: 5, output: 40, per_request: 0.01},
 	'mock-whisper': {input: 0, output: 0, per_audio_second: 0.0001},
 	'mock-tts': {input: 0, output: 0, per_character: 0.000015},
+	'mock-ocr': {input: 0, output: 0, per_page: 0.001},
 } as const;
 
 type MediaModel = keyof typeof PRICES;
@@ -24,7 +25,7 @@ function file(name: string, mimeType: string, size: number) {
 
 test.describe('OpenAI gateway: non-chat models', () => {
 	test('every non-chat route is admitted, billed and logged like chat', async ({page, t, api, seed}) => {
-		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions', 'embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech']});
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions', 'embeddings', 'rerank', 'ocr', 'images', 'image_edits', 'transcriptions', 'translations', 'speech']});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('media-key'));
 		try {
 			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
@@ -63,6 +64,13 @@ test.describe('OpenAI gateway: non-chat models', () => {
 					send: () => call(page.request, '/rerank', {data: {model: ids['mock-rerank'], query: 'oxide', documents: ['iron', 'rust']}}),
 					cost: MEDIA_USAGE.searchUnits * 0.002,
 					check: async response => expect((await response.json()).results).toHaveLength(2),
+				},
+				{
+					path: '/ocr',
+					type: 'gateway.ocr',
+					send: () => call(page.request, '/ocr', {data: {model: ids['mock-ocr'], document: {type: 'document_url', document_url: `data:application/pdf;base64,${Buffer.alloc(7 * 1024 * 1024, 7).toString('base64')}`}}}),
+					cost: MEDIA_USAGE.ocrPages * 0.001,
+					check: async response => expect((await response.json()).pages).toHaveLength(MEDIA_USAGE.ocrPages),
 				},
 				{
 					path: '/decisions',
@@ -121,6 +129,7 @@ test.describe('OpenAI gateway: non-chat models', () => {
 			await page.goto('/developer/endpoints');
 			await expect(page.getByTestId('gateway-route-embeddings')).toContainText(t('developer.model_type.embedding'));
 			await expect(page.getByTestId('gateway-route-audio-speech')).toContainText(t('developer.model_type.speech'));
+			await expect(page.getByTestId('gateway-route-ocr')).toContainText(t('developer.model_type.ocr'));
 
 			await page.goto('/developer/models');
 			const tryLink = (id: string) => page.getByTestId(`model-row-${id}`).getByRole('link', {name: t('developer.models.try')});
