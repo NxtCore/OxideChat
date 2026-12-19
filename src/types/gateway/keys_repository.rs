@@ -698,10 +698,15 @@ impl GatewayModelResponse {
 		.fetch_all(pool)
 		.await?;
 		let catalog = crate::ai::catalog();
+		let own_protocols: std::collections::HashMap<String, omniference::types::Protocol> = match crate::ai::try_get() {
+			Some(engine) => engine.list_models().await.into_iter().filter_map(|entry| Some((entry.id, entry.chat_protocol?))).collect(),
+			None => std::collections::HashMap::new(),
+		};
 		for model in &mut models {
 			model.id = public_model_id(&model.provider, &model.model_id);
 			model.model_type = super::model_type(&model.capabilities, &model.output_modalities);
-			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), &model.provider_protocols, model.provider_chat_protocol, model.model_type);
+			let own_protocol = own_protocols.get(&crate::ai::qualified_model_id(&model.provider, &model.model_id)).copied().map(crate::types::providers::Protocol::from_omni);
+			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), &model.provider_protocols, own_protocol.or(model.provider_chat_protocol), model.model_type);
 			let priced = crate::types::models::PricedModel {
 				provider_name: &model.provider,
 				provider_kind: &model.provider_kind,

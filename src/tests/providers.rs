@@ -145,27 +145,29 @@ mod secret_redirect {
 			api_key: api_key.map(str::to_string),
 			extra_headers: Some(headers),
 			google_auth: false,
+			aws_region: None,
+			aws_credentials: None,
 		}
 	}
 
 	#[test]
 	fn a_new_host_must_come_with_a_new_key() {
 		let stored = provider(Some("oxide:v1:ciphertext"), json!({}));
-		assert!(stored.redirects_secrets(Some("https://evil.example/v1"), false, None));
-		assert!(stored.redirects_secrets(Some("http://api.example.com/v1"), false, None));
-		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, None));
-		assert!(!stored.redirects_secrets(Some("https://api.example.com/v2"), false, None));
-		assert!(!stored.redirects_secrets(None, false, None));
-		assert!(!provider(None, json!({})).redirects_secrets(Some("https://evil.example/v1"), false, None));
+		assert!(stored.redirects_secrets(Some("https://evil.example/v1"), false, None, false));
+		assert!(stored.redirects_secrets(Some("http://api.example.com/v1"), false, None, false));
+		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, None, false));
+		assert!(!stored.redirects_secrets(Some("https://api.example.com/v2"), false, None, false));
+		assert!(!stored.redirects_secrets(None, false, None, false));
+		assert!(!provider(None, json!({})).redirects_secrets(Some("https://evil.example/v1"), false, None, false));
 	}
 
 	#[test]
 	fn a_new_host_must_not_keep_stored_headers() {
 		let stored = provider(None, json!({"X-Token": "oxide:v1:ciphertext"}));
-		assert!(stored.redirects_secrets(Some("https://evil.example/v1"), true, None));
-		assert!(stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({"X-Token": "***"}))));
-		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({"X-Token": "retyped"}))));
-		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({}))));
+		assert!(stored.redirects_secrets(Some("https://evil.example/v1"), true, None, false));
+		assert!(stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({"X-Token": "***"})), false));
+		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({"X-Token": "retyped"})), false));
+		assert!(!stored.redirects_secrets(Some("https://evil.example/v1"), true, Some(&json!({})), false));
 	}
 }
 
@@ -185,6 +187,16 @@ mod chat_protocol {
 		assert_eq!(route(Some(Protocol::Embeddings), Protocol::Chat), Some((Some(Protocol::Chat), true)));
 		assert!(!Protocol::Embeddings.is_chat());
 	}
+
+	#[test]
+	fn a_bedrock_model_with_messages_serves_messages_natively() {
+		let route = |chat_protocol, inbound| {
+			RouteResponse::all(&ProviderKind::Bedrock, None, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
+		};
+		assert_eq!(route(Some(Protocol::Messages), Protocol::Messages), Some((Some(Protocol::Messages), true)));
+		assert_eq!(route(Some(Protocol::Messages), Protocol::Chat), Some((Some(Protocol::Messages), false)));
+		assert_ne!(route(None, Protocol::Messages), Some((Some(Protocol::Messages), true)));
+	}
 }
 
 #[cfg(test)]
@@ -199,6 +211,7 @@ mod cloud_settings {
 			capabilities: Vec::new(),
 			input_modalities: Vec::new(),
 			output_modalities: Vec::new(),
+			chat_protocol: None,
 		}
 	}
 
@@ -243,6 +256,8 @@ mod cloud_settings {
 			models: Some(sqlx::types::Json(models.to_vec())),
 			google_auth: false,
 			region: None,
+			aws_region: None,
+			aws_credentials: None,
 			created_at: chrono::Utc::now(),
 			updated_at: chrono::Utc::now(),
 		};
@@ -297,5 +312,138 @@ mod cloud_settings {
 		assert!(!google_auth_allowed("https://aiplatform.googleapis.com", &json!({"Authorization": "Bearer x"})));
 		assert!(!google_auth_allowed("https://aiplatform.googleapis.com", &json!({"x-goog-api-key": "x"})));
 		assert!(google_auth_allowed("https://aiplatform.googleapis.com", &json!({"x-trace": "1"})));
+	}
+}
+
+#[cfg(test)]
+mod bedrock {
+	use crate::ai::{endpoint_options, provider_to_config};
+	use crate::tests::gateway::support::TestResult;
+	use crate::types::AppError;
+	use crate::types::providers::{AwsRequest, CreateProviderRequest, FixedModel, OmniProviderKind, Protocol, Provider, ProviderKind, ProviderPatch, ProviderResponse, valid_aws, valid_models};
+	use crate::utils::response::ErrorCode;
+	use serde_json::json;
+	use sqlx::PgPool;
+
+	const URL: &str = "https://bedrock-runtime.eu-central-1.amazonaws.com";
+
+	fn aws(region: &str) -> AwsRequest {
+		AwsRequest { region: region.to_string(), access_key_id: "AKIA".to_string(), secret_access_key: "secret".to_string() }
+	}
+
+	fn create(kind: &str, with_aws: bool) -> Result<CreateProviderRequest, serde_json::Error> {
+		let aws = with_aws.then(|| json!({"region": "eu-central-1", "access_key_id": "AKIA", "secret_access_key": "secret"}));
+		serde_json::from_value(json!({"kind": kind, "name": "Bedrock", "base_url": URL, "aws": aws}))
+	}
+
+	#[test]
+	fn bedrock_maps_to_the_omniference_kind() {
+		assert_eq!(ProviderKind::Bedrock.to_omni_kind(), OmniProviderKind::Bedrock);
+		assert_eq!(serde_json::to_value(ProviderKind::Bedrock).ok(), Some(json!("BEDROCK")));
+		assert!(ProviderKind::ALL.contains(&ProviderKind::Bedrock));
+		assert_eq!(ProviderKind::Bedrock.catalog_slug(), None);
+	}
+
+	#[test]
+	fn aws_credentials_need_bedrock_no_google_auth_and_a_plain_region() {
+		let ok = aws("eu-central-1");
+		assert!(valid_aws(&ProviderKind::Bedrock, false, URL, Some(&ok)));
+		assert!(valid_aws(&ProviderKind::Openai, false, URL, None));
+		assert!(!valid_aws(&ProviderKind::Openai, false, URL, Some(&ok)));
+		assert!(!valid_aws(&ProviderKind::Bedrock, true, URL, Some(&ok)));
+		for region in ["", "US-east-1", "us east", "us_east", "../x"] {
+			assert!(!valid_aws(&ProviderKind::Bedrock, false, URL, Some(&aws(region))), "{region}");
+		}
+		assert!(!valid_aws(&ProviderKind::Bedrock, false, URL, Some(&aws("us-east-1"))));
+		assert!(valid_aws(&ProviderKind::Bedrock, false, "https://bedrock.example.com", Some(&aws("us-east-1"))));
+		let blank = AwsRequest { secret_access_key: " ".to_string(), ..aws("us-east-1") };
+		assert!(!blank.is_valid());
+	}
+
+	#[test]
+	fn a_fixed_model_chat_protocol_reaches_omniference_and_must_be_a_chat_protocol() {
+		let mut model: FixedModel = serde_json::from_value(json!({"id": "anthropic.claude", "chat_protocol": "messages"})).unwrap_or_else(|_| panic!("model"));
+		assert_eq!(model.to_omni().chat_protocol, Some(omniference::types::Protocol::Messages));
+		assert!(valid_models(std::slice::from_ref(&model)));
+		model.chat_protocol = Some(Protocol::Embeddings);
+		assert!(!valid_models(&[model]));
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn stored_aws_credentials_reach_the_endpoint_options_and_never_the_response(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
+		let request = create("BEDROCK", true)?;
+		let provider = Provider::create_system(&pool, &request, URL, None).await?;
+		assert_ne!(provider.aws_credentials.as_deref(), Some("secret"));
+		let aws = provider_to_config(&provider)?.endpoint.options.aws.ok_or("aws missing")?;
+		assert_eq!((aws.region.as_str(), aws.access_key_id.as_str(), aws.secret_access_key.as_str(), aws.session_token), ("eu-central-1", "AKIA", "secret", None));
+		assert!(endpoint_options(None, false, None)?.aws.is_none());
+		let response = serde_json::to_value(ProviderResponse::from(provider))?;
+		assert_eq!(response["aws"], json!({"region": "eu-central-1"}));
+		assert!(!response.to_string().contains("secret"));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_new_host_needs_the_aws_credentials_again_and_null_removes_them(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
+		let provider = Provider::create_system(&pool, &create("BEDROCK", true)?, URL, None).await?;
+		let moved = "https://bedrock-runtime.us-east-1.amazonaws.com";
+		let keep = ProviderPatch { base_url: Some(moved), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &provider.id, &keep).await, Err(AppError::Code(ErrorCode::SecretRequiredForNewHost))));
+
+		let keys = aws("us-east-1").encrypted_keys()?;
+		let resent = ProviderPatch { base_url: Some(moved), aws: Some(Some(("us-east-1", &keys))), ..Default::default() };
+		let updated = Provider::patch_system(&pool, &provider.id, &resent).await?.ok_or("provider missing")?;
+		assert_eq!(updated.aws_region.as_deref(), Some("us-east-1"));
+		assert_eq!(provider_to_config(&updated)?.endpoint.options.aws.map(|aws| aws.region).as_deref(), Some("us-east-1"));
+
+		let removed = ProviderPatch { base_url: Some(URL), aws: Some(None), ..Default::default() };
+		let updated = Provider::patch_system(&pool, &provider.id, &removed).await?.ok_or("provider missing")?;
+		assert!(updated.aws_region.is_none() && updated.aws_credentials.is_none());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn switching_to_aws_credentials_drops_the_api_key_so_a_new_host_only_needs_new_keys(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
+		let provider = Provider::create_system(&pool, &create("BEDROCK", false)?, URL, Some("encrypted-key")).await?;
+		let keys = aws("eu-central-1").encrypted_keys()?;
+		let switched = ProviderPatch { aws: Some(Some(("eu-central-1", &keys))), ..Default::default() };
+		let updated = Provider::patch_system(&pool, &provider.id, &switched).await?.ok_or("provider missing")?;
+		assert!(updated.api_key.is_none());
+
+		let moved = "https://bedrock-runtime.us-east-1.amazonaws.com";
+		let keys = aws("us-east-1").encrypted_keys()?;
+		let resent = ProviderPatch { base_url: Some(moved), aws: Some(Some(("us-east-1", &keys))), ..Default::default() };
+		assert!(Provider::patch_system(&pool, &provider.id, &resent).await?.is_some());
+		Ok(())
+	}
+
+	#[test]
+	fn an_unset_fixed_model_chat_protocol_is_left_out_of_json() -> Result<(), serde_json::Error> {
+		let model: FixedModel = serde_json::from_value(json!({"id": "nova"}))?;
+		assert!(serde_json::to_value(&model)?.get("chat_protocol").is_none());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn an_update_cannot_put_aws_credentials_on_another_kind_or_beside_google_auth(pool: PgPool) -> TestResult {
+		crate::utils::encryption::init_for_test([0x42; 32])?;
+		let provider = Provider::create_system(&pool, &create("OPENAI", false)?, "https://api.openai.com", None).await?;
+		let keys = aws("us-east-1").encrypted_keys()?;
+		let patch = ProviderPatch { aws: Some(Some(("us-east-1", &keys))), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &provider.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+
+		let bedrock = Provider::create_system(&pool, &create("BEDROCK", true)?, URL, None).await?;
+		let patch = ProviderPatch { google_auth: Some(true), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+		let patch = ProviderPatch { kind: Some(&ProviderKind::Openai), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+		let patch = ProviderPatch { api_key: Some(Some("encrypted-key")), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+		let patch = ProviderPatch { aws: Some(Some(("us-east-1", &keys))), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+		Ok(())
 	}
 }

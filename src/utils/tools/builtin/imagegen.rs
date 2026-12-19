@@ -164,7 +164,14 @@ impl ToolExecutor for ImageGenExecutor {
 		let caption = prompt.clone();
 		let provider_config = provider_to_config(&provider).map_err(|error| ToolError::Internal(error.to_string()))?;
 		let request = ImageRequestIR {
-			model: ModelRef { alias: model.display_name.clone(), provider: provider_config, model_id: provider.fixed_upstream_id(&model.model_id).unwrap_or(&model.model_id).to_string(), input_modalities: Vec::new(), output_modalities: Vec::new(), source_model: None },
+			model: ModelRef {
+				alias: model.display_name.clone(),
+				provider: provider_config,
+				model_id: provider.fixed_upstream_id(&model.model_id).unwrap_or(&model.model_id).to_string(),
+				source_model: None,
+				input_modalities: Vec::new(),
+				output_modalities: Vec::new(),
+			},
 			operation,
 			prompt,
 			request_id: None,

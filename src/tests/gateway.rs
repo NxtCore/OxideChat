@@ -126,6 +126,7 @@ pub mod support {
 
 	pub fn model_ref() -> ModelRef {
 		ModelRef {
+			source_model: None,
 			alias: "provider/test-model".to_string(),
 			provider: ProviderConfig {
 				name: "provider".to_string(),
@@ -149,7 +150,6 @@ pub mod support {
 			model_id: "test-model".to_string(),
 			input_modalities: Vec::new(),
 			output_modalities: Vec::new(),
-			source_model: None,
 		}
 	}
 }

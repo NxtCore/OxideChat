@@ -278,19 +278,23 @@ pub(crate) async fn reserve(state: &JobState, user_id: &Uuid, model: &Model, est
 pub(crate) async fn model_ref(model: &Model, provider: &Provider) -> Result<ModelRef, RagError> {
 	let engine = crate::ai::get();
 	let registered = engine.get_provider(&provider.name).await;
-	let provider_config = match registered {
+	let mut provider_config = match registered {
 		Some(config) => config,
 		None => provider_to_config(provider).map_err(|error| RagError::EmbeddingFailed(error.to_string()))?,
 	};
 	let prefix = format!("{}/", provider.name.to_lowercase());
 	let bare = model.model_id.strip_prefix(&prefix).unwrap_or(&model.model_id);
+	let discovered = crate::ai::discovered_model(&engine, &provider.name, &model.model_id).await;
+	if let Some(protocol) = discovered.as_ref().and_then(|entry| entry.chat_protocol) {
+		provider_config.endpoint.chat_protocol = Some(protocol);
+	}
 	Ok(ModelRef {
+		source_model: discovered.and_then(|entry| entry.source_model),
 		alias: model.display_name.clone(),
 		provider: provider_config,
 		model_id: provider.fixed_upstream_id(&model.model_id).unwrap_or(bare).to_string(),
 		input_modalities: Vec::new(),
 		output_modalities: Vec::new(),
-		source_model: None,
 	})
 }
 

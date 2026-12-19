@@ -11,7 +11,7 @@ use omniference::{
 	EndpointOptions, OmniferenceEngine,
 	catalog::Catalog,
 	google_auth::GoogleAuth,
-	types::{ProviderConfig, ProviderEndpoint},
+	types::{AwsCredentials, ProviderConfig, ProviderEndpoint},
 };
 use sqlx::PgPool;
 use std::{collections::BTreeMap, sync::Arc};
@@ -41,13 +41,14 @@ fn google_auth() -> Result<GoogleAuth, ProviderConfigError> {
 	Ok(GOOGLE_AUTH.get_or_init(|| auth).clone())
 }
 
-/// The endpoint options of a provider: its fixed model list and, when `google_auth` is set, the server's Google credentials.
+/// The endpoint options of a provider: its fixed model list, the server's Google credentials when `google_auth` is set and its AWS credentials.
 ///
 /// # Errors
 /// Returns `ProviderConfigError::GoogleAuth` when the Google credentials cannot be loaded.
-pub fn endpoint_options(models: Option<&[FixedModel]>, google_auth: bool) -> Result<EndpointOptions, ProviderConfigError> {
+pub fn endpoint_options(models: Option<&[FixedModel]>, google_auth: bool, aws: Option<AwsCredentials>) -> Result<EndpointOptions, ProviderConfigError> {
 	let mut options = EndpointOptions::default();
 	options.models = models.map(|models| models.iter().map(FixedModel::to_omni).collect());
+	options.aws = aws;
 	if google_auth {
 		options.google_auth = Some(self::google_auth()?);
 	}
@@ -178,12 +179,31 @@ pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelR
 	manager.resolve_model(model_key).map(|(_, model)| model)
 }
 
+/// Looks up the provider's model by its bare or qualified ID.
+pub async fn discovered_model(engine: &OmniferenceEngine, provider: &str, model_id: &str) -> Option<omniference::types::DiscoveredModel> {
+	engine.get_model(&qualified_model_id(provider, model_id)).await
+}
+
+/// The ID the engine lists the provider's model under (`provider/model`), from its bare or qualified ID.
+#[must_use]
+pub fn qualified_model_id(provider: &str, model_id: &str) -> String {
+	let prefix = format!("{}/", provider.to_lowercase());
+	let bare = model_id.strip_prefix(&prefix).unwrap_or(model_id);
+	format!("{prefix}{bare}")
+}
+
 /// Whether the running engine resolves `model_id` the way the gateway skins do; `true` before the engine starts.
 pub async fn knows_model(model_id: &str) -> bool {
 	match OF_ENGINE.get() {
 		Some(engine) => engine.load().get_model(model_id).await.is_some(),
 		None => true,
 	}
+}
+
+/// The global AI engine, or `None` before it starts.
+#[must_use]
+pub fn try_get() -> Option<Arc<OmniferenceEngine>> {
+	OF_ENGINE.get().map(arc_swap::ArcSwapAny::load_full)
 }
 
 /// Get the global AI engine
@@ -228,7 +248,7 @@ pub async fn reload_providers(pool: &PgPool) {
 pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, ProviderConfigError> {
 	let api_key = if provider.google_auth { None } else { provider.api_key.as_deref().map(decrypt_api_key).transpose()? };
 	let extra_headers = parse_extra_headers(&provider.extra_headers.0)?;
-	let mut options = endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth)?;
+	let mut options = endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth, provider.aws()?)?;
 	options.region.clone_from(&provider.region);
 
 	Ok(ProviderConfig {

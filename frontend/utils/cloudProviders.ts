@@ -18,6 +18,7 @@ export interface CloudSetup {
 	chatProtocol: Protocol | null;
 	vendor: string;
 	googleAuth: boolean;
+	awsRegion: string;
 	fixedModels: boolean;
 	/** The pricing region the address implies; left out when it implies none. */
 	region?: string;
@@ -57,6 +58,7 @@ const base = (kind: ProviderKind, baseUrl: string, rest: Partial<CloudSetup> = {
 	chatProtocol: null,
 	vendor: '',
 	googleAuth: false,
+	awsRegion: '',
 	fixedModels: false,
 	...rest,
 });
@@ -81,14 +83,20 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 		key: 'bedrock',
 		icon: 'bedrock',
 		name: 'Amazon Bedrock',
-		fields: [{key: 'region', initial: 'eu-west-1'}],
-		build: ({region}) =>
-			base('OPENAI_COMPAT', `https://bedrock-mantle.${segment(region, 'eu-west-1')}.api.aws`, {
+		fields: [
+			{key: 'route', options: ['runtime', 'mantle'], initial: 'runtime'},
+			{key: 'region', initial: 'eu-west-1'},
+		],
+		build: ({route, region}) => {
+			const zone = segment(region, 'eu-west-1');
+			if (route === 'runtime') return base('BEDROCK', `https://bedrock-runtime.${zone}.amazonaws.com`, {awsRegion: zone});
+			return base('OPENAI_COMPAT', `https://bedrock-mantle.${zone}.api.aws`, {
 				chatProtocol: 'messages',
 				paths: {'/v1/messages': '/anthropic/v1/messages'},
 				vendor: 'amazon-bedrock',
 				fixedModels: true,
-			}),
+			});
+		},
 	},
 	{
 		key: 'vertex_claude',

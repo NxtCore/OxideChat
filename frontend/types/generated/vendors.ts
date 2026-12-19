@@ -352,6 +352,7 @@ export const KIND_VENDOR: Record<string, string | null> = {
 	CUSTOM: null,
 	CORTECS: 'cortecs',
 	MISTRAL: 'mistral',
+	BEDROCK: 'amazon-bedrock',
 };
 
 /** The regions Omniference prices by; a provider without one is priced as global. */
