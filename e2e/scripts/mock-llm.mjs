@@ -9,6 +9,8 @@ export const REPORTED_COST = 86;
 const MODELS = ['mock-chat', 'mock-error', 'mock-slow'];
 const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr'];
 const SYSTEM_ONE_MODELS = ['mock-jev'];
+// Under /chonk: the Mistral models of the Chonk easter egg, one per cat.
+const CHONK_MODELS = ['mistral-large-4', 'mistral-5-nano', 'mistral-5-flash'];
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 // What Cortecs adds to every model with `?extended=true`: its upstream providers, EUR prices and latency in seconds.
@@ -384,6 +386,11 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, 400, {error: {message: 'mock: invalid request body', type: 'invalid_request_error'}});
 		}
 	}
+
+	if (req.method === 'GET' && url.pathname === '/chonk/v1/models') {
+		return sendJson(res, 200, {object: 'list', data: CHONK_MODELS.map(id => ({id, object: 'model', created: 0, owned_by: 'mock'}))});
+	}
+	if (url.pathname.startsWith('/chonk/')) url.pathname = url.pathname.slice('/chonk'.length);
 
 	if (req.method === 'GET' && url.pathname === '/bulk/v1/models') {
 		return sendJson(res, 200, {object: 'list', data: BULK_MODELS.map(id => ({id, object: 'model', created: 0, owned_by: 'mock'}))});

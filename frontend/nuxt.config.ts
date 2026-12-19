@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineNuxtConfig({
 	compatibilityDate: '2025-12-26',
 	devtools: {enabled: true},
-	modules: ['@pinia/nuxt', 'floating-vue/nuxt', '@nuxt/devtools', 'shadcn-nuxt', 'vue-sonner/nuxt'],
+	modules: ['@pinia/nuxt', 'floating-vue/nuxt', 'shadcn-nuxt', 'vue-sonner/nuxt'],
 	plugins: ['plugins/fetch.ts'],
 	imports: {dirs: ['composables/api']},
 	runtimeConfig: {
