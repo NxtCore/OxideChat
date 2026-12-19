@@ -92,7 +92,7 @@
 			<div v-else class="space-y-1.5">
 				<ShadLabel for="api-key">{{ t('api_key') }}</ShadLabel>
 				<ShadInput id="api-key" v-model="setup.form.apiKey" type="password" autocomplete="off" :placeholder="setup.existing?.has_api_key ? '••••••••' : setup.hosted?.keyFormat ? `${setup.hosted.keyFormat}…` : t('api_key_placeholder')" />
-				<p class="text-xs text-muted-foreground">{{ t(setup.existing ? 'setup.api_key_keep' : 'api_key_hint') }}</p>
+				<p class="text-xs text-muted-foreground">{{ t(setup.replacingAws ? 'setup.bedrock_key_required' : setup.existing?.has_api_key ? 'setup.api_key_keep' : 'api_key_hint') }}</p>
 			</div>
 		</SettingsProvidersSection>
 

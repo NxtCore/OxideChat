@@ -126,6 +126,7 @@ pub mod support {
 
 	pub fn model_ref() -> ModelRef {
 		ModelRef {
+			source_model: None,
 			alias: "provider/test-model".to_string(),
 			provider: ProviderConfig {
 				name: "provider".to_string(),

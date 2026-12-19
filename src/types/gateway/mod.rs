@@ -125,6 +125,7 @@ pub fn model_type(capabilities: &[String], output_modalities: &[String]) -> &'st
 		}
 	}
 	DiscoveredModel {
+		source_model: None,
 		id: String::new(),
 		name: String::new(),
 		provider_name: String::new(),

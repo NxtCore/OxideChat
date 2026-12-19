@@ -2,7 +2,7 @@ import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
-import {addProvider, continueTo, routeCheckbox, startProvider} from './support/providers';
+import {addProvider, continueTo, openProviderPage, routeCheckbox, saveProviderPage, startProvider} from './support/providers';
 
 async function providerNamed(api: {get: (url: string) => Promise<any>}, name: string) {
 	const providers: {id: string; name: string}[] = await api.get('/api/v1/admin/providers');
@@ -87,6 +87,47 @@ test.describe('cloud providers', () => {
 			expect(body.api_key).toBeUndefined();
 		}
 		expect(bodies[1].body.models).toBeNull();
+	});
+
+	test('Bedrock tests the current draft and requires a key when replacing AWS credentials', async ({page, t, api}) => {
+		await startProvider(page, 'bedrock');
+		await page.locator('#provider-name').fill(uniqueName('Bedrock'));
+		await page.getByTestId('provider-aws-auth').click();
+		await page.getByTestId('provider-aws-key-id').fill('AKIAE2ETEST');
+		await page.getByTestId('provider-aws-secret').fill('e2e-secret');
+		await continueTo(page, 'models');
+		await page.getByTestId('provider-models-fixed').click();
+		await page.getByTestId('provider-model-id-0').fill('amazon.nova-lite-v1:0');
+		const id = await addProvider(page, t);
+		try {
+			await openProviderPage(page, id);
+			await expect(page.getByTestId('provider-aws-stored')).toContainText('eu-west-1');
+			await expect(page.getByTestId('provider-aws-secret')).toHaveValue('');
+			const check = page.getByTestId('provider-test');
+			await expect(check).toBeEnabled();
+			const url = page.locator('#base-url');
+			const original = await url.inputValue();
+			await url.fill(`${original}/other`);
+			await expect(check).toBeDisabled();
+			await url.fill(original);
+			await expect(check).toBeEnabled();
+			await page.getByTestId('provider-tab-models').click();
+			await page.getByTestId('provider-model-id-0').fill('amazon.nova-pro-v1:0');
+			await expect(check).toBeDisabled();
+			await page.getByTestId('provider-tab-connection').click();
+			await page.getByTestId('provider-auth-key').click();
+			await expect(check).toBeDisabled();
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page.getByText(t('settings.providers.save_error')).first()).toBeVisible();
+			await expect(page.getByTestId('settings-save-bar')).toBeVisible();
+			await page.locator('#api-key').fill('bedrock-e2e-key');
+			await expect(check).toBeEnabled();
+			await saveProviderPage(page, t);
+			await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+			expect(await api.get(`/api/v1/admin/providers/${id}`)).toMatchObject({aws: null, has_api_key: true});
+		} finally {
+			await api.delete(`/api/v1/admin/providers/${id}`);
+		}
 	});
 
 	test('a fixed model list replaces discovery and sends the upstream ID behind its name', async ({page, t, api, seed}) => {

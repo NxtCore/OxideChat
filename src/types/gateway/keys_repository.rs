@@ -703,7 +703,10 @@ impl GatewayModelResponse {
 			model.id = public_model_id(&model.provider, &model.model_id);
 			model.model_type = super::model_type(&model.capabilities, &model.output_modalities);
 			let own_protocol = match &engine {
-				Some(engine) => crate::ai::model_chat_protocol(engine, &model.provider, &model.model_id).await.map(crate::types::providers::Protocol::from_omni),
+				Some(engine) => crate::ai::discovered_model(engine, &model.provider, &model.model_id)
+					.await
+					.and_then(|entry| entry.chat_protocol)
+					.map(crate::types::providers::Protocol::from_omni),
 				None => None,
 			};
 			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), &model.provider_protocols, own_protocol.or(model.provider_chat_protocol), model.model_type);

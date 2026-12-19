@@ -2999,7 +2999,8 @@ dependencies = [
 [[package]]
 name = "omniference"
 version = "0.17.0"
-source = "git+https://github.com/Henrik-3/omniference?branch=feat%2Fbedrock-converse-adapter#6434ec7f2a4398c2355f26d3a4a14a3c04a9089a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6bed03d74c556fc5017c2241219fa69ff848b9688afcc18a9802dbf8bda8a894"
 dependencies = [
  "anyhow",
  "async-stream",

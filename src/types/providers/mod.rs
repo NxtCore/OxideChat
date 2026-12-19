@@ -233,6 +233,7 @@ impl FixedModel {
 	#[must_use]
 	pub fn to_omni(&self) -> omniference::ConfiguredModel {
 		omniference::ConfiguredModel {
+			source_model: None,
 			id: self.id.clone(),
 			alias: self.alias.clone(),
 			capabilities: self.capabilities.clone(),

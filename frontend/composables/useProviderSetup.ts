@@ -51,6 +51,7 @@ export function useProviderSetup() {
 	const cloud = ref<CloudTemplate | null>(null);
 	const cloudValues = reactive({} as Record<CloudFieldKey, string>);
 	const existing = ref<ProviderResponse | null>(null);
+	const savedConnection = ref('');
 	const testing = ref(false);
 	const testResult = ref<TestProviderResponse | null>(null);
 	const rates = ref<ExchangeRate[]>([]);
@@ -149,6 +150,7 @@ export function useProviderSetup() {
 			models: (provider.models ?? []).map(model => ({...model, alias: model.alias ?? ''})),
 		});
 		applyReportedCost(provider.reported_cost);
+		savedConnection.value = connectionSnapshot();
 	}
 
 	const kind = computed(() => form.kind || undefined);
@@ -262,6 +264,7 @@ export function useProviderSetup() {
 		if (reportedCost() === undefined) return 'settings.providers.reported_cost_invalid';
 		if (fixedModels() === undefined) return 'settings.providers.models_invalid';
 		if (form.awsAuth && awsBody() === undefined) return 'settings.providers.setup.aws_required';
+		if (needsApiKey.value) return 'settings.providers.setup.bedrock_key_required';
 		return null;
 	}
 
@@ -273,7 +276,25 @@ export function useProviderSetup() {
 		return {region: form.awsRegion.trim(), access_key_id: form.awsKeyId.trim(), secret_access_key: form.awsSecret};
 	}
 
-	const canTest = computed(() => (!form.awsAuth || awsBody() !== undefined) && (Boolean(existing.value) || ((form.apiKey.length > 0 || form.googleAuth || (form.awsAuth && Boolean(awsBody()))) && Boolean(baseUrl.value))));
+	function connectionSnapshot() {
+		return JSON.stringify([kind.value, baseUrl.value, settings(fixedModels() ?? null), form.fixedModels]);
+	}
+
+	const replacingAws = computed(() => kind.value === 'BEDROCK' && Boolean(existing.value?.aws) && !form.awsAuth);
+	const needsApiKey = computed(() => replacingAws.value && !form.apiKey.trim());
+	const testMode = computed(() => {
+		if (!baseUrl.value || needsApiKey.value) return null;
+		if (form.awsAuth) {
+			const aws = awsBody();
+			if (aws === undefined) return null;
+			if (aws) return 'inline';
+		} else if (!form.googleAuth && form.apiKey) return 'inline';
+		const saved = existing.value;
+		if (!saved) return form.googleAuth ? 'inline' : null;
+		if (form.awsAuth === Boolean(saved.aws) && connectionSnapshot() === savedConnection.value) return 'saved';
+		return form.awsAuth || (!form.googleAuth && saved.has_api_key) ? null : 'inline';
+	});
+	const canTest = computed(() => testMode.value !== null);
 
 	async function test(): Promise<TestProviderResponse | null> {
 		if (!canTest.value) return null;
@@ -287,7 +308,7 @@ export function useProviderSetup() {
 		try {
 			const saved = existing.value;
 			const result =
-				saved && (form.awsAuth || !form.apiKey) && form.googleAuth === saved.google_auth && form.awsAuth === Boolean(saved.aws) && (!form.awsAuth || awsBody() === null)
+				saved && testMode.value === 'saved'
 					? await testSavedProvider<TestProviderResponse>(saved.id)
 					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth || form.awsAuth ? {} : {api_key: form.apiKey}), ...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}), ...settings(models)});
 			if (run !== tested) return null;
@@ -348,6 +369,7 @@ export function useProviderSetup() {
 		defaultMovable,
 		currencyOptions,
 		selectedRate,
+		replacingAws,
 		canTest,
 		startHosted,
 		startCustom,
