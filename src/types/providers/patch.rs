@@ -175,6 +175,9 @@ impl Provider {
 		.bind(patch.region.flatten())
 		.fetch_optional(&mut *tx)
 		.await?;
+		if updated.as_ref().is_some_and(|provider| !provider.region_fits()) {
+			return Err(ErrorCode::ValidationFailed.into());
+		}
 		if let Some(provider) = &updated
 			&& source_for(&provider.kind, &provider.base_url, &provider.paths) != source_for(&existing.kind, &existing.base_url, &existing.paths)
 		{

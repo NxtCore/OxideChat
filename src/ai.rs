@@ -140,6 +140,16 @@ pub fn catalog() -> Arc<Catalog> {
 	}
 }
 
+/// The vendor Omniference prices a provider by: `vendor`, else its kind's, else the vendor profile its host names.
+#[must_use]
+pub fn priced_vendor(kind: &ProviderKind, base_url: &str, vendor: Option<&str>) -> Option<String> {
+	let mut provider = catalog_provider("", kind);
+	provider.endpoint.base_url = base_url.to_string();
+	provider.catalog_provider_slug = vendor.map(str::to_string).or_else(|| kind.catalog_slug());
+	let provider = omniference::catalog::providers::resolve_provider(provider).ok()?;
+	omniference::catalog::modelsdev::provider_slug(&provider.endpoint.kind, provider.vendor_slug())
+}
+
 /// A provider config with only what catalog lookups read: the provider's name and kind.
 #[must_use]
 pub fn catalog_provider(name: &str, kind: &ProviderKind) -> ProviderConfig {

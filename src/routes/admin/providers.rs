@@ -59,7 +59,7 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		|| !valid_paths(&req.paths)
 		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
 		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
-		|| !valid_region(req.region.as_deref())
+		|| !valid_region(req.region.as_deref(), crate::ai::priced_vendor(&req.kind, &base_url, req.vendor.as_deref()).as_deref())
 		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&base_url, &req.extra_headers)))
 		|| !valid_aws(&req.kind, req.google_auth, &base_url, req.aws.as_ref())
 	{

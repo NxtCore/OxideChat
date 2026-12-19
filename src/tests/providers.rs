@@ -74,6 +74,8 @@ mod reported_cost {
 mod storage {
 	use crate::tests::gateway::support::{TestResult, create_provider_model};
 	use crate::types::providers::{Provider, ProviderReportedCost, ProviderResponse};
+	use crate::types::AppError;
+	use crate::utils::response::ErrorCode;
 	use serde_json::json;
 	use sqlx::PgPool;
 
@@ -100,13 +102,17 @@ mod storage {
 	async fn the_pricing_region_is_saved_and_reaches_omniference(pool: PgPool) -> TestResult {
 		use crate::types::providers::ProviderPatch;
 		let (provider_id, _) = create_provider_model(&pool, "Azure", "gpt-5").await?;
-		let patch = ProviderPatch { region: Some(Some("eu")), ..Default::default() };
+		let patch = ProviderPatch { vendor: Some(Some("openai")), region: Some(Some("eu")), ..Default::default() };
 		let saved = Provider::patch_system(&pool, &provider_id, &patch).await?.ok_or("provider missing")?;
 		assert_eq!(saved.region.as_deref(), Some("eu"));
 		assert_eq!(crate::ai::provider_to_config(&saved)?.endpoint.options.region.as_deref(), Some("eu"));
 
 		let untouched = Provider::patch_system(&pool, &provider_id, &ProviderPatch { name: Some("Azure EU"), ..Default::default() }).await?.ok_or("provider missing")?;
 		assert_eq!(untouched.region.as_deref(), Some("eu"), "a patch without a region keeps it");
+		let unpriced = ProviderPatch { vendor: Some(Some("mistral")), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &provider_id, &unpriced).await, Err(AppError::Code(ErrorCode::ValidationFailed))), "a vendor without regional prices keeps no region");
+		let us_only = ProviderPatch { vendor: Some(Some("anthropic")), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &provider_id, &us_only).await, Err(AppError::Code(ErrorCode::ValidationFailed))), "Anthropic prices only US processing apart");
 		let cleared = Provider::patch_system(&pool, &provider_id, &ProviderPatch { region: Some(None), ..Default::default() }).await?.ok_or("provider missing")?;
 		assert!(cleared.region.is_none());
 		Ok(())
@@ -282,11 +288,17 @@ mod cloud_settings {
 
 	#[test]
 	fn a_pricing_region_is_one_omniference_prices_by() {
-		assert!(valid_region(None));
-		assert!(valid_region(Some("eu")));
-		assert!(valid_region(Some("global")));
-		assert!(!valid_region(Some("EU")));
-		assert!(!valid_region(Some("eu-west-1")));
+		assert!(valid_region(None, None));
+		assert!(valid_region(Some("global"), Some("cortecs")));
+		assert!(valid_region(Some("eu"), Some("openai")));
+		assert!(valid_region(Some("apac"), Some("google-vertex")));
+		assert!(valid_region(Some("us"), Some("anthropic")));
+		assert!(!valid_region(Some("eu"), Some("anthropic")));
+		assert!(!valid_region(Some("eu"), Some("cortecs")));
+		assert!(!valid_region(Some("eu"), None));
+		assert!(!valid_region(Some("EU"), Some("openai")));
+		assert!(!valid_region(Some("eu-west-1"), Some("openai")));
+		assert_eq!(crate::ai::priced_vendor(&crate::types::providers::ProviderKind::OpenaiCompat, "https://contoso.openai.azure.com/openai", None).as_deref(), Some("azure"));
 	}
 
 	#[test]

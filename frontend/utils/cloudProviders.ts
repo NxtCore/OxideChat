@@ -147,7 +147,6 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 				paths: {'/v1/chat/completions': `/v1/projects/${project.trim() || 'my-project'}/locations/${loc}/endpoints/openapi/chat/completions`},
 				googleAuth: true,
 				fixedModels: true,
-				region: vertexRegion(loc),
 			});
 		},
 	},
@@ -168,7 +167,6 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 				},
 				googleAuth: true,
 				fixedModels: true,
-				region: vertexRegion(segment(region, 'us-west1')),
 			}),
 	},
 ];

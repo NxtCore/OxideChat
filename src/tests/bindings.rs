@@ -234,6 +234,13 @@ mod tests {
 		writeln!(out, "}};\n\n/** The regions Omniference prices by; a provider without one is priced as global. */")?;
 		let regions = omniference::catalog::PRICING_REGIONS.iter().map(|region| format!("'{region}'")).collect::<Vec<_>>().join(", ");
 		writeln!(out, "export const PRICING_REGIONS = [{regions}] as const;")?;
+		writeln!(out, "\n/** The vendors whose prices depend on where requests are processed, with the regions besides global that change them. */")?;
+		writeln!(out, "export const REGIONAL_VENDORS: Record<string, (typeof PRICING_REGIONS)[number][]> = {{")?;
+		for (vendor, regions) in crate::types::providers::regional_vendors() {
+			let regions = regions.iter().map(|region| format!("'{region}'")).collect::<Vec<_>>().join(", ");
+			writeln!(out, "\t'{vendor}': [{regions}],")?;
+		}
+		writeln!(out, "}};")?;
 		fs::write(format!("{OUT_DIR}/vendors.ts"), out)?;
 		Ok(())
 	}

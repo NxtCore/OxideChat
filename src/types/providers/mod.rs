@@ -282,10 +282,44 @@ pub fn valid_settings(vendor: Option<&str>, models: Option<&[FixedModel]>) -> bo
 	vendor.is_none_or(valid_vendor) && models.is_none_or(valid_models)
 }
 
-/// Whether an optional pricing region is one Omniference prices by (`global`, `us`, `eu`, `apac`).
+/// The vendors whose catalog prices depend on where requests are processed, each with the regions besides `global`
+/// that change its price, read once from Omniference's models.dev snapshot.
+static REGIONAL_VENDORS: std::sync::LazyLock<std::collections::BTreeMap<String, Vec<&'static str>>> = std::sync::LazyLock::new(|| {
+	let entries = omniference::catalog::modelsdev::parse_v2_json(omniference::catalog::snapshot::API_V2_JSON).unwrap_or_default();
+	let mut vendors: std::collections::BTreeMap<String, Vec<&'static str>> = std::collections::BTreeMap::new();
+	for (vendor, _, entry) in entries {
+		let multipliers = entry.pricing.map(|pricing| pricing.regions).unwrap_or_default();
+		for region in omniference::catalog::PRICING_REGIONS.into_iter().filter(|region| *region != "global") {
+			if multipliers.iter().any(|multiplier| multiplier.applies_to(Some(region)) != multiplier.applies_to(None)) {
+				vendors.entry(vendor.clone()).or_default().push(region);
+			}
+		}
+	}
+	for regions in vendors.values_mut() {
+		regions.sort_by_key(|region| omniference::catalog::PRICING_REGIONS.iter().position(|known| known == region));
+		regions.dedup();
+	}
+	vendors
+});
+
+/// The regions besides `global` that change the catalog price of `vendor`; empty for a vendor priced the same everywhere.
 #[must_use]
-pub fn valid_region(region: Option<&str>) -> bool {
-	region.is_none_or(|region| omniference::catalog::PRICING_REGIONS.contains(&region))
+pub fn pricing_regions(vendor: Option<&str>) -> &'static [&'static str] {
+	vendor.and_then(|vendor| REGIONAL_VENDORS.get(vendor)).map_or(&[], Vec::as_slice)
+}
+
+/// Every vendor with regional prices and the regions that change them.
+#[cfg(test)]
+#[must_use]
+pub fn regional_vendors() -> &'static std::collections::BTreeMap<String, Vec<&'static str>> {
+	&REGIONAL_VENDORS
+}
+
+/// Whether an optional pricing region changes the price of `vendor`, the vendor the provider is priced by; `global`
+/// and no region always do.
+#[must_use]
+pub fn valid_region(region: Option<&str>, vendor: Option<&str>) -> bool {
+	region.is_none_or(|region| region == "global" || pricing_regions(vendor).contains(&region))
 }
 
 /// Header names that carry a credential; Google credentials refuse a request that already has one.
@@ -420,6 +454,12 @@ impl Provider {
 	#[must_use]
 	pub fn vendor_slug(&self) -> Option<String> {
 		self.vendor.clone().or_else(|| self.kind.catalog_slug())
+	}
+
+	/// Whether its pricing region is one its vendor prices by, the vendor resolved from its host included.
+	#[must_use]
+	pub fn region_fits(&self) -> bool {
+		valid_region(self.region.as_deref(), crate::ai::priced_vendor(&self.kind, &self.base_url, self.vendor.as_deref()).as_deref())
 	}
 
 	/// The stored AWS credentials, decrypted, for a provider that signs requests with `SigV4`.

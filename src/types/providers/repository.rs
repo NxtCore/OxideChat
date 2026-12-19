@@ -318,7 +318,6 @@ impl Provider {
 		}
 		if req.reported_cost.as_ref().and_then(Option::as_ref).is_some_and(|cost| !cost.is_valid()) || req.paths.as_ref().is_some_and(|paths| !super::valid_paths(paths))
 			|| !super::valid_settings(req.vendor.as_ref().and_then(Option::as_deref), req.models.as_ref().and_then(Option::as_deref))
-			|| !super::valid_region(req.region.as_ref().and_then(Option::as_deref))
 		{
 			return Err(ErrorCode::ValidationFailed.into());
 		}

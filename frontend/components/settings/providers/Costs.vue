@@ -48,7 +48,7 @@
 		</div>
 	</SettingsProvidersSection>
 
-	<SettingsProvidersSection :title="t('pricing_region')" :description="t('pricing_region_hint')">
+	<SettingsProvidersSection v-if="setup.pricingRegions.length" :title="t('pricing_region')" :description="t('pricing_region_hint')">
 		<div class="space-y-1.5 sm:max-w-xs">
 			<ShadLabel for="provider-pricing-region">{{ t('pricing_region') }}</ShadLabel>
 			<ShadSelect v-model="setup.form.region">
@@ -56,9 +56,10 @@
 					<ShadSelectValue />
 				</ShadSelectTrigger>
 				<ShadSelectContent>
-					<ShadSelectItem v-for="region in PRICING_REGIONS" :key="region" :value="region" :data-testid="`provider-pricing-region-${region}`">{{ t(`region_${region}`) }}</ShadSelectItem>
+					<ShadSelectItem v-for="region in ['global', ...setup.pricingRegions]" :key="region" :value="region" :data-testid="`provider-pricing-region-${region}`">{{ t(`region_${region}`) }}</ShadSelectItem>
 				</ShadSelectContent>
 			</ShadSelect>
+			<p v-if="setup.vendor === 'anthropic'" class="text-xs text-muted-foreground" data-testid="provider-pricing-region-per-request">{{ t('pricing_region_per_request') }}</p>
 		</div>
 	</SettingsProvidersSection>
 </template>
@@ -66,7 +67,6 @@
 <script setup lang="ts">
 import {useMainStore} from '~/stores';
 import {REPORTED_COST_UNITS, type ProviderSetup} from '~/composables/useProviderSetup';
-import {PRICING_REGIONS} from '~/types/generated/vendors';
 
 defineProps<{setup: ProviderSetup}>();
 const store = useMainStore();

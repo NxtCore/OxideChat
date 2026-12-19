@@ -78,6 +78,8 @@ test.describe('cloud providers', () => {
 			if (request.url().endsWith('/providers/test')) return route.fulfill({json: {success: true, models_found: 0, message: '', endpoint_checked: false}});
 			return route.fulfill({status: 400, json: {code: 'invalid_request', message: 'stopped by e2e'}});
 		});
+		await continueTo(page, 'costs');
+		await expect(page.getByTestId('provider-pricing-region')).toHaveCount(0);
 		await continueTo(page, 'review');
 		await page.getByTestId('provider-test').click();
 		await expect.poll(() => bodies.length).toBe(1);
@@ -197,11 +199,13 @@ test.describe('cloud providers', () => {
 		await continueTo(page, 'models');
 		await page.getByTestId('provider-model-id-0').fill('zai-org/glm-5.2-maas');
 		await page.getByTestId('provider-model-alias-0').fill('glm');
+		await continueTo(page, 'costs');
+		await expect(page.getByTestId('provider-pricing-region')).toHaveCount(0);
 		await addProvider(page, t);
 
 		const provider = await providerNamed(api, name);
 		try {
-			expect(provider).toMatchObject({kind: 'OPENAI_COMPAT', google_auth: true, has_api_key: false, region: 'eu'});
+			expect(provider).toMatchObject({kind: 'OPENAI_COMPAT', google_auth: true, has_api_key: false, region: null});
 			await expect(api.put(`/api/v1/admin/providers/${provider.id}`, {base_url: 'https://evil.example'})).rejects.toThrow(/-> 4\d\d/);
 			await expect(api.put(`/api/v1/admin/providers/${provider.id}`, {api_key: 'leak'})).rejects.toThrow(/-> 4\d\d/);
 			await expect(

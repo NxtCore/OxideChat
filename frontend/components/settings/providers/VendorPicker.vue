@@ -51,7 +51,7 @@
 <script setup lang="ts">
 import {ChevronsUpDown, ExternalLink, Info, TriangleAlert} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
-import {CATALOG_VENDORS, KIND_VENDOR, VENDOR_PROFILES} from '~/types/generated/vendors';
+import {CATALOG_VENDORS, VENDOR_PROFILES} from '~/types/generated/vendors';
 import type {ProviderSetup} from '~/composables/useProviderSetup';
 
 const props = defineProps<{setup: ProviderSetup}>();
@@ -65,17 +65,10 @@ const ROW = 'flex w-full items-center justify-between gap-3 rounded-sm px-2 py-1
 const VALID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 const chosen = computed(() => props.setup.form.vendor.trim());
-const host = computed(() => {
-	try {
-		return new URL(props.setup.baseUrl).hostname.toLowerCase();
-	} catch {
-		return '';
-	}
-});
-const hostProfile = computed(() => Object.entries(VENDOR_PROFILES).find(([, hosts]) => hosts.some((h) => (h.startsWith('.') ? host.value.endsWith(h) : host.value === h)))?.[0]);
-const auto = computed(() => hostProfile.value ?? KIND_VENDOR[props.setup.kind] ?? null);
-const autoSource = computed(() => (hostProfile.value ? 'host' : auto.value ? 'kind' : null));
-const effective = computed(() => chosen.value || auto.value);
+const host = computed(() => props.setup.host);
+const auto = computed(() => props.setup.autoVendor);
+const autoSource = computed(() => (props.setup.hostVendor ? 'host' : auto.value ? 'kind' : null));
+const effective = computed(() => props.setup.vendor);
 const known = computed(() => !effective.value || effective.value in CATALOG_VENDORS || effective.value in VENDOR_PROFILES);
 
 const status = computed(() => {
