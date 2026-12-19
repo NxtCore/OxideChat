@@ -60,7 +60,7 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
 		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
 		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&base_url, &req.extra_headers)))
-		|| !valid_aws(&req.kind, req.google_auth, req.aws.as_ref())
+		|| !valid_aws(&req.kind, req.google_auth, &base_url, req.aws.as_ref())
 	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}
@@ -169,13 +169,13 @@ pub async fn test_provider(State(state): State<Arc<JobState>>, auth: AuthUser, P
 }
 
 /// Test a provider with inline configuration (doesn't require existing provider)
-pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<TestProviderRequest>) -> Result<Response, AppError> {
+pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: AuthUser, Json(mut req): Json<TestProviderRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
 	if !valid_paths(&req.paths)
 		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
 		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
 		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&req.base_url, &req.extra_headers)))
-		|| !valid_aws(&req.kind, req.google_auth, req.aws.as_ref())
+		|| !valid_aws(&req.kind, req.google_auth, &req.base_url, req.aws.as_ref())
 	{
 		return Err(ErrorCode::ValidationFailed.into());
 	}
@@ -185,12 +185,13 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 		ErrorCode::InternalError
 	})?;
 
-	let aws = req.aws.as_ref().map(|aws| AwsCredentials {
-		region: aws.region.clone(),
-		access_key_id: aws.access_key_id.clone(),
-		secret_access_key: aws.secret_access_key.clone(),
+	let aws = req.aws.take().map(|aws| AwsCredentials {
+		region: aws.region,
+		access_key_id: aws.access_key_id,
+		secret_access_key: aws.secret_access_key,
 		session_token: None,
 	});
+	let uses_key = aws.is_none();
 	let options = match endpoint_options(req.models.as_deref(), req.google_auth, aws) {
 		Ok(options) => options,
 		Err(error) => {
@@ -208,7 +209,7 @@ pub async fn test_provider_inline(State(state): State<Arc<JobState>>, auth: Auth
 		endpoint: ProviderEndpoint {
 			kind: req.kind.to_omni_kind(),
 			base_url: req.base_url,
-			api_key: req.api_key,
+			api_key: req.api_key.filter(|_| uses_key),
 			extra_headers,
 			timeout: None,
 			reported_cost: None,

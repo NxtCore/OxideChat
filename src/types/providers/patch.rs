@@ -39,10 +39,11 @@ impl Provider {
 }
 
 impl ProviderCredentials {
-	/// Whether an update would send this provider's stored key or headers to another host.
+	/// Whether an update would send this provider's stored key, headers or AWS credentials to another host.
 	///
-	/// True when `base_url` names a different origin and the key is not replaced (`new_key`), or
-	/// the headers are left as they are or still contain masked values.
+	/// True when `base_url` names a different origin and the key is not replaced (`new_key`), the headers
+	/// are left as they are or still contain masked values, or stored AWS credentials are neither replaced
+	/// nor removed (`new_aws`).
 	#[must_use]
 	pub fn redirects_secrets(&self, base_url: Option<&str>, new_key: bool, extra_headers: Option<&Value>, new_aws: bool) -> bool {
 		let Some(base_url) = base_url else {
@@ -110,7 +111,8 @@ impl Provider {
 			Some(aws) => aws,
 			None => existing.aws_region.as_deref().zip(existing.aws_credentials.as_deref()),
 		};
-		if aws.is_some() && (google_auth || patch.kind.unwrap_or(&existing.kind) != &ProviderKind::Bedrock) {
+		let signs_elsewhere = aws.is_some_and(|(region, _)| !super::aws_region_fits(base_url.unwrap_or(&existing.base_url), region));
+		if aws.is_some() && (google_auth || patch.kind.unwrap_or(&existing.kind) != &ProviderKind::Bedrock || patch.api_key.flatten().is_some() || signs_elsewhere) {
 			return Err(ErrorCode::ValidationFailed.into());
 		}
 		let headers = extra_headers.or(existing.extra_headers.as_ref()).unwrap_or(&Value::Null);

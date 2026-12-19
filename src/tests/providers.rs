@@ -320,14 +320,16 @@ mod bedrock {
 
 	#[test]
 	fn aws_credentials_need_bedrock_no_google_auth_and_a_plain_region() {
-		let ok = aws("us-east-1");
-		assert!(valid_aws(&ProviderKind::Bedrock, false, Some(&ok)));
-		assert!(valid_aws(&ProviderKind::Openai, false, None));
-		assert!(!valid_aws(&ProviderKind::Openai, false, Some(&ok)));
-		assert!(!valid_aws(&ProviderKind::Bedrock, true, Some(&ok)));
+		let ok = aws("eu-central-1");
+		assert!(valid_aws(&ProviderKind::Bedrock, false, URL, Some(&ok)));
+		assert!(valid_aws(&ProviderKind::Openai, false, URL, None));
+		assert!(!valid_aws(&ProviderKind::Openai, false, URL, Some(&ok)));
+		assert!(!valid_aws(&ProviderKind::Bedrock, true, URL, Some(&ok)));
 		for region in ["", "US-east-1", "us east", "us_east", "../x"] {
-			assert!(!valid_aws(&ProviderKind::Bedrock, false, Some(&aws(region))), "{region}");
+			assert!(!valid_aws(&ProviderKind::Bedrock, false, URL, Some(&aws(region))), "{region}");
 		}
+		assert!(!valid_aws(&ProviderKind::Bedrock, false, URL, Some(&aws("us-east-1"))));
+		assert!(valid_aws(&ProviderKind::Bedrock, false, "https://bedrock.example.com", Some(&aws("us-east-1"))));
 		let blank = AwsRequest { secret_access_key: " ".to_string(), ..aws("us-east-1") };
 		assert!(!blank.is_valid());
 	}
@@ -411,6 +413,10 @@ mod bedrock {
 		let patch = ProviderPatch { google_auth: Some(true), ..Default::default() };
 		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
 		let patch = ProviderPatch { kind: Some(&ProviderKind::Openai), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+		let patch = ProviderPatch { api_key: Some(Some("encrypted-key")), ..Default::default() };
+		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+		let patch = ProviderPatch { aws: Some(Some(("us-east-1", &keys))), ..Default::default() };
 		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
 		Ok(())
 	}

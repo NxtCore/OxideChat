@@ -303,10 +303,24 @@ struct AwsKeys {
 	secret_access_key: String,
 }
 
-/// Whether optional AWS credentials fit the provider: well formed, only for Bedrock and never with Google credentials.
+/// Whether optional AWS credentials fit the provider: well formed, only for Bedrock, never with Google credentials
+/// and signed for the region the base URL names.
 #[must_use]
-pub fn valid_aws(kind: &ProviderKind, google_auth: bool, aws: Option<&AwsRequest>) -> bool {
-	aws.is_none_or(|aws| *kind == ProviderKind::Bedrock && !google_auth && aws.is_valid())
+pub fn valid_aws(kind: &ProviderKind, google_auth: bool, base_url: &str, aws: Option<&AwsRequest>) -> bool {
+	aws.is_none_or(|aws| *kind == ProviderKind::Bedrock && !google_auth && aws.is_valid() && aws_region_fits(base_url, &aws.region))
+}
+
+/// Whether `SigV4` requests signed for `region` are accepted by `base_url`: a `bedrock-runtime` host must name the same
+/// region; other hosts are not checked.
+#[must_use]
+pub fn aws_region_fits(base_url: &str, region: &str) -> bool {
+	reqwest::Url::parse(base_url).is_ok_and(|url| {
+		let labels: Vec<&str> = url.host_str().unwrap_or_default().split('.').collect();
+		match labels.as_slice() {
+			[service, host_region, "amazonaws", "com"] if service.starts_with("bedrock-runtime") => *host_region == region,
+			_ => true,
+		}
+	})
 }
 
 /// Why a stored provider could not be turned into an Omniference config.
@@ -316,8 +330,8 @@ pub enum ProviderConfigError {
 	Credential(#[from] crate::utils::encryption::EncryptionError),
 	#[error("{0}")]
 	GoogleAuth(String),
-	#[error("Failed to read AWS credentials: {0}")]
-	Aws(String),
+	#[error("Failed to read AWS credentials")]
+	Aws,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -409,7 +423,7 @@ impl Provider {
 		let (Some(region), Some(stored)) = (&self.aws_region, &self.aws_credentials) else {
 			return Ok(None);
 		};
-		let keys: AwsKeys = serde_json::from_str(&crate::utils::encryption::decrypt_api_key(stored)?).map_err(|error| ProviderConfigError::Aws(error.to_string()))?;
+		let keys: AwsKeys = serde_json::from_str(&crate::utils::encryption::decrypt_api_key(stored)?).map_err(|_| ProviderConfigError::Aws)?;
 		Ok(Some(omniference::types::AwsCredentials {
 			region: region.clone(),
 			access_key_id: keys.access_key_id,

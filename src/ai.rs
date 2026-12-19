@@ -181,9 +181,15 @@ pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelR
 
 /// Looks up the provider's model by its bare or qualified ID.
 pub async fn discovered_model(engine: &OmniferenceEngine, provider: &str, model_id: &str) -> Option<omniference::types::DiscoveredModel> {
+	engine.get_model(&qualified_model_id(provider, model_id)).await
+}
+
+/// The ID the engine lists the provider's model under (`provider/model`), from its bare or qualified ID.
+#[must_use]
+pub fn qualified_model_id(provider: &str, model_id: &str) -> String {
 	let prefix = format!("{}/", provider.to_lowercase());
 	let bare = model_id.strip_prefix(&prefix).unwrap_or(model_id);
-	engine.get_model(&format!("{prefix}{bare}")).await
+	format!("{prefix}{bare}")
 }
 
 /// Whether the running engine resolves `model_id` the way the gateway skins do; `true` before the engine starts.
