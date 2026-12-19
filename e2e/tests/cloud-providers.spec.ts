@@ -2,7 +2,7 @@ import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
-import {addProvider, continueTo, routeCheckbox, startProvider} from './support/providers';
+import {addProvider, continueTo, openProviderPage, routeCheckbox, saveProviderPage, startProvider} from './support/providers';
 
 async function providerNamed(api: {get: (url: string) => Promise<any>}, name: string) {
 	const providers: {id: string; name: string}[] = await api.get('/api/v1/admin/providers');
@@ -50,6 +50,83 @@ test.describe('cloud providers', () => {
 			expect(provider.models).toEqual([{id: 'gpt-5-mini', alias: null, capabilities: [], input_modalities: [], output_modalities: []}]);
 		} finally {
 			await api.delete(`/api/v1/admin/providers/${provider.id}`);
+		}
+	});
+
+	test('the Bedrock Runtime template signs in with AWS access keys', async ({page, t}) => {
+		await startProvider(page, 'bedrock');
+		await page.locator('#provider-name').fill(uniqueName('Bedrock'));
+		await page.getByTestId('provider-cloud-region').fill('eu-central-1');
+		await expect(page.locator('#base-url')).toHaveValue('https://bedrock-runtime.eu-central-1.amazonaws.com');
+		await expect(page.getByTestId('provider-kind')).toContainText(t('settings.providers.kind_BEDROCK'));
+		await expect(page.locator('#api-key')).toBeVisible();
+
+		await page.getByTestId('provider-aws-auth').click();
+		await expect(page.locator('#api-key')).toHaveCount(0);
+		await expect(page.getByTestId('provider-aws-region')).toHaveValue('eu-central-1');
+		await page.getByTestId('provider-aws-key-id').fill('AKIAE2ETEST');
+		await page.getByTestId('provider-aws-secret').fill('e2e-secret');
+
+		const bodies: any[] = [];
+		await page.route('**/api/v1/admin/providers**', async route => {
+			const request = route.request();
+			if (request.method() !== 'POST') return route.continue();
+			bodies.push({url: request.url(), body: request.postDataJSON()});
+			if (request.url().endsWith('/providers/test')) return route.fulfill({json: {success: true, models_found: 0, message: '', endpoint_checked: false}});
+			return route.fulfill({status: 400, json: {code: 'invalid_request', message: 'stopped by e2e'}});
+		});
+		await continueTo(page, 'review');
+		await page.getByTestId('provider-test').click();
+		await expect.poll(() => bodies.length).toBe(1);
+		await page.getByTestId('provider-save').click();
+		await expect.poll(() => bodies.length).toBe(2);
+
+		const aws = {region: 'eu-central-1', access_key_id: 'AKIAE2ETEST', secret_access_key: 'e2e-secret'};
+		for (const {body} of bodies) {
+			expect(body).toMatchObject({kind: 'BEDROCK', base_url: 'https://bedrock-runtime.eu-central-1.amazonaws.com', aws});
+			expect(body.api_key).toBeUndefined();
+		}
+		expect(bodies[1].body.models).toBeNull();
+	});
+
+	test('Bedrock tests the current draft and requires a key when replacing AWS credentials', async ({page, t, api}) => {
+		await startProvider(page, 'bedrock');
+		await page.locator('#provider-name').fill(uniqueName('Bedrock'));
+		await page.getByTestId('provider-aws-auth').click();
+		await page.getByTestId('provider-aws-key-id').fill('AKIAE2ETEST');
+		await page.getByTestId('provider-aws-secret').fill('e2e-secret');
+		await continueTo(page, 'models');
+		await page.getByTestId('provider-models-fixed').click();
+		await page.getByTestId('provider-model-id-0').fill('amazon.nova-lite-v1:0');
+		const id = await addProvider(page, t);
+		try {
+			await openProviderPage(page, id);
+			await expect(page.getByTestId('provider-aws-stored')).toContainText('eu-west-1');
+			await expect(page.getByTestId('provider-aws-secret')).toHaveValue('');
+			const check = page.getByTestId('provider-test');
+			await expect(check).toBeEnabled();
+			const url = page.locator('#base-url');
+			const original = await url.inputValue();
+			await url.fill(`${original}/other`);
+			await expect(check).toBeDisabled();
+			await url.fill(original);
+			await expect(check).toBeEnabled();
+			await page.getByTestId('provider-tab-models').click();
+			await page.getByTestId('provider-model-id-0').fill('amazon.nova-pro-v1:0');
+			await expect(check).toBeDisabled();
+			await page.getByTestId('provider-tab-connection').click();
+			await page.getByTestId('provider-auth-key').click();
+			await expect(check).toBeDisabled();
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page.getByText(t('settings.providers.save_error')).first()).toBeVisible();
+			await expect(page.getByTestId('settings-save-bar')).toBeVisible();
+			await page.locator('#api-key').fill('bedrock-e2e-key');
+			await expect(check).toBeEnabled();
+			await saveProviderPage(page, t);
+			await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+			expect(await api.get(`/api/v1/admin/providers/${id}`)).toMatchObject({aws: null, has_api_key: true});
+		} finally {
+			await api.delete(`/api/v1/admin/providers/${id}`);
 		}
 	});
 

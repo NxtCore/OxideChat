@@ -66,14 +66,33 @@
 
 		<SettingsProvidersSection :title="t('setup.auth_title')">
 			<div v-if="setup.editableEndpoint" role="radiogroup" class="grid gap-3 sm:grid-cols-2">
-				<SettingsProvidersChoice :selected="!setup.form.googleAuth" :icon="KeyRound" :title="t('api_key')" :description="t('setup.auth_key')" data-testid="provider-auth-key" @select="setup.form.googleAuth = false" />
-				<SettingsProvidersChoice :selected="setup.form.googleAuth" :icon="ShieldCheck" :title="t('google_auth')" :description="t('setup.auth_google')" data-testid="provider-google-auth" @select="setup.form.googleAuth = true" />
+				<SettingsProvidersChoice :selected="!setup.form.googleAuth && !setup.form.awsAuth" :icon="KeyRound" :title="t(setup.kind === 'BEDROCK' ? 'bedrock_api_key' : 'api_key')" :description="t('setup.auth_key')" data-testid="provider-auth-key" @select="setup.form.googleAuth = false; setup.form.awsAuth = false" />
+				<SettingsProvidersChoice v-if="setup.kind === 'BEDROCK'" :selected="setup.form.awsAuth" :icon="ShieldCheck" :title="t('aws_keys')" :description="t('setup.auth_aws')" data-testid="provider-aws-auth" @select="setup.form.awsAuth = true" />
+				<SettingsProvidersChoice v-else :selected="setup.form.googleAuth" :icon="ShieldCheck" :title="t('google_auth')" :description="t('setup.auth_google')" data-testid="provider-google-auth" @select="setup.form.googleAuth = true" />
 			</div>
-			<p v-if="setup.form.googleAuth" class="text-xs text-muted-foreground">{{ t('google_auth_hint') }}</p>
+			<div v-if="setup.form.awsAuth" class="space-y-3" data-testid="provider-aws-fields">
+				<div class="grid gap-4 sm:grid-cols-3">
+					<div class="space-y-1.5">
+						<ShadLabel for="aws-region">{{ t('aws_region') }}</ShadLabel>
+						<ShadInput id="aws-region" v-model="setup.form.awsRegion" type="text" class="font-mono text-xs" placeholder="eu-central-1" data-testid="provider-aws-region" />
+					</div>
+					<div class="space-y-1.5">
+						<ShadLabel for="aws-key-id">{{ t('aws_access_key_id') }}</ShadLabel>
+						<ShadInput id="aws-key-id" v-model="setup.form.awsKeyId" type="text" autocomplete="off" class="font-mono text-xs" :placeholder="setup.existing?.aws ? '••••••••' : 'AKIA…'" data-testid="provider-aws-key-id" />
+					</div>
+					<div class="space-y-1.5">
+						<ShadLabel for="aws-secret">{{ t('aws_secret_access_key') }}</ShadLabel>
+						<ShadInput id="aws-secret" v-model="setup.form.awsSecret" type="password" autocomplete="off" :placeholder="setup.existing?.aws ? '••••••••' : ''" data-testid="provider-aws-secret" />
+					</div>
+				</div>
+				<p v-if="setup.existing?.aws" class="text-xs text-muted-foreground" data-testid="provider-aws-stored">{{ store.getTranslation('settings.providers.aws_stored', {region: setup.existing.aws.region}) }}</p>
+				<p v-else class="text-xs text-muted-foreground">{{ t('aws_hint') }}</p>
+			</div>
+			<p v-else-if="setup.form.googleAuth" class="text-xs text-muted-foreground">{{ t('google_auth_hint') }}</p>
 			<div v-else class="space-y-1.5">
 				<ShadLabel for="api-key">{{ t('api_key') }}</ShadLabel>
 				<ShadInput id="api-key" v-model="setup.form.apiKey" type="password" autocomplete="off" :placeholder="setup.existing?.has_api_key ? '••••••••' : setup.hosted?.keyFormat ? `${setup.hosted.keyFormat}…` : t('api_key_placeholder')" />
-				<p class="text-xs text-muted-foreground">{{ t(setup.existing ? 'setup.api_key_keep' : 'api_key_hint') }}</p>
+				<p class="text-xs text-muted-foreground">{{ t(setup.replacingAws ? 'setup.bedrock_key_required' : setup.existing?.has_api_key ? 'setup.api_key_keep' : 'api_key_hint') }}</p>
 			</div>
 		</SettingsProvidersSection>
 

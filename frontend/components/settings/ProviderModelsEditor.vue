@@ -48,6 +48,18 @@
 					</template>
 				</ShadDropdownMenuContent>
 			</ShadDropdownMenu>
+			<div class="space-y-1">
+				<ShadSelect :model-value="model.chat_protocol ?? 'default'" @update:model-value="value => (model.chat_protocol = value === 'default' ? null : (value as Protocol))">
+					<ShadSelectTrigger class="h-8 w-full" :aria-label="store.getTranslation('settings.providers.models_protocol')" :data-testid="`provider-model-protocol-${index}`">
+						<ShadSelectValue />
+					</ShadSelectTrigger>
+					<ShadSelectContent>
+						<ShadSelectItem value="default">{{ store.getTranslation('settings.providers.models_protocol_default') }}</ShadSelectItem>
+						<ShadSelectItem v-for="protocol in CHAT_PROTOCOLS" :key="protocol" :value="protocol">{{ store.getTranslation(`developer.protocol.${protocol}`) }}</ShadSelectItem>
+					</ShadSelectContent>
+				</ShadSelect>
+				<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.providers.models_protocol_hint') }}</p>
+			</div>
 		</div>
 		<ShadButton variant="outline" size="sm" class="gap-2" data-testid="provider-model-add" @click="add">
 			<Plus class="h-4 w-4" />
@@ -60,6 +72,8 @@
 import {Plus, Trash2, ChevronDown} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import type {FixedModel} from '~/types/generated/FixedModel';
+import type {Protocol} from '~/types/generated/Protocol';
+import {CHAT_PROTOCOLS} from '~/types/generated/protocols';
 import {FIXED_MODEL_CAPABILITIES, FIXED_MODEL_INPUTS, FIXED_MODEL_OUTPUTS} from '~/utils/cloudProviders';
 
 type Field = 'capabilities' | 'input_modalities' | 'output_modalities';

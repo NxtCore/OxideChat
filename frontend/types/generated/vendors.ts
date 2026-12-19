@@ -352,4 +352,5 @@ export const KIND_VENDOR: Record<string, string | null> = {
 	CUSTOM: null,
 	CORTECS: 'cortecs',
 	MISTRAL: 'mistral',
+	BEDROCK: 'amazon-bedrock',
 };
