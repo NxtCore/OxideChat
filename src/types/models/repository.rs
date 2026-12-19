@@ -761,7 +761,7 @@ impl ModelPricing {
 	async fn rows<'e, E: sqlx::PgExecutor<'e>>(executor: E, model_ids: Option<&[Uuid]>) -> Result<Vec<ModelPricingRow>, sqlx::Error> {
 		sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.region AS provider_region, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
@@ -893,7 +893,7 @@ impl ModelPricing {
 	) -> Result<Vec<(String, String, omniference::catalog::ModelPricing)>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.region AS provider_region, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM model_pricing_overrides mpo
 			JOIN models m ON m.id = mpo.model_id AND m.is_enabled
 			JOIN providers p ON p.id = m.provider_id
@@ -940,7 +940,7 @@ impl ModelPricing {
 		crate::types::gateway::cache::invalidate_models();
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
-			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.models AS provider_models, mpo.pricing AS override_pricing
+			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.region AS provider_region, p.models AS provider_models, mpo.pricing AS override_pricing
 			FROM models m
 			JOIN providers p ON p.id = m.provider_id
 			LEFT JOIN model_pricing_overrides mpo ON mpo.model_id = m.id
@@ -1076,6 +1076,7 @@ impl ModelPricing {
 			provider_kind: inference.provider_kind.clone(),
 			model_enabled: true,
 			provider_vendor: None,
+			provider_region: None,
 			provider_models: None,
 			override_pricing: inference.override_pricing.clone(),
 		};

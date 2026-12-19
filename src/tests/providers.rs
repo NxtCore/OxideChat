@@ -237,7 +237,7 @@ mod cloud_settings {
 		assert_eq!(upstream_model_id(Some(&models), "friendly"), "gpt-5");
 		assert_eq!(upstream_model_id(Some(&models), "gpt-5"), "gpt-5");
 		assert_eq!(upstream_model_id(None, "friendly"), "friendly");
-		let priced = PricedModel { provider_name: "house", provider_kind: &ProviderKind::OpenaiCompat, vendor: Some("openai"), models: Some(&models), model_id: "house/friendly" };
+		let priced = PricedModel { provider_name: "house", provider_kind: &ProviderKind::OpenaiCompat, vendor: Some("openai"), region: Some("eu"), models: Some(&models), model_id: "house/friendly" };
 		let provider = priced.stored_provider();
 		let mut stored = crate::types::providers::Provider {
 			id: uuid::Uuid::nil(),
@@ -268,6 +268,7 @@ mod cloud_settings {
 		stored.models = None;
 		assert_eq!(stored.fixed_upstream_id("house/friendly"), None);
 		assert_eq!(provider.catalog_provider_slug.as_deref(), Some("openai"));
+		assert_eq!(provider.endpoint.options.region.as_deref(), Some("eu"));
 		assert_eq!(provider.endpoint.options.models.map(|models| models[0].id.clone()).as_deref(), Some("gpt-5"));
 	}
 

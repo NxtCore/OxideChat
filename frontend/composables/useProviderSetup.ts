@@ -81,6 +81,8 @@ export function useProviderSetup() {
 		},
 	);
 
+	let templateRegion: string | undefined;
+
 	function applyCloud(start: boolean) {
 		if (!cloud.value) return;
 		const setup = cloud.value.build(cloudValues);
@@ -91,7 +93,8 @@ export function useProviderSetup() {
 		form.chatProtocol = setup.chatProtocol;
 		form.vendor = setup.vendor;
 		form.protocols = [];
-		if (setup.region) form.region = setup.region;
+		if (setup.region && (start || setup.region !== templateRegion)) form.region = setup.region;
+		templateRegion = setup.region;
 		if (setup.awsRegion) form.awsRegion = setup.awsRegion;
 		if (start || kindChanged) form.fixedModels = setup.fixedModels;
 		if (start) form.googleAuth = setup.googleAuth;

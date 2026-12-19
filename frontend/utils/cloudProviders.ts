@@ -20,7 +20,6 @@ export interface CloudSetup {
 	googleAuth: boolean;
 	awsRegion: string;
 	fixedModels: boolean;
-	/** The pricing region the address implies; left out when it implies none. */
 	region?: string;
 }
 
@@ -42,7 +41,6 @@ function vertexHost(location: string): string {
 	return `${location}-aiplatform.googleapis.com`;
 }
 
-/** The pricing region of a Vertex location, as Omniference's Vertex builders map it: only `global` is unregional. */
 function vertexRegion(location: string): string {
 	const area = location.split('-')[0];
 	if (area === 'global') return 'global';

@@ -174,7 +174,7 @@ CREATE TABLE IF NOT EXISTS providers (
     vendor TEXT CHECK (vendor ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),  -- Omniference vendor slug (models.dev prices and vendor profile), e.g. amazon-bedrock or google-vertex; NULL = the kind's
     models JSONB CHECK (models IS NULL OR (jsonb_typeof(models) = 'array' AND jsonb_array_length(models) > 0)),  -- fixed model list ({id, alias, capabilities, input_modalities, output_modalities}) that replaces discovery; NULL = discovery
     google_auth BOOLEAN NOT NULL DEFAULT false,  -- authenticate with the server's Google Application Default Credentials instead of an API key
-    region TEXT,  -- where the provider processes requests (us, eu, apac), for models.dev regional prices; NULL = global
+    region TEXT CHECK (region IN ('global', 'us', 'eu', 'apac')),  -- where the provider processes requests (us, eu, apac), for models.dev regional prices; NULL = global
     aws_region TEXT CHECK (aws_region ~ '^[a-z0-9-]{1,32}$'),  -- Amazon Bedrock: region the requests are signed for; NULL = no SigV4
     aws_credentials TEXT,  -- Amazon Bedrock: JSON {access_key_id, secret_access_key}, encrypted like api_key
     CONSTRAINT providers_aws_check CHECK ((aws_region IS NULL) = (aws_credentials IS NULL) AND (aws_region IS NULL OR (kind = 'BEDROCK' AND NOT google_auth))),

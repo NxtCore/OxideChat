@@ -95,19 +95,22 @@ pub struct PricedModel<'a> {
 	pub provider_name: &'a str,
 	pub provider_kind: &'a crate::types::providers::ProviderKind,
 	pub vendor: Option<&'a str>,
+	/// The provider's pricing region; `None` is global.
+	pub region: Option<&'a str>,
 	pub models: Option<&'a [crate::types::providers::FixedModel]>,
 	/// The stored `provider/model` ID.
 	pub model_id: &'a str,
 }
 
 impl PricedModel<'_> {
-	/// A provider config with the stored vendor and fixed models, for a provider the engine has not registered.
+	/// A provider config with the stored vendor, region and fixed models, for a provider the engine has not registered.
 	#[must_use]
 	pub fn stored_provider(&self) -> omniference::types::ProviderConfig {
 		let mut provider = crate::ai::catalog_provider(self.provider_name, self.provider_kind);
 		if let Some(vendor) = self.vendor {
 			provider.catalog_provider_slug = Some(vendor.to_string());
 		}
+		provider.endpoint.options.region = self.region.map(str::to_string);
 		provider.endpoint.options.models = self.models.map(|models| models.iter().map(crate::types::providers::FixedModel::to_omni).collect());
 		provider
 	}
