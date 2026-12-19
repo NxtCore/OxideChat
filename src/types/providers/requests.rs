@@ -64,6 +64,9 @@ pub struct CreateProviderRequest {
 	/// Authenticate with the server's Google Application Default Credentials instead of an API key.
 	#[serde(default)]
 	pub google_auth: bool,
+	/// Where the provider processes requests, for regional catalog prices; `None` is global.
+	#[serde(default)]
+	pub region: Option<String>,
 	/// Amazon Bedrock only: sign requests with these AWS credentials (`SigV4`) instead of an API key.
 	#[serde(default)]
 	pub aws: Option<AwsRequest>,
@@ -88,6 +91,8 @@ pub struct UpdateProviderRequest {
 	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
 	pub models: Option<Option<Vec<FixedModel>>>,
 	pub google_auth: Option<bool>,
+	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
+	pub region: Option<Option<String>>,
 	/// `null` removes the stored AWS credentials, absent keeps them.
 	#[serde(default, deserialize_with = "crate::types::deserialize_nullable_field")]
 	pub aws: Option<Option<AwsRequest>>,

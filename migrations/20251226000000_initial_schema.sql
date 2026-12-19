@@ -174,6 +174,7 @@ CREATE TABLE IF NOT EXISTS providers (
     vendor TEXT CHECK (vendor ~ '^[a-z0-9][a-z0-9._-]{0,63}$'),  -- Omniference vendor slug (models.dev prices and vendor profile), e.g. amazon-bedrock or google-vertex; NULL = the kind's
     models JSONB CHECK (models IS NULL OR (jsonb_typeof(models) = 'array' AND jsonb_array_length(models) > 0)),  -- fixed model list ({id, alias, capabilities, input_modalities, output_modalities}) that replaces discovery; NULL = discovery
     google_auth BOOLEAN NOT NULL DEFAULT false,  -- authenticate with the server's Google Application Default Credentials instead of an API key
+    region TEXT CHECK (region IN ('global', 'us', 'eu', 'apac')),  -- where the provider processes requests (us, eu, apac), for models.dev regional prices; NULL = global
     aws_region TEXT CHECK (aws_region ~ '^[a-z0-9-]{1,32}$'),  -- Amazon Bedrock: region the requests are signed for; NULL = no SigV4
     aws_credentials TEXT,  -- Amazon Bedrock: JSON {access_key_id, secret_access_key}, encrypted like api_key
     CONSTRAINT providers_aws_check CHECK ((aws_region IS NULL) = (aws_credentials IS NULL) AND (aws_region IS NULL OR (kind = 'BEDROCK' AND NOT google_auth))),
@@ -2384,6 +2385,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.region_global', 'Global'),
     ('de', 'settings.providers.region_eu', 'EU'),
     ('de', 'settings.providers.region_us', 'USA'),
+    ('de', 'settings.providers.region_apac', 'Asien-Pazifik'),
+    ('de', 'settings.providers.pricing_region', 'Verarbeitungsregion'),
+    ('de', 'settings.providers.pricing_region_hint', 'Wo der Anbieter Anfragen verarbeitet. Dieser Anbieter berechnet für Datenresidenz oder regionale Endpunkte einen Aufschlag (meist 10 %), den der Preiskatalog einrechnet. Global, wenn der Anbieter nichts anderes zusichert.'),
+    ('de', 'settings.providers.pricing_region_per_request', 'Anthropic legt die Verarbeitung nur in den USA pro Anfrage fest (inference_geo). Wähle USA nur, wenn alle Anfragen dieses Anbieters es setzen.'),
     ('de', 'settings.providers.billing.admin_key', 'OpenAI-Admin-API-Schlüssel'),
     ('de', 'settings.providers.billing.admin_key_hint', 'Ein separater Organisations-Admin-Schlüssel, der nur zum Lesen der Projektkosten verwendet wird.'),
     ('de', 'settings.providers.billing.credits_remaining', '{amount} Guthaben verbleibend'),
@@ -3488,6 +3493,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.region_global', 'Global'),
     ('en', 'settings.providers.region_eu', 'EU'),
     ('en', 'settings.providers.region_us', 'US'),
+    ('en', 'settings.providers.region_apac', 'Asia-Pacific'),
+    ('en', 'settings.providers.pricing_region', 'Processing region'),
+    ('en', 'settings.providers.pricing_region_hint', 'Where the provider processes requests. This vendor charges more for data residency or regional endpoints (usually 10%), and the price catalog adds that charge. Global unless the provider promises otherwise.'),
+    ('en', 'settings.providers.pricing_region_per_request', 'Anthropic sets US-only processing per request (inference_geo). Pick US only if every request to this provider sets it.'),
     ('en', 'settings.providers.billing.admin_key', 'OpenAI Admin API key'),
     ('en', 'settings.providers.billing.admin_key_hint', 'A separate organization Admin API key used only to read project costs.'),
     ('en', 'settings.providers.billing.credits_remaining', '{amount} credits remaining'),

@@ -31,6 +31,10 @@ models: Array<FixedModel> | null,
  */
 google_auth: boolean, 
 /**
+ * Where the provider processes requests, for regional catalog prices; `None` is global.
+ */
+region: string | null, 
+/**
  * The AWS region when the provider signs requests with stored AWS credentials.
  */
 aws: AwsResponse | null, created_at: string, updated_at: string, };

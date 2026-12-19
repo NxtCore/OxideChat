@@ -14,6 +14,7 @@ pub struct ModelPricingRow {
 	pub provider_name: String,
 	pub provider_kind: ProviderKind,
 	pub provider_vendor: Option<String>,
+	pub provider_region: Option<String>,
 	pub provider_models: Option<sqlx::types::Json<Vec<crate::types::providers::FixedModel>>>,
 	pub override_pricing: Option<Value>,
 }
@@ -24,6 +25,7 @@ impl ModelPricingRow {
 			provider_name: &self.provider_name,
 			provider_kind: &self.provider_kind,
 			vendor: self.provider_vendor.as_deref(),
+			region: self.provider_region.as_deref(),
 			models: self.provider_models.as_deref().map(Vec::as_slice),
 			model_id: &self.provider_model_id,
 		}

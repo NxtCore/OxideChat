@@ -38,6 +38,8 @@ pub struct ProviderResponse {
 	pub models: Option<Vec<super::FixedModel>>,
 	/// Whether the provider authenticates with the server's Google Application Default Credentials.
 	pub google_auth: bool,
+	/// Where the provider processes requests, for regional catalog prices; `None` is global.
+	pub region: Option<String>,
 	/// The AWS region when the provider signs requests with stored AWS credentials.
 	pub aws: Option<AwsResponse>,
 	pub created_at: DateTime<Utc>,
@@ -95,6 +97,7 @@ impl From<Provider> for ProviderResponse {
 			vendor: provider.vendor,
 			models: provider.models.map(|models| models.0),
 			google_auth: provider.google_auth,
+			region: provider.region,
 			aws: provider.aws_region.map(|region| AwsResponse { region }),
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,

@@ -20,6 +20,7 @@ export interface CloudSetup {
 	googleAuth: boolean;
 	awsRegion: string;
 	fixedModels: boolean;
+	region?: string;
 }
 
 export interface CloudTemplate {
@@ -38,6 +39,14 @@ function vertexHost(location: string): string {
 	if (location === 'global') return 'aiplatform.googleapis.com';
 	if (location === 'eu' || location === 'us') return `aiplatform.${location}.rep.googleapis.com`;
 	return `${location}-aiplatform.googleapis.com`;
+}
+
+function vertexRegion(location: string): string {
+	const area = location.split('-')[0];
+	if (area === 'global') return 'global';
+	if (area === 'eu' || area === 'europe') return 'eu';
+	if (area === 'asia' || area === 'australia') return 'apac';
+	return 'us';
 }
 
 const base = (kind: ProviderKind, baseUrl: string, rest: Partial<CloudSetup> = {}): CloudSetup => ({
@@ -98,6 +107,7 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 				vendor: 'google-vertex',
 				googleAuth: true,
 				fixedModels: true,
+				region: vertexRegion(loc),
 			});
 		},
 	},

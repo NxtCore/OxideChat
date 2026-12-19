@@ -140,6 +140,16 @@ pub fn catalog() -> Arc<Catalog> {
 	}
 }
 
+/// The vendor Omniference prices a provider by: `vendor`, else its kind's, else the vendor profile its host names.
+#[must_use]
+pub fn priced_vendor(kind: &ProviderKind, base_url: &str, vendor: Option<&str>) -> Option<String> {
+	let mut provider = catalog_provider("", kind);
+	provider.endpoint.base_url = base_url.to_string();
+	provider.catalog_provider_slug = vendor.map(str::to_string).or_else(|| kind.catalog_slug());
+	let provider = omniference::catalog::providers::resolve_provider(provider).ok()?;
+	omniference::catalog::modelsdev::provider_slug(&provider.endpoint.kind, provider.vendor_slug())
+}
+
 /// A provider config with only what catalog lookups read: the provider's name and kind.
 #[must_use]
 pub fn catalog_provider(name: &str, kind: &ProviderKind) -> ProviderConfig {
@@ -248,6 +258,8 @@ pub async fn reload_providers(pool: &PgPool) {
 pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, ProviderConfigError> {
 	let api_key = if provider.google_auth { None } else { provider.api_key.as_deref().map(decrypt_api_key).transpose()? };
 	let extra_headers = parse_extra_headers(&provider.extra_headers.0)?;
+	let mut options = endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth, provider.aws()?)?;
+	options.region.clone_from(&provider.region);
 
 	Ok(ProviderConfig {
 		name: provider.name.clone(),
@@ -261,7 +273,7 @@ pub fn provider_to_config(provider: &Provider) -> Result<ProviderConfig, Provide
 			protocols: provider.protocols.iter().map(|protocol| protocol.to_omni()).collect(),
 			paths: provider.paths.0.clone(),
 			chat_protocol: provider.chat_protocol.map(crate::types::providers::Protocol::to_omni),
-			options: endpoint_options(provider.models.as_deref().map(Vec::as_slice), provider.google_auth, provider.aws()?)?,
+			options,
 		},
 		enabled: provider.is_enabled,
 		catalog_provider_slug: provider.vendor_slug(),

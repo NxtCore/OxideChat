@@ -677,6 +677,7 @@ impl GatewayModelResponse {
 				p.protocols AS provider_protocols,
 				p.chat_protocol AS provider_chat_protocol,
 				p.vendor AS provider_vendor,
+				p.region AS provider_region,
 				p.models AS provider_models,
 				COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) AS capabilities,
 				COALESCE(sys_mc.input_modalities, m.input_modalities, '[]'::jsonb) AS input_modalities,
@@ -711,6 +712,7 @@ impl GatewayModelResponse {
 				provider_name: &model.provider,
 				provider_kind: &model.provider_kind,
 				vendor: model.provider_vendor.as_deref(),
+				region: model.provider_region.as_deref(),
 				models: model.provider_models.as_deref().map(Vec::as_slice),
 				model_id: &model.model_id,
 			};
@@ -750,6 +752,7 @@ impl GatewayModelResponse {
 					provider_protocols: Json(target.provider_protocols.0.clone()),
 					provider_chat_protocol: target.provider_chat_protocol,
 					provider_vendor: target.provider_vendor.clone(),
+					provider_region: target.provider_region.clone(),
 					provider_models: None,
 					routes: target.routes.clone(),
 					capabilities: Json(target.capabilities.0.clone()),

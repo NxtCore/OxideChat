@@ -42,11 +42,14 @@ test.describe('cloud providers', () => {
 		await continueTo(page, 'models');
 		await expect(page.getByTestId('provider-models-fixed')).toHaveAttribute('data-state', 'checked');
 		await page.getByTestId('provider-model-id-0').fill('gpt-5-mini');
+		await continueTo(page, 'costs');
+		await page.getByTestId('provider-pricing-region').click();
+		await page.getByTestId('provider-pricing-region-eu').click();
 		await addProvider(page, t);
 
 		const provider = await providerNamed(api, name);
 		try {
-			expect(provider).toMatchObject({kind: 'OPENAI', base_url: 'https://contoso.openai.azure.com/openai', has_api_key: true, vendor: null, google_auth: false});
+			expect(provider).toMatchObject({kind: 'OPENAI', base_url: 'https://contoso.openai.azure.com/openai', has_api_key: true, vendor: null, google_auth: false, region: 'eu'});
 			expect(provider.models).toEqual([{id: 'gpt-5-mini', alias: null, capabilities: [], input_modalities: [], output_modalities: []}]);
 		} finally {
 			await api.delete(`/api/v1/admin/providers/${provider.id}`);
@@ -75,6 +78,8 @@ test.describe('cloud providers', () => {
 			if (request.url().endsWith('/providers/test')) return route.fulfill({json: {success: true, models_found: 0, message: '', endpoint_checked: false}});
 			return route.fulfill({status: 400, json: {code: 'invalid_request', message: 'stopped by e2e'}});
 		});
+		await continueTo(page, 'costs');
+		await expect(page.getByTestId('provider-pricing-region')).toHaveCount(0);
 		await continueTo(page, 'review');
 		await page.getByTestId('provider-test').click();
 		await expect.poll(() => bodies.length).toBe(1);
@@ -184,19 +189,23 @@ test.describe('cloud providers', () => {
 		await page.locator('#provider-name').fill(name);
 		await page.getByTestId('provider-cloud-project').fill('e2e-project');
 		await expect(page.locator('#base-url')).toHaveValue('https://aiplatform.googleapis.com');
+		await page.getByTestId('provider-cloud-location').fill('europe-west4');
+		await expect(page.locator('#base-url')).toHaveValue('https://europe-west4-aiplatform.googleapis.com');
 		await expect(page.getByTestId('provider-google-auth')).toHaveAttribute('data-state', 'checked');
 		await expect(page.locator('#api-key')).toHaveCount(0);
 		await continueTo(page, 'endpoints');
 		await page.getByTestId('provider-paths').click();
-		await expect(page.getByTestId('provider-path-chat')).toHaveValue('/v1/projects/e2e-project/locations/global/endpoints/openapi/chat/completions');
+		await expect(page.getByTestId('provider-path-chat')).toHaveValue('/v1/projects/e2e-project/locations/europe-west4/endpoints/openapi/chat/completions');
 		await continueTo(page, 'models');
 		await page.getByTestId('provider-model-id-0').fill('zai-org/glm-5.2-maas');
 		await page.getByTestId('provider-model-alias-0').fill('glm');
+		await continueTo(page, 'costs');
+		await expect(page.getByTestId('provider-pricing-region')).toHaveCount(0);
 		await addProvider(page, t);
 
 		const provider = await providerNamed(api, name);
 		try {
-			expect(provider).toMatchObject({kind: 'OPENAI_COMPAT', google_auth: true, has_api_key: false});
+			expect(provider).toMatchObject({kind: 'OPENAI_COMPAT', google_auth: true, has_api_key: false, region: null});
 			await expect(api.put(`/api/v1/admin/providers/${provider.id}`, {base_url: 'https://evil.example'})).rejects.toThrow(/-> 4\d\d/);
 			await expect(api.put(`/api/v1/admin/providers/${provider.id}`, {api_key: 'leak'})).rejects.toThrow(/-> 4\d\d/);
 			await expect(

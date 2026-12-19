@@ -8,7 +8,7 @@ use crate::types::{AppError, AuthUser, JobState, is_reserved_provider_name};
 use crate::types::models::Model;
 use crate::types::providers::{
 	AwsRequest, CreateProviderRequest, Protocol, Provider, ProviderPatch, ProviderResponse, ProviderSyncError, SyncProviderResponse, TestProviderRequest, TestProviderResponse, UpdateProviderRequest,
-	google_auth_allowed, valid_aws, valid_paths, valid_settings,
+	google_auth_allowed, valid_aws, valid_paths, valid_region, valid_settings,
 };
 
 use crate::utils::encryption::encrypt_api_key;
@@ -59,6 +59,7 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		|| !valid_paths(&req.paths)
 		|| req.chat_protocol.is_some_and(|protocol| !protocol.is_chat())
 		|| !valid_settings(req.vendor.as_deref(), req.models.as_deref())
+		|| !valid_region(req.region.as_deref(), crate::ai::priced_vendor(&req.kind, &base_url, req.vendor.as_deref()).as_deref())
 		|| (req.google_auth && (req.api_key.is_some() || !google_auth_allowed(&base_url, &req.extra_headers)))
 		|| !valid_aws(&req.kind, req.google_auth, &base_url, req.aws.as_ref())
 	{
@@ -113,6 +114,7 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		vendor: req.vendor.as_ref().map(Option::as_deref),
 		models: req.models.as_ref().map(Option::as_deref),
 		google_auth: req.google_auth,
+		region: req.region.as_ref().map(Option::as_deref),
 		aws: req.aws.as_ref().map(|aws| aws.as_ref().zip(aws_keys.as_deref()).map(|(aws, keys)| (aws.region.as_str(), keys))),
 	};
 	let mut provider = Provider::patch_system(&state.db, &id, &patch).await?.ok_or(ErrorCode::NotFound)?;

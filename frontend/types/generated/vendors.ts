@@ -354,3 +354,17 @@ export const KIND_VENDOR: Record<string, string | null> = {
 	MISTRAL: 'mistral',
 	BEDROCK: 'amazon-bedrock',
 };
+
+/** The regions Omniference prices by; a provider without one is priced as global. */
+export const PRICING_REGIONS = ['global', 'us', 'eu', 'apac'] as const;
+
+/** The vendors whose prices depend on where requests are processed, with the regions besides global that change them. */
+export const REGIONAL_VENDORS: Record<string, (typeof PRICING_REGIONS)[number][]> = {
+	'anthropic': ['us'],
+	'azure': ['us', 'eu', 'apac'],
+	'databricks': ['us', 'eu', 'apac'],
+	'google-vertex': ['us', 'eu', 'apac'],
+	'openai': ['us', 'eu', 'apac'],
+	'snowflake-cortex': ['us', 'eu', 'apac'],
+	'xai': ['us'],
+};
