@@ -73,15 +73,14 @@ impl ImageContent {
 		sqlx::query_as("SELECT data, file_path, mime_type FROM files WHERE id = $1 AND kind = 'image'").bind(id).fetch_optional(pool).await
 	}
 
-	/// Loads the stored content of an image uploaded with `source = 'icon'`.
+	/// Loads the stored content of an icon (`source` `icon` or `model_icon`), which every user may see.
 	///
 	/// # Errors
 	///
 	/// Returns a database error when the query fails.
 	pub async fn find_icon(pool: &PgPool, id: Uuid) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as("SELECT data, file_path, mime_type FROM files WHERE id = $1 AND kind = 'image' AND source = $2")
+		sqlx::query_as("SELECT data, file_path, mime_type FROM files WHERE id = $1 AND kind = 'image' AND source IN ('icon', 'model_icon')")
 			.bind(id)
-			.bind(crate::types::ICON_SOURCE)
 			.fetch_optional(pool)
 			.await
 	}

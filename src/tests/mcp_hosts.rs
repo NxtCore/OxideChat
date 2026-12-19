@@ -140,3 +140,30 @@ mod hosts {
 		assert!(!is_public_ip(ip));
 	}
 }
+
+#[cfg(test)]
+mod outbound_policy {
+	use crate::utils::outbound::{OutboundError, validate_outbound_url_with_policy};
+
+	#[tokio::test]
+	async fn validate_outbound_url_enforces_private_and_link_local_policy() {
+		assert!(matches!(validate_outbound_url_with_policy("http://127.0.0.1:8080/v1", false).await, Err(OutboundError::InvalidUrl)));
+		assert!(matches!(validate_outbound_url_with_policy("https://127.0.0.1:8080/v1", false).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://10.0.0.5/v1", false).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://169.254.169.254/latest", false).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://[fe80::1]/v1", false).await, Err(OutboundError::Blocked)));
+
+		assert!(validate_outbound_url_with_policy("http://127.0.0.1:8080/v1", true).await.is_ok());
+		assert!(validate_outbound_url_with_policy("http://10.0.0.5/v1", true).await.is_ok());
+		assert!(matches!(validate_outbound_url_with_policy("http://169.254.169.254/latest", true).await, Err(OutboundError::Blocked)));
+		assert!(matches!(validate_outbound_url_with_policy("https://[fe80::1]/v1", true).await, Err(OutboundError::Blocked)));
+	}
+
+	#[tokio::test]
+	async fn admin_urls_reach_self_hosted_models_but_never_metadata() {
+		use crate::utils::outbound::validate_admin_url;
+		assert!(validate_admin_url("http://127.0.0.1:11434/v1").await.is_ok());
+		assert!(validate_admin_url("http://10.0.0.5/v1").await.is_ok());
+		assert!(matches!(validate_admin_url("http://169.254.169.254/latest").await, Err(OutboundError::Blocked)));
+	}
+}

@@ -807,7 +807,7 @@ async fn check_host(host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>, 
 	check_host_with_policy(host, port, private_hosts_allowed()).await
 }
 
-async fn check_host_with_policy(host: &str, port: u16, allow_private: bool) -> Result<Vec<std::net::SocketAddr>, StoreError> {
+pub(crate) async fn check_host_with_policy(host: &str, port: u16, allow_private: bool) -> Result<Vec<std::net::SocketAddr>, StoreError> {
 	if host.is_empty() || host.starts_with('/') {
 		return Err(StoreError::InvalidUrl);
 	}
@@ -877,33 +877,4 @@ fn store_error(error: &sqlx::Error) -> StoreError {
 pub fn parse_version(version: &str) -> (u32, u32) {
 	let mut parts = version.split('.').map(|part| part.parse().unwrap_or(0));
 	(parts.next().unwrap_or(0), parts.next().unwrap_or(0))
-}
-
-#[cfg(test)]
-mod tests {
-	use super::{PgConnectOptions, StoreError, check_host_with_policy};
-	use std::net::{IpAddr, Ipv4Addr};
-	use std::str::FromStr;
-
-	#[tokio::test]
-	async fn check_host_returns_validated_addrs_and_blocks_disallowed_ips() {
-		assert_eq!(check_host_with_policy("127.0.0.1", 5432, false).await, Err(StoreError::Blocked));
-		assert_eq!(check_host_with_policy("10.0.0.1", 5432, false).await, Err(StoreError::Blocked));
-		assert_eq!(check_host_with_policy("169.254.169.254", 5432, false).await, Err(StoreError::Blocked));
-		assert_eq!(check_host_with_policy("169.254.169.254", 5432, true).await, Err(StoreError::Blocked));
-		assert_eq!(check_host_with_policy("/var/run/postgresql", 5432, true).await, Err(StoreError::InvalidUrl));
-
-		let addrs = check_host_with_policy("127.0.0.1", 5432, true).await.unwrap();
-		assert_eq!(addrs.len(), 1);
-		assert_eq!(addrs[0].ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
-	}
-
-	#[test]
-	fn hostaddr_pins_ip_while_preserving_original_tls_hostname() {
-		let options = PgConnectOptions::from_str("postgres://user@db.example.com:5432/vectors?sslmode=verify-full")
-			.unwrap()
-			.hostaddr(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)));
-		assert_eq!(options.get_host(), "db.example.com");
-		assert_eq!(options.get_port(), 5432);
-	}
 }

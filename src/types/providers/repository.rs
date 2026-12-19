@@ -331,7 +331,7 @@ impl Provider {
 		{
 			return Err(ErrorCode::ValidationFailed.into());
 		}
-		crate::utils::outbound::validate_outbound_url(base_url)
+		crate::utils::outbound::validate_admin_url(base_url)
 			.await
 			.map_err(|_| ErrorCode::ValidationFailed)?;
 		Ok(())

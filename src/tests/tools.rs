@@ -197,6 +197,9 @@ mod tests {
 		assert_eq!(function_url("https://api.example.com/v1/", Some("/search")).unwrap(), "https://api.example.com/v1/search");
 		assert_eq!(function_url("https://api.example.com/v1", Some("?action=list")).unwrap(), "https://api.example.com/v1?action=list");
 		assert_eq!(function_url("https://api.example.com/v1", Some("https://api.example.com/v2/search")).unwrap(), "https://api.example.com/v2/search");
+		assert_eq!(function_url("https://{{settings.host}}.example.com/v1", None).unwrap(), "https://{{settings.host}}.example.com/v1");
+		assert_eq!(function_url("https://{{settings.host}}.example.com/v1", Some("/search")).unwrap(), "https://{{settings.host}}.example.com/v1/search");
+		assert!(function_url("https://{{settings.host}}.example.com/v1", Some("https://evil.example.com/")).is_err());
 		for foreign in [
 			"https://evil.example/collect",
 			"HTTPS://evil.example/collect",
@@ -240,7 +243,7 @@ mod tests {
 	}
 
 	#[sqlx::test]
-	async fn host_change_is_blocked_when_user_tool_settings_contain_secrets(pool: sqlx::PgPool) {
+	async fn host_change_clears_secret_tool_settings(pool: sqlx::PgPool) {
 		use crate::types::tools::{CreateToolRequest, Tool, ToolSourceKind, UpdateToolRequest};
 
 		let create = CreateToolRequest {
@@ -264,12 +267,12 @@ mod tests {
 		};
 		let (tool, _) = Tool::create_system(&pool, &create).await.unwrap();
 
-		let update_moved = UpdateToolRequest {
+		let update_to = |url: &str| UpdateToolRequest {
 			name: None,
 			display_name: None,
 			description: None,
 			icon: None,
-			source_config: Some(json!({"url": "https://other.example.com/v1", "method": "GET", "headers": {}})),
+			source_config: Some(json!({"url": url, "method": "GET", "headers": {}})),
 			input_schema: None,
 			settings_schema: None,
 			functions: None,
@@ -277,24 +280,18 @@ mod tests {
 			is_enabled: None,
 			system_prompt: None,
 		};
-		// Without stored settings secrets, moving host is allowed.
+		let update_moved = update_to("https://other.example.com/v1");
+		let insert = "INSERT INTO user_tool_settings (user_id, tool_id, settings) VALUES (NULL, $1, $2)";
+		sqlx::query(insert).bind(tool.id).bind(json!({"api_key": "enc:v1:ciphertext", "region": "eu"})).execute(&pool).await.unwrap();
 		assert!(!Tool::update_redirects_secrets(&pool, &tool.id, &update_moved).await.unwrap());
 
-		// Once a secret setting is stored in user_tool_settings, moving host is blocked.
-		sqlx::query("INSERT INTO user_tool_settings (user_id, tool_id, settings) VALUES (NULL, $1, $2)")
-			.bind(tool.id)
-			.bind(json!({"api_key": "enc:v1:ciphertext"}))
-			.execute(&pool)
-			.await
-			.unwrap();
-		assert!(Tool::update_redirects_secrets(&pool, &tool.id, &update_moved).await.unwrap());
+		let stored = || sqlx::query_scalar::<_, serde_json::Value>("SELECT settings FROM user_tool_settings WHERE tool_id = $1").bind(tool.id).fetch_one(&pool);
+		let update_same_origin = update_to("https://origin.example.com/v2");
+		Tool::update_system(&pool, &tool.id, &update_same_origin).await.unwrap().unwrap();
+		assert_eq!(stored().await.unwrap(), json!({"api_key": "enc:v1:ciphertext", "region": "eu"}));
 
-		// Staying on the same origin is still allowed.
-		let update_same_origin = UpdateToolRequest {
-			source_config: Some(json!({"url": "https://origin.example.com/v2", "method": "GET", "headers": {}})),
-			..update_moved
-		};
-		assert!(!Tool::update_redirects_secrets(&pool, &tool.id, &update_same_origin).await.unwrap());
+		Tool::update_system(&pool, &tool.id, &update_moved).await.unwrap().unwrap();
+		assert_eq!(stored().await.unwrap(), json!({"region": "eu"}));
 	}
 
 	#[tokio::test]
@@ -416,5 +413,53 @@ mod tests {
 
 		let raw = server.request.await.unwrap();
 		assert!(raw.to_lowercase().contains("x-key: s3cret"), "missing header in: {raw}");
+	}
+}
+
+#[cfg(test)]
+mod wasm_limits {
+	use crate::utils::tools::wasm::{DEFAULT_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS};
+	use crate::utils::tools::{ToolContext, ToolExecutor, WasmExecutor};
+	use serde_json::json;
+	use std::time::{Duration, Instant};
+
+	const SPIN_WASM: &[u8] = &[
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07,
+		0x11, 0x02, 0x06, b'm', b'e', b'm', b'o', b'r', b'y', 0x02, 0x00, 0x04, b's', b'p', b'i', b'n', 0x00, 0x00, 0x0a, 0x09, 0x01, 0x07, 0x00, 0x03,
+		0x40, 0x0c, 0x00, 0x0b, 0x0b,
+	];
+
+	const ALLOC_WASM: &[u8] = &[
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07,
+		0x12, 0x02, 0x06, b'm', b'e', b'm', b'o', b'r', b'y', 0x02, 0x00, 0x05, b'a', b'l', b'l', b'o', b'c', 0x00, 0x00, 0x0a, 0x10, 0x01, 0x0e, 0x00,
+		0x41, 0x80, 0x20, 0x40, 0x00, 0x41, 0x7f, 0x46, 0x04, 0x40, 0x00, 0x0b, 0x0b,
+	];
+
+	#[test]
+	fn effective_timeout_bounds_none_zero_and_excessive_values() {
+		assert_eq!(WasmExecutor::effective_timeout(None), Duration::from_millis(DEFAULT_WASM_TIMEOUT_MS));
+		assert_eq!(WasmExecutor::effective_timeout(Some(0)), Duration::from_millis(DEFAULT_WASM_TIMEOUT_MS));
+		assert_eq!(WasmExecutor::effective_timeout(Some(250)), Duration::from_millis(250));
+		assert_eq!(WasmExecutor::effective_timeout(Some(u64::MAX)), Duration::from_millis(MAX_WASM_TIMEOUT_MS));
+	}
+
+	#[tokio::test]
+	async fn wasm_executor_enforces_memory_cap() {
+		let executor = WasmExecutor::new(ALLOC_WASM, "alloc".to_string()).unwrap();
+		let err = executor.execute(json!({}), &ToolContext::default()).await.unwrap_err();
+		assert!(err.to_string().contains("WASM execution failed"), "unexpected error: {err}");
+	}
+
+	#[tokio::test]
+	async fn wasm_executor_enforces_timeout_on_infinite_loop() {
+		let executor = WasmExecutor::new(SPIN_WASM, "spin".to_string()).unwrap();
+		let ctx = ToolContext {
+			timeout_ms: Some(150),
+			..ToolContext::default()
+		};
+		let started = Instant::now();
+		let err = executor.execute(json!({}), &ctx).await.unwrap_err();
+		assert!(started.elapsed() < Duration::from_secs(5), "infinite loop did not time out promptly: {:?}", started.elapsed());
+		assert!(err.to_string().contains("WASM execution failed"), "unexpected error: {err}");
 	}
 }

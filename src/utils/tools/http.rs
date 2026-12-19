@@ -26,10 +26,10 @@ pub struct HttpConfig {
 /// The URL a function of an HTTP tool calls: the tool URL, with a relative entrypoint appended.
 ///
 /// # Errors
-/// Returns `ToolError::InvalidInput` if the base URL or entrypoint cannot be parsed or if the
-/// resolved URL changes scheme, host, port, or userinfo relative to `base_url`.
+/// Returns `ToolError::InvalidInput` if the entrypoint cannot be parsed or if the resolved URL changes
+/// scheme, host, port, or userinfo relative to `base_url`. A tool URL with settings in its host is checked
+/// again once they are filled in (`resolve_url`), so a relative entrypoint is only checked here when it parses.
 pub fn function_url(base_url: &str, entrypoint: Option<&str>) -> Result<String, ToolError> {
-	let base = HttpExecutor::parse_http_url(base_url)?;
 	let Some(entrypoint) = entrypoint else {
 		return Ok(base_url.to_string());
 	};
@@ -47,6 +47,11 @@ pub fn function_url(base_url: &str, entrypoint: Option<&str>) -> Result<String, 
 		return Err(ToolError::InvalidInput("Function entrypoint must stay on the tool's host".to_string()));
 	};
 
+	let base = match HttpExecutor::parse_http_url(base_url) {
+		Ok(base) => base,
+		Err(_) if !is_abs_http => return Ok(candidate),
+		Err(error) => return Err(error),
+	};
 	let resolved = HttpExecutor::parse_http_url(&candidate)?;
 	if !crate::utils::outbound::same_origin(base.as_str(), resolved.as_str())
 		|| resolved.username() != base.username()
@@ -61,8 +66,7 @@ pub fn function_url(base_url: &str, entrypoint: Option<&str>) -> Result<String, 
 pub struct HttpExecutor {
 	name: String,
 	config: HttpConfig,
-	#[cfg(test)]
-	allow_private_override: Option<bool>,
+	allow_private: bool,
 }
 
 impl HttpExecutor {
@@ -78,25 +82,16 @@ impl HttpExecutor {
 		Ok(Self {
 			name,
 			config,
-			#[cfg(test)]
-			allow_private_override: None,
+			allow_private: private_hosts_allowed(),
 		})
 	}
 
-	#[cfg(test)]
+	/// Whether the tool may reach private and loopback addresses and plain `http`, as an admin's system tool may;
+	/// replaces the `OIDC_ALLOW_PRIVATE_HOSTS` default. Link-local and metadata addresses stay refused.
 	#[must_use]
-	pub(crate) fn with_allow_private(mut self, allow_private: bool) -> Self {
-		self.allow_private_override = Some(allow_private);
+	pub fn with_allow_private(mut self, allow_private: bool) -> Self {
+		self.allow_private = allow_private;
 		self
-	}
-
-	#[allow(clippy::unused_self)]
-	fn allow_private(&self) -> bool {
-		#[cfg(test)]
-		if let Some(allow_private) = self.allow_private_override {
-			return allow_private;
-		}
-		private_hosts_allowed()
 	}
 
 	/// Percent-encode everything but unreserved characters, so a value stays one path segment or one query value
@@ -233,7 +228,7 @@ impl ToolExecutor for HttpExecutor {
 	async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<Value, ToolError> {
 		let url = self.resolve_url(&ctx.settings, &input)?;
 		let timeout = ctx.timeout_ms.map_or(DEFAULT_HTTP_TIMEOUT, Duration::from_millis);
-		let (client, parsed_url) = guarded_client_with_options(&url, timeout, self.allow_private()).await.map_err(|error| match error {
+		let (client, parsed_url) = guarded_client_with_options(&url, timeout, self.allow_private).await.map_err(|error| match error {
 			OutboundError::InvalidUrl | OutboundError::Blocked => ToolError::InvalidInput(error.to_string()),
 			OutboundError::Lookup | OutboundError::Client(_) => ToolError::HttpError(error.to_string()),
 		})?;

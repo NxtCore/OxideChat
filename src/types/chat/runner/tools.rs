@@ -115,7 +115,9 @@ pub(super) async fn execute_tool_by_name(state: &JobState, user_id: Uuid, chat_i
 				body_template: source_config.get("body_template").and_then(|v| v.as_str()).map(String::from),
 			};
 
-			let executor = HttpExecutor::new(full_tool_name.to_string(), http_config).map_err(|e| format!("{:?}", e))?;
+			let executor = HttpExecutor::new(full_tool_name.to_string(), http_config)
+				.map_err(|e| format!("{:?}", e))?
+				.with_allow_private(tool.owner_id.is_none() || crate::utils::outbound::private_hosts_allowed());
 			let output = executor.execute(input, &ctx).await.map_err(|e| format!("{:?}", e))?;
 			Ok(crate::types::ToolExecutionResult {
 				tool_id: tool.id,

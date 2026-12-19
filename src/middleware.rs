@@ -103,18 +103,12 @@ impl ProxyTrust {
 		if !self.is_trusted(peer) {
 			return peer;
 		}
-		let mut saw_header = false;
 		for value in headers.get_all("x-forwarded-for").iter().rev() {
 			let Ok(header_str) = value.to_str() else {
 				return peer;
 			};
-			saw_header = true;
 			for token in header_str.rsplit(',') {
-				let trimmed = token.trim();
-				if trimmed.is_empty() {
-					return peer;
-				}
-				let Ok(ip) = trimmed.parse::<IpAddr>() else {
+				let Some(ip) = parse_forwarded_ip(token.trim()) else {
 					return peer;
 				};
 				if !self.is_trusted(ip) {
@@ -122,9 +116,17 @@ impl ProxyTrust {
 				}
 			}
 		}
-		let _ = saw_header;
 		peer
 	}
+}
+
+/// Reads one `X-Forwarded-For` entry, which some proxies send with a port (`1.2.3.4:5678`, `[::1]:80`) or in brackets.
+fn parse_forwarded_ip(entry: &str) -> Option<IpAddr> {
+	entry
+		.parse::<IpAddr>()
+		.ok()
+		.or_else(|| entry.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
+		.or_else(|| entry.strip_prefix('[')?.strip_suffix(']')?.parse().ok())
 }
 
 static PROXY_TRUST: LazyLock<ProxyTrust> = LazyLock::new(|| {

@@ -137,16 +137,16 @@ async fn resolve_and_validate_url(url: &str, allow_private: bool) -> Result<(req
 	Ok((url, host, addresses))
 }
 
-/// Validates an outbound URL against scheme, DNS resolution, and IP allowlist rules.
+/// Validates an address only an installation admin can set, such as a provider's base URL.
 ///
-/// Link-local and metadata addresses are always refused. Private and loopback addresses
-/// and plain `http` are only allowed when `OIDC_ALLOW_PRIVATE_HOSTS=true`.
+/// Private and loopback addresses and plain `http` are allowed, since self-hosted models live there;
+/// link-local and metadata addresses are always refused.
 ///
 /// # Errors
 ///
 /// Returns an error when the URL is not allowed, cannot be resolved, or resolves to a blocked address.
-pub async fn validate_outbound_url(url: &str) -> Result<reqwest::Url, OutboundError> {
-	validate_outbound_url_with_policy(url, private_hosts_allowed()).await
+pub async fn validate_admin_url(url: &str) -> Result<reqwest::Url, OutboundError> {
+	validate_outbound_url_with_policy(url, true).await
 }
 
 pub(crate) async fn validate_outbound_url_with_policy(url: &str, allow_private: bool) -> Result<reqwest::Url, OutboundError> {
@@ -181,25 +181,4 @@ pub(crate) async fn guarded_client_with_options(url: &str, timeout: Duration, al
 		.resolve_to_addrs(&host, &addresses)
 		.build()?;
 	Ok((client, url))
-}
-
-#[cfg(test)]
-mod tests {
-	use super::{OutboundError, validate_outbound_url_with_policy};
-
-	#[tokio::test]
-	async fn validate_outbound_url_enforces_private_and_link_local_policy() {
-		// Default (allow_private = false): rejects loopback, private, link-local, and plain http.
-		assert!(matches!(validate_outbound_url_with_policy("http://127.0.0.1:8080/v1", false).await, Err(OutboundError::InvalidUrl)));
-		assert!(matches!(validate_outbound_url_with_policy("https://127.0.0.1:8080/v1", false).await, Err(OutboundError::Blocked)));
-		assert!(matches!(validate_outbound_url_with_policy("https://10.0.0.5/v1", false).await, Err(OutboundError::Blocked)));
-		assert!(matches!(validate_outbound_url_with_policy("https://169.254.169.254/latest", false).await, Err(OutboundError::Blocked)));
-		assert!(matches!(validate_outbound_url_with_policy("https://[fe80::1]/v1", false).await, Err(OutboundError::Blocked)));
-
-		// allow_private = true: allows loopback and private http/https, but still blocks link-local/metadata.
-		assert!(validate_outbound_url_with_policy("http://127.0.0.1:8080/v1", true).await.is_ok());
-		assert!(validate_outbound_url_with_policy("http://10.0.0.5/v1", true).await.is_ok());
-		assert!(matches!(validate_outbound_url_with_policy("http://169.254.169.254/latest", true).await, Err(OutboundError::Blocked)));
-		assert!(matches!(validate_outbound_url_with_policy("https://[fe80::1]/v1", true).await, Err(OutboundError::Blocked)));
-	}
 }

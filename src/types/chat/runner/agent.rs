@@ -160,7 +160,7 @@ pub(crate) fn prompt_bytes(messages: &[OmniMessage]) -> u64 {
 	messages.iter().flat_map(|message| &message.parts).map(part_bytes).sum::<usize>() as u64
 }
 
-fn offered_tool_names(tools: &[ToolSpec]) -> HashSet<String> {
+pub(crate) fn offered_tool_names(tools: &[ToolSpec]) -> HashSet<String> {
 	tools
 		.iter()
 		.map(|spec| match spec {
@@ -405,8 +405,9 @@ impl AgentRun {
 		self.allowed_tool_names.contains(name)
 	}
 
-	fn refused_unoffered_tool(name: &str) -> ToolOutput {
-		let message = format!("Tool '{name}' is not enabled for this turn");
+	pub(crate) fn refused_unoffered_tool(name: &str) -> ToolOutput {
+		let args = std::collections::HashMap::from([("name".to_string(), name.to_string())]);
+		let message = crate::i18n::I18n::get().translate("chat.errors.tool_not_offered", &Some(args));
 		ToolOutput {
 			output: serde_json::json!({"error": message}),
 			error: Some(message),
@@ -1073,39 +1074,3 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 	}
 }
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	fn tool_spec(name: &str) -> ToolSpec {
-		ToolSpec::JsonSchema {
-			name: name.to_string(),
-			description: None,
-			schema: serde_json::json!({"type": "object"}),
-			strict: None,
-			defer_loading: false,
-		}
-	}
-
-	#[test]
-	fn refused_unoffered_tool_returns_structured_error_output() {
-		let output = AgentRun::refused_unoffered_tool("marker_http_tool");
-		assert_eq!(output.error.as_deref(), Some("Tool 'marker_http_tool' is not enabled for this turn"));
-		assert_eq!(output.output, serde_json::json!({"error": "Tool 'marker_http_tool' is not enabled for this turn"}));
-		assert!(output.tool_id.is_none());
-		assert!(output.function_id.is_none());
-	}
-
-	#[test]
-	fn allowlist_matches_exact_offered_tool_and_multifunction_names() {
-		let empty = offered_tool_names(&[]);
-		assert!(!empty.contains("marker_http_tool"));
-
-		let specs = vec![tool_spec("weather_forecast"), tool_spec(KNOWLEDGE_TOOL)];
-		let allowed = offered_tool_names(&specs);
-		assert!(allowed.contains("weather_forecast"));
-		assert!(allowed.contains(KNOWLEDGE_TOOL));
-		assert!(!allowed.contains("weather"));
-		assert!(!allowed.contains("marker_http_tool"));
-	}
-}

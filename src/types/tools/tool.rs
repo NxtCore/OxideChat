@@ -141,42 +141,34 @@ impl Tool {
 		Ok((tool, functions))
 	}
 
-	/// Whether an update would point a system HTTP tool at another host while keeping stored header or settings secrets.
+	/// Whether an update would point a system HTTP tool at another host while keeping its stored header secrets.
 	///
 	/// # Errors
 	///
-	/// Returns a database error when the tool or its settings cannot be loaded.
+	/// Returns a database error when the tool cannot be loaded.
 	pub async fn update_redirects_secrets(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<bool, sqlx::Error> {
 		let Some(updated) = &request.source_config else {
 			return Ok(false);
 		};
-		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>, Json<Value>)>(
-			"SELECT source_kind, source_config, settings_schema FROM tools WHERE id = $1 AND owner_id IS NULL",
-		)
-		.bind(tool_id)
-		.fetch_optional(pool)
-		.await?;
-		let Some((kind, config, settings_schema)) = existing else {
-			return Ok(false);
-		};
-		if kind != ToolSourceKind::Http {
-			return Ok(false);
-		}
-		if crate::utils::encryption::config_redirects_secrets(&config.0, updated, &["headers"]) {
-			return Ok(true);
-		}
-		let old_url = config.0.get("url").and_then(Value::as_str).unwrap_or_default();
-		let new_url = updated.get("url").and_then(Value::as_str).unwrap_or_default();
-		if old_url == new_url || crate::utils::outbound::same_origin(old_url, new_url) {
-			return Ok(false);
-		}
-		let stored_settings = sqlx::query_scalar::<_, Json<Value>>("SELECT settings FROM user_tool_settings WHERE tool_id = $1")
+		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>)>("SELECT source_kind, source_config FROM tools WHERE id = $1 AND owner_id IS NULL")
 			.bind(tool_id)
-			.fetch_all(pool)
+			.fetch_optional(pool)
 			.await?;
-		Ok(stored_settings
-			.iter()
-			.any(|row| crate::utils::encryption::has_schema_secrets(&row.0, &settings_schema.0)))
+		Ok(existing.is_some_and(|(kind, config)| kind == ToolSourceKind::Http && crate::utils::encryption::config_redirects_secrets(&config.0, updated, &["headers"])))
+	}
+
+	async fn clear_secret_settings(tx: &mut sqlx::PgConnection, tool_id: &Uuid, schemas: &[&Value]) -> Result<(), sqlx::Error> {
+		let rows = sqlx::query_as::<_, (Uuid, Json<Value>)>("SELECT id, settings FROM user_tool_settings WHERE tool_id = $1 FOR UPDATE")
+			.bind(tool_id)
+			.fetch_all(&mut *tx)
+			.await?;
+		for (id, settings) in rows {
+			let stripped = schemas.iter().fold(settings.0.clone(), |value, schema| crate::utils::encryption::strip_schema_secrets(&value, schema));
+			if stripped != settings.0 {
+				sqlx::query("UPDATE user_tool_settings SET settings = $2 WHERE id = $1").bind(id).bind(Json(stripped)).execute(&mut *tx).await?;
+			}
+		}
+		Ok(())
 	}
 
 	/// Update a system tool and its functions atomically.
@@ -187,14 +179,25 @@ impl Tool {
 	#[allow(clippy::too_many_lines)]
 	pub async fn update_system(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<Option<(Self, Vec<ToolFunction>)>, sqlx::Error> {
 		let mut tx = pool.begin().await?;
-		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>)>("SELECT source_kind, source_config FROM tools WHERE id = $1 AND owner_id IS NULL")
-			.bind(tool_id)
-			.fetch_optional(&mut *tx)
-			.await?;
-		let Some((source_kind, existing_source_config)) = existing else {
+		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>, Json<Value>)>(
+			"SELECT source_kind, source_config, settings_schema FROM tools WHERE id = $1 AND owner_id IS NULL FOR UPDATE",
+		)
+		.bind(tool_id)
+		.fetch_optional(&mut *tx)
+		.await?;
+		let Some((source_kind, existing_source_config, existing_settings_schema)) = existing else {
 			tx.rollback().await?;
 			return Ok(None);
 		};
+		let url = |config: &Value| config.get("url").and_then(Value::as_str).unwrap_or_default().to_owned();
+		if source_kind == ToolSourceKind::Http
+			&& let Some(updated) = &request.source_config
+			&& url(updated) != url(&existing_source_config.0)
+			&& !crate::utils::outbound::same_origin(&url(updated), &url(&existing_source_config.0))
+		{
+			let schemas: Vec<&Value> = std::iter::once(&existing_settings_schema.0).chain(request.settings_schema.as_ref()).collect();
+			Self::clear_secret_settings(&mut tx, tool_id, &schemas).await?;
+		}
 		let source_config = request
 			.source_config
 			.as_ref()

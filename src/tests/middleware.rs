@@ -73,4 +73,13 @@ mod tests {
 		assert_eq!(trust.resolve_client_ip(peer, &headers_with_xff("10.0.0.5, 127.0.0.1")), peer);
 		assert_eq!(trust.resolve_client_ip(peer, &HeaderMap::new()), peer);
 	}
+
+	#[test]
+	fn x_forwarded_for_entries_with_ports_or_brackets_are_read() {
+		let trust = ProxyTrust::from_config(true, "10.0.0.0/8");
+		let peer: IpAddr = "127.0.0.1".parse().unwrap();
+		assert_eq!(trust.resolve_client_ip(peer, &headers_with_xff("203.0.113.7:51234")), "203.0.113.7".parse::<IpAddr>().unwrap());
+		assert_eq!(trust.resolve_client_ip(peer, &headers_with_xff("[2001:db8::1]:443, 10.0.0.5")), "2001:db8::1".parse::<IpAddr>().unwrap());
+		assert_eq!(trust.resolve_client_ip(peer, &headers_with_xff("[2001:db8::1]")), "2001:db8::1".parse::<IpAddr>().unwrap());
+	}
 }

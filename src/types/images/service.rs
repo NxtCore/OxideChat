@@ -112,7 +112,7 @@ pub async fn store_from_data_uri(db: &PgPool, data_uri: &str, user_id: Option<Uu
 	store_image(db, &data, &mime_type, user_id, source).await
 }
 
-/// Whether a stored icon image exists (`source = 'icon'`) and its bytes match an allowed image type.
+/// Whether a stored icon image exists (`source` `icon` or `model_icon`) and its bytes match an allowed image type.
 ///
 /// # Errors
 ///
@@ -121,7 +121,7 @@ pub async fn is_safe_stored_image(db: &PgPool, id: Uuid) -> Result<bool, ImageEr
 	Ok(get_icon_image(db, id).await?.is_some_and(|(data, mime_type)| safe_image_mime(&data, &mime_type).is_some()))
 }
 
-/// Retrieve an icon-sourced image (`source = 'icon'`) by ID for public/unauthenticated branding reads.
+/// Retrieve an icon-sourced image (`source` `icon` or `model_icon`) by ID for public/unauthenticated branding reads.
 ///
 /// Returns (data, `mime_type`) or None if not found or not an icon.
 ///
