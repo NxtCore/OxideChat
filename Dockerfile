@@ -92,8 +92,8 @@ RUN printf '%s\n' \
     '  esac' \
     'done' \
     '' \
-    '# Only nginx listens publicly; it overwrites X-Forwarded-For with the real client IP' \
-    'HOST=127.0.0.1 PORT=3001 TRUST_PROXY=true ./oxidechat &' \
+    '# Only nginx listens publicly; it overwrites X-Forwarded-For with the real client IP, so the API trusts only loopback' \
+    'TRUSTED_PROXIES= HOST=127.0.0.1 PORT=3001 TRUST_PROXY=true ./oxidechat &' \
     'API_PID=$!' \
     '' \
     '# Start Nuxt SSR server in background' \

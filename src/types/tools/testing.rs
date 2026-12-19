@@ -90,7 +90,7 @@ impl Tool {
 		};
 
 		Ok(match crate::utils::tools::HttpExecutor::new(self.name.clone(), http_config) {
-			Ok(executor) => executor.execute(req.input.clone(), ctx).await,
+			Ok(executor) => executor.with_allow_private(self.owner_id.is_none() || crate::utils::outbound::private_hosts_allowed()).execute(req.input.clone(), ctx).await,
 			Err(e) => Err(e),
 		})
 	}

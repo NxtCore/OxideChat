@@ -100,6 +100,34 @@ mod tests {
 		);
 	}
 
+	#[tokio::test]
+	async fn trusted_admin_mcp_policy_allows_private_but_rejects_restricted_ips() {
+		for allowed in ["http://127.0.0.1:8080/mcp", "http://10.0.0.4/mcp", "http://[::1]:8080/mcp"] {
+			assert!(
+				validate_and_resolve_remote_mcp_url(allowed, McpUrlPolicy::TrustedAdmin).await.is_ok(),
+				"{allowed} should be allowed for TrustedAdmin"
+			);
+		}
+		for blocked in [
+			"http://169.254.169.254/latest/meta-data/",
+			"http://[fe80::1]/mcp",
+			"http://[::ffff:169.254.169.254]/mcp",
+			"http://[64:ff9b::a9fe:a9fe]/mcp",
+			"http://0.0.0.0:8080/mcp",
+			"http://[::]:8080/mcp",
+			"http://224.0.0.1/mcp",
+			"http://[2001:0::1]/mcp",
+		] {
+			let err = validate_and_resolve_remote_mcp_url(blocked, McpUrlPolicy::TrustedAdmin)
+				.await
+				.expect_err(&format!("{blocked} must be rejected for TrustedAdmin"));
+			assert!(
+				err.to_string().contains("MCP URL resolves to a restricted network address"),
+				"unexpected error for {blocked}: {err}"
+			);
+		}
+	}
+
 	async fn insert_tool(pool: &PgPool, owner_id: Option<&Uuid>, name: &str) -> Uuid {
 		sqlx::query_scalar::<_, Uuid>(
 			r#"

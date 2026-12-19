@@ -250,6 +250,30 @@ pub(crate) fn mask_schema_secrets(value: &Value, schema: &Value) -> Result<Value
 	transform_schema_secrets(value, schema, None, SecretTransform::Mask)
 }
 
+/// `value` without the fields `schema` marks `secret: true`, so a stored secret cannot follow a tool to another host.
+#[must_use]
+pub(crate) fn strip_schema_secrets(value: &Value, schema: &Value) -> Value {
+	let is_secret = |schema: &Value| schema.get("secret").and_then(Value::as_bool) == Some(true);
+	if let (Some(values), Some(properties)) = (value.as_object(), schema.get("properties").and_then(Value::as_object)) {
+		let mut stripped = values.clone();
+		for (key, property_schema) in properties {
+			if is_secret(property_schema) {
+				stripped.remove(key);
+			} else if let Some(property_value) = values.get(key) {
+				stripped.insert(key.clone(), strip_schema_secrets(property_value, property_schema));
+			}
+		}
+		return Value::Object(stripped);
+	}
+	if let (Some(values), Some(item_schema)) = (value.as_array(), schema.get("items")) {
+		if is_secret(item_schema) {
+			return Value::Array(Vec::new());
+		}
+		return Value::Array(values.iter().map(|item| strip_schema_secrets(item, item_schema)).collect());
+	}
+	value.clone()
+}
+
 #[derive(Clone, Copy)]
 enum SecretTransform {
 	Encrypt,

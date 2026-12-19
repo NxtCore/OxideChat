@@ -1,10 +1,13 @@
 use crate::utils::encryption::EncryptionError;
+use crate::utils::outbound::OutboundError;
 use omniference::adapter::AdapterError;
 use omniference::service::{DiscoveryError, ProviderRegistrationError};
 
 /// Why a provider's models, catalog or endpoint options could not be synced or tested; `to_string()` is the message shown to admins and logged.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderSyncError {
+	#[error("Provider URL is not allowed: {0}")]
+	OutboundUrl(#[from] OutboundError),
 	#[error("Failed to decrypt provider credential: {0}")]
 	Credential(EncryptionError),
 	#[error("Failed to decrypt provider headers: {0}")]

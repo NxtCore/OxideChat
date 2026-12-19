@@ -547,3 +547,45 @@ mod title {
 		assert_eq!(clean_title(&"a".repeat(200)).map(|title| title.chars().count()), Some(80));
 	}
 }
+
+#[cfg(test)]
+mod tool_allowlist {
+	use crate::types::chat::runner::agent::{AgentRun, offered_tool_names};
+	use crate::types::rag::KNOWLEDGE_TOOL;
+	use omniference::types::ToolSpec;
+
+	fn tool_spec(name: &str) -> ToolSpec {
+		ToolSpec::JsonSchema {
+			name: name.to_string(),
+			description: None,
+			schema: serde_json::json!({"type": "object"}),
+			strict: None,
+			defer_loading: false,
+		}
+	}
+
+	#[sqlx::test]
+	async fn refused_unoffered_tool_returns_structured_error_output(pool: sqlx::PgPool) {
+		crate::config::Config::init(&pool).await.unwrap();
+		crate::i18n::I18n::init(&pool).await;
+		let output = AgentRun::refused_unoffered_tool("marker_http_tool");
+		let message = output.error.clone().unwrap();
+		assert!(message.contains("marker_http_tool"), "{message}");
+		assert_eq!(output.output, serde_json::json!({"error": message}));
+		assert!(output.tool_id.is_none());
+		assert!(output.function_id.is_none());
+	}
+
+	#[test]
+	fn allowlist_matches_exact_offered_tool_and_multifunction_names() {
+		let empty = offered_tool_names(&[]);
+		assert!(!empty.contains("marker_http_tool"));
+
+		let specs = vec![tool_spec("weather_forecast"), tool_spec(KNOWLEDGE_TOOL)];
+		let allowed = offered_tool_names(&specs);
+		assert!(allowed.contains("weather_forecast"));
+		assert!(allowed.contains(KNOWLEDGE_TOOL));
+		assert!(!allowed.contains("weather"));
+		assert!(!allowed.contains("marker_http_tool"));
+	}
+}

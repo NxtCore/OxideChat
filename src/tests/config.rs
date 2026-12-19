@@ -50,7 +50,7 @@ mod tests {
 	}
 
 	mod branding_icon {
-		use crate::types::{is_safe_stored_image, store_image};
+		use crate::types::{get_icon_image, is_safe_stored_image, store_image};
 		use sqlx::PgPool;
 		use uuid::Uuid;
 
@@ -58,10 +58,19 @@ mod tests {
 
 		#[sqlx::test]
 		async fn only_stored_images_of_an_allowed_type_qualify(pool: PgPool) -> Result<(), crate::types::ImageError> {
-			let png = store_image(&pool, PNG, "image/png", None, Some("upload")).await?;
-			assert!(is_safe_stored_image(&pool, png.id).await?);
+			let icon = store_image(&pool, PNG, "image/png", None, Some("icon")).await?;
+			assert!(is_safe_stored_image(&pool, icon.id).await?);
+			assert!(get_icon_image(&pool, icon.id).await?.is_some());
 
-			let svg = store_image(&pool, b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>", "image/png", None, Some("upload")).await?;
+			let upload = store_image(&pool, PNG, "image/png", None, Some("upload")).await?;
+			assert!(!is_safe_stored_image(&pool, upload.id).await?);
+			assert!(get_icon_image(&pool, upload.id).await?.is_none());
+
+			let unsourced = store_image(&pool, PNG, "image/png", None, None).await?;
+			assert!(!is_safe_stored_image(&pool, unsourced.id).await?);
+			assert!(get_icon_image(&pool, unsourced.id).await?.is_none());
+
+			let svg = store_image(&pool, b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>", "image/png", None, Some("icon")).await?;
 			assert!(!is_safe_stored_image(&pool, svg.id).await?);
 
 			assert!(!is_safe_stored_image(&pool, Uuid::new_v4()).await?);

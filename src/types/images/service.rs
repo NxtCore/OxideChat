@@ -112,21 +112,29 @@ pub async fn store_from_data_uri(db: &PgPool, data_uri: &str, user_id: Option<Uu
 	store_image(db, &data, &mime_type, user_id, source).await
 }
 
-/// Whether a stored image exists and its bytes match an allowed image type.
+/// Whether a stored icon image exists (`source` `icon` or `model_icon`) and its bytes match an allowed image type.
 ///
 /// # Errors
 ///
 /// Returns an error if the image cannot be read.
 pub async fn is_safe_stored_image(db: &PgPool, id: Uuid) -> Result<bool, ImageError> {
-	Ok(get_image(db, id).await?.is_some_and(|(data, mime_type)| safe_image_mime(&data, &mime_type).is_some()))
+	Ok(get_icon_image(db, id).await?.is_some_and(|(data, mime_type)| safe_image_mime(&data, &mime_type).is_some()))
 }
 
-/// Retrieve an image by ID without checking who owns it.
+/// Retrieve an icon-sourced image (`source` `icon` or `model_icon`) by ID for public/unauthenticated branding reads.
 ///
-/// Only for images that are not tied to a user's session, such as the instance icon; everything
-/// a user asks for goes through [`get_image_for_user`].
+/// Returns (data, `mime_type`) or None if not found or not an icon.
 ///
-/// Returns (data, `mime_type`) or None if not found.
+/// # Errors
+///
+/// Returns an error if the image cannot be read.
+pub async fn get_icon_image(db: &PgPool, id: Uuid) -> Result<Option<(Vec<u8>, String)>, ImageError> {
+	let row = ImageContent::find_icon(db, id).await.map_err(ImageError::Fetch)?;
+	read_content(row).await
+}
+
+/// Retrieve an image by ID without checking who owns it (tests only).
+#[cfg(test)]
 pub async fn get_image(db: &PgPool, id: Uuid) -> Result<Option<(Vec<u8>, String)>, ImageError> {
 	let row = ImageContent::find(db, id).await.map_err(ImageError::Fetch)?;
 	read_content(row).await

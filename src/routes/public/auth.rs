@@ -115,7 +115,7 @@ pub async fn login(
 	cookies: Cookies,
 	Json(payload): Json<LoginRequest>,
 ) -> Result<Response, AppError> {
-	let ip = crate::middleware::forwarded_ip(&headers).and_then(|value| value.parse().ok()).unwrap_or_else(|| addr.ip());
+	let ip = crate::middleware::client_ip_for_peer(addr.ip(), &headers);
 	if !state.login_limiter.allow(ip, &payload.email).await {
 		AuditLog::log(&state.db, LogEvent::UserLoginFailed, None, None, None);
 		return Err(ErrorCode::RateLimited.into());

@@ -8,7 +8,7 @@ mod executor;
 pub mod http;
 pub mod mcp;
 pub mod mcp_oauth;
-mod wasm;
+pub(crate) mod wasm;
 
 pub use builtin::get_builtin_executor;
 pub use executor::{ToolContext, ToolError, ToolExecutor};

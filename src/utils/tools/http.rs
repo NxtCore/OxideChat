@@ -1,13 +1,13 @@
 //! HTTP tool executor for REST API-based tools.
 
 use async_trait::async_trait;
-use reqwest::{Client, RequestBuilder};
+use reqwest::RequestBuilder;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::time::Duration;
 
 use super::executor::{ToolContext, ToolError, ToolExecutor};
+use crate::utils::outbound::{OutboundError, guarded_client_with_options, private_hosts_allowed};
 
 /// Largest response body an HTTP tool may return.
 pub const MAX_TOOL_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
@@ -24,22 +24,47 @@ pub struct HttpConfig {
 /// The URL a function of an HTTP tool calls: the tool URL, with a relative entrypoint appended.
 ///
 /// # Errors
-/// Returns `ToolError::InvalidInput` for an absolute entrypoint on another host than the tool URL,
-/// because the tool's headers are sent with the request.
+/// Returns `ToolError::InvalidInput` if the entrypoint cannot be parsed or if the resolved URL changes
+/// scheme, host, port, or userinfo relative to `base_url`. A tool URL with settings in its host is checked
+/// again once they are filled in (`resolve_url`), so a relative entrypoint is only checked here when it parses.
 pub fn function_url(base_url: &str, entrypoint: Option<&str>) -> Result<String, ToolError> {
-	match entrypoint {
-		None => Ok(base_url.to_string()),
-		Some(entrypoint) if !entrypoint.starts_with("http") => Ok(format!("{}{}", base_url.trim_end_matches('/'), entrypoint)),
-		Some(entrypoint) if crate::utils::outbound::same_origin(base_url, entrypoint) => Ok(entrypoint.to_string()),
-		Some(_) => Err(ToolError::InvalidInput("Function entrypoint must stay on the tool's host".to_string())),
+	let Some(entrypoint) = entrypoint else {
+		return Ok(base_url.to_string());
+	};
+
+	let is_abs_http = entrypoint.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+		|| entrypoint.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+
+	let candidate = if is_abs_http {
+		entrypoint.to_string()
+	} else if entrypoint.starts_with('/') && !entrypoint.starts_with("//") {
+		format!("{}{}", base_url.trim_end_matches('/'), entrypoint)
+	} else if entrypoint.starts_with('?') {
+		format!("{base_url}{entrypoint}")
+	} else {
+		return Err(ToolError::InvalidInput("Function entrypoint must stay on the tool's host".to_string()));
+	};
+
+	let base = match HttpExecutor::parse_http_url(base_url) {
+		Ok(base) => base,
+		Err(_) if !is_abs_http => return Ok(candidate),
+		Err(error) => return Err(error),
+	};
+	let resolved = HttpExecutor::parse_http_url(&candidate)?;
+	if !crate::utils::outbound::same_origin(base.as_str(), resolved.as_str())
+		|| resolved.username() != base.username()
+		|| resolved.password() != base.password()
+	{
+		return Err(ToolError::InvalidInput("Function entrypoint must stay on the tool's host".to_string()));
 	}
+	Ok(candidate)
 }
 
 /// Executor for HTTP-based tools
 pub struct HttpExecutor {
 	name: String,
 	config: HttpConfig,
-	client: Client,
+	allow_private: bool,
 }
 
 impl HttpExecutor {
@@ -50,15 +75,21 @@ impl HttpExecutor {
 	/// * `config` - HTTP configuration
 	///
 	/// # Errors
-	/// Returns `ToolError::HttpError` if the client cannot be created
+	/// Returns `ToolError::HttpError` if the executor cannot be initialized
 	pub fn new(name: String, config: HttpConfig) -> Result<Self, ToolError> {
-		let client = Client::builder()
-			.timeout(Duration::from_secs(30))
-			.redirect(reqwest::redirect::Policy::none())
-			.build()
-			.map_err(|e| ToolError::HttpError(format!("Failed to create HTTP client: {e}")))?;
+		Ok(Self {
+			name,
+			config,
+			allow_private: private_hosts_allowed(),
+		})
+	}
 
-		Ok(Self { name, config, client })
+	/// Whether the tool may reach private and loopback addresses and plain `http`, as an admin's system tool may;
+	/// replaces the `OIDC_ALLOW_PRIVATE_HOSTS` default. Link-local and metadata addresses stay refused.
+	#[must_use]
+	pub fn with_allow_private(mut self, allow_private: bool) -> Self {
+		self.allow_private = allow_private;
+		self
 	}
 
 	/// Percent-encode everything but unreserved characters, so a value stays one path segment or one query value
@@ -194,13 +225,18 @@ impl HttpExecutor {
 impl ToolExecutor for HttpExecutor {
 	async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<Value, ToolError> {
 		let url = self.resolve_url(&ctx.settings, &input)?;
+		let timeout = ctx.effective_timeout();
+		let (client, parsed_url) = guarded_client_with_options(&url, timeout, self.allow_private).await.map_err(|error| match error {
+			OutboundError::InvalidUrl | OutboundError::Blocked => ToolError::InvalidInput(error.to_string()),
+			OutboundError::Lookup | OutboundError::Client(_) => ToolError::HttpError(error.to_string()),
+		})?;
 
 		let request = match self.config.method.to_uppercase().as_str() {
-			"GET" => self.client.get(&url),
-			"POST" => self.client.post(&url),
-			"PUT" => self.client.put(&url),
-			"DELETE" => self.client.delete(&url),
-			"PATCH" => self.client.patch(&url),
+			"GET" => client.get(parsed_url),
+			"POST" => client.post(parsed_url),
+			"PUT" => client.put(parsed_url),
+			"DELETE" => client.delete(parsed_url),
+			"PATCH" => client.patch(parsed_url),
 			method => return Err(ToolError::InvalidInput(format!("Unsupported HTTP method: {method}"))),
 		};
 
@@ -214,12 +250,10 @@ impl ToolExecutor for HttpExecutor {
 			request
 		};
 
-		let request = match ctx.timeout_ms {
-			Some(timeout_ms) => request.timeout(Duration::from_millis(timeout_ms)),
-			None => request,
-		};
-
-		let response = request.send().await.map_err(|e| ToolError::HttpError(format!("HTTP request failed: {}", e.without_url())))?;
+		let response = request
+			.send()
+			.await
+			.map_err(|e| ToolError::HttpError(format!("HTTP request failed: {}", e.without_url())))?;
 
 		let status = response.status();
 		let body = crate::utils::outbound::read_limited(response, MAX_TOOL_RESPONSE_BYTES)

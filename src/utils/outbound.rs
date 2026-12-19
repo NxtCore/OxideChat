@@ -119,14 +119,8 @@ pub fn is_allowed_ip(ip: IpAddr, allow_private: bool) -> bool {
 	}
 }
 
-/// Builds a client that can only reach the checked addresses of `url`.
-///
-/// # Errors
-///
-/// Returns an error when the URL is not allowed, cannot be resolved or resolves to a blocked address.
-pub async fn guarded_client(url: &str) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+async fn resolve_and_validate_url(url: &str, allow_private: bool) -> Result<(reqwest::Url, String, Vec<SocketAddr>), OutboundError> {
 	let url = reqwest::Url::parse(url).map_err(|_| OutboundError::InvalidUrl)?;
-	let allow_private = private_hosts_allowed();
 	if url.scheme() != "https" && !(allow_private && url.scheme() == "http") {
 		return Err(OutboundError::InvalidUrl);
 	}
@@ -140,9 +134,49 @@ pub async fn guarded_client(url: &str) -> Result<(reqwest::Client, reqwest::Url)
 	if addresses.is_empty() || addresses.iter().any(|address| !is_allowed_ip(address.ip(), allow_private)) {
 		return Err(OutboundError::Blocked);
 	}
+	Ok((url, host, addresses))
+}
+
+/// Validates an address only an installation admin can set, such as a provider's base URL.
+///
+/// Private and loopback addresses and plain `http` are allowed, since self-hosted models live there;
+/// link-local and metadata addresses are always refused.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, cannot be resolved, or resolves to a blocked address.
+pub async fn validate_admin_url(url: &str) -> Result<reqwest::Url, OutboundError> {
+	validate_outbound_url_with_policy(url, true).await
+}
+
+pub(crate) async fn validate_outbound_url_with_policy(url: &str, allow_private: bool) -> Result<reqwest::Url, OutboundError> {
+	let (url, _, _) = resolve_and_validate_url(url, allow_private).await?;
+	Ok(url)
+}
+
+/// Builds a client that can only reach the checked addresses of `url`.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, cannot be resolved or resolves to a blocked address.
+pub async fn guarded_client(url: &str) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+	guarded_client_with_timeout(url, REQUEST_TIMEOUT).await
+}
+
+/// Builds a client with a custom request timeout that can only reach the checked addresses of `url`.
+///
+/// # Errors
+///
+/// Returns an error when the URL is not allowed, cannot be resolved or resolves to a blocked address.
+pub async fn guarded_client_with_timeout(url: &str, timeout: Duration) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+	guarded_client_with_options(url, timeout, private_hosts_allowed()).await
+}
+
+pub(crate) async fn guarded_client_with_options(url: &str, timeout: Duration, allow_private: bool) -> Result<(reqwest::Client, reqwest::Url), OutboundError> {
+	let (url, host, addresses) = resolve_and_validate_url(url, allow_private).await?;
 	let client = reqwest::Client::builder()
 		.redirect(reqwest::redirect::Policy::none())
-		.timeout(REQUEST_TIMEOUT)
+		.timeout(timeout)
 		.user_agent("OxideChat")
 		.resolve_to_addrs(&host, &addresses)
 		.build()?;

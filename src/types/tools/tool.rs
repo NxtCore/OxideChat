@@ -14,7 +14,30 @@ fn protect_tool_source_config(kind: &ToolSourceKind, config: &Value, existing: O
 	Ok(protected)
 }
 
+fn validate_http_entrypoints<'a>(base_url: Option<&str>, entrypoints: impl IntoIterator<Item = Option<&'a str>>) -> Result<(), crate::types::AppError> {
+	let Some(base_url) = base_url else {
+		return Ok(());
+	};
+	for entrypoint in entrypoints {
+		crate::utils::tools::http::function_url(base_url, entrypoint).map_err(|_| crate::utils::response::ErrorCode::ValidationFailed)?;
+	}
+	Ok(())
+}
+
 impl Tool {
+	/// Validates HTTP function entrypoints on a create request against the tool's `source_config.url`.
+	///
+	/// # Errors
+	///
+	/// Returns `ValidationFailed` when any entrypoint leaves the base URL's origin or is malformed.
+	pub fn validate_create_entrypoints(request: &CreateToolRequest) -> Result<(), crate::types::AppError> {
+		if request.source_kind == ToolSourceKind::Http {
+			let base_url = request.source_config.get("url").and_then(Value::as_str);
+			validate_http_entrypoints(base_url, request.functions.iter().map(|f| f.entrypoint.as_deref()))?;
+		}
+		Ok(())
+	}
+
 	/// Create a system tool and its functions atomically.
 	///
 	/// # Errors
@@ -102,6 +125,7 @@ impl Tool {
 	/// # Errors
 	///
 	/// Returns a database error when the tool cannot be loaded.
+	#[cfg(test)]
 	pub async fn update_redirects_secrets(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<bool, sqlx::Error> {
 		let Some(updated) = &request.source_config else {
 			return Ok(false);
@@ -113,62 +137,21 @@ impl Tool {
 		Ok(existing.is_some_and(|(kind, config)| kind == ToolSourceKind::Http && crate::utils::encryption::config_redirects_secrets(&config.0, updated, &["headers"])))
 	}
 
-	/// Update a system tool and its functions atomically.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the transaction or a database operation fails.
-	#[allow(clippy::too_many_lines)]
-	pub async fn update_system(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<Option<(Self, Vec<ToolFunction>)>, sqlx::Error> {
-		let mut tx = pool.begin().await?;
-		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>)>("SELECT source_kind, source_config FROM tools WHERE id = $1 AND owner_id IS NULL")
+	async fn clear_secret_settings(tx: &mut sqlx::PgConnection, tool_id: &Uuid, schemas: &[&Value]) -> Result<(), sqlx::Error> {
+		let rows = sqlx::query_as::<_, (Uuid, Json<Value>)>("SELECT id, settings FROM user_tool_settings WHERE tool_id = $1 FOR UPDATE")
 			.bind(tool_id)
-			.fetch_optional(&mut *tx)
+			.fetch_all(&mut *tx)
 			.await?;
-		let Some((source_kind, existing_source_config)) = existing else {
-			tx.rollback().await?;
-			return Ok(None);
-		};
-		let source_config = request
-			.source_config
-			.as_ref()
-			.map(|config| protect_tool_source_config(&source_kind, config, Some(&existing_source_config.0)))
-			.transpose()
-			.map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-		let tool = sqlx::query_as::<_, Tool>(
-			r#"
-			UPDATE tools SET
-				name = COALESCE($2, name),
-				display_name = COALESCE($3, display_name),
-				description = COALESCE($4, description),
-				icon = COALESCE($5, icon),
-				source_config = COALESCE($6, source_config),
-				input_schema = COALESCE($7, input_schema),
-				settings_schema = COALESCE($8, settings_schema),
-				is_enabled = COALESCE($9, is_enabled),
-				system_prompt = COALESCE($10, system_prompt),
-				updated_at = NOW()
-			WHERE id = $1 AND owner_id IS NULL
-			RETURNING *
-			"#,
-		)
-		.bind(tool_id)
-		.bind(&request.name)
-		.bind(&request.display_name)
-		.bind(&request.description)
-		.bind(&request.icon)
-		.bind(&source_config)
-		.bind(&request.input_schema)
-		.bind(&request.settings_schema)
-		.bind(request.is_enabled)
-		.bind(&request.system_prompt)
-		.fetch_optional(&mut *tx)
-		.await?;
-		let Some(tool) = tool else {
-			tx.rollback().await?;
-			return Ok(None);
-		};
+		for (id, settings) in rows {
+			let stripped = schemas.iter().fold(settings.0.clone(), |value, schema| crate::utils::encryption::strip_schema_secrets(&value, schema));
+			if stripped != settings.0 {
+				sqlx::query("UPDATE user_tool_settings SET settings = $2 WHERE id = $1").bind(id).bind(Json(stripped)).execute(&mut *tx).await?;
+			}
+		}
+		Ok(())
+	}
 
+	async fn sync_system_functions(tx: &mut sqlx::PgConnection, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<Vec<ToolFunction>, sqlx::Error> {
 		if let Some(delete_ids) = request.delete_function_ids.as_deref().filter(|ids| !ids.is_empty()) {
 			sqlx::query("DELETE FROM tool_functions WHERE id = ANY($1) AND tool_id = $2")
 				.bind(delete_ids)
@@ -219,10 +202,87 @@ impl Tool {
 			}
 		}
 
-		let functions = sqlx::query_as::<_, ToolFunction>("SELECT * FROM tool_functions WHERE tool_id = $1 ORDER BY sort_order, created_at")
+		sqlx::query_as::<_, ToolFunction>("SELECT * FROM tool_functions WHERE tool_id = $1 ORDER BY sort_order, created_at")
 			.bind(tool_id)
 			.fetch_all(&mut *tx)
-			.await?;
+			.await
+	}
+
+	/// Update a system tool and its functions atomically.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the transaction or a database operation fails.
+	pub async fn update_system(pool: &sqlx::PgPool, tool_id: &Uuid, request: &UpdateToolRequest) -> Result<Option<(Self, Vec<ToolFunction>)>, crate::types::AppError> {
+		let mut tx = pool.begin().await?;
+		let existing = sqlx::query_as::<_, (ToolSourceKind, Json<Value>, Json<Value>)>(
+			"SELECT source_kind, source_config, settings_schema FROM tools WHERE id = $1 AND owner_id IS NULL FOR UPDATE",
+		)
+		.bind(tool_id)
+		.fetch_optional(&mut *tx)
+		.await?;
+		let Some((source_kind, existing_source_config, existing_settings_schema)) = existing else {
+			tx.rollback().await?;
+			return Ok(None);
+		};
+		if source_kind == ToolSourceKind::Http
+			&& let Some(updated) = &request.source_config
+		{
+			if crate::utils::encryption::config_redirects_secrets(&existing_source_config.0, updated, &["headers"]) {
+				return Err(crate::utils::response::ErrorCode::SecretRequiredForNewHost.into());
+			}
+			let old_url = existing_source_config.0.get("url").and_then(Value::as_str).unwrap_or_default();
+			let new_url = updated.get("url").and_then(Value::as_str).unwrap_or_default();
+			if old_url != new_url && !crate::utils::outbound::same_origin(old_url, new_url) {
+				let schemas: Vec<&Value> = std::iter::once(&existing_settings_schema.0).chain(request.settings_schema.as_ref()).collect();
+				Self::clear_secret_settings(&mut tx, tool_id, &schemas).await?;
+			}
+		}
+		let source_config = request
+			.source_config
+			.as_ref()
+			.map(|config| protect_tool_source_config(&source_kind, config, Some(&existing_source_config.0)))
+			.transpose()
+			.map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+		let tool = sqlx::query_as::<_, Tool>(
+			r#"
+			UPDATE tools SET
+				name = COALESCE($2, name),
+				display_name = COALESCE($3, display_name),
+				description = COALESCE($4, description),
+				icon = COALESCE($5, icon),
+				source_config = COALESCE($6, source_config),
+				input_schema = COALESCE($7, input_schema),
+				settings_schema = COALESCE($8, settings_schema),
+				is_enabled = COALESCE($9, is_enabled),
+				system_prompt = COALESCE($10, system_prompt),
+				updated_at = NOW()
+			WHERE id = $1 AND owner_id IS NULL
+			RETURNING *
+			"#,
+		)
+		.bind(tool_id)
+		.bind(&request.name)
+		.bind(&request.display_name)
+		.bind(&request.description)
+		.bind(&request.icon)
+		.bind(&source_config)
+		.bind(&request.input_schema)
+		.bind(&request.settings_schema)
+		.bind(request.is_enabled)
+		.bind(&request.system_prompt)
+		.fetch_optional(&mut *tx)
+		.await?;
+		let Some(tool) = tool else {
+			tx.rollback().await?;
+			return Ok(None);
+		};
+
+		let functions = Self::sync_system_functions(&mut tx, tool_id, request).await?;
+		if tool.source_kind == ToolSourceKind::Http && (request.source_config.is_some() || request.functions.is_some()) {
+			let base_url = tool.source_config.get("url").and_then(Value::as_str).ok_or(crate::utils::response::ErrorCode::ValidationFailed)?;
+			validate_http_entrypoints(Some(base_url), functions.iter().map(|f| f.entrypoint.as_deref()))?;
+		}
 		tx.commit().await?;
 		Ok(Some((tool, functions)))
 	}
@@ -234,7 +294,7 @@ impl Tool {
 	/// Returns an error when the tool does not exist, image model settings are invalid, or a database operation fails.
 	pub async fn set_system_settings(pool: &sqlx::PgPool, tool_id: &Uuid, settings: &serde_json::Value) -> Result<(), super::ToolSettingsError> {
 		let mut tx = pool.begin().await?;
-		let tool = sqlx::query_as::<_, Tool>("SELECT * FROM tools WHERE id = $1 AND owner_id IS NULL")
+		let tool = sqlx::query_as::<_, Tool>("SELECT * FROM tools WHERE id = $1 AND owner_id IS NULL FOR UPDATE")
 			.bind(tool_id)
 			.fetch_optional(&mut *tx)
 			.await?
