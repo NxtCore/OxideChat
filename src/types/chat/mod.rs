@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 pub mod runner;
 mod attachments;
+mod interactive_ui;
 mod patch;
 mod repository;
 mod requests;
@@ -13,6 +14,7 @@ mod rows;
 mod subagents;
 
 pub use attachments::*;
+pub use interactive_ui::*;
 pub use requests::*;
 pub use responses::*;
 pub use subagents::*;
@@ -166,6 +168,7 @@ pub struct Message {
 	pub fork_index: i32,
 	pub arena_round_id: Option<Uuid>,
 	pub guard_blocked: bool,
+	pub ui_state: sqlx::types::Json<serde_json::Value>,
 }
 
 pub struct StreamingUserMessageCreate<'a> {

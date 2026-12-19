@@ -65,6 +65,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/chats/{chat_id}/messages/{message_id}/siblings", get(messages::get_siblings))
 		.route("/api/v1/chats/{chat_id}/messages/{message_id}/fork", delete(messages::delete_fork))
 		.route("/api/v1/chats/{chat_id}/messages/{message_id}/branch", post(messages::branch_from_message))
+		.route("/api/v1/chats/{chat_id}/messages/{message_id}/ui-state", put(messages::update_message_ui_state))
 		// Models
 		.route("/api/v1/models", get(models::list_models))
 		.route("/api/v1/models/{id}/favorite", post(models::set_model_favorite))

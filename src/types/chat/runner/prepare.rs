@@ -128,12 +128,18 @@ pub(super) async fn prompt_bytes(
 	let history = Message::active_prompt_bytes(db, chat_id).await.map_err(internal("Failed to check budget status"))?;
 	let attached = attachment_bytes(db, user_id, req).await?;
 	let system_bytes = system_config.and_then(|config| config.system_prompt.as_deref()).map_or(0, str::len);
+	let interactive_bytes = if crate::config::Config::get().interactive_ui().applies_to(&model.provider_id, &model.id) {
+		crate::types::INTERACTIVE_UI_PROMPT.len()
+	} else {
+		0
+	};
 	let preset_bytes = preset.and_then(|preset| preset.system_prompt.as_deref()).map_or(0, str::len);
 	let bytes = history
 		.total
 		.saturating_add(attached)
 		.saturating_add(request_bytes(req))
 		.saturating_add(system_bytes as u64)
+		.saturating_add(interactive_bytes as u64)
 		.saturating_add(preset_bytes as u64);
 	fit_context(model, system_config, bytes, history.attached.saturating_add(attached))
 }
@@ -478,6 +484,7 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 	let user_message = store_user_message(db, &chat_id, Some(&model.id), req, &request_settings).await?;
 	let (assistant_parent_id, assistant_fork_index, messages) = select_fork(db, &chat_id, req, user_message.as_ref()).await?;
 
+	let interactive_ui = !chat.is_subagent() && crate::config::Config::get().interactive_ui().applies_to(&model.provider_id, &model.id);
 	let inputs = RequestInputs {
 		user,
 		chat_id: &chat_id,
@@ -489,6 +496,7 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		enabled_tools: &request_settings.enabled_tools,
 		provider_slugs: &provider_slugs,
 		config_tools: true,
+		interactive_ui,
 	};
 	let mut ir = build_request(db, &inputs, messages).await?;
 	let mut knowledge = knowledge_bases(state, &user.id, &chat_id, req, preset.as_ref()).await?;

@@ -1,0 +1,82 @@
+import {test, expect} from './support/fixtures';
+import {LLM} from './support/constants';
+
+test.describe('interactive UI answers', () => {
+	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, t}) => {
+		test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+
+		const list = await api.get('/api/v1/admin/models?type=chat&size=100');
+		const model = (list.items ?? []).find((m: any) => m.model_id.endsWith('mock-chat') || m.display_name === 'mock-chat');
+		expect(model, 'mock-chat model should exist').toBeTruthy();
+
+		try {
+			// Enable interactive UI centrally via Settings → Configuration → Chat (picker by provider/model)
+			await page.goto('/settings/admin-config?tab=chat');
+			const picker = page.getByTestId('config-interactive-ui-targets');
+			await expect(picker).toBeVisible();
+			await picker.getByTestId('config-interactive-ui-targets-add').click();
+			await page.getByTestId('config-interactive-ui-targets-filter-provider').click();
+			await page.getByTestId(`config-interactive-ui-targets-option-provider:${model.provider.id}`).click();
+			await page.keyboard.press('Escape');
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page.getByText(t('settings.admin_config.save_success')).first()).toBeVisible();
+
+			await page.goto('/');
+			await page.getByTestId('model-selector').click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(model.display_name);
+			await page.getByTestId('picker-model').filter({hasText: model.model_id}).first().click();
+
+			const composer = page.locator('textarea').first();
+			await composer.fill('INTERACTIVE_DEMO');
+			await composer.press('Enter');
+
+			const uiRoot = page.getByTestId('interactive-ui').first();
+			await expect(uiRoot).toBeVisible({timeout: 15_000});
+			await expect(uiRoot.getByTestId('interactive-card')).toBeVisible();
+			await expect(uiRoot.getByTestId('interactive-chart')).toBeVisible();
+			await expect(uiRoot.getByTestId('interactive-table')).toBeVisible();
+			await expect(page.getByTestId('composer-stop')).toBeHidden({timeout: 15_000});
+
+			// Unknown components never render and scripts never run
+			await expect(page.getByText('SHOULD_NOT_RENDER')).toHaveCount(0);
+			const pwned = await page.evaluate(() => Boolean((window as any).__pwned));
+			expect(pwned).toBe(false);
+
+			// Local state interactions update computed metrics with no new model message
+			const metrics = uiRoot.getByTestId('interactive-metric-value');
+			await expect(metrics.nth(0)).toHaveText('100');
+			await expect(metrics.nth(1)).toHaveText('1');
+
+			const assistantMessages = page.locator('[data-testid="message"][data-role="assistant"]');
+			await expect(assistantMessages).toHaveCount(1);
+
+			await uiRoot.getByTestId('interactive-checkbox-includeTax').click();
+			await expect(metrics.nth(0)).toHaveText('120');
+
+			const addStepBtn = uiRoot.getByTestId('interactive-button').filter({hasText: 'Add step'});
+			await addStepBtn.click();
+			const stateSaved = page.waitForResponse(res => res.url().includes('/ui-state') && res.request().method() === 'PUT' && res.status() === 200);
+			await addStepBtn.click();
+			await expect(metrics.nth(1)).toHaveText('3');
+			await expect(assistantMessages).toHaveCount(1);
+
+			// Reload keeps the saved component state
+			await stateSaved;
+			await page.reload();
+			const reloadedUi = page.getByTestId('interactive-ui').first();
+			await expect(reloadedUi).toBeVisible({timeout: 15_000});
+			await expect(reloadedUi.getByTestId('interactive-metric-value').nth(0)).toHaveText('120');
+			await expect(reloadedUi.getByTestId('interactive-metric-value').nth(1)).toHaveText('3');
+
+			// Action sends the user's choice back to the model
+			await reloadedUi.getByTestId('interactive-button-apply_plan').click();
+			await expect(assistantMessages).toHaveCount(2, {timeout: 15_000});
+			await expect(assistantMessages.nth(1)).toContainText('Mock reply: Apply plan');
+			await expect(assistantMessages.nth(1)).toContainText('includeTax');
+			await expect(assistantMessages.nth(1)).toContainText('3');
+		} finally {
+			await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: false}});
+			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: []});
+		}
+	});
+});

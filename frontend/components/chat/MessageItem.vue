@@ -28,6 +28,32 @@
 						@update:open="toggleReasoning(idx)"
 						@code-click="handleCodeBlockClick"
 					/>
+					<template v-else-if="part.type === 'text' && part.segments">
+						<template v-for="seg in part.segments" :key="seg.key">
+							<div
+								v-if="seg.type === 'markdown' && seg.blocks"
+								class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+								@click="handleCodeBlockClick"
+							>
+								<div v-for="block in seg.blocks" :key="block.key" v-html="block.html" />
+							</div>
+							<div
+								v-else-if="seg.type === 'markdown'"
+								class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+								v-html="seg.html"
+								@click="handleCodeBlockClick"
+							/>
+							<InteractiveUiRenderer
+								v-else
+								:nodes="seg.nodes"
+								:state="interactiveUi.state"
+								:initial-state="interactiveUi.initialState.value"
+								:disabled="blind || chatStore.isStreaming"
+								@update-state="interactiveUi.applyPatch"
+								@action="interactiveUi.sendAction"
+							/>
+						</template>
+					</template>
 					<div
 						v-else-if="part.type === 'text' && part.blocks"
 						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
@@ -239,6 +265,35 @@
 
 			<!-- Assistant message content -->
 			<div
+				v-else-if="!isUser && !hasInterleavedParts && hasInteractiveContent && (isStreaming ? framedContent : message.content)"
+				class="flex w-full max-w-3xl flex-col gap-2"
+			>
+				<template v-for="seg in renderedInteractiveSegments" :key="seg.key">
+					<div
+						v-if="seg.type === 'markdown' && seg.blocks"
+						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+						@click="handleCodeBlockClick"
+					>
+						<div v-for="block in seg.blocks" :key="block.key" v-html="block.html" />
+					</div>
+					<div
+						v-else-if="seg.type === 'markdown'"
+						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+						v-html="seg.html"
+						@click="handleCodeBlockClick"
+					/>
+					<InteractiveUiRenderer
+						v-else
+						:nodes="seg.nodes"
+						:state="interactiveUi.state"
+						:initial-state="interactiveUi.initialState.value"
+						:disabled="blind || chatStore.isStreaming"
+						@update-state="interactiveUi.applyPatch"
+						@action="interactiveUi.sendAction"
+					/>
+				</template>
+			</div>
+			<div
 				v-else-if="!isUser && !hasInterleavedParts && isStreaming && message.content"
 				class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
 				@click="handleCodeBlockClick"
@@ -292,6 +347,8 @@ import ImagePreview from '~/components/ImagePreview.vue';
 import ToolExecutionDisplay from './ToolExecutionDisplay.vue';
 import SubagentCard from './SubagentCard.vue';
 import ReasoningBlock from './ReasoningBlock.vue';
+import InteractiveUiRenderer from './interactive/InteractiveUiRenderer.vue';
+import {hasInteractiveUi, splitInteractiveSegments, type UiNode} from '~/utils/interactiveUi';
 import type {ChatMessage, ChatMessageContentPart} from '~/types/chat';
 import type {ComposerModel} from '~/types/presets';
 import {useChatStore} from '~/stores/chatStore';
@@ -369,6 +426,16 @@ onUnmounted(() => {
 const contentBlockCache = createStreamingBlockCache();
 const reasoningBlockCache = createStreamingBlockCache();
 const partBlockCaches = new Map<number, StreamingBlockCache>();
+const segmentBlockCaches = new Map<string, StreamingBlockCache>();
+
+function getSegmentBlockCache(key: string): StreamingBlockCache {
+	let cache = segmentBlockCaches.get(key);
+	if (!cache) {
+		cache = createStreamingBlockCache();
+		segmentBlockCaches.set(key, cache);
+	}
+	return cache;
+}
 
 function getPartBlockCache(index: number): StreamingBlockCache {
 	let cache = partBlockCaches.get(index);
@@ -477,6 +544,46 @@ watch(
 	{immediate: true}
 );
 
+type RenderedInteractiveSegment =
+	| {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]}
+	| {key: string; type: 'ui'; nodes: UiNode[]};
+
+const hasInteractiveContent = computed(() => !isUser.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || ''));
+
+function buildRenderedSegments(text: string, streaming: boolean, cachePrefix: string): RenderedInteractiveSegment[] {
+	const segments = splitInteractiveSegments(text, streaming);
+	return segments.map(seg => {
+		if (seg.type === 'ui') {
+			return {key: `${cachePrefix}-ui-${seg.index}`, type: 'ui' as const, nodes: seg.nodes};
+		}
+		if (streaming) {
+			const cacheKey = `${cachePrefix}-md-${seg.index}`;
+			const cache = getSegmentBlockCache(cacheKey);
+			return {
+				key: cacheKey,
+				type: 'markdown' as const,
+				blocks: renderStreamingBlocks(seg.content, cache, (html, blockIdx) => stream.decorate(`${cacheKey}:${blockIdx}`, html)),
+			};
+		}
+		return {
+			key: `${cachePrefix}-md-${seg.index}`,
+			type: 'markdown' as const,
+			html: renderComplete(seg.content),
+		};
+	});
+}
+
+const renderedInteractiveSegments = computed<RenderedInteractiveSegment[]>(() => {
+	if (!hasInteractiveContent.value) return [];
+	if (isStreaming.value) {
+		void streamFrameTick.value;
+		void highlightRevision.value;
+		return buildRenderedSegments(framedContent.value, true, 'content');
+	}
+	void highlightRevision.value;
+	return buildRenderedSegments(props.message.content || '', false, 'content');
+});
+
 const renderedContent = computed(() => {
 	if (!props.message.content) return '';
 	if (isStreaming.value) return '';
@@ -566,12 +673,38 @@ const orderedParts = computed(() => {
 			}
 			return {type: 'reasoning' as const, html: renderPartComplete(index, part.text), blocks: undefined};
 		}
-		if (streaming) {
-			return {type: 'text' as const, html: '', blocks: renderPartStreamingBlocks(index, part.text, true)};
+		if (hasInteractiveUi(part.text)) {
+			return {type: 'text' as const, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, streaming, `part-${index}`)};
 		}
-		return {type: 'text' as const, html: renderPartComplete(index, part.text), blocks: undefined};
+		if (streaming) {
+			return {type: 'text' as const, html: '', blocks: renderPartStreamingBlocks(index, part.text, true), segments: undefined};
+		}
+		return {type: 'text' as const, html: renderPartComplete(index, part.text), blocks: undefined, segments: undefined};
 	});
 });
+
+const allMessageUiNodes = computed<UiNode[]>(() => {
+	if (isUser.value) return [];
+	if (hasInterleavedParts.value) {
+		const nodes: UiNode[] = [];
+		for (const part of orderedParts.value) {
+			if (part.type === 'text' && part.segments) {
+				for (const seg of part.segments) {
+					if (seg.type === 'ui') nodes.push(...seg.nodes);
+				}
+			}
+		}
+		return nodes;
+	}
+	return renderedInteractiveSegments.value.flatMap(seg => (seg.type === 'ui' ? seg.nodes : []));
+});
+
+const interactiveUi = useInteractiveUiMessage(
+	() => props.message,
+	() => allMessageUiNodes.value,
+	() => isStreaming.value,
+	() => Boolean(props.blind)
+);
 
 const reasoningToggles = ref<Record<number, boolean>>({});
 

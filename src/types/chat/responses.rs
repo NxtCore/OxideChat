@@ -123,6 +123,8 @@ pub struct ChatMessageResponse {
 	pub routed_model: Option<RoutedModel>,
 	/// A guard rule refused this user message; it is shown but never sent to a model.
 	pub blocked: bool,
+	/// Saved interactive UI component state for this message.
+	pub ui_state: serde_json::Value,
 }
 
 /// The model a guard rule answered with, shown on the message.
@@ -156,6 +158,7 @@ impl From<Message> for ChatMessageResponse {
 			arena_round_id: m.arena_round_id,
 			routed_model: None,
 			blocked: m.guard_blocked,
+			ui_state: m.ui_state.0,
 		}
 	}
 }

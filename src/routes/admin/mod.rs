@@ -153,6 +153,10 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/models/{id}/provider-options/refresh", post(catalog::refresh_provider_options))
 		// Admin Config
 		.route("/api/v1/admin/config", patch(config::update_global_config))
+		.route(
+			"/api/v1/admin/config/interactive-ui/assignments",
+			get(config::get_interactive_ui_assignments).put(config::replace_interactive_ui_assignments),
+		)
 		.route("/api/v1/admin/upstream-providers", get(upstream_providers::list_upstream_providers))
 		.route("/api/v1/admin/upstream-providers/sync", post(upstream_providers::sync_upstream_providers))
 		.route("/api/v1/config", get(config::get_global_config))

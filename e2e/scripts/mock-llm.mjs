@@ -42,6 +42,38 @@ function lastUserText(body) {
 	return '';
 }
 
+function systemPromptText(body) {
+	return (body.messages ?? [])
+		.filter(message => message.role === 'system')
+		.map(message => (typeof message.content === 'string' ? message.content : ''))
+		.join('\n');
+}
+
+const INTERACTIVE_DEMO_REPLY = [
+	'Here is your interactive budget planner:',
+	'',
+	'<State amount={100} includeTax={false} plan="starter" count={1} />',
+	'<Card title="Budget Planner" description="Adjust values locally.">',
+	'  <Script>window.__pwned = true;</Script>',
+	'  <EvilWidget secret="leak">SHOULD_NOT_RENDER</EvilWidget>',
+	'  <Slider bind="amount" label="Amount" min={50} max={500} step={50} prefix="$" />',
+	'  <Checkbox bind="includeTax" label="Include tax" />',
+	'  <Select bind="plan" label="Plan" options={["starter", "pro", "enterprise"]} />',
+	'  <Box columns={2}>',
+	'    <Metric label="Total" value={round(amount * (includeTax ? 1.2 : 1), 2)} />',
+	'    <Metric label="Steps" value={count} />',
+	'  </Box>',
+	'  <Chart type="bar" title="Breakdown" data={[{label: "Base", value: amount}, {label: "Total", value: round(amount * (includeTax ? 1.2 : 1), 2)}]} />',
+	'  <Table columns={["Item", "Value"]} rows={[["Plan", plan], ["Total", round(amount * (includeTax ? 1.2 : 1), 2)]]} sortable />',
+	'  <Box direction="row" gap="sm">',
+	'    <Button label="Add step" variant="outline" set="count = count + 1" />',
+	'    <Button label="Apply plan" action="apply_plan" payload={{plan, amount, includeTax, count}} />',
+	'  </Box>',
+	'</Card>',
+	'',
+	'Adjust the controls or click Apply plan.',
+].join('\n');
+
 function replyFor(body) {
 	// Guardrail checks ask for a JSON verdict; the marker BLOCKME makes the message match.
 	if (body.response_format?.type === 'json_schema') {
@@ -51,6 +83,9 @@ function replyFor(body) {
 	const last = (body.messages ?? []).at(-1);
 	const result = lastUserText(body).match(/<subagent_result[^>]*>\n([\s\S]*?)\n<\/subagent_result>/);
 	if (last?.role === 'user' && result) return `Mock summary: ${result[1]}`;
+	if (last?.role === 'user' && lastUserText(body).includes('INTERACTIVE_DEMO') && systemPromptText(body).includes('native interactive UI components')) {
+		return INTERACTIVE_DEMO_REPLY;
+	}
 	if (last?.role === 'tool' && String(last.content).includes('agent_id')) return 'Mock: started the subagents.';
 	if (last?.role === 'tool') {
 		let source;

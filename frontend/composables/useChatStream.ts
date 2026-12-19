@@ -42,7 +42,7 @@ function newMessage(modelStore: ReturnType<typeof useModelStore>, id: string, ro
 			enabled_tools: [...modelStore.enabledTools],
 		},
 		tool_calls: [],
-		...(role === 'assistant' ? {content_parts: []} : {}),
+		...(role === 'assistant' ? {content_parts: [], ui_state: {}} : {}),
 		created_at: new Date().toISOString(),
 		parent_id: null,
 		fork_index: 1,
@@ -133,8 +133,15 @@ export function useChatStream() {
 				break;
 			case 'done': {
 				const liveMsg = streamingMessageId ? chatStore.messages.find(m => m.id === streamingMessageId) : msg;
-				if (liveMsg) Object.assign(liveMsg, data.message);
-				else if (chatStore.activeChat?.id === chatId) chatStore.fetchChat(chatId, {silent: true});
+				if (liveMsg) {
+					const pendingUiState = liveMsg.ui_state && Object.keys(liveMsg.ui_state).length > 0 ? {...liveMsg.ui_state} : null;
+					Object.assign(liveMsg, data.message);
+					if (pendingUiState) {
+						liveMsg.ui_state = {...(liveMsg.ui_state ?? {}), ...pendingUiState};
+					}
+				} else if (chatStore.activeChat?.id === chatId) {
+					chatStore.fetchChat(chatId, {silent: true});
+				}
 				chatStore.streamingChatId = null;
 				const chat = chatStore.chats.find(c => c.id === chatId);
 				if (chat) {

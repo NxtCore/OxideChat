@@ -12,6 +12,7 @@ import {Marked, type Token, type TokensList} from 'marked';
 import remend from 'remend';
 import {useMainStore} from '~/stores';
 import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLanguage} from '~/utils/shikiLoader';
+import {hasInteractiveUi, interactiveUiToMarkdown, splitInteractiveSegments} from '~/utils/interactiveUi';
 
 // Inline styles the syntax highlighter and the streaming animation write: colours, font variants and animation delays only, nothing that moves or resizes an element.
 const SAFE_STYLE = /^(?:\s*(?:color|background-color|font-style|font-weight|text-decoration|animation-delay|--shiki-[\w-]+)\s*:\s*[#\w\s(),.%-]+;?)*\s*$/i;
@@ -367,7 +368,8 @@ export function useMarkdown() {
 		void highlightRevision.value;
 		if (!content) return '';
 
-		const healed = shouldUseRemend() ? remend(content) : content;
+		const source = hasInteractiveUi(content) ? interactiveUiToMarkdown(content) : content;
+		const healed = shouldUseRemend() ? remend(source) : source;
 		return sanitizeMarkdownHtml(decorate(parseMarkdown(healed, false)));
 	}
 
@@ -386,6 +388,9 @@ export function useMarkdown() {
 		renderStreamingBlocks,
 		renderComplete,
 		createStreamingBlockCache,
+		splitInteractiveSegments,
+		hasInteractiveUi,
+		interactiveUiToMarkdown,
 		highlightRevision,
 		isHighlighterReady: isShikiCoreReady,
 	};

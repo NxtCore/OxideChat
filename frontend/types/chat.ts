@@ -137,6 +137,8 @@ export interface ChatMessage {
 	guard_blocked?: string | null;
 	/** A guardrail refused this user message after it was stored. */
 	blocked?: boolean;
+	/** Saved interactive UI component state for this assistant message. */
+	ui_state?: Record<string, unknown>;
 	/** The model a guardrail sent this answer to instead of the chosen one. */
 	routed_model?: {id: string; name: string} | null;
 }

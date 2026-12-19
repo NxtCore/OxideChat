@@ -356,7 +356,8 @@ CREATE TABLE IF NOT EXISTS messages (
     request_settings JSONB NOT NULL DEFAULT '{}',
     -- The model a guard rule sent this answer to instead of model_id (src/types/route_pins.rs).
     routed_model_id UUID REFERENCES models(id) ON DELETE SET NULL,
-    guard_blocked BOOLEAN NOT NULL DEFAULT FALSE
+    guard_blocked BOOLEAN NOT NULL DEFAULT FALSE,
+    ui_state JSONB NOT NULL DEFAULT '{}'
 );
 
 -- Add the chats -> messages FK idempotently (messages table is created above in the same migration).
@@ -2275,6 +2276,18 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.models.editor.display_name_placeholder', 'z.B. GPT-4o'),
     ('de', 'settings.models.editor.enable_model', 'Modell aktivieren'),
     ('de', 'settings.models.editor.enable_model_desc', 'Dieses Modell für Benutzer verfügbar machen.'),
+    ('de', 'settings.admin_config.interactive_ui', 'Interaktive Antworten für alle Modelle'),
+    ('de', 'settings.admin_config.interactive_ui_hint', 'Erlaubt jedem Chat-Modell, interaktive Elemente wie Regler, Diagramme, Tabellen und Formulare im Web-Chat darzustellen.'),
+    ('de', 'settings.admin_config.interactive_ui_targets', 'Aktivierte Anbieter und Modelle'),
+    ('de', 'settings.admin_config.interactive_ui_targets_hint', 'Wähle einzelne Anbieter oder Modelle aus, die interaktive Antworten im Web-Chat nutzen dürfen.'),
+    ('de', 'settings.admin_config.interactive_ui_empty', 'Interaktive Antworten sind derzeit für keine Anbieter oder Modelle aktiviert.'),
+    ('de', 'settings.admin_config.interactive_ui_describe_provider', 'Alle Chat-Modelle dieses Anbieters dürfen interaktive Antworten darstellen.'),
+    ('de', 'settings.admin_config.interactive_ui_describe_model', 'Dieses Modell darf interaktive Antworten darstellen.'),
+    ('de', 'chat.interactive_ui.submit', 'Absenden'),
+    ('de', 'chat.interactive_ui.reset', 'Zurücksetzen'),
+    ('de', 'chat.interactive_ui.empty_table', 'Keine Einträge'),
+    ('de', 'chat.interactive_ui.no_data', 'Keine Daten'),
+    ('de', 'chat.interactive_ui.select_placeholder', 'Option wählen...'),
     ('de', 'settings.models.editor.frequency_penalty_tooltip', 'Bestraft häufig vorgekommene Tokens. Positive Werte reduzieren Wiederholungen; negative Werte fördern sie.'),
     ('de', 'settings.models.editor.general', 'Allgemeine Konfiguration'),
     ('de', 'settings.models.editor.general_info', 'Allgemeine Informationen'),
@@ -3389,6 +3402,18 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.models.editor.display_name_placeholder', 'e.g. GPT-4o'),
     ('en', 'settings.models.editor.enable_model', 'Enable Model'),
     ('en', 'settings.models.editor.enable_model_desc', 'Make this model available to users.'),
+    ('en', 'settings.admin_config.interactive_ui', 'Interactive answers for all models'),
+    ('en', 'settings.admin_config.interactive_ui_hint', 'Allow every chat model to render interactive components such as sliders, charts, tables and forms inline in web chat.'),
+    ('en', 'settings.admin_config.interactive_ui_targets', 'Enabled providers and models'),
+    ('en', 'settings.admin_config.interactive_ui_targets_hint', 'Choose specific providers or individual chat models that may render interactive answers in web chat.'),
+    ('en', 'settings.admin_config.interactive_ui_empty', 'Interactive answers are currently off for all providers and models.'),
+    ('en', 'settings.admin_config.interactive_ui_describe_provider', 'All chat models from this provider may render interactive answers.'),
+    ('en', 'settings.admin_config.interactive_ui_describe_model', 'This model may render interactive answers.'),
+    ('en', 'chat.interactive_ui.submit', 'Submit'),
+    ('en', 'chat.interactive_ui.reset', 'Reset'),
+    ('en', 'chat.interactive_ui.empty_table', 'No rows'),
+    ('en', 'chat.interactive_ui.no_data', 'No data'),
+    ('en', 'chat.interactive_ui.select_placeholder', 'Select an option...'),
     ('en', 'settings.models.editor.frequency_penalty_tooltip', 'Penalises tokens that have already appeared frequently. Positive values reduce repetition; negative values encourage it.'),
     ('en', 'settings.models.editor.general', 'General Configuration'),
     ('en', 'settings.models.editor.general_info', 'General Info'),

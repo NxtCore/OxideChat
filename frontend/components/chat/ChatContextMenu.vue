@@ -140,6 +140,7 @@ import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import {useMainStore} from '~/stores';
+import {interactiveUiToMarkdown} from '~/utils/interactiveUi';
 
 const props = defineProps<{
 	chat: Chat;
@@ -196,10 +197,16 @@ async function moveToWorkspace(workspaceId: string) {
 }
 
 function exportChat() {
-	// Export as JSON
 	const data = {
 		chat: props.chat,
-		messages: chatStore.messages,
+		messages: chatStore.messages.map(message =>
+			message.role === 'assistant'
+				? {
+						...message,
+						content: interactiveUiToMarkdown(message.content, message.ui_state),
+					}
+				: message
+		),
 		exported_at: new Date().toISOString(),
 	};
 	const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});

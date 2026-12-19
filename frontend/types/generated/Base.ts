@@ -2,6 +2,7 @@
 import type { AttachmentSettings } from "./AttachmentSettings";
 import type { ChatProviderSelectorResponse } from "./ChatProviderSelectorResponse";
 import type { Instance } from "./Instance";
+import type { InteractiveUiSettings } from "./InteractiveUiSettings";
 import type { ProviderRoutingSettings } from "./ProviderRoutingSettings";
 import type { PublicOAuthProvider } from "./PublicOAuthProvider";
 import type { RagStatus } from "./RagStatus";
@@ -65,6 +66,10 @@ storage: StorageSettings,
  * How attached files reach the model.
  */
 attachments: AttachmentSettings, 
+/**
+ * Where native interactive UI answers are enabled in web chat.
+ */
+interactive_ui: InteractiveUiSettings, 
 /**
  * Whether knowledge bases are switched on.
  */
