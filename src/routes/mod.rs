@@ -30,6 +30,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.route_layer(from_fn_with_state(state.clone(), crate::routes::gateway::authenticate_read));
 	let upload_router = Router::new()
 		.route("/images/edits", post(public::openai::image_edits))
+		.route("/ocr", post(public::openai::ocr))
 		.route("/audio/transcriptions", post(public::openai::transcriptions))
 		.route("/audio/translations", post(public::openai::translations))
 		.layer(DefaultBodyLimit::max(GATEWAY_UPLOAD_LIMIT_BYTES));
