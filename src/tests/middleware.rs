@@ -29,6 +29,15 @@ mod tests {
 	}
 
 	#[test]
+	fn mapped_addresses_share_ipv4_rate_limit_keys() {
+		let trust = ProxyTrust::from_config(false, "bad, 10.0.0.0/8");
+		let headers = headers_with_xff("::ffff:203.0.113.1, ::ffff:10.0.0.2");
+		let expected: IpAddr = "203.0.113.1".parse().unwrap();
+		assert_eq!(trust.resolve_client_ip("::ffff:10.0.0.1".parse().unwrap(), &headers), expected);
+		assert_eq!(trust.resolve_client_ip("::ffff:203.0.113.1".parse().unwrap(), &HeaderMap::new()), expected);
+	}
+
+	#[test]
 	fn untrusted_peer_ignores_x_forwarded_for() {
 		let trust = ProxyTrust::from_config(true, "10.0.0.0/8");
 		let peer: IpAddr = "198.51.100.7".parse().unwrap();

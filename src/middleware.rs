@@ -78,7 +78,18 @@ pub(crate) struct ProxyTrust {
 
 impl ProxyTrust {
 	pub(crate) fn from_config(trust_proxy: bool, trusted_proxies: &str) -> Self {
-		let cidrs = trusted_proxies.split(',').filter_map(IpNet::parse).collect();
+		let cidrs = trusted_proxies
+			.split(',')
+			.map(str::trim)
+			.filter(|entry| !entry.is_empty())
+			.filter_map(|entry| {
+				let network = IpNet::parse(entry);
+				if network.is_none() {
+					tracing::warn!(entry, "Ignoring invalid TRUSTED_PROXIES entry");
+				}
+				network
+			})
+			.collect();
 		Self {
 			trust_loopback: trust_proxy,
 			cidrs,
@@ -100,6 +111,7 @@ impl ProxyTrust {
 	/// when the header is missing, malformed, or contains only trusted proxy addresses.
 	#[must_use]
 	pub(crate) fn resolve_client_ip(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+		let peer = peer.to_canonical();
 		if !self.is_trusted(peer) {
 			return peer;
 		}
@@ -112,7 +124,7 @@ impl ProxyTrust {
 					return peer;
 				};
 				if !self.is_trusted(ip) {
-					return ip;
+					return ip.to_canonical();
 				}
 			}
 		}

@@ -418,7 +418,7 @@ mod tests {
 
 #[cfg(test)]
 mod wasm_limits {
-	use crate::utils::tools::wasm::{DEFAULT_WASM_TIMEOUT_MS, MAX_WASM_TIMEOUT_MS};
+	use crate::utils::tools::http::MAX_TOOL_RESPONSE_BYTES;
 	use crate::utils::tools::{ToolContext, ToolExecutor, WasmExecutor};
 	use serde_json::json;
 	use std::time::{Duration, Instant};
@@ -437,10 +437,32 @@ mod wasm_limits {
 
 	#[test]
 	fn effective_timeout_bounds_none_zero_and_excessive_values() {
-		assert_eq!(WasmExecutor::effective_timeout(None), Duration::from_millis(DEFAULT_WASM_TIMEOUT_MS));
-		assert_eq!(WasmExecutor::effective_timeout(Some(0)), Duration::from_millis(DEFAULT_WASM_TIMEOUT_MS));
-		assert_eq!(WasmExecutor::effective_timeout(Some(250)), Duration::from_millis(250));
-		assert_eq!(WasmExecutor::effective_timeout(Some(u64::MAX)), Duration::from_millis(MAX_WASM_TIMEOUT_MS));
+		for (timeout_ms, expected) in [(None, 30_000), (Some(0), 30_000), (Some(250), 250), (Some(u64::MAX), 300_000)] {
+			let ctx = ToolContext {
+				timeout_ms,
+				..ToolContext::default()
+			};
+			assert_eq!(ctx.effective_timeout(), Duration::from_millis(expected));
+		}
+	}
+
+	#[test]
+	fn wasm_output_is_bounded_before_parsing() {
+		let mut output = vec![b' '; MAX_TOOL_RESPONSE_BYTES];
+		output[0] = b'1';
+		assert_eq!(WasmExecutor::parse_output(&output).unwrap(), json!(1));
+		output.push(b'!');
+		assert!(WasmExecutor::parse_output(&output).unwrap_err().to_string().contains("exceeds"));
+	}
+
+	#[tokio::test]
+	async fn wasm_start_function_is_fuel_limited() {
+		let mut module = SPIN_WASM.to_vec();
+		let code = module.len() - 11;
+		module.splice(code..code, [0x08, 0x01, 0x00]);
+		let executor = WasmExecutor::new(&module, "spin".into()).unwrap();
+		let err = executor.execute(json!({}), &ToolContext::default()).await.unwrap_err();
+		assert!(err.to_string().contains("fuel"), "unexpected error: {err}");
 	}
 
 	#[tokio::test]

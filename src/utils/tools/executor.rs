@@ -3,6 +3,7 @@ use crate::types::tools::ToolDb;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -51,13 +52,17 @@ pub struct ToolContext {
 }
 
 impl ToolContext {
+	pub(crate) fn effective_timeout(&self) -> Duration {
+		Duration::from_millis(self.timeout_ms.filter(|&ms| ms > 0).unwrap_or(30_000).min(300_000))
+	}
+
 	/// A context for a tool run without user, budget or chat, with the usual 30 second timeout.
 	#[must_use]
 	pub fn standard(db: &ToolDb, settings: Value) -> Self {
 		Self {
 			user_id: None,
 			settings,
-			timeout_ms: Some(30000),
+			timeout_ms: Some(30_000),
 			function_name: None,
 			db: Some(Arc::new(db.clone())),
 			budget_ledger: None,
@@ -83,7 +88,7 @@ impl Default for ToolContext {
 		Self {
 			user_id: None,
 			settings: Value::Object(serde_json::Map::new()),
-			timeout_ms: Some(30000),
+			timeout_ms: Some(30_000),
 			function_name: None,
 			db: None,
 			budget_ledger: None,

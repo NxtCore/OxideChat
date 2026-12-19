@@ -5,14 +5,12 @@ use reqwest::RequestBuilder;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::time::Duration;
 
 use super::executor::{ToolContext, ToolError, ToolExecutor};
 use crate::utils::outbound::{OutboundError, guarded_client_with_options, private_hosts_allowed};
 
 /// Largest response body an HTTP tool may return.
 pub const MAX_TOOL_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
-const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// HTTP source configuration
 #[derive(Debug, Clone)]
@@ -227,7 +225,7 @@ impl HttpExecutor {
 impl ToolExecutor for HttpExecutor {
 	async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<Value, ToolError> {
 		let url = self.resolve_url(&ctx.settings, &input)?;
-		let timeout = ctx.timeout_ms.map_or(DEFAULT_HTTP_TIMEOUT, Duration::from_millis);
+		let timeout = ctx.effective_timeout();
 		let (client, parsed_url) = guarded_client_with_options(&url, timeout, self.allow_private).await.map_err(|error| match error {
 			OutboundError::InvalidUrl | OutboundError::Blocked => ToolError::InvalidInput(error.to_string()),
 			OutboundError::Lookup | OutboundError::Client(_) => ToolError::HttpError(error.to_string()),
@@ -252,12 +250,10 @@ impl ToolExecutor for HttpExecutor {
 			request
 		};
 
-		let request = match ctx.timeout_ms {
-			Some(timeout_ms) => request.timeout(Duration::from_millis(timeout_ms)),
-			None => request,
-		};
-
-		let response = request.send().await.map_err(|e| ToolError::HttpError(format!("HTTP request failed: {}", e.without_url())))?;
+		let response = request
+			.send()
+			.await
+			.map_err(|e| ToolError::HttpError(format!("HTTP request failed: {}", e.without_url())))?;
 
 		let status = response.status();
 		let body = crate::utils::outbound::read_limited(response, MAX_TOOL_RESPONSE_BYTES)
