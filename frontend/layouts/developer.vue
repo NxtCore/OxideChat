@@ -1,6 +1,6 @@
 <template>
 	<SkipLink />
-	<main v-if="store.bootState !== 'online'" id="main-content" tabindex="-1">
+	<main v-if="store.bootState !== 'online' || store.auth.loading || !store.i18nReady" id="main-content" tabindex="-1">
 		<BootScreen />
 	</main>
 	<div v-else class="container mx-auto flex max-w-12xl flex-1 flex-col p-3 pb-6 lg:max-h-dvh lg:overflow-y-hidden lg:p-6">

@@ -104,7 +104,7 @@ test.describe('presets', () => {
 		}
 	});
 
-	test('preset IDs cannot collide with other presets or with providers', async ({page, t, api, seed, allowErrors}) => {
+	test('preset IDs cannot collide with other presets or with providers', async ({page, baseURL, t, api, seed, allowErrors}) => {
 		allowErrors(/409|400/);
 		const slug = slugFor(uniqueName('taken'));
 		const preset = await api.post('/api/v1/presets', {slug, name: 'Taken', base_model_id: seed.model.id});
@@ -120,7 +120,7 @@ test.describe('presets', () => {
 			await page.getByTestId('preset-icon-link').fill('not a link');
 			await page.getByTestId('preset-icon-link-apply').click();
 			await expect(page.getByText(t('image_picker.errors.link'))).toBeVisible();
-			await page.getByTestId('preset-icon-link').fill('https://example.com/icon.png');
+			await page.getByTestId('preset-icon-link').fill(`${baseURL}/light_transparent.svg`);
 			await page.getByTestId('preset-icon-link-apply').click();
 			await expect(page.getByTestId('preset-icon-dialog')).toBeHidden();
 			await expect(page.getByTestId('preset-icon-remove')).toBeVisible();

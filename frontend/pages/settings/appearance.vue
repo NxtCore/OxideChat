@@ -87,7 +87,7 @@ const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: La
 			easter_eggs: {enabled: easterEggs.value},
 		});
 		if (!saved) throw new Error();
-		mainStore.applyLanguage();
+		await mainStore.applyLanguage();
 	},
 });
 

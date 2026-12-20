@@ -316,7 +316,7 @@ const settingsForm = useSettingsForm({
 				default_language: language,
 				interactive_ui: {...(store.base.interactive_ui ?? {provider_ids: [], model_ids: []}), all_models: interactive_ui.all_models},
 			});
-			store.applyLanguage();
+			await store.applyLanguage();
 		}
 		themeStore.setDefaultTheme(form.default_theme);
 	},

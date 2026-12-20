@@ -1,7 +1,7 @@
 <template>
 	<SkipLink />
 	<!-- Boot screen: server loading, auth resolving, or chat data not yet ready -->
-	<main v-if="store.bootState !== 'online' || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)" id="main-content" tabindex="-1">
+	<main v-if="store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)" id="main-content" tabindex="-1">
 		<BootScreen />
 	</main>
 	<!-- Auth pages: server up, session confirmed as unauthenticated -->
