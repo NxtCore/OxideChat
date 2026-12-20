@@ -170,7 +170,7 @@ describe('interactiveUiToMarkdown', () => {
 describe('component registry', () => {
 	test('every component the model can write has a view, except the ones a parent draws', () => {
 		const views = new Set(readdirSync(new URL('../../components/chat/interactive/ui/', import.meta.url)).map(file => file.replace(/\.vue$/, '')));
-		const drawnByParent = new Set(['State', 'Tab']);
+		const drawnByParent = new Set(['State', 'Tab', 'Step']);
 		for (const def of UI_COMPONENTS) {
 			expect(views.has(def.name) || drawnByParent.has(def.name)).toBe(true);
 		}
@@ -254,6 +254,7 @@ describe('new interactive UI components markdown export', () => {
 			'<Show when={show}><Text>Visible</Text></Show>',
 			'<Show when={hide}><Text>Hidden</Text></Show>',
 			'<Accordion title="Details"><Text>More info</Text></Accordion>',
+			'<Timeline title="How it works"><Step title="Build" description="Compile assets" tone="info" badge="01"><Text>Step body</Text></Step></Timeline>',
 			'<Callout variant="tip" title="Note"><Text>Helpful hint</Text></Callout>',
 			'<Progress value={3} max={4} label="Completion" />',
 			'<Switch bind="on" label="Alerts" />',
@@ -272,6 +273,10 @@ describe('new interactive UI components markdown export', () => {
 		expect(md).toContain('Visible');
 		expect(md).not.toContain('Hidden');
 		expect(md).toContain('#### Details');
+		expect(md).toContain('#### How it works');
+		expect(md).toContain('- **Build** `01`');
+		expect(md).toContain('Compile assets');
+		expect(md).toContain('Step body');
 		expect(md).toContain('> **Note**');
 		expect(md).toContain('> Helpful hint');
 		expect(md).toContain('- **Completion**: 75%');

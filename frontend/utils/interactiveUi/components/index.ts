@@ -23,11 +23,13 @@ import Select from './Select';
 import Show from './Show';
 import Slider from './Slider';
 import State from './State';
+import Step from './Step';
 import Switch from './Switch';
 import Tab from './Tab';
 import Table from './Table';
 import Tabs from './Tabs';
 import Text from './Text';
+import Timeline from './Timeline';
 import UI from './UI';
 
 export const UI_COMPONENTS: readonly UiComponentDef[] = [
@@ -46,6 +48,8 @@ export const UI_COMPONENTS: readonly UiComponentDef[] = [
 	Accordion,
 	Tabs,
 	Tab,
+	Timeline,
+	Step,
 	Table,
 	Chart,
 	Diagram,

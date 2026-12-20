@@ -84,6 +84,7 @@ const INTERACTIVE_WIDGETS_DEMO_REPLY = [
 	'    <Callout variant="tip" title="Extra"><Text>Now visible</Text></Callout>',
 	'  </Show>',
 	'  <Accordion title="FAQ"><Text>Answer text</Text></Accordion>',
+	'  <Timeline title="Flow"><Step title="Prepare" description="Build the system prompt" tone="warning" /><Step title="Render" description="Split markdown and widgets" tone="success"><Text>Live UI</Text></Step></Timeline>',
 	'  <Progress value={60} max={100} label="Progress" />',
 	'  <Segmented bind="mode" label="Billing" options={[{value: "monthly", label: "Monthly"}, {value: "yearly", label: "Yearly"}]} />',
 	'  <ChoiceCards bind="choices" label="Priorities" multi options={[{value: "fast", label: "Fast"}, {value: "cheap", label: "Cheap"}]} />',

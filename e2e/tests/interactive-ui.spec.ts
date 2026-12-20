@@ -109,6 +109,8 @@ test.describe('interactive UI answers', () => {
 
 			await uiRoot.getByTestId('interactive-accordion-trigger').click();
 			await expect(uiRoot.getByText('Answer text')).toBeVisible();
+			await expect(uiRoot.getByTestId('interactive-timeline')).toBeVisible();
+			await expect(uiRoot.getByTestId('interactive-timeline-step')).toHaveCount(2);
 
 			await uiRoot.getByTestId('interactive-segmented-option-yearly').click();
 			const stateSaved = page.waitForResponse(res => res.url().includes('/ui-state') && res.request().method() === 'PUT' && res.status() === 200);
