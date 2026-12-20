@@ -419,36 +419,86 @@ impl Message {
 		Ok(target)
 	}
 
-	pub async fn copy_to_chat(pool: &PgPool, new_chat_id: &Uuid, messages: &[Message]) -> Result<std::collections::HashMap<Uuid, Uuid>, sqlx::Error> {
-		let mut old_to_new: std::collections::HashMap<Uuid, Uuid> = std::collections::HashMap::new();
-
-		for msg in messages {
-			let new_parent_id = msg.parent_id.and_then(|pid| old_to_new.get(&pid).copied());
-
-			let new_msg = sqlx::query_as::<_, Message>(
-				r#"
-				INSERT INTO messages (chat_id, role, content, content_parts, reasoning_content, model_id,
-					cost_details, usage_details, reasoning_details, request_settings, parent_id, fork_index, is_active_fork)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, TRUE)
-				RETURNING *
-				"#,
-			)
-			.bind(new_chat_id)
-			.bind(&msg.role)
-			.bind(&msg.content)
-			.bind(&msg.content_parts)
-			.bind(&msg.reasoning_content)
-			.bind(msg.model_id)
-			.bind(msg.cost_details)
-			.bind(&msg.usage_details)
-			.bind(&msg.reasoning_details)
-			.bind(&msg.request_settings)
-			.bind(new_parent_id)
-			.fetch_one(pool)
-			.await?;
-
-			old_to_new.insert(msg.id, new_msg.id);
+	pub async fn copy_to_chat_in<'e, E: sqlx::PgExecutor<'e>>(
+		executor: E,
+		new_chat_id: &Uuid,
+		messages: &[Message],
+	) -> Result<std::collections::HashMap<Uuid, Uuid>, sqlx::Error> {
+		if messages.is_empty() {
+			return Ok(std::collections::HashMap::new());
 		}
+
+		let len = messages.len();
+		let mut old_to_new: std::collections::HashMap<Uuid, Uuid> = std::collections::HashMap::with_capacity(len);
+		let mut ids = Vec::with_capacity(len);
+		for msg in messages {
+			let new_id = Uuid::new_v4();
+			old_to_new.insert(msg.id, new_id);
+			ids.push(new_id);
+		}
+
+		let mut roles = Vec::with_capacity(len);
+		let mut contents = Vec::with_capacity(len);
+		let mut content_parts = Vec::with_capacity(len);
+		let mut reasoning_contents = Vec::with_capacity(len);
+		let mut model_ids = Vec::with_capacity(len);
+		let mut cost_details = Vec::with_capacity(len);
+		let mut usage_details = Vec::with_capacity(len);
+		let mut reasoning_details = Vec::with_capacity(len);
+		let mut request_settings = Vec::with_capacity(len);
+		let mut parent_ids = Vec::with_capacity(len);
+		let mut created_ats = Vec::with_capacity(len);
+
+		let to_json = |res: Result<serde_json::Value, serde_json::Error>| res.map_err(|e| sqlx::Error::Protocol(e.to_string()));
+		for msg in messages {
+			roles.push(msg.role.as_str());
+			contents.push(msg.content.as_str());
+			content_parts.push(msg.content_parts.clone());
+			reasoning_contents.push(msg.reasoning_content.as_deref());
+			model_ids.push(msg.model_id);
+			cost_details.push(to_json(serde_json::to_value(msg.cost_details.0))?);
+			usage_details.push(to_json(serde_json::to_value(&msg.usage_details.0))?);
+			reasoning_details.push(to_json(serde_json::to_value(&msg.reasoning_details.0))?);
+			request_settings.push(to_json(serde_json::to_value(&msg.request_settings.0))?);
+			parent_ids.push(msg.parent_id.and_then(|pid| old_to_new.get(&pid).copied()));
+			created_ats.push(msg.created_at);
+		}
+
+		sqlx::query(
+			r#"
+			INSERT INTO messages (
+				id, chat_id, role, content, content_parts, reasoning_content, model_id,
+				cost_details, usage_details, reasoning_details, request_settings,
+				parent_id, fork_index, is_active_fork, created_at
+			)
+			SELECT
+				u.id, $1, u.role, u.content, u.content_parts, u.reasoning_content, u.model_id,
+				u.cost_details, u.usage_details, u.reasoning_details, u.request_settings,
+				u.parent_id, 1, TRUE, u.created_at
+			FROM UNNEST(
+				$2::uuid[], $3::text[], $4::text[], $5::jsonb[], $6::text[], $7::uuid[],
+				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::uuid[], $13::timestamptz[]
+			) AS u(
+				id, role, content, content_parts, reasoning_content, model_id,
+				cost_details, usage_details, reasoning_details, request_settings, parent_id, created_at
+			)
+			"#,
+		)
+		.bind(new_chat_id)
+		.bind(&ids)
+		.bind(&roles)
+		.bind(&contents)
+		.bind(&content_parts)
+		.bind(&reasoning_contents)
+		.bind(&model_ids)
+		.bind(&cost_details)
+		.bind(&usage_details)
+		.bind(&reasoning_details)
+		.bind(&request_settings)
+		.bind(&parent_ids)
+		.bind(&created_ats)
+		.execute(executor)
+		.await?;
 
 		Ok(old_to_new)
 	}

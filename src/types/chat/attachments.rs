@@ -130,14 +130,27 @@ impl ChatAttachment {
 		Ok(rows.into_iter().collect())
 	}
 
-	/// The original PDF as a file part for models that read PDFs.
+	/// Encodes raw PDF bytes as a base64 data URI.
 	#[must_use]
-	pub fn file_part(&self, original: &[u8]) -> ContentPart {
+	pub fn encode_pdf_data_uri(original: &[u8]) -> String {
+		format!("data:application/pdf;base64,{}", BASE64.encode(original))
+	}
+
+	/// Builds a file part from a pre-encoded PDF data URI.
+	#[must_use]
+	pub fn file_part_from_data_uri(&self, file_data: String) -> ContentPart {
 		ContentPart::File {
 			file_id: None,
 			filename: Some(self.filename.clone()),
-			file_data: Some(format!("data:application/pdf;base64,{}", BASE64.encode(original))),
+			file_data: Some(file_data),
 		}
+	}
+
+	/// The original PDF as a file part for models that read PDFs.
+	#[cfg(test)]
+	#[must_use]
+	pub fn file_part(&self, original: &[u8]) -> ContentPart {
+		self.file_part_from_data_uri(Self::encode_pdf_data_uri(original))
 	}
 
 	/// The text the model gets for this attachment, marked as data.

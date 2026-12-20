@@ -150,14 +150,18 @@ pub(crate) async fn offer_agents(offer: AgentOffer<'_>, ir: &mut ChatRequestIR) 
 		return Ok(None);
 	}
 	let settings = Config::get().subagents();
-	let presets = subagent_presets(db, &offer.user.id).await.map_err(internal)?;
+	let (presets, interrupted, stored) = tokio::try_join!(
+		subagent_presets(db, &offer.user.id),
+		interrupted_subagents(offer.state, &offer.chat.id),
+		Chat::subagent_notes(db, &offer.chat.id),
+	)
+	.map_err(internal)?;
 	let fixed = offer.chat.subagent_model_id.is_some();
 	ir.tools.extend(agent_tools(&presets, settings, fixed));
 	if matches!(ir.tool_choice, ToolChoice::None) {
 		ir.tool_choice = ToolChoice::Auto;
 	}
-	note_interrupted(offer.state, &offer.chat.id, ir).await.map_err(internal)?;
-	let stored = Chat::subagent_notes(db, &offer.chat.id).await.map_err(internal)?;
+	append_interrupted_note(ir, &interrupted);
 	let notes = stored
 		.iter()
 		.map(|(agent_id, agent, note)| AgentResult {
@@ -273,18 +277,18 @@ fn agent_tools(presets: &[Preset], settings: SubagentSettings, fixed: bool) -> V
 	tools
 }
 
-/// Tells the model about its subagents that were still running when an earlier turn was cut off.
-async fn note_interrupted(state: &JobState, chat_id: &Uuid, ir: &mut ChatRequestIR) -> Result<(), sqlx::Error> {
-	let ids = Chat::subagent_ids(&state.db, chat_id).await?;
-	let live = state.running_turns.running_among(&ids);
-	let interrupted: Vec<String> = Chat::subagents(&state.db, chat_id, &live)
+async fn interrupted_subagents(state: &JobState, chat_id: &Uuid) -> Result<Vec<String>, sqlx::Error> {
+	Ok(Chat::subagents_for(&state.db, chat_id, &state.running_turns)
 		.await?
 		.into_iter()
 		.filter(|agent| agent.status == SubagentStatus::Interrupted)
 		.map(|agent| format!("\"{}\" (agent_id {})", agent.agent.unwrap_or_default().replace('"', "'"), agent.id))
-		.collect();
+		.collect())
+}
+
+fn append_interrupted_note(ir: &mut ChatRequestIR, interrupted: &[String]) {
 	if interrupted.is_empty() {
-		return Ok(());
+		return;
 	}
 	if let Some(message) = ir.messages.iter_mut().rev().find(|message| message.role == Role::User) {
 		message.parts.push(ContentPart::Text(format!(
@@ -292,7 +296,6 @@ async fn note_interrupted(state: &JobState, chat_id: &Uuid, ir: &mut ChatRequest
 			interrupted.join(", ")
 		)));
 	}
-	Ok(())
 }
 
 pub(crate) enum AgentEvent {

@@ -121,19 +121,6 @@ pub async fn branch_from_message(State(state): State<Arc<JobState>>, user: AuthU
 		return Err(ErrorCode::NotFound.into());
 	}
 
-	let new_chat = Chat::create_branched(
-		&state.db,
-		&user.id,
-		req.workspace_id.or(source_chat.workspace_id).as_ref(),
-		req.title.as_deref().or(source_chat.title.as_deref()),
-		&chat_id,
-		&message_id,
-	)
-	.await?;
-
-	crate::types::rag::KnowledgeBase::copy_chat_sources(&state.db, &chat_id, &new_chat.id).await?;
-	crate::types::route_pins::RoutePin::copy_chat(&state.db, &chat_id, &new_chat.id).await?;
-
 	let is_user_message = source_message.role == "user";
 
 	let messages_to_copy = if is_user_message {
@@ -142,7 +129,21 @@ pub async fn branch_from_message(State(state): State<Arc<JobState>>, user: AuthU
 		Message::list_active_up_to(&state.db, &chat_id, source_message.created_at).await?
 	};
 
-	Message::copy_to_chat(&state.db, &new_chat.id, &messages_to_copy).await?;
+	let mut tx = state.db.begin().await?;
+	let new_chat = Chat::create_branched_in(
+		&mut *tx,
+		&user.id,
+		req.workspace_id.or(source_chat.workspace_id).as_ref(),
+		req.title.as_deref().or(source_chat.title.as_deref()),
+		&chat_id,
+		&message_id,
+	)
+	.await?;
+
+	crate::types::rag::KnowledgeBase::copy_chat_sources_in(&mut tx, &chat_id, &new_chat.id).await?;
+	crate::types::route_pins::RoutePin::copy_chat_in(&mut *tx, &chat_id, &new_chat.id).await?;
+	Message::copy_to_chat_in(&mut *tx, &new_chat.id, &messages_to_copy).await?;
+	tx.commit().await?;
 
 	let message_count = messages_to_copy.len() as i64;
 	let last_message_at = messages_to_copy.last().map(|m| m.created_at);

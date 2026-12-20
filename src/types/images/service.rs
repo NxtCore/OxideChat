@@ -1,9 +1,13 @@
 use super::{ImageContent, ImageInsert};
 use crate::utils::images::{mime_to_extension, normalize_image_mime, safe_image_mime, storage_path};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use futures_util::{StreamExt, stream};
 use sqlx::{PgConnection, PgPool};
+use std::collections::HashMap;
 use tokio::fs;
 use uuid::Uuid;
+
+const IMAGE_READ_CONCURRENCY: usize = 4;
 
 /// Storage type for images
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +156,43 @@ pub async fn get_image_for_user(db: &PgPool, id: Uuid, user_id: Uuid) -> Result<
 	read_content(row).await
 }
 
+/// Retrieve a batch of images the user may read, reading file-backed entries with bounded concurrency.
+///
+/// Individual rows whose disk read fails or whose data is missing are omitted from the returned map.
+///
+/// # Errors
+///
+/// Returns an error if the database query fails.
+pub async fn get_images_for_user(db: &PgPool, ids: &[Uuid], user_id: Uuid) -> Result<HashMap<Uuid, (Vec<u8>, String)>, ImageError> {
+	if ids.is_empty() {
+		return Ok(HashMap::new());
+	}
+	let rows = ImageContent::find_many_for_user(db, ids, user_id).await.map_err(ImageError::Fetch)?;
+	let mut result = HashMap::with_capacity(rows.len());
+	let mut file_backed = Vec::new();
+	for (id, img) in rows {
+		if let Some(data) = img.data {
+			result.insert(id, (data, img.mime_type));
+		} else if let Some(file_path) = img.file_path {
+			file_backed.push((id, file_path, img.mime_type));
+		}
+	}
+	if !file_backed.is_empty() {
+		let base = storage_path();
+		let mut reads = stream::iter(file_backed.into_iter().map(move |(id, file_path, mime_type)| {
+			let full_path = base.join(&file_path);
+			async move { fs::read(&full_path).await.ok().map(|data| (id, (data, mime_type))) }
+		}))
+		.buffer_unordered(IMAGE_READ_CONCURRENCY);
+		while let Some(entry) = reads.next().await {
+			if let Some((id, value)) = entry {
+				result.insert(id, value);
+			}
+		}
+	}
+	Ok(result)
+}
+
 async fn read_content(row: Option<ImageContent>) -> Result<Option<(Vec<u8>, String)>, ImageError> {
 	match row {
 		Some(img) => {
@@ -185,8 +226,18 @@ pub async fn set_image_caption(db: &PgPool, id: Uuid, caption: &str) -> Result<(
 /// # Errors
 ///
 /// Returns an error when the database query fails.
+#[cfg(test)]
 pub async fn image_caption(db: &PgPool, id: Uuid, user_id: Uuid) -> Result<Option<String>, ImageError> {
 	ImageContent::caption(db, id, user_id).await.map_err(ImageError::FetchCaption)
+}
+
+/// Retrieve stored captions for a batch of the user's images.
+///
+/// # Errors
+///
+/// Returns an error when the database query fails.
+pub async fn image_captions(db: &PgPool, ids: &[Uuid], user_id: Uuid) -> Result<HashMap<Uuid, String>, ImageError> {
+	ImageContent::captions_for_user(db, ids, user_id).await.map_err(ImageError::FetchCaption)
 }
 
 /// Parse a base64 data URI into (`mime_type`, `decoded_bytes`)

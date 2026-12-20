@@ -24,7 +24,7 @@ impl Workspace {
 				SELECT COALESCE(ch.workspace_id, d.id) AS workspace_id, COUNT(*) AS chat_count
 				FROM chats ch
 				LEFT JOIN workspaces d ON d.user_id = ch.user_id AND d.is_default
-				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL
+				WHERE ch.user_id = $1 AND ch.is_archived = false AND ch.parent_chat_id IS NULL
 				GROUP BY 1
 			) c ON w.id = c.workspace_id
 			WHERE w.user_id = $1
@@ -41,15 +41,16 @@ impl Workspace {
 	pub async fn find_with_count(pool: &PgPool, id: &Uuid, user_id: &Uuid) -> Result<Option<WorkspaceResponse>, sqlx::Error> {
 		let row = sqlx::query_as::<_, WorkspaceWithCount>(
 			r#"
-			SELECT w.*, COALESCE(c.chat_count, 0) AS chat_count
+			SELECT w.*,
+				(
+					SELECT COUNT(*)
+					FROM chats ch
+					WHERE ch.user_id = w.user_id
+					  AND ch.is_archived = false
+					  AND ch.parent_chat_id IS NULL
+					  AND (ch.workspace_id = w.id OR (w.is_default AND ch.workspace_id IS NULL))
+				) AS chat_count
 			FROM workspaces w
-			LEFT JOIN (
-				SELECT COALESCE(ch.workspace_id, d.id) AS workspace_id, COUNT(*) AS chat_count
-				FROM chats ch
-				LEFT JOIN workspaces d ON d.user_id = ch.user_id AND d.is_default
-				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL
-				GROUP BY 1
-			) c ON w.id = c.workspace_id
 			WHERE w.id = $1 AND w.user_id = $2
 			"#,
 		)
@@ -193,9 +194,22 @@ impl Chat {
 		.await
 	}
 
+	#[cfg(test)]
 	#[allow(clippy::too_many_arguments)]
 	pub async fn create_branched(
 		pool: &PgPool,
+		user_id: &Uuid,
+		workspace_id: Option<&Uuid>,
+		title: Option<&str>,
+		branched_from_chat_id: &Uuid,
+		branched_from_message_id: &Uuid,
+	) -> Result<Self, sqlx::Error> {
+		Self::create_branched_in(pool, user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id).await
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	pub async fn create_branched_in<'e, E: sqlx::PgExecutor<'e>>(
+		executor: E,
 		user_id: &Uuid,
 		workspace_id: Option<&Uuid>,
 		title: Option<&str>,
@@ -215,7 +229,7 @@ impl Chat {
 		.bind(title)
 		.bind(branched_from_chat_id)
 		.bind(branched_from_message_id)
-		.fetch_one(pool)
+		.fetch_one(executor)
 		.await
 	}
 
@@ -475,9 +489,17 @@ impl Message {
 	}
 
 	pub async fn sibling_counts_for_chat(pool: &PgPool, chat_id: &Uuid) -> Result<HashMap<(Option<Uuid>, String), i64>, sqlx::Error> {
+		let (counts, _, _) = Self::sibling_counts_and_stats(pool, chat_id).await?;
+		Ok(counts)
+	}
+
+	pub(super) async fn sibling_counts_and_stats(
+		pool: &PgPool,
+		chat_id: &Uuid,
+	) -> Result<(HashMap<(Option<Uuid>, String), i64>, i64, Option<DateTime<Utc>>), sqlx::Error> {
 		let rows = sqlx::query_as::<_, SiblingCountRow>(
 			r#"
-			SELECT parent_id, role, COUNT(*) AS count
+			SELECT parent_id, role, COUNT(*) AS count, MAX(created_at) AS last_created_at
 			FROM messages
 			WHERE chat_id = $1
 			GROUP BY parent_id, role
@@ -487,7 +509,19 @@ impl Message {
 		.fetch_all(pool)
 		.await?;
 
-		Ok(rows.into_iter().map(|r| ((r.parent_id, r.role), r.count)).collect())
+		let mut counts = HashMap::with_capacity(rows.len());
+		let mut total: i64 = 0;
+		let mut last_message_at: Option<DateTime<Utc>> = None;
+		for r in rows {
+			total += r.count;
+			if let Some(ts) = r.last_created_at
+				&& last_message_at.is_none_or(|cur| ts > cur)
+			{
+				last_message_at = Some(ts);
+			}
+			counts.insert((r.parent_id, r.role), r.count);
+		}
+		Ok((counts, total, last_message_at))
 	}
 
 	/// The models guard rules answered these messages with, by message.
@@ -496,6 +530,9 @@ impl Message {
 	///
 	/// Returns the database error when the query fails.
 	pub async fn routed_models(pool: &PgPool, message_ids: &[Uuid]) -> Result<HashMap<Uuid, RoutedModel>, sqlx::Error> {
+		if message_ids.is_empty() {
+			return Ok(HashMap::new());
+		}
 		let rows = sqlx::query!(
 			r#"SELECT m.id AS message_id, r.id, r.display_name AS name FROM messages m JOIN models r ON r.id = m.routed_model_id WHERE m.id = ANY($1)"#,
 			message_ids
@@ -672,28 +709,39 @@ impl Chat {
 		let Some(chat) = Self::find_by_id_and_user(pool, id, user_id).await? else {
 			return Ok(None);
 		};
-		let messages = Message::list_active_by_chat(pool, id).await?;
-		let mut chat_response = chat.response(pool).await?;
+		let parent_and_subagents = async {
+			let parent = match chat.parent_chat_id {
+				Some(parent_id) => Self::find_by_id_and_user(pool, &parent_id, user_id).await?.map(|parent| ParentChat { id: parent.id, title: parent.title }),
+				None => None,
+			};
+			let parent_chat_id = parent.as_ref().map_or(*id, |parent| parent.id);
+			let subagents = Self::subagents_for(pool, &parent_chat_id, running).await?;
+			Ok::<_, sqlx::Error>((parent, subagents))
+		};
+		let (messages, (sibling_counts, message_count, last_message_at), knowledge_base_ids, pending_round, (parent, subagents)) = tokio::try_join!(
+			Message::list_active_by_chat(pool, id),
+			Message::sibling_counts_and_stats(pool, id),
+			crate::types::rag::KnowledgeBase::chat_ids(pool, id),
+			ArenaRound::pending_for_chat(pool, id),
+			parent_and_subagents,
+		)?;
+		let (messages, pending_arena_round) = tokio::try_join!(
+			ChatMessageResponse::list_for_with_siblings(pool, messages, &sibling_counts),
+			async {
+				match pending_round {
+					Some(round) => round.to_response(pool).await.map(Some),
+					None => Ok(None),
+				}
+			},
+		)?;
+		let mut chat_response = chat.to_response(message_count, last_message_at);
 		chat_response.subagent = chat.subagent_info(running.is_running(id));
-		let parent = match chat.parent_chat_id {
-			Some(parent_id) => Self::find_by_id_and_user(pool, &parent_id, user_id).await?.map(|parent| ParentChat { id: parent.id, title: parent.title }),
-			None => None,
-		};
-		let parent_chat_id = parent.as_ref().map_or(*id, |parent| parent.id);
-		let ids = Self::subagent_ids(pool, &parent_chat_id).await?;
-		let live = running.running_among(&ids);
-		let subagents = Self::subagents(pool, &parent_chat_id, &live).await?;
-		let messages = ChatMessageResponse::list_for(pool, id, messages).await?;
-		let pending_arena_round = match ArenaRound::pending_for_chat(pool, id).await? {
-			Some(round) => Some(round.to_response(pool).await?),
-			None => None,
-		};
 		Ok(Some(ChatWithMessagesResponse {
 			chat: chat_response,
 			messages,
 			pending_arena_round,
-			knowledge_base_ids: crate::types::rag::KnowledgeBase::chat_ids(pool, id).await?,
-			excluded_mcp_connection_ids: crate::types::tools::McpConnection::excluded_for_chat(pool, id).await?,
+			knowledge_base_ids,
+			excluded_mcp_connection_ids: chat.excluded_mcp_connections,
 			subagents,
 			parent,
 		}))

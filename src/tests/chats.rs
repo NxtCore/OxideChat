@@ -278,3 +278,123 @@ mod easter_eggs {
 		assert!(request(r#"{"easter_eggs": {"found": ["wumpus"]}}"#).is_err());
 	}
 }
+
+#[cfg(test)]
+mod perf_regressions {
+	use crate::tests::support::{TestResult, insert_user};
+	use crate::types::chat::runner::history::get_omni_messages;
+	use crate::types::{Chat, Message, RunningTurns, set_image_caption, store_from_data_uri};
+	use sqlx::PgPool;
+
+	const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=";
+
+	async fn insert_msg(pool: &PgPool, chat_id: &uuid::Uuid, role: &str, content: &str, parent_id: Option<&uuid::Uuid>) -> Result<Message, sqlx::Error> {
+		sqlx::query_as::<_, Message>(
+			"INSERT INTO messages (chat_id, role, content, parent_id) VALUES ($1, $2, $3, $4) RETURNING *",
+		)
+		.bind(chat_id)
+		.bind(role)
+		.bind(content)
+		.bind(parent_id)
+		.fetch_one(pool)
+		.await
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn copy_to_chat_remaps_parent_chain_and_preserves_order(pool: PgPool) -> TestResult {
+		let user = insert_user(&pool, "branch_copy").await?;
+		let src = Chat::create(&pool, &user, None, Some("Source")).await?;
+		let dst = Chat::create(&pool, &user, None, Some("Dest")).await?;
+
+		let m1 = insert_msg(&pool, &src.id, "user", "first", None).await?;
+		let m2 = insert_msg(&pool, &src.id, "assistant", "second", Some(&m1.id)).await?;
+		let m3 = insert_msg(&pool, &src.id, "user", "third", Some(&m2.id)).await?;
+
+		let mut tx = pool.begin().await?;
+		assert!(Message::copy_to_chat_in(&mut *tx, &dst.id, &[]).await?.is_empty());
+		let id_map = Message::copy_to_chat_in(&mut *tx, &dst.id, &[m1.clone(), m2.clone(), m3.clone()]).await?;
+		tx.commit().await?;
+
+		let copied = Message::list_active_by_chat(&pool, &dst.id).await?;
+		assert_eq!(copied.len(), 3);
+		assert_eq!(copied[0].id, id_map[&m1.id]);
+		assert_eq!(copied[0].parent_id, None);
+		assert_eq!(copied[1].id, id_map[&m2.id]);
+		assert_eq!(copied[1].parent_id, Some(id_map[&m1.id]));
+		assert_eq!(copied[2].id, id_map[&m3.id]);
+		assert_eq!(copied[2].parent_id, Some(id_map[&m2.id]));
+		assert_eq!(copied[0].created_at, m1.created_at);
+		assert_eq!(copied[2].created_at, m3.created_at);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn with_messages_returns_active_fork_counts_and_empty_chat(pool: PgPool) -> TestResult {
+		let user = insert_user(&pool, "chat_open").await?;
+		let turns = RunningTurns::default();
+
+		let empty = Chat::create(&pool, &user, None, Some("Empty")).await?;
+		let empty_resp = Chat::with_messages(&pool, &empty.id, &user, &turns).await?.ok_or("missing empty chat")?;
+		assert!(empty_resp.messages.is_empty());
+		assert_eq!(empty_resp.chat.message_count, 0);
+		assert_eq!(empty_resp.chat.last_message_at, None);
+
+		let chat = Chat::create(&pool, &user, None, Some("Populated")).await?;
+		let m1 = insert_msg(&pool, &chat.id, "user", "hi", None).await?;
+		let alt = insert_msg(&pool, &chat.id, "user", "alt", None).await?;
+		sqlx::query("UPDATE messages SET is_active_fork = false WHERE id = $1").bind(alt.id).execute(&pool).await?;
+		let _m2 = insert_msg(&pool, &chat.id, "assistant", "hello", Some(&m1.id)).await?;
+
+		let resp = Chat::with_messages(&pool, &chat.id, &user, &turns).await?.ok_or("missing chat")?;
+		assert_eq!(resp.messages.len(), 2);
+		assert_eq!(resp.messages[0].sibling_count, 2);
+		assert_eq!(resp.chat.message_count, 3);
+		assert!(resp.chat.last_message_at.is_some());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn get_omni_messages_hydrates_multiple_images_and_captions(pool: PgPool) -> TestResult {
+		use crate::types::MessagePart;
+
+		let user = insert_user(&pool, "history_imgs").await?;
+		let chat = Chat::create(&pool, &user, None, Some("Images")).await?;
+		let data_uri = format!("data:image/png;base64,{PNG_1X1}");
+		let mut parts = Vec::new();
+		for i in 0..5 {
+			let img = store_from_data_uri(&pool, &data_uri, Some(user), None).await?;
+			set_image_caption(&pool, img.id, &format!("caption-{i}")).await?;
+			parts.push(MessagePart::Image { image_id: img.id.to_string() });
+		}
+		let mut msg = insert_msg(&pool, &chat.id, "assistant", "", None).await?;
+		msg.content_parts = Some(serde_json::to_value(&parts)?);
+
+		let vision = get_omni_messages(&pool, user, vec![msg.clone()], (true, false)).await?;
+		assert_eq!(vision.len(), 1);
+		let image_parts = vision[0].parts.iter().filter(|p| matches!(p, omniference::types::ContentPart::ImageUrl { .. })).count();
+		assert_eq!(image_parts, 4);
+		let vision_text: String = vision[0]
+			.parts
+			.iter()
+			.filter_map(|p| match p {
+				omniference::types::ContentPart::Text(t) => Some(t.as_str()),
+				_ => None,
+			})
+			.collect();
+		assert!(vision_text.contains("caption-0"), "oldest image should fall back to caption: {vision_text}");
+
+		let non_vision = get_omni_messages(&pool, user, vec![msg], (false, false)).await?;
+		let text: String = non_vision[0]
+			.parts
+			.iter()
+			.filter_map(|p| match p {
+				omniference::types::ContentPart::Text(t) => Some(t.as_str()),
+				_ => None,
+			})
+			.collect();
+		for i in 0..5 {
+			assert!(text.contains(&format!("caption-{i}")), "missing caption-{i} in {text}");
+		}
+		Ok(())
+	}
+}

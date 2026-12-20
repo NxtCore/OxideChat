@@ -30,6 +30,8 @@ const EXCHANGE_RATE_INTERVAL_SECS: u64 = 21600; // 6 hours
 const MCP_MAINTENANCE_INTERVAL_SECS: u64 = 300; // 5 minutes
 /// Close pooled MCP clients that have been idle for longer than this.
 const MCP_IDLE_MAX_SECS: u64 = 300; // 5 minutes
+/// Maximum concurrent system MCP server health checks.
+const MCP_HEALTH_CHECK_CONCURRENCY: usize = 4;
 
 /// Start the background job scheduler.
 ///
@@ -135,6 +137,31 @@ pub async fn sync_provider_models_once(state: &super::JobState) {
 	}
 }
 
+async fn run_mcp_health_checks<T, Check, CheckFut, Record, RecordFut>(
+	servers: Vec<T>,
+	concurrency: usize,
+	check: Check,
+	record: Record,
+) where
+	T: Send,
+	Check: Fn(T) -> CheckFut + Send + Sync,
+	CheckFut: std::future::Future<Output = (T, bool)> + Send,
+	Record: Fn(T, &'static str) -> RecordFut + Send + Sync,
+	RecordFut: std::future::Future<Output = ()> + Send,
+{
+	stream::iter(servers)
+		.for_each_concurrent(concurrency, |server| {
+			let check = &check;
+			let record = &record;
+			async move {
+				let (server, ok) = check(server).await;
+				let status = if ok { "healthy" } else { "unhealthy" };
+				record(server, status).await;
+			}
+		})
+		.await;
+}
+
 /// Periodically close idle pooled MCP clients and refresh system server health.
 ///
 /// Reaping frees stale remote connections while
@@ -152,10 +179,22 @@ async fn mcp_maintenance_job(state: Arc<super::JobState>) {
 
 		match McpServer::list_system(&state.db).await {
 			Ok(servers) => {
-				for server in servers.into_iter().filter(|s| s.is_enabled && !s.uses_oauth()) {
-					let status = if server.discover(None).await.is_ok() { "healthy" } else { "unhealthy" };
-					let _ = McpServer::set_health(&state.db, &server.id, status).await;
-				}
+				let eligible: Vec<McpServer> = servers.into_iter().filter(|s| s.is_enabled && !s.uses_oauth()).collect();
+				run_mcp_health_checks(
+					eligible,
+					MCP_HEALTH_CHECK_CONCURRENCY,
+					|server| async move {
+						let ok = server.discover(None).await.is_ok();
+						(server, ok)
+					},
+					|server, status| {
+						let db = &state.db;
+						async move {
+							let _ = McpServer::set_health(db, &server.id, status).await;
+						}
+					},
+				)
+				.await;
 			}
 			Err(e) => eprintln!("[JOBS] Failed to list MCP servers for health check: {e}"),
 		}
@@ -265,5 +304,58 @@ async fn provider_sync_job(state: Arc<super::JobState>) {
 	loop {
 		sync_provider_models_once(&state).await;
 		tokio::time::sleep(Duration::from_secs(PROVIDER_SYNC_INTERVAL_SECS)).await;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::collections::HashMap;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	use tokio::sync::Mutex;
+
+	#[tokio::test]
+	async fn mcp_health_checks_respect_concurrency_cap_and_record_statuses() {
+		let active = Arc::new(AtomicUsize::new(0));
+		let peak = Arc::new(AtomicUsize::new(0));
+		let recorded = Arc::new(Mutex::new(HashMap::<usize, &'static str>::new()));
+
+		let servers: Vec<usize> = (0..10).collect();
+		let started = tokio::time::Instant::now();
+
+		run_mcp_health_checks(
+			servers,
+			MCP_HEALTH_CHECK_CONCURRENCY,
+			|id| {
+				let active = Arc::clone(&active);
+				let peak = Arc::clone(&peak);
+				async move {
+					let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+					peak.fetch_max(now, Ordering::SeqCst);
+					tokio::time::sleep(Duration::from_millis(40)).await;
+					active.fetch_sub(1, Ordering::SeqCst);
+					(id, id % 2 == 0)
+				}
+			},
+			|id, status| {
+				let recorded = Arc::clone(&recorded);
+				async move {
+					recorded.lock().await.insert(id, status);
+				}
+			},
+		)
+		.await;
+
+		let elapsed = started.elapsed();
+		assert!(peak.load(Ordering::SeqCst) <= MCP_HEALTH_CHECK_CONCURRENCY);
+		assert!(peak.load(Ordering::SeqCst) > 1);
+		assert!(elapsed < Duration::from_millis(320), "expected parallel execution, took {elapsed:?}");
+
+		let map = recorded.lock().await;
+		assert_eq!(map.len(), 10);
+		for id in 0..10 {
+			let expected = if id % 2 == 0 { "healthy" } else { "unhealthy" };
+			assert_eq!(map.get(&id).copied(), Some(expected));
+		}
 	}
 }

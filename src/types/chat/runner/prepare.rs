@@ -140,8 +140,13 @@ pub(super) async fn prompt_bytes(
 
 /// Text bytes of the files the new message attaches; refuses files that do not exist or belong to someone else.
 pub(crate) async fn attachment_bytes(db: &PgPool, user_id: &Uuid, req: &StreamRequest) -> Result<u64, TurnError> {
+	let (bytes, _) = attachment_bytes_with_cache(db, user_id, req).await?;
+	Ok(bytes)
+}
+
+async fn attachment_bytes_with_cache(db: &PgPool, user_id: &Uuid, req: &StreamRequest) -> Result<(u64, HashMap<Uuid, ChatAttachment>), TurnError> {
 	if req.skip_user_message {
-		return Ok(0);
+		return Ok((0, HashMap::new()));
 	}
 	let ids: Vec<Uuid> = req
 		.parts
@@ -156,7 +161,8 @@ pub(crate) async fn attachment_bytes(db: &PgPool, user_id: &Uuid, req: &StreamRe
 	if ids.iter().any(|id| !found.contains_key(id)) {
 		return Err(TurnError::new("attachment_not_found", I18n::get().translate("chat.errors.attachment_not_found", &None)));
 	}
-	Ok(ids.iter().filter_map(|id| found.get(id)).map(|attachment| attachment.prompt_text().len() as u64).sum())
+	let bytes = ids.iter().filter_map(|id| found.get(id)).map(|attachment| attachment.prompt_text().len() as u64).sum();
+	Ok((bytes, found))
 }
 
 /// The prompt bytes, of which `attached` are attached files' text; refuses a prompt with attached files, new or earlier in the chat, that does not fit the model's context window.
@@ -283,32 +289,30 @@ async fn select_fork(db: &PgPool, chat_id: &Uuid, req: &StreamRequest, user_mess
 	}
 }
 
-/// The upstream provider the user picked for a routing provider kind, if they get the selector, first in the
-/// returned list. Cortecs cannot prefer one provider and fall back to any other, so in "prefer" mode the
-/// model's other stored providers the user may use follow it.
-///
-/// A pick the user's teams do not allow refuses the turn; for other provider kinds, or without the
-/// selector, the pick is ignored.
-async fn picked_provider(db: &PgPool, user_id: &Uuid, model: &Model, req: &StreamRequest) -> Result<Vec<String>, TurnError> {
+async fn picked_provider_with_routing(
+	db: &PgPool,
+	model: &Model,
+	kind: Option<&ProviderKind>,
+	routing: Option<&EffectiveProviderRouting>,
+	req: &StreamRequest,
+) -> Result<Vec<String>, TurnError> {
 	let Some(slug) = req.provider_slug.as_deref().map(str::trim).filter(|slug| !slug.is_empty()) else {
 		return Ok(Vec::new());
 	};
-	let Some(kind) = Model::provider_kind(db, &model.id)
-		.await
-		.map_err(internal("Failed to fetch model"))?
-		.filter(ProviderKind::routes_upstream)
-	else {
+	let Some(kind) = kind.filter(|kind| kind.routes_upstream()) else {
 		return Ok(Vec::new());
 	};
-	let routing = EffectiveProviderRouting::for_user(db, user_id).await.map_err(internal("Failed to check provider access"))?;
+	let Some(routing) = routing else {
+		return Ok(Vec::new());
+	};
 	if !routing.selector_enabled {
 		return Ok(Vec::new());
 	}
-	if !routing.allows(&kind, slug) {
+	if !routing.allows(kind, slug) {
 		return Err(TurnError::new("provider_not_allowed", I18n::get().translate("chat.errors.provider_not_allowed", &None)));
 	}
 	let mut slugs = vec![slug.to_string()];
-	if kind == ProviderKind::Cortecs && req.provider_routing_mode.as_deref() != Some("lock") {
+	if *kind == ProviderKind::Cortecs && req.provider_routing_mode.as_deref() != Some("lock") {
 		let stored = GatewayCatalogModel::provider_options_for_model(db, &model.id)
 			.await
 			.map_err(internal("Failed to fetch provider options"))?;
@@ -317,10 +321,54 @@ async fn picked_provider(db: &PgPool, user_id: &Uuid, model: &Model, req: &Strea
 				.options
 				.into_iter()
 				.filter_map(|option| option.provider_slug)
-				.filter(|other| other != slug && routing.allows(&kind, other)),
+				.filter(|other| other != slug && routing.allows(kind, other)),
 		);
 	}
 	Ok(slugs)
+}
+
+async fn provider_and_knowledge_access(
+	db: &PgPool,
+	(user_id, chat_id): (&Uuid, &Uuid),
+	model: &Model,
+	req: &StreamRequest,
+) -> Result<(Vec<String>, KnowledgeCheck), TurnError> {
+	let (targets, routed_model) = tokio::try_join!(ModelTargets::for_chat(db, chat_id), RoutedModel::find(db, &model.id))
+		.map_err(internal("Failed to check knowledge access"))?;
+	let routes_upstream = routed_model.as_ref().is_some_and(|m| m.kind.routes_upstream());
+	let effective_routing = if routes_upstream {
+		Some(
+			EffectiveProviderRouting::for_user(db, user_id)
+				.await
+				.map_err(internal("Failed to check provider access"))?,
+		)
+	} else {
+		None
+	};
+	let provider_slugs =
+		picked_provider_with_routing(db, model, routed_model.as_ref().map(|m| &m.kind), effective_routing.as_ref(), req).await?;
+	let routing = turn_routing(req, &provider_slugs);
+	let routing = match (&routed_model, &effective_routing) {
+		(Some(routed), Some(effective)) if routed.kind.routes_upstream() => effective
+			.restrict(&routed.kind, routing)
+			.map_err(|error| TurnError::new("provider_not_allowed", I18n::get().translate(not_allowed_key(&error), &None)))?,
+		_ => routing,
+	};
+	let access = match &routed_model {
+		Some(routed) => ModelTargets::decide_all(&targets, routed),
+		None if targets.iter().all(ModelTargets::is_unrestricted) => ModelAccess::Allowed,
+		None => ModelAccess::Denied,
+	};
+	let check = KnowledgeCheck {
+		model: routed_model,
+		routing,
+		access,
+	};
+	if check.reaches(&check.access) {
+		Ok((provider_slugs, check))
+	} else {
+		Err(TurnError::new("knowledge_model_not_allowed", I18n::get().translate("chat.errors.knowledge_model_not_allowed", &None)))
+	}
 }
 
 pub(super) async fn require_model_access(db: &PgPool, user_id: &Uuid, model: &Model) -> Result<(), TurnError> {
@@ -348,17 +396,22 @@ async fn refuse_pending_round(db: &PgPool, chat_id: &Uuid) -> Result<(), TurnErr
 pub async fn prepare_turn(state: &Arc<JobState>, user: &User, chat_id: Uuid, req: &StreamRequest) -> Result<Turn, TurnError> {
 	let db = &state.db;
 
-	let chat = Chat::find_by_id_and_user(db, &chat_id, &user.id)
-		.await
+	let (chat_res, pending_res, model_res) = tokio::join!(
+		Chat::find_by_id_and_user(db, &chat_id, &user.id),
+		refuse_pending_round(db, &chat_id),
+		resolve_model(db, &user.id, &req.model_key),
+	);
+
+	let chat = chat_res
 		.map_err(internal("Failed to fetch chat"))?
 		.ok_or_else(|| TurnError::new("not_found", "Chat not found"))?;
 
-	refuse_pending_round(db, &chat_id).await?;
+	pending_res?;
 	if chat.is_subagent() && req.regenerate_from_message_id.is_some() {
 		return Err(TurnError::new("invalid_request", I18n::get().translate("subagents.errors.no_regenerate", &None)));
 	}
 
-	let (model, preset) = resolve_model(db, &user.id, &req.model_key).await?;
+	let (model, preset) = model_res?;
 	match preset {
 		Some(ref arena) if arena.is_arena() && chat.is_subagent() => Err(TurnError::new("invalid_request", I18n::get().translate("subagents.errors.no_arena", &None))),
 		Some(preset) if preset.is_arena() => {
@@ -373,12 +426,12 @@ pub async fn prepare_turn(state: &Arc<JobState>, user: &User, chat_id: Uuid, req
 			} else {
 				None
 			};
-			let mut turn = prepare_single(state, user, &chat, req, (&model, preset)).await?;
+			let (mut turn, system_config) = prepare_single(state, user, &chat, req, (&model, preset)).await?;
 			if chat.is_subagent() {
 				turn.role = TurnRole::SubagentChat;
 				Chat::set_subagent_status(db, &chat_id, SubagentStatus::Running).await.map_err(internal("Failed to update chat"))?;
 			} else {
-				attach_agents(state, user, &chat, &model, &mut turn).await?;
+				attach_agents(state, user, &chat, (&model, system_config.as_ref()), &mut turn).await?;
 			}
 			turn.running = reserved.or_else(|| state.running_turns.start(chat_id, &cancel, false));
 			turn.cancel = cancel;
@@ -388,10 +441,9 @@ pub async fn prepare_turn(state: &Arc<JobState>, user: &User, chat_id: Uuid, req
 }
 
 /// Offers the agent tools to a turn of a main chat that may call them.
-async fn attach_agents(state: &JobState, user: &User, chat: &Chat, model: &Model, turn: &mut PreparedTurn) -> Result<(), TurnError> {
-	let config = ModelConfig::find_system_by_stable_key(&state.db, &model.model_id).await.ok().flatten();
-	let tool_ids = turn_tool_ids(&turn.request_settings.enabled_tools, config.as_ref());
-	let capabilities = config.as_ref().and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
+async fn attach_agents(state: &JobState, user: &User, chat: &Chat, (model, config): (&Model, Option<&ModelConfig>), turn: &mut PreparedTurn) -> Result<(), TurnError> {
+	let tool_ids = turn_tool_ids(&turn.request_settings.enabled_tools, config);
+	let capabilities = config.and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
 	let offer = AgentOffer {
 		state,
 		user,
@@ -442,7 +494,7 @@ pub(super) async fn prepare_subagent_turn(
 		knowledge_base_ids: None,
 		excluded_mcp_connection_ids: None,
 	};
-	let mut turn = prepare_single(state, user, child, &req, (&model, preset)).await?;
+	let (mut turn, _) = prepare_single(state, user, child, &req, (&model, preset)).await?;
 	turn.role = TurnRole::Background;
 	turn.ir.metadata.insert("oxide_request_type".to_string(), SUBAGENT_REQUEST_TYPE.to_string());
 	turn.needs_title = child.title.is_none();
@@ -452,17 +504,37 @@ pub(super) async fn prepare_subagent_turn(
 	Ok(turn)
 }
 
-async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &StreamRequest, (model, preset): (&Model, Option<Preset>)) -> Result<PreparedTurn, TurnError> {
+async fn prepare_single(
+	state: &Arc<JobState>,
+	user: &User,
+	chat: &Chat,
+	req: &StreamRequest,
+	(model, preset): (&Model, Option<Preset>),
+) -> Result<(PreparedTurn, Option<ModelConfig>), TurnError> {
 	let db = &state.db;
 	let chat_id = chat.id;
 
-	require_model_access(db, &user.id, model).await?;
-	let provider_slugs = picked_provider(db, &user.id, model, req).await?;
-	let knowledge_check = require_knowledge_access(db, &user.id, &chat_id, &model.id, turn_routing(req, &provider_slugs)).await?;
-
-	let system_config = ModelConfig::find_system_by_stable_key(db, &model.model_id).await.ok().flatten();
-
-	let bytes = prompt_bytes(db, (&user.id, &chat_id), req, (model, system_config.as_ref()), preset.as_ref()).await?;
+	let (model_access_res, provider_knowledge_res, system_config_res, history_bytes_res, attached_res) = tokio::join!(
+		require_model_access(db, &user.id, model),
+		provider_and_knowledge_access(db, (&user.id, &chat_id), model, req),
+		ModelConfig::find_system_by_stable_key(db, &model.model_id),
+		Message::active_prompt_bytes(db, &chat_id),
+		attachment_bytes_with_cache(db, &user.id, req),
+	);
+	model_access_res?;
+	let (provider_slugs, knowledge_check) = provider_knowledge_res?;
+	let system_config = system_config_res.ok().flatten();
+	let history = history_bytes_res.map_err(internal("Failed to check budget status"))?;
+	let (attached, loaded_attachments) = attached_res?;
+	let system_bytes = system_config.as_ref().and_then(|config| config.system_prompt.as_deref()).map_or(0, str::len);
+	let preset_bytes = preset.as_ref().and_then(|preset| preset.system_prompt.as_deref()).map_or(0, str::len);
+	let total_bytes = history
+		.total
+		.saturating_add(attached)
+		.saturating_add(request_bytes(req))
+		.saturating_add(system_bytes as u64)
+		.saturating_add(preset_bytes as u64);
+	let bytes = fit_context(model, system_config.as_ref(), total_bytes, history.attached.saturating_add(attached))?;
 	let budget = admit(state, user.id, model, bytes).await?;
 
 	let request_settings = RequestSettings {
@@ -476,7 +548,12 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		.await
 		.map_err(internal("Failed to save the chat's MCP accounts"))?;
 	let user_message = store_user_message(db, &chat_id, Some(&model.id), req, &request_settings).await?;
-	let (assistant_parent_id, assistant_fork_index, messages) = select_fork(db, &chat_id, req, user_message.as_ref()).await?;
+
+	let ((assistant_parent_id, assistant_fork_index, messages), mut knowledge, tool_enabled) = tokio::try_join!(
+		select_fork(db, &chat_id, req, user_message.as_ref()),
+		knowledge_bases(state, &user.id, &chat_id, req, preset.as_ref()),
+		knowledge_tool_enabled(db, &request_settings.enabled_tools, system_config.as_ref()),
+	)?;
 
 	let inputs = RequestInputs {
 		user,
@@ -489,15 +566,13 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		enabled_tools: &request_settings.enabled_tools,
 		provider_slugs: &provider_slugs,
 		config_tools: true,
+		prefetched_attachments: Some(&loaded_attachments),
 	};
-	let mut ir = build_request(db, &inputs, messages).await?;
-	let mut knowledge = knowledge_bases(state, &user.id, &chat_id, req, preset.as_ref()).await?;
-	allowed_for_model(db, &knowledge_check, &mut knowledge).await?;
+	let (mut ir, ()) = tokio::try_join!(build_request(db, &inputs, messages), allowed_for_model(db, &knowledge_check, &mut knowledge))?;
 	let capabilities = system_config.as_ref().and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
-	let tool_enabled = knowledge_tool_enabled(db, &request_settings.enabled_tools, system_config.as_ref()).await?;
 	offer_knowledge(&mut ir, &mut knowledge, tool_enabled, capabilities);
 
-	Ok(PreparedTurn {
+	let turn = PreparedTurn {
 		chat_id,
 		model_id: model.id,
 		reservation: budget.reservation,
@@ -518,7 +593,8 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		running: None,
 		agents: None,
 		role: TurnRole::Main,
-	})
+	};
+	Ok((turn, system_config))
 }
 
 /// The tools the turn asked for: a locking preset's, else the request's.

@@ -107,21 +107,9 @@ impl Chat {
 	///
 	/// # Errors
 	/// Returns an error when the chats cannot be loaded.
+	#[cfg(test)]
 	pub async fn subagents(pool: &PgPool, parent_chat_id: &Uuid, live: &std::collections::HashSet<Uuid>) -> Result<Vec<SubagentSummary>, sqlx::Error> {
-		let rows = sqlx::query_as::<_, SubagentRow>(
-			r#"
-			SELECT c.id, c.title, c.subagent_agent, c.subagent_status, c.created_at,
-				(SELECT m.model_id FROM messages m WHERE m.chat_id = c.id AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS model_id,
-				CASE WHEN c.subagent_status <> 'running' THEN (SELECT MAX(m.created_at) FROM messages m WHERE m.chat_id = c.id) END AS finished_at
-			FROM chats c
-			WHERE c.parent_chat_id = $1
-			  AND (c.parent_message_id IS NULL OR EXISTS (SELECT 1 FROM messages m WHERE m.id = c.parent_message_id AND m.is_active_fork))
-			ORDER BY c.created_at
-			"#,
-		)
-		.bind(parent_chat_id)
-		.fetch_all(pool)
-		.await?;
+		let rows = Self::subagent_rows(pool, parent_chat_id).await?;
 		Ok(rows
 			.into_iter()
 			.map(|row| SubagentSummary {
@@ -134,6 +122,43 @@ impl Chat {
 				finished_at: row.finished_at,
 			})
 			.collect())
+	}
+
+	/// The subagents of a main chat with live status resolved directly against `running`.
+	///
+	/// # Errors
+	/// Returns an error when the chats cannot be loaded.
+	pub async fn subagents_for(pool: &PgPool, parent_chat_id: &Uuid, running: &crate::types::RunningTurns) -> Result<Vec<SubagentSummary>, sqlx::Error> {
+		let rows = Self::subagent_rows(pool, parent_chat_id).await?;
+		Ok(rows
+			.into_iter()
+			.map(|row| SubagentSummary {
+				status: SubagentStatus::effective(&row.subagent_status, running.is_running(&row.id)),
+				id: row.id,
+				title: row.title,
+				agent: row.subagent_agent,
+				model_id: row.model_id,
+				created_at: row.created_at.unwrap_or_else(Utc::now),
+				finished_at: row.finished_at,
+			})
+			.collect())
+	}
+
+	async fn subagent_rows(pool: &PgPool, parent_chat_id: &Uuid) -> Result<Vec<SubagentRow>, sqlx::Error> {
+		sqlx::query_as::<_, SubagentRow>(
+			r#"
+			SELECT c.id, c.title, c.subagent_agent, c.subagent_status, c.created_at,
+				(SELECT m.model_id FROM messages m WHERE m.chat_id = c.id AND m.role = 'assistant' ORDER BY m.created_at DESC LIMIT 1) AS model_id,
+				CASE WHEN c.subagent_status <> 'running' THEN (SELECT MAX(m.created_at) FROM messages m WHERE m.chat_id = c.id) END AS finished_at
+			FROM chats c
+			WHERE c.parent_chat_id = $1
+			  AND (c.parent_message_id IS NULL OR EXISTS (SELECT 1 FROM messages m WHERE m.id = c.parent_message_id AND m.is_active_fork))
+			ORDER BY c.created_at
+			"#,
+		)
+		.bind(parent_chat_id)
+		.fetch_all(pool)
+		.await
 	}
 
 	/// Adds what a turn the user drove in subagent chat `id` said to the note its main chat reads on its next turn, and
@@ -195,6 +220,7 @@ impl Chat {
 	///
 	/// # Errors
 	/// Returns an error when the chats cannot be loaded.
+	#[cfg(test)]
 	pub async fn subagent_ids(pool: &PgPool, parent_chat_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
 		sqlx::query_scalar("SELECT id FROM chats WHERE parent_chat_id = $1").bind(parent_chat_id).fetch_all(pool).await
 	}
