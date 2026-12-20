@@ -40,86 +40,65 @@
 		</div>
 
 		<ul v-else class="space-y-3">
-			<li
+			<DeveloperKeyCard
 				v-for="apiKey in developer.keys"
 				:key="apiKey.id"
-				class="rounded-lg border border-border bg-card p-4"
-				:class="keyStatus(apiKey) === 'revoked' ? 'opacity-70' : ''"
-				:data-testid="`key-${apiKey.name}`"
+				:api-key="apiKey"
+				:test-id="`key-${apiKey.name}`"
 			>
-				<div class="flex flex-col gap-3">
-					<div class="min-w-0 space-y-1">
-						<div class="flex flex-wrap items-center gap-2">
-							<span class="truncate font-semibold text-foreground">{{ apiKey.name }}</span>
-							<DeveloperKeyStatusBadge :api-key="apiKey" />
-						</div>
-						<p class="font-mono text-sm text-muted-foreground">{{ maskedKey(apiKey) }}</p>
-						<p class="text-xs text-muted-foreground">
-							{{ developer.teamById(apiKey.team_id)?.name ?? store.getTranslation('developer.keys.unknown_team') }}
-							· {{ apiKey.scopes.join(', ') }}
-						</p>
-						<p class="text-xs text-muted-foreground">
-							{{ store.getTranslation('developer.keys.created', {date: formatDateTime(apiKey.created_at)}) }}
-							· {{ apiKey.last_used_at ? store.getTranslation('developer.keys.last_used', {date: formatDateTime(apiKey.last_used_at)}) : store.getTranslation('developer.keys.never_used') }}
-							<template v-if="apiKey.expires_at"> · {{ store.getTranslation('developer.keys.expires', {date: formatDateTime(apiKey.expires_at)}) }}</template>
-							<template v-if="apiKey.max_concurrent_requests"> · {{ store.getTranslation('developer.keys.concurrency', {count: apiKey.max_concurrent_requests}) }}</template>
-						</p>
-						<p v-if="keyStatus(apiKey) === 'expired'" class="text-xs text-destructive">{{ store.getTranslation('developer.keys.expired_hint') }}</p>
-						<p v-if="apiKey.admin_disabled" class="text-xs text-destructive">{{ store.getTranslation('developer.keys.admin_disabled_hint') }}</p>
-						<p v-if="keyStatus(apiKey) === 'revoked'" class="text-xs text-destructive">
-							{{ store.getTranslation('developer.keys.revoked_hint', {date: formatDateTime(apiKey.revoked_at ?? '')}) }}
-						</p>
+				<template #meta>
+					{{ developer.teamById(apiKey.team_id)?.name ?? store.getTranslation('developer.keys.unknown_team') }}
+					· {{ apiKey.scopes.join(', ') }}
+				</template>
+				<template v-if="apiKey.max_concurrent_requests" #timestamps-extra>
+					· {{ store.getTranslation('developer.keys.concurrency', {count: apiKey.max_concurrent_requests}) }}
+				</template>
+				<template #hints>
+					<p v-if="keyStatus(apiKey) === 'expired'" class="text-xs text-destructive">{{ store.getTranslation('developer.keys.expired_hint') }}</p>
+					<p v-if="apiKey.admin_disabled" class="text-xs text-destructive">{{ store.getTranslation('developer.keys.admin_disabled_hint') }}</p>
+					<p v-if="keyStatus(apiKey) === 'revoked'" class="text-xs text-destructive">
+						{{ store.getTranslation('developer.keys.revoked_hint', {date: formatDateTime(apiKey.revoked_at ?? '')}) }}
+					</p>
+				</template>
+				<template #actions>
+					<div class="flex items-center gap-2 pr-2">
+						<ShadSwitch
+							:model-value="apiKey.is_enabled && !apiKey.admin_disabled"
+							:disabled="apiKey.admin_disabled"
+							:aria-label="store.getTranslation(apiKey.admin_disabled ? 'developer.keys.admin_disabled' : 'developer.keys.enabled')"
+							@update:model-value="toggleEnabled(apiKey, $event === true)"
+						/>
+						<span :class="apiKey.admin_disabled ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'">
+							{{ store.getTranslation(apiKey.admin_disabled ? 'developer.keys.admin_disabled' : 'developer.keys.enabled') }}
+						</span>
 					</div>
-
-					<div v-if="!apiKey.revoked_at" class="flex flex-wrap items-center gap-2">
-						<div class="flex items-center gap-2 pr-2">
-							<ShadSwitch
-								:model-value="apiKey.is_enabled && !apiKey.admin_disabled"
-								:disabled="apiKey.admin_disabled"
-								:aria-label="store.getTranslation(apiKey.admin_disabled ? 'developer.keys.admin_disabled' : 'developer.keys.enabled')"
-								@update:model-value="toggleEnabled(apiKey, $event === true)"
-							/>
-							<span :class="apiKey.admin_disabled ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'">
-								{{ store.getTranslation(apiKey.admin_disabled ? 'developer.keys.admin_disabled' : 'developer.keys.enabled') }}
-							</span>
-						</div>
-						<ShadButton v-if="keyStatus(apiKey) === 'active' && apiKey.scopes.includes('inference:write')" as-child variant="outline" size="sm">
-							<NuxtLink :to="`/developer/playground?key=${apiKey.id}`">
-								<FlaskConical class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.try') }}
-							</NuxtLink>
-						</ShadButton>
-						<ShadButton variant="outline" size="sm" @click="renameTarget = apiKey; renameValue = apiKey.name">
-							<Pencil class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.rename') }}
-						</ShadButton>
-						<ShadButton variant="outline" size="sm" @click="limitsTarget = apiKey">
-							<Gauge class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.limits') }}
-						</ShadButton>
-						<ShadButton variant="outline" size="sm" @click="budgetTarget = apiKey">
-							<Wallet class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.budget') }}
-						</ShadButton>
-						<ShadButton v-if="!apiKey.admin_disabled" variant="outline" size="sm" @click="rotateTarget = apiKey">
-							<RefreshCw class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.rotate') }}
-						</ShadButton>
-						<ShadButton variant="outline" size="sm" class="text-destructive hover:text-destructive" @click="revokeTarget = apiKey">
-							<Ban class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.revoke') }}
-						</ShadButton>
-					</div>
-				</div>
-			</li>
+					<ShadButton v-if="keyStatus(apiKey) === 'active' && apiKey.scopes.includes('inference:write')" as-child variant="outline" size="sm">
+						<NuxtLink :to="`/developer/playground?key=${apiKey.id}`">
+							<FlaskConical class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.try') }}
+						</NuxtLink>
+					</ShadButton>
+					<ShadButton variant="outline" size="sm" @click="renameTarget = apiKey; renameValue = apiKey.name">
+						<Pencil class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.rename') }}
+					</ShadButton>
+					<ShadButton variant="outline" size="sm" @click="limitsTarget = apiKey">
+						<Gauge class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.limits') }}
+					</ShadButton>
+					<ShadButton variant="outline" size="sm" @click="budgetTarget = apiKey">
+						<Wallet class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.budget') }}
+					</ShadButton>
+					<ShadButton v-if="!apiKey.admin_disabled" variant="outline" size="sm" @click="rotateTarget = apiKey">
+						<RefreshCw class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.rotate') }}
+					</ShadButton>
+					<ShadButton variant="outline" size="sm" class="text-destructive hover:text-destructive" @click="revokeTarget = apiKey">
+						<Ban class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.revoke') }}
+					</ShadButton>
+				</template>
+			</DeveloperKeyCard>
 		</ul>
 
 		<DeveloperTeamKeys v-if="developer.managedTeams.length" />
 
-		<DeveloperCreateKeyDialog v-model:open="createOpen" @created="onCreated" />
-		<DeveloperRotateKeyDialog :open="!!rotateTarget" :api-key="rotateTarget" @update:open="rotateTarget = null" @rotated="onRotated" />
-		<DeveloperKeyLimitsDialog :open="!!limitsTarget" :api-key="limitsTarget" @update:open="limitsTarget = null" />
-		<DeveloperKeyBudgetDialog :open="!!budgetTarget" :api-key="budgetTarget" @update:open="budgetTarget = null" />
-		<DeveloperKeyRevealDialog
-			v-model:open="revealOpen"
-			:token="revealToken"
-			:title="revealTitle"
-			:previous-expires-at="revealPreviousExpiry"
-		/>
+		<DeveloperKeyDialogs :dialogs="dialogs" />
 
 		<ShadDialog :open="!!renameTarget" @update:open="renameTarget = null">
 			<ShadDialogContent class="sm:max-w-[420px]">
@@ -136,19 +115,6 @@
 				</ShadDialogFooter>
 			</ShadDialogContent>
 		</ShadDialog>
-
-		<ShadDialog :open="!!revokeTarget" @update:open="revokeTarget = null">
-			<ShadDialogContent class="sm:max-w-[440px]">
-				<ShadDialogHeader>
-					<ShadDialogTitle>{{ store.getTranslation('developer.revoke.title') }}</ShadDialogTitle>
-					<ShadDialogDescription>{{ store.getTranslation('developer.revoke.description', {name: revokeTarget?.name ?? ''}) }}</ShadDialogDescription>
-				</ShadDialogHeader>
-				<ShadDialogFooter>
-					<ShadButton variant="outline" @click="revokeTarget = null">{{ store.getTranslation('common.cancel') }}</ShadButton>
-					<ShadButton variant="destructive" @click="revoke">{{ store.getTranslation('developer.keys.revoke') }}</ShadButton>
-				</ShadDialogFooter>
-			</ShadDialogContent>
-		</ShadDialog>
 	</div>
 </template>
 
@@ -159,7 +125,7 @@ import {AlertTriangle, Ban, FlaskConical, Gauge, KeyRound, Pencil, Plus, Refresh
 import {useMainStore} from '@/stores';
 import {useBudgetStore} from '@/stores/budgetStore';
 import {useDeveloperStore} from '@/stores/developerStore';
-import type {DeveloperKey, DeveloperKeyRotation, DeveloperKeyWithToken} from '~/types/developer';
+import type {DeveloperKey} from '~/types/developer';
 
 const store = useMainStore();
 const {run} = useAsyncAction();
@@ -167,35 +133,13 @@ const developer = useDeveloperStore();
 const budgetStore = useBudgetStore();
 
 const budgetBlocked = computed(() => budgetStore.myStatus?.decision === 'block');
-const createOpen = ref(false);
+const dialogs = useDeveloperKeyDialogs();
+const {createOpen, rotateTarget, limitsTarget, budgetTarget, revokeTarget} = dialogs;
 const renameTarget = ref<DeveloperKey | null>(null);
 const renameValue = ref('');
-const rotateTarget = ref<DeveloperKey | null>(null);
-const limitsTarget = ref<DeveloperKey | null>(null);
-const budgetTarget = ref<DeveloperKey | null>(null);
-const revokeTarget = ref<DeveloperKey | null>(null);
-const revealOpen = ref(false);
-const revealToken = ref('');
-const revealTitle = ref('developer.reveal.title_created');
-const revealPreviousExpiry = ref<string | null>(null);
 
 async function reload() {
 	await developer.load().catch(() => {});
-}
-
-function showToken(token: string, title: string, previousExpiry: string | null) {
-	revealToken.value = token;
-	revealTitle.value = title;
-	revealPreviousExpiry.value = previousExpiry;
-	revealOpen.value = true;
-}
-
-function onCreated(key: DeveloperKeyWithToken) {
-	showToken(key.token, 'developer.reveal.title_created', null);
-}
-
-function onRotated(rotation: DeveloperKeyRotation) {
-	showToken(rotation.key.token, 'developer.reveal.title_rotated', rotation.previous.expires_at);
 }
 
 function toggleEnabled(apiKey: DeveloperKey, enabled: boolean) {
@@ -207,14 +151,6 @@ async function rename() {
 	if (!target || !renameValue.value.trim()) return;
 	if (await run(() => developer.updateKey(target.id, {name: renameValue.value.trim()}), 'developer.keys.renamed', 'developer.keys.update_error')) {
 		renameTarget.value = null;
-	}
-}
-
-async function revoke() {
-	const target = revokeTarget.value;
-	if (!target) return;
-	if (await run(() => developer.revokeKey(target.id), 'developer.keys.revoked', 'developer.keys.update_error')) {
-		revokeTarget.value = null;
 	}
 }
 

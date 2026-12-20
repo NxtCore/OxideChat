@@ -191,14 +191,15 @@ mod ledger {
 		let ledger = BudgetLedger::spawn();
 		let first = ledger.admit_checks(vec![check(1, 6, 0, BudgetAction::Block)], Decimal::from(3)).await?;
 		let id = reservation_id(&first)?;
-		let epoch = ledger.epoch();
+		let load = ledger.start_load();
 		ledger.settle(id, None);
 		let stale = || vec![check(1, 6, 0, BudgetAction::Block)];
-		let second = ledger.admit_at(stale(), Decimal::from(3), epoch).await?;
-		assert!(matches!(ledger.admit_at(stale(), Decimal::from(3), epoch).await, Err(BudgetError::Exceeded)));
-		let fresh = ledger.epoch();
-		assert!(matches!(ledger.admit_at(vec![check(1, 6, 3, BudgetAction::Block)], Decimal::from(1), fresh).await, Err(BudgetError::Exceeded)));
-		drop((first, second));
+		let second = ledger.admit_with_guard(stale(), Decimal::from(3), &load).await?;
+		assert!(matches!(ledger.admit_with_guard(stale(), Decimal::from(3), &load).await, Err(BudgetError::Exceeded)));
+		drop(load);
+		let fresh = ledger.start_load();
+		assert!(matches!(ledger.admit_with_guard(vec![check(1, 6, 3, BudgetAction::Block)], Decimal::from(1), &fresh).await, Err(BudgetError::Exceeded)));
+		drop((fresh, first, second));
 		Ok(())
 	}
 

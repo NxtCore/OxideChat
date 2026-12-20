@@ -23,47 +23,51 @@ const QUEUE_BATCH: usize = 128;
 const QUEUE_WRITERS: usize = 4;
 const BATCH_LINGER: std::time::Duration = std::time::Duration::from_millis(5);
 
-struct PreparedBatchRow {
-	idx: usize,
+struct CostRowContext {
 	user_id: Option<Uuid>,
 	team_id: Option<Uuid>,
 	api_key_id: Option<Uuid>,
 	model_id: Uuid,
 	provider_id: Uuid,
-	budget_id: Option<Uuid>,
 	cost_total: Decimal,
 	request_id: Option<Uuid>,
 	finished_at: DateTime<Utc>,
 }
 
-fn build_batch_usage_row<'a>(record: &'a CostRecord, row: &'a PreparedBatchRow) -> UsageEventRecord<'a> {
+struct PreparedBatchRow {
+	idx: usize,
+	budget_id: Option<Uuid>,
+	ctx: CostRowContext,
+}
+
+fn build_usage_row<'a>(record: &'a CostRecord, ctx: &'a CostRowContext) -> UsageEventRecord<'a> {
 	UsageEventRecord {
-		user_id: row.user_id.as_ref(),
-		team_id: row.team_id,
-		api_key_id: row.api_key_id,
-		model_id: &row.model_id,
+		user_id: ctx.user_id.as_ref(),
+		team_id: ctx.team_id,
+		api_key_id: ctx.api_key_id,
+		model_id: &ctx.model_id,
 		preset_id: metadata_uuid(record, PRESET_METADATA_KEY),
-		provider_id: &row.provider_id,
+		provider_id: &ctx.provider_id,
 		request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
 		input_tokens: token_count(record.usage.input_tokens),
 		output_tokens: token_count(record.usage.output_tokens),
 		reasoning_tokens: token_count(record.usage.reasoning_tokens),
-		cost_total: row.cost_total,
+		cost_total: ctx.cost_total,
 		guard_event_id: metadata_uuid(record, crate::types::GUARD_EVENT_METADATA_KEY),
 	}
 }
 
-fn build_batch_log_row<'a>(record: &'a CostRecord, row: &PreparedBatchRow) -> Option<RequestLogRecord<'a>> {
-	if row.api_key_id.is_none() || row.request_id.is_none() {
+fn build_log_row<'a>(record: &'a CostRecord, ctx: &CostRowContext) -> Option<RequestLogRecord<'a>> {
+	if ctx.api_key_id.is_none() || ctx.request_id.is_none() {
 		return None;
 	}
 	let (status, error_category) = request_outcome(record.finalization);
 	let streaming = record.metadata.get(STREAMING_METADATA_KEY).is_some_and(|value| value == "true");
 	Some(RequestLogRecord {
-		user_id: row.user_id,
-		team_id: row.team_id,
-		api_key_id: row.api_key_id,
-		model_id: Some(row.model_id),
+		user_id: ctx.user_id,
+		team_id: ctx.team_id,
+		api_key_id: ctx.api_key_id,
+		model_id: Some(ctx.model_id),
 		public_model_id: record.metadata.get(PUBLIC_MODEL_METADATA_KEY).map_or(record.model.as_str(), String::as_str),
 		request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
 		status,
@@ -71,12 +75,12 @@ fn build_batch_log_row<'a>(record: &'a CostRecord, row: &PreparedBatchRow) -> Op
 		input_tokens: token_count(record.usage.input_tokens),
 		output_tokens: token_count(record.usage.output_tokens),
 		reasoning_tokens: token_count(record.usage.reasoning_tokens),
-		cost_total: row.cost_total,
-		request_id: row.request_id,
+		cost_total: ctx.cost_total,
+		request_id: ctx.request_id,
 		provider: Some(record.provider.as_str()),
 		error_category,
 		streaming,
-		latency_ms: latency_ms(record, row.finished_at),
+		latency_ms: latency_ms(record, ctx.finished_at),
 		finish_reason: record.finish_reason.map(FinishReason::as_str),
 		time_to_first_token_ms: record
 			.time_to_first_token
@@ -145,15 +149,17 @@ impl OxideCostSink {
 			let cost_total = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
 			prepared.push(PreparedBatchRow {
 				idx,
-				user_id,
-				team_id,
-				api_key_id,
-				model_id,
-				provider_id,
 				budget_id,
-				cost_total,
-				request_id,
-				finished_at: *finished_at,
+				ctx: CostRowContext {
+					user_id,
+					team_id,
+					api_key_id,
+					model_id,
+					provider_id,
+					cost_total,
+					request_id,
+					finished_at: *finished_at,
+				},
 			});
 		}
 		(prepared, fallback)
@@ -163,11 +169,11 @@ impl OxideCostSink {
 	async fn flush_prepared_batch(&self, records: &[(Box<CostRecord>, DateTime<Utc>)], prepared: &[PreparedBatchRow]) -> bool {
 		let usage_rows: Vec<UsageEventRecord<'_>> = prepared
 			.iter()
-			.map(|row| build_batch_usage_row(&records[row.idx].0, row))
+			.map(|row| build_usage_row(&records[row.idx].0, &row.ctx))
 			.collect();
 		let log_rows: Vec<RequestLogRecord<'_>> = prepared
 			.iter()
-			.filter_map(|row| build_batch_log_row(&records[row.idx].0, row))
+			.filter_map(|row| build_log_row(&records[row.idx].0, &row.ctx))
 			.collect();
 		let Ok(mut tx) = self.state.db.begin().await else {
 			return false;
@@ -195,7 +201,7 @@ impl OxideCostSink {
 		}
 		for row in prepared {
 			if let Some(id) = row.budget_id {
-				self.state.budget_ledger.settle(id, Some(StoredUsage { team_id: row.team_id, ..stored }));
+				self.state.budget_ledger.settle(id, Some(StoredUsage { team_id: row.ctx.team_id, ..stored }));
 			}
 		}
 		true
@@ -239,94 +245,48 @@ impl OxideCostSink {
 		let Some(model_id) = metadata_uuid(record, "oxide_model_id") else {
 			return Ok(None);
 		};
-		let (provider_id, fallback_model_id) = match metadata_uuid(record, PROVIDER_ID_METADATA_KEY) {
-			Some(provider_id) => (provider_id, record.model.as_str()),
+		let provider_id = match metadata_uuid(record, PROVIDER_ID_METADATA_KEY) {
+			Some(provider_id) => provider_id,
 			None => {
 				let Some(model) = Model::find_by_id(&self.state.db, &model_id).await? else {
 					return Ok(None);
 				};
-				(model.provider_id, record.model.as_str())
+				model.provider_id
 			}
 		};
-		let input_tokens = token_count(record.usage.input_tokens);
-		let output_tokens = token_count(record.usage.output_tokens);
-		let reasoning_tokens = token_count(record.usage.reasoning_tokens);
 		let team_id = match (metadata_team_id, user_id.as_ref()) {
 			(Some(team_id), _) => Some(team_id),
 			(None, Some(user_id)) => Budget::primary_team_id(&self.state.db, user_id).await?,
 			(None, None) => None,
 		};
-		let mut usage = UsageEventRecord {
-			user_id: user_id.as_ref(),
+		let ctx = CostRowContext {
+			user_id,
 			team_id,
 			api_key_id,
-			model_id: &model_id,
-			preset_id: metadata_uuid(record, PRESET_METADATA_KEY),
-			provider_id: &provider_id,
-			request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
-			input_tokens,
-			output_tokens,
-			reasoning_tokens,
-			cost_total: Decimal::ZERO,
-			guard_event_id: metadata_uuid(record, crate::types::GUARD_EVENT_METADATA_KEY),
+			model_id,
+			provider_id,
+			cost_total: Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO),
+			request_id: metadata_uuid(record, REQUEST_ID_METADATA_KEY),
+			finished_at,
 		};
-		usage.cost_total = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
-		let cost_total = usage.cost_total;
 		if let Some(id) = budget_id {
-			self.state.budget_ledger.reconcile(id, cost_total);
+			self.state.budget_ledger.reconcile(id, ctx.cost_total);
 		}
+		let usage = build_usage_row(record, &ctx);
 		let stored = UsageEvent::record_in_transaction(&self.state.db, usage).await?;
-		if let Err(error) = self.log_request(record, &usage, (model_id, fallback_model_id), finished_at).await {
+		if let Err(error) = self.log_request(record, &ctx).await {
 			tracing::warn!(%error, "failed to record a gateway request log");
 		}
 		Ok(Some(stored))
 	}
 
 	/// Stores the request log of a gateway request, after its usage, so a failure here never stores the usage again.
-	async fn log_request(
-		&self,
-		record: &CostRecord,
-		usage: &UsageEventRecord<'_>,
-		(model_id, fallback_model_id): (Uuid, &str),
-		finished_at: DateTime<Utc>,
-	) -> Result<(), sqlx::Error> {
-		let request_id = metadata_uuid(record, REQUEST_ID_METADATA_KEY);
-		if usage.api_key_id.is_none() || request_id.is_none() {
+	async fn log_request(&self, record: &CostRecord, ctx: &CostRowContext) -> Result<(), sqlx::Error> {
+		let Some(log_row) = build_log_row(record, ctx) else {
 			return Ok(());
-		}
-		let (status, error_category) = request_outcome(record.finalization);
-		let streaming = record.metadata.get(STREAMING_METADATA_KEY).is_some_and(|value| value == "true");
-		RequestLog::record(
-			&self.state.db,
-			RequestLogRecord {
-				user_id: usage.user_id.copied(),
-				team_id: usage.team_id,
-				api_key_id: usage.api_key_id,
-				model_id: Some(model_id),
-				public_model_id: record.metadata.get(PUBLIC_MODEL_METADATA_KEY).map_or(fallback_model_id, String::as_str),
-				request_type: record.metadata.get("oxide_request_type").map_or("gateway", String::as_str),
-				status,
-				status_code: None,
-				input_tokens: usage.input_tokens,
-				output_tokens: usage.output_tokens,
-				reasoning_tokens: usage.reasoning_tokens,
-				cost_total: usage.cost_total,
-				request_id,
-				provider: Some(record.provider.as_str()),
-				error_category,
-				streaming,
-				latency_ms: latency_ms(record, finished_at),
-				finish_reason: record.finish_reason.map(FinishReason::as_str),
-				time_to_first_token_ms: record
-					.time_to_first_token
-					.filter(|_| streaming)
-					.map(|duration| i32::try_from(duration.as_millis()).unwrap_or(i32::MAX)),
-				preset_id: metadata_uuid(record, PRESET_METADATA_KEY),
-				gateway_model_id: metadata_uuid(record, crate::types::GATEWAY_MODEL_METADATA_KEY),
-			},
-		)
-		.await?;
-		if let (Some(request_id), Some(from)) = (request_id, metadata_uuid(record, ROUTED_FROM_METADATA_KEY))
+		};
+		RequestLog::record(&self.state.db, log_row).await?;
+		if let (Some(request_id), Some(from)) = (ctx.request_id, metadata_uuid(record, ROUTED_FROM_METADATA_KEY))
 			&& let Err(error) = RequestLog::mark_rerouted(&self.state.db, &request_id, &from).await
 		{
 			tracing::warn!(%error, %request_id, "failed to mark a rerouted request log");

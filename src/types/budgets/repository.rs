@@ -52,22 +52,8 @@ struct ActiveKeyBudgetRow {
 	key_id: Uuid,
 	key_name: String,
 	key_team_id: Uuid,
-	id: Uuid,
-	name: String,
-	description: Option<String>,
-	amount: Decimal,
-	kind: String,
-	interval: String,
-	reset_strategy: String,
-	on_exceed: String,
-	is_enabled: bool,
-	created_at: DateTime<Utc>,
-	updated_at: DateTime<Utc>,
-	assignment_id: Uuid,
-	team_id: Option<Uuid>,
-	user_id: Option<Uuid>,
-	api_key_id: Option<Uuid>,
-	assigned_at: DateTime<Utc>,
+	#[sqlx(flatten)]
+	effective: EffectiveBudgetRow,
 }
 
 /// Active API key metadata alongside its evaluated budgets, loaded in constant SQL round-trips.
@@ -108,21 +94,100 @@ struct TeamBudgetRow {
 #[derive(sqlx::FromRow)]
 struct UserEffectiveBudgetRow {
 	target_user_id: Uuid,
-	id: Uuid,
-	name: String,
-	description: Option<String>,
-	amount: Decimal,
-	kind: String,
-	interval: String,
-	reset_strategy: String,
-	on_exceed: String,
-	is_enabled: bool,
-	created_at: DateTime<Utc>,
-	updated_at: DateTime<Utc>,
-	assignment_id: Uuid,
-	team_id: Option<Uuid>,
-	user_id: Option<Uuid>,
-	assigned_at: DateTime<Utc>,
+	#[sqlx(flatten)]
+	effective: EffectiveBudgetRow,
+}
+
+#[derive(Clone, Copy)]
+enum AssignmentTargetScope<'a> {
+	Team(&'a Uuid),
+	User(&'a Uuid),
+}
+
+impl<'a> AssignmentTargetScope<'a> {
+	fn id(self) -> &'a Uuid {
+		match self {
+			Self::Team(id) | Self::User(id) => id,
+		}
+	}
+
+	fn advisory_lock_key(self, kind: &str) -> i64 {
+		match self {
+			Self::Team(team_id) => Budget::advisory_lock_key(kind, Some(team_id), None),
+			Self::User(user_id) => Budget::advisory_lock_key(kind, None, Some(user_id)),
+		}
+	}
+
+	fn audit_event(self) -> &'static str {
+		match self {
+			Self::Team(_) => EVENT_TEAM_BUDGET_UPDATED,
+			Self::User(_) => EVENT_USER_BUDGET_UPDATED,
+		}
+	}
+
+	fn audit_target(self) -> &'static str {
+		match self {
+			Self::Team(_) => AUDIT_TEAM_TARGET,
+			Self::User(_) => AUDIT_USER_TARGET,
+		}
+	}
+
+	fn delete_same_kind_sql(self) -> &'static str {
+		match self {
+			Self::Team(_) => "DELETE FROM budget_assignments ba USING budgets b WHERE ba.budget_id = b.id AND ba.team_id = $1 AND b.kind = $2::budget_kind",
+			Self::User(_) => "DELETE FROM budget_assignments ba USING budgets b WHERE ba.budget_id = b.id AND ba.user_id = $1 AND b.kind = $2::budget_kind",
+		}
+	}
+
+	fn insert_sql(self) -> &'static str {
+		match self {
+			Self::Team(_) => "INSERT INTO budget_assignments (budget_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+			Self::User(_) => "INSERT INTO budget_assignments (budget_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+		}
+	}
+
+	fn delete_budget_sql(self) -> &'static str {
+		match self {
+			Self::Team(_) => "DELETE FROM budget_assignments WHERE budget_id = $1 AND team_id = $2",
+			Self::User(_) => "DELETE FROM budget_assignments WHERE budget_id = $1 AND user_id = $2",
+		}
+	}
+
+	fn budget_ids_sql(self) -> &'static str {
+		match self {
+			Self::Team(_) => "SELECT budget_id FROM budget_assignments WHERE team_id = $1 ORDER BY budget_id",
+			Self::User(_) => "SELECT budget_id FROM budget_assignments WHERE user_id = $1 ORDER BY budget_id",
+		}
+	}
+}
+
+struct ResetWindowColumns {
+	assignment_ids: Vec<Uuid>,
+	budget_ids: Vec<Uuid>,
+	team_ids: Vec<Uuid>,
+	kinds: Vec<String>,
+}
+
+impl ResetWindowColumns {
+	fn from_budgets<'a>(budgets: impl ExactSizeIterator<Item = &'a EffectiveBudget>) -> Self {
+		let len = budgets.len();
+		let mut assignment_ids = Vec::with_capacity(len);
+		let mut budget_ids = Vec::with_capacity(len);
+		let mut team_ids = Vec::with_capacity(len);
+		let mut kinds = Vec::with_capacity(len);
+		for budget in budgets {
+			assignment_ids.push(budget.assignment_id);
+			budget_ids.push(budget.budget.id);
+			team_ids.push(budget.team_id.unwrap_or_else(Uuid::nil));
+			kinds.push(budget.budget.kind.clone());
+		}
+		Self {
+			assignment_ids,
+			budget_ids,
+			team_ids,
+			kinds,
+		}
+	}
 }
 
 #[derive(sqlx::FromRow)]
@@ -330,90 +395,39 @@ impl Budget {
 		Ok(())
 	}
 
-	async fn assign_to_team_in(tx: &mut Transaction<'_, Postgres>, budget_id: Uuid, kind: &str, team_id: &Uuid) -> Result<(), sqlx::Error> {
-		let lock_key = Self::advisory_lock_key(kind, Some(team_id), None);
+	async fn assign_target_in(tx: &mut Transaction<'_, Postgres>, budget_id: Uuid, kind: &str, target: AssignmentTargetScope<'_>) -> Result<(), sqlx::Error> {
+		let lock_key = target.advisory_lock_key(kind);
 		sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key).execute(&mut **tx).await?;
-		sqlx::query(
-			r#"
-			DELETE FROM budget_assignments ba
-			USING budgets b
-			WHERE ba.budget_id = b.id
-			  AND ba.team_id = $1
-			  AND b.kind = $2::budget_kind
-			"#,
-		)
-		.bind(team_id)
-		.bind(kind)
-		.execute(&mut **tx)
-		.await?;
-		sqlx::query("INSERT INTO budget_assignments (budget_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+		sqlx::query(target.delete_same_kind_sql())
+			.bind(target.id())
+			.bind(kind)
+			.execute(&mut **tx)
+			.await?;
+		sqlx::query(target.insert_sql())
 			.bind(budget_id)
-			.bind(team_id)
+			.bind(target.id())
 			.execute(&mut **tx)
 			.await?;
 		Ok(())
 	}
 
-	async fn team_budget_ids(tx: &mut Transaction<'_, Postgres>, team_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
-		sqlx::query_scalar("SELECT budget_id FROM budget_assignments WHERE team_id = $1 ORDER BY budget_id")
-			.bind(team_id)
+	async fn target_budget_ids(tx: &mut Transaction<'_, Postgres>, target: AssignmentTargetScope<'_>) -> Result<Vec<Uuid>, sqlx::Error> {
+		sqlx::query_scalar(target.budget_ids_sql())
+			.bind(target.id())
 			.fetch_all(&mut **tx)
 			.await
 	}
 
-	async fn audit_team_budget(tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, team_id: &Uuid, before: &[Uuid]) -> Result<(), sqlx::Error> {
-		let after = Self::team_budget_ids(tx, team_id).await?;
+	async fn audit_target_budget(tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, target: AssignmentTargetScope<'_>, before: &[Uuid]) -> Result<(), sqlx::Error> {
+		let after = Self::target_budget_ids(tx, target).await?;
 		let entry = AuditEntry {
-			event: EVENT_TEAM_BUDGET_UPDATED,
+			event: target.audit_event(),
 			actor_id,
-			target_type: AUDIT_TEAM_TARGET,
-			target_id: team_id,
+			target_type: target.audit_target(),
+			target_id: target.id(),
 			metadata: json!({ "before": { "budget_ids": before }, "after": { "budget_ids": after } }),
 		};
 		AuditLog::write(tx, entry).await
-	}
-
-	async fn user_budget_ids(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
-		sqlx::query_scalar("SELECT budget_id FROM budget_assignments WHERE user_id = $1 ORDER BY budget_id")
-			.bind(user_id)
-			.fetch_all(&mut **tx)
-			.await
-	}
-
-	async fn audit_user_budget(tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, user_id: &Uuid, before: &[Uuid]) -> Result<(), sqlx::Error> {
-		let after = Self::user_budget_ids(tx, user_id).await?;
-		let entry = AuditEntry {
-			event: EVENT_USER_BUDGET_UPDATED,
-			actor_id,
-			target_type: AUDIT_USER_TARGET,
-			target_id: user_id,
-			metadata: json!({ "before": { "budget_ids": before }, "after": { "budget_ids": after } }),
-		};
-		AuditLog::write(tx, entry).await
-	}
-
-	async fn assign_to_user_in(tx: &mut Transaction<'_, Postgres>, budget_id: Uuid, kind: &str, user_id: &Uuid) -> Result<(), sqlx::Error> {
-		let lock_key = Self::advisory_lock_key(kind, None, Some(user_id));
-		sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key).execute(&mut **tx).await?;
-		sqlx::query(
-			r#"
-			DELETE FROM budget_assignments ba
-			USING budgets b
-			WHERE ba.budget_id = b.id
-			  AND ba.user_id = $1
-			  AND b.kind = $2::budget_kind
-			"#,
-		)
-		.bind(user_id)
-		.bind(kind)
-		.execute(&mut **tx)
-		.await?;
-		sqlx::query("INSERT INTO budget_assignments (budget_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-			.bind(budget_id)
-			.bind(user_id)
-			.execute(&mut **tx)
-			.await?;
-		Ok(())
 	}
 
 	fn advisory_lock_key(kind: &str, team_id: Option<&Uuid>, user_id: Option<&Uuid>) -> i64 {
@@ -449,40 +463,30 @@ impl Budget {
 		let current_teams: Vec<Uuid> = current.iter().filter_map(|(team_id, _)| *team_id).collect();
 		let current_users: Vec<Uuid> = current.iter().filter_map(|(_, user_id)| *user_id).collect();
 		for team_id in current_teams.iter().filter(|id| !team_ids.contains(id)) {
-			self.change_team(&mut tx, actor_id, team_id, false).await?;
+			self.change_target(&mut tx, actor_id, AssignmentTargetScope::Team(team_id), false).await?;
 		}
 		for user_id in current_users.iter().filter(|id| !user_ids.contains(id)) {
-			self.change_user(&mut tx, actor_id, user_id, false).await?;
+			self.change_target(&mut tx, actor_id, AssignmentTargetScope::User(user_id), false).await?;
 		}
 		for team_id in team_ids.iter().filter(|id| !current_teams.contains(id)) {
-			self.change_team(&mut tx, actor_id, team_id, true).await?;
+			self.change_target(&mut tx, actor_id, AssignmentTargetScope::Team(team_id), true).await?;
 		}
 		for user_id in user_ids.iter().filter(|id| !current_users.contains(id)) {
-			self.change_user(&mut tx, actor_id, user_id, true).await?;
+			self.change_target(&mut tx, actor_id, AssignmentTargetScope::User(user_id), true).await?;
 		}
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_budgets();
 		Ok(())
 	}
 
-	async fn change_team(&self, tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, team_id: &Uuid, assign: bool) -> Result<(), sqlx::Error> {
-		let before = Self::team_budget_ids(tx, team_id).await?;
+	async fn change_target(&self, tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, target: AssignmentTargetScope<'_>, assign: bool) -> Result<(), sqlx::Error> {
+		let before = Self::target_budget_ids(tx, target).await?;
 		if assign {
-			Self::assign_to_team_in(tx, self.id, self.kind.as_str(), team_id).await?;
+			Self::assign_target_in(tx, self.id, self.kind.as_str(), target).await?;
 		} else {
-			sqlx::query("DELETE FROM budget_assignments WHERE budget_id = $1 AND team_id = $2").bind(self.id).bind(team_id).execute(&mut **tx).await?;
+			sqlx::query(target.delete_budget_sql()).bind(self.id).bind(target.id()).execute(&mut **tx).await?;
 		}
-		Self::audit_team_budget(tx, actor_id, team_id, &before).await
-	}
-
-	async fn change_user(&self, tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, user_id: &Uuid, assign: bool) -> Result<(), sqlx::Error> {
-		let before = Self::user_budget_ids(tx, user_id).await?;
-		if assign {
-			Self::assign_to_user_in(tx, self.id, self.kind.as_str(), user_id).await?;
-		} else {
-			sqlx::query("DELETE FROM budget_assignments WHERE budget_id = $1 AND user_id = $2").bind(self.id).bind(user_id).execute(&mut **tx).await?;
-		}
-		Self::audit_user_budget(tx, actor_id, user_id, &before).await
+		Self::audit_target_budget(tx, actor_id, target, &before).await
 	}
 
 	/// The teams and users a budget is assigned to, oldest first.
@@ -729,16 +733,7 @@ impl Budget {
 		if budgets.is_empty() {
 			return Ok(HashMap::new());
 		}
-		let mut assignment_ids = Vec::with_capacity(budgets.len());
-		let mut budget_ids = Vec::with_capacity(budgets.len());
-		let mut team_ids = Vec::with_capacity(budgets.len());
-		let mut kinds = Vec::with_capacity(budgets.len());
-		for budget in budgets {
-			assignment_ids.push(budget.assignment_id);
-			budget_ids.push(budget.budget.id);
-			team_ids.push(budget.team_id.unwrap_or_else(Uuid::nil));
-			kinds.push(budget.budget.kind.clone());
-		}
+		let cols = ResetWindowColumns::from_budgets(budgets.iter());
 		let rows = sqlx::query_as::<_, BudgetResetRow>(
 			r#"
 			SELECT budget_windows.assignment_id, MAX(bre.reset_at) AS reset_at
@@ -751,10 +746,10 @@ impl Budget {
 			GROUP BY budget_windows.assignment_id
 			"#,
 		)
-		.bind(&assignment_ids)
-		.bind(&budget_ids)
-		.bind(&team_ids)
-		.bind(&kinds)
+		.bind(&cols.assignment_ids)
+		.bind(&cols.budget_ids)
+		.bind(&cols.team_ids)
+		.bind(&cols.kinds)
 		.bind(user_id)
 		.bind(Uuid::nil())
 		.fetch_all(pool)
@@ -940,20 +935,9 @@ impl Budget {
 		if entries.is_empty() {
 			return Ok(HashMap::new());
 		}
-		let mut subject_keys = Vec::with_capacity(entries.len());
-		let mut assignment_ids = Vec::with_capacity(entries.len());
-		let mut budget_ids = Vec::with_capacity(entries.len());
-		let mut team_ids = Vec::with_capacity(entries.len());
-		let mut kinds = Vec::with_capacity(entries.len());
-		let mut subject_user_ids = Vec::with_capacity(entries.len());
-		for &(subject_key, user_id, budget) in entries {
-			subject_keys.push(subject_key);
-			assignment_ids.push(budget.assignment_id);
-			budget_ids.push(budget.budget.id);
-			team_ids.push(budget.team_id.unwrap_or_else(Uuid::nil));
-			kinds.push(budget.budget.kind.clone());
-			subject_user_ids.push(user_id);
-		}
+		let cols = ResetWindowColumns::from_budgets(entries.iter().map(|(_, _, budget)| *budget));
+		let subject_keys: Vec<Uuid> = entries.iter().map(|&(subject_key, _, _)| subject_key).collect();
+		let subject_user_ids: Vec<Option<Uuid>> = entries.iter().map(|&(_, user_id, _)| user_id).collect();
 		let rows = sqlx::query_as::<_, BatchResetRow>(
 			r#"
 			SELECT bw.subject_key, bw.assignment_id, MAX(bre.reset_at) AS reset_at
@@ -968,10 +952,10 @@ impl Budget {
 			"#,
 		)
 		.bind(&subject_keys)
-		.bind(&assignment_ids)
-		.bind(&budget_ids)
-		.bind(&team_ids)
-		.bind(&kinds)
+		.bind(&cols.assignment_ids)
+		.bind(&cols.budget_ids)
+		.bind(&cols.team_ids)
+		.bind(&cols.kinds)
 		.bind(&subject_user_ids)
 		.bind(Uuid::nil())
 		.fetch_all(pool)
@@ -1122,26 +1106,7 @@ impl Budget {
 			if !budgets_by_key.contains_key(&row.key_id) {
 				key_order.push((row.key_id, row.key_name, row.key_team_id));
 			}
-			budgets_by_key.entry(row.key_id).or_default().push(EffectiveBudget {
-				budget: Budget {
-					id: row.id,
-					name: row.name,
-					description: row.description,
-					amount: row.amount,
-					kind: row.kind,
-					interval: row.interval,
-					reset_strategy: row.reset_strategy,
-					on_exceed: row.on_exceed,
-					is_enabled: row.is_enabled,
-					created_at: row.created_at,
-					updated_at: row.updated_at,
-				},
-				assignment_id: row.assignment_id,
-				team_id: row.team_id,
-				user_id: row.user_id,
-				api_key_id: row.api_key_id,
-				assigned_at: row.assigned_at,
-			});
+			budgets_by_key.entry(row.key_id).or_default().push(Self::budget_from_row(row.effective));
 		}
 
 		let reset_entries: Vec<(Uuid, Option<Uuid>, &EffectiveBudget)> = key_order
@@ -1303,7 +1268,7 @@ impl Budget {
 			SELECT u.id AS target_user_id,
 			       b.id, b.name, b.description, b.amount, b.kind::text AS kind, b.interval::text AS interval,
 			       b.reset_strategy::text AS reset_strategy, b.on_exceed::text AS on_exceed, b.is_enabled, b.created_at, b.updated_at,
-			       ba.id AS assignment_id, ba.team_id, ba.user_id, ba.assigned_at
+			       ba.id AS assignment_id, ba.team_id, ba.user_id, NULL::uuid AS api_key_id, ba.assigned_at
 			FROM UNNEST($1::uuid[]) AS u(id)
 			JOIN budget_assignments ba ON (
 			    ba.user_id = u.id
@@ -1322,27 +1287,7 @@ impl Budget {
 		.await?;
 		let mut map: HashMap<Uuid, Vec<EffectiveBudget>> = HashMap::new();
 		for row in rows {
-			let budget = EffectiveBudget {
-				budget: Budget {
-					id: row.id,
-					name: row.name,
-					description: row.description,
-					amount: row.amount,
-					kind: row.kind,
-					interval: row.interval,
-					reset_strategy: row.reset_strategy,
-					on_exceed: row.on_exceed,
-					is_enabled: row.is_enabled,
-					created_at: row.created_at,
-					updated_at: row.updated_at,
-				},
-				assignment_id: row.assignment_id,
-				team_id: row.team_id,
-				user_id: row.user_id,
-				api_key_id: None,
-				assigned_at: row.assigned_at,
-			};
-			map.entry(row.target_user_id).or_default().push(budget);
+			map.entry(row.target_user_id).or_default().push(Self::budget_from_row(row.effective));
 		}
 		Ok(map)
 	}
@@ -1477,16 +1422,7 @@ impl Budget {
 	}
 
 	async fn batch_team_window_resets(pool: &PgPool, budgets: &[EffectiveBudget]) -> Result<HashMap<Uuid, Option<DateTime<Utc>>>, sqlx::Error> {
-		let mut assignment_ids = Vec::with_capacity(budgets.len());
-		let mut budget_ids = Vec::with_capacity(budgets.len());
-		let mut team_ids = Vec::with_capacity(budgets.len());
-		let mut kinds = Vec::with_capacity(budgets.len());
-		for budget in budgets {
-			assignment_ids.push(budget.assignment_id);
-			budget_ids.push(budget.budget.id);
-			team_ids.push(budget.team_id.unwrap_or_else(Uuid::nil));
-			kinds.push(budget.budget.kind.clone());
-		}
+		let cols = ResetWindowColumns::from_budgets(budgets.iter());
 		let rows = sqlx::query_as::<_, TeamWindowResetRow>(
 			r#"
 			SELECT bw.assignment_id, MAX(bre.reset_at) AS reset_at
@@ -1498,10 +1434,10 @@ impl Budget {
 			GROUP BY bw.assignment_id
 			"#,
 		)
-		.bind(&assignment_ids)
-		.bind(&budget_ids)
-		.bind(&team_ids)
-		.bind(&kinds)
+		.bind(&cols.assignment_ids)
+		.bind(&cols.budget_ids)
+		.bind(&cols.team_ids)
+		.bind(&cols.kinds)
 		.bind(Uuid::nil())
 		.fetch_all(pool)
 		.await?;
@@ -1606,7 +1542,8 @@ impl Budget {
 	/// Returns an error when the team, the budget or the audit row cannot be stored; nothing is changed then.
 	pub async fn replace_team_budget_from_legacy(pool: &PgPool, actor_id: &Uuid, team_id: &Uuid, budget_id: Option<Uuid>) -> Result<(), sqlx::Error> {
 		let mut tx = pool.begin().await?;
-		let before = Self::team_budget_ids(&mut tx, team_id).await?;
+		let target = AssignmentTargetScope::Team(team_id);
+		let before = Self::target_budget_ids(&mut tx, target).await?;
 		let updated = sqlx::query("UPDATE teams SET budget_id = $2, updated_at = NOW() WHERE id = $1")
 			.bind(team_id)
 			.bind(budget_id)
@@ -1622,10 +1559,10 @@ impl Budget {
 			Some(budget_id) => {
 				let kind: Option<String> = sqlx::query_scalar("SELECT kind::text FROM budgets WHERE id = $1").bind(budget_id).fetch_optional(&mut *tx).await?;
 				let kind = kind.ok_or(sqlx::Error::RowNotFound)?;
-				Self::assign_to_team_in(&mut tx, budget_id, &kind, team_id).await?;
+				Self::assign_target_in(&mut tx, budget_id, &kind, target).await?;
 			}
 		}
-		Self::audit_team_budget(&mut tx, actor_id, team_id, &before).await?;
+		Self::audit_target_budget(&mut tx, actor_id, target, &before).await?;
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_budgets();
 		Ok(())

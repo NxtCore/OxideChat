@@ -408,21 +408,15 @@ impl Tool {
 		Ok(revealed)
 	}
 
-	#[deprecated(note = "Use to_tool_specs with functions instead")]
-	pub fn to_tool_spec(&self) -> omniference::types::ToolSpec {
-		omniference::types::ToolSpec::JsonSchema {
-			name: self.name.clone(),
-			description: self.description.clone(),
-			schema: self.input_schema.clone(),
-			strict: Some(false),
-			defer_loading: false,
-		}
-	}
-
 	pub fn to_tool_specs(&self, functions: &[ToolFunction]) -> Vec<omniference::types::ToolSpec> {
 		if functions.is_empty() {
-			#[allow(deprecated)]
-			return vec![self.to_tool_spec()];
+			return vec![omniference::types::ToolSpec::JsonSchema {
+				name: self.name.clone(),
+				description: self.description.clone(),
+				schema: self.input_schema.clone(),
+				strict: Some(false),
+				defer_loading: false,
+			}];
 		}
 
 		functions
@@ -656,5 +650,48 @@ impl Tool {
 			responses = responses.into_iter().map(ToolResponse::into_public).collect();
 		}
 		Ok(responses)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn to_tool_specs_falls_back_to_tool_schema_when_functions_empty() {
+		let now = chrono::Utc::now();
+		let schema = serde_json::json!({"type": "object", "properties": {"q": {"type": "string"}}});
+		let tool = Tool {
+			id: Uuid::nil(),
+			owner_id: None,
+			name: "mcp_search".to_string(),
+			display_name: "MCP Search".to_string(),
+			description: Some("Searches docs".to_string()),
+			icon: None,
+			source_kind: ToolSourceKind::Mcp,
+			source_config: Value::Null,
+			input_schema: schema.clone(),
+			settings_schema: Value::Null,
+			system_prompt: None,
+			is_enabled: true,
+			can_test: false,
+			created_at: now,
+			updated_at: now,
+		};
+
+		let specs = tool.to_tool_specs(&[]);
+		assert_eq!(specs.len(), 1);
+		let omniference::types::ToolSpec::JsonSchema {
+			name,
+			description,
+			schema: actual_schema,
+			strict,
+			defer_loading,
+		} = &specs[0];
+		assert_eq!(name, "mcp_search");
+		assert_eq!(description.as_deref(), Some("Searches docs"));
+		assert_eq!(actual_schema, &schema);
+		assert_eq!(*strict, Some(false));
+		assert!(!*defer_loading);
 	}
 }

@@ -906,7 +906,7 @@ mod gateway {
 				usage_type: route.usage_type,
 				streaming: false,
 			};
-			let estimate = |inference: &mut GatewayInference| inference.media_estimate(&context.policy, MediaKind::Embeddings, &serde_json::Map::new());
+			let estimate = |inference: &mut GatewayInference| inference.media_estimate_cached(&context.policy, MediaKind::Embeddings, &serde_json::Map::new(), &mut None);
 			match crate::types::admit_inference(&state, scope, route, "presets/member-own", estimate).await {
 				Ok(admitted) => assert!(accepted && admitted.inference.preset.is_some(), "{}", route.path),
 				Err(response) => assert!(!accepted && response.status().as_u16() == 404, "{}", route.path),

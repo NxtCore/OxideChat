@@ -1,7 +1,6 @@
 use super::{GatewayInference, GatewayLimitError, GatewayRatePolicy};
 use crate::types::{TokenEstimate, UnitEstimate};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
-use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{
 	self, Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple, SerializeTupleStruct, SerializeTupleVariant, Serializer,
 };
@@ -86,26 +85,6 @@ impl GatewayEstimate {
 }
 
 impl GatewayInference {
-	/// Estimates text conservatively and reserves the model context for external input.
-	///
-	/// # Errors
-	/// Returns [`GatewayLimitError::Misconfigured`] if a required output or context bound is absent.
-	pub fn estimate_tokens(&self, body: &[u8], output_max: Option<u64>, choices: u64) -> Result<u64, GatewayLimitError> {
-		Ok(self.estimate_split(body, output_max, choices)?.total())
-	}
-
-	/// Estimates input and output tokens separately so each can be priced.
-	///
-	/// # Errors
-	/// Returns [`GatewayLimitError::Misconfigured`] if a required output or context bound is absent.
-	pub fn estimate_split(&self, body: &[u8], output_max: Option<u64>, choices: u64) -> Result<TokenEstimate, GatewayLimitError> {
-		let stats = PayloadStats {
-			bytes: u64::try_from(body.len()).unwrap_or(u64::MAX),
-			has_external_input: has_external_input(body),
-		};
-		self.estimate_split_from_stats(stats, output_max, choices)
-	}
-
 	fn estimate_split_from_stats(&self, stats: PayloadStats, output_max: Option<u64>, choices: u64) -> Result<TokenEstimate, GatewayLimitError> {
 		let output = output_max
 			.or(self.max_output_tokens.map(u64::from))
@@ -124,13 +103,8 @@ impl GatewayInference {
 	}
 
 	/// Bounds a non-chat request from its JSON body or form text fields: text input plus the units
-	/// each kind is billed by (one request, searches, audio seconds and tokens, characters, images).
-	pub fn media_estimate(&self, policy: &GatewayRatePolicy, kind: MediaKind, fields: &Map<String, Value>) -> GatewayEstimate {
-		let mut cached = None;
-		self.media_estimate_cached(policy, kind, fields, &mut cached)
-	}
-
-	/// Like [`Self::media_estimate`], reusing inspected [`PayloadStats`] across fallback targets.
+	/// each kind is billed by (one request, searches, audio seconds and tokens, characters, images),
+	/// reusing inspected [`PayloadStats`] across fallback targets.
 	pub fn media_estimate_cached(
 		&self,
 		policy: &GatewayRatePolicy,
@@ -151,13 +125,8 @@ impl GatewayInference {
 		}
 	}
 
-	/// Bounds a Chat Completions request; the output maximum is applied only when token rules reserve it.
-	pub fn chat_estimate(&self, policy: &GatewayRatePolicy, request: &mut OpenAIChatRequest) -> GatewayEstimate {
-		let mut cached = None;
-		self.chat_estimate_cached(policy, request, &mut cached)
-	}
-
-	/// Like [`Self::chat_estimate`], reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
+	/// Bounds a Chat Completions request; the output maximum is applied only when token rules reserve it,
+	/// reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
 	pub fn chat_estimate_cached(
 		&self,
 		policy: &GatewayRatePolicy,
@@ -183,13 +152,8 @@ impl GatewayInference {
 		GatewayEstimate { result, limited }
 	}
 
-	/// Bounds a Responses request; the output maximum is applied only when token rules reserve it.
-	pub fn responses_estimate(&self, policy: &GatewayRatePolicy, request: &mut OpenAIResponsesRequestPayload) -> GatewayEstimate {
-		let mut cached = None;
-		self.responses_estimate_cached(policy, request, &mut cached)
-	}
-
-	/// Like [`Self::responses_estimate`], reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
+	/// Bounds a Responses request; the output maximum is applied only when token rules reserve it,
+	/// reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
 	pub fn responses_estimate_cached(
 		&self,
 		policy: &GatewayRatePolicy,
@@ -215,13 +179,8 @@ impl GatewayInference {
 		GatewayEstimate { result, limited }
 	}
 
-	/// Bounds an Anthropic Messages request; the output maximum is applied only when token rules reserve it.
-	pub fn messages_estimate(&self, policy: &GatewayRatePolicy, request: &mut Map<String, Value>) -> GatewayEstimate {
-		let mut cached = None;
-		self.messages_estimate_cached(policy, request, &mut cached)
-	}
-
-	/// Like [`Self::messages_estimate`], reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
+	/// Bounds an Anthropic Messages request; the output maximum is applied only when token rules reserve it,
+	/// reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
 	pub fn messages_estimate_cached(
 		&self,
 		policy: &GatewayRatePolicy,
@@ -1025,133 +984,6 @@ impl SerializeStructVariant for StructVariantInspector<'_> {
 
 	fn end(self) -> Result<(), InspectError> {
 		self.inner.add(2); // '}}'
-		Ok(())
-	}
-}
-
-/// Streaming zero-DOM detector for non-null `EXTERNAL_INPUT_KEYS` in raw JSON bytes.
-pub(crate) fn has_external_input(body: &[u8]) -> bool {
-	let Ok(text) = std::str::from_utf8(body) else {
-		return false;
-	};
-	if !EXTERNAL_INPUT_KEYS.iter().any(|key| text.contains(key)) {
-		return false;
-	}
-	let mut de = serde_json::Deserializer::from_slice(body);
-	let mut found = false;
-	let seed = ExternalValueSeed {
-		key_matches: false,
-		found: &mut found,
-	};
-	seed.deserialize(&mut de).is_ok() && de.end().is_ok() && found
-}
-
-struct ExternalKeySeed;
-
-impl<'de> DeserializeSeed<'de> for ExternalKeySeed {
-	type Value = bool;
-
-	fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<bool, D::Error> {
-		struct KeyVisitor;
-		impl Visitor<'_> for KeyVisitor {
-			type Value = bool;
-
-			fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-				f.write_str("a JSON object key")
-			}
-
-			fn visit_str<E: de::Error>(self, v: &str) -> Result<bool, E> {
-				Ok(is_external_input_key(v))
-			}
-		}
-		deserializer.deserialize_str(KeyVisitor)
-	}
-}
-
-struct ExternalValueSeed<'a> {
-	key_matches: bool,
-	found: &'a mut bool,
-}
-
-impl<'de> DeserializeSeed<'de> for ExternalValueSeed<'_> {
-	type Value = ();
-
-	fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-		deserializer.deserialize_any(ExternalValueVisitor {
-			key_matches: self.key_matches,
-			found: self.found,
-		})
-	}
-}
-
-struct ExternalValueVisitor<'a> {
-	key_matches: bool,
-	found: &'a mut bool,
-}
-
-impl<'de> Visitor<'de> for ExternalValueVisitor<'_> {
-	type Value = ();
-
-	fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str("any valid JSON value")
-	}
-
-	fn visit_bool<E: de::Error>(self, _v: bool) -> Result<(), E> {
-		if self.key_matches {
-			*self.found = true;
-		}
-		Ok(())
-	}
-	fn visit_i64<E: de::Error>(self, _v: i64) -> Result<(), E> {
-		if self.key_matches {
-			*self.found = true;
-		}
-		Ok(())
-	}
-	fn visit_u64<E: de::Error>(self, _v: u64) -> Result<(), E> {
-		if self.key_matches {
-			*self.found = true;
-		}
-		Ok(())
-	}
-	fn visit_f64<E: de::Error>(self, _v: f64) -> Result<(), E> {
-		if self.key_matches {
-			*self.found = true;
-		}
-		Ok(())
-	}
-	fn visit_str<E: de::Error>(self, _v: &str) -> Result<(), E> {
-		if self.key_matches {
-			*self.found = true;
-		}
-		Ok(())
-	}
-	fn visit_unit<E: de::Error>(self) -> Result<(), E> {
-		Ok(())
-	}
-	fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-		if self.key_matches {
-			*self.found = true;
-		}
-		while seq
-			.next_element_seed(ExternalValueSeed {
-				key_matches: false,
-				found: self.found,
-			})?
-			.is_some()
-		{}
-		Ok(())
-	}
-	fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-		if self.key_matches {
-			*self.found = true;
-		}
-		while let Some(key_matches) = map.next_key_seed(ExternalKeySeed)? {
-			map.next_value_seed(ExternalValueSeed {
-				key_matches,
-				found: self.found,
-			})?;
-		}
 		Ok(())
 	}
 }

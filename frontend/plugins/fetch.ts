@@ -35,19 +35,19 @@ function markStaleAfterWrite(request: RequestInfo, method: string | undefined) {
 
 export default defineNuxtPlugin(() => {
     const config = useRuntimeConfig();
-    const cookie = process.server ? useRequestHeaders(['cookie']).cookie : undefined;
+    const cookie = import.meta.server ? useRequestHeaders(['cookie']).cookie : undefined;
 
     const customFetch = $fetch.create({
-        baseURL: process.server ? config.baseURL : config.public.baseURL,
+        baseURL: import.meta.server ? config.baseURL : config.public.baseURL,
         credentials: 'include',
         headers: {
             cookie: cookie || '',
         },
         onResponse({request, options, response}) {
-            if (process.client && response.ok) markStaleAfterWrite(request, options.method);
+            if (import.meta.client && response.ok) markStaleAfterWrite(request, options.method);
         },
         onResponseError({response}) {
-            if (!process.client) return;
+            if (!import.meta.client) return;
             if (response.status >= 500) {
                 const store = useMainStore();
                 if (store.bootState === 'booting') {
@@ -56,7 +56,7 @@ export default defineNuxtPlugin(() => {
             }
         },
         onRequestError() {
-            if (!process.client) return;
+            if (!import.meta.client) return;
             const store = useMainStore();
             if (store.bootState === 'booting') {
                 store.bootState = 'server-starting';

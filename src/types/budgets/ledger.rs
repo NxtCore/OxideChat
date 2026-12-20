@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use sqlx::PgPool;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -19,12 +19,6 @@ const SPEND_REFRESH_LEASE: Duration = Duration::from_secs(2);
 const CACHED_SPEND_IDLE_EVICT: Duration = Duration::from_secs(300);
 const MAX_CACHED_SPEND_SCOPES: usize = 4_096;
 const SHRINK_MIN_CAPACITY: usize = 256;
-
-static PROCESS_START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
-
-fn monotonic_ms() -> u64 {
-	u64::try_from(PROCESS_START.elapsed().as_millis()).unwrap_or(u64::MAX).saturating_add(1)
-}
 
 // Request Types
 
@@ -295,7 +289,6 @@ pub struct BudgetLedger {
 	control: mpsc::UnboundedSender<Control>,
 	epoch: Arc<AtomicU64>,
 	in_flight_loads: Arc<AtomicUsize>,
-	raw_epoch_read_ms: Arc<AtomicU64>,
 }
 
 /// Keeps `settled` tracking active only while a database spend query is in flight.
@@ -434,7 +427,6 @@ impl BudgetLedger {
 		let (control, controls) = mpsc::unbounded_channel();
 		let epoch = Arc::new(AtomicU64::new(0));
 		let in_flight_loads = Arc::new(AtomicUsize::new(0));
-		let raw_epoch_read_ms = Arc::new(AtomicU64::new(0));
 		let owner = Owner {
 			settled: HashMap::new(),
 			last_settled_epoch: 0,
@@ -448,7 +440,6 @@ impl BudgetLedger {
 			control,
 			epoch,
 			in_flight_loads,
-			raw_epoch_read_ms,
 		}
 	}
 
@@ -461,7 +452,6 @@ impl BudgetLedger {
 			control,
 			epoch: Arc::default(),
 			in_flight_loads: Arc::default(),
-			raw_epoch_read_ms: Arc::default(),
 		}
 	}
 
@@ -522,14 +512,6 @@ impl BudgetLedger {
 		self.reserve(pool, BudgetRequest { estimated_cost, ..request }).await
 	}
 
-	/// Admits against already loaded budget checks.
-	///
-	/// # Errors
-	/// Returns [`BudgetError::Exceeded`] or [`BudgetError::Unavailable`].
-	pub async fn admit_checks(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal) -> Result<BudgetAdmission, BudgetError> {
-		self.admit_at(checks, estimated_cost, self.epoch()).await
-	}
-
 	#[must_use]
 	/// Whether the ledger actor has stopped.
 	pub fn is_closed(&self) -> bool {
@@ -548,22 +530,17 @@ impl BudgetLedger {
 		}
 	}
 
-	#[must_use]
-	/// Settle counter to read before loading budget checks.
-	pub fn epoch(&self) -> u64 {
-		self.raw_epoch_read_ms.store(monotonic_ms(), Ordering::SeqCst);
-		self.epoch.load(Ordering::SeqCst)
+	#[cfg(test)]
+	pub async fn admit_with_guard(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal, load: &BudgetLoadGuard) -> Result<BudgetAdmission, BudgetError> {
+		admitted(self.submit(checks, estimated_cost, load.epoch(), None).await?)
 	}
 
-	/// Admits against budget checks that were loaded after the given epoch was read.
-	///
-	/// Usage settled after that epoch may or may not be part of the loaded spend, so the
-	/// ledger counts it again; this can only reject early, never overshoot.
-	///
-	/// # Errors
-	/// Returns [`BudgetError::Exceeded`] or [`BudgetError::Unavailable`].
-	pub async fn admit_at(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal, epoch: u64) -> Result<BudgetAdmission, BudgetError> {
-		admitted(self.submit(checks, estimated_cost, epoch, None).await?)
+	#[cfg(test)]
+	pub async fn admit_checks(&self, checks: Vec<BudgetCheck>, estimated_cost: Decimal) -> Result<BudgetAdmission, BudgetError> {
+		let load = self.start_load();
+		let admission = self.admit_with_guard(checks, estimated_cost, &load).await;
+		drop(load);
+		admission
 	}
 
 	/// Attempts to admit against cached per-scope spend in the ledger without querying the database.
@@ -638,9 +615,7 @@ impl BudgetLedger {
 	/// `stored` names the usage row's transaction and team; `None` counts the cost wherever it was reserved.
 	pub fn settle(&self, id: Uuid, stored: Option<StoredUsage>) {
 		let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-		let raw_ms = self.raw_epoch_read_ms.load(Ordering::SeqCst);
-		let track_settled = self.in_flight_loads.load(Ordering::SeqCst) > 0
-			|| (raw_ms != 0 && monotonic_ms().saturating_sub(raw_ms) <= u64::try_from(SETTLED_WINDOW.as_millis()).unwrap_or(u64::MAX));
+		let track_settled = self.in_flight_loads.load(Ordering::SeqCst) > 0;
 		self.send(Control::Settle(id, epoch, track_settled, stored));
 	}
 
