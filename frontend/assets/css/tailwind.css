@@ -1,6 +1,5 @@
 @import '@fontsource-variable/outfit';
 
-/* Themes from TweakCN name the font 'Outfit', fontsource registers it as 'Outfit Variable' */
 @font-face {
 	font-family: 'Outfit';
 	font-style: normal;
@@ -529,7 +528,6 @@ body {
 .shiki {
 	background: transparent !important;
 }
-/* Chat answers: prose spacing is made for articles, keep messages compact */
 .chat-prose {
 	line-height: 1.6;
 }

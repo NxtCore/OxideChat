@@ -5,6 +5,8 @@ import type {ChatMessage} from '~/types/chat';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 
+const MAX_UI_STATE_BYTES = 32 * 1024;
+
 function formatInteractiveAction(event: InteractiveActionEvent, t: Translate): string {
 	if (event.prompt && event.prompt.trim()) {
 		return event.prompt.trim();
@@ -112,7 +114,7 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 			next[key] = clean;
 			changed = true;
 		}
-		if (!changed) return;
+		if (!changed || new TextEncoder().encode(JSON.stringify(next)).length > MAX_UI_STATE_BYTES) return;
 		state.value = next;
 
 		const msg = getMessage();

@@ -199,6 +199,12 @@ impl Config {
 		self.values.load().interactive_ui.clone()
 	}
 
+	/// Whether interactive UI answers are enabled for a model on `provider_id`, read without copying the scope.
+	#[must_use]
+	pub fn interactive_ui_applies(&self, provider_id: &Uuid, model_id: &Uuid) -> bool {
+		self.values.load().interactive_ui.applies_to(provider_id, model_id)
+	}
+
 	/// Lists the providers and models that have interactive UI enabled, resolved against existing rows.
 	///
 	/// # Errors
@@ -242,10 +248,16 @@ impl Config {
 	pub async fn replace_interactive_ui_assignments(pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<InteractiveUiSettings, Option<sqlx::Error>> {
 		let provider_ids = req.ids(AssignmentKind::Provider);
 		let model_ids = req.ids(AssignmentKind::Model);
+		let mut tx = pool.begin().await.map_err(Some)?;
+		let before: Vec<(String, String)> =
+			sqlx::query_as("SELECT key, value FROM app_config WHERE key IN ('interactive_ui_providers', 'interactive_ui_models') FOR UPDATE")
+				.fetch_all(&mut *tx)
+				.await
+				.map_err(Some)?;
 		if !provider_ids.is_empty() {
 			let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM providers WHERE owner_id IS NULL AND id = ANY($1)")
 				.bind(&provider_ids)
-				.fetch_one(pool)
+				.fetch_one(&mut *tx)
 				.await
 				.map_err(Some)?;
 			if count != provider_ids.len() as i64 {
@@ -254,10 +266,16 @@ impl Config {
 		}
 		if !model_ids.is_empty() {
 			let count: i64 = sqlx::query_scalar(
-				"SELECT COUNT(*) FROM models m JOIN providers p ON p.id = m.provider_id AND p.owner_id IS NULL WHERE m.id = ANY($1)",
+				r#"
+				SELECT COUNT(*) FROM models m
+				JOIN providers p ON p.id = m.provider_id AND p.owner_id IS NULL
+				LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL
+				WHERE m.id = ANY($1)
+				  AND model_serves_chat(COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb))
+				"#,
 			)
 			.bind(&model_ids)
-			.fetch_one(pool)
+			.fetch_one(&mut *tx)
 			.await
 			.map_err(Some)?;
 			if count != model_ids.len() as i64 {
@@ -266,13 +284,12 @@ impl Config {
 		}
 		let providers_json = serde_json::to_string(&provider_ids).map_err(|e| Some(sqlx::Error::Protocol(e.to_string())))?;
 		let models_json = serde_json::to_string(&model_ids).map_err(|e| Some(sqlx::Error::Protocol(e.to_string())))?;
-		let mut tx = pool.begin().await.map_err(Some)?;
 		Self::upsert_config(&mut *tx, "interactive_ui_providers", &providers_json).await.map_err(Some)?;
 		Self::upsert_config(&mut *tx, "interactive_ui_models", &models_json).await.map_err(Some)?;
-		let before = CONFIG.get().map(|config| config.values.load().interactive_ui.clone()).unwrap_or_default();
+		let stored = |key: &str| before.iter().find(|(k, _)| k == key).and_then(|(_, v)| serde_json::from_str::<Vec<Uuid>>(v).ok()).unwrap_or_default();
 		let metadata = serde_json::json!({
 			"setting": "interactive_ui",
-			"before": {"provider_ids": before.provider_ids, "model_ids": before.model_ids},
+			"before": {"provider_ids": stored("interactive_ui_providers"), "model_ids": stored("interactive_ui_models")},
 			"after": {"provider_ids": provider_ids, "model_ids": model_ids},
 		});
 		AuditLog::write_config(&mut tx, actor_id, &metadata).await.map_err(Some)?;

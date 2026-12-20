@@ -45,8 +45,8 @@ pub async fn served_interactive_provider(pool: &PgPool, chat_id: &Uuid, provider
 	let Some(model_id) = pin.model_id else {
 		return Ok(None);
 	};
-	let scope = crate::config::Config::get().interactive_ui();
-	Ok(Model::find_by_id(pool, &model_id).await?.filter(|model| scope.applies_to(&model.provider_id, &model.id)).map(|model| model.provider_id))
+	let config = crate::config::Config::get();
+	Ok(Model::find_by_id(pool, &model_id).await?.filter(|model| config.interactive_ui_applies(&model.provider_id, &model.id)).map(|model| model.provider_id))
 }
 
 /// Returns whether `value` is a valid message `ui_state` payload: a JSON object within size, key and depth limits and free of prototype-polluting keys.

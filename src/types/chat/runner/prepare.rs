@@ -468,12 +468,16 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 
 	let system_config = ModelConfig::find_system_by_stable_key(db, &model.model_id).await.ok().flatten();
 
-	let interactive_ui = !chat.is_subagent() && crate::config::Config::get().interactive_ui().applies_to(&model.provider_id, &model.id);
+	let in_scope = !chat.is_subagent() && crate::config::Config::get().interactive_ui_applies(&model.provider_id, &model.id);
+	let interactive_provider = crate::types::served_interactive_provider(db, &chat_id, in_scope.then_some(model.provider_id))
+		.await
+		.map_err(internal("Failed to read the chat's route pin"))?;
+	let interactive_ui = interactive_provider.is_some();
 	let bytes = prompt_bytes(db, (&user.id, &chat_id), req, (model, system_config.as_ref(), interactive_ui), preset.as_ref()).await?;
 	let budget = admit(state, user.id, model, bytes).await?;
 
 	let request_settings = RequestSettings {
-		interactive_ui_provider_id: interactive_ui.then_some(model.provider_id),
+		interactive_ui_provider_id: interactive_provider,
 		model_key: Some(req.model_key.clone()),
 		provider_slug: req.provider_slug.as_ref().map(|slug| slug.trim().to_string()).filter(|slug| !slug.is_empty()),
 		provider_routing_mode: Some(req.provider_routing_mode.clone().unwrap_or_else(|| "prefer".to_string())),

@@ -96,6 +96,21 @@ mod tests {
 		};
 		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &admin, &invalid).await, Err(None)));
 
+		let embedding_id: Uuid = sqlx::query_scalar(
+			"INSERT INTO models (provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, is_enabled) VALUES ($1, 'InteractiveTest:embed', 'Embed', '[\"EMBEDDINGS\"]'::jsonb, '[\"text\"]'::jsonb, '[\"EMBEDDINGS\"]'::jsonb, true) RETURNING id",
+		)
+		.bind(provider_id)
+		.fetch_one(&pool)
+		.await?;
+		let embedding = ReplaceAssignmentsRequest {
+			targets: vec![AssignmentRef {
+				kind: AssignmentKind::Model,
+				id: Some(embedding_id),
+				role: None,
+			}],
+		};
+		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &admin, &embedding).await, Err(None)));
+
 		let valid = ReplaceAssignmentsRequest {
 			targets: vec![
 				AssignmentRef {

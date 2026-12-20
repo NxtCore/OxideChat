@@ -24,8 +24,9 @@ const value = computed(() => (bound.value == null ? '' : String(bound.value)));
 
 function onChange(val: string | number) {
 	if (type.value === 'number') {
+		if (String(val).trim() === '') return setBound(null, false);
 		const n = Number(val);
-		setBound(Number.isFinite(n) && String(val).trim() !== '' ? n : 0, false);
+		if (Number.isFinite(n)) setBound(n, false);
 	} else {
 		setBound(String(val), false);
 	}
