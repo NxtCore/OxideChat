@@ -135,18 +135,10 @@
 						</ShadSelectContent>
 					</ShadSelect>
 					<p v-if="selectedKey" class="truncate font-mono text-xs text-muted-foreground">{{ maskedKey(selectedKey) }}</p>
-				</div>
-
-				<div v-if="keyId" class="space-y-1.5">
-					<div v-if="savedToken" class="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground" data-testid="playground-token-known">
-						<span class="flex min-w-0 items-center gap-1.5"><Check class="h-3.5 w-3.5 shrink-0 text-primary" />{{ store.getTranslation('developer.playground.token_known') }}</span>
-						<button type="button" class="shrink-0 underline hover:text-foreground" @click="forgetToken">{{ store.getTranslation('developer.playground.forget') }}</button>
+					<div v-if="selectedKey" class="flex items-start gap-2 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground" data-testid="playground-session-auth">
+						<CheckCircle2 class="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+						<p class="leading-snug">{{ store.getTranslation('developer.playground.session_auth_hint') }}</p>
 					</div>
-					<template v-else>
-						<ShadLabel for="playground-token">{{ store.getTranslation('developer.playground.token') }}</ShadLabel>
-						<ShadInput id="playground-token" v-model="tokenInput" type="password" autocomplete="off" :placeholder="store.getTranslation('developer.playground.token_placeholder')" @change="saveToken" @paste="pasted" />
-						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.playground.token_hint') }}</p>
-					</template>
 				</div>
 
 				<div class="space-y-1.5">
@@ -180,7 +172,7 @@
 </template>
 
 <script setup lang="ts">
-import {AlertTriangle, Check, Copy, Eraser, KeyRound, Loader2, RotateCcw, Send as SendIcon, Square} from 'lucide-vue-next';
+import {AlertTriangle, CheckCircle2, Copy, Eraser, KeyRound, Loader2, RotateCcw, Send as SendIcon, Square} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';
 import ReasoningBlock from '@/components/chat/ReasoningBlock.vue';
@@ -193,7 +185,6 @@ const route = useRoute();
 
 const tab = ref('chat');
 const keyId = ref('');
-const tokenInput = ref('');
 const prompt = ref('');
 const scroller = ref<HTMLElement | null>(null);
 const settings = reactive({model: '', system: '', temperature: '' as string | number, maxTokens: '' as string | number, stream: true});
@@ -213,10 +204,8 @@ const usableKeys = computed(() => developer.activeKeys.filter(key => key.scopes.
 const selectedKey = computed(() => developer.keys.find(key => key.id === keyId.value));
 const nonChatModels = computed(() => new Set(developer.models.filter(model => model.type !== 'chat').map(model => model.id)));
 const models = computed(() => (selectedKey.value ? (developer.teamById(selectedKey.value.team_id)?.models ?? []).filter(id => !nonChatModels.value.has(id)) : []));
-const savedToken = computed(() => developer.sessionTokens[keyId.value] ?? '');
 const missingHint = computed(() => {
 	if (!keyId.value) return store.getTranslation('developer.playground.pick_key');
-	if (!savedToken.value && !tokenInput.value.trim()) return store.getTranslation('developer.playground.token_placeholder');
 	return settings.model ? '' : store.getTranslation('developer.playground.pick_model');
 });
 const canSend = computed(() => !missingHint.value && prompt.value.trim() !== '');
@@ -231,38 +220,18 @@ function isLast(index: number) {
 	return index === chat.messages.value.length - 1;
 }
 
-function saveToken() {
-	const token = tokenInput.value.trim();
-	if (!token || !keyId.value) return;
-	developer.sessionTokens[keyId.value] = token;
-	tokenInput.value = '';
-}
-
-function pasted(event: ClipboardEvent) {
-	const token = event.clipboardData?.getData('text').trim();
-	if (!token || !keyId.value) return;
-	event.preventDefault();
-	developer.sessionTokens[keyId.value] = token;
-}
-
-function forgetToken() {
-	delete developer.sessionTokens[keyId.value];
-}
-
 function send() {
-	saveToken();
 	if (!canSend.value || chat.running.value) return;
 	const text = prompt.value.trim();
 	prompt.value = '';
-	chat.send(text, savedToken.value);
+	chat.send(text, keyId.value);
 }
 
 function regenerate() {
-	if (savedToken.value) chat.regenerate(savedToken.value);
+	if (keyId.value) chat.regenerate(keyId.value);
 }
 
 watch(keyId, () => {
-	tokenInput.value = '';
 	if (!models.value.includes(settings.model)) settings.model = models.value[0] ?? '';
 });
 
@@ -274,9 +243,8 @@ watch(
 function applyDefaults() {
 	const wanted = String(route.query.model ?? '');
 	const owner = usableKeys.value.find(key => developer.teamById(key.team_id)?.models.includes(wanted));
-	const remembered = usableKeys.value.find(key => developer.sessionTokens[key.id]);
 	const linked = usableKeys.value.find(key => key.id === route.query.key);
-	keyId.value = linked?.id ?? (wanted ? owner?.id : undefined) ?? remembered?.id ?? usableKeys.value[0]?.id ?? '';
+	keyId.value = linked?.id ?? (wanted ? owner?.id : undefined) ?? usableKeys.value[0]?.id ?? '';
 	nextTick(() => {
 		if (wanted && models.value.includes(wanted)) settings.model = wanted;
 	});

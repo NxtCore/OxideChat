@@ -65,6 +65,39 @@ pub(crate) async fn authenticate_owned(state: &JobState, headers: &HeaderMap, sc
 	Ok(context)
 }
 
+/// Validates that `key_id` is an active `inference:write` key owned by the authenticated session user.
+pub(crate) async fn authenticate_playground_owned(state: &JobState, user_id: &Uuid, key_id: &Uuid) -> Result<GatewayAuthContext, Box<(Response, Option<RequestLogOwner>)>> {
+	let context = GatewayCredential::authenticate_for_user_cached(&state.db, &state.gateway_cache, user_id, key_id)
+		.await
+		.map_err(|failure| {
+			let response = match failure.error {
+				GatewayAuthError::Invalid => error_response(
+					StatusCode::FORBIDDEN,
+					translation("gateway.errors.api_key_incorrect"),
+					"permission_error",
+					"invalid_api_key",
+				),
+				GatewayAuthError::Unavailable => error_response(
+					StatusCode::INTERNAL_SERVER_ERROR,
+					translation("gateway.errors.auth_unavailable"),
+					"server_error",
+					"gateway_auth_unavailable",
+				),
+			};
+			(response, failure.owner)
+		})?;
+	if !context.allows(crate::types::INFERENCE_WRITE_SCOPE) {
+		let response = error_response(
+			StatusCode::FORBIDDEN,
+			translation("gateway.errors.insufficient_scope"),
+			"permission_error",
+			"insufficient_scope",
+		);
+		return Err(Box::new((response, Some(context.owner()))));
+	}
+	Ok(context)
+}
+
 /// Records every failed upstream response, including passed-through client errors and guard blocks, as a request log row.
 pub(crate) async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, inference: &GatewayInference, status: StatusCode, blocked: bool) {
 	if !status.is_client_error() && !status.is_server_error() {

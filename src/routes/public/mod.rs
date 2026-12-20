@@ -136,6 +136,8 @@ pub fn router() -> Router<Arc<JobState>> {
 			"/api/v1/developer/request-logs/retention",
 			get(developer::get_request_log_retention).put(developer::set_request_log_retention),
 		)
+		// Developer Playground
+		.route("/api/v1/developer/playground/completions", post(developer::playground_completions))
 		// Files (session-authenticated); /api/v1/images/{id} keeps serving links stored before files were unified
 		.route("/api/v1/files/{id}", get(files::serve_file))
 		.route("/api/v1/images/{id}", get(files::serve_file))

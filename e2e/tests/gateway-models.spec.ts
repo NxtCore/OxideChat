@@ -127,7 +127,7 @@ test.describe('gateway models', () => {
 		await expect(targets(page).nth(2).getByTestId('gateway-model-cooling-down')).toHaveCount(0);
 	});
 
-	test('the models page lists the gateway model with its alias and targets, and the playground calls it', async ({page, t, api, seed}) => {
+	test('the models page lists the gateway model with its alias and targets, and the playground calls it', async ({page, api, seed}) => {
 		await page.goto('/developer/models');
 		await page.getByTestId('model-filter-gateway').click();
 		const row = page.getByTestId(`model-row-${name}`);
@@ -138,7 +138,6 @@ test.describe('gateway models', () => {
 
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('gm-playground'));
 		await page.goto(`/developer/playground?key=${key.id}&model=${encodeURIComponent(name)}`);
-		await page.getByLabel(t('developer.playground.token')).fill(key.token);
 		await page.getByTestId('playground-prompt').fill('Reply with the single word: pong');
 		await page.getByTestId('playground-prompt').press('Control+Enter');
 		const reply = page.getByTestId('playground-assistant').last();

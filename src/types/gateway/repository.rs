@@ -99,6 +99,139 @@ impl From<&ResolvedModel> for GatewayInference {
 }
 
 impl GatewayCredential {
+	/// Returns whether this credential is currently active and permitted to authenticate.
+	#[must_use]
+	pub(crate) fn is_active(&self) -> bool {
+		self.is_member
+			&& !self.owner_disabled
+			&& self.team_enabled
+			&& !self.admin_disabled
+			&& self.key_enabled
+			&& self.revoked_at.is_none()
+			&& !self.expires_at.is_some_and(|expires_at| expires_at <= Utc::now())
+	}
+
+	async fn load_policy(credential: &Self) -> Result<GatewayRatePolicy, GatewayAuthFailure> {
+		GatewayRatePolicy::from_stored(
+			credential.team_rules.0.clone(),
+			credential.key_rules.0.clone(),
+			credential.team_concurrency,
+			credential.key_concurrency,
+		)
+		.map_err(|error| {
+			tracing::error!(%error, team_id = %credential.team_id, key_id = %credential.key_id, "invalid gateway rate policy");
+			GatewayAuthFailure::from(GatewayAuthError::Unavailable)
+		})
+	}
+
+	/// Authenticates a gateway API key owned by a signed-in user for Developer Playground requests.
+	///
+	/// Rejects nonexistent keys, service-account keys, keys owned by another user, and inactive,
+	/// revoked, expired, or disabled credentials. Uses `cache` when enabled.
+	///
+	/// # Errors
+	///
+	/// Returns the authentication error together with the key owner when the authenticated user
+	/// owns the rejected key.
+	pub async fn authenticate_for_user_cached(
+		pool: &PgPool,
+		cache: &super::GatewayCache,
+		user_id: &Uuid,
+		key_id: &Uuid,
+	) -> Result<GatewayAuthContext, GatewayAuthFailure> {
+		if !cache.is_enabled() {
+			return Self::authenticate_for_user(pool, user_id, key_id).await;
+		}
+		let epoch = super::cache::credentials_epoch();
+		let (cached, loaded_now) = match cache.get_credential(key_id) {
+			Some(hit) => (hit, false),
+			None => {
+				let loaded = Self::find(pool, key_id).await.map_err(|error| {
+					tracing::error!(%error, %key_id, "gateway credential or policy could not be loaded");
+					GatewayAuthFailure::from(GatewayAuthError::Unavailable)
+				})?;
+				let entry = match loaded {
+					Some(credential) => {
+						let policy = Self::load_policy(&credential).await?;
+						Some(Arc::new(super::CachedCredential {
+							credential,
+							policy: Arc::new(policy),
+						}))
+					}
+					None => None,
+				};
+				if entry.as_ref().is_some_and(|entry| entry.credential.user_id == Some(*user_id)) {
+					cache.put_credential(*key_id, entry.clone(), epoch);
+				}
+				(entry, true)
+			}
+		};
+		let Some(entry) = cached.filter(|entry| entry.credential.user_id == Some(*user_id)) else {
+			return Err(GatewayAuthError::Invalid.into());
+		};
+		let credential = &entry.credential;
+		if !credential.is_active() {
+			return Err(GatewayAuthFailure {
+				error: GatewayAuthError::Invalid,
+				owner: Some(RequestLogOwner {
+					user_id: credential.user_id,
+					team_id: credential.team_id,
+					api_key_id: credential.key_id,
+				}),
+			});
+		}
+		if loaded_now
+			&& credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1))
+			&& cache.claim_key_touch(credential.key_id)
+		{
+			Self::touch(pool, &credential.key_id).await;
+		}
+		Ok(GatewayAuthContext {
+			key_id: credential.key_id,
+			user_id: credential.user_id,
+			team_id: credential.team_id,
+			scopes: credential.scopes.0.clone(),
+			policy: Arc::clone(&entry.policy),
+		})
+	}
+
+	/// Authenticates a gateway API key owned by a signed-in user without using the credential cache.
+	///
+	/// # Errors
+	///
+	/// Returns the authentication error together with the key owner when the authenticated user
+	/// owns the rejected key.
+	pub async fn authenticate_for_user(pool: &PgPool, user_id: &Uuid, key_id: &Uuid) -> Result<GatewayAuthContext, GatewayAuthFailure> {
+		let credential = Self::find(pool, key_id).await.map_err(|error| {
+			tracing::error!(%error, %key_id, "gateway credential or policy could not be loaded");
+			GatewayAuthFailure::from(GatewayAuthError::Unavailable)
+		})?;
+		let Some(credential) = credential.filter(|credential| credential.user_id == Some(*user_id)) else {
+			return Err(GatewayAuthError::Invalid.into());
+		};
+		if !credential.is_active() {
+			return Err(GatewayAuthFailure {
+				error: GatewayAuthError::Invalid,
+				owner: Some(RequestLogOwner {
+					user_id: credential.user_id,
+					team_id: credential.team_id,
+					api_key_id: credential.key_id,
+				}),
+			});
+		}
+		if credential.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
+			Self::touch(pool, &credential.key_id).await;
+		}
+		let policy = Self::load_policy(&credential).await?;
+		Ok(GatewayAuthContext {
+			key_id: credential.key_id,
+			user_id: credential.user_id,
+			team_id: credential.team_id,
+			scopes: credential.scopes.0,
+			policy: Arc::new(policy),
+		})
+	}
+
 	/// Authenticates a gateway token and returns its enabled team-pinned context.
 	///
 	/// Invalid tokens and disabled, revoked, or expired keys return

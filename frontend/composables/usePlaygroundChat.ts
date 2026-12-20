@@ -89,7 +89,7 @@ export function usePlaygroundChat(settings: PlaygroundSettings, failureText: () 
 		handleLine(buffer);
 	}
 
-	async function run(token: string) {
+	async function run(keyId: string) {
 		const body = requestBody.value;
 		messages.value.push({role: 'assistant', content: '', metrics: {requestId: null, ttftMs: null, totalMs: null, inputTokens: null, outputTokens: null, finishReason: null, stopped: false}});
 		const reply = messages.value[messages.value.length - 1];
@@ -100,11 +100,14 @@ export function usePlaygroundChat(settings: PlaygroundSettings, failureText: () 
 		lastRequest.value = body;
 		lastHeaders.value = [];
 		try {
-			const response = await fetch(`${gatewayBaseUrl()}/chat/completions`, {
+			const baseUrl = useRuntimeConfig().public.baseURL || '';
+			const chatBody = body.stream ? {...body, stream_options: {include_usage: true}} : body;
+			const response = await fetch(`${baseUrl}/api/v1/developer/playground/completions`, {
 				method: 'POST',
 				signal: controller.signal,
-				headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`},
-				body: JSON.stringify(body.stream ? {...body, stream_options: {include_usage: true}} : body),
+				credentials: 'include',
+				headers: {'Content-Type': 'application/json'},
+				body: JSON.stringify({key_id: keyId, request: chatBody}),
 			});
 			metrics.requestId = response.headers.get('x-request-id');
 			lastHeaders.value = [...response.headers.entries()].filter(([name]) => name === 'x-request-id' || name.includes('ratelimit') || name === 'retry-after');
@@ -127,14 +130,14 @@ export function usePlaygroundChat(settings: PlaygroundSettings, failureText: () 
 		}
 	}
 
-	function send(prompt: string, token: string) {
+	function send(prompt: string, keyId: string) {
 		messages.value.push({role: 'user', content: prompt});
-		return run(token);
+		return run(keyId);
 	}
 
-	function regenerate(token: string) {
+	function regenerate(keyId: string) {
 		if (messages.value[messages.value.length - 1]?.role === 'assistant') messages.value.pop();
-		return run(token);
+		return run(keyId);
 	}
 
 	function stop() {
