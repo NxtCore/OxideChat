@@ -141,7 +141,7 @@ export function useChatStream() {
 				const liveMsg = streamingMessageId ? chatStore.messages.find(m => m.id === streamingMessageId) : msg;
 				if (liveMsg) {
 					const pendingUiState = liveMsg.ui_state && Object.keys(liveMsg.ui_state).length > 0 ? {...liveMsg.ui_state} : null;
-					Object.assign(liveMsg, data.message);
+					Object.assign(liveMsg, data.message, {chat_id: chatId});
 					if (pendingUiState) {
 						liveMsg.ui_state = {...(liveMsg.ui_state ?? {}), ...pendingUiState};
 					}

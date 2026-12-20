@@ -43,6 +43,7 @@
 								v-html="seg.html"
 								@click="handleCodeBlockClick"
 							/>
+							<pre v-else-if="seg.type === 'literal'" class="max-w-full whitespace-pre-wrap break-words text-sm" data-testid="interactive-source">{{ seg.source }}</pre>
 							<InteractiveUiRenderer
 								v-else
 								:nodes="seg.nodes"
@@ -283,6 +284,7 @@
 						v-html="seg.html"
 						@click="handleCodeBlockClick"
 					/>
+					<pre v-else-if="seg.type === 'literal'" class="max-w-full whitespace-pre-wrap break-words text-sm" data-testid="interactive-source">{{ seg.source }}</pre>
 					<InteractiveUiRenderer
 						v-else
 						:nodes="seg.nodes"
@@ -578,16 +580,18 @@ watch(
 
 type RenderedInteractiveSegment =
 	| {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]}
+	| {key: string; type: 'literal'; source: string}
 	| {key: string; type: 'ui'; nodes: UiNode[]};
 
 const interactiveEnabled = computed(() => !props.blind && !chatStore.activeChat?.subagent && canRenderInteractiveUi(props.message, store.base?.interactive_ui));
-const hasInteractiveContent = computed(() => interactiveEnabled.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || ''));
+const hasInteractiveContent = computed(() => !isUser.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || ''));
 
 function buildRenderedSegments(text: string, streaming: boolean, cachePrefix: string): RenderedInteractiveSegment[] {
 	const segments = splitInteractiveSegments(text, streaming);
 	return segments.map(seg => {
 		if (seg.type === 'ui') {
-			return {key: `${cachePrefix}-ui-${seg.index}`, type: 'ui' as const, nodes: seg.nodes};
+			const key = `${cachePrefix}-ui-${seg.index}`;
+			return interactiveEnabled.value ? {key, type: 'ui' as const, nodes: seg.nodes} : {key, type: 'literal' as const, source: seg.source};
 		}
 		if (streaming) {
 			const cacheKey = `${cachePrefix}-md-${seg.index}`;
@@ -706,7 +710,7 @@ const orderedParts = computed(() => {
 			}
 			return {type: 'reasoning' as const, html: renderPartComplete(index, part.text), blocks: undefined};
 		}
-		if (interactiveEnabled.value && hasInteractiveUi(part.text)) {
+		if (hasInteractiveUi(part.text)) {
 			return {type: 'text' as const, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, streaming, `part-${index}`)};
 		}
 		if (streaming) {

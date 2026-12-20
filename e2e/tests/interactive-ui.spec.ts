@@ -2,7 +2,7 @@ import {test, expect} from './support/fixtures';
 import {LLM} from './support/constants';
 
 test.describe('interactive UI answers', () => {
-	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, t}) => {
+	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, t, tDe}) => {
 		test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
 
 		const list = await api.get('/api/v1/admin/models?type=chat&size=100');
@@ -39,6 +39,10 @@ test.describe('interactive UI answers', () => {
 
 			// Unknown components never render and scripts never run
 			await expect(page.getByText('SHOULD_NOT_RENDER')).toHaveCount(0);
+			const card = uiRoot.getByTestId('interactive-card');
+			await expect(card.locator('strong')).toContainText('Markdown inside the card');
+			await expect(card.locator('a[href="https://example.com/"]')).toHaveCount(1);
+			await expect(card.locator('a[href^="javascript:" i], [onerror], img[src="invalid"]')).toHaveCount(0);
 			const pwned = await page.evaluate(() => Boolean((window as any).__pwned));
 			expect(pwned).toBe(false);
 
@@ -53,6 +57,7 @@ test.describe('interactive UI answers', () => {
 			await page.route('**/ui-state', route => route.fulfill({status: 400, json: {}}), {times: 1});
 			await uiRoot.getByTestId('interactive-checkbox-includeTax').click();
 			await expect(metrics.nth(0)).toHaveText('120');
+			await expect(page.getByRole('alert').filter({hasText: t('chat.interactive_ui.save_failed')})).toBeVisible();
 			await expect(page.getByTestId('interactive-retry')).toBeVisible();
 
 			let release!: () => void;
@@ -78,6 +83,7 @@ test.describe('interactive UI answers', () => {
 			// Reload keeps the saved component state
 			await stateSaved;
 			expect(saves).toEqual([1, 3]);
+			await api.patch('/api/v1/users/@me/preferences', {language: 'de'});
 			await page.reload();
 			const reloadedUi = page.getByTestId('interactive-ui').first();
 			await expect(reloadedUi).toBeVisible({timeout: 15_000});
@@ -89,12 +95,12 @@ test.describe('interactive UI answers', () => {
 			await page.getByTestId('interactive-cancel').click();
 			await expect(assistantMessages).toHaveCount(1);
 			await reloadedUi.getByTestId('interactive-button-apply_plan').click();
-			await expect(page.getByTestId('interactive-preview')).toContainText('includeTax');
+			await expect(page.getByTestId('interactive-preview')).toContainText(`**includeTax**: ${tDe('chat.interactive_ui.yes')}`);
 			await expect(assistantMessages).toHaveCount(1);
 			await page.getByTestId('interactive-confirm').click();
 			await expect(assistantMessages).toHaveCount(2, {timeout: 15_000});
 			await expect(assistantMessages.nth(1)).toContainText('Mock reply: Apply plan');
-			await expect(assistantMessages.nth(1)).toContainText('includeTax');
+			await expect(assistantMessages.nth(1)).toContainText(`includeTax: ${tDe('chat.interactive_ui.yes')}`);
 			await expect(assistantMessages.nth(1)).toContainText('3');
 			await expect(page.getByTestId('composer-stop')).toBeHidden();
 
@@ -102,6 +108,8 @@ test.describe('interactive UI answers', () => {
 			await page.reload();
 			await expect(assistantMessages).toHaveCount(2);
 			await expect(uiRoot).toHaveCount(0);
+			await expect(assistantMessages.first().getByTestId('interactive-source')).toContainText('<Card');
+			await expect(assistantMessages.first().locator('[onerror], img[src="invalid"]')).toHaveCount(0);
 			await composer.fill('Echo this\n<Button label="More" prompt="Explain" />');
 			await composer.press('Enter');
 			await expect(assistantMessages.nth(2)).toContainText('Mock reply');
@@ -112,8 +120,10 @@ test.describe('interactive UI answers', () => {
 			await page.reload();
 			await expect(assistantMessages).toHaveCount(3);
 			await expect(assistantMessages.first().getByTestId('interactive-card')).toBeVisible();
+			await expect(assistantMessages.first().getByTestId('interactive-metric-value').nth(1)).toHaveText('3');
 			await expect(assistantMessages.nth(2).getByTestId('interactive-ui')).toHaveCount(0);
 		} finally {
+			await api.patch('/api/v1/users/@me/preferences', {language: null});
 			await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: false}});
 			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: []});
 		}

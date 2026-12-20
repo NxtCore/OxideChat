@@ -192,6 +192,7 @@ export const useChatStore = defineStore('chat', {
 			const reconciled: ChatMessage[] = [];
 
 			for (const rawMsg of chatWithMessages.messages as any[]) {
+				rawMsg.chat_id = chatWithMessages.chat.id;
 				const toolCallsRecord: Record<string, any> = {};
 				if (rawMsg.tool_calls && Array.isArray(rawMsg.tool_calls)) {
 					for (const tc of rawMsg.tool_calls) {

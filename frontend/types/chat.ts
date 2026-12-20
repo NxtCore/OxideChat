@@ -96,6 +96,7 @@ export type ChatMessageContentPart =
 
 export interface ChatMessage {
 	id: string;
+	chat_id?: string;
 	client_id?: string;
 	role: 'user' | 'assistant' | 'system';
 	content: string;
