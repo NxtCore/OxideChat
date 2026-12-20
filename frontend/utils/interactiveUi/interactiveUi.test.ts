@@ -1,4 +1,5 @@
 import {describe, expect, test} from 'bun:test';
+import {readdirSync, readFileSync} from 'node:fs';
 import {
 	collectInitialState,
 	evaluateExpression,
@@ -7,6 +8,9 @@ import {
 	interactiveUiToMarkdown,
 	parseInteractiveUi,
 	splitInteractiveSegments,
+	buildUiPrompt,
+	UI_COMPONENTS,
+	uiPacks,
 } from './index';
 
 describe('interactiveUi sandbox', () => {
@@ -157,5 +161,26 @@ describe('interactiveUiToMarkdown', () => {
 		expect(md).toContain('[Confirm]');
 		expect(md).not.toContain('<Card');
 		expect(md).not.toContain('<Slider');
+	});
+});
+
+describe('component registry', () => {
+	test('every component the model can write has a view, except the ones a parent draws', () => {
+		const views = new Set(readdirSync(new URL('../../components/chat/interactive/ui/', import.meta.url)).map(file => file.replace(/\.vue$/, '')));
+		const drawnByParent = new Set(['State', 'Tab']);
+		for (const def of UI_COMPONENTS) {
+			expect(views.has(def.name) || drawnByParent.has(def.name)).toBe(true);
+		}
+		for (const view of views) {
+			expect(UI_COMPONENTS.some(def => def.name === view)).toBe(true);
+		}
+	});
+
+	test('the generated system prompts match the registry (run `bun run interactive-ui:prompt`)', () => {
+		const dir = new URL('../../../src/types/chat/interactive_ui_prompts/', import.meta.url);
+		expect(readdirSync(dir).sort()).toEqual(uiPacks().map(pack => `${pack}.md`).sort());
+		for (const pack of uiPacks()) {
+			expect(readFileSync(new URL(`${pack}.md`, dir), 'utf8')).toBe(`${buildUiPrompt(pack)}\n`);
+		}
 	});
 });

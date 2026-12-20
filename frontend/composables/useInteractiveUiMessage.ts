@@ -1,5 +1,5 @@
 import {collectInitialState, isSafeStateKey, sanitizeStateValue, type UiNode} from '~/utils/interactiveUi';
-import type {InteractiveActionEvent} from '~/components/chat/interactive/InteractiveUiNode.vue';
+import type {InteractiveActionEvent} from '~/composables/useInteractiveUiHost';
 import type {ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 
