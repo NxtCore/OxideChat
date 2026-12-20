@@ -54,6 +54,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.knowledge', titleFallback: 'Knowledge'});
+
 import {BookOpen, Plus} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ADMIN_RAG_EDIT, ADMIN_RAG_VIEW} from '~/types/generated/permissions';

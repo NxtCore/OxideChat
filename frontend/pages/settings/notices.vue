@@ -124,6 +124,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.notices', titleFallback: 'Notices'});
+
 import {Bell, BellOff, ExternalLink, Info, OctagonAlert, Pencil, Plus, RefreshCw, Trash2, TriangleAlert} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {AdminNotice} from '~/types/generated/AdminNotice';

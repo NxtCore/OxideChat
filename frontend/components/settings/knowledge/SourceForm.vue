@@ -21,7 +21,7 @@
 	<div v-else class="space-y-6" data-testid="knowledge-source">
 		<p class="text-sm text-muted-foreground">{{ t('intro') }}</p>
 
-		<section class="space-y-2">
+		<ShadFormField class="space-y-2">
 			<ShadLabel>{{ t('step_connection') }}</ShadLabel>
 			<p v-if="connections.length === 0" class="text-sm text-muted-foreground" data-testid="knowledge-source-no-connections">
 				{{ t('no_connections') }}
@@ -33,18 +33,18 @@
 					<ShadSelectItem v-for="connection in connections" :key="connection.id" :value="connection.id">{{ connection.name }}</ShadSelectItem>
 				</ShadSelectContent>
 			</ShadSelect>
-		</section>
+		</ShadFormField>
 
-		<section v-if="view.connection_id" class="space-y-2">
+		<ShadFormField v-if="view.connection_id" class="space-y-2">
 			<ShadLabel>{{ t('step_collection') }}</ShadLabel>
-			<p v-if="storeError" class="text-sm text-destructive" data-testid="knowledge-source-error">{{ store.getTranslation(`rag.store_error.${storeError}`) }}</p>
+			<p v-if="storeError" role="alert" class="text-sm text-destructive" data-testid="knowledge-source-error">{{ store.getTranslation(`rag.store_error.${storeError}`) }}</p>
 			<ShadSelect :model-value="view.collection || undefined" @update:model-value="pickCollection(String($event))">
 				<ShadSelectTrigger data-testid="knowledge-source-collection"><ShadSelectValue :placeholder="t('pick')" /></ShadSelectTrigger>
 				<ShadSelectContent>
 					<ShadSelectItem v-for="name in collectionNames" :key="name" :value="name">{{ name }}</ShadSelectItem>
 				</ShadSelectContent>
 			</ShadSelect>
-		</section>
+		</ShadFormField>
 
 		<template v-if="view.collection">
 			<section class="space-y-2">
@@ -52,14 +52,14 @@
 				<p class="text-xs text-muted-foreground">{{ t('filter_hint') }}</p>
 				<div v-for="(condition, index) in filterRows" :key="index" class="flex items-center gap-2">
 					<ShadSelect v-model="condition.field">
-						<ShadSelectTrigger class="w-48" :data-testid="`knowledge-source-filter-field-${index}`"><ShadSelectValue :placeholder="t('pick')" /></ShadSelectTrigger>
+						<ShadSelectTrigger class="w-48" :aria-label="`${t('step_filter')} field ${index + 1}`" :data-testid="`knowledge-source-filter-field-${index}`"><ShadSelectValue :placeholder="t('pick')" /></ShadSelectTrigger>
 						<ShadSelectContent>
 							<ShadSelectItem v-for="path in filterFields" :key="path" :value="path">{{ path }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
 					<span class="text-sm text-muted-foreground">=</span>
-					<ShadInput v-model="condition.value" class="flex-1" :data-testid="`knowledge-source-filter-value-${index}`" />
-					<ShadButton variant="ghost" size="icon" :title="t('filter_remove')" @click="filterRows.splice(index, 1)"><X class="h-4 w-4" /></ShadButton>
+					<ShadInput v-model="condition.value" class="flex-1" :aria-label="`${t('step_filter')} value ${index + 1}`" :data-testid="`knowledge-source-filter-value-${index}`" />
+					<ShadButton variant="ghost" size="icon" :title="t('filter_remove')" :aria-label="t('filter_remove')" @click="filterRows.splice(index, 1)"><X class="h-4 w-4" aria-hidden="true" /></ShadButton>
 				</div>
 				<div class="flex gap-2">
 					<ShadButton variant="outline" size="sm" data-testid="knowledge-source-filter-add" @click="filterRows.push({field: '', value: ''})">{{ t('filter_add') }}</ShadButton>
@@ -79,8 +79,8 @@
 			<section class="space-y-3">
 				<ShadLabel>{{ t('step_fields') }}</ShadLabel>
 				<div class="grid gap-3 sm:grid-cols-2">
-					<div class="space-y-1">
-						<span class="text-xs text-muted-foreground">{{ t('vector') }}</span>
+					<ShadFormField class="space-y-1">
+						<ShadLabel class="text-xs text-muted-foreground font-normal">{{ t('vector') }}</ShadLabel>
 						<ShadSelect :model-value="view.vector_name ?? DEFAULT_VECTOR" @update:model-value="pickVector(String($event))">
 							<ShadSelectTrigger data-testid="knowledge-source-vector"><ShadSelectValue /></ShadSelectTrigger>
 							<ShadSelectContent>
@@ -89,18 +89,18 @@
 								</ShadSelectItem>
 							</ShadSelectContent>
 						</ShadSelect>
-					</div>
-					<div v-if="kind === 'pgvector'" class="space-y-1">
-						<span class="text-xs text-muted-foreground">{{ t('distance') }}</span>
+					</ShadFormField>
+					<ShadFormField v-if="kind === 'pgvector'" class="space-y-1">
+						<ShadLabel class="text-xs text-muted-foreground font-normal">{{ t('distance') }}</ShadLabel>
 						<ShadSelect v-model="view.distance">
 							<ShadSelectTrigger data-testid="knowledge-source-distance"><ShadSelectValue /></ShadSelectTrigger>
 							<ShadSelectContent>
 								<ShadSelectItem v-for="distance in DISTANCES" :key="distance" :value="distance">{{ t(`distance_${distance}`) }}</ShadSelectItem>
 							</ShadSelectContent>
 						</ShadSelect>
-					</div>
-					<div v-for="field in FIELDS" :key="field" class="space-y-1">
-						<span class="text-xs text-muted-foreground">{{ t(`field_${field}`) }}</span>
+					</ShadFormField>
+					<ShadFormField v-for="field in FIELDS" :key="field" class="space-y-1">
+						<ShadLabel class="text-xs text-muted-foreground font-normal">{{ t(`field_${field}`) }}</ShadLabel>
 						<ShadSelect :model-value="view.fields[field] || NONE" @update:model-value="setField(field, String($event))">
 							<ShadSelectTrigger :data-testid="`knowledge-source-field-${field}`"><ShadSelectValue /></ShadSelectTrigger>
 							<ShadSelectContent>
@@ -108,7 +108,7 @@
 								<ShadSelectItem v-for="path in info.fields" :key="path" :value="path">{{ path }}</ShadSelectItem>
 							</ShadSelectContent>
 						</ShadSelect>
-					</div>
+					</ShadFormField>
 				</div>
 			</section>
 
@@ -123,28 +123,30 @@
 					:params="{type: 'embedding'}"
 				/>
 				<p class="text-xs text-muted-foreground">{{ vectorSize ? t('model_hint_size', {size: String(vectorSize)}) : t('model_hint') }}</p>
-				<ShadInput v-model.number="dimensions" type="number" min="1" max="4000" class="w-32" :placeholder="t('dimensions_placeholder')" data-testid="knowledge-source-dimensions" />
+				<ShadInput v-model.number="dimensions" type="number" min="1" max="4000" class="w-32" :aria-label="t('dimensions_placeholder')" :placeholder="t('dimensions_placeholder')" data-testid="knowledge-source-dimensions" />
 			</section>
 
 			<section class="space-y-2">
-				<ShadLabel>{{ t('step_access') }}</ShadLabel>
-				<ShadSelect :model-value="view.access === null ? EVERYONE : PER_RECORD" @update:model-value="setAccessMode(String($event))">
-					<ShadSelectTrigger data-testid="knowledge-source-access"><ShadSelectValue /></ShadSelectTrigger>
-					<ShadSelectContent>
-						<ShadSelectItem :value="EVERYONE">{{ t('access_everyone') }}</ShadSelectItem>
-						<ShadSelectItem :value="PER_RECORD">{{ t('access_per_record') }}</ShadSelectItem>
-					</ShadSelectContent>
-				</ShadSelect>
-				<template v-if="view.access !== null">
-					<span class="block text-xs text-muted-foreground">{{ t('access_field') }}</span>
+				<ShadFormField class="space-y-2">
+					<ShadLabel>{{ t('step_access') }}</ShadLabel>
+					<ShadSelect :model-value="view.access === null ? EVERYONE : PER_RECORD" @update:model-value="setAccessMode(String($event))">
+						<ShadSelectTrigger data-testid="knowledge-source-access"><ShadSelectValue /></ShadSelectTrigger>
+						<ShadSelectContent>
+							<ShadSelectItem :value="EVERYONE">{{ t('access_everyone') }}</ShadSelectItem>
+							<ShadSelectItem :value="PER_RECORD">{{ t('access_per_record') }}</ShadSelectItem>
+						</ShadSelectContent>
+					</ShadSelect>
+				</ShadFormField>
+				<ShadFormField v-if="view.access !== null" class="space-y-1.5">
+					<ShadLabel class="block text-xs text-muted-foreground font-normal">{{ t('access_field') }}</ShadLabel>
 					<ShadSelect v-model="view.access">
 						<ShadSelectTrigger data-testid="knowledge-source-access-field"><ShadSelectValue /></ShadSelectTrigger>
 						<ShadSelectContent>
 							<ShadSelectItem v-for="path in accessFields" :key="path" :value="path">{{ path }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
-					<p class="text-xs text-muted-foreground">{{ t('access_hint') }}</p>
-				</template>
+					<ShadFormFieldDescription>{{ t('access_hint') }}</ShadFormFieldDescription>
+				</ShadFormField>
 				<p v-else class="flex items-start gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground" data-testid="knowledge-source-access-note">
 					<Info class="mt-px h-3.5 w-3.5 shrink-0" />
 					{{ t('access_note') }}

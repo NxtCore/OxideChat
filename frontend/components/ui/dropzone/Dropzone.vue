@@ -205,6 +205,7 @@ defineExpose({
 			:accept="Array.isArray(accept) ? accept.join(',') : accept"
 			:multiple="multiple"
 			:disabled="disabled"
+			:aria-label="props.title"
 			type="file"
 			class="absolute inset-0 h-full w-full cursor-pointer opacity-0 z-10"
 			@change="handleFileSelect"
@@ -235,7 +236,12 @@ defineExpose({
 		<div v-if="files.length > 0" class="px-4 pb-4">
 			<div class="flex items-center justify-between mb-3">
 				<h4 class="text-sm font-medium">Selected Files ({{ files.length }}/{{ maxFiles }})</h4>
-				<button v-if="files.length > 0" @click.stop="clearAllFiles" class="text-xs text-muted-foreground hover:text-foreground transition-colors z-10 relative">
+				<button
+					v-if="files.length > 0"
+					type="button"
+					class="text-xs text-muted-foreground hover:text-foreground transition-colors z-10 relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+					@click.stop="clearAllFiles"
+				>
 					Clear all
 				</button>
 			</div>
@@ -260,13 +266,14 @@ defineExpose({
 						<p class="text-xs text-muted-foreground">{{ formatFileSize(file.size) }}</p>
 					</div>
 
-					<!-- Remove Button -->
 					<button
-						@click.stop="removeFile(index)"
+						type="button"
+						:aria-label="`Remove ${file.name}`"
 						:disabled="disabled"
-						class="flex-shrink-0 p-1 rounded-md hover:bg-accent transition-colors disabled:cursor-not-allowed z-10 relative"
+						class="flex-shrink-0 inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded-md hover:bg-accent transition-colors disabled:cursor-not-allowed z-10 relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						@click.stop="removeFile(index)"
 					>
-						<X class="h-4 w-4" />
+						<X class="h-4 w-4" aria-hidden="true" />
 					</button>
 				</div>
 			</div>

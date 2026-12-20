@@ -1,5 +1,8 @@
 <template>
-	<BootScreen v-if="store.bootState !== 'online'" />
+	<SkipLink />
+	<main v-if="store.bootState !== 'online' || store.auth.loading || !store.i18nReady" id="main-content" tabindex="-1">
+		<BootScreen />
+	</main>
 	<div v-else class="container mx-auto flex max-w-12xl flex-1 flex-col p-3 pb-6 lg:max-h-dvh lg:overflow-y-hidden lg:p-6">
 		<slot />
 	</div>
@@ -21,10 +24,8 @@ import 'vue-sonner/style.css';
 const store = useMainStore();
 
 useHead({
-	title: () => `${store.appName} - Developer`,
-	link: () => [{rel: 'icon', href: store.appIcon}],
 	bodyAttrs: {
-		class: 'dark', // Force dark mode for now as per preference
+		class: 'dark',
 	},
 });
 

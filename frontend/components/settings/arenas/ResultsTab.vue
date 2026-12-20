@@ -11,12 +11,13 @@
 			{{ t('results_empty') }}
 		</p>
 		<table v-else class="w-full text-sm" data-testid="arena-results">
+			<caption class="sr-only">{{ t('results_title') }}</caption>
 			<thead class="text-left text-xs text-muted-foreground">
 				<tr>
-					<th class="py-2 font-medium">{{ t('results_model') }}</th>
-					<th class="py-2 text-right font-medium">{{ t('results_rounds') }}</th>
-					<th class="py-2 text-right font-medium">{{ t('results_wins') }}</th>
-					<th class="py-2 text-right font-medium">{{ t('results_win_rate') }}</th>
+					<th scope="col" class="py-2 font-medium">{{ t('results_model') }}</th>
+					<th scope="col" class="py-2 text-right font-medium">{{ t('results_rounds') }}</th>
+					<th scope="col" class="py-2 text-right font-medium">{{ t('results_wins') }}</th>
+					<th scope="col" class="py-2 text-right font-medium">{{ t('results_win_rate') }}</th>
 				</tr>
 			</thead>
 			<tbody>

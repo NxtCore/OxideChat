@@ -1,18 +1,17 @@
 <template>
 	<div class="flex h-full flex-col">
-		<nav v-if="chatStore.parentChat" class="mx-auto w-full max-w-4xl px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
-			<ShadBreadcrumb>
-				<ShadBreadcrumbList>
-					<span>{{ store.getTranslation('subagents.started_from') }}</span>
-					<ShadBreadcrumbLink :to="`/chats/${chatStore.parentChat.id}`" class="flex items-center gap-1 underline underline-offset-2" data-testid="subagent-back">
-						<ArrowLeft class="h-3.5 w-3.5" />
-						{{ chatStore.parentChat.title || store.getTranslation('chat.list.new_chat') }}
-					</ShadBreadcrumbLink>
-					<ChevronRight class="h-3.5 w-3.5" />
-					<ShadBreadcrumbLink class="truncate">{{ chatStore.activeChat?.title || chatStore.activeChat?.subagent?.agent }}</ShadBreadcrumbLink>
-				</ShadBreadcrumbList>
-			</ShadBreadcrumb>
-		</nav>
+		<h1 class="sr-only">{{ chatTitle }}</h1>
+		<ShadBreadcrumb v-if="chatStore.parentChat" class="mx-auto w-full max-w-4xl px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
+			<ShadBreadcrumbList>
+				<span>{{ store.getTranslation('subagents.started_from') }}</span>
+				<ShadBreadcrumbLink :to="`/chats/${chatStore.parentChat.id}`" class="flex items-center gap-1 underline underline-offset-2" data-testid="subagent-back">
+					<ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
+					{{ chatStore.parentChat.title || store.getTranslation('chat.list.new_chat') }}
+				</ShadBreadcrumbLink>
+				<ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
+				<ShadBreadcrumbLink class="truncate">{{ chatStore.activeChat?.title || chatStore.activeChat?.subagent?.agent }}</ShadBreadcrumbLink>
+			</ShadBreadcrumbList>
+		</ShadBreadcrumb>
 		<MessageList :messages="chatStore.messages" :loading="chatStore.messagesLoading" />
 		<ChatComposer @send="handleSendMessage" />
 	</div>
@@ -33,6 +32,12 @@ const workspaceStore = useWorkspaceStore();
 const {sendAndStream} = useChatStream();
 const router = useRouter();
 const route = useRoute();
+
+const chatTitle = computed(() => chatStore.activeChat?.title || store.getTranslation('chat.list.new_chat') || 'Chat');
+
+useHead({
+	title: () => chatTitle.value,
+});
 
 async function handleSendMessage(content: string, parts?: any[]) {
 	let chatId = chatStore.activeChat?.id;

@@ -21,6 +21,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.sessions', titleFallback: 'Sessions'});
+
 import {onMounted, ref} from 'vue';
 import {useMainStore} from '@/stores';
 import type {SessionResponse} from '~/types/generated/SessionResponse';

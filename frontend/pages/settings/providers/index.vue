@@ -90,6 +90,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.providers', titleFallback: 'Providers'});
+
 import {ChevronRight, Loader2, Network, Plus, RotateCw, Search} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useProviderBillingStore} from '~/stores/providerBillingStore';
