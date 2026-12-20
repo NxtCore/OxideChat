@@ -65,6 +65,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.translations', titleFallback: 'Translations'});
+
 import {computed, onMounted, ref, watch} from 'vue';
 import {Search} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';

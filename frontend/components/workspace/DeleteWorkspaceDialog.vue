@@ -9,30 +9,36 @@
 			</ShadDialogHeader>
 
 			<div class="space-y-2 py-2">
-				<button
-					v-for="opt in options"
-					:key="opt.value"
-					type="button"
-					class="flex w-full items-start gap-3 rounded-md border p-3 text-left transition-colors"
-					:class="action === opt.value ? 'border-primary bg-accent' : 'border-border hover:bg-accent/50'"
-					@click="action = opt.value"
-				>
-					<component :is="opt.icon" class="mt-0.5 h-4 w-4 shrink-0" :class="opt.value === 'delete' ? 'text-destructive' : 'text-muted-foreground'" />
-					<span class="text-sm" :class="opt.value === 'delete' ? 'text-destructive' : 'text-foreground'">{{ opt.label }}</span>
-				</button>
+				<div role="radiogroup" :aria-label="store.getTranslation('workspace.delete_title')" class="space-y-2">
+					<button
+						v-for="opt in options"
+						:key="opt.value"
+						type="button"
+						role="radio"
+						:aria-checked="action === opt.value"
+						class="flex w-full items-start gap-3 rounded-md border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						:class="action === opt.value ? 'border-primary bg-accent' : 'border-border hover:bg-accent/50'"
+						@click="action = opt.value"
+					>
+						<component :is="opt.icon" class="mt-0.5 h-4 w-4 shrink-0" :class="opt.value === 'delete' ? 'text-destructive' : 'text-muted-foreground'" aria-hidden="true" />
+						<span class="text-sm" :class="opt.value === 'delete' ? 'text-destructive' : 'text-foreground'">{{ opt.label }}</span>
+					</button>
+				</div>
 
 				<div v-if="action === 'move'" class="pt-1">
-					<ShadLabel class="mb-1 text-xs text-muted-foreground">{{ store.getTranslation('workspace.delete_move_target') }}</ShadLabel>
-					<ShadSelect v-model="targetId">
-						<ShadSelectTrigger class="h-9">
-							<ShadSelectValue />
-						</ShadSelectTrigger>
-						<ShadSelectContent>
-							<ShadSelectItem v-for="ws in moveTargets" :key="ws.id" :value="ws.id">
-								{{ ws.name }}
-							</ShadSelectItem>
-						</ShadSelectContent>
-					</ShadSelect>
+					<ShadFormField>
+						<ShadLabel class="mb-1 text-xs text-muted-foreground">{{ store.getTranslation('workspace.delete_move_target') }}</ShadLabel>
+						<ShadSelect v-model="targetId">
+							<ShadSelectTrigger class="h-9">
+								<ShadSelectValue />
+							</ShadSelectTrigger>
+							<ShadSelectContent>
+								<ShadSelectItem v-for="ws in moveTargets" :key="ws.id" :value="ws.id">
+									{{ ws.name }}
+								</ShadSelectItem>
+							</ShadSelectContent>
+						</ShadSelect>
+					</ShadFormField>
 				</div>
 			</div>
 

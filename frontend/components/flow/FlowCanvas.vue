@@ -28,12 +28,14 @@
 						>
 							{{ data.badge }}
 						</span>
-						<div
+						<component
+							:is="data.editable || selectable ? 'button' : 'div'"
+							:type="data.editable || selectable ? 'button' : undefined"
 							class="w-60 rounded-lg border bg-card px-4 pb-3 pt-4 text-left shadow-sm transition-colors"
 							:class="[
 								selected === id ? 'border-primary ring-2 ring-primary/30' : data.tone === 'accent' ? 'border-primary/50' : 'border-border',
 								data.lit ? 'ring-2 ring-primary' : '',
-								data.editable || selectable ? 'cursor-pointer hover:border-primary/60' : '',
+								data.editable || selectable ? 'cursor-pointer hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring' : '',
 							]"
 							@click="data.editable ? emit('edit', id) : selectable ? emit('select', id) : undefined"
 						>
@@ -41,7 +43,7 @@
 							<p v-if="data.warning" class="truncate text-xs text-destructive">{{ data.warning }}</p>
 							<p v-else-if="data.subtitle" class="truncate text-xs text-muted-foreground">{{ data.subtitle }}</p>
 							<p v-if="data.note" class="mt-1.5 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{{ data.note }}</p>
-						</div>
+						</component>
 						<Handle type="source" :position="Position.Bottom" class="!opacity-0" />
 					</div>
 				</template>

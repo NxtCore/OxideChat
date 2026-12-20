@@ -1,153 +1,113 @@
 <template>
-	<Teleport to="body">
-		<div class="fixed inset-0 z-50" @click="emit('close')" @contextmenu.prevent="emit('close')" />
-		<div
-			ref="menuRef"
-			class="fixed z-50 min-w-48 rounded-lg border border-border bg-popover p-1 shadow-lg"
-			:style="{left: `${position.x}px`, top: `${position.y}px`}"
-		>
-			<template v-if="showMoveMenu">
-				<ShadButton
-					variant="ghost"
-					class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-					@click="showMoveMenu = false"
-				>
-					<ChevronLeft class="h-4 w-4" />
+	<ShadDropdownMenu v-model:open="open">
+		<ShadDropdownMenuTrigger as-child>
+			<slot name="trigger" />
+		</ShadDropdownMenuTrigger>
+		<ShadDropdownMenuContent align="end" class="min-w-48">
+			<ShadDropdownMenuItem @select="togglePin">
+				<Pin class="h-4 w-4" :class="chat.is_pinned ? 'text-primary' : ''" aria-hidden="true" />
+				<span>{{ chat.is_pinned ? store.getTranslation('chat.context_menu.unpin') : store.getTranslation('chat.context_menu.pin') }}</span>
+			</ShadDropdownMenuItem>
+
+			<ShadDropdownMenuItem @select="openRenameDialog">
+				<Pencil class="h-4 w-4" aria-hidden="true" />
+				<span>{{ store.getTranslation('chat.context_menu.rename') }}</span>
+			</ShadDropdownMenuItem>
+
+			<ShadDropdownMenuSub>
+				<ShadDropdownMenuSubTrigger>
+					<FolderInput class="h-4 w-4" aria-hidden="true" />
 					<span>{{ store.getTranslation('chat.context_menu.move_to') }}</span>
-				</ShadButton>
-
-				<div class="my-1 h-px bg-border" />
-
-				<div class="max-h-64 overflow-y-auto">
-					<ShadButton
+				</ShadDropdownMenuSubTrigger>
+				<ShadDropdownMenuSubContent class="max-h-64 overflow-y-auto">
+					<ShadDropdownMenuItem
 						v-for="workspace in workspaceStore.workspaces"
 						:key="workspace.id"
-						variant="ghost"
-						class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
 						:disabled="workspace.id === currentWorkspaceId"
-						@click="moveToWorkspace(workspace.id)"
+						@select="moveToWorkspace(workspace.id)"
 					>
-						<span class="h-2.5 w-2.5 shrink-0 rounded-full border border-border" :style="{backgroundColor: workspace.color || 'var(--muted)'}" />
+						<span class="h-2.5 w-2.5 shrink-0 rounded-full border border-border" :style="{backgroundColor: workspace.color || 'var(--muted)'}" aria-hidden="true" />
 						<span class="truncate">{{ workspace.name }}</span>
-						<Check v-if="workspace.id === currentWorkspaceId" class="ml-auto h-4 w-4 text-primary" />
-					</ShadButton>
-				</div>
-			</template>
+						<Check v-if="workspace.id === currentWorkspaceId" class="ml-auto h-4 w-4 text-primary" aria-hidden="true" />
+					</ShadDropdownMenuItem>
+				</ShadDropdownMenuSubContent>
+			</ShadDropdownMenuSub>
 
-			<template v-else>
-			<ShadButton
-				variant="ghost"
-				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-				@click="togglePin"
-			>
-				<Pin class="h-4 w-4" :class="chat.is_pinned ? 'text-primary' : ''" />
-				<span>{{ chat.is_pinned ? store.getTranslation('chat.context_menu.unpin') : store.getTranslation('chat.context_menu.pin') }}</span>
-			</ShadButton>
-
-			<ShadButton
-				variant="ghost"
-				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-				@click="openRenameDialog"
-			>
-				<Pencil class="h-4 w-4" />
-				<span>{{ store.getTranslation('chat.context_menu.rename') }}</span>
-			</ShadButton>
-
-			<ShadButton
-				variant="ghost"
-				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-				@click="showMoveMenu = true"
-			>
-				<FolderInput class="h-4 w-4" />
-				<span>{{ store.getTranslation('chat.context_menu.move_to') }}</span>
-			</ShadButton>
-
-			<ShadButton
-				variant="ghost"
-				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-				@click="toggleArchive"
-			>
-				<Archive class="h-4 w-4" />
+			<ShadDropdownMenuItem @select="toggleArchive">
+				<Archive class="h-4 w-4" aria-hidden="true" />
 				<span>{{ chat.is_archived ? store.getTranslation('chat.context_menu.unarchive') : store.getTranslation('chat.context_menu.archive') }}</span>
-			</ShadButton>
+			</ShadDropdownMenuItem>
 
-			<div class="my-1 h-px bg-border" />
+			<ShadDropdownMenuSeparator />
 
-			<ShadButton
+			<ShadDropdownMenuItem
 				v-if="!chat.is_temporary && !chat.subagent"
-				variant="ghost"
-				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
 				data-testid="chat-menu-share"
-				@click="openShareDialog"
+				@select="openShareDialog"
 			>
-				<Share2 class="h-4 w-4" />
+				<Share2 class="h-4 w-4" aria-hidden="true" />
 				<span>{{ store.getTranslation('chat.context_menu.share') }}</span>
-			</ShadButton>
+			</ShadDropdownMenuItem>
 
-			<ShadButton
-				variant="ghost"
-				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-				@click="exportChat"
-			>
-				<Download class="h-4 w-4" />
+			<ShadDropdownMenuItem @select="exportChat">
+				<Download class="h-4 w-4" aria-hidden="true" />
 				<span>{{ store.getTranslation('chat.context_menu.export') }}</span>
-			</ShadButton>
+			</ShadDropdownMenuItem>
 
-			<div class="my-1 h-px bg-border" />
+			<ShadDropdownMenuSeparator />
 
-			<ShadButton
-				variant="ghost"
-				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-destructive hover:bg-destructive/10"
-				@click="openDeleteDialog"
-			>
-				<Trash2 class="h-4 w-4" />
+			<ShadDropdownMenuItem class="text-destructive focus:bg-destructive/10 focus:text-destructive" @select="openDeleteDialog">
+				<Trash2 class="h-4 w-4" aria-hidden="true" />
 				<span>{{ store.getTranslation('chat.context_menu.delete') }}</span>
-			</ShadButton>
-			</template>
-		</div>
+			</ShadDropdownMenuItem>
+		</ShadDropdownMenuContent>
+	</ShadDropdownMenu>
 
-		<ShadDialog v-model:open="showRenameDialog">
-			<ShadDialogContent class="sm:max-w-md">
-				<ShadDialogHeader>
-					<ShadDialogTitle>{{ store.getTranslation('chat.context_menu.rename') }}</ShadDialogTitle>
-					<ShadDialogDescription>{{ store.getTranslation('chat.context_menu.rename_prompt') }}</ShadDialogDescription>
-				</ShadDialogHeader>
-				<div class="py-4">
+	<ShadDialog v-model:open="showRenameDialog">
+		<ShadDialogContent class="sm:max-w-md">
+			<ShadDialogHeader>
+				<ShadDialogTitle>{{ store.getTranslation('chat.context_menu.rename') }}</ShadDialogTitle>
+				<ShadDialogDescription>{{ store.getTranslation('chat.context_menu.rename_prompt') }}</ShadDialogDescription>
+			</ShadDialogHeader>
+			<div class="py-4">
+				<ShadFormField>
+					<ShadLabel class="sr-only">{{ store.getTranslation('chat.context_menu.rename') }}</ShadLabel>
 					<ShadInput v-model="renameValue" :placeholder="store.getTranslation('chat.list.new_chat')" @keydown.enter="submitRename" />
-				</div>
-				<ShadDialogFooter>
-					<ShadButton variant="outline" @click="showRenameDialog = false">
-						{{ store.getTranslation('common.cancel') }}
-					</ShadButton>
-					<ShadButton @click="submitRename">
-						{{ store.getTranslation('common.save') }}
-					</ShadButton>
-				</ShadDialogFooter>
-			</ShadDialogContent>
-		</ShadDialog>
+				</ShadFormField>
+			</div>
+			<ShadDialogFooter>
+				<ShadButton variant="outline" @click="showRenameDialog = false">
+					{{ store.getTranslation('common.cancel') }}
+				</ShadButton>
+				<ShadButton @click="submitRename">
+					{{ store.getTranslation('common.save') }}
+				</ShadButton>
+			</ShadDialogFooter>
+		</ShadDialogContent>
+	</ShadDialog>
 
-		<ShadDialog v-model:open="showDeleteDialog">
-			<ShadDialogContent class="sm:max-w-md">
-				<ShadDialogHeader>
-					<ShadDialogTitle>{{ store.getTranslation('chat.context_menu.delete') }}</ShadDialogTitle>
-					<ShadDialogDescription>{{ store.getTranslation('chat.context_menu.delete_confirm') }}</ShadDialogDescription>
-				</ShadDialogHeader>
-				<ShadDialogFooter>
-					<ShadButton variant="outline" @click="showDeleteDialog = false">
-						{{ store.getTranslation('common.cancel') }}
-					</ShadButton>
-					<ShadButton variant="destructive" @click="executeDelete">
-						{{ store.getTranslation('chat.context_menu.delete') }}
-					</ShadButton>
-				</ShadDialogFooter>
-			</ShadDialogContent>
-		</ShadDialog>
-		<ChatShareDialog v-model:open="showShareDialog" :chat="chat" />
-	</Teleport>
+	<ShadDialog v-model:open="showDeleteDialog">
+		<ShadDialogContent class="sm:max-w-md">
+			<ShadDialogHeader>
+				<ShadDialogTitle>{{ store.getTranslation('chat.context_menu.delete') }}</ShadDialogTitle>
+				<ShadDialogDescription>{{ store.getTranslation('chat.context_menu.delete_confirm') }}</ShadDialogDescription>
+			</ShadDialogHeader>
+			<ShadDialogFooter>
+				<ShadButton variant="outline" @click="showDeleteDialog = false">
+					{{ store.getTranslation('common.cancel') }}
+				</ShadButton>
+				<ShadButton variant="destructive" @click="executeDelete">
+					{{ store.getTranslation('chat.context_menu.delete') }}
+				</ShadButton>
+			</ShadDialogFooter>
+		</ShadDialogContent>
+	</ShadDialog>
+
+	<ChatShareDialog v-model:open="showShareDialog" :chat="chat" />
 </template>
 
 <script setup lang="ts">
-import {Pin, Pencil, FolderInput, Archive, Share2, Download, Trash2, ChevronLeft, Check} from 'lucide-vue-next';
+import {Pin, Pencil, FolderInput, Archive, Share2, Download, Trash2, Check} from 'lucide-vue-next';
 import ChatShareDialog from './ChatShareDialog.vue';
 import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
@@ -157,18 +117,13 @@ import {messageMarkdown} from '~/utils/interactiveUi';
 
 const props = defineProps<{
 	chat: Chat;
-	position: {x: number; y: number};
 }>();
 
-const emit = defineEmits<{
-	close: [];
-}>();
+const open = defineModel<boolean>('open', {default: false});
 
 const chatStore = useChatStore();
 const workspaceStore = useWorkspaceStore();
 const store = useMainStore();
-const menuRef = ref<HTMLElement>();
-const showMoveMenu = ref(false);
 const showRenameDialog = ref(false);
 const showDeleteDialog = ref(false);
 const showShareDialog = ref(false);
@@ -176,7 +131,6 @@ const renameValue = ref('');
 
 async function togglePin() {
 	await chatStore.updateChat(props.chat.id, {is_pinned: !props.chat.is_pinned});
-	emit('close');
 }
 
 function openRenameDialog() {
@@ -189,25 +143,21 @@ async function submitRename() {
 		await chatStore.updateChat(props.chat.id, {title: renameValue.value.trim()});
 	}
 	showRenameDialog.value = false;
-	emit('close');
 }
 
 async function toggleArchive() {
 	await chatStore.updateChat(props.chat.id, {is_archived: !props.chat.is_archived});
-	emit('close');
 }
 
 const currentWorkspaceId = computed(() => props.chat.workspace_id ?? workspaceStore.defaultWorkspace?.id);
 
 async function moveToWorkspace(workspaceId: string) {
 	if (workspaceId === currentWorkspaceId.value) {
-		emit('close');
 		return;
 	}
 	await chatStore.updateChat(props.chat.id, {workspace_id: workspaceId});
 	await chatStore.fetchChats({workspace_id: workspaceStore.activeWorkspaceId || undefined});
 	workspaceStore.fetchWorkspaces();
-	emit('close');
 }
 
 function exportChat() {
@@ -230,16 +180,11 @@ function exportChat() {
 	a.download = `chat-${props.chat.id}.json`;
 	a.click();
 	URL.revokeObjectURL(url);
-	emit('close');
 }
 
 function openShareDialog() {
 	showShareDialog.value = true;
 }
-
-watch(showShareDialog, (isOpen, wasOpen) => {
-	if (wasOpen && !isOpen) emit('close');
-});
 
 function openDeleteDialog() {
 	showDeleteDialog.value = true;
@@ -248,20 +193,5 @@ function openDeleteDialog() {
 async function executeDelete() {
 	await chatStore.deleteChat(props.chat.id);
 	showDeleteDialog.value = false;
-	emit('close');
 }
-
-// Adjust position to keep menu in viewport
-onMounted(() => {
-	const menu = menuRef.value;
-	if (!menu) return;
-
-	const rect = menu.getBoundingClientRect();
-	if (rect.right > window.innerWidth) {
-		menu.style.left = `${window.innerWidth - rect.width - 8}px`;
-	}
-	if (rect.bottom > window.innerHeight) {
-		menu.style.top = `${window.innerHeight - rect.height - 8}px`;
-	}
-});
 </script>

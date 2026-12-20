@@ -4,6 +4,14 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineNuxtConfig({
 	compatibilityDate: '2025-12-26',
 	devtools: {enabled: true},
+	app: {
+		head: {
+			title: 'OxideChat',
+			htmlAttrs: {
+				lang: 'en',
+			},
+		},
+	},
 	modules: ['@pinia/nuxt', 'floating-vue/nuxt', 'shadcn-nuxt', 'vue-sonner/nuxt'],
 	plugins: ['plugins/fetch.ts'],
 	imports: {dirs: ['composables/api']},

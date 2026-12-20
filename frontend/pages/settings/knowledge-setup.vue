@@ -1,3 +1,5 @@
 <script setup lang="ts">
-definePageMeta({redirect: '/settings/tools/knowledge'});
+definePageMeta({
+	titleKey: 'settings.tabs.knowledge',
+	titleFallback: 'Knowledge Setup',redirect: '/settings/tools/knowledge'});
 </script>

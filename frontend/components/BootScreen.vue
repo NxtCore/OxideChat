@@ -1,6 +1,7 @@
 <template>
-	<div class="flex h-screen flex-col items-center justify-center gap-4">
+	<div role="status" aria-live="polite" class="flex h-screen flex-col items-center justify-center gap-4">
 		<svg
+			aria-hidden="true"
 			xmlns="http://www.w3.org/2000/svg"
 			width="32"
 			height="32"
@@ -20,7 +21,8 @@
 				{{ attemptText }}
 			</p>
 			<button
-				class="mt-1 rounded-md border border-border px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent"
+				type="button"
+				class="mt-1 rounded-md border border-border px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				@click="store.retryBoot()"
 			>
 				{{ t.retry_now }}
@@ -33,6 +35,7 @@
 import {useMainStore} from '@/stores';
 
 const store = useMainStore();
+const {announce} = useLiveAnnouncer();
 
 const STRINGS: Record<string, Record<string, string>> = {
 	en: {
@@ -62,4 +65,13 @@ const statusText = computed(() => {
 });
 
 const attemptText = computed(() => (t.value.attempt ?? '').replace('{n}', String(store.retryCount)));
+
+watch(
+	() => [store.bootState, store.retryCount] as const,
+	([state]) => {
+		if (state === 'server-starting') {
+			announce(`${statusText.value} ${attemptText.value}`, 'polite');
+		}
+	}
+);
 </script>
