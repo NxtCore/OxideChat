@@ -3,4 +3,4 @@
 /**
  * Editors that use the shared candidate search. No default context grants access.
  */
-export type AssignmentContext = "notices" | "budgets" | "guardrails";
+export type AssignmentContext = "notices" | "budgets" | "guardrails" | "interactive_ui";

@@ -428,8 +428,8 @@ impl Message {
 			let new_msg = sqlx::query_as::<_, Message>(
 				r#"
 				INSERT INTO messages (chat_id, role, content, content_parts, reasoning_content, model_id,
-					cost_details, usage_details, reasoning_details, request_settings, parent_id, fork_index, is_active_fork)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 1, TRUE)
+					cost_details, usage_details, reasoning_details, request_settings, ui_state, parent_id, fork_index, is_active_fork)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 1, TRUE)
 				RETURNING *
 				"#,
 			)
@@ -443,6 +443,7 @@ impl Message {
 			.bind(&msg.usage_details)
 			.bind(&msg.reasoning_details)
 			.bind(&msg.request_settings)
+			.bind(&msg.ui_state)
 			.bind(new_parent_id)
 			.fetch_one(pool)
 			.await?;
@@ -451,6 +452,32 @@ impl Message {
 		}
 
 		Ok(old_to_new)
+	}
+
+	/// Replaces the saved interactive UI state of an assistant message in `chat_id`.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the update fails.
+	pub async fn update_ui_state(pool: &PgPool, id: &Uuid, chat_id: &Uuid, ui_state: &serde_json::Value, scope: &crate::types::InteractiveUiSettings) -> Result<Option<Self>, sqlx::Error> {
+		sqlx::query_as::<_, Message>(
+			r#"
+			UPDATE messages
+			SET ui_state = $3, updated_at = NOW()
+			WHERE id = $1 AND chat_id = $2 AND role = 'assistant' AND arena_round_id IS NULL
+			  AND request_settings->>'interactive_ui_provider_id' IS NOT NULL
+			  AND ($4 OR COALESCE(routed_model_id, model_id) = ANY($5) OR (request_settings->>'interactive_ui_provider_id')::uuid = ANY($6))
+			RETURNING *
+			"#,
+		)
+		.bind(id)
+		.bind(chat_id)
+		.bind(sqlx::types::Json(ui_state))
+		.bind(scope.all_models)
+		.bind(&scope.model_ids)
+		.bind(&scope.provider_ids)
+		.fetch_optional(pool)
+		.await
 	}
 
 	pub async fn delete(pool: &PgPool, id: &Uuid, chat_id: &Uuid) -> Result<bool, sqlx::Error> {

@@ -10,6 +10,8 @@ pub enum AssignmentContext {
 	Notices,
 	Budgets,
 	Guardrails,
+	#[serde(rename = "interactive_ui")]
+	InteractiveUi,
 }
 
 #[derive(Deserialize)]

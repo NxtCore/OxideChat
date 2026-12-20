@@ -98,6 +98,13 @@ pub struct EditMessageRequest {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct UpdateMessageUiStateRequest {
+	#[cfg_attr(test, ts(type = "Record<string, unknown>"))]
+	pub ui_state: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct SwitchForkRequest {
 	pub fork_index: i32,
 }
@@ -141,6 +148,13 @@ pub struct UpdateGlobalConfigRequest {
 	pub registration: Option<Registration>,
 	pub storage: Option<StorageSettings>,
 	pub attachments: Option<AttachmentSettings>,
+	pub interactive_ui: Option<UpdateInteractiveUiRequest>,
+}
+
+/// Updates the installation-wide all-models switch for native interactive UI answers.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct UpdateInteractiveUiRequest {
+	pub all_models: bool,
 }
 
 /// Omitted fields stay unchanged; `null` restores the default.
