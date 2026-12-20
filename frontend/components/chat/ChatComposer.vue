@@ -3,7 +3,7 @@
 		<div class="mx-auto max-w-4xl">
 			<div
 				data-testid="chat-composer"
-				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors focus-ring-within [view-transition-name:composer]"
+				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]"
 				:class="isDragging ? 'border-primary ring-2 ring-primary/30' : 'border-border'"
 				@dragenter.prevent="handleDragEnter"
 				@dragover.prevent="handleDragOver"

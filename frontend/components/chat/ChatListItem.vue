@@ -1,7 +1,7 @@
 <template>
 	<div
 		:data-active="active"
-		class="group relative flex w-full items-center gap-1 rounded-lg pr-1 transition-colors"
+		class="group/chat-item relative flex w-full items-center gap-1 rounded-lg pr-1 transition-colors"
 		:class="active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'"
 		@contextmenu.prevent="menuOpen = true"
 	>
@@ -15,10 +15,6 @@
 
 			<span class="flex-1 truncate text-left">
 				{{ chatTitle }}
-			</span>
-
-			<span v-if="chat.message_count > 0" class="shrink-0 text-xs opacity-60">
-				{{ chat.message_count }}
 			</span>
 		</ShadButton>
 
@@ -42,7 +38,7 @@
 				<ShadButton
 					variant="ghost"
 					size="icon-xs"
-					class="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+					class="shrink-0 opacity-0 transition-opacity group-hover/chat-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
 					:aria-label="`Chat options for ${chatTitle}`"
 				>
 					<MoreHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
