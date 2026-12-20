@@ -2,7 +2,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 use crate::i18n::Language;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -10,9 +10,14 @@ use super::rows::{SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
 use crate::types::{ArenaRound, RunningTurns};
 use super::{
-	Chat, ChatMessageResponse, ChatResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatMessageResponse, ChatResponse, ChatWithMessagesResponse, CreateChatRequest, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
+
+/// Default lifetime in hours for a temporary chat when no custom `expires_at` is provided.
+pub const DEFAULT_TEMPORARY_CHAT_TTL_HOURS: i64 = 24;
+/// Maximum allowed lifetime in days for a temporary chat.
+const MAX_TEMPORARY_CHAT_TTL_DAYS: i64 = 30;
 
 impl Workspace {
 	pub async fn list_with_counts(pool: &PgPool, user_id: &Uuid) -> Result<Vec<WorkspaceResponse>, sqlx::Error> {
@@ -24,7 +29,7 @@ impl Workspace {
 				SELECT COALESCE(ch.workspace_id, d.id) AS workspace_id, COUNT(*) AS chat_count
 				FROM chats ch
 				LEFT JOIN workspaces d ON d.user_id = ch.user_id AND d.is_default
-				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL
+				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL AND ch.is_temporary = false
 				GROUP BY 1
 			) c ON w.id = c.workspace_id
 			WHERE w.user_id = $1
@@ -47,7 +52,7 @@ impl Workspace {
 				SELECT COALESCE(ch.workspace_id, d.id) AS workspace_id, COUNT(*) AS chat_count
 				FROM chats ch
 				LEFT JOIN workspaces d ON d.user_id = ch.user_id AND d.is_default
-				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL
+				WHERE ch.is_archived = false AND ch.parent_chat_id IS NULL AND ch.is_temporary = false
 				GROUP BY 1
 			) c ON w.id = c.workspace_id
 			WHERE w.id = $1 AND w.user_id = $2
@@ -103,7 +108,7 @@ impl Chat {
 				sqlx::query_as::<_, Chat>(
 					r#"
 					SELECT * FROM chats
-					WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND parent_chat_id IS NULL
+					WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND parent_chat_id IS NULL AND is_temporary = false
 					ORDER BY is_pinned DESC, updated_at DESC
 					LIMIT $3 OFFSET $4
 					"#,
@@ -118,7 +123,7 @@ impl Chat {
 				sqlx::query_as::<_, Chat>(
 					r#"
 					SELECT * FROM chats
-					WHERE user_id = $1 AND parent_chat_id IS NULL
+					WHERE user_id = $1 AND parent_chat_id IS NULL AND is_temporary = false
 					ORDER BY is_pinned DESC, updated_at DESC
 					LIMIT $2 OFFSET $3
 					"#,
@@ -133,7 +138,7 @@ impl Chat {
 			sqlx::query_as::<_, Chat>(
 				r#"
 				SELECT * FROM chats
-				WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND is_archived = false AND parent_chat_id IS NULL
+				WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND is_archived = false AND parent_chat_id IS NULL AND is_temporary = false
 				ORDER BY is_pinned DESC, updated_at DESC
 				LIMIT $3 OFFSET $4
 				"#,
@@ -148,7 +153,7 @@ impl Chat {
 			sqlx::query_as::<_, Chat>(
 				r#"
 				SELECT * FROM chats
-				WHERE user_id = $1 AND is_archived = false AND parent_chat_id IS NULL
+				WHERE user_id = $1 AND is_archived = false AND parent_chat_id IS NULL AND is_temporary = false
 				ORDER BY is_pinned DESC, updated_at DESC
 				LIMIT $2 OFFSET $3
 				"#,
@@ -189,6 +194,39 @@ impl Chat {
 		.bind(user_id)
 		.bind(workspace_id)
 		.bind(title)
+		.fetch_one(pool)
+		.await
+	}
+
+	/// Creates a normal or temporary chat from a `CreateChatRequest`.
+	///
+	/// Temporary chats receive an `expires_at` timestamp (defaulting to 24 hours, capped at 30 days).
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the insert fails.
+	pub async fn create_from_request(pool: &PgPool, user_id: &Uuid, req: &CreateChatRequest) -> Result<Self, sqlx::Error> {
+		if !req.is_temporary {
+			return Self::create(pool, user_id, req.workspace_id.as_ref(), req.title.as_deref()).await;
+		}
+		let now = Utc::now();
+		let max_expiry = now + Duration::days(MAX_TEMPORARY_CHAT_TTL_DAYS);
+		let expires_at = req
+			.expires_at
+			.filter(|ts| *ts > now)
+			.map_or_else(|| now + Duration::hours(DEFAULT_TEMPORARY_CHAT_TTL_HOURS), |ts| ts.min(max_expiry));
+
+		sqlx::query_as::<_, Chat>(
+			r#"
+			INSERT INTO chats (user_id, workspace_id, title, is_temporary, expires_at)
+			VALUES ($1, $2, $3, true, $4)
+			RETURNING *
+			"#,
+		)
+		.bind(user_id)
+		.bind(req.workspace_id.as_ref())
+		.bind(req.title.as_deref())
+		.bind(expires_at)
 		.fetch_one(pool)
 		.await
 	}
@@ -643,6 +681,8 @@ impl Chat {
 			title: self.title.clone(),
 			is_pinned: self.is_pinned,
 			is_archived: self.is_archived,
+			is_temporary: self.is_temporary,
+			expires_at: self.expires_at,
 			branched_from_chat_id: self.branched_from_chat_id,
 			branched_from_message_id: self.branched_from_message_id,
 			sampling: self.sampling.0.clone(),

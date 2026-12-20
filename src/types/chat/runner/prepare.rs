@@ -523,7 +523,7 @@ async fn prepare_single(state: &Arc<JobState>, user: &User, chat: &Chat, req: &S
 		reasoning_effort: req.reasoning_effort.clone(),
 		reasoning_budget_tokens: req.reasoning_budget_tokens,
 		request_settings,
-		needs_title: chat.title.is_none(),
+		needs_title: chat.title.is_none() && !chat.is_temporary,
 		active: true,
 		arena_round_id: None,
 		knowledge_base_ids: knowledge.iter().map(|base| base.id).collect(),

@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
@@ -58,6 +59,9 @@ pub struct DeleteWorkspaceParams {
 pub struct CreateChatRequest {
 	pub workspace_id: Option<Uuid>,
 	pub title: Option<String>,
+	#[serde(default)]
+	pub is_temporary: bool,
+	pub expires_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +72,7 @@ pub struct UpdateChatRequest {
 	pub workspace_id: Option<Option<Uuid>>,
 	pub is_pinned: Option<bool>,
 	pub is_archived: Option<bool>,
+	pub is_temporary: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

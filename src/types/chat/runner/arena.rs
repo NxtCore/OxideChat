@@ -137,7 +137,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		options: preset.arena.0,
 		user_message,
 		candidates,
-		title_question: chat.title.is_none().then(|| req.content.clone()),
+		title_question: (chat.title.is_none() && !chat.is_temporary).then(|| req.content.clone()),
 		cancel,
 		running: None,
 	})

@@ -278,3 +278,325 @@ mod easter_eggs {
 		assert!(request(r#"{"easter_eggs": {"found": ["wumpus"]}}"#).is_err());
 	}
 }
+
+#[cfg(test)]
+mod temporary_chats {
+	use crate::tests::support::{TestResult, create_user};
+	use crate::types::{Chat, CreateChatRequest, Message, ReasoningDetails, Workspace};
+	use chrono::{Duration, Utc};
+	use sqlx::PgPool;
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn temporary_chats_are_hidden_from_lists_and_workspace_counts_until_saved(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let workspace = Workspace::create(&pool, &user_id, "Default", None, None, true).await?;
+
+		let saved = Chat::create(&pool, &user_id, Some(&workspace.id), Some("Saved")).await?;
+		let temp = Chat::create_from_request(
+			&pool,
+			&user_id,
+			&CreateChatRequest {
+				workspace_id: Some(workspace.id),
+				title: None,
+				is_temporary: true,
+				expires_at: None,
+			},
+		)
+		.await?;
+		assert!(temp.is_temporary);
+		assert!(temp.expires_at.is_some());
+
+		let listed = Chat::list_by_user(&pool, &user_id, None, true, 50, 0).await?;
+		assert_eq!(listed.len(), 1);
+		assert_eq!(listed[0].id, saved.id);
+
+		let ws_listed = Chat::list_by_user(&pool, &user_id, Some(&workspace.id), false, 50, 0).await?;
+		assert_eq!(ws_listed.len(), 1);
+
+		let ws_count = Workspace::find_with_count(&pool, &workspace.id, &user_id).await?.ok_or("workspace missing")?;
+		assert_eq!(ws_count.chat_count, 1);
+
+		let all_ws = Workspace::list_with_counts(&pool, &user_id).await?;
+		assert_eq!(all_ws[0].chat_count, 1);
+
+		// Auto-generated title must be skipped for temporary chats.
+		assert!(!Chat::set_generated_title(&pool, &temp.id, "Auto Title").await?);
+
+		// Saving/converting the temporary chat moves it into normal lists and workspace counts.
+		let converted = Chat::update(&pool, &temp.id, &user_id, Some("Kept"), None, None, None, Some(false))
+			.await?
+			.ok_or("temp chat missing")?;
+		assert!(!converted.is_temporary);
+		assert!(converted.expires_at.is_none());
+
+		let listed_after = Chat::list_by_user(&pool, &user_id, None, false, 50, 0).await?;
+		assert_eq!(listed_after.len(), 2);
+		let ws_after = Workspace::find_with_count(&pool, &workspace.id, &user_id).await?.ok_or("workspace missing")?;
+		assert_eq!(ws_after.chat_count, 2);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn expired_temporary_chats_purge_with_cascading_messages(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let active_temp = Chat::create_from_request(
+			&pool,
+			&user_id,
+			&CreateChatRequest {
+				workspace_id: None,
+				title: None,
+				is_temporary: true,
+				expires_at: Some(Utc::now() + Duration::hours(2)),
+			},
+		)
+		.await?;
+		let expired_temp = Chat::create_from_request(
+			&pool,
+			&user_id,
+			&CreateChatRequest {
+				workspace_id: None,
+				title: None,
+				is_temporary: true,
+				expires_at: None,
+			},
+		)
+		.await?;
+		let saved = Chat::create(&pool, &user_id, None, Some("Saved")).await?;
+
+		Message::create_user_message(&pool, &expired_temp.id, "ephemeral secret", None, &ReasoningDetails::default()).await?;
+		Message::create_user_message(&pool, &active_temp.id, "still active", None, &ReasoningDetails::default()).await?;
+
+		sqlx::query("UPDATE chats SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1")
+			.bind(expired_temp.id)
+			.execute(&pool)
+			.await?;
+
+		let purged = Chat::purge_expired_temporary(&pool).await?;
+		assert_eq!(purged, 1);
+
+		assert!(Chat::find_by_id_and_user(&pool, &expired_temp.id, &user_id).await?.is_none());
+		let orphaned_messages: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE chat_id = $1")
+			.bind(expired_temp.id)
+			.fetch_one(&pool)
+			.await?;
+		assert_eq!(orphaned_messages, 0);
+
+		assert!(Chat::find_by_id_and_user(&pool, &active_temp.id, &user_id).await?.is_some());
+		assert!(Chat::find_by_id_and_user(&pool, &saved.id, &user_id).await?.is_some());
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod snapshot_shares {
+	use crate::tests::support::{TestResult, create_user};
+	use crate::types::{
+		Chat, ChatShare, ChatShareError, CreateChatRequest, Message, ReasoningDetails, ShareVisibility, UpdateChatShareRequest, User,
+	};
+	use base64::Engine;
+	use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+	use sqlx::PgPool;
+
+	#[test]
+	fn generated_tokens_have_at_least_128_bits_of_entropy() -> TestResult {
+		let token = ChatShare::generate_token();
+		let decoded = URL_SAFE_NO_PAD.decode(&token)?;
+		assert!(decoded.len() >= 16, "expected >= 128 bits, got {} bytes", decoded.len());
+		assert_ne!(token, ChatShare::generate_token());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn temporary_chats_cannot_be_shared(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let temp = Chat::create_from_request(
+			&pool,
+			&user_id,
+			&CreateChatRequest {
+				workspace_id: None,
+				title: None,
+				is_temporary: true,
+				expires_at: None,
+			},
+		)
+		.await?;
+
+		let err = ChatShare::create_or_update(&pool, &temp.id, &user_id, ShareVisibility::Public)
+			.await
+			.expect_err("temporary chat must not be shareable");
+		assert!(matches!(err, ChatShareError::TemporaryChatNotShareable));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn snapshot_captures_only_active_fork_and_redacts_internal_metadata(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let chat = Chat::create(&pool, &user_id, None, Some("Research Thread")).await?;
+		let original = Message::create_user_message(&pool, &chat.id, "Original draft", None, &ReasoningDetails::default()).await?;
+		let _edited = Message::create_fork(&pool, &chat.id, &original, "Active prompt").await?;
+
+		let share = ChatShare::create_or_update(&pool, &chat.id, &user_id, ShareVisibility::Public).await?;
+		assert_eq!(share.message_count, 1);
+
+		// Add another message after creating the share — immutable snapshot must not change until refreshed.
+		Message::create_user_message(&pool, &chat.id, "Later follow-up", None, &ReasoningDetails::default()).await?;
+
+		let viewed = ChatShare::fetch_by_token(&pool, &share.token, None).await?;
+		assert_eq!(viewed.snapshot.title.as_deref(), Some("Research Thread"));
+		assert_eq!(viewed.snapshot.messages.len(), 1);
+		assert_eq!(viewed.snapshot.messages[0].content, "Active prompt");
+
+		// Verify serialized JSON contains no owner/workspace/cost metadata.
+		let serialized = serde_json::to_string(&viewed)?;
+		assert!(!serialized.contains(&user_id.to_string()));
+		assert!(!serialized.contains(&chat.id.to_string()));
+		assert!(!serialized.contains("cost_details"));
+		assert!(!serialized.contains("Original draft"));
+
+		// Refresh snapshot and verify new message appears.
+		let refreshed = ChatShare::update_for_chat(
+			&pool,
+			&chat.id,
+			&user_id,
+			&UpdateChatShareRequest {
+				visibility: None,
+				refresh_snapshot: true,
+			},
+		)
+		.await?;
+		assert_eq!(refreshed.message_count, 2);
+		let viewed_after = ChatShare::fetch_by_token(&pool, &share.token, None).await?;
+		assert_eq!(viewed_after.snapshot.messages.len(), 2);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn visibility_revocation_and_chat_delete_cascade(pool: PgPool) -> TestResult {
+		let owner_id = create_user(&pool).await?;
+		let viewer_id = create_user(&pool).await?;
+		let viewer = User::find_by_id(&pool, &viewer_id).await?.ok_or("viewer missing")?;
+		let chat = Chat::create(&pool, &owner_id, None, Some("Team Notes")).await?;
+		Message::create_user_message(&pool, &chat.id, "Hello team", None, &ReasoningDetails::default()).await?;
+
+		// Authenticated share requires a signed-in user.
+		let share = ChatShare::create_or_update(&pool, &chat.id, &owner_id, ShareVisibility::Authenticated).await?;
+		assert!(matches!(ChatShare::fetch_by_token(&pool, &share.token, None).await, Err(ChatShareError::NotAuthenticated)));
+		assert!(ChatShare::fetch_by_token(&pool, &share.token, Some(&viewer)).await.is_ok());
+
+		// Unknown token returns NotFound.
+		assert!(matches!(ChatShare::fetch_by_token(&pool, "unknown-token-value", None).await, Err(ChatShareError::NotFound)));
+
+		// Switch to public -> anonymous viewer succeeds.
+		ChatShare::update_for_chat(
+			&pool,
+			&chat.id,
+			&owner_id,
+			&UpdateChatShareRequest {
+				visibility: Some(ShareVisibility::Public),
+				refresh_snapshot: false,
+			},
+		)
+		.await?;
+		assert!(ChatShare::fetch_by_token(&pool, &share.token, None).await.is_ok());
+
+		// Revoke -> immediately returns NotFound even for signed-in users.
+		ChatShare::revoke_for_chat(&pool, &chat.id, &owner_id).await?;
+		assert!(matches!(ChatShare::fetch_by_token(&pool, &share.token, Some(&viewer)).await, Err(ChatShareError::NotFound)));
+
+		// Re-share generates a new token; deleting source chat cascades and invalidates it.
+		let second = ChatShare::create_or_update(&pool, &chat.id, &owner_id, ShareVisibility::Public).await?;
+		assert_ne!(second.token, share.token);
+		assert!(Chat::delete(&pool, &chat.id, &owner_id).await?);
+		assert!(matches!(ChatShare::fetch_by_token(&pool, &second.token, None).await, Err(ChatShareError::NotFound)));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn share_routes_enforce_session_and_temporary_chat_guardrails(pool: PgPool) -> TestResult {
+		use axum::{body::Body, http::{Request, StatusCode}};
+		use tower::ServiceExt;
+		use uuid::Uuid;
+
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let owner_id = create_user(&pool).await?;
+		User::find_by_id(&pool, &owner_id).await?.ok_or("owner")?.set_roles(&pool, &["user".to_owned()]).await?;
+		let session = Uuid::new_v4();
+		User::insert_session(&pool, session, &owner_id, chrono::Utc::now() + chrono::Duration::days(1)).await?;
+		let cookie = format!("{}={session}", crate::utils::auth::SESSION_COOKIE_NAME);
+
+		let saved_chat = Chat::create(&pool, &owner_id, None, Some("Shared Doc")).await?;
+		Message::create_user_message(&pool, &saved_chat.id, "Visible message", None, &ReasoningDetails::default()).await?;
+		let temp_chat = Chat::create_from_request(
+			&pool,
+			&owner_id,
+			&CreateChatRequest {
+				workspace_id: None,
+				title: None,
+				is_temporary: true,
+				expires_at: None,
+			},
+		)
+		.await?;
+
+		let router = crate::routes::build_router(crate::tests::gateway::support::job_state(pool.clone()));
+
+		// Temporary chat share is rejected with 400.
+		let temp_req = Request::builder()
+			.method("POST")
+			.uri(format!("/api/v1/chats/{}/share", temp_chat.id))
+			.header("content-type", "application/json")
+			.header("cookie", &cookie)
+			.body(Body::from(r#"{"visibility":"public"}"#))?;
+		assert_eq!(router.clone().oneshot(temp_req).await?.status(), StatusCode::BAD_REQUEST);
+
+		// Create authenticated share -> 201 Created.
+		let create_req = Request::builder()
+			.method("POST")
+			.uri(format!("/api/v1/chats/{}/share", saved_chat.id))
+			.header("content-type", "application/json")
+			.header("cookie", &cookie)
+			.body(Body::from(r#"{"visibility":"authenticated"}"#))?;
+		let create_res = router.clone().oneshot(create_req).await?;
+		assert_eq!(create_res.status(), StatusCode::CREATED);
+		let body_bytes = axum::body::to_bytes(create_res.into_body(), 1024 * 64).await?;
+		let created: serde_json::Value = serde_json::from_slice(&body_bytes)?;
+		let token = created["token"].as_str().ok_or("missing token")?;
+
+		// Unauthenticated fetch of authenticated share -> 401.
+		let anon_req = Request::builder().method("GET").uri(format!("/api/v1/shares/{token}")).body(Body::empty())?;
+		assert_eq!(router.clone().oneshot(anon_req).await?.status(), StatusCode::UNAUTHORIZED);
+
+		// Authenticated fetch -> 200.
+		let auth_req = Request::builder()
+			.method("GET")
+			.uri(format!("/api/v1/shares/{token}"))
+			.header("cookie", &cookie)
+			.body(Body::empty())?;
+		assert_eq!(router.clone().oneshot(auth_req).await?.status(), StatusCode::OK);
+
+		// Switch to public -> anonymous fetch returns 200.
+		let patch_req = Request::builder()
+			.method("PATCH")
+			.uri(format!("/api/v1/chats/{}/share", saved_chat.id))
+			.header("content-type", "application/json")
+			.header("cookie", &cookie)
+			.body(Body::from(r#"{"visibility":"public"}"#))?;
+		assert_eq!(router.clone().oneshot(patch_req).await?.status(), StatusCode::OK);
+
+		let public_req = Request::builder().method("GET").uri(format!("/api/v1/shares/{token}")).body(Body::empty())?;
+		assert_eq!(router.clone().oneshot(public_req).await?.status(), StatusCode::OK);
+
+		// Revoke -> 204, and subsequent viewer fetch returns 404.
+		let revoke_req = Request::builder()
+			.method("DELETE")
+			.uri(format!("/api/v1/chats/{}/share", saved_chat.id))
+			.header("cookie", &cookie)
+			.body(Body::empty())?;
+		assert_eq!(router.clone().oneshot(revoke_req).await?.status(), StatusCode::NO_CONTENT);
+
+		let revoked_req = Request::builder().method("GET").uri(format!("/api/v1/shares/{token}")).body(Body::empty())?;
+		assert_eq!(router.oneshot(revoked_req).await?.status(), StatusCode::NOT_FOUND);
+		Ok(())
+	}
+}

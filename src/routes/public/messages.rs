@@ -169,6 +169,8 @@ pub async fn branch_from_message(State(state): State<Arc<JobState>>, user: AuthU
 		title: new_chat.title,
 		is_pinned: new_chat.is_pinned,
 		is_archived: new_chat.is_archived,
+		is_temporary: new_chat.is_temporary,
+		expires_at: new_chat.expires_at,
 		branched_from_chat_id: new_chat.branched_from_chat_id,
 		branched_from_message_id: new_chat.branched_from_message_id,
 		sampling: new_chat.sampling.0,

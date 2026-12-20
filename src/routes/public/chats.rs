@@ -1,10 +1,13 @@
-use crate::types::{AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, CreateChatRequest, JobState, Page, PageQuery, UpdateChatRequest, json_ok};
+use crate::types::{
+	AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, ChatShare, CreateChatRequest, CreateChatShareRequest, JobState, Page, PageQuery, RequestContext, UpdateChatRequest,
+	UpdateChatShareRequest, json_ok,
+};
 use crate::types::models::Model;
 use crate::types::UpdateSubagentModelRequest;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
-	extract::{Path, Query, State},
+	extract::{Extension, Path, Query, State},
 	http::StatusCode,
 	response::{IntoResponse, Response},
 };
@@ -36,7 +39,7 @@ pub async fn create_chat(State(state): State<Arc<JobState>>, user: AuthUser, Jso
 			return Err(ErrorCode::NotFound.into());
 		}
 
-	let chat = Chat::create(&state.db, &user.id, req.workspace_id.as_ref(), req.title.as_deref()).await?;
+	let chat = Chat::create_from_request(&state.db, &user.id, &req).await?;
 	let response = chat.response(&state.db).await?;
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).status(StatusCode::CREATED).build())
 }
@@ -49,6 +52,9 @@ pub async fn get_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(i
 /// PATCH /api/v1/chats/:id
 pub async fn update_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>, Json(req): Json<UpdateChatRequest>) -> Result<Response, AppError> {
 	refuse_running_subagent(&state, &id, &user).await?;
+	if req.is_temporary == Some(true) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 	if let Some(Some(workspace_id)) = &req.workspace_id
 		&& !Chat::verify_workspace_belongs_to_user(&state.db, workspace_id, &user.id).await? {
 			return Err(ErrorCode::NotFound.into());
@@ -62,6 +68,7 @@ pub async fn update_chat(State(state): State<Arc<JobState>>, user: AuthUser, Pat
 		req.workspace_id.as_ref().map(|w| w.as_ref()),
 		req.is_pinned,
 		req.is_archived,
+		req.is_temporary,
 	)
 	.await?
 	.ok_or(ErrorCode::NotFound)?;
@@ -126,4 +133,45 @@ pub async fn delete_chat(State(state): State<Arc<JobState>>, user: AuthUser, Pat
 	} else {
 		Err(ErrorCode::NotFound.into())
 	}
+}
+
+/// `GET /api/v1/chats/{id}/share`
+pub async fn get_chat_share(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
+	json_ok(ChatShare::find_active_for_chat(&state.db, &id, &user.id).await?)
+}
+
+/// `POST /api/v1/chats/{id}/share`
+pub async fn create_chat_share(
+	State(state): State<Arc<JobState>>,
+	user: AuthUser,
+	Path(id): Path<Uuid>,
+	Json(req): Json<CreateChatShareRequest>,
+) -> Result<Response, AppError> {
+	let share = ChatShare::create_or_update(&state.db, &id, &user.id, req.visibility).await?;
+	Ok(ResponseBuilder::new(ResponseBody::Json(share)).status(StatusCode::CREATED).build())
+}
+
+/// `PATCH /api/v1/chats/{id}/share`
+pub async fn update_chat_share(
+	State(state): State<Arc<JobState>>,
+	user: AuthUser,
+	Path(id): Path<Uuid>,
+	Json(req): Json<UpdateChatShareRequest>,
+) -> Result<Response, AppError> {
+	json_ok(ChatShare::update_for_chat(&state.db, &id, &user.id, &req).await?)
+}
+
+/// `DELETE /api/v1/chats/{id}/share`
+pub async fn revoke_chat_share(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
+	ChatShare::revoke_for_chat(&state.db, &id, &user.id).await?;
+	Ok((StatusCode::NO_CONTENT, "").into_response())
+}
+
+/// `GET /api/v1/shares/{token}`
+pub async fn get_shared_chat(
+	State(state): State<Arc<JobState>>,
+	Extension(RequestContext { user }): Extension<RequestContext>,
+	Path(token): Path<String>,
+) -> Result<Response, AppError> {
+	json_ok(ChatShare::fetch_by_token(&state.db, &token, user.as_ref()).await?)
 }

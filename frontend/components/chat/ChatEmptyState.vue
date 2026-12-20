@@ -34,7 +34,27 @@
 			</p>
 		</template>
 		<div class="mb-4 w-full max-w-2xl">
+			<div class="mb-2 flex items-center justify-end gap-2">
+				<button
+					type="button"
+					data-testid="temporary-chat-toggle"
+					:aria-pressed="temporary"
+					class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
+					:class="
+						temporary
+							? 'border-primary/40 bg-primary/15 text-primary'
+							: 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
+					"
+					@click="temporary = !temporary"
+				>
+					<EyeOff class="h-3.5 w-3.5" />
+					<span>{{ store.getTranslation('chat.temporary.toggle') }}</span>
+				</button>
+			</div>
 			<ChatComposer @send="onSend" />
+			<p v-if="temporary" class="mt-2 text-center text-xs text-muted-foreground" data-testid="temporary-chat-hint">
+				{{ store.getTranslation('chat.temporary.active_hint') }}
+			</p>
 		</div>
 		<div v-if="preset && preset.starters.length > 0" class="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
 			<button
@@ -52,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import {Bot, Swords, Wand2} from 'lucide-vue-next';
+import {Bot, EyeOff, Swords, Wand2} from 'lucide-vue-next';
 import ChatComposer from './ChatComposer.vue';
 
 import {useMainStore} from '~/stores';
@@ -60,6 +80,8 @@ import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {useIconsStore} from '~/stores/icons';
 import {sanitizeSvg} from '~/utils/sanitizeSvg';
+
+const temporary = defineModel<boolean>('temporary', {default: false});
 
 const emit = defineEmits<{
 	send: [content: string, parts?: any[]];

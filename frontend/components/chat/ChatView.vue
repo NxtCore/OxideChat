@@ -1,6 +1,6 @@
 <template>
 	<div class="flex h-full flex-col">
-		<ChatEmptyState @send="handleSendMessage" />
+		<ChatEmptyState v-model:temporary="isTemporary" @send="handleSendMessage" />
 	</div>
 </template>
 
@@ -14,6 +14,7 @@ const workspaceStore = useWorkspaceStore();
 const {sendAndStream} = useChatStream();
 const router = useRouter();
 const nuxtApp = useNuxtApp();
+const isTemporary = ref(false);
 
 async function handleSendMessage(content: string, parts?: any[]) {
 	let chatId = '';
@@ -23,6 +24,7 @@ async function handleSendMessage(content: string, parts?: any[]) {
 		const shown = new Promise(resolve => nuxtApp.hooks.hookOnce('page:finish', resolve));
 		const chat = await chatStore.createChat({
 			workspace_id: workspaceStore.activeWorkspaceId || undefined,
+			is_temporary: isTemporary.value,
 		});
 		if (!chat) return;
 		chatId = chat.id;

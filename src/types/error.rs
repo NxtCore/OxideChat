@@ -6,7 +6,7 @@ use crate::types::guard::GuardError;
 use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
 use crate::types::tools::McpAuthError;
-use crate::types::{ArenaError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
+use crate::types::{ArenaError, ChatShareError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
 use axum::response::{IntoResponse, Response};
@@ -62,6 +62,9 @@ pub enum AppError {
 	/// A sign-in to an MCP server could not be started, finished or used.
 	#[error(transparent)]
 	McpAuth(#[from] McpAuthError),
+	/// A chat share could not be created, updated, revoked, or viewed.
+	#[error(transparent)]
+	ChatShare(#[from] ChatShareError),
 }
 
 /// Returns true when the database rejected a statement because of a unique constraint.
@@ -139,6 +142,10 @@ impl AppError {
 			Self::McpAuth(McpAuthError::NotFound) => ErrorCode::NotFound,
 			Self::McpAuth(McpAuthError::Database(_) | McpAuthError::Encryption(_)) => ErrorCode::InternalError,
 			Self::McpAuth(_) => ErrorCode::ValidationFailed,
+			Self::ChatShare(ChatShareError::NotFound) => ErrorCode::NotFound,
+			Self::ChatShare(ChatShareError::NotAuthenticated) => ErrorCode::NotAuthenticated,
+			Self::ChatShare(ChatShareError::Database(_)) => ErrorCode::InternalError,
+			Self::ChatShare(_) => ErrorCode::ValidationFailed,
 		}
 	}
 }
@@ -187,6 +194,7 @@ impl AppError {
 			Self::Guard(error) if error.has_reason() => Some(error.reason()),
 			Self::File(error) if code != ErrorCode::InternalError => Some(error.reason()),
 			Self::McpAuth(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
+			Self::ChatShare(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			_ => None,
 		}
 	}

@@ -154,7 +154,9 @@ export const useChatStore = defineStore('chat', {
 					newChat = await $customFetch<Chat>(`/api/v1/chats/${newChat.id}/sampling`, {method: 'PUT', body: this.draftSampling});
 					this.draftSampling = {};
 				}
-				this.chats.unshift(newChat);
+				if (!newChat.is_temporary) {
+					this.chats.unshift(newChat);
+				}
 				this.activeChat = newChat;
 				this.messages = [];
 				this.arenaRound = null;
@@ -295,18 +297,30 @@ export const useChatStore = defineStore('chat', {
 		async updateChat(id: string, data: UpdateChatRequest): Promise<boolean> {
 			try {
 				const {$customFetch} = useNuxtApp();
-				const updated = await $customFetch(`/api/v1/chats/${id}`, {
+				const updated = (await $customFetch(`/api/v1/chats/${id}`, {
 					method: 'PATCH',
 					body: data,
-				});
+				})) as Chat;
 				const index = this.chats.findIndex(c => c.id === id);
-				if (index !== -1) this.chats[index] = updated as Chat;
-				if (this.activeChat?.id === id) this.activeChat = updated as Chat;
+				if (index !== -1) this.chats[index] = updated;
+				else if (!updated.is_temporary) this.chats.unshift(updated);
+				if (this.activeChat?.id === id) this.activeChat = updated;
 				return true;
 			} catch (e) {
 				console.error('Failed to update chat:', e);
 				return false;
 			}
+		},
+
+		async saveTemporaryChat(id: string, workspaceId?: string): Promise<boolean> {
+			const ok = await this.updateChat(id, {
+				is_temporary: false,
+				workspace_id: workspaceId ?? null,
+			});
+			if (ok) {
+				useWorkspaceStore().fetchWorkspaces();
+			}
+			return ok;
 		},
 
 		stageDraft(content: string, parts?: any[]) {

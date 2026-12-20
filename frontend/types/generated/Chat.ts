@@ -2,7 +2,7 @@
 import type { ChatSampling } from "./ChatSampling";
 import type { SubagentInfo } from "./SubagentInfo";
 
-export type Chat = { id: string, workspace_id: string | null, title: string | null, is_pinned: boolean, is_archived: boolean, branched_from_chat_id: string | null, branched_from_message_id: string | null, sampling: ChatSampling, 
+export type Chat = { id: string, workspace_id: string | null, title: string | null, is_pinned: boolean, is_archived: boolean, is_temporary: boolean, expires_at: string | null, branched_from_chat_id: string | null, branched_from_message_id: string | null, sampling: ChatSampling, 
 /**
  * Set when this chat is a subagent of another one.
  */

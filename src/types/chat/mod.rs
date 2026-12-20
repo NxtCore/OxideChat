@@ -11,12 +11,14 @@ mod repository;
 mod requests;
 mod responses;
 mod rows;
+mod shares;
 mod subagents;
 
 pub use attachments::*;
 pub use interactive_ui::*;
 pub use requests::*;
 pub use responses::*;
+pub use shares::*;
 pub use subagents::*;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -138,6 +140,8 @@ pub struct Chat {
 	pub title: Option<String>,
 	pub is_pinned: bool,
 	pub is_archived: bool,
+	pub is_temporary: bool,
+	pub expires_at: Option<DateTime<Utc>>,
 	pub branched_from_chat_id: Option<Uuid>,
 	pub branched_from_message_id: Option<Uuid>,
 	pub sampling: sqlx::types::Json<ChatSampling>,

@@ -54,6 +54,7 @@ import {useMainStore} from '@/stores';
 
 const store = useMainStore();
 const router = useRouter();
+const route = useRoute();
 
 const form = ref({
 	email: '',
@@ -67,7 +68,8 @@ async function handleLogin() {
 
 	try {
 		await store.login(form.value.email, form.value.password);
-		router.push('/');
+		const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') && !route.query.redirect.startsWith('//') ? route.query.redirect : '/';
+		router.push(redirect);
 	} catch (e: any) {
 		if (isServerUnreachable(e)) {
 			store.toast('Server is starting up, please wait…', {type: 'warning'});

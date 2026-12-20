@@ -13,13 +13,33 @@
 				</ShadBreadcrumbList>
 			</ShadBreadcrumb>
 		</nav>
+		<div
+			v-if="chatStore.activeChat?.is_temporary"
+			class="mx-auto mt-3 flex w-full max-w-4xl items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs text-foreground"
+			data-testid="temporary-chat-banner"
+		>
+			<div class="flex items-center gap-2 min-w-0">
+				<EyeOff class="h-4 w-4 shrink-0 text-primary" />
+				<span class="truncate">{{ store.getTranslation('chat.temporary.banner') }}</span>
+			</div>
+			<div class="flex shrink-0 items-center gap-2">
+				<ShadButton size="sm" variant="secondary" class="h-7 text-xs" data-testid="save-temporary-chat" :disabled="savingTemporary" @click="handleSaveTemporary">
+					<BookmarkCheck class="mr-1 h-3.5 w-3.5" />
+					{{ store.getTranslation('chat.temporary.save') }}
+				</ShadButton>
+				<ShadButton size="sm" variant="ghost" class="h-7 text-xs text-destructive hover:bg-destructive/10" data-testid="delete-temporary-chat" @click="handleDeleteTemporary">
+					<Trash2 class="mr-1 h-3.5 w-3.5" />
+					{{ store.getTranslation('chat.context_menu.delete') }}
+				</ShadButton>
+			</div>
+		</div>
 		<MessageList :messages="chatStore.messages" :loading="chatStore.messagesLoading" />
 		<ChatComposer @send="handleSendMessage" />
 	</div>
 </template>
 
 <script setup lang="ts">
-import {ArrowLeft, ChevronRight} from 'lucide-vue-next';
+import {ArrowLeft, BookmarkCheck, ChevronRight, EyeOff, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
@@ -33,6 +53,27 @@ const workspaceStore = useWorkspaceStore();
 const {sendAndStream} = useChatStream();
 const router = useRouter();
 const route = useRoute();
+const savingTemporary = ref(false);
+
+async function handleSaveTemporary() {
+	const chat = chatStore.activeChat;
+	if (!chat || savingTemporary.value) return;
+	savingTemporary.value = true;
+	try {
+		const saved = await chatStore.saveTemporaryChat(chat.id, workspaceStore.activeWorkspaceId || undefined);
+		if (saved) {
+			store.toast(store.getTranslation('chat.temporary.saved'), {type: 'success'});
+		}
+	} finally {
+		savingTemporary.value = false;
+	}
+}
+
+async function handleDeleteTemporary() {
+	const chat = chatStore.activeChat;
+	if (!chat) return;
+	await chatStore.deleteChat(chat.id);
+}
 
 async function handleSendMessage(content: string, parts?: any[]) {
 	let chatId = chatStore.activeChat?.id;

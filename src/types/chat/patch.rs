@@ -189,9 +189,11 @@ impl Chat {
 		workspace_id: Option<Option<&Uuid>>,
 		is_pinned: Option<bool>,
 		is_archived: Option<bool>,
+		is_temporary: Option<bool>,
 	) -> Result<Option<Self>, sqlx::Error> {
 		let update_workspace = workspace_id.is_some();
 		let workspace_value = workspace_id.flatten();
+		let convert_to_saved = is_temporary == Some(false);
 
 		sqlx::query_as::<_, Chat>(
 			r#"
@@ -200,6 +202,8 @@ impl Chat {
 			    workspace_id = CASE WHEN $7 THEN $4 ELSE workspace_id END,
 			    is_pinned = COALESCE($5, is_pinned),
 			    is_archived = COALESCE($6, is_archived),
+			    is_temporary = CASE WHEN $8 THEN false ELSE is_temporary END,
+			    expires_at = CASE WHEN $8 THEN NULL ELSE expires_at END,
 			    updated_at = NOW()
 			WHERE id = $1 AND user_id = $2
 			RETURNING *
@@ -212,16 +216,17 @@ impl Chat {
 		.bind(is_pinned)
 		.bind(is_archived)
 		.bind(update_workspace)
+		.bind(convert_to_saved)
 		.fetch_optional(pool)
 		.await
 	}
 
-	/// Sets a generated title unless the chat got one meanwhile, without moving the chat in the list.
+	/// Sets a generated title unless the chat got one meanwhile or is temporary, without moving the chat in the list.
 	///
 	/// # Errors
 	/// Returns an error if the update fails.
 	pub async fn set_generated_title(pool: &PgPool, id: &Uuid, title: &str) -> Result<bool, sqlx::Error> {
-		let result = sqlx::query("UPDATE chats SET title = $2 WHERE id = $1 AND title IS NULL")
+		let result = sqlx::query("UPDATE chats SET title = $2 WHERE id = $1 AND title IS NULL AND is_temporary = false")
 			.bind(id)
 			.bind(title)
 			.execute(pool)
@@ -282,6 +287,18 @@ impl Chat {
 			.execute(pool)
 			.await?;
 		Ok(result.rows_affected() > 0)
+	}
+
+	/// Hard-deletes expired temporary chats, cascading to their messages, subagents, and shares.
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the delete fails.
+	pub async fn purge_expired_temporary(pool: &PgPool) -> Result<u64, sqlx::Error> {
+		let result = sqlx::query!("DELETE FROM chats WHERE is_temporary = true AND expires_at <= NOW()")
+			.execute(pool)
+			.await?;
+		Ok(result.rows_affected())
 	}
 }
 

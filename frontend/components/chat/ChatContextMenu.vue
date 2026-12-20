@@ -74,6 +74,17 @@
 			<div class="my-1 h-px bg-border" />
 
 			<ShadButton
+				v-if="!chat.is_temporary && !chat.subagent"
+				variant="ghost"
+				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
+				data-testid="chat-menu-share"
+				@click="openShareDialog"
+			>
+				<Share2 class="h-4 w-4" />
+				<span>{{ store.getTranslation('chat.context_menu.share') }}</span>
+			</ShadButton>
+
+			<ShadButton
 				variant="ghost"
 				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
 				@click="exportChat"
@@ -131,11 +142,13 @@
 				</ShadDialogFooter>
 			</ShadDialogContent>
 		</ShadDialog>
+		<ChatShareDialog v-model:open="showShareDialog" :chat="chat" />
 	</Teleport>
 </template>
 
 <script setup lang="ts">
-import {Pin, Pencil, FolderInput, Archive, Download, Trash2, ChevronLeft, Check} from 'lucide-vue-next';
+import {Pin, Pencil, FolderInput, Archive, Share2, Download, Trash2, ChevronLeft, Check} from 'lucide-vue-next';
+import ChatShareDialog from './ChatShareDialog.vue';
 import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
@@ -158,6 +171,7 @@ const menuRef = ref<HTMLElement>();
 const showMoveMenu = ref(false);
 const showRenameDialog = ref(false);
 const showDeleteDialog = ref(false);
+const showShareDialog = ref(false);
 const renameValue = ref('');
 
 async function togglePin() {
@@ -218,6 +232,14 @@ function exportChat() {
 	URL.revokeObjectURL(url);
 	emit('close');
 }
+
+function openShareDialog() {
+	showShareDialog.value = true;
+}
+
+watch(showShareDialog, (isOpen, wasOpen) => {
+	if (wasOpen && !isOpen) emit('close');
+});
 
 function openDeleteDialog() {
 	showDeleteDialog.value = true;

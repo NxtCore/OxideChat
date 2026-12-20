@@ -82,18 +82,19 @@ export function useBootAuth() {
 			}
 
 			const isAuthPage = route.path.startsWith('/auth');
+			const isSharePage = route.path.startsWith('/share/');
 
 			if (store.auth.isAuthenticated && isAuthPage) {
 				await router.push('/');
 				return {authenticated: false};
 			}
 
-			if (!store.auth.isAuthenticated && !isAuthPage) {
+			if (!store.auth.isAuthenticated && !isAuthPage && !isSharePage) {
 				await router.push('/auth/login');
 				return {authenticated: false};
 			}
 
-			if (!store.auth.isAuthenticated && isAuthPage) {
+			if (!store.auth.isAuthenticated && (isAuthPage || isSharePage)) {
 				return {authenticated: false};
 			}
 
@@ -104,7 +105,8 @@ export function useBootAuth() {
 				return {authenticated: false};
 			}
 			const isAuthPage = route.path.startsWith('/auth');
-			if (!isAuthPage) {
+			const isSharePage = route.path.startsWith('/share/');
+			if (!isAuthPage && !isSharePage) {
 				await router.push('/auth/login');
 			}
 			return {authenticated: false};
