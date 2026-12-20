@@ -46,7 +46,7 @@
 							<InteractiveUiRenderer
 								v-else
 								:nodes="seg.nodes"
-								:state="interactiveUi.state"
+								:state="interactiveUi.state.value"
 								:initial-state="interactiveUi.initialState.value"
 								:disabled="blind || chatStore.isStreaming"
 								@update-state="interactiveUi.applyPatch"
@@ -285,7 +285,7 @@
 					<InteractiveUiRenderer
 						v-else
 						:nodes="seg.nodes"
-						:state="interactiveUi.state"
+						:state="interactiveUi.state.value"
 						:initial-state="interactiveUi.initialState.value"
 						:disabled="blind || chatStore.isStreaming"
 						@update-state="interactiveUi.applyPatch"
@@ -504,6 +504,14 @@ const model = computed(() => {
 	}
 	return modelStore.models.find(m => m.id === (props.message.routed_model?.id ?? props.message.model_id));
 });
+
+watch(
+	() => (!model.value && !isUser.value && !props.blind && !props.message.routed_model ? props.message.model_key : null),
+	key => {
+		if (key) void modelStore.ensureModel(key);
+	},
+	{immediate: true}
+);
 
 const modelDisplayName = computed(() => {
 	if (!model.value) return props.message.routed_model?.name ?? null;

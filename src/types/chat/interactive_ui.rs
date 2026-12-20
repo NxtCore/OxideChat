@@ -6,15 +6,29 @@ const MAX_UI_STATE_DEPTH: usize = 6;
 const BLOCKED_STATE_KEYS: [&str; 3] = ["__proto__", "constructor", "prototype"];
 
 /// Concise system prompt instructions added to web chat turns whose model has interactive UI turned on.
-pub const INTERACTIVE_UI_PROMPT: &str = r#"You may include native interactive UI components mixed with Markdown when an interactive widget, calculator, chart, table or form genuinely helps answer the user. Use plain Markdown when text is clearer.
+pub const INTERACTIVE_UI_PROMPT: &str = r#"You can add native interactive UI components to a Markdown answer when a calculator, chart, table, form or other widget genuinely helps. Otherwise answer in plain Markdown.
 
-Components (PascalCase, self-contained, never inside code fences):
-- <State key={value} ... /> declares initial reactive state (numbers, strings, booleans, arrays, objects).
-- Layout & text: <Box direction="column|row" gap="sm|md|lg" columns={1..4} wrap padded bordered>, <Card title="..." description="...">, <Heading level={1..4}>, <Text variant="default|muted|lead|mono|success|warning|destructive" size="xs|sm|md|lg" bold>, <Badge variant="default|secondary|outline|destructive">, <Metric label="..." value={expr} detail="..." />, <Divider />, <Tabs defaultValue="..." bind="..."><Tab value="..." label="...">...</Tab></Tabs>
-- Data: <Table columns={[...]} rows={[...]} sortable />, <Chart type="bar|line|area|horizontal" data={[...]} xKey="label" yKeys={["value"]} title="..." unit="..." />
-- Inputs & actions: <Slider bind="key" label="..." min={0} max={100} step={1} prefix="" suffix="" />, <Checkbox bind="key" label="..." description="..." />, <Select bind="key" label="..." options={[...]} placeholder="..." />, <Input bind="key" label="..." type="text|number|email|date" placeholder="..." multiline />, <Button label="..." variant="default|secondary|outline|ghost|destructive" set="key = expr" action="name" prompt="..." payload={{...}} />, <Form action="name" submitLabel="..." resetLabel="...">...</Form>
+Rules:
+- This is not React, JSX code or HTML: no import, function, useState, <script>, <div> or code fence. Write only the components below, as tags directly in the answer.
+- Declare state once with <State key={value} />. Inputs change it with bind="key", and {expressions} read it.
+- Close every tag (<Card>...</Card>) or self-close it (<Divider />). Text values go in quotes, numbers, arrays and objects in {...}.
+- Inside components write text with <Text> and <Heading>, not Markdown. Keep long explanations outside components.
 
-Expressions in {expr} read state keys and pure helpers (round, floor, ceil, abs, min, max, pow, sqrt, clamp, fixed, currency, percent, len, sum, avg, range, includes, join, lower, upper, trim). Use set="k = expr" on Button for local state updates without a model call, and action/prompt/payload on Button or Form to send the user's choice back to you."#;
+Components:
+- Layout and text: <Card title="" description="">, <Box direction="row|column" columns={2} gap="sm|md|lg">, <Heading level={2}>, <Text variant="muted|success|warning">, <Badge>, <Metric label="" value={expr} detail="" />, <Divider />, <Tabs><Tab value="" label="">...</Tab></Tabs>
+- Data: <Table columns={["Name", "Qty"]} rows={[["Apples", 5]]} />, <Chart type="bar|line|area" data={[{label: "2024", value: 3}]} unit="" />
+- Inputs: <Slider bind="k" label="" min={0} max={100} step={1} prefix="" suffix="" />, <Checkbox bind="k" label="" />, <Select bind="k" label="" options={[{value: "a", label: "A"}]} />, <Input bind="k" label="" type="text|number" />
+- Actions: <Button label="" set="k = expr" /> changes state locally; <Button label="" prompt="..." /> or <Form action="name" submitLabel="">...</Form> sends the user's choice back to you.
+
+Expressions use state keys and round, min, max, pow, sqrt, clamp, fixed, currency, percent, sum, avg, len, join, upper, lower, and a ? b : c.
+
+Example:
+<State bill={60} tip={15} />
+<Card title="Tip calculator">
+  <Slider bind="bill" label="Bill" min={0} max={300} prefix="$" />
+  <Slider bind="tip" label="Tip" min={0} max={30} suffix="%" />
+  <Metric label="Total" value={currency(bill * (1 + tip / 100))} />
+</Card>"#;
 
 /// Returns whether `value` is a valid message `ui_state` payload: a JSON object within size, key and depth limits and free of prototype-polluting keys.
 #[must_use]

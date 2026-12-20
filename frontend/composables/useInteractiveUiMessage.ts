@@ -39,7 +39,7 @@ export function useInteractiveUiMessage(
 ) {
 	const chatStore = useChatStore();
 	const {sendAndStream} = useChatStream();
-	const state = reactive<Record<string, unknown>>({});
+	const state = shallowRef<Record<string, unknown>>({});
 	const initialState = ref<Record<string, unknown>>({});
 	const touchedKeys = new Set<string>();
 	let dirty = false;
@@ -51,10 +51,12 @@ export function useInteractiveUiMessage(
 		const defaults = collectInitialState(nodes);
 		initialState.value = defaults;
 
+		const next: Record<string, unknown> = {};
+		for (const key of touchedKeys) {
+			if (Object.hasOwn(state.value, key)) next[key] = state.value[key];
+		}
 		for (const [key, val] of Object.entries(defaults)) {
-			if (!touchedKeys.has(key) && !Object.hasOwn(state, key)) {
-				state[key] = val;
-			}
+			if (!touchedKeys.has(key)) next[key] = val;
 		}
 
 		const saved = getMessage().ui_state;
@@ -62,10 +64,11 @@ export function useInteractiveUiMessage(
 			for (const [key, val] of Object.entries(saved)) {
 				if (isSafeStateKey(key) && !touchedKeys.has(key)) {
 					const clean = sanitizeStateValue(val);
-					if (clean !== undefined) state[key] = clean;
+					if (clean !== undefined) next[key] = clean;
 				}
 			}
 		}
+		state.value = next;
 	}
 
 	watch([getUiNodes, () => getMessage().ui_state], syncFromSources, {immediate: true});
@@ -81,7 +84,7 @@ export function useInteractiveUiMessage(
 		if (!chatId || !msg.id || msg.id.startsWith('streaming-') || getBlind()) return;
 
 		const snapshot: Record<string, unknown> = {};
-		for (const [k, v] of Object.entries(state)) {
+		for (const [k, v] of Object.entries(state.value)) {
 			if (isSafeStateKey(k)) {
 				const clean = sanitizeStateValue(v);
 				if (clean !== undefined) snapshot[k] = clean;
@@ -103,19 +106,21 @@ export function useInteractiveUiMessage(
 	}
 
 	function applyPatch(patch: Record<string, unknown>, immediate: boolean) {
+		const next = {...state.value};
 		let changed = false;
 		for (const [key, val] of Object.entries(patch)) {
 			if (!isSafeStateKey(key)) continue;
 			const clean = sanitizeStateValue(val);
 			if (clean === undefined) continue;
 			touchedKeys.add(key);
-			state[key] = clean;
+			next[key] = clean;
 			changed = true;
 		}
 		if (!changed) return;
+		state.value = next;
 
 		const msg = getMessage();
-		msg.ui_state = {...state};
+		msg.ui_state = {...next};
 
 		if (getIsStreaming() || msg.id.startsWith('streaming-')) {
 			dirtyDuringStream = true;

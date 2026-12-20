@@ -82,6 +82,18 @@ describe('interactiveUi parser and streaming', () => {
 		}
 	});
 
+	test('drops a tag whose attribute never closes and keeps parsing after it', () => {
+		const source = '<Card title="Facts">\nBefore\n<Chart data={[{value: 419 ppm"}]} />\nAfter\n<Badge>Kept</Badge>\n</Card>';
+		const {nodes} = parseInteractiveUi(source, false);
+		const card = nodes[0];
+		expect(card?.kind === 'element' && card.tag).toBe('Card');
+		if (card?.kind === 'element') {
+			expect(card.children.some(c => c.kind === 'element' && c.tag === 'Chart')).toBe(false);
+			expect(card.children.some(c => c.kind === 'element' && c.tag === 'Badge')).toBe(true);
+			expect(card.children.some(c => c.kind === 'text' && c.text.includes('After'))).toBe(true);
+		}
+	});
+
 	test('auto-closes open tags while streaming so components appear progressively', () => {
 		const partial = 'Intro\n\n<State x={10} />\n<Card title="Live">\n  <Slider bind="x" label="Value" min={0} max={20} />\n  <Text>Current: {x';
 		const segments = splitInteractiveSegments(partial, true);

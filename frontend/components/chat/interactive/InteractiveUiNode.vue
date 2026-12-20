@@ -1,5 +1,6 @@
 <template>
-	<template v-if="node.kind === 'text'">{{ node.text }}</template>
+	<div v-if="node.kind === 'text' && textHtml" class="prose prose-sm dark:prose-invert max-w-none" v-html="textHtml" />
+	<template v-else-if="node.kind === 'text'">{{ node.text }}</template>
 	<template v-else-if="node.kind === 'expr'">{{ exprDisplay }}</template>
 	<template v-else-if="node.tag === 'State'" />
 	<template v-else-if="node.tag === 'UI'">
@@ -293,6 +294,7 @@ export interface InteractiveActionEvent {
 }
 
 const store = useMainStore();
+const {renderComplete} = useMarkdown();
 
 const props = defineProps<{
 	node: UiNode;
@@ -306,6 +308,12 @@ const emit = defineEmits<{
 	'update-state': [patch: Record<string, unknown>, immediate: boolean];
 	action: [event: InteractiveActionEvent];
 }>();
+
+const textHtml = computed(() => {
+	if (props.node.kind !== 'text') return '';
+	const text = props.node.text.trim();
+	return text.includes('\n') ? renderComplete(text) : '';
+});
 
 const resolved = computed<Record<string, unknown>>(() => {
 	if (props.node.kind !== 'element') return {};

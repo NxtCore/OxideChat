@@ -132,6 +132,12 @@ interface OpenTagParse {
 	selfClosing: boolean;
 	closed: boolean;
 	nextPos: number;
+	broken?: boolean;
+}
+
+function brokenTag(src: string, start: number, rawName: string): OpenTagParse {
+	const lineEnd = src.indexOf('\n', start);
+	return {rawName, props: {}, selfClosing: true, closed: false, nextPos: lineEnd === -1 ? src.length : lineEnd, broken: true};
 }
 
 function parseOpeningTag(src: string, start: number, streaming: boolean): OpenTagParse | null {
@@ -173,10 +179,12 @@ function parseOpeningTag(src: string, start: number, streaming: boolean): OpenTa
 				val = null;
 			} else if (src[pos] === '"' || src[pos] === "'") {
 				const str = readQuotedString(src, pos);
+				if (!str.closed && !streaming) return brokenTag(src, start, rawName);
 				pos = str.nextPos;
 				val = str.closed || streaming ? {kind: 'literal', value: str.value} : null;
 			} else if (src[pos] === '{') {
 				const expr = readBalancedBraces(src, pos);
+				if (!expr.closed && !streaming) return brokenTag(src, start, rawName);
 				pos = expr.nextPos;
 				val = expr.closed ? {kind: 'expr', source: expr.source} : null;
 			} else {
@@ -326,6 +334,7 @@ function parseUiBlockFrom(src: string, start: number, streaming: boolean): Parse
 		}
 
 		pos = open.nextPos;
+		if (open.broken) continue;
 		if (!open.closed) {
 			complete = false;
 			if (!streaming) break;
