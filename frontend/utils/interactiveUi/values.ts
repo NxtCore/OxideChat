@@ -57,12 +57,35 @@ export function normalizeOptions(raw: unknown): UiOption[] {
 	return out;
 }
 
+export interface QuizQuestion {
+	question: string;
+	options: string[];
+	answer: number;
+	hint?: string;
+	explanation?: string;
+}
+
+export function quizQuestion(raw: unknown): QuizQuestion | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const rec = raw as Record<string, unknown>;
+	const question = asString(rec.question);
+	const all = Array.isArray(rec.options) ? rec.options.map(o => asString(o).trim()) : [];
+	const rawAnswer = rec.answer;
+	const answerAt = typeof rawAnswer === 'string' ? all.indexOf(rawAnswer.trim()) : typeof rawAnswer === 'number' && Number.isInteger(rawAnswer) ? rawAnswer : -1;
+	if (!question || !all[answerAt]) return null;
+	const options = all.filter(Boolean);
+	const hint = asString(rec.hint) || undefined;
+	const explanation = asString(rec.explanation) || undefined;
+	return {question, options, answer: all.slice(0, answerAt).filter(Boolean).length, hint, explanation};
+}
+
 export function autoStateKey(prefix: string, path: string): string {
 	return `_${prefix}_${path.replace(/[^A-Za-z0-9_]/g, '_')}`.slice(0, 128);
 }
 
 export function csvEscape(value: unknown): string {
-	const text = formatValue(value);
+	const raw = formatValue(value);
+	const text = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
 	if (/[",\r\n]/.test(text)) {
 		return `"${text.replace(/"/g, '""')}"`;
 	}
@@ -77,12 +100,14 @@ export function buildCsv(headers: string[], rows: unknown[][]): string {
 	return lines.join('\r\n');
 }
 
-export function formatValue(value: unknown): string {
+export type Translate = (key: string) => string;
+
+export function formatValue(value: unknown, t?: Translate): string {
 	if (value === null || value === undefined) return '';
-	if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+	if (typeof value === 'boolean') return t ? t(value ? 'chat.interactive_ui.yes' : 'chat.interactive_ui.no') : String(value);
 	if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
 	if (typeof value === 'string') return value;
-	if (Array.isArray(value)) return value.map(formatValue).join(', ');
+	if (Array.isArray(value)) return value.map(item => formatValue(item, t)).join(', ');
 	try {
 		return JSON.stringify(value);
 	} catch {
@@ -99,7 +124,7 @@ function escapeCell(value: string): string {
 	return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
 }
 
-export function tableToMarkdown(props: Record<string, unknown>): string {
+export function tableToMarkdown(props: Record<string, unknown>, format: (value: unknown) => string = formatValue): string {
 	const rawCols = Array.isArray(props.columns) ? props.columns : [];
 	const rawRows = Array.isArray(props.rows) ? props.rows : [];
 	if (rawCols.length === 0 && rawRows.length === 0) return '';
@@ -128,10 +153,10 @@ export function tableToMarkdown(props: Record<string, unknown>): string {
 
 	for (const row of rawRows) {
 		if (Array.isArray(row)) {
-			lines.push(`| ${columns.map((_, i) => escapeCell(formatValue(row[i]))).join(' | ')} |`);
+			lines.push(`| ${columns.map((_, i) => escapeCell(format(row[i]))).join(' | ')} |`);
 		} else if (row && typeof row === 'object') {
 			const rec = row as Record<string, unknown>;
-			lines.push(`| ${columns.map(c => escapeCell(formatValue(Object.hasOwn(rec, c.key) ? rec[c.key] : ''))).join(' | ')} |`);
+			lines.push(`| ${columns.map(c => escapeCell(format(Object.hasOwn(rec, c.key) ? rec[c.key] : ''))).join(' | ')} |`);
 		}
 	}
 	return lines.join('\n');

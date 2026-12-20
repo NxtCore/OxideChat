@@ -1,22 +1,9 @@
 import {collectInitialState, isSafeStateKey, sanitizeStateValue, type UiNode} from '~/utils/interactiveUi';
+import {formatValue, type Translate} from '~/utils/interactiveUi/values';
 import type {InteractiveActionEvent} from '~/composables/useInteractiveUiHost';
 import type {ChatMessage} from '~/types/chat';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
-
-type Translate = (key: string) => string;
-
-function formatActionValue(value: unknown, t: Translate): string {
-	if (value === null || value === undefined) return '';
-	if (typeof value === 'boolean') return t(value ? 'chat.interactive_ui.yes' : 'chat.interactive_ui.no');
-	if (typeof value === 'number' || typeof value === 'string') return String(value);
-	if (Array.isArray(value)) return value.map(item => formatActionValue(item, t)).join(', ');
-	try {
-		return JSON.stringify(value);
-	} catch {
-		return '';
-	}
-}
 
 function formatInteractiveAction(event: InteractiveActionEvent, t: Translate): string {
 	if (event.prompt && event.prompt.trim()) {
@@ -25,7 +12,7 @@ function formatInteractiveAction(event: InteractiveActionEvent, t: Translate): s
 	const header = event.label?.trim() || event.action?.trim() || t('chat.interactive_ui.action');
 	const entries = event.payload ? Object.entries(event.payload).filter(([, v]) => v !== undefined) : [];
 	if (entries.length > 0) {
-		const lines = entries.map(([k, v]) => `- **${k}**: ${formatActionValue(v, t)}`);
+		const lines = entries.map(([k, v]) => `- **${k}**: ${formatValue(v, t)}`);
 		return `${header}\n\n${lines.join('\n')}`;
 	}
 	if (event.action && event.label && event.action.trim().toLowerCase() !== event.label.trim().toLowerCase()) {
@@ -75,6 +62,11 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 
 	watch([getUiNodes, () => getMessage().ui_state], syncFromSources, {immediate: true});
 
+	function changedState(snapshot: Record<string, unknown>) {
+		const defaults = initialState.value;
+		return Object.fromEntries(Object.entries(snapshot).filter(([key, val]) => !Object.hasOwn(defaults, key) || JSON.stringify(val) !== JSON.stringify(defaults[key])));
+	}
+
 	async function persistNow() {
 		if (saveTimer !== null) {
 			clearTimeout(saveTimer);
@@ -94,7 +86,7 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 				try {
 					await $customFetch(`/api/v1/chats/${chatId}/messages/${id}/ui-state`, {
 						method: 'PUT',
-						body: {ui_state: snapshot},
+						body: {ui_state: changedState(snapshot)},
 					});
 				} catch {
 					if (dirty) continue;

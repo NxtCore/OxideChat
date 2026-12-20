@@ -6,6 +6,7 @@
 //! - Supports reloading configuration at runtime
 
 use crate::i18n::Language;
+use crate::logging::AuditLog;
 use crate::types::{
 	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, GuardSettings, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
 	StorageSettings, SubagentSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest,
@@ -238,7 +239,7 @@ impl Config {
 	///
 	/// # Errors
 	/// Returns `Err(None)` if any target ID does not exist, or `Err(Some(sqlx::Error))` on database failure.
-	pub async fn replace_interactive_ui_assignments(pool: &PgPool, req: &ReplaceAssignmentsRequest) -> Result<InteractiveUiSettings, Option<sqlx::Error>> {
+	pub async fn replace_interactive_ui_assignments(pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<InteractiveUiSettings, Option<sqlx::Error>> {
 		let provider_ids = req.ids(AssignmentKind::Provider);
 		let model_ids = req.ids(AssignmentKind::Model);
 		if !provider_ids.is_empty() {
@@ -268,6 +269,13 @@ impl Config {
 		let mut tx = pool.begin().await.map_err(Some)?;
 		Self::upsert_config(&mut *tx, "interactive_ui_providers", &providers_json).await.map_err(Some)?;
 		Self::upsert_config(&mut *tx, "interactive_ui_models", &models_json).await.map_err(Some)?;
+		let before = CONFIG.get().map(|config| config.values.load().interactive_ui.clone()).unwrap_or_default();
+		let metadata = serde_json::json!({
+			"setting": "interactive_ui",
+			"before": {"provider_ids": before.provider_ids, "model_ids": before.model_ids},
+			"after": {"provider_ids": provider_ids, "model_ids": model_ids},
+		});
+		AuditLog::write_config(&mut tx, actor_id, &metadata).await.map_err(Some)?;
 		tx.commit().await.map_err(Some)?;
 		let values = Self::load_from_db(pool).await.map_err(Some)?;
 		if let Some(config) = CONFIG.get() {

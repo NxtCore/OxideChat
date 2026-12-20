@@ -1,5 +1,5 @@
 import {defineUiComponent} from '../define';
-import {asString, formatValue} from '../values';
+import {asString} from '../values';
 
 export default defineUiComponent({
 	name: 'Metric',
@@ -8,9 +8,9 @@ export default defineUiComponent({
 	props: ['label', 'value', 'detail'],
 	selfClosing: true,
 	prompt: '<Metric label="" value={expr} detail="" />',
-	toMarkdown: ({props}) => {
+	toMarkdown: ({props, format}) => {
 		const label = asString(props.label);
-		const value = formatValue(props.value);
+		const value = format(props.value);
 		const detail = asString(props.detail);
 		const main = label ? `- **${label}**: ${value}` : value;
 		return detail ? `${main} (${detail})` : main;

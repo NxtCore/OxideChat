@@ -1,5 +1,5 @@
 import {defineUiComponent} from '../define';
-import {asNumber, asString} from '../values';
+import {asString, quizQuestion} from '../values';
 
 export default defineUiComponent({
 	name: 'Quiz',
@@ -14,19 +14,13 @@ export default defineUiComponent({
 		const title = asString(props.title);
 		if (title) lines.push(`#### ${title}`);
 		rawQuestions.forEach((q, idx) => {
-			if (!q || typeof q !== 'object' || Array.isArray(q)) return;
-			const rec = q as Record<string, unknown>;
-			const question = asString(rec.question);
-			if (!question) return;
-			const options = Array.isArray(rec.options) ? rec.options.map(o => asString(o)).filter(Boolean) : [];
-			const rawAnswer = rec.answer;
-			const answerIdx = typeof rawAnswer === 'string' ? options.findIndex(o => o === rawAnswer) : Math.trunc(asNumber(rawAnswer, -1));
-			const block = [`${idx + 1}. **${question}**`];
-			for (let oi = 0; oi < options.length; oi++) {
-				block.push(`   - [${oi === answerIdx ? 'x' : ' '}] ${options[oi]}`);
+			const parsed = quizQuestion(q);
+			if (!parsed) return;
+			const block = [`${idx + 1}. **${parsed.question}**`];
+			for (let oi = 0; oi < parsed.options.length; oi++) {
+				block.push(`   - [${oi === parsed.answer ? 'x' : ' '}] ${parsed.options[oi]}`);
 			}
-			const explanation = asString(rec.explanation);
-			if (explanation) block.push(`   - ${explanation}`);
+			if (parsed.explanation) block.push(`   - ${parsed.explanation}`);
 			lines.push(block.join('\n'));
 		});
 		return lines.join('\n\n');

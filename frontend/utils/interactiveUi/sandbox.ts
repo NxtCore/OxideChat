@@ -745,7 +745,7 @@ function findAssignmentEquals(stmt: string): number {
 }
 
 export function sanitizeStateValue(value: unknown, depth = 0): unknown {
-	if (depth > 6) return undefined;
+	if (depth > 5) return undefined;
 	if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
 	if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
 	if (Array.isArray(value)) {

@@ -8,5 +8,5 @@ export default defineUiComponent({
 	props: ['columns', 'rows', 'sortable', 'searchable', 'caption'],
 	selfClosing: true,
 	prompt: '<Table columns={["Name", "Qty"]} rows={[["Apples", 5]]} sortable searchable />',
-	toMarkdown: ({props}) => tableToMarkdown(props),
+	toMarkdown: ({props, format}) => tableToMarkdown(props, format),
 });

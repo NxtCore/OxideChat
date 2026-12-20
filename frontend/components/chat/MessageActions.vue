@@ -211,7 +211,7 @@ const compareOpen = ref(false);
 
 async function copyContent() {
 	if (!props.message.content) return;
-	const text = messageMarkdown(props.message, store.base?.interactive_ui);
+	const text = messageMarkdown(props.message, store.base?.interactive_ui, store.getTranslation);
 	await navigator.clipboard.writeText(text);
 	copied.value = true;
 	setTimeout(() => {

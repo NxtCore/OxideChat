@@ -466,7 +466,7 @@ impl Message {
 			SET ui_state = $3, updated_at = NOW()
 			WHERE id = $1 AND chat_id = $2 AND role = 'assistant' AND arena_round_id IS NULL
 			  AND request_settings->>'interactive_ui_provider_id' IS NOT NULL
-			  AND ($4 OR model_id = ANY($5) OR (request_settings->>'interactive_ui_provider_id')::uuid = ANY($6))
+			  AND ($4 OR COALESCE(routed_model_id, model_id) = ANY($5) OR (request_settings->>'interactive_ui_provider_id')::uuid = ANY($6))
 			RETURNING *
 			"#,
 		)

@@ -117,15 +117,7 @@
 <script setup lang="ts">
 import {CheckCircle2, Lightbulb, RotateCcw, Sparkles, XCircle} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
-import {asNumber, asString, autoStateKey, type UiElementNode} from '~/utils/interactiveUi';
-
-interface QuizQuestion {
-	question: string;
-	options: string[];
-	answer: number;
-	hint?: string;
-	explanation?: string;
-}
+import {asNumber, autoStateKey, quizQuestion, type QuizQuestion, type UiElementNode} from '~/utils/interactiveUi';
 
 interface QuizState {
 	answers: Record<string, number>;
@@ -142,19 +134,7 @@ const stateKey = computed(() => bindKey.value || autoStateKey('quiz', props.path
 
 const questions = computed<QuizQuestion[]>(() =>
 	array('questions')
-		.map(q => {
-			if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
-			const rec = q as Record<string, unknown>;
-			const question = asString(rec.question);
-			const options = Array.isArray(rec.options) ? rec.options.map(o => asString(o)).filter(Boolean) : [];
-			if (!question || options.length === 0) return null;
-			const rawAnswer = rec.answer;
-			let answer = typeof rawAnswer === 'string' ? options.findIndex(o => o === rawAnswer) : Math.trunc(asNumber(rawAnswer, 0));
-			if (answer < 0 || answer >= options.length) answer = 0;
-			const hint = asString(rec.hint) || undefined;
-			const explanation = asString(rec.explanation) || undefined;
-			return {question, options, answer, hint, explanation};
-		})
+		.map(quizQuestion)
 		.filter((q): q is QuizQuestion => q !== null)
 );
 
@@ -231,7 +211,7 @@ function explainMistakes() {
 		.map(item => {
 			const picked = item.chosen !== undefined ? (item.q.options[item.chosen] ?? '') : '';
 			const correct = item.q.options[item.q.answer] ?? '';
-			return `- ${item.q.question} (answered: "${picked}", correct: "${correct}")`;
+			return store.getTranslation('chat.interactive_ui.quiz_mistake', {question: item.q.question, picked, correct});
 		})
 		.join('\n');
 	host.action({

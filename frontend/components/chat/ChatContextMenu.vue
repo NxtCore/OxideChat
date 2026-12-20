@@ -203,7 +203,7 @@ function exportChat() {
 			message.role === 'assistant'
 				? {
 						...message,
-						content: messageMarkdown(message, store.base?.interactive_ui),
+						content: messageMarkdown(message, store.base?.interactive_ui, store.getTranslation),
 					}
 				: message
 		),

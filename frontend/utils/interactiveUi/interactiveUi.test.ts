@@ -11,6 +11,7 @@ import {
 	parseInteractiveUi,
 	splitInteractiveSegments,
 	buildUiPrompt,
+	quizQuestion,
 	UI_COMPONENTS,
 	uiPacks,
 } from './index';
@@ -222,6 +223,18 @@ describe('chartScale and csv helpers', () => {
 			]
 		);
 		expect(csv).toBe('Name,Note\r\nAlice,"hello, world"\r\nBob,"said ""hi""\ntoday"');
+	});
+
+	test('buildCsv defuses spreadsheet formulas', () => {
+		expect(buildCsv(['A'], [['=HYPERLINK("x")'], ['+1'], ['-2'], ['@SUM(A1)'], ['ok']])).toBe('A\r\n"\'=HYPERLINK(""x"")"\r\n\'+1\r\n\'-2\r\n\'@SUM(A1)\r\nok');
+	});
+
+	test('quizQuestion resolves answers against the options and drops unresolved ones', () => {
+		expect(quizQuestion({question: 'Q', options: ['London', 'Paris'], answer: 'Paris '})?.answer).toBe(1);
+		expect(quizQuestion({question: 'Q', options: ['', 'A', 'B'], answer: 2})).toMatchObject({options: ['A', 'B'], answer: 1});
+		expect(quizQuestion({question: 'Q', options: ['A', 'B'], answer: 'C'})).toBeNull();
+		expect(quizQuestion({question: 'Q', options: ['A', 'B'], answer: 5})).toBeNull();
+		expect(quizQuestion({question: 'Q', options: ['', 'A'], answer: 0})).toBeNull();
 	});
 });
 

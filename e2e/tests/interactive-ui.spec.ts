@@ -2,7 +2,7 @@ import {test, expect} from './support/fixtures';
 import {LLM} from './support/constants';
 
 test.describe('interactive UI answers', () => {
-	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, t, tDe}) => {
+	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, t, tDe, allowErrors}) => {
 		test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
 
 		const list = await api.get('/api/v1/admin/models?type=chat&size=100');
@@ -82,7 +82,7 @@ test.describe('interactive UI answers', () => {
 
 			// Reload keeps the saved component state
 			await stateSaved;
-			expect(saves).toEqual([1, 3]);
+			expect(saves).toEqual([undefined, 3]);
 			await api.patch('/api/v1/users/@me/preferences', {language: 'de'});
 			await page.reload();
 			const reloadedUi = page.getByTestId('interactive-ui').first();
@@ -105,11 +105,13 @@ test.describe('interactive UI answers', () => {
 			await expect(page.getByTestId('composer-stop')).toBeHidden();
 
 			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: []});
+			allowErrors(/inline event handler/);
 			await page.reload();
 			await expect(assistantMessages).toHaveCount(2);
 			await expect(uiRoot).toHaveCount(0);
-			await expect(assistantMessages.first().getByTestId('interactive-source')).toContainText('<Card');
-			await expect(assistantMessages.first().locator('[onerror], img[src="invalid"]')).toHaveCount(0);
+			await expect(assistantMessages.first()).toContainText('Here is your interactive budget planner');
+			await expect(assistantMessages.first().locator('[onerror], script')).toHaveCount(0);
+			expect(await page.evaluate(() => Boolean((window as any).__pwned))).toBe(false);
 			await composer.fill('Echo this\n<Button label="More" prompt="Explain" />');
 			await composer.press('Enter');
 			await expect(assistantMessages.nth(2)).toContainText('Mock reply');

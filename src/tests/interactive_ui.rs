@@ -28,6 +28,19 @@ mod tests {
 	}
 
 	#[test]
+	fn rerouted_requests_lose_the_interactive_ui_prompt() {
+		use omniference::types::{ChatRequestIR, ContentPart, Message as OmniMessage, Role};
+		let system = |text: String| OmniMessage { role: Role::System, parts: vec![ContentPart::Text(text)], name: None };
+		let mut request = ChatRequestIR { messages: vec![system(format!("Be brief.\n\n{INTERACTIVE_UI_PROMPT}"))], ..Default::default() };
+		crate::types::drop_interactive_ui_prompt(&mut request);
+		assert!(matches!(request.messages[0].parts.first(), Some(ContentPart::Text(text)) if text == "Be brief."));
+
+		let mut only = ChatRequestIR { messages: vec![system(INTERACTIVE_UI_PROMPT.to_owned())], ..Default::default() };
+		crate::types::drop_interactive_ui_prompt(&mut only);
+		assert!(only.messages.is_empty());
+	}
+
+	#[test]
 	fn interactive_ui_prompt_is_concise_and_conditional() {
 		assert!(INTERACTIVE_UI_PROMPT.len() < 3500);
 		assert!(INTERACTIVE_UI_PROMPT.contains("plain Markdown"));
@@ -73,6 +86,7 @@ mod tests {
 		.fetch_one(&pool)
 		.await?;
 
+		let admin = create_user(&pool).await?;
 		let invalid = ReplaceAssignmentsRequest {
 			targets: vec![AssignmentRef {
 				kind: AssignmentKind::Provider,
@@ -80,7 +94,7 @@ mod tests {
 				role: None,
 			}],
 		};
-		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &invalid).await, Err(None)));
+		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &admin, &invalid).await, Err(None)));
 
 		let valid = ReplaceAssignmentsRequest {
 			targets: vec![
@@ -96,10 +110,16 @@ mod tests {
 				},
 			],
 		};
-		let settings = Config::replace_interactive_ui_assignments(&pool, &valid).await.map_err(|e| format!("{e:?}"))?;
+		let settings = Config::replace_interactive_ui_assignments(&pool, &admin, &valid).await.map_err(|e| format!("{e:?}"))?;
 		assert_eq!(settings.provider_ids, vec![provider_id]);
 		assert_eq!(settings.model_ids, vec![model_id]);
 		assert!(settings.applies_to(&provider_id, &model_id));
+		let audited: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id = $1 AND event = 'config_updated' AND metadata->'after'->'model_ids'->>0 = $2")
+			.bind(admin)
+			.bind(model_id.to_string())
+			.fetch_one(&pool)
+			.await?;
+		assert_eq!(audited, 1);
 
 		let assignments = Config::interactive_ui_assignments(&pool, &settings).await?;
 		assert_eq!(assignments.targets.len(), 2);

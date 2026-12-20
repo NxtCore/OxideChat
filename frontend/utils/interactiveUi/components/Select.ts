@@ -1,5 +1,5 @@
 import {defineUiComponent} from '../define';
-import {asString, boundValue, formatValue} from '../values';
+import {asString, boundValue} from '../values';
 
 export default defineUiComponent({
 	name: 'Select',
@@ -8,5 +8,5 @@ export default defineUiComponent({
 	props: ['bind', 'label', 'options', 'placeholder'],
 	selfClosing: true,
 	prompt: '<Select bind="k" label="" options={[{value: "a", label: "A"}]} />',
-	toMarkdown: ({props, state}) => `- **${asString(props.label, asString(props.bind))}**: ${formatValue(boundValue(props, state) ?? '')}`,
+	toMarkdown: ({props, state, format}) => `- **${asString(props.label, asString(props.bind))}**: ${format(boundValue(props, state) ?? '')}`,
 });

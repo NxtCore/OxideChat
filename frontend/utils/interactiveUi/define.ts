@@ -5,6 +5,7 @@ export interface MarkdownContext {
 	state: Record<string, unknown>;
 	children(): string;
 	inline(): string;
+	format(value: unknown): string;
 }
 
 /** One component the model may write: what the parser accepts, what the prompt teaches and how exports read it. Its view is `components/chat/interactive/ui/<name>.vue`. */

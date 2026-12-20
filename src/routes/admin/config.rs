@@ -84,9 +84,8 @@ pub async fn replace_interactive_ui_assignments(
 	if !req.is_valid_for(&InteractiveUiSettings::ASSIGNMENT_KINDS) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
-	let settings = Config::replace_interactive_ui_assignments(&state.db, &req)
+	let settings = Config::replace_interactive_ui_assignments(&state.db, &auth.id, &req)
 		.await
 		.map_err(|error| error.map_or_else(|| ErrorCode::ValidationFailed.into(), AppError::from))?;
-	AuditLog::log(&state.db, LogEvent::ConfigUpdated, Some(auth.id), None, None);
 	json_ok(Config::interactive_ui_assignments(&state.db, &settings).await?)
 }

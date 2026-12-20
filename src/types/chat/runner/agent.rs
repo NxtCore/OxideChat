@@ -701,6 +701,11 @@ impl AgentRun {
 	}
 
 	async fn finalize_turn(&mut self) -> StreamData {
+		let marked = self.request_settings.interactive_ui_provider_id;
+		self.request_settings.interactive_ui_provider_id = crate::types::served_interactive_provider(&self.state.db, &self.chat_id, marked).await.unwrap_or_else(|error| {
+			tracing::error!(%error, "failed to check the interactive UI scope of a routed answer");
+			None
+		});
 		let msg = match self.save_message().await {
 			Ok(msg) => msg,
 			Err(error) => {
