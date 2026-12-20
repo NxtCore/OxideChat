@@ -47,3 +47,12 @@ pub(super) struct SubagentRow {
 	pub created_at: Option<DateTime<Utc>>,
 	pub finished_at: Option<DateTime<Utc>>,
 }
+
+#[derive(Debug, FromRow)]
+pub(super) struct ChatSearchRow {
+	#[sqlx(flatten)]
+	pub chat: super::Chat,
+	pub snippet: Option<String>,
+	pub title_matched: bool,
+	pub message_matched: bool,
+}

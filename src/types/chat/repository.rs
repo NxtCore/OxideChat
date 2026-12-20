@@ -6,11 +6,12 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::rows::{SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
+use super::rows::{ChatSearchRow, SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
-use crate::types::{ArenaRound, RunningTurns};
+use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, RunningTurns};
+use crate::utils::response::ErrorCode;
 use super::{
-	Chat, ChatMessageResponse, ChatResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatMessageResponse, ChatResponse, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -252,6 +253,119 @@ impl Chat {
 			.fetch_one(pool)
 			.await?;
 		Ok(exists.0)
+	}
+
+	/// Full-text searches a user's chats across `chats.title` and active-fork `messages.content`.
+	///
+	/// Excludes subagent chats (`parent_chat_id IS NULL`), respects `workspace_id` and `include_archived`,
+	/// and returns paginated results with matched text snippets.
+	///
+	/// # Errors
+	///
+	/// Returns `ErrorCode::ValidationFailed` if the search query is empty or exceeds `MAX_SEARCH_QUERY_LEN`,
+	/// or a database error if the query fails.
+	pub async fn search_for_user(
+		pool: &PgPool,
+		user_id: &Uuid,
+		params: &ChatSearchParams,
+		page: &PageQuery,
+	) -> Result<Page<ChatSearchResultResponse>, AppError> {
+		let query = params.validated_query().ok_or(ErrorCode::ValidationFailed)?;
+		let pagination = Self::pagination(page);
+
+		let mut rows = sqlx::query_as::<_, ChatSearchRow>(
+			r#"
+			WITH q AS (
+				SELECT websearch_to_tsquery('simple', $2) AS tsq
+			)
+			SELECT
+				c.id,
+				c.workspace_id,
+				c.title,
+				c.is_pinned,
+				c.is_archived,
+				c.branched_from_chat_id,
+				c.branched_from_message_id,
+				c.sampling,
+				c.parent_chat_id,
+				c.subagent_status,
+				c.subagent_agent,
+				c.subagent_model_id,
+				c.created_at,
+				c.updated_at,
+				best_msg.snippet AS snippet,
+				(c.search @@ q.tsq) AS title_matched,
+				(best_msg.msg_rank IS NOT NULL) AS message_matched
+			FROM chats c
+			CROSS JOIN q
+			LEFT JOIN LATERAL (
+				SELECT
+					ts_rank_cd(m.search, q.tsq) AS msg_rank,
+					ts_headline(
+						'simple',
+						m.content,
+						q.tsq,
+						'StartSel="", StopSel="", MaxWords=24, MinWords=8, MaxFragments=1, FragmentDelimiter=" ... "'
+					) AS snippet
+				FROM messages m
+				WHERE m.chat_id = c.id
+				  AND m.is_active_fork = true
+				  AND m.search @@ q.tsq
+				ORDER BY ts_rank_cd(m.search, q.tsq) DESC, m.created_at DESC
+				LIMIT 1
+			) best_msg ON true
+			WHERE c.user_id = $1
+			  AND c.parent_chat_id IS NULL
+			  AND ($4::bool = true OR c.is_archived = false)
+			  AND (
+				$3::uuid IS NULL
+				OR c.workspace_id = $3
+				OR (c.workspace_id IS NULL AND EXISTS (
+					SELECT 1 FROM workspaces w WHERE w.id = $3 AND w.user_id = $1 AND w.is_default
+				))
+			  )
+			  AND ((c.search @@ q.tsq) OR best_msg.msg_rank IS NOT NULL)
+			ORDER BY GREATEST(
+				CASE WHEN c.search @@ q.tsq THEN ts_rank_cd(c.search, q.tsq) * 2.0 ELSE 0.0 END,
+				COALESCE(best_msg.msg_rank, 0.0)
+			) DESC,
+			c.updated_at DESC
+			LIMIT $5 OFFSET $6
+			"#,
+		)
+		.bind(user_id)
+		.bind(query)
+		.bind(params.workspace_id)
+		.bind(params.include_archived)
+		.bind(pagination.limit)
+		.bind(pagination.offset)
+		.fetch_all(pool)
+		.await?;
+
+		let has_more = rows.len() > pagination.page_size;
+		rows.truncate(pagination.page_size);
+
+		let chat_ids: Vec<Uuid> = rows.iter().map(|r| r.chat.id).collect();
+		let stats = Self::message_stats_batch(pool, &chat_ids).await?;
+
+		let items = rows
+			.into_iter()
+			.map(|row| {
+				let (count, last) = stats.get(&row.chat.id).copied().unwrap_or((0, None));
+				let matched_in = match (row.title_matched, row.message_matched) {
+					(true, true) => "both",
+					(true, false) => "title",
+					(false, _) => "message",
+				};
+				ChatSearchResultResponse {
+					chat: row.chat.to_response(count, last),
+					snippet: row.snippet,
+					matched_in: matched_in.to_owned(),
+				}
+			})
+			.collect();
+
+		Ok(Page { has_more, items })
 	}
 }
 

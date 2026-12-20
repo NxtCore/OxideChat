@@ -10,7 +10,7 @@
 		</ShadSidebarHeader>
 
 		<ShadSidebarContent class="p-2">
-			<ChatList />
+			<ChatList @open-search="showSearchModal = true" />
 		</ShadSidebarContent>
 
 		<ShadSidebarFooter class="border-t border-sidebar-border p-4">
@@ -78,6 +78,15 @@
 					</template>
 
 					<ShadDropdownMenuSeparator class="bg-border" />
+					<ShadDropdownMenuItem data-testid="sidebar-archived-chats" class="text-popover-foreground focus:bg-accent focus:text-accent-foreground" @click="showArchivedChats = true">
+						<Archive class="mr-2 h-4 w-4" />
+						<span>{{ store.getTranslation('sidebar.archived_chats') }}</span>
+					</ShadDropdownMenuItem>
+					<ShadDropdownMenuItem data-testid="sidebar-import-chats" class="text-popover-foreground focus:bg-accent focus:text-accent-foreground" @click="showImportChats = true">
+						<Upload class="mr-2 h-4 w-4" />
+						<span>{{ store.getTranslation('sidebar.import_chats') }}</span>
+					</ShadDropdownMenuItem>
+					<ShadDropdownMenuSeparator class="bg-border" />
 					<ShadDropdownMenuItem class="text-popover-foreground focus:bg-accent focus:text-accent-foreground" @click="openFromChat('/settings')">
 						<Settings class="mr-2 h-4 w-4" />
 						<span>{{ store.getTranslation('settings.title') }}</span>
@@ -102,10 +111,16 @@
 	</ShadSidebar>
 
 	<WorkspaceManagerDialog v-model:open="showWorkspaceManager" />
+	<ArchivedChatsDialog v-model:open="showArchivedChats" />
+	<ImportChatsDialog v-model:open="showImportChats" />
+	<ChatSearchModal v-model:open="showSearchModal" />
 </template>
 
 <script setup lang="ts">
-import {BookOpen, ChevronUp, Code2, LogOut, Settings, Settings2, Layers} from 'lucide-vue-next';
+import {Archive, BookOpen, ChevronUp, Code2, LogOut, Settings, Settings2, Layers, Upload} from 'lucide-vue-next';
+import ArchivedChatsDialog from './chat/ArchivedChatsDialog.vue';
+import ChatSearchModal from './chat/ChatSearchModal.vue';
+import ImportChatsDialog from './chat/ImportChatsDialog.vue';
 import {docsUrl} from '~/utils/links';
 import {useMainStore} from '@/stores';
 import {useWorkspaceStore} from '@/stores/workspaceStore';
@@ -118,6 +133,9 @@ const router = useRouter();
 const route = useRoute();
 
 const showWorkspaceManager = ref(false);
+const showArchivedChats = ref(false);
+const showImportChats = ref(false);
+const showSearchModal = ref(false);
 
 const userInitials = computed(() => {
 	const username = store.auth.user?.username || 'U';

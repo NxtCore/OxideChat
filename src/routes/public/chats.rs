@@ -1,9 +1,10 @@
-use crate::types::{AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, CreateChatRequest, JobState, Page, PageQuery, UpdateChatRequest, json_ok};
+use crate::types::{AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, ChatSearchParams, CreateChatRequest, ImportChatsParams, JobState, Page, PageQuery, UpdateChatRequest, json_ok};
 use crate::types::models::Model;
 use crate::types::UpdateSubagentModelRequest;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
+	body::Bytes,
 	extract::{Path, Query, State},
 	http::StatusCode,
 	response::{IntoResponse, Response},
@@ -27,6 +28,16 @@ pub async fn list_chats(State(state): State<Arc<JobState>>, user: AuthUser, Quer
 		})
 		.collect::<Vec<_>>();
 	json_ok(Page { has_more, items: responses })
+}
+
+/// GET /api/v1/chats/search
+pub async fn search_chats(State(state): State<Arc<JobState>>, user: AuthUser, Query(page): Query<PageQuery>, Query(params): Query<ChatSearchParams>) -> Result<Response, AppError> {
+	json_ok(Chat::search_for_user(&state.db, &user.id, &params, &page).await?)
+}
+
+/// POST /api/v1/chats/import
+pub async fn import_chats(State(state): State<Arc<JobState>>, user: AuthUser, Query(params): Query<ImportChatsParams>, body: Bytes) -> Result<Response, AppError> {
+	json_ok(Chat::import_from_bytes(&state.db, &user.id, params.workspace_id.as_ref(), &body).await?)
 }
 
 /// POST /api/v1/chats

@@ -1,5 +1,6 @@
 //! Handler error type shared by all routes.
 
+use crate::types::chat::ChatImportError;
 use crate::types::files::FileError;
 use crate::types::gateway_models::GatewayModelError;
 use crate::types::guard::GuardError;
@@ -62,6 +63,9 @@ pub enum AppError {
 	/// A sign-in to an MCP server could not be started, finished or used.
 	#[error(transparent)]
 	McpAuth(#[from] McpAuthError),
+	/// A chat import payload was invalid or could not be persisted.
+	#[error(transparent)]
+	ChatImport(#[from] ChatImportError),
 }
 
 /// Returns true when the database rejected a statement because of a unique constraint.
@@ -139,6 +143,9 @@ impl AppError {
 			Self::McpAuth(McpAuthError::NotFound) => ErrorCode::NotFound,
 			Self::McpAuth(McpAuthError::Database(_) | McpAuthError::Encryption(_)) => ErrorCode::InternalError,
 			Self::McpAuth(_) => ErrorCode::ValidationFailed,
+			Self::ChatImport(ChatImportError::WorkspaceNotFound) => ErrorCode::NotFound,
+			Self::ChatImport(ChatImportError::Database(_)) => ErrorCode::InternalError,
+			Self::ChatImport(_) => ErrorCode::ValidationFailed,
 		}
 	}
 }
@@ -187,6 +194,7 @@ impl AppError {
 			Self::Guard(error) if error.has_reason() => Some(error.reason()),
 			Self::File(error) if code != ErrorCode::InternalError => Some(error.reason()),
 			Self::McpAuth(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
+			Self::ChatImport(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			_ => None,
 		}
 	}

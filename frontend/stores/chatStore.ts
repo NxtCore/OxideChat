@@ -16,6 +16,13 @@ interface ChatState {
 	chats: Chat[];
 	activeChat: Chat | null;
 	chatsLoading: boolean;
+	currentPage: number;
+	hasMoreChats: boolean;
+	chatsLoadingMore: boolean;
+	lastWorkspaceId: string | undefined;
+
+	archivedChatItems: Chat[];
+	archivedChatsLoading: boolean;
 
 	messages: ChatMessage[];
 	messagesLoading: boolean;
@@ -49,6 +56,14 @@ export const useChatStore = defineStore('chat', {
 		chats: [],
 		activeChat: null,
 		chatsLoading: false,
+		currentPage: 1,
+		hasMoreChats: false,
+		chatsLoadingMore: false,
+		lastWorkspaceId: undefined,
+
+		archivedChatItems: [],
+		archivedChatsLoading: false,
+
 		draftSampling: {},
 
 		messages: [],
@@ -121,23 +136,107 @@ export const useChatStore = defineStore('chat', {
 	},
 
 	actions: {
-		async fetchChats(params?: ChatListParams) {
-			this.chatsLoading = true;
+		resetPagination() {
+			this.currentPage = 1;
+			this.hasMoreChats = false;
+			this.chatsLoadingMore = false;
+		},
+
+		async fetchChats(params?: ChatListParams & {append?: boolean}) {
+			const append = Boolean(params?.append);
+			const targetPage = params?.page ?? 1;
+			if (append) {
+				this.chatsLoadingMore = true;
+			} else {
+				this.chatsLoading = true;
+				this.lastWorkspaceId = params?.workspace_id;
+			}
 			try {
 				const {$customFetch} = useNuxtApp();
 				const query = new URLSearchParams();
 				if (params?.workspace_id) query.set('workspace_id', params.workspace_id);
 				if (params?.include_archived) query.set('include_archived', 'true');
-				if (params?.page) query.set('page', params.page.toString());
+				if (targetPage > 1 || params?.page) query.set('page', targetPage.toString());
 				if (params?.size) query.set('size', params.size.toString());
 
 				const url = `/api/v1/chats${query.toString() ? '?' + query.toString() : ''}`;
-				const chats = await $customFetch<PaginatedResponse<Chat>>(url);
-				this.chats = chats.items;
+				const pageData = await $customFetch<PaginatedResponse<Chat>>(url);
+				if (append) {
+					const seen = new Set(this.chats.map(c => c.id));
+					for (const chat of pageData.items) {
+						if (!seen.has(chat.id)) {
+							seen.add(chat.id);
+							this.chats.push(chat);
+						}
+					}
+				} else {
+					this.chats = pageData.items;
+				}
+				this.currentPage = targetPage;
+				this.hasMoreChats = pageData.has_more;
 			} catch (e) {
 				console.error('Failed to fetch chats:', e);
 			} finally {
-				this.chatsLoading = false;
+				if (append) {
+					this.chatsLoadingMore = false;
+				} else {
+					this.chatsLoading = false;
+				}
+			}
+		},
+
+		async loadMoreChats(workspaceId?: string) {
+			if (!this.hasMoreChats || this.chatsLoadingMore || this.chatsLoading) return;
+			await this.fetchChats({
+				workspace_id: workspaceId ?? this.lastWorkspaceId,
+				page: this.currentPage + 1,
+				append: true,
+			});
+		},
+
+		async fetchArchivedChats() {
+			this.archivedChatsLoading = true;
+			try {
+				const {$customFetch} = useNuxtApp();
+				const archived: Chat[] = [];
+				const seen = new Set<string>();
+				let page = 1;
+				const maxPages = 20;
+
+				while (page <= maxPages) {
+					const query = new URLSearchParams({
+						include_archived: 'true',
+						page: String(page),
+						size: '100',
+					});
+					const pageData = await $customFetch<PaginatedResponse<Chat>>(`/api/v1/chats?${query.toString()}`);
+					for (const chat of pageData.items) {
+						if (chat.is_archived && !seen.has(chat.id)) {
+							seen.add(chat.id);
+							archived.push(chat);
+						}
+					}
+					if (!pageData.has_more) break;
+					page += 1;
+				}
+
+				archived.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
+				this.archivedChatItems = archived;
+			} catch (e) {
+				console.error('Failed to fetch archived chats:', e);
+			} finally {
+				this.archivedChatsLoading = false;
+			}
+		},
+
+		/** Fetches a chat and its active messages without mutating `activeChat`, `messages`, or `messagesLoading`. */
+		async fetchChatForExport(id: string): Promise<ChatWithMessages | null> {
+			try {
+				const {$customFetch} = useNuxtApp();
+				return await $customFetch<ChatWithMessages>(`/api/v1/chats/${id}`);
+			} catch (e) {
+				console.error('Failed to fetch chat for export:', e);
+				return null;
 			}
 		},
 
@@ -295,13 +394,22 @@ export const useChatStore = defineStore('chat', {
 		async updateChat(id: string, data: UpdateChatRequest): Promise<boolean> {
 			try {
 				const {$customFetch} = useNuxtApp();
-				const updated = await $customFetch(`/api/v1/chats/${id}`, {
+				const updated = (await $customFetch(`/api/v1/chats/${id}`, {
 					method: 'PATCH',
 					body: data,
-				});
+				})) as Chat;
 				const index = this.chats.findIndex(c => c.id === id);
-				if (index !== -1) this.chats[index] = updated as Chat;
-				if (this.activeChat?.id === id) this.activeChat = updated as Chat;
+				if (index !== -1) this.chats[index] = updated;
+				if (this.activeChat?.id === id) this.activeChat = updated;
+
+				const archivedIdx = this.archivedChatItems.findIndex(c => c.id === id);
+				if (updated.is_archived) {
+					if (archivedIdx !== -1) this.archivedChatItems[archivedIdx] = updated;
+					else this.archivedChatItems.unshift(updated);
+				} else if (archivedIdx !== -1) {
+					this.archivedChatItems.splice(archivedIdx, 1);
+				}
+
 				return true;
 			} catch (e) {
 				console.error('Failed to update chat:', e);
@@ -334,6 +442,7 @@ export const useChatStore = defineStore('chat', {
 				const router = useRouter();
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
 				this.chats = this.chats.filter(c => c.id !== id);
+				this.archivedChatItems = this.archivedChatItems.filter(c => c.id !== id);
 				if (this.activeChat?.id === id || this.parentChat?.id === id) {
 					await this.setActiveChat(null);
 					await router.push('/');

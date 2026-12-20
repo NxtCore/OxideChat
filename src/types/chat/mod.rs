@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 pub mod runner;
 mod attachments;
+mod import;
 mod interactive_ui;
 mod patch;
 mod repository;
@@ -14,6 +15,7 @@ mod rows;
 mod subagents;
 
 pub use attachments::*;
+pub use import::*;
 pub use interactive_ui::*;
 pub use requests::*;
 pub use responses::*;

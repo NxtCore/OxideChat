@@ -75,11 +75,24 @@
 
 			<ShadButton
 				variant="ghost"
+				data-testid="chat-export-json"
+				:disabled="exporting"
 				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
-				@click="exportChat"
+				@click="exportChat('json')"
 			>
 				<Download class="h-4 w-4" />
-				<span>{{ store.getTranslation('chat.context_menu.export') }}</span>
+				<span>{{ store.getTranslation('chat.context_menu.export_json') }}</span>
+			</ShadButton>
+
+			<ShadButton
+				variant="ghost"
+				data-testid="chat-export-markdown"
+				:disabled="exporting"
+				class="flex w-full justify-start items-center gap-2 rounded-md px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
+				@click="exportChat('markdown')"
+			>
+				<FileText class="h-4 w-4" />
+				<span>{{ store.getTranslation('chat.context_menu.export_markdown') }}</span>
 			</ShadButton>
 
 			<div class="my-1 h-px bg-border" />
@@ -135,12 +148,13 @@
 </template>
 
 <script setup lang="ts">
-import {Pin, Pencil, FolderInput, Archive, Download, Trash2, ChevronLeft, Check} from 'lucide-vue-next';
-import type {Chat} from '~/types/chat';
+import {Pin, Pencil, FolderInput, Archive, Download, FileText, Trash2, ChevronLeft, Check} from 'lucide-vue-next';
+import type {Chat, ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import {useMainStore} from '~/stores';
 import {messageMarkdown} from '~/utils/interactiveUi';
+import {formatChatAsJson, formatChatAsMarkdown, sanitizeFilename} from '~/utils/chatExport';
 
 const props = defineProps<{
 	chat: Chat;
@@ -159,6 +173,7 @@ const showMoveMenu = ref(false);
 const showRenameDialog = ref(false);
 const showDeleteDialog = ref(false);
 const renameValue = ref('');
+const exporting = ref(false);
 
 async function togglePin() {
 	await chatStore.updateChat(props.chat.id, {is_pinned: !props.chat.is_pinned});
@@ -196,27 +211,32 @@ async function moveToWorkspace(workspaceId: string) {
 	emit('close');
 }
 
-function exportChat() {
-	const data = {
-		chat: props.chat,
-		messages: chatStore.messages.map(message =>
-			message.role === 'assistant'
-				? {
-						...message,
-						content: messageMarkdown(message, store.base?.interactive_ui, store.getTranslation),
-					}
-				: message
-		),
-		exported_at: new Date().toISOString(),
-	};
-	const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement('a');
-	a.href = url;
-	a.download = `chat-${props.chat.id}.json`;
-	a.click();
-	URL.revokeObjectURL(url);
-	emit('close');
+async function exportChat(format: 'json' | 'markdown') {
+	if (exporting.value) return;
+	exporting.value = true;
+	try {
+		const data = await chatStore.fetchChatForExport(props.chat.id);
+		if (!data) {
+			store.toast(store.getTranslation('chat.export.failed'), {type: 'error'});
+			return;
+		}
+		const formatAssistant = (message: ChatMessage) => messageMarkdown(message, store.base?.interactive_ui, store.getTranslation);
+		const stem = sanitizeFilename(data.chat.title, data.chat.id);
+		const content = format === 'json' ? formatChatAsJson(data, formatAssistant) : formatChatAsMarkdown(data, formatAssistant);
+		const mime = format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8';
+		const ext = format === 'json' ? 'json' : 'md';
+
+		const blob = new Blob([content], {type: mime});
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = `${stem}.${ext}`;
+		a.click();
+		URL.revokeObjectURL(url);
+		emit('close');
+	} finally {
+		exporting.value = false;
+	}
 }
 
 function openDeleteDialog() {

@@ -77,6 +77,35 @@ pub struct ChatListParams {
 	pub include_archived: bool,
 }
 
+/// Maximum length in characters accepted for full-text chat search queries.
+pub const MAX_SEARCH_QUERY_LEN: usize = 256;
+
+#[derive(Debug, Deserialize)]
+pub struct ChatSearchParams {
+	#[serde(default)]
+	pub q: String,
+	pub workspace_id: Option<Uuid>,
+	#[serde(default)]
+	pub include_archived: bool,
+}
+
+impl ChatSearchParams {
+	/// Returns the trimmed query when it is non-empty and within the maximum length.
+	#[must_use]
+	pub fn validated_query(&self) -> Option<&str> {
+		let trimmed = self.q.trim();
+		if trimmed.is_empty() || trimmed.chars().count() > MAX_SEARCH_QUERY_LEN {
+			return None;
+		}
+		Some(trimmed)
+	}
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportChatsParams {
+	pub workspace_id: Option<Uuid>,
+}
+
 #[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 pub struct SendMessageRequest {

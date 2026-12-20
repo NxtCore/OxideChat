@@ -451,3 +451,22 @@ pub struct ParentChat {
 	pub id: Uuid,
 	pub title: Option<String>,
 }
+
+/// A single full-text search hit across a user's chat titles and active messages.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChatSearchResult"))]
+pub struct ChatSearchResultResponse {
+	pub chat: ChatResponse,
+	pub snippet: Option<String>,
+	pub matched_in: String,
+}
+
+/// Summary returned by `POST /api/v1/chats/import`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ImportChatsResponse {
+	pub chats: Vec<ChatResponse>,
+	pub imported_count: usize,
+	pub skipped_count: usize,
+	pub warnings: Vec<String>,
+}

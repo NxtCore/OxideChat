@@ -113,8 +113,15 @@ mod tests {
 			WorkspaceResponse,
 		);
 
+		export_chat_extras(&cfg)?;
 		export_mcp(&cfg)?;
 		export_rag(&cfg)
+	}
+
+	fn export_chat_extras(cfg: &Config) -> Result<(), Box<dyn Error>> {
+		ChatSearchResultResponse::export_all(cfg)?;
+		ImportChatsResponse::export_all(cfg)?;
+		Ok(())
 	}
 
 	fn export_mcp(cfg: &Config) -> Result<(), Box<dyn Error>> {
