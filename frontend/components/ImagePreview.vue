@@ -1,33 +1,41 @@
 <template>
-	<Teleport to="body">
-		<Transition name="fade">
-			<div v-if="isOpen && imageUrl" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm" @click="handleClose">
-				<div class="relative max-w-[90vw] max-h-[90vh]" @click.stop>
-					<img :src="imageUrl" :alt="altText" class="max-w-full max-h-[90vh] object-contain rounded-lg" />
-					<button class="absolute top-4 right-4 p-2 rounded-lg bg-background/80 backdrop-blur-sm hover:bg-background transition-colors" @click="handleClose">
-						<X class="h-5 w-5" />
+	<ShadDialog :open="Boolean(isOpen && imageUrl)" @update:open="val => {if (!val) handleClose();}">
+		<ShadDialogContent class="max-w-[90vw] max-h-[90vh] w-auto border-0 bg-transparent p-0 shadow-none sm:max-w-[90vw]" hide-close>
+			<ShadDialogTitle class="sr-only">{{ accessibleTitle }}</ShadDialogTitle>
+			<ShadDialogDescription class="sr-only">{{ accessibleTitle }}</ShadDialogDescription>
+			<div v-if="imageUrl" class="relative flex items-center justify-center">
+				<img :src="imageUrl" :alt="accessibleTitle" class="max-w-full max-h-[90vh] object-contain rounded-lg" />
+				<ShadDialogClose as-child>
+					<button
+						type="button"
+						:aria-label="closeLabel"
+						class="absolute top-4 right-4 p-2 rounded-lg bg-background/80 backdrop-blur-sm hover:bg-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					>
+						<X class="h-5 w-5" aria-hidden="true" />
 					</button>
-					<div class="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2">
-						<button
-							class="px-4 py-2 rounded-lg bg-background/80 backdrop-blur-sm hover:bg-background transition-colors flex items-center gap-2"
-							@click="handleDownload"
-						>
-							<Download class="h-4 w-4" />
-							<span class="text-sm">{{ downloadLabel }}</span>
-						</button>
-						<button
-							class="px-4 py-2 rounded-lg bg-background/80 backdrop-blur-sm hover:bg-background transition-colors flex items-center gap-2"
-							@click="handleCopy"
-						>
-							<Copy v-if="!copied" class="h-4 w-4" />
-							<Check v-else class="h-4 w-4" />
-							<span class="text-sm">{{ copyLabel }}</span>
-						</button>
-					</div>
+				</ShadDialogClose>
+				<div class="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2">
+					<button
+						type="button"
+						class="px-4 py-2 rounded-lg bg-background/80 backdrop-blur-sm hover:bg-background transition-colors flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						@click="handleDownload"
+					>
+						<Download class="h-4 w-4" aria-hidden="true" />
+						<span class="text-sm">{{ downloadLabel }}</span>
+					</button>
+					<button
+						type="button"
+						class="px-4 py-2 rounded-lg bg-background/80 backdrop-blur-sm hover:bg-background transition-colors flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						@click="handleCopy"
+					>
+						<Copy v-if="!copied" class="h-4 w-4" aria-hidden="true" />
+						<Check v-else class="h-4 w-4" aria-hidden="true" />
+						<span class="text-sm">{{ copyLabel }}</span>
+					</button>
 				</div>
 			</div>
-		</Transition>
-	</Teleport>
+		</ShadDialogContent>
+	</ShadDialog>
 </template>
 
 <script setup lang="ts">
@@ -49,6 +57,8 @@ const emit = defineEmits<{
 
 const copied = ref(false);
 
+const accessibleTitle = computed(() => props.altText || props.filename || 'Image preview');
+const closeLabel = computed(() => store.getTranslation('common.close') || 'Close');
 const downloadLabel = computed(() => store.getTranslation('chat.image_preview.download') || 'Download');
 const copyLabel = computed(() => {
 	if (copied.value) return store.getTranslation('chat.image_preview.copied') || 'Copied!';

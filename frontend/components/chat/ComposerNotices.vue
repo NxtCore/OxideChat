@@ -5,11 +5,11 @@
 			:key="notice.id"
 			:data-testid="notice.testid ?? 'composer-notice'"
 			:data-level="notice.level"
-			role="status"
+			:role="notice.level === 'critical' ? 'alert' : 'status'"
 			class="flex items-center gap-2 border-b py-2 pr-3 pl-4 text-xs"
 			:class="LEVEL_CLASS[notice.level]"
 		>
-			<component :is="LEVEL_ICON[notice.level]" class="h-3.5 w-3.5 shrink-0" />
+			<component :is="LEVEL_ICON[notice.level]" class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
 			<div v-if="notice.source === 'manual'" class="min-w-0 flex-1 wrap-anywhere">
 				<p class="font-medium">{{ notice.title }}</p>
 				<ChatNoticeBody v-if="notice.body" :body="notice.body" />
@@ -19,13 +19,13 @@
 			</span>
 			<a v-if="notice.link" :href="notice.link" target="_blank" rel="noopener noreferrer" class="inline-flex shrink-0 items-center gap-1 font-medium underline-offset-2 hover:underline">
 				{{ store.getTranslation('notices.details') }}
-				<ExternalLink class="h-3 w-3" />
+				<ExternalLink class="h-3 w-3" aria-hidden="true" />
 			</a>
-			<button v-if="index === 0 && visible.length > 1" data-testid="composer-notices-toggle" class="shrink-0 rounded px-1 font-medium hover:bg-accent" @click="expanded = !expanded">
+			<button v-if="index === 0 && visible.length > 1" type="button" data-testid="composer-notices-toggle" class="shrink-0 rounded px-1 font-medium hover:bg-accent focus-ring-visible" @click="expanded = !expanded">
 				{{ expanded ? store.getTranslation('notices.less') : store.getTranslation('notices.more', {count: visible.length - 1}) }}
 			</button>
-			<button v-if="notice.dismissible && notice.level !== 'critical'" class="flex size-6 shrink-0 items-center justify-center rounded hover:bg-accent" :aria-label="store.getTranslation('notices.dismiss')" @click="dismiss(notice)">
-				<X class="h-3.5 w-3.5" />
+			<button v-if="notice.dismissible && notice.level !== 'critical'" type="button" class="flex size-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-ring-visible" :aria-label="store.getTranslation('notices.dismiss')" @click="dismiss(notice)">
+				<X class="h-3.5 w-3.5" aria-hidden="true" />
 			</button>
 		</div>
 	</div>

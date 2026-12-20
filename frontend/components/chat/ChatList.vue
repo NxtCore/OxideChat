@@ -29,7 +29,7 @@
 				<template v-if="chatStore.pinnedChats.length > 0">
 					<div class="mb-2 px-2 text-xs font-medium text-muted-foreground">{{ store.getTranslation('chat.list.pinned') }}</div>
 					<template v-for="chat in chatStore.pinnedChats" :key="chat.id">
-						<ChatListItem :chat="chat" :active="chat.id === chatStore.activeChat?.id" @click="selectChat(chat)" @contextmenu="showContextMenu($event, chat)" />
+						<ChatListItem :chat="chat" :active="chat.id === chatStore.activeChat?.id" @select="selectChat" />
 						<template v-if="chat.id === lineageId">
 							<SubagentListItem v-for="agent in chatStore.subagents" :key="agent.id" :agent="agent" :active="agent.id === chatStore.activeChat?.id" />
 						</template>
@@ -41,7 +41,7 @@
 						{{ store.getTranslation('chat.list.' + group.label.replace(/\s+/g, '_').toLowerCase()) }}
 					</div>
 					<template v-for="chat in group.chats" :key="chat.id">
-						<ChatListItem :chat="chat" :active="chat.id === chatStore.activeChat?.id" @click="selectChat(chat)" @contextmenu="showContextMenu($event, chat)" />
+						<ChatListItem :chat="chat" :active="chat.id === chatStore.activeChat?.id" @select="selectChat" />
 						<template v-if="chat.id === lineageId">
 							<SubagentListItem v-for="agent in chatStore.subagents" :key="agent.id" :agent="agent" :active="agent.id === chatStore.activeChat?.id" />
 						</template>
@@ -63,21 +63,18 @@
 				</div>
 			</template>
 		</div>
-
-		<ChatContextMenu v-if="contextMenuChat" :chat="contextMenuChat" :position="contextMenuPosition" @close="contextMenuChat = null" />
 	</div>
 </template>
 
 <script setup lang="ts">
 import {Loader2, Plus, Search} from 'lucide-vue-next';
 import ChatListItem from './ChatListItem.vue';
-import ChatContextMenu from './ChatContextMenu.vue';
 import SubagentListItem from './SubagentListItem.vue';
 import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import {useMainStore} from '~/stores';
-import {computed, ref} from 'vue';
+import {computed} from 'vue';
 import {useRouter} from 'vue-router';
 
 const emit = defineEmits<{
@@ -92,11 +89,8 @@ const store = useMainStore();
 
 const shortcutLabel = computed(() => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'));
 
-const contextMenuChat = ref<Chat | null>(null);
-
 /** The main chat whose subagents are listed under it: the open chat, or the main chat of an open subagent. */
 const lineageId = computed(() => chatStore.parentChat?.id ?? chatStore.activeChat?.id ?? null);
-const contextMenuPosition = ref({x: 0, y: 0});
 
 interface ChatGroup {
 	label: string;
@@ -145,12 +139,6 @@ function selectChat(chat: Chat) {
 async function createNewChat() {
 	router.push('/');
 	chatStore.setActiveChat(null);
-}
-
-function showContextMenu(event: MouseEvent, chat: Chat) {
-	event.preventDefault();
-	contextMenuChat.value = chat;
-	contextMenuPosition.value = {x: event.clientX, y: event.clientY};
 }
 
 function loadMore() {

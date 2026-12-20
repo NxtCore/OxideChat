@@ -10,6 +10,7 @@
 				spellcheck="false"
 				autocomplete="off"
 				data-testid="gateway-alias-new"
+				:aria-label="t('alias_column')"
 				:placeholder="t('alias_new_placeholder')"
 			/>
 			<div class="sm:w-72" data-testid="gateway-alias-new-target">
@@ -37,11 +38,12 @@
 		</p>
 		<div v-else class="overflow-hidden rounded-lg border border-border">
 			<table class="w-full text-sm">
+				<caption class="sr-only">{{ t('tab_aliases') }}</caption>
 				<thead class="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
 					<tr>
-						<th class="px-3 py-2 font-medium">{{ t('alias_column') }}</th>
-						<th class="px-3 py-2 font-medium">{{ t('alias_target') }}</th>
-						<th v-if="canEdit" class="w-10" />
+						<th scope="col" class="px-3 py-2 font-medium">{{ t('alias_column') }}</th>
+						<th scope="col" class="px-3 py-2 font-medium">{{ t('alias_target') }}</th>
+						<th v-if="canEdit" scope="col" class="w-10"><span class="sr-only">{{ store.getTranslation('common.actions') }}</span></th>
 					</tr>
 				</thead>
 				<tbody>

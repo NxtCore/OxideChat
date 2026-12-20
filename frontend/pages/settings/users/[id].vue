@@ -98,6 +98,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.admin_users', titleFallback: 'User Details'});
+
 import {ArrowLeft, BarChart2, Loader2, Trash2, User, UserCheck, UserX} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {AssignmentKind, AssignmentTarget} from '~/types/assignments';

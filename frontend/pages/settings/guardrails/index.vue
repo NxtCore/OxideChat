@@ -22,6 +22,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.guardrails', titleFallback: 'Guardrails'});
+
 import {Plus} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ADMIN_GUARD_EDIT, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST, ADMIN_GUARD_VIEW} from '~/types/generated/permissions';

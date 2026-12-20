@@ -23,10 +23,10 @@
 					data-testid="composer-level-reset"
 					:aria-label="t('chat.level.reset')"
 					:title="t('chat.level.reset')"
-					class="absolute right-0 top-0 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+					class="absolute right-0 top-0 inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					@click="select(defaultKey)"
 				>
-					<RotateCcw class="h-3.5 w-3.5" />
+					<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
 				</button>
 			</div>
 

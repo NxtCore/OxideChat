@@ -39,15 +39,16 @@
 					{{ store.getTranslation('settings.models.editor.variables_panel_desc') }}
 				</p>
 				<div class="flex flex-wrap gap-2">
-					<div
+					<button
 						v-for="v in systemPromptVariables"
 						:key="v.token"
-						class="group flex items-start gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-colors"
+						type="button"
+						class="group flex items-start gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-left cursor-pointer hover:border-primary/50 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
 						@click="insertVariable(v.token)"
 					>
 						<code class="text-xs font-mono text-primary whitespace-nowrap">{{ v.token }}</code>
 						<span class="text-xs text-muted-foreground leading-tight">{{ store.getTranslation(v.descKey) }}</span>
-					</div>
+					</button>
 				</div>
 			</div>
 		</div>

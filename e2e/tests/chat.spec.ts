@@ -231,7 +231,7 @@ test.describe('chat navigation', () => {
 		try {
 			await page.goto('/');
 			await page.getByRole('button', {name: titleA}).click({button: 'right'});
-			await page.getByRole('button', {name: t('chat.context_menu.archive')}).click();
+			await page.getByRole('menuitem', {name: t('chat.context_menu.archive')}).click();
 			await expect(page.getByRole('button', {name: titleA})).toHaveCount(0);
 
 			await api.patch(`/api/v1/chats/${chatB.id}`, {is_archived: true});

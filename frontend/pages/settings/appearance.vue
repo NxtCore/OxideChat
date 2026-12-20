@@ -1,4 +1,6 @@
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.appearance', titleFallback: 'Appearance'});
+
 import {ref, computed, onMounted, watch} from 'vue';
 import {useThemeStore, type ThemeSnapshot} from '~/stores/theme';
 import {useMainStore} from '~/stores';
@@ -85,7 +87,7 @@ const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: La
 			easter_eggs: {enabled: easterEggs.value},
 		});
 		if (!saved) throw new Error();
-		mainStore.applyLanguage();
+		await mainStore.applyLanguage();
 	},
 });
 
@@ -116,7 +118,7 @@ onMounted(() => {
 					<p class="mt-1 text-sm text-muted-foreground">{{ mainStore.getTranslation('settings.appearance.language_description') }}</p>
 				</div>
 				<ShadSelect v-model="languageChoice">
-					<ShadSelectTrigger class="w-full max-w-xs" data-testid="appearance-language">
+					<ShadSelectTrigger class="w-full max-w-xs" data-testid="appearance-language" :aria-label="mainStore.getTranslation('settings.appearance.language')">
 						<ShadSelectValue />
 					</ShadSelectTrigger>
 					<ShadSelectContent>
@@ -135,26 +137,28 @@ onMounted(() => {
 				</div>
 
 				<div class="grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
-					<div
+					<button
 						v-for="mode in modes"
 						:key="mode.value"
-						class="cursor-pointer rounded-lg border-0 bg-muted/20 p-4 transition-all duration-200 hover:bg-muted/40"
+						type="button"
+						:aria-pressed="themeStore.modePreference === mode.value"
+						class="cursor-pointer rounded-lg border-0 bg-muted/20 p-4 text-left transition-all duration-200 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						:class="themeStore.modePreference === mode.value ? 'bg-primary/5 ring-1 ring-primary/20' : 'hover:ring-1 hover:ring-border'"
 						:data-testid="`appearance-mode-${mode.value}`"
 						@click="themeStore.setMode(mode.value)"
 					>
 						<div class="flex items-center gap-3">
 							<div class="flex h-8 w-8 items-center justify-center rounded-full bg-background">
-								<component :is="mode.icon" class="h-4 w-4 text-foreground" />
+								<component :is="mode.icon" class="h-4 w-4 text-foreground" aria-hidden="true" />
 							</div>
 							<div class="flex-1">
 								<div class="flex items-center gap-2">
-									<ShadLabel class="cursor-pointer font-medium text-foreground">{{ mainStore.getTranslation(mode.label) }}</ShadLabel>
-									<CheckCircle v-if="themeStore.modePreference === mode.value" class="ml-auto h-4 w-4 text-primary" />
+									<span class="text-sm font-medium text-foreground">{{ mainStore.getTranslation(mode.label) }}</span>
+									<CheckCircle v-if="themeStore.modePreference === mode.value" class="ml-auto h-4 w-4 text-primary" aria-hidden="true" />
 								</div>
 							</div>
 						</div>
-					</div>
+					</button>
 				</div>
 			</div>
 
@@ -165,20 +169,22 @@ onMounted(() => {
 				</div>
 
 				<div class="grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2">
-					<div
+					<button
 						v-for="animation in STREAMING_ANIMATIONS"
 						:key="animation"
-						class="cursor-pointer rounded-lg border-0 bg-muted/20 p-4 transition-all duration-200 hover:bg-muted/40"
+						type="button"
+						:aria-pressed="streamingAnimation === animation"
+						class="cursor-pointer rounded-lg border-0 bg-muted/20 p-4 text-left transition-all duration-200 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						:class="streamingAnimation === animation ? 'bg-primary/5 ring-1 ring-primary/20' : 'hover:ring-1 hover:ring-border'"
 						:data-testid="`appearance-animation-${animation}`"
 						@click="streamingAnimation = animation"
 					>
 						<div class="flex items-center gap-2">
-							<ShadLabel class="cursor-pointer font-medium text-foreground">{{ mainStore.getTranslation(`settings.appearance.animation_${animation}`) }}</ShadLabel>
-							<CheckCircle v-if="streamingAnimation === animation" class="ml-auto h-4 w-4 text-primary" />
+							<span class="text-sm font-medium text-foreground">{{ mainStore.getTranslation(`settings.appearance.animation_${animation}`) }}</span>
+							<CheckCircle v-if="streamingAnimation === animation" class="ml-auto h-4 w-4 text-primary" aria-hidden="true" />
 						</div>
 						<p class="mt-1 text-xs text-muted-foreground">{{ mainStore.getTranslation(`settings.appearance.animation_${animation}_description`) }}</p>
-					</div>
+					</button>
 				</div>
 
 				<div class="flex max-w-2xl items-center justify-between gap-4 rounded-lg bg-muted/20 p-4">
@@ -217,6 +223,7 @@ onMounted(() => {
 							<Search class="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
 							<ShadInput
 								v-model="searchQuery"
+								:aria-label="mainStore.getTranslation('settings.appearance.search_themes')"
 								:placeholder="mainStore.getTranslation('settings.appearance.search_themes')"
 								class="bg-muted/20 pl-10 focus:bg-background"
 							/>
@@ -227,12 +234,19 @@ onMounted(() => {
 						size="icon"
 						@click="themeStore.randomizeTheme"
 						:disabled="themeStore.isLoadingThemes"
+						:aria-label="mainStore.getTranslation('settings.appearance.random_theme')"
 						:title="mainStore.getTranslation('settings.appearance.random_theme')"
 					>
-						<Shuffle class="h-4 w-4" />
+						<Shuffle class="h-4 w-4" aria-hidden="true" />
 					</ShadButton>
-					<ShadButton variant="outline" size="icon" @click="themeStore.resetTheme" :title="mainStore.getTranslation('settings.appearance.reset_theme')">
-						<RotateCcw class="h-4 w-4" />
+					<ShadButton
+						variant="outline"
+						size="icon"
+						@click="themeStore.resetTheme"
+						:aria-label="mainStore.getTranslation('settings.appearance.reset_theme')"
+						:title="mainStore.getTranslation('settings.appearance.reset_theme')"
+					>
+						<RotateCcw class="h-4 w-4" aria-hidden="true" />
 					</ShadButton>
 					<ShadButton variant="outline" @click="showImportDialog = true">
 						<Plus class="h-4 w-4" />

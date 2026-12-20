@@ -32,9 +32,10 @@
 
 		<div v-else-if="providerOptions" class="overflow-x-auto rounded-lg border border-border">
 			<table class="w-full text-sm">
+				<caption class="sr-only">{{ store.getTranslation('settings.models.editor.providers') }}</caption>
 				<thead>
 					<tr class="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
-						<th v-for="col in columns" :key="col.key" class="px-3 py-2 font-medium" :class="col.right && 'text-right'">
+						<th v-for="col in columns" :key="col.key" scope="col" class="px-3 py-2 font-medium" :class="col.right && 'text-right'">
 							{{ store.getTranslation(`settings.models.editor.provider_col_${col.key}`) }}
 						</th>
 					</tr>
