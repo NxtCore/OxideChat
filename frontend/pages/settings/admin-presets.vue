@@ -1,3 +1,5 @@
 <script setup lang="ts">
-definePageMeta({redirect: '/settings/presets?tab=all'});
+definePageMeta({
+	titleKey: 'settings.tabs.presets',
+	titleFallback: 'Admin Presets',redirect: '/settings/presets?tab=all'});
 </script>

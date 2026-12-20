@@ -66,11 +66,13 @@
 						<p class="truncate text-sm text-muted-foreground" data-testid="gateway-model-summary">{{ summary(model) }}</p>
 					</NuxtLink>
 					<button
-						class="hidden items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent sm:inline-flex"
+						type="button"
+						class="hidden size-6 min-h-6 min-w-6 items-center justify-center rounded-md text-xs text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
+						:aria-label="t('copy_name')"
 						:title="t('copy_name')"
 						@click="store.copyToClipboard(model.name)"
 					>
-						<Copy class="h-3.5 w-3.5" />
+						<Copy class="h-3.5 w-3.5" aria-hidden="true" />
 					</button>
 					<ShadSwitch
 						v-if="canEdit"
@@ -113,6 +115,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'developer.nav.gateway_models', titleFallback: 'Gateway Models'});
+
 import {Copy, CopyPlus, Eye, MoreHorizontal, Network, Pencil, Plus, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useGatewayModelsStore} from '~/stores/gatewayModelsStore';

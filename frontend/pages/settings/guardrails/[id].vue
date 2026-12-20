@@ -3,5 +3,7 @@
 </template>
 
 <script setup lang="ts">
-definePageMeta({key: route => route.fullPath});
+definePageMeta({
+	titleKey: 'settings.tabs.guardrails',
+	titleFallback: 'Guardrail Rule',key: route => route.fullPath});
 </script>

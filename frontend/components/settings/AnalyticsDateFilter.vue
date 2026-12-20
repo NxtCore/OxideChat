@@ -2,22 +2,23 @@
 	<ShadPopover v-model:open="open">
 		<ShadPopoverTrigger as-child>
 			<button
-				class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-muted focus:outline-none"
+				type="button"
+				class="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-muted focus-ring-visible"
 			>
-				<CalendarIcon class="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+				<CalendarIcon class="h-3.5 w-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
 				<span class="font-medium">{{ activeLabel }}</span>
 				<span v-if="displayRange" class="text-muted-foreground">{{ displayRange }}</span>
-				<ChevronDown class="h-3.5 w-3.5 text-muted-foreground shrink-0 ml-1" />
+				<ChevronDown class="h-3.5 w-3.5 text-muted-foreground shrink-0 ml-1" aria-hidden="true" />
 			</button>
 		</ShadPopoverTrigger>
 		<ShadPopoverContent class="w-auto p-0" align="end" :side-offset="6">
 			<div class="flex">
-				<!-- Preset list -->
 				<div class="flex flex-col border-r border-border p-2 min-w-36">
 					<button
 						v-for="preset in presets"
 						:key="preset.i18n"
-						class="flex items-center rounded-md px-2.5 py-1.5 text-sm transition-colors text-left"
+						type="button"
+						class="flex items-center rounded-md px-2.5 py-1.5 text-sm transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						:class="activeI18nKey === preset.i18n
 							? 'bg-primary text-primary-foreground font-medium'
 							: 'text-muted-foreground hover:bg-muted hover:text-foreground'"
@@ -27,7 +28,8 @@
 					</button>
 					<div class="my-1.5 border-t border-border" />
 					<button
-						class="flex items-center rounded-md px-2.5 py-1.5 text-sm transition-colors text-left"
+						type="button"
+						class="flex items-center rounded-md px-2.5 py-1.5 text-sm transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						:class="activeI18nKey === 'custom'
 							? 'bg-muted text-foreground font-medium'
 							: 'text-muted-foreground hover:bg-muted hover:text-foreground'"

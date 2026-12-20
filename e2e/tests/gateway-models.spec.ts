@@ -1,7 +1,7 @@
 import type {Page} from '@playwright/test';
-import {test, expect} from './support/fixtures';
+import {test, expect, Api} from './support/fixtures';
 import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
-import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
+import {AUTH_FILES, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 import {createBrokenProvider} from './support/providers';
 
 async function addTarget(page: Page, t: (key: string) => string, displayName: string) {
@@ -24,10 +24,25 @@ test.describe('gateway models', () => {
 	const name = uniqueName('e2e-gateway');
 	const alias = `${name}-latest`;
 	let gatewayModelId = '';
+	let brokenProviderId = '';
 	let brokenModelId = '';
+	let failingProviderId = '';
+
+	test.afterAll(async ({browser, baseURL}) => {
+		const context = await browser.newContext({baseURL, storageState: AUTH_FILES.admin});
+		try {
+			const api = new Api(context.request);
+			if (gatewayModelId) await api.request.delete(`/api/v1/admin/gateway-models/${gatewayModelId}`);
+			if (failingProviderId) await api.request.delete(`/api/v1/admin/providers/${failingProviderId}`);
+			if (brokenProviderId) await api.request.delete(`/api/v1/admin/providers/${brokenProviderId}`);
+		} finally {
+			await context.close();
+		}
+	});
 
 	test('an admin creates a gateway model with an alias and reorders its targets by drag and drop', async ({page, t, api, seed}) => {
 		const broken = await createBrokenProvider(api, uniqueName('gm-fallback'));
+		brokenProviderId = broken.providerId;
 		brokenModelId = broken.model.id;
 		await page.goto('/developer/gateway-models');
 		await page.getByTestId('gateway-model-create').click();
@@ -100,6 +115,7 @@ test.describe('gateway models', () => {
 			base_url: MOCK_LLM_URL,
 			api_key: MOCK_LLM_KEY,
 		});
+		failingProviderId = provider.id;
 		await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
 		const models: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
 		const failing = models.find(model => model.model_id.endsWith('mock-error'))!;

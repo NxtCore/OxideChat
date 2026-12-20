@@ -9,6 +9,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'developer.endpoints.title', titleFallback: 'Endpoints'});
+
 import {useMainStore} from '@/stores';
 
 const store = useMainStore();

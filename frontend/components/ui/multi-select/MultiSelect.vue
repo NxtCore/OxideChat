@@ -8,11 +8,12 @@
 					</span>
 				</ShadSelectValue>
 			</ShadSelectTrigger>
-			<ShadSelectContent class="max-h-60">
+			<ShadSelectContent class="max-h-60" sticky-header-offset>
 				<div class="p-2 sticky -top-2 z-10 bg-popover border-b">
 					<ShadInput
 						v-model="search_query"
 						placeholder="Search..."
+						aria-label="Search options"
 						@click.stop
 						@input="search_query = $event.target.value"
 						class="bg-background border-border" 

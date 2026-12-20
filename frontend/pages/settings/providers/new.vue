@@ -124,6 +124,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.providers', titleFallback: 'New Provider'});
+
 import {ArrowLeft, Check, ChevronRight, CircleCheck, CircleX, Loader2, PlugZap, Search, Server} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {ProviderResponse} from '~/types/generated/ProviderResponse';

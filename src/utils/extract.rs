@@ -229,6 +229,8 @@ async fn run_child_bytes(args: &[&str], bytes: &[u8], limit: usize) -> Result<Ve
 		.arg(SUBCOMMAND)
 		.args(args)
 		.env_clear()
+		// Prevent mimalloc from pre-reserving a 1 GiB virtual arena before RLIMIT_AS is applied on Linux.
+		.env("MIMALLOC_DISALLOW_ARENA_ALLOC", "1")
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null())
@@ -256,6 +258,7 @@ async fn run_child_bytes(args: &[&str], bytes: &[u8], limit: usize) -> Result<Ve
 		}
 		let status = child.wait().await.map_err(|_| FileError::ExtractFailed)?;
 		if !status.success() {
+			tracing::warn!(?status, "text extraction process failed");
 			return Err(FileError::ExtractFailed);
 		}
 		Ok(output)

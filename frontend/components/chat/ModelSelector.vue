@@ -2,16 +2,17 @@
 	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="emptyText" @select="selectModel">
 		<template #trigger>
 			<button
+				type="button"
 				data-testid="model-selector"
 				:title="fullName"
 				:aria-label="fullName"
-				:class="cn('flex min-w-0 items-center gap-2 px-2 py-1 rounded-md hover:bg-accent transition-colors', props.class)"
+				:class="cn('flex min-w-0 items-center gap-2 px-2 py-1 rounded-md hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', props.class)"
 			>
-				<Swords v-if="!selected?.icon && isArena(selected?.preset)" class="h-4 w-4 shrink-0 text-primary" data-testid="model-selector-arena" />
-				<Wand2 v-else-if="!selected?.icon && selected?.preset" class="h-4 w-4 shrink-0 text-primary" />
+				<Swords v-if="!selected?.icon && isArena(selected?.preset)" class="h-4 w-4 shrink-0 text-primary" data-testid="model-selector-arena" aria-hidden="true" />
+				<Wand2 v-else-if="!selected?.icon && selected?.preset" class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
 				<ModelIcon v-else :icon="selected?.icon" :provider="selected?.provider.name" :model-id="selected?.model_id" size="h-4 w-4" :fallback="false" />
 				<span class="min-w-0 truncate text-xs font-medium" data-testid="model-selector-label">{{ shortName }}</span>
-				<ChevronDown class="h-3 w-3 shrink-0 text-muted-foreground" />
+				<ChevronDown class="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
 			</button>
 		</template>
 
@@ -25,16 +26,21 @@
 									:key="preset.id"
 									:data-testid="isArena(preset) ? 'picker-arena' : 'picker-preset'"
 									:data-preset-key="preset.key"
-									class="px-3 py-2 transition-colors border-b border-border/50"
-									:class="isPresetBlocked(preset) ? 'opacity-50 cursor-not-allowed' : 'hover:bg-accent/50 cursor-pointer'"
-									@click="selectPreset(preset)"
+									class="flex items-start gap-2 px-3 py-2 transition-colors border-b border-border/50"
+									:class="isPresetBlocked(preset) ? 'opacity-50 cursor-not-allowed' : 'hover:bg-accent/50'"
 									@pointerenter="setActiveRow(preset.key)"
 									@focusin="setActiveRow(preset.key)"
 								>
-									<div class="flex items-start gap-3">
+									<button
+										type="button"
+										class="flex min-w-0 flex-1 items-start gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+										:class="isPresetBlocked(preset) ? 'cursor-not-allowed' : 'cursor-pointer'"
+										:aria-disabled="isPresetBlocked(preset) || undefined"
+										@click="selectPreset(preset)"
+									>
 										<img v-if="preset.icon" :src="preset.icon" class="h-5 w-5 mt-0.5 rounded-md bg-muted object-cover" alt="" />
-										<Swords v-else-if="isArena(preset)" class="h-5 w-5 mt-0.5 text-primary" />
-										<Wand2 v-else class="h-5 w-5 mt-0.5 text-primary" />
+										<Swords v-else-if="isArena(preset)" class="h-5 w-5 mt-0.5 text-primary" aria-hidden="true" />
+										<Wand2 v-else class="h-5 w-5 mt-0.5 text-primary" aria-hidden="true" />
 										<div class="flex-1 min-w-0">
 											<div class="flex items-center gap-2 flex-wrap">
 												<span class="font-medium text-sm">{{ preset.name }}</span>
@@ -42,7 +48,7 @@
 													{{ presetScopeLabel(preset, store.getTranslation) }}
 												</span>
 												<span v-if="hasLevels(preset) && !isArena(preset)" class="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" data-testid="picker-preset-levels-badge">
-													<Gauge class="h-3 w-3" />
+													<Gauge class="h-3 w-3" aria-hidden="true" />
 													{{ store.getTranslation('presets.picker.levels', {count: String(preset.levels.length)}) }}
 												</span>
 											</div>
@@ -53,28 +59,52 @@
 												{{ presetProblem(preset) }}
 											</p>
 										</div>
-										<div class="flex items-center gap-1 ml-2">
-											<RowTooltip v-if="preset.system_prompt" :active="activeRow === preset.key" :text="store.getTranslation('presets.menu.view_instructions')">
-												<button class="p-1 rounded hover:bg-accent text-muted-foreground" data-testid="picker-preset-instructions" @click.stop="showInstructions(preset)">
-													<ScrollText class="h-4 w-4" />
-												</button>
-											</RowTooltip>
-											<RowTooltip v-if="preset.can_edit" :active="activeRow === preset.key" :text="store.getTranslation('presets.menu.edit')">
-												<button class="p-1 rounded hover:bg-accent text-muted-foreground" data-testid="picker-preset-edit" @click.stop="editPreset(preset)">
-													<Pencil class="h-4 w-4" />
-												</button>
-											</RowTooltip>
-											<RowTooltip :active="activeRow === preset.key" :text="store.getTranslation('chat.model_selector.toggle_default')">
-												<button class="p-1 rounded hover:bg-accent text-muted-foreground" @click.stop="toggleDefaultKey(preset.key)">
-													<Bookmark class="h-4 w-4" :class="isDefaultKey(preset.key) ? 'fill-primary stroke-primary' : ''" />
-												</button>
-											</RowTooltip>
-											<RowTooltip :active="activeRow === preset.key" :text="store.getTranslation('chat.model_selector.toggle_favorite')">
-												<button class="p-1 rounded hover:bg-accent text-muted-foreground" @click.stop="togglePresetFavorite(preset.key)">
-													<Star class="h-4 w-4" :class="isFavoriteKey(preset.key) ? 'fill-primary stroke-primary' : ''" />
-												</button>
-											</RowTooltip>
-										</div>
+									</button>
+									<div class="flex shrink-0 items-center gap-1 ml-1">
+										<RowTooltip v-if="preset.system_prompt" :active="activeRow === preset.key" :text="store.getTranslation('presets.menu.view_instructions')">
+											<button
+												type="button"
+												:aria-label="store.getTranslation('presets.menu.view_instructions')"
+												class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												data-testid="picker-preset-instructions"
+												@click="showInstructions(preset)"
+											>
+												<ScrollText class="h-4 w-4" aria-hidden="true" />
+											</button>
+										</RowTooltip>
+										<RowTooltip v-if="preset.can_edit" :active="activeRow === preset.key" :text="store.getTranslation('presets.menu.edit')">
+											<button
+												type="button"
+												:aria-label="store.getTranslation('presets.menu.edit')"
+												class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												data-testid="picker-preset-edit"
+												@click="editPreset(preset)"
+											>
+												<Pencil class="h-4 w-4" aria-hidden="true" />
+											</button>
+										</RowTooltip>
+										<RowTooltip :active="activeRow === preset.key" :text="store.getTranslation('chat.model_selector.toggle_default')">
+											<button
+												type="button"
+												:aria-label="store.getTranslation('chat.model_selector.toggle_default')"
+												:aria-pressed="isDefaultKey(preset.key)"
+												class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												@click="toggleDefaultKey(preset.key)"
+											>
+												<Bookmark class="h-4 w-4" :class="isDefaultKey(preset.key) ? 'fill-primary stroke-primary' : ''" aria-hidden="true" />
+											</button>
+										</RowTooltip>
+										<RowTooltip :active="activeRow === preset.key" :text="store.getTranslation('chat.model_selector.toggle_favorite')">
+											<button
+												type="button"
+												:aria-label="store.getTranslation('chat.model_selector.toggle_favorite')"
+												:aria-pressed="isFavoriteKey(preset.key)"
+												class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												@click="togglePresetFavorite(preset.key)"
+											>
+												<Star class="h-4 w-4" :class="isFavoriteKey(preset.key) ? 'fill-primary stroke-primary' : ''" aria-hidden="true" />
+											</button>
+										</RowTooltip>
 									</div>
 								</div>
 								<p v-if="showSectionHeaders && picker.models.length > 0 && sectionIndex === presetSections.length - 1" class="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">
@@ -85,63 +115,96 @@
 
 		<template #model-actions="{model, active}">
 										<ChonkCat v-if="active && easterEggs.enabled.value && chonkOf(model)" :kind="chonkOf(model)!" :display="chonkOf(model) === 'nano'" class="chonk-peek h-5" />
-										<div v-if="model.capabilities.length > 0" class="p-1 gap-1 rounded-4xl bg-muted">
+										<div v-if="model.capabilities.length > 0" class="flex items-center p-0.5 gap-0.5 rounded-4xl bg-muted">
 											<RowTooltip v-if="model.capabilities.includes('TOOLS')" :active="active" :text="store.getTranslation('chat.model_selector.tool_calling')">
-												<button class="rounded p-1">
-													<Wrench class="h-4 w-4" />
+												<button
+													type="button"
+													:aria-label="store.getTranslation('chat.model_selector.tool_calling')"
+													class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												>
+													<Wrench class="h-4 w-4" aria-hidden="true" />
 												</button>
 											</RowTooltip>
 											<RowTooltip v-if="modelStore.hasReasoningCapability(model)" :active="active" :text="store.getTranslation('chat.model_selector.reasoning_capable')">
-												<button class="p-1 text-muted-foreground">
-													<Sparkles class="h-4 w-4" />
+												<button
+													type="button"
+													:aria-label="store.getTranslation('chat.model_selector.reasoning_capable')"
+													class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												>
+													<Sparkles class="h-4 w-4" aria-hidden="true" />
 												</button>
 											</RowTooltip>
 											<RowTooltip v-if="modelStore.hasVisionCapability(model)" :active="active" :text="store.getTranslation('chat.model_selector.vision_capable')">
-												<button class="p-1 text-muted-foreground">
-													<Eye class="h-4 w-4" />
+												<button
+													type="button"
+													:aria-label="store.getTranslation('chat.model_selector.vision_capable')"
+													class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												>
+													<Eye class="h-4 w-4" aria-hidden="true" />
 												</button>
 											</RowTooltip>
 										</div>
 										<RowTooltip :active="active" :text="store.getTranslation('chat.model_selector.toggle_default')">
-											<button class="p-1 rounded hover:bg-accent text-muted-foreground" @click.stop="toggleDefault(model)">
-												<Bookmark v-if="isDefaultModel(model)" class="h-4 w-4 fill-primary stroke-primary" />
-												<Bookmark v-else class="h-4 w-4" />
+											<button
+												type="button"
+												:aria-label="store.getTranslation('chat.model_selector.toggle_default')"
+												:aria-pressed="isDefaultModel(model)"
+												class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												@click="toggleDefault(model)"
+											>
+												<Bookmark v-if="isDefaultModel(model)" class="h-4 w-4 fill-primary stroke-primary" aria-hidden="true" />
+												<Bookmark v-else class="h-4 w-4" aria-hidden="true" />
 											</button>
 										</RowTooltip>
 										<RowTooltip :active="active" :text="store.getTranslation('chat.model_selector.toggle_favorite')">
-											<button class="p-1 rounded hover:bg-accent text-muted-foreground" @click.stop="toggleFavorite(model)">
-												<Star v-if="modelStore.isFavoriteModel(model)" class="h-4 w-4 fill-primary stroke-primary" />
-												<Star v-else class="h-4 w-4" />
+											<button
+												type="button"
+												:aria-label="store.getTranslation('chat.model_selector.toggle_favorite')"
+												:aria-pressed="modelStore.isFavoriteModel(model)"
+												class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												@click="toggleFavorite(model)"
+											>
+												<Star v-if="modelStore.isFavoriteModel(model)" class="h-4 w-4 fill-primary stroke-primary" aria-hidden="true" />
+												<Star v-else class="h-4 w-4" aria-hidden="true" />
 											</button>
 										</RowTooltip>
 		</template>
 
 		<template #tabs="{tabClass}">
 						<button
-							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
+							type="button"
+							aria-label="Favorites"
+							:aria-pressed="picker.selectedFilter === 'favorites'"
+							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							:class="tabClass('favorites')"
 							@click="picker.selectFilter('favorites')"
 						>
-							<Star class="h-5 w-5" :class="picker.selectedFilter === 'favorites' ? 'fill-primary' : ''" />
+							<Star class="h-5 w-5" :class="picker.selectedFilter === 'favorites' ? 'fill-primary' : ''" aria-hidden="true" />
 						</button>
 						<button
+							type="button"
 							data-testid="picker-presets-tab"
-							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
+							:aria-label="store.getTranslation('presets.picker.tab')"
+							:aria-pressed="picker.selectedFilter === 'presets'"
+							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							:class="tabClass('presets')"
 							:title="store.getTranslation('presets.picker.tab')"
 							@click="picker.selectFilter('presets')"
 						>
-							<Wand2 class="h-5 w-5" />
+							<Wand2 class="h-5 w-5" aria-hidden="true" />
 						</button>
 						<button
 							v-if="arenaCount > 0"
+							type="button"
 							data-testid="picker-arenas-tab"
-							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors"
+							:aria-label="store.getTranslation('presets.arena.picker_section')"
+							:aria-pressed="picker.selectedFilter === 'arenas'"
+							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							:class="tabClass('arenas')"
 							:title="store.getTranslation('presets.arena.picker_section')"
 							@click="picker.selectFilter('arenas')"
 						>
-							<Swords class="h-5 w-5" />
+							<Swords class="h-5 w-5" aria-hidden="true" />
 						</button>
 		</template>
 
