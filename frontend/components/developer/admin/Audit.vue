@@ -32,14 +32,15 @@
 		</p>
 		<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
 			<table class="w-full min-w-[900px] text-sm">
+				<caption class="sr-only">{{ store.getTranslation('developer.admin.audit.action') }}</caption>
 				<thead>
 					<tr class="border-b border-border text-left text-xs uppercase tracking-wider text-muted-foreground">
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.time') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.actor') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.action') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.target') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.reason') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.changes') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.time') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.actor') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.action') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.target') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.reason') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.audit.changes') }}</th>
 					</tr>
 				</thead>
 				<tbody>

@@ -13,8 +13,8 @@
 						</ShadTabs>
 
 						<ShadDialogClose as-child>
-							<ShadButton variant="ghost" size="icon" class="h-8 w-8">
-								<X class="size-4" />
+							<ShadButton variant="ghost" size="icon" class="h-8 w-8" :aria-label="store.getTranslation('chat.code_preview.close')">
+								<X class="size-4" aria-hidden="true" />
 							</ShadButton>
 						</ShadDialogClose>
 					</div>
@@ -23,7 +23,13 @@
 
 			<div class="flex-1 min-h-0 overflow-hidden">
 				<div v-show="activeTab === 'preview'" class="h-full bg-white">
-					<iframe ref="previewFrame" class="w-full h-full border-0" :srcdoc="previewHtml" sandbox="allow-scripts" />
+					<iframe
+						ref="previewFrame"
+						class="w-full h-full border-0"
+						:title="`${store.getTranslation('chat.code_preview.title')} ${language.toUpperCase()}`"
+						:srcdoc="previewHtml"
+						sandbox="allow-scripts"
+					/>
 				</div>
 
 				<div v-show="activeTab === 'code'" class="h-full overflow-auto p-4 bg-muted/30">

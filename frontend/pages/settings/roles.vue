@@ -90,6 +90,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.roles', titleFallback: 'Roles'});
+
 import {Eye, Loader2, Lock, Pencil, Plus, ShieldCheck, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ADMIN_ROLES_EDIT} from '~/types/generated/permissions';

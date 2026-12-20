@@ -2,8 +2,9 @@
 	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="picker.models.length === 0 ? store.getTranslation('chat.model_selector.no_models') : null" :is-selected="isSelected" @select="selectModel">
 		<template #trigger>
 			<button
+				type="button"
 				:disabled="disabled"
-				class="flex w-full items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+				class="flex w-full items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
 			>
 				<ModelIcon
 					:icon="selectedModel?.icon"
@@ -13,15 +14,19 @@
 					class="text-muted-foreground"
 				/>
 				<span class="flex-1 truncate text-left" :class="selectedModel || selectedLabel ? '' : 'text-muted-foreground'">{{ selectedModel?.display_name ?? selectedLabel ?? effectivePlaceholder }}</span>
-				<ChevronDown class="h-4 w-4 shrink-0 text-muted-foreground" />
+				<ChevronDown class="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
 			</button>
 		</template>
 
 		<template #top>
-			<div class="flex cursor-pointer items-center gap-3 border-b border-border/50 px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent/50" @click="selectModel(null)">
-				<X class="h-4 w-4 shrink-0" />
+			<button
+				type="button"
+				class="flex w-full cursor-pointer items-center gap-3 border-b border-border/50 px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+				@click="selectModel(null)"
+			>
+				<X class="h-4 w-4 shrink-0" aria-hidden="true" />
 				<span>{{ effectivePlaceholder }}</span>
-			</div>
+			</button>
 		</template>
 
 		<template v-if="matchingPresets.length > 0" #before-models>

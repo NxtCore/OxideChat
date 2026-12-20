@@ -47,22 +47,22 @@
 				<div class="space-y-1.5">
 					<ShadLabel for="gateway-model-alias">{{ t('aliases') }}</ShadLabel>
 					<div
-						class="flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border border-input bg-background px-2 py-1.5 focus-within:ring-1 focus-within:ring-ring"
+						class="flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border border-input bg-background px-2 py-1.5 focus-within:ring-2 focus-within:ring-ring"
 					>
 						<span
 							v-for="(alias, index) in form.aliases"
 							:key="alias"
-							class="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
+							class="inline-flex items-center gap-1 rounded bg-muted py-0.5 pl-1.5 pr-0.5 font-mono text-xs"
 							data-testid="gateway-model-alias-chip"
 						>
 							{{ alias }}
 							<button
 								type="button"
-								class="text-muted-foreground hover:text-foreground"
+								class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 								:aria-label="t('alias_remove', {alias})"
 								@click="form.aliases.splice(index, 1)"
 							>
-								<X class="h-3 w-3" />
+								<X class="h-3 w-3" aria-hidden="true" />
 							</button>
 						</span>
 						<input
@@ -245,7 +245,9 @@ import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayMode
 import type {ModelListAdmin} from '~/types/generated/ModelListAdmin';
 import type {SaveGatewayModelRequest} from '~/types/generated/SaveGatewayModelRequest';
 
-definePageMeta({key: route => route.fullPath});
+definePageMeta({
+	titleKey: 'developer.nav.gateway_models',
+	titleFallback: 'Gateway Model',key: route => route.fullPath});
 
 interface TargetRow {
 	uid: string;

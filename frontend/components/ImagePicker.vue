@@ -45,8 +45,8 @@
 					{{ store.getTranslation('common.remove') }}
 				</ShadButton>
 			</div>
-			<p v-if="broken && src" class="flex items-center gap-1 text-xs text-destructive">
-				<AlertTriangle class="h-3 w-3 shrink-0" />
+			<p v-if="broken && src" role="alert" class="flex items-center gap-1 text-xs text-destructive">
+				<AlertTriangle class="h-3 w-3 shrink-0" aria-hidden="true" />
 				{{ t('broken') }}
 			</p>
 			<p v-else class="truncate text-xs text-muted-foreground">{{ t('drop_hint') }}</p>
@@ -98,10 +98,10 @@
 					</div>
 					<form class="space-y-1.5" @submit.prevent="applyLink">
 						<div class="flex gap-2">
-							<ShadInput v-model="link" inputmode="url" placeholder="https://example.com/icon.png" maxlength="500" class="flex-1" :data-testid="`${testId}-link`" />
+							<ShadInput v-model="link" inputmode="url" :aria-label="t('or_link')" placeholder="https://example.com/icon.png" maxlength="500" class="flex-1" :data-testid="`${testId}-link`" />
 							<ShadButton type="submit" variant="outline" :disabled="!link.trim()" :data-testid="`${testId}-link-apply`">{{ t('use_link') }}</ShadButton>
 						</div>
-						<p v-if="linkError" class="text-xs text-destructive">{{ t(linkError) }}</p>
+						<p v-if="linkError" role="alert" class="text-xs text-destructive">{{ t(linkError) }}</p>
 					</form>
 				</template>
 

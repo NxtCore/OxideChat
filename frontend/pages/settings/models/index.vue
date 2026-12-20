@@ -1,7 +1,7 @@
 <template>
 	<SettingsPage :title="store.getTranslation('settings.tabs.models')" :description="store.getTranslation('settings.models.description')">
 		<div class="flex flex-row gap-2 mb-4">
-			<ShadInput v-model="search" type="text" :placeholder="store.getTranslation('settings.models.search')" class="flex-1" />
+			<ShadInput v-model="search" type="text" :aria-label="store.getTranslation('settings.models.search')" :placeholder="store.getTranslation('settings.models.search')" class="flex-1" />
 			<ShadSelect v-model="typeFilter">
 				<ShadSelectTrigger class="w-44" data-testid="model-type-filter" :aria-label="store.getTranslation('developer.models.type')"><ShadSelectValue /></ShadSelectTrigger>
 				<ShadSelectContent>
@@ -37,19 +37,20 @@
 			>
 				<div class="flex items-center gap-4">
 					<div class="flex h-10 w-10 items-center justify-center rounded-md bg-muted overflow-hidden">
-						<img v-if="model.icon" :src="model.icon" class="h-6 w-6 object-cover rounded" />
+						<img v-if="model.icon" :src="model.icon" alt="" class="h-6 w-6 object-cover rounded" />
 						<div
 							v-else-if="iconStore.getProviderIcon(model.provider.name, model.model_id)?.type === 'svg'"
 							v-html="sanitizeSvg(iconStore.getProviderIcon(model.provider.name, model.model_id)?.icon ?? '')"
+							aria-hidden="true"
 							class="h-5 w-5 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full text-muted-foreground"
 						/>
 						<img
 							v-else-if="iconStore.getProviderIcon(model.provider.name, model.model_id)?.type === 'png'"
 							:src="iconStore.getProviderIcon(model.provider.name, model.model_id)!.icon"
-							alt="Provider icon"
+							alt=""
 							class="h-5 w-5"
 						/>
-						<Bot v-else class="h-6 w-6 text-muted-foreground" />
+						<Bot v-else class="h-6 w-6 text-muted-foreground" aria-hidden="true" />
 					</div>
 					<div class="flex-1 min-w-0">
 						<div class="flex items-center gap-2">
@@ -76,6 +77,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.models', titleFallback: 'Models'});
+
 import {Bot, ChevronRight} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';

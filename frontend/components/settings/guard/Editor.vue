@@ -63,7 +63,7 @@
 							<X class="h-4 w-4" />
 						</ShadButton>
 					</div>
-					<div class="min-h-0 overflow-y-auto overflow-x-hidden">
+					<div class="min-h-0 overflow-y-auto overflow-x-hidden" :class="settingsForm.isDirty && 'scroll-pad-save-bar'">
 					<fieldset :disabled="!canEdit" class="min-w-0 space-y-5 p-4">
 						<template v-if="selected === 'source'">
 							<div class="space-y-1.5">
@@ -99,11 +99,11 @@
 								<span class="font-medium text-foreground">{{ t('enabled') }}</span>
 								<ShadSwitch v-model:model-value="form.enabled" data-testid="guard-rule-enabled-switch" />
 							</label>
-							<div class="space-y-1.5">
+							<ShadFormField>
 								<ShadLabel>{{ t('priority') }}</ShadLabel>
 								<ShadInput v-model.number="form.priority" type="number" class="w-32" data-testid="guard-priority" />
-								<p class="text-xs text-muted-foreground">{{ t('priority_hint') }}</p>
-							</div>
+								<ShadFormFieldDescription>{{ t('priority_hint') }}</ShadFormFieldDescription>
+							</ShadFormField>
 						</template>
 
 						<template v-else-if="selected === 'check'">
@@ -122,15 +122,15 @@
 								</div>
 							</div>
 							<template v-if="appliedTemplate || !isNew">
-								<div class="space-y-1.5">
+								<ShadFormField>
 									<div class="flex items-center justify-between gap-2">
 										<ShadLabel>{{ t('policy') }}</ShadLabel>
 										<ShadButton v-if="!showPolicy" type="button" variant="ghost" size="sm" data-testid="guard-policy-edit" @click="showPolicy = true">{{ t('policy_edit') }}</ShadButton>
 									</div>
 									<ShadTextarea v-if="showPolicy" v-model="check.policy.description" rows="3" :placeholder="t('policy_placeholder')" data-testid="guard-policy" />
 									<p v-else class="rounded-lg bg-muted/50 px-3 py-2 text-sm text-muted-foreground">{{ check.policy.description }}</p>
-									<p v-if="showPolicy" class="text-xs text-muted-foreground">{{ t('policy_hint') }}</p>
-								</div>
+									<ShadFormFieldDescription v-if="showPolicy">{{ t('policy_hint') }}</ShadFormFieldDescription>
+								</ShadFormField>
 								<div class="space-y-1.5">
 									<ShadLabel>{{ t('positive_examples') }}</ShadLabel>
 									<SettingsGuardExampleList v-model="check.policy.positive_examples" tone="match" :placeholder="t('example_placeholder')" :empty="t('examples_empty')" test-id="guard-positive-examples" />
@@ -154,11 +154,11 @@
 										/>
 									</div>
 								</div>
-								<div class="space-y-1.5">
+								<ShadFormField>
 									<ShadLabel>{{ t('context_messages') }}</ShadLabel>
 									<ShadInput v-model.number="check.context_messages" type="number" min="0" max="10" class="w-32" data-testid="guard-context-messages" />
-									<p class="text-xs text-muted-foreground">{{ t('context_messages_hint') }}</p>
-								</div>
+									<ShadFormFieldDescription>{{ t('context_messages_hint') }}</ShadFormFieldDescription>
+								</ShadFormField>
 								<div class="space-y-1.5">
 									<ShadLabel>{{ t('check_model') }}</ShadLabel>
 									<div data-testid="guard-check-model">
@@ -208,11 +208,11 @@
 								<p class="text-xs text-muted-foreground">{{ t('route_model_hint') }}</p>
 							</div>
 							<template v-if="actionType === 'block'">
-								<div class="space-y-1.5">
+								<ShadFormField>
 									<ShadLabel>{{ t('block_message') }}</ShadLabel>
 									<ShadInput v-model="blockMessage" :placeholder="store.getTranslation('guard.blocked')" data-testid="guard-block-message" />
-									<p class="text-xs text-muted-foreground">{{ t('block_message_hint') }}</p>
-								</div>
+									<ShadFormFieldDescription>{{ t('block_message_hint') }}</ShadFormFieldDescription>
+								</ShadFormField>
 								<label class="flex items-center justify-between gap-3 text-sm">
 									<span>
 										<span class="font-medium text-foreground">{{ t('show_reason') }}</span>
@@ -259,11 +259,11 @@
 									@click="setGuardNode(form, 'error', 'route', matchNode.model_id)"
 								/>
 							</div>
-							<div class="space-y-1.5">
+							<ShadFormField>
 								<ShadLabel>{{ t('timeout') }}</ShadLabel>
 								<ShadInput v-model.number="check.timeout_ms" type="number" min="100" max="30000" step="100" class="w-32" data-testid="guard-timeout" />
-								<p class="text-xs text-muted-foreground">{{ t('timeout_hint') }}</p>
-							</div>
+								<ShadFormFieldDescription>{{ t('timeout_hint') }}</ShadFormFieldDescription>
+							</ShadFormField>
 						</template>
 					</fieldset>
 					</div>
@@ -285,7 +285,7 @@
 				</aside>
 			</div>
 
-			<div v-if="currentTab === 'events'" class="min-h-0 flex-1 overflow-y-auto p-4">
+			<div v-if="currentTab === 'events'" class="min-h-0 flex-1 overflow-y-auto p-4" :class="settingsForm.isDirty && 'scroll-pad-save-bar'">
 				<SettingsGuardEventsTable :rule-id="ruleId" />
 			</div>
 		</template>

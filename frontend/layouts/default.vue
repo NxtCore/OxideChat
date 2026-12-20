@@ -1,10 +1,13 @@
 <template>
+	<SkipLink />
 	<!-- Boot screen: server loading, auth resolving, or chat data not yet ready -->
-	<BootScreen v-if="store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)" />
+	<main v-if="store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)" id="main-content" tabindex="-1">
+		<BootScreen />
+	</main>
 	<!-- Auth pages: server up, session confirmed as unauthenticated -->
-	<div v-else-if="!store.auth.isAuthenticated">
+	<main v-else-if="!store.auth.isAuthenticated" id="main-content" tabindex="-1">
 		<slot />
-	</div>
+	</main>
 	<!-- Full app: everything ready -->
 	<ShadSidebarProvider v-else class="flex h-screen overflow-hidden w-full">
 		<AppSidebar />
@@ -36,8 +39,6 @@ import 'vue-sonner/style.css';
 const store = useMainStore();
 
 useHead({
-	title: () => store.appName,
-	link: () => [{rel: 'icon', href: store.appIcon}],
 	bodyAttrs: {
 		class: 'dark',
 	},

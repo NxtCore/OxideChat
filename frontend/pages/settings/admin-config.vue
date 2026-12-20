@@ -206,6 +206,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.admin_config', titleFallback: 'Configuration'});
+
 import {ADMIN_CONFIG_EDIT} from '~/types/generated/permissions';
 import {computed, onMounted, reactive, ref} from 'vue';
 import {useMainStore} from '@/stores';

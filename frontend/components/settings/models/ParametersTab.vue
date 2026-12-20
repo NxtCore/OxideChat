@@ -89,10 +89,15 @@
 					@toggle="toggle(form.sampling, 'stop', [])"
 				>
 					<div v-if="form.sampling.stop?.length > 0" class="flex flex-wrap gap-1">
-						<div v-for="(seq, idx) in form.sampling.stop" :key="idx" class="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs font-mono">
+						<div v-for="(seq, idx) in form.sampling.stop" :key="idx" class="flex items-center gap-1 rounded-md bg-muted py-0.5 pl-2 pr-0.5 text-xs font-mono">
 							<span>{{ seq }}</span>
-							<button class="text-muted-foreground hover:text-foreground transition-colors" @click="form.sampling.stop.splice(idx, 1)">
-								<X class="h-3 w-3" />
+							<button
+								type="button"
+								:aria-label="`${store.getTranslation('common.delete')} ${seq}`"
+								class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+								@click="form.sampling.stop.splice(idx, 1)"
+							>
+								<X class="h-3 w-3" aria-hidden="true" />
 							</button>
 						</div>
 					</div>
@@ -100,11 +105,19 @@
 						<ShadInput
 							v-model="newStopSequence"
 							class="h-8 text-xs font-mono flex-1"
+							:aria-label="t('stop_sequences')"
 							:placeholder="t('stop_sequences_placeholder')"
 							@keydown.enter.prevent="addStopSequence"
 						/>
-						<ShadButton variant="outline" size="icon" class="h-8 w-8 flex-shrink-0" :disabled="!newStopSequence.trim()" @click="addStopSequence">
-							<Plus class="h-3.5 w-3.5" />
+						<ShadButton
+							variant="outline"
+							size="icon"
+							class="h-8 w-8 flex-shrink-0"
+							:aria-label="store.getTranslation('common.add')"
+							:disabled="!newStopSequence.trim()"
+							@click="addStopSequence"
+						>
+							<Plus class="h-3.5 w-3.5" aria-hidden="true" />
 						</ShadButton>
 					</div>
 				</ParamCard>
