@@ -4,9 +4,11 @@
 
 use crate::config::Config;
 use crate::logging::{AuditLog, LogEvent};
-use crate::types::consts::ADMIN_CONFIG_EDIT;
+use crate::types::consts::{ADMIN_CONFIG_EDIT, ADMIN_CONFIG_VIEW};
 use crate::utils::response::ErrorCode;
-use crate::types::{AppError, AuthUser, GlobalConfigResponse, JobState, MAX_INSTANCE_NAME_CHARS, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok};
+use crate::types::{
+	AppError, AuthUser, GlobalConfigResponse, InteractiveUiSettings, JobState, MAX_INSTANCE_NAME_CHARS, ReplaceAssignmentsRequest, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok,
+};
 use axum::{Json, extract::State, response::Response};
 use std::sync::Arc;
 
@@ -59,4 +61,31 @@ pub async fn update_global_config(State(state): State<Arc<JobState>>, auth: Auth
 		provider_routing: config.provider_routing(),
 		default_model_id: config.default_model_id(),
 	})
+}
+
+/// GET /api/v1/admin/config/interactive-ui/assignments
+///
+/// Lists the providers and models enabled for native interactive UI answers.
+pub async fn get_interactive_ui_assignments(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
+	auth.require_any(&state.db, &[ADMIN_CONFIG_VIEW, ADMIN_CONFIG_EDIT]).await?;
+	let settings = Config::get().interactive_ui();
+	json_ok(Config::interactive_ui_assignments(&state.db, &settings).await?)
+}
+
+/// PUT /api/v1/admin/config/interactive-ui/assignments
+///
+/// Replaces the providers and models enabled for native interactive UI answers.
+pub async fn replace_interactive_ui_assignments(
+	State(state): State<Arc<JobState>>,
+	auth: AuthUser,
+	Json(req): Json<ReplaceAssignmentsRequest>,
+) -> Result<Response, AppError> {
+	auth.require(&state.db, ADMIN_CONFIG_EDIT).await?;
+	if !req.is_valid_for(&InteractiveUiSettings::ASSIGNMENT_KINDS) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
+	let settings = Config::replace_interactive_ui_assignments(&state.db, &auth.id, &req)
+		.await
+		.map_err(|error| error.map_or_else(|| ErrorCode::ValidationFailed.into(), AppError::from))?;
+	json_ok(Config::interactive_ui_assignments(&state.db, &settings).await?)
 }

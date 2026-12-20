@@ -8,7 +8,8 @@
 		"dev:local": "nuxt dev --dotenv .env.localdev",
 		"generate": "nuxt generate",
 		"preview": "nuxt preview",
-		"postinstall": "nuxt prepare"
+		"postinstall": "nuxt prepare",
+		"interactive-ui:prompt": "bun scripts/interactive-ui-prompt.ts"
 	},
 	"dependencies": {
 		"@fontsource-variable/outfit": "^5.3.1",

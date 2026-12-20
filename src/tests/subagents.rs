@@ -28,6 +28,7 @@ mod unit {
 			fork_index: 1,
 			arena_round_id: None,
 			guard_blocked: false,
+			ui_state: sqlx::types::Json(serde_json::json!({})),
 		};
 		message.into()
 	}

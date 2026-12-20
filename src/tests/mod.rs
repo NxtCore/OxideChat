@@ -19,6 +19,7 @@ pub mod gateway_models;
 pub mod guard;
 pub mod i18n;
 pub mod images;
+pub mod interactive_ui;
 pub mod logging;
 pub mod login_limit;
 pub mod mcp;

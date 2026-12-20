@@ -35,6 +35,8 @@ pub struct BaseResponse {
 	pub storage: StorageSettings,
 	/// How attached files reach the model.
 	pub attachments: AttachmentSettings,
+	/// Where native interactive UI answers are enabled in web chat.
+	pub interactive_ui: InteractiveUiSettings,
 	/// Whether knowledge bases are switched on.
 	pub rag: RagStatus,
 }
@@ -82,6 +84,32 @@ impl StorageSettings {
 pub struct AttachmentSettings {
 	/// Keep uploaded PDFs and send the original file to models that read PDFs, instead of only its extracted text.
 	pub native_pdf: bool,
+}
+
+/// Where native interactive UI answers are enabled in web chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct InteractiveUiSettings {
+	/// Enabled for every chat model.
+	#[serde(default)]
+	pub all_models: bool,
+	/// Enabled for every chat model of these providers.
+	#[serde(default)]
+	pub provider_ids: Vec<Uuid>,
+	/// Enabled for these individual chat models.
+	#[serde(default)]
+	pub model_ids: Vec<Uuid>,
+}
+
+impl InteractiveUiSettings {
+	/// Assignment kinds supported by the central interactive UI scope picker.
+	pub const ASSIGNMENT_KINDS: [crate::types::AssignmentKind; 2] = [crate::types::AssignmentKind::Provider, crate::types::AssignmentKind::Model];
+
+	/// Whether native interactive UI answers are enabled for a model on `provider_id`.
+	#[must_use]
+	pub fn applies_to(&self, provider_id: &Uuid, model_id: &Uuid) -> bool {
+		self.all_models || self.provider_ids.contains(provider_id) || self.model_ids.contains(model_id)
+	}
 }
 
 /// Admin setting for generated chat titles; the admin PATCH takes the same shape.

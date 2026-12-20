@@ -29,6 +29,8 @@ pub(super) struct RequestInputs<'a> {
 	pub config_tools: bool,
 	/// Attachments already loaded for the current turn, reused to avoid duplicate lookups.
 	pub prefetched_attachments: Option<&'a HashMap<Uuid, ChatAttachment>>,
+	/// Whether native interactive UI component instructions are appended to the system prompt.
+	pub interactive_ui: bool,
 }
 
 /// Interpolate `{{variable}}` placeholders in a system prompt string.
@@ -327,6 +329,9 @@ fn apply_resolved_tools_and_system_prompt(inputs: &RequestInputs<'_>, ir: &mut C
 		.map(|prompt| interpolate_system_prompt(prompt, inputs.user, &model_name, &model_id))
 		.collect();
 	system_segments.extend(tool_system_prompts);
+	if inputs.interactive_ui {
+		system_segments.push(crate::types::INTERACTIVE_UI_PROMPT.to_string());
+	}
 	if !system_segments.is_empty() {
 		ir.messages.insert(
 			0,

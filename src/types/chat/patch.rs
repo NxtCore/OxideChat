@@ -419,6 +419,11 @@ impl Message {
 		Ok(target)
 	}
 
+	#[cfg(test)]
+	pub async fn copy_to_chat(pool: &PgPool, new_chat_id: &Uuid, messages: &[Message]) -> Result<std::collections::HashMap<Uuid, Uuid>, sqlx::Error> {
+		Self::copy_to_chat_in(pool, new_chat_id, messages).await
+	}
+
 	pub async fn copy_to_chat_in<'e, E: sqlx::PgExecutor<'e>>(
 		executor: E,
 		new_chat_id: &Uuid,
@@ -446,6 +451,7 @@ impl Message {
 		let mut usage_details = Vec::with_capacity(len);
 		let mut reasoning_details = Vec::with_capacity(len);
 		let mut request_settings = Vec::with_capacity(len);
+		let mut ui_states = Vec::with_capacity(len);
 		let mut parent_ids = Vec::with_capacity(len);
 		let mut created_ats = Vec::with_capacity(len);
 
@@ -460,6 +466,7 @@ impl Message {
 			usage_details.push(to_json(serde_json::to_value(&msg.usage_details.0))?);
 			reasoning_details.push(to_json(serde_json::to_value(&msg.reasoning_details.0))?);
 			request_settings.push(to_json(serde_json::to_value(&msg.request_settings.0))?);
+			ui_states.push(msg.ui_state.0.clone());
 			parent_ids.push(msg.parent_id.and_then(|pid| old_to_new.get(&pid).copied()));
 			created_ats.push(msg.created_at);
 		}
@@ -468,19 +475,19 @@ impl Message {
 			r#"
 			INSERT INTO messages (
 				id, chat_id, role, content, content_parts, reasoning_content, model_id,
-				cost_details, usage_details, reasoning_details, request_settings,
+				cost_details, usage_details, reasoning_details, request_settings, ui_state,
 				parent_id, fork_index, is_active_fork, created_at
 			)
 			SELECT
 				u.id, $1, u.role, u.content, u.content_parts, u.reasoning_content, u.model_id,
-				u.cost_details, u.usage_details, u.reasoning_details, u.request_settings,
+				u.cost_details, u.usage_details, u.reasoning_details, u.request_settings, u.ui_state,
 				u.parent_id, 1, TRUE, u.created_at
 			FROM UNNEST(
 				$2::uuid[], $3::text[], $4::text[], $5::jsonb[], $6::text[], $7::uuid[],
-				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::uuid[], $13::timestamptz[]
+				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::jsonb[], $13::uuid[], $14::timestamptz[]
 			) AS u(
 				id, role, content, content_parts, reasoning_content, model_id,
-				cost_details, usage_details, reasoning_details, request_settings, parent_id, created_at
+				cost_details, usage_details, reasoning_details, request_settings, ui_state, parent_id, created_at
 			)
 			"#,
 		)
@@ -495,12 +502,39 @@ impl Message {
 		.bind(&usage_details)
 		.bind(&reasoning_details)
 		.bind(&request_settings)
+		.bind(&ui_states)
 		.bind(&parent_ids)
 		.bind(&created_ats)
 		.execute(executor)
 		.await?;
 
 		Ok(old_to_new)
+	}
+
+	/// Replaces the saved interactive UI state of an assistant message in `chat_id`.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the update fails.
+	pub async fn update_ui_state(pool: &PgPool, id: &Uuid, chat_id: &Uuid, ui_state: &serde_json::Value, scope: &crate::types::InteractiveUiSettings) -> Result<Option<Self>, sqlx::Error> {
+		sqlx::query_as::<_, Message>(
+			r#"
+			UPDATE messages
+			SET ui_state = $3, updated_at = NOW()
+			WHERE id = $1 AND chat_id = $2 AND role = 'assistant' AND arena_round_id IS NULL
+			  AND request_settings->>'interactive_ui_provider_id' IS NOT NULL
+			  AND ($4 OR COALESCE(routed_model_id, model_id) = ANY($5) OR (request_settings->>'interactive_ui_provider_id')::uuid = ANY($6))
+			RETURNING *
+			"#,
+		)
+		.bind(id)
+		.bind(chat_id)
+		.bind(sqlx::types::Json(ui_state))
+		.bind(scope.all_models)
+		.bind(&scope.model_ids)
+		.bind(&scope.provider_ids)
+		.fetch_optional(pool)
+		.await
 	}
 
 	pub async fn delete(pool: &PgPool, id: &Uuid, chat_id: &Uuid) -> Result<bool, sqlx::Error> {

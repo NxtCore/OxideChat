@@ -122,18 +122,24 @@ pub(super) async fn prompt_bytes(
 	db: &PgPool,
 	(user_id, chat_id): (&Uuid, &Uuid),
 	req: &StreamRequest,
-	(model, system_config): (&Model, Option<&ModelConfig>),
+	(model, system_config, interactive_ui): (&Model, Option<&ModelConfig>, bool),
 	preset: Option<&Preset>,
 ) -> Result<u64, TurnError> {
 	let history = Message::active_prompt_bytes(db, chat_id).await.map_err(internal("Failed to check budget status"))?;
 	let attached = attachment_bytes(db, user_id, req).await?;
 	let system_bytes = system_config.and_then(|config| config.system_prompt.as_deref()).map_or(0, str::len);
+	let interactive_bytes = if interactive_ui {
+		crate::types::INTERACTIVE_UI_PROMPT.len()
+	} else {
+		0
+	};
 	let preset_bytes = preset.and_then(|preset| preset.system_prompt.as_deref()).map_or(0, str::len);
 	let bytes = history
 		.total
 		.saturating_add(attached)
 		.saturating_add(request_bytes(req))
 		.saturating_add(system_bytes as u64)
+		.saturating_add(interactive_bytes as u64)
 		.saturating_add(preset_bytes as u64);
 	fit_context(model, system_config, bytes, history.attached.saturating_add(attached))
 }
@@ -514,30 +520,37 @@ async fn prepare_single(
 	let db = &state.db;
 	let chat_id = chat.id;
 
-	let (model_access_res, provider_knowledge_res, system_config_res, history_bytes_res, attached_res) = tokio::join!(
+	let in_scope = !chat.is_subagent() && crate::config::Config::get().interactive_ui_applies(&model.provider_id, &model.id);
+	let (model_access_res, provider_knowledge_res, system_config_res, history_bytes_res, attached_res, interactive_res) = tokio::join!(
 		require_model_access(db, &user.id, model),
 		provider_and_knowledge_access(db, (&user.id, &chat_id), model, req),
 		ModelConfig::find_system_by_stable_key(db, &model.model_id),
 		Message::active_prompt_bytes(db, &chat_id),
 		attachment_bytes_with_cache(db, &user.id, req),
+		crate::types::served_interactive_provider(db, &chat_id, in_scope.then_some(model.provider_id)),
 	);
 	model_access_res?;
 	let (provider_slugs, knowledge_check) = provider_knowledge_res?;
 	let system_config = system_config_res.ok().flatten();
 	let history = history_bytes_res.map_err(internal("Failed to check budget status"))?;
 	let (attached, loaded_attachments) = attached_res?;
+	let interactive_provider = interactive_res.map_err(internal("Failed to read the chat's route pin"))?;
+	let interactive_ui = interactive_provider.is_some();
 	let system_bytes = system_config.as_ref().and_then(|config| config.system_prompt.as_deref()).map_or(0, str::len);
+	let interactive_bytes = if interactive_ui { crate::types::INTERACTIVE_UI_PROMPT.len() } else { 0 };
 	let preset_bytes = preset.as_ref().and_then(|preset| preset.system_prompt.as_deref()).map_or(0, str::len);
 	let total_bytes = history
 		.total
 		.saturating_add(attached)
 		.saturating_add(request_bytes(req))
 		.saturating_add(system_bytes as u64)
+		.saturating_add(interactive_bytes as u64)
 		.saturating_add(preset_bytes as u64);
 	let bytes = fit_context(model, system_config.as_ref(), total_bytes, history.attached.saturating_add(attached))?;
 	let budget = admit(state, user.id, model, bytes).await?;
 
 	let request_settings = RequestSettings {
+		interactive_ui_provider_id: interactive_provider,
 		model_key: Some(req.model_key.clone()),
 		provider_slug: req.provider_slug.as_ref().map(|slug| slug.trim().to_string()).filter(|slug| !slug.is_empty()),
 		provider_routing_mode: Some(req.provider_routing_mode.clone().unwrap_or_else(|| "prefer".to_string())),
@@ -567,6 +580,7 @@ async fn prepare_single(
 		provider_slugs: &provider_slugs,
 		config_tools: true,
 		prefetched_attachments: Some(&loaded_attachments),
+		interactive_ui,
 	};
 	let (mut ir, ()) = tokio::try_join!(build_request(db, &inputs, messages), allowed_for_model(db, &knowledge_check, &mut knowledge))?;
 	let capabilities = system_config.as_ref().and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
