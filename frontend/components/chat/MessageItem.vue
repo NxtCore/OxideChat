@@ -32,14 +32,14 @@
 						<template v-for="seg in part.segments" :key="seg.key">
 							<div
 								v-if="seg.type === 'markdown' && seg.blocks"
-								class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+								class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 								@click="handleCodeBlockClick"
 							>
 								<div v-for="block in seg.blocks" :key="block.key" v-html="block.html" />
 							</div>
 							<div
 								v-else-if="seg.type === 'markdown'"
-								class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+								class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 								v-html="seg.html"
 								@click="handleCodeBlockClick"
 							/>
@@ -57,14 +57,14 @@
 					</template>
 					<div
 						v-else-if="part.type === 'text' && part.blocks"
-						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 						@click="handleCodeBlockClick"
 					>
 						<div v-for="block in part.blocks" :key="block.key" v-html="block.html" />
 					</div>
 					<div
 						v-else-if="part.type === 'text'"
-						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 						v-html="part.html"
 						@click="handleCodeBlockClick"
 					/>
@@ -152,11 +152,11 @@
 					<div class="border-b border-border px-4 py-2 text-xs text-muted-foreground">
 						{{ store.getTranslation('subagents.task') }}<template v-if="chatStore.activeChat?.subagent?.agent"> · {{ chatStore.activeChat.subagent.agent }}</template>
 					</div>
-					<div class="prose prose-sm md:prose-base dark:prose-invert max-w-none px-4 py-2 text-foreground" v-html="renderedContent" @click="handleCodeBlockClick" />
+					<div class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-none px-4 py-2 text-foreground" v-html="renderedContent" @click="handleCodeBlockClick" />
 				</div>
 				<div
 					v-else-if="!isEditing"
-					class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl w-fit-content rounded-xl bg-muted/50 px-4 py-2 text-foreground"
+					class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl w-fit-content rounded-xl bg-muted/50 px-4 py-2 text-foreground"
 					v-html="renderedContent"
 					@click="handleCodeBlockClick"
 				/>
@@ -272,14 +272,14 @@
 				<template v-for="seg in renderedInteractiveSegments" :key="seg.key">
 					<div
 						v-if="seg.type === 'markdown' && seg.blocks"
-						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 						@click="handleCodeBlockClick"
 					>
 						<div v-for="block in seg.blocks" :key="block.key" v-html="block.html" />
 					</div>
 					<div
 						v-else-if="seg.type === 'markdown'"
-						class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 						v-html="seg.html"
 						@click="handleCodeBlockClick"
 					/>
@@ -297,14 +297,14 @@
 			</div>
 			<div
 				v-else-if="!isUser && !hasInterleavedParts && isStreaming && message.content"
-				class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+				class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 				@click="handleCodeBlockClick"
 			>
 				<div v-for="block in renderedContentBlocks" :key="block.key" v-html="block.html" />
 			</div>
 			<div
 				v-else-if="!isUser && !hasInterleavedParts && (message.content || !isStreaming)"
-				class="prose prose-sm md:prose-base dark:prose-invert max-w-3xl"
+				class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 				v-html="renderedContent"
 				@click="handleCodeBlockClick"
 			/>
