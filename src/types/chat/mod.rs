@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 pub mod runner;
 mod attachments;
+mod interactive_ui;
 mod patch;
 mod repository;
 mod requests;
@@ -13,6 +14,7 @@ mod rows;
 mod subagents;
 
 pub use attachments::*;
+pub use interactive_ui::*;
 pub use requests::*;
 pub use responses::*;
 pub use subagents::*;
@@ -65,6 +67,8 @@ pub struct ReasoningDetails {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RequestSettings {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub interactive_ui_provider_id: Option<Uuid>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub model_key: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -166,6 +170,7 @@ pub struct Message {
 	pub fork_index: i32,
 	pub arena_round_id: Option<Uuid>,
 	pub guard_blocked: bool,
+	pub ui_state: sqlx::types::Json<serde_json::Value>,
 }
 
 pub struct StreamingUserMessageCreate<'a> {

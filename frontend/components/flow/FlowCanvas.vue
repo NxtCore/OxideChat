@@ -19,6 +19,7 @@
 							<Pencil class="h-3.5 w-3.5" />
 						</button>
 						<span
+							v-if="data.badge"
 							class="absolute -top-3 rounded-full border bg-card px-2 py-0.5 text-[10px] font-medium"
 							:class="[
 								data.editable ? 'left-6' : 'left-3',
@@ -32,9 +33,9 @@
 							:class="[
 								selected === id ? 'border-primary ring-2 ring-primary/30' : data.tone === 'accent' ? 'border-primary/50' : 'border-border',
 								data.lit ? 'ring-2 ring-primary' : '',
-								data.editable ? 'cursor-pointer hover:border-primary/60' : '',
+								data.editable || selectable ? 'cursor-pointer hover:border-primary/60' : '',
 							]"
-							@click="data.editable && emit('edit', id)"
+							@click="data.editable ? emit('edit', id) : selectable ? emit('select', id) : undefined"
 						>
 							<p class="truncate text-sm font-medium" :class="data.missing ? 'text-destructive' : 'text-foreground'">{{ data.title }}</p>
 							<p v-if="data.warning" class="truncate text-xs text-destructive">{{ data.warning }}</p>
@@ -62,8 +63,9 @@ const props = defineProps<{
 	/** The block whose settings are open. */
 	selected?: string | null;
 	editLabel?: string;
+	selectable?: boolean;
 }>();
-const emit = defineEmits<{edit: [id: string]}>();
+const emit = defineEmits<{edit: [id: string]; select: [id: string]}>();
 
 const root = ref<HTMLElement | null>(null);
 let observer: ResizeObserver | undefined;

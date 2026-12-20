@@ -154,6 +154,31 @@
 					<ShadSwitch v-model="form.subagents.generate_titles" :disabled="!canEdit || settingsForm.saving" data-testid="config-subagents-titles" />
 				</SettingsRow>
 			</div>
+
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.interactive_ui')" :hint="store.getTranslation('settings.admin_config.interactive_ui_hint')">
+					<ShadSwitch v-model="form.interactive_ui.all_models" :disabled="!canEdit || settingsForm.saving" data-testid="config-interactive-ui-all" />
+				</SettingsRow>
+
+				<SettingsRow
+					v-if="!form.interactive_ui.all_models"
+					:label="store.getTranslation('settings.admin_config.interactive_ui_targets')"
+					:hint="store.getTranslation('settings.admin_config.interactive_ui_targets_hint')"
+					stacked
+				>
+					<SettingsAssignmentPicker
+						v-if="interactiveAssignments.data.value"
+						context="interactive_ui"
+						:kinds="interactiveAssignments.data.value.kinds"
+						:model-value="interactiveAssignments.targets.value"
+						:disabled="!canEdit || settingsForm.saving"
+						:describe="describeInteractiveTarget"
+						:empty-hint="store.getTranslation('settings.admin_config.interactive_ui_empty')"
+						test-id="config-interactive-ui-targets"
+						@update:model-value="interactiveAssignments.stage"
+					/>
+				</SettingsRow>
+			</div>
 		</div>
 
 		<div v-show="currentTab === 'providers'" class="space-y-6">
@@ -190,6 +215,7 @@ import DefaultModelPicker from '~/components/settings/DefaultModelPicker.vue';
 import ProviderAllowlistEditor from '~/components/settings/ProviderAllowlistEditor.vue';
 import {AlertTriangle} from 'lucide-vue-next';
 import type {ModelList} from '~/types/chat';
+import type {AssignmentTarget} from '~/types/assignments';
 
 const TABS = ['general', 'chat', 'providers', 'sign_in'];
 const NO_THEME = 'none';
@@ -221,6 +247,9 @@ const form = reactive({
 	},
 	attachments: {
 		native_pdf: store.base?.attachments.native_pdf ?? false,
+	},
+	interactive_ui: {
+		all_models: store.base?.interactive_ui?.all_models ?? false,
 	},
 	title_generation: {
 		enabled: store.base?.title_generation.enabled ?? false,
@@ -280,13 +309,41 @@ const settingsForm = useSettingsForm({
 		await patchAdminConfig(form);
 		if (selectorChanged) store.refreshChatProviderSelector();
 		if (store.base) {
-			const {language, ...rest} = form;
-			Object.assign(store.base, JSON.parse(JSON.stringify(rest)), {default_language: language});
+			const {language, interactive_ui, ...rest} = form;
+			Object.assign(store.base, JSON.parse(JSON.stringify(rest)), {
+				default_language: language,
+				interactive_ui: {...(store.base.interactive_ui ?? {provider_ids: [], model_ids: []}), all_models: interactive_ui.all_models},
+			});
 			store.applyLanguage();
 		}
 		themeStore.setDefaultTheme(form.default_theme);
 	},
 });
 
-onMounted(() => themeStore.fetchAllThemes());
+const INTERACTIVE_UI_ASSIGNMENTS_PATH = '/api/v1/admin/config/interactive-ui/assignments';
+const interactiveAssignments = useAssignments({
+	path: INTERACTIVE_UI_ASSIGNMENTS_PATH,
+	standalone: true,
+	saved: () => {
+		if (!store.base) return;
+		const targets = interactiveAssignments.data.value?.targets ?? [];
+		store.base.interactive_ui = {
+			...(store.base.interactive_ui ?? {all_models: form.interactive_ui.all_models}),
+			provider_ids: targets.filter(target => target.kind === 'provider' && target.id).map(target => target.id!),
+			model_ids: targets.filter(target => target.kind === 'model' && target.id).map(target => target.id!),
+		};
+	},
+});
+settingsForm.register(interactiveAssignments.part);
+
+function describeInteractiveTarget(target: AssignmentTarget): string {
+	return store.getTranslation(
+		target.kind === 'provider' ? 'settings.admin_config.interactive_ui_describe_provider' : 'settings.admin_config.interactive_ui_describe_model',
+	);
+}
+
+onMounted(() => {
+	themeStore.fetchAllThemes();
+	void interactiveAssignments.load(INTERACTIVE_UI_ASSIGNMENTS_PATH);
+});
 </script>

@@ -5,6 +5,7 @@ import type {ComposerModel, PresetResponse} from '~/types/presets';
 import {usePresetStore} from './presetStore';
 
 let composerSyncEpoch = 0;
+const missingModelKeys = new Set<string>();
 
 export const useModelStore = defineStore('model', {
 	state: () => ({
@@ -133,6 +134,7 @@ export const useModelStore = defineStore('model', {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
 					this.models = models.items;
+					missingModelKeys.clear();
 					this.stale = false;
 				} catch (e) {
 					console.error('Failed to fetch models:', e);
@@ -144,6 +146,14 @@ export const useModelStore = defineStore('model', {
 			if (!opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
 				await this.resetComposerToDefaults();
 			}
+		},
+
+		/** Loads a model the first page left out, such as one a message names, once per key until the list reloads. */
+		ensureModel(modelKey: string): Promise<void> {
+			if (isPresetKey(modelKey) || missingModelKeys.has(modelKey) || this.models.some(m => m.model_id === modelKey)) return Promise.resolve();
+			return inflight(`model:${modelKey}`, async () => {
+				if (!(await this.findModelByKey(modelKey))) missingModelKeys.add(modelKey);
+			});
 		},
 
 		async findModelByKey(modelKey: string): Promise<ComposerModel | null> {

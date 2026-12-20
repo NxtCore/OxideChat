@@ -57,7 +57,7 @@
 					v-model="message"
 					:placeholder="placeholder"
 					rows="1"
-					class="min-h-15 w-full resize-none rounded-none border-none bg-transparent px-4 py-3 text-foreground shadow-none dark:bg-transparent placeholder:text-muted-foreground focus-visible:ring-0"
+					class="min-h-15 max-h-50 w-full resize-none overflow-y-auto rounded-none border-none bg-transparent px-4 py-3 text-foreground shadow-none dark:bg-transparent placeholder:text-muted-foreground focus-visible:ring-0"
 					:disabled="chatStore.isStreaming || arenaPending"
 					@keydown.enter.exact="handleEnter"
 					@input="autoResize"

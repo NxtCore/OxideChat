@@ -49,5 +49,8 @@ pub async fn reroute(pool: &PgPool, request: &mut ChatRequestIR, model_id: &Uuid
 	request.openai_responses_request = None;
 	request.anthropic_messages_request = None;
 	request.provider_routing = None;
+	if !crate::config::Config::get().interactive_ui_applies(&kind.provider.id, &kind.model.id) {
+		crate::types::drop_interactive_ui_prompt(request);
+	}
 	Ok(kind.model)
 }

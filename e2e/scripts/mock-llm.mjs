@@ -42,6 +42,68 @@ function lastUserText(body) {
 	return '';
 }
 
+function systemPromptText(body) {
+	return (body.messages ?? [])
+		.filter(message => message.role === 'system')
+		.map(message => (typeof message.content === 'string' ? message.content : ''))
+		.join('\n');
+}
+
+const INTERACTIVE_DEMO_REPLY = [
+	'Here is your interactive budget planner:',
+	'',
+	'<State amount={100} includeTax={false} plan="starter" count={1} />',
+	'<Card title="Budget Planner" description="Adjust values locally.">',
+	'  <Script>window.__pwned = true;</Script>',
+	'  <EvilWidget secret="leak">SHOULD_NOT_RENDER</EvilWidget>',
+	'  <Box>',
+	'    <img src="invalid" onerror="window.__pwned = true" />',
+	'    **Markdown inside the card**',
+	'    [Unsafe link](javascript:void(0)) and [Safe link](https://example.com/)',
+	'  </Box>',
+	'  <Slider bind="amount" label="Amount" min={50} max={500} step={50} prefix="$" />',
+	'  <Checkbox bind="includeTax" label="Include tax" />',
+	'  <Select bind="plan" label="Plan" options={["starter", "pro", "enterprise"]} />',
+	'  <Box columns={2}>',
+	'    <Metric label="Total" value={round(amount * (includeTax ? 1.2 : 1), 2)} />',
+	'    <Metric label="Steps" value={count} />',
+	'  </Box>',
+	'  <Chart type="bar" title="Breakdown" data={[{label: "Base", value: amount}, {label: "Total", value: round(amount * (includeTax ? 1.2 : 1), 2)}]} />',
+	'  <Table columns={["Item", "Value"]} rows={[["Plan", plan], ["Total", round(amount * (includeTax ? 1.2 : 1), 2)]]} sortable />',
+	'  <Box direction="row" gap="sm">',
+	'    <Button label="Add step" variant="outline" set="count = count + 1" />',
+	'    <Button label="More" action="details" prompt="Explain the selected plan" />',
+	'    <Button label="Apply plan" action="apply_plan" payload={{plan, amount, includeTax, count}} />',
+	'  </Box>',
+	'</Card>',
+	'',
+	'Adjust the controls or click Apply plan.',
+].join('\n');
+
+const INTERACTIVE_WIDGETS_DEMO_REPLY = [
+	'Here are the interactive widgets:',
+	'',
+	'<State showExtra={false} mode="monthly" choices={["fast"]} done={["step1"]} />',
+	'<Card title="Widgets Demo">',
+	'  <Switch bind="showExtra" label="Show extra" />',
+	'  <Show when={showExtra}>',
+	'    <Callout variant="tip" title="Extra"><Text>Now visible</Text></Callout>',
+	'  </Show>',
+	'  <Accordion title="FAQ"><Text>Answer text</Text></Accordion>',
+	'  <Timeline title="Flow"><Step title="Prepare" description="Build the system prompt" tone="warning" /><Step title="Render" description="Split markdown and widgets" tone="success"><Text>Live UI</Text></Step></Timeline>',
+	'  <Progress value={60} max={100} label="Progress" />',
+	'  <Segmented bind="mode" label="Billing" options={[{value: "monthly", label: "Monthly"}, {value: "yearly", label: "Yearly"}]} />',
+	'  <ChoiceCards bind="choices" label="Priorities" multi options={[{value: "fast", label: "Fast"}, {value: "cheap", label: "Cheap"}]} />',
+	'  <Checklist bind="done" title="Steps" items={[{id: "step1", label: "First"}, {id: "step2", label: "Second"}]} />',
+	'  <Quiz title="Check" questions={[{question: "2 + 2?", options: ["3", "4"], answer: 1, hint: "Even number", explanation: "Two plus two is four."}]} />',
+	'  <Flashcards title="Terms" cards={[{front: "HTTP", back: "Hypertext Transfer Protocol"}, {front: "SQL", back: "Structured Query Language"}]} />',
+	'  <Diagram title="Pipeline" nodes={[{id: "in", title: "Input"}, {id: "out", title: "Output"}]} edges={[{from: "in", to: "out", label: "run"}]} />',
+	'  <Table columns={["Name", "Score"]} rows={[["Alpha", 10], ["Beta", 20], ["Gamma", 30], ["Delta", 40], ["Epsilon", 50], ["Zeta", 60]]} sortable searchable />',
+	'  <Chart type="bar" title="Cashflow" unit="$" data={[{label: "Q1", value: -50}, {label: "Q2", value: 120}]} />',
+	'  <Chart type="donut" title="Split" data={[{label: "A", value: 60}, {label: "B", value: 40}]} />',
+	'</Card>',
+].join('\n');
+
 function replyFor(body) {
 	// Guardrail checks ask for a JSON verdict; the marker BLOCKME makes the message match.
 	if (body.response_format?.type === 'json_schema') {
@@ -51,6 +113,12 @@ function replyFor(body) {
 	const last = (body.messages ?? []).at(-1);
 	const result = lastUserText(body).match(/<subagent_result[^>]*>\n([\s\S]*?)\n<\/subagent_result>/);
 	if (last?.role === 'user' && result) return `Mock summary: ${result[1]}`;
+	if (last?.role === 'user' && lastUserText(body).includes('INTERACTIVE_WIDGETS_DEMO') && systemPromptText(body).includes('native interactive UI components')) {
+		return INTERACTIVE_WIDGETS_DEMO_REPLY;
+	}
+	if (last?.role === 'user' && lastUserText(body).includes('INTERACTIVE_DEMO') && systemPromptText(body).includes('native interactive UI components')) {
+		return INTERACTIVE_DEMO_REPLY;
+	}
 	if (last?.role === 'tool' && String(last.content).includes('agent_id')) return 'Mock: started the subagents.';
 	if (last?.role === 'tool') {
 		let source;

@@ -6,7 +6,11 @@
 //! - Supports reloading configuration at runtime
 
 use crate::i18n::Language;
-use crate::types::{AttachmentSettings, GuardSettings, StorageSettings, ProviderRoutingSettings, Registration, SubagentSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest};
+use crate::logging::AuditLog;
+use crate::types::{
+	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, GuardSettings, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
+	StorageSettings, SubagentSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest,
+};
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
 use std::sync::{Arc, OnceLock};
@@ -45,6 +49,8 @@ pub struct ConfigValues {
 	pub storage: StorageSettings,
 	/// Whether original PDFs are kept and sent to models that read them; off by default.
 	pub attachments: AttachmentSettings,
+	/// Where native interactive UI answers are enabled in web chat.
+	pub interactive_ui: InteractiveUiSettings,
 	/// How long guard events are kept.
 	pub guard: GuardSettings,
 }
@@ -63,6 +69,7 @@ impl Default for ConfigValues {
 			registration: Registration::default(),
 			storage: StorageSettings::default(),
 			attachments: AttachmentSettings::default(),
+			interactive_ui: InteractiveUiSettings::default(),
 			guard: GuardSettings::default(),
 		}
 	}
@@ -186,6 +193,114 @@ impl Config {
 		self.values.load().attachments
 	}
 
+	/// Get the interactive UI scope settings.
+	#[must_use]
+	pub fn interactive_ui(&self) -> InteractiveUiSettings {
+		self.values.load().interactive_ui.clone()
+	}
+
+	/// Whether interactive UI answers are enabled for a model on `provider_id`, read without copying the scope.
+	#[must_use]
+	pub fn interactive_ui_applies(&self, provider_id: &Uuid, model_id: &Uuid) -> bool {
+		self.values.load().interactive_ui.applies_to(provider_id, model_id)
+	}
+
+	/// Lists the providers and models that have interactive UI enabled, resolved against existing rows.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn interactive_ui_assignments(pool: &PgPool, settings: &InteractiveUiSettings) -> Result<AssignmentsResponse, sqlx::Error> {
+		let mut targets: Vec<AssignmentTarget> = Vec::with_capacity(settings.provider_ids.len() + settings.model_ids.len());
+		if !settings.provider_ids.is_empty() {
+			let providers: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, name FROM providers WHERE owner_id IS NULL AND id = ANY($1) ORDER BY lower(name), id")
+				.bind(&settings.provider_ids)
+				.fetch_all(pool)
+				.await?;
+			targets.extend(providers.into_iter().map(|(id, label)| (AssignmentKind::Provider, id, label, false).into()));
+		}
+		if !settings.model_ids.is_empty() {
+			let models: Vec<(Uuid, String)> = sqlx::query_as(
+				r#"
+				SELECT m.id, p.name || ' / ' || m.display_name
+				FROM models m
+				JOIN providers p ON p.id = m.provider_id AND p.owner_id IS NULL
+				WHERE m.id = ANY($1)
+				ORDER BY lower(p.name || ' / ' || m.display_name), m.id
+				"#,
+			)
+			.bind(&settings.model_ids)
+			.fetch_all(pool)
+			.await?;
+			targets.extend(models.into_iter().map(|(id, label)| (AssignmentKind::Model, id, label, false).into()));
+		}
+		Ok(AssignmentsResponse {
+			kinds: InteractiveUiSettings::ASSIGNMENT_KINDS.to_vec(),
+			single: false,
+			roles: Vec::new(),
+			targets,
+		})
+	}
+
+	/// Replaces the providers and models enabled for interactive UI in one transaction and reloads config when initialized.
+	///
+	/// # Errors
+	/// Returns `Err(None)` if any target ID does not exist, or `Err(Some(sqlx::Error))` on database failure.
+	pub async fn replace_interactive_ui_assignments(pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<InteractiveUiSettings, Option<sqlx::Error>> {
+		let provider_ids = req.ids(AssignmentKind::Provider);
+		let model_ids = req.ids(AssignmentKind::Model);
+		let mut tx = pool.begin().await.map_err(Some)?;
+		let before: Vec<(String, String)> =
+			sqlx::query_as("SELECT key, value FROM app_config WHERE key IN ('interactive_ui_providers', 'interactive_ui_models') FOR UPDATE")
+				.fetch_all(&mut *tx)
+				.await
+				.map_err(Some)?;
+		if !provider_ids.is_empty() {
+			let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM providers WHERE owner_id IS NULL AND id = ANY($1)")
+				.bind(&provider_ids)
+				.fetch_one(&mut *tx)
+				.await
+				.map_err(Some)?;
+			if count != provider_ids.len() as i64 {
+				return Err(None);
+			}
+		}
+		if !model_ids.is_empty() {
+			let count: i64 = sqlx::query_scalar(
+				r#"
+				SELECT COUNT(*) FROM models m
+				JOIN providers p ON p.id = m.provider_id AND p.owner_id IS NULL
+				LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL
+				WHERE m.id = ANY($1)
+				  AND model_serves_chat(COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb))
+				"#,
+			)
+			.bind(&model_ids)
+			.fetch_one(&mut *tx)
+			.await
+			.map_err(Some)?;
+			if count != model_ids.len() as i64 {
+				return Err(None);
+			}
+		}
+		let providers_json = serde_json::to_string(&provider_ids).map_err(|e| Some(sqlx::Error::Protocol(e.to_string())))?;
+		let models_json = serde_json::to_string(&model_ids).map_err(|e| Some(sqlx::Error::Protocol(e.to_string())))?;
+		Self::upsert_config(&mut *tx, "interactive_ui_providers", &providers_json).await.map_err(Some)?;
+		Self::upsert_config(&mut *tx, "interactive_ui_models", &models_json).await.map_err(Some)?;
+		let stored = |key: &str| before.iter().find(|(k, _)| k == key).and_then(|(_, v)| serde_json::from_str::<Vec<Uuid>>(v).ok()).unwrap_or_default();
+		let metadata = serde_json::json!({
+			"setting": "interactive_ui",
+			"before": {"provider_ids": stored("interactive_ui_providers"), "model_ids": stored("interactive_ui_models")},
+			"after": {"provider_ids": provider_ids, "model_ids": model_ids},
+		});
+		AuditLog::write_config(&mut tx, actor_id, &metadata).await.map_err(Some)?;
+		tx.commit().await.map_err(Some)?;
+		let values = Self::load_from_db(pool).await.map_err(Some)?;
+		if let Some(config) = CONFIG.get() {
+			config.values.store(Arc::new(values.clone()));
+		}
+		Ok(values.interactive_ui)
+	}
+
 	/// Get the guard settings.
 	#[must_use]
 	pub fn guard(&self) -> GuardSettings {
@@ -208,19 +323,27 @@ impl Config {
 	pub async fn apply_update(&self, pool: &PgPool, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
 		let mut tx = pool.begin().await?;
 		Self::store_settings(&mut tx, req).await?;
-		Self::store_title_generation(&mut tx, req.title_generation.as_ref()).await?;
+		Self::store_chat_settings(&mut tx, req).await?;
 		Self::store_registration(&mut tx, req.registration).await?;
-		if let Some(subagents) = req.subagents {
-			Self::store_subagents(&mut tx, subagents).await?;
-		}
 		if let Some(storage) = req.storage {
 			Self::set_or_clear(&mut tx, "storage_quota_mb", Some(&storage.quota_mb.map(|mb| mb.to_string()))).await?;
 		}
-		if let Some(attachments) = req.attachments {
-			Self::upsert_config(&mut *tx, "attachments_native_pdf", if attachments.native_pdf { "true" } else { "false" }).await?;
-		}
 		tx.commit().await?;
 		self.reload(pool).await
+	}
+
+	async fn store_chat_settings(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
+		Self::store_title_generation(tx, req.title_generation.as_ref()).await?;
+		if let Some(subagents) = req.subagents {
+			Self::store_subagents(tx, subagents).await?;
+		}
+		if let Some(attachments) = req.attachments {
+			Self::upsert_config(&mut **tx, "attachments_native_pdf", if attachments.native_pdf { "true" } else { "false" }).await?;
+		}
+		if let Some(interactive_ui) = req.interactive_ui {
+			Self::upsert_config(&mut **tx, "interactive_ui_all_models", if interactive_ui.all_models { "true" } else { "false" }).await?;
+		}
+		Ok(())
 	}
 
 	async fn store_settings(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
@@ -322,6 +445,17 @@ impl Config {
 				"title_generation_enabled" => values.title_generation.enabled = row.value == "true",
 				"registration_enabled" => values.registration.enabled = row.value == "true",
 				"attachments_native_pdf" => values.attachments.native_pdf = row.value == "true",
+				"interactive_ui_all_models" => values.interactive_ui.all_models = row.value == "true",
+				"interactive_ui_providers" => {
+					if let Ok(ids) = serde_json::from_str(&row.value) {
+						values.interactive_ui.provider_ids = ids;
+					}
+				}
+				"interactive_ui_models" => {
+					if let Ok(ids) = serde_json::from_str(&row.value) {
+						values.interactive_ui.model_ids = ids;
+					}
+				}
 				"storage_quota_mb" => values.storage.quota_mb = row.value.parse().ok(),
 				"guard_event_retention_days" => values.guard.retention_days = row.value.parse().unwrap_or(values.guard.retention_days),
 				"subagents_max_concurrent" => values.subagents.max_concurrent = row.value.parse().unwrap_or(values.subagents.max_concurrent),

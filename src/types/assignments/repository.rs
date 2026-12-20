@@ -1,12 +1,12 @@
 use super::rows::OptionRow;
 use super::{AssignmentContext, AssignmentKind, AssignmentOptionsPage, AssignmentOptionsQuery};
 use crate::types::consts::{
-	ADMIN_BUDGETS_EDIT, ADMIN_DEVELOPER_MODELS_EDIT, ADMIN_GUARD_EDIT, ADMIN_GUARD_VIEW, ADMIN_NOTICES_EDIT, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_TEAMS_VIEW,
+	ADMIN_BUDGETS_EDIT, ADMIN_CONFIG_EDIT, ADMIN_DEVELOPER_MODELS_EDIT, ADMIN_GUARD_EDIT, ADMIN_GUARD_VIEW, ADMIN_NOTICES_EDIT, ADMIN_PRESETS_VIEW, ADMIN_PROVIDERS_VIEW, ADMIN_TEAMS_VIEW,
 	ADMIN_USERS_VIEW,
 };
 use crate::types::models::ProviderTab;
 use crate::types::notices::Notice;
-use crate::types::{AppError, BaseType, Budget, GuardRule, Page, PageQuery, User};
+use crate::types::{AppError, BaseType, Budget, GuardRule, InteractiveUiSettings, Page, PageQuery, User};
 use crate::utils::response::ErrorCode;
 use sqlx::PgPool;
 
@@ -16,6 +16,7 @@ impl AssignmentContext {
 			Self::Notices => ADMIN_NOTICES_EDIT,
 			Self::Budgets => ADMIN_BUDGETS_EDIT,
 			Self::Guardrails => ADMIN_GUARD_EDIT,
+			Self::InteractiveUi => ADMIN_CONFIG_EDIT,
 		}
 	}
 
@@ -25,6 +26,7 @@ impl AssignmentContext {
 			Self::Notices => Notice::ASSIGNMENT_KINDS,
 			Self::Budgets => &Budget::ASSIGNMENT_KINDS,
 			Self::Guardrails => &GuardRule::ASSIGNMENT_KINDS,
+			Self::InteractiveUi => &InteractiveUiSettings::ASSIGNMENT_KINDS,
 		};
 		kinds
 			.iter()
@@ -33,8 +35,12 @@ impl AssignmentContext {
 				AssignmentKind::Everyone => true,
 				AssignmentKind::Team => has(ADMIN_TEAMS_VIEW),
 				AssignmentKind::User => has(ADMIN_USERS_VIEW),
-				AssignmentKind::Model => has(ADMIN_PROVIDERS_VIEW) || (self == Self::Guardrails && (has(ADMIN_GUARD_VIEW) || has(ADMIN_DEVELOPER_MODELS_EDIT))),
-				AssignmentKind::Provider => has(ADMIN_PROVIDERS_VIEW),
+				AssignmentKind::Model => {
+					has(ADMIN_PROVIDERS_VIEW)
+						|| (self == Self::Guardrails && (has(ADMIN_GUARD_VIEW) || has(ADMIN_DEVELOPER_MODELS_EDIT)))
+						|| (self == Self::InteractiveUi && has(ADMIN_CONFIG_EDIT))
+				}
+				AssignmentKind::Provider => has(ADMIN_PROVIDERS_VIEW) || (self == Self::InteractiveUi && has(ADMIN_CONFIG_EDIT)),
 				AssignmentKind::Preset => has(ADMIN_PRESETS_VIEW),
 				AssignmentKind::Key | AssignmentKind::Role => false,
 			})
@@ -50,7 +56,7 @@ impl AssignmentOptionsQuery {
 		if self.kind.is_some_and(|kind| !kinds.contains(&kind)) || (self.provider_id.is_some() && !kinds.contains(&AssignmentKind::Model)) {
 			return Err(ErrorCode::ValidationFailed.into());
 		}
-		let guard = self.context == AssignmentContext::Guardrails;
+		let guard = matches!(self.context, AssignmentContext::Guardrails | AssignmentContext::InteractiveUi);
 		let allowed: Vec<_> = kinds
 			.iter()
 			.copied()
@@ -63,7 +69,7 @@ impl AssignmentOptionsQuery {
 			r#"
 			WITH matches AS (
 				SELECT kind, id, label FROM assignment_candidates
-				WHERE kind = ANY($1::text[]) AND (NOT $2 OR guard_eligible)
+				WHERE kind = ANY($1::text[]) AND (NOT $2 OR kind = 'provider' OR guard_eligible)
 				  AND ($3::uuid IS NULL OR provider_id = $3)
 				  AND (strpos(lower(label), lower($4)) > 0 OR strpos(lower(model_id), lower($4)) > 0)
 			)

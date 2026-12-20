@@ -1,6 +1,6 @@
 use crate::types::{
 	AppError, ArenaRound, AuthUser, BranchFromMessageRequest, BranchResponse, Chat, ChatMessageResponse, ChatResponse, EditMessageRequest, JobState, Message, MessageListParams, ReasoningDetails,
-	SendMessageRequest, SwitchForkRequest, json_ok,
+	SendMessageRequest, SwitchForkRequest, UpdateMessageUiStateRequest, json_ok, validate_ui_state,
 };
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
@@ -99,6 +99,22 @@ pub async fn get_siblings(State(state): State<Arc<JobState>>, user: AuthUser, Pa
 		})
 		.collect();
 	json_ok(responses)
+}
+
+/// PUT /`api/v1/chats/:chat_id/messages/:message_id/ui-state`
+pub async fn update_message_ui_state(
+	State(state): State<Arc<JobState>>,
+	user: AuthUser,
+	Path((chat_id, message_id)): Path<(Uuid, Uuid)>,
+	Json(req): Json<UpdateMessageUiStateRequest>,
+) -> Result<Response, AppError> {
+	require_chat(&state, &chat_id, &user).await?;
+	if !validate_ui_state(&req.ui_state) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
+	let scope = crate::config::Config::get().interactive_ui();
+	let updated = Message::update_ui_state(&state.db, &message_id, &chat_id, &req.ui_state, &scope).await?.ok_or(ErrorCode::NotFound)?;
+	json_ok(serde_json::json!({ "ui_state": updated.ui_state.0 }))
 }
 
 /// DELETE /`api/v1/chats/:chat_id/messages/:message_id/fork`

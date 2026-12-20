@@ -27,6 +27,8 @@ pub(super) struct RequestInputs<'a> {
 	pub provider_slugs: &'a [String],
 	/// Whether the tools the admin enabled for the model are added; arenas send none so every model runs alike.
 	pub config_tools: bool,
+	/// Whether native interactive UI component instructions are appended to the system prompt.
+	pub interactive_ui: bool,
 }
 
 /// Interpolate `{{variable}}` placeholders in a system prompt string.
@@ -322,6 +324,9 @@ async fn apply_tools_and_system_prompt(db: &PgPool, inputs: &RequestInputs<'_>, 
 		.map(|prompt| interpolate_system_prompt(prompt, inputs.user, &model_name, &model_id))
 		.collect();
 	system_segments.extend(tool_system_prompts);
+	if inputs.interactive_ui {
+		system_segments.push(crate::types::INTERACTIVE_UI_PROMPT.to_string());
+	}
 	if !system_segments.is_empty() {
 		ir.messages.insert(
 			0,
