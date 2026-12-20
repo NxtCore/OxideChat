@@ -6,6 +6,7 @@ const GROUP_LABELS: Record<UiGroup, string> = {
 	data: 'Data',
 	inputs: 'Inputs',
 	actions: 'Actions',
+	study: 'Study',
 };
 
 const CORE_INTRO = `You can add native interactive UI components to a Markdown answer when a calculator, chart, table, form or other widget genuinely helps. Otherwise answer in plain Markdown.

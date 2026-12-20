@@ -46,6 +46,7 @@
 							<InteractiveUiRenderer
 								v-else
 								:nodes="seg.nodes"
+								:path="seg.key"
 								:state="interactiveUi.state.value"
 								:initial-state="interactiveUi.initialState.value"
 								:disabled="blind || chatStore.isStreaming"
@@ -285,6 +286,7 @@
 					<InteractiveUiRenderer
 						v-else
 						:nodes="seg.nodes"
+						:path="seg.key"
 						:state="interactiveUi.state.value"
 						:initial-state="interactiveUi.initialState.value"
 						:disabled="blind || chatStore.isStreaming"

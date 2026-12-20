@@ -1,9 +1,56 @@
 <template>
 	<div class="overflow-hidden rounded-lg border border-border bg-card" data-testid="interactive-table">
-		<div v-if="caption" class="border-b border-border px-3.5 py-2 text-xs font-medium text-muted-foreground">
-			{{ caption }}
+		<div v-if="caption || showSearch || normalizedRows.length > 0" class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3.5 py-2">
+			<span v-if="caption" class="min-w-0 truncate text-xs font-medium text-muted-foreground">{{ caption }}</span>
+			<div class="ml-auto flex flex-wrap items-center gap-1.5">
+				<div v-if="showSearch" class="relative flex items-center">
+					<Search class="pointer-events-none absolute left-2 h-3.5 w-3.5 text-muted-foreground" />
+					<ShadInput
+						v-model="query"
+						type="text"
+						:placeholder="store.getTranslation('chat.interactive_ui.search_placeholder')"
+						class="h-7 w-40 pl-7 pr-7 text-xs sm:w-48"
+						data-testid="interactive-table-search"
+					/>
+					<button
+						v-if="query"
+						type="button"
+						class="absolute right-2 text-muted-foreground hover:text-foreground"
+						@click="query = ''"
+					>
+						<X class="h-3 w-3" />
+					</button>
+				</div>
+				<ShadButton
+					v-if="sortedRows.length > 0"
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-7 w-7"
+					:title="store.getTranslation('chat.interactive_ui.download_csv')"
+					:aria-label="store.getTranslation('chat.interactive_ui.download_csv')"
+					data-testid="interactive-table-csv"
+					@click="exportCsv"
+				>
+					<Download class="h-3.5 w-3.5" />
+				</ShadButton>
+				<ShadButton
+					v-if="!expanded && normalizedRows.length > 0"
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-7 w-7"
+					:title="store.getTranslation('chat.interactive_ui.expand')"
+					:aria-label="store.getTranslation('chat.interactive_ui.expand')"
+					data-testid="interactive-table-expand"
+					@click="isExpanded = true"
+				>
+					<Maximize2 class="h-3.5 w-3.5" />
+				</ShadButton>
+			</div>
 		</div>
-		<div class="overflow-x-auto">
+
+		<div class="overflow-x-auto" :class="expanded ? 'max-h-[68vh] overflow-y-auto' : ''">
 			<ShadTable>
 				<ShadTableHeader v-if="normalizedColumns.length > 0">
 					<ShadTableRow>
@@ -25,7 +72,7 @@
 				<ShadTableBody>
 					<ShadTableRow v-if="sortedRows.length === 0">
 						<ShadTableCell :colspan="Math.max(1, normalizedColumns.length)" class="py-6 text-center text-xs text-muted-foreground">
-							{{ store.getTranslation('chat.interactive_ui.empty_table') }}
+							{{ query.trim() && normalizedRows.length > 0 ? store.getTranslation('chat.interactive_ui.no_matches') : store.getTranslation('chat.interactive_ui.empty_table') }}
 						</ShadTableCell>
 					</ShadTableRow>
 					<ShadTableRow v-for="(row, rIdx) in sortedRows" :key="rIdx">
@@ -40,12 +87,24 @@
 				</ShadTableBody>
 			</ShadTable>
 		</div>
+
+		<ShadDialog v-if="!expanded" v-model:open="isExpanded">
+			<ShadDialogContent class="flex max-h-[85vh] max-w-5xl flex-col gap-3">
+				<ShadDialogHeader>
+					<ShadDialogTitle class="text-sm font-semibold">{{ caption || store.getTranslation('chat.interactive_ui.table_title') }}</ShadDialogTitle>
+				</ShadDialogHeader>
+				<div class="min-h-0 flex-1 overflow-auto">
+					<InteractiveTable :columns="columns" :rows="rows" :sortable="sortable" :searchable="searchable" :caption="caption" expanded />
+				</div>
+			</ShadDialogContent>
+		</ShadDialog>
 	</div>
 </template>
 
 <script setup lang="ts">
-import {ArrowDown, ArrowUp, ArrowUpDown} from 'lucide-vue-next';
+import {ArrowDown, ArrowUp, ArrowUpDown, Download, Maximize2, Search, X} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
+import {downloadCsv} from '~/utils/interactiveUi/export';
 
 const store = useMainStore();
 
@@ -59,11 +118,18 @@ const props = defineProps<{
 	columns?: unknown[];
 	rows?: unknown[];
 	sortable?: boolean;
+	searchable?: boolean;
 	caption?: string;
+	expanded?: boolean;
 }>();
 
 const sortKey = ref<string | null>(null);
 const sortDir = ref<'asc' | 'desc'>('asc');
+const query = ref('');
+const isExpanded = ref(false);
+
+const normalizedRows = computed<unknown[]>(() => (Array.isArray(props.rows) ? props.rows : []));
+const showSearch = computed(() => Boolean(props.searchable || normalizedRows.value.length > 5));
 
 const normalizedColumns = computed<ColumnDef[]>(() => {
 	const rawCols = Array.isArray(props.columns) ? props.columns : [];
@@ -80,7 +146,7 @@ const normalizedColumns = computed<ColumnDef[]>(() => {
 			return {key: String(idx), label: String(idx), align: 'left' as const};
 		});
 	}
-	const first = Array.isArray(props.rows) ? props.rows[0] : undefined;
+	const first = normalizedRows.value[0];
 	if (first && typeof first === 'object' && !Array.isArray(first)) {
 		return Object.keys(first as Record<string, unknown>).map(key => ({key, label: key, align: 'left' as const}));
 	}
@@ -111,8 +177,16 @@ function toggleSort(key: string) {
 	}
 }
 
+const filteredRows = computed<unknown[]>(() => {
+	const needle = query.value.trim().toLowerCase();
+	if (!needle) return normalizedRows.value;
+	return normalizedRows.value.filter(row =>
+		normalizedColumns.value.some((col, idx) => formatCell(cellValue(row, col.key, idx)).toLowerCase().includes(needle))
+	);
+});
+
 const sortedRows = computed<unknown[]>(() => {
-	const list = Array.isArray(props.rows) ? [...props.rows] : [];
+	const list = [...filteredRows.value];
 	if (!props.sortable || !sortKey.value) return list;
 	const colIdx = normalizedColumns.value.findIndex(c => c.key === sortKey.value);
 	const key = sortKey.value;
@@ -124,6 +198,12 @@ const sortedRows = computed<unknown[]>(() => {
 		return String(va ?? '').localeCompare(String(vb ?? ''), undefined, {numeric: true}) * dir;
 	});
 });
+
+function exportCsv() {
+	const headers = normalizedColumns.value.map(c => c.label);
+	const data = sortedRows.value.map(row => normalizedColumns.value.map((col, idx) => cellValue(row, col.key, idx)));
+	downloadCsv(props.caption || 'table', headers, data);
+}
 
 function alignClass(align: 'left' | 'center' | 'right'): string {
 	if (align === 'right') return 'text-right';

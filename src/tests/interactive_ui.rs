@@ -29,10 +29,13 @@ mod tests {
 
 	#[test]
 	fn interactive_ui_prompt_is_concise_and_conditional() {
-		assert!(INTERACTIVE_UI_PROMPT.len() < 2500);
+		assert!(INTERACTIVE_UI_PROMPT.len() < 3500);
 		assert!(INTERACTIVE_UI_PROMPT.contains("plain Markdown"));
 		assert!(INTERACTIVE_UI_PROMPT.contains("<State"));
 		assert!(INTERACTIVE_UI_PROMPT.contains("<Chart"));
+		assert!(INTERACTIVE_UI_PROMPT.contains("<Show"));
+		assert!(INTERACTIVE_UI_PROMPT.contains("<Quiz"));
+		assert!(INTERACTIVE_UI_PROMPT.contains("<Diagram"));
 	}
 
 	#[test]

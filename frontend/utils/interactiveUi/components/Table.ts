@@ -5,8 +5,8 @@ export default defineUiComponent({
 	name: 'Table',
 	pack: 'core',
 	group: 'data',
-	props: ['columns', 'rows', 'sortable', 'caption'],
+	props: ['columns', 'rows', 'sortable', 'searchable', 'caption'],
 	selfClosing: true,
-	prompt: '<Table columns={["Name", "Qty"]} rows={[["Apples", 5]]} />',
+	prompt: '<Table columns={["Name", "Qty"]} rows={[["Apples", 5]]} sortable searchable />',
 	toMarkdown: ({props}) => tableToMarkdown(props),
 });

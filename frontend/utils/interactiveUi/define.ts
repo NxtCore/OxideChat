@@ -1,4 +1,4 @@
-export type UiGroup = 'layout' | 'data' | 'inputs' | 'actions';
+export type UiGroup = 'layout' | 'data' | 'inputs' | 'actions' | 'study';
 
 export interface MarkdownContext {
 	props: Record<string, unknown>;

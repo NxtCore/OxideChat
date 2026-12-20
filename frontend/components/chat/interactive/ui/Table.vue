@@ -1,5 +1,5 @@
 <template>
-	<InteractiveTable :columns="array('columns')" :rows="array('rows')" :sortable="bool('sortable')" :caption="str('caption') || undefined" />
+	<InteractiveTable :columns="array('columns')" :rows="array('rows')" :sortable="bool('sortable')" :searchable="bool('searchable')" :caption="str('caption') || undefined" />
 </template>
 
 <script setup lang="ts">

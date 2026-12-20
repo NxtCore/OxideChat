@@ -1,17 +1,20 @@
 import {describe, expect, test} from 'bun:test';
 import {readdirSync, readFileSync} from 'node:fs';
 import {
+	buildCsv,
 	collectInitialState,
 	evaluateExpression,
 	evaluateStateUpdates,
 	hasInteractiveUi,
 	interactiveUiToMarkdown,
+	layoutDiagram,
 	parseInteractiveUi,
 	splitInteractiveSegments,
 	buildUiPrompt,
 	UI_COMPONENTS,
 	uiPacks,
 } from './index';
+import {niceRangeTicks} from '../chartScale';
 
 describe('interactiveUi sandbox', () => {
 	test('evaluates arithmetic, comparisons, conditionals, and pure helpers', () => {
@@ -186,5 +189,104 @@ describe('component registry', () => {
 		for (const pack of uiPacks()) {
 			expect(readFileSync(new URL(`${pack}.md`, dir), 'utf8')).toBe(`${buildUiPrompt(pack)}\n`);
 		}
+	});
+});
+
+describe('chartScale and csv helpers', () => {
+	test('niceRangeTicks handles positive, negative, zero-crossing and flat ranges', () => {
+		expect(niceRangeTicks(0, 100)).toEqual([0, 25, 50, 75, 100]);
+		expect(niceRangeTicks(-100, 0)).toEqual([-100, -75, -50, -25, 0]);
+		const mixed = niceRangeTicks(-30, 50);
+		expect(mixed[0]).toBeLessThanOrEqual(-30);
+		expect(mixed.at(-1)).toBeGreaterThanOrEqual(50);
+		expect(mixed).toContain(0);
+		expect(niceRangeTicks(0, 0)).toEqual([0, 1]);
+	});
+
+	test('buildCsv escapes commas, quotes and newlines', () => {
+		const csv = buildCsv(
+			['Name', 'Note'],
+			[
+				['Alice', 'hello, world'],
+				['Bob', 'said "hi"\ntoday'],
+			]
+		);
+		expect(csv).toBe('Name,Note\r\nAlice,"hello, world"\r\nBob,"said ""hi""\ntoday"');
+	});
+});
+
+describe('layoutDiagram', () => {
+	test('lays out a DAG from top to bottom and accepts string node shorthand', () => {
+		const result = layoutDiagram(['Start', {id: 'mid', title: 'Process'}, {id: 'end', title: 'Done'}], [
+			{from: 'Start', to: 'mid', label: 'next'},
+			{from: 'mid', to: 'end'},
+			{from: 'mid', to: 'missing'},
+		]);
+		expect(result.nodes.length).toBe(3);
+		expect(result.edges.length).toBe(2);
+		const byId = new Map(result.nodes.map(n => [n.id, n]));
+		expect(byId.get('Start')!.y).toBeLessThan(byId.get('mid')!.y);
+		expect(byId.get('mid')!.y).toBeLessThan(byId.get('end')!.y);
+	});
+
+	test('terminates cleanly on cycles and keeps disconnected nodes', () => {
+		const result = layoutDiagram(
+			[
+				{id: 'a', title: 'A'},
+				{id: 'b', title: 'B'},
+				{id: 'c', title: 'Isolated'},
+			],
+			[
+				{from: 'a', to: 'b'},
+				{from: 'b', to: 'a'},
+			]
+		);
+		expect(result.nodes.length).toBe(3);
+		expect(result.edges.length).toBe(2);
+		expect(result.nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true);
+	});
+});
+
+describe('new interactive UI components markdown export', () => {
+	test('exports Show, Accordion, Callout, Progress, Switch, Segmented, ChoiceCards, Checklist, Quiz, Flashcards, Diagram and Donut/Stacked Chart', () => {
+		const source = [
+			'<State show={true} hide={false} mode="pro" picks={["a", "b"]} done={["s1"]} doneMap={{s1: false, s2: true}} on={true} />',
+			'<Show when={show}><Text>Visible</Text></Show>',
+			'<Show when={hide}><Text>Hidden</Text></Show>',
+			'<Accordion title="Details"><Text>More info</Text></Accordion>',
+			'<Callout variant="tip" title="Note"><Text>Helpful hint</Text></Callout>',
+			'<Progress value={3} max={4} label="Completion" />',
+			'<Switch bind="on" label="Alerts" />',
+			'<Segmented bind="mode" label="Tier" options={[{value: "free", label: "Free"}, {value: "pro", label: "Pro"}]} />',
+			'<ChoiceCards bind="picks" label="Topics" multi options={[{value: "a", label: "Alpha"}, {value: "b", label: "Beta"}]} />',
+			'<Checklist bind="done" title="Tasks" items={[{id: "s1", label: "First"}, {id: "s2", label: "Second"}]} />',
+			'<Checklist bind="doneMap" title="MapTasks" items={[{id: "s1", label: "One"}, {id: "s2", label: "Two"}]} />',
+			'<Quiz title="Quick Quiz" questions={[{question: "2+2?", options: ["3", "4"], answer: 1, explanation: "Basic math"}]} />',
+			'<Flashcards title="Deck" cards={[{front: "H2O", back: "Water"}]} />',
+			'<Diagram title="Flow" nodes={[{id: "a", title: "Input"}, {id: "b", title: "Output"}]} edges={[{from: "a", to: "b", label: "transform"}]} />',
+			'<Chart type="donut" title="Share" data={[{label: "A", value: 60}, {label: "B", value: 40}]} />',
+			'<Chart type="stacked" title="Stack" data={[{label: "Q1", a: 10, b: 20}]} />',
+		].join('\n');
+
+		const md = interactiveUiToMarkdown(source);
+		expect(md).toContain('Visible');
+		expect(md).not.toContain('Hidden');
+		expect(md).toContain('#### Details');
+		expect(md).toContain('> **Note**');
+		expect(md).toContain('> Helpful hint');
+		expect(md).toContain('- **Completion**: 75%');
+		expect(md).toContain('- [x] Alerts');
+		expect(md).toContain('- **Tier**: Pro');
+		expect(md).toContain('- **Topics**: Alpha, Beta');
+		expect(md).toContain('- [x] First');
+		expect(md).toContain('- [ ] Second');
+		expect(md).toContain('- [ ] One');
+		expect(md).toContain('- [x] Two');
+		expect(md).toContain('1. **2+2?**');
+		expect(md).toContain('   - [x] 4');
+		expect(md).toContain('- **H2O** — Water');
+		expect(md).toContain('- Input -> Output (transform)');
+		expect(md).toContain('**Share**');
+		expect(md).toContain('**Stack**');
 	});
 });

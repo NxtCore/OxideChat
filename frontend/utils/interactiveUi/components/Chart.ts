@@ -7,7 +7,7 @@ export default defineUiComponent({
 	group: 'data',
 	props: ['type', 'data', 'xKey', 'yKeys', 'title', 'unit'],
 	selfClosing: true,
-	prompt: '<Chart type="bar|line|area" data={[{label: "2024", value: 3}]} unit="" />',
+	prompt: '<Chart type="bar|stacked|line|area|horizontal|donut|pie" data={[{label: "2024", value: 3}]} unit="" />',
 	toMarkdown: ({props}) => {
 		const data = Array.isArray(props.data) ? props.data : [];
 		const title = asString(props.title);

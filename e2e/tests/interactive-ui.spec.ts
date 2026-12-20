@@ -79,4 +79,68 @@ test.describe('interactive UI answers', () => {
 			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: []});
 		}
 	});
+
+	test('renders and updates quick-win widgets, table search, chart switcher, study widgets, and diagram', async ({page, api, t}) => {
+		test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+
+		const list = await api.get('/api/v1/admin/models?type=chat&size=100');
+		const model = (list.items ?? []).find((m: any) => m.model_id.endsWith('mock-chat') || m.display_name === 'mock-chat');
+		expect(model, 'mock-chat model should exist').toBeTruthy();
+
+		try {
+			await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: true}});
+
+			await page.goto('/');
+			await page.getByTestId('model-selector').click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(model.display_name);
+			await page.getByTestId('picker-model').filter({hasText: model.model_id}).first().click();
+
+			const composer = page.locator('textarea').first();
+			await composer.fill('INTERACTIVE_WIDGETS_DEMO');
+			await composer.press('Enter');
+
+			const uiRoot = page.getByTestId('interactive-ui').first();
+			await expect(uiRoot).toBeVisible({timeout: 15_000});
+			await expect(page.getByTestId('composer-stop')).toBeHidden({timeout: 15_000});
+
+			await expect(uiRoot.getByTestId('interactive-callout')).toHaveCount(0);
+			await uiRoot.getByTestId('interactive-switch-showExtra').click();
+			await expect(uiRoot.getByTestId('interactive-callout')).toBeVisible();
+
+			await uiRoot.getByTestId('interactive-accordion-trigger').click();
+			await expect(uiRoot.getByText('Answer text')).toBeVisible();
+
+			await uiRoot.getByTestId('interactive-segmented-option-yearly').click();
+			const stateSaved = page.waitForResponse(res => res.url().includes('/ui-state') && res.request().method() === 'PUT' && res.status() === 200);
+			await uiRoot.getByTestId('interactive-choice-cheap').click();
+			await uiRoot.getByTestId('interactive-checklist-item-step2').click();
+			await stateSaved;
+
+			await uiRoot.getByTestId('interactive-quiz-option-1').click();
+			await expect(uiRoot.getByText(t('chat.interactive_ui.quiz_correct'))).toBeVisible();
+			await uiRoot.getByTestId('interactive-quiz-finish').click();
+			await expect(uiRoot.getByTestId('interactive-quiz-score')).toBeVisible();
+
+			await uiRoot.getByTestId('interactive-flashcard-surface').click();
+			await expect(uiRoot.getByText('Hypertext Transfer Protocol')).toBeVisible();
+			await uiRoot.getByTestId('interactive-flashcard-known').click();
+			await expect(uiRoot.getByText('1 / 2')).toBeVisible();
+
+			await uiRoot.getByTestId('interactive-table-search').fill('Zeta');
+			await expect(uiRoot.getByTestId('interactive-table')).toContainText('Zeta');
+			await expect(uiRoot.getByTestId('interactive-table')).not.toContainText('Alpha');
+
+			await uiRoot.getByTestId('interactive-chart').first().getByTestId('interactive-chart-type-line').click();
+			await expect(uiRoot.getByTestId('interactive-diagram')).toBeVisible();
+			await expect(uiRoot.getByTestId('interactive-chart')).toHaveCount(2);
+
+			await page.reload();
+			const reloadedUi = page.getByTestId('interactive-ui').first();
+			await expect(reloadedUi).toBeVisible({timeout: 15_000});
+			await expect(reloadedUi.getByTestId('interactive-choice-cheap')).toHaveAttribute('aria-checked', 'true');
+			await expect(reloadedUi.getByTestId('interactive-checklist-item-step2').locator('[role="checkbox"]')).toHaveAttribute('data-state', 'checked');
+		} finally {
+			await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: false}});
+		}
+	});
 });

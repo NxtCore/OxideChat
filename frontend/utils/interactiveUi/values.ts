@@ -24,6 +24,59 @@ export function asString(value: unknown, fallback = ''): string {
 	return fallback;
 }
 
+export function isTruthy(value: unknown): boolean {
+	if (value === null || value === undefined || value === false || value === 0 || value === '' || value === 'false' || value === '0') {
+		return false;
+	}
+	if (typeof value === 'number' && Number.isNaN(value)) return false;
+	return Boolean(value);
+}
+
+export interface UiOption {
+	value: string;
+	label: string;
+	description?: string;
+}
+
+export function normalizeOptions(raw: unknown): UiOption[] {
+	if (!Array.isArray(raw)) return [];
+	const out: UiOption[] = [];
+	for (const item of raw) {
+		if (typeof item === 'string' || typeof item === 'number') {
+			const s = String(item);
+			if (s) out.push({value: s, label: s});
+		} else if (item && typeof item === 'object' && !Array.isArray(item)) {
+			const rec = item as Record<string, unknown>;
+			const value = asString(rec.value) || asString(rec.id);
+			if (!value) continue;
+			const label = asString(rec.label) || asString(rec.title) || value;
+			const description = asString(rec.description) || undefined;
+			out.push(description ? {value, label, description} : {value, label});
+		}
+	}
+	return out;
+}
+
+export function autoStateKey(prefix: string, path: string): string {
+	return `_${prefix}_${path.replace(/[^A-Za-z0-9_]/g, '_')}`.slice(0, 128);
+}
+
+export function csvEscape(value: unknown): string {
+	const text = formatValue(value);
+	if (/[",\r\n]/.test(text)) {
+		return `"${text.replace(/"/g, '""')}"`;
+	}
+	return text;
+}
+
+export function buildCsv(headers: string[], rows: unknown[][]): string {
+	const lines = [headers.map(csvEscape).join(',')];
+	for (const row of rows) {
+		lines.push(headers.map((_, i) => csvEscape(row[i])).join(','));
+	}
+	return lines.join('\r\n');
+}
+
 export function formatValue(value: unknown): string {
 	if (value === null || value === undefined) return '';
 	if (typeof value === 'boolean') return value ? 'Yes' : 'No';

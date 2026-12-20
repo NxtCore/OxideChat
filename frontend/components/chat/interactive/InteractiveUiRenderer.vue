@@ -1,6 +1,6 @@
 <template>
 	<div class="not-prose my-3 w-full max-w-3xl space-y-3" data-testid="interactive-ui">
-		<InteractiveUiChildren :nodes="nodes" path="root" />
+		<InteractiveUiChildren :nodes="nodes" :path="path || 'root'" />
 	</div>
 </template>
 
@@ -14,6 +14,7 @@ const props = defineProps<{
 	state: Record<string, unknown>;
 	initialState: Record<string, unknown>;
 	disabled?: boolean;
+	path?: string;
 }>();
 
 const emit = defineEmits<{

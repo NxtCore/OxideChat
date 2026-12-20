@@ -74,6 +74,29 @@ const INTERACTIVE_DEMO_REPLY = [
 	'Adjust the controls or click Apply plan.',
 ].join('\n');
 
+const INTERACTIVE_WIDGETS_DEMO_REPLY = [
+	'Here are the interactive widgets:',
+	'',
+	'<State showExtra={false} mode="monthly" choices={["fast"]} done={["step1"]} />',
+	'<Card title="Widgets Demo">',
+	'  <Switch bind="showExtra" label="Show extra" />',
+	'  <Show when={showExtra}>',
+	'    <Callout variant="tip" title="Extra"><Text>Now visible</Text></Callout>',
+	'  </Show>',
+	'  <Accordion title="FAQ"><Text>Answer text</Text></Accordion>',
+	'  <Progress value={60} max={100} label="Progress" />',
+	'  <Segmented bind="mode" label="Billing" options={[{value: "monthly", label: "Monthly"}, {value: "yearly", label: "Yearly"}]} />',
+	'  <ChoiceCards bind="choices" label="Priorities" multi options={[{value: "fast", label: "Fast"}, {value: "cheap", label: "Cheap"}]} />',
+	'  <Checklist bind="done" title="Steps" items={[{id: "step1", label: "First"}, {id: "step2", label: "Second"}]} />',
+	'  <Quiz title="Check" questions={[{question: "2 + 2?", options: ["3", "4"], answer: 1, hint: "Even number", explanation: "Two plus two is four."}]} />',
+	'  <Flashcards title="Terms" cards={[{front: "HTTP", back: "Hypertext Transfer Protocol"}, {front: "SQL", back: "Structured Query Language"}]} />',
+	'  <Diagram title="Pipeline" nodes={[{id: "in", title: "Input"}, {id: "out", title: "Output"}]} edges={[{from: "in", to: "out", label: "run"}]} />',
+	'  <Table columns={["Name", "Score"]} rows={[["Alpha", 10], ["Beta", 20], ["Gamma", 30], ["Delta", 40], ["Epsilon", 50], ["Zeta", 60]]} sortable searchable />',
+	'  <Chart type="bar" title="Cashflow" unit="$" data={[{label: "Q1", value: -50}, {label: "Q2", value: 120}]} />',
+	'  <Chart type="donut" title="Split" data={[{label: "A", value: 60}, {label: "B", value: 40}]} />',
+	'</Card>',
+].join('\n');
+
 function replyFor(body) {
 	// Guardrail checks ask for a JSON verdict; the marker BLOCKME makes the message match.
 	if (body.response_format?.type === 'json_schema') {
@@ -83,6 +106,9 @@ function replyFor(body) {
 	const last = (body.messages ?? []).at(-1);
 	const result = lastUserText(body).match(/<subagent_result[^>]*>\n([\s\S]*?)\n<\/subagent_result>/);
 	if (last?.role === 'user' && result) return `Mock summary: ${result[1]}`;
+	if (last?.role === 'user' && lastUserText(body).includes('INTERACTIVE_WIDGETS_DEMO') && systemPromptText(body).includes('native interactive UI components')) {
+		return INTERACTIVE_WIDGETS_DEMO_REPLY;
+	}
 	if (last?.role === 'user' && lastUserText(body).includes('INTERACTIVE_DEMO') && systemPromptText(body).includes('native interactive UI components')) {
 		return INTERACTIVE_DEMO_REPLY;
 	}
