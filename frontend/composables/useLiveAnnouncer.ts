@@ -43,9 +43,18 @@ export function useLiveAnnouncer() {
 		}, 16);
 	}
 
+	function announce(message: string, politeness: 'polite' | 'assertive' = 'polite') {
+		if (politeness === 'assertive') {
+			announceAssertive(message);
+		} else {
+			announcePolite(message);
+		}
+	}
+
 	return {
 		politeMessage,
 		assertiveMessage,
+		announce,
 		announcePolite,
 		announceAssertive,
 	};

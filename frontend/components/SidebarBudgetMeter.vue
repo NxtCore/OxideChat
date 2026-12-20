@@ -24,7 +24,7 @@
 			:value="budgetStore.highestUsagePercent"
 			:label="store.getTranslation('settings.tabs.budgets')"
 			:value-text="`${Math.round(budgetStore.highestUsagePercent)}%`"
-			:indicator-class="budgetStore.highestUsagePercent >= 90 ? 'bg-destructive' : 'bg-primary'"
+			:bar-class="budgetStore.highestUsagePercent >= 90 ? 'bg-destructive' : 'bg-primary'"
 		/>
 	</div>
 </template>

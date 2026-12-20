@@ -5,8 +5,8 @@
 				:value="strengthPercentage"
 				label="Password strength"
 				:value-text="`${strengthLevel} (${metCount} of ${totalRequirements} requirements met)`"
-				track-class="h-2 flex-1"
-				:indicator-class="strengthBarClass"
+				class="h-2 flex-1"
+				:bar-class="strengthBarClass"
 			/>
 		</div>
 
