@@ -4,9 +4,9 @@
 			<ShadCard>
 				<ShadCardHeader class="text-center">
 					<div class="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10">
-						<AlertCircle class="h-6 w-6 text-destructive" />
+						<AlertCircle class="h-6 w-6 text-destructive" aria-hidden="true" />
 					</div>
-					<ShadCardTitle class="text-xl">{{ errorTitle }}</ShadCardTitle>
+					<ShadCardTitle as="h1" class="text-xl">{{ errorTitle }}</ShadCardTitle>
 					<ShadCardDescription>{{ errorDescription }}</ShadCardDescription>
 				</ShadCardHeader>
 				<ShadCardContent>
@@ -32,6 +32,11 @@ import {useMainStore} from '@/stores';
 
 const store = useMainStore();
 const route = useRoute();
+
+definePageMeta({
+	titleKey: 'auth.errors.unknown_error_title',
+	titleFallback: 'Authentication Error',
+});
 
 // Get error code from query params
 const errorCode = computed(() => {

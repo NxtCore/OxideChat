@@ -1,9 +1,44 @@
 <template>
 	<ShadTooltipProvider :delay-duration="0">
+		<LiveAnnouncer />
 		<NuxtLayout>
 			<NuxtPage />
 		</NuxtLayout>
 	</ShadTooltipProvider>
 </template>
 
-<script setup lang="ts"></script>
+<script setup lang="ts">
+import {useMainStore} from '@/stores';
+
+const store = useMainStore();
+const route = useRoute();
+
+const routeTitle = computed(() => {
+	const titleKey = typeof route.meta.titleKey === 'string' ? route.meta.titleKey : '';
+	const titleFallback = typeof route.meta.titleFallback === 'string' ? route.meta.titleFallback : '';
+	if (titleKey) {
+		const translated = store.getTranslation(titleKey);
+		if (translated && translated !== titleKey) return translated;
+	}
+	if (titleFallback) return titleFallback;
+	const segments = route.path.split('/').filter(Boolean);
+	const last = segments[segments.length - 1];
+	if (!last) return store.appName || 'OxideChat';
+	return last
+		.replace(/[-_]+/g, ' ')
+		.replace(/\b\w/g, c => c.toUpperCase());
+});
+
+useHead({
+	htmlAttrs: {
+		lang: () => (store.base?.language === 'de' ? 'de' : 'en'),
+	},
+	link: () => (store.appIcon ? [{rel: 'icon', href: store.appIcon}] : []),
+	title: () => routeTitle.value,
+	titleTemplate: titleChunk => {
+		const appName = store.appName || 'OxideChat';
+		if (!titleChunk || titleChunk === appName) return appName;
+		return `${titleChunk} - ${appName}`;
+	},
+});
+</script>

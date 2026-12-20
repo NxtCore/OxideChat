@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import type { LabelProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
+import { useAttrs } from "vue"
 import { reactiveOmit } from "@vueuse/core"
 import { Label } from "reka-ui"
 import { cn } from "@/lib/utils"
+import { useFormField } from "~/components/ui/field/context"
 
 const props = defineProps<LabelProps & { class?: HTMLAttributes["class"] }>()
+const attrs = useAttrs()
+const field = useFormField()
 
-const delegatedProps = reactiveOmit(props, "class")
+const delegatedProps = reactiveOmit(props, "class", "for")
 </script>
 
 <template>
   <Label
-    data-slot="label"
     v-bind="delegatedProps"
+    data-slot="label"
+    :id="(attrs.id as string | undefined) ?? field?.labelId.value"
+    :for="props.for ?? field?.id.value"
     :class="
       cn(
         'flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50',

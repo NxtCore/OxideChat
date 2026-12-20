@@ -256,6 +256,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.admin_config', titleFallback: 'Configuration'});
+
 import {ADMIN_CONFIG_EDIT} from '~/types/generated/permissions';
 import {computed, onMounted, reactive, ref} from 'vue';
 import {useMainStore} from '@/stores';
@@ -431,7 +433,7 @@ const settingsForm = useSettingsForm({
 				default_starters: starters,
 				interactive_ui: {...(store.base.interactive_ui ?? {provider_ids: [], model_ids: []}), all_models: interactive_ui.all_models},
 			});
-			store.applyLanguage();
+			await store.applyLanguage();
 		}
 		themeStore.setDefaultTheme(form.default_theme);
 	},

@@ -17,11 +17,11 @@
 						<img :src="img.previewUrl" class="h-full w-full object-cover" alt="Attached image" />
 						<button
 							type="button"
-							class="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-background/80 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+							class="absolute top-0.5 right-0.5 flex min-h-6 min-w-6 size-6 items-center justify-center rounded-full bg-background/80 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-ring-visible"
 							:aria-label="store.getTranslation('chat.composer.remove_attachment', {name: img.file?.name ?? ''})"
 							@click="removeImage(idx)"
 						>
-							<X class="h-3 w-3" />
+							<X class="h-3 w-3" aria-hidden="true" />
 						</button>
 					</div>
 					<div
@@ -31,24 +31,26 @@
 						class="flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-muted/50 pl-2 pr-1 text-xs"
 						:title="file.token_count ? store.getTranslation('chat.composer.attachment_tokens', {count: file.token_count.toLocaleString()}) : file.filename"
 					>
-						<FileText class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+						<FileText class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
 						<span class="truncate">{{ file.filename }}</span>
 						<button
 							type="button"
-							class="rounded p-0.5 hover:bg-accent"
+							class="inline-flex min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent focus-ring-visible"
 							:aria-label="store.getTranslation('chat.composer.remove_attachment', {name: file.filename})"
 							@click="attachedFiles.splice(idx, 1)"
 						>
-							<X class="h-3 w-3" />
+							<X class="h-3 w-3" aria-hidden="true" />
 						</button>
 					</div>
 					<div
 						v-for="file in uploadingFiles"
 						:key="file.key"
+						role="status"
+						aria-live="polite"
 						data-testid="attached-file-uploading"
 						class="flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2 text-xs text-muted-foreground"
 					>
-						<Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin" />
+						<Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
 						<span class="truncate">{{ store.getTranslation('chat.attachments.uploading', {name: file.filename}) }}</span>
 					</div>
 				</div>
@@ -56,6 +58,7 @@
 					ref="textareaRef"
 					v-model="message"
 					:placeholder="placeholder"
+					:aria-label="placeholder || store.getTranslation('chat.composer.send')"
 					rows="1"
 					class="min-h-15 max-h-50 w-full resize-none overflow-y-auto rounded-none border-none bg-transparent px-4 py-3 text-foreground shadow-none dark:bg-transparent placeholder:text-muted-foreground focus-visible:ring-0"
 					:disabled="chatStore.isStreaming || arenaPending"
@@ -69,15 +72,24 @@
 						<button
 							type="button"
 							data-testid="composer-attach-file"
-							class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-muted transition-colors"
+							class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-muted transition-colors focus-ring-visible"
 							:aria-label="store.getTranslation('chat.composer.attach_file')"
 							:title="store.getTranslation('chat.composer.attach_file')"
 							:disabled="chatStore.isStreaming"
 							@click="documentInputRef?.click()"
 						>
-							<Paperclip class="h-4 w-4" />
+							<Paperclip class="h-4 w-4" aria-hidden="true" />
 						</button>
-						<input ref="documentInputRef" data-testid="composer-file-input" type="file" :accept="attachAccept" multiple class="hidden" @change="handleDocumentSelect" />
+						<input
+							ref="documentInputRef"
+							data-testid="composer-file-input"
+							type="file"
+							:accept="attachAccept"
+							:aria-label="store.getTranslation('chat.composer.attach_file')"
+							multiple
+							class="hidden"
+							@change="handleDocumentSelect"
+						/>
 						<ModelSelector class="border-none! bg-transparent! shadow-none! hover:bg-muted/50" />
 						<template v-if="!arenaSelected">
 							<ToolSelector v-if="modelStore.hasToolCapability(modelStore.selectedModel)" class="shrink-0" />

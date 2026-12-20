@@ -180,6 +180,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.admin_users', titleFallback: 'Users'});
+
 import {ADMIN_USERS_EDIT} from '~/types/generated/permissions';
 import {ref, reactive, computed, watch, onMounted} from 'vue';
 import {Users, Plus, Trash2, Loader2, BarChart2} from 'lucide-vue-next';

@@ -2,9 +2,10 @@
 	<Popover v-if="isVisible" v-model:open="isOpen">
 		<PopoverTrigger as-child>
 			<button
+				type="button"
 				:class="
 					cn(
-						'flex items-center gap-2 px-2 py-1 rounded-md hover:bg-accent transition-colors text-xs',
+						'flex items-center gap-2 px-2 py-1 rounded-md hover:bg-accent transition-colors text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 						modelStore.selectedProviderSlug ? 'text-primary' : 'text-muted-foreground',
 						props.class,
 					)
@@ -17,132 +18,161 @@
 						v-html="triggerIcon.icon"
 					/>
 					<img v-else-if="triggerIcon?.type === 'png'" :src="triggerIcon.icon" class="h-4 w-4" alt="" />
-					<Server v-else class="h-4 w-4" />
+					<Server v-else class="h-4 w-4" aria-hidden="true" />
 				</template>
-				<Server v-else class="h-4 w-4" />
+				<Server v-else class="h-4 w-4" aria-hidden="true" />
 				<span class="max-w-32 truncate font-medium">{{ selectedLabel }}</span>
-				<ChevronDown class="h-3 w-3 text-muted-foreground" />
+				<ChevronDown class="h-3 w-3 text-muted-foreground" aria-hidden="true" />
 			</button>
 		</PopoverTrigger>
 		<PopoverContent class="w-[560px] max-w-[calc(100vw-1rem)] p-0 overflow-hidden" align="start" :side-offset="8">
 			<div class="flex h-[380px]">
-				<!-- Left: provider list -->
 				<div class="w-[240px] max-w-[50%] flex flex-col border-r border-border shrink-0">
-					<!-- Search -->
-					<div class="relative border-b border-border">
-						<Search class="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+					<div class="relative border-b border-border focus-ring-within">
+						<Search class="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" aria-hidden="true" />
 						<input
 							v-model="searchQuery"
+							type="text"
+							:aria-label="store.getTranslation('chat.provider_selector.search_placeholder')"
 							:placeholder="store.getTranslation('chat.provider_selector.search_placeholder')"
-							class="w-full pl-9 pr-10 py-2.5 text-sm bg-transparent outline-none placeholder:text-muted-foreground"
+							class="w-full pl-9 pr-11 py-2.5 text-sm bg-transparent outline-none placeholder:text-muted-foreground"
 						/>
-						<div class="absolute right-3 top-1/2 -translate-y-1/2">
+						<div class="absolute right-2 top-1/2 -translate-y-1/2">
 							<div class="relative">
 								<button
-									class="text-muted-foreground hover:text-foreground transition-colors"
+									type="button"
+									aria-label="Sort providers"
+									:aria-expanded="showSortMenu"
+									class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									:class="sortBy !== 'recommend' ? 'text-primary' : ''"
 									@click="showSortMenu = !showSortMenu"
 								>
-									<Filter class="h-3.5 w-3.5" />
+									<Filter class="h-3.5 w-3.5" aria-hidden="true" />
 								</button>
 								<div
 									v-if="showSortMenu"
-									class="absolute right-0 top-6 z-50 w-40 rounded-md border border-border bg-popover shadow-md py-1"
+									class="absolute right-0 top-7 z-50 w-40 rounded-md border border-border bg-popover shadow-md py-1"
 								>
 									<button
 										v-for="opt in sortOptions"
 										:key="opt.value"
-										class="w-full px-3 py-1.5 text-xs text-left hover:bg-accent transition-colors flex items-center justify-between"
+										type="button"
+										class="w-full px-3 py-1.5 text-xs text-left hover:bg-accent transition-colors flex items-center justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 										@click="sortBy = opt.value; showSortMenu = false"
 									>
 										{{ store.getTranslation(opt.labelKey) }}
-										<Check v-if="sortBy === opt.value" class="h-3 w-3 text-primary" />
+										<Check v-if="sortBy === opt.value" class="h-3 w-3 text-primary" aria-hidden="true" />
 									</button>
 								</div>
 							</div>
 						</div>
 					</div>
 
-					<!-- Provider list -->
 					<div class="flex-1 overflow-y-auto">
 						<div v-if="loading" class="flex items-center justify-center py-8 text-muted-foreground">
-							<Loader2 class="h-5 w-5 animate-spin" />
+							<Loader2 class="h-5 w-5 animate-spin" aria-hidden="true" />
 						</div>
 						<template v-else>
-							<!-- Automatic -->
-							<button
-								class="w-full px-3 py-2.5 flex items-center gap-3 transition-colors text-left"
+							<div
+								class="flex w-full items-center gap-1 pr-2 transition-colors"
 								:class="!modelStore.selectedProviderSlug && hoveredOpt === null ? 'bg-accent/70' : 'hover:bg-accent/40'"
-								@mouseenter="hoveredOpt = null; isHoveringAuto = true"
-								@mouseleave="isHoveringAuto = false"
-								@click="selectAuto"
 							>
-								<div class="h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0">
-									<Sparkles class="h-4 w-4 text-muted-foreground" />
-								</div>
-								<div class="flex-1 min-w-0">
-									<div class="text-sm font-medium">{{ store.getTranslation('chat.provider_selector.automatic') }}</div>
-									<div class="text-xs text-muted-foreground truncate">{{ store.getTranslation('chat.provider_selector.automatic_hint') }}</div>
-								</div>
-								<Check v-if="!modelStore.selectedProviderSlug" class="h-4 w-4 text-primary shrink-0" />
+								<button
+									type="button"
+									class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									@mouseenter="hoveredOpt = null; isHoveringAuto = true"
+									@mouseleave="isHoveringAuto = false"
+									@focus="hoveredOpt = null; isHoveringAuto = true"
+									@blur="isHoveringAuto = false"
+									@click="selectAuto"
+								>
+									<div class="h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0">
+										<Sparkles class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+									</div>
+									<div class="flex-1 min-w-0">
+										<div class="text-sm font-medium">{{ store.getTranslation('chat.provider_selector.automatic') }}</div>
+										<div class="text-xs text-muted-foreground truncate">{{ store.getTranslation('chat.provider_selector.automatic_hint') }}</div>
+									</div>
+									<Check v-if="!modelStore.selectedProviderSlug" class="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+								</button>
 								<Tooltip v-if="selectedModelIsDefault">
 									<TooltipTrigger as-child>
-										<span class="shrink-0 p-1 rounded hover:bg-accent" @click.stop="setDefaultProvider(null)">
-											<Bookmark class="h-4 w-4" :class="isDefaultProvider(null) ? 'fill-primary stroke-primary' : 'text-muted-foreground'" />
-										</span>
+										<button
+											type="button"
+											:aria-label="store.getTranslation('chat.provider_selector.set_as_default')"
+											:aria-pressed="isDefaultProvider(null)"
+											class="inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+											@click="setDefaultProvider(null)"
+										>
+											<Bookmark class="h-4 w-4" :class="isDefaultProvider(null) ? 'fill-primary stroke-primary' : 'text-muted-foreground'" aria-hidden="true" />
+										</button>
 									</TooltipTrigger>
 									<TooltipContent>
 										<p>{{ store.getTranslation('chat.provider_selector.set_as_default') }}</p>
 									</TooltipContent>
 								</Tooltip>
-							</button>
+							</div>
 
 							<div v-if="parentUnavailable" class="p-4 text-center text-xs text-muted-foreground">
 								{{ store.getTranslation('chat.provider_selector.unavailable_for_key') }}
 							</div>
 							<template v-else-if="sortedOptions.length > 0">
-								<button
+								<div
 									v-for="opt in sortedOptions"
 									:key="opt.id"
-									class="w-full px-3 py-2.5 flex items-center gap-3 transition-colors text-left"
+									class="flex w-full items-center gap-1 pr-2 transition-colors"
 									:class="[
 										rowDisabled(opt) ? 'opacity-40 pointer-events-none' : '',
 										(hoveredOpt?.id === opt.id || (isSelected(opt) && hoveredOpt === null && !isHoveringAuto)) ? 'bg-accent/70' : 'hover:bg-accent/40',
 									]"
-									@mouseenter="hoveredOpt = opt; isHoveringAuto = false"
-									@mouseleave="hoveredOpt = null"
-									@click="selectOption(opt)"
 								>
-									<div class="h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0 overflow-hidden">
-										<div
-											v-if="getProviderIconData(opt.provider_name, opt.provider_slug)?.type === 'svg'"
-											class="h-4 w-4 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full"
-											v-html="providerIconHtml(opt.provider_name, opt.provider_slug)"
-										/>
-										<img
-											v-else-if="getProviderIconData(opt.provider_name, opt.provider_slug)?.type === 'png'"
-											:src="getProviderIconData(opt.provider_name, opt.provider_slug)?.icon"
-											class="h-4 w-4"
-											alt=""
-										/>
-										<Bot v-else class="h-3.5 w-3.5 text-muted-foreground" />
-									</div>
-									<div class="flex-1 min-w-0">
-										<div class="text-sm font-medium truncate">{{ opt.provider_name || opt.provider_slug || '—' }}</div>
-										<div class="text-xs text-muted-foreground truncate">{{ opt.provider_slug }}</div>
-									</div>
-									<div class="h-2 w-2 rounded-full shrink-0" :class="getStatusColor(opt)" />
+									<button
+										type="button"
+										:disabled="rowDisabled(opt)"
+										class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+										@mouseenter="hoveredOpt = opt; isHoveringAuto = false"
+										@mouseleave="hoveredOpt = null"
+										@focus="hoveredOpt = opt; isHoveringAuto = false"
+										@blur="hoveredOpt = null"
+										@click="selectOption(opt)"
+									>
+										<div class="h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0 overflow-hidden">
+											<div
+												v-if="getProviderIconData(opt.provider_name, opt.provider_slug)?.type === 'svg'"
+												class="h-4 w-4 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full"
+												v-html="providerIconHtml(opt.provider_name, opt.provider_slug)"
+											/>
+											<img
+												v-else-if="getProviderIconData(opt.provider_name, opt.provider_slug)?.type === 'png'"
+												:src="getProviderIconData(opt.provider_name, opt.provider_slug)?.icon"
+												class="h-4 w-4"
+												alt=""
+											/>
+											<Bot v-else class="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+										</div>
+										<div class="flex-1 min-w-0">
+											<div class="text-sm font-medium truncate">{{ opt.provider_name || opt.provider_slug || '—' }}</div>
+											<div class="text-xs text-muted-foreground truncate">{{ opt.provider_slug }}</div>
+										</div>
+										<div class="h-2 w-2 rounded-full shrink-0" :class="getStatusColor(opt)" aria-hidden="true" />
+									</button>
 									<Tooltip v-if="selectedModelIsDefault">
 										<TooltipTrigger as-child>
-											<span class="shrink-0 p-1 rounded hover:bg-accent" @click.stop="setDefaultProvider(opt.provider_slug)">
-												<Bookmark class="h-4 w-4" :class="isDefaultProvider(opt.provider_slug) ? 'fill-primary stroke-primary' : 'text-muted-foreground'" />
-											</span>
+											<button
+												type="button"
+												:aria-label="store.getTranslation('chat.provider_selector.set_as_default')"
+												:aria-pressed="isDefaultProvider(opt.provider_slug)"
+												class="inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												@click="setDefaultProvider(opt.provider_slug)"
+											>
+												<Bookmark class="h-4 w-4" :class="isDefaultProvider(opt.provider_slug) ? 'fill-primary stroke-primary' : 'text-muted-foreground'" aria-hidden="true" />
+											</button>
 										</TooltipTrigger>
 										<TooltipContent>
 											<p>{{ store.getTranslation('chat.provider_selector.set_as_default') }}</p>
 										</TooltipContent>
 									</Tooltip>
-								</button>
+								</div>
 							</template>
 							<div v-else class="p-4 text-center text-xs text-muted-foreground">
 								{{ store.getTranslation('chat.provider_selector.no_providers') }}

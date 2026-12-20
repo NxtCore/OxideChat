@@ -1,30 +1,27 @@
 <template>
 	<div class="flex flex-col gap-2">
-		<div
-			class="flex cursor-pointer items-center gap-2 text-primary transition-opacity hover:opacity-80 select-none"
-			@click="
-				() => {
-					userToggled = true;
-					isExpanded = !isExpanded;
-				}
-			"
+		<button
+			type="button"
+			:aria-expanded="isExpanded"
+			class="flex w-full cursor-pointer items-center gap-2 rounded-md text-left text-primary transition-opacity hover:opacity-80 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			@click="toggleExpanded"
 		>
-			<Wrench class="h-3.5 w-3.5" />
+			<Wrench class="h-3.5 w-3.5" aria-hidden="true" />
 			<span class="text-[10px] font-bold uppercase tracking-widest">{{ store.getTranslation('chat.tool_execution.tool') }}: {{ name }}</span>
 			<span v-if="isExecuting" class="flex items-center gap-1 text-xs text-muted-foreground">
-				<Loader2 class="h-3 w-3 animate-spin" />
+				<Loader2 class="h-3 w-3 animate-spin" aria-hidden="true" />
 				{{ store.getTranslation('chat.tool_execution.running') }}
 			</span>
 			<span v-else-if="error" class="flex items-center gap-1 text-xs text-destructive">
-				<AlertCircle class="h-3 w-3" />
+				<AlertCircle class="h-3 w-3" aria-hidden="true" />
 				{{ store.getTranslation('chat.tool_execution.failed') }}
 			</span>
 			<span v-else-if="output !== undefined" class="flex items-center gap-1 text-xs text-success">
-				<CheckCircle class="h-3 w-3" />
+				<CheckCircle class="h-3 w-3" aria-hidden="true" />
 				{{ store.getTranslation('chat.tool_execution.complete') }}
 			</span>
-			<ChevronDown class="ml-auto h-3 w-3 transition-transform" :class="isExpanded ? 'rotate-180' : ''" />
-		</div>
+			<ChevronDown class="ml-auto h-3 w-3 transition-transform" :class="isExpanded ? 'rotate-180' : ''" aria-hidden="true" />
+		</button>
 
 		<div v-if="knowledgeSources.length" class="flex flex-wrap gap-1.5" data-testid="knowledge-sources">
 			<component
@@ -57,12 +54,18 @@
 						store.getTranslation('chat.tool_execution.generated_image') || 'Generated Image'
 					}}</span>
 					<div class="relative group">
-						<img
-							:src="generatedImageUrl"
-							alt="Generated image"
-							class="rounded-lg max-w-full max-h-96 object-contain cursor-pointer hover:opacity-90 transition-opacity"
+						<button
+							type="button"
+							aria-label="Open generated image preview"
+							class="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							@click="openImageModal"
-						/>
+						>
+							<img
+								:src="generatedImageUrl"
+								alt="Generated image"
+								class="rounded-lg max-w-full max-h-96 object-contain cursor-pointer hover:opacity-90 transition-opacity"
+							/>
+						</button>
 					</div>
 				</div>
 
@@ -75,7 +78,7 @@
 
 				<div v-if="error" class="mb-3">
 					<span class="text-xs font-medium text-destructive mb-1 block">{{ store.getTranslation('chat.tool_execution.error') }}</span>
-					<div class="rounded-md bg-destructive/10 border border-destructive/20 p-2 text-xs text-destructive">
+					<div role="alert" class="rounded-md bg-destructive/10 border border-destructive/20 p-2 text-xs text-destructive">
 						{{ error }}
 					</div>
 				</div>
@@ -100,6 +103,7 @@ import ImagePreview from '~/components/ImagePreview.vue';
 import {useMainStore} from '~/stores';
 
 const store = useMainStore();
+const {announce} = useLiveAnnouncer();
 
 const props = defineProps<{
 	id: string;
@@ -114,6 +118,22 @@ const props = defineProps<{
 const isExpanded = ref(props.isExecuting ?? false);
 const showImageModal = ref(false);
 const userToggled = ref(false);
+
+function toggleExpanded() {
+	userToggled.value = true;
+	isExpanded.value = !isExpanded.value;
+}
+
+watch(
+	() => [props.isExecuting, props.error, props.output !== undefined] as const,
+	([executing, err, hasOutput], prev) => {
+		if (err && err !== prev?.[1]) {
+			announce(`${props.name}: ${store.getTranslation('chat.tool_execution.failed')}`, 'assertive');
+		} else if (!executing && hasOutput && prev?.[0]) {
+			announce(`${props.name}: ${store.getTranslation('chat.tool_execution.complete')}`, 'polite');
+		}
+	}
+);
 
 watchEffect(() => {
 	if (!props.isExecuting && props.output !== undefined && !userToggled.value) {

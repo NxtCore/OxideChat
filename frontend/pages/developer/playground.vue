@@ -180,6 +180,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'developer.nav.playground', titleFallback: 'Playground'});
+
 import {AlertTriangle, Check, Copy, Eraser, KeyRound, Loader2, RotateCcw, Send as SendIcon, Square} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';

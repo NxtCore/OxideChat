@@ -46,6 +46,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.models', titleFallback: 'Model Settings'});
+
 import {ArrowLeft, Bot} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useIconsStore} from '@/stores/icons';

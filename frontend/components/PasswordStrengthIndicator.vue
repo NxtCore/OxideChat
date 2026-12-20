@@ -1,9 +1,13 @@
 <template>
 	<div class="password-strength-indicator flex flex-col gap-2">
 		<div class="flex items-center gap-2">
-			<div class="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-				<div class="h-full transition-all duration-300 rounded-full" :class="strengthBarClass" :style="{width: `${strengthPercentage}%`}" />
-			</div>
+			<ShadProgressBar
+				:value="strengthPercentage"
+				label="Password strength"
+				:value-text="`${strengthLevel} (${metCount} of ${totalRequirements} requirements met)`"
+				class="h-2 flex-1"
+				:bar-class="strengthBarClass"
+			/>
 		</div>
 
 		<div class="grid grid-cols-2 gap-1 text-xs" v-if="showRequirements">
@@ -13,8 +17,11 @@
 				class="flex items-center gap-1.5 transition-colors duration-200"
 				:class="req.met ? 'text-success' : 'text-muted-foreground'"
 			>
-				<component :is="req.met ? CheckCircle2 : Circle" class="size-3.5 shrink-0" :class="req.met ? '' : 'opacity-50'" />
-				<span>{{ req.label }}</span>
+				<component :is="req.met ? CheckCircle2 : Circle" class="size-3.5 shrink-0" :class="req.met ? '' : 'opacity-50'" aria-hidden="true" />
+				<span>
+					<span class="sr-only">{{ req.met ? 'Met: ' : 'Not met: ' }}</span>
+					{{ req.label }}
+				</span>
 			</div>
 		</div>
 	</div>

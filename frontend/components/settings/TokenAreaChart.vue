@@ -1,134 +1,141 @@
 <template>
-	<div ref="chartRef" class="relative">
-		<svg
-			:viewBox="`0 0 ${chartWidth} ${chartHeight}`"
-			class="h-[200px] w-full overflow-visible"
-			role="img"
-			@mouseleave="hovered = null"
-		>
-			<g class="text-muted-foreground">
-				<line
-					v-for="tick in yTicks"
-					:key="tick.value"
-					:x1="padding.left"
-					:x2="chartWidth - padding.right"
-					:y1="tick.y"
-					:y2="tick.y"
-					stroke="currentColor"
-					stroke-opacity="0.14"
-				/>
-				<text
-					v-for="tick in yTicks"
-					:key="`label-${tick.value}`"
-					:x="padding.left - 8"
-					:y="tick.y + 4"
-					text-anchor="end"
-					class="fill-current text-[11px] font-medium tabular-nums"
-				>
-					{{ formatTokens(tick.value) }}
-				</text>
-			</g>
-
-			<g>
-				<path
-					v-for="layer in areaLayers"
-					:key="layer.key"
-					:d="layer.areaPath"
-					:fill="layer.color"
-					fill-opacity="0.22"
-				/>
-				<path
-					v-for="layer in areaLayers"
-					:key="`line-${layer.key}`"
-					:d="layer.linePath"
-					fill="none"
-					:stroke="layer.color"
-					stroke-width="2"
-					stroke-linejoin="round"
-					stroke-linecap="round"
-				/>
-			</g>
-
-			<g v-if="hovered">
-				<line
-					:x1="hovered.cx"
-					:x2="hovered.cx"
-					:y1="padding.top"
-					:y2="chartHeight - padding.bottom"
-					stroke="currentColor"
-					stroke-opacity="0.3"
-					class="text-muted-foreground"
-				/>
-				<circle
-					v-for="pt in hovered.points"
-					:key="pt.key"
-					:cx="hovered.cx"
-					:cy="pt.y"
-					r="4"
-					:fill="pt.color"
-					stroke="var(--card)"
-					stroke-width="2"
-				/>
-			</g>
-
-			<g>
-				<template v-for="(slot, idx) in hoverSlots" :key="slot.day">
-					<rect
-						:x="slot.x"
-						:y="padding.top"
-						:width="slot.width"
-						:height="plotHeight"
-						fill="transparent"
-						tabindex="0"
-						class="cursor-pointer focus:outline-none"
-						@mousemove="onHover($event, idx)"
-						@focus="onFocus(idx)"
-						@blur="hovered = null"
+	<SettingsAccessibleChart v-slot="{titleId}" :title="chartTitle" :columns="tableColumns" :rows="tableRows">
+		<div ref="chartRef" class="relative">
+			<svg
+				:viewBox="`0 0 ${chartWidth} ${chartHeight}`"
+				class="h-[200px] w-full overflow-visible"
+				role="group"
+				:aria-labelledby="titleId"
+				@mouseleave="hovered = null"
+			>
+				<g class="text-muted-foreground">
+					<line
+						v-for="tick in yTicks"
+						:key="tick.value"
+						:x1="padding.left"
+						:x2="chartWidth - padding.right"
+						:y1="tick.y"
+						:y2="tick.y"
+						stroke="currentColor"
+						stroke-opacity="0.14"
 					/>
 					<text
-						v-if="slot.showLabel"
-						:x="slot.cx"
-						:y="chartHeight - 6"
-						text-anchor="middle"
-						class="fill-muted-foreground text-[11px] font-medium"
+						v-for="tick in yTicks"
+						:key="`label-${tick.value}`"
+						:x="padding.left - 8"
+						:y="tick.y + 4"
+						text-anchor="end"
+						class="fill-current text-[11px] font-medium tabular-nums"
 					>
-						{{ slot.label }}
+						{{ formatTokens(tick.value) }}
 					</text>
-				</template>
-			</g>
-		</svg>
+				</g>
 
-		<div
-			v-if="hovered"
-			class="pointer-events-none absolute z-20 w-52 rounded-lg border border-border bg-popover px-3 py-2.5 text-popover-foreground shadow-lg"
-			:style="{left: `${hovered.tx}px`, top: `${hovered.ty}px`}"
-		>
-			<p class="mb-1.5 text-xs font-semibold text-muted-foreground">{{ hovered.day }}</p>
-			<div class="space-y-1">
-				<div v-for="pt in hovered.points" :key="pt.key" class="flex items-center justify-between gap-3 text-xs">
-					<div class="flex items-center gap-1.5">
-						<span class="h-2 w-2 shrink-0 rounded-full" :style="{backgroundColor: pt.color}" />
-						<span class="text-muted-foreground">{{ pt.name }}</span>
+				<g>
+					<path
+						v-for="layer in areaLayers"
+						:key="layer.key"
+						:d="layer.areaPath"
+						:fill="layer.color"
+						fill-opacity="0.22"
+					/>
+					<path
+						v-for="layer in areaLayers"
+						:key="`line-${layer.key}`"
+						:d="layer.linePath"
+						fill="none"
+						:stroke="layer.color"
+						:stroke-dasharray="layer.dashArray"
+						stroke-width="2"
+						stroke-linejoin="round"
+						stroke-linecap="round"
+					/>
+				</g>
+
+				<g v-if="hovered">
+					<line
+						:x1="hovered.cx"
+						:x2="hovered.cx"
+						:y1="padding.top"
+						:y2="chartHeight - padding.bottom"
+						stroke="currentColor"
+						stroke-opacity="0.3"
+						class="text-muted-foreground"
+					/>
+					<circle
+						v-for="pt in hovered.points"
+						:key="pt.key"
+						:cx="hovered.cx"
+						:cy="pt.y"
+						r="4"
+						:fill="pt.color"
+						stroke="var(--card)"
+						stroke-width="2"
+					/>
+				</g>
+
+				<g>
+					<template v-for="(slot, idx) in hoverSlots" :key="slot.day">
+						<rect
+							:x="slot.x"
+							:y="padding.top"
+							:width="slot.width"
+							:height="plotHeight"
+							fill="transparent"
+							tabindex="0"
+							role="graphics-symbol"
+							:aria-label="slot.ariaLabel"
+							class="cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2"
+							@mousemove="onHover($event, idx)"
+							@focus="onFocus(idx)"
+							@blur="hovered = null"
+						/>
+						<text
+							v-if="slot.showLabel"
+							:x="slot.cx"
+							:y="chartHeight - 6"
+							text-anchor="middle"
+							class="fill-muted-foreground text-[11px] font-medium"
+						>
+							{{ slot.label }}
+						</text>
+					</template>
+				</g>
+			</svg>
+
+			<div
+				v-if="hovered"
+				class="pointer-events-none absolute z-20 w-52 rounded-lg border border-border bg-popover px-3 py-2.5 text-popover-foreground shadow-lg"
+				:style="{left: `${hovered.tx}px`, top: `${hovered.ty}px`}"
+			>
+				<p class="mb-1.5 text-xs font-semibold text-muted-foreground">{{ hovered.day }}</p>
+				<div class="space-y-1">
+					<div v-for="pt in hovered.points" :key="pt.key" class="flex items-center justify-between gap-3 text-xs">
+						<div class="flex items-center gap-1.5">
+							<span class="h-2 w-2 shrink-0 rounded-full" :style="{backgroundColor: pt.color}" aria-hidden="true" />
+							<span class="text-muted-foreground">{{ pt.name }}</span>
+						</div>
+						<span class="font-medium tabular-nums">{{ formatTokens(pt.value) }}</span>
 					</div>
-					<span class="font-medium tabular-nums">{{ formatTokens(pt.value) }}</span>
 				</div>
 			</div>
-		</div>
 
-		<div class="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
-			<button
-				v-for="item in seriesKeys"
-				:key="item.key"
-				type="button"
-				class="flex items-center gap-1.5 text-xs transition-opacity"
-				:class="disabledKeys.has(item.key) ? 'opacity-35' : 'opacity-100'"
-				@click="toggleSeries(item.key)"
-			>
-				<span class="h-2 w-2 shrink-0 rounded-full" :style="{backgroundColor: item.color}" />
-				<span class="text-muted-foreground">{{ item.name }}</span>
-			</button>
+			<div class="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+				<button
+					v-for="item in seriesKeys"
+					:key="item.key"
+					type="button"
+					:aria-pressed="!disabledKeys.has(item.key)"
+					class="flex items-center gap-1.5 rounded px-1 py-0.5 text-xs transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					:class="disabledKeys.has(item.key) ? 'opacity-35' : 'opacity-100'"
+					@click="toggleSeries(item.key)"
+				>
+					<span class="h-2 w-2 shrink-0 rounded-full" :style="{backgroundColor: item.color}" aria-hidden="true" />
+					<span class="text-muted-foreground">{{ item.name }}</span>
+				</button>
+			</div>
 		</div>
-	</div>
+	</SettingsAccessibleChart>
 </template>
 
 <script setup lang="ts">
@@ -144,7 +151,30 @@ export interface TokenAreaRow {
 const props = defineProps<{
 	data: TokenAreaRow[];
 	categories: Record<'input' | 'output' | 'reasoning', {name: string; color: string}>;
+	title?: string;
 }>();
+
+const chartTitle = computed(() => props.title || 'Token usage over time');
+const tableColumns = computed(() => [
+	{key: 'day', label: 'Date', align: 'left' as const},
+	{key: 'input', label: props.categories.input?.name ?? 'Input', align: 'right' as const},
+	{key: 'output', label: props.categories.output?.name ?? 'Output', align: 'right' as const},
+	{key: 'reasoning', label: props.categories.reasoning?.name ?? 'Reasoning', align: 'right' as const},
+]);
+const tableRows = computed(() =>
+	props.data.map(row => ({
+		day: row.day,
+		input: formatTokens(row.input),
+		output: formatTokens(row.output),
+		reasoning: formatTokens(row.reasoning),
+	}))
+);
+
+const SERIES_DASH: Record<'input' | 'output' | 'reasoning', string | undefined> = {
+	input: undefined,
+	output: '6 3',
+	reasoning: '2 3',
+};
 
 const chartRef = ref<HTMLElement | null>(null);
 const {width: measuredWidth} = useElementSize(chartRef);
@@ -213,7 +243,7 @@ const areaLayers = computed(() => {
 			topPts.length === 1
 				? ''
 				: `M ${topPts.join(' L ')} L ${botPts.join(' L ')} Z`;
-		return {key: series.key, color: series.color, linePath, areaPath};
+		return {key: series.key, color: series.color, dashArray: SERIES_DASH[series.key], linePath, areaPath};
 	});
 });
 
@@ -224,9 +254,11 @@ const hoverSlots = computed(() => {
 	const slotW = plotWidth.value / n;
 	return props.data.map((row, i) => {
 		const cx = xAt(i);
+		const summary = activeKeys.value.map(s => `${s.name} ${formatTokens(row[s.key] || 0)}`).join(', ');
 		return {
 			day: row.day,
 			label: row.day.length > 10 ? row.day.slice(5) : row.day,
+			ariaLabel: `${row.day}: ${summary}`,
 			cx,
 			x: n === 1 ? padding.left : Math.max(padding.left, cx - slotW / 2),
 			width: n === 1 ? plotWidth.value : slotW,
