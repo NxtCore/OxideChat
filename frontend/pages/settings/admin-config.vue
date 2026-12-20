@@ -155,6 +155,56 @@
 				</SettingsRow>
 			</div>
 
+			<div class="rounded-lg border border-border bg-card p-6" data-testid="config-default-starters">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.default_starters')" :hint="store.getTranslation('settings.admin_config.default_starters_hint')" stacked>
+					<div class="space-y-2.5 max-w-xl">
+						<div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+							<span v-if="form.default_starters_mode === 'default'" data-testid="config-default-starters-status">
+								{{ store.getTranslation('settings.admin_config.default_starters_using_defaults') }}
+							</span>
+							<span v-else-if="form.default_starters_mode === 'disabled'" data-testid="config-default-starters-status">
+								{{ store.getTranslation('settings.admin_config.default_starters_disabled_state') }}
+							</span>
+							<span v-else />
+							<div v-if="canEdit" class="flex items-center gap-2">
+								<ShadButton
+									type="button"
+									size="sm"
+									variant="outline"
+									:disabled="settingsForm.saving || form.default_starters_mode === 'disabled'"
+									data-testid="config-default-starters-disable"
+									@click="disableDefaultStarters"
+								>
+									{{ store.getTranslation('settings.admin_config.default_starters_disable') }}
+								</ShadButton>
+								<ShadButton
+									type="button"
+									size="sm"
+									variant="ghost"
+									:disabled="settingsForm.saving || form.default_starters_mode === 'default'"
+									data-testid="config-default-starters-restore"
+									@click="restoreDefaultStarters"
+								>
+									{{ store.getTranslation('settings.admin_config.default_starters_restore') }}
+								</ShadButton>
+							</div>
+						</div>
+						<div class="space-y-2">
+							<ShadInput
+								v-for="(_, index) in form.default_starters"
+								:key="index"
+								:model-value="form.default_starters[index]"
+								:data-testid="`config-default-starter-${index}`"
+								:placeholder="starterPlaceholder(index)"
+								maxlength="300"
+								:disabled="!canEdit || settingsForm.saving"
+								@update:model-value="onStarterInput(index, String($event))"
+							/>
+						</div>
+					</div>
+				</SettingsRow>
+			</div>
+
 			<div class="rounded-lg border border-border bg-card p-6">
 				<SettingsRow :label="store.getTranslation('settings.admin_config.interactive_ui')" :hint="store.getTranslation('settings.admin_config.interactive_ui_hint')">
 					<ShadSwitch v-model="form.interactive_ui.all_models" :disabled="!canEdit || settingsForm.saving" data-testid="config-interactive-ui-all" />
@@ -227,6 +277,26 @@ const canEdit = computed(() => store.hasPermission(ADMIN_CONFIG_EDIT));
 const queryTab = String(useRoute().query.tab);
 const currentTab = ref(TABS.includes(queryTab) ? queryTab : 'general');
 
+const MAX_DEFAULT_STARTERS = 4;
+const MAX_DEFAULT_STARTER_LEN = 300;
+const FALLBACK_STARTER_KEYS = [
+	'chat.empty_state.default_starter_1',
+	'chat.empty_state.default_starter_2',
+	'chat.empty_state.default_starter_3',
+	'chat.empty_state.default_starter_4',
+];
+
+function padStarters(list: string[] | null | undefined): string[] {
+	const items = (list ?? []).slice(0, MAX_DEFAULT_STARTERS);
+	while (items.length < MAX_DEFAULT_STARTERS) items.push('');
+	return items;
+}
+
+function initialStartersMode(list: string[] | null | undefined): 'default' | 'custom' | 'disabled' {
+	if (list == null) return 'default';
+	return list.length === 0 ? 'disabled' : 'custom';
+}
+
 const form = reactive({
 	provider_routing: {
 		selector_enabled: store.base?.provider_routing.selector_enabled ?? false,
@@ -251,6 +321,8 @@ const form = reactive({
 	interactive_ui: {
 		all_models: store.base?.interactive_ui?.all_models ?? false,
 	},
+	default_starters_mode: initialStartersMode(store.base?.default_starters),
+	default_starters: padStarters(store.base?.default_starters),
 	title_generation: {
 		enabled: store.base?.title_generation.enabled ?? false,
 		model_id: store.base?.title_generation.model_id ?? null,
@@ -262,6 +334,45 @@ const form = reactive({
 		generate_titles: store.base?.subagents.generate_titles ?? false,
 	},
 });
+
+function starterPlaceholder(index: number): string {
+	if (form.default_starters_mode === 'default') {
+		const key = FALLBACK_STARTER_KEYS[index];
+		if (key) {
+			const fallback = store.getTranslation(key);
+			if (fallback !== key) return fallback;
+		}
+	}
+	return store.getTranslation('settings.admin_config.default_starters_placeholder', {index: String(index + 1)});
+}
+
+function onStarterInput(index: number, value: string) {
+	form.default_starters[index] = value;
+	const hasAny = form.default_starters.some(item => item.trim().length > 0);
+	form.default_starters_mode = hasAny ? 'custom' : 'disabled';
+}
+
+function disableDefaultStarters() {
+	form.default_starters = padStarters([]);
+	form.default_starters_mode = 'disabled';
+}
+
+function restoreDefaultStarters() {
+	form.default_starters = padStarters([]);
+	form.default_starters_mode = 'default';
+}
+
+function defaultStartersPayload(): string[] | null {
+	if (form.default_starters_mode === 'default') return null;
+	if (form.default_starters_mode === 'disabled') return [];
+	return form.default_starters.map(item => item.trim()).filter(Boolean);
+}
+
+function defaultStartersInvalid(): boolean {
+	if (form.default_starters_mode !== 'custom') return false;
+	const normalized = form.default_starters.map(item => item.trim()).filter(Boolean);
+	return normalized.length > MAX_DEFAULT_STARTERS || normalized.some(item => item.length > MAX_DEFAULT_STARTER_LEN);
+}
 
 function subagentLimitsInvalid(): boolean {
 	const {max_concurrent, max_per_turn} = form.subagents;
@@ -299,6 +410,7 @@ const settingsForm = useSettingsForm({
 	validate: () => {
 		if (quotaValue(form.storage.quota_mb) === undefined) return 'settings.admin_config.storage_quota_invalid';
 		if (subagentLimitsInvalid()) return 'settings.admin_config.subagents_limits_invalid';
+		if (defaultStartersInvalid()) return 'settings.admin_config.default_starters_invalid';
 		return emptyAllowlistError(form.provider_routing.allowed_providers);
 	},
 	savedKey: 'settings.admin_config.save_success',
@@ -306,12 +418,17 @@ const settingsForm = useSettingsForm({
 	save: async () => {
 		const selectorChanged = store.base?.provider_routing.selector_enabled !== form.provider_routing.selector_enabled;
 		form.storage.quota_mb = quotaValue(form.storage.quota_mb) ?? null;
-		await patchAdminConfig(form);
+		const starters = defaultStartersPayload();
+		const {default_starters_mode: _mode, default_starters: _raw, ...payloadRest} = form;
+		await patchAdminConfig({...payloadRest, default_starters: starters});
+		form.default_starters = padStarters(starters);
+		form.default_starters_mode = initialStartersMode(starters);
 		if (selectorChanged) store.refreshChatProviderSelector();
 		if (store.base) {
-			const {language, interactive_ui, ...rest} = form;
+			const {language, interactive_ui, default_starters_mode: _m, default_starters: _s, ...rest} = form;
 			Object.assign(store.base, JSON.parse(JSON.stringify(rest)), {
 				default_language: language,
+				default_starters: starters,
 				interactive_ui: {...(store.base.interactive_ui ?? {provider_ids: [], model_ids: []}), all_models: interactive_ui.all_models},
 			});
 			store.applyLanguage();

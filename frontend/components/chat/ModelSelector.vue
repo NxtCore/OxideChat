@@ -15,6 +15,20 @@
 			</button>
 		</template>
 
+		<template #empty>
+			<div v-if="showZeroModelGuidance" class="flex flex-col items-center gap-2 p-6 text-center" data-testid="model-selector-empty-guidance">
+				<p class="text-sm text-muted-foreground">
+					{{ store.getTranslation(canEditProviders ? 'chat.model_selector.no_models_admin_hint' : 'chat.model_selector.no_models_user_hint') }}
+				</p>
+				<ShadButton v-if="canEditProviders" as-child size="sm" variant="outline" data-testid="model-selector-add-provider" @click="isOpen = false">
+					<NuxtLink to="/settings/providers/new">
+						{{ store.getTranslation('chat.empty_state.add_provider_cta') }}
+					</NuxtLink>
+				</ShadButton>
+			</div>
+			<div v-else-if="emptyText" class="p-4 text-center text-sm text-muted-foreground">{{ emptyText }}</div>
+		</template>
+
 		<template #before-models="{activeRow, setActiveRow}">
 							<template v-for="(section, sectionIndex) in presetSections" :key="section.key">
 								<p v-if="showSectionHeaders" class="px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
@@ -182,7 +196,9 @@ import {usePresetStore} from '~/stores/presetStore';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
+import {useBudgetStore} from '~/stores/budgetStore';
 import {useMainStore} from '~/stores';
+import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 import {useModelPicker} from '~/composables/useModelPicker';
 import {cn} from '~/lib/utils';
 import RowTooltip from './RowTooltip.vue';
@@ -195,8 +211,10 @@ const chatStore = useChatStore();
 const modelStore = useModelStore();
 const presetStore = usePresetStore();
 const preferencesStore = usePreferencesStore();
+const budgetStore = useBudgetStore();
 const store = useMainStore();
 const easterEggs = useEasterEggs();
+const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
 
 const selected = computed(() => modelStore.selectedModel);
 const fullName = computed(() => modelStore.selectedModel?.display_name || store.getTranslation('chat.model_selector.select_model'));
@@ -270,6 +288,15 @@ const emptyText = computed(() => {
 	if (!presetOnlyFilter.value && picker.models.length === 0 && presetSections.value.length === 0) return store.getTranslation('chat.model_selector.no_models');
 	return null;
 });
+const showZeroModelGuidance = computed(
+	() =>
+		!modelStore.modelsLoading &&
+		!presetOnlyFilter.value &&
+		picker.selectedFilter === 'all' &&
+		!picker.searchQuery.trim() &&
+		picker.models.length === 0 &&
+		presetSections.value.length === 0,
+);
 
 const showSectionHeaders = computed(() => !presetOnlyFilter.value);
 
@@ -282,7 +309,7 @@ function presetProblem(preset: PresetResponse): string | null {
 	const blocked = isArena(preset)
 		? preset.levels.some(level => level.unavailable || level.model?.budget_blocked)
 		: hasLevels(preset) ? preset.levels.every(level => level.unavailable || level.model?.budget_blocked) : !!preset.base_model?.budget_blocked;
-	if (blocked) return store.getTranslation('settings.budgets.reached');
+	if (blocked) return budgetStore.blockedReasonText;
 	return null;
 }
 
@@ -325,7 +352,7 @@ async function toggleDefaultKey(key: string) {
 
 function selectModel(model: ModelList) {
 	if (model.budget_blocked) {
-		store.toast(store.getTranslation('settings.budgets.reached'), {type: 'warning'});
+		store.toast(budgetStore.blockedReasonText, {type: 'warning'});
 		return;
 	}
 	modelStore.setSelectedModel(model);

@@ -107,4 +107,53 @@ test.describe('chat composer bar', () => {
 		await panel.getByTestId('sampling-selector').click();
 		await expect(page.getByTestId('sampling-panel')).toBeInViewport({ratio: 1});
 	});
+
+	test('persists drafts across reloads and chat switches and clears them on send', async ({page, t, seed}) => {
+		await page.goto('/');
+		await pickSeedModel(page, t, seed.model.displayName);
+
+		const textarea = page.getByTestId('chat-composer').locator('textarea');
+		await textarea.fill('Unsent new-chat draft');
+		await page.reload();
+		await expect(page.getByTestId('chat-composer').locator('textarea')).toHaveValue('Unsent new-chat draft');
+
+		await page.getByTestId('composer-send').click();
+		await expect(page).toHaveURL(/\/chats\/[^/]+$/);
+		await expect(page.getByTestId('chat-composer').locator('textarea')).toHaveValue('');
+
+		await page.getByTestId('chat-composer').locator('textarea').fill('Per-chat unsent reply');
+		await page.reload();
+		await expect(page.getByTestId('chat-composer').locator('textarea')).toHaveValue('Per-chat unsent reply');
+
+		await page.keyboard.press('Escape');
+		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+		await page.keyboard.press('Control+Shift+O');
+		await expect(page).toHaveURL(/\/$/);
+		await expect(page.getByTestId('chat-composer').locator('textarea')).toHaveValue('');
+	});
+
+	test('toggles keyboard shortcuts help dialog and suppresses single-key shortcuts while typing', async ({page, t, seed}) => {
+		await page.goto('/');
+		await pickSeedModel(page, t, seed.model.displayName);
+
+		const textarea = page.getByTestId('chat-composer').locator('textarea');
+		await textarea.click();
+		await textarea.type('hello?');
+		await expect(page.getByTestId('shortcuts-help-dialog')).toBeHidden();
+		await expect(textarea).toHaveValue('hello?');
+
+		await textarea.blur();
+		await page.keyboard.press('?');
+		await expect(page.getByTestId('shortcuts-help-dialog')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByTestId('shortcuts-help-dialog')).toBeHidden();
+
+		await page.keyboard.press('Control+/');
+		await expect(page.getByTestId('shortcuts-help-dialog')).toBeVisible();
+		await page.keyboard.press('Control+/');
+		await expect(page.getByTestId('shortcuts-help-dialog')).toBeHidden();
+
+		await page.keyboard.press('/');
+		await expect(textarea).toBeFocused();
+	});
 });

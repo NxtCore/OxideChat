@@ -17,8 +17,11 @@
 			<span v-else class="min-w-0 flex-1 truncate" :title="notice.body ? `${notice.title}: ${notice.body}` : notice.title">
 				{{ notice.title }}<template v-if="notice.body">: {{ notice.body }}</template>
 			</span>
-			<a v-if="notice.link" :href="notice.link" target="_blank" rel="noopener noreferrer" class="inline-flex shrink-0 items-center gap-1 font-medium underline-offset-2 hover:underline">
-				{{ store.getTranslation('notices.details') }}
+			<NuxtLink v-if="notice.to" :to="notice.to" class="inline-flex shrink-0 items-center gap-1 font-medium underline-offset-2 hover:underline">
+				{{ notice.actionLabel || store.getTranslation('notices.details') }}
+			</NuxtLink>
+			<a v-else-if="notice.link" :href="notice.link" target="_blank" rel="noopener noreferrer" class="inline-flex shrink-0 items-center gap-1 font-medium underline-offset-2 hover:underline">
+				{{ notice.actionLabel || store.getTranslation('notices.details') }}
 				<ExternalLink class="h-3 w-3" />
 			</a>
 			<button v-if="index === 0 && visible.length > 1" data-testid="composer-notices-toggle" class="shrink-0 rounded px-1 font-medium hover:bg-accent" @click="expanded = !expanded">
@@ -39,7 +42,8 @@ import {useModelStore} from '~/stores/modelStore';
 import {useNoticeStore} from '~/stores/noticeStore';
 import type {Notice, NoticeLevel} from '~/types/notices';
 
-export type ComposerNotice = Pick<Notice, 'id' | 'level' | 'title' | 'body' | 'link' | 'provider_id' | 'dismissible'> & Partial<Notice> & {testid?: string; onDismiss?: () => void};
+export type ComposerNotice = Pick<Notice, 'id' | 'level' | 'title' | 'body' | 'link' | 'provider_id' | 'dismissible'> &
+	Partial<Notice> & {testid?: string; to?: string | null; actionLabel?: string | null; onDismiss?: () => void};
 
 const props = defineProps<{local: ComposerNotice[]}>();
 

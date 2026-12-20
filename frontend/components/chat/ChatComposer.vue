@@ -126,7 +126,9 @@ import {ATTACHMENT_ACCEPT, FILE_MAX_BYTES, fileErrorMessage, postFile} from '~/c
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
+import {formatBudgetResetTime, useBudgetStore} from '~/stores/budgetStore';
 import {useMainStore} from '~/stores';
+import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 import ModelSelector from './ModelSelector.vue';
 import PresetLevelSelector from './PresetLevelSelector.vue';
 import ContextLimitIndicator from './ContextLimitIndicator.vue';
@@ -141,10 +143,13 @@ const emit = defineEmits<{send: (content: string, parts?: any[]) => void}>();
 const chatStore = useChatStore();
 const modelStore = useModelStore();
 const preferencesStore = usePreferencesStore();
+const budgetStore = useBudgetStore();
 const store = useMainStore();
 useMcpSignInResult();
 const message = ref('');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const budgetWarningDismissed = ref(false);
+let isHydratingDraft = false;
 
 interface AttachedImage {
 	id: string;
@@ -165,10 +170,23 @@ const uploadingFiles = ref<{key: string; filename: string}[]>([]);
 const isDragging = ref(false);
 let dragDepth = 0;
 
+function hydrateDraft(chatId: string | null | undefined) {
+	if (chatStore.pendingBranchContent || chatStore.pendingBranchParts) {
+		restorePending();
+		return;
+	}
+	isHydratingDraft = true;
+	message.value = loadChatDraft(chatId);
+	isHydratingDraft = false;
+	nextTick(() => autoResize());
+}
+
 function restorePending() {
 	if (!chatStore.pendingBranchContent && !chatStore.pendingBranchParts) return;
-	if (chatStore.pendingBranchContent && !message.value.trim()) {
+	if (chatStore.pendingBranchContent) {
+		isHydratingDraft = true;
 		message.value = chatStore.pendingBranchContent;
+		isHydratingDraft = false;
 		nextTick(() => autoResize());
 	}
 	for (const part of chatStore.pendingBranchParts ?? []) {
@@ -185,17 +203,49 @@ function restorePending() {
 	chatStore.clearPendingBranch();
 }
 
-onMounted(restorePending);
+onMounted(() => hydrateDraft(chatStore.activeChat?.id));
 watch(() => [chatStore.pendingBranchContent, chatStore.pendingBranchParts], restorePending);
+watch(
+	() => chatStore.activeChat?.id,
+	(chatId) => {
+		hydrateDraft(chatId);
+	},
+);
+watch(message, (value) => {
+	if (isHydratingDraft) return;
+	saveChatDraft(chatStore.activeChat?.id, value);
+});
 
 const supportsImages = computed(() => {
 	return modelStore.selectedModel?.input_modalities?.includes('IMAGE') ?? false;
 });
 
+const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
+const noModelSelected = computed(() => !modelStore.modelsLoading && !modelStore.selectedModel);
+
+const selectedModelBudgetBlocked = computed(() => {
+	const selected = modelStore.selectedModel;
+	if (!selected) return false;
+	if (selected.budget_blocked) return true;
+	const blockedIds = budgetStore.myStatus?.blocked_model_ids ?? [];
+	if (blockedIds.includes(baseModelId(selected))) return true;
+	const preset = selected.preset;
+	if (!preset) return false;
+	if (isArena(preset)) return preset.levels.some(level => level.model?.budget_blocked);
+	if (hasLevels(preset)) return preset.levels.every(level => level.unavailable || level.model?.budget_blocked);
+	return !!preset.base_model?.budget_blocked;
+});
+
+const allModelsBudgetBlocked = computed(() => !modelStore.modelsLoading && modelStore.models.length > 0 && modelStore.models.every(m => m.budget_blocked));
+const hasUnblockedModels = computed(() => modelStore.models.some(m => !m.budget_blocked));
+
 const placeholder = computed(() => {
 	if (chatStore.activeChat && chatStore.subagentStatus(chatStore.activeChat.id) === 'running') return store.getTranslation('subagents.working');
 	if (modelStore.selectedModel) {
 		return store.getTranslation('chat.composer.placeholder_model', {model: modelStore.selectedModel.display_name});
+	}
+	if (noModelSelected.value) {
+		return store.getTranslation(canEditProviders.value ? 'chat.composer.no_model_placeholder_admin' : 'chat.composer.no_model_placeholder_user');
 	}
 	return store.getTranslation('chat.composer.placeholder_default');
 });
@@ -205,6 +255,60 @@ const arenaPending = computed(() => !!chatStore.arenaRound && !chatStore.arenaRo
 
 const localNotices = computed<ComposerNotice[]>(() => {
 	const notices: ComposerNotice[] = [];
+	if (noModelSelected.value) {
+		notices.push({
+			id: 'no-model',
+			testid: 'no-model-notice',
+			level: 'warning',
+			title: store.getTranslation(canEditProviders.value ? 'chat.composer.no_model_notice_admin' : 'chat.composer.no_model_notice_user'),
+			body: null,
+			link: null,
+			to: canEditProviders.value ? '/settings/providers/new' : null,
+			actionLabel: canEditProviders.value ? store.getTranslation('chat.empty_state.add_provider_cta') : null,
+			dismissible: false,
+			provider_id: null,
+		});
+	}
+	if (selectedModelBudgetBlocked.value || allModelsBudgetBlocked.value) {
+		const blockingBudget = budgetStore.blockingExhaustedBudgets[0] ?? budgetStore.exhaustedBudgets[0];
+		const resetText = formatBudgetResetTime(budgetStore.earliestBlockingResetAt, blockingBudget?.budget.reset_strategy);
+		const title = store.getTranslation(
+			allModelsBudgetBlocked.value ? 'settings.budgets.composer_all_blocked' : 'settings.budgets.composer_blocked',
+			{reset: resetText},
+		);
+		const body = !allModelsBudgetBlocked.value && hasUnblockedModels.value ? store.getTranslation('settings.budgets.other_models_available') : null;
+		notices.push({
+			id: 'budget-blocked',
+			testid: 'budget-blocked-notice',
+			level: 'critical',
+			title,
+			body,
+			link: null,
+			to: '/settings/usage',
+			actionLabel: store.getTranslation('settings.budgets.view_usage'),
+			dismissible: false,
+			provider_id: null,
+		});
+	} else if (!budgetWarningDismissed.value && budgetStore.highestUsagePercent >= 90 && (budgetStore.myStatus?.budgets.length ?? 0) > 0) {
+		const nearBudget = budgetStore.nearLimitBudgets[0] ?? budgetStore.myStatus?.budgets[0];
+		const resetText = formatBudgetResetTime(nearBudget?.resets_at ?? budgetStore.earliestResetAt, nearBudget?.budget.reset_strategy);
+		notices.push({
+			id: 'budget-warning',
+			testid: 'budget-warning-notice',
+			level: 'warning',
+			title: store.getTranslation('settings.budgets.composer_near_limit', {
+				percent: String(Math.round(budgetStore.highestUsagePercent)),
+				reset: resetText,
+			}),
+			body: null,
+			link: null,
+			to: '/settings/usage',
+			actionLabel: store.getTranslation('settings.budgets.view_usage'),
+			dismissible: true,
+			provider_id: null,
+			onDismiss: () => (budgetWarningDismissed.value = true),
+		});
+	}
 	const fallback = modelStore.presetFallbackNotice;
 	if (fallback) {
 		notices.push({
@@ -269,14 +373,19 @@ async function sendMessage() {
 		parts.push({type: 'file', attachment_id: file.id, filename: file.filename});
 	}
 
-	emit('send', message.value.trim(), parts.length > 0 ? parts : undefined);
+	const activeDraftChatId = chatStore.activeChat?.id;
+	const textToSend = message.value.trim();
+	clearChatDraft(activeDraftChatId);
+	isHydratingDraft = true;
 	message.value = '';
+	isHydratingDraft = false;
 	for (const img of attachedImages.value) {
 		URL.revokeObjectURL(img.previewUrl);
 	}
 	attachedImages.value = [];
 	attachedFiles.value = [];
 	nextTick(() => autoResize());
+	emit('send', textToSend, parts.length > 0 ? parts : undefined);
 }
 
 function autoResize() {

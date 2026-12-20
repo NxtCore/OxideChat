@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {useMainStore} from './index';
 import type {
 	AnalyticsDayModelRow,
 	AnalyticsRow,
@@ -7,6 +8,7 @@ import type {
 	BudgetPayload,
 	BudgetResetEvent,
 	BudgetResetPayload,
+	EffectiveBudget,
 	TeamBudgetOverview,
 	UserBudgetOverview,
 	UserBudgetStatus,
@@ -23,6 +25,73 @@ function loadBudgetPinned(): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function usagePercentOf(budget: EffectiveBudget): number {
+	const amount = Number(budget.amount);
+	return amount > 0 ? Math.min(100, (Number(budget.spent) / amount) * 100) : 0;
+}
+
+function earliestTimestamp(budgets: EffectiveBudget[]): string | null {
+	let earliest: string | null = null;
+	let earliestMs = Infinity;
+	for (const budget of budgets) {
+		if (!budget.resets_at) continue;
+		const ms = Date.parse(budget.resets_at);
+		if (!Number.isFinite(ms)) continue;
+		if (ms < earliestMs) {
+			earliestMs = ms;
+			earliest = budget.resets_at;
+		}
+	}
+	return earliest;
+}
+
+export function formatBudgetResetTime(resetsAt: string | null | undefined, resetStrategy?: string | null): string {
+	const store = useMainStore();
+	if (resetsAt) {
+		const ms = Date.parse(resetsAt);
+		if (Number.isFinite(ms)) {
+			const formatted = new Date(ms).toLocaleString(store.base?.language ?? 'en', {
+				dateStyle: 'medium',
+				timeStyle: 'short',
+			});
+			return store.getTranslation('settings.budgets.resets_at_label', {date: formatted});
+		}
+	}
+	return store.getTranslation(resetStrategy === 'rolling' ? 'settings.budgets.rolling_window' : 'settings.budgets.no_reset');
+}
+
+export function formatBudgetDate(resetsAt: string | null | undefined): string | null {
+	if (!resetsAt) return null;
+	const ms = Date.parse(resetsAt);
+	if (!Number.isFinite(ms)) return null;
+	const store = useMainStore();
+	return new Date(ms).toLocaleString(store.base?.language ?? 'en', {
+		dateStyle: 'medium',
+		timeStyle: 'short',
+	});
+}
+
+export function budgetOnExceedLabel(mode: string): string {
+	const store = useMainStore();
+	const key = `settings.budgets.on_exceed_${mode}`;
+	const translated = store.getTranslation(key);
+	return translated === key ? mode : translated;
+}
+
+export function budgetIntervalLabel(interval: string): string {
+	const store = useMainStore();
+	const key = `settings.budgets.interval_${interval}`;
+	const translated = store.getTranslation(key);
+	return translated === key ? interval : translated;
+}
+
+export function budgetResetStrategyLabel(strategy: string): string {
+	const store = useMainStore();
+	const key = `settings.budgets.strategy_${strategy}`;
+	const translated = store.getTranslation(key);
+	return translated === key ? strategy : translated;
 }
 
 export const useBudgetStore = defineStore('budget', {
@@ -64,12 +133,33 @@ export const useBudgetStore = defineStore('budget', {
 		},
 		highestUsagePercent(state): number {
 			if (!state.myStatus?.budgets.length) return 0;
-			return Math.max(
-				...state.myStatus.budgets.map((budget) => {
-					const amount = Number(budget.amount);
-					return amount > 0 ? Math.min(100, (Number(budget.spent) / amount) * 100) : 0;
-				}),
-			);
+			return Math.max(...state.myStatus.budgets.map(usagePercentOf));
+		},
+		exhaustedBudgets(state): EffectiveBudget[] {
+			return state.myStatus?.budgets.filter(budget => budget.exhausted) ?? [];
+		},
+		blockingExhaustedBudgets(state): EffectiveBudget[] {
+			return state.myStatus?.budgets.filter(budget => budget.exhausted && budget.on_exceed === 'block') ?? [];
+		},
+		nearLimitBudgets(state): EffectiveBudget[] {
+			return state.myStatus?.budgets.filter(budget => !budget.exhausted && usagePercentOf(budget) >= 90) ?? [];
+		},
+		earliestResetAt(state): string | null {
+			const budgets = state.myStatus?.budgets ?? [];
+			return earliestTimestamp(budgets);
+		},
+		earliestBlockingResetAt(state): string | null {
+			const blocking = state.myStatus?.budgets.filter(budget => budget.exhausted && budget.on_exceed === 'block') ?? [];
+			if (blocking.length > 0) return earliestTimestamp(blocking);
+			const exhausted = state.myStatus?.budgets.filter(budget => budget.exhausted) ?? [];
+			if (exhausted.length > 0) return earliestTimestamp(exhausted);
+			return earliestTimestamp(state.myStatus?.budgets ?? []);
+		},
+		blockedReasonText(): string {
+			const store = useMainStore();
+			const formatted = formatBudgetDate(this.earliestBlockingResetAt);
+			if (formatted) return store.getTranslation('settings.budgets.reached_resets_at', {date: formatted});
+			return store.getTranslation('settings.budgets.reached_no_reset');
 		},
 	},
 	actions: {

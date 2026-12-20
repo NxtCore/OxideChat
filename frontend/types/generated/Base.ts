@@ -71,6 +71,10 @@ attachments: AttachmentSettings,
  */
 interactive_ui: InteractiveUiSettings, 
 /**
+ * Global default conversation starters for regular models; `None` uses localized fallbacks, `Some(vec![])` disables them.
+ */
+default_starters: Array<string> | null, 
+/**
  * Whether knowledge bases are switched on.
  */
 rag: RagStatus, };

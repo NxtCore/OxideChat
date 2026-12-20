@@ -325,6 +325,7 @@ export const useChatStore = defineStore('chat', {
 			}
 			this.chats = this.chats.filter(c => c.id !== id);
 			this.activeChat = null;
+			clearChatDraft(id);
 			return true;
 		},
 
@@ -333,6 +334,7 @@ export const useChatStore = defineStore('chat', {
 				const {$customFetch} = useNuxtApp();
 				const router = useRouter();
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
+				clearChatDraft(id);
 				this.chats = this.chats.filter(c => c.id !== id);
 				if (this.activeChat?.id === id || this.parentChat?.id === id) {
 					await this.setActiveChat(null);

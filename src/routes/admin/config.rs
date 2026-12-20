@@ -8,6 +8,7 @@ use crate::types::consts::{ADMIN_CONFIG_EDIT, ADMIN_CONFIG_VIEW};
 use crate::utils::response::ErrorCode;
 use crate::types::{
 	AppError, AuthUser, GlobalConfigResponse, InteractiveUiSettings, JobState, MAX_INSTANCE_NAME_CHARS, ReplaceAssignmentsRequest, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok,
+	normalize_default_starters,
 };
 use axum::{Json, extract::State, response::Response};
 use std::sync::Arc;
@@ -50,6 +51,9 @@ pub async fn update_global_config(State(state): State<Arc<JobState>>, auth: Auth
 
 	if let Some(routing) = &req.provider_routing {
 		req.provider_routing = Some(routing.normalized().ok_or(ErrorCode::ValidationFailed)?);
+	}
+	if let Some(Some(starters)) = &req.default_starters {
+		req.default_starters = Some(Some(normalize_default_starters(starters).ok_or(ErrorCode::ValidationFailed)?));
 	}
 
 	Config::get().apply_update(&state.db, &req).await?;

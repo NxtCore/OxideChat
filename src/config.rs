@@ -51,6 +51,8 @@ pub struct ConfigValues {
 	pub attachments: AttachmentSettings,
 	/// Where native interactive UI answers are enabled in web chat.
 	pub interactive_ui: InteractiveUiSettings,
+	/// Global default conversation starters for regular models; `None` uses localized fallbacks.
+	pub default_starters: Option<Vec<String>>,
 	/// How long guard events are kept.
 	pub guard: GuardSettings,
 }
@@ -70,6 +72,7 @@ impl Default for ConfigValues {
 			storage: StorageSettings::default(),
 			attachments: AttachmentSettings::default(),
 			interactive_ui: InteractiveUiSettings::default(),
+			default_starters: None,
 			guard: GuardSettings::default(),
 		}
 	}
@@ -197,6 +200,12 @@ impl Config {
 	#[must_use]
 	pub fn interactive_ui(&self) -> InteractiveUiSettings {
 		self.values.load().interactive_ui.clone()
+	}
+
+	/// Get the global default conversation starters, if configured by an admin.
+	#[must_use]
+	pub fn default_starters(&self) -> Option<Vec<String>> {
+		self.values.load().default_starters.clone()
 	}
 
 	/// Whether interactive UI answers are enabled for a model on `provider_id`, read without copying the scope.
@@ -343,6 +352,17 @@ impl Config {
 		if let Some(interactive_ui) = req.interactive_ui {
 			Self::upsert_config(&mut **tx, "interactive_ui_all_models", if interactive_ui.all_models { "true" } else { "false" }).await?;
 		}
+		if let Some(starters) = &req.default_starters {
+			match starters {
+				Some(list) => {
+					let json = serde_json::to_string(list).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+					Self::upsert_config(&mut **tx, "default_starters", &json).await?;
+				}
+				None => {
+					sqlx::query("DELETE FROM app_config WHERE key = $1").bind("default_starters").execute(&mut **tx).await?;
+				}
+			}
+		}
 		Ok(())
 	}
 
@@ -454,6 +474,11 @@ impl Config {
 				"interactive_ui_models" => {
 					if let Ok(ids) = serde_json::from_str(&row.value) {
 						values.interactive_ui.model_ids = ids;
+					}
+				}
+				"default_starters" => {
+					if let Ok(starters) = serde_json::from_str(&row.value) {
+						values.default_starters = Some(starters);
 					}
 				}
 				"storage_quota_mb" => values.storage.quota_mb = row.value.parse().ok(),

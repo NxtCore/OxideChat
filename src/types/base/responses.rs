@@ -37,8 +37,25 @@ pub struct BaseResponse {
 	pub attachments: AttachmentSettings,
 	/// Where native interactive UI answers are enabled in web chat.
 	pub interactive_ui: InteractiveUiSettings,
+	/// Global default conversation starters for regular models; `None` uses localized fallbacks, `Some(vec![])` disables them.
+	pub default_starters: Option<Vec<String>>,
 	/// Whether knowledge bases are switched on.
 	pub rag: RagStatus,
+}
+
+/// Maximum number of global default conversation starters.
+pub const MAX_DEFAULT_STARTERS: usize = 4;
+/// Maximum character length of a global default conversation starter.
+pub const MAX_DEFAULT_STARTER_LEN: usize = 300;
+
+/// Trims each starter, drops empty entries, and validates count and character length limits.
+#[must_use]
+pub fn normalize_default_starters(starters: &[String]) -> Option<Vec<String>> {
+	let normalized: Vec<String> = starters.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+	if normalized.len() > MAX_DEFAULT_STARTERS || normalized.iter().any(|s| s.chars().count() > MAX_DEFAULT_STARTER_LEN) {
+		return None;
+	}
+	Some(normalized)
 }
 
 /// Knowledge as everyone may see it; admins change it at `/api/v1/admin/rag`.

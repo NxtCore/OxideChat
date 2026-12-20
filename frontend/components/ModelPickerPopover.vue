@@ -25,7 +25,21 @@
 					</div>
 					<template v-else>
 						<slot name="before-models" :active-row="activeRow" :set-active-row="setActiveRow" />
-						<div v-if="empty" class="p-4 text-center text-sm text-muted-foreground">{{ empty }}</div>
+						<template v-if="empty">
+							<slot name="empty">
+								<div v-if="showDefaultZeroModelGuidance" class="flex flex-col items-center gap-2 p-6 text-center" data-testid="model-picker-empty-guidance">
+									<p class="text-sm text-muted-foreground">
+										{{ store.getTranslation(canEditProviders ? 'chat.model_selector.no_models_admin_hint' : 'chat.model_selector.no_models_user_hint') }}
+									</p>
+									<ShadButton v-if="canEditProviders" as-child size="sm" variant="outline" @click="open = false">
+										<NuxtLink to="/settings/providers/new">
+											{{ store.getTranslation('chat.empty_state.add_provider_cta') }}
+										</NuxtLink>
+									</ShadButton>
+								</div>
+								<div v-else class="p-4 text-center text-sm text-muted-foreground">{{ empty }}</div>
+							</slot>
+						</template>
 						<div
 							v-for="model in picker.models"
 							:key="model.id"
@@ -44,7 +58,7 @@
 										<span v-if="model.context_length" class="rounded bg-accent px-1.5 py-0.5 text-xs text-accent-foreground">{{ Math.round(model.context_length / 1000) }}k</span>
 									</div>
 									<p class="mt-0.5 truncate text-xs text-muted-foreground">{{ model.model_id }}</p>
-									<p v-if="model.budget_blocked" class="mt-1 text-xs text-destructive">{{ store.getTranslation('settings.budgets.reached') }}</p>
+									<p v-if="model.budget_blocked" class="mt-1 text-xs text-destructive" data-testid="picker-model-budget-blocked">{{ budgetStore.blockedReasonText }}</p>
 								</div>
 								<div v-if="$slots['model-actions']" class="ml-2 flex items-center gap-1">
 									<slot name="model-actions" :model="model" :active="activeRow === model.id" />
@@ -88,6 +102,9 @@ import ModelIcon from '~/components/ModelIcon.vue';
 import {Popover, PopoverContent, PopoverTrigger} from '~/components/ui/popover';
 import type {ModelPickerState} from '~/composables/useModelPicker';
 import {useMainStore} from '~/stores';
+import {useBudgetStore} from '~/stores/budgetStore';
+import {useModelStore} from '~/stores/modelStore';
+import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 import type {ModelList} from '~/types/chat';
 
 const props = defineProps<{
@@ -101,6 +118,12 @@ const emit = defineEmits<{select: [model: ModelList]}>();
 const open = defineModel<boolean>('open', {default: false});
 
 const store = useMainStore();
+const budgetStore = useBudgetStore();
+const modelStore = useModelStore();
+const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
+const showDefaultZeroModelGuidance = computed(
+	() => !modelStore.modelsLoading && props.picker.selectedFilter === 'all' && !props.picker.searchQuery.trim() && props.picker.models.length === 0,
+);
 const activeRow = ref<string | null>(null);
 const setActiveRow = (row: string) => (activeRow.value = row);
 watch(open, value => !value && (activeRow.value = null));

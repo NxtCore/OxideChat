@@ -27,20 +27,35 @@
 			</template>
 		</template>
 		<template v-else>
-			<img :src="store.appIcon" alt="" class="h-20 w-20 mb-8 object-contain" />
-			<h1 class="mb-2 text-2xl font-semibold text-foreground">{{ greeting }}, {{ username }}</h1>
-			<p class="mb-8 max-w-md text-center text-muted-foreground">
-				{{ description }}
-			</p>
+			<div v-if="!modelStore.modelsLoading" class="mb-8 flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-6 text-center shadow-sm" data-testid="zero-model-card">
+				<img :src="store.appIcon" alt="" class="mb-4 h-14 w-14 object-contain" />
+				<h1 class="mb-2 text-xl font-semibold text-foreground">{{ store.getTranslation('chat.empty_state.no_models_title') }}</h1>
+				<p class="text-sm text-muted-foreground">
+					{{ store.getTranslation(canEditProviders ? 'chat.empty_state.no_models_admin_desc' : 'chat.empty_state.no_models_user_desc') }}
+				</p>
+				<ShadButton v-if="canEditProviders" as-child class="mt-5" data-testid="setup-provider-cta">
+					<NuxtLink to="/settings/providers/new">
+						<Plus class="h-4 w-4" />
+						{{ store.getTranslation('chat.empty_state.add_provider_cta') }}
+					</NuxtLink>
+				</ShadButton>
+			</div>
+			<template v-else>
+				<img :src="store.appIcon" alt="" class="h-20 w-20 mb-8 object-contain" />
+				<h1 class="mb-2 text-2xl font-semibold text-foreground">{{ greeting }}, {{ username }}</h1>
+				<p class="mb-8 max-w-md text-center text-muted-foreground">
+					{{ description }}
+				</p>
+			</template>
 		</template>
 		<div class="mb-4 w-full max-w-2xl">
 			<ChatComposer @send="onSend" />
 		</div>
-		<div v-if="preset && preset.starters.length > 0" class="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+		<div v-if="resolvedStarters.length > 0" class="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
 			<button
-				v-for="starter in preset.starters"
+				v-for="starter in resolvedStarters"
 				:key="starter"
-				data-testid="preset-starter"
+				:data-testid="preset ? 'preset-starter' : 'chat-starter'"
 				class="rounded-xl border border-border bg-card px-4 py-3 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:opacity-50"
 				:disabled="chatStore.isStreaming"
 				@click="onSend(starter, [{type: 'text', text: starter}])"
@@ -52,7 +67,7 @@
 </template>
 
 <script setup lang="ts">
-import {Bot, Swords, Wand2} from 'lucide-vue-next';
+import {Bot, Plus, Swords, Wand2} from 'lucide-vue-next';
 import ChatComposer from './ChatComposer.vue';
 
 import {useMainStore} from '~/stores';
@@ -60,6 +75,7 @@ import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {useIconsStore} from '~/stores/icons';
 import {sanitizeSvg} from '~/utils/sanitizeSvg';
+import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 
 const emit = defineEmits<{
 	send: [content: string, parts?: any[]];
@@ -75,6 +91,25 @@ const preset = computed(() => modelStore.selectedModel?.preset ?? null);
 const level = computed(() => modelStore.selectedModel?.level ?? null);
 
 const model = computed(() => modelStore.selectedModel);
+const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
+
+const DEFAULT_STARTER_KEYS = [
+	'chat.empty_state.default_starter_1',
+	'chat.empty_state.default_starter_2',
+	'chat.empty_state.default_starter_3',
+	'chat.empty_state.default_starter_4',
+];
+
+const resolvedStarters = computed<string[]>(() => {
+	if (preset.value) return preset.value.starters;
+	if (!model.value) return [];
+	const configured = store.base?.default_starters;
+	if (Array.isArray(configured)) return configured;
+	return DEFAULT_STARTER_KEYS.map(key => {
+		const value = store.getTranslation(key);
+		return value !== key ? value.trim() : '';
+	}).filter(Boolean);
+});
 
 const presetSubtitle = computed(() => {
 	const value = preset.value;
