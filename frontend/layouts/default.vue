@@ -1,6 +1,6 @@
 <template>
 	<!-- Boot screen: server loading, auth resolving, or chat data not yet ready -->
-	<BootScreen v-if="store.bootState !== 'online' || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)" />
+	<BootScreen v-if="store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)" />
 	<!-- Auth pages: server up, session confirmed as unauthenticated -->
 	<div v-else-if="!store.auth.isAuthenticated">
 		<slot />

@@ -2,12 +2,8 @@ import {test, expect} from './support/fixtures';
 import {LLM} from './support/constants';
 
 test.describe('interactive UI answers', () => {
-	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, t, tDe, allowErrors}) => {
+	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, seed, t, tDe, allowErrors}) => {
 		test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
-
-		const list = await api.get('/api/v1/admin/models?type=chat&size=100');
-		const model = (list.items ?? []).find((m: any) => m.model_id.endsWith('mock-chat') || m.display_name === 'mock-chat');
-		expect(model, 'mock-chat model should exist').toBeTruthy();
 
 		try {
 			// Enable interactive UI centrally via Settings → Configuration → Chat (picker by provider/model)
@@ -16,15 +12,15 @@ test.describe('interactive UI answers', () => {
 			await expect(picker).toBeVisible();
 			await picker.getByTestId('config-interactive-ui-targets-add').click();
 			await page.getByTestId('config-interactive-ui-targets-filter-provider').click();
-			await page.getByTestId(`config-interactive-ui-targets-option-provider:${model.provider.id}`).click();
+			await page.getByTestId(`config-interactive-ui-targets-option-provider:${seed.providerId}`).click();
 			await page.keyboard.press('Escape');
 			await page.getByTestId('settings-save-bar-save').click();
 			await expect(page.getByText(t('settings.admin_config.save_success')).first()).toBeVisible();
 
 			await page.goto('/');
 			await page.getByTestId('model-selector').click();
-			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(model.display_name);
-			await page.getByTestId('picker-model').filter({hasText: model.model_id}).first().click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.displayName);
+			await page.getByTestId('picker-model').filter({hasText: seed.model.publicId}).first().click();
 
 			const composer = page.locator('textarea').first();
 			await composer.fill('INTERACTIVE_DEMO');
@@ -118,7 +114,7 @@ test.describe('interactive UI answers', () => {
 			await expect(page.getByTestId('composer-stop')).toBeHidden();
 			await expect(uiRoot).toHaveCount(0);
 
-			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: [{kind: 'model', id: model.id}]});
+			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: [{kind: 'model', id: seed.model.id}]});
 			await page.reload();
 			await expect(assistantMessages).toHaveCount(3);
 			await expect(assistantMessages.first().getByTestId('interactive-card')).toBeVisible();
@@ -131,20 +127,16 @@ test.describe('interactive UI answers', () => {
 		}
 	});
 
-	test('renders and updates quick-win widgets, table search, chart switcher, study widgets, and diagram', async ({page, api, t}) => {
+	test('renders and updates quick-win widgets, table search, chart switcher, study widgets, and diagram', async ({page, api, seed, t}) => {
 		test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
-
-		const list = await api.get('/api/v1/admin/models?type=chat&size=100');
-		const model = (list.items ?? []).find((m: any) => m.model_id.endsWith('mock-chat') || m.display_name === 'mock-chat');
-		expect(model, 'mock-chat model should exist').toBeTruthy();
 
 		try {
 			await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: true}});
 
 			await page.goto('/');
 			await page.getByTestId('model-selector').click();
-			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(model.display_name);
-			await page.getByTestId('picker-model').filter({hasText: model.model_id}).first().click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.displayName);
+			await page.getByTestId('picker-model').filter({hasText: seed.model.publicId}).first().click();
 
 			const composer = page.locator('textarea').first();
 			await composer.fill('INTERACTIVE_WIDGETS_DEMO');
