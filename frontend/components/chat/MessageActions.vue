@@ -3,32 +3,44 @@
 		<!-- Fork Navigator -->
 		<template v-if="siblingCount > 1">
 			<ShadButton
+				type="button"
 				variant="ghost"
 				size="icon"
 				class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+				aria-label="Previous version"
 				:disabled="currentIndex <= 1"
 				@click="$emit('navigate', 'prev')"
 			>
-				<ChevronLeft class="h-3.5 w-3.5" />
+				<ChevronLeft class="h-3.5 w-3.5" aria-hidden="true" />
 			</ShadButton>
 			<span class="min-w-10 text-center text-xs tabular-nums text-muted-foreground select-none">{{ currentIndex }}/{{ siblingCount }}</span>
 			<ShadButton
+				type="button"
 				variant="ghost"
 				size="icon"
 				class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+				aria-label="Next version"
 				:disabled="currentIndex >= siblingCount"
 				@click="$emit('navigate', 'next')"
 			>
-				<ChevronRight class="h-3.5 w-3.5" />
+				<ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
 			</ShadButton>
 			<div class="w-px h-4 bg-border/50 mx-0.5" />
 		</template>
 
 		<ShadTooltip>
 			<ShadTooltipTrigger as-child>
-				<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" data-testid="message-action-copy" @click="copyContent">
-					<Check v-if="copied" class="h-3.5 w-3.5 text-success" />
-					<Copy v-else class="h-3.5 w-3.5" />
+				<ShadButton
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+					data-testid="message-action-copy"
+					:aria-label="copied ? store.getTranslation('chat.message_actions.copied') : store.getTranslation('chat.message_actions.copy_message')"
+					@click="copyContent"
+				>
+					<Check v-if="copied" class="h-3.5 w-3.5 text-success" aria-hidden="true" />
+					<Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
 				</ShadButton>
 			</ShadTooltipTrigger>
 			<ShadTooltipContent side="top" :side-offset="8">
@@ -38,8 +50,16 @@
 
 		<ShadTooltip v-if="canRegenerate">
 			<ShadTooltipTrigger as-child>
-				<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" data-testid="message-action-regenerate" @click="regenerate">
-					<RefreshCw class="h-3.5 w-3.5" />
+				<ShadButton
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+					data-testid="message-action-regenerate"
+					:aria-label="store.getTranslation('chat.message_actions.regenerate')"
+					@click="regenerate"
+				>
+					<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 				</ShadButton>
 			</ShadTooltipTrigger>
 			<ShadTooltipContent side="top" :side-offset="8">
@@ -49,8 +69,16 @@
 
 		<ShadTooltip v-if="message.arena_round_id">
 			<ShadTooltipTrigger as-child>
-				<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" data-testid="message-action-arena" @click="compareOpen = true">
-					<Swords class="h-3.5 w-3.5" />
+				<ShadButton
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+					data-testid="message-action-arena"
+					:aria-label="store.getTranslation('chat.arena.compare')"
+					@click="compareOpen = true"
+				>
+					<Swords class="h-3.5 w-3.5" aria-hidden="true" />
 				</ShadButton>
 			</ShadTooltipTrigger>
 			<ShadTooltipContent side="top" :side-offset="8">
@@ -60,8 +88,16 @@
 
 		<ShadTooltip v-if="!chatStore.activeChat?.subagent">
 			<ShadTooltipTrigger as-child>
-				<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" data-testid="message-action-branch" @click="handleBranch">
-					<GitBranch class="h-3.5 w-3.5" />
+				<ShadButton
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+					data-testid="message-action-branch"
+					:aria-label="store.getTranslation('chat.message_actions.branch_to_new_chat')"
+					@click="handleBranch"
+				>
+					<GitBranch class="h-3.5 w-3.5" aria-hidden="true" />
 				</ShadButton>
 			</ShadTooltipTrigger>
 			<ShadTooltipContent side="top" :side-offset="8">
@@ -71,8 +107,15 @@
 
 		<ShadTooltip>
 			<ShadTooltipTrigger as-child>
-				<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" data-testid="message-action-info">
-					<Info class="h-3.5 w-3.5" />
+				<ShadButton
+					type="button"
+					variant="ghost"
+					size="icon"
+					class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+					data-testid="message-action-info"
+					:aria-label="store.getTranslation('chat.message_actions.details')"
+				>
+					<Info class="h-3.5 w-3.5" aria-hidden="true" />
 				</ShadButton>
 			</ShadTooltipTrigger>
 

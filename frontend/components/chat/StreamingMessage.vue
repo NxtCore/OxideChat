@@ -25,10 +25,11 @@
 			</div>
 
 			<div class="relative rounded-2xl rounded-bl-md bg-muted px-4 py-3 text-foreground">
-				<div v-if="!content && Object.keys(toolCalls).length === 0" class="flex items-center gap-1">
-					<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" />
-					<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.15s" />
-					<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.3s" />
+				<div v-if="!content && Object.keys(toolCalls).length === 0" role="status" aria-live="polite" class="flex items-center gap-1">
+					<span class="sr-only">{{ store.getTranslation('chat.streaming_message.assistant') }} is typing</span>
+					<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" aria-hidden="true" />
+					<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.15s" aria-hidden="true" />
+					<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.3s" aria-hidden="true" />
 				</div>
 
 				<div

@@ -69,9 +69,11 @@
 						:error="part.tool.error || undefined"
 						:is-executing="!part.tool.output && !part.tool.error"
 					/>
-					<div
+					<button
 						v-else-if="part.type === 'image'"
-						class="w-fit max-w-full overflow-hidden rounded-lg border border-border cursor-pointer hover:opacity-90 transition-opacity"
+						type="button"
+						class="w-fit max-w-full overflow-hidden rounded-lg border border-border cursor-pointer hover:opacity-90 transition-opacity focus-ring-visible"
+						:aria-label="store.getTranslation('chat.tool_execution.generated_image')"
 						@click="openImagePreview(part.url, `${part.imageId}.png`)"
 					>
 						<img
@@ -79,7 +81,7 @@
 							class="max-h-96 max-w-full object-contain"
 							:alt="store.getTranslation('chat.tool_execution.generated_image')"
 						/>
-					</div>
+					</button>
 				</template>
 			</div>
 
@@ -97,14 +99,16 @@
 			</div>
 
 			<div v-if="isUser && attachedImages.length > 0" class="flex gap-2 flex-wrap max-w-3xl mb-2">
-				<div
+				<button
 					v-for="img in attachedImages"
 					:key="img.image_id"
-					class="rounded-lg overflow-hidden border border-border max-w-xs cursor-pointer hover:opacity-90 transition-opacity"
+					type="button"
+					class="rounded-lg overflow-hidden border border-border max-w-xs cursor-pointer hover:opacity-90 transition-opacity focus-ring-visible"
+					:aria-label="`Preview attached image ${img.image_id}`"
 					@click="openImagePreview(img.url, `attached-${img.image_id}.png`)"
 				>
 					<img :src="img.url" class="max-h-64 object-contain" :alt="`Attached image ${img.image_id}`" />
-				</div>
+				</button>
 			</div>
 
 			<div v-if="isUser && attachedFiles.length > 0" class="flex max-w-3xl flex-wrap justify-end gap-2">
@@ -137,7 +141,8 @@
 					<textarea
 						ref="editTextarea"
 						v-model="editContent"
-						class="w-full min-h-25 rounded-xl bg-muted/50 px-4 py-2 text-foreground border border-border focus:border-primary focus:outline-none resize-none"
+						:aria-label="store.getTranslation('chat.message_item.edit_message')"
+						class="w-full min-h-25 rounded-xl bg-muted/50 px-4 py-2 text-foreground border border-border focus-ring-visible resize-none"
 						@keydown.escape="cancelEdit"
 					/>
 					<div class="flex gap-2 mt-2 justify-end">
@@ -145,40 +150,49 @@
 						<ShadButton size="sm" @click="saveEdit">{{ store.getTranslation('chat.message_item.save_and_fork') }}</ShadButton>
 					</div>
 				</div>
-				<!-- User message action bar (matches assistant style) -->
 				<div
 					v-if="!isEditing && !isStreaming && !chatStore.activeChat?.subagent"
-					class="flex items-center gap-0.5 rounded-lg border border-border/50 bg-popover/80 backdrop-blur-sm p-0.5 shadow-lg opacity-0 transition-opacity group-hover:opacity-100 self-end"
+					class="flex items-center gap-0.5 rounded-lg border border-border/50 bg-popover/80 backdrop-blur-sm p-0.5 shadow-lg opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 self-end"
 				>
-					<!-- Fork Navigator for user messages -->
 					<template v-if="message.sibling_count > 1">
 						<ShadButton
+							type="button"
 							variant="ghost"
 							size="icon"
 							class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+							aria-label="Previous version"
 							:disabled="message.fork_index <= 1"
 							@click="handleForkNavigation('prev')"
 						>
-							<ChevronLeft class="h-3.5 w-3.5" />
+							<ChevronLeft class="h-3.5 w-3.5" aria-hidden="true" />
 						</ShadButton>
 						<span class="min-w-10 text-center text-xs tabular-nums text-muted-foreground select-none"
 							>{{ message.fork_index }}/{{ message.sibling_count }}</span
 						>
 						<ShadButton
+							type="button"
 							variant="ghost"
 							size="icon"
 							class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+							aria-label="Next version"
 							:disabled="message.fork_index >= message.sibling_count"
 							@click="handleForkNavigation('next')"
 						>
-							<ChevronRight class="h-3.5 w-3.5" />
+							<ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
 						</ShadButton>
 						<div class="w-px h-4 bg-border/50 mx-0.5" />
 					</template>
 					<ShadTooltip>
 						<ShadTooltipTrigger as-child>
-							<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" @click="startEdit">
-								<Pencil class="h-3.5 w-3.5" />
+							<ShadButton
+								type="button"
+								variant="ghost"
+								size="icon"
+								class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+								:aria-label="store.getTranslation('chat.message_item.edit_message')"
+								@click="startEdit"
+							>
+								<Pencil class="h-3.5 w-3.5" aria-hidden="true" />
 							</ShadButton>
 						</ShadTooltipTrigger>
 						<ShadTooltipContent side="top" :side-offset="8">
@@ -188,13 +202,15 @@
 					<ShadTooltip>
 						<ShadTooltipTrigger as-child>
 							<ShadButton
+								type="button"
 								variant="ghost"
 								size="icon"
 								class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+								:aria-label="userCopied ? store.getTranslation('chat.message_item.copied') : store.getTranslation('chat.message_item.copy_message')"
 								@click="copyUserContent"
 							>
-								<Check v-if="userCopied" class="h-3.5 w-3.5 text-primary" />
-								<Copy v-else class="h-3.5 w-3.5" />
+								<Check v-if="userCopied" class="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+								<Copy v-else class="h-3.5 w-3.5" aria-hidden="true" />
 							</ShadButton>
 						</ShadTooltipTrigger>
 						<ShadTooltipContent side="top" :side-offset="8">
@@ -205,8 +221,15 @@
 					</ShadTooltip>
 					<ShadTooltip>
 						<ShadTooltipTrigger as-child>
-							<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" @click="handleBranch">
-								<GitBranch class="h-3.5 w-3.5" />
+							<ShadButton
+								type="button"
+								variant="ghost"
+								size="icon"
+								class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
+								:aria-label="store.getTranslation('chat.message_item.branch_to_new_chat')"
+								@click="handleBranch"
+							>
+								<GitBranch class="h-3.5 w-3.5" aria-hidden="true" />
 							</ShadButton>
 						</ShadTooltipTrigger>
 						<ShadTooltipContent side="top" :side-offset="8">
@@ -218,19 +241,21 @@
 
 			<div
 				v-if="isUser && message.blocked"
+				role="alert"
 				class="flex max-w-3xl items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
 				data-testid="message-guard-blocked"
 			>
-				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" />
+				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 				<p class="font-medium">{{ store.getTranslation('chat.guard_blocked_title') }}</p>
 			</div>
 
 			<div
 				v-else-if="message.guard_blocked"
+				role="alert"
 				class="flex max-w-3xl items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
 				data-testid="message-guard-blocked"
 			>
-				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" />
+				<ShieldX class="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
 				<div class="space-y-0.5">
 					<p class="font-medium">{{ store.getTranslation('chat.guard_blocked_title') }}</p>
 					<p>{{ message.guard_blocked }}</p>
@@ -252,17 +277,18 @@
 				@click="handleCodeBlockClick"
 			/>
 
-			<div v-else-if="!isUser && !hasInterleavedParts && isStreaming && !message.content" class="flex items-center gap-1 py-2">
-				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" />
-				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.15s" />
-				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.3s" />
+			<div v-else-if="!isUser && !hasInterleavedParts && isStreaming && !message.content" role="status" aria-live="polite" class="flex items-center gap-1 py-2">
+				<span class="sr-only">Generating response</span>
+				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" aria-hidden="true" />
+				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.15s" aria-hidden="true" />
+				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.3s" aria-hidden="true" />
 			</div>
 			<div v-if="!isUser && !isStreaming && !blind" class="flex items-center gap-3 mt-1">
 				<span v-if="modelDisplayName && !message.routed_model" class="text-xs text-muted-foreground">
 					{{ modelDisplayName }}
 				</span>
 				<span v-if="message.routed_model" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary" data-testid="message-guard-routed">
-					<Shuffle class="h-3 w-3" />
+					<Shuffle class="h-3 w-3" aria-hidden="true" />
 					{{ store.getTranslation('chat.guard_routed', {model: message.routed_model.name}) }}
 				</span>
 				<MessageActions
@@ -271,13 +297,19 @@
 					:can-regenerate="!chatStore.activeChat?.subagent"
 					:current-index="message.fork_index"
 					:sibling-count="message.sibling_count"
-					class="opacity-0 transition-opacity group-hover:opacity-100"
+					class="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
 					@navigate="handleForkNavigation"
 				/>
 			</div>
 
 			<CodePreview v-if="previewData" :code="previewData.code" :language="previewData.language" :is-open="!!previewData" @close="closePreview" />
-			<ImagePreview :is-open="showImagePreview" :image-url="imagePreviewUrl" :filename="imagePreviewFilename" @close="closeImagePreview" />
+			<ImagePreview
+				:is-open="showImagePreview"
+				:image-url="imagePreviewUrl"
+				:filename="imagePreviewFilename"
+				:alt-text="imagePreviewFilename || store.getTranslation('chat.tool_execution.generated_image')"
+				@close="closeImagePreview"
+			/>
 		</div>
 	</div>
 </template>

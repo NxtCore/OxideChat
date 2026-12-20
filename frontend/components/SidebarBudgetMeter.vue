@@ -8,25 +8,24 @@
 				</span>
 				<button
 					type="button"
-					class="rounded p-0.5 hover:bg-accent hover:text-accent-foreground"
+					class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					data-testid="budget-pin-toggle"
 					:title="store.getTranslation(budgetStore.pinned ? 'sidebar.budget.unpin' : 'sidebar.budget.pin')"
 					:aria-label="store.getTranslation(budgetStore.pinned ? 'sidebar.budget.unpin' : 'sidebar.budget.pin')"
 					:aria-pressed="budgetStore.pinned"
 					@click.stop.prevent="budgetStore.togglePinned()"
 				>
-					<PinOff v-if="budgetStore.pinned" class="h-3.5 w-3.5" />
-					<Pin v-else class="h-3.5 w-3.5" />
+					<PinOff v-if="budgetStore.pinned" class="h-3.5 w-3.5" aria-hidden="true" />
+					<Pin v-else class="h-3.5 w-3.5" aria-hidden="true" />
 				</button>
 			</div>
 		</div>
-		<div class="h-1.5 rounded-full bg-muted">
-			<div
-				class="h-1.5 rounded-full transition-all"
-				:class="budgetStore.highestUsagePercent >= 90 ? 'bg-destructive' : 'bg-primary'"
-				:style="{width: `${budgetStore.highestUsagePercent}%`}"
-			/>
-		</div>
+		<ShadProgressBar
+			:value="budgetStore.highestUsagePercent"
+			:label="store.getTranslation('settings.tabs.budgets')"
+			:value-text="`${Math.round(budgetStore.highestUsagePercent)}%`"
+			:indicator-class="budgetStore.highestUsagePercent >= 90 ? 'bg-destructive' : 'bg-primary'"
+		/>
 	</div>
 </template>
 

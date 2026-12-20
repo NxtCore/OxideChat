@@ -2,37 +2,41 @@
 	<div
 		data-testid="subagent-card"
 		:data-status="status ?? 'running'"
-		role="link"
-		tabindex="0"
-		class="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-sm transition-colors hover:bg-muted/40 cursor-pointer"
-		@click="open"
-		@keydown.enter="open"
+		class="flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-sm transition-colors hover:bg-muted/40"
 	>
-		<div class="flex items-center gap-2">
-			<ModelIcon :icon="model?.icon" :provider="model?.provider?.name" :model-id="model?.model_id" size="h-4 w-4" />
-			<span class="truncate font-medium" data-testid="subagent-card-agent">{{ agent }}</span>
-			<span class="flex items-center gap-1 text-xs" :class="subagentStatusClass(status)" data-testid="subagent-card-status">
-				<Loader2 v-if="status === 'running'" class="h-3 w-3 animate-spin" />
-				{{ store.getTranslation(`subagents.status.${status ?? 'running'}`) }}
-			</span>
-			<span v-if="elapsed" class="text-xs text-muted-foreground">{{ elapsed }}</span>
+		<div class="flex items-start gap-2">
+			<button
+				type="button"
+				class="flex min-w-0 flex-1 flex-col gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				@click="open"
+			>
+				<div class="flex items-center gap-2">
+					<ModelIcon :icon="model?.icon" :provider="model?.provider?.name" :model-id="model?.model_id" size="h-4 w-4" />
+					<span class="truncate font-medium" data-testid="subagent-card-agent">{{ agent }}</span>
+					<span class="flex items-center gap-1 text-xs" :class="subagentStatusClass(status)" data-testid="subagent-card-status">
+						<Loader2 v-if="status === 'running'" class="h-3 w-3 animate-spin" aria-hidden="true" />
+						{{ store.getTranslation(`subagents.status.${status ?? 'running'}`) }}
+					</span>
+					<span v-if="elapsed" class="text-xs text-muted-foreground">{{ elapsed }}</span>
+				</div>
+				<p class="line-clamp-2 text-xs text-muted-foreground">{{ task }}</p>
+				<p v-if="status === 'running' && live?.activity" class="text-xs text-muted-foreground" data-testid="subagent-card-activity">
+					{{ live.activity === 'writing' ? store.getTranslation('subagents.card.writing') : store.getTranslation('subagents.card.using_tool', {tool: live.activity}) }}
+				</p>
+			</button>
 			<ShadButton
 				v-if="status === 'running' && agentId && chatStore.activeChat"
 				variant="ghost"
 				size="sm"
-				class="ml-auto h-6 px-2 text-xs"
+				class="shrink-0 h-6 px-2 text-xs"
 				data-testid="subagent-card-cancel"
-				@click.stop="chatStore.cancelSubagent(chatStore.activeChat.id, agentId)"
+				@click="chatStore.cancelSubagent(chatStore.activeChat.id, agentId)"
 			>
 				{{ store.getTranslation('subagents.card.cancel') }}
 			</ShadButton>
-			<ArrowUpRight v-else class="ml-auto h-3.5 w-3.5 text-muted-foreground" />
+			<ArrowUpRight v-else class="mt-0.5 shrink-0 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
 		</div>
-		<p class="line-clamp-2 text-xs text-muted-foreground">{{ task }}</p>
-		<p v-if="status === 'running' && live?.activity" class="text-xs text-muted-foreground" data-testid="subagent-card-activity">
-			{{ live.activity === 'writing' ? store.getTranslation('subagents.card.writing') : store.getTranslation('subagents.card.using_tool', {tool: live.activity}) }}
-		</p>
-		<p v-if="error" class="line-clamp-3 whitespace-pre-wrap border-t border-border pt-1.5 text-xs text-destructive" data-testid="subagent-card-result">{{ error }}</p>
+		<p v-if="error" role="alert" class="line-clamp-3 whitespace-pre-wrap border-t border-border pt-1.5 text-xs text-destructive" data-testid="subagent-card-result">{{ error }}</p>
 	</div>
 </template>
 
@@ -47,17 +51,16 @@ import type {SubagentStatus} from '~/types/chat';
 import {formatElapsed, subagentStatusClass} from '~/utils/subagents';
 
 const props = defineProps<{
-	/** The `spawn_agent` or `message_agent` call. */
 	args: unknown;
 	output: unknown;
 	error?: string;
-	/** The result the main reply received for this agent, once saved. */
 	savedResult?: {status: SubagentStatus; result: string} | null;
 }>();
 
 const store = useMainStore();
 const chatStore = useChatStore();
 const router = useRouter();
+const {announce} = useLiveAnnouncer();
 
 function parse(value: unknown): Record<string, any> {
 	if (value && typeof value === 'object') return value as Record<string, any>;
@@ -92,6 +95,17 @@ const elapsed = computed(() => {
 	if (summary.value?.finished_at) return formatElapsed(Date.parse(summary.value.created_at), Date.parse(summary.value.finished_at));
 	return null;
 });
+
+watch(
+	() => [status.value, props.error] as const,
+	([nextStatus, nextError], prev) => {
+		if (nextError && nextError !== prev?.[1]) {
+			announce(`${agent.value}: ${nextError}`, 'assertive');
+		} else if (nextStatus && nextStatus !== prev?.[0] && prev?.[0] !== undefined) {
+			announce(`${agent.value}: ${store.getTranslation(`subagents.status.${nextStatus}`)}`, 'polite');
+		}
+	}
+);
 
 function open() {
 	if (agentId.value) router.push(`/chats/${agentId.value}`);

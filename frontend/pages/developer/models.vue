@@ -78,17 +78,18 @@
 			</p>
 			<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
 				<table class="w-full min-w-[860px] text-sm">
+					<caption class="sr-only">{{ store.getTranslation('developer.models.title') }}</caption>
 					<thead>
 						<tr class="border-b border-border text-left text-xs text-muted-foreground">
-							<th v-for="column in COLUMNS" :key="column.id" class="px-3 py-2 font-medium" :class="column.numeric ? 'text-right' : ''" :aria-sort="sortBy === column.id ? (sortDescending ? 'descending' : 'ascending') : undefined">
-								<button type="button" class="inline-flex items-center gap-1 hover:text-foreground" :data-testid="`model-sort-${column.id}`" @click="sort(column.id)">
+							<th v-for="column in COLUMNS" :key="column.id" scope="col" class="px-3 py-2 font-medium" :class="column.numeric ? 'text-right' : ''" :aria-sort="sortBy === column.id ? (sortDescending ? 'descending' : 'ascending') : undefined">
+								<button type="button" class="inline-flex items-center gap-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm" :data-testid="`model-sort-${column.id}`" @click="sort(column.id)">
 									{{ store.getTranslation(column.label) }}
-									<component :is="sortDescending ? ArrowDown : ArrowUp" v-if="sortBy === column.id" class="h-3 w-3" />
+									<component :is="sortDescending ? ArrowDown : ArrowUp" v-if="sortBy === column.id" class="h-3 w-3" aria-hidden="true" />
 								</button>
 							</th>
-							<th v-if="hasRoutes" class="px-3 py-2 font-medium">{{ store.getTranslation('developer.models.routes') }}</th>
-							<th class="px-3 py-2 font-medium">{{ store.getTranslation('developer.models.features') }}</th>
-							<th class="px-3 py-2" />
+							<th v-if="hasRoutes" scope="col" class="px-3 py-2 font-medium">{{ store.getTranslation('developer.models.routes') }}</th>
+							<th scope="col" class="px-3 py-2 font-medium">{{ store.getTranslation('developer.models.features') }}</th>
+							<th scope="col" class="px-3 py-2"><span class="sr-only">{{ store.getTranslation('common.actions') }}</span></th>
 						</tr>
 					</thead>
 					<tbody>
@@ -99,13 +100,13 @@
 									<button
 										v-if="model.gateway"
 										type="button"
-										class="text-muted-foreground hover:text-foreground"
+										class="inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 										:aria-expanded="expanded.has(model.id)"
 										:aria-label="store.getTranslation('developer.models.show_targets')"
 										:data-testid="`model-targets-toggle-${model.id}`"
 										@click="toggleExpanded(model.id)"
 									>
-										<ChevronRight class="h-3.5 w-3.5 transition-transform" :class="expanded.has(model.id) ? 'rotate-90' : ''" />
+										<ChevronRight class="h-3.5 w-3.5 transition-transform" :class="expanded.has(model.id) ? 'rotate-90' : ''" aria-hidden="true" />
 									</button>
 									<p class="truncate font-medium text-foreground" :title="model.display_name">{{ model.display_name }}</p>
 									<span v-if="model.gateway" class="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary" data-testid="model-gateway-badge">{{ store.getTranslation('developer.models.gateway_badge') }}</span>
@@ -177,6 +178,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'developer.nav.models', titleFallback: 'Models'});
+
 import {ArrowDown, ArrowUp, ChevronRight, Copy, Eye, FlaskConical, Image, Loader2, Network, Search, Sparkles, Wrench} from 'lucide-vue-next';
 import {useIntersectionObserver} from '@vueuse/core';
 import {useMainStore} from '@/stores';

@@ -1,75 +1,80 @@
 <template>
-	<div ref="chartRef" class="relative">
-		<svg
-			:viewBox="`0 0 ${chartWidth} ${chartHeight}`"
-			class="h-[200px] w-full overflow-visible"
-			role="img"
-			@mouseleave="hovered = null"
-		>
-			<g class="text-muted-foreground">
-				<line
-					v-for="tick in yTicks"
-					:key="tick.value"
-					:x1="padding.left"
-					:x2="chartWidth - padding.right"
-					:y1="tick.y"
-					:y2="tick.y"
-					stroke="currentColor"
-					stroke-opacity="0.14"
-				/>
-				<text
-					v-for="tick in yTicks"
-					:key="`label-${tick.value}`"
-					:x="padding.left - 8"
-					:y="tick.y + 4"
-					text-anchor="end"
-					class="fill-current text-[11px] font-medium tabular-nums"
-				>
-					{{ formatNumber(tick.value) }}
-				</text>
-			</g>
-
-			<g>
-				<template v-for="(bar, idx) in bars" :key="bar.label">
-					<path
-						:d="bar.path"
-						fill="var(--primary)"
-						class="transition-opacity"
-						:class="hovered && hovered.idx !== idx ? 'opacity-35' : 'opacity-100'"
-					/>
-					<rect
-						:x="bar.slotX"
-						:y="padding.top"
-						:width="bar.slotWidth"
-						:height="plotHeight"
-						fill="transparent"
-						tabindex="0"
-						class="cursor-pointer focus:outline-none"
-						@mousemove="onHover($event, idx)"
-						@focus="onFocus(idx)"
-						@blur="hovered = null"
+	<SettingsAccessibleChart v-slot="{titleId}" :title="chartTitle" :columns="tableColumns" :rows="tableRows">
+		<div ref="chartRef" class="relative">
+			<svg
+				:viewBox="`0 0 ${chartWidth} ${chartHeight}`"
+				class="h-[200px] w-full overflow-visible"
+				role="group"
+				:aria-labelledby="titleId"
+				@mouseleave="hovered = null"
+			>
+				<g class="text-muted-foreground">
+					<line
+						v-for="tick in yTicks"
+						:key="tick.value"
+						:x1="padding.left"
+						:x2="chartWidth - padding.right"
+						:y1="tick.y"
+						:y2="tick.y"
+						stroke="currentColor"
+						stroke-opacity="0.14"
 					/>
 					<text
-						:x="bar.cx"
-						:y="chartHeight - 6"
-						text-anchor="middle"
-						class="fill-muted-foreground text-[11px] font-medium"
+						v-for="tick in yTicks"
+						:key="`label-${tick.value}`"
+						:x="padding.left - 8"
+						:y="tick.y + 4"
+						text-anchor="end"
+						class="fill-current text-[11px] font-medium tabular-nums"
 					>
-						{{ bar.shortLabel }}
+						{{ formatNumber(tick.value) }}
 					</text>
-				</template>
-			</g>
-		</svg>
+				</g>
 
-		<div
-			v-if="hovered"
-			class="pointer-events-none absolute z-20 w-48 rounded-lg border border-border bg-popover px-3 py-2 text-popover-foreground shadow-lg"
-			:style="{left: `${hovered.tx}px`, top: `${hovered.ty}px`}"
-		>
-			<p class="truncate text-xs font-semibold text-muted-foreground">{{ hovered.label }}</p>
-			<p class="mt-0.5 text-sm font-bold tabular-nums text-foreground">{{ formatNumber(hovered.requests) }}</p>
+				<g>
+					<template v-for="(bar, idx) in bars" :key="bar.label">
+						<path
+							:d="bar.path"
+							fill="var(--chart-1)"
+							class="transition-opacity"
+							:class="hovered && hovered.idx !== idx ? 'opacity-35' : 'opacity-100'"
+						/>
+						<rect
+							:x="bar.slotX"
+							:y="padding.top"
+							:width="bar.slotWidth"
+							:height="plotHeight"
+							fill="transparent"
+							tabindex="0"
+							role="graphics-symbol"
+							:aria-label="`${bar.label}: ${formatNumber(bar.requests)}`"
+							class="cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2"
+							@mousemove="onHover($event, idx)"
+							@focus="onFocus(idx)"
+							@blur="hovered = null"
+						/>
+						<text
+							:x="bar.cx"
+							:y="chartHeight - 6"
+							text-anchor="middle"
+							class="fill-muted-foreground text-[11px] font-medium"
+						>
+							{{ bar.shortLabel }}
+						</text>
+					</template>
+				</g>
+			</svg>
+
+			<div
+				v-if="hovered"
+				class="pointer-events-none absolute z-20 w-48 rounded-lg border border-border bg-popover px-3 py-2 text-popover-foreground shadow-lg"
+				:style="{left: `${hovered.tx}px`, top: `${hovered.ty}px`}"
+			>
+				<p class="truncate text-xs font-semibold text-muted-foreground">{{ hovered.label }}</p>
+				<p class="mt-0.5 text-sm font-bold tabular-nums text-foreground">{{ formatNumber(hovered.requests) }}</p>
+			</div>
 		</div>
-	</div>
+	</SettingsAccessibleChart>
 </template>
 
 <script setup lang="ts">
@@ -82,7 +87,15 @@ export interface RequestVolumeRow {
 
 const props = defineProps<{
 	data: RequestVolumeRow[];
+	title?: string;
 }>();
+
+const chartTitle = computed(() => props.title || 'Request volume');
+const tableColumns = [
+	{key: 'label', label: 'Period', align: 'left' as const},
+	{key: 'requests', label: 'Requests', align: 'right' as const},
+];
+const tableRows = computed(() => props.data.map(row => ({label: row.label, requests: formatNumber(row.requests)})));
 
 const chartRef = ref<HTMLElement | null>(null);
 const {width: measuredWidth} = useElementSize(chartRef);

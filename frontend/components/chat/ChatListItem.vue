@@ -1,43 +1,74 @@
 <template>
-	<ShadButton
-		variant="ghost"
+	<div
 		:data-active="active"
-		class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors"
+		class="group relative flex w-full items-center gap-1 rounded-lg pr-1 transition-colors"
 		:class="active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'"
+		@contextmenu.prevent="menuOpen = true"
 	>
-		<Pin v-if="chat.is_pinned" class="h-3 w-3 shrink-0 text-primary" />
-		<MessageSquare v-else class="h-4 w-4 shrink-0" />
+		<ShadButton
+			variant="ghost"
+			class="flex min-w-0 flex-1 items-center justify-start gap-3 rounded-lg px-3 py-2 text-sm hover:bg-transparent"
+			@click="emit('select', chat)"
+		>
+			<Pin v-if="chat.is_pinned" class="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+			<MessageSquare v-else class="h-4 w-4 shrink-0" aria-hidden="true" />
 
-		<span class="flex-1 truncate text-left">
-			{{ chat.title || store.getTranslation('chat.list.new_chat') }}
-		</span>
+			<span class="flex-1 truncate text-left">
+				{{ chatTitle }}
+			</span>
 
-		<span v-if="chat.message_count > 0" class="shrink-0 text-xs opacity-60">
-			{{ chat.message_count }}
-		</span>
+			<span v-if="chat.message_count > 0" class="shrink-0 text-xs opacity-60">
+				{{ chat.message_count }}
+			</span>
+		</ShadButton>
 
 		<ShadTooltip v-if="chat.branched_from_chat_id">
 			<ShadTooltipTrigger as-child>
-				<NuxtLink :to="`/chats/${chat.branched_from_chat_id}`" class="text-muted-foreground hover:text-primary" @click.stop>
-					<GitBranch class="h-3.5 w-3.5" />
+				<NuxtLink
+					:to="`/chats/${chat.branched_from_chat_id}`"
+					:aria-label="store.getTranslation('chat.go_to_source_chat')"
+					class="inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+				>
+					<GitBranch class="h-3.5 w-3.5" aria-hidden="true" />
 				</NuxtLink>
 			</ShadTooltipTrigger>
 			<ShadTooltipContent side="right">
 				<p class="text-xs">{{ store.getTranslation('chat.go_to_source_chat') }}</p>
 			</ShadTooltipContent>
 		</ShadTooltip>
-	</ShadButton>
+
+		<ChatContextMenu v-model:open="menuOpen" :chat="chat">
+			<template #trigger>
+				<ShadButton
+					variant="ghost"
+					size="icon-xs"
+					class="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+					:aria-label="`Chat options for ${chatTitle}`"
+				>
+					<MoreHorizontal class="h-3.5 w-3.5" aria-hidden="true" />
+				</ShadButton>
+			</template>
+		</ChatContextMenu>
+	</div>
 </template>
 
 <script setup lang="ts">
-import {MessageSquare, Pin, GitBranch} from 'lucide-vue-next';
+import {MessageSquare, Pin, GitBranch, MoreHorizontal} from 'lucide-vue-next';
+import ChatContextMenu from './ChatContextMenu.vue';
 import type {Chat} from '~/types/chat';
 import {useMainStore} from '~/stores';
 
 const store = useMainStore();
 
-defineProps<{
+const props = defineProps<{
 	chat: Chat;
 	active: boolean;
 }>();
+
+const emit = defineEmits<{
+	select: [chat: Chat];
+}>();
+
+const menuOpen = ref(false);
+const chatTitle = computed(() => props.chat.title || store.getTranslation('chat.list.new_chat'));
 </script>

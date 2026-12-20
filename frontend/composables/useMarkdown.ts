@@ -17,7 +17,7 @@ import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLa
 const SAFE_STYLE = /^(?:\s*(?:color|background-color|font-style|font-weight|text-decoration|animation-delay|--shiki-[\w-]+)\s*:\s*[#\w\s(),.%-]+;?)*\s*$/i;
 
 const SANITIZE_CONFIG = {
-	ADD_ATTR: ['data-language', 'data-previewable', 'title', 'src', 'alt'],
+	ADD_ATTR: ['data-language', 'data-previewable', 'title', 'src', 'alt', 'aria-label', 'aria-hidden', 'type'],
 	ADD_TAGS: ['button', 'img'],
 	FORBID_TAGS: ['style', 'form', 'textarea', 'select'],
 	FORBID_ATTR: ['action', 'formaction'],
@@ -74,9 +74,9 @@ export function sanitizeMarkdownHtml(html: string): string {
  */
 const PREVIEWABLE_LANGUAGES = ['html', 'svg'];
 
-export const ICON_COPY = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-clipboard"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>`;
-export const ICON_CHECK = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check"><path d="M20 6 9 17l-5-5"/></svg>`;
-export const ICON_PLAY = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
+export const ICON_COPY = `<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-clipboard"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>`;
+export const ICON_CHECK = `<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check"><path d="M20 6 9 17l-5-5"/></svg>`;
+export const ICON_PLAY = `<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play"><polygon points="6 3 20 12 6 21 6 3"/></svg>`;
 
 function escapeHtml(text: string): string {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -169,8 +169,8 @@ function createMarkedInstance(): Marked {
 					<div class="flex items-center justify-between px-4 py-2 bg-muted border-b border-border">
 						<span class="text-xs font-mono font-medium text-muted-foreground uppercase tracking-wide">${escapeHtml(rawLang || 'text')}</span>
 						<div class="flex gap-1">
-							${isPreviewable ? `<button class="code-block-preview-btn inline-flex items-center justify-center p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors" title="Preview">${ICON_PLAY}</button>` : ''}
-							<button class="code-block-copy-btn inline-flex items-center justify-center p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors" title="Copy">${ICON_COPY}</button>
+							${isPreviewable ? `<button type="button" class="code-block-preview-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Preview" aria-label="Preview code">${ICON_PLAY}</button>` : ''}
+							<button type="button" class="code-block-copy-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Copy" aria-label="Copy code">${ICON_COPY}</button>
 						</div>
 					</div>
 					<div class="overflow-x-auto [&>pre]:m-0! [&>pre]:p-4! [&>pre]:bg-transparent! [&_code]:font-mono [&_code]:text-sm [&_code]:leading-relaxed">${highlightedCode}</div>

@@ -1,9 +1,15 @@
 <template>
 	<div class="flex w-full max-w-3xl flex-col gap-2" data-testid="reasoning-block">
-		<button type="button" class="flex w-fit items-center gap-2 text-primary transition-opacity hover:opacity-80 select-none" data-testid="reasoning-toggle" @click="open = !open">
-			<Brain class="h-3.5 w-3.5 fill-current" />
+		<button
+			type="button"
+			:aria-expanded="open"
+			class="flex w-fit items-center gap-2 rounded-md text-primary transition-opacity hover:opacity-80 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			data-testid="reasoning-toggle"
+			@click="open = !open"
+		>
+			<Brain class="h-3.5 w-3.5 fill-current" aria-hidden="true" />
 			<span class="text-[10px] font-bold uppercase tracking-widest">{{ store.getTranslation('chat.message_item.reasoning') }}</span>
-			<ChevronDown class="h-3 w-3 transition-transform" :class="open ? 'rotate-180' : ''" />
+			<ChevronDown class="h-3 w-3 transition-transform" :class="open ? 'rotate-180' : ''" aria-hidden="true" />
 		</button>
 		<Transition name="expand">
 			<div v-if="open" class="rounded-xl bg-muted/50 border p-4" data-testid="reasoning-content">

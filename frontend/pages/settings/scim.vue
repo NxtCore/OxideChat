@@ -71,6 +71,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.scim', titleFallback: 'SCIM'});
+
 import {Copy, Loader2} from 'lucide-vue-next';
 import {onMounted, ref} from 'vue';
 import {useMainStore} from '@/stores';

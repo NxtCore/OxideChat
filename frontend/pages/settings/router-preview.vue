@@ -7,6 +7,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.models', titleFallback: 'Router Preview'});
+
 import FlowCanvas from '~/components/flow/FlowCanvas.vue';
 import {useMainStore} from '~/stores';
 import type {FlowCanvasEdge, FlowCanvasNode} from '~/utils/flow';
