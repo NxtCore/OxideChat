@@ -65,6 +65,16 @@ describe('interactiveUi parser and streaming', () => {
 		expect(splitInteractiveSegments(md, false)).toEqual([{type: 'markdown', content: md, index: 0}]);
 	});
 
+	test('keeps less-than operators and quoted tags in text expressions', () => {
+		const source = '<Text>{n < 5 ? "low" : "high"} {n<=max ? "<ok>" : "no"}</Text>';
+		expect(interactiveUiToMarkdown(source, {n: 3, max: 3})).toBe('low <ok>');
+		expect(interactiveUiToMarkdown(source, {n: 6, max: 3})).toBe('high no');
+		const partial = parseInteractiveUi('<Text>Check {n<max', true);
+		expect(partial.complete).toBe(false);
+		expect(partial.nodes[0]).toMatchObject({children: [{kind: 'text', text: 'Check '}]});
+		expect(parseInteractiveUi(source, true)).toEqual(parseInteractiveUi(source));
+	});
+
 	test('splits mixed markdown and interactive UI cleanly', () => {
 		const md = [
 			'Here is a calculator:',

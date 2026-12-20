@@ -209,36 +209,26 @@ function parseOpeningTag(src: string, start: number, streaming: boolean): OpenTa
 	return {rawName, props, selfClosing: false, closed: false, nextPos: pos};
 }
 
-function appendTextWithExpressions(text: string, target: UiNode[], streaming: boolean) {
-	let i = 0;
-	let buf = '';
-	const flushText = () => {
-		if (buf) {
-			target.push({kind: 'text', text: buf});
-			buf = '';
+function readUiText(src: string, start: number, target: UiNode[] | null, streaming: boolean): number {
+	let pos = start;
+	let textStart = start;
+	while (pos < src.length && src[pos] !== '<') {
+		if (src[pos] !== '{') {
+			pos++;
+			continue;
 		}
-	};
-
-	while (i < text.length) {
-		if (text[i] === '{') {
-			const expr = readBalancedBraces(text, i);
-			if (expr.closed) {
-				flushText();
-				if (expr.source.trim()) {
-					target.push({kind: 'expr', source: expr.source.trim()});
-				}
-				i = expr.nextPos;
-				continue;
-			}
-			if (streaming) {
-				flushText();
-				return;
-			}
+		const expr = readBalancedBraces(src, pos);
+		if (!expr.closed && !streaming) {
+			pos++;
+			continue;
 		}
-		buf += text[i]!;
-		i++;
+		if (pos > textStart) target?.push({kind: 'text', text: src.slice(textStart, pos)});
+		if (expr.closed && expr.source.trim()) target?.push({kind: 'expr', source: expr.source.trim()});
+		pos = expr.nextPos;
+		textStart = pos;
 	}
-	flushText();
+	if (pos > textStart) target?.push({kind: 'text', text: src.slice(textStart, pos)});
+	return pos;
 }
 
 function parseUiBlockFrom(src: string, start: number, streaming: boolean): ParsedTagResult {
@@ -273,22 +263,10 @@ function parseUiBlockFrom(src: string, start: number, streaming: boolean): Parse
 			pos = wsEnd;
 		}
 
-		const nextTagIdx = src.indexOf('<', pos);
-		if (nextTagIdx === -1) {
-			if (stack.length > 0) {
-				const target = currentChildren();
-				if (target) appendTextWithExpressions(src.slice(pos), target, streaming);
-				complete = false;
-			}
-			pos = src.length;
-			break;
+		if (src[pos] !== '<') {
+			pos = readUiText(src, pos, currentChildren(), streaming);
+			continue;
 		}
-
-		if (nextTagIdx > pos && stack.length > 0) {
-			const target = currentChildren();
-			if (target) appendTextWithExpressions(src.slice(pos, nextTagIdx), target, streaming);
-		}
-		pos = nextTagIdx;
 
 		if (src[pos + 1] === '/') {
 			const closeMatch = /^<\/([A-Za-z][A-Za-z0-9_-]*)\s*>/.exec(src.slice(pos));

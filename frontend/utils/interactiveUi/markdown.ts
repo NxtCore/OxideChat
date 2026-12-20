@@ -1,7 +1,19 @@
+import type {ChatMessage} from '../../types/chat';
+import type {InteractiveUiSettings} from '../../types/generated/InteractiveUiSettings';
 import {collectInitialState, resolveProps, splitInteractiveSegments, type UiElementNode, type UiNode} from './parser';
 import {evaluateExpression} from './sandbox';
 import {uiComponent} from './schema';
 import {formatValue} from './values';
+
+export function canRenderInteractiveUi(message: ChatMessage, scope?: InteractiveUiSettings | null): boolean {
+	const provider = message.request_settings?.interactive_ui_provider_id;
+	if (!scope || !provider || !message.model_id || message.role !== 'assistant' || message.arena_round_id) return false;
+	return scope.all_models || scope.provider_ids.includes(provider) || scope.model_ids.includes(message.model_id);
+}
+
+export function messageMarkdown(message: ChatMessage, scope?: InteractiveUiSettings | null): string {
+	return canRenderInteractiveUi(message, scope) ? interactiveUiToMarkdown(message.content, message.ui_state) : message.content;
+}
 
 function renderInlineChildren(nodes: UiNode[], state: Record<string, unknown>): string {
 	const parts: string[] = [];

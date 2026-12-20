@@ -137,9 +137,20 @@ mod tests {
 		.await?;
 
 		let state = json!({"count": 7, "includeTax": true});
-		assert!(Message::update_ui_state(&pool, &user_msg.id, &chat.id, &state).await?.is_none());
+		let provider = Uuid::new_v4();
+		let mut scope = InteractiveUiSettings { all_models: true, ..Default::default() };
+		assert!(Message::update_ui_state(&pool, &assistant_msg.id, &chat.id, &state, &scope).await?.is_none());
+		sqlx::query("UPDATE messages SET request_settings = $1 WHERE id = $2")
+			.bind(json!({"interactive_ui_provider_id": provider}))
+			.bind(assistant_msg.id)
+			.execute(&pool)
+			.await?;
+		scope.all_models = false;
+		assert!(Message::update_ui_state(&pool, &assistant_msg.id, &chat.id, &state, &scope).await?.is_none());
+		scope.provider_ids.push(provider);
+		assert!(Message::update_ui_state(&pool, &user_msg.id, &chat.id, &state, &scope).await?.is_none());
 
-		let updated = Message::update_ui_state(&pool, &assistant_msg.id, &chat.id, &state).await?.ok_or("assistant message not updated")?;
+		let updated = Message::update_ui_state(&pool, &assistant_msg.id, &chat.id, &state, &scope).await?.ok_or("assistant message not updated")?;
 		assert_eq!(updated.ui_state.0, state);
 
 		let branched_chat = Chat::create_branched(&pool, &user_id, None, Some("Branched"), &chat.id, &assistant_msg.id).await?;

@@ -51,7 +51,7 @@
 								:initial-state="interactiveUi.initialState.value"
 								:disabled="blind || chatStore.isStreaming"
 								@update-state="interactiveUi.applyPatch"
-								@action="interactiveUi.sendAction"
+								@action="interactiveUi.reviewAction"
 							/>
 						</template>
 					</template>
@@ -291,7 +291,7 @@
 						:initial-state="interactiveUi.initialState.value"
 						:disabled="blind || chatStore.isStreaming"
 						@update-state="interactiveUi.applyPatch"
-						@action="interactiveUi.sendAction"
+						@action="interactiveUi.reviewAction"
 					/>
 				</template>
 			</div>
@@ -333,6 +333,28 @@
 				/>
 			</div>
 
+			<div v-if="interactiveEnabled && interactiveUi.saveFailed.value" role="alert" class="flex items-center gap-2 text-sm text-destructive">
+				{{ store.getTranslation('chat.interactive_ui.save_failed') }}
+				<ShadButton size="sm" variant="outline" data-testid="interactive-retry" @click="interactiveUi.persistNow">
+					{{ store.getTranslation('chat.interactive_ui.retry') }}
+				</ShadButton>
+			</div>
+			<ShadDialog v-if="interactiveEnabled && interactiveUi.pendingMessage.value" open @update:open="open => { if (!open) interactiveUi.pendingMessage.value = '' }">
+				<ShadDialogContent>
+					<ShadDialogHeader>
+						<ShadDialogTitle>{{ store.getTranslation('chat.interactive_ui.review_message') }}</ShadDialogTitle>
+					</ShadDialogHeader>
+					<pre class="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm" data-testid="interactive-preview">{{ interactiveUi.pendingMessage.value }}</pre>
+					<ShadDialogFooter>
+						<ShadButton variant="outline" data-testid="interactive-cancel" @click="interactiveUi.pendingMessage.value = ''">
+							{{ store.getTranslation('common.cancel') }}
+						</ShadButton>
+						<ShadButton :disabled="chatStore.isStreaming" data-testid="interactive-confirm" @click="interactiveUi.confirmAction">
+							{{ store.getTranslation('chat.composer.send') }}
+						</ShadButton>
+					</ShadDialogFooter>
+				</ShadDialogContent>
+			</ShadDialog>
 			<CodePreview v-if="previewData" :code="previewData.code" :language="previewData.language" :is-open="!!previewData" @close="closePreview" />
 			<ImagePreview :is-open="showImagePreview" :image-url="imagePreviewUrl" :filename="imagePreviewFilename" @close="closeImagePreview" />
 		</div>
@@ -350,7 +372,7 @@ import ToolExecutionDisplay from './ToolExecutionDisplay.vue';
 import SubagentCard from './SubagentCard.vue';
 import ReasoningBlock from './ReasoningBlock.vue';
 import InteractiveUiRenderer from './interactive/InteractiveUiRenderer.vue';
-import {hasInteractiveUi, splitInteractiveSegments, type UiNode} from '~/utils/interactiveUi';
+import {canRenderInteractiveUi, hasInteractiveUi, splitInteractiveSegments, type UiNode} from '~/utils/interactiveUi';
 import type {ChatMessage, ChatMessageContentPart} from '~/types/chat';
 import type {ComposerModel} from '~/types/presets';
 import {useChatStore} from '~/stores/chatStore';
@@ -558,7 +580,8 @@ type RenderedInteractiveSegment =
 	| {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]}
 	| {key: string; type: 'ui'; nodes: UiNode[]};
 
-const hasInteractiveContent = computed(() => !isUser.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || ''));
+const interactiveEnabled = computed(() => !props.blind && !chatStore.activeChat?.subagent && canRenderInteractiveUi(props.message, store.base?.interactive_ui));
+const hasInteractiveContent = computed(() => interactiveEnabled.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || ''));
 
 function buildRenderedSegments(text: string, streaming: boolean, cachePrefix: string): RenderedInteractiveSegment[] {
 	const segments = splitInteractiveSegments(text, streaming);
@@ -683,7 +706,7 @@ const orderedParts = computed(() => {
 			}
 			return {type: 'reasoning' as const, html: renderPartComplete(index, part.text), blocks: undefined};
 		}
-		if (hasInteractiveUi(part.text)) {
+		if (interactiveEnabled.value && hasInteractiveUi(part.text)) {
 			return {type: 'text' as const, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, streaming, `part-${index}`)};
 		}
 		if (streaming) {
@@ -713,7 +736,7 @@ const interactiveUi = useInteractiveUiMessage(
 	() => props.message,
 	() => allMessageUiNodes.value,
 	() => isStreaming.value,
-	() => Boolean(props.blind)
+	() => interactiveEnabled.value
 );
 
 const reasoningToggles = ref<Record<number, boolean>>({});

@@ -338,7 +338,7 @@
 
 <script setup lang="ts">
 import {useElementSize} from '@vueuse/core';
-import {AreaChart, BarChart3, Download, ImageDown, Layers, LineChart, Maximize2, PieChart, CircleDot} from 'lucide-vue-next';
+import {type LucideIcon, AreaChart, BarChart3, Download, ImageDown, Layers, LineChart, Maximize2, PieChart, CircleDot} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {ANALYTICS_COLORS, formatNumber} from '~/utils/analytics';
 import {niceRangeTicks} from '~/utils/chartScale';
@@ -421,7 +421,7 @@ const switcherOptions = computed(() => {
 		];
 	}
 	if (baseType.value === 'horizontal') return [];
-	const items = [
+	const items: {type: ChartType; icon: LucideIcon; label: string}[] = [
 		{type: 'bar' as const, icon: BarChart3, label: store.getTranslation('chat.interactive_ui.chart_bar')},
 		{type: 'line' as const, icon: LineChart, label: store.getTranslation('chat.interactive_ui.chart_line')},
 		{type: 'area' as const, icon: AreaChart, label: store.getTranslation('chat.interactive_ui.chart_area')},

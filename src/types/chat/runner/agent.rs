@@ -1039,6 +1039,9 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 			yield StreamData::UserMessageSaved { message };
 		}
 
+		if let Some(provider_id) = turn.request_settings.interactive_ui_provider_id {
+			yield StreamData::InteractiveUi { model_id: turn.model_id, provider_id };
+		}
 		let engine = ai::get();
 		let user_message_id = turn.user_message.as_ref().map(|m| m.id);
 		let cancel = turn.cancel.clone();

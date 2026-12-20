@@ -31,14 +31,18 @@ export function formatInteractiveAction(event: InteractiveActionEvent): string {
 	return header;
 }
 
-export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNodes: () => UiNode[], getIsStreaming: () => boolean, getBlind: () => boolean) {
+export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNodes: () => UiNode[], getIsStreaming: () => boolean, isEnabled: () => boolean) {
 	const chatStore = useChatStore();
 	const {sendAndStream} = useChatStream();
+	const {$customFetch} = useNuxtApp();
+	const chatId = chatStore.activeChat?.id;
+	const pendingMessage = ref('');
+	const saveFailed = ref(false);
 	const state = shallowRef<Record<string, unknown>>({});
 	const initialState = ref<Record<string, unknown>>({});
 	const touchedKeys = new Set<string>();
 	let dirty = false;
-	let dirtyDuringStream = false;
+	let saving = false;
 	let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function syncFromSources() {
@@ -73,34 +77,36 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 			clearTimeout(saveTimer);
 			saveTimer = null;
 		}
-		if (!dirty && !dirtyDuringStream) return;
-		const msg = getMessage();
-		const chatId = chatStore.activeChat?.id;
-		if (!chatId || !msg.id || msg.id.startsWith('streaming-') || getBlind()) return;
+		if (saving || !dirty || !chatId || getIsStreaming() || !isEnabled()) return;
+		const id = getMessage().id;
+		if (!id || id.startsWith('streaming-')) return;
 
-		const snapshot: Record<string, unknown> = {};
-		for (const [k, v] of Object.entries(state.value)) {
-			if (isSafeStateKey(k)) {
-				const clean = sanitizeStateValue(v);
-				if (clean !== undefined) snapshot[k] = clean;
-			}
-		}
-		dirty = false;
-		dirtyDuringStream = false;
-		msg.ui_state = snapshot;
-
+		saving = true;
+		saveFailed.value = false;
 		try {
-			const {$customFetch} = useNuxtApp();
-			await $customFetch(`/api/v1/chats/${chatId}/messages/${msg.id}/ui-state`, {
-				method: 'PUT',
-				body: {ui_state: snapshot},
-			});
-		} catch (error) {
-			console.error('Failed to persist interactive UI state:', error);
+			while (dirty) {
+				dirty = false;
+				const snapshot = state.value;
+				getMessage().ui_state = snapshot;
+				try {
+					await $customFetch(`/api/v1/chats/${chatId}/messages/${id}/ui-state`, {
+						method: 'PUT',
+						body: {ui_state: snapshot},
+					});
+				} catch {
+					if (dirty) continue;
+					dirty = true;
+					saveFailed.value = true;
+					break;
+				}
+			}
+		} finally {
+			saving = false;
 		}
 	}
 
 	function applyPatch(patch: Record<string, unknown>, immediate: boolean) {
+		if (!isEnabled()) return;
 		const next = {...state.value};
 		let changed = false;
 		for (const [key, val] of Object.entries(patch)) {
@@ -117,12 +123,8 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 		const msg = getMessage();
 		msg.ui_state = {...next};
 
-		if (getIsStreaming() || msg.id.startsWith('streaming-')) {
-			dirtyDuringStream = true;
-			return;
-		}
-
 		dirty = true;
+		if (getIsStreaming()) return;
 		if (immediate) {
 			void persistNow();
 		} else {
@@ -133,37 +135,27 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 		}
 	}
 
-	watch(
-		() => [getIsStreaming(), getMessage().id] as const,
-		([streaming, id]) => {
-			if (!streaming && !id.startsWith('streaming-') && dirtyDuringStream) {
-				void persistNow();
-			}
-		}
-	);
-
-	onBeforeUnmount(() => {
-		if (dirty || dirtyDuringStream) {
-			void persistNow();
-		}
+	watch(getIsStreaming, streaming => {
+		if (!streaming) void persistNow();
 	});
 
-	async function sendAction(event: InteractiveActionEvent) {
-		if (getBlind() || chatStore.isStreaming) return;
-		const chatId = chatStore.activeChat?.id;
-		if (!chatId) return;
-		if (dirty || dirtyDuringStream) {
-			await persistNow();
-		}
-		const messageText = formatInteractiveAction(event);
-		if (!messageText) return;
-		await sendAndStream(chatId, messageText);
+	onBeforeUnmount(() => void persistNow());
+
+	function canSend() {
+		return isEnabled() && chatId && chatStore.activeChat?.id === chatId && !chatStore.isStreaming;
 	}
 
-	return {
-		state,
-		initialState,
-		applyPatch,
-		sendAction,
-	};
+	function reviewAction(event: InteractiveActionEvent) {
+		if (canSend()) pendingMessage.value = formatInteractiveAction(event);
+	}
+
+	function confirmAction() {
+		const text = pendingMessage.value;
+		pendingMessage.value = '';
+		if (!text || !chatId || !canSend()) return;
+		void persistNow();
+		void sendAndStream(chatId, text);
+	}
+
+	return {state, initialState, applyPatch, reviewAction, pendingMessage, confirmAction, saveFailed, persistNow};
 }

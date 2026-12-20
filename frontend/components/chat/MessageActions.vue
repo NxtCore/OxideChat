@@ -188,7 +188,7 @@ import ArenaCompareDialog from './ArenaCompareDialog.vue';
 import type {ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useMainStore} from '~/stores';
-import {interactiveUiToMarkdown} from '~/utils/interactiveUi';
+import {messageMarkdown} from '~/utils/interactiveUi';
 
 const store = useMainStore();
 
@@ -211,7 +211,7 @@ const compareOpen = ref(false);
 
 async function copyContent() {
 	if (!props.message.content) return;
-	const text = interactiveUiToMarkdown(props.message.content, props.message.ui_state);
+	const text = messageMarkdown(props.message, store.base?.interactive_ui);
 	await navigator.clipboard.writeText(text);
 	copied.value = true;
 	setTimeout(() => {

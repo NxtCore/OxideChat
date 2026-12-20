@@ -68,6 +68,8 @@ pub struct ReasoningDetails {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RequestSettings {
 	#[serde(skip_serializing_if = "Option::is_none")]
+	pub interactive_ui_provider_id: Option<Uuid>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	pub model_key: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub provider_slug: Option<String>,

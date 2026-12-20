@@ -78,6 +78,7 @@ export interface ChatMessageToolCall {
 }
 
 export interface ChatMessageRequestSettings {
+	interactive_ui_provider_id?: string;
 	model_key?: string | null;
 	provider_slug?: string | null;
 	provider_routing_mode?: 'prefer' | 'lock' | string | null;

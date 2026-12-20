@@ -459,18 +459,23 @@ impl Message {
 	/// # Errors
 	///
 	/// Returns the database error when the update fails.
-	pub async fn update_ui_state(pool: &PgPool, id: &Uuid, chat_id: &Uuid, ui_state: &serde_json::Value) -> Result<Option<Self>, sqlx::Error> {
+	pub async fn update_ui_state(pool: &PgPool, id: &Uuid, chat_id: &Uuid, ui_state: &serde_json::Value, scope: &crate::types::InteractiveUiSettings) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Message>(
 			r#"
 			UPDATE messages
 			SET ui_state = $3, updated_at = NOW()
-			WHERE id = $1 AND chat_id = $2 AND role = 'assistant'
+			WHERE id = $1 AND chat_id = $2 AND role = 'assistant' AND arena_round_id IS NULL
+			  AND request_settings->>'interactive_ui_provider_id' IS NOT NULL
+			  AND ($4 OR model_id = ANY($5) OR (request_settings->>'interactive_ui_provider_id')::uuid = ANY($6))
 			RETURNING *
 			"#,
 		)
 		.bind(id)
 		.bind(chat_id)
 		.bind(sqlx::types::Json(ui_state))
+		.bind(scope.all_models)
+		.bind(&scope.model_ids)
+		.bind(&scope.provider_ids)
 		.fetch_optional(pool)
 		.await
 	}

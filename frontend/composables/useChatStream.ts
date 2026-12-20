@@ -65,6 +65,12 @@ export function useChatStream() {
 					userMsg.client_id = userMessageId ?? data.message.id;
 				}
 				break;
+			case 'interactive_ui':
+				if (msg) {
+					msg.model_id = data.model_id;
+					msg.request_settings.interactive_ui_provider_id = data.provider_id;
+				}
+				break;
 			case 'text_delta':
 			case 'reasoning_delta': {
 				if (!msg) break;

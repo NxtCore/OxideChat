@@ -50,30 +50,69 @@ test.describe('interactive UI answers', () => {
 			const assistantMessages = page.locator('[data-testid="message"][data-role="assistant"]');
 			await expect(assistantMessages).toHaveCount(1);
 
+			await page.route('**/ui-state', route => route.fulfill({status: 400, json: {}}), {times: 1});
 			await uiRoot.getByTestId('interactive-checkbox-includeTax').click();
 			await expect(metrics.nth(0)).toHaveText('120');
+			await expect(page.getByTestId('interactive-retry')).toBeVisible();
 
+			let release!: () => void;
+			const hold = new Promise<void>(resolve => {
+				release = resolve;
+			});
+			const saves: number[] = [];
+			await page.route('**/ui-state', async route => {
+				saves.push(route.request().postDataJSON().ui_state.count);
+				if (saves.length === 1) await hold;
+				await route.continue();
+			});
+			await page.getByTestId('interactive-retry').click();
+			await expect.poll(() => saves.length).toBe(1);
 			const addStepBtn = uiRoot.getByTestId('interactive-button').filter({hasText: 'Add step'});
 			await addStepBtn.click();
-			const stateSaved = page.waitForResponse(res => res.url().includes('/ui-state') && res.request().method() === 'PUT' && res.status() === 200);
 			await addStepBtn.click();
 			await expect(metrics.nth(1)).toHaveText('3');
 			await expect(assistantMessages).toHaveCount(1);
+			const stateSaved = page.waitForResponse(res => res.url().includes('/ui-state') && res.request().postDataJSON().ui_state.count === 3 && res.ok());
+			release();
 
 			// Reload keeps the saved component state
 			await stateSaved;
+			expect(saves).toEqual([1, 3]);
 			await page.reload();
 			const reloadedUi = page.getByTestId('interactive-ui').first();
 			await expect(reloadedUi).toBeVisible({timeout: 15_000});
 			await expect(reloadedUi.getByTestId('interactive-metric-value').nth(0)).toHaveText('120');
 			await expect(reloadedUi.getByTestId('interactive-metric-value').nth(1)).toHaveText('3');
 
-			// Action sends the user's choice back to the model
+			await reloadedUi.getByTestId('interactive-button-details').click();
+			await expect(page.getByTestId('interactive-preview')).toHaveText('Explain the selected plan');
+			await page.getByTestId('interactive-cancel').click();
+			await expect(assistantMessages).toHaveCount(1);
 			await reloadedUi.getByTestId('interactive-button-apply_plan').click();
+			await expect(page.getByTestId('interactive-preview')).toContainText('includeTax');
+			await expect(assistantMessages).toHaveCount(1);
+			await page.getByTestId('interactive-confirm').click();
 			await expect(assistantMessages).toHaveCount(2, {timeout: 15_000});
 			await expect(assistantMessages.nth(1)).toContainText('Mock reply: Apply plan');
 			await expect(assistantMessages.nth(1)).toContainText('includeTax');
 			await expect(assistantMessages.nth(1)).toContainText('3');
+			await expect(page.getByTestId('composer-stop')).toBeHidden();
+
+			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: []});
+			await page.reload();
+			await expect(assistantMessages).toHaveCount(2);
+			await expect(uiRoot).toHaveCount(0);
+			await composer.fill('Echo this\n<Button label="More" prompt="Explain" />');
+			await composer.press('Enter');
+			await expect(assistantMessages.nth(2)).toContainText('Mock reply');
+			await expect(page.getByTestId('composer-stop')).toBeHidden();
+			await expect(uiRoot).toHaveCount(0);
+
+			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: [{kind: 'model', id: model.id}]});
+			await page.reload();
+			await expect(assistantMessages).toHaveCount(3);
+			await expect(assistantMessages.first().getByTestId('interactive-card')).toBeVisible();
+			await expect(assistantMessages.nth(2).getByTestId('interactive-ui')).toHaveCount(0);
 		} finally {
 			await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: false}});
 			await api.put('/api/v1/admin/config/interactive-ui/assignments', {targets: []});

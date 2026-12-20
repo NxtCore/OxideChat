@@ -140,7 +140,7 @@ import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import {useMainStore} from '~/stores';
-import {interactiveUiToMarkdown} from '~/utils/interactiveUi';
+import {messageMarkdown} from '~/utils/interactiveUi';
 
 const props = defineProps<{
 	chat: Chat;
@@ -203,7 +203,7 @@ function exportChat() {
 			message.role === 'assistant'
 				? {
 						...message,
-						content: interactiveUiToMarkdown(message.content, message.ui_state),
+						content: messageMarkdown(message, store.base?.interactive_ui),
 					}
 				: message
 		),

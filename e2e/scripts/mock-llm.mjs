@@ -67,6 +67,7 @@ const INTERACTIVE_DEMO_REPLY = [
 	'  <Table columns={["Item", "Value"]} rows={[["Plan", plan], ["Total", round(amount * (includeTax ? 1.2 : 1), 2)]]} sortable />',
 	'  <Box direction="row" gap="sm">',
 	'    <Button label="Add step" variant="outline" set="count = count + 1" />',
+	'    <Button label="More" action="details" prompt="Explain the selected plan" />',
 	'    <Button label="Apply plan" action="apply_plan" payload={{plan, amount, includeTax, count}} />',
 	'  </Box>',
 	'</Card>',

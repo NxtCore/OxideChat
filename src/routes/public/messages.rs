@@ -112,7 +112,8 @@ pub async fn update_message_ui_state(
 	if !validate_ui_state(&req.ui_state) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
-	let updated = Message::update_ui_state(&state.db, &message_id, &chat_id, &req.ui_state).await?.ok_or(ErrorCode::NotFound)?;
+	let scope = crate::config::Config::get().interactive_ui();
+	let updated = Message::update_ui_state(&state.db, &message_id, &chat_id, &req.ui_state, &scope).await?.ok_or(ErrorCode::NotFound)?;
 	json_ok(serde_json::json!({ "ui_state": updated.ui_state.0 }))
 }
 
