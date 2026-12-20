@@ -104,6 +104,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.knowledge', titleFallback: 'Knowledge Tools'});
+
 import {ADMIN_RAG_EDIT} from '~/types/generated/permissions';
 import {ArrowLeft} from 'lucide-vue-next';
 import {computed, onBeforeUnmount, onMounted, reactive, ref, watch} from 'vue';

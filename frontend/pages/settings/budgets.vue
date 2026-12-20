@@ -21,7 +21,12 @@
 
 			<ShadTabsContent value="users" class="mt-0 space-y-4">
 				<div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-					<ShadInput v-model="userOverviewSearch" class="md:max-w-sm" :placeholder="store.getTranslation('settings.budgets.search_users')" />
+					<ShadInput
+						v-model="userOverviewSearch"
+						class="md:max-w-sm"
+						:aria-label="store.getTranslation('settings.budgets.search_users')"
+						:placeholder="store.getTranslation('settings.budgets.search_users')"
+					/>
 					<span class="text-sm text-muted-foreground">{{ store.getTranslation('settings.budgets.user_count', {count: filteredUserOverview.length}) }}</span>
 				</div>
 
@@ -29,66 +34,96 @@
 					<ShadSkeleton v-for="i in 4" :key="i" class="h-14 w-full rounded-lg" />
 				</div>
 				<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
-					<div class="hidden min-w-[55rem] grid-cols-[minmax(10rem,1.25fr)_minmax(8rem,1fr)_minmax(10rem,1.25fr)_6rem_6rem_9rem] gap-3 border-b border-border px-4 py-2 text-xs font-medium text-muted-foreground md:grid">
-						<span>{{ store.getTranslation('settings.budgets.user') }}</span>
-						<span>{{ store.getTranslation('settings.budgets.teams') }}</span>
-						<span>{{ store.getTranslation('settings.budgets.effective_budgets') }}</span>
-						<span>{{ store.getTranslation('settings.budgets.used') }}</span>
-						<span>{{ store.getTranslation('settings.budgets.remaining') }}</span>
-						<span>{{ store.getTranslation('settings.budgets.actions') }}</span>
-					</div>
 					<div v-if="filteredUserOverview.length === 0" class="p-6 text-center text-sm text-muted-foreground">
 						{{ store.getTranslation('settings.budgets.no_user_budgets') }}
 					</div>
-					<div v-for="row in filteredUserOverview" v-else :key="row.user_id" class="border-b border-border last:border-b-0 md:min-w-[55rem]">
-						<div class="grid grid-cols-2 items-center md:grid-cols-[minmax(10rem,1.25fr)_minmax(8rem,1fr)_minmax(10rem,1.25fr)_6rem_6rem_9rem] gap-3 px-4 py-3 text-sm">
-							<div class="min-w-0">
-								<div class="truncate font-medium text-foreground">{{ row.user_label }}</div>
-								<div class="text-xs text-muted-foreground">{{ store.getTranslation('settings.budgets.budget_count_label', {count: row.budgets.length}) }}</div>
-							</div>
-							<div class="flex min-w-0 flex-wrap gap-1">
-								<span v-for="team in row.teams.slice(0, 2)" :key="team.id" class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">{{ team.name }}</span>
-								<span v-if="row.teams.length > 2" class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">+{{ row.teams.length - 2 }}</span>
-							</div>
-							<div class="min-w-0 space-y-1">
-								<div v-for="budget in row.budgets.slice(0, 2)" :key="budget.assignment_id" class="flex items-center gap-2">
-									<span class="truncate">{{ budget.budget.name }}</span>
-									<span class="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{{ budget.budget.kind }}</span>
-								</div>
-								<div v-if="row.budgets.length > 2" class="text-xs text-muted-foreground">+{{ row.budgets.length - 2 }}</div>
-								<span v-if="row.budgets.length === 0" class="text-muted-foreground">—</span>
-							</div>
-							<span><span class="text-xs text-muted-foreground md:hidden">{{ store.getTranslation('settings.budgets.used') }}: </span>{{ formatMoney(row.spent) }}</span>
-							<span><span class="text-xs text-muted-foreground md:hidden">{{ store.getTranslation('settings.budgets.remaining') }}: </span><span v-if="row.budgets.length === 0" class="text-muted-foreground">{{ store.getTranslation('settings.budgets.no_limit') }}</span><span v-else :class="Number(row.remaining) <= 0 ? 'text-destructive' : 'text-foreground'">{{ formatMoney(row.remaining) }}</span></span>
-							<div v-if="row.budgets.length" class="flex items-center gap-1">
-								<ShadButton v-if="canEdit" variant="outline" size="sm" class="gap-2" @click="resetUserRow(row)">
-									<RotateCcw class="h-4 w-4" />
-									<span>{{ store.getTranslation('settings.budgets.reset') }}</span>
-								</ShadButton>
-								<ShadButton variant="ghost" size="icon" class="h-8 w-8" @click="toggleUser(row.user_id)">
-									<ChevronDown class="h-4 w-4 transition-transform" :class="expandedUsers.has(row.user_id) ? 'rotate-180' : ''" />
-								</ShadButton>
-							</div>
-						</div>
-						<div v-if="expandedUsers.has(row.user_id)" class="border-t border-border bg-muted/20 px-4 py-3">
-							<div class="grid gap-2">
-								<div v-for="budget in row.budgets" :key="budget.assignment_id" class="grid gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm md:grid-cols-[1.4fr_7rem_7rem_7rem_9rem_4rem] md:items-center">
-									<div class="min-w-0">
-										<div class="truncate font-medium">{{ budget.budget.name }}</div>
-										<div class="text-xs text-muted-foreground">{{ budget.budget.kind }} · {{ budget.budget.interval }} · {{ sourceLabel(budget) }}</div>
-									</div>
-									<span>{{ formatMoney(budget.spent) }}</span>
-									<span>{{ formatMoney(budget.amount) }}</span>
-									<span>{{ formatMoney(budget.remaining) }}</span>
-									<span class="text-xs text-muted-foreground">{{ resetText(budget) }}</span>
-									<ShadButton v-if="canEdit" variant="outline" size="sm" class="gap-2" @click="openReset({assignment_id: budget.assignment_id, user_id: row.user_id}, `${row.user_label} · ${budget.budget.name}`)">
-										<RotateCcw class="h-3.5 w-3.5" />
-									</ShadButton>
-								</div>
-							</div>
-						</div>
-					</div>
-					<div v-if="budgetStore.userOverviewPage > 1 || budgetStore.userOverviewHasMore" class="flex items-center justify-between pt-2 text-sm text-muted-foreground">
+					<ShadTable v-else class="min-w-[55rem]">
+						<ShadTableCaption class="sr-only">{{ store.getTranslation('settings.budgets.tab_users') }}</ShadTableCaption>
+						<ShadTableHeader>
+							<ShadTableRow>
+								<ShadTableHead scope="col">{{ store.getTranslation('settings.budgets.user') }}</ShadTableHead>
+								<ShadTableHead scope="col">{{ store.getTranslation('settings.budgets.teams') }}</ShadTableHead>
+								<ShadTableHead scope="col">{{ store.getTranslation('settings.budgets.effective_budgets') }}</ShadTableHead>
+								<ShadTableHead scope="col">{{ store.getTranslation('settings.budgets.used') }}</ShadTableHead>
+								<ShadTableHead scope="col">{{ store.getTranslation('settings.budgets.remaining') }}</ShadTableHead>
+								<ShadTableHead scope="col">{{ store.getTranslation('settings.budgets.actions') }}</ShadTableHead>
+							</ShadTableRow>
+						</ShadTableHeader>
+						<ShadTableBody>
+							<template v-for="row in filteredUserOverview" :key="row.user_id">
+								<ShadTableRow>
+									<ShadTableCell class="min-w-0">
+										<div class="truncate font-medium text-foreground">{{ row.user_label }}</div>
+										<div class="text-xs text-muted-foreground">{{ store.getTranslation('settings.budgets.budget_count_label', {count: row.budgets.length}) }}</div>
+									</ShadTableCell>
+									<ShadTableCell>
+										<div class="flex min-w-0 flex-wrap gap-1">
+											<span v-for="team in row.teams.slice(0, 2)" :key="team.id" class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">{{ team.name }}</span>
+											<span v-if="row.teams.length > 2" class="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">+{{ row.teams.length - 2 }}</span>
+										</div>
+									</ShadTableCell>
+									<ShadTableCell class="min-w-0 space-y-1">
+										<div v-for="budget in row.budgets.slice(0, 2)" :key="budget.assignment_id" class="flex items-center gap-2">
+											<span class="truncate">{{ budget.budget.name }}</span>
+											<span class="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{{ budget.budget.kind }}</span>
+										</div>
+										<div v-if="row.budgets.length > 2" class="text-xs text-muted-foreground">+{{ row.budgets.length - 2 }}</div>
+										<span v-if="row.budgets.length === 0" class="text-muted-foreground">—</span>
+									</ShadTableCell>
+									<ShadTableCell>{{ formatMoney(row.spent) }}</ShadTableCell>
+									<ShadTableCell>
+										<span v-if="row.budgets.length === 0" class="text-muted-foreground">{{ store.getTranslation('settings.budgets.no_limit') }}</span>
+										<span v-else :class="Number(row.remaining) <= 0 ? 'text-destructive' : 'text-foreground'">{{ formatMoney(row.remaining) }}</span>
+									</ShadTableCell>
+									<ShadTableCell>
+										<div v-if="row.budgets.length" class="flex items-center gap-1">
+											<ShadButton v-if="canEdit" variant="outline" size="sm" class="gap-2" @click="resetUserRow(row)">
+												<RotateCcw class="h-4 w-4" aria-hidden="true" />
+												<span>{{ store.getTranslation('settings.budgets.reset') }}</span>
+											</ShadButton>
+											<ShadButton
+												variant="ghost"
+												size="icon"
+												class="h-8 w-8"
+												:aria-expanded="expandedUsers.has(row.user_id)"
+												:aria-label="`Toggle budget details for ${row.user_label}`"
+												@click="toggleUser(row.user_id)"
+											>
+												<ChevronDown class="h-4 w-4 transition-transform" :class="expandedUsers.has(row.user_id) ? 'rotate-180' : ''" aria-hidden="true" />
+											</ShadButton>
+										</div>
+									</ShadTableCell>
+								</ShadTableRow>
+								<ShadTableRow v-if="expandedUsers.has(row.user_id)" class="bg-muted/20">
+									<ShadTableCell colspan="6" class="px-4 py-3">
+										<div class="grid gap-2">
+											<div v-for="budget in row.budgets" :key="budget.assignment_id" class="grid gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm md:grid-cols-[1.4fr_7rem_7rem_7rem_9rem_4rem] md:items-center">
+												<div class="min-w-0">
+													<div class="truncate font-medium">{{ budget.budget.name }}</div>
+													<div class="text-xs text-muted-foreground">{{ budget.budget.kind }} · {{ budget.budget.interval }} · {{ sourceLabel(budget) }}</div>
+												</div>
+												<span>{{ formatMoney(budget.spent) }}</span>
+												<span>{{ formatMoney(budget.amount) }}</span>
+												<span>{{ formatMoney(budget.remaining) }}</span>
+												<span class="text-xs text-muted-foreground">{{ resetText(budget) }}</span>
+												<ShadButton
+													v-if="canEdit"
+													variant="outline"
+													size="sm"
+													class="gap-2"
+													:aria-label="`${store.getTranslation('settings.budgets.reset')} ${budget.budget.name}`"
+													@click="openReset({assignment_id: budget.assignment_id, user_id: row.user_id}, `${row.user_label} · ${budget.budget.name}`)"
+												>
+													<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+												</ShadButton>
+											</div>
+										</div>
+									</ShadTableCell>
+								</ShadTableRow>
+							</template>
+						</ShadTableBody>
+					</ShadTable>
+					<div v-if="budgetStore.userOverviewPage > 1 || budgetStore.userOverviewHasMore" class="flex items-center justify-between px-4 py-2 text-sm text-muted-foreground">
 						<span>{{ budgetStore.userOverviewPage }}</span>
 						<div class="flex items-center gap-2">
 							<ShadButton variant="outline" size="sm" :disabled="budgetStore.userOverviewPage <= 1" @click="goToUserOverviewPage(budgetStore.userOverviewPage - 1)">
@@ -103,7 +138,12 @@
 			</ShadTabsContent>
 
 			<ShadTabsContent value="teams" class="mt-0 space-y-4">
-				<ShadInput v-model="teamOverviewSearch" class="md:max-w-sm" :placeholder="store.getTranslation('settings.budgets.search_teams')" />
+				<ShadInput
+					v-model="teamOverviewSearch"
+					class="md:max-w-sm"
+					:aria-label="store.getTranslation('settings.budgets.search_teams')"
+					:placeholder="store.getTranslation('settings.budgets.search_teams')"
+				/>
 				<div v-if="tabLoading.teams" class="space-y-2">
 					<ShadSkeleton v-for="i in 3" :key="i" class="h-24 w-full rounded-lg" />
 				</div>
@@ -119,7 +159,7 @@
 								<span class="text-muted-foreground">·</span>
 								<span>{{ formatMoney(team.remaining) }} {{ store.getTranslation('settings.budgets.remaining') }}</span>
 								<ShadButton v-if="canEdit" variant="outline" size="sm" class="gap-2" @click="openReset({team_id: team.team_id}, team.team_name)">
-									<RotateCcw class="h-4 w-4" />
+									<RotateCcw class="h-4 w-4" aria-hidden="true" />
 									<span>{{ store.getTranslation('settings.budgets.reset') }}</span>
 								</ShadButton>
 							</div>
@@ -133,8 +173,15 @@
 								<span>{{ formatMoney(budget.spent) }}</span>
 								<span>{{ formatMoney(budget.remaining) }}</span>
 								<span class="text-xs text-muted-foreground">{{ resetText(budget) }}</span>
-								<ShadButton v-if="canEdit" variant="ghost" size="sm" class="gap-2" @click="openReset({assignment_id: budget.assignment_id}, budget.budget.name)">
-									<RotateCcw class="h-3.5 w-3.5" />
+								<ShadButton
+									v-if="canEdit"
+									variant="ghost"
+									size="sm"
+									class="gap-2"
+									:aria-label="`${store.getTranslation('settings.budgets.reset')} ${budget.budget.name}`"
+									@click="openReset({assignment_id: budget.assignment_id}, budget.budget.name)"
+								>
+									<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
 								</ShadButton>
 							</div>
 						</div>
@@ -147,7 +194,7 @@
 
 			<ShadTabsContent value="budgets" class="mt-0">
 				<div v-if="!tabLoading.budgets && budgetStore.budgets.length === 0" class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center" data-testid="budgets-empty">
-					<Wallet class="mb-4 h-10 w-10 text-primary" />
+					<Wallet class="mb-4 h-10 w-10 text-primary" aria-hidden="true" />
 					<p class="font-medium text-foreground">{{ store.getTranslation('settings.budgets.empty_title') }}</p>
 					<p class="mt-1 max-w-md text-sm text-muted-foreground">{{ store.getTranslation('settings.budgets.empty_description') }}</p>
 				</div>
@@ -161,7 +208,7 @@
 								v-for="budget in budgetStore.budgets"
 								:key="budget.id"
 								type="button"
-								class="w-full rounded-lg border px-3 py-2.5 text-left transition-colors"
+								class="w-full rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 								:class="selected?.id === budget.id ? 'border-primary/60 bg-accent/40' : 'border-border bg-card hover:border-primary/40 hover:bg-accent/10'"
 								@click="selectBudget(budget)"
 							>
@@ -187,25 +234,31 @@
 							<div class="mb-4 flex items-center justify-between gap-2">
 								<h3 class="text-sm font-semibold text-foreground">{{ store.getTranslation('settings.budgets.settings') }}</h3>
 								<div v-if="canEdit" class="flex items-center gap-2">
-									<ShadButton variant="outline" size="sm" class="text-destructive hover:text-destructive" @click="deleteBudget">
-										<Trash2 class="h-4 w-4" />
+									<ShadButton
+										variant="outline"
+										size="sm"
+										class="text-destructive hover:text-destructive"
+										:aria-label="store.getTranslation('common.delete')"
+										@click="deleteBudget"
+									>
+										<Trash2 class="h-4 w-4" aria-hidden="true" />
 									</ShadButton>
-									</div>
+								</div>
 							</div>
 							<div class="grid gap-4 md:grid-cols-2">
-								<div class="space-y-1.5">
+								<ShadFormField>
 									<ShadLabel>{{ store.getTranslation('settings.budgets.name') }}</ShadLabel>
 									<ShadInput v-model="form.name" :disabled="!canEdit" data-testid="budget-name" />
-								</div>
-								<div class="space-y-1.5">
+								</ShadFormField>
+								<ShadFormField>
 									<ShadLabel>{{ store.getTranslation('settings.budgets.amount') }}</ShadLabel>
 									<ShadInput v-model="form.amount" :disabled="!canEdit" type="number" step="0.0001" />
-								</div>
-								<div class="space-y-1.5 md:col-span-2">
+								</ShadFormField>
+								<ShadFormField class="md:col-span-2">
 									<ShadLabel>{{ store.getTranslation('settings.budgets.notes') }}</ShadLabel>
 									<ShadTextarea :model-value="form.description ?? ''" :disabled="!canEdit" rows="2" @update:model-value="form.description = $event || null" />
-								</div>
-								<div class="space-y-1.5">
+								</ShadFormField>
+								<ShadFormField>
 									<ShadLabel>{{ store.getTranslation('settings.budgets.kind') }}</ShadLabel>
 									<ShadSelect v-model="form.kind" :disabled="!canEdit">
 										<ShadSelectTrigger class="w-full"><ShadSelectValue /></ShadSelectTrigger>
@@ -214,8 +267,8 @@
 											<ShadSelectItem value="per_user">per_user</ShadSelectItem>
 										</ShadSelectContent>
 									</ShadSelect>
-								</div>
-								<div class="space-y-1.5">
+								</ShadFormField>
+								<ShadFormField>
 									<ShadLabel>{{ store.getTranslation('settings.budgets.interval') }}</ShadLabel>
 									<ShadSelect v-model="form.interval" :disabled="!canEdit">
 										<ShadSelectTrigger class="w-full"><ShadSelectValue /></ShadSelectTrigger>
@@ -226,8 +279,8 @@
 											<ShadSelectItem value="total">total</ShadSelectItem>
 										</ShadSelectContent>
 									</ShadSelect>
-								</div>
-								<div class="space-y-1.5">
+								</ShadFormField>
+								<ShadFormField>
 									<ShadLabel>{{ store.getTranslation('settings.budgets.reset_strategy') }}</ShadLabel>
 									<ShadSelect v-model="form.reset_strategy" :disabled="!canEdit">
 										<ShadSelectTrigger class="w-full"><ShadSelectValue /></ShadSelectTrigger>
@@ -237,8 +290,8 @@
 											<ShadSelectItem value="anchored">anchored</ShadSelectItem>
 										</ShadSelectContent>
 									</ShadSelect>
-								</div>
-								<div class="space-y-1.5">
+								</ShadFormField>
+								<ShadFormField>
 									<ShadLabel>{{ store.getTranslation('settings.budgets.on_exceed') }}</ShadLabel>
 									<ShadSelect v-model="form.on_exceed" :disabled="!canEdit">
 										<ShadSelectTrigger class="w-full"><ShadSelectValue /></ShadSelectTrigger>
@@ -248,16 +301,16 @@
 											<ShadSelectItem value="allow">allow</ShadSelectItem>
 										</ShadSelectContent>
 									</ShadSelect>
-								</div>
+								</ShadFormField>
 							</div>
-							<div class="mt-4 flex items-center gap-2 border-t border-border pt-4">
+							<ShadFormField class="mt-4 flex items-center gap-2 space-y-0 border-t border-border pt-4">
 								<ShadCheckbox
 									:model-value="form.is_enabled"
 									:disabled="!canEdit"
 									@update:model-value="checked => form.is_enabled = Boolean(checked)"
 								/>
 								<ShadLabel>{{ store.getTranslation('settings.budgets.enabled') }}</ShadLabel>
-							</div>
+							</ShadFormField>
 						</div>
 
 						<div class="rounded-lg border border-border bg-card p-4">
@@ -396,6 +449,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.budgets', titleFallback: 'Budgets'});
+
 import {ADMIN_BUDGETS_EDIT} from '~/types/generated/permissions';
 import {ChevronDown, Loader2, Plus, RefreshCcw, RotateCcw, Trash2, Wallet} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';

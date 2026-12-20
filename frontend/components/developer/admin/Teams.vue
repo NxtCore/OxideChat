@@ -6,13 +6,14 @@
 		</p>
 		<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
 			<table class="w-full min-w-[760px] text-sm">
+				<caption class="sr-only">{{ store.getTranslation('developer.admin.keys.team') }}</caption>
 				<thead>
 					<tr class="border-b border-border text-left text-xs uppercase tracking-wider text-muted-foreground">
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.team') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.teams.keys') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.teams.limits') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.teams.access') }}</th>
-						<th class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.admin.actions') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.team') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.teams.keys') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.teams.limits') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.teams.access') }}</th>
+						<th scope="col" class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.admin.actions') }}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -26,7 +27,12 @@
 						</td>
 						<td class="px-4 py-3">
 							<div class="flex items-center gap-2">
-								<ShadSwitch :model-value="team.gateway_enabled" :disabled="!canEditAccess" @update:model-value="askAccess(team, $event)" />
+								<ShadSwitch
+									:model-value="team.gateway_enabled"
+									:disabled="!canEditAccess"
+									:aria-label="`${store.getTranslation('developer.admin.teams.access')} ${team.name}`"
+									@update:model-value="askAccess(team, $event)"
+								/>
 								<span class="text-xs" :class="team.gateway_enabled ? 'text-muted-foreground' : 'text-destructive'">
 									{{ store.getTranslation(team.gateway_enabled ? 'developer.admin.teams.access_on' : 'developer.admin.teams.access_off') }}
 								</span>

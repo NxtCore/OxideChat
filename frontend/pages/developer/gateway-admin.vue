@@ -14,6 +14,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'developer.nav.gateway_admin', titleFallback: 'Gateway Controls'});
+
 import {ADMIN_DEVELOPER_AUDIT_VIEW, ADMIN_DEVELOPER_VIEW} from '~/types/generated/permissions';
 import {useMainStore} from '@/stores';
 

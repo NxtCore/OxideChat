@@ -77,6 +77,7 @@
 						<ShadInput
 							v-model="search"
 							type="text"
+							:aria-label="store.getTranslation('chat.tool_selector.search_tools')"
 							:placeholder="store.getTranslation('chat.tool_selector.search_tools')"
 							class="h-8 rounded-md border-border bg-background pl-7 pr-2 text-xs md:text-xs"
 						/>
@@ -99,7 +100,9 @@
 								<button
 									v-if="!head.collapsible"
 									type="button"
-									class="group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
+									role="checkbox"
+									:aria-checked="isSelected(head.items[0].id)"
+									class="group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									@click="toggleTool(head.items[0].id)"
 								>
 									<div
@@ -120,7 +123,14 @@
 								<ShadCollapsible v-else :open="isExpanded(head.id)" @update:open="val => setExpanded(head.id, val)" as-child>
 									<div class="rounded-md transition-colors hover:bg-muted/50">
 										<div class="flex items-center gap-2 px-2 py-1.5">
-											<button type="button" class="shrink-0" :aria-label="store.getTranslation('chat.tool_selector.select_all')" @click="toggleHead(head)">
+											<button
+												type="button"
+												role="checkbox"
+												:aria-checked="headSelectionState(head) === 'indeterminate' ? 'mixed' : headSelectionState(head) === 'checked'"
+												class="inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												:aria-label="`${store.getTranslation('chat.tool_selector.select_all')} ${head.label}`"
+												@click="toggleHead(head)"
+											>
 												<div
 													class="flex h-4 w-4 items-center justify-center rounded border transition-colors"
 													:class="headSelectionState(head) === 'unchecked' ? 'border-input bg-background' : 'border-primary bg-primary text-primary-foreground'"
@@ -148,7 +158,9 @@
 													v-for="item in head.items"
 													:key="item.id"
 													type="button"
-													class="group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
+													role="checkbox"
+													:aria-checked="isSelected(item.id)"
+													class="group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 													@click="toggleTool(item.id)"
 												>
 													<div

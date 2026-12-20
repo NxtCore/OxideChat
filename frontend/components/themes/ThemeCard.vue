@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { FetchedTheme } from '~/types/chat';
 import { extractThemeColors } from '~/lib/theme-utils';
+import { useMainStore } from '~/stores';
 import { Trash2, AlertCircle } from 'lucide-vue-next';
+
+const store = useMainStore();
 
 const props = defineProps<{
 	theme: FetchedTheme;
@@ -23,39 +26,46 @@ const colors = computed(() => {
 
 <template>
 	<div
-		class="relative group cursor-pointer rounded-lg border-2 p-3 transition-all hover:shadow-md"
+		class="relative group rounded-lg border-2 transition-all hover:shadow-md focus-within:ring-2 focus-within:ring-ring"
 		:class="{
 			'border-primary bg-primary/5': isSelected,
 			'border-border hover:border-primary/50': !isSelected,
 			'opacity-60': theme.error,
 		}"
-		@click="emit('select')"
 	>
-		<div class="flex items-center justify-between mb-2">
-			<span class="text-sm font-medium truncate">{{ theme.name }}</span>
-			<div class="flex items-center gap-1">
-				<AlertCircle v-if="theme.error" class="w-4 h-4 text-destructive" />
-				<button
-					v-if="canDelete"
-					class="opacity-0 group-hover:opacity-100 p-1 hover:bg-destructive/10 rounded transition-opacity"
-					@click.stop="emit('delete')"
-				>
-					<Trash2 class="w-3.5 h-3.5 text-destructive" />
-				</button>
+		<button
+			type="button"
+			:aria-pressed="isSelected"
+			class="block w-full cursor-pointer rounded-md p-3 text-left focus-visible:outline-none"
+			@click="emit('select')"
+		>
+			<div class="mb-2 flex items-center justify-between pr-7">
+				<span class="truncate text-sm font-medium">{{ theme.name }}</span>
+				<AlertCircle v-if="theme.error" class="h-4 w-4 text-destructive" aria-hidden="true" />
 			</div>
-		</div>
 
-		<div v-if="theme.error" class="text-xs text-destructive truncate">
-			{{ theme.error }}
-		</div>
+			<div v-if="theme.error" class="truncate text-xs text-destructive">
+				{{ theme.error }}
+			</div>
 
-		<div v-else class="flex gap-1">
-			<div
-				v-for="(color, index) in colors"
-				:key="index"
-				class="w-6 h-6 rounded-md border border-border/50"
-				:style="{ backgroundColor: color }"
-			/>
-		</div>
+			<div v-else class="flex gap-1" aria-hidden="true">
+				<div
+					v-for="(color, index) in colors"
+					:key="index"
+					class="h-6 w-6 rounded-md border border-border/50"
+					:style="{ backgroundColor: color }"
+				/>
+			</div>
+		</button>
+
+		<button
+			v-if="canDelete"
+			type="button"
+			:aria-label="`${store.getTranslation('common.delete')} ${theme.name}`"
+			class="absolute top-2 right-2 z-10 inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			@click="emit('delete')"
+		>
+			<Trash2 class="h-3.5 w-3.5 text-destructive" aria-hidden="true" />
+		</button>
 	</div>
 </template>

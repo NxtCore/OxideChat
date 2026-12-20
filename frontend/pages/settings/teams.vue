@@ -7,9 +7,10 @@
 				size="sm"
 				class="gap-2 text-destructive hover:text-destructive"
 				:disabled="saving"
+				:aria-label="store.getTranslation('common.delete')"
 				@click="deleteOpen = true"
 			>
-				<Trash2 class="h-4 w-4" />
+				<Trash2 class="h-4 w-4" aria-hidden="true" />
 			</ShadButton>
 			<ShadButton v-if="canEdit" variant="default" size="sm" class="gap-2" @click="openCreate">
 				<Plus class="h-4 w-4" />
@@ -21,7 +22,7 @@
 			<div class="space-y-3">
 				<div class="relative">
 					<Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-					<ShadInput v-model="search" :placeholder="store.getTranslation('settings.teams.search')" class="pl-8" />
+					<ShadInput v-model="search" :aria-label="store.getTranslation('settings.teams.search')" :placeholder="store.getTranslation('settings.teams.search')" class="pl-8" />
 				</div>
 
 				<div v-if="loadingTeams" class="space-y-2">
@@ -97,7 +98,7 @@
 						<div class="flex items-center gap-2 border-b border-border p-3">
 							<div class="relative flex-1">
 								<Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-								<ShadInput v-model="memberSearch" :placeholder="store.getTranslation('settings.teams.search_members')" class="pl-8 h-9" />
+								<ShadInput v-model="memberSearch" :aria-label="store.getTranslation('settings.teams.search_members')" :placeholder="store.getTranslation('settings.teams.search_members')" class="pl-8 h-9" />
 							</div>
 							<span class="shrink-0 text-xs text-muted-foreground">{{ store.getTranslation('settings.teams.selected_count', {count: form.member_ids.length}) }}</span>
 						</div>
@@ -166,6 +167,7 @@
 									<Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
 									<ShadInput
 										:model-value="modelSearch"
+										:aria-label="store.getTranslation('settings.teams.search_models')"
 										:placeholder="store.getTranslation('settings.teams.search_models')"
 										class="pl-8 h-9"
 										@update:model-value="onModelSearch(String($event))"
@@ -214,13 +216,14 @@
 											@update:model-value="checked => toggleId(form.model_ids, model.id, Boolean(checked))"
 										/>
 										<div class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted overflow-hidden">
-											<img v-if="model.icon" :src="model.icon" class="h-4 w-4 rounded object-cover" />
+											<img v-if="model.icon" :src="model.icon" alt="" class="h-4 w-4 rounded object-cover" />
 											<div
 												v-else-if="iconStore.getProviderIcon(model.provider.name, model.model_id)?.type === 'svg'"
 												v-html="sanitizeSvg(iconStore.getProviderIcon(model.provider.name, model.model_id)?.icon ?? '')"
+												aria-hidden="true"
 												class="h-4 w-4 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full text-muted-foreground"
 											/>
-											<Bot v-else class="h-4 w-4 text-muted-foreground" />
+											<Bot v-else class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
 										</div>
 										<span class="min-w-0 flex-1">
 											<span class="block truncate text-sm text-foreground">{{ model.display_name }}</span>
@@ -319,6 +322,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.teams', titleFallback: 'Teams'});
+
 import {ADMIN_CONFIG_EDIT, ADMIN_TEAMS_EDIT} from '~/types/generated/permissions';
 import {computed, onMounted, onUnmounted, reactive, ref, watch} from 'vue';
 import {Bot, Link2, Loader2, Network, Plus, Search, Trash2, Users} from 'lucide-vue-next';

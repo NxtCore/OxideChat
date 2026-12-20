@@ -34,6 +34,7 @@ export const useMainStore = defineStore('main', {
 		base: Base | null;
 		i18n: Record<string, Record<string, any>>;
 		i18nVersions: Record<string, string>;
+		i18nFailed: Record<string, boolean>;
 		bootState: BootState;
 		retryCount: number;
 		lastBootError: string | null;
@@ -47,6 +48,7 @@ export const useMainStore = defineStore('main', {
 			base: null,
 			i18n: {},
 			i18nVersions: {},
+			i18nFailed: {},
 			bootState: 'idle',
 			retryCount: 0,
 			lastBootError: null,
@@ -63,6 +65,13 @@ export const useMainStore = defineStore('main', {
 	getters: {
 		initialized(): boolean {
 			return this.bootState === 'online';
+		},
+		i18nReady(): boolean {
+			if (!this.base) {
+				return Object.keys(this.i18n).length > 0 || Object.keys(this.i18nFailed).length > 0;
+			}
+			const lang = this.base.language === 'de' ? 'de' : 'en';
+			return Boolean(this.i18n[lang] || this.i18nFailed[lang]);
 		},
 		roles(): Role[] {
 			return this.base?.roles ?? [];
@@ -120,6 +129,7 @@ export const useMainStore = defineStore('main', {
 
 			const task = (async () => {
 				try {
+					delete this.i18nFailed[lang];
 					const {$customFetch} = useNuxtApp();
 					let responseVersion: string | null = null;
 					const url = expectedVersion ? `/api/v1/i18n/${lang}?v=${encodeURIComponent(expectedVersion)}` : `/api/v1/i18n/${lang}`;
@@ -130,6 +140,7 @@ export const useMainStore = defineStore('main', {
 					});
 					if (bundle) {
 						this.i18n[lang] = bundle;
+						delete this.i18nFailed[lang];
 						const verifiedVersion = responseVersion || expectedVersion || '';
 						if (verifiedVersion) {
 							this.i18nVersions[lang] = verifiedVersion;
@@ -138,6 +149,9 @@ export const useMainStore = defineStore('main', {
 						}
 					}
 				} catch (e: any) {
+					if (!isServerUnreachable(e)) {
+						this.i18nFailed[lang] = true;
+					}
 					console.error(`Failed to fetch i18n bundle (${lang}):`, e?.toString?.() ?? e);
 				} finally {
 					inflightI18n.delete(requestKey);
@@ -223,7 +237,10 @@ export const useMainStore = defineStore('main', {
 			try {
 				const {$customFetch} = useNuxtApp();
 				const user = await $customFetch<User>('/api/v1/users/@me');
-				if (user) this.setUser(user);
+				if (user) {
+					this.setUser(user);
+					await this.applyLanguage();
+				}
 			} catch (e: any) {
 				if (isServerUnreachable(e)) {
 					// Propagate so checkAuth keeps the boot screen rather than redirecting to login
@@ -240,7 +257,7 @@ export const useMainStore = defineStore('main', {
 			this.lastUserId = user.id;
 			this.auth.user = user;
 			this.preferences = user.preferences;
-			this.applyLanguage();
+			void this.applyLanguage();
 			if (user.preferences) useThemeStore().initFromUserPreferences(user.preferences.custom_theme_urls, user.preferences.theme_css_vars);
 			this.auth.isAuthenticated = true;
 		},
@@ -257,6 +274,7 @@ export const useMainStore = defineStore('main', {
 					this.base.chat_provider_selector = response.chat_provider_selector;
 				}
 				await Promise.all([this.getBaseData(), chatStore.init()]);
+				await this.applyLanguage();
 			}
 			return response;
 		},
@@ -268,6 +286,7 @@ export const useMainStore = defineStore('main', {
 			});
 			if (response) {
 				this.setUser(response.user);
+				await this.applyLanguage();
 				if (this.base && response.chat_provider_selector) {
 					this.base.chat_provider_selector = response.chat_provider_selector;
 				}
@@ -283,6 +302,7 @@ export const useMainStore = defineStore('main', {
 			});
 			if (response) {
 				this.setUser(response.user);
+				await this.applyLanguage();
 				if (this.base && response.chat_provider_selector) {
 					this.base.chat_provider_selector = response.chat_provider_selector;
 				}
@@ -301,7 +321,7 @@ export const useMainStore = defineStore('main', {
 				this.auth.isAuthenticated = false;
 				this.preferences = null;
 				this.resetUserData();
-				this.applyLanguage();
+				await this.applyLanguage();
 			}
 		},
 		resetUserData() {
@@ -314,10 +334,12 @@ export const useMainStore = defineStore('main', {
 			useKnowledgeStore().$reset();
 			useNoticeStore().reset();
 		},
-		applyLanguage() {
+		async applyLanguage() {
+			if (!this.base) return;
+			const nextLanguage = this.preferences?.language ?? this.base.default_language;
+			await this.ensureI18n(nextLanguage);
 			if (this.base) {
-				this.base.language = this.preferences?.language ?? this.base.default_language;
-				void this.ensureI18n(this.base.language);
+				this.base.language = nextLanguage;
 			}
 		},
 		async copyToClipboard(text: string) {

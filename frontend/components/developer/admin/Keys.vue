@@ -48,15 +48,16 @@
 		</p>
 		<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
 			<table class="w-full min-w-[900px] text-sm">
+				<caption class="sr-only">{{ store.getTranslation('developer.admin.keys.key') }}</caption>
 				<thead>
 					<tr class="border-b border-border text-left text-xs uppercase tracking-wider text-muted-foreground">
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.key') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.owner') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.team') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.status') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.expires') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.last_used') }}</th>
-						<th class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.admin.actions') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.key') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.owner') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.team') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.status') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.expires') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.admin.keys.last_used') }}</th>
+						<th scope="col" class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.admin.actions') }}</th>
 					</tr>
 				</thead>
 				<tbody>
