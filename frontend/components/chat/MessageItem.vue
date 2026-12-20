@@ -202,7 +202,7 @@
 						</ShadButton>
 						<div class="w-px h-4 bg-border/50 mx-0.5" />
 					</template>
-					<ShadTooltip>
+					<ShadTooltip v-if="isPersisted">
 						<ShadTooltipTrigger as-child>
 							<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" @click="startEdit">
 								<Pencil class="h-3.5 w-3.5" />
@@ -230,7 +230,7 @@
 							</p>
 						</ShadTooltipContent>
 					</ShadTooltip>
-					<ShadTooltip>
+					<ShadTooltip v-if="isPersisted">
 						<ShadTooltipTrigger as-child>
 							<ShadButton variant="ghost" size="icon" class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50" @click="handleBranch">
 								<GitBranch class="h-3.5 w-3.5" />
@@ -303,7 +303,7 @@
 				<div v-for="block in renderedContentBlocks" :key="block.key" v-html="block.html" />
 			</div>
 			<div
-				v-else-if="!isUser && !hasInterleavedParts && (message.content || !isStreaming)"
+				v-else-if="!isUser && !hasInterleavedParts && (message.content || (!isStreaming && !message.stream_error))"
 				class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 				v-html="renderedContent"
 				@click="handleCodeBlockClick"
@@ -314,7 +314,78 @@
 				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.15s" />
 				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.3s" />
 			</div>
-			<div v-if="!isUser && !isStreaming && !blind" class="flex items-center gap-3 mt-1">
+
+			<div
+				v-if="!isUser && message.stream_error && !message.guard_blocked"
+				role="alert"
+				data-testid="message-stream-error"
+				class="flex w-full max-w-3xl flex-col gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-foreground"
+			>
+				<div class="flex items-start gap-2.5">
+					<AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+					<div class="min-w-0 flex-1 space-y-0.5">
+						<p class="font-medium text-destructive">
+							{{ translateOr('chat.stream_error.title', 'Response interrupted') }}
+							<span v-if="message.stream_error.code" class="ml-1.5 rounded bg-destructive/15 px-1.5 py-0.5 font-mono text-[11px] font-normal text-destructive/90">
+								{{ message.stream_error.code }}
+							</span>
+						</p>
+						<p class="break-words text-sm text-foreground/90" data-testid="stream-error-message">{{ message.stream_error.message }}</p>
+					</div>
+					<ShadButton
+						variant="ghost"
+						size="icon"
+						class="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+						data-testid="stream-error-dismiss"
+						:aria-label="translateOr('chat.stream_error.dismiss', 'Dismiss error')"
+						@click="dismissStreamError"
+					>
+						<X class="h-3.5 w-3.5" />
+					</ShadButton>
+				</div>
+				<div v-if="message.stream_error.retryable !== false && !chatStore.activeChat?.subagent" class="flex flex-wrap items-center gap-2 pl-6">
+					<ShadButton
+						variant="outline"
+						size="sm"
+						class="h-7 gap-1.5 bg-background/80 text-xs"
+						data-testid="stream-error-retry"
+						:disabled="chatStore.isStreaming"
+						@click="retryFailedTurn()"
+					>
+						<RotateCcw class="h-3.5 w-3.5" />
+						{{ translateOr('chat.stream_error.retry', 'Retry') }}
+					</ShadButton>
+					<ShadDropdownMenu v-if="retryModels.length > 0">
+						<ShadDropdownMenuTrigger as-child>
+							<ShadButton
+								variant="outline"
+								size="sm"
+								class="h-7 gap-1.5 bg-background/80 text-xs"
+								data-testid="stream-error-retry-model"
+								:disabled="chatStore.isStreaming"
+							>
+								<Sparkles class="h-3.5 w-3.5" />
+								{{ translateOr('chat.stream_error.retry_with_model', 'Retry with model') }}
+								<ChevronDown class="h-3 w-3 opacity-70" />
+							</ShadButton>
+						</ShadDropdownMenuTrigger>
+						<ShadDropdownMenuContent align="start" class="max-h-64 w-64 overflow-y-auto">
+							<ShadDropdownMenuItem
+								v-for="candidateModel in retryModels"
+								:key="candidateModel.id"
+								class="flex items-center justify-between gap-2 text-xs"
+								:data-testid="`stream-error-model-${candidateModel.id}`"
+								@click="retryFailedTurn(candidateModel)"
+							>
+								<span class="truncate">{{ candidateModel.display_name || candidateModel.model_id }}</span>
+								<Check v-if="candidateModel.id === modelStore.selectedModel?.id" class="h-3.5 w-3.5 shrink-0 text-primary" />
+							</ShadDropdownMenuItem>
+						</ShadDropdownMenuContent>
+					</ShadDropdownMenu>
+				</div>
+			</div>
+
+			<div v-if="!isUser && !isStreaming && !blind && !message.guard_blocked" class="flex items-center gap-3 mt-1">
 				<span v-if="modelDisplayName && !message.routed_model" class="text-xs text-muted-foreground">
 					{{ modelDisplayName }}
 				</span>
@@ -328,7 +399,7 @@
 					:can-regenerate="!chatStore.activeChat?.subagent"
 					:current-index="message.fork_index"
 					:sibling-count="message.sibling_count"
-					class="opacity-0 transition-opacity group-hover:opacity-100"
+					:class="message.stream_error ? 'opacity-100' : 'opacity-0 transition-opacity group-hover:opacity-100'"
 					@navigate="handleForkNavigation"
 				/>
 			</div>
@@ -362,9 +433,11 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, CornerDownLeft, ArrowUpRight} from 'lucide-vue-next';
+import {User, Bot, ChevronLeft, ChevronRight, ChevronDown, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, CornerDownLeft, ArrowUpRight, AlertCircle, RotateCcw, Sparkles, X} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
 import {subagentStatusClass} from '~/utils/subagents';
+import {buildRetryParams, isPersistedMessageId} from '~/utils/chatStream';
+import {translateOr} from '~/utils/translate';
 import MessageActions from './MessageActions.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';
@@ -373,7 +446,7 @@ import SubagentCard from './SubagentCard.vue';
 import ReasoningBlock from './ReasoningBlock.vue';
 import InteractiveUiRenderer from './interactive/InteractiveUiRenderer.vue';
 import {canRenderInteractiveUi, hasInteractiveUi, splitInteractiveSegments, type UiNode} from '~/utils/interactiveUi';
-import type {ChatMessage, ChatMessageContentPart} from '~/types/chat';
+import type {ChatMessage, ChatMessageContentPart, ModelList} from '~/types/chat';
 import type {ComposerModel} from '~/types/presets';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
@@ -498,7 +571,9 @@ function subagentId(value: unknown): string | null {
 	}
 	return value && typeof value === 'object' && typeof (value as any).agent_id === 'string' ? (value as any).agent_id : null;
 }
-const isStreaming = computed(() => props.message.id.startsWith('streaming-'));
+const isStreaming = computed(() => props.message.id.startsWith('streaming-') && !props.message.stream_error && !props.message.guard_blocked);
+const isPersisted = computed(() => isPersistedMessageId(props.message.id));
+const retryModels = computed(() => modelStore.models);
 
 const attachedImages = computed(() => {
 	if (!props.message.content_parts || !Array.isArray(props.message.content_parts)) {
@@ -845,6 +920,36 @@ function startEdit() {
 function cancelEdit() {
 	isEditing.value = false;
 	editContent.value = '';
+}
+
+async function retryFailedTurn(targetModel?: ModelList) {
+	if (!chatStore.activeChat || chatStore.isStreaming) return;
+	if (targetModel) {
+		modelStore.setSelectedModel(targetModel);
+	}
+	const params = buildRetryParams(chatStore.messages, props.message.id);
+	if (!params) return;
+
+	const chatId = chatStore.activeChat.id;
+	chatStore.messages = chatStore.messages.slice(0, params.sliceIndex);
+	await sendAndStream(chatId, params.userMessage.content, params.userMessage.content_parts ?? undefined, params.skipUserMessage, params.regenerateFromMessageId);
+	if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId && !chatStore.messages.some(m => m.stream_error)) {
+		await chatStore.fetchChat(chatId, {silent: true});
+	}
+}
+
+function dismissStreamError() {
+	const hasPartialOutput = Boolean(
+		props.message.content ||
+		props.message.reasoning_content ||
+		props.message.tool_calls?.length ||
+		props.message.content_parts?.length
+	);
+	if (!hasPartialOutput && !isPersisted.value) {
+		chatStore.messages = chatStore.messages.filter(m => m.id !== props.message.id);
+	} else {
+		props.message.stream_error = null;
+	}
 }
 
 async function saveEdit() {

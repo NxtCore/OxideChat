@@ -8,7 +8,8 @@ import {useKnowledgeStore} from './knowledgeStore';
 import {useMcpConnectionStore} from './mcpConnectionStore';
 import {isPresetKey} from '~/utils/presets';
 import type {ArenaRoundResponse} from '~/types/presets';
-import type {ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
+import type {ActiveChatStream, ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
+import {mergeActiveStreamMessages} from '~/utils/chatStream';
 
 const inflightChatFetches = new Map<string, Promise<ChatWithMessages | null>>();
 
@@ -20,11 +21,11 @@ interface ChatState {
 	messages: ChatMessage[];
 	messagesLoading: boolean;
 
-	/** The chat whose turn this tab streams; the stream goes on while another chat, such as one of its subagents, is open. */
-	streamingChatId: string | null;
+	/** In-flight streams keyed by chat ID so multiple chats can stream concurrently in this tab. */
+	activeStreams: Record<string, ActiveChatStream>;
 
-	/** The streaming main turn only waits for its subagents, so it has nothing of its own to stop. */
-	waitingForAgents: boolean;
+	/** Chats whose background stream finished while another chat or New Chat was open. */
+	completedUnreadChatIds: Record<string, boolean>;
 
 	/** Subagents of the open chat's active fork; for a subagent chat, those of its main chat. */
 	subagents: SubagentSummary[];
@@ -54,8 +55,8 @@ export const useChatStore = defineStore('chat', {
 		messages: [],
 		messagesLoading: false,
 
-		streamingChatId: null,
-		waitingForAgents: false,
+		activeStreams: {},
+		completedUnreadChatIds: {},
 
 		subagents: [],
 		parentChat: null,
@@ -70,17 +71,29 @@ export const useChatStore = defineStore('chat', {
 	}),
 
 	getters: {
+		/** Whether a specific chat has an active stream running in this tab. */
+		isChatStreaming() {
+			return (chatId: string): boolean => Boolean(this.activeStreams[chatId]);
+		},
+
+		/** Whether a specific chat finished streaming in the background and has not been opened since. */
+		hasUnreadCompletion() {
+			return (chatId: string): boolean => Boolean(this.completedUnreadChatIds[chatId]);
+		},
+
 		/** Whether the open chat takes no new message: its own turn streams here, or it is a subagent that still works. */
 		isStreaming(): boolean {
 			const id = this.activeChat?.id;
-			if (!id) return this.streamingChatId !== null;
-			return this.streamingChatId === id || this.subagentStatus(id) === 'running';
+			if (!id) return false;
+			return Boolean(this.activeStreams[id]) || this.subagentStatus(id) === 'running';
 		},
 
 		/** Whether the open chat's own turn streams in this tab, so Stop applies to it. */
 		canStop(): boolean {
 			const id = this.activeChat?.id;
-			return !!id && ((this.streamingChatId === id && !this.waitingForAgents) || this.subagentStatus(id) === 'running');
+			if (!id) return false;
+			const activeStream = this.activeStreams[id];
+			return Boolean((activeStream && !activeStream.waitingForAgents) || this.subagentStatus(id) === 'running');
 		},
 
 		subagentStatus() {
@@ -121,6 +134,27 @@ export const useChatStore = defineStore('chat', {
 	},
 
 	actions: {
+		registerStream(entry: ActiveChatStream): ActiveChatStream {
+			this.activeStreams[entry.chatId] = entry;
+			delete this.completedUnreadChatIds[entry.chatId];
+			return this.activeStreams[entry.chatId]!;
+		},
+
+		clearStream(chatId: string, expected?: ActiveChatStream) {
+			if (expected && this.activeStreams[chatId] !== expected) return;
+			delete this.activeStreams[chatId];
+		},
+
+		markChatCompletedUnread(chatId: string) {
+			if (this.activeChat?.id !== chatId) {
+				this.completedUnreadChatIds[chatId] = true;
+			}
+		},
+
+		clearChatUnread(chatId: string) {
+			delete this.completedUnreadChatIds[chatId];
+		},
+
 		async fetchChats(params?: ChatListParams) {
 			this.chatsLoading = true;
 			try {
@@ -220,18 +254,24 @@ export const useChatStore = defineStore('chat', {
 				}
 			}
 
-				this.messages = reconciled;
+			const activeStream = this.activeStreams[id];
+				delete this.completedUnreadChatIds[id];
+				this.messages = mergeActiveStreamMessages(reconciled, activeStream);
 				this.activeChat = chatWithMessages.chat;
-				this.arenaRound = chatWithMessages.pending_arena_round ? arenaRoundState(chatWithMessages.pending_arena_round) : null;
+				this.arenaRound = activeStream?.arenaRound ?? (chatWithMessages.pending_arena_round ? arenaRoundState(chatWithMessages.pending_arena_round) : null);
 				this.subagents = chatWithMessages.subagents ?? [];
 				this.parentChat = chatWithMessages.parent ?? null;
 				useKnowledgeStore().selected = chatWithMessages.knowledge_base_ids ?? [];
 				useMcpConnectionStore().excluded = chatWithMessages.excluded_mcp_connection_ids ?? [];
 				const modelStore = useModelStore();
 				await modelStore.hydrateComposerFromMessages(this.messages);
-				const lastAssistantMessage = this.messages.findLast(m => m.role === 'assistant');
-				if (lastAssistantMessage)
-					modelStore.setContextTokens((lastAssistantMessage.usage_details?.input_tokens || 0) + (lastAssistantMessage.usage_details?.output_tokens || 0));
+				if (activeStream?.contextTokens != null) {
+					modelStore.setContextTokens(activeStream.contextTokens);
+				} else {
+					const lastAssistantMessage = this.messages.findLast(m => m.role === 'assistant');
+					if (lastAssistantMessage)
+						modelStore.setContextTokens((lastAssistantMessage.usage_details?.input_tokens || 0) + (lastAssistantMessage.usage_details?.output_tokens || 0));
+				}
 				return chatWithMessages;
 			} catch (e) {
 				console.error('Failed to fetch chat:', e);
@@ -334,6 +374,8 @@ export const useChatStore = defineStore('chat', {
 				const router = useRouter();
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
 				this.chats = this.chats.filter(c => c.id !== id);
+				delete this.activeStreams[id];
+				delete this.completedUnreadChatIds[id];
 				if (this.activeChat?.id === id || this.parentChat?.id === id) {
 					await this.setActiveChat(null);
 					await router.push('/');

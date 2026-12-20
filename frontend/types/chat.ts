@@ -137,12 +137,29 @@ export interface ChatMessage {
 	arena_round_id?: string | null;
 	/** Set on the placeholder of a turn a guardrail refused: the message the user sees. */
 	guard_blocked?: string | null;
+	/** Client-side stream failure metadata preserved alongside any partial output. */
+	stream_error?: ChatStreamError | null;
 	/** A guardrail refused this user message after it was stored. */
 	blocked?: boolean;
 	/** Saved interactive UI component state for this assistant message. */
 	ui_state?: Record<string, unknown>;
 	/** The model a guardrail sent this answer to instead of the chosen one. */
 	routed_model?: {id: string; name: string} | null;
+}
+
+export interface ChatStreamError {
+	code?: string | null;
+	message: string;
+	retryable?: boolean;
+}
+
+export interface ActiveChatStream {
+	chatId: string;
+	userMessage: ChatMessage | null;
+	assistantMessage: ChatMessage;
+	arenaRound: ArenaRoundState | null;
+	waitingForAgents: boolean;
+	contextTokens: number | null;
 }
 
 export interface ChatWithMessages {

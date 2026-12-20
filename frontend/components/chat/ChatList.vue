@@ -103,6 +103,7 @@ const groupedChats = computed((): ChatGroup[] => {
 });
 
 function selectChat(chat: Chat) {
+	chatStore.clearChatUnread(chat.id);
 	router.push(`/chats/${chat.id}`);
 }
 
