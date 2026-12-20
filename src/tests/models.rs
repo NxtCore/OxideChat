@@ -1197,3 +1197,104 @@ mod price_sheets {
 		assert_eq!(sheet("has space").validate(Some(&catalog())).err().map(|error| error.reason()), Some("invalid_service_tier"));
 	}
 }
+
+#[cfg(test)]
+mod enabled_controls {
+	use crate::tests::support::paged;
+	use crate::types::AppError;
+	use crate::types::models::{BulkModelFilter, BulkSetModelsEnabledRequest, Model, ModelListParams};
+	use crate::utils::response::ErrorCode;
+	use sqlx::PgPool;
+	use sqlx::types::Json;
+	use uuid::Uuid;
+
+	async fn seed_provider_and_models(pool: &PgPool, name: &str) -> (Uuid, Uuid, Uuid) {
+		let provider_id: Uuid = sqlx::query_scalar("INSERT INTO providers (kind, name, base_url, is_enabled) VALUES ('OPENAI', $1, 'https://example.com', true) RETURNING id")
+			.bind(name)
+			.fetch_one(pool)
+			.await
+			.unwrap();
+		let chat_id: Uuid = sqlx::query_scalar(
+			"INSERT INTO models (provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, is_enabled) VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id",
+		)
+		.bind(provider_id)
+		.bind(format!("{name}/chat"))
+		.bind(format!("{name} Chat"))
+		.bind(Json(vec!["CHAT".to_string()]))
+		.bind(Json(vec!["TEXT".to_string()]))
+		.bind(Json(vec!["TEXT".to_string()]))
+		.fetch_one(pool)
+		.await
+		.unwrap();
+		let embed_id: Uuid = sqlx::query_scalar(
+			"INSERT INTO models (provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, is_enabled) VALUES ($1, $2, $3, $4, $5, $6, false) RETURNING id",
+		)
+		.bind(provider_id)
+		.bind(format!("{name}/embed"))
+		.bind(format!("{name} Embed"))
+		.bind(Json(vec!["EMBEDDINGS".to_string()]))
+		.bind(Json(vec!["TEXT".to_string()]))
+		.bind(Json(vec!["EMBEDDINGS".to_string()]))
+		.fetch_one(pool)
+		.await
+		.unwrap();
+		(provider_id, chat_id, embed_id)
+	}
+
+	async fn model_flags(pool: &PgPool, id: Uuid) -> (bool, bool) {
+		sqlx::query_as("SELECT COALESCE(is_enabled, false), COALESCE(disabled_by_admin, false) FROM models WHERE id = $1")
+			.bind(id)
+			.fetch_one(pool)
+			.await
+			.unwrap()
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn admin_list_filters_by_is_enabled_and_toggles_update_disabled_by_admin(pool: PgPool) {
+		let (provider_a, chat_a, embed_a) = seed_provider_and_models(&pool, "ProviderA").await;
+		let (_provider_b, chat_b, _embed_b) = seed_provider_and_models(&pool, "ProviderB").await;
+
+		let active = Model::list_for_admin(&pool, &paged(1, 20), &ModelListParams { provider_id: Some(provider_a), is_enabled: Some(true), ..Default::default() })
+			.await
+			.unwrap();
+		assert_eq!(active.items.iter().map(|m| m.id).collect::<Vec<_>>(), vec![chat_a]);
+
+		let disabled = Model::list_for_admin(&pool, &paged(1, 20), &ModelListParams { provider_id: Some(provider_a), is_enabled: Some(false), ..Default::default() })
+			.await
+			.unwrap();
+		assert_eq!(disabled.items.iter().map(|m| m.id).collect::<Vec<_>>(), vec![embed_a]);
+
+		Model::set_enabled(&pool, &chat_a, false).await.unwrap();
+		assert_eq!(model_flags(&pool, chat_a).await, (false, true));
+
+		Model::set_enabled(&pool, &chat_a, true).await.unwrap();
+		assert_eq!(model_flags(&pool, chat_a).await, (true, false));
+
+		let missing = Model::set_enabled(&pool, &Uuid::new_v4(), false).await;
+		assert!(matches!(missing, Err(AppError::Code(ErrorCode::NotFound))));
+
+		let invalid_bulk = Model::bulk_set_enabled(&pool, &BulkSetModelsEnabledRequest { is_enabled: false, model_ids: None, filter: None }).await;
+		assert!(matches!(invalid_bulk, Err(AppError::Code(ErrorCode::ValidationFailed))));
+
+		let by_ids = Model::bulk_set_enabled(&pool, &BulkSetModelsEnabledRequest { is_enabled: false, model_ids: Some(vec![chat_a, chat_b]), filter: None })
+			.await
+			.unwrap();
+		assert_eq!(by_ids.updated, 2);
+		assert_eq!(model_flags(&pool, chat_a).await, (false, true));
+		assert_eq!(model_flags(&pool, chat_b).await, (false, true));
+
+		let by_filter = Model::bulk_set_enabled(
+			&pool,
+			&BulkSetModelsEnabledRequest {
+				is_enabled: true,
+				model_ids: None,
+				filter: Some(BulkModelFilter { provider_id: Some(provider_a), is_enabled: Some(false), kind: Some("embedding".to_string()), query: None }),
+			},
+		)
+		.await
+		.unwrap();
+		assert_eq!(by_filter.updated, 1);
+		assert_eq!(model_flags(&pool, embed_a).await, (true, false));
+		assert_eq!(model_flags(&pool, chat_a).await, (false, true));
+	}
+}

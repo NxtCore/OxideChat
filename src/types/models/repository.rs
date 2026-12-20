@@ -86,7 +86,7 @@ impl Model {
 		let items = rows.into_iter().take(pagination.page_size).map(ModelListAdmin::from).collect();
 		Ok(Page { has_more, items })
 	}
-	fn escape_like_pattern(s: &str) -> String {
+	pub(super) fn escape_like_pattern(s: &str) -> String {
 		s.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
 	}
 
@@ -443,6 +443,7 @@ impl Model {
 					)
 				)
 			)
+			AND ($7::BOOL IS NULL OR COALESCE(m.is_enabled, false) = $7)
 			ORDER BY m.display_name, p.name
 			LIMIT $1 OFFSET $2
 			"#,
@@ -452,6 +453,7 @@ impl Model {
 			params.provider_id,
 			params.output_only.as_deref(),
 			params.model_type.as_deref(),
+			params.is_enabled,
 		)
 		.fetch_all(pool)
 		.await?;
@@ -938,6 +940,14 @@ impl ModelPricing {
 	/// Returns an error when the prices cannot be loaded.
 	pub async fn push_provider(pool: &sqlx::PgPool, provider_name: &str) -> Result<(), sqlx::Error> {
 		crate::types::gateway::cache::invalidate_models();
+		Self::sync_provider_prices(pool, provider_name).await
+	}
+
+	/// Sends every manual price of one provider to the running engine without invalidating the gateway cache.
+	///
+	/// # Errors
+	/// Returns an error when the prices cannot be loaded.
+	pub(super) async fn sync_provider_prices(pool: &sqlx::PgPool, provider_name: &str) -> Result<(), sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
 			SELECT m.id AS model_id, m.model_id AS provider_model_id, m.is_enabled AS model_enabled, p.name AS provider_name, p.kind AS provider_kind, p.vendor AS provider_vendor, p.region AS provider_region, p.models AS provider_models, mpo.pricing AS override_pricing

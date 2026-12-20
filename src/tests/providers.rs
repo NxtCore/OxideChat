@@ -459,4 +459,31 @@ mod bedrock {
 		assert!(matches!(Provider::patch_system(&pool, &bedrock.id, &patch).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn provider_response_sync_field_is_optional_and_reload_and_sync_captures_failures(pool: PgPool) -> TestResult {
+		use crate::types::providers::{ProviderResponse, SyncProviderResponse};
+		let disabled = Provider::create_system(&pool, &create("OPENAI_COMPAT", false)?, "http://127.0.0.1:1", None).await?;
+		let disabled = Provider::patch_system(&pool, &disabled.id, &ProviderPatch { is_enabled: Some(false), ..Default::default() }).await?.ok_or("disabled provider missing")?;
+		let disabled_sync = disabled.reload_and_sync(&pool).await;
+		assert!(disabled_sync.is_none());
+		let plain_json = serde_json::to_value(ProviderResponse::from(disabled).with_sync(disabled_sync))?;
+		assert!(plain_json.get("sync").is_none());
+
+		let enabled = Provider::create_system(&pool, &create("OPENAI_COMPAT", false)?, "http://127.0.0.1:1", None).await?;
+		let failed_sync = enabled.reload_and_sync(&pool).await.ok_or("expected sync outcome for enabled provider")?;
+		assert!(!failed_sync.success);
+		assert!(!failed_sync.message.is_empty());
+
+		let with_sync_json = serde_json::to_value(ProviderResponse::from(enabled).with_sync(Some(SyncProviderResponse {
+			success: false,
+			models_added: 0,
+			models_updated: 0,
+			models_removed: 0,
+			message: failed_sync.message.clone(),
+		})))?;
+		assert_eq!(with_sync_json["sync"]["success"], json!(false));
+		assert_eq!(with_sync_json["sync"]["message"], json!(failed_sync.message));
+		Ok(())
+	}
 }

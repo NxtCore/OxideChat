@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod tests {
 	use crate::types::permissions::ALL;
-	use crate::types::models::{ModelListAdmin, ModelListPublic, ModelPricing, PriceSheet, PriceSummary, ProviderTab};
+	use crate::types::models::{BulkModelFilter, BulkSetModelsEnabledRequest, BulkSetModelsEnabledResponse, ModelListAdmin, ModelListPublic, ModelPricing, PriceSheet, PriceSummary, ProviderTab, SetModelEnabledRequest};
 	use crate::types::catalog::ModelProviderOptions;
 	use crate::types::oauth::{OAuthPresetResponse, OAuthProviderResponse, PublicOAuthProvider, SaveOAuthProviderRequest};
-	use crate::types::providers::{ProviderBillingOverviewResponse, ProviderResponse, TestProviderResponse, UpdateProviderBillingRequest};
+	use crate::types::providers::{ProviderBillingOverviewResponse, ProviderResponse, SyncProviderResponse, TestProviderResponse, UpdateProviderBillingRequest};
 	use crate::types::teams::TeamRole;
 	use crate::types::user::{AuthResponse, SessionResponse, UserListResponse};
 	use crate::types::{CreateScimTokenRequest, CreatedScimTokenResponse, ScimTokensResponse};
@@ -30,7 +30,7 @@ mod tests {
 			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice, crate::types::notices::AdminNotice, crate::types::notices::ManualNoticeInput, crate::types::notices::NoticeProvider,
 			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest,
 			SessionResponse, AuthResponse,
-			TestProviderResponse,
+			TestProviderResponse, SyncProviderResponse,
 			TranslationsResponse,
 			AnalyticsDayModelRow,
 			BaseResponse,
@@ -71,7 +71,7 @@ mod tests {
 			GatewayModelResponse, AdminGatewayModelResponse, SaveGatewayModelRequest, SetGatewayModelAliasRequest, SetGatewayModelEnabledRequest, ModelAliasResponse, GatewayAliasesResponse,
 			GatewayTeamKeysResponse,
 			GatewayTeamResponse,
-			ModelListAdmin,
+			ModelListAdmin, SetModelEnabledRequest, BulkModelFilter, BulkSetModelsEnabledRequest, BulkSetModelsEnabledResponse,
 			ModelPricing,
 			PriceSheet,
 			PriceSummary,

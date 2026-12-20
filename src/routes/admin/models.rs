@@ -1,6 +1,6 @@
 use crate::types::consts::{ADMIN_DEVELOPER_MODELS_EDIT, ADMIN_GUARD_VIEW, ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW, ADMIN_TEAMS_EDIT, ADMIN_TEAMS_VIEW};
 use crate::types::{AppError, AssignmentKind, AuthUser, JobState, PageQuery, ReplaceAssignmentsRequest, json_ok};
-use crate::types::models::{AdminModelPatchBody, Model, ModelListParams, ModelPricing, ModelPricingOverrideRequest};
+use crate::types::models::{AdminModelPatchBody, BulkSetModelsEnabledRequest, Model, ModelListParams, ModelPricing, ModelPricingOverrideRequest, SetModelEnabledRequest};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::extract::Query;
 use axum::{
@@ -79,6 +79,22 @@ pub async fn patch_model(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 	Model::apply_admin_patch(&state.db, &id, req, &auth.id).await?;
 
 	Ok(ResponseBuilder::<()>::new(ResponseBody::Empty).build())
+}
+
+/// PATCH /api/v1/admin/models/:id/enabled
+pub async fn set_model_enabled(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>, Json(req): Json<SetModelEnabledRequest>) -> Result<Response, AppError> {
+	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
+
+	Model::set_enabled(&state.db, &id, req.is_enabled).await?;
+
+	Ok(ResponseBuilder::<()>::new(ResponseBody::Empty).build())
+}
+
+/// PATCH /api/v1/admin/models/bulk-enabled
+pub async fn bulk_set_models_enabled(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<BulkSetModelsEnabledRequest>) -> Result<Response, AppError> {
+	auth.require(&state.db, ADMIN_PROVIDERS_EDIT).await?;
+
+	json_ok(Model::bulk_set_enabled(&state.db, &req).await?)
 }
 
 /// GET /api/v1/admin/models/:id/assignments

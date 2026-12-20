@@ -94,9 +94,9 @@ const settingsForm = useSettingsForm({
 	save: async () => {
 		const saved = await setup.save();
 		setup.load(saved);
+		toastProviderSave(store, saved);
 	},
 	validate: () => setup.problem(),
-	savedKey: 'settings.providers.save_success',
 	errorKey: 'settings.providers.save_error',
 });
 

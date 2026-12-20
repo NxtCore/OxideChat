@@ -62,8 +62,8 @@ pub async fn create_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		provider = Provider::set_reported_cost(&state.db, &provider.id, req.reported_cost.as_ref()).await?.ok_or(ErrorCode::NotFound)?;
 	}
 
-	provider.reload_and_sync(&state.db).await;
-	let response: ProviderResponse = provider.into();
+	let sync = provider.reload_and_sync(&state.db).await;
+	let response = ProviderResponse::from(provider).with_sync(sync);
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).status(StatusCode::CREATED).build())
 }
@@ -109,8 +109,8 @@ pub async fn update_provider(State(state): State<Arc<JobState>>, auth: AuthUser,
 		provider = Provider::set_reported_cost(&state.db, &id, reported_cost.as_ref()).await?.ok_or(ErrorCode::NotFound)?;
 	}
 
-	provider.reload_and_sync(&state.db).await;
-	let response: ProviderResponse = provider.into();
+	let sync = provider.reload_and_sync(&state.db).await;
+	let response = ProviderResponse::from(provider).with_sync(sync);
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).build())
 }

@@ -1,37 +1,12 @@
 <template>
-	<SettingsPage :title="t('add_provider')" :description="step === 0 ? t('setup.choose_description') : chosenName">
+	<SettingsPage :title="t('add_provider')" :description="!configuring ? t('setup.choose_description') : chosenName">
 		<template #leading>
 			<ShadButton variant="ghost" size="icon" class="shrink-0" :aria-label="t('setup.back')" data-testid="provider-setup-back" @click="router.push('/settings/providers')">
 				<ArrowLeft class="h-4 w-4" />
 			</ShadButton>
 		</template>
 
-		<ol class="mb-6 flex flex-wrap items-center gap-2" data-testid="provider-steps">
-			<template v-for="(name, index) in STEPS" :key="name">
-				<li>
-					<button
-						type="button"
-						class="flex items-center gap-2 rounded-md px-1 py-0.5 disabled:cursor-default"
-						:disabled="index > reached || index === step"
-						:aria-current="index === step ? 'step' : undefined"
-						:data-testid="`provider-step-${name}`"
-						@click="step = index"
-					>
-						<span
-							class="flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold"
-							:class="index < step ? 'bg-primary text-primary-foreground' : index === step ? 'border-2 border-primary text-foreground' : 'border border-border text-muted-foreground'"
-						>
-							<Check v-if="index < step" class="h-3.5 w-3.5" />
-							<template v-else>{{ index + 1 }}</template>
-						</span>
-						<span class="text-sm" :class="index === step ? 'font-medium text-foreground' : 'text-muted-foreground'">{{ t(`setup.step_${name}`) }}</span>
-					</button>
-				</li>
-				<li v-if="index < STEPS.length - 1" class="hidden h-px w-6 bg-border sm:block" aria-hidden="true" />
-			</template>
-		</ol>
-
-		<div v-if="step === 0" class="space-y-6">
+		<div v-if="!configuring" class="space-y-6">
 			<div class="relative w-full sm:w-96">
 				<Search class="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
 				<ShadInput v-model="search" type="search" class="pl-9" :placeholder="t('setup.choose_search')" :aria-label="t('setup.choose_search')" />
@@ -67,30 +42,9 @@
 		</div>
 
 		<div v-else class="space-y-5">
-			<SettingsProvidersConnection v-if="STEPS[step] === 'connect'" :setup="setup" />
-			<SettingsProvidersEndpoints v-else-if="STEPS[step] === 'endpoints'" :setup="setup" />
-			<SettingsProvidersModels v-else-if="STEPS[step] === 'models'" :setup="setup" />
-			<SettingsProvidersCosts v-else-if="STEPS[step] === 'costs'" :setup="setup" />
-			<template v-else>
-				<SettingsProvidersSection :title="t('setup.review_title')" :description="t('setup.review_description')">
-					<dl class="-mx-5 divide-y divide-border border-y border-border">
-						<div v-for="row in summary" :key="row.step" class="flex items-start gap-4 px-5 py-3">
-							<dt class="w-40 shrink-0 text-sm text-muted-foreground">{{ row.label }}</dt>
-							<dd class="min-w-0 flex-1 break-words text-sm">{{ row.value }}</dd>
-							<button type="button" class="shrink-0 text-xs text-primary hover:underline" @click="step = STEPS.indexOf(row.step)">{{ t('setup.change') }}</button>
-						</div>
-					</dl>
-					<div class="flex items-center justify-between gap-3">
-						<div class="space-y-0.5">
-							<ShadLabel for="provider-enabled">{{ t('enabled') }}</ShadLabel>
-							<p class="text-xs text-muted-foreground">{{ t('enabled_hint') }}</p>
-						</div>
-						<ShadSwitch id="provider-enabled" v-model="setup.form.isEnabled" data-testid="provider-enabled" />
-					</div>
-				</SettingsProvidersSection>
-			</template>
+			<SettingsProvidersConnection :setup="setup" />
 
-			<SettingsProvidersSection v-if="STEPS[step] === 'connect' || STEPS[step] === 'review'" :title="t('setup.check_title')" :description="t('setup.check_description')">
+			<SettingsProvidersSection :title="t('setup.check_title')" :description="t('setup.check_description')">
 				<template #actions>
 					<ShadButton variant="outline" size="sm" :disabled="!setup.canTest || setup.testing" data-testid="provider-test" @click="setup.test()">
 						<Loader2 v-if="setup.testing" class="h-4 w-4 animate-spin" />
@@ -105,16 +59,38 @@
 				</p>
 			</SettingsProvidersSection>
 
+			<ShadCollapsible v-model:open="advancedOpen" class="rounded-lg border border-border bg-card">
+				<ShadCollapsibleTrigger
+					class="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+					data-testid="provider-advanced-toggle"
+				>
+					<div class="min-w-0">
+						<h3 class="text-sm font-semibold">{{ t('setup.advanced_title') }}</h3>
+						<p class="mt-0.5 truncate text-xs text-muted-foreground">{{ advancedSummary }}</p>
+					</div>
+					<ChevronRight class="h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200" :class="advancedOpen ? 'rotate-90' : ''" />
+				</ShadCollapsibleTrigger>
+				<ShadCollapsibleContent class="space-y-5 border-t border-border px-5 py-5" data-testid="provider-advanced-content">
+					<SettingsProvidersEndpoints :setup="setup" />
+					<SettingsProvidersModels :setup="setup" />
+					<SettingsProvidersCosts :setup="setup" />
+				</ShadCollapsibleContent>
+			</ShadCollapsible>
+
+			<div class="flex items-center justify-between gap-4 rounded-lg border border-border bg-card px-5 py-4">
+				<div class="space-y-0.5">
+					<ShadLabel for="provider-enabled" class="text-sm font-semibold">{{ t('enabled') }}</ShadLabel>
+					<p class="text-xs text-muted-foreground">{{ t('enabled_hint') }}</p>
+				</div>
+				<ShadSwitch id="provider-enabled" v-model="setup.form.isEnabled" data-testid="provider-enabled" />
+			</div>
+
 			<div class="flex items-center justify-between border-t border-border pt-4">
-				<ShadButton variant="outline" @click="step -= 1">
+				<ShadButton variant="outline" data-testid="provider-back" @click="configuring = false">
 					<ArrowLeft class="h-4 w-4" />
 					{{ t('setup.back') }}
 				</ShadButton>
-				<ShadButton v-if="STEPS[step] !== 'review'" data-testid="provider-next" @click="next">
-					{{ t(`setup.continue_${STEPS[step + 1]}`) }}
-					<ChevronRight class="h-4 w-4" />
-				</ShadButton>
-				<ShadButton v-else :disabled="saving" data-testid="provider-save" @click="save">
+				<ShadButton :disabled="saving" data-testid="provider-save" @click="save">
 					<Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
 					{{ t('setup.save') }}
 				</ShadButton>
@@ -124,28 +100,32 @@
 </template>
 
 <script setup lang="ts">
-import {ArrowLeft, Check, ChevronRight, CircleCheck, CircleX, Loader2, PlugZap, Search, Server} from 'lucide-vue-next';
+import {ArrowLeft, ChevronRight, CircleCheck, CircleX, Loader2, PlugZap, Search, Server} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {ProviderResponse} from '~/types/generated/ProviderResponse';
 import {CLOUD_TEMPLATES, type CloudTemplate} from '~/utils/cloudProviders';
 import {HOSTED_TEMPLATES, hostedTemplateOf, type HostedTemplate} from '~/utils/providerTemplates';
-import {CHAT_PROTOCOLS} from '~/types/generated/protocols';
 
-const STEPS = ['choose', 'connect', 'endpoints', 'models', 'costs', 'review'] as const;
+const ADVANCED_PROBLEMS = new Set(['settings.providers.models_invalid', 'settings.providers.reported_cost_invalid']);
 
 const store = useMainStore();
 const router = useRouter();
 const t = (key: string, params?: Record<string, string | number>) => store.getTranslation(`settings.providers.${key}`, params);
 const setup = useProviderSetup();
 
-const step = ref(0);
-const reached = ref(0);
+const configuring = ref(false);
+const advancedOpen = ref(false);
 const search = ref('');
 const saving = ref(false);
 const configured = ref<ProviderResponse[]>([]);
 const chosenName = ref('');
 
-watch(step, value => (reached.value = Math.max(reached.value, value)));
+watch(
+	() => setup.form.fixedModels,
+	fixed => {
+		if (configuring.value && fixed) advancedOpen.value = true;
+	},
+);
 
 interface Choice {
 	key: string;
@@ -194,26 +174,8 @@ const groups = computed(() => {
 function begin(name: string, start: () => void) {
 	start();
 	chosenName.value = name;
-	reached.value = 1;
-	step.value = 1;
-}
-
-function stepProblem(): string | null {
-	const current = STEPS[step.value];
-	const problem = setup.problem();
-	if (current === 'connect' && problem?.startsWith('settings.providers.setup.')) return problem;
-	if (current === 'models' && setup.form.fixedModels) return setup.problem() === 'settings.providers.models_invalid' ? 'settings.providers.models_invalid' : null;
-	if (current === 'costs' && setup.problem() === 'settings.providers.reported_cost_invalid') return 'settings.providers.reported_cost_invalid';
-	return null;
-}
-
-function next() {
-	const problem = stepProblem();
-	if (problem) {
-		store.toast(store.getTranslation(problem), {type: 'error'});
-		return;
-	}
-	step.value += 1;
+	advancedOpen.value = setup.form.fixedModels;
+	configuring.value = true;
 }
 
 const testMessage = computed(() => {
@@ -223,37 +185,26 @@ const testMessage = computed(() => {
 	return result.endpoint_checked ? t('test_success', {count: result.models_found}) : t('test_fixed', {count: result.models_found});
 });
 
-const protocolName = (protocol: string) => store.getTranslation(`developer.protocol.${protocol}`);
-
-const summary = computed(() => {
-	const chat = setup.servedProtocols.filter(protocol => CHAT_PROTOCOLS.includes(protocol));
-	const routes = setup.servedProtocols.filter(protocol => !CHAT_PROTOCOLS.includes(protocol));
-	const cost = setup.form.reportedUnit;
-	return [
-		{step: 'connect', label: t('name'), value: setup.form.name || setup.hosted?.name || ''},
-		{step: 'connect', label: t('base_url'), value: setup.baseUrl},
-		{step: 'connect', label: t('setup.auth_title'), value: setup.form.googleAuth ? t('google_auth') : setup.form.awsAuth ? t('aws_keys') : setup.form.apiKey ? t('api_key') : t('setup.no_key')},
-		{
-			step: 'endpoints',
-			label: t('setup.chat_title'),
-			value: chat.map(protocol => (protocol === setup.mainProtocol ? `${protocolName(protocol)} (${t('setup.chat_default')})` : protocolName(protocol))).join(', ') || t('setup.endpoints_own_api'),
-		},
-		{step: 'endpoints', label: t('setup.routes_title'), value: routes.map(protocolName).join(', ') || '—'},
-		{step: 'models', label: t('setup.models_title'), value: setup.form.fixedModels ? setup.form.models.map(model => model.alias || model.id).join(', ') : t('setup.models_discover')},
-		{step: 'costs', label: t('setup.costs_title'), value: t(`reported_cost_${cost}`) + (cost === 'currency' ? ` (${setup.form.reportedCurrency})` : '')},
-	];
+const advancedSummary = computed(() => {
+	const modelsLabel = setup.form.fixedModels
+		? t('setup.advanced_fixed_count', {count: setup.form.models.filter(m => m.id.trim()).length || setup.form.models.length})
+		: t('setup.models_discover');
+	const costUnit = setup.form.reportedUnit;
+	const costLabel = t(`reported_cost_${costUnit}`) + (costUnit === 'currency' ? ` (${setup.form.reportedCurrency})` : '');
+	return `${t('setup.step_endpoints')} · ${t('setup.step_models')} (${modelsLabel}) · ${t('setup.step_costs')} (${costLabel})`;
 });
 
 async function save() {
 	const problem = setup.problem();
 	if (problem) {
+		if (ADVANCED_PROBLEMS.has(problem)) advancedOpen.value = true;
 		store.toast(store.getTranslation(problem), {type: 'error'});
 		return;
 	}
 	saving.value = true;
 	try {
 		const saved = await setup.save();
-		store.toast(t('save_success'), {type: 'success'});
+		toastProviderSave(store, saved);
 		await router.replace(`/settings/providers/${saved.id}`);
 	} catch (e: any) {
 		store.toast(t('save_error'), {type: 'error', description: errorMessage(e, '')});

@@ -4,6 +4,7 @@ import type { FixedModel } from "./FixedModel";
 import type { Protocol } from "./Protocol";
 import type { ProviderKind } from "./ProviderKind";
 import type { ProviderReportedCost } from "./ProviderReportedCost";
+import type { SyncProviderResponse } from "./SyncProviderResponse";
 
 export type ProviderResponse = { id: string, owner_id: string | null, kind: ProviderKind, name: string, base_url: string, has_api_key: boolean, extra_headers: any, is_enabled: boolean, reported_cost: ProviderReportedCost | null, 
 /**
@@ -37,4 +38,8 @@ region: string | null,
 /**
  * The AWS region when the provider signs requests with stored AWS credentials.
  */
-aws: AwsResponse | null, created_at: string, updated_at: string, };
+aws: AwsResponse | null, 
+/**
+ * Outcome of the automatic model sync triggered by creating or updating an enabled provider.
+ */
+sync?: SyncProviderResponse, created_at: string, updated_at: string, };

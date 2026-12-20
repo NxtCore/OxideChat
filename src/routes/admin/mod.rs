@@ -52,6 +52,20 @@ fn notice_routes() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/notices/providers/{id}/mute", put(notices::mute_provider))
 }
 
+fn model_routes() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/api/v1/admin/models", get(models::list_models))
+		.route("/api/v1/admin/models/bulk-enabled", patch(models::bulk_set_models_enabled))
+		.route("/api/v1/admin/image-models", get(models::list_image_models))
+		.route("/api/v1/admin/image-model-providers", get(models::list_image_model_providers))
+		.route("/api/v1/admin/models/{id}", get(models::get_model).patch(models::patch_model))
+		.route("/api/v1/admin/models/{id}/enabled", patch(models::set_model_enabled))
+		.route("/api/v1/admin/models/{id}/assignments", get(models::get_model_assignments).put(models::replace_model_assignments))
+		.route("/api/v1/admin/models/{id}/pricing", get(models::get_model_pricing).put(models::put_model_pricing).delete(models::delete_model_pricing))
+		.route("/api/v1/admin/models/{id}/provider-options", get(catalog::list_provider_options))
+		.route("/api/v1/admin/models/{id}/provider-options/refresh", post(catalog::refresh_provider_options))
+}
+
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
 		// Admin i18n
@@ -143,14 +157,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/roles/{id}", put(roles::update_role).delete(roles::delete_role))
 		.route("/api/v1/admin/permissions", get(roles::list_permissions))
 		// Admin Models
-		.route("/api/v1/admin/models", get(models::list_models))
-		.route("/api/v1/admin/image-models", get(models::list_image_models))
-		.route("/api/v1/admin/image-model-providers", get(models::list_image_model_providers))
-		.route("/api/v1/admin/models/{id}", get(models::get_model).patch(models::patch_model))
-		.route("/api/v1/admin/models/{id}/assignments", get(models::get_model_assignments).put(models::replace_model_assignments))
-		.route("/api/v1/admin/models/{id}/pricing", get(models::get_model_pricing).put(models::put_model_pricing).delete(models::delete_model_pricing))
-		.route("/api/v1/admin/models/{id}/provider-options", get(catalog::list_provider_options))
-		.route("/api/v1/admin/models/{id}/provider-options/refresh", post(catalog::refresh_provider_options))
+		.merge(model_routes())
 		// Admin Config
 		.route("/api/v1/admin/config", patch(config::update_global_config))
 		.route(

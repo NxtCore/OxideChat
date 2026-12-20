@@ -51,7 +51,7 @@ test.describe('admin settings', () => {
 
 		await startProvider(page, 'openrouter');
 		const savedTab = page.getByTestId('provider-tab-endpoints');
-		await expect(savedTab.or(page.getByTestId('provider-next'))).toBeVisible();
+		await expect(savedTab.or(page.getByTestId('provider-save'))).toBeVisible();
 		if (await savedTab.isVisible()) await savedTab.click();
 		else await continueTo(page, 'endpoints');
 		await expect(page.getByTestId('provider-protocol-speech')).toHaveAttribute('data-disabled', '');

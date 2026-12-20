@@ -6,6 +6,7 @@ use uuid::Uuid;
 pub struct ModelListParams {
 	pub query: Option<String>,
 	pub is_favorite: Option<bool>,
+	pub is_enabled: Option<bool>,
 	pub provider_id: Option<Uuid>,
 	/// Only models whose every output modality is this one, e.g. `text`.
 	pub output_only: Option<String>,
@@ -51,4 +52,27 @@ pub struct ModelPricingOverrideRequest {
 #[derive(Deserialize)]
 pub struct SetFavoriteRequest {
 	pub is_favorite: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SetModelEnabledRequest {
+	pub is_enabled: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BulkModelFilter {
+	pub query: Option<String>,
+	pub provider_id: Option<Uuid>,
+	pub is_enabled: Option<bool>,
+	pub kind: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BulkSetModelsEnabledRequest {
+	pub is_enabled: bool,
+	pub model_ids: Option<Vec<Uuid>>,
+	pub filter: Option<BulkModelFilter>,
 }

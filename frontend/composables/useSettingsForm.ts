@@ -5,7 +5,7 @@ export interface SettingsFormOptions<T> {
 	value: () => T;
 	restore: (saved: T) => void;
 	save: () => Promise<void>;
-	savedKey: string;
+	savedKey?: string;
 	errorKey: string;
 	normalize?: (value: T) => unknown;
 	canEdit?: () => boolean;
@@ -71,7 +71,7 @@ export function useSettingsForm<T>(options: SettingsFormOptions<T>) {
 				markSaved();
 			}
 			for (const part of dirty.filter(part => !early.includes(part))) await part.save();
-			store.toast(store.getTranslation(options.savedKey), {type: 'success'});
+			if (options.savedKey) store.toast(store.getTranslation(options.savedKey), {type: 'success'});
 			return true;
 		} catch (e: any) {
 			store.toast(store.getTranslation(options.errorKey), {type: 'error', description: errorMessage(e, '')});

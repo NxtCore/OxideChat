@@ -77,3 +77,9 @@ pub struct ModelListAdmin {
 	pub provider: ProviderSlim,
 	pub icon: Option<String>,
 }
+
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BulkSetModelsEnabledResponse {
+	pub updated: usize,
+}

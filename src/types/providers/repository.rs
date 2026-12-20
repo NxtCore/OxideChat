@@ -354,14 +354,22 @@ impl Provider {
 		Ok(api_key)
 	}
 
-	/// Reloads the engine's providers and, when this one is enabled, syncs its models.
-	pub async fn reload_and_sync(&self, pool: &sqlx::PgPool) {
+	/// Reloads the engine's providers and, when this one is enabled, syncs its models and returns the sync outcome.
+	pub async fn reload_and_sync(&self, pool: &sqlx::PgPool) -> Option<super::SyncProviderResponse> {
 		crate::ai::reload_providers(pool).await;
-		if self.is_enabled
-			&& let Err(e) = crate::utils::providers::sync_provider_models(pool, self).await
-		{
-			tracing::warn!("Failed to sync models after provider update: {e}");
+		if !self.is_enabled {
+			return None;
 		}
+		Some(crate::utils::providers::sync_provider_models(pool, self).await.unwrap_or_else(|e| {
+			tracing::warn!("Failed to sync models after provider update: {e}");
+			super::SyncProviderResponse {
+				success: false,
+				models_added: 0,
+				models_updated: 0,
+				models_removed: 0,
+				message: e.to_string(),
+			}
+		}))
 	}
 
 	/// Registers the config in a fresh engine and counts the models it discovers.

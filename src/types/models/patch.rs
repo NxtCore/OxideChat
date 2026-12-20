@@ -1,4 +1,5 @@
-use super::{AdminModelPatchBody, Model, ModelPricing};
+use super::{AdminModelPatchBody, BulkModelFilter, BulkSetModelsEnabledRequest, BulkSetModelsEnabledResponse, Model, ModelPricing};
+use std::collections::HashSet;
 use crate::types::models_configs::{ModelConfig, ModelConfigPatchField};
 use crate::types::AppError;
 use crate::types::store_from_data_uri;
@@ -310,5 +311,120 @@ impl Model {
 		}
 
 		Ok(())
+	}
+
+	/// Atomically updates `is_enabled` and `disabled_by_admin` for one model, invalidates gateway model cache once, and syncs engine pricing.
+	///
+	/// # Errors
+	///
+	/// Returns `NotFound` for an unknown model or database errors otherwise.
+	pub async fn set_enabled(pool: &sqlx::PgPool, id: &Uuid, is_enabled: bool) -> Result<(), AppError> {
+		let mut tx = pool.begin().await?;
+		let provider_name: Option<String> = sqlx::query_scalar(
+			r#"
+			UPDATE models m
+			SET is_enabled = $2, disabled_by_admin = NOT $2, updated_at = NOW()
+			FROM providers p
+			WHERE m.id = $1 AND p.id = m.provider_id
+			RETURNING p.name
+			"#,
+		)
+		.bind(id)
+		.bind(is_enabled)
+		.fetch_optional(&mut *tx)
+		.await?;
+		let provider_name = provider_name.ok_or(ErrorCode::NotFound)?;
+		tx.commit().await?;
+
+		crate::types::gateway::cache::invalidate_models();
+		ModelPricing::sync_provider_prices(pool, &provider_name).await?;
+		Ok(())
+	}
+
+	/// Atomically updates `is_enabled` and `disabled_by_admin` for selected or filtered models in one transaction,
+	/// invalidates gateway model cache once, and syncs engine pricing for affected providers.
+	///
+	/// # Errors
+	///
+	/// Returns `ValidationFailed` when neither `model_ids` nor `filter` is provided, or database errors otherwise.
+	pub async fn bulk_set_enabled(pool: &sqlx::PgPool, req: &BulkSetModelsEnabledRequest) -> Result<BulkSetModelsEnabledResponse, AppError> {
+		let mut tx = pool.begin().await?;
+		let target_ids = match (&req.model_ids, &req.filter) {
+			(Some(ids), _) => ids.clone(),
+			(None, Some(filter)) => Self::matching_ids_for_bulk(&mut tx, filter).await?,
+			(None, None) => return Err(ErrorCode::ValidationFailed.into()),
+		};
+		if target_ids.is_empty() {
+			tx.commit().await?;
+			return Ok(BulkSetModelsEnabledResponse { updated: 0 });
+		}
+
+		let updated_providers: Vec<String> = sqlx::query_scalar(
+			r#"
+			UPDATE models m
+			SET is_enabled = $2, disabled_by_admin = NOT $2, updated_at = NOW()
+			FROM providers p
+			WHERE m.id = ANY($1) AND p.id = m.provider_id
+			RETURNING p.name
+			"#,
+		)
+		.bind(&target_ids)
+		.bind(req.is_enabled)
+		.fetch_all(&mut *tx)
+		.await?;
+		let updated = updated_providers.len();
+		tx.commit().await?;
+
+		if updated > 0 {
+			crate::types::gateway::cache::invalidate_models();
+			let providers: HashSet<String> = updated_providers.into_iter().collect();
+			for provider_name in providers {
+				ModelPricing::sync_provider_prices(pool, &provider_name).await?;
+			}
+		}
+
+		Ok(BulkSetModelsEnabledResponse { updated })
+	}
+
+	async fn matching_ids_for_bulk(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, filter: &BulkModelFilter) -> Result<Vec<Uuid>, sqlx::Error> {
+		let search = filter
+			.query
+			.as_deref()
+			.map(str::trim)
+			.filter(|s| !s.is_empty())
+			.map(|s| format!("%{}%", Self::escape_like_pattern(s)));
+
+		type BulkModelRow = (Uuid, Json<Vec<String>>, Json<Vec<String>>);
+		let rows: Vec<BulkModelRow> = sqlx::query_as(
+			r#"
+			SELECT
+				m.id,
+				COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) AS capabilities,
+				COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) AS output_modalities
+			FROM models m
+			JOIN providers p ON m.provider_id = p.id
+			LEFT JOIN model_configs sys_mc
+				ON sys_mc.model_id = m.id
+				AND sys_mc.owner_id IS NULL
+			WHERE (
+				$1::TEXT IS NULL
+				OR m.display_name ILIKE $1 ESCAPE '\'
+				OR p.name ILIKE $1 ESCAPE '\'
+			)
+			AND ($2::UUID IS NULL OR p.id = $2)
+			AND ($3::BOOL IS NULL OR COALESCE(m.is_enabled, false) = $3)
+			"#,
+		)
+		.bind(search.as_deref())
+		.bind(filter.provider_id)
+		.bind(filter.is_enabled)
+		.fetch_all(&mut **tx)
+		.await?;
+
+		Ok(rows
+			.into_iter()
+			.filter(|(_, caps, outs)| filter.kind.as_deref().is_none_or(|kind| crate::types::gateway::model_type(&caps.0, &outs.0) == kind))
+			.map(|(id, _, _)| id)
+			.collect())
 	}
 }

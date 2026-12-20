@@ -304,14 +304,14 @@ export function useProviderSetup() {
 	const replacingAws = computed(() => kind.value === 'BEDROCK' && Boolean(existing.value?.aws) && !form.awsAuth);
 	const needsApiKey = computed(() => replacingAws.value && !form.apiKey.trim());
 	const testMode = computed(() => {
-		if (!baseUrl.value || needsApiKey.value) return null;
+		if (!host.value || !kind.value || needsApiKey.value) return null;
 		if (form.awsAuth) {
 			const aws = awsBody();
 			if (aws === undefined) return null;
 			if (aws) return 'inline';
-		} else if (!form.googleAuth && form.apiKey) return 'inline';
+		} else if (!form.googleAuth && form.apiKey.trim()) return 'inline';
 		const saved = existing.value;
-		if (!saved) return form.googleAuth ? 'inline' : null;
+		if (!saved) return 'inline';
 		if (form.awsAuth === Boolean(saved.aws) && connectionSnapshot() === savedConnection.value) return 'saved';
 		return form.awsAuth || (!form.googleAuth && saved.has_api_key) ? null : 'inline';
 	});
@@ -328,10 +328,17 @@ export function useProviderSetup() {
 		const run = tested;
 		try {
 			const saved = existing.value;
+			const trimmedKey = form.apiKey.trim();
 			const result =
 				saved && testMode.value === 'saved'
 					? await testSavedProvider<TestProviderResponse>(saved.id)
-					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth || form.awsAuth ? {} : {api_key: form.apiKey}), ...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}), ...settings(models)});
+					: await testProviderConfig<TestProviderResponse>({
+							kind: kind.value,
+							base_url: baseUrl.value,
+							...(!form.googleAuth && !form.awsAuth && trimmedKey ? {api_key: trimmedKey} : {}),
+							...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}),
+							...settings(models),
+						});
 			if (run !== tested) return null;
 			testResult.value = result;
 			if (result.success && !result.endpoint_checked) store.toast(store.getTranslation('settings.providers.test_fixed', {count: result.models_found}), {type: 'info'});
@@ -413,3 +420,24 @@ export function useProviderSetup() {
 }
 
 export type ProviderSetup = ReturnType<typeof useProviderSetup>;
+
+/** Shows a save toast reflecting the automatic model sync result when present. */
+export function toastProviderSave(store: ReturnType<typeof useMainStore>, saved: ProviderResponse) {
+	const t = (key: string, params?: Record<string, string | number>) => store.getTranslation(`settings.providers.${key}`, params);
+	if (!saved.sync) {
+		store.toast(t('save_success'), {type: 'success'});
+		return;
+	}
+	if (saved.sync.success) {
+		const count = saved.sync.models_added + saved.sync.models_updated;
+		store.toast(t('save_success'), {
+			type: 'success',
+			description: t('save_sync_success', {count, added: saved.sync.models_added, updated: saved.sync.models_updated}),
+		});
+		return;
+	}
+	store.toast(t('save_sync_warning'), {
+		type: 'warning',
+		description: saved.sync.message || t('syncing_provider_failed'),
+	});
+}

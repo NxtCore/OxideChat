@@ -55,16 +55,17 @@ export async function startProvider(page: Page, choice: string) {
 	await page.getByTestId(`provider-add-${choice}`).click();
 }
 
-/** Clicks Continue until the setup shows the given step. */
+/** Opens the collapsible Advanced settings section when targeting endpoints, models, or costs. */
 export async function continueTo(page: Page, step: string) {
-	const target = page.getByTestId(`provider-step-${step}`);
-	for (let i = 0; i < 6 && (await target.getAttribute('aria-current')) !== 'step'; i++) await page.getByTestId('provider-next').click();
-	await expect(target).toHaveAttribute('aria-current', 'step');
+	if (step === 'endpoints' || step === 'models' || step === 'costs') {
+		const toggle = page.getByTestId('provider-advanced-toggle');
+		if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	}
 }
 
-/** Finishes the setup from its review step and returns the new provider's ID. */
+/** Saves the new provider from the single-screen form and returns its ID. */
 export async function addProvider(page: Page, t: Translate): Promise<string> {
-	await continueTo(page, 'review');
 	await page.getByTestId('provider-save').click();
 	await expect(page.getByText(t('settings.providers.save_success')).first()).toBeVisible();
 	await page.waitForURL(/\/settings\/providers\/[0-9a-f-]{36}$/);

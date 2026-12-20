@@ -42,6 +42,10 @@ pub struct ProviderResponse {
 	pub region: Option<String>,
 	/// The AWS region when the provider signs requests with stored AWS credentials.
 	pub aws: Option<AwsResponse>,
+	/// Outcome of the automatic model sync triggered by creating or updating an enabled provider.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub sync: Option<SyncProviderResponse>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -71,12 +75,22 @@ pub struct TestProviderResponse {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SyncProviderResponse {
 	pub success: bool,
 	pub models_added: usize,
 	pub models_updated: usize,
 	pub models_removed: usize,
 	pub message: String,
+}
+
+impl ProviderResponse {
+	/// Attaches the outcome of an automatic model sync to this provider response.
+	#[must_use]
+	pub fn with_sync(mut self, sync: Option<SyncProviderResponse>) -> Self {
+		self.sync = sync;
+		self
+	}
 }
 
 impl From<Provider> for ProviderResponse {
@@ -99,6 +113,7 @@ impl From<Provider> for ProviderResponse {
 			google_auth: provider.google_auth,
 			region: provider.region,
 			aws: provider.aws_region.map(|region| AwsResponse { region }),
+			sync: None,
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,
 		}
