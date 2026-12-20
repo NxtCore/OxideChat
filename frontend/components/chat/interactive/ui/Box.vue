@@ -19,7 +19,14 @@ const classes = computed(() => {
 	const bordered = bool('bordered') ? 'rounded-lg border border-border bg-card' : '';
 
 	if (cols >= 1 && cols <= 4) {
-		const gridCols = cols === 1 ? 'grid-cols-1' : cols === 2 ? 'grid-cols-1 sm:grid-cols-2' : cols === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-4';
+		const gridCols =
+			cols === 1
+				? 'grid-cols-1'
+				: cols === 2
+					? 'grid-cols-1 sm:grid-cols-2'
+					: cols === 3
+						? 'grid-cols-1 sm:grid-cols-3'
+						: 'grid-cols-1 sm:grid-cols-2 md:grid-cols-4';
 		return ['grid', gridCols, gapClass, padded, bordered];
 	}
 

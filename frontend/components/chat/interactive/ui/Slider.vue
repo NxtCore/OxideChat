@@ -6,7 +6,14 @@
 				{{ str('prefix') }}{{ value }}{{ str('suffix') }}
 			</span>
 		</div>
-		<ShadSlider :model-value="[value]" :min="min" :max="max" :step="step" @update:model-value="vals => commit(vals, false)" @value-commit="vals => commit(vals, true)" />
+		<ShadSlider
+			:model-value="[value]"
+			:min="min"
+			:max="max"
+			:step="step"
+			@update:model-value="vals => commit(vals, false)"
+			@value-commit="vals => commit(vals, true)"
+		/>
 	</div>
 </template>
 

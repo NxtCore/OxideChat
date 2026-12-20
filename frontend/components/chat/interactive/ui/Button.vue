@@ -1,5 +1,12 @@
 <template>
-	<ShadButton type="button" :variant="variant" size="sm" :disabled="isDisabled" :data-testid="str('action') ? `interactive-button-${str('action')}` : 'interactive-button'" @click="onClick">
+	<ShadButton
+		type="button"
+		:variant="variant"
+		size="sm"
+		:disabled="isDisabled"
+		:data-testid="str('action') ? `interactive-button-${str('action')}` : 'interactive-button'"
+		@click="onClick"
+	>
 		<template v-if="str('label')">{{ str('label') }}</template>
 		<InteractiveUiChildren v-else :nodes="node.children" :path="path" />
 	</ShadButton>

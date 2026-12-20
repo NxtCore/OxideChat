@@ -1,7 +1,14 @@
 <template>
 	<div class="space-y-1.5" :data-testid="bindKey ? `interactive-input-${bindKey}` : 'interactive-input'">
 		<ShadLabel v-if="str('label')" class="text-xs font-medium text-foreground">{{ str('label') }}</ShadLabel>
-		<ShadTextarea v-if="bool('multiline')" :model-value="value" :placeholder="str('placeholder') || undefined" rows="3" @update:model-value="onChange" @blur="onBlur" />
+		<ShadTextarea
+			v-if="bool('multiline')"
+			:model-value="value"
+			:placeholder="str('placeholder') || undefined"
+			rows="3"
+			@update:model-value="onChange"
+			@blur="onBlur"
+		/>
 		<ShadInput v-else :type="type" :model-value="value" :placeholder="str('placeholder') || undefined" @update:model-value="onChange" @blur="onBlur" />
 	</div>
 </template>

@@ -31,12 +31,7 @@ export function formatInteractiveAction(event: InteractiveActionEvent): string {
 	return header;
 }
 
-export function useInteractiveUiMessage(
-	getMessage: () => ChatMessage,
-	getUiNodes: () => UiNode[],
-	getIsStreaming: () => boolean,
-	getBlind: () => boolean
-) {
+export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNodes: () => UiNode[], getIsStreaming: () => boolean, getBlind: () => boolean) {
 	const chatStore = useChatStore();
 	const {sendAndStream} = useChatStream();
 	const state = shallowRef<Record<string, unknown>>({});

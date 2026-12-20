@@ -178,7 +178,11 @@ describe('component registry', () => {
 
 	test('the generated system prompts match the registry (run `bun run interactive-ui:prompt`)', () => {
 		const dir = new URL('../../../src/types/chat/interactive_ui_prompts/', import.meta.url);
-		expect(readdirSync(dir).sort()).toEqual(uiPacks().map(pack => `${pack}.md`).sort());
+		expect(readdirSync(dir).sort()).toEqual(
+			uiPacks()
+				.map(pack => `${pack}.md`)
+				.sort()
+		);
 		for (const pack of uiPacks()) {
 			expect(readFileSync(new URL(`${pack}.md`, dir), 'utf8')).toBe(`${buildUiPrompt(pack)}\n`);
 		}
