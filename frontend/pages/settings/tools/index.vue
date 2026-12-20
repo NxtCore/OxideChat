@@ -95,6 +95,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.tools', titleFallback: 'Tools'});
+
 import {Plus, Settings2, Wrench, Globe, Code, Server, Sparkles, Key, Play, Library} from 'lucide-vue-next';
 import ToolTestDialog from '@/components/settings/ToolTestDialog.vue';
 import McpManagerDialog from '@/components/mcp/McpManagerDialog.vue';

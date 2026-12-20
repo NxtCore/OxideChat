@@ -11,7 +11,7 @@
 			<div class="grid w-full grid-cols-1 gap-4 lg:gap-8 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)]">
 				<aside class="w-full shrink-0 max-lg:px-3 lg:w-64 lg:overflow-y-auto lg:pr-2">
 					<ShadSelect :model-value="activeTab" @update:model-value="tab => router.push(`/settings/${tab}`)">
-						<ShadSelectTrigger class="w-full lg:hidden" data-testid="settings-nav-mobile">
+						<ShadSelectTrigger class="w-full lg:hidden" data-testid="settings-nav-mobile" :aria-label="store.getTranslation('settings.title')">
 							<ShadSelectValue />
 						</ShadSelectTrigger>
 						<ShadSelectContent>
@@ -24,17 +24,18 @@
 							</ShadSelectGroup>
 						</ShadSelectContent>
 					</ShadSelect>
-					<nav class="hidden space-y-5 lg:block">
+					<nav class="hidden space-y-5 lg:block" :aria-label="store.getTranslation('settings.title')">
 						<div v-for="group in visibleGroups" :key="group.id" class="space-y-1" :data-testid="`settings-nav-${group.id}`">
 							<p class="px-3 pb-1 text-xs font-medium text-muted-foreground">{{ store.getTranslation(group.label) }}</p>
 							<NuxtLink
 								v-for="tab in group.tabs"
 								:key="tab.id"
 								:to="`/settings/${tab.id}`"
-								class="flex items-center gap-3 px-3 py-2 rounded-lg text-[15px] transition-all duration-200"
+								:aria-current="activeTab === tab.id ? 'page' : undefined"
+								class="flex items-center gap-3 px-3 py-2 rounded-lg text-[15px] transition-all duration-200 focus-ring-visible"
 								:class="[activeTab === tab.id ? 'text-foreground font-medium bg-accent' : 'text-muted-foreground hover:text-foreground hover:bg-accent/50']"
 							>
-								<component :is="tab.icon" class="h-4 w-4" :class="activeTab === tab.id ? 'text-foreground' : 'text-muted-foreground'" />
+								<component :is="tab.icon" class="h-4 w-4" aria-hidden="true" :class="activeTab === tab.id ? 'text-foreground' : 'text-muted-foreground'" />
 								<span>{{ store.getTranslation(tab.label) }}</span>
 							</NuxtLink>
 						</div>
@@ -42,7 +43,7 @@
 					<OpenSourceLinks class="mt-8 hidden px-3 lg:block" />
 				</aside>
 
-				<main class="col-span-3 min-w-0 flex-1 lg:overflow-y-auto">
+				<main id="main-content" tabindex="-1" class="col-span-3 min-w-0 flex-1 lg:overflow-y-auto [&:has([data-testid='settings-save-bar'])]:scroll-pad-save-bar">
 					<div class="flex flex-col animate-in fade-in slide-in-from-bottom-2 duration-300 lg:min-h-full">
 						<NuxtPage />
 					</div>
@@ -59,6 +60,8 @@ import {useMainStore} from '@/stores';
 
 definePageMeta({
 	layout: 'settings',
+	titleKey: 'settings.title',
+	titleFallback: 'Settings',
 });
 
 const store = useMainStore();

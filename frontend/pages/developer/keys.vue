@@ -153,6 +153,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'developer.nav.keys', titleFallback: 'API Keys'});
+
 import {AlertTriangle, Ban, FlaskConical, Gauge, KeyRound, Pencil, Plus, RefreshCw, Wallet} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useBudgetStore} from '@/stores/budgetStore';

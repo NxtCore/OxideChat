@@ -12,8 +12,13 @@
 					<span class="text-sm text-muted-foreground">{{ store.getTranslation('settings.profile.name') }}</span>
 					<p class="text-foreground font-medium">{{ store.auth.user?.username }}</p>
 				</div>
-				<button @click="store.copyToClipboard(store.auth.user?.username as string)" class="text-muted-foreground hover:text-foreground transition-colors">
-					<Copy class="h-4 w-4" />
+				<button
+					type="button"
+					:aria-label="`${store.getTranslation('common.copy')} ${store.getTranslation('settings.profile.name')}`"
+					@click="store.copyToClipboard(store.auth.user?.username as string)"
+					class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+				>
+					<Copy class="h-4 w-4" aria-hidden="true" />
 				</button>
 			</div>
 
@@ -22,8 +27,13 @@
 					<span class="text-sm text-muted-foreground">{{ store.getTranslation('settings.profile.email') }}</span>
 					<p class="text-foreground font-medium">{{ store.auth.user?.email }}</p>
 				</div>
-				<button @click="store.copyToClipboard(store.auth.user?.email as string)" class="text-muted-foreground hover:text-foreground transition-colors">
-					<Copy class="h-4 w-4" />
+				<button
+					type="button"
+					:aria-label="`${store.getTranslation('common.copy')} ${store.getTranslation('settings.profile.email')}`"
+					@click="store.copyToClipboard(store.auth.user?.email as string)"
+					class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+				>
+					<Copy class="h-4 w-4" aria-hidden="true" />
 				</button>
 			</div>
 
@@ -32,8 +42,13 @@
 					<span class="text-sm text-muted-foreground">{{ store.getTranslation('settings.profile.user_id') }}</span>
 					<p class="text-foreground font-mono text-sm">{{ store.auth.user?.id }}</p>
 				</div>
-				<button @click="store.copyToClipboard(store.auth.user?.id as string)" class="text-muted-foreground hover:text-foreground transition-colors">
-					<Copy class="h-4 w-4" />
+				<button
+					type="button"
+					:aria-label="`${store.getTranslation('common.copy')} ${store.getTranslation('settings.profile.user_id')}`"
+					@click="store.copyToClipboard(store.auth.user?.id as string)"
+					class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+				>
+					<Copy class="h-4 w-4" aria-hidden="true" />
 				</button>
 			</div>
 		</div>
@@ -41,6 +56,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'settings.tabs.profile', titleFallback: 'Profile'});
+
 import {Copy} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 

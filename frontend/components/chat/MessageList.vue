@@ -1,7 +1,8 @@
 <template>
-	<div ref="containerRef" class="flex-1 overflow-y-auto p-4">
-		<div v-if="loading" class="mx-auto max-w-4xl space-y-4">
-			<div v-for="i in 3" :key="i" class="flex gap-3">
+	<div ref="containerRef" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat messages" class="flex-1 overflow-y-auto p-4">
+		<div v-if="loading" role="status" aria-busy="true" class="mx-auto max-w-4xl space-y-4">
+			<span class="sr-only">Loading messages</span>
+			<div v-for="i in 3" :key="i" class="flex gap-3" aria-hidden="true">
 				<div class="h-8 w-8 animate-pulse rounded-full bg-muted" />
 				<div class="flex-1 space-y-2">
 					<div class="h-4 w-1/3 animate-pulse rounded bg-muted" />
@@ -19,10 +20,12 @@
 		<Transition name="fade">
 			<ShadButton
 				v-if="showScrollButton"
+				type="button"
+				aria-label="Scroll to bottom"
 				class="absolute bottom-36 left-1/2 -translate-x-1/2 rounded-full bg-primary/25 text-primary backdrop-blur-sm hover:bg-background transition-colors"
 				@click="handleScrollButtonClick"
 			>
-				<ArrowDown class="h-4 w-4" />
+				<ArrowDown class="h-4 w-4" aria-hidden="true" />
 			</ShadButton>
 		</Transition>
 	</div>
@@ -41,9 +44,21 @@ const props = defineProps<{
 }>();
 
 const chatStore = useChatStore();
+const {announcePolite} = useLiveAnnouncer();
 const containerRef = ref<HTMLElement>();
 const showScrollButton = ref(false);
 const isAutoScrolling = ref(true);
+
+watch(
+	() => chatStore.isStreaming,
+	(streaming, wasStreaming) => {
+		if (streaming && !wasStreaming) {
+			announcePolite('Assistant is generating a response');
+		} else if (!streaming && wasStreaming) {
+			announcePolite('Assistant response complete');
+		}
+	}
+);
 
 let scrollRafId: number | null = null;
 let pendingSmooth = false;

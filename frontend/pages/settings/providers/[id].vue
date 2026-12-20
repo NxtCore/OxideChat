@@ -72,7 +72,9 @@ import {ArrowLeft, Loader2, PlugZap, RotateCw, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {providerHost} from '~/utils/providerTemplates';
 
-definePageMeta({key: route => route.fullPath});
+definePageMeta({
+	titleKey: 'settings.tabs.providers',
+	titleFallback: 'Provider',key: route => route.fullPath});
 
 const store = useMainStore();
 const route = useRoute();

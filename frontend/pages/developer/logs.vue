@@ -19,7 +19,7 @@
 
 		<div class="space-y-3 rounded-lg border border-border bg-card p-4">
 			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-				<div v-if="developer.managedTeams.length" class="space-y-1.5">
+				<ShadFormField v-if="developer.managedTeams.length">
 					<ShadLabel>{{ store.getTranslation('developer.logs.scope') }}</ShadLabel>
 					<ShadSelect v-model="scopeFilter" @update:model-value="changeScope">
 						<ShadSelectTrigger class="w-full">
@@ -32,8 +32,8 @@
 							</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
-				</div>
-				<div v-if="!serviceScope" class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField v-if="!serviceScope">
 					<ShadLabel>{{ store.getTranslation('developer.logs.team') }}</ShadLabel>
 					<ShadSelect v-model="teamFilter" @update:model-value="reload">
 						<ShadSelectTrigger class="w-full">
@@ -44,8 +44,8 @@
 							<ShadSelectItem v-for="team in developer.teams" :key="team.id" :value="team.id">{{ team.name }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
-				</div>
-				<div class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField>
 					<ShadLabel>{{ store.getTranslation('developer.logs.api_key') }}</ShadLabel>
 					<ShadSelect v-model="keyFilter" @update:model-value="reload">
 						<ShadSelectTrigger class="w-full">
@@ -56,8 +56,8 @@
 							<ShadSelectItem v-for="apiKey in keyOptions" :key="apiKey.id" :value="apiKey.id">{{ apiKey.name }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
-				</div>
-				<div class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField>
 					<ShadLabel>{{ store.getTranslation('developer.logs.status') }}</ShadLabel>
 					<ShadSelect v-model="statusFilter" @update:model-value="reload">
 						<ShadSelectTrigger class="w-full">
@@ -69,8 +69,8 @@
 							<ShadSelectItem value="error">{{ store.getTranslation('developer.logs.status_error') }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
-				</div>
-				<div class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField>
 					<ShadLabel>{{ store.getTranslation('developer.logs.error_category') }}</ShadLabel>
 					<ShadSelect v-model="categoryFilter" @update:model-value="reload">
 						<ShadSelectTrigger class="w-full">
@@ -83,26 +83,26 @@
 							</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
-				</div>
-				<div class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField>
 					<ShadLabel>{{ store.getTranslation('developer.logs.model') }}</ShadLabel>
 					<ShadInput v-model="modelFilter" :placeholder="store.getTranslation('developer.logs.model_placeholder')" @change="reload" />
-				</div>
-				<div class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField>
 					<ShadLabel>{{ store.getTranslation('developer.logs.provider') }}</ShadLabel>
 					<ShadInput v-model="providerFilter" :placeholder="store.getTranslation('developer.logs.provider_placeholder')" @change="reload" />
-				</div>
-				<div class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField>
 					<ShadLabel>{{ store.getTranslation('developer.logs.from') }}</ShadLabel>
 					<ShadInput v-model="fromFilter" type="date" @change="reload" />
-				</div>
-				<div class="space-y-1.5">
+				</ShadFormField>
+				<ShadFormField>
 					<ShadLabel>{{ store.getTranslation('developer.logs.to') }}</ShadLabel>
 					<ShadInput v-model="toFilter" type="date" @change="reload" />
-				</div>
+				</ShadFormField>
 			</div>
 			<div class="flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-				<div class="flex flex-wrap items-center gap-2">
+				<ShadFormField class="flex flex-wrap items-center gap-2 space-y-0">
 					<ShadLabel>{{ store.getTranslation('developer.logs.retention') }}</ShadLabel>
 					<ShadSelect v-model="retentionDays" @update:model-value="saveRetention">
 						<ShadSelectTrigger class="w-32">
@@ -115,9 +115,9 @@
 						</ShadSelectContent>
 					</ShadSelect>
 					<span class="text-xs text-muted-foreground">{{ store.getTranslation('developer.logs.retention_hint') }}</span>
-				</div>
+				</ShadFormField>
 				<ShadButton variant="outline" size="sm" @click="reload">
-					<RefreshCw class="h-3.5 w-3.5" />{{ store.getTranslation('common.refresh') }}
+					<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />{{ store.getTranslation('common.refresh') }}
 				</ShadButton>
 			</div>
 		</div>
@@ -126,32 +126,33 @@
 			<ShadSkeleton v-for="n in 5" :key="n" class="h-12 w-full" />
 		</div>
 
-		<div v-else-if="error" class="flex flex-col items-center gap-3 rounded-lg border border-border bg-card py-12 text-center">
-			<AlertTriangle class="h-8 w-8 text-destructive" />
+		<div v-else-if="error" role="alert" class="flex flex-col items-center gap-3 rounded-lg border border-border bg-card py-12 text-center">
+			<AlertTriangle class="h-8 w-8 text-destructive" aria-hidden="true" />
 			<p class="font-medium text-foreground">{{ store.getTranslation('developer.logs.load_error') }}</p>
 			<ShadButton variant="outline" @click="reload">{{ store.getTranslation('common.refresh') }}</ShadButton>
 		</div>
 
 		<div v-else-if="!logs.length" class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-card py-16 text-center">
-			<ScrollText class="h-8 w-8 text-muted-foreground opacity-60" />
+			<ScrollText class="h-8 w-8 text-muted-foreground opacity-60" aria-hidden="true" />
 			<p class="font-medium text-foreground">{{ store.getTranslation('developer.logs.empty_title') }}</p>
 			<p class="max-w-sm text-sm text-muted-foreground">{{ store.getTranslation('developer.logs.empty') }}</p>
 		</div>
 
 		<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
 			<table class="w-full min-w-[1250px] text-sm">
+				<caption class="sr-only">{{ store.getTranslation('developer.logs.title') }}</caption>
 				<thead>
 					<tr class="border-b border-border text-left text-xs uppercase tracking-wider text-muted-foreground">
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.time') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.request_id') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.model') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.served_by') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.api_key') }}</th>
-						<th class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.status') }}</th>
-						<th class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.latency') }}</th>
-						<th class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.ttft') }}</th>
-						<th class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.tokens') }}</th>
-						<th class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.cost') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.time') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.request_id') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.model') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.served_by') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.api_key') }}</th>
+						<th scope="col" class="px-4 py-3 font-medium">{{ store.getTranslation('developer.logs.status') }}</th>
+						<th scope="col" class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.latency') }}</th>
+						<th scope="col" class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.ttft') }}</th>
+						<th scope="col" class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.tokens') }}</th>
+						<th scope="col" class="px-4 py-3 text-right font-medium">{{ store.getTranslation('developer.logs.cost') }}</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -221,6 +222,8 @@
 </template>
 
 <script setup lang="ts">
+definePageMeta({titleKey: 'developer.nav.logs', titleFallback: 'Request Logs'});
+
 import {AlertTriangle, Copy, Download, FileJson, RefreshCw, ScrollText} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useDeveloperStore} from '@/stores/developerStore';

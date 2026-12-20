@@ -43,8 +43,8 @@
 	--card-foreground: rgb(23, 23, 23);
 	--popover: rgb(252, 252, 252);
 	--popover-foreground: rgb(82, 82, 82);
-	--primary: rgb(114, 227, 173);
-	--primary-foreground: rgb(30, 39, 35);
+	--primary: rgb(14, 122, 74);
+	--primary-foreground: rgb(255, 255, 255);
 	--secondary: rgb(253, 253, 253);
 	--secondary-foreground: rgb(23, 23, 23);
 	--muted: rgb(237, 237, 237);
@@ -53,34 +53,36 @@
 	--accent-foreground: rgb(32, 32, 32);
 	--destructive: rgb(202, 50, 20);
 	--destructive-foreground: rgb(255, 252, 252);
-	--success: rgb(34, 197, 94);
+	--success: rgb(21, 128, 61);
 	--success-foreground: rgb(255, 255, 255);
-	--warning: rgb(217, 119, 6);
+	--warning: rgb(161, 82, 0);
 	--warning-foreground: rgb(255, 255, 255);
-	--border: rgb(223, 223, 223);
-	--input: rgb(246, 246, 246);
-	--ring: rgb(114, 227, 173);
-	--chart-1: rgb(114, 227, 173);
-	--chart-2: rgb(59, 130, 246);
-	--chart-3: rgb(139, 92, 246);
-	--chart-4: rgb(245, 158, 11);
-	--chart-5: rgb(16, 185, 129);
+	--border: rgb(140, 140, 140);
+	--input: rgb(132, 132, 132);
+	--ring: rgb(14, 122, 74);
+	--chart-1: rgb(14, 122, 74);
+	--chart-2: rgb(37, 99, 235);
+	--chart-3: rgb(124, 58, 237);
+	--chart-4: rgb(180, 83, 9);
+	--chart-5: rgb(15, 118, 110);
 	--viz-1: #257de0;
-	--viz-2: #f47230;
-	--viz-3: #00b894;
-	--viz-4: #f2a600;
-	--viz-5: #ee7fac;
+	--viz-2: #c94e14;
+	--viz-3: #008269;
+	--viz-4: #a66f00;
+	--viz-5: #c43671;
 	--viz-6: #008a17;
 	--viz-7: #6a4ce2;
-	--viz-8: #ec4647;
+	--viz-8: #d62d2e;
 	--sidebar: rgb(252, 252, 252);
 	--sidebar-foreground: rgb(112, 112, 112);
-	--sidebar-primary: rgb(114, 227, 173);
-	--sidebar-primary-foreground: rgb(30, 39, 35);
+	--sidebar-primary: rgb(14, 122, 74);
+	--sidebar-primary-foreground: rgb(255, 255, 255);
 	--sidebar-accent: rgb(237, 237, 237);
 	--sidebar-accent-foreground: rgb(32, 32, 32);
-	--sidebar-border: rgb(223, 223, 223);
-	--sidebar-ring: rgb(114, 227, 173);
+	--sidebar-border: rgb(140, 140, 140);
+	--sidebar-ring: rgb(14, 122, 74);
+	--save-bar-scroll-offset: 5.5rem;
+	--select-sticky-header-offset: 3.25rem;
 	--font-sans: 'Outfit Variable', sans-serif;
 	--font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
 	--font-mono: monospace;
@@ -118,12 +120,14 @@
 	--muted-foreground: rgb(162, 162, 162);
 	--accent: rgb(49, 49, 49);
 	--accent-foreground: rgb(250, 250, 250);
-	--destructive: rgb(230, 35, 10);
-	--destructive-foreground: rgb(237, 233, 232);
+	--destructive: rgb(248, 113, 113);
+	--destructive-foreground: rgb(23, 23, 23);
 	--success: rgb(34, 197, 94);
-	--success-foreground: rgb(255, 255, 255);
-	--border: rgb(41, 41, 41);
-	--input: rgb(36, 36, 36);
+	--success-foreground: rgb(15, 23, 20);
+	--warning: rgb(245, 158, 11);
+	--warning-foreground: rgb(23, 23, 23);
+	--border: rgb(107, 107, 107);
+	--input: rgb(115, 115, 115);
 	--ring: rgb(74, 222, 128);
 	--chart-1: rgb(74, 222, 128);
 	--chart-2: rgb(96, 165, 250);
@@ -144,7 +148,7 @@
 	--sidebar-primary-foreground: rgb(221, 232, 227);
 	--sidebar-accent: rgb(49, 49, 49);
 	--sidebar-accent-foreground: rgb(250, 250, 250);
-	--sidebar-border: rgb(41, 41, 41);
+	--sidebar-border: rgb(107, 107, 107);
 	--sidebar-ring: rgb(74, 222, 128);
 	--font-sans: 'Outfit Variable', sans-serif;
 	--font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
@@ -269,7 +273,7 @@ body {
 
 @layer base {
 	* {
-		@apply border-border outline-ring/50;
+		@apply border-border outline-ring;
 	}
 
 	body {
@@ -281,6 +285,22 @@ body {
 	.prose :where(code):not(:where([class~="not-prose"], [class~="not-prose"] *))::after {
 		content: '' !important;
 	}
+}
+
+.focus-ring-visible {
+	@apply focus-visible:outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring;
+}
+
+.focus-ring-within {
+	@apply focus-within:border-ring focus-within:ring-2 focus-within:ring-ring;
+}
+
+.scroll-pad-save-bar {
+	scroll-padding-bottom: var(--save-bar-scroll-offset, 5.5rem);
+}
+
+.scroll-pad-select-header {
+	scroll-padding-top: var(--select-sticky-header-offset, 3.25rem);
 }
 
 /* Streaming animations, see useStreamAnimation */
