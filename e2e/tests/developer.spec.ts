@@ -101,6 +101,19 @@ test.describe('developer area', () => {
 		await page.getByTestId('playground-send').click();
 		const alert = page.getByTestId('playground-assistant').locator('[role=alert]');
 		await expect(alert).toBeVisible();
+		await expect(alert).toContainText(t('gateway.errors.key_unusable'));
+		await expect(alert.getByRole('button', {name: t('developer.playground.retry')})).toBeVisible();
+	});
+
+	test('an expired session shows a sign-in hint with a retry', async ({page, t, api, seed}) => {
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('playground-expired-session'));
+		await page.goto(`/developer/playground?key=${key.id}`);
+		await expect(page.getByTestId('playground-session-auth')).toBeVisible();
+		await page.context().clearCookies();
+		await page.getByTestId('playground-prompt').fill('hello');
+		await page.getByTestId('playground-send').click();
+		const alert = page.getByTestId('playground-assistant').locator('[role=alert]');
+		await expect(alert).toContainText(t('developer.playground.session_expired'));
 		await expect(alert.getByRole('button', {name: t('developer.playground.retry')})).toBeVisible();
 	});
 

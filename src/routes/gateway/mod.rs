@@ -1,14 +1,15 @@
 use crate::ai;
 use crate::types::guard::{GUARD_HEADER, with_guard_action};
 use crate::types::{
-	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState,
-	PlaygroundChatRequest, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, ServedTarget, add_request_id_header, admit_inference, authenticate_owned,
-	authenticate_playground_owned, bearer_token_prefix, cache_key_hash, error_response, gateway_context_headers, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited,
-	record_failed_authentication, request_metadata, translation, with_served_target,
+	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE,
+	INFERENCE_WRITE_SCOPE, JobState, PlaygroundChatRequest, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, ServedTarget,
+	add_request_id_header, admit_inference, authenticate_owned, authenticate_playground_owned, bearer_token_prefix, cache_key_hash, error_response,
+	gateway_context_headers, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
+	with_served_target,
 };
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use omniference::server::SkinAwareJson;
@@ -90,11 +91,7 @@ pub async fn execute_chat_completion(
 }
 
 /// Authenticates a signed-in user's selected API key and runs a Developer Playground chat completion.
-pub async fn run_playground_chat(state: &JobState, user_id: &Uuid, headers: &HeaderMap, payload: PlaygroundChatRequest) -> Response {
-	let log = RequestLogContext {
-		session: crate::types::session_hash(headers),
-		..RequestLogContext::start()
-	};
+pub async fn run_playground_chat(state: &JobState, user_id: &Uuid, log: RequestLogContext, payload: PlaygroundChatRequest) -> Response {
 	let context = match authenticate_playground_owned(state, user_id, &payload.key_id).await {
 		Ok(context) => context,
 		Err(rejection) => {
@@ -102,13 +99,13 @@ pub async fn run_playground_chat(state: &JobState, user_id: &Uuid, headers: &Hea
 			if let Some(owner) = owner {
 				log_auth_rejection(state, (log, GatewayRoute::CHAT), owner, response.status()).await;
 			}
-			return add_request_id_header(response, log.request_id);
+			return response;
 		}
 	};
 	let context_headers = gateway_context_headers(&context);
 	let mut response = execute_chat_completion(state, &context, log, payload.request).await;
 	response.headers_mut().extend(context_headers);
-	add_request_id_header(response, log.request_id)
+	response
 }
 
 /// Runs an authorized request through an Omniference skin handler with the request's `oxide_*`
@@ -212,6 +209,14 @@ async fn authenticate_request(state: &JobState, mut request: Request, next: Next
 	let mut response = next.run(request).await;
 	response.headers_mut().extend(headers);
 	response
+}
+
+/// Axum middleware rate limiting Developer Playground requests by client IP before authentication.
+pub async fn playground_rate_limit(request: Request, next: Next) -> Response {
+	if let Some(response) = pre_auth_rate_limited(crate::middleware::client_ip(&request), None).await {
+		return response;
+	}
+	next.run(request).await
 }
 
 /// Axum middleware assigning a unique request identifier response header and log context.

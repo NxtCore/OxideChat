@@ -1483,12 +1483,14 @@ mod playground_completions {
 	use super::support::*;
 	use crate::routes::build_router;
 	use crate::types::*;
-	use ::axum::body::Body;
+	use ::axum::body::{Body, to_bytes};
+	use ::axum::extract::ConnectInfo;
 	use ::axum::http::{Request, StatusCode};
 	use chrono::{Duration, Utc};
 	use serde_json::json;
 	use sqlx::PgPool;
 	use sqlx::types::Json;
+	use std::net::SocketAddr;
 	use tower::ServiceExt;
 	use uuid::Uuid;
 
@@ -1588,6 +1590,82 @@ mod playground_completions {
 			.body(Body::from(body))?;
 		let response = router.oneshot(request).await?;
 		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(response.headers().get_all("x-request-id").iter().count(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn playground_request_over_per_ip_limit_returns_429_with_request_id(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let router = build_router(job_state(pool));
+		let addr = SocketAddr::from(([203, 0, 113, 77], 4242));
+		let body = serde_json::to_vec(&json!({
+			"key_id": Uuid::new_v4(),
+			"request": {
+				"model": "openai/gpt-4o-mini",
+				"messages": [{"role": "user", "content": "hi"}]
+			}
+		}))?;
+		for _ in 0..crate::utils::rate_limit::gateway_ip_limit() {
+			let mut request = Request::builder()
+				.method("POST")
+				.uri("/api/v1/developer/playground/completions")
+				.header("content-type", "application/json")
+				.body(Body::from(body.clone()))?;
+			request.extensions_mut().insert(ConnectInfo(addr));
+			let response = router.clone().oneshot(request).await?;
+			assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		}
+		let mut request = Request::builder()
+			.method("POST")
+			.uri("/api/v1/developer/playground/completions")
+			.header("content-type", "application/json")
+			.body(Body::from(body))?;
+		request.extensions_mut().insert(ConnectInfo(addr));
+		let response = router.oneshot(request).await?;
+		assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+		assert_eq!(response.headers().get_all("x-request-id").iter().count(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn cached_user_key_lookup_only_caches_the_owner(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let owner_id = insert_user(&pool, "playground-cache-owner").await?;
+		let other_user_id = insert_user(&pool, "playground-cache-other").await?;
+		let (key_id, _) = create_key_in_new_team(&pool, owner_id, json!(["inference:write"])).await?;
+		let cache = GatewayCache::with_ttl(std::time::Duration::from_secs(60));
+		let refusal = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &other_user_id, &key_id)
+			.await
+			.err()
+			.ok_or("another user's key must be rejected")?;
+		assert!(matches!(refusal.error, GatewayAuthError::Invalid));
+		assert!(refusal.owner.is_none());
+		assert!(cache.get_credential(&key_id).is_none());
+		let context = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &owner_id, &key_id)
+			.await
+			.map_err(|failure| failure.error)?;
+		assert_eq!(context.key_id, key_id);
+		assert!(cache.get_credential(&key_id).is_some());
+		let refusal = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &other_user_id, &key_id)
+			.await
+			.err()
+			.ok_or("another user's key must still be rejected")?;
+		assert!(matches!(refusal.error, GatewayAuthError::Invalid));
+		assert!(refusal.owner.is_none());
+		sqlx::query("UPDATE gateway_api_keys SET revoked_at = NOW() WHERE id = $1")
+			.bind(key_id)
+			.execute(&pool)
+			.await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let refusal = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &owner_id, &key_id)
+			.await
+			.err()
+			.ok_or("revoked key must be rejected")?;
+		assert!(matches!(refusal.error, GatewayAuthError::Invalid));
+		assert!(refusal.owner.is_some());
 		Ok(())
 	}
 
@@ -1656,11 +1734,15 @@ mod playground_completions {
 
 		sqlx::query("UPDATE gateway_api_keys SET revoked_at = NOW() WHERE id = $1").bind(key_id).execute(&pool).await?;
 		crate::types::gateway::cache::invalidate_credentials();
-		let (response, _) = *authenticate_playground_owned(&state, &user_id, &key_id)
+		let (response, owner) = *authenticate_playground_owned(&state, &user_id, &key_id)
 			.await
 			.err()
 			.ok_or("revoked key must be rejected")?;
 		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		assert!(owner.is_some());
+		let body = to_bytes(response.into_body(), 4096).await?;
+		let value: serde_json::Value = serde_json::from_slice(&body)?;
+		assert_eq!(value["error"]["code"], "api_key_unusable");
 
 		sqlx::query("UPDATE gateway_api_keys SET revoked_at = NULL, expires_at = NOW() - INTERVAL '1 second' WHERE id = $1")
 			.bind(key_id)

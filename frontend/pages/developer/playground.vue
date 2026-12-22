@@ -190,7 +190,7 @@ const keyId = ref('');
 const prompt = ref('');
 const scroller = ref<HTMLElement | null>(null);
 const settings = reactive({model: '', system: '', temperature: '' as string | number, maxTokens: '' as string | number, stream: true});
-const chat = usePlaygroundChat(settings, () => store.getTranslation('developer.playground.error'));
+const chat = usePlaygroundChat(settings, code => store.getTranslation(code === 'not_authenticated' ? 'developer.playground.session_expired' : 'developer.playground.error'));
 const {renderStreaming, highlightRevision} = useMarkdown();
 const reasoningHtmlCache = new Map<number, {text: string; rev: number; html: string}>();
 function renderedReasoningFor(index: number, reasoning: string): string {

@@ -31,7 +31,7 @@ function optionalNumber(value: string | number): number | undefined {
 	return value === '' || value === null || Number.isNaN(Number(value)) ? undefined : Number(value);
 }
 
-export function usePlaygroundChat(settings: PlaygroundSettings, failureText: () => string) {
+export function usePlaygroundChat(settings: PlaygroundSettings, failureText: (code?: string) => string) {
 	const messages = ref<PlaygroundMessage[]>([]);
 	const running = ref(false);
 	const lastRequest = ref<Record<string, unknown> | null>(null);
@@ -113,7 +113,8 @@ export function usePlaygroundChat(settings: PlaygroundSettings, failureText: () 
 			lastHeaders.value = [...response.headers.entries()].filter(([name]) => name === 'x-request-id' || name.includes('ratelimit') || name === 'retry-after');
 			if (!response.ok) {
 				const failure = await response.json().catch(() => null);
-				reply.error = failure?.error?.message ?? failure?.message ?? `HTTP ${response.status}`;
+				const refusal = failure?.errors?.[0];
+				reply.error = refusal?.code === 'not_authenticated' ? failureText(refusal.code) : (refusal?.message ?? failure?.error?.message ?? failure?.message ?? `HTTP ${response.status}`);
 			} else if (body.stream) {
 				await readStream(response, chunk => applyChunk(reply, startedAt, chunk));
 			} else {
