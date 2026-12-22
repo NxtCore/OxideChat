@@ -239,11 +239,19 @@ mod database {
 		Chat::link_subagents(&pool, &fixture.chat.id, &[hidden.id], &active).await?;
 
 		let live = HashSet::from([kept.id]);
-		let shown = Chat::subagents(&pool, &fixture.chat.id, &live).await?;
+		let shown = Chat::subagents(&pool, &fixture.chat.id, None, &live).await?;
 		let ids: Vec<Uuid> = shown.iter().map(|agent| agent.id).collect();
 		assert_eq!(ids, vec![kept.id, unsaved.id]);
 		assert_eq!(shown[0].status, SubagentStatus::Running);
 		assert_eq!(shown[1].status, SubagentStatus::Interrupted);
+
+		Chat::add_subagent_note(&pool, &kept.id, "User: a\n\nSubagent: b").await?;
+		let before = message(&pool, &fixture.chat.id, true).await?;
+		sqlx::query("UPDATE messages SET created_at = created_at - INTERVAL '1 minute' WHERE id = $1").bind(before).execute(&pool).await?;
+		let earlier: Vec<Uuid> = Chat::subagents(&pool, &fixture.chat.id, Some(&before), &live).await?.iter().map(|agent| agent.id).collect();
+		assert_eq!(earlier, vec![unsaved.id], "a turn that replaces the reply does not know its subagents");
+		assert!(Chat::subagent_notes(&pool, &fixture.chat.id, Some(&before)).await?.is_empty());
+		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id, Some(&active)).await?.len(), 1);
 
 		sqlx::query("DELETE FROM messages WHERE id = $1").bind(old_fork).execute(&pool).await?;
 		assert!(Chat::find_by_id_and_user(&pool, &hidden.id, &fixture.user.id).await?.is_none());
@@ -258,18 +266,18 @@ mod database {
 		Chat::add_subagent_note(&pool, &child.id, "User: c\n\nSubagent: d").await?;
 		Chat::add_subagent_note(&pool, &fixture.chat.id, "not a subagent").await?;
 
-		let notes = Chat::subagent_notes(&pool, &fixture.chat.id).await?;
+		let notes = Chat::subagent_notes(&pool, &fixture.chat.id, None).await?;
 		let read = "User: a\n\nSubagent: b\n\nUser: c\n\nSubagent: d".to_string();
 		assert_eq!(notes, vec![(child.id, Some("Worker".to_string()), read.clone())]);
-		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id).await?.len(), 1, "reading keeps the notes until a reply holds them");
+		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id, None).await?.len(), 1, "reading keeps the notes until a reply holds them");
 
 		Chat::add_subagent_note(&pool, &child.id, "User: e\n\nSubagent: f").await?;
 		Chat::clear_subagent_notes(&pool, &[(child.id, read.clone())]).await?;
-		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id).await?.len(), 1, "a note that grew since it was read stays");
+		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id, None).await?.len(), 1, "a note that grew since it was read stays");
 
-		let grown = Chat::subagent_notes(&pool, &fixture.chat.id).await?.remove(0).2;
+		let grown = Chat::subagent_notes(&pool, &fixture.chat.id, None).await?.remove(0).2;
 		Chat::clear_subagent_notes(&pool, &[(child.id, grown)]).await?;
-		assert!(Chat::subagent_notes(&pool, &fixture.chat.id).await?.is_empty());
+		assert!(Chat::subagent_notes(&pool, &fixture.chat.id, None).await?.is_empty());
 		Ok(())
 	}
 
@@ -414,6 +422,7 @@ mod database {
 					model: &model,
 					tool_ids: &tool_ids,
 					capabilities: &[],
+					answers: None,
 				},
 				&mut ir,
 			)
@@ -437,6 +446,7 @@ mod database {
 			model: &model,
 			tool_ids: &[],
 			capabilities: &[],
+			answers: None,
 		};
 		assert!(offer_agents(without_tool, &mut ir).await.map_err(|error| format!("{error:?}"))?.is_none());
 		assert!(ir.tools.is_empty());
@@ -465,6 +475,7 @@ mod database {
 				model: &model,
 				tool_ids: std::slice::from_ref(&tool_id),
 				capabilities: &[],
+				answers: None,
 			};
 			let setup = offer_agents(offer, &mut ir).await.map_err(|error| format!("{error:?}"))?.ok_or("agents not offered")?;
 			let mut agents = Subagents::new(Arc::clone(&fixture.state), setup, CancellationToken::new());
