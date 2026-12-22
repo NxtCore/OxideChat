@@ -1,16 +1,17 @@
 use crate::types::consts::ADMIN_DEVELOPER_KEYS_EDIT;
 use crate::types::{
 	AppError, AuthUser, CreateGatewayKeyRequest, GatewayApiKey, GatewayAdminError, GatewayKeyRotationResponse, GatewayKeyTokenResponse, GatewayModelResponse, GatewayTeamKeysResponse, GatewayTeamResponse, JobState, KeyActor, PageQuery,
-	MAX_REQUEST_LOG_RETENTION_DAYS, RequestLog, RequestLogFilter, RequestLogQuery, RequestLogRetentionResponse, RotateGatewayKeyRequest, SetGatewayKeyBudgetRequest, SetGatewayKeyLimitsRequest,
+	MAX_REQUEST_LOG_RETENTION_DAYS, PlaygroundChatRequest, RequestLog, RequestLogContext, RequestLogFilter, RequestLogQuery, RequestLogRetentionResponse, RotateGatewayKeyRequest, SetGatewayKeyBudgetRequest, SetGatewayKeyLimitsRequest,
 	SetRequestLogRetentionRequest, UpdateGatewayKeyRequest, json_ok,
 };
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
-	extract::{Path, Query, State},
+	extract::{Extension, Path, Query, State},
 	http::{HeaderValue, StatusCode, header},
 	response::Response,
 };
+use omniference::server::SkinAwareJson;
 use serde::Serialize;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -151,4 +152,14 @@ pub async fn set_request_log_retention(State(state): State<Arc<JobState>>, user:
 	}
 	RequestLog::set_retention_days(&state.db, &user.id, request.retention_days).await.map_err(GatewayAdminError::from)?;
 	json_ok(RequestLogRetentionResponse { retention_days: request.retention_days })
+}
+
+/// POST /api/v1/developer/playground/completions
+pub async fn playground_completions(
+	State(state): State<Arc<JobState>>,
+	user: AuthUser,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(request): SkinAwareJson<PlaygroundChatRequest>,
+) -> Response {
+	crate::routes::gateway::run_playground_chat(&state, &user.id, log, request).await
 }

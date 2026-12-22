@@ -1477,3 +1477,327 @@ mod skins {
 					assert!(!has_external_input(b"not valid json"));
 				}
 			}
+
+#[cfg(test)]
+mod playground_completions {
+	use super::support::*;
+	use crate::routes::build_router;
+	use crate::types::*;
+	use ::axum::body::{Body, to_bytes};
+	use ::axum::extract::ConnectInfo;
+	use ::axum::http::{Request, StatusCode};
+	use chrono::{Duration, Utc};
+	use serde_json::json;
+	use sqlx::PgPool;
+	use sqlx::types::Json;
+	use std::net::SocketAddr;
+	use tower::ServiceExt;
+	use uuid::Uuid;
+
+	fn sample_credential(user_id: Option<Uuid>) -> GatewayCredential {
+		GatewayCredential {
+			key_id: Uuid::new_v4(),
+			user_id,
+			team_id: Uuid::new_v4(),
+			secret_hash: String::new(),
+			scopes: Json(vec![INFERENCE_WRITE_SCOPE.to_string()]),
+			key_enabled: true,
+			expires_at: None,
+			revoked_at: None,
+			last_used_at: None,
+			is_member: true,
+			owner_disabled: false,
+			team_enabled: true,
+			admin_disabled: false,
+			team_rules: Json(Vec::new()),
+			key_rules: Json(Vec::new()),
+			team_concurrency: None,
+			key_concurrency: None,
+		}
+	}
+
+	#[test]
+	fn playground_chat_request_deserializes_key_id_and_openai_payload() -> TestResult {
+		let key_id = Uuid::new_v4();
+		let payload: PlaygroundChatRequest = serde_json::from_value(json!({
+			"key_id": key_id,
+			"request": {
+				"model": "openai/gpt-4o-mini",
+				"messages": [{"role": "user", "content": "ping"}],
+				"stream": true
+			}
+		}))?;
+		assert_eq!(payload.key_id, key_id);
+		assert_eq!(payload.request.model, "openai/gpt-4o-mini");
+		assert_eq!(payload.request.stream, Some(true));
+		Ok(())
+	}
+
+	#[test]
+	fn credential_is_active_rejects_inactive_states() {
+		let base = sample_credential(Some(Uuid::new_v4()));
+		assert!(base.is_active());
+
+		let mut non_member = base.clone();
+		non_member.is_member = false;
+		assert!(!non_member.is_active());
+
+		let mut owner_disabled = base.clone();
+		owner_disabled.owner_disabled = true;
+		assert!(!owner_disabled.is_active());
+
+		let mut team_disabled = base.clone();
+		team_disabled.team_enabled = false;
+		assert!(!team_disabled.is_active());
+
+		let mut admin_disabled = base.clone();
+		admin_disabled.admin_disabled = true;
+		assert!(!admin_disabled.is_active());
+
+		let mut key_disabled = base.clone();
+		key_disabled.key_enabled = false;
+		assert!(!key_disabled.is_active());
+
+		let mut revoked = base.clone();
+		revoked.revoked_at = Some(Utc::now());
+		assert!(!revoked.is_active());
+
+		let mut expired = base.clone();
+		expired.expires_at = Some(Utc::now() - Duration::seconds(1));
+		assert!(!expired.is_active());
+
+		let mut future_expiry = base;
+		future_expiry.expires_at = Some(Utc::now() + Duration::hours(1));
+		assert!(future_expiry.is_active());
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn unauthenticated_playground_request_is_rejected_with_unauthorized(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let router = build_router(job_state(pool));
+		let body = serde_json::to_vec(&json!({
+			"key_id": Uuid::new_v4(),
+			"request": {
+				"model": "openai/gpt-4o-mini",
+				"messages": [{"role": "user", "content": "hi"}]
+			}
+		}))?;
+		let request = Request::builder()
+			.method("POST")
+			.uri("/api/v1/developer/playground/completions")
+			.header("content-type", "application/json")
+			.body(Body::from(body))?;
+		let response = router.oneshot(request).await?;
+		assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(response.headers().get_all("x-request-id").iter().count(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn playground_request_over_per_ip_limit_returns_429_with_request_id(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let router = build_router(job_state(pool));
+		let addr = SocketAddr::from(([203, 0, 113, 77], 4242));
+		let body = serde_json::to_vec(&json!({
+			"key_id": Uuid::new_v4(),
+			"request": {
+				"model": "openai/gpt-4o-mini",
+				"messages": [{"role": "user", "content": "hi"}]
+			}
+		}))?;
+		for _ in 0..crate::utils::rate_limit::gateway_ip_limit() {
+			let mut request = Request::builder()
+				.method("POST")
+				.uri("/api/v1/developer/playground/completions")
+				.header("content-type", "application/json")
+				.body(Body::from(body.clone()))?;
+			request.extensions_mut().insert(ConnectInfo(addr));
+			let response = router.clone().oneshot(request).await?;
+			assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+		}
+		let mut request = Request::builder()
+			.method("POST")
+			.uri("/api/v1/developer/playground/completions")
+			.header("content-type", "application/json")
+			.body(Body::from(body))?;
+		request.extensions_mut().insert(ConnectInfo(addr));
+		let response = router.oneshot(request).await?;
+		assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+		assert_eq!(response.headers().get_all("x-request-id").iter().count(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn cached_user_key_lookup_only_caches_the_owner(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let owner_id = insert_user(&pool, "playground-cache-owner").await?;
+		let other_user_id = insert_user(&pool, "playground-cache-other").await?;
+		let (key_id, _) = create_key_in_new_team(&pool, owner_id, json!(["inference:write"])).await?;
+		let cache = GatewayCache::with_ttl(std::time::Duration::from_secs(60));
+		let refusal = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &other_user_id, &key_id)
+			.await
+			.err()
+			.ok_or("another user's key must be rejected")?;
+		assert!(matches!(refusal.error, GatewayAuthError::Invalid));
+		assert!(refusal.owner.is_none());
+		assert!(cache.get_credential(&key_id).is_none());
+		let context = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &owner_id, &key_id)
+			.await
+			.map_err(|failure| failure.error)?;
+		assert_eq!(context.key_id, key_id);
+		assert!(cache.get_credential(&key_id).is_some());
+		let refusal = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &other_user_id, &key_id)
+			.await
+			.err()
+			.ok_or("another user's key must still be rejected")?;
+		assert!(matches!(refusal.error, GatewayAuthError::Invalid));
+		assert!(refusal.owner.is_none());
+		sqlx::query("UPDATE gateway_api_keys SET revoked_at = NOW() WHERE id = $1")
+			.bind(key_id)
+			.execute(&pool)
+			.await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let refusal = GatewayCredential::authenticate_for_user_cached(&pool, &cache, &owner_id, &key_id)
+			.await
+			.err()
+			.ok_or("revoked key must be rejected")?;
+		assert!(matches!(refusal.error, GatewayAuthError::Invalid));
+		assert!(refusal.owner.is_some());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn session_key_auth_succeeds_for_owned_active_write_key_and_touches_last_used(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let user_id = insert_user(&pool, "playground-ok").await?;
+		let (key_id, _) = create_key_in_new_team(&pool, user_id, json!(["inference:read", "inference:write"])).await?;
+		let state = job_state(pool.clone());
+		let context = authenticate_playground_owned(&state, &user_id, &key_id).await.map_err(|_| "expected valid session key")?;
+		assert_eq!(context.key_id, key_id);
+		assert_eq!(context.user_id, Some(user_id));
+		assert!(context.allows(INFERENCE_WRITE_SCOPE));
+		let last_used: Option<chrono::DateTime<Utc>> = sqlx::query_scalar("SELECT last_used_at FROM gateway_api_keys WHERE id = $1")
+			.bind(key_id)
+			.fetch_one(&pool)
+			.await?;
+		assert!(last_used.is_some());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn session_key_auth_rejects_other_users_key_and_service_account_key(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let owner_id = insert_user(&pool, "playground-owner").await?;
+		let other_user_id = insert_user(&pool, "playground-other").await?;
+		let team_id = create_team(&pool, owner_id, "Playground Team", true).await?;
+		let (owner_key_id, _) = create_key(&pool, owner_id, team_id, json!(["inference:write"])).await?;
+		let (service_key_id, _) = insert_key(&pool, None, team_id, json!(["inference:write"])).await?;
+		let state = job_state(pool);
+
+		let (response, owner) = *authenticate_playground_owned(&state, &other_user_id, &owner_key_id)
+			.await
+			.err()
+			.ok_or("another user's key must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		assert!(owner.is_none());
+
+		let (response, owner) = *authenticate_playground_owned(&state, &owner_id, &service_key_id)
+			.await
+			.err()
+			.ok_or("service account key must be rejected for session playground")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		assert!(owner.is_none());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn session_key_auth_rejects_revoked_expired_disabled_and_readonly_keys(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let user_id = insert_user(&pool, "playground-states").await?;
+		let team_id = create_team(&pool, user_id, "Playground States Team", true).await?;
+		let (readonly_key_id, _) = create_key(&pool, user_id, team_id, json!(["inference:read"])).await?;
+		let (key_id, _) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
+		let state = job_state(pool.clone());
+
+		let (response, owner) = *authenticate_playground_owned(&state, &user_id, &readonly_key_id)
+			.await
+			.err()
+			.ok_or("read-only key must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		assert!(owner.is_some());
+
+		sqlx::query("UPDATE gateway_api_keys SET revoked_at = NOW() WHERE id = $1").bind(key_id).execute(&pool).await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let (response, owner) = *authenticate_playground_owned(&state, &user_id, &key_id)
+			.await
+			.err()
+			.ok_or("revoked key must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		assert!(owner.is_some());
+		let body = to_bytes(response.into_body(), 4096).await?;
+		let value: serde_json::Value = serde_json::from_slice(&body)?;
+		assert_eq!(value["error"]["code"], "api_key_unusable");
+
+		sqlx::query("UPDATE gateway_api_keys SET revoked_at = NULL, expires_at = NOW() - INTERVAL '1 second' WHERE id = $1")
+			.bind(key_id)
+			.execute(&pool)
+			.await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let (response, _) = *authenticate_playground_owned(&state, &user_id, &key_id)
+			.await
+			.err()
+			.ok_or("expired key must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+		sqlx::query("UPDATE gateway_api_keys SET expires_at = NULL, admin_disabled_at = NOW() WHERE id = $1")
+			.bind(key_id)
+			.execute(&pool)
+			.await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let (response, _) = *authenticate_playground_owned(&state, &user_id, &key_id)
+			.await
+			.err()
+			.ok_or("admin-disabled key must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+		sqlx::query("UPDATE gateway_api_keys SET admin_disabled_at = NULL, is_enabled = false WHERE id = $1")
+			.bind(key_id)
+			.execute(&pool)
+			.await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let (response, _) = *authenticate_playground_owned(&state, &user_id, &key_id)
+			.await
+			.err()
+			.ok_or("disabled key must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+		sqlx::query("UPDATE gateway_api_keys SET is_enabled = true WHERE id = $1").bind(key_id).execute(&pool).await?;
+		sqlx::query("UPDATE teams SET gateway_enabled = false WHERE id = $1").bind(team_id).execute(&pool).await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let (response, _) = *authenticate_playground_owned(&state, &user_id, &key_id)
+			.await
+			.err()
+			.ok_or("disabled team must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+		sqlx::query("UPDATE teams SET gateway_enabled = true WHERE id = $1").bind(team_id).execute(&pool).await?;
+		sqlx::query("DELETE FROM team_members WHERE team_id = $1 AND user_id = $2")
+			.bind(team_id)
+			.bind(user_id)
+			.execute(&pool)
+			.await?;
+		crate::types::gateway::cache::invalidate_credentials();
+		let (response, _) = *authenticate_playground_owned(&state, &user_id, &key_id)
+			.await
+			.err()
+			.ok_or("removed team member must be rejected")?;
+		assert_eq!(response.status(), StatusCode::FORBIDDEN);
+		Ok(())
+	}
+}

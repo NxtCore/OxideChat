@@ -64,15 +64,15 @@ test.describe('developer area', () => {
 		await expect(row).toBeInViewport();
 	});
 
-	test('the playground sends a conversation, reports metrics and generates code', async ({page, t, api, seed}) => {
+	test('the playground sends a conversation, reports metrics and generates code', async ({page, api, seed}) => {
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('playground-key'));
 		await page.goto(`/developer/playground?key=${key.id}&model=${encodeURIComponent(seed.model.publicId)}`);
+		await page.reload();
 
-		await page.getByLabel(t('developer.playground.token')).fill(key.token);
+		await expect(page.getByTestId('playground-session-auth')).toBeVisible();
 		await page.getByTestId('playground-prompt').fill('Reply with the single word: pong');
 		await page.getByTestId('playground-prompt').press('Control+Enter');
 
-		await expect(page.getByTestId('playground-token-known')).toBeVisible();
 		await expect(page.getByTestId('playground-user')).toContainText('pong');
 		const reply = page.getByTestId('playground-assistant').last();
 		await expect(reply.getByTestId('playground-metrics')).toBeVisible({timeout: 30_000});
@@ -95,18 +95,32 @@ test.describe('developer area', () => {
 	test('a rejected request shows the error with a retry', async ({page, t, api, seed}) => {
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('playground-bad-key'));
 		await page.goto(`/developer/playground?key=${key.id}`);
-		await page.getByLabel(t('developer.playground.token')).fill('invalid-token');
+		await expect(page.getByTestId('playground-session-auth')).toBeVisible();
+		await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
 		await page.getByTestId('playground-prompt').fill('hello');
 		await page.getByTestId('playground-send').click();
 		const alert = page.getByTestId('playground-assistant').locator('[role=alert]');
 		await expect(alert).toBeVisible();
+		await expect(alert).toContainText(t('gateway.errors.key_unusable'));
 		await expect(alert.getByRole('button', {name: t('developer.playground.retry')})).toBeVisible();
 	});
 
-	test('the playground shows streamed reasoning above the reply', async ({page, t, api, seed}) => {
+	test('an expired session shows a sign-in hint with a retry', async ({page, t, api, seed}) => {
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('playground-expired-session'));
+		await page.goto(`/developer/playground?key=${key.id}`);
+		await expect(page.getByTestId('playground-session-auth')).toBeVisible();
+		await page.context().clearCookies();
+		await page.getByTestId('playground-prompt').fill('hello');
+		await page.getByTestId('playground-send').click();
+		const alert = page.getByTestId('playground-assistant').locator('[role=alert]');
+		await expect(alert).toContainText(t('developer.playground.session_expired'));
+		await expect(alert.getByRole('button', {name: t('developer.playground.retry')})).toBeVisible();
+	});
+
+	test('the playground shows streamed reasoning above the reply', async ({page, api, seed}) => {
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('playground-reasoning'));
 		const chunk = (delta: Record<string, string>) => `data: ${JSON.stringify({id: 'chatcmpl-e2e', object: 'chat.completion.chunk', created: 0, model: seed.model.publicId, choices: [{index: 0, delta, finish_reason: null}]})}\n\n`;
-		await page.route('**/chat/completions', route =>
+		await page.route('**/api/v1/developer/playground/completions', route =>
 			route.fulfill({
 				status: 200,
 				headers: {'content-type': 'text/event-stream'},
@@ -114,7 +128,6 @@ test.describe('developer area', () => {
 			})
 		);
 		await page.goto(`/developer/playground?key=${key.id}&model=${encodeURIComponent(seed.model.publicId)}`);
-		await page.getByLabel(t('developer.playground.token')).fill(key.token);
 		await page.getByTestId('playground-prompt').fill('ping');
 		await page.getByTestId('playground-send').click();
 
