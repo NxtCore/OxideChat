@@ -64,6 +64,31 @@ test.describe('settings budgets', () => {
 		await expect(panel.locator('.animate-pulse')).toHaveCount(0);
 	});
 
+	test('leaving the page during its first load and coming back still shows the table', async ({page}) => {
+		await page.goto('/settings/profile');
+		await page.waitForLoadState('networkidle');
+		let release = () => {};
+		const gate = new Promise<void>(resolve => {
+			release = resolve;
+		});
+		let started = 0;
+		await page.route(`**${overview}*`, async route => {
+			started++;
+			await gate;
+			await route.continue();
+		});
+		const open = (path: string) => page.locator(`a[href="${path}"]`).first().click();
+
+		await open('/settings/budgets');
+		await expect.poll(() => started).toBe(1);
+		await open('/settings/profile');
+		await expect(page.getByTestId('budget-create')).toHaveCount(0);
+		await open('/settings/budgets');
+		await expect(page.getByTestId('budget-create')).toBeVisible();
+		release();
+		await expect(page.getByRole('tabpanel').locator('table')).toBeVisible();
+	});
+
 	test('a budget query opens only an existing budget and otherwise stays on Users', async ({page, api, t}) => {
 		const name = uniqueName('BudgetQuery');
 		const created = await createBudget(api, name);
@@ -86,6 +111,9 @@ test.describe('settings budgets', () => {
 			await expect(page.getByRole('tab', {name: t('settings.budgets.tab_users')})).toHaveAttribute('data-state', 'active');
 			await expect(page.getByTestId('budget-name')).toHaveCount(0);
 			await expect(page.getByRole('tabpanel').locator('table')).toBeVisible();
+
+			await page.getByRole('tab', {name: t('settings.budgets.tab_budgets')}).click();
+			await expect(page.getByTestId('budget-name')).not.toHaveValue('');
 		} finally {
 			await api.delete(`/api/v1/admin/budgets/${created.id}`);
 		}

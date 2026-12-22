@@ -464,12 +464,6 @@ const budgetStore = useBudgetStore();
 
 type BudgetsTab = 'users' | 'teams' | 'budgets' | 'history';
 
-const tabLoading = reactive<Record<BudgetsTab, boolean>>({
-	users: false,
-	teams: false,
-	budgets: false,
-	history: false,
-});
 const tabReady = reactive<Record<BudgetsTab, boolean>>({
 	users: false,
 	teams: false,
@@ -477,6 +471,7 @@ const tabReady = reactive<Record<BudgetsTab, boolean>>({
 	history: false,
 });
 const staleTabs = new Set<BudgetsTab>(['users', 'teams', 'budgets', 'history']);
+const tabLoads = new Map<BudgetsTab, Promise<void>>();
 const activeTab = ref<BudgetsTab>('users');
 const selected = ref<Budget | null>(null);
 const expandedUsers = ref(new Set<string>());
@@ -684,9 +679,7 @@ async function refreshAfterWrite(tabs: BudgetsTab[]) {
 	for (const tab of tabs) staleTabs.add(tab);
 	const tab = activeTab.value;
 	if (!tabs.includes(tab)) return;
-	if (tabLoading[tab]) {
-		await loadTab(tab).catch(() => {});
-	}
+	await tabLoads.get(tab)?.catch(() => {});
 	await loadTab(tab);
 }
 
@@ -694,48 +687,46 @@ async function onAssignmentsSaved() {
 	await refreshAfterWrite(['users', 'teams']).catch(console.error);
 }
 
-async function loadTab(tab: BudgetsTab, opts: {resetPage?: boolean; initialQuery?: boolean} = {}) {
-	return inflight(`budgets-${tab}`, async () => {
-		staleTabs.delete(tab);
-		tabLoading[tab] = true;
-		try {
-			if (tab === 'users') {
-				const page = opts.resetPage || !tabReady.users ? 1 : budgetStore.userOverviewPage;
-				await budgetStore.fetchUserOverview({page, search: userOverviewSearch.value});
-			} else if (tab === 'teams') {
-				await budgetStore.fetchTeamOverview();
-			} else if (tab === 'history') {
-				await budgetStore.fetchResetHistory();
-			} else if (tab === 'budgets') {
-				await budgetStore.fetchBudgets();
-				const wanted = opts.initialQuery
-					? budgetStore.budgets.find(budget => budget.id === route.query.budget)
-					: selected.value
-						? budgetStore.budgets.find(budget => budget.id === selected.value?.id)
-						: undefined;
-				const target = opts.initialQuery ? wanted ?? null : wanted ?? budgetStore.budgets[0] ?? null;
-				if (target) {
-					await loadBudget(target);
-				} else {
-					selected.value = null;
-					resetAssignments();
-					settingsForm.markSaved();
-				}
+async function fetchTab(tab: BudgetsTab) {
+	staleTabs.delete(tab);
+	try {
+		if (tab === 'users') {
+			await budgetStore.fetchUserOverview({page: tabReady.users ? budgetStore.userOverviewPage : 1, search: userOverviewSearch.value});
+		} else if (tab === 'teams') {
+			await budgetStore.fetchTeamOverview();
+		} else if (tab === 'history') {
+			await budgetStore.fetchResetHistory();
+		} else {
+			await budgetStore.fetchBudgets();
+			const wantedId = selected.value?.id ?? route.query.budget;
+			const target = budgetStore.budgets.find(budget => budget.id === wantedId) ?? budgetStore.budgets[0];
+			if (target) {
+				await loadBudget(target);
+			} else {
+				selected.value = null;
+				resetAssignments();
+				settingsForm.markSaved();
 			}
-		} catch (error) {
-			staleTabs.add(tab);
-			throw error;
-		} finally {
-			tabLoading[tab] = false;
-			tabReady[tab] = true;
 		}
-	});
+	} catch (error) {
+		staleTabs.add(tab);
+		throw error;
+	} finally {
+		tabReady[tab] = true;
+		tabLoads.delete(tab);
+	}
 }
 
-async function ensureTabLoaded(tab: BudgetsTab, opts: {resetPage?: boolean; initialQuery?: boolean} = {}) {
-	if (staleTabs.has(tab)) {
-		await loadTab(tab, opts);
-	}
+function loadTab(tab: BudgetsTab) {
+	const running = tabLoads.get(tab);
+	if (running) return running;
+	const load = fetchTab(tab);
+	tabLoads.set(tab, load);
+	return load;
+}
+
+async function ensureTabLoaded(tab: BudgetsTab) {
+	if (staleTabs.has(tab)) await loadTab(tab);
 }
 
 async function refreshActiveTab() {
@@ -748,15 +739,13 @@ watch(activeTab, tab => {
 });
 
 onMounted(async () => {
-	if (!route.query.budget) {
-		await ensureTabLoaded('users', {resetPage: true});
-		return;
+	if (route.query.budget) {
+		await loadTab('budgets').catch(console.error);
+		if (budgetStore.budgets.some(budget => budget.id === route.query.budget)) {
+			activeTab.value = 'budgets';
+			return;
+		}
 	}
-	await loadTab('budgets', {initialQuery: true}).catch(console.error);
-	if (budgetStore.budgets.some(budget => budget.id === route.query.budget)) {
-		activeTab.value = 'budgets';
-	} else {
-		await ensureTabLoaded('users', {resetPage: true}).catch(console.error);
-	}
+	await ensureTabLoaded(activeTab.value);
 });
 </script>
