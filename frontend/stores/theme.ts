@@ -215,10 +215,11 @@ export const useThemeStore = defineStore('theme', {
 		},
 
 		async importTheme(url: string) {
-			const theme = await fetchThemeCached(url);
+			const theme = await fetchThemeFromUrl(url);
 			if (theme.error) {
 				throw new Error(theme.error);
 			}
+			themeCache.set(url, theme);
 
 			if (!THEME_URLS.includes(url) && !this.customThemeUrls.includes(url)) {
 				this.customThemeUrls.push(url);
@@ -237,6 +238,7 @@ export const useThemeStore = defineStore('theme', {
 
 		removeCustomTheme(url: string) {
 			if (THEME_URLS.includes(url)) return;
+			themeCache.delete(url);
 
 			this.customThemeUrls = this.customThemeUrls.filter(u => u !== url);
 			this.fetchedThemes = this.fetchedThemes.filter(t => t.url !== url);

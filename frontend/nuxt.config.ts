@@ -5,6 +5,8 @@ import tailwindcss from '@tailwindcss/vite';
 import type {Plugin} from 'vite';
 
 const LOBEHUB_ICONS_DIR = resolve(__dirname, 'node_modules/@lobehub/icons-static-svg/icons');
+const LOBEHUB_ICONS_PACKAGE = resolve(__dirname, 'node_modules/@lobehub/icons-static-svg/package.json');
+const LOBEHUB_ICONS_VERSION: string = JSON.parse(readFileSync(LOBEHUB_ICONS_PACKAGE, 'utf8')).version;
 const VIRTUAL_LOBEHUB_ID = 'virtual:lobehub-icon-names';
 const RESOLVED_VIRTUAL_LOBEHUB_ID = `\0${VIRTUAL_LOBEHUB_ID}`;
 
@@ -26,7 +28,7 @@ function lobehubIconsPlugin(): Plugin {
 		},
 		load(id) {
 			if (id === RESOLVED_VIRTUAL_LOBEHUB_ID) {
-				return `export default ${JSON.stringify(names)};`;
+				return `export default ${JSON.stringify(names)};\nexport const version = ${JSON.stringify(LOBEHUB_ICONS_VERSION)};`;
 			}
 		},
 		configureServer(server) {
@@ -56,6 +58,11 @@ export default defineNuxtConfig({
 	modules: ['@pinia/nuxt', 'shadcn-nuxt', 'vue-sonner/nuxt'],
 	plugins: ['plugins/fetch.ts'],
 	imports: {dirs: ['composables/api']},
+	routeRules: {
+		'/icons/providers/**': {
+			headers: {'cache-control': 'public, max-age=31536000, immutable'},
+		},
+	},
 	runtimeConfig: {
 		baseURL: '',
 		public: {baseURL: ''},

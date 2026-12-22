@@ -30,7 +30,7 @@
 					<span class="text-sm text-muted-foreground">{{ store.getTranslation('settings.budgets.user_count', {count: filteredUserOverview.length}) }}</span>
 				</div>
 
-				<div v-if="tabLoading.users" class="space-y-2">
+				<div v-if="!tabReady.users" class="space-y-2">
 					<ShadSkeleton v-for="i in 4" :key="i" class="h-14 w-full rounded-lg" />
 				</div>
 				<div v-else class="overflow-x-auto rounded-lg border border-border bg-card">
@@ -144,7 +144,7 @@
 					:aria-label="store.getTranslation('settings.budgets.search_teams')"
 					:placeholder="store.getTranslation('settings.budgets.search_teams')"
 				/>
-				<div v-if="tabLoading.teams" class="space-y-2">
+				<div v-if="!tabReady.teams" class="space-y-2">
 					<ShadSkeleton v-for="i in 3" :key="i" class="h-24 w-full rounded-lg" />
 				</div>
 				<div v-else class="grid gap-3">
@@ -193,14 +193,14 @@
 			</ShadTabsContent>
 
 			<ShadTabsContent value="budgets" class="mt-0">
-				<div v-if="!tabLoading.budgets && budgetStore.budgets.length === 0" class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center" data-testid="budgets-empty">
+				<div v-if="tabReady.budgets && budgetStore.budgets.length === 0" class="flex flex-col items-center rounded-xl border border-dashed border-border px-6 py-12 text-center" data-testid="budgets-empty">
 					<Wallet class="mb-4 h-10 w-10 text-primary" aria-hidden="true" />
 					<p class="font-medium text-foreground">{{ store.getTranslation('settings.budgets.empty_title') }}</p>
 					<p class="mt-1 max-w-md text-sm text-muted-foreground">{{ store.getTranslation('settings.budgets.empty_description') }}</p>
 				</div>
 				<div v-else class="grid gap-4 lg:grid-cols-[19rem_1fr]">
 					<div class="space-y-3">
-						<div v-if="tabLoading.budgets" class="space-y-2">
+						<div v-if="!tabReady.budgets" class="space-y-2">
 							<ShadSkeleton v-for="i in 4" :key="i" class="h-16 w-full rounded-lg" />
 						</div>
 						<div v-else class="space-y-2">
@@ -347,7 +347,7 @@
 						<span>{{ store.getTranslation('settings.budgets.kind') }}</span>
 						<span>{{ store.getTranslation('settings.budgets.reset_by') }}</span>
 					</div>
-					<div v-if="tabLoading.history" class="space-y-2 p-4">
+					<div v-if="!tabReady.history" class="space-y-2 p-4">
 						<ShadSkeleton v-for="i in 3" :key="i" class="h-8 w-full" />
 					</div>
 					<div v-else-if="budgetStore.resetHistory.length === 0" class="p-6 text-center text-sm text-muted-foreground">
@@ -470,9 +470,13 @@ const tabLoading = reactive<Record<BudgetsTab, boolean>>({
 	budgets: false,
 	history: false,
 });
-const loadedTabs = new Set<BudgetsTab>();
-const staleTabs = new Set<BudgetsTab>();
-const inflightTabs = new Map<BudgetsTab, Promise<void>>();
+const tabReady = reactive<Record<BudgetsTab, boolean>>({
+	users: false,
+	teams: false,
+	budgets: false,
+	history: false,
+});
+const staleTabs = new Set<BudgetsTab>(['users', 'teams', 'budgets', 'history']);
 const activeTab = ref<BudgetsTab>('users');
 const selected = ref<Budget | null>(null);
 const expandedUsers = ref(new Set<string>());
@@ -606,10 +610,7 @@ async function confirmReset() {
 			reason: resetReason.value || null,
 		});
 		resetOpen.value = false;
-		markTabsStale(['users', 'teams', 'history']);
-		if (activeTab.value !== 'budgets') {
-			await loadTab(activeTab.value);
-		}
+		await refreshAfterWrite(['users', 'teams', 'history']).catch(console.error);
 		store.toast(store.getTranslation('settings.budgets.reset_success'), {type: 'success'});
 	} catch {
 		store.toast(store.getTranslation('settings.budgets.reset_error'), {type: 'error'});
@@ -634,11 +635,11 @@ async function createBudget() {
 	try {
 		const budget = await budgetStore.createBudget({...createForm, name: createForm.name.trim(), description: null, reset_strategy: 'calendar', on_exceed: 'block', is_enabled: true});
 		createOpen.value = false;
-		loadedTabs.add('budgets');
+		tabReady.budgets = true;
 		staleTabs.delete('budgets');
-		markTabsStale(['users', 'teams']);
 		activeTab.value = 'budgets';
 		await loadBudget(budget);
+		await refreshAfterWrite(['users', 'teams']);
 		store.toast(store.getTranslation('settings.budgets.create_success'), {type: 'success'});
 	} catch {
 		store.toast(store.getTranslation('settings.budgets.create_error'), {type: 'error'});
@@ -652,7 +653,7 @@ async function saveBudget() {
 	const budget = await budgetStore.updateBudget(selected.value.id, {...form});
 	selected.value = budget;
 	fillForm(budget);
-	markTabsStale(['users', 'teams']);
+	await refreshAfterWrite(['users', 'teams']).catch(console.error);
 }
 
 async function deleteBudget() {
@@ -663,7 +664,7 @@ async function deleteBudget() {
 		if (selected.value) await loadBudget(selected.value);
 		resetAssignments();
 		settingsForm.markSaved();
-		markTabsStale(['users', 'teams', 'history']);
+		await refreshAfterWrite(['users', 'teams', 'history']).catch(console.error);
 		store.toast(store.getTranslation('settings.budgets.delete_success'), {type: 'success'});
 	} catch {
 		store.toast(store.getTranslation('settings.budgets.delete_error'), {type: 'error'});
@@ -679,61 +680,60 @@ function assignmentsPath(budgetId: string) {
 	return `/api/v1/admin/budgets/${budgetId}/assignments`;
 }
 
-function markTabsStale(tabs: BudgetsTab[]) {
-	for (const tab of tabs) {
-		if (loadedTabs.has(tab)) staleTabs.add(tab);
+async function refreshAfterWrite(tabs: BudgetsTab[]) {
+	for (const tab of tabs) staleTabs.add(tab);
+	const tab = activeTab.value;
+	if (!tabs.includes(tab)) return;
+	if (tabLoading[tab]) {
+		await loadTab(tab).catch(() => {});
 	}
+	await loadTab(tab);
 }
 
 async function onAssignmentsSaved() {
-	markTabsStale(['users', 'teams']);
-	if (activeTab.value === 'users' || activeTab.value === 'teams') {
-		await loadTab(activeTab.value);
-	}
+	await refreshAfterWrite(['users', 'teams']).catch(console.error);
 }
 
 async function loadTab(tab: BudgetsTab, opts: {resetPage?: boolean; initialQuery?: boolean} = {}) {
-	const existing = inflightTabs.get(tab);
-	if (existing) return existing;
-
-	tabLoading[tab] = true;
-	const promise = (async () => {
-		if (tab === 'users') {
-			const page = opts.resetPage ? 1 : budgetStore.userOverviewPage;
-			await budgetStore.fetchUserOverview({page, search: userOverviewSearch.value});
-		} else if (tab === 'teams') {
-			await budgetStore.fetchTeamOverview();
-		} else if (tab === 'history') {
-			await budgetStore.fetchResetHistory();
-		} else if (tab === 'budgets') {
-			await budgetStore.fetchBudgets();
-			const wanted = opts.initialQuery
-				? budgetStore.budgets.find(budget => budget.id === route.query.budget)
-				: selected.value
-					? budgetStore.budgets.find(budget => budget.id === selected.value?.id)
-					: undefined;
-			const target = wanted ?? budgetStore.budgets[0] ?? null;
-			if (target) {
-				await loadBudget(target);
-			} else {
-				selected.value = null;
-				resetAssignments();
-				settingsForm.markSaved();
-			}
-		}
-		loadedTabs.add(tab);
+	return inflight(`budgets-${tab}`, async () => {
 		staleTabs.delete(tab);
-	})().finally(() => {
-		tabLoading[tab] = false;
-		inflightTabs.delete(tab);
+		tabLoading[tab] = true;
+		try {
+			if (tab === 'users') {
+				const page = opts.resetPage || !tabReady.users ? 1 : budgetStore.userOverviewPage;
+				await budgetStore.fetchUserOverview({page, search: userOverviewSearch.value});
+			} else if (tab === 'teams') {
+				await budgetStore.fetchTeamOverview();
+			} else if (tab === 'history') {
+				await budgetStore.fetchResetHistory();
+			} else if (tab === 'budgets') {
+				await budgetStore.fetchBudgets();
+				const wanted = opts.initialQuery
+					? budgetStore.budgets.find(budget => budget.id === route.query.budget)
+					: selected.value
+						? budgetStore.budgets.find(budget => budget.id === selected.value?.id)
+						: undefined;
+				const target = opts.initialQuery ? wanted ?? null : wanted ?? budgetStore.budgets[0] ?? null;
+				if (target) {
+					await loadBudget(target);
+				} else {
+					selected.value = null;
+					resetAssignments();
+					settingsForm.markSaved();
+				}
+			}
+		} catch (error) {
+			staleTabs.add(tab);
+			throw error;
+		} finally {
+			tabLoading[tab] = false;
+			tabReady[tab] = true;
+		}
 	});
-
-	inflightTabs.set(tab, promise);
-	return promise;
 }
 
 async function ensureTabLoaded(tab: BudgetsTab, opts: {resetPage?: boolean; initialQuery?: boolean} = {}) {
-	if (!loadedTabs.has(tab) || staleTabs.has(tab)) {
+	if (staleTabs.has(tab)) {
 		await loadTab(tab, opts);
 	}
 }
@@ -748,11 +748,15 @@ watch(activeTab, tab => {
 });
 
 onMounted(async () => {
-	if (route.query.budget) {
-		activeTab.value = 'budgets';
-		await ensureTabLoaded('budgets', {initialQuery: true});
-	} else {
+	if (!route.query.budget) {
 		await ensureTabLoaded('users', {resetPage: true});
+		return;
+	}
+	await loadTab('budgets', {initialQuery: true}).catch(console.error);
+	if (budgetStore.budgets.some(budget => budget.id === route.query.budget)) {
+		activeTab.value = 'budgets';
+	} else {
+		await ensureTabLoaded('users', {resetPage: true}).catch(console.error);
 	}
 });
 </script>

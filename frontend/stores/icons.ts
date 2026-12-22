@@ -1,6 +1,6 @@
 import {defineStore} from 'pinia';
 import {reactive} from 'vue';
-import iconNames from 'virtual:lobehub-icon-names';
+import iconNames, {version as iconsVersion} from 'virtual:lobehub-icon-names';
 
 export type ProviderIcon = {icon: string; type: 'svg' | 'png'};
 
@@ -71,7 +71,7 @@ function providerIconUrl(key: string): string {
 		base = useRuntimeConfig().app.baseURL || '/';
 	} catch {}
 	const prefix = base.endsWith('/') ? base : `${base}/`;
-	return `${prefix}icons/providers/${key}.svg`;
+	return `${prefix}icons/providers/${key}.svg?v=${encodeURIComponent(iconsVersion)}`;
 }
 
 function load(key: string) {
