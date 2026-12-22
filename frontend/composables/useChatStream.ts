@@ -7,7 +7,7 @@ import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {baseModelId} from '~/utils/presets';
 import {localMcpRequest} from '~/utils/localMcp';
-import {extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
+import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
 import type {ActiveChatStream, ChatMessage} from '~/types/chat';
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
@@ -58,7 +58,7 @@ function makePlaceholderId(prefix: string): string {
 
 function markFailed(message: ChatMessage, code: string | null, reason: string) {
 	if (message.stream_error) return;
-	message.stream_error = {code, message: reason, retryable: true};
+	message.stream_error = {code, message: reason};
 	message.id = toFailedMessageId(message.id);
 }
 
@@ -173,14 +173,15 @@ export function useChatStream() {
 					}
 					dropLoadedCopy(liveMsg);
 				}
-				chatStore.clearStream(chatId, streamEntry);
-				if (streamEntry && liveMsg?.stream_error) chatStore.keepFailedStream(streamEntry);
+				if (streamEntry) {
+					chatStore.clearStream(streamEntry);
+					if (liveMsg?.stream_error) chatStore.keepFailedStream(streamEntry);
+					else chatStore.markChatCompletedUnread(chatId, 'replied');
+				}
 				if (chatStore.activeChat?.id === chatId) {
 					if (!liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id)) {
 						chatStore.fetchChat(chatId, {silent: true});
 					}
-				} else {
-					chatStore.markChatCompletedUnread(chatId);
 				}
 				const chat = chatStore.chats.find(c => c.id === chatId);
 				if (chat) {
@@ -238,10 +239,8 @@ export function useChatStream() {
 			case 'arena_done': {
 				const round = streamEntry?.arenaRound ?? (chatStore.activeChat?.id === chatId ? chatStore.arenaRound : null);
 				if (round) round.user_message_id = userMsg?.id ?? round.user_message_id;
-				chatStore.clearStream(chatId, streamEntry);
-				if (chatStore.activeChat?.id !== chatId) {
-					chatStore.markChatCompletedUnread(chatId);
-				}
+				if (streamEntry) chatStore.clearStream(streamEntry);
+				chatStore.markChatCompletedUnread(chatId, 'replied');
 				const chat = chatStore.chats.find(c => c.id === chatId);
 				if (chat) chat.updated_at = new Date().toISOString();
 				useBudgetStore()
@@ -283,12 +282,11 @@ export function useChatStream() {
 				const liveMsg = streamEntry?.assistantMessage ?? msg;
 				if (data.code === 'guard_blocked') {
 					if (liveMsg) liveMsg.guard_blocked = data.message;
-					chatStore.clearStream(chatId, streamEntry);
-					chatStore.markChatCompletedUnread(chatId);
+					if (streamEntry) chatStore.clearStream(streamEntry);
+					chatStore.markChatCompletedUnread(chatId, 'failed');
 					break;
 				}
 				console.error('Stream error:', data.code, data.message);
-				// The stream stays registered: `done` with the answer so far may follow.
 				if (liveMsg) markFailed(liveMsg, data.code ?? null, data.message || useMainStore().getTranslation('chat.errors.request_failed'));
 				break;
 			}
@@ -382,13 +380,15 @@ export function useChatStream() {
 		return true;
 	}
 
-	/** Ends a stream that sent no `done`: an unsaved message returns to the composer, any other failed turn is kept to be shown and retried. */
-	function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): boolean {
-		chatStore.clearStream(streamEntry.chatId, streamEntry);
+	/** Ends a stream that sent no `done`: an unsaved message returns to the composer, an arena round is loaded as the server saved it, any other failed turn is kept to be shown and retried. */
+	async function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): Promise<boolean> {
+		chatStore.clearStream(streamEntry);
 		const error = streamEntry.assistantMessage.stream_error;
 		const refused = restoreUnsavedDraft(streamEntry, content, parts);
-		if (refused && error) useMainStore().toast(error.message, {type: 'error'});
+		const openArena = Boolean(streamEntry.arenaRound) && chatStore.activeChat?.id === streamEntry.chatId;
+		if ((refused || openArena) && error) useMainStore().toast(error.message, {type: 'error'});
 		if (!refused && error) chatStore.keepFailedStream(streamEntry);
+		if (openArena || (!refused && !error && chatStore.activeChat?.id === streamEntry.chatId)) await chatStore.fetchChat(streamEntry.chatId, {silent: true});
 		return refused;
 	}
 
@@ -415,6 +415,7 @@ export function useChatStream() {
 		});
 
 		if (chatStore.activeChat?.id === chatId) {
+			chatStore.arenaRound = null;
 			if (streamEntry.userMessage) chatStore.messages.push(streamEntry.userMessage);
 			chatStore.messages.push(streamEntry.assistantMessage);
 		}
@@ -455,7 +456,7 @@ export function useChatStream() {
 				const message = extractStreamErrorMessage(bodyText) ?? useMainStore().getTranslation('chat.errors.request_failed');
 				console.error('Stream HTTP error:', response.status, message);
 				markFailed(streamEntry.assistantMessage, `http_${response.status}`, message);
-				return endUnfinished(streamEntry, content, parts);
+				return await endUnfinished(streamEntry, content, parts);
 			}
 
 			const reader = response.body?.getReader();
@@ -485,11 +486,8 @@ export function useChatStream() {
 					}
 				}
 			}
-			// A stream that ends without `done` or `error`, such as a stopped turn that had written nothing, leaves its placeholder behind.
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
-			const refused = endUnfinished(streamEntry, content, parts);
-			if (!refused && !streamEntry.assistantMessage.stream_error && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
-			return refused;
+			return await endUnfinished(streamEntry, content, parts);
 		} catch (e) {
 			console.error('Failed to stream:', e);
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
@@ -498,5 +496,17 @@ export function useChatStream() {
 		}
 	}
 
-	return {sendAndStream};
+	/** Answers the prompt of an answer again: a saved answer gets another version, a failed one is replaced. */
+	async function retryTurn(messageId: string) {
+		const chatId = chatStore.activeChat?.id;
+		if (!chatId || chatStore.isStreaming) return;
+		const params = buildRetryParams(chatStore.messages, messageId);
+		if (!params) return;
+
+		chatStore.messages = chatStore.messages.slice(0, params.sliceIndex);
+		await sendAndStream(chatId, params.userMessage.content, params.userMessage.content_parts ?? undefined, params.skipUserMessage, params.regenerateFromMessageId);
+		if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
+	}
+
+	return {sendAndStream, retryTurn};
 }

@@ -371,7 +371,6 @@ async function streamCompletion(req, res, body, model) {
 		res.write('data: [DONE]\n\n');
 		return res.end();
 	}
-	// The marker FAIL_SECOND_STEP writes some text and calls a tool; the request with the tool's result fails.
 	if (body.messages?.at(-1)?.role === 'user' && lastUserText(body).includes('FAIL_SECOND_STEP')) {
 		send(chunk({content: 'Partial answer before the failure.'}));
 		send(chunk({tool_calls: [{index: 0, id: 'call_fail', type: 'function', function: {name: 'fail_next', arguments: '{}'}}]}));

@@ -57,7 +57,7 @@
 					class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
 					data-testid="message-action-regenerate"
 					:aria-label="store.getTranslation('chat.message_actions.regenerate')"
-					@click="regenerate"
+					@click="retryTurn(message.id)"
 				>
 					<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 				</ShadButton>
@@ -232,7 +232,7 @@ import type {ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useMainStore} from '~/stores';
 import {messageMarkdown} from '~/utils/interactiveUi';
-import {buildRetryParams, isPersistedMessageId} from '~/utils/chatStream';
+import {isPersistedMessageId} from '~/utils/chatStream';
 
 const store = useMainStore();
 
@@ -249,7 +249,7 @@ defineEmits<{
 }>();
 
 const chatStore = useChatStore();
-const {sendAndStream} = useChatStream();
+const {retryTurn} = useChatStream();
 const copied = ref(false);
 const compareOpen = ref(false);
 const isPersisted = computed(() => isPersistedMessageId(props.message.id));
@@ -262,20 +262,6 @@ async function copyContent() {
 	setTimeout(() => {
 		copied.value = false;
 	}, 2000);
-}
-
-async function regenerate() {
-	if (!chatStore.activeChat || chatStore.isStreaming) return;
-
-	const params = buildRetryParams(chatStore.messages, props.message.id);
-	if (!params) return;
-
-	const chatId = chatStore.activeChat.id;
-	chatStore.messages = chatStore.messages.slice(0, params.sliceIndex);
-	await sendAndStream(chatId, params.userMessage.content, params.userMessage.content_parts ?? undefined, params.skipUserMessage, params.regenerateFromMessageId);
-	if (chatStore.activeChat?.id === chatId) {
-		await chatStore.fetchChat(chatId, {silent: true});
-	}
 }
 
 async function handleBranch() {

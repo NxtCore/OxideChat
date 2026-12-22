@@ -1,6 +1,8 @@
 import type {Page, Route} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {LLM} from './support/constants';
+import {uniqueName} from './support/gateway';
+import {createSyncedProvider} from './support/providers';
 
 const STREAM = /\/api\/v1\/chats\/[^/]+\/stream$/;
 const HTML_502 = {status: 502, contentType: 'text/html', body: '<html><head><title>502 Bad Gateway</title></head></html>'};
@@ -46,7 +48,7 @@ test.describe('failed chat turns', () => {
 		const url = page.url();
 		await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
 		await expect(page).toHaveURL(/\/$/);
-		await page.locator('.group\\/chat-item button').first().click();
+		await page.getByTestId('sidebar-chat').first().click();
 		await expect(page).toHaveURL(url);
 		await expect(errorCard(page)).toBeVisible();
 		await page.getByTestId('stream-error-dismiss').click();
@@ -170,5 +172,150 @@ test.describe('failed chat turns', () => {
 		await expectAnswered(page, 2);
 		await expect(messages(page, 'user')).toHaveCount(2);
 		await expect(messages(page, 'assistant').last()).toContainText('Mock reply: Second turn');
+	});
+
+	test('a dismissed background failure gives an unsaved prompt back to the composer', async ({page, t}) => {
+		await send(page, 'First turn');
+		await expectAnswered(page);
+		let held!: (route: Route) => void;
+		const request = new Promise<Route>(resolve => (held = resolve));
+		await page.route(STREAM, route => held(route));
+		await send(page, 'Unsaved prompt');
+		const route = await request;
+		await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+		await expect(page).toHaveURL(/\/$/);
+		await route.fulfill(HTML_502);
+		await page.getByTestId('chat-unread-indicator').click();
+		await expect(errorCard(page)).toBeVisible();
+
+		await page.locator('textarea').first().fill('Typed later');
+		await page.getByTestId('stream-error-dismiss').click();
+		await expect(page.locator('textarea').first()).toHaveValue('Unsaved prompt\n\nTyped later');
+		await expect(messages(page, 'user')).toHaveCount(1);
+	});
+
+	test('a reply that arrives in the background is marked as new', async ({page, t}) => {
+		let held!: (route: Route) => void;
+		const request = new Promise<Route>(resolve => (held = resolve));
+		await page.route(STREAM, route => held(route));
+		await send(page, 'Background reply');
+		const route = await request;
+		await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+		await expect(page).toHaveURL(/\/$/);
+		await route.continue();
+		const dot = page.getByTestId('chat-unread-indicator');
+		await expect(dot).toHaveAttribute('aria-label', t('chat.list.unread_reply'), {timeout: 30_000});
+		await dot.click();
+		await expect(messages(page, 'assistant')).toContainText('Mock reply: Background reply');
+		await expect(dot).toHaveCount(0);
+	});
+
+	test.describe('with a model that always fails', () => {
+		const failing = uniqueName('Always fails');
+		let providerId: string;
+
+		test.beforeEach(async ({page, api}) => {
+			({providerId} = await createSyncedProvider(api, uniqueName('failing')));
+			const models: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${providerId}/models`);
+			await api.patch(`/api/v1/admin/models/${models.find(model => model.model_id.endsWith('mock-error'))!.id}`, {display_name: failing});
+			await page.reload();
+		});
+		test.afterEach(async ({api}) => {
+			await api.delete(`/api/v1/admin/providers/${providerId}`);
+		});
+
+		test('a regeneration that fails keeps the answer and the messages after it', async ({page, t, seed}) => {
+			await pickModel(page, t, seed.model.displayName);
+			await send(page, 'Question one');
+			await expectAnswered(page);
+			await send(page, 'Question two');
+			await expectAnswered(page, 2);
+
+			await pickModel(page, t, failing);
+			const first = messages(page, 'assistant').first();
+			await first.hover();
+			await first.getByTestId('message-action-regenerate').click();
+			await expect(errorCard(page)).toBeVisible();
+			await page.getByTestId('stream-error-dismiss').click();
+			for (const reload of [false, true]) {
+				if (reload) await page.reload();
+				await expectAnswered(page, 2);
+				await expect(messages(page, 'assistant').first()).toContainText('Mock reply: Question one');
+				await expect(messages(page, 'assistant').last()).toContainText('Mock reply: Question two');
+			}
+		});
+
+		test('only the last failed answer can be retried, also with another model', async ({page, t, seed}) => {
+			await pickModel(page, t, failing);
+			await send(page, 'Question A');
+			await expect(page.getByTestId('stream-error-retry')).toBeEnabled();
+			await send(page, 'Question B');
+			await expect(errorCard(page)).toHaveCount(2);
+			await expect(page.getByTestId('stream-error-retry')).toHaveCount(1);
+			await expect(messages(page, 'assistant').first().getByTestId('stream-error-retry')).toHaveCount(0);
+			await expect(messages(page, 'assistant').first().getByTestId('message-action-regenerate')).toHaveCount(0);
+
+			await page.getByTestId('stream-error-retry-model').click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.displayName);
+			await page.getByTestId('picker-model').filter({hasText: seed.model.publicId}).first().getByRole('button').first().click();
+			await expect(messages(page, 'assistant').last()).toContainText('Mock reply: Question B', {timeout: 30_000});
+			await expect(page.getByTestId('model-selector-label')).toHaveText(seed.model.displayName);
+			await page.reload();
+			await expectAnswered(page);
+			await expect(messages(page, 'user')).toHaveCount(2);
+			await expect(messages(page, 'assistant')).toContainText('Mock reply: Question B');
+		});
+	});
+
+	test('an arena round whose connection drops shows the error and unlocks the chat', async ({page, api, t}) => {
+		const {providerId, model} = await createSyncedProvider(api, uniqueName('arena-drop'));
+		const models: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${providerId}/models`);
+		const slow = models.find(candidate => candidate.model_id.endsWith('mock-slow'))!;
+		const slug = uniqueName('arena-drop').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+		const arena = await api.post('/api/v1/presets', {
+			scope: 'installation',
+			mode: 'arena',
+			slug,
+			name: slug,
+			base_model_id: slow.id,
+			levels: [slow.id, model.id].map((model_id, index) => ({key: `m${index + 1}`, model_id})),
+		});
+		try {
+			await page.goto('/');
+			await page.evaluate(() => {
+				const original = window.fetch;
+				window.fetch = async (input, init) => {
+					const response = await original(input, init);
+					if (!String(input).endsWith('/stream') || !response.body) return response;
+					const reader = response.body.getReader();
+					let text = '';
+					const body = new ReadableStream({
+						async pull(controller) {
+							if (text.includes('"type":"arena_started"')) {
+								await reader.cancel();
+								return controller.error(new TypeError('network error'));
+							}
+							const {value, done} = await reader.read();
+							if (done) return controller.close();
+							text += new TextDecoder().decode(value);
+							controller.enqueue(value);
+						},
+					});
+					return new Response(body, response);
+				};
+			});
+			await page.getByTestId('model-selector').click();
+			await page.getByTestId('picker-arenas-tab').click();
+			await page.locator(`[data-testid="picker-arena"][data-preset-key="presets/${slug}"]`).click();
+			await send(page, 'Arena prompt');
+			await expect(page.getByText(t('chat.errors.network_failed'))).toBeVisible();
+			await expect(page.getByTestId('arena-round')).toHaveCount(0);
+			await expect(messages(page, 'user')).toHaveCount(1);
+			await page.locator('textarea').first().fill('Next');
+			await expect(page.getByTestId('composer-send')).toBeEnabled();
+		} finally {
+			await api.delete(`/api/v1/presets/${arena.id}`);
+			await api.delete(`/api/v1/admin/providers/${providerId}`);
+		}
 	});
 });

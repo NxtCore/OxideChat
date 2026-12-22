@@ -263,7 +263,6 @@ async fn regenerate_fork(db: &PgPool, chat_id: &Uuid, regen_id: &str, messages: 
 
 	let parent_id = original.parent_id;
 	let next_fork_index = Message::next_assistant_fork_index(db, chat_id, parent_id).await.unwrap_or(1);
-	let _ = Message::deactivate_active_assistant_forks(db, chat_id, parent_id).await;
 
 	let filtered_messages: Vec<Message> = if let Some(pid) = parent_id {
 		let parent_idx = messages.iter().position(|m| m.id == pid);
@@ -405,6 +404,7 @@ async fn attach_agents(state: &JobState, user: &User, chat: &Chat, model: &Model
 		model,
 		tool_ids: &tool_ids,
 		capabilities,
+		answers: turn.assistant_parent_id,
 	};
 	turn.agents = offer_agents(offer, &mut turn.ir).await?;
 	if let Some(setup) = turn.agents.as_mut() {

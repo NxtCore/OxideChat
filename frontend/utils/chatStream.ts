@@ -22,20 +22,15 @@ export interface RetryTurnParams {
 }
 
 /**
- * Computes the slice point and stream request flags for retrying or regenerating an assistant turn.
- *
- * - Persisted assistant message: omits nothing, passes `regenerate_from_message_id` and `skip_user_message: true`.
- * - Unsaved failed assistant message whose preceding user message IS persisted: passes the `regenerate_from_message_id`
- *   of the failed attempt, if it was a regeneration, and `skip_user_message: true`, and removes only the failed placeholder.
- * - Unsaved failed assistant message whose preceding user message is NOT persisted: omits `regenerate_from_message_id`,
- *   passes `skip_user_message: false`, and removes both unsaved placeholders so the prompt is resent cleanly.
+ * What to send again for an answer, or null when it cannot be retried. An unsaved answer can only be retried while it is
+ * the last message: the server adds a new answer at the end of the chat.
  */
 export function buildRetryParams(messages: ChatMessage[], targetMessageId: string): RetryTurnParams | null {
 	const currentIndex = messages.findIndex(m => m.id === targetMessageId);
-	if (currentIndex <= 0) return null;
-
 	const targetMessage = messages[currentIndex];
 	if (!targetMessage) return null;
+	const targetPersisted = isPersistedMessageId(targetMessage.id);
+	if (!targetPersisted && currentIndex !== messages.length - 1) return null;
 
 	let userIndex = -1;
 	for (let i = currentIndex - 1; i >= 0; i--) {
@@ -50,7 +45,6 @@ export function buildRetryParams(messages: ChatMessage[], targetMessageId: strin
 	if (!userMessage || (!userMessage.content && !userMessage.content_parts?.length)) return null;
 
 	const userPersisted = isPersistedMessageId(userMessage.id);
-	const targetPersisted = isPersistedMessageId(targetMessage.id);
 
 	return {
 		userMessage,

@@ -27,8 +27,8 @@ interface ChatState {
 	/** The last turn of a chat when it failed, kept until it is retried, dismissed or replaced, so opening the chat shows it. */
 	failedStreams: Record<string, ActiveChatStream>;
 
-	/** Chats whose background stream finished while another chat or New Chat was open. */
-	completedUnreadChatIds: Record<string, boolean>;
+	/** How the background stream of a chat ended while another chat or New Chat was open. */
+	completedUnreadChatIds: Record<string, 'replied' | 'failed'>;
 
 	/** Subagents of the open chat's active fork; for a subagent chat, those of its main chat. */
 	subagents: SubagentSummary[];
@@ -80,9 +80,9 @@ export const useChatStore = defineStore('chat', {
 			return (chatId: string): boolean => Boolean(this.activeStreams[chatId]);
 		},
 
-		/** Whether a specific chat finished streaming in the background and has not been opened since. */
-		hasUnreadCompletion() {
-			return (chatId: string): boolean => Boolean(this.completedUnreadChatIds[chatId]);
+		/** How a specific chat finished streaming in the background, until it is opened. */
+		unreadCompletion() {
+			return (chatId: string): 'replied' | 'failed' | null => this.completedUnreadChatIds[chatId] ?? null;
 		},
 
 		/** Whether the open chat takes no new message: its own turn streams here, or it is a subagent that still works. */
@@ -145,25 +145,22 @@ export const useChatStore = defineStore('chat', {
 			return this.activeStreams[entry.chatId]!;
 		},
 
-		clearStream(chatId: string, expected?: ActiveChatStream) {
-			if (expected && this.activeStreams[chatId] !== expected) return;
-			delete this.activeStreams[chatId];
+		clearStream(entry: ActiveChatStream) {
+			if (this.activeStreams[entry.chatId] === entry) delete this.activeStreams[entry.chatId];
 		},
 
 		/** Keeps a failed turn for its chat; an arena round is loaded from the server instead. */
 		keepFailedStream(entry: ActiveChatStream) {
 			if (!entry.arenaRound) this.failedStreams[entry.chatId] = entry;
-			this.markChatCompletedUnread(entry.chatId);
+			this.markChatCompletedUnread(entry.chatId, 'failed');
 		},
 
 		forgetFailedStream(chatId: string) {
 			delete this.failedStreams[chatId];
 		},
 
-		markChatCompletedUnread(chatId: string) {
-			if (this.activeChat?.id !== chatId) {
-				this.completedUnreadChatIds[chatId] = true;
-			}
+		markChatCompletedUnread(chatId: string, outcome: 'replied' | 'failed') {
+			if (this.activeChat?.id !== chatId) this.completedUnreadChatIds[chatId] = outcome;
 		},
 
 		clearChatUnread(chatId: string) {
@@ -236,7 +233,6 @@ export const useChatStore = defineStore('chat', {
 			const {$customFetch} = useNuxtApp();
 			const streamBefore = this.activeStreams[id];
 			let data = await $customFetch(`/api/v1/chats/${id}`);
-			// A turn that ended meanwhile may be missing from this response.
 			if (streamBefore && this.activeStreams[id] !== streamBefore) data = await $customFetch(`/api/v1/chats/${id}`);
 			const chatWithMessages = data as ChatWithMessages;
 

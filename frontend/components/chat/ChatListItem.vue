@@ -1,8 +1,6 @@
 <template>
 	<div
 		:data-active="active"
-		:data-streaming="isStreaming || undefined"
-		:data-unread="hasUnread || undefined"
 		class="group/chat-item relative flex w-full items-center gap-1 rounded-lg pr-1 transition-colors"
 		:class="active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'"
 		@contextmenu.prevent="menuOpen = true"
@@ -10,6 +8,7 @@
 		<ShadButton
 			variant="ghost"
 			class="flex min-w-0 flex-1 items-center justify-start gap-3 rounded-lg px-3 py-2 text-sm hover:bg-transparent"
+			data-testid="sidebar-chat"
 			@click="emit('select', chat)"
 		>
 			<Loader2 v-if="isStreaming" class="h-4 w-4 shrink-0 animate-spin text-primary" data-testid="chat-streaming-indicator" aria-hidden="true" />
@@ -21,13 +20,12 @@
 			</span>
 
 			<span
-				v-if="hasUnread"
+				v-if="unread"
 				class="h-2 w-2 shrink-0 rounded-full"
-				:class="hasFailed ? 'bg-destructive' : 'bg-primary'"
+				:class="unread === 'failed' ? 'bg-destructive' : 'bg-primary'"
 				role="img"
-				:data-failed="hasFailed || undefined"
 				data-testid="chat-unread-indicator"
-				:aria-label="store.getTranslation(hasFailed ? 'chat.list.failed_reply' : 'chat.list.unread_reply')"
+				:aria-label="store.getTranslation(unread === 'failed' ? 'chat.list.failed_reply' : 'chat.list.unread_reply')"
 			/>
 		</ShadButton>
 
@@ -83,6 +81,5 @@ const emit = defineEmits<{
 const menuOpen = ref(false);
 const chatTitle = computed(() => props.chat.title || store.getTranslation('chat.list.new_chat'));
 const isStreaming = computed(() => chatStore.isChatStreaming(props.chat.id));
-const hasFailed = computed(() => Boolean(chatStore.failedStreams[props.chat.id]));
-const hasUnread = computed(() => !props.active && !isStreaming.value && chatStore.hasUnreadCompletion(props.chat.id));
+const unread = computed(() => (props.active || isStreaming.value ? null : chatStore.unreadCompletion(props.chat.id)));
 </script>

@@ -369,45 +369,19 @@
 						<X class="h-3.5 w-3.5" />
 					</ShadButton>
 				</div>
-				<div v-if="message.stream_error.retryable !== false && !chatStore.activeChat?.subagent" class="flex flex-wrap items-center gap-2 pl-6">
+				<div v-if="canRetry" class="flex flex-wrap items-center gap-2 pl-6">
 					<ShadButton
 						variant="outline"
 						size="sm"
 						class="h-7 gap-1.5 bg-background/80 text-xs"
 						data-testid="stream-error-retry"
 						:disabled="chatStore.isStreaming"
-						@click="retryFailedTurn()"
+						@click="retryTurn(message.id)"
 					>
 						<RotateCcw class="h-3.5 w-3.5" />
 						{{ store.getTranslation('chat.stream_error.retry') }}
 					</ShadButton>
-					<ShadDropdownMenu v-if="retryModels.length > 0">
-						<ShadDropdownMenuTrigger as-child>
-							<ShadButton
-								variant="outline"
-								size="sm"
-								class="h-7 gap-1.5 bg-background/80 text-xs"
-								data-testid="stream-error-retry-model"
-								:disabled="chatStore.isStreaming"
-							>
-								<Sparkles class="h-3.5 w-3.5" />
-								{{ store.getTranslation('chat.stream_error.retry_with_model') }}
-								<ChevronDown class="h-3 w-3 opacity-70" />
-							</ShadButton>
-						</ShadDropdownMenuTrigger>
-						<ShadDropdownMenuContent align="start" class="max-h-64 w-64 overflow-y-auto">
-							<ShadDropdownMenuItem
-								v-for="candidateModel in retryModels"
-								:key="candidateModel.id"
-								class="flex items-center justify-between gap-2 text-xs"
-								:data-testid="`stream-error-model-${candidateModel.id}`"
-								@click="retryFailedTurn(candidateModel)"
-							>
-								<span class="truncate">{{ candidateModel.display_name || candidateModel.model_id }}</span>
-								<Check v-if="candidateModel.id === modelStore.selectedModel?.id" class="h-3.5 w-3.5 shrink-0 text-primary" />
-							</ShadDropdownMenuItem>
-						</ShadDropdownMenuContent>
-					</ShadDropdownMenu>
+					<RetryModelPicker :disabled="chatStore.isStreaming" @select="retryWithModel" />
 				</div>
 			</div>
 
@@ -422,7 +396,7 @@
 				<MessageActions
 					:message="message"
 					:model-name="modelDisplayName || undefined"
-					:can-regenerate="!chatStore.activeChat?.subagent"
+					:can-regenerate="canRetry"
 					:current-index="message.fork_index"
 					:sibling-count="message.sibling_count"
 					:class="message.stream_error ? 'opacity-100' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'"
@@ -465,11 +439,12 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, ChevronDown, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, CornerDownLeft, ArrowUpRight, AlertCircle, RotateCcw, Sparkles, X} from 'lucide-vue-next';
+import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, CornerDownLeft, ArrowUpRight, AlertCircle, RotateCcw, X} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
 import {subagentStatusClass} from '~/utils/subagents';
-import {buildRetryParams, isPersistedMessageId} from '~/utils/chatStream';
+import {isPersistedMessageId} from '~/utils/chatStream';
 import MessageActions from './MessageActions.vue';
+import RetryModelPicker from './RetryModelPicker.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';
 import ToolExecutionDisplay from './ToolExecutionDisplay.vue';
@@ -507,7 +482,7 @@ const props = defineProps<{
 const chatStore = useChatStore();
 const modelStore = useModelStore();
 const presetStore = usePresetStore();
-const {sendAndStream} = useChatStream();
+const {sendAndStream, retryTurn} = useChatStream();
 const iconStore = useIconsStore();
 const {renderStreamingBlocks, renderComplete, highlightRevision} = useMarkdown();
 const stream = useStreamAnimation(() => store.preferences?.streaming_animation);
@@ -604,7 +579,7 @@ function subagentId(value: unknown): string | null {
 }
 const isStreaming = computed(() => props.message.id.startsWith('streaming-') && !props.message.stream_error && !props.message.guard_blocked);
 const isPersisted = computed(() => isPersistedMessageId(props.message.id));
-const retryModels = computed(() => modelStore.models);
+const canRetry = computed(() => !chatStore.activeChat?.subagent && (isPersisted.value || chatStore.messages.at(-1)?.id === props.message.id));
 
 const attachedImages = computed(() => {
 	if (!props.message.content_parts || !Array.isArray(props.message.content_parts)) {
@@ -953,20 +928,9 @@ function cancelEdit() {
 	editContent.value = '';
 }
 
-async function retryFailedTurn(targetModel?: ModelList) {
-	if (!chatStore.activeChat || chatStore.isStreaming) return;
-	if (targetModel) {
-		modelStore.setSelectedModel(targetModel);
-	}
-	const params = buildRetryParams(chatStore.messages, props.message.id);
-	if (!params) return;
-
-	const chatId = chatStore.activeChat.id;
-	chatStore.messages = chatStore.messages.slice(0, params.sliceIndex);
-	await sendAndStream(chatId, params.userMessage.content, params.userMessage.content_parts ?? undefined, params.skipUserMessage, params.regenerateFromMessageId);
-	if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId) {
-		await chatStore.fetchChat(chatId, {silent: true});
-	}
+function retryWithModel(model: ModelList) {
+	modelStore.setSelectedModel(model);
+	return retryTurn(props.message.id);
 }
 
 async function dismissStreamError() {
@@ -978,13 +942,16 @@ async function dismissStreamError() {
 		props.message.tool_calls?.length ||
 		props.message.content_parts?.length
 	);
-	if (!hasPartialOutput && !isPersisted.value) {
-		const replacesAnswer = Boolean(props.message.regenerate_from_message_id);
-		chatStore.messages = chatStore.messages.filter(m => m.id !== props.message.id);
-		if (chatId && replacesAnswer) await chatStore.fetchChat(chatId, {silent: true});
-	} else {
+	if (hasPartialOutput || isPersisted.value) {
 		props.message.stream_error = null;
+		return;
 	}
+	const prompt = chatStore.messages[chatStore.messages.findIndex(m => m.id === props.message.id) - 1];
+	const unsavedPrompt = prompt?.role === 'user' && !isPersistedMessageId(prompt.id) ? prompt : null;
+	const replacesAnswer = Boolean(props.message.regenerate_from_message_id);
+	chatStore.messages = chatStore.messages.filter(m => m.id !== props.message.id && m.id !== unsavedPrompt?.id);
+	if (unsavedPrompt) chatStore.stageDraft(unsavedPrompt.content, unsavedPrompt.content_parts ?? undefined);
+	if (chatId && replacesAnswer) await chatStore.fetchChat(chatId, {silent: true});
 }
 
 async function saveEdit() {

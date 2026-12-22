@@ -152,7 +152,6 @@ export interface ChatMessage {
 export interface ChatStreamError {
 	code?: string | null;
 	message: string;
-	retryable?: boolean;
 }
 
 export interface ActiveChatStream {

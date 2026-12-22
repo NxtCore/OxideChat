@@ -71,7 +71,7 @@ describe('buildRetryParams', () => {
 				client_id: 'streaming-123',
 				role: 'assistant',
 				content: 'Partial answer',
-				stream_error: {code: 'upstream_error', message: 'Rate limited', retryable: true},
+				stream_error: {code: 'upstream_error', message: 'Rate limited'},
 			}),
 		];
 		const params = buildRetryParams(messages, 'failed-123');
@@ -89,7 +89,7 @@ describe('buildRetryParams', () => {
 				client_id: 'streaming-123',
 				role: 'assistant',
 				content: '',
-				stream_error: {code: 'network_error', message: 'Failed to fetch', retryable: true},
+				stream_error: {code: 'network_error', message: 'Failed to fetch'},
 			}),
 		];
 		const params = buildRetryParams(messages, 'failed-123');
@@ -108,6 +108,13 @@ describe('buildRetryParams', () => {
 		const params = buildRetryParams(messages, 'failed-123');
 		expect(params?.skipUserMessage).toBe(true);
 		expect(params?.regenerateFromMessageId).toBe(persistedAssistantId);
+	});
+
+	test('an unsaved answer cannot be retried once the chat went on, a saved one can', () => {
+		const later = makeMessage({id: '33333333-3333-3333-3333-333333333333', role: 'user', content: 'Next'});
+		const user = makeMessage({id: persistedUserId, role: 'user', content: 'Hello'});
+		expect(buildRetryParams([user, makeMessage({id: 'failed-123', role: 'assistant'}), later], 'failed-123')).toBeNull();
+		expect(buildRetryParams([user, makeMessage({id: persistedAssistantId, role: 'assistant', content: 'Hi'}), later], persistedAssistantId)?.regenerateFromMessageId).toBe(persistedAssistantId);
 	});
 
 	test('returns null when no preceding user message exists', () => {
@@ -165,7 +172,7 @@ describe('mergeActiveStreamMessages', () => {
 
 	test('a saved partial answer keeps its error and is never added to another fork', () => {
 		const answerId = '22222222-2222-2222-2222-222222222222';
-		const error = {code: 'chat_error', message: 'Failed', retryable: true};
+		const error = {code: 'chat_error', message: 'Failed'};
 		const stream: ActiveChatStream = {
 			chatId: 'chat-a',
 			userMessage: null,
