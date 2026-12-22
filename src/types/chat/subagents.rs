@@ -103,11 +103,11 @@ impl Chat {
 		Ok(())
 	}
 
-	/// The subagents of a main chat whose reply is on the active fork, or not saved yet, oldest first, with their stored status.
+	/// The subagents of a main chat whose reply is on the active fork, or not saved yet, oldest first, with their stored status; with `until`, only those of replies up to that message.
 	///
 	/// # Errors
 	/// Returns an error when the chats cannot be loaded.
-	pub async fn subagents(pool: &PgPool, parent_chat_id: &Uuid, live: &std::collections::HashSet<Uuid>) -> Result<Vec<SubagentSummary>, sqlx::Error> {
+	pub async fn subagents(pool: &PgPool, parent_chat_id: &Uuid, until: Option<&Uuid>, live: &std::collections::HashSet<Uuid>) -> Result<Vec<SubagentSummary>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, SubagentRow>(
 			r#"
 			SELECT c.id, c.title, c.subagent_agent, c.subagent_status, c.created_at,
@@ -115,11 +115,16 @@ impl Chat {
 				CASE WHEN c.subagent_status <> 'running' THEN (SELECT MAX(m.created_at) FROM messages m WHERE m.chat_id = c.id) END AS finished_at
 			FROM chats c
 			WHERE c.parent_chat_id = $1
-			  AND (c.parent_message_id IS NULL OR EXISTS (SELECT 1 FROM messages m WHERE m.id = c.parent_message_id AND m.is_active_fork))
+			  AND (c.parent_message_id IS NULL OR EXISTS (
+				SELECT 1 FROM messages m
+				WHERE m.id = c.parent_message_id AND m.is_active_fork
+				  AND ($2::uuid IS NULL OR m.created_at <= (SELECT created_at FROM messages WHERE id = $2))
+			  ))
 			ORDER BY c.created_at
 			"#,
 		)
 		.bind(parent_chat_id)
+		.bind(until)
 		.fetch_all(pool)
 		.await?;
 		Ok(rows
@@ -154,21 +159,26 @@ impl Chat {
 		tx.commit().await
 	}
 
-	/// The notes of `parent_chat_id`'s subagents on its active fork as (agent ID, agent, note).
+	/// The notes of `parent_chat_id`'s subagents on its active fork as (agent ID, agent, note); with `until`, only those of replies up to that message.
 	///
 	/// # Errors
 	/// Returns an error when the chats cannot be loaded.
-	pub async fn subagent_notes(pool: &PgPool, parent_chat_id: &Uuid) -> Result<Vec<(Uuid, Option<String>, String)>, sqlx::Error> {
+	pub async fn subagent_notes(pool: &PgPool, parent_chat_id: &Uuid, until: Option<&Uuid>) -> Result<Vec<(Uuid, Option<String>, String)>, sqlx::Error> {
 		sqlx::query_as(
 			r#"
 			SELECT c.id, c.subagent_agent, c.subagent_note
 			FROM chats c
 			WHERE c.parent_chat_id = $1 AND c.subagent_note IS NOT NULL
-			  AND (c.parent_message_id IS NULL OR EXISTS (SELECT 1 FROM messages m WHERE m.id = c.parent_message_id AND m.is_active_fork))
+			  AND (c.parent_message_id IS NULL OR EXISTS (
+				SELECT 1 FROM messages m
+				WHERE m.id = c.parent_message_id AND m.is_active_fork
+				  AND ($2::uuid IS NULL OR m.created_at <= (SELECT created_at FROM messages WHERE id = $2))
+			  ))
 			ORDER BY c.created_at
 			"#,
 		)
 			.bind(parent_chat_id)
+			.bind(until)
 			.fetch_all(pool)
 			.await
 	}

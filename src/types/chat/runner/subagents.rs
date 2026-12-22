@@ -129,6 +129,8 @@ pub(crate) struct AgentOffer<'a> {
 	pub model: &'a Model,
 	pub tool_ids: &'a [String],
 	pub capabilities: &'a [String],
+	/// The message the turn answers; subagents of later replies, which a regeneration replaces, are not mentioned.
+	pub answers: Option<Uuid>,
 }
 
 /// Offers the agent tools while their tool row is among the turn's tools, the model calls tools and the chat is not a
@@ -156,8 +158,8 @@ pub(crate) async fn offer_agents(offer: AgentOffer<'_>, ir: &mut ChatRequestIR) 
 	if matches!(ir.tool_choice, ToolChoice::None) {
 		ir.tool_choice = ToolChoice::Auto;
 	}
-	note_interrupted(offer.state, &offer.chat.id, ir).await.map_err(internal)?;
-	let stored = Chat::subagent_notes(db, &offer.chat.id).await.map_err(internal)?;
+	note_interrupted(offer.state, &offer.chat.id, offer.answers.as_ref(), ir).await.map_err(internal)?;
+	let stored = Chat::subagent_notes(db, &offer.chat.id, offer.answers.as_ref()).await.map_err(internal)?;
 	let notes = stored
 		.iter()
 		.map(|(agent_id, agent, note)| AgentResult {
@@ -274,10 +276,10 @@ fn agent_tools(presets: &[Preset], settings: SubagentSettings, fixed: bool) -> V
 }
 
 /// Tells the model about its subagents that were still running when an earlier turn was cut off.
-async fn note_interrupted(state: &JobState, chat_id: &Uuid, ir: &mut ChatRequestIR) -> Result<(), sqlx::Error> {
+async fn note_interrupted(state: &JobState, chat_id: &Uuid, until: Option<&Uuid>, ir: &mut ChatRequestIR) -> Result<(), sqlx::Error> {
 	let ids = Chat::subagent_ids(&state.db, chat_id).await?;
 	let live = state.running_turns.running_among(&ids);
-	let interrupted: Vec<String> = Chat::subagents(&state.db, chat_id, &live)
+	let interrupted: Vec<String> = Chat::subagents(&state.db, chat_id, until, &live)
 		.await?
 		.into_iter()
 		.filter(|agent| agent.status == SubagentStatus::Interrupted)
