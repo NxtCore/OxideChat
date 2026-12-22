@@ -149,6 +149,7 @@ import ToolSelector from './ToolSelector.vue';
 import ChatSettingsMenu from './ChatSettingsMenu.vue';
 import McpManagerDialog from '../mcp/McpManagerDialog.vue';
 import ComposerCats from './ComposerCats.vue';
+import {isPersistedMessageId} from '~/utils/chatStream';
 
 const emit = defineEmits<{send: (content: string, parts?: any[]) => void}>();
 
@@ -183,21 +184,22 @@ const isDragging = ref(false);
 let dragDepth = 0;
 
 function hydrateDraft(chatId: string | null | undefined) {
+	isHydratingDraft = true;
+	message.value = loadChatDraft(chatId);
+	isHydratingDraft = false;
 	if (chatStore.pendingBranchContent || chatStore.pendingBranchParts) {
 		restorePending();
 		return;
 	}
-	isHydratingDraft = true;
-	message.value = loadChatDraft(chatId);
-	isHydratingDraft = false;
 	nextTick(() => autoResize());
 }
 
 function restorePending() {
 	if (!chatStore.pendingBranchContent && !chatStore.pendingBranchParts) return;
-	if (chatStore.pendingBranchContent) {
+	const pending = chatStore.pendingBranchContent;
+	if (pending && pending !== message.value.trim()) {
 		isHydratingDraft = true;
-		message.value = chatStore.pendingBranchContent;
+		message.value = message.value.trim() ? `${pending}\n\n${message.value}` : pending;
 		isHydratingDraft = false;
 		nextTick(() => autoResize());
 	}
@@ -263,7 +265,7 @@ const placeholder = computed(() => {
 });
 
 const arenaSelected = computed(() => isArena(modelStore.selectedModel?.preset));
-const arenaPending = computed(() => !!chatStore.arenaRound && !chatStore.arenaRound.decided && !chatStore.isStreaming);
+const arenaPending = computed(() => !chatStore.isStreaming && !!chatStore.arenaRound && !chatStore.arenaRound.decided && chatStore.arenaRound.candidates.some(candidate => isPersistedMessageId(candidate.message.id)));
 
 const localNotices = computed<ComposerNotice[]>(() => {
 	const notices: ComposerNotice[] = [];

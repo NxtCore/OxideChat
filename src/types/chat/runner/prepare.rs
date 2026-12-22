@@ -263,7 +263,6 @@ async fn regenerate_fork(db: &PgPool, chat_id: &Uuid, regen_id: &str, messages: 
 
 	let parent_id = original.parent_id;
 	let next_fork_index = Message::next_assistant_fork_index(db, chat_id, parent_id).await.unwrap_or(1);
-	let _ = Message::deactivate_active_assistant_forks(db, chat_id, parent_id).await;
 
 	let filtered_messages: Vec<Message> = if let Some(pid) = parent_id {
 		let parent_idx = messages.iter().position(|m| m.id == pid);
@@ -278,10 +277,13 @@ async fn regenerate_fork(db: &PgPool, chat_id: &Uuid, regen_id: &str, messages: 
 	Ok((parent_id, next_fork_index, filtered_messages))
 }
 
-async fn select_fork(db: &PgPool, chat_id: &Uuid, req: &StreamRequest, user_message: Option<&Message>) -> Result<(Option<Uuid>, i32, Vec<Message>), TurnError> {
+/// The message the reply answers, the reply's fork index and the history it sees. A retry whose prompt was answered after
+/// all, because the server finished after the client lost the connection, replaces that answer.
+pub(crate) async fn select_fork(db: &PgPool, chat_id: &Uuid, req: &StreamRequest, user_message: Option<&Message>) -> Result<(Option<Uuid>, i32, Vec<Message>), TurnError> {
 	let messages = Message::list_active_by_chat(db, chat_id).await.map_err(internal("Failed to fetch messages"))?;
 
-	if let Some(ref regen_id) = req.regenerate_from_message_id {
+	let answered = messages.last().filter(|message| req.skip_user_message && message.role == "assistant").map(|message| message.id.to_string());
+	if let Some(regen_id) = req.regenerate_from_message_id.as_ref().or(answered.as_ref()) {
 		regenerate_fork(db, chat_id, regen_id, messages).await
 	} else {
 		let parent = user_message.map(|m| m.id).or_else(|| messages.last().map(|m| m.id));
@@ -405,6 +407,7 @@ async fn attach_agents(state: &JobState, user: &User, chat: &Chat, model: &Model
 		model,
 		tool_ids: &tool_ids,
 		capabilities,
+		answers: turn.assistant_parent_id,
 	};
 	turn.agents = offer_agents(offer, &mut turn.ir).await?;
 	if let Some(setup) = turn.agents.as_mut() {

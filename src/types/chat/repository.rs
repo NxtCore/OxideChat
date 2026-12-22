@@ -399,6 +399,10 @@ impl Message {
 	}
 
 	pub async fn create_streaming_assistant(pool: &PgPool, params: StreamingAssistantMessageCreate<'_>) -> Result<Self, sqlx::Error> {
+		let mut tx = pool.begin().await?;
+		if params.is_active_fork {
+			Self::deactivate_active_assistant_forks(&mut tx, params.chat_id, params.parent_id).await?;
+		}
 		let message = sqlx::query_as::<_, Message>(
 			r#"
 			INSERT INTO messages (
@@ -422,9 +426,9 @@ impl Message {
 		.bind(params.fork_index)
 		.bind(params.is_active_fork)
 		.bind(params.arena_round_id)
-		.fetch_one(pool)
+		.fetch_one(&mut *tx)
 		.await?;
-
+		tx.commit().await?;
 		Chat::touch(pool, params.chat_id).await?;
 		Ok(message)
 	}
@@ -682,7 +686,7 @@ impl Chat {
 		let parent_chat_id = parent.as_ref().map_or(*id, |parent| parent.id);
 		let ids = Self::subagent_ids(pool, &parent_chat_id).await?;
 		let live = running.running_among(&ids);
-		let subagents = Self::subagents(pool, &parent_chat_id, &live).await?;
+		let subagents = Self::subagents(pool, &parent_chat_id, None, &live).await?;
 		let messages = ChatMessageResponse::list_for(pool, id, messages).await?;
 		let pending_arena_round = match ArenaRound::pending_for_chat(pool, id).await? {
 			Some(round) => Some(round.to_response(pool).await?),

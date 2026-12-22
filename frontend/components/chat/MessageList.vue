@@ -50,11 +50,12 @@ const showScrollButton = ref(false);
 const isAutoScrolling = ref(true);
 
 watch(
-	() => chatStore.isStreaming,
-	(streaming, wasStreaming) => {
+	[() => chatStore.isStreaming, () => chatStore.activeChat?.id],
+	([streaming, chatId], [wasStreaming, previousChatId]) => {
+		if (chatId !== previousChatId) return;
 		if (streaming && !wasStreaming) {
 			announcePolite('Assistant is generating a response');
-		} else if (!streaming && wasStreaming) {
+		} else if (!streaming && wasStreaming && !props.messages.at(-1)?.stream_error) {
 			announcePolite('Assistant response complete');
 		}
 	}
