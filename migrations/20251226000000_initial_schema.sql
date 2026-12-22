@@ -6063,7 +6063,21 @@ ON CONFLICT (language, key_path) DO NOTHING;
 
 INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'chat.errors.request_failed', 'The request to the model failed. Try again or pick another model.'),
-    ('de', 'chat.errors.request_failed', 'Die Anfrage an das Modell ist fehlgeschlagen. Versuche es erneut oder wähle ein anderes Modell.')
+    ('de', 'chat.errors.request_failed', 'Die Anfrage an das Modell ist fehlgeschlagen. Versuche es erneut oder wähle ein anderes Modell.'),
+    ('en', 'chat.errors.network_failed', 'The connection was lost. Check your network and try again.'),
+    ('de', 'chat.errors.network_failed', 'Die Verbindung wurde unterbrochen. Prüfe dein Netzwerk und versuche es erneut.'),
+    ('en', 'chat.stream_error.title', 'Response interrupted'),
+    ('de', 'chat.stream_error.title', 'Antwort unterbrochen'),
+    ('en', 'chat.stream_error.dismiss', 'Dismiss error'),
+    ('de', 'chat.stream_error.dismiss', 'Fehler ausblenden'),
+    ('en', 'chat.stream_error.retry', 'Retry'),
+    ('de', 'chat.stream_error.retry', 'Erneut versuchen'),
+    ('en', 'chat.stream_error.retry_with_model', 'Retry with model'),
+    ('de', 'chat.stream_error.retry_with_model', 'Mit anderem Modell versuchen'),
+    ('en', 'chat.list.unread_reply', 'New reply'),
+    ('de', 'chat.list.unread_reply', 'Neue Antwort'),
+    ('en', 'chat.list.failed_reply', 'Reply failed'),
+    ('de', 'chat.list.failed_reply', 'Antwort fehlgeschlagen')
 ON CONFLICT (language, key_path) DO NOTHING;
 
 INSERT INTO i18n_translations (language, key_path, value) VALUES

@@ -147,6 +147,7 @@ import ToolSelector from './ToolSelector.vue';
 import ChatSettingsMenu from './ChatSettingsMenu.vue';
 import McpManagerDialog from '../mcp/McpManagerDialog.vue';
 import ComposerCats from './ComposerCats.vue';
+import {isPersistedMessageId} from '~/utils/chatStream';
 
 const emit = defineEmits<{send: (content: string, parts?: any[]) => void}>();
 
@@ -179,8 +180,9 @@ let dragDepth = 0;
 
 function restorePending() {
 	if (!chatStore.pendingBranchContent && !chatStore.pendingBranchParts) return;
-	if (chatStore.pendingBranchContent && !message.value.trim()) {
-		message.value = chatStore.pendingBranchContent;
+	const pending = chatStore.pendingBranchContent;
+	if (pending && pending !== message.value.trim()) {
+		message.value = message.value.trim() ? `${pending}\n\n${message.value}` : pending;
 		nextTick(() => autoResize());
 	}
 	for (const part of chatStore.pendingBranchParts ?? []) {
@@ -213,7 +215,7 @@ const placeholder = computed(() => {
 });
 
 const arenaSelected = computed(() => isArena(modelStore.selectedModel?.preset));
-const arenaPending = computed(() => !!chatStore.arenaRound && !chatStore.arenaRound.decided && !chatStore.isStreaming);
+const arenaPending = computed(() => !chatStore.isStreaming && !!chatStore.arenaRound && !chatStore.arenaRound.decided && chatStore.arenaRound.candidates.some(candidate => isPersistedMessageId(candidate.message.id)));
 
 const localNotices = computed<ComposerNotice[]>(() => {
 	const notices: ComposerNotice[] = [];

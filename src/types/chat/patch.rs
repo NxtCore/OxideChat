@@ -1,4 +1,4 @@
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::{Chat, ChatSampling, CreateWorkspaceRequest, Message, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
@@ -309,7 +309,11 @@ impl Message {
 		Ok(())
 	}
 
-	pub async fn deactivate_active_assistant_forks(pool: &PgPool, chat_id: &Uuid, parent_id: Option<Uuid>) -> Result<(), sqlx::Error> {
+	/// Deactivates the active replies to `parent_id` and everything below them, for the reply that replaces them.
+	///
+	/// # Errors
+	/// Returns an error when the messages cannot be updated.
+	pub async fn deactivate_active_assistant_forks(conn: &mut PgConnection, chat_id: &Uuid, parent_id: Option<Uuid>) -> Result<(), sqlx::Error> {
 		sqlx::query(
 			r#"
 			WITH RECURSIVE descendants AS (
@@ -326,7 +330,7 @@ impl Message {
 		)
 		.bind(chat_id)
 		.bind(parent_id)
-		.execute(pool)
+		.execute(conn)
 		.await?;
 		Ok(())
 	}

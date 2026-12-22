@@ -129,6 +129,8 @@ pub(crate) struct AgentOffer<'a> {
 	pub model: &'a Model,
 	pub tool_ids: &'a [String],
 	pub capabilities: &'a [String],
+	/// The message the turn answers; subagents of later replies, which a regeneration replaces, are not mentioned.
+	pub answers: Option<Uuid>,
 }
 
 /// Offers the agent tools while their tool row is among the turn's tools, the model calls tools and the chat is not a
@@ -152,8 +154,8 @@ pub(crate) async fn offer_agents(offer: AgentOffer<'_>, ir: &mut ChatRequestIR) 
 	let settings = Config::get().subagents();
 	let (presets, interrupted, stored) = tokio::try_join!(
 		subagent_presets(db, &offer.user.id),
-		interrupted_subagents(offer.state, &offer.chat.id),
-		Chat::subagent_notes(db, &offer.chat.id),
+		interrupted_subagents(offer.state, &offer.chat.id, offer.answers.as_ref()),
+		Chat::subagent_notes(db, &offer.chat.id, offer.answers.as_ref()),
 	)
 	.map_err(internal)?;
 	let fixed = offer.chat.subagent_model_id.is_some();
@@ -277,8 +279,9 @@ fn agent_tools(presets: &[Preset], settings: SubagentSettings, fixed: bool) -> V
 	tools
 }
 
-async fn interrupted_subagents(state: &JobState, chat_id: &Uuid) -> Result<Vec<String>, sqlx::Error> {
-	Ok(Chat::subagents_for(&state.db, chat_id, &state.running_turns)
+/// Returns the subagents that were still running when an earlier turn was cut off.
+async fn interrupted_subagents(state: &JobState, chat_id: &Uuid, until: Option<&Uuid>) -> Result<Vec<String>, sqlx::Error> {
+	Ok(Chat::subagents_for(&state.db, chat_id, until, &state.running_turns)
 		.await?
 		.into_iter()
 		.filter(|agent| agent.status == SubagentStatus::Interrupted)

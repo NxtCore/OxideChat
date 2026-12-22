@@ -8,14 +8,25 @@
 		<ShadButton
 			variant="ghost"
 			class="flex min-w-0 flex-1 items-center justify-start gap-3 rounded-lg px-3 py-2 text-sm hover:bg-transparent"
+			data-testid="sidebar-chat"
 			@click="emit('select', chat)"
 		>
-			<Pin v-if="chat.is_pinned" class="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+			<Loader2 v-if="isStreaming" class="h-4 w-4 shrink-0 animate-spin text-primary" data-testid="chat-streaming-indicator" aria-hidden="true" />
+			<Pin v-else-if="chat.is_pinned" class="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
 			<MessageSquare v-else class="h-4 w-4 shrink-0" aria-hidden="true" />
 
 			<span class="flex-1 truncate text-left">
 				{{ chatTitle }}
 			</span>
+
+			<span
+				v-if="unread"
+				class="h-2 w-2 shrink-0 rounded-full"
+				:class="unread === 'failed' ? 'bg-destructive' : 'bg-primary'"
+				role="img"
+				data-testid="chat-unread-indicator"
+				:aria-label="store.getTranslation(unread === 'failed' ? 'chat.list.failed_reply' : 'chat.list.unread_reply')"
+			/>
 		</ShadButton>
 
 		<ShadTooltip v-if="chat.branched_from_chat_id">
@@ -49,12 +60,14 @@
 </template>
 
 <script setup lang="ts">
-import {MessageSquare, Pin, GitBranch, MoreHorizontal} from 'lucide-vue-next';
+import {MessageSquare, Pin, GitBranch, MoreHorizontal, Loader2} from 'lucide-vue-next';
 import ChatContextMenu from './ChatContextMenu.vue';
 import type {Chat} from '~/types/chat';
 import {useMainStore} from '~/stores';
+import {useChatStore} from '~/stores/chatStore';
 
 const store = useMainStore();
+const chatStore = useChatStore();
 
 const props = defineProps<{
 	chat: Chat;
@@ -67,4 +80,6 @@ const emit = defineEmits<{
 
 const menuOpen = ref(false);
 const chatTitle = computed(() => props.chat.title || store.getTranslation('chat.list.new_chat'));
+const isStreaming = computed(() => chatStore.isChatStreaming(props.chat.id));
+const unread = computed(() => (props.active || isStreaming.value ? null : chatStore.unreadCompletion(props.chat.id)));
 </script>

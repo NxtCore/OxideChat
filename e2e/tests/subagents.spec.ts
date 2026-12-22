@@ -97,9 +97,8 @@ test.describe('subagents', () => {
 	test('a finished subagent opens as its own chat and takes new messages', async ({page, api}) => {
 		await page.goto(`/chats/${chatId}`);
 		await cards(page).filter({hasText: 'Fast task'}).click();
-		await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}/);
+		await expect(page).not.toHaveURL(new RegExp(chatId));
 		const agentId = page.url().match(/chats\/([0-9a-f-]{36})/)![1]!;
-		expect(agentId).not.toBe(chatId);
 		await expect(page.getByTestId('subagent-back')).toBeVisible();
 		await expect(page.getByTestId('sidebar-subagent')).toHaveCount(2);
 		await expect(page.getByText('Mock reply: Fast task')).toBeVisible();

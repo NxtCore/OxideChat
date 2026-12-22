@@ -161,7 +161,7 @@ test.describe('chat navigation', () => {
 			try {
 				await page.goto(`/chats/${chat.id}`);
 				await expect(activeRow(page)).toHaveCount(1);
-				await page.locator('[data-slot="sidebar"] button[aria-haspopup="menu"]').click();
+				await page.getByTestId('user-menu-trigger').click();
 				await page.getByRole('menuitem', {name: t(menuKey)}).click();
 				await page.getByRole('button', {name: t(backKey)}).click();
 				await expect(page).toHaveURL(new RegExp(`/chats/${chat.id}$`));
@@ -178,7 +178,7 @@ test.describe('chat navigation', () => {
 		await api.patch(`/api/v1/chats/${chat.id}`, {title});
 		try {
 			await page.goto('/');
-			await page.getByRole('button', {name: title}).click();
+			await page.getByTestId('sidebar-chat').filter({hasText: title}).click();
 			await expect(page).toHaveURL(new RegExp(`/chats/${chat.id}$`));
 			await expect(activeRow(page)).toHaveCount(1);
 			await page.goBack();
