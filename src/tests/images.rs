@@ -58,7 +58,7 @@ mod tests {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn images_are_read_only_by_their_owner_unless_they_are_icons(pool: PgPool) -> crate::tests::gateway::support::TestResult {
 		use crate::tests::support::insert_user;
-		use crate::types::{get_image_for_user, image_caption, set_image_caption};
+		use crate::types::{get_image_for_user, image_captions, set_image_caption};
 
 		let owner = insert_user(&pool, "image-owner").await?;
 		let stranger = insert_user(&pool, "image-stranger").await?;
@@ -68,8 +68,9 @@ mod tests {
 		set_image_caption(&pool, private.id, "a private prompt").await?;
 		assert!(get_image_for_user(&pool, private.id, owner).await?.is_some());
 		assert!(get_image_for_user(&pool, private.id, stranger).await?.is_none());
-		assert_eq!(image_caption(&pool, private.id, owner).await?.as_deref(), Some("a private prompt"));
-		assert!(image_caption(&pool, private.id, stranger).await?.is_none());
+		let captions = image_captions(&pool, &[private.id], owner).await?;
+		assert_eq!(captions.get(&private.id).map(String::as_str), Some("a private prompt"));
+		assert!(image_captions(&pool, &[private.id], stranger).await?.is_empty());
 
 		let orphaned = store_from_data_uri(&pool, &data_uri, None, Some("upload")).await?;
 		assert!(get_image_for_user(&pool, orphaned.id, stranger).await?.is_none());

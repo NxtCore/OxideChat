@@ -372,13 +372,6 @@ impl KnowledgeBase {
 	/// # Errors
 	///
 	/// Returns a database error when an insert fails.
-	#[cfg(test)]
-	pub async fn copy_chat_sources(pool: &PgPool, from_chat_id: &Uuid, to_chat_id: &Uuid) -> Result<(), sqlx::Error> {
-		let mut tx = pool.begin().await?;
-		Self::copy_chat_sources_in(&mut tx, from_chat_id, to_chat_id).await?;
-		tx.commit().await
-	}
-
 	pub async fn copy_chat_sources_in(tx: &mut Transaction<'_, Postgres>, from_chat_id: &Uuid, to_chat_id: &Uuid) -> Result<(), sqlx::Error> {
 		sqlx::query(
 			"INSERT INTO chat_knowledge_sources (chat_id, knowledge_base_id) SELECT $2, knowledge_base_id FROM chat_knowledge_sources WHERE chat_id = $1 ON CONFLICT DO NOTHING",

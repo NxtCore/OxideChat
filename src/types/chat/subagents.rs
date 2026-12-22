@@ -103,27 +103,6 @@ impl Chat {
 		Ok(())
 	}
 
-	/// The subagents of a main chat whose reply is on the active fork, or not saved yet, oldest first, with their stored status; with `until`, only those of replies up to that message.
-	///
-	/// # Errors
-	/// Returns an error when the chats cannot be loaded.
-	#[cfg(test)]
-	pub async fn subagents(pool: &PgPool, parent_chat_id: &Uuid, until: Option<&Uuid>, live: &std::collections::HashSet<Uuid>) -> Result<Vec<SubagentSummary>, sqlx::Error> {
-		let rows = Self::subagent_rows(pool, parent_chat_id, until).await?;
-		Ok(rows
-			.into_iter()
-			.map(|row| SubagentSummary {
-				status: SubagentStatus::effective(&row.subagent_status, live.contains(&row.id)),
-				id: row.id,
-				title: row.title,
-				agent: row.subagent_agent,
-				model_id: row.model_id,
-				created_at: row.created_at.unwrap_or_else(Utc::now),
-				finished_at: row.finished_at,
-			})
-			.collect())
-	}
-
 	/// The subagents of a main chat with live status resolved directly against `running`; with `until`, only those of replies up to that message.
 	///
 	/// # Errors
@@ -224,15 +203,6 @@ impl Chat {
 			.execute(pool)
 			.await?;
 		Ok(())
-	}
-
-	/// The IDs of every subagent chat of `parent_chat_id`.
-	///
-	/// # Errors
-	/// Returns an error when the chats cannot be loaded.
-	#[cfg(test)]
-	pub async fn subagent_ids(pool: &PgPool, parent_chat_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
-		sqlx::query_scalar("SELECT id FROM chats WHERE parent_chat_id = $1").bind(parent_chat_id).fetch_all(pool).await
 	}
 
 	/// The model key the last turn of a subagent ran with, which continuing it uses again.

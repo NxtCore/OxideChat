@@ -177,6 +177,10 @@ impl ChatMessageResponse {
 		Ok(Self::assemble_responses(messages, &sibling_counts, enriched))
 	}
 
+	/// Maps messages into responses using sibling counts already loaded for the whole chat.
+	///
+	/// # Errors
+	/// Returns an error when a lookup fails.
 	pub(super) async fn list_for_with_siblings(
 		pool: &PgPool,
 		messages: Vec<Message>,

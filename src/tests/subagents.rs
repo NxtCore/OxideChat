@@ -120,7 +120,6 @@ mod database {
 	use omniference::stream::StreamEvent;
 	use omniference::types::{ChatRequestIR, ContentPart, Message as OmniMessage, Role, ToolSpec};
 	use sqlx::PgPool;
-	use std::collections::HashSet;
 	use std::sync::Arc;
 	use std::time::Instant;
 	use tokio_util::sync::CancellationToken;
@@ -238,8 +237,10 @@ mod database {
 		Chat::link_subagents(&pool, &fixture.chat.id, &[hidden.id], &old_fork).await?;
 		Chat::link_subagents(&pool, &fixture.chat.id, &[hidden.id], &active).await?;
 
-		let live = HashSet::from([kept.id]);
-		let shown = Chat::subagents(&pool, &fixture.chat.id, None, &live).await?;
+		let running = RunningTurns::default();
+		let token = CancellationToken::new();
+		let _kept_turn = running.start(kept.id, &token, false).ok_or("could not start kept turn")?;
+		let shown = Chat::subagents_for(&pool, &fixture.chat.id, None, &running).await?;
 		let ids: Vec<Uuid> = shown.iter().map(|agent| agent.id).collect();
 		assert_eq!(ids, vec![kept.id, unsaved.id]);
 		assert_eq!(shown[0].status, SubagentStatus::Running);
@@ -248,7 +249,7 @@ mod database {
 		Chat::add_subagent_note(&pool, &kept.id, "User: a\n\nSubagent: b").await?;
 		let before = message(&pool, &fixture.chat.id, true).await?;
 		sqlx::query("UPDATE messages SET created_at = created_at - INTERVAL '1 minute' WHERE id = $1").bind(before).execute(&pool).await?;
-		let earlier: Vec<Uuid> = Chat::subagents(&pool, &fixture.chat.id, Some(&before), &live).await?.iter().map(|agent| agent.id).collect();
+		let earlier: Vec<Uuid> = Chat::subagents_for(&pool, &fixture.chat.id, Some(&before), &running).await?.iter().map(|agent| agent.id).collect();
 		assert_eq!(earlier, vec![unsaved.id], "a turn that replaces the reply does not know its subagents");
 		assert!(Chat::subagent_notes(&pool, &fixture.chat.id, Some(&before)).await?.is_empty());
 		assert_eq!(Chat::subagent_notes(&pool, &fixture.chat.id, Some(&active)).await?.len(), 1);
@@ -331,7 +332,7 @@ mod database {
 		assert!(parts.iter().any(|part| matches!(part, MessagePart::AgentResult { agent_id: id, .. } if *id == agent_id)));
 
 		let stored = Message::list_active_by_chat(&pool, &fixture.chat.id).await?;
-		let history = get_omni_messages(&pool, fixture.user.id, stored, (false, false)).await?;
+		let history = get_omni_messages(&pool, fixture.user.id, stored, (false, false), None).await?;
 		let roles: Vec<Role> = history.iter().map(|message| message.role.clone()).collect();
 		assert_eq!(roles, vec![Role::Assistant, Role::User, Role::Assistant]);
 		let ContentPart::Text(notification) = &history[1].parts[0] else { return Err("expected text".into()) };
@@ -488,7 +489,7 @@ mod database {
 			assert!(event.is_none());
 			let error = output.error.ok_or("spawn was accepted")?;
 			assert!(error.contains(expected), "{error}");
-			assert!(Chat::subagent_ids(&pool, &chat.id).await?.is_empty());
+			assert!(Chat::subagents_for(&pool, &chat.id, None, &RunningTurns::default()).await?.is_empty());
 		}
 		Ok(())
 	}

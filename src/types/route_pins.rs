@@ -32,11 +32,6 @@ impl RoutePin {
 	/// # Errors
 	///
 	/// Returns the database error when the row cannot be copied.
-	#[cfg(test)]
-	pub async fn copy_chat(pool: &PgPool, from_chat_id: &Uuid, to_chat_id: &Uuid) -> Result<(), sqlx::Error> {
-		Self::copy_chat_in(pool, from_chat_id, to_chat_id).await
-	}
-
 	pub async fn copy_chat_in<'e, E: sqlx::PgExecutor<'e>>(executor: E, from_chat_id: &Uuid, to_chat_id: &Uuid) -> Result<(), sqlx::Error> {
 		sqlx::query!(
 			"INSERT INTO route_pins (chat_id, reason, model_id, rule_id) SELECT $2, reason, model_id, rule_id FROM route_pins WHERE chat_id = $1

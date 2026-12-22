@@ -221,16 +221,6 @@ pub async fn set_image_caption(db: &PgPool, id: Uuid, caption: &str) -> Result<(
 	ImageContent::set_caption(db, id, caption).await.map_err(ImageError::SetCaption)
 }
 
-/// Retrieve the stored caption for one of the user's images, if any.
-///
-/// # Errors
-///
-/// Returns an error when the database query fails.
-#[cfg(test)]
-pub async fn image_caption(db: &PgPool, id: Uuid, user_id: Uuid) -> Result<Option<String>, ImageError> {
-	ImageContent::caption(db, id, user_id).await.map_err(ImageError::FetchCaption)
-}
-
 /// Retrieve stored captions for a batch of the user's images.
 ///
 /// # Errors

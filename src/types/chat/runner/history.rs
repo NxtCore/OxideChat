@@ -259,14 +259,12 @@ fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessagePart>, 
 	result
 }
 
-/// The chat history as model messages; with `native_pdf` kept original PDFs replace their text.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) async fn get_omni_messages(db: &PgPool, user_id: Uuid, messages: Vec<Message>, flags: (bool, bool)) -> Result<Vec<OmniMessage>, sqlx::Error> {
-	get_omni_messages_with_attachments(db, user_id, messages, flags, None).await
-}
-
-/// The chat history as model messages, reusing already-loaded turn attachments when provided.
-pub(crate) async fn get_omni_messages_with_attachments(
+/// The chat history as model messages, reusing already-loaded turn attachments when provided; with `native_pdf` kept
+/// original PDFs replace their text.
+///
+/// # Errors
+/// Returns a database error when attachments, images or captions cannot be loaded.
+pub(crate) async fn get_omni_messages(
 	db: &PgPool,
 	user_id: Uuid,
 	mut messages: Vec<Message>,

@@ -1,4 +1,4 @@
-use super::history::get_omni_messages_with_attachments;
+use super::history::get_omni_messages;
 use super::prepare::{TurnError, internal};
 use crate::ai;
 use crate::types::models::Model;
@@ -236,7 +236,7 @@ async fn base_request(db: &PgPool, inputs: &RequestInputs<'_>, messages: Vec<Mes
 	}
 	let vision = ir.model.input_modalities.contains(&Modality::Image);
 	let native_pdf = crate::config::Config::get().attachments().native_pdf && ir.model.input_modalities.contains(&Modality::File);
-	ir.messages = get_omni_messages_with_attachments(db, inputs.user.id, messages, (vision, native_pdf), inputs.prefetched_attachments)
+	ir.messages = get_omni_messages(db, inputs.user.id, messages, (vision, native_pdf), inputs.prefetched_attachments)
 		.await
 		.map_err(internal("Failed to load chat attachments"))?;
 	ir.metadata.insert("user_id".to_string(), inputs.user.id.to_string());

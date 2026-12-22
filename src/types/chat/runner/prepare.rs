@@ -8,7 +8,7 @@ use crate::types::models_configs::ModelConfig;
 use crate::i18n::I18n;
 use crate::types::presets::preset_key_parts;
 use crate::types::{
-	ArenaRound, BudgetAdmission, ChatAttachment, EffectiveProviderRouting, BudgetError, BudgetReservation, BudgetSubject, Chat, CostDetails, JobState, Message, MessagePart, Preset, ReasoningDetails, RequestSettings, StreamData, StreamRequest,
+	ArenaRound, BudgetAdmission, ChatAttachment, EffectiveProviderRouting, BudgetError, BudgetReservation, BudgetSubject, Chat, CostDetails, HistoryBytes, JobState, Message, MessagePart, Preset, ReasoningDetails, RequestSettings, StreamData, StreamRequest,
 	RunningTurn, SUBAGENT_REQUEST_TYPE, StreamingUserMessageCreate, SubagentStatus, TokenEstimate, Tool, UsageDetails, User,
 };
 use tokio_util::sync::CancellationToken;
@@ -127,12 +127,17 @@ pub(super) async fn prompt_bytes(
 ) -> Result<u64, TurnError> {
 	let history = Message::active_prompt_bytes(db, chat_id).await.map_err(internal("Failed to check budget status"))?;
 	let attached = attachment_bytes(db, user_id, req).await?;
+	prompt_size((model, system_config, interactive_ui), (history, attached, req), preset)
+}
+
+/// Adds up the text bytes of a turn's prompt, attached files included, and checks them against the model's context window.
+fn prompt_size(
+	(model, system_config, interactive_ui): (&Model, Option<&ModelConfig>, bool),
+	(history, attached, req): (HistoryBytes, u64, &StreamRequest),
+	preset: Option<&Preset>,
+) -> Result<u64, TurnError> {
 	let system_bytes = system_config.and_then(|config| config.system_prompt.as_deref()).map_or(0, str::len);
-	let interactive_bytes = if interactive_ui {
-		crate::types::INTERACTIVE_UI_PROMPT.len()
-	} else {
-		0
-	};
+	let interactive_bytes = if interactive_ui { crate::types::INTERACTIVE_UI_PROMPT.len() } else { 0 };
 	let preset_bytes = preset.and_then(|preset| preset.system_prompt.as_deref()).map_or(0, str::len);
 	let bytes = history
 		.total
@@ -297,7 +302,13 @@ pub(crate) async fn select_fork(db: &PgPool, chat_id: &Uuid, req: &StreamRequest
 	}
 }
 
-async fn picked_provider_with_routing(
+/// The upstream provider the user picked for a routing provider kind, if they get the selector, first in the
+/// returned list. Cortecs cannot prefer one provider and fall back to any other, so in "prefer" mode the
+/// model's other stored providers the user may use follow it.
+///
+/// A pick the user's teams do not allow refuses the turn; for other provider kinds, or without the
+/// selector, the pick is ignored.
+async fn picked_provider(
 	db: &PgPool,
 	model: &Model,
 	kind: Option<&ProviderKind>,
@@ -353,27 +364,33 @@ async fn provider_and_knowledge_access(
 	} else {
 		None
 	};
-	let provider_slugs =
-		picked_provider_with_routing(db, model, routed_model.as_ref().map(|m| &m.kind), effective_routing.as_ref(), req).await?;
-	let routing = turn_routing(req, &provider_slugs);
-	let routing = match (&routed_model, &effective_routing) {
+	let provider_slugs = picked_provider(db, model, routed_model.as_ref().map(|m| &m.kind), effective_routing.as_ref(), req).await?;
+	let check = knowledge_check(&targets, routed_model, turn_routing(req, &provider_slugs), effective_routing.as_ref())?;
+	Ok((provider_slugs, check))
+}
+
+/// Decides from already loaded model targets, routed model and effective routing whether the turn's model is allowed
+/// by the chat's excerpts, and returns the routing and access the middleware will send the turn with.
+fn knowledge_check(
+	targets: &[ModelTargets],
+	model: Option<RoutedModel>,
+	routing: Option<ProviderRouting>,
+	effective_routing: Option<&EffectiveProviderRouting>,
+) -> Result<KnowledgeCheck, TurnError> {
+	let routing = match (&model, effective_routing) {
 		(Some(routed), Some(effective)) if routed.kind.routes_upstream() => effective
 			.restrict(&routed.kind, routing)
 			.map_err(|error| TurnError::new("provider_not_allowed", I18n::get().translate(not_allowed_key(&error), &None)))?,
 		_ => routing,
 	};
-	let access = match &routed_model {
-		Some(routed) => ModelTargets::decide_all(&targets, routed),
+	let access = match &model {
+		Some(routed) => ModelTargets::decide_all(targets, routed),
 		None if targets.iter().all(ModelTargets::is_unrestricted) => ModelAccess::Allowed,
 		None => ModelAccess::Denied,
 	};
-	let check = KnowledgeCheck {
-		model: routed_model,
-		routing,
-		access,
-	};
+	let check = KnowledgeCheck { model, routing, access };
 	if check.reaches(&check.access) {
-		Ok((provider_slugs, check))
+		Ok(check)
 	} else {
 		Err(TurnError::new("knowledge_model_not_allowed", I18n::get().translate("chat.errors.knowledge_model_not_allowed", &None)))
 	}
@@ -539,17 +556,7 @@ async fn prepare_single(
 	let (attached, loaded_attachments) = attached_res?;
 	let interactive_provider = interactive_res.map_err(internal("Failed to read the chat's route pin"))?;
 	let interactive_ui = interactive_provider.is_some();
-	let system_bytes = system_config.as_ref().and_then(|config| config.system_prompt.as_deref()).map_or(0, str::len);
-	let interactive_bytes = if interactive_ui { crate::types::INTERACTIVE_UI_PROMPT.len() } else { 0 };
-	let preset_bytes = preset.as_ref().and_then(|preset| preset.system_prompt.as_deref()).map_or(0, str::len);
-	let total_bytes = history
-		.total
-		.saturating_add(attached)
-		.saturating_add(request_bytes(req))
-		.saturating_add(system_bytes as u64)
-		.saturating_add(interactive_bytes as u64)
-		.saturating_add(preset_bytes as u64);
-	let bytes = fit_context(model, system_config.as_ref(), total_bytes, history.attached.saturating_add(attached))?;
+	let bytes = prompt_size((model, system_config.as_ref(), interactive_ui), (history, attached, req), preset.as_ref())?;
 	let budget = admit(state, user.id, model, bytes).await?;
 
 	let request_settings = RequestSettings {
@@ -565,9 +572,8 @@ async fn prepare_single(
 		.map_err(internal("Failed to save the chat's MCP accounts"))?;
 	let user_message = store_user_message(db, &chat_id, Some(&model.id), req, &request_settings).await?;
 
-	let ((assistant_parent_id, assistant_fork_index, messages), mut knowledge, tool_enabled) = tokio::try_join!(
+	let ((assistant_parent_id, assistant_fork_index, messages), tool_enabled) = tokio::try_join!(
 		select_fork(db, &chat_id, req, user_message.as_ref()),
-		knowledge_bases(state, &user.id, &chat_id, req, preset.as_ref()),
 		knowledge_tool_enabled(db, &request_settings.enabled_tools, system_config.as_ref()),
 	)?;
 
@@ -585,7 +591,14 @@ async fn prepare_single(
 		prefetched_attachments: Some(&loaded_attachments),
 		interactive_ui,
 	};
-	let (mut ir, ()) = tokio::try_join!(build_request(db, &inputs, messages), allowed_for_model(db, &knowledge_check, &mut knowledge))?;
+	let (mut ir, mut knowledge) = tokio::try_join!(
+		build_request(db, &inputs, messages),
+		async {
+			let mut bases = knowledge_bases(state, &user.id, &chat_id, req, preset.as_ref()).await?;
+			allowed_for_model(db, &knowledge_check, &mut bases).await?;
+			Ok::<_, TurnError>(bases)
+		}
+	)?;
 	let capabilities = system_config.as_ref().and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
 	offer_knowledge(&mut ir, &mut knowledge, tool_enabled, capabilities);
 
@@ -677,27 +690,17 @@ impl KnowledgeCheck {
 /// Refuses the turn before anything is stored when the chat holds excerpts its model may not see through `routing`, after
 /// the user's routing policy narrowed it the way the routing middleware will; the middleware checks every request again.
 pub(crate) async fn require_knowledge_access(db: &PgPool, user_id: &Uuid, chat_id: &Uuid, model_id: &Uuid, routing: Option<ProviderRouting>) -> Result<KnowledgeCheck, TurnError> {
-	let targets = ModelTargets::for_chat(db, chat_id).await.map_err(internal("Failed to check knowledge access"))?;
-	let model = RoutedModel::find(db, model_id).await.map_err(internal("Failed to check knowledge access"))?;
-	let routing = match &model {
-		Some(model) if model.kind.routes_upstream() => EffectiveProviderRouting::for_user(db, user_id)
-			.await
-			.map_err(internal("Failed to check knowledge access"))?
-			.restrict(&model.kind, routing)
-			.map_err(|error| TurnError::new("provider_not_allowed", I18n::get().translate(not_allowed_key(&error), &None)))?,
-		_ => routing,
+	let (targets, model) = tokio::try_join!(ModelTargets::for_chat(db, chat_id), RoutedModel::find(db, model_id))
+		.map_err(internal("Failed to check knowledge access"))?;
+	let effective_routing = match &model {
+		Some(model) if model.kind.routes_upstream() => Some(
+			EffectiveProviderRouting::for_user(db, user_id)
+				.await
+				.map_err(internal("Failed to check knowledge access"))?,
+		),
+		_ => None,
 	};
-	let access = match &model {
-		Some(model) => ModelTargets::decide_all(&targets, model),
-		None if targets.iter().all(ModelTargets::is_unrestricted) => ModelAccess::Allowed,
-		None => ModelAccess::Denied,
-	};
-	let check = KnowledgeCheck { model, routing, access };
-	if check.reaches(&check.access) {
-		Ok(check)
-	} else {
-		Err(TurnError::new("knowledge_model_not_allowed", I18n::get().translate("chat.errors.knowledge_model_not_allowed", &None)))
-	}
+	knowledge_check(&targets, model, routing, effective_routing.as_ref())
 }
 
 /// Keeps the knowledge bases that, together with the excerpts the chat holds and the bases kept before them, still reach

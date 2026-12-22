@@ -126,7 +126,7 @@ mod storage {
 		assert_eq!(untouched.sampling.0, ChatSampling::default());
 
 		let message = Message::create_user_message(&pool, &chat.id, "hi", None, &crate::types::ReasoningDetails::default()).await?;
-		let branch = Chat::create_branched(&pool, &user_id, None, Some("Branch"), &chat.id, &message.id).await?;
+		let (branch, _) = Chat::branch(&pool, &user_id, (&chat, &message), (None, Some("Branch"))).await?;
 		assert_eq!(branch.sampling.0, sampling);
 		Ok(())
 	}
@@ -236,7 +236,7 @@ mod guard_blocked_history {
 		assert!(listed.iter().any(|m| m.guard_blocked && m.id == ids[0]));
 		assert!(ChatMessageResponse::from(listed[0].clone()).blocked);
 
-		let history = get_omni_messages(&pool, user_id, listed, (false, false)).await?;
+		let history = get_omni_messages(&pool, user_id, listed, (false, false), None).await?;
 		assert_eq!(history.len(), 1);
 		assert!(Message::active_prompt_bytes(&pool, &chat.id).await?.total < before);
 		Ok(())
@@ -301,30 +301,66 @@ mod perf_regressions {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
-	async fn copy_to_chat_remaps_parent_chain_and_preserves_order(pool: PgPool) -> TestResult {
+	async fn branch_copies_messages_in_order_with_parents_timestamps_knowledge_and_pins(pool: PgPool) -> TestResult {
 		let user = insert_user(&pool, "branch_copy").await?;
 		let src = Chat::create(&pool, &user, None, Some("Source")).await?;
-		let dst = Chat::create(&pool, &user, None, Some("Dest")).await?;
+		let (_, model_id) = crate::tests::gateway::support::create_provider_model(&pool, "Branch Provider", "branch-model").await?;
+		let connection_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO rag_connections (name, kind, mode) VALUES ('Branch connection', 'pgvector', 'managed') RETURNING id")
+			.fetch_one(&pool)
+			.await?;
+		let knowledge_base_id: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO knowledge_bases (name, connection_id, scope, owner_id, created_by) VALUES ('Branch base', $1, 'personal', $2, $2) RETURNING id",
+		)
+		.bind(connection_id)
+		.bind(user)
+		.fetch_one(&pool)
+		.await?;
+		sqlx::query("INSERT INTO chat_knowledge_sources (chat_id, knowledge_base_id) VALUES ($1, $2)")
+			.bind(src.id)
+			.bind(knowledge_base_id)
+			.execute(&pool)
+			.await?;
+		sqlx::query("INSERT INTO chat_knowledge_bases (chat_id, knowledge_base_id) VALUES ($1, $2)")
+			.bind(src.id)
+			.bind(knowledge_base_id)
+			.execute(&pool)
+			.await?;
+		crate::types::route_pins::RoutePin::pin_chat(&pool, &src.id, &model_id, None).await?;
 
 		let m1 = insert_msg(&pool, &src.id, "user", "first", None).await?;
 		let m2 = insert_msg(&pool, &src.id, "assistant", "second", Some(&m1.id)).await?;
 		let m3 = insert_msg(&pool, &src.id, "user", "third", Some(&m2.id)).await?;
+		let m4 = insert_msg(&pool, &src.id, "assistant", "fourth", Some(&m3.id)).await?;
+
+		let (branch, source_messages) = Chat::branch(&pool, &user, (&src, &m4), (None, Some("Dest"))).await?;
+		assert_eq!(source_messages.iter().map(|m| m.id).collect::<Vec<_>>(), vec![m1.id, m2.id, m3.id, m4.id]);
+		assert_eq!(branch.title.as_deref(), Some("Dest"));
+		assert_eq!(branch.branched_from_chat_id, Some(src.id));
+		assert_eq!(branch.branched_from_message_id, Some(m4.id));
 
 		let mut tx = pool.begin().await?;
-		assert!(Message::copy_to_chat_in(&mut *tx, &dst.id, &[]).await?.is_empty());
-		let id_map = Message::copy_to_chat_in(&mut *tx, &dst.id, &[m1.clone(), m2.clone(), m3.clone()]).await?;
+		assert!(Message::copy_to_chat_in(&mut *tx, &branch.id, &[]).await?.is_empty());
 		tx.commit().await?;
 
-		let copied = Message::list_active_by_chat(&pool, &dst.id).await?;
-		assert_eq!(copied.len(), 3);
-		assert_eq!(copied[0].id, id_map[&m1.id]);
+		let copied = Message::list_active_by_chat(&pool, &branch.id).await?;
+		assert_eq!(copied.len(), 4);
+		assert_eq!(copied.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["first", "second", "third", "fourth"]);
 		assert_eq!(copied[0].parent_id, None);
-		assert_eq!(copied[1].id, id_map[&m2.id]);
-		assert_eq!(copied[1].parent_id, Some(id_map[&m1.id]));
-		assert_eq!(copied[2].id, id_map[&m3.id]);
-		assert_eq!(copied[2].parent_id, Some(id_map[&m2.id]));
+		assert_eq!(copied[1].parent_id, Some(copied[0].id));
+		assert_eq!(copied[2].parent_id, Some(copied[1].id));
+		assert_eq!(copied[3].parent_id, Some(copied[2].id));
 		assert_eq!(copied[0].created_at, m1.created_at);
 		assert_eq!(copied[2].created_at, m3.created_at);
+		assert_eq!(copied[3].created_at, m4.created_at);
+
+		let branch_sources: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT knowledge_base_id FROM chat_knowledge_sources WHERE chat_id = $1")
+			.bind(branch.id)
+			.fetch_all(&pool)
+			.await?;
+		assert_eq!(branch_sources, vec![knowledge_base_id]);
+		assert_eq!(crate::types::rag::KnowledgeBase::chat_ids(&pool, &branch.id).await?, vec![knowledge_base_id]);
+		let pin = crate::types::route_pins::RoutePin::guard_for_chat(&pool, &branch.id).await?.ok_or("branch lost the pin")?;
+		assert_eq!(pin.model_id, Some(model_id));
 		Ok(())
 	}
 
@@ -369,7 +405,7 @@ mod perf_regressions {
 		let mut msg = insert_msg(&pool, &chat.id, "assistant", "", None).await?;
 		msg.content_parts = Some(serde_json::to_value(&parts)?);
 
-		let vision = get_omni_messages(&pool, user, vec![msg.clone()], (true, false)).await?;
+		let vision = get_omni_messages(&pool, user, vec![msg.clone()], (true, false), None).await?;
 		assert_eq!(vision.len(), 1);
 		let image_parts = vision[0].parts.iter().filter(|p| matches!(p, omniference::types::ContentPart::ImageUrl { .. })).count();
 		assert_eq!(image_parts, 4);
@@ -383,7 +419,7 @@ mod perf_regressions {
 			.collect();
 		assert!(vision_text.contains("caption-0"), "oldest image should fall back to caption: {vision_text}");
 
-		let non_vision = get_omni_messages(&pool, user, vec![msg], (false, false)).await?;
+		let non_vision = get_omni_messages(&pool, user, vec![msg], (false, false), None).await?;
 		let text: String = non_vision[0]
 			.parts
 			.iter()

@@ -146,13 +146,6 @@ impl ChatAttachment {
 		}
 	}
 
-	/// The original PDF as a file part for models that read PDFs.
-	#[cfg(test)]
-	#[must_use]
-	pub fn file_part(&self, original: &[u8]) -> ContentPart {
-		self.file_part_from_data_uri(Self::encode_pdf_data_uri(original))
-	}
-
 	/// The text the model gets for this attachment, marked as data.
 	#[must_use]
 	pub fn prompt_text(&self) -> String {

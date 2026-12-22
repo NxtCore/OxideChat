@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 use super::rows::{SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
+use crate::types::rag::KnowledgeBase;
+use crate::types::route_pins::RoutePin;
 use crate::types::{ArenaRound, RunningTurns};
 use super::{
 	Chat, ChatMessageResponse, ChatResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
@@ -194,19 +196,11 @@ impl Chat {
 		.await
 	}
 
-	#[cfg(test)]
-	#[allow(clippy::too_many_arguments)]
-	pub async fn create_branched(
-		pool: &PgPool,
-		user_id: &Uuid,
-		workspace_id: Option<&Uuid>,
-		title: Option<&str>,
-		branched_from_chat_id: &Uuid,
-		branched_from_message_id: &Uuid,
-	) -> Result<Self, sqlx::Error> {
-		Self::create_branched_in(pool, user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id).await
-	}
-
+	/// Creates a chat branched from `branched_from_chat_id` at `branched_from_message_id`, copying its sampling and
+	/// excluded MCP accounts.
+	///
+	/// # Errors
+	/// Returns a database error when the chat cannot be stored.
 	#[allow(clippy::too_many_arguments)]
 	pub async fn create_branched_in<'e, E: sqlx::PgExecutor<'e>>(
 		executor: E,
@@ -231,6 +225,40 @@ impl Chat {
 		.bind(branched_from_message_id)
 		.fetch_one(executor)
 		.await
+	}
+
+	/// Creates a branch of `source_chat` at `source_message` in one transaction: messages before a user message, or up to
+	/// any other message, are copied in order with their parent links and timestamps, along with the chat's knowledge
+	/// sources and route pins; the workspace and title overrides fall back to the source chat's.
+	///
+	/// # Errors
+	/// Returns a database error when the branch cannot be created or copied.
+	pub async fn branch(
+		pool: &PgPool,
+		user_id: &Uuid,
+		(source_chat, source_message): (&Chat, &Message),
+		(workspace_id, title): (Option<&Uuid>, Option<&str>),
+	) -> Result<(Self, Vec<Message>), sqlx::Error> {
+		let messages = if source_message.role == "user" {
+			Message::list_active_before(pool, &source_chat.id, source_message.created_at).await?
+		} else {
+			Message::list_active_up_to(pool, &source_chat.id, source_message.created_at).await?
+		};
+		let mut tx = pool.begin().await?;
+		let new_chat = Self::create_branched_in(
+			&mut *tx,
+			user_id,
+			workspace_id.or(source_chat.workspace_id.as_ref()),
+			title.or(source_chat.title.as_deref()),
+			&source_chat.id,
+			&source_message.id,
+		)
+		.await?;
+		KnowledgeBase::copy_chat_sources_in(&mut tx, &source_chat.id, &new_chat.id).await?;
+		RoutePin::copy_chat_in(&mut *tx, &source_chat.id, &new_chat.id).await?;
+		Message::copy_to_chat_in(&mut *tx, &new_chat.id, &messages).await?;
+		tx.commit().await?;
+		Ok((new_chat, messages))
 	}
 
 	pub async fn message_stats(pool: &PgPool, chat_id: &Uuid) -> Result<(i64, Option<DateTime<Utc>>), sqlx::Error> {
@@ -497,6 +525,10 @@ impl Message {
 		Ok(counts)
 	}
 
+	/// Counts siblings per parent and role, the total number of messages and the newest message's time in one query.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
 	pub(super) async fn sibling_counts_and_stats(
 		pool: &PgPool,
 		chat_id: &Uuid,

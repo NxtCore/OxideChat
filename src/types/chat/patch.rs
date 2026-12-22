@@ -423,11 +423,11 @@ impl Message {
 		Ok(target)
 	}
 
-	#[cfg(test)]
-	pub async fn copy_to_chat(pool: &PgPool, new_chat_id: &Uuid, messages: &[Message]) -> Result<std::collections::HashMap<Uuid, Uuid>, sqlx::Error> {
-		Self::copy_to_chat_in(pool, new_chat_id, messages).await
-	}
-
+	/// Copies `messages` into `new_chat_id` in one statement, remapping their parent links onto the new IDs and keeping
+	/// their order and timestamps; returns the map from old message ID to new ID.
+	///
+	/// # Errors
+	/// Returns a database error when the insert fails or a message cannot be serialized.
 	pub async fn copy_to_chat_in<'e, E: sqlx::PgExecutor<'e>>(
 		executor: E,
 		new_chat_id: &Uuid,

@@ -548,17 +548,6 @@ impl McpConnection {
 		Ok(rows.into_iter().collect())
 	}
 
-	/// The accounts a chat may not use.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the query fails.
-	#[cfg(test)]
-	pub async fn excluded_for_chat(pool: &PgPool, chat_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
-		let ids: Option<Vec<Uuid>> = sqlx::query_scalar("SELECT excluded_mcp_connections FROM chats WHERE id = $1").bind(chat_id).fetch_optional(pool).await?;
-		Ok(ids.unwrap_or_default())
-	}
-
 	/// Replaces the accounts the user's chat may not use, keeping only IDs of their own connections; `None` keeps them.
 	///
 	/// # Errors

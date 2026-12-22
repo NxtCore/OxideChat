@@ -146,21 +146,6 @@ impl ImageContent {
 		Ok(())
 	}
 
-	/// Returns the stored caption of one of the user's images, if any.
-	///
-	/// # Errors
-	///
-	/// Returns a database error when the query fails.
-	#[cfg(test)]
-	pub async fn caption(pool: &PgPool, id: Uuid, user_id: Uuid) -> Result<Option<String>, sqlx::Error> {
-		let row: Option<(Option<String>,)> = sqlx::query_as("SELECT text FROM files WHERE id = $1 AND kind = 'image' AND user_id = $2")
-			.bind(id)
-			.bind(user_id)
-			.fetch_optional(pool)
-			.await?;
-		Ok(row.and_then(|r| r.0))
-	}
-
 	/// Returns stored captions for a batch of the user's images.
 	///
 	/// # Errors
