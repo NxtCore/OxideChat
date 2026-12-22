@@ -139,6 +139,8 @@ export interface ChatMessage {
 	guard_blocked?: string | null;
 	/** Client-side stream failure metadata preserved alongside any partial output. */
 	stream_error?: ChatStreamError | null;
+	/** Set on the placeholder of a regeneration: the saved answer it replaces. */
+	regenerate_from_message_id?: string;
 	/** A guardrail refused this user message after it was stored. */
 	blocked?: boolean;
 	/** Saved interactive UI component state for this assistant message. */

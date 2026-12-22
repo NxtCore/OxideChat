@@ -351,7 +351,7 @@
 					<AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
 					<div class="min-w-0 flex-1 space-y-0.5">
 						<p class="font-medium text-destructive">
-							{{ translateOr('chat.stream_error.title', 'Response interrupted') }}
+							{{ store.getTranslation('chat.stream_error.title') }}
 							<span v-if="message.stream_error.code" class="ml-1.5 rounded bg-destructive/15 px-1.5 py-0.5 font-mono text-[11px] font-normal text-destructive/90">
 								{{ message.stream_error.code }}
 							</span>
@@ -363,7 +363,7 @@
 						size="icon"
 						class="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
 						data-testid="stream-error-dismiss"
-						:aria-label="translateOr('chat.stream_error.dismiss', 'Dismiss error')"
+						:aria-label="store.getTranslation('chat.stream_error.dismiss')"
 						@click="dismissStreamError"
 					>
 						<X class="h-3.5 w-3.5" />
@@ -379,7 +379,7 @@
 						@click="retryFailedTurn()"
 					>
 						<RotateCcw class="h-3.5 w-3.5" />
-						{{ translateOr('chat.stream_error.retry', 'Retry') }}
+						{{ store.getTranslation('chat.stream_error.retry') }}
 					</ShadButton>
 					<ShadDropdownMenu v-if="retryModels.length > 0">
 						<ShadDropdownMenuTrigger as-child>
@@ -391,7 +391,7 @@
 								:disabled="chatStore.isStreaming"
 							>
 								<Sparkles class="h-3.5 w-3.5" />
-								{{ translateOr('chat.stream_error.retry_with_model', 'Retry with model') }}
+								{{ store.getTranslation('chat.stream_error.retry_with_model') }}
 								<ChevronDown class="h-3 w-3 opacity-70" />
 							</ShadButton>
 						</ShadDropdownMenuTrigger>
@@ -469,7 +469,6 @@ import {User, Bot, ChevronLeft, ChevronRight, ChevronDown, Pencil, Copy, Check, 
 import ModelIcon from '~/components/ModelIcon.vue';
 import {subagentStatusClass} from '~/utils/subagents';
 import {buildRetryParams, isPersistedMessageId} from '~/utils/chatStream';
-import {translateOr} from '~/utils/translate';
 import MessageActions from './MessageActions.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';
@@ -965,12 +964,14 @@ async function retryFailedTurn(targetModel?: ModelList) {
 	const chatId = chatStore.activeChat.id;
 	chatStore.messages = chatStore.messages.slice(0, params.sliceIndex);
 	await sendAndStream(chatId, params.userMessage.content, params.userMessage.content_parts ?? undefined, params.skipUserMessage, params.regenerateFromMessageId);
-	if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId && !chatStore.messages.some(m => m.stream_error)) {
+	if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId) {
 		await chatStore.fetchChat(chatId, {silent: true});
 	}
 }
 
-function dismissStreamError() {
+async function dismissStreamError() {
+	const chatId = chatStore.activeChat?.id;
+	if (chatId) chatStore.forgetFailedStream(chatId);
 	const hasPartialOutput = Boolean(
 		props.message.content ||
 		props.message.reasoning_content ||
@@ -978,7 +979,9 @@ function dismissStreamError() {
 		props.message.content_parts?.length
 	);
 	if (!hasPartialOutput && !isPersisted.value) {
+		const replacesAnswer = Boolean(props.message.regenerate_from_message_id);
 		chatStore.messages = chatStore.messages.filter(m => m.id !== props.message.id);
+		if (chatId && replacesAnswer) await chatStore.fetchChat(chatId, {silent: true});
 	} else {
 		props.message.stream_error = null;
 	}

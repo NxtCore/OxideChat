@@ -24,6 +24,9 @@ interface ChatState {
 	/** In-flight streams keyed by chat ID so multiple chats can stream concurrently in this tab. */
 	activeStreams: Record<string, ActiveChatStream>;
 
+	/** The last turn of a chat when it failed, kept until it is retried, dismissed or replaced, so opening the chat shows it. */
+	failedStreams: Record<string, ActiveChatStream>;
+
 	/** Chats whose background stream finished while another chat or New Chat was open. */
 	completedUnreadChatIds: Record<string, boolean>;
 
@@ -56,6 +59,7 @@ export const useChatStore = defineStore('chat', {
 		messagesLoading: false,
 
 		activeStreams: {},
+		failedStreams: {},
 		completedUnreadChatIds: {},
 
 		subagents: [],
@@ -136,6 +140,7 @@ export const useChatStore = defineStore('chat', {
 	actions: {
 		registerStream(entry: ActiveChatStream): ActiveChatStream {
 			this.activeStreams[entry.chatId] = entry;
+			delete this.failedStreams[entry.chatId];
 			delete this.completedUnreadChatIds[entry.chatId];
 			return this.activeStreams[entry.chatId]!;
 		},
@@ -143,6 +148,16 @@ export const useChatStore = defineStore('chat', {
 		clearStream(chatId: string, expected?: ActiveChatStream) {
 			if (expected && this.activeStreams[chatId] !== expected) return;
 			delete this.activeStreams[chatId];
+		},
+
+		/** Keeps a failed turn for its chat; an arena round is loaded from the server instead. */
+		keepFailedStream(entry: ActiveChatStream) {
+			if (!entry.arenaRound) this.failedStreams[entry.chatId] = entry;
+			this.markChatCompletedUnread(entry.chatId);
+		},
+
+		forgetFailedStream(chatId: string) {
+			delete this.failedStreams[chatId];
 		},
 
 		markChatCompletedUnread(chatId: string) {
@@ -219,7 +234,10 @@ export const useChatStore = defineStore('chat', {
 			if (!opts.silent) this.messagesLoading = true;
 			try {
 			const {$customFetch} = useNuxtApp();
-			const data = await $customFetch(`/api/v1/chats/${id}`);
+			const streamBefore = this.activeStreams[id];
+			let data = await $customFetch(`/api/v1/chats/${id}`);
+			// A turn that ended meanwhile may be missing from this response.
+			if (streamBefore && this.activeStreams[id] !== streamBefore) data = await $customFetch(`/api/v1/chats/${id}`);
 			const chatWithMessages = data as ChatWithMessages;
 
 			const existingById = new Map(this.messages.map(m => [m.id, m]));
@@ -254,7 +272,7 @@ export const useChatStore = defineStore('chat', {
 				}
 			}
 
-			const activeStream = this.activeStreams[id];
+			const activeStream = this.activeStreams[id] ?? this.failedStreams[id];
 				delete this.completedUnreadChatIds[id];
 				this.messages = mergeActiveStreamMessages(reconciled, activeStream);
 				this.activeChat = chatWithMessages.chat;
@@ -375,6 +393,7 @@ export const useChatStore = defineStore('chat', {
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
 				this.chats = this.chats.filter(c => c.id !== id);
 				delete this.activeStreams[id];
+				delete this.failedStreams[id];
 				delete this.completedUnreadChatIds[id];
 				if (this.activeChat?.id === id || this.parentChat?.id === id) {
 					await this.setActiveChat(null);
@@ -412,6 +431,7 @@ export const useChatStore = defineStore('chat', {
 					body: {content},
 				});
 				const newMsg = message as ChatMessage;
+				this.forgetFailedStream(chatId);
 				await this.fetchChat(chatId, {silent: true});
 				return newMsg;
 			} catch (e) {
@@ -427,6 +447,7 @@ export const useChatStore = defineStore('chat', {
 					method: 'POST',
 					body: {fork_index: forkIndex},
 				});
+				this.forgetFailedStream(chatId);
 				await this.fetchChat(chatId, {silent: true});
 				return true;
 			} catch (e) {

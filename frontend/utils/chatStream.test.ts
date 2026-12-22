@@ -100,6 +100,16 @@ describe('buildRetryParams', () => {
 		expect(params?.userMessage.content).toBe('Unsaved prompt');
 	});
 
+	test('retrying a failed regeneration still replaces the original answer', () => {
+		const messages = [
+			makeMessage({id: persistedUserId, role: 'user', content: 'Hello'}),
+			makeMessage({id: 'failed-123', role: 'assistant', content: '', regenerate_from_message_id: persistedAssistantId}),
+		];
+		const params = buildRetryParams(messages, 'failed-123');
+		expect(params?.skipUserMessage).toBe(true);
+		expect(params?.regenerateFromMessageId).toBe(persistedAssistantId);
+	});
+
 	test('returns null when no preceding user message exists', () => {
 		const messages = [makeMessage({id: 'failed-1', role: 'assistant', content: 'orphan'})];
 		expect(buildRetryParams(messages, 'failed-1')).toBeNull();
@@ -139,6 +149,36 @@ describe('mergeActiveStreamMessages', () => {
 		expect(merged.map(m => m.id)).toEqual([savedUserId, 'streaming-1']);
 	});
 
+	test('a regeneration takes the place of the answer it replaces', () => {
+		const answerId = '22222222-2222-2222-2222-222222222222';
+		const persisted = [makeMessage({id: savedUserId, role: 'user', content: 'Prompt'}), makeMessage({id: answerId, role: 'assistant', content: 'Old answer'})];
+		const stream: ActiveChatStream = {
+			chatId: 'chat-a',
+			userMessage: null,
+			assistantMessage: makeMessage({id: 'failed-1', role: 'assistant', content: '', regenerate_from_message_id: answerId}),
+			arenaRound: null,
+			waitingForAgents: false,
+			contextTokens: null,
+		};
+		expect(mergeActiveStreamMessages(persisted, stream).map(m => m.id)).toEqual([savedUserId, 'failed-1']);
+	});
+
+	test('a saved partial answer keeps its error and is never added to another fork', () => {
+		const answerId = '22222222-2222-2222-2222-222222222222';
+		const error = {code: 'chat_error', message: 'Failed', retryable: true};
+		const stream: ActiveChatStream = {
+			chatId: 'chat-a',
+			userMessage: null,
+			assistantMessage: makeMessage({id: answerId, role: 'assistant', content: 'Partial', stream_error: error}),
+			arenaRound: null,
+			waitingForAgents: false,
+			contextTokens: null,
+		};
+		const user = makeMessage({id: savedUserId, role: 'user', content: 'Prompt'});
+		expect(mergeActiveStreamMessages([user, makeMessage({id: answerId, role: 'assistant', content: 'Partial'})], stream)[1]?.stream_error).toEqual(error);
+		expect(mergeActiveStreamMessages([user], stream).map(m => m.id)).toEqual([savedUserId]);
+	});
+
 	test('omits assistant placeholder when arena round is active', () => {
 		const persisted = [makeMessage({id: savedUserId, role: 'user', content: 'Arena prompt'})];
 		const stream: ActiveChatStream = {
@@ -163,15 +203,14 @@ describe('mergeActiveStreamMessages', () => {
 });
 
 describe('extractStreamErrorMessage', () => {
-	test('extracts message from JSON error shapes', () => {
-		expect(extractStreamErrorMessage(429, JSON.stringify({message: 'Too many requests'}))).toBe('Too many requests');
-		expect(extractStreamErrorMessage(502, JSON.stringify({error: {message: 'Upstream timeout'}}))).toBe('Upstream timeout');
-		expect(extractStreamErrorMessage(400, JSON.stringify({error: 'Bad request'}))).toBe('Bad request');
+	test('reads the message of the server error body', () => {
+		expect(extractStreamErrorMessage(JSON.stringify({errors: [{code: 'unauthorized', message: 'Please sign in'}]}))).toBe('Please sign in');
+		expect(extractStreamErrorMessage(JSON.stringify({message: 'Too many requests'}))).toBe('Too many requests');
 	});
 
-	test('falls back to plain text or HTTP status', () => {
-		expect(extractStreamErrorMessage(503, 'Service unavailable')).toBe('Service unavailable');
-		expect(extractStreamErrorMessage(500, '', 'Internal Server Error')).toBe('HTTP 500 Internal Server Error');
-		expect(extractStreamErrorMessage(504, '')).toBe('Stream request failed (HTTP 504)');
+	test('ignores bodies that are not JSON errors', () => {
+		expect(extractStreamErrorMessage('<html><head><title>502 Bad Gateway</title></head></html>')).toBeNull();
+		expect(extractStreamErrorMessage('')).toBeNull();
+		expect(extractStreamErrorMessage('null')).toBeNull();
 	});
 });

@@ -2,6 +2,7 @@ import {collectInitialState, isSafeStateKey, sanitizeStateValue, type UiNode} fr
 import {formatValue, type Translate} from '~/utils/interactiveUi/values';
 import type {InteractiveActionEvent} from '~/composables/useInteractiveUiHost';
 import type {ChatMessage} from '~/types/chat';
+import {isPersistedMessageId} from '~/utils/chatStream';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 
@@ -76,7 +77,7 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 		}
 		if (saving || !dirty || getIsStreaming() || !isEnabled()) return;
 		const {id, chat_id: chatId} = getMessage();
-		if (!chatId || !id || id.startsWith('streaming-')) return;
+		if (!chatId || !isPersistedMessageId(id)) return;
 
 		saving = true;
 		saveFailed.value = false;
@@ -132,7 +133,7 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 		}
 	}
 
-	watch(getIsStreaming, streaming => {
+	watch([getIsStreaming, () => getMessage().id], ([streaming]) => {
 		if (!streaming) void persistNow();
 	});
 

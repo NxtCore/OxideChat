@@ -273,7 +273,7 @@ async function regenerate() {
 	const chatId = chatStore.activeChat.id;
 	chatStore.messages = chatStore.messages.slice(0, params.sliceIndex);
 	await sendAndStream(chatId, params.userMessage.content, params.userMessage.content_parts ?? undefined, params.skipUserMessage, params.regenerateFromMessageId);
-	if (chatStore.activeChat?.id === chatId && !chatStore.messages.some(m => m.stream_error)) {
+	if (chatStore.activeChat?.id === chatId) {
 		await chatStore.fetchChat(chatId, {silent: true});
 	}
 }

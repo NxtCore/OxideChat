@@ -25,8 +25,8 @@ export interface RetryTurnParams {
  * Computes the slice point and stream request flags for retrying or regenerating an assistant turn.
  *
  * - Persisted assistant message: omits nothing, passes `regenerate_from_message_id` and `skip_user_message: true`.
- * - Unsaved failed assistant message whose preceding user message IS persisted: omits `regenerate_from_message_id`,
- *   passes `skip_user_message: true`, and removes only the failed assistant placeholder.
+ * - Unsaved failed assistant message whose preceding user message IS persisted: passes the `regenerate_from_message_id`
+ *   of the failed attempt, if it was a regeneration, and `skip_user_message: true`, and removes only the failed placeholder.
  * - Unsaved failed assistant message whose preceding user message is NOT persisted: omits `regenerate_from_message_id`,
  *   passes `skip_user_message: false`, and removes both unsaved placeholders so the prompt is resent cleanly.
  */
@@ -56,41 +56,38 @@ export function buildRetryParams(messages: ChatMessage[], targetMessageId: strin
 		userMessage,
 		sliceIndex: userPersisted ? currentIndex : userIndex,
 		skipUserMessage: userPersisted,
-		regenerateFromMessageId: targetPersisted ? targetMessage.id : undefined,
+		regenerateFromMessageId: targetPersisted ? targetMessage.id : targetMessage.regenerate_from_message_id,
 	};
 }
 
 /**
- * Merges an in-flight stream's live user and assistant messages onto persisted server messages
- * when navigating back to a streaming chat.
+ * Merges a running or failed stream's user and assistant messages onto persisted server messages
+ * when its chat is loaded again. A regeneration takes the place of the answer it replaces.
  */
-export function mergeActiveStreamMessages(persistedMessages: ChatMessage[], activeStream: ActiveChatStream | undefined): ChatMessage[] {
-	if (!activeStream) return persistedMessages;
+export function mergeActiveStreamMessages(persistedMessages: ChatMessage[], stream: ActiveChatStream | undefined): ChatMessage[] {
+	if (!stream) return persistedMessages;
 
-	const merged = [...persistedMessages];
-
-	if (activeStream.userMessage && !merged.some(m => m.id === activeStream.userMessage!.id)) {
-		merged.push(activeStream.userMessage);
+	const {userMessage, assistantMessage} = stream;
+	if (isPersistedMessageId(assistantMessage.id)) {
+		const saved = persistedMessages.find(m => m.id === assistantMessage.id);
+		if (saved) saved.stream_error = assistantMessage.stream_error;
+		return persistedMessages;
 	}
 
-	if (!activeStream.arenaRound && !merged.some(m => m.id === activeStream.assistantMessage.id)) {
-		merged.push(activeStream.assistantMessage);
-	}
-
+	const replacedIndex = persistedMessages.findIndex(m => m.id === assistantMessage.regenerate_from_message_id);
+	const merged = replacedIndex === -1 ? [...persistedMessages] : persistedMessages.slice(0, replacedIndex);
+	if (userMessage && !merged.some(m => m.id === userMessage.id)) merged.push(userMessage);
+	if (!stream.arenaRound) merged.push(assistantMessage);
 	return merged;
 }
 
-/** Extracts a human-readable error message from a non-2xx HTTP stream response body. */
-export function extractStreamErrorMessage(status: number, bodyText: string, statusText?: string): string {
-	const trimmed = bodyText.trim();
-	if (trimmed) {
-		try {
-			const parsed = JSON.parse(trimmed);
-			const candidate = parsed?.message ?? parsed?.error?.message ?? (typeof parsed?.error === 'string' ? parsed.error : null);
-			if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
-		} catch {
-			if (trimmed.length <= 300) return trimmed;
-		}
+/** The server's message in a non-2xx stream response, or null for bodies that are not its JSON errors, such as a proxy's HTML page. */
+export function extractStreamErrorMessage(bodyText: string): string | null {
+	try {
+		const parsed = JSON.parse(bodyText);
+		const message = parsed?.errors?.[0]?.message ?? parsed?.message;
+		return typeof message === 'string' && message.trim() ? message.trim() : null;
+	} catch {
+		return null;
 	}
-	return statusText ? `HTTP ${status} ${statusText}` : `Stream request failed (HTTP ${status})`;
 }

@@ -22,9 +22,12 @@
 
 			<span
 				v-if="hasUnread"
-				class="h-2 w-2 shrink-0 rounded-full bg-primary"
+				class="h-2 w-2 shrink-0 rounded-full"
+				:class="hasFailed ? 'bg-destructive' : 'bg-primary'"
+				role="img"
+				:data-failed="hasFailed || undefined"
 				data-testid="chat-unread-indicator"
-				:aria-label="translateOr('chat.list.unread_reply', 'New reply')"
+				:aria-label="store.getTranslation(hasFailed ? 'chat.list.failed_reply' : 'chat.list.unread_reply')"
 			/>
 		</ShadButton>
 
@@ -64,7 +67,6 @@ import ChatContextMenu from './ChatContextMenu.vue';
 import type {Chat} from '~/types/chat';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
-import {translateOr} from '~/utils/translate';
 
 const store = useMainStore();
 const chatStore = useChatStore();
@@ -81,5 +83,6 @@ const emit = defineEmits<{
 const menuOpen = ref(false);
 const chatTitle = computed(() => props.chat.title || store.getTranslation('chat.list.new_chat'));
 const isStreaming = computed(() => chatStore.isChatStreaming(props.chat.id));
+const hasFailed = computed(() => Boolean(chatStore.failedStreams[props.chat.id]));
 const hasUnread = computed(() => !props.active && !isStreaming.value && chatStore.hasUnreadCompletion(props.chat.id));
 </script>

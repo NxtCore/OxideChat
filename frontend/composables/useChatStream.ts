@@ -7,8 +7,7 @@ import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {baseModelId} from '~/utils/presets';
 import {localMcpRequest} from '~/utils/localMcp';
-import {extractStreamErrorMessage, toFailedMessageId} from '~/utils/chatStream';
-import {translateOr} from '~/utils/translate';
+import {extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
 import type {ActiveChatStream, ChatMessage} from '~/types/chat';
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
@@ -57,20 +56,21 @@ function makePlaceholderId(prefix: string): string {
 	return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function markStreamFailed(streamEntry: ActiveChatStream, code: string | null, message: string) {
-	const liveMsg = streamEntry.assistantMessage;
-	liveMsg.stream_error = {
-		code,
-		message,
-		retryable: true,
-	};
-	liveMsg.id = toFailedMessageId(liveMsg.id);
+function markFailed(message: ChatMessage, code: string | null, reason: string) {
+	if (message.stream_error) return;
+	message.stream_error = {code, message: reason, retryable: true};
+	message.id = toFailedMessageId(message.id);
 }
 
 export function useChatStream() {
 	const chatStore = useChatStore();
 	const modelStore = useModelStore();
 	const preferencesStore = usePreferencesStore();
+
+	/** Removes the copy of a message that a reload added while its placeholder was still waiting for the saved ID. */
+	function dropLoadedCopy(message: ChatMessage) {
+		if (chatStore.messages.includes(message)) chatStore.messages = chatStore.messages.filter(m => m === message || m.id !== message.id);
+	}
 
 	function applyEvent(data: any, chatId: string, msg: ChatMessage | undefined, streamEntry?: ActiveChatStream): Promise<void> | void {
 		const userMsg = streamEntry?.userMessage ?? undefined;
@@ -81,6 +81,7 @@ export function useChatStream() {
 					const clientId = userMsg.client_id ?? userMsg.id;
 					Object.assign(userMsg, data.message, {chat_id: chatId});
 					userMsg.client_id = clientId;
+					dropLoadedCopy(userMsg);
 				}
 				break;
 			case 'interactive_ui':
@@ -165,13 +166,15 @@ export function useChatStream() {
 				if (liveMsg) {
 					const pendingUiState = liveMsg.ui_state && Object.keys(liveMsg.ui_state).length > 0 ? {...liveMsg.ui_state} : null;
 					const clientId = liveMsg.client_id ?? liveMsg.id;
-					Object.assign(liveMsg, data.message, {chat_id: chatId, stream_error: null});
+					Object.assign(liveMsg, data.message, {chat_id: chatId});
 					liveMsg.client_id = clientId;
 					if (pendingUiState) {
 						liveMsg.ui_state = {...(liveMsg.ui_state ?? {}), ...pendingUiState};
 					}
+					dropLoadedCopy(liveMsg);
 				}
 				chatStore.clearStream(chatId, streamEntry);
+				if (streamEntry && liveMsg?.stream_error) chatStore.keepFailedStream(streamEntry);
 				if (chatStore.activeChat?.id === chatId) {
 					if (!liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id)) {
 						chatStore.fetchChat(chatId, {silent: true});
@@ -281,17 +284,12 @@ export function useChatStream() {
 				if (data.code === 'guard_blocked') {
 					if (liveMsg) liveMsg.guard_blocked = data.message;
 					chatStore.clearStream(chatId, streamEntry);
+					chatStore.markChatCompletedUnread(chatId);
 					break;
 				}
 				console.error('Stream error:', data.code, data.message);
-				const errorMessage = data.message || translateOr('chat.errors.request_failed', 'The request to the model failed. Try again or pick another model.');
-				if (streamEntry) {
-					markStreamFailed(streamEntry, data.code ?? null, errorMessage);
-				} else if (liveMsg) {
-					liveMsg.stream_error = {code: data.code ?? null, message: errorMessage, retryable: true};
-					liveMsg.id = toFailedMessageId(liveMsg.id);
-				}
-				chatStore.clearStream(chatId, streamEntry);
+				// The stream stays registered: `done` with the answer so far may follow.
+				if (liveMsg) markFailed(liveMsg, data.code ?? null, data.message || useMainStore().getTranslation('chat.errors.request_failed'));
 				break;
 			}
 		}
@@ -377,12 +375,21 @@ export function useChatStream() {
 		if (toolCall && !hasError) toolCall.output = JSON.stringify(result);
 	}
 
-	function restoreUnsavedDraft(userMessageId: string | null, streamingMessageId: string, content: string, parts?: any[]): boolean {
-		const userMsg = userMessageId ? chatStore.messages.find(m => m.id === userMessageId) : undefined;
-		if (!userMsg) return false;
-		chatStore.messages = chatStore.messages.filter(m => m.id !== streamingMessageId && m.id !== userMessageId);
+	function restoreUnsavedDraft({chatId, userMessage, assistantMessage}: ActiveChatStream, content: string, parts?: any[]): boolean {
+		if (!userMessage || isPersistedMessageId(userMessage.id) || chatStore.activeChat?.id !== chatId) return false;
+		chatStore.messages = chatStore.messages.filter(m => m.id !== assistantMessage.id && m.id !== userMessage.id);
 		chatStore.stageDraft(content, parts);
 		return true;
+	}
+
+	/** Ends a stream that sent no `done`: an unsaved message returns to the composer, any other failed turn is kept to be shown and retried. */
+	function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): boolean {
+		chatStore.clearStream(streamEntry.chatId, streamEntry);
+		const error = streamEntry.assistantMessage.stream_error;
+		const refused = restoreUnsavedDraft(streamEntry, content, parts);
+		if (refused && error) useMainStore().toast(error.message, {type: 'error'});
+		if (!refused && error) chatStore.keepFailedStream(streamEntry);
+		return refused;
 	}
 
 	/** Streams a turn; resolves to true when the server refused it before saving the user message. */
@@ -396,7 +403,7 @@ export function useChatStream() {
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
 		const streamingMessageId = makePlaceholderId('streaming');
 		const userMessage = userMessageId ? newMessage(modelStore, chatId, userMessageId, 'user', content, parts) : null;
-		const assistantMessage = newMessage(modelStore, chatId, streamingMessageId, 'assistant', '');
+		const assistantMessage: ChatMessage = {...newMessage(modelStore, chatId, streamingMessageId, 'assistant', ''), regenerate_from_message_id: regenerateFromMessageId};
 
 		const streamEntry = chatStore.registerStream({
 			chatId,
@@ -445,11 +452,10 @@ export function useChatStream() {
 
 			if (!response.ok) {
 				const bodyText = await response.text().catch(() => '');
-				const message = extractStreamErrorMessage(response.status, bodyText, response.statusText);
+				const message = extractStreamErrorMessage(bodyText) ?? useMainStore().getTranslation('chat.errors.request_failed');
 				console.error('Stream HTTP error:', response.status, message);
-				markStreamFailed(streamEntry, `http_${response.status}`, message);
-				chatStore.clearStream(chatId, streamEntry);
-				return false;
+				markFailed(streamEntry.assistantMessage, `http_${response.status}`, message);
+				return endUnfinished(streamEntry, content, parts);
 			}
 
 			const reader = response.body?.getReader();
@@ -480,18 +486,15 @@ export function useChatStream() {
 				}
 			}
 			// A stream that ends without `done` or `error`, such as a stopped turn that had written nothing, leaves its placeholder behind.
-			const unfinished = chatStore.activeStreams[chatId] === streamEntry;
-			if (unfinished) chatStore.clearStream(chatId, streamEntry);
-			if (streamEntry.assistantMessage.stream_error || streamEntry.assistantMessage.guard_blocked) return false;
-			const refused = unfinished && chatStore.activeChat?.id === chatId ? restoreUnsavedDraft(userMessageId, streamingMessageId, content, parts) : false;
-			if (unfinished && !refused && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
+			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
+			const refused = endUnfinished(streamEntry, content, parts);
+			if (!refused && !streamEntry.assistantMessage.stream_error && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
 			return refused;
 		} catch (e) {
 			console.error('Failed to stream:', e);
-			const message = e instanceof Error && e.message ? e.message : translateOr('chat.errors.network_failed', 'Network connection lost while streaming. Try again.');
-			markStreamFailed(streamEntry, 'network_error', message);
-			chatStore.clearStream(chatId, streamEntry);
-			return false;
+			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
+			markFailed(streamEntry.assistantMessage, 'network_error', useMainStore().getTranslation('chat.errors.network_failed'));
+			return endUnfinished(streamEntry, content, parts);
 		}
 	}
 
