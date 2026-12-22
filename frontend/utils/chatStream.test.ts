@@ -170,6 +170,24 @@ describe('mergeActiveStreamMessages', () => {
 		expect(mergeActiveStreamMessages(persisted, stream).map(m => m.id)).toEqual([savedUserId, 'failed-1']);
 	});
 
+	test('a failed turn is left out once the server answered its prompt after all', () => {
+		const user = makeMessage({id: savedUserId, role: 'user', content: 'Prompt'});
+		const answer = makeMessage({id: '22222222-2222-2222-2222-222222222222', role: 'assistant', content: 'Full answer'});
+		const stream = (userMessage: ChatMessage | null): ActiveChatStream => ({
+			chatId: 'chat-a',
+			userMessage,
+			assistantMessage: makeMessage({id: 'failed-1', role: 'assistant', content: 'Partial', stream_error: {code: 'network_error', message: 'Lost'}}),
+			arenaRound: null,
+			waitingForAgents: false,
+			contextTokens: null,
+		});
+		expect(mergeActiveStreamMessages([user, answer], stream(user))).toEqual([user, answer]);
+		expect(mergeActiveStreamMessages([user, answer], stream(null))).toEqual([user, answer]);
+		expect(mergeActiveStreamMessages([user], stream(user)).map(m => m.id)).toEqual([savedUserId, 'failed-1']);
+		const unsaved = makeMessage({id: 'user-2', role: 'user', content: 'Next'});
+		expect(mergeActiveStreamMessages([user, answer], stream(unsaved)).map(m => m.id)).toEqual([savedUserId, answer.id, 'user-2', 'failed-1']);
+	});
+
 	test('a saved partial answer keeps its error and is never added to another fork', () => {
 		const answerId = '22222222-2222-2222-2222-222222222222';
 		const error = {code: 'chat_error', message: 'Failed'};

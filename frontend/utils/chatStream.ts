@@ -56,7 +56,8 @@ export function buildRetryParams(messages: ChatMessage[], targetMessageId: strin
 
 /**
  * Merges a running or failed stream's user and assistant messages onto persisted server messages
- * when its chat is loaded again. A regeneration takes the place of the answer it replaces.
+ * when its chat is loaded again. A regeneration takes the place of the answer it replaces. A failed turn is left out when
+ * the server answered its prompt after all, because it finished after the connection was lost.
  */
 export function mergeActiveStreamMessages(persistedMessages: ChatMessage[], stream: ActiveChatStream | undefined): ChatMessage[] {
 	if (!stream) return persistedMessages;
@@ -69,6 +70,8 @@ export function mergeActiveStreamMessages(persistedMessages: ChatMessage[], stre
 	}
 
 	const replacedIndex = persistedMessages.findIndex(m => m.id === assistantMessage.regenerate_from_message_id);
+	const promptSaved = !userMessage || persistedMessages.some(m => m.id === userMessage.id);
+	if (assistantMessage.stream_error && replacedIndex === -1 && promptSaved && persistedMessages.at(-1)?.role === 'assistant') return persistedMessages;
 	const merged = replacedIndex === -1 ? [...persistedMessages] : persistedMessages.slice(0, replacedIndex);
 	if (userMessage && !merged.some(m => m.id === userMessage.id)) merged.push(userMessage);
 	if (!stream.arenaRound) merged.push(assistantMessage);

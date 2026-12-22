@@ -531,6 +531,35 @@ mod prepare {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_retry_replaces_an_answer_saved_after_the_connection_was_lost(pool: PgPool) -> TestResult {
+		use crate::types::chat::runner::prepare::select_fork;
+
+		let setup = setup(&pool).await?;
+		let mut ids: Vec<uuid::Uuid> = Vec::new();
+		for role in ["user", "assistant", "user"] {
+			let id = sqlx::query_scalar("INSERT INTO messages (chat_id, role, content, parent_id) VALUES ($1, $2, 'text', $3) RETURNING id")
+				.bind(setup.chat_id)
+				.bind(role)
+				.bind(ids.last())
+				.fetch_one(&pool)
+				.await?;
+			ids.push(id);
+		}
+		let mut req = request("prepare-model", None)?;
+		req.skip_user_message = true;
+		let fork = || async { select_fork(&pool, &setup.chat_id, &req, None).await.map(|(parent, index, history)| (parent, index, history.len())).map_err(|error| format!("{error:?}")) };
+		assert_eq!(fork().await?, (Some(ids[2]), 1, 3));
+
+		sqlx::query("INSERT INTO messages (chat_id, role, content, parent_id) VALUES ($1, 'assistant', 'finished', $2)")
+			.bind(setup.chat_id)
+			.bind(ids[2])
+			.execute(&pool)
+			.await?;
+		assert_eq!(fork().await?, (Some(ids[2]), 2, 3), "the saved answer is replaced and not sent to the model");
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn a_regeneration_replaces_the_answer_only_once_it_is_saved(pool: PgPool) -> TestResult {
 		crate::config::Config::init(&pool).await?;
 		crate::i18n::I18n::init(&pool).await;

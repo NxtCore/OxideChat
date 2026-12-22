@@ -72,6 +72,12 @@ export function useChatStream() {
 		if (chatStore.messages.includes(message)) chatStore.messages = chatStore.messages.filter(m => m === message || m.id !== message.id);
 	}
 
+	/** Shows the answer and the messages after it again that a failed regeneration right before this message hid. */
+	function restoreReplacedAnswer(message: ChatMessage, chatId: string) {
+		const previous = chatStore.messages[chatStore.messages.indexOf(message) - 1];
+		if (previous?.regenerate_from_message_id && !isPersistedMessageId(previous.id)) void chatStore.fetchChat(chatId, {silent: true});
+	}
+
 	function applyEvent(data: any, chatId: string, msg: ChatMessage | undefined, streamEntry?: ActiveChatStream): Promise<void> | void {
 		const userMsg = streamEntry?.userMessage ?? undefined;
 
@@ -82,6 +88,7 @@ export function useChatStream() {
 					Object.assign(userMsg, data.message, {chat_id: chatId});
 					userMsg.client_id = clientId;
 					dropLoadedCopy(userMsg);
+					restoreReplacedAnswer(userMsg, chatId);
 				}
 				break;
 			case 'interactive_ui':

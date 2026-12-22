@@ -942,13 +942,13 @@ async function dismissStreamError() {
 		props.message.tool_calls?.length ||
 		props.message.content_parts?.length
 	);
-	if (hasPartialOutput || isPersisted.value) {
+	const replacesAnswer = Boolean(props.message.regenerate_from_message_id);
+	if (isPersisted.value || (hasPartialOutput && !replacesAnswer)) {
 		props.message.stream_error = null;
 		return;
 	}
 	const prompt = chatStore.messages[chatStore.messages.findIndex(m => m.id === props.message.id) - 1];
 	const unsavedPrompt = prompt?.role === 'user' && !isPersistedMessageId(prompt.id) ? prompt : null;
-	const replacesAnswer = Boolean(props.message.regenerate_from_message_id);
 	chatStore.messages = chatStore.messages.filter(m => m.id !== props.message.id && m.id !== unsavedPrompt?.id);
 	if (unsavedPrompt) chatStore.stageDraft(unsavedPrompt.content, unsavedPrompt.content_parts ?? undefined);
 	if (chatId && replacesAnswer) await chatStore.fetchChat(chatId, {silent: true});

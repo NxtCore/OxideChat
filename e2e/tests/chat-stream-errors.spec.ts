@@ -245,6 +245,38 @@ test.describe('failed chat turns', () => {
 			}
 		});
 
+		test('a regeneration that fails after some text never hides saved messages for good', async ({page, t, seed}) => {
+			await pickModel(page, t, seed.model.displayName);
+			await send(page, 'Question one');
+			await expectAnswered(page);
+			await send(page, 'Question two');
+			await expectAnswered(page, 2);
+
+			const failRegeneration = async () => {
+				const events = [{type: 'text_delta', content: 'Half an answer'}, {type: 'error', code: 'chat_error', message: 'Cut off'}];
+				await page.route(STREAM, route => route.fulfill({contentType: 'text/event-stream', body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('')}));
+				const first = messages(page, 'assistant').first();
+				await first.hover();
+				await first.getByTestId('message-action-regenerate').click();
+				await expect(errorCard(page)).toBeVisible();
+				await expect(messages(page, 'assistant')).toHaveCount(1);
+				await expect(messages(page, 'assistant')).toContainText('Half an answer');
+				await page.unroute(STREAM);
+			};
+
+			await failRegeneration();
+			await page.getByTestId('stream-error-dismiss').click();
+			await expectAnswered(page, 2);
+			await expect(messages(page, 'assistant').first()).toContainText('Mock reply: Question one');
+
+			await failRegeneration();
+			await send(page, 'Question three');
+			await expectAnswered(page, 3);
+			await expect(messages(page, 'user')).toHaveCount(3);
+			await expect(messages(page, 'assistant').first()).toContainText('Mock reply: Question one');
+			await expect(messages(page, 'assistant').last()).toContainText('Mock reply: Question three');
+		});
+
 		test('only the last failed answer can be retried, also with another model', async ({page, t, seed}) => {
 			await pickModel(page, t, failing);
 			await send(page, 'Question A');
