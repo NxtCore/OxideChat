@@ -56,6 +56,8 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/workspaces/{id}", get(workspaces::get_workspace).patch(workspaces::update_workspace).delete(workspaces::delete_workspace))
 		// Chats
 		.route("/api/v1/chats", get(chats::list_chats).post(chats::create_chat))
+		.route("/api/v1/chats/search", get(chats::search_chats))
+		.route("/api/v1/chats/import", post(chats::import_chats).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)))
 		.route("/api/v1/chats/{id}", get(chats::get_chat).patch(chats::update_chat).delete(chats::delete_chat))
 		.route("/api/v1/chats/{id}/sampling", put(chats::update_chat_sampling))
 		.route("/api/v1/chats/{id}/subagent-model", put(chats::update_subagent_model))

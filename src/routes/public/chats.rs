@@ -1,9 +1,10 @@
-use crate::types::{AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, CreateChatRequest, DeletedChatsResponse, JobState, Page, PageQuery, UpdateChatRequest, json_ok};
+use crate::types::{AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, ChatSearchParams, CreateChatRequest, DeletedChatsResponse, ImportChatsParams, JobState, Page, PageQuery, UpdateChatRequest, json_ok};
 use crate::types::models::Model;
 use crate::types::UpdateSubagentModelRequest;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
+	body::Bytes,
 	extract::{Path, Query, State},
 	http::StatusCode,
 	response::Response,
@@ -14,7 +15,7 @@ use uuid::Uuid;
 /// GET /api/v1/chats
 pub async fn list_chats(State(state): State<Arc<JobState>>, user: AuthUser, Query(page): Query<PageQuery>, Query(params): Query<ChatListParams>) -> Result<Response, AppError> {
 	let pagination = Chat::pagination(&page);
-	let mut chats = Chat::list_by_user(&state.db, &user.id, params.workspace_id.as_ref(), params.include_archived, pagination.limit, pagination.offset).await?;
+	let mut chats = Chat::list_by_user(&state.db, &user.id, &params, pagination.limit, pagination.offset).await?;
 	let has_more = chats.len() > pagination.page_size;
 	chats.truncate(pagination.page_size);
 	let chat_ids: Vec<Uuid> = chats.iter().map(|c| c.id).collect();
@@ -27,6 +28,16 @@ pub async fn list_chats(State(state): State<Arc<JobState>>, user: AuthUser, Quer
 		})
 		.collect::<Vec<_>>();
 	json_ok(Page { has_more, items: responses })
+}
+
+/// GET /api/v1/chats/search
+pub async fn search_chats(State(state): State<Arc<JobState>>, user: AuthUser, Query(page): Query<PageQuery>, Query(params): Query<ChatSearchParams>) -> Result<Response, AppError> {
+	json_ok(Chat::search_for_user(&state.db, &user.id, &params, &page).await?)
+}
+
+/// POST /api/v1/chats/import
+pub async fn import_chats(State(state): State<Arc<JobState>>, user: AuthUser, Query(params): Query<ImportChatsParams>, body: Bytes) -> Result<Response, AppError> {
+	json_ok(Chat::import_from_bytes(&state.db, &user.id, params.workspace_id.as_ref(), &body).await?)
 }
 
 /// POST /api/v1/chats

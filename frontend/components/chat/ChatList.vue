@@ -1,12 +1,26 @@
 <template>
 	<div class="flex flex-col h-full">
-		<ShadButton
-			class="mx-2 mt-2 mb-4 flex items-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-			@click="createNewChat"
-		>
-			<Plus class="h-4 w-4" />
-			<span>{{ store.getTranslation('chat.list.new_chat') }}</span>
-		</ShadButton>
+		<div class="mx-2 mt-2 mb-3 flex flex-col gap-2">
+			<ShadButton
+				class="flex items-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
+				@click="createNewChat"
+			>
+				<Plus class="h-4 w-4" />
+				<span>{{ store.getTranslation('chat.list.new_chat') }}</span>
+			</ShadButton>
+			<ShadButton
+				variant="outline"
+				data-testid="sidebar-search-trigger"
+				class="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:text-foreground"
+				@click="emit('open-search')"
+			>
+				<span class="flex items-center gap-2 truncate">
+					<Search class="h-3.5 w-3.5 shrink-0" />
+					<span class="truncate">{{ store.getTranslation('chat.list.search_chats') }}</span>
+				</span>
+				<kbd class="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:inline-block">{{ modKey }}+K</kbd>
+			</ShadButton>
+		</div>
 		<div class="flex-1 space-y-1 overflow-y-auto px-2">
 			<template v-if="chatStore.chatsLoading">
 				<div v-for="i in 5" :key="i" class="mx-1 h-8 animate-pulse rounded-md bg-muted" />
@@ -33,13 +47,27 @@
 						</template>
 					</template>
 				</template>
+
+				<div v-if="chatStore.hasMoreChats" class="py-2 text-center">
+					<ShadButton
+						variant="ghost"
+						size="sm"
+						data-testid="chat-list-load-more"
+						class="w-full text-xs text-muted-foreground hover:text-foreground"
+						:disabled="chatStore.chatsLoadingMore"
+						@click="loadMore"
+					>
+						<Loader2 v-if="chatStore.chatsLoadingMore" class="mr-2 h-3.5 w-3.5 animate-spin" />
+						<span>{{ chatStore.chatsLoadingMore ? store.getTranslation('chat.list.loading_more') : store.getTranslation('chat.list.load_more') }}</span>
+					</ShadButton>
+				</div>
 			</template>
 		</div>
 	</div>
 </template>
 
 <script setup lang="ts">
-import {Plus} from 'lucide-vue-next';
+import {Loader2, Plus, Search} from 'lucide-vue-next';
 import ChatListItem from './ChatListItem.vue';
 import SubagentListItem from './SubagentListItem.vue';
 import type {Chat} from '~/types/chat';
@@ -48,10 +76,16 @@ import {useMainStore} from '~/stores';
 import {computed} from 'vue';
 import {useRouter} from 'vue-router';
 
+const emit = defineEmits<{
+	'open-search': [];
+}>();
+
 const router = useRouter();
 
 const chatStore = useChatStore();
 const store = useMainStore();
+
+const modKey = useModKey();
 
 const lineageId = computed(() => chatStore.parentChat?.id ?? chatStore.activeChat?.id ?? null);
 
@@ -103,5 +137,9 @@ function selectChat(chat: Chat) {
 async function createNewChat() {
 	router.push('/');
 	chatStore.setActiveChat(null);
+}
+
+function loadMore() {
+	chatStore.loadMoreChats();
 }
 </script>

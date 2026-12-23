@@ -510,3 +510,52 @@ pub struct ParentChat {
 	pub id: Uuid,
 	pub title: Option<String>,
 }
+
+/// A single full-text search hit across a user's chat titles and active messages.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ChatSearchResult"))]
+pub struct ChatSearchResultResponse {
+	pub chat: ChatResponse,
+	pub highlights: ChatSearchHighlights,
+}
+
+/// Texts of a search hit in which U+0002 starts and U+0003 ends each matched word.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ChatSearchHighlights {
+	pub title: Option<String>,
+	pub snippet: Option<String>,
+}
+
+/// Summary returned by `POST /api/v1/chats/import`.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ImportChatsResponse {
+	/// The new chats, in the order of the file.
+	pub chat_ids: Vec<Uuid>,
+	pub skipped_count: usize,
+	pub warnings: Vec<ImportWarning>,
+}
+
+/// Why an entry of an import file was skipped or imported incompletely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ImportWarningReason {
+	NoMessages,
+	Malformed,
+	TooManyMessages,
+	ContentDropped,
+}
+
+/// A note about one entry of an import file, translated by the client.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ImportWarning {
+	pub reason: ImportWarningReason,
+	/// Position of the entry in the file, starting at 1.
+	pub index: usize,
+	pub title: Option<String>,
+	/// Messages of a chat that has too many, or attachments and tool results that were dropped.
+	pub count: Option<usize>,
+}

@@ -6,6 +6,8 @@ pub mod bindings;
 pub mod budgets;
 pub mod catalog;
 pub mod chat_runner;
+pub mod chat_import;
+pub mod chat_search;
 pub mod chats;
 pub mod config;
 pub mod conversation;

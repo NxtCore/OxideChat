@@ -48,3 +48,51 @@ pub(super) struct SubagentRow {
 	pub created_at: Option<DateTime<Utc>>,
 	pub finished_at: Option<DateTime<Utc>>,
 }
+
+#[derive(Debug)]
+pub(super) struct ChatSearchRow {
+	pub id: Uuid,
+	pub workspace_id: Option<Uuid>,
+	pub title: Option<String>,
+	pub is_pinned: bool,
+	pub is_archived: bool,
+	pub branched_from_chat_id: Option<Uuid>,
+	pub branched_from_message_id: Option<Uuid>,
+	pub sampling: sqlx::types::Json<super::ChatSampling>,
+	pub parent_chat_id: Option<Uuid>,
+	pub subagent_status: Option<String>,
+	pub subagent_agent: Option<String>,
+	pub subagent_model_id: Option<Uuid>,
+	pub excluded_mcp_connections: Vec<Uuid>,
+	pub created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
+	pub title_headline: Option<String>,
+	pub snippet: Option<String>,
+}
+
+impl ChatSearchRow {
+	pub fn into_parts(self) -> (super::Chat, super::ChatSearchHighlights) {
+		let chat = super::Chat {
+			id: self.id,
+			workspace_id: self.workspace_id,
+			title: self.title,
+			is_pinned: self.is_pinned,
+			is_archived: self.is_archived,
+			branched_from_chat_id: self.branched_from_chat_id,
+			branched_from_message_id: self.branched_from_message_id,
+			sampling: self.sampling,
+			parent_chat_id: self.parent_chat_id,
+			subagent_status: self.subagent_status,
+			subagent_agent: self.subagent_agent,
+			subagent_model_id: self.subagent_model_id,
+			excluded_mcp_connections: self.excluded_mcp_connections,
+			created_at: self.created_at,
+			updated_at: self.updated_at,
+		};
+		let highlights = super::ChatSearchHighlights {
+			title: self.title_headline,
+			snippet: self.snippet,
+		};
+		(chat, highlights)
+	}
+}
