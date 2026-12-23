@@ -71,7 +71,7 @@ attachments: AttachmentSettings,
  */
 interactive_ui: InteractiveUiSettings, 
 /**
- * Global default conversation starters for regular models; `None` uses localized fallbacks, `Some(vec![])` disables them.
+ * Global default conversation starters for regular models; `None` uses the localized built-in ones, `Some(vec![])` (the default) shows none.
  */
 default_starters: Array<string> | null, 
 /**
