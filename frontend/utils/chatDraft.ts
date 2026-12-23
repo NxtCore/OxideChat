@@ -1,31 +1,31 @@
 const DRAFT_PREFIX = 'oxide-chat-draft:';
 
-export function chatDraftKey(chatId: string | null | undefined): string {
-	return `${DRAFT_PREFIX}${chatId || 'new'}`;
+export function chatDraftKey(userId: string, chatId: string | null | undefined): string {
+	return `${DRAFT_PREFIX}${userId}:${chatId || 'new'}`;
 }
 
-export function loadChatDraft(chatId: string | null | undefined): string {
+export function loadChatDraft(userId: string, chatId: string | null | undefined): string {
 	if (typeof window === 'undefined') return '';
 	try {
-		return localStorage.getItem(chatDraftKey(chatId)) ?? '';
+		return localStorage.getItem(chatDraftKey(userId, chatId)) ?? '';
 	} catch {
 		return '';
 	}
 }
 
-export function saveChatDraft(chatId: string | null | undefined, text: string): void {
+export function saveChatDraft(userId: string, chatId: string | null | undefined, text: string): void {
 	if (typeof window === 'undefined') return;
 	try {
-		const key = chatDraftKey(chatId);
+		const key = chatDraftKey(userId, chatId);
 		if (text.length > 0) localStorage.setItem(key, text);
 		else localStorage.removeItem(key);
 	} catch {}
 }
 
-export function clearChatDraft(chatId: string | null | undefined): void {
+export function clearChatDraft(userId: string, chatId: string | null | undefined): void {
 	if (typeof window === 'undefined') return;
 	try {
-		localStorage.removeItem(chatDraftKey(chatId));
+		localStorage.removeItem(chatDraftKey(userId, chatId));
 	} catch {}
 }
 

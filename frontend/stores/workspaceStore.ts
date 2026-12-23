@@ -100,7 +100,13 @@ export const useWorkspaceStore = defineStore('workspace', {
 				const {$customFetch} = useNuxtApp();
 				const query = new URLSearchParams({action: opts.action});
 				if (opts.action === 'move' && opts.target_workspace_id) query.set('target_workspace_id', opts.target_workspace_id);
+				const chatStore = useChatStore();
+				const deletedChatIds = opts.action === 'delete' ? chatStore.chats.filter(c => c.workspace_id === id).map(c => c.id) : [];
 				await $customFetch(`/api/v1/workspaces/${id}?${query.toString()}`, {method: 'DELETE'});
+				if (deletedChatIds.length > 0) {
+					const userId = useMainStore().auth.user?.id ?? '';
+					for (const chatId of deletedChatIds) clearChatDraft(userId, chatId);
+				}
 				this.workspaces = this.workspaces.filter(w => w.id !== id);
 				if (this.activeWorkspaceId === id) {
 					this.activeWorkspaceId = null;

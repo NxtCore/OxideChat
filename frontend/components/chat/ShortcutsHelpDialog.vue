@@ -45,7 +45,6 @@ const shortcuts = computed(() => [
 	{labelKey: 'chat.shortcuts.focus_composer', combos: [['/']]},
 	{labelKey: 'chat.shortcuts.toggle_help', combos: [['?'], [modKey.value, '/']]},
 	{labelKey: 'chat.shortcuts.toggle_sidebar', combos: [[modKey.value, 'B']]},
-	{labelKey: 'chat.shortcuts.save_settings', combos: [[modKey.value, 'S']]},
 	{labelKey: 'chat.shortcuts.send_message', combos: [['Enter']]},
 	{labelKey: 'chat.shortcuts.new_line', combos: [['Shift', 'Enter']]},
 ]);

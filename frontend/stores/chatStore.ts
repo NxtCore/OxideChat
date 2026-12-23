@@ -42,6 +42,7 @@ interface ChatState {
 
 	pendingBranchContent: string | null;
 	pendingBranchParts: any[] | null;
+	pendingBranchChatId: string | null;
 
 	draftSampling: ChatSampling;
 
@@ -70,6 +71,7 @@ export const useChatStore = defineStore('chat', {
 
 		pendingBranchContent: null,
 		pendingBranchParts: null,
+		pendingBranchChatId: null,
 
 		initialized: false,
 	}),
@@ -364,6 +366,7 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		stageDraft(content: string, parts?: any[]) {
+			this.pendingBranchChatId = this.activeChat?.id ?? null;
 			this.pendingBranchContent = content || null;
 			this.pendingBranchParts = parts && parts.length > 0 ? parts : null;
 		},
@@ -379,7 +382,7 @@ export const useChatStore = defineStore('chat', {
 			}
 			this.chats = this.chats.filter(c => c.id !== id);
 			this.activeChat = null;
-			clearChatDraft(id);
+			clearChatDraft(useMainStore().auth.user?.id ?? '', id);
 			return true;
 		},
 
@@ -387,8 +390,11 @@ export const useChatStore = defineStore('chat', {
 			try {
 				const {$customFetch} = useNuxtApp();
 				const router = useRouter();
+				const userId = useMainStore().auth.user?.id ?? '';
+				const subagentIds = this.activeChat?.id === id || this.parentChat?.id === id ? this.subagents.map(agent => agent.id) : [];
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
-				clearChatDraft(id);
+				clearChatDraft(userId, id);
+				for (const subagentId of subagentIds) clearChatDraft(userId, subagentId);
 				this.chats = this.chats.filter(c => c.id !== id);
 				delete this.activeStreams[id];
 				delete this.failedStreams[id];
@@ -481,6 +487,7 @@ export const useChatStore = defineStore('chat', {
 				this.chats.unshift(newChat);
 
 				if (branchResult.prefill_content || branchResult.prefill_parts) {
+					this.pendingBranchChatId = newChat.id;
 					this.pendingBranchContent = branchResult.prefill_content || null;
 					this.pendingBranchParts = branchResult.prefill_parts || null;
 				}
@@ -496,6 +503,7 @@ export const useChatStore = defineStore('chat', {
 		clearPendingBranch() {
 			this.pendingBranchContent = null;
 			this.pendingBranchParts = null;
+			this.pendingBranchChatId = null;
 		},
 
 		async init(opts: {initialChatId?: string | null} = {}) {

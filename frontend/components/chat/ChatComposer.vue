@@ -55,6 +55,7 @@
 					</div>
 				</div>
 				<ShadTextarea
+					id="chat-composer-textarea"
 					ref="textareaRef"
 					v-model="message"
 					:placeholder="placeholder"
@@ -159,10 +160,13 @@ const preferencesStore = usePreferencesStore();
 const budgetStore = useBudgetStore();
 const store = useMainStore();
 useMcpSignInResult();
+const route = useRoute();
 const message = ref('');
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const budgetWarningDismissed = ref(false);
-let isHydratingDraft = false;
+const draftChatId = ref<string | null | undefined>(null);
+const myChatId = computed(() => (route.params.id as string | undefined) ?? null);
+const userId = computed(() => store.auth.user?.id ?? '');
 
 interface AttachedImage {
 	id: string;
@@ -184,23 +188,18 @@ const isDragging = ref(false);
 let dragDepth = 0;
 
 function hydrateDraft(chatId: string | null | undefined) {
-	isHydratingDraft = true;
-	message.value = loadChatDraft(chatId);
-	isHydratingDraft = false;
-	if (chatStore.pendingBranchContent || chatStore.pendingBranchParts) {
-		restorePending();
-		return;
-	}
+	draftChatId.value = chatId;
+	message.value = loadChatDraft(userId.value, chatId);
+	restorePending();
 	nextTick(() => autoResize());
 }
 
 function restorePending() {
 	if (!chatStore.pendingBranchContent && !chatStore.pendingBranchParts) return;
+	if (chatStore.pendingBranchChatId !== myChatId.value) return;
 	const pending = chatStore.pendingBranchContent;
 	if (pending && pending !== message.value.trim()) {
-		isHydratingDraft = true;
 		message.value = message.value.trim() ? `${pending}\n\n${message.value}` : pending;
-		isHydratingDraft = false;
 		nextTick(() => autoResize());
 	}
 	for (const part of chatStore.pendingBranchParts ?? []) {
@@ -218,7 +217,7 @@ function restorePending() {
 }
 
 onMounted(() => hydrateDraft(chatStore.activeChat?.id));
-watch(() => [chatStore.pendingBranchContent, chatStore.pendingBranchParts], restorePending);
+watch(() => [chatStore.pendingBranchContent, chatStore.pendingBranchParts, chatStore.pendingBranchChatId], restorePending);
 watch(
 	() => chatStore.activeChat?.id,
 	(chatId) => {
@@ -226,8 +225,7 @@ watch(
 	},
 );
 watch(message, (value) => {
-	if (isHydratingDraft) return;
-	saveChatDraft(chatStore.activeChat?.id, value);
+	saveChatDraft(userId.value, draftChatId.value, value);
 });
 
 const supportsImages = computed(() => {
@@ -385,10 +383,8 @@ async function sendMessage() {
 
 	const activeDraftChatId = chatStore.activeChat?.id;
 	const textToSend = message.value.trim();
-	clearChatDraft(activeDraftChatId);
-	isHydratingDraft = true;
+	clearChatDraft(userId.value, activeDraftChatId);
 	message.value = '';
-	isHydratingDraft = false;
 	for (const img of attachedImages.value) {
 		URL.revokeObjectURL(img.previewUrl);
 	}

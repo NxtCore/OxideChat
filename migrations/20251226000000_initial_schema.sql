@@ -8559,8 +8559,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'chat.shortcuts.toggle_help', 'Tastenkürzel anzeigen'),
     ('en', 'chat.shortcuts.toggle_sidebar', 'Toggle sidebar'),
     ('de', 'chat.shortcuts.toggle_sidebar', 'Seitenleiste ein-/ausblenden'),
-    ('en', 'chat.shortcuts.save_settings', 'Save settings'),
-    ('de', 'chat.shortcuts.save_settings', 'Einstellungen speichern'),
     ('en', 'chat.shortcuts.send_message', 'Send message'),
     ('de', 'chat.shortcuts.send_message', 'Nachricht senden'),
     ('en', 'chat.shortcuts.new_line', 'Insert new line'),
