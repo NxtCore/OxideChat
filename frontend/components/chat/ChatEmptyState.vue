@@ -33,7 +33,7 @@
 					{{ store.getTranslation('chat.stream_error.retry') }}
 				</ShadButton>
 			</div>
-			<div v-else-if="!modelStore.modelsLoading" class="mb-8 flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-6 text-center shadow-sm" data-testid="zero-model-card">
+			<div v-else-if="modelStore.noModels" class="mb-8 flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-6 text-center shadow-sm" data-testid="zero-model-card">
 				<img :src="store.appIcon" alt="" class="mb-4 h-14 w-14 object-contain" />
 				<h1 class="mb-2 text-xl font-semibold text-foreground">{{ store.getTranslation('chat.empty_state.no_models_title') }}</h1>
 				<p class="text-sm text-muted-foreground">

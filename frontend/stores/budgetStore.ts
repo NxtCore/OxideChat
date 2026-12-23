@@ -18,6 +18,7 @@ import type {
 } from '~/types/budgets';
 
 const PINNED_BUDGET_KEY = 'oxide-budget-pinned';
+const RESET_CHECK_MS = 60_000;
 let userOverviewRequestSeq = 0;
 
 function loadBudgetPinned(): boolean {
@@ -127,7 +128,23 @@ export const useBudgetStore = defineStore('budget', {
 			const {$customFetch} = useNuxtApp();
 			this.myStatus = await $customFetch<UserBudgetStatus>('/api/v1/me/budget');
 			this.myStatusStale = false;
+			this.watchNextReset();
 			return this.myStatus;
+		},
+		watchNextReset() {
+			if (!import.meta.client) return;
+			const status = this.myStatus;
+			const next = nextBudgetReset(status?.budgets ?? []);
+			if (next === null) return;
+			const wait = next - Date.now() + 1000;
+			setTimeout(
+				() => {
+					if (this.myStatus !== status) return;
+					if (Date.now() < next) this.watchNextReset();
+					else this.fetchMyBudget().catch(() => this.watchNextReset());
+				},
+				wait > 0 ? Math.min(wait, RESET_CHECK_MS) : RESET_CHECK_MS,
+			);
 		},
 		async ensureMyBudget() {
 			if (!this.myStatus || this.myStatusStale) await inflight('my-budget', () => this.fetchMyBudget());

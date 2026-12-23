@@ -37,15 +37,16 @@ onMounted(() => {
 	isMac.value = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 });
 
-const modKey = computed(() => (isMac.value ? 'Cmd' : 'Ctrl'));
+const keyName = (key: string) => store.getTranslation(`chat.shortcuts.key_${key}`);
+const modKey = computed(() => keyName(isMac.value ? 'cmd' : 'ctrl'));
 
 const shortcuts = computed(() => [
-	{labelKey: 'chat.shortcuts.new_chat', combos: [[modKey.value, 'Shift', 'O']]},
-	{labelKey: 'chat.shortcuts.stop_stream', combos: [['Esc']]},
+	{labelKey: 'chat.shortcuts.new_chat', combos: [[modKey.value, keyName('shift'), 'O']]},
+	{labelKey: 'chat.shortcuts.stop_stream', combos: [[keyName('esc')]]},
 	{labelKey: 'chat.shortcuts.focus_composer', combos: [['/']]},
 	{labelKey: 'chat.shortcuts.toggle_help', combos: [['?'], [modKey.value, '/']]},
 	{labelKey: 'chat.shortcuts.toggle_sidebar', combos: [[modKey.value, 'B']]},
-	{labelKey: 'chat.shortcuts.send_message', combos: [['Enter']]},
-	{labelKey: 'chat.shortcuts.new_line', combos: [['Shift', 'Enter']]},
+	{labelKey: 'chat.shortcuts.send_message', combos: [[keyName('enter')]]},
+	{labelKey: 'chat.shortcuts.new_line', combos: [[keyName('shift'), keyName('enter')]]},
 ]);
 </script>

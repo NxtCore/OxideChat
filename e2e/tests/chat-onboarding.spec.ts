@@ -120,6 +120,52 @@ test.describe('chat onboarding', () => {
 		});
 	});
 
+	test('the chat picker guides an admin without models even when a preset is listed', async ({page, api, t, seed}) => {
+		const name = uniqueName('Only preset');
+		const preset = await api.post('/api/v1/presets', {slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, base_model_id: seed.model.id});
+		try {
+			await page.route(MODELS, route => route.fulfill({json: EMPTY_MODELS}));
+			await page.goto('/');
+			await page.getByTestId('model-selector').click();
+			await expect(page.locator(`[data-testid="picker-preset"][data-preset-id="${preset.id}"], [data-testid="picker-preset"][data-preset-key="${preset.key}"]`)).toBeVisible();
+			await expect(page.getByTestId('model-picker-empty-guidance')).toContainText(t('chat.model_selector.no_models_admin_hint'));
+		} finally {
+			await api.delete(`/api/v1/presets/${preset.id}`);
+		}
+	});
+
+	test('a settings picker without a match makes no zero-model claim before chat models were loaded', async ({page, t}) => {
+		await page.route(/\/api\/v1\/admin\/models(\?|$)/, route => route.fulfill({json: EMPTY_MODELS}));
+		await page.goto('/settings/admin-config?tab=chat');
+		await page.getByRole('button', {name: t('settings.admin_config.subagents_model_chat')}).click();
+		await expect(page.getByText(t('chat.model_selector.no_models'), {exact: true})).toBeVisible();
+		await expect(page.getByTestId('model-picker-empty-guidance')).toHaveCount(0);
+	});
+
+	test('erasing a typed starter returns to the state before it', async ({page, api, t}) => {
+		const original = (await api.get('/api/v1/base')).default_starters;
+		const status = page.getByTestId('config-default-starters-status');
+		const first = page.getByTestId('config-default-starter-0');
+		try {
+			for (const [stored, key] of [
+				[null, 'settings.admin_config.default_starters_using_defaults'],
+				[[], 'settings.admin_config.default_starters_disabled_state'],
+			] as const) {
+				await api.patch('/api/v1/admin/config', {default_starters: stored});
+				await page.goto('/settings/admin-config?tab=chat');
+				await expect(status).toHaveText(t(key));
+				await first.fill('Draft starter');
+				await expect(status).toHaveCount(0);
+				await expect(page.getByTestId('settings-save-bar')).toBeVisible();
+				await first.fill('');
+				await expect(status).toHaveText(t(key));
+				await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+			}
+		} finally {
+			await api.patch('/api/v1/admin/config', {default_starters: original});
+		}
+	});
+
 	test('a failed model load shows the error with retry and no zero-model claims', async ({page, t, allowErrors}) => {
 		allowErrors(/Failed to fetch models/, /500 .*\/api\/v1\/models/);
 		await page.route(MODELS, route => route.fulfill({status: 500, contentType: 'application/json', body: '{}'}));

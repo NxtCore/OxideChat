@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'bun:test';
 import type {EffectiveBudget} from '../types/budgets';
-import {budgetUsagePercent, decidingBlockingBudget, mostUsedBudget} from './budgets';
+import {budgetUsagePercent, decidingBlockingBudget, mostUsedBudget, nextBudgetReset} from './budgets';
 
 function makeBudget(overrides: {resets_at?: string | null; on_exceed?: string; exhausted?: boolean; spent?: string; amount?: string} = {}): EffectiveBudget {
 	return {
@@ -61,5 +61,18 @@ describe('mostUsedBudget', () => {
 		expect(mostUsedBudget([low, high])).toBe(high);
 		expect(mostUsedBudget([high, low])).toBe(high);
 		expect(mostUsedBudget([])).toBeNull();
+	});
+});
+
+describe('nextBudgetReset', () => {
+	it('is the earliest dated reset of any budget', () => {
+		const later = makeBudget({resets_at: '2026-02-01T00:00:00Z'});
+		const earlier = makeBudget({resets_at: '2026-01-01T00:00:00Z', exhausted: false});
+		expect(nextBudgetReset([later, makeBudget(), earlier])).toBe(Date.parse('2026-01-01T00:00:00Z'));
+	});
+
+	it('is null without a dated reset', () => {
+		expect(nextBudgetReset([])).toBeNull();
+		expect(nextBudgetReset([makeBudget(), makeBudget({resets_at: 'not-a-date'})])).toBeNull();
 	});
 });

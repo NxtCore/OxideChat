@@ -1,10 +1,10 @@
-use crate::types::{AppError, AuthUser, Chat, CreateWorkspaceRequest, DeleteWorkspaceParams, JobState, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction, WorkspaceResponse, json_ok};
+use crate::types::{AppError, AuthUser, Chat, CreateWorkspaceRequest, DeleteWorkspaceParams, DeletedChatsResponse, JobState, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction, WorkspaceResponse, json_ok};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
 	extract::{Path, Query, State},
 	http::StatusCode,
-	response::{IntoResponse, Response},
+	response::Response,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -49,9 +49,8 @@ pub async fn delete_workspace(State(state): State<Arc<JobState>>, user: AuthUser
 		}
 	}
 
-	if Workspace::delete_with_chat_disposition(&state.db, &id, &user.id, params.action, params.target_workspace_id.as_ref()).await? {
-		Ok((StatusCode::NO_CONTENT, "").into_response())
-	} else {
-		Err(ErrorCode::NotFound.into())
-	}
+	let chat_ids = Workspace::delete_with_chat_disposition(&state.db, &id, &user.id, params.action, params.target_workspace_id.as_ref())
+		.await?
+		.ok_or(ErrorCode::NotFound)?;
+	json_ok(DeletedChatsResponse { chat_ids })
 }

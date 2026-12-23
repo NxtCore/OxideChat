@@ -26,33 +26,31 @@
 					</div>
 					<template v-else>
 						<slot name="before-models" :active-row="activeRow" :set-active-row="setActiveRow" />
-						<template v-if="empty">
-							<div v-if="showDefaultZeroModelGuidance" class="flex flex-col items-center gap-2 p-6 text-center" data-testid="model-picker-empty-guidance">
-								<p class="text-sm text-muted-foreground">
-									{{ store.getTranslation(canEditProviders ? 'chat.model_selector.no_models_admin_hint' : 'chat.model_selector.no_models_user_hint') }}
-								</p>
-								<ShadButton v-if="canEditProviders" as-child size="sm" variant="outline" @click="open = false">
-									<NuxtLink to="/settings/providers/new">
-										{{ store.getTranslation('chat.empty_state.add_provider_cta') }}
-									</NuxtLink>
-								</ShadButton>
-							</div>
-							<div v-else class="p-4 text-center text-sm text-muted-foreground">{{ empty }}</div>
-						</template>
+						<div v-if="showDefaultZeroModelGuidance" class="flex flex-col items-center gap-2 p-6 text-center" data-testid="model-picker-empty-guidance">
+							<p class="text-sm text-muted-foreground">
+								{{ store.getTranslation(canEditProviders ? 'chat.model_selector.no_models_admin_hint' : 'chat.model_selector.no_models_user_hint') }}
+							</p>
+							<ShadButton v-if="canEditProviders" as-child size="sm" variant="outline" @click="open = false">
+								<NuxtLink to="/settings/providers/new">
+									{{ store.getTranslation('chat.empty_state.add_provider_cta') }}
+								</NuxtLink>
+							</ShadButton>
+						</div>
+						<div v-else-if="empty" class="p-4 text-center text-sm text-muted-foreground">{{ empty }}</div>
 						<div
 							v-for="model in picker.models"
 							:key="model.id"
 							data-testid="picker-model"
 							class="flex items-start gap-2 border-b border-border/50 px-3 py-2 transition-colors last:border-0"
-							:class="[budgetStore.isModelBlocked(model) ? 'cursor-not-allowed opacity-50' : 'hover:bg-accent/50', isSelected?.(model) ? 'bg-accent/30' : '']"
+							:class="[isBlocked(model) ? 'cursor-not-allowed opacity-50' : 'hover:bg-accent/50', isSelected?.(model) ? 'bg-accent/30' : '']"
 							@pointerenter="activeRow = model.id"
 							@focusin="activeRow = model.id"
 						>
 							<button
 								type="button"
 								class="flex min-w-0 flex-1 items-start gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-								:class="budgetStore.isModelBlocked(model) ? 'cursor-not-allowed' : 'cursor-pointer'"
-								:aria-disabled="budgetStore.isModelBlocked(model) || undefined"
+								:class="isBlocked(model) ? 'cursor-not-allowed' : 'cursor-pointer'"
+								:aria-disabled="isBlocked(model) || undefined"
 								@click="emit('select', model)"
 							>
 								<ModelIcon :icon="model.icon" :provider="model.provider?.name" :model-id="model.model_id" class="mt-0.5 text-muted-foreground" />
@@ -62,7 +60,7 @@
 										<span v-if="model.context_length" class="rounded bg-accent px-1.5 py-0.5 text-xs text-accent-foreground">{{ Math.round(model.context_length / 1000) }}k</span>
 									</div>
 									<p class="mt-0.5 truncate text-xs text-muted-foreground">{{ model.model_id }}</p>
-									<p v-if="budgetStore.isModelBlocked(model)" class="mt-1 text-xs text-destructive" data-testid="picker-model-budget-blocked">{{ budgetStore.blockedReasonText }}</p>
+									<p v-if="isBlocked(model)" class="mt-1 text-xs text-destructive" data-testid="picker-model-budget-blocked">{{ budgetStore.blockedReasonText }}</p>
 								</div>
 								<Check v-if="isSelected?.(model)" class="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
 							</button>
@@ -127,6 +125,8 @@ const props = defineProps<{
 	/** Shown in place of the models, when the caller has nothing to list. */
 	empty?: string | null;
 	isSelected?: (model: ModelList) => boolean;
+	/** Marks the models the user's own budget blocks; off where an admin picks models for others. */
+	showBudget?: boolean;
 }>();
 const emit = defineEmits<{select: [model: ModelList]}>();
 const open = defineModel<boolean>('open', {default: false});
@@ -138,9 +138,13 @@ const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT
 const showDefaultZeroModelGuidance = computed(
 	() => props.picker.selectedFilter === 'all' && !props.picker.searchQuery.trim() && props.picker.models.length === 0 && modelStore.noModels,
 );
+const isBlocked = (model: ModelList) => props.showBudget && budgetStore.isModelBlocked(model);
 const activeRow = ref<string | null>(null);
 const setActiveRow = (row: string) => (activeRow.value = row);
-watch(open, value => !value && (activeRow.value = null));
+watch(open, value => {
+	if (!value) activeRow.value = null;
+	else if (props.showBudget && budgetStore.myStatus?.blocked_model_ids.length) budgetStore.fetchMyBudget().catch(() => {});
+});
 
 const tabClass = (filter: string) => (props.picker.selectedFilter === filter ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:bg-accent');
 

@@ -1,5 +1,5 @@
 <template>
-	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="emptyText" @select="selectModel">
+	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="emptyText" show-budget @select="selectModel">
 		<template #trigger>
 			<button
 				type="button"

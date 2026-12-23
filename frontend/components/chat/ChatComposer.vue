@@ -233,7 +233,7 @@ const supportsImages = computed(() => {
 });
 
 const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
-const noModelSelected = computed(() => !modelStore.modelsLoading && !modelStore.selectedModel);
+const noModelSelected = computed(() => !modelStore.selectedModel && (modelStore.noModels || modelStore.loadFailed));
 
 const selectedModelBudgetBlocked = computed(() => {
 	const selected = modelStore.selectedModel;

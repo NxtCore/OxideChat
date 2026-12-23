@@ -134,6 +134,47 @@ test.describe('chat composer bar', () => {
 		await expect(page.getByTestId('chat-composer').locator('textarea')).toHaveValue('');
 	});
 
+	test('returns the text and keeps its draft when the chat cannot be created', async ({page, t, seed, allowErrors}) => {
+		allowErrors(/Failed to create chat/, /500 .*\/api\/v1\/chats/);
+		await page.route(/\/api\/v1\/chats$/, route => (route.request().method() === 'POST' ? route.fulfill({status: 500, contentType: 'application/json', body: '{}'}) : route.fallback()));
+		await page.goto('/');
+		await pickSeedModel(page, t, seed.model.displayName);
+
+		const textarea = page.getByTestId('chat-composer').locator('textarea');
+		await textarea.fill('Do not lose me');
+		await page.getByTestId('composer-send').click();
+		await expect(page.getByText(t('chat.errors.create_failed'))).toBeVisible();
+		await expect(textarea).toHaveValue('Do not lose me');
+		await page.reload();
+		await expect(textarea).toHaveValue('Do not lose me');
+		await textarea.fill('');
+	});
+
+	test('deleting a workspace drops the drafts of its chats, also of those the sidebar has not loaded', async ({page, api, t}) => {
+		const workspace = await api.post('/api/v1/workspaces', {name: uniqueName('Drafts')});
+		const inside = await api.post('/api/v1/chats', {workspace_id: workspace.id});
+		const outside = await api.post('/api/v1/chats', {});
+		try {
+			await page.route(/\/api\/v1\/chats(\?|$)/, route => (route.request().method() === 'GET' ? route.fulfill({json: {has_more: false, items: []}}) : route.fallback()));
+			await page.goto('/');
+			await expect(page.getByTestId('chat-composer')).toBeVisible();
+			const userId = (await api.get('/api/v1/users/@me')).id;
+			const drafts = () => page.evaluate(([user, ...ids]) => ids.map(id => localStorage.getItem(`oxide-chat-draft:${user}:${id}`)), [userId, inside.id, outside.id]);
+			await page.evaluate(([user, ...ids]) => ids.forEach(id => localStorage.setItem(`oxide-chat-draft:${user}:${id}`, 'draft')), [userId, inside.id, outside.id]);
+
+			await page.getByTestId('user-menu-trigger').click();
+			await page.getByRole('menuitem', {name: t('sidebar.workspace')}).first().press('ArrowRight');
+			await page.getByRole('menuitem', {name: t('sidebar.manage_workspaces')}).click();
+			await page.getByRole('button', {name: `${t('workspace.delete')}: ${workspace.name}`}).click();
+			await page.getByRole('radio', {name: t('workspace.delete_action_delete')}).click();
+			await page.getByRole('dialog').last().getByRole('button', {name: t('workspace.confirm'), exact: true}).click();
+			await expect.poll(drafts).toEqual([null, 'draft']);
+		} finally {
+			await api.delete(`/api/v1/chats/${outside.id}`);
+			await api.delete(`/api/v1/workspaces/${workspace.id}?action=delete`).catch(() => {});
+		}
+	});
+
 	test('toggles keyboard shortcuts help dialog and suppresses single-key shortcuts while typing', async ({page, t, seed}) => {
 		await page.goto('/');
 		await pickSeedModel(page, t, seed.model.displayName);
@@ -147,6 +188,7 @@ test.describe('chat composer bar', () => {
 		await textarea.blur();
 		await page.keyboard.press('?');
 		await expect(page.getByTestId('shortcuts-help-dialog')).toBeVisible();
+		await expect(page.getByTestId('shortcuts-help-dialog')).toContainText(t('chat.shortcuts.key_esc'));
 		await page.keyboard.press('Escape');
 		await expect(page.getByTestId('shortcuts-help-dialog')).toBeHidden();
 

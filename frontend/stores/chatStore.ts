@@ -8,6 +8,7 @@ import {useKnowledgeStore} from './knowledgeStore';
 import {useMcpConnectionStore} from './mcpConnectionStore';
 import {isPresetKey} from '~/utils/presets';
 import type {ArenaRoundResponse} from '~/types/presets';
+import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
 import type {ActiveChatStream, ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
 import {mergeActiveStreamMessages} from '~/utils/chatStream';
 
@@ -391,10 +392,8 @@ export const useChatStore = defineStore('chat', {
 				const {$customFetch} = useNuxtApp();
 				const router = useRouter();
 				const userId = useMainStore().auth.user?.id ?? '';
-				const subagentIds = this.activeChat?.id === id || this.parentChat?.id === id ? this.subagents.map(agent => agent.id) : [];
-				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
-				clearChatDraft(userId, id);
-				for (const subagentId of subagentIds) clearChatDraft(userId, subagentId);
+				const deleted = await $customFetch<DeletedChatsResponse>(`/api/v1/chats/${id}`, {method: 'DELETE'});
+				for (const chatId of deleted.chat_ids) clearChatDraft(userId, chatId);
 				this.chats = this.chats.filter(c => c.id !== id);
 				delete this.activeStreams[id];
 				delete this.failedStreams[id];

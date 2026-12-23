@@ -340,10 +340,13 @@ function starterPlaceholder(index: number): string {
 	return store.getTranslation('settings.admin_config.default_starters_placeholder', {index: String(index + 1)});
 }
 
+let emptyStartersMode: 'default' | 'disabled' = 'disabled';
+
 function onStarterInput(index: number, value: string) {
+	if (form.default_starters_mode !== 'custom') emptyStartersMode = form.default_starters_mode;
 	form.default_starters[index] = value;
 	const hasAny = form.default_starters.some(item => item.trim().length > 0);
-	form.default_starters_mode = hasAny ? 'custom' : 'disabled';
+	form.default_starters_mode = hasAny ? 'custom' : emptyStartersMode;
 }
 
 function disableDefaultStarters() {
@@ -417,6 +420,7 @@ const settingsForm = useSettingsForm({
 		await patchAdminConfig({...payloadRest, default_starters: starters});
 		form.default_starters = padStarters(starters);
 		form.default_starters_mode = initialStartersMode(starters);
+		emptyStartersMode = 'disabled';
 		if (selectorChanged) store.refreshChatProviderSelector();
 		if (store.base) {
 			const {language, interactive_ui, default_starters_mode: _m, default_starters: _s, ...rest} = form;

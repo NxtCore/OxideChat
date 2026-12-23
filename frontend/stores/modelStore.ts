@@ -14,6 +14,7 @@ export const useModelStore = defineStore('model', {
 		selectedModel: null as ComposerModel | null,
 		presetFallbackNotice: null as {key: string; model: string} | null,
 		modelsLoading: false,
+		modelsLoaded: false,
 		modelsLoadFailed: false,
 		stale: false,
 		contextTokens: 0,
@@ -35,7 +36,7 @@ export const useModelStore = defineStore('model', {
 
 		/** The installation really has no models for the user: no load runs, the last one succeeded and returned none. */
 		noModels(): boolean {
-			return !this.modelsLoading && !this.modelsLoadFailed && this.models.length === 0;
+			return this.modelsLoaded && !this.modelsLoading && !this.modelsLoadFailed && this.models.length === 0;
 		},
 
 		/** The last model load failed and no models are known, so no empty state may claim that none are configured. */
@@ -147,6 +148,7 @@ export const useModelStore = defineStore('model', {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
 					this.models = models.items;
+					this.modelsLoaded = true;
 					missingModelKeys.clear();
 					this.stale = false;
 				} catch (e) {

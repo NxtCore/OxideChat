@@ -21,6 +21,11 @@ export function decidingBlockingBudget(budgets: EffectiveBudget[]): EffectiveBud
 	return latest;
 }
 
+export function nextBudgetReset(budgets: EffectiveBudget[]): number | null {
+	const resets = budgets.map(budget => Date.parse(budget.resets_at ?? '')).filter(Number.isFinite);
+	return resets.length > 0 ? Math.min(...resets) : null;
+}
+
 export function mostUsedBudget(budgets: EffectiveBudget[]): EffectiveBudget | null {
 	let most: EffectiveBudget | null = null;
 	let highest = -Infinity;

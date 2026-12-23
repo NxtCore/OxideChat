@@ -196,6 +196,85 @@ test.describe('chat budget notices', () => {
 		await expect(pinned).toHaveCount(0);
 	});
 
+	test('an open tab frees the blocked model once the budget resets', async ({page, api}) => {
+		const {blockedId} = await fakeTwoModels(page, api);
+		const reset = Date.now() + 8_000;
+		await page.route(MY_BUDGET, route => {
+			const over = Date.now() < reset;
+			const resetsAt = new Date(over ? reset : reset + 86_400_000).toISOString();
+			const budget = effectiveBudget({name: 'Daily cap', amount: '10', spent: over ? '10' : '0', remaining: over ? '0' : '10', interval: 'daily', exhausted: over, resetsAt});
+			return route.fulfill({json: budgetStatus([budget], over ? [blockedId] : [], over ? 'block' : 'allow')});
+		});
+		await page.goto('/');
+
+		const notice = page.getByTestId('budget-blocked-notice');
+		await expect(notice).toBeVisible();
+		await expect(notice).toHaveCount(0, {timeout: 20_000});
+		await page.getByTestId('model-selector').click();
+		await expect(page.getByTestId('picker-model')).toHaveCount(2);
+		await expect(page.getByTestId('picker-model-budget-blocked')).toHaveCount(0);
+	});
+
+	test('opening the picker frees models a rolling budget no longer blocks', async ({page, api}) => {
+		const {blockedId} = await fakeTwoModels(page, api);
+		let over = true;
+		await page.route(MY_BUDGET, route =>
+			route.fulfill({
+				json: budgetStatus([effectiveBudget({name: 'Rolling cap', amount: '10', spent: over ? '10' : '5', remaining: over ? '0' : '5', resetStrategy: 'rolling', exhausted: over})], over ? [blockedId] : []),
+			}),
+		);
+		await page.goto('/');
+		await expect(page.getByTestId('budget-blocked-notice')).toBeVisible();
+
+		over = false;
+		await page.getByTestId('model-selector').click();
+		await expect(page.getByTestId('picker-model')).toHaveCount(2);
+		await expect(page.getByTestId('picker-model-budget-blocked')).toHaveCount(0);
+		await expect(page.getByTestId('budget-blocked-notice')).toHaveCount(0);
+	});
+
+	test('a turn the server refuses over budget brings up the notice and returns the text', async ({page, api, allowErrors}) => {
+		allowErrors(/Stream error: budget_exceeded/);
+		const {blockedId} = await fakeTwoModels(page, api);
+		let refused = false;
+		await page.route(MY_BUDGET, route =>
+			route.fulfill({
+				json: budgetStatus([effectiveBudget({name: 'Shared cap', amount: '10', spent: refused ? '10' : '5', remaining: refused ? '0' : '5', exhausted: refused})], refused ? [blockedId] : []),
+			}),
+		);
+		await page.route(/\/api\/v1\/chats\/[^/]+\/stream$/, route => {
+			refused = true;
+			return route.fulfill({contentType: 'text/event-stream', body: `data: ${JSON.stringify({type: 'error', code: 'budget_exceeded', message: 'Budget exceeded for this model'})}\n\n`});
+		});
+		await page.goto('/');
+		await expect(page.getByTestId('budget-blocked-notice')).toHaveCount(0);
+
+		const composer = page.locator('#chat-composer-textarea');
+		await composer.fill('One turn too many');
+		await composer.press('Enter');
+		await expect(page.getByTestId('budget-blocked-notice')).toBeVisible();
+		await expect(page).toHaveURL(/\/$/);
+		await expect(composer).toHaveValue('One turn too many');
+	});
+
+	test('pickers for installation settings ignore the budget of the admin', async ({page, api, t}) => {
+		const adminModels = await api.get('/api/v1/admin/models?size=100');
+		const ids = adminModels.items.map((model: {id: string}) => model.id);
+		await page.route(MY_BUDGET, route =>
+			route.fulfill({json: budgetStatus([effectiveBudget({name: 'Own cap', amount: '10', spent: '10', remaining: '0', exhausted: true})], ids, 'block')}),
+		);
+		await page.goto('/');
+		await page.getByTestId('budget-blocked-notice').getByRole('link', {name: t('settings.budgets.view_usage')}).click();
+		await expect(page).toHaveURL(/\/settings\/usage$/);
+		await page.locator('a[href="/settings/admin-config"]').first().click();
+		await page.getByTestId('config-tab-chat').click();
+		await page.getByRole('button', {name: t('settings.admin_config.subagents_model_chat')}).click();
+
+		await expect(page.getByTestId('picker-model').first()).toBeVisible();
+		await expect(page.getByTestId('picker-model-budget-blocked')).toHaveCount(0);
+		await expect(page.locator('[data-testid="picker-model"] [aria-disabled="true"]')).toHaveCount(0);
+	});
+
 	test.describe('usage page as a member', () => {
 		test.use({storageState: AUTH_FILES.member});
 

@@ -8564,5 +8564,17 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'chat.shortcuts.send_message', 'Send message'),
     ('de', 'chat.shortcuts.send_message', 'Nachricht senden'),
     ('en', 'chat.shortcuts.new_line', 'Insert new line'),
-    ('de', 'chat.shortcuts.new_line', 'Neue Zeile einfügen')
+    ('de', 'chat.shortcuts.new_line', 'Neue Zeile einfügen'),
+    ('en', 'chat.shortcuts.key_cmd', 'Cmd'),
+    ('de', 'chat.shortcuts.key_cmd', 'Cmd'),
+    ('en', 'chat.shortcuts.key_ctrl', 'Ctrl'),
+    ('de', 'chat.shortcuts.key_ctrl', 'Strg'),
+    ('en', 'chat.shortcuts.key_shift', 'Shift'),
+    ('de', 'chat.shortcuts.key_shift', 'Umschalt'),
+    ('en', 'chat.shortcuts.key_esc', 'Esc'),
+    ('de', 'chat.shortcuts.key_esc', 'Esc'),
+    ('en', 'chat.shortcuts.key_enter', 'Enter'),
+    ('de', 'chat.shortcuts.key_enter', 'Enter'),
+    ('en', 'chat.errors.create_failed', 'The chat could not be created. Your message is back in the input.'),
+    ('de', 'chat.errors.create_failed', 'Der Chat konnte nicht erstellt werden. Deine Nachricht steht wieder im Eingabefeld.')
 ON CONFLICT (language, key_path) DO NOTHING;
