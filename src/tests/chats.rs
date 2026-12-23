@@ -725,4 +725,121 @@ mod perf_regressions {
 		}
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_failed_branch_keeps_no_new_chat_or_messages(pool: PgPool) -> TestResult {
+		let user = insert_user(&pool, "branch_atomic").await?;
+		let src = Chat::create(&pool, &user, None, Some("Source")).await?;
+		let first = insert_msg(&pool, &src.id, "user", "first", None).await?;
+		let second = insert_msg(&pool, &src.id, "assistant", "explode", Some(&first.id)).await?;
+		sqlx::query(
+			"CREATE FUNCTION fail_branch_copy_trigger() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'branch copy failed'; END; $$ LANGUAGE plpgsql",
+		)
+		.execute(&pool)
+		.await?;
+		sqlx::query("CREATE TRIGGER fail_branch_copy BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION fail_branch_copy_trigger()")
+			.execute(&pool)
+			.await?;
+
+		let result = Chat::branch(&pool, &user, (&src, &second), (None, Some("Dest"))).await;
+		assert!(result.is_err());
+		let chats: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chats WHERE user_id = $1").bind(user).fetch_one(&pool).await?;
+		assert_eq!(chats, 1);
+		let copied: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE chat_id <> $1").bind(src.id).fetch_one(&pool).await?;
+		assert_eq!(copied, 0);
+		let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE chat_id = $1").bind(src.id).fetch_one(&pool).await?;
+		assert_eq!(kept, 2);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn branching_at_a_user_message_copies_only_the_messages_before_it(pool: PgPool) -> TestResult {
+		let user = insert_user(&pool, "branch_user_message").await?;
+		let src = Chat::create(&pool, &user, None, Some("Source")).await?;
+		let first = insert_msg(&pool, &src.id, "user", "first", None).await?;
+		let second = insert_msg(&pool, &src.id, "assistant", "second", Some(&first.id)).await?;
+		let third = insert_msg(&pool, &src.id, "user", "third", Some(&second.id)).await?;
+		let _fourth = insert_msg(&pool, &src.id, "assistant", "fourth", Some(&third.id)).await?;
+
+		let (branch, source_messages) = Chat::branch(&pool, &user, (&src, &third), (None, Some("Dest"))).await?;
+		assert_eq!(source_messages.iter().map(|m| m.id).collect::<Vec<_>>(), vec![first.id, second.id]);
+		let copied = Message::list_active_by_chat(&pool, &branch.id).await?;
+		assert_eq!(copied.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn repeated_images_and_pdfs_in_a_history_are_each_sent_in_full(pool: PgPool) -> TestResult {
+		use crate::types::{ChatAttachment, CostDetails, ReasoningDetails, RequestSettings, StreamingUserMessageCreate, UsageDetails};
+		const PDF: &[u8] = include_bytes!("fixtures/two_pages.pdf");
+
+		crate::config::Config::init(&pool).await?;
+		let user = insert_user(&pool, "history_repeat").await?;
+		let chat = Chat::create(&pool, &user, None, Some("Repeat")).await?;
+		let image = store_from_data_uri(&pool, &format!("data:image/png;base64,{PNG_1X1}"), Some(user), None).await?;
+		let pdf = ChatAttachment::upload(&pool, &user, "report.pdf.txt", b"Hello page one").await.map_err(|error| error.to_string())?;
+		sqlx::query("UPDATE files SET data = $1, filename = 'report.pdf', mime_type = 'application/pdf' WHERE id = $2")
+			.bind(PDF)
+			.bind(pdf.id)
+			.execute(&pool)
+			.await?;
+		let parts = serde_json::json!([
+			{"type": "image", "image_id": image.id.to_string()},
+			{"type": "image", "image_id": image.id.to_string()},
+			{"type": "file", "attachment_id": pdf.id, "filename": "report.pdf"},
+			{"type": "file", "attachment_id": pdf.id, "filename": "report.pdf"}
+		]);
+		Message::create_streaming_user(
+			&pool,
+			StreamingUserMessageCreate {
+				chat_id: &chat.id,
+				content: "look",
+				content_parts: Some(&parts),
+				model_id: None,
+				reasoning_details: &ReasoningDetails::default(),
+				usage_details: &UsageDetails::default(),
+				cost_details: &CostDetails::default(),
+				request_settings: &RequestSettings::default(),
+				parent_id: None,
+			},
+		)
+		.await?;
+		let messages = Message::list_active_by_chat(&pool, &chat.id).await?;
+		let expected_image = format!("data:image/png;base64,{PNG_1X1}");
+		let expected_pdf = ChatAttachment::encode_pdf_data_uri(PDF);
+		let check = |history: Vec<omniference::types::Message>| {
+			let image_uris: Vec<&str> = history[0]
+				.parts
+				.iter()
+				.filter_map(|part| match part {
+					omniference::types::ContentPart::ImageUrl { url, mime } => {
+						assert_eq!(mime.as_deref(), Some("image/png"));
+						Some(url.as_str())
+					}
+					_ => None,
+				})
+				.collect();
+			assert_eq!(image_uris, vec![expected_image.as_str(), expected_image.as_str()]);
+			let pdf_data: Vec<&str> = history[0]
+				.parts
+				.iter()
+				.filter_map(|part| match part {
+					omniference::types::ContentPart::File { filename, file_data, .. } => {
+						assert_eq!(filename.as_deref(), Some("report.pdf"));
+						file_data.as_deref()
+					}
+					_ => None,
+				})
+				.collect();
+			assert_eq!(pdf_data, vec![expected_pdf.as_str(), expected_pdf.as_str()]);
+		};
+
+		let history = get_omni_messages(&pool, user, messages.clone(), (true, true), None).await?;
+		check(history);
+
+		let prefetched = ChatAttachment::find_for_user(&pool, &user, &[pdf.id]).await?;
+		let history = get_omni_messages(&pool, user, messages, (true, true), Some(&prefetched)).await?;
+		check(history);
+		Ok(())
+	}
 }

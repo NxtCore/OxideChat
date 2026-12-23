@@ -1,3 +1,4 @@
+use super::rows::IdImageRow;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -107,18 +108,12 @@ impl ImageContent {
 		if ids.is_empty() {
 			return Ok(std::collections::HashMap::new());
 		}
-		#[derive(sqlx::FromRow)]
-		struct IdImageRow {
-			id: Uuid,
-			data: Option<Vec<u8>>,
-			file_path: Option<String>,
-			mime_type: String,
-		}
-		let rows: Vec<IdImageRow> = sqlx::query_as(
+		let rows = sqlx::query_as!(
+			IdImageRow,
 			"SELECT id, data, file_path, mime_type FROM files WHERE id = ANY($1) AND kind = 'image' AND (user_id = $2 OR source IN ('icon', 'model_icon'))",
+			ids,
+			user_id
 		)
-		.bind(ids)
-		.bind(user_id)
 		.fetch_all(pool)
 		.await?;
 		Ok(rows
@@ -155,11 +150,13 @@ impl ImageContent {
 		if ids.is_empty() {
 			return Ok(std::collections::HashMap::new());
 		}
-		let rows: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, text FROM files WHERE id = ANY($1) AND kind = 'image' AND user_id = $2 AND text IS NOT NULL")
-			.bind(ids)
-			.bind(user_id)
-			.fetch_all(pool)
-			.await?;
-		Ok(rows.into_iter().collect())
+		let rows = sqlx::query!(
+			r#"SELECT id, text AS "text!" FROM files WHERE id = ANY($1) AND kind = 'image' AND user_id = $2 AND text IS NOT NULL"#,
+			ids,
+			user_id
+		)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows.into_iter().map(|row| (row.id, row.text)).collect())
 	}
 }
