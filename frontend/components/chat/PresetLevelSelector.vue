@@ -77,6 +77,7 @@
 <script setup lang="ts">
 import {ChevronDown, RotateCcw} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
+import {useBudgetStore} from '~/stores/budgetStore';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import type {PresetLevelResponse} from '~/types/presets';
@@ -85,6 +86,7 @@ const THUMB = 32;
 
 const store = useMainStore();
 const chatStore = useChatStore();
+const budgetStore = useBudgetStore();
 const modelStore = useModelStore();
 const open = ref(false);
 const track = ref<HTMLElement | null>(null);
@@ -113,12 +115,12 @@ function levelLabel(level: PresetLevelResponse) {
 
 function problem(level: PresetLevelResponse): string | null {
 	if (level.unavailable) return t(`presets.unavailable.${level.unavailable}`);
-	if (level.model?.budget_blocked) return t('settings.budgets.reached');
+	if (budgetStore.isModelBlocked(level.model)) return budgetStore.blockedReasonText;
 	return null;
 }
 
 function isUsable(level: PresetLevelResponse) {
-	return isLevelUsable(level);
+	return isLevelUsable(level, budgetStore.isModelBlocked);
 }
 
 function select(key: string) {

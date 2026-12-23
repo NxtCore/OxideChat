@@ -1,4 +1,9 @@
 import {defineStore} from 'pinia';
+import {useMainStore} from './index';
+import {baseModelId} from '~/utils/presets';
+import {budgetUsagePercent, decidingBlockingBudget} from '~/utils/budgets';
+import type {ModelList, PaginatedResponse} from '~/types/chat';
+import type {ComposerModel} from '~/types/presets';
 import type {
 	AnalyticsDayModelRow,
 	AnalyticsRow,
@@ -11,9 +16,9 @@ import type {
 	UserBudgetOverview,
 	UserBudgetStatus,
 } from '~/types/budgets';
-import type {PaginatedResponse} from '~/types/chat';
 
 const PINNED_BUDGET_KEY = 'oxide-budget-pinned';
+const RESET_CHECK_MS = 60_000;
 let userOverviewRequestSeq = 0;
 
 function loadBudgetPinned(): boolean {
@@ -23,6 +28,40 @@ function loadBudgetPinned(): boolean {
 	} catch {
 		return false;
 	}
+}
+
+export function formatBudgetResetTime(resetsAt: string | null | undefined, resetStrategy?: string | null): string {
+	const store = useMainStore();
+	if (resetsAt) {
+		const ms = Date.parse(resetsAt);
+		if (Number.isFinite(ms)) {
+			const formatted = new Date(ms).toLocaleString(store.base?.language ?? 'en', {
+				dateStyle: 'medium',
+				timeStyle: 'short',
+			});
+			return store.getTranslation('settings.budgets.resets_at_label', {date: formatted});
+		}
+	}
+	return store.getTranslation(resetStrategy === 'rolling' ? 'settings.budgets.rolling_window' : 'settings.budgets.no_reset');
+}
+
+function budgetLabel(prefix: string, value: string): string {
+	const store = useMainStore();
+	const key = `settings.budgets.${prefix}_${value}`;
+	const translated = store.getTranslation(key);
+	return translated === key ? value : translated;
+}
+
+export function budgetOnExceedLabel(mode: string): string {
+	return budgetLabel('on_exceed', mode);
+}
+
+export function budgetIntervalLabel(interval: string): string {
+	return budgetLabel('interval', interval);
+}
+
+export function budgetResetStrategyLabel(strategy: string): string {
+	return budgetLabel('strategy', strategy);
 }
 
 export const useBudgetStore = defineStore('budget', {
@@ -64,12 +103,18 @@ export const useBudgetStore = defineStore('budget', {
 		},
 		highestUsagePercent(state): number {
 			if (!state.myStatus?.budgets.length) return 0;
-			return Math.max(
-				...state.myStatus.budgets.map((budget) => {
-					const amount = Number(budget.amount);
-					return amount > 0 ? Math.min(100, (Number(budget.spent) / amount) * 100) : 0;
-				}),
-			);
+			return Math.max(...state.myStatus.budgets.map(budget => budgetUsagePercent(budget.spent, budget.amount)));
+		},
+		isModelBlocked: state => (model: ComposerModel | ModelList | null | undefined): boolean => {
+			if (!model) return false;
+			if (state.myStatus) return state.myStatus.blocked_model_ids.includes(baseModelId(model));
+			return model.budget_blocked;
+		},
+		blockedReasonText(): string {
+			const store = useMainStore();
+			const deciding = decidingBlockingBudget(this.myStatus?.budgets ?? []);
+			const reset = formatBudgetResetTime(deciding?.resets_at, deciding?.budget.reset_strategy);
+			return store.getTranslation('settings.budgets.reached_reset', {reset});
 		},
 	},
 	actions: {
@@ -83,7 +128,23 @@ export const useBudgetStore = defineStore('budget', {
 			const {$customFetch} = useNuxtApp();
 			this.myStatus = await $customFetch<UserBudgetStatus>('/api/v1/me/budget');
 			this.myStatusStale = false;
+			this.watchNextReset();
 			return this.myStatus;
+		},
+		watchNextReset() {
+			if (!import.meta.client) return;
+			const status = this.myStatus;
+			const next = nextBudgetReset(status?.budgets ?? []);
+			if (next === null) return;
+			const wait = next - Date.now() + 1000;
+			setTimeout(
+				() => {
+					if (this.myStatus !== status) return;
+					if (Date.now() < next) this.watchNextReset();
+					else this.fetchMyBudget().catch(() => this.watchNextReset());
+				},
+				wait > 0 ? Math.min(wait, RESET_CHECK_MS) : RESET_CHECK_MS,
+			);
 		},
 		async ensureMyBudget() {
 			if (!this.myStatus || this.myStatusStale) await inflight('my-budget', () => this.fetchMyBudget());

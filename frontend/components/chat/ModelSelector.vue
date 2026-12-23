@@ -1,5 +1,5 @@
 <template>
-	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="emptyText" @select="selectModel">
+	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="emptyText" show-budget @select="selectModel">
 		<template #trigger>
 			<button
 				type="button"
@@ -245,6 +245,7 @@ import {usePresetStore} from '~/stores/presetStore';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
+import {useBudgetStore} from '~/stores/budgetStore';
 import {useMainStore} from '~/stores';
 import {useModelPicker} from '~/composables/useModelPicker';
 import {cn} from '~/lib/utils';
@@ -258,6 +259,7 @@ const chatStore = useChatStore();
 const modelStore = useModelStore();
 const presetStore = usePresetStore();
 const preferencesStore = usePreferencesStore();
+const budgetStore = useBudgetStore();
 const store = useMainStore();
 const easterEggs = useEasterEggs();
 
@@ -342,10 +344,7 @@ function isPresetBlocked(preset: PresetResponse): boolean {
 
 function presetProblem(preset: PresetResponse): string | null {
 	if (preset.unavailable) return store.getTranslation(`presets.unavailable.${preset.unavailable}`);
-	const blocked = isArena(preset)
-		? preset.levels.some(level => level.unavailable || level.model?.budget_blocked)
-		: hasLevels(preset) ? preset.levels.every(level => level.unavailable || level.model?.budget_blocked) : !!preset.base_model?.budget_blocked;
-	if (blocked) return store.getTranslation('settings.budgets.reached');
+	if (isPresetBudgetBlocked(preset, budgetStore.isModelBlocked)) return budgetStore.blockedReasonText;
 	return null;
 }
 
@@ -362,7 +361,7 @@ function selectPreset(preset: PresetResponse) {
 		return;
 	}
 	const current = modelStore.selectedModel;
-	const model = presetAsModel(preset, current?.preset?.id === preset.id ? current.level?.key : null);
+	const model = presetAsModel(preset, current?.preset?.id === preset.id ? current.level?.key : null, budgetStore.isModelBlocked);
 	if (!model) return;
 	modelStore.setSelectedModel(model);
 	isOpen.value = false;
@@ -387,8 +386,8 @@ async function toggleDefaultKey(key: string) {
 }
 
 function selectModel(model: ModelList) {
-	if (model.budget_blocked) {
-		store.toast(store.getTranslation('settings.budgets.reached'), {type: 'warning'});
+	if (budgetStore.isModelBlocked(model)) {
+		store.toast(budgetStore.blockedReasonText, {type: 'warning'});
 		return;
 	}
 	modelStore.setSelectedModel(model);

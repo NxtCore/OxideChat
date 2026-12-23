@@ -3,6 +3,7 @@ import {useMainStore} from './index';
 import {useThemeStore} from './theme';
 import {useChatStore} from './chatStore';
 import type {Workspace, CreateWorkspaceRequest, UpdateWorkspaceRequest, DeleteWorkspaceOptions} from '~/types/chat';
+import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
 
 const ACTIVE_WORKSPACE_KEY = 'oxide-active-workspace';
 
@@ -100,7 +101,9 @@ export const useWorkspaceStore = defineStore('workspace', {
 				const {$customFetch} = useNuxtApp();
 				const query = new URLSearchParams({action: opts.action});
 				if (opts.action === 'move' && opts.target_workspace_id) query.set('target_workspace_id', opts.target_workspace_id);
-				await $customFetch(`/api/v1/workspaces/${id}?${query.toString()}`, {method: 'DELETE'});
+				const deleted = await $customFetch<DeletedChatsResponse>(`/api/v1/workspaces/${id}?${query.toString()}`, {method: 'DELETE'});
+				const userId = useMainStore().auth.user?.id ?? '';
+				for (const chatId of deleted.chat_ids) clearChatDraft(userId, chatId);
 				this.workspaces = this.workspaces.filter(w => w.id !== id);
 				if (this.activeWorkspaceId === id) {
 					this.activeWorkspaceId = null;

@@ -1,5 +1,6 @@
 import {defineStore} from 'pinia';
 import {useMainStore} from './index';
+import {useBudgetStore} from './budgetStore';
 import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, ProviderOptionsResponse} from '~/types/chat';
 import type {ComposerModel, PresetResponse} from '~/types/presets';
 import {usePresetStore} from './presetStore';
@@ -13,6 +14,8 @@ export const useModelStore = defineStore('model', {
 		selectedModel: null as ComposerModel | null,
 		presetFallbackNotice: null as {key: string; model: string} | null,
 		modelsLoading: false,
+		modelsLoaded: false,
+		modelsLoadFailed: false,
 		stale: false,
 		contextTokens: 0,
 		reasoningEffort: null as string | null,
@@ -29,6 +32,16 @@ export const useModelStore = defineStore('model', {
 	getters: {
 		favoriteModels(): ModelList[] {
 			return this.models.filter(m => m.is_favorite);
+		},
+
+		/** The installation really has no models for the user: no load runs, the last one succeeded and returned none. */
+		noModels(): boolean {
+			return this.modelsLoaded && !this.modelsLoading && !this.modelsLoadFailed && this.models.length === 0;
+		},
+
+		/** The last model load failed and no models are known, so no empty state may claim that none are configured. */
+		loadFailed(): boolean {
+			return this.modelsLoadFailed && this.models.length === 0;
 		},
 
 		groupedModels(): Record<string, ModelList[]> {
@@ -130,13 +143,16 @@ export const useModelStore = defineStore('model', {
 		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
 			await inflight('models', async () => {
 				this.modelsLoading = true;
+				this.modelsLoadFailed = false;
 				try {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
 					this.models = models.items;
+					this.modelsLoaded = true;
 					missingModelKeys.clear();
 					this.stale = false;
 				} catch (e) {
+					this.modelsLoadFailed = true;
 					console.error('Failed to fetch models:', e);
 				} finally {
 					this.modelsLoading = false;
@@ -311,7 +327,7 @@ export const useModelStore = defineStore('model', {
 		setPresetLevel(levelKey: string) {
 			const preset = this.selectedModel?.preset;
 			if (!preset || this.selectedModel?.level?.key === levelKey) return;
-			const model = presetAsModel(preset, levelKey);
+			const model = presetAsModel(preset, levelKey, useBudgetStore().isModelBlocked);
 			if (!model || model.level?.key !== levelKey) return;
 			this.selectedProviderSlug = null;
 			this.providerOptions = [];
@@ -323,7 +339,7 @@ export const useModelStore = defineStore('model', {
 			const selected = this.selectedModel;
 			if (!selected?.preset) return;
 			const fresh = presets.find(preset => preset.id === selected.preset!.id);
-			const model = fresh && !fresh.unavailable ? presetAsModel(fresh, selected.level?.key) : null;
+			const model = fresh && !fresh.unavailable ? presetAsModel(fresh, selected.level?.key, useBudgetStore().isModelBlocked) : null;
 			if (!model) return;
 			if (model.model_id === selected.model_id && !model.level) {
 				this.selectedModel = model;

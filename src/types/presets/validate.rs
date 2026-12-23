@@ -1,16 +1,31 @@
-use super::{PresetMode, MAX_PRESET_LEVELS, MAX_PRESET_SLUG_LEN, MAX_PRESET_STARTERS, MIN_PRESET_LEVELS, PresetLevel, PresetReasoning, PresetSampling, PresetScope, SavePresetRequest};
+use super::{PresetMode, MAX_PRESET_LEVELS, MAX_PRESET_SLUG_LEN, MIN_PRESET_LEVELS, PresetLevel, PresetReasoning, PresetSampling, PresetScope, SavePresetRequest};
 
 const MAX_NAME_LEN: usize = 100;
 const MAX_DESCRIPTION_LEN: usize = 2_000;
 const MAX_ICON_LEN: usize = 500;
 const MAX_SYSTEM_PROMPT_LEN: usize = 50_000;
-const MAX_STARTER_LEN: usize = 300;
 const MAX_STOP_SEQUENCES: usize = 4;
 const MAX_TOOLS: usize = 64;
 const MAX_LEVEL_KEY_LEN: usize = 32;
 const MAX_LEVEL_LABEL_LEN: usize = 40;
 const MAX_LEVEL_HINT_LEN: usize = 100;
 const REASONING_EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh"];
+
+/// Most conversation starters a preset or the installation's default starters can hold.
+pub const MAX_STARTERS: usize = 4;
+
+/// Longest a conversation starter may be, in characters.
+pub const MAX_STARTER_LEN: usize = 300;
+
+/// Trims each starter, drops empty entries, and returns the list when it fits the count and character limits.
+#[must_use]
+pub fn normalize_starters(starters: &[String]) -> Option<Vec<String>> {
+	let normalized: Vec<String> = starters.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+	if normalized.len() > MAX_STARTERS || normalized.iter().any(|s| s.chars().count() > MAX_STARTER_LEN) {
+		return None;
+	}
+	Some(normalized)
+}
 
 /// Why a preset could not be saved or used.
 #[derive(Debug, thiserror::Error)]
@@ -156,10 +171,7 @@ impl SavePresetRequest {
 		self.description = optional_text(self.description, MAX_DESCRIPTION_LEN)?;
 		self.icon = optional_text(self.icon, MAX_ICON_LEN)?;
 		self.system_prompt = optional_text(self.system_prompt, MAX_SYSTEM_PROMPT_LEN)?;
-		self.starters = self.starters.into_iter().map(|starter| starter.trim().to_string()).filter(|starter| !starter.is_empty()).collect();
-		if self.starters.len() > MAX_PRESET_STARTERS || self.starters.iter().any(|starter| starter.chars().count() > MAX_STARTER_LEN) {
-			return Err(PresetError::Invalid);
-		}
+		self.starters = normalize_starters(&self.starters).ok_or(PresetError::Invalid)?;
 		self.tool_ids.sort_unstable();
 		self.tool_ids.dedup();
 		if self.tool_ids.len() > MAX_TOOLS || !self.sampling.is_valid() || !self.reasoning.is_valid() {
