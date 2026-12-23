@@ -13,7 +13,7 @@ use crate::types::route_pins::RoutePin;
 use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, RunningTurns};
 use crate::utils::response::ErrorCode;
 use super::{
-	Chat, ChatMessageResponse, ChatResponse, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatMessageResponse, ChatResponse, ChatSearchHighlights, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -395,15 +395,9 @@ impl Chat {
 			.into_iter()
 			.map(|row| {
 				let (count, last) = stats.get(&row.chat.id).copied().unwrap_or((0, None));
-				let matched_in = match (row.title_matched, row.message_matched) {
-					(true, true) => "both",
-					(true, false) => "title",
-					(false, _) => "message",
-				};
 				ChatSearchResultResponse {
 					chat: row.chat.to_response(count, last),
-					snippet: row.snippet,
-					matched_in: matched_in.to_owned(),
+					highlights: ChatSearchHighlights { title: None, snippet: row.snippet },
 				}
 			})
 			.collect();

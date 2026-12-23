@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Chat, ImportChatsResponse};
+use super::{Chat, ImportChatsResponse, ImportWarning, ImportWarningReason};
 
 /// Maximum number of chats allowed in a single import request.
 pub const MAX_IMPORT_CHATS: usize = 200;
@@ -77,7 +77,7 @@ pub struct ImportedChat {
 pub struct ParsedImport {
 	pub chats: Vec<ImportedChat>,
 	pub skipped_count: usize,
-	pub warnings: Vec<String>,
+	pub warnings: Vec<ImportWarning>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -186,7 +186,7 @@ fn timestamp_from_unix_f64(ts: Option<f64>, fallback: DateTime<Utc>) -> DateTime
 	Utc.timestamp_opt(secs, nanos).single().unwrap_or(fallback)
 }
 
-fn normalize_oxide_export(item: OxideChatExport, index: usize, now: DateTime<Utc>, warnings: &mut Vec<String>) -> Result<Option<ImportedChat>, ChatImportError> {
+fn normalize_oxide_export(item: OxideChatExport, index: usize, now: DateTime<Utc>, warnings: &mut Vec<ImportWarning>) -> Result<Option<ImportedChat>, ChatImportError> {
 	let mut messages = Vec::with_capacity(item.messages.len());
 	for msg in item.messages {
 		let role = msg.role.trim().to_ascii_lowercase();
@@ -207,8 +207,7 @@ fn normalize_oxide_export(item: OxideChatExport, index: usize, now: DateTime<Utc
 		return Err(ChatImportError::TooManyMessages);
 	}
 	if messages.is_empty() {
-		let label = item.chat.title.as_deref().unwrap_or("Untitled");
-		warnings.push(format!("Skipped chat #{} ({label}): no user or assistant messages.", index + 1));
+		warnings.push(ImportWarning { reason: ImportWarningReason::NoMessages, index: index + 1, title: item.chat.title.clone(), count: None });
 		return Ok(None);
 	}
 	let created_at = item.chat.created_at.unwrap_or_else(|| messages.first().map_or(now, |m| m.created_at));
@@ -254,10 +253,9 @@ fn pick_chatgpt_leaf(conv: &ChatGptConversation) -> Option<&str> {
 		.map(|(id, _)| id.as_str())
 }
 
-fn normalize_chatgpt_conversation(conv: &ChatGptConversation, index: usize, now: DateTime<Utc>, warnings: &mut Vec<String>) -> Result<Option<ImportedChat>, ChatImportError> {
+fn normalize_chatgpt_conversation(conv: &ChatGptConversation, index: usize, now: DateTime<Utc>, warnings: &mut Vec<ImportWarning>) -> Result<Option<ImportedChat>, ChatImportError> {
 	let Some(start_id) = pick_chatgpt_leaf(conv) else {
-		let label = conv.title.as_deref().unwrap_or("Untitled");
-		warnings.push(format!("Skipped conversation #{} ({label}): empty mapping.", index + 1));
+		warnings.push(ImportWarning { reason: ImportWarningReason::NoMessages, index: index + 1, title: conv.title.clone(), count: None });
 		return Ok(None);
 	};
 
@@ -307,8 +305,7 @@ fn normalize_chatgpt_conversation(conv: &ChatGptConversation, index: usize, now:
 		return Err(ChatImportError::TooManyMessages);
 	}
 	if messages.is_empty() {
-		let label = conv.title.as_deref().unwrap_or("Untitled");
-		warnings.push(format!("Skipped conversation #{} ({label}): no user or assistant messages.", index + 1));
+		warnings.push(ImportWarning { reason: ImportWarningReason::NoMessages, index: index + 1, title: conv.title.clone(), count: None });
 		return Ok(None);
 	}
 

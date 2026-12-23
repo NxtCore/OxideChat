@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
@@ -75,6 +76,12 @@ pub struct ChatListParams {
 	pub workspace_id: Option<Uuid>,
 	#[serde(default)]
 	pub include_archived: bool,
+	/// Lists only archived chats; wins over `include_archived`.
+	#[serde(default)]
+	pub archived_only: bool,
+	pub before_pinned: Option<bool>,
+	pub before_updated_at: Option<DateTime<Utc>>,
+	pub before_id: Option<Uuid>,
 }
 
 /// Maximum length in characters accepted for full-text chat search queries.
