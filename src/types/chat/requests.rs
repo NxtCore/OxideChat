@@ -185,6 +185,8 @@ pub struct UpdateGlobalConfigRequest {
 	pub storage: Option<StorageSettings>,
 	pub attachments: Option<AttachmentSettings>,
 	pub interactive_ui: Option<UpdateInteractiveUiRequest>,
+	#[serde(default, deserialize_with = "deserialize_nullable_field")]
+	pub default_starters: Option<Option<Vec<String>>>,
 }
 
 /// Updates the installation-wide all-models switch for native interactive UI answers.

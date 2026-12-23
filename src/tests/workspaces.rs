@@ -27,7 +27,7 @@ mod tests {
 		let deleted = Workspace::delete_with_chat_disposition(&pool, &from.id, &user, WorkspaceDeleteAction::Move, Some(&to.id))
 			.await
 			.unwrap();
-		assert!(deleted);
+		assert_eq!(deleted, Some(vec![]));
 
 		let reloaded = Chat::find_by_id_and_user(&pool, &chat.id, &user).await.unwrap().unwrap();
 		assert_eq!(reloaded.workspace_id, Some(to.id));
@@ -42,7 +42,7 @@ mod tests {
 		let deleted = Workspace::delete_with_chat_disposition(&pool, &ws.id, &user, WorkspaceDeleteAction::Archive, None)
 			.await
 			.unwrap();
-		assert!(deleted);
+		assert_eq!(deleted, Some(vec![]));
 
 		let reloaded = Chat::find_by_id_and_user(&pool, &chat.id, &user).await.unwrap().unwrap();
 		assert!(reloaded.is_archived);
@@ -76,11 +76,22 @@ mod tests {
 		let ws = Workspace::create(&pool, &user, "Ws", None, None, false).await.unwrap();
 		let chat = Chat::create(&pool, &user, Some(&ws.id), Some("c")).await.unwrap();
 		insert_message(&pool, &chat.id).await;
-
-		let deleted = Workspace::delete_with_chat_disposition(&pool, &ws.id, &user, WorkspaceDeleteAction::Delete, None)
+		let subagent: Uuid = sqlx::query_scalar("INSERT INTO chats (user_id, title, parent_chat_id, subagent_status) VALUES ($1, 'Sub', $2, 'done') RETURNING id")
+			.bind(user)
+			.bind(chat.id)
+			.fetch_one(&pool)
 			.await
 			.unwrap();
-		assert!(deleted);
+
+		let mut deleted = Workspace::delete_with_chat_disposition(&pool, &ws.id, &user, WorkspaceDeleteAction::Delete, None)
+			.await
+			.unwrap()
+			.unwrap();
+		deleted.sort();
+		let mut expected = vec![chat.id, subagent];
+		expected.sort();
+		assert_eq!(deleted, expected);
+		assert_eq!(Workspace::delete_with_chat_disposition(&pool, &ws.id, &user, WorkspaceDeleteAction::Delete, None).await.unwrap(), None);
 
 		assert!(Chat::find_by_id_and_user(&pool, &chat.id, &user).await.unwrap().is_none());
 		let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE chat_id = $1")

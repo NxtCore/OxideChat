@@ -8,6 +8,7 @@ import {useKnowledgeStore} from './knowledgeStore';
 import {useMcpConnectionStore} from './mcpConnectionStore';
 import {isPresetKey} from '~/utils/presets';
 import type {ArenaRoundResponse} from '~/types/presets';
+import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
 import type {ActiveChatStream, ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
 import {mergeActiveStreamMessages} from '~/utils/chatStream';
 import {chatBelongsToShownList, cursorFromPage, insertChatSorted, type ChatListCursor} from '~/utils/chatList';
@@ -56,6 +57,7 @@ interface ChatState {
 
 	pendingBranchContent: string | null;
 	pendingBranchParts: any[] | null;
+	pendingBranchChatId: string | null;
 
 	draftSampling: ChatSampling;
 
@@ -98,6 +100,7 @@ export const useChatStore = defineStore('chat', {
 
 		pendingBranchContent: null,
 		pendingBranchParts: null,
+		pendingBranchChatId: null,
 
 		initialized: false,
 	}),
@@ -518,6 +521,7 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		stageDraft(content: string, parts?: any[]) {
+			this.pendingBranchChatId = this.activeChat?.id ?? null;
 			this.pendingBranchContent = content || null;
 			this.pendingBranchParts = parts && parts.length > 0 ? parts : null;
 		},
@@ -533,6 +537,7 @@ export const useChatStore = defineStore('chat', {
 			}
 			this.chats = this.chats.filter(c => c.id !== id);
 			this.activeChat = null;
+			clearChatDraft(useMainStore().auth.user?.id ?? '', id);
 			return true;
 		},
 
@@ -540,7 +545,9 @@ export const useChatStore = defineStore('chat', {
 			try {
 				const {$customFetch} = useNuxtApp();
 				const router = useRouter();
-				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
+				const userId = useMainStore().auth.user?.id ?? '';
+				const deleted = await $customFetch<DeletedChatsResponse>(`/api/v1/chats/${id}`, {method: 'DELETE'});
+				for (const chatId of deleted.chat_ids) clearChatDraft(userId, chatId);
 				this.chats = this.chats.filter(c => c.id !== id);
 				this.archivedChatItems = this.archivedChatItems.filter(c => c.id !== id);
 				delete this.activeStreams[id];
@@ -634,6 +641,7 @@ export const useChatStore = defineStore('chat', {
 				this.chats.unshift(newChat);
 
 				if (branchResult.prefill_content || branchResult.prefill_parts) {
+					this.pendingBranchChatId = newChat.id;
 					this.pendingBranchContent = branchResult.prefill_content || null;
 					this.pendingBranchParts = branchResult.prefill_parts || null;
 				}
@@ -649,6 +657,7 @@ export const useChatStore = defineStore('chat', {
 		clearPendingBranch() {
 			this.pendingBranchContent = null;
 			this.pendingBranchParts = null;
+			this.pendingBranchChatId = null;
 		},
 
 		async init(opts: {initialChatId?: string | null} = {}) {

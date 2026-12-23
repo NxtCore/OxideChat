@@ -220,7 +220,9 @@ mod database {
 		assert!(child.is_subagent());
 		assert_eq!(child.subagent_info(false).map(|info| info.status), Some(SubagentStatus::Interrupted));
 
-		assert!(Chat::delete(&pool, &fixture.chat.id, &fixture.user.id).await?);
+		let deleted = Chat::delete(&pool, &fixture.chat.id, &fixture.user.id).await?;
+		assert_eq!(deleted.len(), 2);
+		assert!(deleted.contains(&fixture.chat.id) && deleted.contains(&child.id));
 		assert!(Chat::find_by_id_and_user(&pool, &child.id, &fixture.user.id).await?.is_none());
 		Ok(())
 	}

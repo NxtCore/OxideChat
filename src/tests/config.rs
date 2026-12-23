@@ -49,6 +49,67 @@ mod tests {
 		assert!(ConfigValues::default().registration.enabled);
 	}
 
+	#[test]
+	fn default_starters_update_tells_omitted_null_and_list_apart() {
+		assert!(serde_json::from_str::<UpdateGlobalConfigRequest>("{}").unwrap().default_starters.is_none());
+		assert_eq!(
+			serde_json::from_str::<UpdateGlobalConfigRequest>(r#"{"default_starters":null}"#)
+				.unwrap()
+				.default_starters,
+			Some(None)
+		);
+		assert_eq!(
+			serde_json::from_str::<UpdateGlobalConfigRequest>(r#"{"default_starters":[]}"#)
+				.unwrap()
+				.default_starters,
+			Some(Some(vec![]))
+		);
+		assert_eq!(
+			serde_json::from_str::<UpdateGlobalConfigRequest>(r#"{"default_starters":["Hello"]}"#)
+				.unwrap()
+				.default_starters,
+			Some(Some(vec!["Hello".to_string()]))
+		);
+		assert_eq!(ConfigValues::default().default_starters, Some(vec![]));
+	}
+
+	#[test]
+	fn normalize_starters_trims_and_enforces_limits() {
+		use crate::types::{MAX_STARTER_LEN, MAX_STARTERS, normalize_starters};
+
+		assert_eq!(
+			normalize_starters(&["  Ask a question  ".to_string(), "   ".to_string(), "Write code".to_string()]),
+			Some(vec!["Ask a question".to_string(), "Write code".to_string()])
+		);
+		assert_eq!(normalize_starters(&[]), Some(vec![]));
+		let too_many: Vec<String> = (0..MAX_STARTERS + 1).map(|i| format!("Prompt {i}")).collect();
+		assert_eq!(normalize_starters(&too_many), None);
+		let too_long = vec!["a".repeat(MAX_STARTER_LEN + 1)];
+		assert_eq!(normalize_starters(&too_long), None);
+		let exact = vec!["a".repeat(MAX_STARTER_LEN)];
+		assert_eq!(normalize_starters(&exact), Some(exact));
+	}
+
+	#[sqlx::test]
+	async fn default_starters_persist_clear_and_reload(pool: sqlx::PgPool) -> Result<(), sqlx::Error> {
+		crate::config::Config::init(&pool).await?;
+		let config = crate::config::Config::get();
+		assert_eq!(config.default_starters(), Some(vec![]));
+
+		let set_req: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"default_starters":["Prompt A","Prompt B"]}"#).unwrap();
+		config.apply_update(&pool, &set_req).await?;
+		assert_eq!(config.default_starters(), Some(vec!["Prompt A".to_string(), "Prompt B".to_string()]));
+
+		let disable_req: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"default_starters":[]}"#).unwrap();
+		config.apply_update(&pool, &disable_req).await?;
+		assert_eq!(config.default_starters(), Some(vec![]));
+
+		let restore_req: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"default_starters":null}"#).unwrap();
+		config.apply_update(&pool, &restore_req).await?;
+		assert_eq!(config.default_starters(), None);
+		Ok(())
+	}
+
 	mod branding_icon {
 		use crate::types::{get_icon_image, is_safe_stored_image, store_image};
 		use sqlx::PgPool;

@@ -134,6 +134,7 @@ pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestConte
 		storage: config.storage(),
 		attachments: config.attachments(),
 		interactive_ui: config.interactive_ui(),
+		default_starters: config.default_starters(),
 		rag: RagStatus {
 			enabled: RagConfig::enabled(&state.db).await.map_err(AppError::database)?,
 		},

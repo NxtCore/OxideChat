@@ -1,0 +1,85 @@
+import {useEventListener} from '@vueuse/core';
+import {useMainStore} from '~/stores';
+import {useChatStore} from '~/stores/chatStore';
+
+const COMPOSER_TEXTAREA_ID = 'chat-composer-textarea';
+
+function isEditableTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	const tag = target.tagName;
+	return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable || !!target.closest('[contenteditable="true"]');
+}
+
+function hasOpenLayer(): boolean {
+	if (typeof document === 'undefined') return false;
+	return !!document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]');
+}
+
+export function useChatShortcuts() {
+	const helpOpen = useState<boolean>('chat-shortcuts-help-open', () => false);
+	const store = useMainStore();
+	const chatStore = useChatStore();
+	const router = useRouter();
+
+	useEventListener(
+		typeof window !== 'undefined' ? window : undefined,
+		'keydown',
+		(event: KeyboardEvent) => {
+			if (!store.auth.isAuthenticated || !chatStore.initialized) return;
+			if (event.isComposing || event.keyCode === 229) return;
+
+			const mod = event.metaKey || event.ctrlKey;
+			const layerOpen = hasOpenLayer();
+
+			if (mod && !event.altKey && event.key === '/') {
+				if (layerOpen && !helpOpen.value) return;
+				event.preventDefault();
+				helpOpen.value = !helpOpen.value;
+				return;
+			}
+
+			if (event.key === 'Escape' && !mod && !event.altKey && !event.shiftKey) {
+				if (helpOpen.value) {
+					helpOpen.value = false;
+					return;
+				}
+				if (layerOpen) return;
+				const composerTextarea = document.getElementById(COMPOSER_TEXTAREA_ID);
+				if (isEditableTarget(event.target) && event.target !== composerTextarea) return;
+				if (chatStore.canStop) {
+					event.preventDefault();
+					chatStore.stop().catch(() => {});
+				}
+				return;
+			}
+
+			if (layerOpen) return;
+
+			if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'o') {
+				event.preventDefault();
+				chatStore.setActiveChat(null);
+				router.push('/');
+				return;
+			}
+
+			if (isEditableTarget(event.target)) return;
+
+			if (!mod && !event.altKey && event.key === '/') {
+				const textarea = document.getElementById(COMPOSER_TEXTAREA_ID) as HTMLTextAreaElement | null;
+				if (textarea && !textarea.disabled) {
+					event.preventDefault();
+					textarea.focus();
+				}
+				return;
+			}
+
+			if (!mod && !event.altKey && event.key === '?') {
+				event.preventDefault();
+				helpOpen.value = !helpOpen.value;
+			}
+		},
+		{capture: true},
+	);
+
+	return {helpOpen};
+}

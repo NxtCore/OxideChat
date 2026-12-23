@@ -402,6 +402,11 @@ export function useChatStream() {
 	async function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): Promise<boolean> {
 		chatStore.clearStream(streamEntry);
 		const error = streamEntry.assistantMessage.stream_error;
+		if (error?.code === 'budget_exceeded') {
+			useBudgetStore()
+				.fetchMyBudget()
+				.catch(() => {});
+		}
 		const refused = restoreUnsavedDraft(streamEntry, content, parts);
 		const openArena = Boolean(streamEntry.arenaRound) && chatStore.activeChat?.id === streamEntry.chatId;
 		if ((refused || openArena) && error) useMainStore().toast(error.message, {type: 'error'});
