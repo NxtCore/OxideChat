@@ -18,7 +18,7 @@
 					<Search class="h-3.5 w-3.5 shrink-0" />
 					<span class="truncate">{{ store.getTranslation('chat.list.search_chats') }}</span>
 				</span>
-				<kbd class="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:inline-block">{{ shortcutLabel }}</kbd>
+				<kbd class="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:inline-block">{{ modKey }}+K</kbd>
 			</ShadButton>
 		</div>
 		<div class="flex-1 space-y-1 overflow-y-auto px-2">
@@ -72,7 +72,6 @@ import ChatListItem from './ChatListItem.vue';
 import SubagentListItem from './SubagentListItem.vue';
 import type {Chat} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
-import {useWorkspaceStore} from '~/stores/workspaceStore';
 import {useMainStore} from '~/stores';
 import {computed} from 'vue';
 import {useRouter} from 'vue-router';
@@ -84,10 +83,9 @@ const emit = defineEmits<{
 const router = useRouter();
 
 const chatStore = useChatStore();
-const workspaceStore = useWorkspaceStore();
 const store = useMainStore();
 
-const shortcutLabel = computed(() => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'));
+const modKey = useModKey();
 
 const lineageId = computed(() => chatStore.parentChat?.id ?? chatStore.activeChat?.id ?? null);
 
@@ -142,6 +140,6 @@ async function createNewChat() {
 }
 
 function loadMore() {
-	chatStore.loadMoreChats(workspaceStore.activeWorkspaceId || undefined);
+	chatStore.loadMoreChats();
 }
 </script>

@@ -5,6 +5,8 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::types::ImportedChat;
+
 /// Why a conversation is pinned.
 pub const PIN_REASON_GUARD: &str = "guard";
 
@@ -38,6 +40,28 @@ impl RoutePin {
 			 ON CONFLICT (chat_id, reason) DO NOTHING",
 			from_chat_id,
 			to_chat_id
+		)
+		.execute(executor)
+		.await?;
+		Ok(())
+	}
+
+	/// Gives imported chats the pins of the chats they were exported from, where `user_id` still has those.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the rows cannot be copied.
+	pub async fn copy_to_imports_in<'e, E: sqlx::PgExecutor<'e>>(executor: E, user_id: &Uuid, chat_ids: &[Uuid], chats: &[ImportedChat]) -> Result<(), sqlx::Error> {
+		let (source_ids, new_ids): (Vec<Uuid>, Vec<Uuid>) = chats.iter().zip(chat_ids).filter_map(|(chat, id)| Some((chat.source_id?, *id))).unzip();
+		sqlx::query!(
+			"INSERT INTO route_pins (chat_id, reason, model_id, rule_id)
+			 SELECT u.new_id, p.reason, p.model_id, p.rule_id
+			 FROM UNNEST($1::uuid[], $2::uuid[]) AS u(source_id, new_id)
+			 JOIN chats c ON c.id = u.source_id AND c.user_id = $3
+			 JOIN route_pins p ON p.chat_id = c.id",
+			&source_ids,
+			&new_ids,
+			user_id
 		)
 		.execute(executor)
 		.await?;

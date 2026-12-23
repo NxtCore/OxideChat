@@ -88,6 +88,17 @@ describe('chatExport', () => {
 		expect(md).toContain('# Untitled chat');
 	});
 
+	test('names the attachments of a message without text', () => {
+		const data = makeChatData();
+		data.messages[0]!.content = '';
+		data.messages[0]!.content_parts = [
+			{type: 'image', image_id: 'img-1'},
+			{type: 'file', attachment_id: 'file-1', filename: 'report.pdf'},
+		];
+		const md = formatChatAsMarkdown(data, t, undefined, '2026-01-02T00:00:00Z');
+		expect(md).toContain('## User\n\n📎  \n📎 report.pdf\n\n## Assistant');
+	});
+
 	test('formats JSON with target chat metadata and messages', () => {
 		const raw = formatChatAsJson(makeChatData(), m => `[fmt] ${m.content}`, '2026-01-02T00:00:00Z');
 		const parsed = JSON.parse(raw);
@@ -100,6 +111,7 @@ describe('chatExport', () => {
 
 	test('sanitizes filenames cleanly', () => {
 		expect(sanitizeFilename('Rust / Async: Guide!', 'abc')).toBe('rust-async-guide');
+		expect(sanitizeFilename('Über Müller', 'abc')).toBe('uber-muller');
 		expect(sanitizeFilename('   ', 'abc')).toBe('chat-abc');
 	});
 });

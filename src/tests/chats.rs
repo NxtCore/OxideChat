@@ -551,3 +551,129 @@ mod perf_regressions {
 		Ok(())
 	}
 }
+
+#[cfg(test)]
+mod list {
+	use crate::tests::support::{TestResult, create_user};
+	use crate::types::{Chat, ChatListParams};
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	#[test]
+	fn an_incomplete_cursor_is_refused() {
+		assert!(matches!(ChatListParams::default().cursor(), Ok(None)));
+		let partial = ChatListParams { before_id: Some(Uuid::new_v4()), before_pinned: Some(false), ..Default::default() };
+		assert!(partial.cursor().is_err());
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn cursor_paging_returns_each_chat_exactly_once_when_page_one_chat_is_archived(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let mut all_ids = Vec::new();
+		for i in 0..6 {
+			let chat = Chat::create(&pool, &user_id, None, Some(&format!("Chat {i}"))).await?;
+			sqlx::query("UPDATE chats SET updated_at = NOW() + ($1 || ' seconds')::interval WHERE id = $2")
+				.bind(i)
+				.bind(chat.id)
+				.execute(&pool)
+				.await?;
+			all_ids.push(chat.id);
+		}
+
+		let page1 = Chat::list_by_user(&pool, &user_id, &ChatListParams::default(), 3, 0).await?;
+		assert_eq!(page1.len(), 3);
+		let last = page1.last().ok_or("page 1 empty")?;
+		let cursor = ChatListParams {
+			before_pinned: Some(last.is_pinned),
+			before_updated_at: Some(last.updated_at),
+			before_id: Some(last.id),
+			..Default::default()
+		};
+
+		sqlx::query("UPDATE chats SET is_archived = TRUE WHERE id = $1").bind(page1[0].id).execute(&pool).await?;
+
+		let page2 = Chat::list_by_user(&pool, &user_id, &cursor, 10, 0).await?;
+		let page1_ids: Vec<Uuid> = page1.iter().map(|c| c.id).collect();
+		let mut seen: Vec<Uuid> = page1_ids.into_iter().chain(page2.iter().map(|c| c.id)).collect();
+		seen.sort();
+		all_ids.sort();
+		assert_eq!(seen, all_ids);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn cursor_paging_returns_each_chat_exactly_once_when_page_one_chat_is_deleted(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let mut all_ids = Vec::new();
+		for i in 0..6 {
+			let chat = Chat::create(&pool, &user_id, None, Some(&format!("Chat {i}"))).await?;
+			sqlx::query("UPDATE chats SET updated_at = NOW() + ($1 || ' seconds')::interval WHERE id = $2")
+				.bind(i)
+				.bind(chat.id)
+				.execute(&pool)
+				.await?;
+			all_ids.push(chat.id);
+		}
+
+		let page1 = Chat::list_by_user(&pool, &user_id, &ChatListParams::default(), 3, 0).await?;
+		assert_eq!(page1.len(), 3);
+		let last = page1.last().ok_or("page 1 empty")?;
+		let cursor = ChatListParams {
+			before_pinned: Some(last.is_pinned),
+			before_updated_at: Some(last.updated_at),
+			before_id: Some(last.id),
+			..Default::default()
+		};
+
+		sqlx::query("DELETE FROM chats WHERE id = $1").bind(page1[0].id).execute(&pool).await?;
+
+		let page2 = Chat::list_by_user(&pool, &user_id, &cursor, 10, 0).await?;
+		let page1_ids: Vec<Uuid> = page1.iter().map(|c| c.id).collect();
+		let mut seen: Vec<Uuid> = page1_ids.into_iter().chain(page2.iter().map(|c| c.id)).collect();
+		seen.sort();
+		all_ids.sort();
+		assert_eq!(seen, all_ids);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn equal_updated_at_values_order_by_id_desc(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let fixed_time = chrono::Utc::now();
+		for i in 0..3 {
+			let chat = Chat::create(&pool, &user_id, None, Some(&format!("Chat {i}"))).await?;
+			sqlx::query("UPDATE chats SET updated_at = $1 WHERE id = $2")
+				.bind(fixed_time)
+				.bind(chat.id)
+				.execute(&pool)
+				.await?;
+		}
+
+		let listed = Chat::list_by_user(&pool, &user_id, &ChatListParams::default(), 10, 0).await?;
+		assert_eq!(listed.len(), 3);
+		for window in listed.windows(2) {
+			assert!(window[0].id > window[1].id, "expected id DESC tie-breaker");
+		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn archived_only_lists_only_archived_chats(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let active = Chat::create(&pool, &user_id, None, Some("Active")).await?;
+		let archived = Chat::create(&pool, &user_id, None, Some("Archived")).await?;
+		sqlx::query("UPDATE chats SET is_archived = TRUE WHERE id = $1").bind(archived.id).execute(&pool).await?;
+
+		let params = ChatListParams { archived_only: true, ..Default::default() };
+		let listed = Chat::list_by_user(&pool, &user_id, &params, 10, 0).await?;
+		assert_eq!(listed.len(), 1);
+		assert_eq!(listed[0].id, archived.id);
+		assert_ne!(listed[0].id, active.id);
+
+		let params_both = ChatListParams { archived_only: true, include_archived: true, ..Default::default() };
+		let listed_both = Chat::list_by_user(&pool, &user_id, &params_both, 10, 0).await?;
+		assert_eq!(listed_both.len(), 1, "archived_only wins over include_archived");
+		assert_eq!(listed_both[0].id, archived.id);
+		Ok(())
+	}
+}

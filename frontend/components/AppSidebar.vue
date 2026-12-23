@@ -10,7 +10,7 @@
 		</ShadSidebarHeader>
 
 		<ShadSidebarContent class="p-2">
-			<ChatList @open-search="showSearchModal = true" />
+			<ChatList @open-search="emit('open-search')" />
 		</ShadSidebarContent>
 
 		<ShadSidebarFooter class="border-t border-sidebar-border p-4">
@@ -113,18 +113,18 @@
 	<WorkspaceManagerDialog v-model:open="showWorkspaceManager" />
 	<ArchivedChatsDialog v-model:open="showArchivedChats" />
 	<ImportChatsDialog v-model:open="showImportChats" />
-	<ChatSearchModal v-model:open="showSearchModal" />
 </template>
 
 <script setup lang="ts">
 import {Archive, BookOpen, ChevronUp, Code2, LogOut, Settings, Settings2, Layers, Upload} from 'lucide-vue-next';
 import ArchivedChatsDialog from './chat/ArchivedChatsDialog.vue';
-import ChatSearchModal from './chat/ChatSearchModal.vue';
 import ImportChatsDialog from './chat/ImportChatsDialog.vue';
 import {docsUrl} from '~/utils/links';
 import {useMainStore} from '@/stores';
 import {useWorkspaceStore} from '@/stores/workspaceStore';
 import {useBudgetStore} from '@/stores/budgetStore';
+
+const emit = defineEmits<{'open-search': []}>();
 
 const store = useMainStore();
 const workspaceStore = useWorkspaceStore();
@@ -135,7 +135,6 @@ const route = useRoute();
 const showWorkspaceManager = ref(false);
 const showArchivedChats = ref(false);
 const showImportChats = ref(false);
-const showSearchModal = ref(false);
 
 const userInitials = computed(() => {
 	const username = store.auth.user?.username || 'U';

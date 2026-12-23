@@ -111,9 +111,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 					this.applyWorkspaceAccent();
 				}
 				await this.fetchWorkspaces();
-				const chatStore = useChatStore();
-				chatStore.resetPagination();
-				await chatStore.fetchChats({workspace_id: this.activeWorkspaceId || undefined});
+				await useChatStore().fetchChats({workspace_id: this.activeWorkspaceId || undefined});
 				return true;
 			} catch (e) {
 				console.error('Failed to delete workspace:', e);
@@ -126,9 +124,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 			this.activeWorkspaceId = id;
 			persistActiveWorkspaceId(id);
 			this.applyWorkspaceAccent();
-			const chatStore = useChatStore();
-			chatStore.resetPagination();
-			chatStore.fetchChats({workspace_id: id || undefined});
+			useChatStore().fetchChats({workspace_id: id || undefined});
 		},
 
 		applyWorkspaceAccent() {

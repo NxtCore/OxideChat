@@ -1,4 +1,5 @@
 import type {ChatMessage, ChatWithMessages} from '~/types/chat';
+import {slugifyPart} from './presets';
 
 export type AssistantContentFormatter = (message: ChatMessage) => string;
 
@@ -8,13 +9,15 @@ export type ExportTranslate = (key: string, args?: {[key: string]: any}) => stri
  * Sanitizes a chat title or ID into a safe download filename stem.
  */
 export function sanitizeFilename(raw: string | null | undefined, fallbackId: string): string {
-	const cleaned = (raw ?? '')
-		.trim()
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '')
-		.slice(0, 60);
-	return cleaned || `chat-${fallbackId}`;
+	return slugifyPart(raw ?? '').slice(0, 60) || `chat-${fallbackId}`;
+}
+
+/** One line per image or file of a message, as the import writes them. */
+function attachmentLines(message: ChatMessage): string[] {
+	return (message.content_parts ?? []).flatMap(part => {
+		if (part.type === 'file') return [`📎 ${part.filename}`];
+		return part.type === 'image' ? ['📎'] : [];
+	});
 }
 
 /**
@@ -62,7 +65,9 @@ export function formatChatAsMarkdown(
 			lines.push('<details>', `<summary>${t('chat.export.reasoning')}</summary>`, '', message.reasoning_content.trim(), '', '</details>', '');
 		}
 
-		lines.push(content.trim(), '');
+		const attachments = attachmentLines(message);
+		if (content.trim()) lines.push(content.trim(), '');
+		if (attachments.length > 0) lines.push(attachments.join('  \n'), '');
 	}
 
 	return lines.join('\n').trimEnd() + '\n';

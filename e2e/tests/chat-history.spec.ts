@@ -114,7 +114,7 @@ test.describe('chat history', () => {
 			{role: 'user', content: 'Tell me about quantum entanglement'},
 			{role: 'assistant', content: 'Quantum entanglement links particle states.'},
 		]));
-		const importedId = importResult.chats[0]?.id;
+		const importedId = importResult.chat_ids[0];
 		try {
 			await page.goto('/');
 			const searchModal = await openSearch(page);
@@ -130,6 +130,78 @@ test.describe('chat history', () => {
 				await api.delete(`/api/v1/chats/${importedId}`).catch(() => {});
 			}
 		}
+	});
+
+	test('arrow keys keep the selected search result in view', async ({page, api}) => {
+		const word = uniqueName('scroll').replace(/[^a-z0-9]/gi, '');
+		const {chat_ids} = await importChats(
+			api,
+			Array.from({length: 15}, (_, i) => oxideChat(`${word} ${i}`, [{role: 'user', content: 'Hello'}]))
+		);
+		try {
+			await page.goto('/');
+			const searchModal = await openSearch(page);
+			await searchModal.getByTestId('chat-search-input').fill(word);
+			const hits = searchModal.getByTestId('chat-search-result-item');
+			await expect(hits).toHaveCount(15);
+			await expect(hits.last()).not.toBeInViewport();
+
+			await page.keyboard.press('ArrowUp');
+			await expect(hits.last()).toBeInViewport();
+			await page.keyboard.press('ArrowDown');
+			await expect(hits.first()).toBeInViewport();
+		} finally {
+			for (const id of chat_ids) await api.delete(`/api/v1/chats/${id}`).catch(() => {});
+		}
+	});
+
+	test('the search shortcut leaves an open menu alone', async ({page}) => {
+		await page.goto('/');
+		await page.getByTestId('user-menu-trigger').click();
+		await expect(page.getByTestId('sidebar-archived-chats')).toBeVisible();
+		await page.keyboard.press('ControlOrMeta+k');
+		await expect(page.getByTestId('sidebar-archived-chats')).toBeVisible();
+		await expect(page.getByTestId('chat-search-modal')).toHaveCount(0);
+	});
+
+	test('the archive recovers when loading more chats failed once', async ({page, api, allowErrors}) => {
+		allowErrors(/Failed to fetch archived chats/);
+		const {chat_ids} = await importChats(
+			api,
+			Array.from({length: 25}, (_, i) => ({chat: {title: uniqueName(`Archived${i}`), is_archived: true}, messages: [{role: 'user', content: 'Hello'}]}))
+		);
+		try {
+			await page.goto('/');
+			await page.getByTestId('user-menu-trigger').click();
+			await page.getByTestId('sidebar-archived-chats').click();
+			const dialog = page.getByTestId('archived-chats-dialog');
+			await expect(dialog.getByTestId('archived-chat-row')).toHaveCount(20);
+
+			await page.route('**/api/v1/chats?*before_id=*', route => route.fulfill({status: 400, json: {}}), {times: 1});
+			await dialog.getByTestId('archived-chats-load-more').click();
+			await expect(dialog.getByTestId('archived-chats-load-failed')).toBeVisible();
+			await expect(dialog.getByTestId('archived-chat-row')).toHaveCount(20);
+
+			await dialog.getByTestId('archived-chats-load-more').click();
+			await expect.poll(() => dialog.getByTestId('archived-chat-row').count()).toBeGreaterThanOrEqual(25);
+			await expect(dialog.getByTestId('archived-chats-load-failed')).toHaveCount(0);
+		} finally {
+			for (const id of chat_ids) await api.delete(`/api/v1/chats/${id}`).catch(() => {});
+		}
+	});
+
+	test('refuses an import file above the size limit before uploading it', async ({page, t}) => {
+		await page.goto('/');
+		await page.getByTestId('user-menu-trigger').click();
+		await page.getByTestId('sidebar-import-chats').click();
+		const importDialog = page.getByTestId('import-chats-dialog');
+		await importDialog.getByTestId('import-chats-file-input').setInputFiles({
+			name: 'conversations.json',
+			mimeType: 'application/json',
+			buffer: Buffer.alloc(25 * 1024 * 1024 + 1, ' '),
+		});
+		await expect(importDialog.getByTestId('import-chats-error')).toHaveText(t('files.error.too_large'));
+		await expect(importDialog.getByTestId('import-chats-submit')).toBeDisabled();
 	});
 
 	test('loads more than 50 chats without losing any when one is archived from the first page', async ({page, t, api}) => {
@@ -173,7 +245,7 @@ test.describe('chat history', () => {
 			{role: 'user', content: userContent},
 			{role: 'assistant', content: 'A reply to remember.'},
 		]));
-		const exportChatId = importResult.chats[0]?.id;
+		const exportChatId = importResult.chat_ids[0];
 		const openChat = await api.post('/api/v1/chats', {title: openTitle});
 		try {
 			await page.goto(`/chats/${openChat.id}`);
@@ -212,7 +284,7 @@ test.describe('chat history', () => {
 			{role: 'user', content: 'Tell me about quantum entanglement'},
 			{role: 'assistant', content: 'Quantum entanglement links particle states.'},
 		]));
-		const importedId = importResult.chats[0]?.id;
+		const importedId = importResult.chat_ids[0];
 		try {
 			await page.goto('/');
 			const searchModal = await openSearch(page);

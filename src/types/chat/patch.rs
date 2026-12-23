@@ -633,6 +633,7 @@ impl Message {
 		let mut contents = Vec::with_capacity(total);
 		let mut reasoning_contents = Vec::with_capacity(total);
 		let mut parent_ids = Vec::with_capacity(total);
+		let mut guard_blocked = Vec::with_capacity(total);
 		let mut created_ats = Vec::with_capacity(total);
 
 		for (chat_id, chat) in chat_ids.iter().zip(chats.iter()) {
@@ -645,6 +646,7 @@ impl Message {
 				contents.push(msg.content.as_str());
 				reasoning_contents.push(msg.reasoning_content.as_deref());
 				parent_ids.push(prev_id);
+				guard_blocked.push(msg.guard_blocked);
 				created_ats.push(msg.created_at);
 				prev_id = Some(msg_id);
 			}
@@ -652,11 +654,11 @@ impl Message {
 
 		sqlx::query(
 			r#"
-			INSERT INTO messages (id, chat_id, role, content, reasoning_content, parent_id, fork_index, is_active_fork, created_at, updated_at)
-			SELECT u.id, u.chat_id, u.role, u.content, u.reasoning_content, u.parent_id, 1, TRUE, u.created_at, u.created_at
+			INSERT INTO messages (id, chat_id, role, content, reasoning_content, parent_id, guard_blocked, fork_index, is_active_fork, created_at, updated_at)
+			SELECT u.id, u.chat_id, u.role, u.content, u.reasoning_content, u.parent_id, u.guard_blocked, 1, TRUE, u.created_at, u.created_at
 			FROM UNNEST(
-				$1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::uuid[], $7::timestamptz[]
-			) AS u(id, chat_id, role, content, reasoning_content, parent_id, created_at)
+				$1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::uuid[], $7::bool[], $8::timestamptz[]
+			) AS u(id, chat_id, role, content, reasoning_content, parent_id, guard_blocked, created_at)
 			"#,
 		)
 		.bind(&ids)
@@ -665,6 +667,7 @@ impl Message {
 		.bind(&contents)
 		.bind(&reasoning_contents)
 		.bind(&parent_ids)
+		.bind(&guard_blocked)
 		.bind(&created_ats)
 		.execute(executor)
 		.await?;

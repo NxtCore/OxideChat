@@ -60,7 +60,7 @@
 					<div v-if="result" class="space-y-2 rounded-md border border-border bg-muted/40 p-3 text-sm" data-testid="import-chats-result">
 						<div class="flex items-center gap-2 font-medium text-foreground">
 							<CheckCircle2 class="h-4 w-4 text-success" />
-							<span>{{ store.getTranslation('chat.import.success', {imported: result.imported_count}) }}</span>
+							<span>{{ store.getTranslation('chat.import.success', {imported: result.chat_ids.length}) }}</span>
 						</div>
 						<p v-if="result.skipped_count > 0" class="text-xs text-muted-foreground">
 							{{ store.getTranslation('chat.import.skipped_summary', {skipped: result.skipped_count}) }}
@@ -91,6 +91,8 @@ import {ref, watch} from 'vue';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
+import {chatImportErrorMessage, importChats} from '~/composables/api/chats';
+import {FILE_MAX_BYTES} from '~/composables/api/files';
 import type {ImportChatsResponse, ImportWarning} from '~/types/chat';
 
 const props = defineProps<{open: boolean}>();
@@ -116,21 +118,21 @@ function warningText(warning: ImportWarning): string {
 	});
 }
 
-function handleFileChange(event: Event) {
-	const target = event.target as HTMLInputElement;
-	selectedFile.value = target.files?.[0] ?? null;
-	errorMessage.value = null;
+function selectFile(file: File | null) {
+	const tooLarge = file !== null && file.size > FILE_MAX_BYTES;
+	selectedFile.value = tooLarge ? null : file;
+	errorMessage.value = tooLarge ? store.getTranslation('files.error.too_large') : null;
 	result.value = null;
+}
+
+function handleFileChange(event: Event) {
+	selectFile((event.target as HTMLInputElement).files?.[0] ?? null);
 }
 
 function handleDrop(event: DragEvent) {
 	isDragging.value = false;
 	const file = event.dataTransfer?.files?.[0];
-	if (file) {
-		selectedFile.value = file;
-		errorMessage.value = null;
-		result.value = null;
-	}
+	if (file) selectFile(file);
 }
 
 async function submitImport() {
@@ -140,35 +142,16 @@ async function submitImport() {
 	result.value = null;
 
 	try {
-		const text = await selectedFile.value.text();
-		const {$customFetch} = useNuxtApp();
-		const query = new URLSearchParams();
-		if (selectedWorkspaceId.value) {
-			query.set('workspace_id', selectedWorkspaceId.value);
-		}
-		const url = `/api/v1/chats/import${query.toString() ? '?' + query.toString() : ''}`;
-		const response = await $customFetch<ImportChatsResponse>(url, {
-			method: 'POST',
-			headers: {'Content-Type': 'application/json'},
-			body: text,
-		});
-		result.value = response;
+		result.value = await importChats(await selectedFile.value.text(), selectedWorkspaceId.value || undefined);
 		selectedFile.value = null;
 		if (fileInputRef.value) fileInputRef.value.value = '';
 		await Promise.all([
 			chatStore.fetchChats({workspace_id: workspaceStore.activeWorkspaceId || undefined}),
 			workspaceStore.fetchWorkspaces(),
 		]);
-	} catch (e: any) {
+	} catch (e) {
 		console.error('Chat import failed:', e);
-		const reason = e?.data?.errors?.[0]?.details?.reason;
-		const reasonKey = reason ? `chat.import.error.${reason}` : null;
-		const translated = reasonKey ? store.getTranslation(reasonKey) : null;
-		if (translated && translated !== reasonKey) {
-			errorMessage.value = translated;
-		} else {
-			errorMessage.value = e?.data?.errors?.[0]?.message || store.getTranslation('chat.import.error.failed');
-		}
+		errorMessage.value = chatImportErrorMessage(e);
 	} finally {
 		importing.value = false;
 	}

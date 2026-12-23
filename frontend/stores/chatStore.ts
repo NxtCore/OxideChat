@@ -11,7 +11,7 @@ import type {ArenaRoundResponse} from '~/types/presets';
 import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
 import type {ActiveChatStream, ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
 import {mergeActiveStreamMessages} from '~/utils/chatStream';
-import {chatBelongsToShownList, cursorFromPage, insertChatSorted, type ChatListCursor} from '~/utils/chatList';
+import {appendUnique, chatBelongsToShownList, cursorFromPage, cursorQuery, insertChatSorted, type ChatListCursor} from '~/utils/chatList';
 
 const inflightChatFetches = new Map<string, Promise<ChatWithMessages | null>>();
 
@@ -23,7 +23,6 @@ interface ChatState {
 	chatListSequence: number;
 	hasMoreChats: boolean;
 	chatsLoadingMore: boolean;
-	lastWorkspaceId: string | undefined;
 
 	archivedChatItems: Chat[];
 	archivedChatsLoading: boolean;
@@ -73,7 +72,6 @@ export const useChatStore = defineStore('chat', {
 		chatListSequence: 0,
 		hasMoreChats: false,
 		chatsLoadingMore: false,
-		lastWorkspaceId: undefined,
 
 		archivedChatItems: [],
 		archivedChatsLoading: false,
@@ -194,12 +192,6 @@ export const useChatStore = defineStore('chat', {
 			delete this.completedUnreadChatIds[chatId];
 		},
 
-		resetPagination() {
-			this.chatCursor = null;
-			this.hasMoreChats = false;
-			this.chatsLoadingMore = false;
-		},
-
 		async fetchChats(params?: ChatListParams & {append?: boolean}) {
 			const append = Boolean(params?.append);
 			const sequence = ++this.chatListSequence;
@@ -208,38 +200,28 @@ export const useChatStore = defineStore('chat', {
 			} else {
 				this.chatsLoading = true;
 				this.chatsLoadingMore = false;
-				this.lastWorkspaceId = params?.workspace_id;
+				this.chatCursor = null;
+				this.hasMoreChats = false;
 			}
 			try {
 				const {$customFetch} = useNuxtApp();
-				const query = new URLSearchParams();
-				if (params?.workspace_id) query.set('workspace_id', params.workspace_id);
-				if (params?.include_archived) query.set('include_archived', 'true');
-				if (append && this.chatCursor) {
-					query.set('before_pinned', String(this.chatCursor.pinned));
-					query.set('before_updated_at', this.chatCursor.updated_at);
-					query.set('before_id', this.chatCursor.id);
-				}
-				if (params?.size) query.set('size', params.size.toString());
-
-				const url = `/api/v1/chats${query.toString() ? '?' + query.toString() : ''}`;
-				const pageData = await $customFetch<PaginatedResponse<Chat>>(url);
+				const {append: _, ...filters} = params ?? {};
+				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {...filters, ...cursorQuery(this.chatCursor)}});
 				if (sequence !== this.chatListSequence) return;
 				if (append) {
-					const seen = new Set(this.chats.map(c => c.id));
-					for (const chat of pageData.items) {
-						if (!seen.has(chat.id)) {
-							seen.add(chat.id);
-							this.chats.push(chat);
-						}
-					}
+					appendUnique(this.chats, pageData.items, chat => chat.id);
 				} else {
 					this.chats = pageData.items;
 				}
 				this.chatCursor = cursorFromPage(pageData.items);
 				this.hasMoreChats = pageData.has_more;
 			} catch (e) {
-				if (sequence === this.chatListSequence) console.error('Failed to fetch chats:', e);
+				if (sequence !== this.chatListSequence) return;
+				console.error('Failed to fetch chats:', e);
+				if (append) {
+					const store = useMainStore();
+					store.toast(store.getTranslation('chat.list.load_more_failed'), {type: 'error'});
+				}
 			} finally {
 				if (sequence === this.chatListSequence) {
 					if (append) {
@@ -251,10 +233,10 @@ export const useChatStore = defineStore('chat', {
 			}
 		},
 
-		async loadMoreChats(workspaceId?: string) {
+		async loadMoreChats() {
 			if (!this.hasMoreChats || this.chatsLoadingMore || this.chatsLoading) return;
 			await this.fetchChats({
-				workspace_id: workspaceId ?? this.lastWorkspaceId,
+				workspace_id: useWorkspaceStore().activeWorkspaceId || undefined,
 				append: true,
 			});
 		},
@@ -262,31 +244,21 @@ export const useChatStore = defineStore('chat', {
 		async fetchArchivedChats(params?: {append?: boolean}) {
 			const append = Boolean(params?.append);
 			const sequence = ++this.archivedListSequence;
+			this.archivedLoadFailed = false;
 			if (append) {
 				this.archivedChatsLoadingMore = true;
 			} else {
 				this.archivedChatsLoading = true;
 				this.archivedChatsLoadingMore = false;
-				this.archivedLoadFailed = false;
+				this.archivedCursor = null;
+				this.archivedHasMore = false;
 			}
 			try {
 				const {$customFetch} = useNuxtApp();
-				const query = new URLSearchParams({archived_only: 'true', size: '20'});
-				if (append && this.archivedCursor) {
-					query.set('before_pinned', String(this.archivedCursor.pinned));
-					query.set('before_updated_at', this.archivedCursor.updated_at);
-					query.set('before_id', this.archivedCursor.id);
-				}
-				const pageData = await $customFetch<PaginatedResponse<Chat>>(`/api/v1/chats?${query.toString()}`);
+				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {archived_only: true, size: 20, ...cursorQuery(this.archivedCursor)}});
 				if (sequence !== this.archivedListSequence) return;
 				if (append) {
-					const seen = new Set(this.archivedChatItems.map(c => c.id));
-					for (const chat of pageData.items) {
-						if (!seen.has(chat.id)) {
-							seen.add(chat.id);
-							this.archivedChatItems.push(chat);
-						}
-					}
+					appendUnique(this.archivedChatItems, pageData.items, chat => chat.id);
 				} else {
 					this.archivedChatItems = pageData.items;
 				}

@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {chatBelongsToShownList, compareChats, cursorFromPage, insertChatSorted} from './chatList';
+import {appendUnique, chatBelongsToShownList, compareChats, cursorFromPage, cursorQuery, insertChatSorted} from './chatList';
 import type {Chat} from '~/types/chat';
 
 function makeChat(overrides: Partial<Chat> = {}): Chat {
@@ -29,6 +29,19 @@ describe('cursorFromPage', () => {
 	test('takes the cursor from the last item of the page', () => {
 		const items = [makeChat({id: 'a', updated_at: '2026-01-02T10:00:00Z'}), makeChat({id: 'b', is_pinned: true, updated_at: '2026-01-01T10:00:00Z'})];
 		expect(cursorFromPage(items)).toEqual({pinned: true, updated_at: '2026-01-01T10:00:00Z', id: 'b'});
+	});
+});
+
+describe('loading the next page', () => {
+	test('asks for the chats after the cursor', () => {
+		expect(cursorQuery(null)).toEqual({});
+		expect(cursorQuery({pinned: false, updated_at: '2026-01-01T10:00:00Z', id: 'b'})).toEqual({before_pinned: false, before_updated_at: '2026-01-01T10:00:00Z', before_id: 'b'});
+	});
+
+	test('appends only chats that are not in the list yet', () => {
+		const chats = [makeChat({id: 'a'}), makeChat({id: 'b'})];
+		appendUnique(chats, [makeChat({id: 'b'}), makeChat({id: 'c'})], chat => chat.id);
+		expect(chats.map(c => c.id)).toEqual(['a', 'b', 'c']);
 	});
 });
 

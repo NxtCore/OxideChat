@@ -11,7 +11,7 @@
 					<div v-if="chatStore.archivedChatsLoading" class="space-y-2 py-2">
 						<div v-for="i in 3" :key="i" class="h-12 animate-pulse rounded-md bg-muted" />
 					</div>
-					<div v-else-if="chatStore.archivedChatItems.length === 0 && !chatStore.archivedLoadFailed" class="py-8 text-center text-sm text-muted-foreground" data-testid="archived-chats-empty">
+					<div v-else-if="chatStore.archivedChatItems.length === 0 && !chatStore.archivedHasMore && !chatStore.archivedLoadFailed" class="py-8 text-center text-sm text-muted-foreground" data-testid="archived-chats-empty">
 						{{ store.getTranslation('chat.archived.empty') }}
 					</div>
 					<div v-else class="max-h-[50vh] space-y-2 overflow-y-auto pr-1">

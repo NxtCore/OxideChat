@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::types::{AttachmentSettings, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration};
 use crate::i18n::Language;
+use crate::utils::response::ErrorCode;
 
 /// Distinguishes an absent field (`None`) from an explicit JSON `null` (`Some(None)`),
 /// so a PATCH can clear a nullable column instead of leaving it unchanged.
@@ -82,6 +83,29 @@ pub struct ChatListParams {
 	pub before_pinned: Option<bool>,
 	pub before_updated_at: Option<DateTime<Utc>>,
 	pub before_id: Option<Uuid>,
+}
+
+/// The last chat of a page; the next page starts right after it.
+#[derive(Debug, Clone, Copy)]
+pub struct ChatCursor {
+	pub pinned: bool,
+	pub updated_at: DateTime<Utc>,
+	pub id: Uuid,
+}
+
+impl ChatListParams {
+	/// The cursor of the `before_*` fields; `None` when none of them is set.
+	///
+	/// # Errors
+	///
+	/// Returns `ErrorCode::ValidationFailed` when only some of them are set.
+	pub fn cursor(&self) -> Result<Option<ChatCursor>, ErrorCode> {
+		match (self.before_pinned, self.before_updated_at, self.before_id) {
+			(None, None, None) => Ok(None),
+			(Some(pinned), Some(updated_at), Some(id)) => Ok(Some(ChatCursor { pinned, updated_at, id })),
+			_ => Err(ErrorCode::ValidationFailed),
+		}
+	}
 }
 
 /// Maximum length in characters accepted for full-text chat search queries.

@@ -17,6 +17,7 @@ function hasOpenLayer(): boolean {
 
 export function useChatShortcuts() {
 	const helpOpen = useState<boolean>('chat-shortcuts-help-open', () => false);
+	const searchOpen = useState<boolean>('chat-search-open', () => false);
 	const store = useMainStore();
 	const chatStore = useChatStore();
 	const router = useRouter();
@@ -35,6 +36,13 @@ export function useChatShortcuts() {
 				if (layerOpen && !helpOpen.value) return;
 				event.preventDefault();
 				helpOpen.value = !helpOpen.value;
+				return;
+			}
+
+			if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+				if (layerOpen && !searchOpen.value) return;
+				event.preventDefault();
+				searchOpen.value = !searchOpen.value;
 				return;
 			}
 
@@ -81,5 +89,5 @@ export function useChatShortcuts() {
 		{capture: true},
 	);
 
-	return {helpOpen};
+	return {helpOpen, searchOpen};
 }

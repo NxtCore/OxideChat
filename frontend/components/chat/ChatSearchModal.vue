@@ -45,7 +45,7 @@
 				</div>
 
 				<div class="max-h-[55vh] overflow-y-auto p-2" data-testid="chat-search-results">
-					<div v-if="errorMessage" class="px-4 py-8 text-center text-sm text-destructive">
+					<div v-if="errorMessage && results.length === 0" class="px-4 py-8 text-center text-sm text-destructive">
 						{{ errorMessage }}
 					</div>
 					<div v-else-if="!query.trim()" class="px-4 py-10 text-center text-sm text-muted-foreground">
@@ -57,7 +57,7 @@
 					<div v-else-if="results.length === 0" class="px-4 py-10 text-center text-sm text-muted-foreground">
 						{{ store.getTranslation('chat.search.no_results') }}
 					</div>
-					<div v-else class="space-y-1">
+					<div v-else ref="listRef" class="space-y-1">
 						<button
 							v-for="(item, index) in results"
 							:key="item.chat.id"
@@ -65,7 +65,7 @@
 							data-testid="chat-search-result-item"
 							class="flex w-full flex-col items-start gap-1 rounded-md px-3 py-2.5 text-left transition-colors"
 							:class="index === selectedIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'"
-							@mouseenter="selectedIndex = index"
+							@mousemove="selectedIndex = index"
 							@click="openResult(item)"
 						>
 							<div class="flex w-full items-center gap-2">
@@ -91,6 +91,7 @@
 							</p>
 						</button>
 
+						<div v-if="errorMessage" class="px-3 pt-2 text-center text-sm text-destructive" data-testid="chat-search-more-failed">{{ errorMessage }}</div>
 						<div v-if="hasMore" class="pt-2 text-center">
 							<ShadButton size="sm" variant="ghost" :disabled="loadingMore" @click="loadMore">
 								<Loader2 v-if="loadingMore" class="mr-2 h-3.5 w-3.5 animate-spin" />
@@ -110,11 +111,13 @@
 
 <script setup lang="ts">
 import {Archive, Layers, Loader2, MessageSquare, Search} from 'lucide-vue-next';
-import {nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {nextTick, onBeforeUnmount, ref, watch} from 'vue';
 import {useRouter} from 'vue-router';
 import {useMainStore} from '~/stores';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
-import type {ChatSearchResult, PaginatedResponse} from '~/types/chat';
+import {searchChats} from '~/composables/api/chats';
+import type {ChatSearchResult} from '~/types/chat';
+import {appendUnique} from '~/utils/chatList';
 import {formatDate} from '~/utils/format';
 import {splitHighlightSegments} from '~/utils/searchHighlight';
 
@@ -126,6 +129,7 @@ const workspaceStore = useWorkspaceStore();
 const router = useRouter();
 
 const inputRef = ref<any>(null);
+const listRef = ref<HTMLElement | null>(null);
 const query = ref('');
 const results = ref<ChatSearchResult[]>([]);
 const loading = ref(false);
@@ -206,28 +210,16 @@ async function runSearch(targetPage: number, append: boolean) {
 	}
 
 	try {
-		const {$customFetch} = useNuxtApp();
-		const params = new URLSearchParams({
+		const data = await searchChats({
 			q: trimmed,
-			page: String(targetPage),
-			size: '20',
+			page: targetPage,
+			size: 20,
+			workspace_id: (!searchAllWorkspaces.value && workspaceStore.activeWorkspaceId) || undefined,
+			include_archived: includeArchived.value,
 		});
-		if (!searchAllWorkspaces.value && workspaceStore.activeWorkspaceId) {
-			params.set('workspace_id', workspaceStore.activeWorkspaceId);
-		}
-		if (includeArchived.value) {
-			params.set('include_archived', 'true');
-		}
-		const data = await $customFetch<PaginatedResponse<ChatSearchResult>>(`/api/v1/chats/search?${params.toString()}`);
 		if (seq !== requestCounter) return;
 		if (append) {
-			const seen = new Set(results.value.map(r => r.chat.id));
-			for (const item of data.items) {
-				if (!seen.has(item.chat.id)) {
-					seen.add(item.chat.id);
-					results.value.push(item);
-				}
-			}
+			appendUnique(results.value, data.items, result => result.chat.id);
 		} else {
 			results.value = data.items;
 			selectedIndex.value = 0;
@@ -256,17 +248,19 @@ function openResult(item: ChatSearchResult) {
 	router.push(`/chats/${item.chat.id}`);
 }
 
+function select(index: number) {
+	if (results.value.length === 0) return;
+	selectedIndex.value = (index + results.value.length) % results.value.length;
+	listRef.value?.children[selectedIndex.value]?.scrollIntoView({block: 'nearest'});
+}
+
 function handleInputKeydown(event: KeyboardEvent) {
 	if (event.key === 'ArrowDown') {
 		event.preventDefault();
-		if (results.value.length > 0) {
-			selectedIndex.value = (selectedIndex.value + 1) % results.value.length;
-		}
+		select(selectedIndex.value + 1);
 	} else if (event.key === 'ArrowUp') {
 		event.preventDefault();
-		if (results.value.length > 0) {
-			selectedIndex.value = (selectedIndex.value - 1 + results.value.length) % results.value.length;
-		}
+		select(selectedIndex.value - 1);
 	} else if (event.key === 'Enter') {
 		const selected = results.value[selectedIndex.value];
 		if (selected) {
@@ -278,20 +272,11 @@ function handleInputKeydown(event: KeyboardEvent) {
 	}
 }
 
-function handleGlobalKeydown(event: KeyboardEvent) {
-	if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !event.shiftKey && !event.altKey) {
-		if (!props.open && document.querySelector('[role="dialog"]')) {
-			return;
-		}
-		event.preventDefault();
-		emit('update:open', !props.open);
-	}
-}
-
 watch(
 	() => props.open,
 	isOpen => {
 		if (isOpen) {
+			resetSearchState();
 			searchAllWorkspaces.value = !workspaceStore.activeWorkspaceId;
 			focusInput();
 			if (query.value.trim()) {
@@ -307,12 +292,5 @@ watch(query, () => {
 	scheduleSearch();
 });
 
-onMounted(() => {
-	window.addEventListener('keydown', handleGlobalKeydown);
-});
-
-onBeforeUnmount(() => {
-	window.removeEventListener('keydown', handleGlobalKeydown);
-	invalidateRequest();
-});
+onBeforeUnmount(invalidateRequest);
 </script>

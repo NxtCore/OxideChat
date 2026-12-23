@@ -8587,6 +8587,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'chat.list.load_more', 'Mehr laden'),
     ('en', 'chat.list.loading_more', 'Loading...'),
     ('de', 'chat.list.loading_more', 'Wird geladen...'),
+    ('en', 'chat.list.load_more_failed', 'More chats could not be loaded. Please try again.'),
+    ('de', 'chat.list.load_more_failed', 'Weitere Chats konnten nicht geladen werden. Bitte versuchen Sie es erneut.'),
     ('en', 'chat.list.search_chats', 'Search chats'),
     ('de', 'chat.list.search_chats', 'Chats durchsuchen'),
     ('en', 'chat.search.title', 'Search chats'),

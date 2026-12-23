@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod import {
 	use crate::tests::support::{TestResult, create_user};
+	use crate::types::chat::runner::history::get_omni_messages;
+	use crate::types::route_pins::RoutePin;
 	use crate::types::{Chat, ChatImportError, ImportWarningReason, Message, Workspace, parse_import_payload};
 	use serde_json::json;
 	use sqlx::PgPool;
@@ -310,6 +312,33 @@ mod import {
 	}
 
 	#[test]
+	fn a_stored_tool_reply_counts_each_call_once_and_gets_no_placeholder() -> TestResult {
+		let payload = json!({
+			"chat": {"title": "Web search"},
+			"messages": [
+				{"role": "user", "content": "Search the web"},
+				{
+					"role": "assistant",
+					"content": "",
+					"reasoning_content": "I should search",
+					"content_parts": [
+						{"type": "reasoning", "text": "I should search"},
+						{"type": "tool_call", "id": "call-1", "name": "web_search", "arguments": "{}"},
+						{"type": "tool_result", "tool_call_id": "call-1"}
+					],
+					"tool_calls": [{"tool_call_id": "call-1", "tool_name": "web_search", "input_args": {}}]
+				}
+			]
+		});
+		let parsed = parse_import_payload(&serde_json::to_vec(&payload)?)?;
+		assert_eq!(parsed.chats[0].messages.len(), 1);
+		assert_eq!(parsed.warnings.len(), 1);
+		assert_eq!(parsed.warnings[0].reason, ImportWarningReason::ContentDropped);
+		assert_eq!(parsed.warnings[0].count, Some(1));
+		Ok(())
+	}
+
+	#[test]
 	fn chatgpt_tool_role_nodes_counted_as_dropped() -> TestResult {
 		let payload = json!([
 			{
@@ -434,13 +463,12 @@ mod import {
 		assert!(matches!(err, ChatImportError::WorkspaceNotFound));
 
 		let imported = Chat::import_from_bytes(&pool, &user_id, Some(&own_ws.id), &payload).await?;
-		assert_eq!(imported.imported_count, 1);
+		assert_eq!(imported.chat_ids.len(), 1);
 		assert_eq!(imported.skipped_count, 0);
-		let created = &imported.chats[0];
-		assert_ne!(created.id, original_id);
+		assert_ne!(imported.chat_ids[0], original_id);
+		let created = Chat::find_by_id_and_user(&pool, &imported.chat_ids[0], &user_id).await?.ok_or("chat was not imported")?;
 		assert_eq!(created.workspace_id, Some(own_ws.id));
 		assert_eq!(created.title.as_deref(), Some("Imported Conversation"));
-		assert_eq!(created.message_count, 2);
 
 		let msgs = Message::list_active_by_chat(&pool, &created.id).await?;
 		assert_eq!(msgs.len(), 2);
@@ -473,13 +501,9 @@ mod import {
 		]))?;
 
 		let imported = Chat::import_from_bytes(&pool, &user_id, None, &payload).await?;
-		assert_eq!(imported.imported_count, 2);
-		assert_eq!(imported.chats[0].title.as_deref(), Some("Chat A"));
-		assert_eq!(imported.chats[1].title.as_deref(), Some("Chat B"));
-		assert_eq!(imported.chats[0].message_count, 3);
-		assert_eq!(imported.chats[1].message_count, 2);
+		assert_eq!(imported.chat_ids.len(), 2);
 
-		let msgs_a = Message::list_active_by_chat(&pool, &imported.chats[0].id).await?;
+		let msgs_a = Message::list_active_by_chat(&pool, &imported.chat_ids[0]).await?;
 		assert_eq!(msgs_a.len(), 3);
 		assert_eq!(msgs_a[0].content, "A1");
 		assert_eq!(msgs_a[1].content, "A2");
@@ -490,12 +514,53 @@ mod import {
 		assert!(msgs_a[0].created_at < msgs_a[1].created_at);
 		assert!(msgs_a[1].created_at < msgs_a[2].created_at);
 
-		let msgs_b = Message::list_active_by_chat(&pool, &imported.chats[1].id).await?;
+		let msgs_b = Message::list_active_by_chat(&pool, &imported.chat_ids[1]).await?;
 		assert_eq!(msgs_b.len(), 2);
 		assert_eq!(msgs_b[0].content, "B1");
 		assert_eq!(msgs_b[1].content, "B2");
 		assert_eq!(msgs_b[0].parent_id, None);
 		assert_eq!(msgs_b[1].parent_id, Some(msgs_b[0].id));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_message_a_guard_rule_blocked_stays_out_of_the_history(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let payload = serde_json::to_vec(&json!({
+			"chat": {"title": "Blocked"},
+			"messages": [
+				{"role": "user", "content": "customer data", "blocked": true},
+				{"role": "user", "content": "hello", "blocked": false}
+			]
+		}))?;
+
+		let imported = Chat::import_from_bytes(&pool, &user_id, None, &payload).await?;
+		let messages = Message::list_active_by_chat(&pool, &imported.chat_ids[0]).await?;
+		assert_eq!(messages.iter().map(|m| (m.content.as_str(), m.guard_blocked)).collect::<Vec<_>>(), [("customer data", true), ("hello", false)]);
+		let history = get_omni_messages(&pool, user_id, messages, (false, false), None).await?;
+		assert_eq!(history.len(), 1);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn guard_pins_come_from_the_users_own_original_chat_only(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let other_id = create_user(&pool).await?;
+		let original = Chat::create(&pool, &user_id, None, Some("Rerouted")).await?;
+		let (_, model_id) = crate::tests::gateway::support::create_provider_model(&pool, "Pin Provider", "pin-model").await?;
+		RoutePin::pin_chat(&pool, &original.id, &model_id, None).await?;
+		let payload = serde_json::to_vec(&json!([
+			{"chat": {"id": original.id, "title": "Rerouted"}, "messages": [{"role": "user", "content": "hi"}]},
+			{"chat": {"id": "not-a-uuid", "title": "Other"}, "messages": [{"role": "user", "content": "hi"}]}
+		]))?;
+
+		let own = Chat::import_from_bytes(&pool, &user_id, None, &payload).await?;
+		let pin = RoutePin::guard_for_chat(&pool, &own.chat_ids[0]).await?.ok_or("import lost the pin")?;
+		assert_eq!(pin.model_id, Some(model_id));
+		assert!(RoutePin::guard_for_chat(&pool, &own.chat_ids[1]).await?.is_none());
+
+		let foreign = Chat::import_from_bytes(&pool, &other_id, None, &payload).await?;
+		assert!(RoutePin::guard_for_chat(&pool, &foreign.chat_ids[0]).await?.is_none());
 		Ok(())
 	}
 
@@ -547,6 +612,23 @@ mod import {
 	fn times_postgres_cannot_store_count_as_missing() -> TestResult {
 		let times = oxide_times(json!({"title": "t", "created_at": "-9000-01-01T00:00:00Z"}), &[Some("2024-01-01T00:00:00Z"), Some("+200000-01-01T00:00:00Z")])?;
 		assert_eq!(times, ["2024-01-01T00:00:00.000000Z", "2024-01-01T00:00:00.000001Z"]);
+		Ok(())
+	}
+
+	#[test]
+	fn future_times_count_as_missing() -> TestResult {
+		let before = chrono::Utc::now();
+		let payload = json!({
+			"chat": {"title": "t", "created_at": "2030-01-01T00:00:00Z", "updated_at": "2999-01-01T00:00:00Z"},
+			"messages": [
+				{"role": "user", "content": "a", "created_at": "2024-01-01T00:00:00Z"},
+				{"role": "assistant", "content": "b", "created_at": "2999-01-01T00:00:00Z"}
+			]
+		});
+		let parsed = parse_import_payload(&serde_json::to_vec(&payload)?)?;
+		let chat = &parsed.chats[0];
+		assert!(chat.created_at < before && chat.updated_at < before);
+		assert!(chat.messages[0].created_at < chat.messages[1].created_at && chat.messages[1].created_at < before);
 		Ok(())
 	}
 }

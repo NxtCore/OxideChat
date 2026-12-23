@@ -6,7 +6,8 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Chat, ChatResponse, ChatSampling, ImportChatsResponse, ImportWarning, ImportWarningReason, Message};
+use super::{Chat, ImportChatsResponse, ImportWarning, ImportWarningReason, Message};
+use crate::types::route_pins::RoutePin;
 
 /// Maximum number of chats allowed in a single import request.
 pub const MAX_IMPORT_CHATS: usize = 5_000;
@@ -58,18 +59,24 @@ pub struct ImportedMessage {
 	pub role: String,
 	pub content: String,
 	pub reasoning_content: Option<String>,
+	/// A guard rule refused this message, so it must stay out of the history sent to models here too.
+	pub guard_blocked: bool,
 	pub created_at: DateTime<Utc>,
 }
 
 /// A normalized chat ready to be persisted.
 #[derive(Debug, Clone)]
 pub struct ImportedChat {
+	/// ID of the exported chat, which may still exist here.
+	pub source_id: Option<Uuid>,
 	pub title: Option<String>,
 	pub is_pinned: bool,
 	pub is_archived: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 	pub messages: Vec<ImportedMessage>,
+	/// Attachments and tool results the import leaves out.
+	pub dropped_count: usize,
 }
 
 /// Result of parsing an import payload before database persistence.
@@ -84,10 +91,12 @@ struct RawMessage {
 	role: String,
 	content: String,
 	reasoning_content: Option<String>,
+	guard_blocked: bool,
 	created_at: Option<DateTime<Utc>>,
 }
 
 struct RawChat {
+	source_id: Option<Uuid>,
 	title: Option<String>,
 	is_pinned: bool,
 	is_archived: bool,
@@ -95,6 +104,12 @@ struct RawChat {
 	updated_at: Option<DateTime<Utc>>,
 	messages: Vec<RawMessage>,
 	dropped_count: usize,
+}
+
+/// Why an entry of the file was left out.
+struct SkippedChat {
+	reason: ImportWarningReason,
+	message_count: Option<usize>,
 }
 
 type ChatReader = fn(&Value) -> Option<RawChat>;
@@ -107,6 +122,8 @@ struct OxideChatExport {
 
 #[derive(Debug, Deserialize)]
 struct OxideChatMeta {
+	#[serde(default)]
+	id: Value,
 	#[serde(default)]
 	title: Option<String>,
 	#[serde(default)]
@@ -130,6 +147,8 @@ struct OxideMessageExport {
 	tool_calls: Option<Vec<Value>>,
 	#[serde(default)]
 	reasoning_content: Option<String>,
+	#[serde(default)]
+	blocked: bool,
 	#[serde(default)]
 	created_at: Option<DateTime<Utc>>,
 }
@@ -214,9 +233,10 @@ fn timestamp_from_unix_f64(ts: f64) -> Option<DateTime<Utc>> {
 	Utc.timestamp_micros(micros).single()
 }
 
-/// Rounds to the microseconds Postgres stores and drops times outside the years 1 to 9999.
-fn storable_time(time: DateTime<Utc>) -> Option<DateTime<Utc>> {
-	(1..=9999).contains(&time.year()).then(|| time.trunc_subsecs(6))
+/// Rounds to the microseconds Postgres stores and drops times before the year 1 or after `now`: a message from the
+/// future would sort after every new message of the chat.
+fn storable_time(time: DateTime<Utc>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+	(time.year() >= 1 && time <= now).then(|| time.trunc_subsecs(6))
 }
 
 /// Makes the times of a message chain strictly increasing: a missing time, or one that is not later than the
@@ -276,14 +296,28 @@ fn extract_text_from_parts(parts: &[Value]) -> String {
 		.join("\n")
 }
 
-fn count_non_text_parts(parts: &[Value]) -> usize {
-	parts.iter().filter(|p| !is_text_part(p)).count()
+fn part_type(part: &Value) -> Option<&str> {
+	part.get("type").and_then(Value::as_str)
+}
+
+fn is_attachment(part: &Value) -> bool {
+	!is_text_part(part) && !matches!(part_type(part), Some("reasoning" | "tool_call" | "tool_result" | "agent_result"))
+}
+
+fn count_attachments(parts: &[Value]) -> usize {
+	parts.iter().filter(|p| is_attachment(p)).count()
+}
+
+/// Tool calls are stored both as parts and in `tool_calls`; each is counted once, together with its result.
+fn count_tool_results(parts: &[Value], tool_calls: usize) -> usize {
+	let count = |kind| parts.iter().filter(|p| part_type(p) == Some(kind)).count();
+	count("tool_call").max(tool_calls) + count("agent_result")
 }
 
 fn attachment_placeholders(parts: &[Value]) -> Vec<String> {
 	parts
 		.iter()
-		.filter(|p| !is_text_part(p))
+		.filter(|p| is_attachment(p))
 		.map(|p| match part_name(p) {
 			Some(name) => format!("📎 {name}"),
 			None => String::from("📎"),
@@ -312,7 +346,7 @@ fn read_oxide_chat(raw: &Value) -> Option<RawChat> {
 			continue;
 		}
 		let parts = msg.content_parts.unwrap_or_default();
-		dropped_count += count_non_text_parts(&parts) + msg.tool_calls.map_or(0, |calls| calls.len());
+		dropped_count += count_attachments(&parts) + count_tool_results(&parts, msg.tool_calls.map_or(0, |calls| calls.len()));
 
 		let text = if msg.content.trim().is_empty() { extract_text_from_parts(&parts) } else { msg.content };
 		let Some(content) = message_content(&text, &parts) else {
@@ -322,11 +356,13 @@ fn read_oxide_chat(raw: &Value) -> Option<RawChat> {
 			role,
 			content,
 			reasoning_content: msg.reasoning_content.map(|r| strip_nul(&r)).filter(|r| !r.trim().is_empty()),
+			guard_blocked: msg.blocked,
 			created_at: msg.created_at,
 		});
 	}
 
 	Some(RawChat {
+		source_id: export.chat.id.as_str().and_then(|id| Uuid::parse_str(id).ok()),
 		title: export.chat.title,
 		is_pinned: export.chat.is_pinned,
 		is_archived: export.chat.is_archived,
@@ -400,7 +436,7 @@ fn read_chatgpt_chat(raw: &Value) -> Option<RawChat> {
 			continue;
 		};
 		let parts = content.parts.as_deref().unwrap_or_default();
-		dropped_count += count_non_text_parts(parts);
+		dropped_count += count_attachments(parts);
 
 		let Some(content) = message_content(&extract_chatgpt_text(content), parts) else {
 			continue;
@@ -409,11 +445,13 @@ fn read_chatgpt_chat(raw: &Value) -> Option<RawChat> {
 			role: role.to_owned(),
 			content,
 			reasoning_content: None,
+			guard_blocked: false,
 			created_at: msg.create_time.and_then(timestamp_from_unix_f64),
 		});
 	}
 
 	Some(RawChat {
+		source_id: None,
 		is_pinned: false,
 		is_archived: false,
 		created_at: conv.create_time.and_then(timestamp_from_unix_f64),
@@ -430,20 +468,22 @@ fn raw_title(raw: &Value) -> Option<String> {
 }
 
 /// Turns one entry of the file into a chat, or the warning that explains why it was skipped.
-fn normalize_chat(raw: &Value, read: ChatReader, now: DateTime<Utc>) -> Result<(ImportedChat, usize), (ImportWarningReason, Option<usize>)> {
-	let chat = read(raw).ok_or((ImportWarningReason::Malformed, None))?;
+fn normalize_chat(raw: &Value, read: ChatReader, now: DateTime<Utc>) -> Result<ImportedChat, SkippedChat> {
+	let skipped = |reason, message_count| SkippedChat { reason, message_count };
+	let chat = read(raw).ok_or_else(|| skipped(ImportWarningReason::Malformed, None))?;
 	if chat.messages.is_empty() {
-		return Err((ImportWarningReason::NoMessages, None));
+		return Err(skipped(ImportWarningReason::NoMessages, None));
 	}
 	if chat.messages.len() > MAX_IMPORT_MESSAGES_PER_CHAT {
-		return Err((ImportWarningReason::TooManyMessages, Some(chat.messages.len())));
+		return Err(skipped(ImportWarningReason::TooManyMessages, Some(chat.messages.len())));
 	}
 
-	let times: Vec<_> = chat.messages.iter().map(|m| m.created_at.and_then(storable_time)).collect();
-	let chat_created_at = chat.created_at.and_then(storable_time);
+	let storable = |time| storable_time(time, now);
+	let times: Vec<_> = chat.messages.iter().map(|m| m.created_at.and_then(storable)).collect();
+	let chat_created_at = chat.created_at.and_then(storable);
 	let start = chat_created_at.or_else(|| times.iter().flatten().next().copied()).unwrap_or_else(|| now.trunc_subsecs(6));
 	let times = increasing_times(&times, start);
-	let updated_at = chat.updated_at.and_then(storable_time).or_else(|| times.last().copied()).unwrap_or(start);
+	let updated_at = chat.updated_at.and_then(storable).or_else(|| times.last().copied()).unwrap_or(start);
 
 	let messages = chat
 		.messages
@@ -453,18 +493,20 @@ fn normalize_chat(raw: &Value, read: ChatReader, now: DateTime<Utc>) -> Result<(
 			role: msg.role,
 			content: msg.content,
 			reasoning_content: msg.reasoning_content,
+			guard_blocked: msg.guard_blocked,
 			created_at,
 		})
 		.collect();
-	let imported = ImportedChat {
+	Ok(ImportedChat {
+		source_id: chat.source_id,
 		title: truncate_title(chat.title),
 		is_pinned: chat.is_pinned,
 		is_archived: chat.is_archived,
 		created_at: chat_created_at.unwrap_or(start),
 		updated_at,
 		messages,
-	};
-	Ok((imported, chat.dropped_count))
+		dropped_count: chat.dropped_count,
+	})
 }
 
 fn detect_reader(item: &Value) -> Option<ChatReader> {
@@ -486,7 +528,8 @@ fn parse_list(items: &[Value], read: ChatReader) -> Result<ParsedImport, ChatImp
 
 	for (index, raw) in items.iter().enumerate() {
 		let (reason, count) = match normalize_chat(raw, read, now) {
-			Ok((chat, dropped_count)) => {
+			Ok(chat) => {
+				let dropped_count = chat.dropped_count;
 				total_messages += chat.messages.len();
 				if total_messages > MAX_IMPORT_TOTAL_MESSAGES {
 					return Err(ChatImportError::TooManyMessages);
@@ -497,7 +540,7 @@ fn parse_list(items: &[Value], read: ChatReader) -> Result<ParsedImport, ChatImp
 				}
 				(ImportWarningReason::ContentDropped, Some(dropped_count))
 			}
-			Err(skipped) => skipped,
+			Err(skipped) => (skipped.reason, skipped.message_count),
 		};
 		warnings.push(ImportWarning { reason, index: index + 1, title: raw_title(raw), count });
 	}
@@ -537,7 +580,8 @@ pub fn parse_import_payload(bytes: &[u8]) -> Result<ParsedImport, ChatImportErro
 impl Chat {
 	/// Parses and persists imported chats from `OxideChat` JSON or `ChatGPT` `conversations.json` inside a single transaction.
 	///
-	/// Always assigns fresh UUIDs so re-importing never overwrites existing chats.
+	/// Always assigns fresh UUIDs so re-importing never overwrites existing chats. Guard pins are copied from the user's
+	/// original chats, never read from the file: a pinned model is used without checking the user's access to it.
 	///
 	/// # Errors
 	///
@@ -555,34 +599,12 @@ impl Chat {
 		let chat_ids = Self::insert_imported_batch(&mut *tx, user_id, workspace_id, &parsed.chats).await?;
 		Message::insert_imported_batch(&mut *tx, &chat_ids, &parsed.chats).await?;
 
+		RoutePin::copy_to_imports_in(&mut *tx, user_id, &chat_ids, &parsed.chats).await?;
+
 		tx.commit().await?;
 
-		let workspace = workspace_id.copied();
-		let created_chats: Vec<ChatResponse> = parsed
-			.chats
-			.iter()
-			.zip(chat_ids.iter())
-			.map(|(imported, &chat_id)| ChatResponse {
-				id: chat_id,
-				workspace_id: workspace,
-				title: imported.title.clone(),
-				is_pinned: imported.is_pinned,
-				is_archived: imported.is_archived,
-				branched_from_chat_id: None,
-				branched_from_message_id: None,
-				sampling: ChatSampling::default(),
-				subagent: None,
-				subagent_model_id: None,
-				message_count: i64::try_from(imported.messages.len()).unwrap_or(i64::MAX),
-				last_message_at: imported.messages.last().map(|m| m.created_at),
-				created_at: imported.created_at,
-				updated_at: imported.updated_at,
-			})
-			.collect();
-
 		Ok(ImportChatsResponse {
-			imported_count: created_chats.len(),
-			chats: created_chats,
+			chat_ids,
 			skipped_count: parsed.skipped_count,
 			warnings: parsed.warnings,
 		})

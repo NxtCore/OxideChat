@@ -531,8 +531,8 @@ pub struct ChatSearchHighlights {
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ImportChatsResponse {
-	pub chats: Vec<ChatResponse>,
-	pub imported_count: usize,
+	/// The new chats, in the order of the file.
+	pub chat_ids: Vec<Uuid>,
 	pub skipped_count: usize,
 	pub warnings: Vec<ImportWarning>,
 }

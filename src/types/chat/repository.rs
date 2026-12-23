@@ -17,6 +17,18 @@ use super::{
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
+/// `SELECT` of the columns `Message` reads. `SELECT *` would also send the `search` vector, which is about as large as
+/// the text itself.
+macro_rules! select_messages {
+	($rest:literal) => {
+		concat!(
+			"SELECT id, role, content, content_parts, reasoning_content, model_id, cost_details, usage_details, reasoning_details, ",
+			"request_settings, created_at, parent_id, fork_index, arena_round_id, guard_blocked, ui_state FROM messages ",
+			$rest
+		)
+	};
+}
+
 impl Workspace {
 	pub async fn list_with_counts(pool: &PgPool, user_id: &Uuid) -> Result<Vec<WorkspaceResponse>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, WorkspaceWithCount>(
@@ -93,14 +105,20 @@ impl Workspace {
 }
 
 impl Chat {
+	/// Lists a user's main chats, pinned and recently updated first; a cursor in `params` replaces `offset`.
+	///
+	/// # Errors
+	///
+	/// Returns `ErrorCode::ValidationFailed` for an incomplete cursor, or a database error when the query fails.
 	pub async fn list_by_user(
 		pool: &PgPool,
 		user_id: &Uuid,
 		params: &ChatListParams,
 		limit: i64,
 		offset: i64,
-	) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as!(
+	) -> Result<Vec<Self>, AppError> {
+		let cursor = params.cursor()?;
+		let chats = sqlx::query_as!(
 			Chat,
 			r#"
 			SELECT
@@ -134,25 +152,26 @@ impl Chat {
 			      ))
 			  )
 			  AND (
-			      $5::bool IS NULL OR $6::timestamptz IS NULL OR $7::uuid IS NULL
-			      OR (is_pinned, updated_at, id) < ($5, $6, $7)
+			      $5::bool IS NULL
+			      OR (is_pinned, updated_at, id) < ($5, $6::timestamptz, $7::uuid)
 			  )
 			ORDER BY is_pinned DESC, updated_at DESC, id DESC
 			LIMIT $8
-			OFFSET CASE WHEN $5::bool IS NOT NULL AND $6::timestamptz IS NOT NULL AND $7::uuid IS NOT NULL THEN 0::bigint ELSE $9 END
+			OFFSET CASE WHEN $5::bool IS NULL THEN $9 ELSE 0::bigint END
 			"#,
 			user_id,
 			params.archived_only,
 			params.include_archived,
 			params.workspace_id,
-			params.before_pinned,
-			params.before_updated_at,
-			params.before_id,
+			cursor.map(|c| c.pinned),
+			cursor.map(|c| c.updated_at),
+			cursor.map(|c| c.id),
 			limit,
 			offset,
 		)
 		.fetch_all(pool)
-		.await
+		.await?;
+		Ok(chats)
 	}
 
 	pub async fn find_by_id_and_user(pool: &PgPool, id: &Uuid, user_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
@@ -455,7 +474,7 @@ impl Message {
 	}
 
 	pub async fn list_active_by_chat(pool: &PgPool, chat_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = true ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = true ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.fetch_all(pool)
 			.await
@@ -463,39 +482,27 @@ impl Message {
 
 	pub async fn list_by_chat(pool: &PgPool, chat_id: &Uuid, before: Option<&Uuid>, after: Option<&Uuid>) -> Result<Vec<Self>, sqlx::Error> {
 		if let Some(before_id) = before {
-			return sqlx::query_as::<_, Message>(
-				r#"
-				SELECT * FROM messages
-				WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < (SELECT created_at FROM messages WHERE id = $2)
-				ORDER BY created_at DESC
-				"#,
-			)
-			.bind(chat_id)
-			.bind(before_id)
-			.fetch_all(pool)
-			.await;
+			return sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < (SELECT created_at FROM messages WHERE id = $2) ORDER BY created_at DESC"))
+				.bind(chat_id)
+				.bind(before_id)
+				.fetch_all(pool)
+				.await;
 		}
 		if let Some(after_id) = after {
-			return sqlx::query_as::<_, Message>(
-				r#"
-				SELECT * FROM messages
-				WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at > (SELECT created_at FROM messages WHERE id = $2)
-				ORDER BY created_at ASC
-				"#,
-			)
-			.bind(chat_id)
-			.bind(after_id)
-			.fetch_all(pool)
-			.await;
+			return sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at > (SELECT created_at FROM messages WHERE id = $2) ORDER BY created_at ASC"))
+				.bind(chat_id)
+				.bind(after_id)
+				.fetch_all(pool)
+				.await;
 		}
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = TRUE ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.fetch_all(pool)
 			.await
 	}
 
 	pub async fn list_active_before(pool: &PgPool, chat_id: &Uuid, before_at: DateTime<Utc>) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < $2 ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < $2 ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.bind(before_at)
 			.fetch_all(pool)
@@ -503,7 +510,7 @@ impl Message {
 	}
 
 	pub async fn list_active_up_to(pool: &PgPool, chat_id: &Uuid, up_to_at: DateTime<Utc>) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at <= $2 ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at <= $2 ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.bind(up_to_at)
 			.fetch_all(pool)
@@ -511,7 +518,7 @@ impl Message {
 	}
 
 	pub async fn find_by_id_and_chat(pool: &PgPool, id: &Uuid, chat_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE id = $1 AND chat_id = $2")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE id = $1 AND chat_id = $2"))
 			.bind(id)
 			.bind(chat_id)
 			.fetch_optional(pool)
@@ -623,7 +630,7 @@ impl Message {
 	}
 
 	pub async fn siblings(pool: &PgPool, chat_id: &Uuid, parent_id: Option<&Uuid>) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND parent_id IS NOT DISTINCT FROM $2 ORDER BY fork_index")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND parent_id IS NOT DISTINCT FROM $2 ORDER BY fork_index"))
 			.bind(chat_id)
 			.bind(parent_id)
 			.fetch_all(pool)

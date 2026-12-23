@@ -11,6 +11,17 @@ export function cursorFromPage(items: Chat[]): ChatListCursor | null {
 	return last ? {pinned: last.is_pinned, updated_at: last.updated_at, id: last.id} : null;
 }
 
+/** The query parameters that ask the server for the page after `cursor`. */
+export function cursorQuery(cursor: ChatListCursor | null) {
+	return cursor ? {before_pinned: cursor.pinned, before_updated_at: cursor.updated_at, before_id: cursor.id} : {};
+}
+
+/** Appends a loaded page, without the entries the list already has. */
+export function appendUnique<T>(list: T[], items: T[], idOf: (item: T) => string): void {
+	const known = new Set(list.map(idOf));
+	list.push(...items.filter(item => !known.has(idOf(item))));
+}
+
 export function chatBelongsToShownList(chat: Chat, activeWorkspaceId: string | null, defaultWorkspaceId: string | null | undefined): boolean {
 	if (chat.subagent || chat.is_archived) return false;
 	if (!activeWorkspaceId) return true;
