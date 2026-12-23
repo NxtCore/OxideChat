@@ -140,14 +140,14 @@ test.describe('chat budget notices', () => {
 		await expect(label).toContainText(t('settings.budgets.reached_reset', {reset: rolling}));
 	});
 
-	test('a budget near its limit shows a dismissible warning with its own reset date', async ({page, api, t}) => {
+	test('the warning names the most used budget with its own reset date and can be dismissed', async ({page, api, t}) => {
 		const near = '2026-05-01T00:00:00Z';
 		const far = '2026-06-01T00:00:00Z';
 		await page.route(MY_BUDGET, route =>
 			route.fulfill({
 				json: budgetStatus([
-					effectiveBudget({name: 'Nearly used', amount: '100', spent: '95', remaining: '5', exhausted: false, resetsAt: near}),
-					effectiveBudget({name: 'Barely used', amount: '100', spent: '10', remaining: '90', exhausted: false, resetsAt: far}),
+					effectiveBudget({name: 'Less used', amount: '100', spent: '91', remaining: '9', exhausted: false, resetsAt: far}),
+					effectiveBudget({name: 'Most used', amount: '100', spent: '95', remaining: '5', exhausted: false, resetsAt: near}),
 				]),
 			}),
 		);
