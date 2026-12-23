@@ -1,0 +1,36 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT source_config->>'mcp_server_id' AS \"server_id!\", display_name FROM tools\n\t\t\t WHERE source_kind = 'MCP' AND owner_id IS NOT DISTINCT FROM $2 AND (source_config->>'mcp_server_id') = ANY($1::text[])\n\t\t\t ORDER BY display_name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "server_id!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "display_name",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "tools",
+            "name": "display_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "d4aec581961acae30623384572c8d8e6a0418931f097d554d846883d1b353123"
+}

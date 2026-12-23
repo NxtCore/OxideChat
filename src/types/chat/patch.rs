@@ -459,18 +459,17 @@ impl Message {
 		let mut parent_ids = Vec::with_capacity(len);
 		let mut created_ats = Vec::with_capacity(len);
 
-		let to_json = |res: Result<serde_json::Value, serde_json::Error>| res.map_err(|e| sqlx::Error::Protocol(e.to_string()));
 		for msg in messages {
 			roles.push(msg.role.as_str());
 			contents.push(msg.content.as_str());
-			content_parts.push(msg.content_parts.clone());
+			content_parts.push(msg.content_parts.as_ref());
 			reasoning_contents.push(msg.reasoning_content.as_deref());
 			model_ids.push(msg.model_id);
-			cost_details.push(to_json(serde_json::to_value(msg.cost_details.0))?);
-			usage_details.push(to_json(serde_json::to_value(&msg.usage_details.0))?);
-			reasoning_details.push(to_json(serde_json::to_value(&msg.reasoning_details.0))?);
-			request_settings.push(to_json(serde_json::to_value(&msg.request_settings.0))?);
-			ui_states.push(msg.ui_state.0.clone());
+			cost_details.push(&msg.cost_details);
+			usage_details.push(&msg.usage_details);
+			reasoning_details.push(&msg.reasoning_details);
+			request_settings.push(&msg.request_settings);
+			ui_states.push(&msg.ui_state);
 			parent_ids.push(msg.parent_id.and_then(|pid| old_to_new.get(&pid).copied()));
 			created_ats.push(msg.created_at);
 		}
