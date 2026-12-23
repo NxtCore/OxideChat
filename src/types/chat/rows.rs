@@ -21,6 +21,7 @@ pub(super) struct SiblingCountRow {
 	pub parent_id: Option<Uuid>,
 	pub role: String,
 	pub count: i64,
+	pub last_created_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, FromRow)]

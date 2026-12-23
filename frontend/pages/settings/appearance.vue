@@ -100,7 +100,9 @@ watch(
 		useRemend.value = preferences?.use_remend ?? true;
 		easterEggs.value = preferences?.easter_eggs.enabled ?? true;
 		settingsForm.markSaved();
-		themeStore.fetchAllThemes();
+		if (preferences?.custom_theme_urls?.length) {
+			themeStore.fetchAllThemes();
+		}
 	}
 );
 
@@ -318,6 +320,6 @@ onMounted(() => {
 			</div>
 		</div>
 
-		<ImportThemeDialog v-model:open="showImportDialog" @imported="themeStore.fetchAllThemes" />
+		<ImportThemeDialog v-model:open="showImportDialog" />
 	</SettingsPage>
 </template>

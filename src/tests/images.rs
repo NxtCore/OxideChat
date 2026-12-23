@@ -58,7 +58,7 @@ mod tests {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn images_are_read_only_by_their_owner_unless_they_are_icons(pool: PgPool) -> crate::tests::gateway::support::TestResult {
 		use crate::tests::support::insert_user;
-		use crate::types::{get_image_for_user, image_caption, set_image_caption};
+		use crate::types::{get_image_for_user, image_captions, set_image_caption};
 
 		let owner = insert_user(&pool, "image-owner").await?;
 		let stranger = insert_user(&pool, "image-stranger").await?;
@@ -68,8 +68,9 @@ mod tests {
 		set_image_caption(&pool, private.id, "a private prompt").await?;
 		assert!(get_image_for_user(&pool, private.id, owner).await?.is_some());
 		assert!(get_image_for_user(&pool, private.id, stranger).await?.is_none());
-		assert_eq!(image_caption(&pool, private.id, owner).await?.as_deref(), Some("a private prompt"));
-		assert!(image_caption(&pool, private.id, stranger).await?.is_none());
+		let captions = image_captions(&pool, &[private.id], owner).await?;
+		assert_eq!(captions.get(&private.id).map(String::as_str), Some("a private prompt"));
+		assert!(image_captions(&pool, &[private.id], stranger).await?.is_empty());
 
 		let orphaned = store_from_data_uri(&pool, &data_uri, None, Some("upload")).await?;
 		assert!(get_image_for_user(&pool, orphaned.id, stranger).await?.is_none());
@@ -94,5 +95,38 @@ mod tests {
 			.await
 			.unwrap();
 		assert_eq!(count, 0);
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn batch_images_and_captions_respect_ownership_and_missing_ids(pool: PgPool) -> crate::tests::gateway::support::TestResult {
+		use crate::tests::support::insert_user;
+		use crate::types::{get_images_for_user, image_captions, set_image_caption};
+
+		let owner = insert_user(&pool, "batch-owner").await?;
+		let stranger = insert_user(&pool, "batch-stranger").await?;
+		let data_uri = format!("data:image/png;base64,{PNG_1X1}");
+
+		let owned = store_from_data_uri(&pool, &data_uri, Some(owner), None).await?;
+		let other = store_from_data_uri(&pool, &data_uri, Some(stranger), None).await?;
+		let icon = store_from_data_uri(&pool, &data_uri, Some(stranger), Some("icon")).await?;
+		let missing = Uuid::new_v4();
+		set_image_caption(&pool, owned.id, "owned caption").await?;
+		set_image_caption(&pool, other.id, "other caption").await?;
+
+		assert!(get_images_for_user(&pool, &[], owner).await?.is_empty());
+		assert!(image_captions(&pool, &[], owner).await?.is_empty());
+
+		let ids = [owned.id, other.id, icon.id, missing];
+		let images = get_images_for_user(&pool, &ids, owner).await?;
+		assert!(images.contains_key(&owned.id));
+		assert!(images.contains_key(&icon.id));
+		assert!(!images.contains_key(&other.id));
+		assert!(!images.contains_key(&missing));
+
+		let captions = image_captions(&pool, &ids, owner).await?;
+		assert_eq!(captions.get(&owned.id).map(String::as_str), Some("owned caption"));
+		assert!(!captions.contains_key(&other.id));
+		assert!(!captions.contains_key(&missing));
+		Ok(())
 	}
 }

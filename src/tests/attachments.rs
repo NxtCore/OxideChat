@@ -161,7 +161,7 @@ mod storage {
 		assert_eq!(originals.get(&attachment.id).map(Vec::as_slice), Some(PDF));
 		assert!(ChatAttachment::originals(&pool, &stranger, &[attachment.id]).await?.is_empty());
 		let attachment = ChatAttachment { filename: "report.pdf".to_owned(), ..attachment };
-		let omniference::types::ContentPart::File { filename, file_data, .. } = attachment.file_part(PDF) else {
+		let omniference::types::ContentPart::File { filename, file_data, .. } = attachment.file_part_from_data_uri(ChatAttachment::encode_pdf_data_uri(PDF)) else {
 			return Err("not a file part".into());
 		};
 		assert_eq!(filename.as_deref(), Some("report.pdf"));

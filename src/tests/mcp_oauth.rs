@@ -107,6 +107,7 @@ mod helpers {
 #[cfg(test)]
 mod flow {
 	use crate::tests::support::insert_user;
+	use crate::types::Chat;
 	use crate::types::tools::{McpAuthError, McpConnection, McpServer, PendingSignIn};
 	use axum::extract::State;
 	use axum::http::{HeaderMap, StatusCode};
@@ -326,12 +327,12 @@ mod flow {
 
 		let chat: uuid::Uuid = sqlx::query_scalar("INSERT INTO chats (user_id) VALUES ($1) RETURNING id").bind(user).fetch_one(&pool).await?;
 		McpConnection::exclude_for_chat(&pool, &user, &chat, Some(&[private.id, uuid::Uuid::new_v4()])).await?;
-		assert_eq!(McpConnection::excluded_for_chat(&pool, &chat).await?, vec![private.id], "unknown IDs are dropped");
+		assert_eq!(Chat::find_by_id_and_user(&pool, &chat, &user).await?.ok_or("missing chat")?.excluded_mcp_connections, vec![private.id], "unknown IDs are dropped");
 		let usable = McpConnection::for_server(&pool, &server.id, &user, Some(&chat)).await?;
 		assert_eq!(usable.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Work"]);
 		assert!(McpConnection::labels_by_server(&pool, &user, &[server.id], Some(&chat)).await?.is_empty(), "one usable account needs no account argument");
 		McpConnection::exclude_for_chat(&pool, &other, &chat, Some(&[])).await?;
-		assert_eq!(McpConnection::excluded_for_chat(&pool, &chat).await?, vec![private.id], "only the owner changes a chat");
+		assert_eq!(Chat::find_by_id_and_user(&pool, &chat, &user).await?.ok_or("missing chat")?.excluded_mcp_connections, vec![private.id], "only the owner changes a chat");
 
 		let bearer = server.discovery_bearer(&pool, &user).await?;
 		let tools = server.discover(bearer.as_deref()).await?;
@@ -341,7 +342,7 @@ mod flow {
 		assert!(matches!(McpConnection::rename(&pool, &private.id, &user, "Work").await, Err(McpAuthError::LabelTaken)));
 		assert!(matches!(McpConnection::rename(&pool, &private.id, &user, " ").await, Err(McpAuthError::InvalidLabel)));
 		McpConnection::rename(&pool, &private.id, &user, " Home ").await?;
-		assert_eq!(McpConnection::excluded_for_chat(&pool, &chat).await?, vec![private.id]);
+		assert_eq!(Chat::find_by_id_and_user(&pool, &chat, &user).await?.ok_or("missing chat")?.excluded_mcp_connections, vec![private.id]);
 		let listed = McpConnection::list_for_user(&pool, &user).await?;
 		assert!(listed.iter().any(|c| c.id == private.id && c.label == "Home" && !c.needs_reconnect));
 		stub.revoke.store(true, Ordering::Relaxed);

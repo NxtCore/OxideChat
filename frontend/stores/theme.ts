@@ -4,6 +4,31 @@ import {applyThemeToElement, applyAccentToElement, clearAccentFromElement, clear
 import {fetchThemeFromUrl, hasThemeVars, isSameTheme, THEME_URLS} from '~/lib/theme-utils';
 
 const THEME_STORE_KEY = 'oxide-theme-store';
+const themeCache = new Map<string, FetchedTheme>();
+const inflightThemeFetches = new Map<string, Promise<FetchedTheme>>();
+let activeFetchAllCount = 0;
+
+function fetchThemeCached(url: string): Promise<FetchedTheme> {
+	const cached = themeCache.get(url);
+	if (cached) return Promise.resolve(cached);
+
+	const inflight = inflightThemeFetches.get(url);
+	if (inflight) return inflight;
+
+	const promise = fetchThemeFromUrl(url)
+		.then(theme => {
+			if (!theme.error) {
+				themeCache.set(url, theme);
+			}
+			return theme;
+		})
+		.finally(() => {
+			inflightThemeFetches.delete(url);
+		});
+
+	inflightThemeFetches.set(url, promise);
+	return promise;
+}
 
 interface PersistedThemeState {
 	currentMode: ThemeMode;
@@ -167,14 +192,25 @@ export const useThemeStore = defineStore('theme', {
 		},
 
 		async fetchAllThemes() {
+			const urls = this.allThemeUrls;
+			if (urls.every(url => themeCache.has(url))) {
+				this.fetchedThemes = urls.map(url => themeCache.get(url)!);
+				return;
+			}
+
+			activeFetchAllCount += 1;
 			this.isLoadingThemes = true;
 			try {
-				const themes = await Promise.all(this.allThemeUrls.map(fetchThemeFromUrl));
-				this.fetchedThemes = themes;
+				const results = await Promise.all(urls.map(fetchThemeCached));
+				const byUrl = new Map(results.map(theme => [theme.url, theme]));
+				this.fetchedThemes = this.allThemeUrls
+					.map(url => themeCache.get(url) ?? byUrl.get(url))
+					.filter((theme): theme is FetchedTheme => theme !== undefined);
 			} catch (e) {
 				console.error('Failed to fetch themes:', e);
 			} finally {
-				this.isLoadingThemes = false;
+				activeFetchAllCount = Math.max(0, activeFetchAllCount - 1);
+				this.isLoadingThemes = activeFetchAllCount > 0;
 			}
 		},
 
@@ -183,12 +219,18 @@ export const useThemeStore = defineStore('theme', {
 			if (theme.error) {
 				throw new Error(theme.error);
 			}
+			themeCache.set(url, theme);
 
 			if (!THEME_URLS.includes(url) && !this.customThemeUrls.includes(url)) {
 				this.customThemeUrls.push(url);
 			}
 
-			this.fetchedThemes.push(theme);
+			const existingIndex = this.fetchedThemes.findIndex(t => t.url === theme.url);
+			if (existingIndex >= 0) {
+				this.fetchedThemes[existingIndex] = theme;
+			} else {
+				this.fetchedThemes.push(theme);
+			}
 			this.applyThemePreset(theme.preset.cssVars, url);
 
 			return theme;
@@ -196,6 +238,7 @@ export const useThemeStore = defineStore('theme', {
 
 		removeCustomTheme(url: string) {
 			if (THEME_URLS.includes(url)) return;
+			themeCache.delete(url);
 
 			this.customThemeUrls = this.customThemeUrls.filter(u => u !== url);
 			this.fetchedThemes = this.fetchedThemes.filter(t => t.url !== url);

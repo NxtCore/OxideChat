@@ -585,6 +585,34 @@ impl Tool {
 		Ok(rows.into_iter().map(|r| r.0).collect())
 	}
 
+	/// Display names of the generated tools for a batch of MCP servers in an owner scope.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the query fails.
+	pub async fn names_for_mcp_servers(pool: &sqlx::PgPool, server_ids: &[Uuid], owner_id: Option<&Uuid>) -> Result<HashMap<Uuid, Vec<String>>, sqlx::Error> {
+		if server_ids.is_empty() {
+			return Ok(HashMap::new());
+		}
+		let id_strings: Vec<String> = server_ids.iter().map(Uuid::to_string).collect();
+		let rows: Vec<(String, String)> = sqlx::query_as(
+			"SELECT source_config->>'mcp_server_id', display_name FROM tools
+			 WHERE source_kind = 'MCP' AND owner_id IS NOT DISTINCT FROM $2 AND (source_config->>'mcp_server_id') = ANY($1::text[])
+			 ORDER BY display_name",
+		)
+		.bind(&id_strings)
+		.bind(owner_id)
+		.fetch_all(pool)
+		.await?;
+		let mut by_server: HashMap<Uuid, Vec<String>> = HashMap::new();
+		for (server_id_str, display_name) in rows {
+			if let Ok(server_id) = Uuid::parse_str(&server_id_str) {
+				by_server.entry(server_id).or_default().push(display_name);
+			}
+		}
+		Ok(by_server)
+	}
+
 	/// List enabled tools visible to the user in the chat tool selector
 	/// (their own tools plus global tools).
 	pub async fn list_for_user(pool: &sqlx::PgPool, user_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {

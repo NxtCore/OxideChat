@@ -56,21 +56,9 @@ mod tests {
 			ChatResponse,
 			CreateBudgetRequest,
 			CreateChatRequest,
-			CreateGatewayKeyRequest,
 			CreateWorkspaceRequest,
 			DeleteWorkspaceParams,
 			EffectiveBudgetResponse,
-			GatewayAdminKeyDetailResponse,
-			GatewayAdminTeamResponse,
-			GatewayAuditEntryResponse,
-			GatewayEventResponse,
-			GatewayKeyBudgetResponse,
-			GatewayKeyRotationResponse,
-			GatewayKeyRuleResponse,
-			GatewayManagedTeamResponse,
-			GatewayModelResponse, AdminGatewayModelResponse, SaveGatewayModelRequest, SetGatewayModelAliasRequest, SetGatewayModelEnabledRequest, ModelAliasResponse, GatewayAliasesResponse,
-			GatewayTeamKeysResponse,
-			GatewayTeamResponse,
 			ModelListAdmin,
 			ModelPricing,
 			PriceSheet,
@@ -90,7 +78,6 @@ mod tests {
 			RequestLogResponse,
 			RequestLogSummary,
 			SendMessageRequest,
-			SetGatewayKeyBudgetRequest,
 			TeamBudgetOverviewResponse,
 			TeamDetailedResponse,
 			TeamResponse,
@@ -114,6 +101,7 @@ mod tests {
 		);
 
 		export_chat_extras(&cfg)?;
+		export_gateway(&cfg)?;
 		export_mcp(&cfg)?;
 		export_rag(&cfg)
 	}
@@ -121,6 +109,29 @@ mod tests {
 	fn export_chat_extras(cfg: &Config) -> Result<(), Box<dyn Error>> {
 		ChatSearchResultResponse::export_all(cfg)?;
 		ImportChatsResponse::export_all(cfg)?;
+		Ok(())
+	}
+
+	fn export_gateway(cfg: &Config) -> Result<(), Box<dyn Error>> {
+		CreateGatewayKeyRequest::export_all(cfg)?;
+		GatewayAdminKeyDetailResponse::export_all(cfg)?;
+		GatewayAdminTeamResponse::export_all(cfg)?;
+		GatewayAuditEntryResponse::export_all(cfg)?;
+		GatewayEventResponse::export_all(cfg)?;
+		GatewayKeyBudgetResponse::export_all(cfg)?;
+		GatewayKeyRotationResponse::export_all(cfg)?;
+		GatewayKeyRuleResponse::export_all(cfg)?;
+		GatewayManagedTeamResponse::export_all(cfg)?;
+		GatewayModelResponse::export_all(cfg)?;
+		AdminGatewayModelResponse::export_all(cfg)?;
+		SaveGatewayModelRequest::export_all(cfg)?;
+		SetGatewayModelAliasRequest::export_all(cfg)?;
+		SetGatewayModelEnabledRequest::export_all(cfg)?;
+		ModelAliasResponse::export_all(cfg)?;
+		GatewayAliasesResponse::export_all(cfg)?;
+		GatewayTeamKeysResponse::export_all(cfg)?;
+		GatewayTeamResponse::export_all(cfg)?;
+		SetGatewayKeyBudgetRequest::export_all(cfg)?;
 		Ok(())
 	}
 
