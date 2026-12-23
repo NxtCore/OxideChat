@@ -12,26 +12,40 @@ const MAX_HYDRATED_IMAGES: usize = 4;
 struct ImageAccess<'a> {
 	vision: bool,
 	hydrated_image_ids: &'a HashSet<String>,
-	images: &'a HashMap<Uuid, (String, String)>,
+	images: HashMap<Uuid, (String, String)>,
+	image_uses: HashMap<Uuid, usize>,
 	captions: &'a HashMap<Uuid, String>,
 	attachments: &'a HashMap<Uuid, ChatAttachment>,
-	encoded_pdfs: &'a HashMap<Uuid, String>,
+	prefetched_attachments: Option<&'a HashMap<Uuid, ChatAttachment>>,
+	encoded_pdfs: HashMap<Uuid, String>,
+	pdf_uses: HashMap<Uuid, usize>,
+}
+
+/// Moves a file's content out of `map` when `uses` says this is its last occurrence in the history, else copies it.
+fn take_on_last_use<T: Clone>(map: &mut HashMap<Uuid, T>, uses: &mut HashMap<Uuid, usize>, id: Uuid) -> Option<T> {
+	let remaining = uses.entry(id).or_insert(1);
+	*remaining = remaining.saturating_sub(1);
+	if *remaining == 0 {
+		map.remove(&id)
+	} else {
+		map.get(&id).cloned()
+	}
 }
 
 /// Hydrate a stored image into content parts. `generated` distinguishes an assistant-
 /// generated image (gets an editable `image_id` handle) from a user-uploaded one.
 /// Images of other users are never loaded.
-fn hydrate_image(access: &ImageAccess<'_>, image_id: &str, generated: bool) -> Vec<ContentPart> {
+fn hydrate_image(access: &mut ImageAccess<'_>, image_id: &str, generated: bool) -> Vec<ContentPart> {
 	let Ok(uuid) = Uuid::parse_str(image_id) else {
 		return Vec::new();
 	};
 	let vision = access.vision && access.hydrated_image_ids.contains(image_id);
 	let mut parts = Vec::new();
 	if vision {
-		if let Some((data_uri, mime)) = access.images.get(&uuid) {
+		if let Some((data_uri, mime)) = take_on_last_use(&mut access.images, &mut access.image_uses, uuid) {
 			parts.push(ContentPart::ImageUrl {
-				url: data_uri.clone(),
-				mime: Some(mime.clone()),
+				url: data_uri,
+				mime: Some(mime),
 			});
 		}
 		if generated {
@@ -116,8 +130,9 @@ fn attachment_ids(messages: &[Message]) -> Vec<Uuid> {
 		.collect()
 }
 
-fn collect_image_ids(messages: &[Message], vision: bool, hydrated_image_ids: &HashSet<String>) -> (Vec<Uuid>, Vec<Uuid>) {
+fn collect_image_ids(messages: &[Message], vision: bool, hydrated_image_ids: &HashSet<String>) -> (Vec<Uuid>, Vec<Uuid>, HashMap<Uuid, usize>) {
 	let mut vision_set = HashSet::new();
+	let mut vision_uses = HashMap::new();
 	let mut caption_set = HashSet::new();
 	for message in messages {
 		let is_assistant = message.role == "assistant";
@@ -138,13 +153,14 @@ fn collect_image_ids(messages: &[Message], vision: bool, hydrated_image_ids: &Ha
 			{
 				if vision && hydrated_image_ids.contains(&image_id) {
 					vision_set.insert(uuid);
+					*vision_uses.entry(uuid).or_insert(0) += 1;
 				} else if is_assistant {
 					caption_set.insert(uuid);
 				}
 			}
 		}
 	}
-	(vision_set.into_iter().collect(), caption_set.into_iter().collect())
+	(vision_set.into_iter().collect(), caption_set.into_iter().collect(), vision_uses)
 }
 
 async fn encode_pdfs_blocking(originals: HashMap<Uuid, Vec<u8>>) -> Result<HashMap<Uuid, String>, sqlx::Error> {
@@ -188,17 +204,21 @@ async fn encode_images_blocking(raw_images: HashMap<Uuid, (Vec<u8>, String)>) ->
 	}
 }
 
-fn user_parts(access: &ImageAccess<'_>, stored_parts: Vec<MessagePart>, content: String) -> Vec<ContentPart> {
+fn user_parts(access: &mut ImageAccess<'_>, stored_parts: Vec<MessagePart>, content: String) -> Vec<ContentPart> {
 	let mut parts = Vec::new();
 	for part in stored_parts {
 		match part {
 			MessagePart::Text { text } => parts.push(ContentPart::Text(text)),
 			MessagePart::Image { image_id } => parts.extend(hydrate_image(access, &image_id, false)),
-			MessagePart::File { attachment_id, filename } => parts.push(match (access.attachments.get(&attachment_id), access.encoded_pdfs.get(&attachment_id)) {
-				(Some(attachment), Some(encoded)) => attachment.file_part_from_data_uri(encoded.clone()),
-				(Some(attachment), None) => ContentPart::Text(attachment.prompt_text()),
-				(None, _) => ContentPart::Text(format!("[The attached file \"{}\" is no longer available.]", filename.replace('"', "'"))),
-			}),
+			MessagePart::File { attachment_id, filename } => {
+				let encoded = take_on_last_use(&mut access.encoded_pdfs, &mut access.pdf_uses, attachment_id);
+				let attachment = access.attachments.get(&attachment_id).or_else(|| access.prefetched_attachments.and_then(|cached| cached.get(&attachment_id)));
+				parts.push(match (attachment, encoded) {
+					(Some(attachment), Some(encoded)) => attachment.file_part_from_data_uri(encoded),
+					(Some(attachment), None) => ContentPart::Text(attachment.prompt_text()),
+					(None, _) => ContentPart::Text(format!("[The attached file \"{}\" is no longer available.]", filename.replace('"', "'"))),
+				});
+			}
 			_ => {}
 		}
 	}
@@ -208,7 +228,7 @@ fn user_parts(access: &ImageAccess<'_>, stored_parts: Vec<MessagePart>, content:
 	parts
 }
 
-fn assistant_messages(access: &ImageAccess<'_>, stored_parts: Vec<MessagePart>, execs: Option<&Vec<ToolExecutionResponse>>) -> Vec<OmniMessage> {
+fn assistant_messages(access: &mut ImageAccess<'_>, stored_parts: Vec<MessagePart>, execs: Option<&Vec<ToolExecutionResponse>>) -> Vec<OmniMessage> {
 	let mut result = Vec::new();
 	let mut unresolved_calls: Vec<String> = Vec::new();
 	let mut buffer: Vec<ContentPart> = Vec::new();
@@ -279,7 +299,11 @@ pub(crate) async fn get_omni_messages(
 		None => ids.clone(),
 	};
 	let assistant_ids: Vec<Uuid> = messages.iter().filter(|m| m.role == "assistant").map(|m| m.id).collect();
-	let (vision_image_ids, caption_image_ids) = collect_image_ids(&messages, vision, &hydrated_image_ids);
+	let (vision_image_ids, caption_image_ids, image_uses) = collect_image_ids(&messages, vision, &hydrated_image_ids);
+	let mut pdf_uses: HashMap<Uuid, usize> = HashMap::new();
+	for id in &ids {
+		*pdf_uses.entry(*id).or_insert(0) += 1;
+	}
 
 	let (fetched_attachments, originals, executions, raw_images, captions) = tokio::join!(
 		ChatAttachment::find_for_user(db, &user_id, &missing_ids),
@@ -295,29 +319,24 @@ pub(crate) async fn get_omni_messages(
 		crate::types::image_captions(db, &caption_image_ids, user_id),
 	);
 
-	let mut attachments = fetched_attachments?;
-	if let Some(cached) = prefetched {
-		for id in &ids {
-			if let Some(att) = cached.get(id) {
-				attachments.entry(*id).or_insert_with(|| att.clone());
-			}
-		}
-	}
+	let attachments = fetched_attachments?;
 	let originals = originals?;
 	let executions = executions.unwrap_or_default();
 	let raw_images = raw_images.unwrap_or_default();
 	let captions = captions.unwrap_or_default();
 
 	let (encoded_pdfs, images) = tokio::join!(encode_pdfs_blocking(originals), encode_images_blocking(raw_images));
-	let encoded_pdfs = encoded_pdfs?;
 
-	let access = ImageAccess {
+	let mut access = ImageAccess {
 		vision,
 		hydrated_image_ids: &hydrated_image_ids,
-		images: &images,
+		images,
+		image_uses,
 		captions: &captions,
 		attachments: &attachments,
-		encoded_pdfs: &encoded_pdfs,
+		prefetched_attachments: prefetched,
+		encoded_pdfs: encoded_pdfs?,
+		pdf_uses,
 	};
 
 	let mut result = Vec::with_capacity(messages.len());
@@ -335,9 +354,9 @@ pub(crate) async fn get_omni_messages(
 		};
 
 		if is_assistant {
-			result.extend(assistant_messages(&access, stored_parts, executions.get(&message_id)));
+			result.extend(assistant_messages(&mut access, stored_parts, executions.get(&message_id)));
 		} else {
-			let parts = user_parts(&access, stored_parts, m.content);
+			let parts = user_parts(&mut access, stored_parts, m.content);
 			result.push(OmniMessage {
 				role: Role::User,
 				parts,

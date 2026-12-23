@@ -30,9 +30,6 @@ pub const PRESET_METADATA_KEY: &str = "oxide_preset_id";
 /// Longest allowed slug, matching the `model_presets.slug` column.
 pub const MAX_PRESET_SLUG_LEN: usize = 64;
 
-/// Most conversation starters a preset can show.
-pub const MAX_PRESET_STARTERS: usize = 4;
-
 /// Separates a preset key from the level it asks for, as in `presets/gemini:high`.
 pub const PRESET_LEVEL_SEPARATOR: char = ':';
 

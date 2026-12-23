@@ -74,3 +74,73 @@ test.describe('message actions', () => {
 		await expect(details.getByTestId('message-details-finish')).toContainText(t('chat.message_actions.finish_reasons.stop'));
 	});
 });
+
+test.describe('branching', () => {
+	const userMessages = (page: Page) => page.locator('[data-testid="message"][data-role="user"]');
+
+	async function branchFromFirstUserMessage(page: Page, t: (key: string) => string, sourceUrl: string) {
+		const userMessage = userMessages(page).first();
+		await userMessage.hover();
+		await userMessage.getByRole('button', {name: t('chat.message_item.branch_to_new_chat')}).click();
+		await expect(page).not.toHaveURL(sourceUrl);
+		await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}$/);
+	}
+
+	test('branching from a user message prefills the new chat and keeps the source draft', async ({page, api, t, seed}) => {
+		const created: string[] = [];
+		try {
+			await page.goto('/');
+			await pickModel(page, t, seed.model.displayName);
+			const composer = page.locator('textarea').first();
+			await composer.fill('Branch source prompt');
+			await composer.press('Enter');
+			await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}$/);
+			created.push(page.url().split('/').pop()!);
+			await expect(assistantMessages(page)).toHaveCount(1, {timeout: 60_000});
+			await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
+			const sourceUrl = page.url();
+
+			await composer.fill('Unsent draft in the source chat');
+			await expect(composer).toHaveValue('Unsent draft in the source chat');
+
+			await branchFromFirstUserMessage(page, t, sourceUrl);
+			created.push(page.url().split('/').pop()!);
+			await expect(composer).toHaveValue('Branch source prompt');
+
+			await page.goto(sourceUrl);
+			await expect(composer).toHaveValue('Unsent draft in the source chat');
+		} finally {
+			for (const id of created) await api.delete(`/api/v1/chats/${id}`).catch(() => {});
+		}
+	});
+
+	test('branching from a user message with a file attachment restores the attachment chip', async ({page, api, t, seed}) => {
+		const created: string[] = [];
+		try {
+			await page.goto('/');
+			await pickModel(page, t, seed.model.displayName);
+			await page.getByTestId('composer-file-input').setInputFiles({name: 'branch-notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Branch notes\n')});
+			await expect(page.getByTestId('attached-file')).toHaveText('branch-notes.md');
+			const composer = page.locator('textarea').first();
+			await composer.fill('Branch file prompt');
+			await composer.press('Enter');
+			await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}$/);
+			created.push(page.url().split('/').pop()!);
+			await expect(assistantMessages(page)).toHaveCount(1, {timeout: 60_000});
+			await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
+			const sourceUrl = page.url();
+
+			await composer.fill('Unsent draft next to the file');
+
+			await branchFromFirstUserMessage(page, t, sourceUrl);
+			created.push(page.url().split('/').pop()!);
+			await expect(composer).toHaveValue('Branch file prompt');
+			await expect(page.getByTestId('attached-file')).toHaveText('branch-notes.md');
+
+			await page.goto(sourceUrl);
+			await expect(composer).toHaveValue('Unsent draft next to the file');
+		} finally {
+			for (const id of created) await api.delete(`/api/v1/chats/${id}`).catch(() => {});
+		}
+	});
+});

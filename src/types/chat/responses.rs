@@ -82,6 +82,13 @@ pub struct ChatResponse {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct DeletedChatsResponse {
+	/// Every chat the request deleted, subagent chats included, so clients can drop what they keep per chat.
+	pub chat_ids: Vec<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ChatWithMessagesResponse {
 	pub chat: ChatResponse,
 	pub messages: Vec<ChatMessageResponse>,

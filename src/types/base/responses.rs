@@ -37,6 +37,8 @@ pub struct BaseResponse {
 	pub attachments: AttachmentSettings,
 	/// Where native interactive UI answers are enabled in web chat.
 	pub interactive_ui: InteractiveUiSettings,
+	/// Global default conversation starters for regular models; `None` uses the localized built-in ones, `Some(vec![])` (the default) shows none.
+	pub default_starters: Option<Vec<String>>,
 	/// Whether knowledge bases are switched on.
 	pub rag: RagStatus,
 }

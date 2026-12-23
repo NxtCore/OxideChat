@@ -20,6 +20,7 @@
 				<slot />
 			</div>
 		</ShadSidebarInset>
+		<ChatShortcutsHelpDialog v-model:open="shortcutsHelpOpen" />
 	</ShadSidebarProvider>
 	<ShadToaster
 		position="top-center"
@@ -47,6 +48,7 @@ useHead({
 const chatStore = useChatStore();
 const route = useRoute();
 const {checkAuth} = useBootAuth();
+const {helpOpen: shortcutsHelpOpen} = useChatShortcuts();
 
 watch(
 	() => route.path,

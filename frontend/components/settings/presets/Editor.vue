@@ -131,6 +131,7 @@ import type {AssignmentOption, AssignmentTarget} from '~/types/assignments';
 import type {ModelList} from '~/types/chat';
 import type {PresetLevel, PresetResponse, PresetUnavailable, SavePresetRequest} from '~/types/presets';
 import type {LevelRow} from '~/utils/presets';
+import {MAX_STARTERS} from '~/utils/starters';
 import type {SlugStatus} from '~/components/settings/presets/GeneralTab.vue';
 
 const props = defineProps<{
@@ -302,7 +303,7 @@ function populate(source: SavePresetRequest, levelModels: (ModelList | null)[] =
 	form.tool_ids = [...source.tool_ids];
 	form.knowledge_base_ids = [...(source.knowledge_base_ids ?? [])];
 	form.tools_locked = source.tools_locked;
-	form.starters = [...source.starters, '', '', '', ''].slice(0, MAX_PRESET_STARTERS);
+	form.starters = [...source.starters, '', '', '', ''].slice(0, MAX_STARTERS);
 	form.levels = levelRows(source.levels, levelModels);
 	form.default_level = source.default_level ?? form.levels[0]?.key ?? null;
 	form.arena = {stream_responses: source.arena?.stream_responses ?? true, show_reasoning: source.arena?.show_reasoning ?? false};

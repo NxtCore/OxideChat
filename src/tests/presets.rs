@@ -89,7 +89,7 @@ pub(crate) mod validation {
 		assert!(matches!(empty_name.normalized(), Err(PresetError::Invalid)));
 
 		let mut many_starters = request("ok");
-		many_starters.starters = (0..=MAX_PRESET_STARTERS).map(|n| format!("Starter {n}")).collect();
+		many_starters.starters = (0..=MAX_STARTERS).map(|n| format!("Starter {n}")).collect();
 		assert!(matches!(many_starters.normalized(), Err(PresetError::Invalid)));
 
 		let mut hot = request("ok");

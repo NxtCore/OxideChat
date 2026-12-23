@@ -455,6 +455,7 @@ import {canRenderInteractiveUi, hasInteractiveUi, splitInteractiveSegments, type
 import type {ChatMessage, ChatMessageContentPart, ModelList} from '~/types/chat';
 import type {ComposerModel} from '~/types/presets';
 import {useChatStore} from '~/stores/chatStore';
+import {useBudgetStore} from '~/stores/budgetStore';
 import {useModelStore} from '~/stores/modelStore';
 import {usePresetStore} from '~/stores/presetStore';
 import {isPresetKey, presetAsModel, providerModelId, splitPresetKey} from '~/utils/presets';
@@ -482,6 +483,7 @@ const props = defineProps<{
 const chatStore = useChatStore();
 const modelStore = useModelStore();
 const presetStore = usePresetStore();
+const budgetStore = useBudgetStore();
 const {sendAndStream, retryTurn} = useChatStream();
 const iconStore = useIconsStore();
 const {renderStreamingBlocks, renderComplete, highlightRevision} = useMarkdown();
@@ -604,7 +606,7 @@ const model = computed(() => {
 	if (!props.message.routed_model && key && isPresetKey(key)) {
 		const {key: presetKey, level} = splitPresetKey(key);
 		const preset = presetStore.byKey(presetKey);
-		const presetModel = preset ? presetAsModel(preset, level) : null;
+		const presetModel = preset ? presetAsModel(preset, level, budgetStore.isModelBlocked) : null;
 		if (presetModel) return presetModel;
 	}
 	return modelStore.models.find(m => m.id === (props.message.routed_model?.id ?? props.message.model_id));
