@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'bun:test';
-import {chatDraftKey, clearChatDraft, loadChatDraft, saveChatDraft} from './chatDraft';
+import {chatDraftKey, clearAllChatDrafts, clearChatDraft, loadChatDraft, saveChatDraft} from './chatDraft';
 
 describe('chatDraft', () => {
 	it('builds per-chat and new-chat storage keys', () => {
@@ -36,6 +36,24 @@ describe('chatDraft', () => {
 
 			clearChatDraft(null);
 			expect(loadChatDraft(null)).toBe('');
+		} finally {
+			delete (globalThis as any).window;
+			delete (globalThis as any).localStorage;
+		}
+	});
+
+	it('clears every draft and nothing else', () => {
+		const storage: Record<string, any> = Object.create({
+			removeItem(k: string) {
+				delete storage[k];
+			},
+		});
+		Object.assign(storage, {'oxide-chat-draft:new': 'a', 'oxide-chat-draft:c1': 'b', 'other-setting': 'keep'});
+		(globalThis as any).window = {};
+		(globalThis as any).localStorage = storage;
+		try {
+			clearAllChatDrafts();
+			expect(Object.keys(storage)).toEqual(['other-setting']);
 		} finally {
 			delete (globalThis as any).window;
 			delete (globalThis as any).localStorage;

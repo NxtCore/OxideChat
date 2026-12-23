@@ -185,7 +185,7 @@
 									data-testid="config-default-starters-restore"
 									@click="restoreDefaultStarters"
 								>
-									{{ store.getTranslation('settings.admin_config.default_starters_restore') }}
+									{{ store.getTranslation(form.default_starters_mode === 'disabled' ? 'developer.admin.keys.enable' : 'settings.admin_config.default_starters_restore') }}
 								</ShadButton>
 							</div>
 						</div>

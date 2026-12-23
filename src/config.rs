@@ -51,7 +51,7 @@ pub struct ConfigValues {
 	pub attachments: AttachmentSettings,
 	/// Where native interactive UI answers are enabled in web chat.
 	pub interactive_ui: InteractiveUiSettings,
-	/// Global default conversation starters for regular models; `None` uses localized fallbacks.
+	/// Global default conversation starters for regular models; `None` uses the built-in ones, an empty list (the default) shows none.
 	pub default_starters: Option<Vec<String>>,
 	/// How long guard events are kept.
 	pub guard: GuardSettings,
@@ -72,7 +72,7 @@ impl Default for ConfigValues {
 			storage: StorageSettings::default(),
 			attachments: AttachmentSettings::default(),
 			interactive_ui: InteractiveUiSettings::default(),
-			default_starters: None,
+			default_starters: Some(Vec::new()),
 			guard: GuardSettings::default(),
 		}
 	}
@@ -202,7 +202,7 @@ impl Config {
 		self.values.load().interactive_ui.clone()
 	}
 
-	/// Get the global default conversation starters, if configured by an admin.
+	/// Get the global default conversation starters; `None` means the localized built-in ones.
 	#[must_use]
 	pub fn default_starters(&self) -> Option<Vec<String>> {
 		self.values.load().default_starters.clone()
@@ -353,15 +353,8 @@ impl Config {
 			Self::upsert_config(&mut **tx, "interactive_ui_all_models", if interactive_ui.all_models { "true" } else { "false" }).await?;
 		}
 		if let Some(starters) = &req.default_starters {
-			match starters {
-				Some(list) => {
-					let json = serde_json::to_string(list).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-					Self::upsert_config(&mut **tx, "default_starters", &json).await?;
-				}
-				None => {
-					sqlx::query("DELETE FROM app_config WHERE key = $1").bind("default_starters").execute(&mut **tx).await?;
-				}
-			}
+			let json = serde_json::to_string(starters).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+			Self::upsert_config(&mut **tx, "default_starters", &json).await?;
 		}
 		Ok(())
 	}
@@ -478,7 +471,7 @@ impl Config {
 				}
 				"default_starters" => {
 					if let Ok(starters) = serde_json::from_str(&row.value) {
-						values.default_starters = Some(starters);
+						values.default_starters = starters;
 					}
 				}
 				"storage_quota_mb" => values.storage.quota_mb = row.value.parse().ok(),

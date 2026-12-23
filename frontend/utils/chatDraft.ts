@@ -28,3 +28,12 @@ export function clearChatDraft(chatId: string | null | undefined): void {
 		localStorage.removeItem(chatDraftKey(chatId));
 	} catch {}
 }
+
+export function clearAllChatDrafts(): void {
+	if (typeof window === 'undefined') return;
+	try {
+		for (const key of Object.keys(localStorage)) {
+			if (key.startsWith(DRAFT_PREFIX)) localStorage.removeItem(key);
+		}
+	} catch {}
+}

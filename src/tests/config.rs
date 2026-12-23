@@ -61,7 +61,7 @@ mod tests {
 			serde_json::from_str::<UpdateGlobalConfigRequest>(r#"{"default_starters":["Hello"]}"#).unwrap().default_starters,
 			Some(Some(vec!["Hello".to_string()]))
 		);
-		assert_eq!(ConfigValues::default().default_starters, None);
+		assert_eq!(ConfigValues::default().default_starters, Some(vec![]));
 	}
 
 	#[test]
@@ -85,6 +85,7 @@ mod tests {
 	async fn default_starters_persist_clear_and_reload(pool: sqlx::PgPool) -> Result<(), sqlx::Error> {
 		crate::config::Config::init(&pool).await?;
 		let config = crate::config::Config::get();
+		assert_eq!(config.default_starters(), Some(vec![]));
 
 		let set_req: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"default_starters":["Prompt A","Prompt B"]}"#).unwrap();
 		config.apply_update(&pool, &set_req).await?;
