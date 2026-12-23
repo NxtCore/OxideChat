@@ -5,7 +5,7 @@ use crate::utils::login_limit::LoginRateLimiter;
 use crate::utils::tools::McpConnectionPool;
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -189,13 +189,6 @@ impl RunningTurns {
 	#[must_use]
 	pub fn is_running(&self, chat_id: &Uuid) -> bool {
 		self.0.load().contains_key(chat_id)
-	}
-
-	/// The chats among `ids` with a running turn.
-	#[must_use]
-	pub fn running_among(&self, ids: &[Uuid]) -> HashSet<Uuid> {
-		let map = self.0.load();
-		ids.iter().copied().filter(|id| map.contains_key(id)).collect()
 	}
 }
 

@@ -129,4 +129,50 @@ mod tests {
 		assert!(!captions.contains_key(&missing));
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn file_backed_images_are_returned_without_missing_or_foreign_ones(pool: PgPool) -> crate::tests::gateway::support::TestResult {
+		use crate::tests::support::insert_user;
+		use crate::types::get_images_for_user;
+		use crate::utils::images::storage_path;
+
+		let owner = insert_user(&pool, "file-image-owner").await?;
+		let stranger = insert_user(&pool, "file-image-stranger").await?;
+		let base = storage_path();
+		tokio::fs::create_dir_all(&base).await?;
+		let bytes = base64::engine::general_purpose::STANDARD.decode(PNG_1X1)?;
+		let stored_id = Uuid::new_v4();
+		let stored_name = format!("test-{}.png", stored_id.simple());
+		tokio::fs::write(base.join(&stored_name), &bytes).await?;
+		sqlx::query(
+			"INSERT INTO files (id, user_id, kind, source, filename, mime_type, size_bytes, file_path) VALUES ($1, $2, 'image', 'upload', 'stored.png', 'image/png', $3, $4)",
+		)
+		.bind(stored_id)
+		.bind(owner)
+		.bind(i64::try_from(bytes.len())?)
+		.bind(&stored_name)
+		.execute(&pool)
+		.await?;
+		let missing_id = Uuid::new_v4();
+		let missing_name = format!("missing-{}.png", missing_id.simple());
+		sqlx::query(
+			"INSERT INTO files (id, user_id, kind, source, filename, mime_type, size_bytes, file_path) VALUES ($1, $2, 'image', 'upload', 'missing.png', 'image/png', 4, $3)",
+		)
+		.bind(missing_id)
+		.bind(owner)
+		.bind(&missing_name)
+		.execute(&pool)
+		.await?;
+		let foreign = store_from_data_uri(&pool, &format!("data:image/png;base64,{PNG_1X1}"), Some(stranger), None).await?;
+
+		let images = get_images_for_user(&pool, &[stored_id, missing_id, foreign.id], owner).await?;
+		tokio::fs::remove_file(base.join(&stored_name)).await?;
+		assert_eq!(
+			images.get(&stored_id).map(|(data, mime)| (data.as_slice(), mime.as_str())),
+			Some((bytes.as_slice(), "image/png"))
+		);
+		assert!(!images.contains_key(&missing_id));
+		assert!(!images.contains_key(&foreign.id));
+		Ok(())
+	}
 }

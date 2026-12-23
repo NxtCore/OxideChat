@@ -14,7 +14,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
 	(e: 'update:open', value: boolean): void;
-	(e: 'imported'): void;
 }>();
 
 const themeStore = useThemeStore();
@@ -33,7 +32,6 @@ async function handleImport() {
 	try {
 		await themeStore.importTheme(themeUrl.value.trim());
 		mainStore.toast(mainStore.getTranslation('settings.theme_imported'), {type: 'success'});
-		emit('imported');
 		emit('update:open', false);
 		themeUrl.value = '';
 	} catch (e: any) {

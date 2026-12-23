@@ -37,7 +37,7 @@
 					<div v-if="filteredUserOverview.length === 0" class="p-6 text-center text-sm text-muted-foreground">
 						{{ store.getTranslation('settings.budgets.no_user_budgets') }}
 					</div>
-					<ShadTable v-else class="min-w-[55rem]">
+					<ShadTable v-else class="min-w-[55rem]" data-testid="budget-users-table">
 						<ShadTableCaption class="sr-only">{{ store.getTranslation('settings.budgets.tab_users') }}</ShadTableCaption>
 						<ShadTableHeader>
 							<ShadTableRow>
@@ -648,7 +648,7 @@ async function saveBudget() {
 	const budget = await budgetStore.updateBudget(selected.value.id, {...form});
 	selected.value = budget;
 	fillForm(budget);
-	await refreshAfterWrite(['users', 'teams']).catch(console.error);
+	await refreshAfterWrite(['users', 'teams', 'history']).catch(console.error);
 }
 
 async function deleteBudget() {
@@ -684,7 +684,7 @@ async function refreshAfterWrite(tabs: BudgetsTab[]) {
 }
 
 async function onAssignmentsSaved() {
-	await refreshAfterWrite(['users', 'teams']).catch(console.error);
+	await refreshAfterWrite(['users', 'teams', 'history']).catch(console.error);
 }
 
 async function fetchTab(tab: BudgetsTab) {
@@ -698,6 +698,7 @@ async function fetchTab(tab: BudgetsTab) {
 			await budgetStore.fetchResetHistory();
 		} else {
 			await budgetStore.fetchBudgets();
+			if (settingsForm.isDirty) return;
 			const wantedId = selected.value?.id ?? route.query.budget;
 			const target = budgetStore.budgets.find(budget => budget.id === wantedId) ?? budgetStore.budgets[0];
 			if (target) {
@@ -726,11 +727,16 @@ function loadTab(tab: BudgetsTab) {
 }
 
 async function ensureTabLoaded(tab: BudgetsTab) {
+	const running = tabLoads.get(tab);
+	if (running) await running;
 	if (staleTabs.has(tab)) await loadTab(tab);
 }
 
 async function refreshActiveTab() {
 	if (activeTab.value === 'budgets' && !(await settingsForm.confirmDiscard())) return;
+	for (const tab of Object.keys(tabReady) as BudgetsTab[]) {
+		if (tab !== activeTab.value) staleTabs.add(tab);
+	}
 	await loadTab(activeTab.value);
 }
 
