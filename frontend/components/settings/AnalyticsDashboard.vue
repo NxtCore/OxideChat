@@ -88,13 +88,13 @@
 									{{ store.getTranslation('sidebar.budget.remaining', {amount: formatMoney(item.remaining)}) }}
 								</span>
 							</div>
-							<div class="h-2 rounded-full bg-muted" role="progressbar" :aria-valuenow="budgetPercent(item)" aria-valuemin="0" aria-valuemax="100" :aria-label="item.budget.name">
-								<div
-									class="h-2 rounded-full transition-all"
-									:class="budgetPercent(item) >= 90 || item.exhausted ? 'bg-destructive' : 'bg-primary'"
-									:style="{width: `${budgetPercent(item)}%`}"
-								/>
-							</div>
+							<ShadProgressBar
+								:value="budgetUsagePercent(item.spent, item.amount)"
+								:label="item.budget.name"
+								:value-text="`${budgetUsagePercent(item.spent, item.amount)}%`"
+								:bar-class="budgetUsagePercent(item.spent, item.amount) >= 90 || item.exhausted ? 'bg-destructive' : 'bg-primary'"
+								class="h-2"
+							/>
 						</div>
 						<p class="text-xs text-muted-foreground" data-testid="usage-budget-reset">
 							{{ formatBudgetResetTime(item.resets_at, item.budget.reset_strategy) }}
@@ -207,10 +207,6 @@ const byApiKey = computed(() => (allUsers.value ? budgetStore.analytics.byApiKey
 const totalCost = computed(() => analytics.value.byModel.reduce((s, r) => s + Number(r.cost_total), 0));
 const myBudgets = computed<EffectiveBudget[]>(() => (props.isAdmin ? [] : (budgetStore.myStatus?.budgets ?? [])));
 
-function budgetPercent(budget: EffectiveBudget): number {
-	const amount = Number(budget.amount);
-	return amount > 0 ? Math.min(100, Math.round((Number(budget.spent) / amount) * 100)) : 100;
-}
 const days = computed(() => dayRange(from.value, to.value));
 const stacked = computed(() => stackedModelSeries(analytics.value.byModel, analytics.value.byDayModel, days.value));
 const byDay = computed(() => {

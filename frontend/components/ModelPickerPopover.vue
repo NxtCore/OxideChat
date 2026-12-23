@@ -46,15 +46,15 @@
 							:key="model.id"
 							data-testid="picker-model"
 							class="flex items-start gap-2 border-b border-border/50 px-3 py-2 transition-colors last:border-0"
-							:class="[model.budget_blocked ? 'cursor-not-allowed opacity-50' : 'hover:bg-accent/50', isSelected?.(model) ? 'bg-accent/30' : '']"
+							:class="[budgetStore.isModelBlocked(model) ? 'cursor-not-allowed opacity-50' : 'hover:bg-accent/50', isSelected?.(model) ? 'bg-accent/30' : '']"
 							@pointerenter="activeRow = model.id"
 							@focusin="activeRow = model.id"
 						>
 							<button
 								type="button"
 								class="flex min-w-0 flex-1 items-start gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-								:class="model.budget_blocked ? 'cursor-not-allowed' : 'cursor-pointer'"
-								:aria-disabled="model.budget_blocked || undefined"
+								:class="budgetStore.isModelBlocked(model) ? 'cursor-not-allowed' : 'cursor-pointer'"
+								:aria-disabled="budgetStore.isModelBlocked(model) || undefined"
 								@click="emit('select', model)"
 							>
 								<ModelIcon :icon="model.icon" :provider="model.provider?.name" :model-id="model.model_id" class="mt-0.5 text-muted-foreground" />
@@ -64,7 +64,7 @@
 										<span v-if="model.context_length" class="rounded bg-accent px-1.5 py-0.5 text-xs text-accent-foreground">{{ Math.round(model.context_length / 1000) }}k</span>
 									</div>
 									<p class="mt-0.5 truncate text-xs text-muted-foreground">{{ model.model_id }}</p>
-									<p v-if="model.budget_blocked" class="mt-1 text-xs text-destructive" data-testid="picker-model-budget-blocked">{{ budgetStore.blockedReasonText }}</p>
+									<p v-if="budgetStore.isModelBlocked(model)" class="mt-1 text-xs text-destructive" data-testid="picker-model-budget-blocked">{{ budgetStore.blockedReasonText }}</p>
 								</div>
 								<Check v-if="isSelected?.(model)" class="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
 							</button>

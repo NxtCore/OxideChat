@@ -369,10 +369,7 @@ function isPresetBlocked(preset: PresetResponse): boolean {
 
 function presetProblem(preset: PresetResponse): string | null {
 	if (preset.unavailable) return store.getTranslation(`presets.unavailable.${preset.unavailable}`);
-	const blocked = isArena(preset)
-		? preset.levels.some(level => level.unavailable || level.model?.budget_blocked)
-		: hasLevels(preset) ? preset.levels.every(level => level.unavailable || level.model?.budget_blocked) : !!preset.base_model?.budget_blocked;
-	if (blocked) return budgetStore.blockedReasonText;
+	if (isPresetBudgetBlocked(preset, budgetStore.isModelBlocked)) return budgetStore.blockedReasonText;
 	return null;
 }
 
@@ -389,7 +386,7 @@ function selectPreset(preset: PresetResponse) {
 		return;
 	}
 	const current = modelStore.selectedModel;
-	const model = presetAsModel(preset, current?.preset?.id === preset.id ? current.level?.key : null);
+	const model = presetAsModel(preset, current?.preset?.id === preset.id ? current.level?.key : null, budgetStore.isModelBlocked);
 	if (!model) return;
 	modelStore.setSelectedModel(model);
 	isOpen.value = false;
@@ -414,7 +411,7 @@ async function toggleDefaultKey(key: string) {
 }
 
 function selectModel(model: ModelList) {
-	if (model.budget_blocked) {
+	if (budgetStore.isModelBlocked(model)) {
 		store.toast(budgetStore.blockedReasonText, {type: 'warning'});
 		return;
 	}

@@ -1,5 +1,9 @@
 import {defineStore} from 'pinia';
 import {useMainStore} from './index';
+import {baseModelId} from '~/utils/presets';
+import {budgetUsagePercent, decidingBlockingBudget} from '~/utils/budgets';
+import type {ModelList, PaginatedResponse} from '~/types/chat';
+import type {ComposerModel} from '~/types/presets';
 import type {
 	AnalyticsDayModelRow,
 	AnalyticsRow,
@@ -8,12 +12,10 @@ import type {
 	BudgetPayload,
 	BudgetResetEvent,
 	BudgetResetPayload,
-	EffectiveBudget,
 	TeamBudgetOverview,
 	UserBudgetOverview,
 	UserBudgetStatus,
 } from '~/types/budgets';
-import type {PaginatedResponse} from '~/types/chat';
 
 const PINNED_BUDGET_KEY = 'oxide-budget-pinned';
 let userOverviewRequestSeq = 0;
@@ -25,26 +27,6 @@ function loadBudgetPinned(): boolean {
 	} catch {
 		return false;
 	}
-}
-
-function usagePercentOf(budget: EffectiveBudget): number {
-	const amount = Number(budget.amount);
-	return amount > 0 ? Math.min(100, (Number(budget.spent) / amount) * 100) : 0;
-}
-
-function earliestTimestamp(budgets: EffectiveBudget[]): string | null {
-	let earliest: string | null = null;
-	let earliestMs = Infinity;
-	for (const budget of budgets) {
-		if (!budget.resets_at) continue;
-		const ms = Date.parse(budget.resets_at);
-		if (!Number.isFinite(ms)) continue;
-		if (ms < earliestMs) {
-			earliestMs = ms;
-			earliest = budget.resets_at;
-		}
-	}
-	return earliest;
 }
 
 export function formatBudgetResetTime(resetsAt: string | null | undefined, resetStrategy?: string | null): string {
@@ -62,36 +44,23 @@ export function formatBudgetResetTime(resetsAt: string | null | undefined, reset
 	return store.getTranslation(resetStrategy === 'rolling' ? 'settings.budgets.rolling_window' : 'settings.budgets.no_reset');
 }
 
-export function formatBudgetDate(resetsAt: string | null | undefined): string | null {
-	if (!resetsAt) return null;
-	const ms = Date.parse(resetsAt);
-	if (!Number.isFinite(ms)) return null;
+function budgetLabel(prefix: string, value: string): string {
 	const store = useMainStore();
-	return new Date(ms).toLocaleString(store.base?.language ?? 'en', {
-		dateStyle: 'medium',
-		timeStyle: 'short',
-	});
+	const key = `settings.budgets.${prefix}_${value}`;
+	const translated = store.getTranslation(key);
+	return translated === key ? value : translated;
 }
 
 export function budgetOnExceedLabel(mode: string): string {
-	const store = useMainStore();
-	const key = `settings.budgets.on_exceed_${mode}`;
-	const translated = store.getTranslation(key);
-	return translated === key ? mode : translated;
+	return budgetLabel('on_exceed', mode);
 }
 
 export function budgetIntervalLabel(interval: string): string {
-	const store = useMainStore();
-	const key = `settings.budgets.interval_${interval}`;
-	const translated = store.getTranslation(key);
-	return translated === key ? interval : translated;
+	return budgetLabel('interval', interval);
 }
 
 export function budgetResetStrategyLabel(strategy: string): string {
-	const store = useMainStore();
-	const key = `settings.budgets.strategy_${strategy}`;
-	const translated = store.getTranslation(key);
-	return translated === key ? strategy : translated;
+	return budgetLabel('strategy', strategy);
 }
 
 export const useBudgetStore = defineStore('budget', {
@@ -133,33 +102,18 @@ export const useBudgetStore = defineStore('budget', {
 		},
 		highestUsagePercent(state): number {
 			if (!state.myStatus?.budgets.length) return 0;
-			return Math.max(...state.myStatus.budgets.map(usagePercentOf));
+			return Math.max(...state.myStatus.budgets.map(budget => budgetUsagePercent(budget.spent, budget.amount)));
 		},
-		exhaustedBudgets(state): EffectiveBudget[] {
-			return state.myStatus?.budgets.filter(budget => budget.exhausted) ?? [];
-		},
-		blockingExhaustedBudgets(state): EffectiveBudget[] {
-			return state.myStatus?.budgets.filter(budget => budget.exhausted && budget.on_exceed === 'block') ?? [];
-		},
-		nearLimitBudgets(state): EffectiveBudget[] {
-			return state.myStatus?.budgets.filter(budget => !budget.exhausted && usagePercentOf(budget) >= 90) ?? [];
-		},
-		earliestResetAt(state): string | null {
-			const budgets = state.myStatus?.budgets ?? [];
-			return earliestTimestamp(budgets);
-		},
-		earliestBlockingResetAt(state): string | null {
-			const blocking = state.myStatus?.budgets.filter(budget => budget.exhausted && budget.on_exceed === 'block') ?? [];
-			if (blocking.length > 0) return earliestTimestamp(blocking);
-			const exhausted = state.myStatus?.budgets.filter(budget => budget.exhausted) ?? [];
-			if (exhausted.length > 0) return earliestTimestamp(exhausted);
-			return earliestTimestamp(state.myStatus?.budgets ?? []);
+		isModelBlocked: state => (model: ComposerModel | ModelList | null | undefined): boolean => {
+			if (!model) return false;
+			if (state.myStatus) return state.myStatus.blocked_model_ids.includes(baseModelId(model));
+			return model.budget_blocked;
 		},
 		blockedReasonText(): string {
 			const store = useMainStore();
-			const formatted = formatBudgetDate(this.earliestBlockingResetAt);
-			if (formatted) return store.getTranslation('settings.budgets.reached_resets_at', {date: formatted});
-			return store.getTranslation('settings.budgets.reached_no_reset');
+			const deciding = decidingBlockingBudget(this.myStatus?.budgets ?? []);
+			const reset = formatBudgetResetTime(deciding?.resets_at, deciding?.budget.reset_strategy);
+			return store.getTranslation('settings.budgets.reached_reset', {reset});
 		},
 	},
 	actions: {

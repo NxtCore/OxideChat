@@ -14,6 +14,7 @@
 import {ChevronDown, Sparkles} from 'lucide-vue-next';
 import ModelPickerPopover from '~/components/ModelPickerPopover.vue';
 import {useMainStore} from '~/stores';
+import {useBudgetStore} from '~/stores/budgetStore';
 import {useModelStore} from '~/stores/modelStore';
 import type {ModelList} from '~/types/chat';
 
@@ -21,6 +22,7 @@ defineProps<{disabled?: boolean}>();
 const emit = defineEmits<{select: [model: ModelList]}>();
 
 const store = useMainStore();
+const budgetStore = useBudgetStore();
 const modelStore = useModelStore();
 const isOpen = ref(false);
 const picker = reactive(useModelPicker());
@@ -28,8 +30,8 @@ const picker = reactive(useModelPicker());
 watch(isOpen, open => (open ? picker.init() : picker.clearSearch()));
 
 function selectModel(model: ModelList) {
-	if (model.budget_blocked) {
-		store.toast(store.getTranslation('settings.budgets.reached'), {type: 'warning'});
+	if (budgetStore.isModelBlocked(model)) {
+		store.toast(budgetStore.blockedReasonText, {type: 'warning'});
 		return;
 	}
 	isOpen.value = false;

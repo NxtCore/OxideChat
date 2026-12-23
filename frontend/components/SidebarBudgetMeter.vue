@@ -52,10 +52,10 @@
 							</span>
 						</div>
 						<ShadProgressBar
-							:value="percentOf(item)"
+							:value="budgetUsagePercent(item.spent, item.amount)"
 							:label="item.budget.name"
-							:value-text="`${percentOf(item)}%`"
-							:bar-class="percentOf(item) >= 90 || item.exhausted ? 'bg-destructive' : 'bg-primary'"
+							:value-text="`${budgetUsagePercent(item.spent, item.amount)}%`"
+							:bar-class="budgetUsagePercent(item.spent, item.amount) >= 90 || item.exhausted ? 'bg-destructive' : 'bg-primary'"
 						/>
 						<div class="flex items-center justify-between gap-2 text-[11px] tabular-nums text-muted-foreground">
 							<span>{{ store.getTranslation('settings.budgets.spent_of', {spent: formatMoney(item.spent), amount: formatMoney(item.amount)}) }}</span>
@@ -97,9 +97,4 @@ const budgetStore = useBudgetStore();
 const open = ref(false);
 
 const budgets = computed<EffectiveBudget[]>(() => budgetStore.myStatus?.budgets ?? []);
-
-function percentOf(budget: EffectiveBudget): number {
-	const amount = Number(budget.amount);
-	return amount > 0 ? Math.min(100, Math.round((Number(budget.spent) / amount) * 100)) : 100;
-}
 </script>

@@ -240,18 +240,12 @@ const noModelSelected = computed(() => !modelStore.modelsLoading && !modelStore.
 const selectedModelBudgetBlocked = computed(() => {
 	const selected = modelStore.selectedModel;
 	if (!selected) return false;
-	if (selected.budget_blocked) return true;
-	const blockedIds = budgetStore.myStatus?.blocked_model_ids ?? [];
-	if (blockedIds.includes(baseModelId(selected))) return true;
-	const preset = selected.preset;
-	if (!preset) return false;
-	if (isArena(preset)) return preset.levels.some(level => level.model?.budget_blocked);
-	if (hasLevels(preset)) return preset.levels.every(level => level.unavailable || level.model?.budget_blocked);
-	return !!preset.base_model?.budget_blocked;
+	if (budgetStore.isModelBlocked(selected)) return true;
+	return selected.preset ? isPresetBudgetBlocked(selected.preset, budgetStore.isModelBlocked) : false;
 });
 
-const allModelsBudgetBlocked = computed(() => !modelStore.modelsLoading && modelStore.models.length > 0 && modelStore.models.every(m => m.budget_blocked));
-const hasUnblockedModels = computed(() => modelStore.models.some(m => !m.budget_blocked));
+const allModelsBudgetBlocked = computed(() => !modelStore.modelsLoading && modelStore.models.length > 0 && modelStore.models.every(model => budgetStore.isModelBlocked(model)));
+const hasUnblockedModels = computed(() => modelStore.models.some(model => !budgetStore.isModelBlocked(model)));
 
 const placeholder = computed(() => {
 	if (chatStore.activeChat && chatStore.subagentStatus(chatStore.activeChat.id) === 'running') return store.getTranslation('subagents.working');
@@ -269,6 +263,10 @@ const arenaPending = computed(() => !chatStore.isStreaming && !!chatStore.arenaR
 
 const localNotices = computed<ComposerNotice[]>(() => {
 	const notices: ComposerNotice[] = [];
+	const budgets = budgetStore.myStatus?.budgets ?? [];
+	const deciding = decidingBlockingBudget(budgets);
+	const nearBudget = mostUsedBudget(budgets);
+	const nearPercent = nearBudget ? budgetUsagePercent(nearBudget.spent, nearBudget.amount) : 0;
 	if (noModelSelected.value) {
 		notices.push({
 			id: 'no-model',
@@ -284,8 +282,7 @@ const localNotices = computed<ComposerNotice[]>(() => {
 		});
 	}
 	if (selectedModelBudgetBlocked.value || allModelsBudgetBlocked.value) {
-		const blockingBudget = budgetStore.blockingExhaustedBudgets[0] ?? budgetStore.exhaustedBudgets[0];
-		const resetText = formatBudgetResetTime(budgetStore.earliestBlockingResetAt, blockingBudget?.budget.reset_strategy);
+		const resetText = formatBudgetResetTime(deciding?.resets_at, deciding?.budget.reset_strategy);
 		const title = store.getTranslation(
 			allModelsBudgetBlocked.value ? 'settings.budgets.composer_all_blocked' : 'settings.budgets.composer_blocked',
 			{reset: resetText},
@@ -303,15 +300,14 @@ const localNotices = computed<ComposerNotice[]>(() => {
 			dismissible: false,
 			provider_id: null,
 		});
-	} else if (!budgetWarningDismissed.value && budgetStore.highestUsagePercent >= 90 && (budgetStore.myStatus?.budgets.length ?? 0) > 0) {
-		const nearBudget = budgetStore.nearLimitBudgets[0] ?? budgetStore.myStatus?.budgets[0];
-		const resetText = formatBudgetResetTime(nearBudget?.resets_at ?? budgetStore.earliestResetAt, nearBudget?.budget.reset_strategy);
+	} else if (!budgetWarningDismissed.value && nearBudget && nearPercent >= 90) {
+		const resetText = formatBudgetResetTime(nearBudget.resets_at, nearBudget.budget.reset_strategy);
 		notices.push({
 			id: 'budget-warning',
 			testid: 'budget-warning-notice',
 			level: 'warning',
 			title: store.getTranslation('settings.budgets.composer_near_limit', {
-				percent: String(Math.round(budgetStore.highestUsagePercent)),
+				percent: String(nearPercent),
 				reset: resetText,
 			}),
 			body: null,

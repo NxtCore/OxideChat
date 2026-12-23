@@ -23,8 +23,8 @@
 							{{ t('budget_used', {spent: formatMoney(budget.spent), amount: formatMoney(budget.amount)}) }}
 						</span>
 					</span>
-					<span class="block h-1.5 rounded-full bg-muted" role="progressbar" :aria-valuenow="percentOf(budget)" aria-valuemin="0" aria-valuemax="100" :aria-label="budget.budget.name">
-						<span class="block h-1.5 rounded-full" :class="percentOf(budget) >= 90 ? 'bg-destructive' : 'bg-primary'" :style="{width: `${percentOf(budget)}%`}" />
+					<span class="block h-1.5 rounded-full bg-muted" role="progressbar" :aria-valuenow="budgetUsagePercent(budget.spent, budget.amount)" aria-valuemin="0" aria-valuemax="100" :aria-label="budget.budget.name">
+						<span class="block h-1.5 rounded-full" :class="budgetUsagePercent(budget.spent, budget.amount) >= 90 ? 'bg-destructive' : 'bg-primary'" :style="{width: `${budgetUsagePercent(budget.spent, budget.amount)}%`}" />
 					</span>
 					<span class="flex flex-wrap justify-between gap-x-4 text-xs text-muted-foreground">
 						<span data-testid="user-budget-source">{{ sourceOf(budget) }}</span>
@@ -45,11 +45,6 @@ const props = defineProps<{budgets: EffectiveBudget[]; teams: UserTeamResponse[]
 
 const store = useMainStore();
 const t = (key: string, args?: Record<string, string>) => store.getTranslation(`settings.user_detail.${key}`, args);
-
-function percentOf(budget: EffectiveBudget): number {
-	const amount = Number(budget.amount);
-	return amount > 0 ? Math.min(100, Math.round((Number(budget.spent) / amount) * 100)) : 100;
-}
 
 function sourceOf(budget: EffectiveBudget): string {
 	const team = props.teams.find(member => member.id === budget.team_id);

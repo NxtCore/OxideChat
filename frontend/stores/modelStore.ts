@@ -1,5 +1,6 @@
 import {defineStore} from 'pinia';
 import {useMainStore} from './index';
+import {useBudgetStore} from './budgetStore';
 import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, ProviderOptionsResponse} from '~/types/chat';
 import type {ComposerModel, PresetResponse} from '~/types/presets';
 import {usePresetStore} from './presetStore';
@@ -311,7 +312,7 @@ export const useModelStore = defineStore('model', {
 		setPresetLevel(levelKey: string) {
 			const preset = this.selectedModel?.preset;
 			if (!preset || this.selectedModel?.level?.key === levelKey) return;
-			const model = presetAsModel(preset, levelKey);
+			const model = presetAsModel(preset, levelKey, useBudgetStore().isModelBlocked);
 			if (!model || model.level?.key !== levelKey) return;
 			this.selectedProviderSlug = null;
 			this.providerOptions = [];
@@ -323,7 +324,7 @@ export const useModelStore = defineStore('model', {
 			const selected = this.selectedModel;
 			if (!selected?.preset) return;
 			const fresh = presets.find(preset => preset.id === selected.preset!.id);
-			const model = fresh && !fresh.unavailable ? presetAsModel(fresh, selected.level?.key) : null;
+			const model = fresh && !fresh.unavailable ? presetAsModel(fresh, selected.level?.key, useBudgetStore().isModelBlocked) : null;
 			if (!model) return;
 			if (model.model_id === selected.model_id && !model.level) {
 				this.selectedModel = model;

@@ -71,17 +71,25 @@ export function hasLevels(preset: PresetResponse | null | undefined): boolean {
 	return !!preset && preset.levels.length > 0;
 }
 
+export type ModelBlockedCheck = (model: ModelList | null | undefined) => boolean;
+
 export function isLevelAvailable(level: PresetLevelResponse | undefined): level is PresetLevelResponse {
 	return !!level && !level.unavailable && !!level.model;
 }
 
-export function isLevelUsable(level: PresetLevelResponse | undefined): level is PresetLevelResponse {
-	return isLevelAvailable(level) && !level.model?.budget_blocked;
+export function isLevelUsable(level: PresetLevelResponse | undefined, isBlocked: ModelBlockedCheck): level is PresetLevelResponse {
+	return isLevelAvailable(level) && !isBlocked(level.model);
 }
 
-export function usableLevel(preset: PresetResponse, levelKey?: string | null): PresetLevelResponse | null {
+export function usableLevel(preset: PresetResponse, levelKey: string | null | undefined, isBlocked: ModelBlockedCheck): PresetLevelResponse | null {
 	const candidates = [preset.levels.find(level => level.key === levelKey), preset.levels.find(level => level.key === preset.default_level), ...preset.levels];
-	return candidates.find(isLevelUsable) ?? candidates.find(isLevelAvailable) ?? null;
+	return candidates.find(level => isLevelUsable(level, isBlocked)) ?? candidates.find(isLevelAvailable) ?? null;
+}
+
+export function isPresetBudgetBlocked(preset: PresetResponse, isBlocked: ModelBlockedCheck): boolean {
+	if (isArena(preset)) return preset.levels.some(level => !!level.unavailable || isBlocked(level.model));
+	if (hasLevels(preset)) return preset.levels.every(level => !!level.unavailable || isBlocked(level.model));
+	return isBlocked(preset.base_model);
 }
 
 export function levelToRequest(level: PresetLevelResponse): PresetLevel {
@@ -115,14 +123,14 @@ export function isArena(preset: PresetResponse | null | undefined): boolean {
 	return preset?.mode === 'arena';
 }
 
-export function presetAsModel(preset: PresetResponse, levelKey?: string | null): ComposerModel | null {
+export function presetAsModel(preset: PresetResponse, levelKey: string | null | undefined, isBlocked: ModelBlockedCheck): ComposerModel | null {
 	if (isArena(preset)) {
 		const first = preset.levels.find(level => level.model)?.model;
 		if (!first) return null;
 		return {...first, id: preset.id, model_id: preset.key, display_name: preset.name, icon: preset.icon ?? null, is_favorite: false, preset};
 	}
 	if (hasLevels(preset)) {
-		const level = usableLevel(preset, levelKey);
+		const level = usableLevel(preset, levelKey, isBlocked);
 		if (!level?.model) return null;
 		return {
 			...level.model,
