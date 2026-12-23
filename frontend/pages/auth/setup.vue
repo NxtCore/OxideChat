@@ -99,7 +99,7 @@ async function handleSetup() {
 
 	try {
 		await store.setup(form.value.email, form.value.username, form.value.password);
-		router.push('/');
+		router.push('/settings/providers/new');
 	} catch (e: any) {
 		formError.value = e.message || store.getTranslation('auth.errors.internal_error');
 	} finally {

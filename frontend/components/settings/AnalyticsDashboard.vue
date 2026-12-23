@@ -53,6 +53,56 @@
 		</div>
 
 		<template v-else>
+			<section v-if="!isAdmin && myBudgets.length > 0" class="mb-6 space-y-3" data-testid="usage-active-budgets">
+				<div>
+					<h2 class="text-base font-semibold text-foreground">{{ store.getTranslation('settings.budgets.active_budgets') }}</h2>
+					<p class="text-xs text-muted-foreground">{{ store.getTranslation('settings.budgets.active_budgets_description') }}</p>
+				</div>
+				<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+					<div
+						v-for="item in myBudgets"
+						:key="item.assignment_id"
+						data-testid="usage-budget-card"
+						class="flex flex-col gap-3 rounded-lg border border-border bg-card p-4"
+					>
+						<div class="flex items-start justify-between gap-2">
+							<div class="min-w-0">
+								<p class="truncate text-sm font-medium text-foreground">{{ item.budget.name }}</p>
+								<p class="text-xs text-muted-foreground">
+									{{ budgetIntervalLabel(item.budget.interval) }} · {{ budgetResetStrategyLabel(item.budget.reset_strategy) }}
+								</p>
+							</div>
+							<span
+								class="shrink-0 rounded-full px-2 py-0.5 text-xs font-medium"
+								:class="item.on_exceed === 'block' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'"
+							>
+								{{ budgetOnExceedLabel(item.on_exceed) }}
+							</span>
+						</div>
+						<div class="space-y-1.5">
+							<div class="flex items-baseline justify-between gap-2 text-xs tabular-nums">
+								<span class="font-medium text-foreground">
+									{{ store.getTranslation('settings.budgets.spent_of', {spent: formatMoney(item.spent), amount: formatMoney(item.amount)}) }}
+								</span>
+								<span :class="item.exhausted || Number(item.remaining) <= 0 ? 'font-medium text-destructive' : 'text-muted-foreground'">
+									{{ store.getTranslation('sidebar.budget.remaining', {amount: formatMoney(item.remaining)}) }}
+								</span>
+							</div>
+							<ShadProgressBar
+								:value="budgetUsagePercent(item.spent, item.amount)"
+								:label="item.budget.name"
+								:value-text="`${budgetUsagePercent(item.spent, item.amount)}%`"
+								:bar-class="budgetUsagePercent(item.spent, item.amount) >= 90 || item.exhausted ? 'bg-destructive' : 'bg-primary'"
+								class="h-2"
+							/>
+						</div>
+						<p class="text-xs text-muted-foreground" data-testid="usage-budget-reset">
+							{{ formatBudgetResetTime(item.resets_at, item.budget.reset_strategy) }}
+						</p>
+					</div>
+				</div>
+			</section>
+
 			<ShadTabs v-model="activeTab" class="mb-6">
 				<ShadTabsList>
 					<ShadTabsTrigger v-for="tab in tabs" :key="tab.id" :value="tab.id">{{ store.getTranslation(tab.i18n) }}</ShadTabsTrigger>
@@ -90,7 +140,8 @@
 <script setup lang="ts">
 import {ChevronsUpDown, Check} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
-import {useBudgetStore} from '@/stores/budgetStore';
+import {budgetIntervalLabel, budgetOnExceedLabel, budgetResetStrategyLabel, formatBudgetResetTime, useBudgetStore} from '@/stores/budgetStore';
+import type {EffectiveBudget} from '~/types/budgets';
 
 const props = defineProps<{
 	isAdmin: boolean;
@@ -154,6 +205,8 @@ const byUser = computed(() => {
 const byApiKey = computed(() => (allUsers.value ? budgetStore.analytics.byApiKey : []));
 
 const totalCost = computed(() => analytics.value.byModel.reduce((s, r) => s + Number(r.cost_total), 0));
+const myBudgets = computed<EffectiveBudget[]>(() => (props.isAdmin ? [] : (budgetStore.myStatus?.budgets ?? [])));
+
 const days = computed(() => dayRange(from.value, to.value));
 const stacked = computed(() => stackedModelSeries(analytics.value.byModel, analytics.value.byDayModel, days.value));
 const byDay = computed(() => {
@@ -206,5 +259,6 @@ watch(selectedUserId, () => {
 
 onMounted(() => {
 	if (props.isAdmin) loadUsers();
+	else budgetStore.ensureMyBudget().catch(() => {});
 });
 </script>

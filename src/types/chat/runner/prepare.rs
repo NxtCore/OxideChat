@@ -117,21 +117,8 @@ pub(crate) fn request_bytes(req: &StreamRequest) -> u64 {
 	(req.content.len() + parts.sum::<usize>()) as u64
 }
 
-/// Bytes of the whole prompt, attached files included; refuses files the user may not attach and a prompt with files that does not fit the model.
-pub(super) async fn prompt_bytes(
-	db: &PgPool,
-	(user_id, chat_id): (&Uuid, &Uuid),
-	req: &StreamRequest,
-	(model, system_config, interactive_ui): (&Model, Option<&ModelConfig>, bool),
-	preset: Option<&Preset>,
-) -> Result<u64, TurnError> {
-	let history = Message::active_prompt_bytes(db, chat_id).await.map_err(internal("Failed to check budget status"))?;
-	let attached = attachment_bytes(db, user_id, req).await?;
-	prompt_size((model, system_config, interactive_ui), (history, attached, req), preset)
-}
-
 /// Adds up the text bytes of a turn's prompt, attached files included, and checks them against the model's context window.
-fn prompt_size(
+pub(super) fn prompt_size(
 	(model, system_config, interactive_ui): (&Model, Option<&ModelConfig>, bool),
 	(history, attached, req): (HistoryBytes, u64, &StreamRequest),
 	preset: Option<&Preset>,
@@ -149,13 +136,8 @@ fn prompt_size(
 	fit_context(model, system_config, bytes, history.attached.saturating_add(attached))
 }
 
-/// Text bytes of the files the new message attaches; refuses files that do not exist or belong to someone else.
-pub(crate) async fn attachment_bytes(db: &PgPool, user_id: &Uuid, req: &StreamRequest) -> Result<u64, TurnError> {
-	let (bytes, _) = attachment_bytes_with_cache(db, user_id, req).await?;
-	Ok(bytes)
-}
-
-async fn attachment_bytes_with_cache(db: &PgPool, user_id: &Uuid, req: &StreamRequest) -> Result<(u64, HashMap<Uuid, ChatAttachment>), TurnError> {
+/// Text bytes of the files the new message attaches, and those files; refuses files that do not exist or belong to someone else.
+pub(crate) async fn attachment_bytes_with_cache(db: &PgPool, user_id: &Uuid, req: &StreamRequest) -> Result<(u64, HashMap<Uuid, ChatAttachment>), TurnError> {
 	if req.skip_user_message {
 		return Ok((0, HashMap::new()));
 	}
@@ -346,24 +328,29 @@ async fn picked_provider(
 	Ok(slugs)
 }
 
+async fn load_knowledge_inputs(
+	db: &PgPool,
+	user_id: &Uuid,
+	chat_id: &Uuid,
+	model_id: &Uuid,
+) -> Result<(Vec<ModelTargets>, Option<RoutedModel>, Option<EffectiveProviderRouting>), TurnError> {
+	let (targets, model) = tokio::try_join!(ModelTargets::for_chat(db, chat_id), RoutedModel::find(db, model_id))
+		.map_err(internal("Failed to check knowledge access"))?;
+	let effective_routing = if model.as_ref().is_some_and(|m| m.kind.routes_upstream()) {
+		Some(EffectiveProviderRouting::for_user(db, user_id).await.map_err(internal("Failed to check provider access"))?)
+	} else {
+		None
+	};
+	Ok((targets, model, effective_routing))
+}
+
 async fn provider_and_knowledge_access(
 	db: &PgPool,
 	(user_id, chat_id): (&Uuid, &Uuid),
 	model: &Model,
 	req: &StreamRequest,
 ) -> Result<(Vec<String>, KnowledgeCheck), TurnError> {
-	let (targets, routed_model) = tokio::try_join!(ModelTargets::for_chat(db, chat_id), RoutedModel::find(db, &model.id))
-		.map_err(internal("Failed to check knowledge access"))?;
-	let routes_upstream = routed_model.as_ref().is_some_and(|m| m.kind.routes_upstream());
-	let effective_routing = if routes_upstream {
-		Some(
-			EffectiveProviderRouting::for_user(db, user_id)
-				.await
-				.map_err(internal("Failed to check provider access"))?,
-		)
-	} else {
-		None
-	};
+	let (targets, routed_model, effective_routing) = load_knowledge_inputs(db, user_id, chat_id, &model.id).await?;
 	let provider_slugs = picked_provider(db, model, routed_model.as_ref().map(|m| &m.kind), effective_routing.as_ref(), req).await?;
 	let check = knowledge_check(&targets, routed_model, turn_routing(req, &provider_slugs), effective_routing.as_ref())?;
 	Ok((provider_slugs, check))
@@ -690,16 +677,7 @@ impl KnowledgeCheck {
 /// Refuses the turn before anything is stored when the chat holds excerpts its model may not see through `routing`, after
 /// the user's routing policy narrowed it the way the routing middleware will; the middleware checks every request again.
 pub(crate) async fn require_knowledge_access(db: &PgPool, user_id: &Uuid, chat_id: &Uuid, model_id: &Uuid, routing: Option<ProviderRouting>) -> Result<KnowledgeCheck, TurnError> {
-	let (targets, model) = tokio::try_join!(ModelTargets::for_chat(db, chat_id), RoutedModel::find(db, model_id))
-		.map_err(internal("Failed to check knowledge access"))?;
-	let effective_routing = match &model {
-		Some(model) if model.kind.routes_upstream() => Some(
-			EffectiveProviderRouting::for_user(db, user_id)
-				.await
-				.map_err(internal("Failed to check knowledge access"))?,
-		),
-		_ => None,
-	};
+	let (targets, model, effective_routing) = load_knowledge_inputs(db, user_id, chat_id, model_id).await?;
 	knowledge_check(&targets, model, routing, effective_routing.as_ref())
 }
 

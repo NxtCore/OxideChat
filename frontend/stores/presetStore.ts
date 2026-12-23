@@ -1,5 +1,6 @@
 import {defineStore} from 'pinia';
 import {useModelStore} from './modelStore';
+import {useBudgetStore} from './budgetStore';
 import type {ComposerModel, PresetDraft, PresetResponse, PresetScopesResponse, PresetSlugAvailability, SavePresetRequest} from '~/types/presets';
 
 export const usePresetStore = defineStore('preset', {
@@ -48,7 +49,7 @@ export const usePresetStore = defineStore('preset', {
 			await this.ensurePresets();
 			const {key: presetKey, level} = splitPresetKey(key);
 			const preset = this.byKey(presetKey);
-			return preset && !preset.unavailable ? presetAsModel(preset, level) : null;
+			return preset && !preset.unavailable ? presetAsModel(preset, level, useBudgetStore().isModelBlocked) : null;
 		},
 
 		async fetchPreset(id: string): Promise<PresetResponse> {

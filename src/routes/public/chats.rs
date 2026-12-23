@@ -1,4 +1,4 @@
-use crate::types::{AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, ChatSearchParams, CreateChatRequest, ImportChatsParams, JobState, Page, PageQuery, UpdateChatRequest, json_ok};
+use crate::types::{AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, ChatSearchParams, CreateChatRequest, DeletedChatsResponse, ImportChatsParams, JobState, Page, PageQuery, UpdateChatRequest, json_ok};
 use crate::types::models::Model;
 use crate::types::UpdateSubagentModelRequest;
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
@@ -7,7 +7,7 @@ use axum::{
 	body::Bytes,
 	extract::{Path, Query, State},
 	http::StatusCode,
-	response::{IntoResponse, Response},
+	response::Response,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -132,9 +132,9 @@ pub async fn cancel_subagent(State(state): State<Arc<JobState>>, user: AuthUser,
 /// DELETE /api/v1/chats/:id
 pub async fn delete_chat(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	refuse_running_subagent(&state, &id, &user).await?;
-	if Chat::delete(&state.db, &id, &user.id).await? {
-		Ok((StatusCode::NO_CONTENT, "").into_response())
-	} else {
-		Err(ErrorCode::NotFound.into())
+	let chat_ids = Chat::delete(&state.db, &id, &user.id).await?;
+	if chat_ids.is_empty() {
+		return Err(ErrorCode::NotFound.into());
 	}
+	json_ok(DeletedChatsResponse { chat_ids })
 }

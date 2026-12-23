@@ -5,10 +5,12 @@
 </template>
 
 <script setup lang="ts">
+import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import ChatEmptyState from './ChatEmptyState.vue';
 
+const store = useMainStore();
 const chatStore = useChatStore();
 const workspaceStore = useWorkspaceStore();
 const {sendAndStream} = useChatStream();
@@ -24,7 +26,11 @@ async function handleSendMessage(content: string, parts?: any[]) {
 		const chat = await chatStore.createChat({
 			workspace_id: workspaceStore.activeWorkspaceId || undefined,
 		});
-		if (!chat) return;
+		if (!chat) {
+			chatStore.stageDraft(content, parts);
+			store.toast(store.getTranslation('chat.errors.create_failed'), {type: 'error'});
+			return;
+		}
 		chatId = chat.id;
 		stream = sendAndStream(chatId, content, parts);
 		await shown;

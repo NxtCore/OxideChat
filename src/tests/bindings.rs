@@ -58,6 +58,7 @@ mod tests {
 			CreateChatRequest,
 			CreateWorkspaceRequest,
 			DeleteWorkspaceParams,
+			DeletedChatsResponse,
 			EffectiveBudgetResponse,
 			ModelListAdmin,
 			ModelPricing,

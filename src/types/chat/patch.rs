@@ -150,14 +150,16 @@ impl Workspace {
 		Ok(result.rows_affected() > 0)
 	}
 
+	/// Deletes a workspace and returns the IDs of the chats that went with it, subagent chats included; `None` when the user has no such workspace.
 	pub async fn delete_with_chat_disposition(
 		pool: &PgPool,
 		id: &Uuid,
 		user_id: &Uuid,
 		action: WorkspaceDeleteAction,
 		target_workspace_id: Option<&Uuid>,
-	) -> Result<bool, sqlx::Error> {
+	) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
 		let mut tx = pool.begin().await?;
+		let mut deleted_chats = Vec::new();
 		match action {
 			WorkspaceDeleteAction::Move => {
 				if let Some(target) = target_workspace_id {
@@ -168,14 +170,14 @@ impl Workspace {
 				Chat::archive_all_in_workspace_tx(&mut tx, user_id, id).await?;
 			}
 			WorkspaceDeleteAction::Delete => {
-				Chat::delete_all_in_workspace_tx(&mut tx, user_id, id).await?;
+				deleted_chats = Chat::delete_all_in_workspace_tx(&mut tx, user_id, id).await?;
 			}
 		}
-		let deleted = Self::delete_tx(&mut tx, id, user_id).await?;
-		if deleted {
-			tx.commit().await?;
+		if !Self::delete_tx(&mut tx, id, user_id).await? {
+			return Ok(None);
 		}
-		Ok(deleted)
+		tx.commit().await?;
+		Ok(Some(deleted_chats))
 	}
 }
 
@@ -266,22 +268,28 @@ impl Chat {
 		Ok(result.rows_affected())
 	}
 
-	async fn delete_all_in_workspace_tx(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid, workspace_id: &Uuid) -> Result<u64, sqlx::Error> {
-		let result = sqlx::query("DELETE FROM chats WHERE user_id = $1 AND workspace_id = $2")
-			.bind(user_id)
-			.bind(workspace_id)
-			.execute(&mut **tx)
-			.await?;
-		Ok(result.rows_affected())
+	async fn delete_all_in_workspace_tx(tx: &mut Transaction<'_, Postgres>, user_id: &Uuid, workspace_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+		sqlx::query_scalar(
+			r#"
+			DELETE FROM chats
+			WHERE user_id = $1
+			  AND (workspace_id = $2 OR parent_chat_id IN (SELECT id FROM chats WHERE user_id = $1 AND workspace_id = $2))
+			RETURNING id
+			"#,
+		)
+		.bind(user_id)
+		.bind(workspace_id)
+		.fetch_all(&mut **tx)
+		.await
 	}
 
-	pub async fn delete(pool: &PgPool, id: &Uuid, user_id: &Uuid) -> Result<bool, sqlx::Error> {
-		let result = sqlx::query("DELETE FROM chats WHERE id = $1 AND user_id = $2")
+	/// Deletes a chat with its subagent chats and returns the IDs of all of them; empty when the user has no such chat.
+	pub async fn delete(pool: &PgPool, id: &Uuid, user_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+		sqlx::query_scalar("DELETE FROM chats WHERE user_id = $2 AND (id = $1 OR parent_chat_id = $1) RETURNING id")
 			.bind(id)
 			.bind(user_id)
-			.execute(pool)
-			.await?;
-		Ok(result.rows_affected() > 0)
+			.fetch_all(pool)
+			.await
 	}
 }
 
@@ -459,18 +467,17 @@ impl Message {
 		let mut parent_ids = Vec::with_capacity(len);
 		let mut created_ats = Vec::with_capacity(len);
 
-		let to_json = |res: Result<serde_json::Value, serde_json::Error>| res.map_err(|e| sqlx::Error::Protocol(e.to_string()));
 		for msg in messages {
 			roles.push(msg.role.as_str());
 			contents.push(msg.content.as_str());
-			content_parts.push(msg.content_parts.clone());
+			content_parts.push(msg.content_parts.as_ref());
 			reasoning_contents.push(msg.reasoning_content.as_deref());
 			model_ids.push(msg.model_id);
-			cost_details.push(to_json(serde_json::to_value(msg.cost_details.0))?);
-			usage_details.push(to_json(serde_json::to_value(&msg.usage_details.0))?);
-			reasoning_details.push(to_json(serde_json::to_value(&msg.reasoning_details.0))?);
-			request_settings.push(to_json(serde_json::to_value(&msg.request_settings.0))?);
-			ui_states.push(msg.ui_state.0.clone());
+			cost_details.push(&msg.cost_details);
+			usage_details.push(&msg.usage_details);
+			reasoning_details.push(&msg.reasoning_details);
+			request_settings.push(&msg.request_settings);
+			ui_states.push(&msg.ui_state);
 			parent_ids.push(msg.parent_id.and_then(|pid| old_to_new.get(&pid).copied()));
 			created_ats.push(msg.created_at);
 		}

@@ -1,5 +1,5 @@
 <template>
-	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="picker.models.length === 0 ? store.getTranslation('chat.model_selector.no_models') : null" :is-selected="isSelected" @select="selectModel">
+	<ModelPickerPopover v-model:open="isOpen" :picker="picker" :empty="picker.models.length === 0 ? store.getTranslation('chat.model_selector.no_models') : null" :is-selected="isSelected" :show-budget="endpoint === modelsPath" @select="selectModel">
 		<template #trigger>
 			<button
 				type="button"
