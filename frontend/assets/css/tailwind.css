@@ -57,7 +57,7 @@
 	--success-foreground: rgb(255, 255, 255);
 	--warning: rgb(161, 82, 0);
 	--warning-foreground: rgb(255, 255, 255);
-	--border: rgb(140, 140, 140);
+	--border: rgb(223, 223, 223);
 	--input: rgb(132, 132, 132);
 	--ring: rgb(14, 122, 74);
 	--chart-1: rgb(14, 122, 74);
@@ -79,7 +79,7 @@
 	--sidebar-primary-foreground: rgb(255, 255, 255);
 	--sidebar-accent: rgb(237, 237, 237);
 	--sidebar-accent-foreground: rgb(32, 32, 32);
-	--sidebar-border: rgb(140, 140, 140);
+	--sidebar-border: rgb(223, 223, 223);
 	--sidebar-ring: rgb(14, 122, 74);
 	--save-bar-scroll-offset: 5.5rem;
 	--select-sticky-header-offset: 3.25rem;
@@ -126,7 +126,7 @@
 	--success-foreground: rgb(15, 23, 20);
 	--warning: rgb(245, 158, 11);
 	--warning-foreground: rgb(23, 23, 23);
-	--border: rgb(107, 107, 107);
+	--border: rgb(41, 41, 41);
 	--input: rgb(115, 115, 115);
 	--ring: rgb(74, 222, 128);
 	--chart-1: rgb(74, 222, 128);
@@ -148,7 +148,7 @@
 	--sidebar-primary-foreground: rgb(221, 232, 227);
 	--sidebar-accent: rgb(49, 49, 49);
 	--sidebar-accent-foreground: rgb(250, 250, 250);
-	--sidebar-border: rgb(107, 107, 107);
+	--sidebar-border: rgb(41, 41, 41);
 	--sidebar-ring: rgb(74, 222, 128);
 	--font-sans: 'Outfit Variable', sans-serif;
 	--font-serif: ui-serif, Georgia, Cambria, 'Times New Roman', Times, serif;
@@ -278,6 +278,11 @@ body {
 
 	body {
 		@apply bg-background text-foreground font-sans;
+	}
+
+	/* Focusable only as the target of the skip link, so a click on empty space must not outline the whole page */
+	#main-content {
+		outline: none;
 	}
 
 	/* Remove backticks from inline code in prose */
