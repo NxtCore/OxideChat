@@ -1,5 +1,6 @@
 import {defineStore} from 'pinia';
 import {reactive} from 'vue';
+import iconNames, {version as iconsVersion} from 'virtual:lobehub-icon-names';
 
 export type ProviderIcon = {icon: string; type: 'svg' | 'png'};
 
@@ -11,13 +12,8 @@ const INLINE: Record<string, string> = {
 	cortecs: '<svg viewBox="20 20 139 139" xmlns="http://www.w3.org/2000/svg" class="size-5" fill="currentColor" style="fill-rule:evenodd;clip-rule:evenodd;stroke-linejoin:round;stroke-miterlimit:2"><title>Cortecs</title><g transform="matrix(1,0,0,1,-362.752,-793.676)"><g transform="matrix(0.89017,0,0,0.89017,382.187,915.595)"><g transform="matrix(138.209,0,0,138.209,0,0)"><path d="M0.32,0.012C0.408,0.012 0.465,-0.018 0.512,-0.063C0.523,-0.072 0.529,-0.085 0.529,-0.101C0.529,-0.13 0.506,-0.154 0.477,-0.154C0.463,-0.154 0.451,-0.147 0.444,-0.141C0.411,-0.113 0.374,-0.094 0.326,-0.094C0.233,-0.094 0.168,-0.169 0.168,-0.263L0.168,-0.265C0.168,-0.357 0.233,-0.433 0.321,-0.433C0.369,-0.433 0.403,-0.414 0.434,-0.388C0.442,-0.382 0.455,-0.376 0.47,-0.376C0.501,-0.376 0.526,-0.4 0.526,-0.431C0.526,-0.451 0.515,-0.466 0.507,-0.473C0.462,-0.512 0.405,-0.539 0.322,-0.539C0.163,-0.539 0.047,-0.413 0.047,-0.263L0.047,-0.261C0.047,-0.111 0.163,0.012 0.32,0.012Z" fill="currentColor"/></g></g><g transform="matrix(0.89017,0,0,0.89017,441.487,915.595)"><g transform="matrix(138.209,0,0,138.209,0,0)"><path d="M0.327,0.012C0.49,0.012 0.61,-0.113 0.61,-0.263L0.61,-0.265C0.61,-0.416 0.491,-0.539 0.329,-0.539C0.167,-0.539 0.047,-0.414 0.047,-0.263L0.047,-0.261C0.047,-0.111 0.166,0.012 0.327,0.012ZM0.329,-0.094C0.235,-0.094 0.168,-0.171 0.168,-0.263L0.168,-0.265C0.168,-0.357 0.23,-0.433 0.327,-0.433C0.422,-0.433 0.489,-0.356 0.489,-0.263L0.489,-0.261C0.489,-0.17 0.427,-0.094 0.329,-0.094Z" fill="currentColor"/></g></g></g></svg>',
 };
 
-/** LobeHub's single-colour icons (MIT, © LobeHub), each loaded the first time it is shown. */
-const LOBEHUB: Record<string, () => Promise<string>> = Object.fromEntries(
-	Object.entries(import.meta.glob<string>(['../node_modules/@lobehub/icons-static-svg/icons/*.svg', '!**/*-*.svg'], {query: '?raw', import: 'default'})).map(([path, load]) => [
-		path.slice(path.lastIndexOf('/') + 1, -'.svg'.length),
-		load,
-	]),
-);
+/** LobeHub's single-colour icons (MIT, © LobeHub), fetched as static SVGs the first time they are shown. */
+const LOBEHUB = new Set<string>(iconNames);
 
 /** Names that no rule below turns into an icon name. */
 const ALIASES: Record<string, string> = {
@@ -51,7 +47,7 @@ export function iconName(raw: string): string | null {
 	const words = name.split(/[\s._-]+/).filter(Boolean);
 	for (const candidate of [name, joined, withoutAi(name), withoutAi(joined), ...words, ...words.map(withoutAi)]) {
 		const key = ALIASES[candidate] ?? candidate;
-		if (key && (key in INLINE || key in LOBEHUB)) return key;
+		if (key && (key in INLINE || LOBEHUB.has(key))) return key;
 	}
 	return null;
 }
@@ -69,11 +65,23 @@ export function providerIconName(provider: string, modelId?: string): string | n
 	return key;
 }
 
+function providerIconUrl(key: string): string {
+	let base = '/';
+	try {
+		base = useRuntimeConfig().app.baseURL || '/';
+	} catch {}
+	const prefix = base.endsWith('/') ? base : `${base}/`;
+	return `${prefix}icons/providers/${key}.svg?v=${encodeURIComponent(iconsVersion)}`;
+}
+
 function load(key: string) {
-	const loader = LOBEHUB[key];
-	if (!loader || pending.has(key)) return;
+	if (!LOBEHUB.has(key) || pending.has(key) || typeof window === 'undefined') return;
 	pending.add(key);
-	loader()
+	fetch(providerIconUrl(key))
+		.then(res => {
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			return res.text();
+		})
 		.then(svg => {
 			loaded[key] = svg;
 		})

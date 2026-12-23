@@ -57,7 +57,7 @@
 					class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
 					data-testid="message-action-regenerate"
 					:aria-label="store.getTranslation('chat.message_actions.regenerate')"
-					@click="regenerate"
+					@click="retryTurn(message.id)"
 				>
 					<RefreshCw class="h-3.5 w-3.5" aria-hidden="true" />
 				</ShadButton>
@@ -86,7 +86,7 @@
 			</ShadTooltipContent>
 		</ShadTooltip>
 
-		<ShadTooltip v-if="!chatStore.activeChat?.subagent">
+		<ShadTooltip v-if="!chatStore.activeChat?.subagent && isPersisted">
 			<ShadTooltipTrigger as-child>
 				<ShadButton
 					type="button"
@@ -232,6 +232,7 @@ import type {ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useMainStore} from '~/stores';
 import {messageMarkdown} from '~/utils/interactiveUi';
+import {isPersistedMessageId} from '~/utils/chatStream';
 
 const store = useMainStore();
 
@@ -248,9 +249,10 @@ defineEmits<{
 }>();
 
 const chatStore = useChatStore();
-const {sendAndStream} = useChatStream();
+const {retryTurn} = useChatStream();
 const copied = ref(false);
 const compareOpen = ref(false);
+const isPersisted = computed(() => isPersistedMessageId(props.message.id));
 
 async function copyContent() {
 	if (!props.message.content) return;
@@ -260,31 +262,6 @@ async function copyContent() {
 	setTimeout(() => {
 		copied.value = false;
 	}, 2000);
-}
-
-async function regenerate() {
-	if (!chatStore.activeChat) return;
-
-	const messages = chatStore.messages;
-	const currentIndex = messages.findIndex(m => m.id === props.message.id);
-	if (currentIndex <= 0) return;
-
-	let userMessage = null;
-	for (let i = currentIndex - 1; i >= 0; i--) {
-		if (messages[i]?.role === 'user') {
-			userMessage = messages[i];
-			break;
-		}
-	}
-
-	if (!userMessage || (!userMessage.content && !userMessage.content_parts?.length)) return;
-
-	const chatId = chatStore.activeChat.id;
-	const messageId = props.message.id;
-
-	chatStore.messages = chatStore.messages.slice(0, currentIndex);
-	await sendAndStream(chatId, userMessage.content, userMessage.content_parts, true, messageId);
-	await chatStore.fetchChat(chatId, {silent: true});
 }
 
 async function handleBranch() {

@@ -377,4 +377,36 @@ mod tests {
 		let result = call.wait(std::time::Duration::from_secs(1)).await.unwrap();
 		assert_eq!(result["value"], "ok");
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn mcp_scope_list_batches_tool_names_per_server_and_owner(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+		use crate::types::tools::McpScope;
+
+		crate::utils::encryption::init_for_test([0x42; 32])?;
+		let user_a = create_user(&pool, "mcp_batch_a").await;
+		let user_b = create_user(&pool, "mcp_batch_b").await;
+
+		assert!(Tool::names_for_mcp_servers(&pool, &[], Some(&user_a)).await?.is_empty());
+		assert!(McpScope::User(user_a).list(&pool).await?.is_empty());
+
+		let s1 = McpServer::create(&pool, Some(&user_a), "srv_one", "http", &http_config_with_secret("https://one.example/mcp"), true).await?;
+		let s2 = McpServer::create(&pool, Some(&user_a), "srv_two", "http", &http_config("https://two.example/mcp"), true).await?;
+		let s_other = McpServer::create(&pool, Some(&user_b), "srv_other", "http", &http_config("https://other.example/mcp"), true).await?;
+
+		let tool = |name: &str| crate::utils::tools::mcp::McpToolInfo {
+			name: name.to_string(),
+			description: None,
+			input_schema: serde_json::json!({"type": "object"}),
+		};
+		s1.sync_tools(&pool, Some(&user_a), &[tool("zeta"), tool("alpha")]).await?;
+		s_other.sync_tools(&pool, Some(&user_b), &[tool("foreign")]).await?;
+
+		let listed = McpScope::User(user_a).list(&pool).await?;
+		assert_eq!(listed.len(), 2);
+		let by_id: std::collections::HashMap<Uuid, McpServerResponse> = listed.into_iter().map(|r| (r.id, r)).collect();
+		assert_eq!(by_id[&s1.id].discovered_tools, vec!["alpha".to_string(), "zeta".to_string()]);
+		assert_eq!(by_id[&s1.id].connection_config["headers"]["Authorization"], "***");
+		assert!(by_id[&s2.id].discovered_tools.is_empty());
+		Ok(())
+	}
 }

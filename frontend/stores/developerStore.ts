@@ -27,7 +27,6 @@ export const useDeveloperStore = defineStore('developer', {
 		teamKeys: [] as DeveloperTeamKey[],
 		loading: false,
 		loaded: false,
-		sessionTokens: {} as Record<string, string>,
 		error: null as string | null,
 	}),
 	getters: {
@@ -93,8 +92,7 @@ export const useDeveloperStore = defineStore('developer', {
 		async createKey(payload: CreateKeyPayload): Promise<DeveloperKeyWithToken> {
 			const {$customFetch} = useNuxtApp();
 			const created = await $customFetch<DeveloperKeyWithToken>('/api/v1/developer/keys', {method: 'POST', body: payload});
-			const {token, ...key} = created;
-			this.sessionTokens[key.id] = token;
+			const {token: _, ...key} = created;
 			this.addKey(key);
 			return created;
 		},
@@ -113,8 +111,7 @@ export const useDeveloperStore = defineStore('developer', {
 		async rotateKey(id: string, overlapSeconds: number): Promise<DeveloperKeyRotation> {
 			const {$customFetch} = useNuxtApp();
 			const rotation = await $customFetch<DeveloperKeyRotation>(`/api/v1/developer/keys/${id}/rotate`, {method: 'POST', body: {overlap_seconds: overlapSeconds}});
-			const {token, ...key} = rotation.key;
-			this.sessionTokens[key.id] = token;
+			const {token: _, ...key} = rotation.key;
 			this.replaceKey(rotation.previous);
 			this.addKey(key);
 			return rotation;

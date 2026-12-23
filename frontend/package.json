@@ -28,7 +28,6 @@
 		"clsx": "~2.1.1",
 		"dayjs": "~1.11.23",
 		"dompurify": "^3.5.1",
-		"floating-vue": "~5.4.0",
 		"lucide-vue-next": "~1.0.0",
 		"marked": "^18.4.2",
 		"nuxt": "~4.7.1",

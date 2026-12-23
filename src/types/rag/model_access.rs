@@ -136,6 +136,9 @@ impl ModelTargets {
 	///
 	/// Returns a database error when the query fails.
 	pub async fn load(executor: impl PgExecutor<'_>, ids: &[Uuid]) -> Result<HashMap<Uuid, Self>, sqlx::Error> {
+		if ids.is_empty() {
+			return Ok(HashMap::new());
+		}
 		let rows: Vec<TargetRow> = sqlx::query_as(
 			"SELECT knowledge_base_id, provider_id, model_id, upstream_provider FROM knowledge_base_model_targets WHERE knowledge_base_id = ANY($1)
 			 ORDER BY knowledge_base_id, provider_id, model_id, upstream_provider",
@@ -369,23 +372,22 @@ impl KnowledgeBase {
 	/// # Errors
 	///
 	/// Returns a database error when an insert fails.
-	pub async fn copy_chat_sources(pool: &PgPool, from_chat_id: &Uuid, to_chat_id: &Uuid) -> Result<(), sqlx::Error> {
-		let mut tx = pool.begin().await?;
+	pub async fn copy_chat_sources_in(tx: &mut Transaction<'_, Postgres>, from_chat_id: &Uuid, to_chat_id: &Uuid) -> Result<(), sqlx::Error> {
 		sqlx::query(
 			"INSERT INTO chat_knowledge_sources (chat_id, knowledge_base_id) SELECT $2, knowledge_base_id FROM chat_knowledge_sources WHERE chat_id = $1 ON CONFLICT DO NOTHING",
 		)
 		.bind(from_chat_id)
 		.bind(to_chat_id)
-		.execute(&mut *tx)
+		.execute(&mut **tx)
 		.await?;
 		sqlx::query(
 			"INSERT INTO chat_knowledge_bases (chat_id, knowledge_base_id) SELECT $2, knowledge_base_id FROM chat_knowledge_bases WHERE chat_id = $1 ON CONFLICT DO NOTHING",
 		)
 		.bind(from_chat_id)
 		.bind(to_chat_id)
-		.execute(&mut *tx)
+		.execute(&mut **tx)
 		.await?;
-		tx.commit().await
+		Ok(())
 	}
 
 	/// Records that the chat now holds excerpts of these knowledge bases; the list only grows.
