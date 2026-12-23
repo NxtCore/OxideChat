@@ -168,19 +168,18 @@ impl ArenaRound {
 	/// # Errors
 	/// Returns the database error when a query fails.
 	pub async fn to_response(&self, pool: &PgPool) -> Result<ArenaRoundResponse, sqlx::Error> {
-		let options: PresetArena = sqlx::query_scalar::<_, Json<PresetArena>>("SELECT arena FROM model_presets WHERE id = $1")
-			.bind(self.preset_id)
-			.fetch_optional(pool)
-			.await?
-			.map(|options| options.0)
-			.unwrap_or_default();
-		let rows = sqlx::query_as::<_, CandidateRow>(
-			"SELECT m.id, m.content, m.reasoning_content, m.usage_details, m.model_id, m.request_settings->>'model_key' AS model_key, mo.display_name AS model_name \
-			 FROM messages m LEFT JOIN models mo ON mo.id = m.model_id WHERE m.arena_round_id = $1 ORDER BY m.fork_index",
-		)
-		.bind(self.id)
-		.fetch_all(pool)
-		.await?;
+		let (options, rows) = tokio::try_join!(
+			sqlx::query_scalar::<_, Json<PresetArena>>("SELECT arena FROM model_presets WHERE id = $1")
+				.bind(self.preset_id)
+				.fetch_optional(pool),
+			sqlx::query_as::<_, CandidateRow>(
+				"SELECT m.id, m.content, m.reasoning_content, m.usage_details, m.model_id, m.request_settings->>'model_key' AS model_key, mo.display_name AS model_name \
+				 FROM messages m LEFT JOIN models mo ON mo.id = m.model_id WHERE m.arena_round_id = $1 ORDER BY m.fork_index",
+			)
+			.bind(self.id)
+			.fetch_all(pool),
+		)?;
+		let options = options.map(|options| options.0).unwrap_or_default();
 		let decided = self.decided_at.is_some();
 		let candidates = rows
 			.into_iter()

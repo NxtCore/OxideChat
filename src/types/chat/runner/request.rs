@@ -5,7 +5,7 @@ use crate::types::models::Model;
 use crate::types::models_configs::ModelConfig;
 use crate::types::rag::KNOWLEDGE_BUILTIN;
 use crate::types::tools::{McpConnection, McpSourceConfig, with_account_argument};
-use crate::types::{ChatSampling, Message, PRESET_METADATA_KEY, Preset, PresetReasoning, PresetSampling, StreamRequest, Tool, ToolFunction, User};
+use crate::types::{ChatAttachment, ChatSampling, Message, PRESET_METADATA_KEY, Preset, PresetReasoning, PresetSampling, StreamRequest, Tool, ToolFunction, User};
 use omniference::Sampling;
 use omniference::types::{ChatRequestIR, ContentPart, Message as OmniMessage, Modality, Role, ToolChoice, ToolSpec};
 use sqlx::PgPool;
@@ -27,6 +27,8 @@ pub(super) struct RequestInputs<'a> {
 	pub provider_slugs: &'a [String],
 	/// Whether the tools the admin enabled for the model are added; arenas send none so every model runs alike.
 	pub config_tools: bool,
+	/// Attachments already loaded for the current turn, reused to avoid duplicate lookups.
+	pub prefetched_attachments: Option<&'a HashMap<Uuid, ChatAttachment>>,
 	/// Whether native interactive UI component instructions are appended to the system prompt.
 	pub interactive_ui: bool,
 }
@@ -168,15 +170,18 @@ async fn resolve_tools(db: &PgPool, user_id: Uuid, chat_id: &Uuid, enabled_tool_
 	}
 
 	let tool_ids: Vec<Uuid> = tools.iter().map(|t| t.id).collect();
-	let functions: Vec<ToolFunction> = ToolFunction::list_by_tool_ids(db, &tool_ids).await.unwrap_or_default();
+	let mcp_servers: Vec<Uuid> = tools.iter().filter_map(McpSourceConfig::from_tool).map(|config| config.mcp_server_id).collect();
+	let (functions, account_labels) = tokio::join!(
+		ToolFunction::list_by_tool_ids(db, &tool_ids),
+		McpConnection::labels_by_server(db, &user_id, &mcp_servers, Some(chat_id)),
+	);
+	let functions: Vec<ToolFunction> = functions.unwrap_or_default();
+	let account_labels = account_labels.unwrap_or_default();
 
 	let mut functions_by_tool: HashMap<Uuid, Vec<ToolFunction>> = HashMap::new();
 	for f in functions {
 		functions_by_tool.entry(f.tool_id).or_default().push(f);
 	}
-
-	let mcp_servers: Vec<Uuid> = tools.iter().filter_map(McpSourceConfig::from_tool).map(|config| config.mcp_server_id).collect();
-	let account_labels = McpConnection::labels_by_server(db, &user_id, &mcp_servers, Some(chat_id)).await.unwrap_or_default();
 
 	let mut tool_specs: Vec<ToolSpec> = vec![];
 	let mut system_prompts: Vec<String> = vec![];
@@ -231,7 +236,9 @@ async fn base_request(db: &PgPool, inputs: &RequestInputs<'_>, messages: Vec<Mes
 	}
 	let vision = ir.model.input_modalities.contains(&Modality::Image);
 	let native_pdf = crate::config::Config::get().attachments().native_pdf && ir.model.input_modalities.contains(&Modality::File);
-	ir.messages = get_omni_messages(db, inputs.user.id, messages, (vision, native_pdf)).await.map_err(internal("Failed to load chat attachments"))?;
+	ir.messages = get_omni_messages(db, inputs.user.id, messages, (vision, native_pdf), inputs.prefetched_attachments)
+		.await
+		.map_err(internal("Failed to load chat attachments"))?;
 	ir.metadata.insert("user_id".to_string(), inputs.user.id.to_string());
 	ir.metadata.insert("chat_id".to_string(), inputs.chat_id.to_string());
 	ir.metadata.insert(crate::types::rag::KNOWLEDGE_CHAT_METADATA_KEY.to_string(), inputs.chat_id.to_string());
@@ -299,10 +306,8 @@ pub(crate) fn turn_tool_ids(enabled_tools: &[String], config: Option<&ModelConfi
 	ids
 }
 
-async fn apply_tools_and_system_prompt(db: &PgPool, inputs: &RequestInputs<'_>, ir: &mut ChatRequestIR) {
+fn apply_resolved_tools_and_system_prompt(inputs: &RequestInputs<'_>, ir: &mut ChatRequestIR, (specs, choice, prompts): (Vec<ToolSpec>, ToolChoice, Vec<String>)) {
 	let mut tool_system_prompts: Vec<String> = Vec::new();
-	let tool_ids = turn_tool_ids(inputs.enabled_tools, inputs.system_config.filter(|_| inputs.config_tools));
-	let (specs, choice, prompts) = resolve_tools(db, inputs.user.id, inputs.chat_id, &tool_ids).await;
 	if !specs.is_empty() {
 		ir.tools = specs;
 		ir.tool_choice = choice;
@@ -340,8 +345,10 @@ async fn apply_tools_and_system_prompt(db: &PgPool, inputs: &RequestInputs<'_>, 
 }
 
 pub(super) async fn build_request(db: &PgPool, inputs: &RequestInputs<'_>, messages: Vec<Message>) -> Result<ChatRequestIR, TurnError> {
-	let mut ir = base_request(db, inputs, messages).await?;
+	let tool_ids = turn_tool_ids(inputs.enabled_tools, inputs.system_config.filter(|_| inputs.config_tools));
+	let (ir, resolved_tools) = tokio::join!(base_request(db, inputs, messages), resolve_tools(db, inputs.user.id, inputs.chat_id, &tool_ids));
+	let mut ir = ir?;
 	apply_provider_routing(&mut ir, inputs);
-	apply_tools_and_system_prompt(db, inputs, &mut ir).await;
+	apply_resolved_tools_and_system_prompt(inputs, &mut ir, resolved_tools);
 	Ok(ir)
 }

@@ -100,8 +100,8 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 			system_config: config.as_ref(),
 			enabled_tools: &[],
 			provider_slugs: &[],
-			config_tools: false,
-			interactive_ui: false,
+			config_tools: false, interactive_ui: false,
+			prefetched_attachments: None,
 		};
 		let mut ir = build_request(db, &inputs, history.clone()).await?;
 		ir.metadata.insert("oxide_request_type".to_string(), ARENA_REQUEST_TYPE.to_string());

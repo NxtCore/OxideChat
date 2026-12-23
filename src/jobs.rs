@@ -30,6 +30,8 @@ const EXCHANGE_RATE_INTERVAL_SECS: u64 = 21600; // 6 hours
 const MCP_MAINTENANCE_INTERVAL_SECS: u64 = 300; // 5 minutes
 /// Close pooled MCP clients that have been idle for longer than this.
 const MCP_IDLE_MAX_SECS: u64 = 300; // 5 minutes
+/// Maximum concurrent system MCP server health checks.
+const MCP_HEALTH_CHECK_CONCURRENCY: usize = 4;
 
 /// Start the background job scheduler.
 ///
@@ -152,10 +154,15 @@ async fn mcp_maintenance_job(state: Arc<super::JobState>) {
 
 		match McpServer::list_system(&state.db).await {
 			Ok(servers) => {
-				for server in servers.into_iter().filter(|s| s.is_enabled && !s.uses_oauth()) {
-					let status = if server.discover(None).await.is_ok() { "healthy" } else { "unhealthy" };
-					let _ = McpServer::set_health(&state.db, &server.id, status).await;
-				}
+				stream::iter(servers.into_iter().filter(|s| s.is_enabled && !s.uses_oauth()))
+					.for_each_concurrent(MCP_HEALTH_CHECK_CONCURRENCY, |server| {
+						let db = &state.db;
+						async move {
+							let status = if server.discover(None).await.is_ok() { "healthy" } else { "unhealthy" };
+							let _ = McpServer::set_health(db, &server.id, status).await;
+						}
+					})
+					.await;
 			}
 			Err(e) => eprintln!("[JOBS] Failed to list MCP servers for health check: {e}"),
 		}

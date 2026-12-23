@@ -139,9 +139,7 @@ export const useBudgetStore = defineStore('budget', {
 		},
 		async resetBudget(payload: BudgetResetPayload) {
 			const {$customFetch} = useNuxtApp();
-			const reset = await $customFetch<BudgetResetEvent>('/api/v1/admin/budgets/resets', {method: 'POST', body: payload});
-			await Promise.all([this.fetchUserOverview(), this.fetchTeamOverview(), this.fetchResetHistory()]);
-			return reset;
+			return await $customFetch<BudgetResetEvent>('/api/v1/admin/budgets/resets', {method: 'POST', body: payload});
 		},
 		async fetchAllAnalytics(params: {from?: string; to?: string} = {}) {
 			const {$customFetch} = useNuxtApp();
