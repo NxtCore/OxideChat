@@ -65,20 +65,20 @@ mod tests {
 	}
 
 	#[test]
-	fn normalize_default_starters_trims_and_enforces_limits() {
-		use crate::types::{MAX_DEFAULT_STARTER_LEN, normalize_default_starters};
+	fn normalize_starters_trims_and_enforces_limits() {
+		use crate::types::{MAX_STARTERS, MAX_STARTER_LEN, normalize_starters};
 
 		assert_eq!(
-			normalize_default_starters(&["  Ask a question  ".to_string(), "   ".to_string(), "Write code".to_string()]),
+			normalize_starters(&["  Ask a question  ".to_string(), "   ".to_string(), "Write code".to_string()]),
 			Some(vec!["Ask a question".to_string(), "Write code".to_string()])
 		);
-		assert_eq!(normalize_default_starters(&[]), Some(vec![]));
-		let five: Vec<String> = (0..5).map(|i| format!("Prompt {i}")).collect();
-		assert_eq!(normalize_default_starters(&five), None);
-		let too_long = vec!["a".repeat(MAX_DEFAULT_STARTER_LEN + 1)];
-		assert_eq!(normalize_default_starters(&too_long), None);
-		let exact = vec!["a".repeat(MAX_DEFAULT_STARTER_LEN)];
-		assert_eq!(normalize_default_starters(&exact), Some(exact));
+		assert_eq!(normalize_starters(&[]), Some(vec![]));
+		let too_many: Vec<String> = (0..MAX_STARTERS + 1).map(|i| format!("Prompt {i}")).collect();
+		assert_eq!(normalize_starters(&too_many), None);
+		let too_long = vec!["a".repeat(MAX_STARTER_LEN + 1)];
+		assert_eq!(normalize_starters(&too_long), None);
+		let exact = vec!["a".repeat(MAX_STARTER_LEN)];
+		assert_eq!(normalize_starters(&exact), Some(exact));
 	}
 
 	#[sqlx::test]

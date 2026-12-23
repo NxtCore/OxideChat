@@ -14,6 +14,7 @@ export const useModelStore = defineStore('model', {
 		selectedModel: null as ComposerModel | null,
 		presetFallbackNotice: null as {key: string; model: string} | null,
 		modelsLoading: false,
+		modelsLoadFailed: false,
 		stale: false,
 		contextTokens: 0,
 		reasoningEffort: null as string | null,
@@ -30,6 +31,16 @@ export const useModelStore = defineStore('model', {
 	getters: {
 		favoriteModels(): ModelList[] {
 			return this.models.filter(m => m.is_favorite);
+		},
+
+		/** The installation really has no models for the user: no load runs, the last one succeeded and returned none. */
+		noModels(): boolean {
+			return !this.modelsLoading && !this.modelsLoadFailed && this.models.length === 0;
+		},
+
+		/** The last model load failed and no models are known, so no empty state may claim that none are configured. */
+		loadFailed(): boolean {
+			return this.modelsLoadFailed && this.models.length === 0;
 		},
 
 		groupedModels(): Record<string, ModelList[]> {
@@ -131,6 +142,7 @@ export const useModelStore = defineStore('model', {
 		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
 			await inflight('models', async () => {
 				this.modelsLoading = true;
+				this.modelsLoadFailed = false;
 				try {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
@@ -138,6 +150,7 @@ export const useModelStore = defineStore('model', {
 					missingModelKeys.clear();
 					this.stale = false;
 				} catch (e) {
+					this.modelsLoadFailed = true;
 					console.error('Failed to fetch models:', e);
 				} finally {
 					this.modelsLoading = false;

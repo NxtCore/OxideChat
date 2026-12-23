@@ -8501,6 +8501,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.admin_config.default_starters_disabled_state', 'Starter sind für reguläre Modelle deaktiviert'),
     ('en', 'settings.admin_config.default_starters_disable', 'Disable starters'),
     ('de', 'settings.admin_config.default_starters_disable', 'Starter deaktivieren'),
+    ('en', 'settings.admin_config.default_starters_enable', 'Enable starters'),
+    ('de', 'settings.admin_config.default_starters_enable', 'Starter aktivieren'),
     ('en', 'settings.admin_config.default_starters_restore', 'Restore defaults'),
     ('de', 'settings.admin_config.default_starters_restore', 'Standard wiederherstellen'),
     ('en', 'settings.admin_config.default_starters_invalid', 'Enter up to 4 starters of at most 300 characters each.'),

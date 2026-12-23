@@ -27,7 +27,13 @@
 			</template>
 		</template>
 		<template v-else>
-			<div v-if="!modelStore.modelsLoading" class="mb-8 flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-6 text-center shadow-sm" data-testid="zero-model-card">
+			<div v-if="modelStore.loadFailed" class="mb-8 flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm" data-testid="models-load-error">
+				<p class="text-sm text-muted-foreground">{{ store.getTranslation('settings.models.load_error') }}</p>
+				<ShadButton variant="outline" size="sm" data-testid="models-load-retry" @click="modelStore.fetchModels()">
+					{{ store.getTranslation('chat.stream_error.retry') }}
+				</ShadButton>
+			</div>
+			<div v-else-if="!modelStore.modelsLoading" class="mb-8 flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-6 text-center shadow-sm" data-testid="zero-model-card">
 				<img :src="store.appIcon" alt="" class="mb-4 h-14 w-14 object-contain" />
 				<h1 class="mb-2 text-xl font-semibold text-foreground">{{ store.getTranslation('chat.empty_state.no_models_title') }}</h1>
 				<p class="text-sm text-muted-foreground">
@@ -75,6 +81,7 @@ import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import {useIconsStore} from '~/stores/icons';
 import {sanitizeSvg} from '~/utils/sanitizeSvg';
+import {DEFAULT_STARTER_KEYS} from '~/utils/starters';
 import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 
 const emit = defineEmits<{
@@ -92,13 +99,6 @@ const level = computed(() => modelStore.selectedModel?.level ?? null);
 
 const model = computed(() => modelStore.selectedModel);
 const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
-
-const DEFAULT_STARTER_KEYS = [
-	'chat.empty_state.default_starter_1',
-	'chat.empty_state.default_starter_2',
-	'chat.empty_state.default_starter_3',
-	'chat.empty_state.default_starter_4',
-];
 
 const resolvedStarters = computed<string[]>(() => {
 	if (preset.value) return preset.value.starters;

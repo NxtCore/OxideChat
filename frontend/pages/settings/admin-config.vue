@@ -185,7 +185,7 @@
 									data-testid="config-default-starters-restore"
 									@click="restoreDefaultStarters"
 								>
-									{{ store.getTranslation(form.default_starters_mode === 'disabled' ? 'developer.admin.keys.enable' : 'settings.admin_config.default_starters_restore') }}
+									{{ store.getTranslation(form.default_starters_mode === 'disabled' ? 'settings.admin_config.default_starters_enable' : 'settings.admin_config.default_starters_restore') }}
 								</ShadButton>
 							</div>
 						</div>
@@ -263,6 +263,7 @@ import {computed, onMounted, reactive, ref} from 'vue';
 import {useMainStore} from '@/stores';
 import {useThemeStore} from '~/stores/theme';
 import {hasThemeVars, isSameTheme} from '~/lib/theme-utils';
+import {DEFAULT_STARTER_KEYS, MAX_STARTERS, MAX_STARTER_LEN} from '~/utils/starters';
 import DefaultModelPicker from '~/components/settings/DefaultModelPicker.vue';
 import ProviderAllowlistEditor from '~/components/settings/ProviderAllowlistEditor.vue';
 import {AlertTriangle} from 'lucide-vue-next';
@@ -279,18 +280,9 @@ const canEdit = computed(() => store.hasPermission(ADMIN_CONFIG_EDIT));
 const queryTab = String(useRoute().query.tab);
 const currentTab = ref(TABS.includes(queryTab) ? queryTab : 'general');
 
-const MAX_DEFAULT_STARTERS = 4;
-const MAX_DEFAULT_STARTER_LEN = 300;
-const FALLBACK_STARTER_KEYS = [
-	'chat.empty_state.default_starter_1',
-	'chat.empty_state.default_starter_2',
-	'chat.empty_state.default_starter_3',
-	'chat.empty_state.default_starter_4',
-];
-
 function padStarters(list: string[] | null | undefined): string[] {
-	const items = (list ?? []).slice(0, MAX_DEFAULT_STARTERS);
-	while (items.length < MAX_DEFAULT_STARTERS) items.push('');
+	const items = (list ?? []).slice(0, MAX_STARTERS);
+	while (items.length < MAX_STARTERS) items.push('');
 	return items;
 }
 
@@ -339,7 +331,7 @@ const form = reactive({
 
 function starterPlaceholder(index: number): string {
 	if (form.default_starters_mode === 'default') {
-		const key = FALLBACK_STARTER_KEYS[index];
+		const key = DEFAULT_STARTER_KEYS[index];
 		if (key) {
 			const fallback = store.getTranslation(key);
 			if (fallback !== key) return fallback;
@@ -373,7 +365,7 @@ function defaultStartersPayload(): string[] | null {
 function defaultStartersInvalid(): boolean {
 	if (form.default_starters_mode !== 'custom') return false;
 	const normalized = form.default_starters.map(item => item.trim()).filter(Boolean);
-	return normalized.length > MAX_DEFAULT_STARTERS || normalized.some(item => item.length > MAX_DEFAULT_STARTER_LEN);
+	return normalized.length > MAX_STARTERS || normalized.some(item => item.length > MAX_STARTER_LEN);
 }
 
 function subagentLimitsInvalid(): boolean {

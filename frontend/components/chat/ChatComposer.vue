@@ -250,7 +250,7 @@ const placeholder = computed(() => {
 	if (modelStore.selectedModel) {
 		return store.getTranslation('chat.composer.placeholder_model', {model: modelStore.selectedModel.display_name});
 	}
-	if (noModelSelected.value) {
+	if (noModelSelected.value && !modelStore.loadFailed) {
 		return store.getTranslation(canEditProviders.value ? 'chat.composer.no_model_placeholder_admin' : 'chat.composer.no_model_placeholder_user');
 	}
 	return store.getTranslation('chat.composer.placeholder_default');
@@ -266,15 +266,17 @@ const localNotices = computed<ComposerNotice[]>(() => {
 	const nearBudget = mostUsedBudget(budgets);
 	const nearPercent = nearBudget ? budgetUsagePercent(nearBudget.spent, nearBudget.amount) : 0;
 	if (noModelSelected.value) {
+		const offerSetup = canEditProviders.value && !modelStore.loadFailed;
+		const titleKey = canEditProviders.value ? 'chat.composer.no_model_notice_admin' : 'chat.composer.no_model_notice_user';
 		notices.push({
 			id: 'no-model',
 			testid: 'no-model-notice',
 			level: 'warning',
-			title: store.getTranslation(canEditProviders.value ? 'chat.composer.no_model_notice_admin' : 'chat.composer.no_model_notice_user'),
+			title: store.getTranslation(modelStore.loadFailed ? 'settings.models.load_error' : titleKey),
 			body: null,
 			link: null,
-			to: canEditProviders.value ? '/settings/providers/new' : null,
-			actionLabel: canEditProviders.value ? store.getTranslation('chat.empty_state.add_provider_cta') : null,
+			to: offerSetup ? '/settings/providers/new' : null,
+			actionLabel: offerSetup ? store.getTranslation('chat.empty_state.add_provider_cta') : null,
 			dismissible: false,
 			provider_id: null,
 		});

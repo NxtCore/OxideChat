@@ -3,8 +3,6 @@ import type {ComposerModel, PresetLevel, PresetLevelResponse, PresetResponse, Pr
 
 export const PRESET_KEY_PREFIX = 'presets/';
 
-export const MAX_PRESET_STARTERS = 4;
-
 export const PRESET_LEVEL_SEPARATOR = ':';
 
 export const MIN_PRESET_LEVELS = 2;

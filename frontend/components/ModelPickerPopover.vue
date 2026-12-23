@@ -27,19 +27,17 @@
 					<template v-else>
 						<slot name="before-models" :active-row="activeRow" :set-active-row="setActiveRow" />
 						<template v-if="empty">
-							<slot name="empty">
-								<div v-if="showDefaultZeroModelGuidance" class="flex flex-col items-center gap-2 p-6 text-center" data-testid="model-picker-empty-guidance">
-									<p class="text-sm text-muted-foreground">
-										{{ store.getTranslation(canEditProviders ? 'chat.model_selector.no_models_admin_hint' : 'chat.model_selector.no_models_user_hint') }}
-									</p>
-									<ShadButton v-if="canEditProviders" as-child size="sm" variant="outline" @click="open = false">
-										<NuxtLink to="/settings/providers/new">
-											{{ store.getTranslation('chat.empty_state.add_provider_cta') }}
-										</NuxtLink>
-									</ShadButton>
-								</div>
-								<div v-else class="p-4 text-center text-sm text-muted-foreground">{{ empty }}</div>
-							</slot>
+							<div v-if="showDefaultZeroModelGuidance" class="flex flex-col items-center gap-2 p-6 text-center" data-testid="model-picker-empty-guidance">
+								<p class="text-sm text-muted-foreground">
+									{{ store.getTranslation(canEditProviders ? 'chat.model_selector.no_models_admin_hint' : 'chat.model_selector.no_models_user_hint') }}
+								</p>
+								<ShadButton v-if="canEditProviders" as-child size="sm" variant="outline" @click="open = false">
+									<NuxtLink to="/settings/providers/new">
+										{{ store.getTranslation('chat.empty_state.add_provider_cta') }}
+									</NuxtLink>
+								</ShadButton>
+							</div>
+							<div v-else class="p-4 text-center text-sm text-muted-foreground">{{ empty }}</div>
 						</template>
 						<div
 							v-for="model in picker.models"
@@ -138,7 +136,7 @@ const budgetStore = useBudgetStore();
 const modelStore = useModelStore();
 const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
 const showDefaultZeroModelGuidance = computed(
-	() => !modelStore.modelsLoading && props.picker.selectedFilter === 'all' && !props.picker.searchQuery.trim() && props.picker.models.length === 0,
+	() => props.picker.selectedFilter === 'all' && !props.picker.searchQuery.trim() && props.picker.models.length === 0 && modelStore.noModels,
 );
 const activeRow = ref<string | null>(null);
 const setActiveRow = (row: string) => (activeRow.value = row);
