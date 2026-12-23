@@ -1,6 +1,6 @@
 <template>
-	<div class="p-0">
-		<div class="mx-auto max-w-4xl">
+	<div :class="design === 'current' ? 'p-0' : 'px-4'">
+		<div class="mx-auto" :class="design === 'current' ? 'max-w-4xl' : 'max-w-3xl'">
 			<div
 				data-testid="chat-composer"
 				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]"
@@ -152,6 +152,7 @@ import {isPersistedMessageId} from '~/utils/chatStream';
 const emit = defineEmits<{send: (content: string, parts?: any[]) => void}>();
 
 const chatStore = useChatStore();
+const {design} = useChatDesign();
 const modelStore = useModelStore();
 const preferencesStore = usePreferencesStore();
 const store = useMainStore();

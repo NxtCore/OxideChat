@@ -10,7 +10,7 @@
 				</div>
 			</div>
 		</div>
-		<div v-else class="mx-auto max-w-4xl space-y-4">
+		<div v-else class="mx-auto" :class="design === 'current' ? 'max-w-4xl space-y-4' : 'max-w-3xl space-y-8 pb-6 pt-2'">
 			<TransitionGroup name="message">
 				<MessageItem v-for="message in messages" :key="message.client_id ?? message.id" :message="message" />
 			</TransitionGroup>
@@ -44,6 +44,7 @@ const props = defineProps<{
 }>();
 
 const chatStore = useChatStore();
+const {design} = useChatDesign();
 const {announcePolite} = useLiveAnnouncer();
 const containerRef = ref<HTMLElement>();
 const showScrollButton = ref(false);
