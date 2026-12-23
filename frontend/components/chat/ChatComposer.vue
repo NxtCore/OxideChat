@@ -1,6 +1,6 @@
 <template>
-	<div class="p-0">
-		<div class="mx-auto max-w-4xl">
+	<div class="px-4">
+		<div class="mx-auto max-w-3xl">
 			<div
 				data-testid="chat-composer"
 				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]"

@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::i18n::Language;
 use crate::types::ProviderRoutingSettings;
 use crate::types::models::Model;
-use super::{ChatSampling, EasterEgg, CostDetails, Message, ReasoningDetails, RequestSettings, ShareVisibility, ThemeCssVars, ToolExecutionResponse, UsageDetails, UserPreferences};
+use super::{ChatSampling, ChatStyle, EasterEgg, CostDetails, Message, ReasoningDetails, RequestSettings, ShareVisibility, ThemeCssVars, ToolExecutionResponse, UsageDetails, UserPreferences};
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Workspace"))]
@@ -265,6 +265,7 @@ pub struct PreferencesResponse {
 	pub default_tools: Vec<String>,
 	pub favorite_model_keys: Vec<String>,
 	pub streaming_animation: String,
+	pub chat_style: ChatStyle,
 	pub use_remend: bool,
 	pub theme_css_vars: ThemeCssVars,
 	pub custom_theme_urls: Vec<String>,
@@ -289,6 +290,7 @@ impl From<UserPreferences> for PreferencesResponse {
 			default_tools: serde_json::from_value(p.default_tools).unwrap_or_default(),
 			favorite_model_keys: serde_json::from_value(p.favorite_model_keys).unwrap_or_default(),
 			streaming_animation: p.streaming_animation,
+			chat_style: ChatStyle::parse(&p.chat_style).unwrap_or_default(),
 			use_remend: p.use_remend,
 			theme_css_vars: serde_json::from_value(p.theme_css_vars).unwrap_or_default(),
 			custom_theme_urls: serde_json::from_value(p.custom_theme_urls).unwrap_or_default(),
@@ -307,6 +309,7 @@ impl Default for PreferencesResponse {
 			default_tools: Vec::new(),
 			favorite_model_keys: Vec::new(),
 			streaming_animation: "fade".to_string(),
+			chat_style: ChatStyle::default(),
 			use_remend: true,
 			theme_css_vars: ThemeCssVars::default(),
 			custom_theme_urls: Vec::new(),

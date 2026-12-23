@@ -26,6 +26,16 @@ async function send(page: Page, text: string) {
 
 const cards = (page: Page) => page.getByTestId('subagent-card');
 
+async function openAgent(page: Page, task: string) {
+	const card = cards(page).filter({hasText: task});
+	await card.getByRole('button').first().click();
+	await card.getByTestId('activity-open-chat').click();
+}
+
+async function pickStyle(api: Api, style: 'log' | 'thread' | 'inspector') {
+	await api.patch('/api/v1/users/@me/preferences', {chat_style: style});
+}
+
 test.describe.configure({mode: 'serial'});
 
 // Always runs on the local stand-in, whose chat model starts a fast and a slow subagent whenever the agent tools are offered.
@@ -79,24 +89,50 @@ test.describe('subagents', () => {
 		await expect(page.getByTestId('sidebar-subagent')).toHaveCount(2);
 
 		await expect(page.getByTestId('composer-stop')).toHaveCount(0);
-		await cards(page).filter({hasText: 'Slow task'}).click();
+		await openAgent(page, 'Slow task');
 		await page.getByTestId('composer-stop').click();
 		await page.getByTestId('subagent-back').click();
 		await expect(page).toHaveURL(new RegExp(chatId));
-		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'cancelled', {timeout: 30_000});
 		await expect(page.getByTestId('composer-send')).toBeVisible({timeout: 30_000});
 
 		await page.reload();
+		await expect(page.getByText('Mock summary: Mock reply: Fast task')).toBeVisible();
+		await expect(cards(page)).toHaveCount(0);
+		await page.getByTestId('reasoning-toggle').first().click();
 		await expect(cards(page)).toHaveCount(2);
 		await expect(cards(page).filter({hasText: 'Fast task'})).toHaveAttribute('data-status', 'done');
-		await expect(page.getByTestId('subagent-result').first()).toBeVisible();
-		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'cancelled');
-		await expect(page.getByText('Mock summary: Mock reply: Fast task')).toBeVisible();
+		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'stopped');
+	});
+
+	test('the timeline shows every step at once, the side panel only when asked', async ({page, api, t}) => {
+		try {
+			await pickStyle(api, 'thread');
+			await page.goto(`/chats/${chatId}`);
+			await expect(cards(page)).toHaveCount(2);
+
+			await pickStyle(api, 'inspector');
+			await page.reload();
+			const toggle = page.getByTestId('reasoning-toggle').first();
+			const panel = page.locator('#chat-inspector');
+			await expect(toggle).toBeVisible();
+			await expect(panel).toBeHidden();
+			await toggle.click();
+			await expect(panel.getByTestId('subagent-card')).toHaveCount(2);
+			await panel.getByRole('button', {name: t('chat.activity.close')}).click();
+			await expect(panel).toBeHidden();
+			await expect(toggle).toBeFocused();
+			await toggle.click();
+			await page.keyboard.press('Escape');
+			await expect(panel).toBeHidden();
+		} finally {
+			await pickStyle(api, 'log');
+		}
 	});
 
 	test('a finished subagent opens as its own chat and takes new messages', async ({page, api}) => {
 		await page.goto(`/chats/${chatId}`);
-		await cards(page).filter({hasText: 'Fast task'}).click();
+		await page.getByTestId('reasoning-toggle').first().click();
+		await openAgent(page, 'Fast task');
 		await expect(page).not.toHaveURL(new RegExp(chatId));
 		const agentId = page.url().match(/chats\/([0-9a-f-]{36})/)![1]!;
 		await expect(page.getByTestId('subagent-back')).toBeVisible();

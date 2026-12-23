@@ -1,6 +1,8 @@
 <template>
-	<div class="group flex gap-4" :class="isUser ? 'flex-row-reverse' : ''" data-testid="message" :data-role="message.role">
-		<div v-if="!blind" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full overflow-hidden bg-muted">
+	<div class="group relative flex gap-4" :class="isUser && !leftAligned ? 'flex-row-reverse' : ''" data-testid="message" :data-role="message.role">
+		<span v-if="chatStyle === 'thread' && chatStore.messages.at(-1)?.id !== message.id" class="absolute left-4 top-8 -bottom-8 w-px bg-border/50" aria-hidden="true" />
+		<span v-if="chatStyle === 'thread' && displayParts.some(part => part.type === 'activity')" class="absolute bottom-0 left-4 top-8 w-px bg-border/50" aria-hidden="true" />
+		<div v-if="chatStyle === 'thread'" class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full overflow-hidden bg-muted">
 			<User v-if="isUser" class="h-4 w-4 text-muted-foreground" />
 			<template v-else>
 				<div v-if="providerIcon?.type === 'svg'" class="h-full w-full p-1.5 [&>svg]:h-full [&>svg]:w-full" v-html="providerIcon.icon" />
@@ -9,25 +11,12 @@
 			</template>
 		</div>
 
-		<div class="flex min-w-0 flex-1 flex-col gap-2" :class="isUser ? 'items-end' : 'items-start'">
-			<ReasoningBlock
-				v-if="!isUser && !hasInterleavedParts && message.reasoning_content"
-				v-model:open="showReasoning"
-				:html="isStreaming ? undefined : renderedReasoning"
-				:blocks="isStreaming ? renderedReasoningBlocks : undefined"
-				@code-click="handleCodeBlockClick"
-			/>
+		<div class="flex min-w-0 flex-1 flex-col gap-2" :class="[isUser && !leftAligned ? 'items-end' : 'items-start', chatStyle === 'thread' ? 'pt-1' : '']">
+			<ChatActivity v-if="soleActivity" :chat-style="chatStyle" :steps="soleActivity" :streaming="isStreaming" :last="!message.content" only :message="message" :run="0" @code-click="handleCodeBlockClick" />
 
-			<div v-if="!isUser && hasInterleavedParts" class="flex flex-col gap-2 mt-2 w-full max-w-3xl">
-				<template v-for="(part, idx) in orderedParts" :key="idx">
-					<ReasoningBlock
-						v-if="part.type === 'reasoning'"
-						:open="isReasoningOpen(idx)"
-						:html="part.blocks ? undefined : part.html"
-						:blocks="part.blocks"
-						@update:open="toggleReasoning(idx)"
-						@code-click="handleCodeBlockClick"
-					/>
+			<div v-if="!isUser && hasInterleavedParts" class="flex flex-col w-full max-w-3xl gap-3">
+				<template v-for="(part, idx) in displayParts" :key="idx">
+					<ChatActivity v-if="part.type === 'activity'" :chat-style="chatStyle" :steps="part.steps" :streaming="isStreaming" :last="idx === displayParts.length - 1" :only="displayParts.filter(other => other.type === 'activity').length === 1" :message="message" :run="idx" @code-click="handleCodeBlockClick" />
 					<template v-else-if="part.type === 'text' && part.segments">
 						<template v-for="seg in part.segments" :key="seg.key">
 							<div
@@ -68,34 +57,6 @@
 						v-html="part.html"
 						@click="handleCodeBlockClick"
 					/>
-					<SubagentCard
-						v-else-if="part.type === 'subagent' && part.tool"
-						:args="part.tool.input_args"
-						:output="part.tool.output"
-						:error="part.tool.error || undefined"
-						:saved-result="part.savedResult"
-					/>
-					<NuxtLink
-						v-else-if="part.type === 'agent_result'"
-						:to="`/chats/${part.agentId}`"
-						data-testid="subagent-result"
-						class="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm transition-colors hover:bg-muted/40"
-					>
-						<CornerDownLeft class="h-4 w-4 shrink-0 text-muted-foreground" />
-						<ModelIcon :icon="part.model?.icon" :provider="part.model?.provider?.name" :model-id="part.model?.model_id" size="h-4 w-4" />
-						<span class="truncate font-medium">{{ part.agent }}</span>
-						<span class="text-xs" :class="subagentStatusClass(part.status)">{{ store.getTranslation(`subagents.status.${part.status}`) }}</span>
-						<ArrowUpRight class="ml-auto h-3.5 w-3.5 text-muted-foreground" />
-					</NuxtLink>
-					<ToolExecutionDisplay
-						v-else-if="part.type === 'tool_call' && part.tool"
-						:id="part.tool.tool_call_id"
-						:name="part.tool.tool_name"
-						:args="part.tool.input_args"
-						:output="part.tool.output"
-						:error="part.tool.error || undefined"
-						:is-executing="!part.tool.output && !part.tool.error"
-					/>
 					<button
 						v-else-if="part.type === 'image'"
 						type="button"
@@ -110,19 +71,7 @@
 						/>
 					</button>
 				</template>
-			</div>
-
-			<div v-else-if="!isUser && message.tool_calls && message.tool_calls.length > 0" class="flex flex-col gap-2 mt-2 w-full max-w-3xl">
-				<ToolExecutionDisplay
-					v-for="tool in message.tool_calls"
-					:key="tool.tool_call_id"
-					:id="tool.tool_call_id"
-					:name="tool.tool_name"
-					:args="tool.input_args"
-					:output="tool.output"
-					:error="tool.error || undefined"
-					:is-executing="!tool.output && !tool.error"
-				/>
+				<ActivitySources v-if="!isStreaming" :tools="message.tool_calls" />
 			</div>
 
 			<div v-if="isUser && attachedImages.length > 0" class="flex gap-2 flex-wrap max-w-3xl mb-2">
@@ -151,7 +100,7 @@
 			</div>
 
 			<!-- User message content with edit button -->
-			<div v-if="isUser && (message.content || !isStreaming)" class="flex flex-col gap-2" :class="isUser ? 'items-end' : 'items-start'">
+			<div v-if="isUser && (message.content || !isStreaming)" class="relative flex min-w-0 flex-col gap-2" :class="leftAligned ? 'items-start self-stretch' : 'items-end'">
 				<div v-if="!isEditing && isTask" class="w-full max-w-3xl rounded-xl border border-border bg-card" data-testid="subagent-task">
 					<div class="border-b border-border px-4 py-2 text-xs text-muted-foreground">
 						{{ store.getTranslation('subagents.task') }}<template v-if="chatStore.activeChat?.subagent?.agent"> · {{ chatStore.activeChat.subagent.agent }}</template>
@@ -160,7 +109,8 @@
 				</div>
 				<div
 					v-else-if="!isEditing"
-					class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl w-fit-content rounded-xl bg-muted/50 px-4 py-2 text-foreground"
+					class="prose prose-sm md:prose-base chat-prose dark:prose-invert text-foreground"
+					:class="userBubbleClass"
 					v-html="renderedContent"
 					@click="handleCodeBlockClick"
 				/>
@@ -179,7 +129,8 @@
 				</div>
 				<div
 					v-if="!isEditing && !isStreaming && !chatStore.activeChat?.subagent"
-					class="flex items-center gap-0.5 rounded-lg border border-border/50 bg-popover/80 backdrop-blur-sm p-0.5 shadow-lg opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 self-end"
+					class="absolute right-0 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+					:class="leftAligned ? 'top-0 bg-background' : 'top-full z-10'"
 				>
 					<template v-if="message.sibling_count > 1">
 						<ShadButton
@@ -334,13 +285,6 @@
 				@click="handleCodeBlockClick"
 			/>
 
-			<div v-else-if="!isUser && !hasInterleavedParts && isStreaming && !message.content" role="status" aria-live="polite" class="flex items-center gap-1 py-2">
-				<span class="sr-only">Generating response</span>
-				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" aria-hidden="true" />
-				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.15s" aria-hidden="true" />
-				<span class="h-2 w-2 animate-bounce rounded-full bg-muted-foreground/50" style="animation-delay: 0.3s" aria-hidden="true" />
-			</div>
-
 			<div
 				v-if="!isUser && message.stream_error && !message.guard_blocked"
 				role="alert"
@@ -386,7 +330,8 @@
 			</div>
 
 			<div v-if="!isUser && !isStreaming && !blind && !message.guard_blocked" class="flex items-center gap-3 mt-1">
-				<span v-if="modelDisplayName && !message.routed_model" class="text-xs text-muted-foreground">
+				<span v-if="modelDisplayName && !message.routed_model" class="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+					<ModelIcon v-if="chatStyle !== 'thread'" :icon="model?.icon" :provider="model?.provider.name" :model-id="model ? providerModelId(model) : undefined" size="h-3.5 w-3.5" />
 					{{ modelDisplayName }}
 				</span>
 				<span v-if="message.routed_model" class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary" data-testid="message-guard-routed">
@@ -399,7 +344,7 @@
 					:can-regenerate="canRetry"
 					:current-index="message.fork_index"
 					:sibling-count="message.sibling_count"
-					:class="message.stream_error ? 'opacity-100' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'"
+					:class="message.stream_error || isLastAssistantMessage ? 'opacity-100' : 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'"
 					@navigate="handleForkNavigation"
 				/>
 			</div>
@@ -439,17 +384,16 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, CornerDownLeft, ArrowUpRight, AlertCircle, RotateCcw, X} from 'lucide-vue-next';
+import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, AlertCircle, RotateCcw, X} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
-import {subagentStatusClass} from '~/utils/subagents';
 import {isPersistedMessageId} from '~/utils/chatStream';
 import MessageActions from './MessageActions.vue';
 import RetryModelPicker from './RetryModelPicker.vue';
 import CodePreview from './CodePreview.vue';
 import ImagePreview from '~/components/ImagePreview.vue';
-import ToolExecutionDisplay from './ToolExecutionDisplay.vue';
-import SubagentCard from './SubagentCard.vue';
-import ReasoningBlock from './ReasoningBlock.vue';
+import ChatActivity from './activity/ChatActivity.vue';
+import ActivitySources from './activity/ActivitySources.vue';
+import {groupTurn, type RawStep} from '~/utils/chatActivity';
 import InteractiveUiRenderer from './interactive/InteractiveUiRenderer.vue';
 import {canRenderInteractiveUi, hasInteractiveUi, splitInteractiveSegments, type UiNode} from '~/utils/interactiveUi';
 import type {ChatMessage, ChatMessageContentPart, ModelList} from '~/types/chat';
@@ -477,6 +421,9 @@ const props = defineProps<{
 	blind?: boolean;
 }>();
 
+const preferredStyle = useChatStyle();
+/** Arena answers stand side by side, where only the compact style has room. */
+const chatStyle = computed(() => (props.blind ? 'log' : preferredStyle.value));
 const chatStore = useChatStore();
 const modelStore = useModelStore();
 const presetStore = usePresetStore();
@@ -548,7 +495,6 @@ function getPartBlockCache(index: number): StreamingBlockCache {
 	return cache;
 }
 
-const showReasoning = ref(false);
 const {previewData, handleCodeBlockClick: handleCodeButtons, closePreview} = useCodeBlockActions();
 const showImagePreview = ref(false);
 const imagePreviewUrl = ref<string | null>(null);
@@ -561,6 +507,8 @@ const editTextarea = ref<HTMLTextAreaElement | null>(null);
 const userCopied = ref(false);
 
 const isUser = computed(() => props.message.role === 'user');
+const leftAligned = computed(() => chatStyle.value === 'thread');
+const userBubbleClass = computed(() => ({log: 'max-w-[85%] rounded-2xl rounded-br-md bg-muted px-4 py-2.5', thread: 'max-w-none font-medium', inspector: 'max-w-[85%] rounded-3xl bg-muted px-5 py-2.5'})[chatStyle.value]);
 /** The first message of a subagent chat is the task its main chat gave it. */
 const isTask = computed(() => isUser.value && !!chatStore.activeChat?.subagent && chatStore.messages[0]?.id === props.message.id);
 
@@ -642,19 +590,6 @@ const providerIcon = computed(() => {
 	}
 	return iconStore.getProviderIcon(model.value.provider.name, providerModelId(model.value));
 });
-
-watch(
-	[() => props.message.reasoning_content, () => props.message.content],
-	([, newContent]) => {
-		if (props.message.reasoning_content && isStreaming.value && !props.message.content) {
-			showReasoning.value = true;
-		}
-		if (newContent && showReasoning.value) {
-			showReasoning.value = false;
-		}
-	},
-	{immediate: true}
-);
 
 type RenderedInteractiveSegment =
 	| {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]}
@@ -762,16 +697,15 @@ const orderedParts = computed(() => {
 	const results = new Map(parts.flatMap(part => (part.type === 'agent_result' ? [[part.agent_id, {status: part.status, result: part.result}] as const] : [])));
 	return parts.filter(part => part.type !== 'tool_result' && part.type !== 'file').map((part, index) => {
 		if (part.type === 'agent_result') {
-			const modelId = chatStore.subagentModelId(part.agent_id);
-			return {type: 'agent_result' as const, agentId: part.agent_id, agent: part.agent, status: part.status, model: modelId ? modelStore.models.find(model => model.id === modelId) : undefined};
+			return {type: 'agent_result' as const, agentId: part.agent_id, agent: part.agent, status: part.status, result: part.result};
 		}
 		if (part.type === 'tool_call') {
 			const tool = props.message.tool_calls?.find(tc => tc.tool_call_id === part.id);
 			if (SUBAGENT_CALLS.includes(part.name)) {
 				const agentId = subagentId(tool?.output) ?? subagentId(tool?.input_args);
-				return {type: 'subagent' as const, tool, savedResult: (agentId && results.get(agentId)) || null};
+				return {type: 'subagent' as const, tool, agentId, savedResult: (agentId && results.get(agentId)) || null};
 			}
-			return {type: 'tool_call' as const, tool};
+			return {type: 'tool_call' as const, tool, name: part.name};
 		}
 		if (part.type === 'image') {
 			return {
@@ -782,18 +716,54 @@ const orderedParts = computed(() => {
 		}
 		if (part.type === 'reasoning') {
 			if (streaming) {
-				return {type: 'reasoning' as const, html: '', blocks: renderPartStreamingBlocks(index, part.text, false)};
+				return {type: 'reasoning' as const, text: part.text, html: '', blocks: renderPartStreamingBlocks(index, part.text, false)};
 			}
-			return {type: 'reasoning' as const, html: renderPartComplete(index, part.text), blocks: undefined};
+			return {type: 'reasoning' as const, text: part.text, html: renderPartComplete(index, part.text), blocks: undefined};
 		}
 		if (interactiveEnabled.value && hasInteractiveUi(part.text)) {
-			return {type: 'text' as const, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, streaming, `part-${index}`)};
+			return {type: 'text' as const, text: part.text, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, streaming, `part-${index}`)};
 		}
 		if (streaming) {
-			return {type: 'text' as const, html: '', blocks: renderPartStreamingBlocks(index, part.text, true), segments: undefined};
+			return {type: 'text' as const, text: part.text, html: '', blocks: renderPartStreamingBlocks(index, part.text, true), segments: undefined};
 		}
-		return {type: 'text' as const, html: renderPartComplete(index, part.text), blocks: undefined, segments: undefined};
+		return {type: 'text' as const, text: part.text, html: renderPartComplete(index, part.text), blocks: undefined, segments: undefined};
 	});
+});
+
+type OrderedPart = (typeof orderedParts.value)[number];
+
+function rawStep(part: OrderedPart, key: string): RawStep | [] {
+	if (part.type === 'reasoning') return {kind: 'thought', key, text: part.text, html: part.html, blocks: part.blocks};
+	if (part.type === 'text') return {kind: 'note', key, text: part.text, html: part.html, blocks: part.blocks};
+	if (part.type === 'tool_call' && part.tool) return {kind: 'tool', key: part.tool.tool_call_id, tool: {...part.tool, tool_name: part.name}};
+	if (part.type === 'subagent' && part.tool) return {kind: 'agent', key: part.tool.tool_call_id, tool: part.tool, savedResult: part.savedResult};
+	if (part.type === 'agent_result') return {kind: 'agent_result', key, agentId: part.agentId, agent: part.agent, status: part.status, result: part.result};
+	return [];
+}
+
+/** The parts as they are shown, with every run of work folded into one activity. */
+const displayParts = computed<(OrderedPart | {type: 'activity'; steps: RawStep[]})[]>(() => {
+	const started = new Set(orderedParts.value.map(part => (part.type === 'subagent' ? part.agentId : null)));
+	const indexed = orderedParts.value.map((part, index) => ({part, key: `part-${index}`})).filter(({part}) => part.type !== 'text' || part.text.trim());
+	return groupTurn(indexed, ({part}) => {
+		if (part.type === 'text') return part.segments ? 'content' : 'text';
+		if (part.type === 'agent_result') return 'result';
+		return part.type === 'image' ? 'content' : 'step';
+	}, !isStreaming.value).flatMap<OrderedPart | {type: 'activity'; steps: RawStep[]}>(block => {
+		if ('part' in block) return block.part.part;
+		const steps = block.steps.flatMap(({part, key}) => (part.type === 'agent_result' && started.has(part.agentId) ? [] : rawStep(part, key)));
+		return steps.length ? {type: 'activity' as const, steps} : [];
+	});
+});
+
+/** The activity of an answer saved without parts: its reasoning and tool calls, or nothing yet while the first words are on their way. */
+const soleActivity = computed<RawStep[] | null>(() => {
+	if (isUser.value || hasInterleavedParts.value) return null;
+	const steps: RawStep[] = (props.message.tool_calls ?? []).map(tool => ({kind: 'tool', key: tool.tool_call_id, tool}));
+	if (props.message.reasoning_content) {
+		steps.unshift({kind: 'thought', key: 'part-0', text: isStreaming.value ? framedReasoning.value : props.message.reasoning_content, html: isStreaming.value ? undefined : renderedReasoning.value, blocks: isStreaming.value ? renderedReasoningBlocks.value : undefined});
+	}
+	return steps.length || (isStreaming.value && !props.message.content) ? steps : null;
 });
 
 const allMessageUiNodes = computed<UiNode[]>(() => {
@@ -819,17 +789,6 @@ const interactiveUi = useInteractiveUiMessage(
 	() => interactiveEnabled.value
 );
 
-const reasoningToggles = ref<Record<number, boolean>>({});
-
-function isReasoningOpen(idx: number): boolean {
-	if (idx in reasoningToggles.value) return reasoningToggles.value[idx];
-	return isStreaming.value && idx === orderedParts.value.length - 1;
-}
-
-function toggleReasoning(idx: number) {
-	reasoningToggles.value[idx] = !isReasoningOpen(idx);
-}
-
 const renderedReasoning = computed(() => {
 	if (!props.message.reasoning_content || isStreaming.value) return '';
 	return renderComplete(props.message.reasoning_content);
@@ -844,7 +803,8 @@ const renderedReasoningBlocks = computed<RenderedMarkdownBlock[]>(() => {
 function handleCodeBlockClick(event: MouseEvent) {
 	handleCodeButtons(event);
 
-	const imgTag = (event.target as HTMLElement).closest('img') as HTMLImageElement | null;
+	const target = event.target as HTMLElement;
+	const imgTag = target.closest('img') ?? target.querySelector<HTMLImageElement>(':scope[data-preview-image] > img');
 	if (imgTag && imgTag.src) {
 		const alt = imgTag.alt || 'image';
 		const filename = `${alt.replace(/\s+/g, '-').replace(/[^a-zA-Z0-9-_]/g, '')}.png`;

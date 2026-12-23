@@ -1,5 +1,5 @@
 <template>
-	<div class="message-actions flex items-center gap-0.5 rounded-lg border border-border/50 bg-popover/80 backdrop-blur-sm p-0.5 shadow-lg">
+	<div class="message-actions flex items-center gap-0.5">
 		<!-- Fork Navigator -->
 		<template v-if="siblingCount > 1">
 			<ShadButton

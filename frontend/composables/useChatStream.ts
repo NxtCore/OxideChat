@@ -142,7 +142,7 @@ export function useChatStream() {
 			case 'tool_result': {
 				const toolCall = msg?.tool_calls?.find(tc => tc.tool_call_id === data.id);
 				if (toolCall) {
-					toolCall.output = data.output ? JSON.stringify(data.output) : null;
+					toolCall.output = JSON.stringify(data.output ?? null);
 					toolCall.error = data.error || null;
 				}
 				const imageId = data.output?.image_id;

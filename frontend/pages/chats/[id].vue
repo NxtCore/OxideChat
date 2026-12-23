@@ -1,40 +1,47 @@
 <template>
-	<div class="flex h-full flex-col">
-		<h1 class="sr-only">{{ chatTitle }}</h1>
-		<ShadBreadcrumb v-if="chatStore.parentChat" class="mx-auto w-full max-w-4xl px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
-			<ShadBreadcrumbList>
-				<span>{{ store.getTranslation('subagents.started_from') }}</span>
-				<ShadBreadcrumbLink :to="`/chats/${chatStore.parentChat.id}`" class="flex items-center gap-1 underline underline-offset-2" data-testid="subagent-back">
-					<ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
-					{{ chatStore.parentChat.title || store.getTranslation('chat.list.new_chat') }}
-				</ShadBreadcrumbLink>
-				<ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
-				<ShadBreadcrumbLink class="truncate">{{ chatStore.activeChat?.title || chatStore.activeChat?.subagent?.agent }}</ShadBreadcrumbLink>
-			</ShadBreadcrumbList>
-		</ShadBreadcrumb>
-		<div
-			v-if="chatStore.activeChat?.is_temporary"
-			class="mx-auto mt-3 flex w-full max-w-4xl items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs text-foreground"
-			data-testid="temporary-chat-banner"
-		>
-			<div class="flex items-center gap-2 min-w-0">
-				<EyeOff class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-				<span>{{ store.getTranslation('chat.temporary.banner', {time: temporaryTimeLeft}) }}</span>
+	<div class="flex h-full">
+		<div class="relative flex min-w-0 flex-1 flex-col">
+			<h1 class="sr-only">{{ chatTitle }}</h1>
+			<ShadBreadcrumb v-if="chatStore.parentChat" class="mx-auto w-full max-w-[50rem] px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
+				<ShadBreadcrumbList>
+					<span>{{ store.getTranslation('subagents.started_from') }}</span>
+					<ShadBreadcrumbLink :to="`/chats/${chatStore.parentChat.id}`" class="flex items-center gap-1 underline underline-offset-2" data-testid="subagent-back">
+						<ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
+						{{ chatStore.parentChat.title || store.getTranslation('chat.list.new_chat') }}
+					</ShadBreadcrumbLink>
+					<ChevronRight class="h-3.5 w-3.5" aria-hidden="true" />
+					<ShadBreadcrumbLink class="truncate">{{ chatStore.activeChat?.title || chatStore.activeChat?.subagent?.agent }}</ShadBreadcrumbLink>
+				</ShadBreadcrumbList>
+			</ShadBreadcrumb>
+			<div
+				v-if="chatStore.activeChat?.is_temporary"
+				class="mx-auto mt-3 flex w-full max-w-[50rem] items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs text-foreground"
+				data-testid="temporary-chat-banner"
+			>
+				<div class="flex items-center gap-2 min-w-0">
+					<EyeOff class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+					<span>{{ store.getTranslation('chat.temporary.banner', {time: temporaryTimeLeft}) }}</span>
+				</div>
+				<div class="flex shrink-0 items-center gap-2">
+					<ShadButton size="sm" variant="secondary" class="h-7 text-xs" data-testid="save-temporary-chat" :disabled="savingTemporary" @click="handleSaveTemporary">
+						<BookmarkCheck class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+						{{ store.getTranslation('chat.temporary.save') }}
+					</ShadButton>
+					<ShadButton size="sm" variant="ghost" class="h-7 text-xs text-destructive hover:bg-destructive/10" data-testid="delete-temporary-chat" @click="showDeleteDialog = true">
+						<Trash2 class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+						{{ store.getTranslation('chat.context_menu.delete') }}
+					</ShadButton>
+				</div>
 			</div>
-			<div class="flex shrink-0 items-center gap-2">
-				<ShadButton size="sm" variant="secondary" class="h-7 text-xs" data-testid="save-temporary-chat" :disabled="savingTemporary" @click="handleSaveTemporary">
-					<BookmarkCheck class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-					{{ store.getTranslation('chat.temporary.save') }}
-				</ShadButton>
-				<ShadButton size="sm" variant="ghost" class="h-7 text-xs text-destructive hover:bg-destructive/10" data-testid="delete-temporary-chat" @click="showDeleteDialog = true">
-					<Trash2 class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-					{{ store.getTranslation('chat.context_menu.delete') }}
-				</ShadButton>
-			</div>
+			<ChatDeleteDialog v-if="chatStore.activeChat" v-model:open="showDeleteDialog" :chat="chatStore.activeChat" />
+			<MessageList :messages="chatStore.messages" :loading="chatStore.messagesLoading" />
+			<ChatComposer @send="handleSendMessage" />
 		</div>
-		<ChatDeleteDialog v-if="chatStore.activeChat" v-model:open="showDeleteDialog" :chat="chatStore.activeChat" />
-		<MessageList :messages="chatStore.messages" :loading="chatStore.messagesLoading" />
-		<ChatComposer @send="handleSendMessage" />
+		<aside
+			id="chat-inspector"
+			class="flex w-full shrink-0 flex-col bg-background max-lg:fixed max-lg:inset-0 max-lg:z-40 empty:hidden lg:w-[400px] lg:border-l lg:border-border/40"
+			:aria-label="store.getTranslation('chat.activity.title')"
+		/>
 	</div>
 </template>
 

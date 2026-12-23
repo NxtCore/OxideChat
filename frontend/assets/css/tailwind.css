@@ -574,3 +574,56 @@ body {
 .chat-prose > :last-child {
 	margin-bottom: 0;
 }
+
+/* Chat activity, see components/chat/activity */
+.activity-shimmer {
+	background: linear-gradient(100deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%) 100% 0 / 250% 100%;
+	background-clip: text;
+	color: transparent;
+	animation: activity-shimmer 2.2s linear infinite;
+}
+
+.activity-dash {
+	animation: activity-dash 900ms linear infinite;
+}
+
+.activity-reveal {
+	animation: activity-reveal 180ms ease-out both;
+}
+
+.activity-thought {
+	color: var(--muted-foreground);
+	--tw-prose-body: var(--muted-foreground);
+}
+
+@keyframes activity-shimmer {
+	to {
+		background-position: 0 0;
+	}
+}
+
+@keyframes activity-dash {
+	to {
+		stroke-dashoffset: -14;
+	}
+}
+
+@keyframes activity-reveal {
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.activity-shimmer {
+		background: none;
+		color: var(--foreground);
+	}
+
+	.activity-shimmer,
+	.activity-dash,
+	.activity-reveal {
+		animation: none;
+	}
+}
