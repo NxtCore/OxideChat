@@ -172,14 +172,60 @@ impl ChatMessageResponse {
 	///
 	/// Returns an error if any of the lookups fail.
 	pub async fn list_for(pool: &PgPool, chat_id: &Uuid, messages: Vec<Message>) -> Result<Vec<Self>, sqlx::Error> {
-		let message_ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
-		let model_ids: Vec<Uuid> = messages.iter().filter_map(|m| m.model_id).collect();
-		let model_keys = Model::model_keys_by_ids(pool, &model_ids).await?;
-		let sibling_counts = Message::sibling_counts_for_chat(pool, chat_id).await?;
-		let mut tool_executions = Message::tool_executions_for_messages(pool, &message_ids).await?;
-		let mut routed = Message::routed_models(pool, &message_ids).await?;
+		if messages.is_empty() {
+			return Ok(Vec::new());
+		}
+		let (sibling_counts, enriched) = tokio::try_join!(Message::sibling_counts_for_chat(pool, chat_id), Self::enrich_messages(pool, &messages))?;
+		Ok(Self::assemble_responses(messages, &sibling_counts, enriched))
+	}
 
-		Ok(messages
+	/// Maps messages into responses using sibling counts already loaded for the whole chat.
+	///
+	/// # Errors
+	/// Returns an error when a lookup fails.
+	pub(super) async fn list_for_with_siblings(
+		pool: &PgPool,
+		messages: Vec<Message>,
+		sibling_counts: &std::collections::HashMap<(Option<Uuid>, String), i64>,
+	) -> Result<Vec<Self>, sqlx::Error> {
+		if messages.is_empty() {
+			return Ok(Vec::new());
+		}
+		let enriched = Self::enrich_messages(pool, &messages).await?;
+		Ok(Self::assemble_responses(messages, sibling_counts, enriched))
+	}
+
+	async fn enrich_messages(pool: &PgPool, messages: &[Message]) -> Result<MessageLookups, sqlx::Error> {
+		let message_ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
+		let model_ids: Vec<Uuid> = messages
+			.iter()
+			.filter(|m| m.request_settings.0.model_key.is_none())
+			.filter_map(|m| m.model_id)
+			.collect();
+		let (model_keys, tool_executions, routed) = tokio::try_join!(
+			async {
+				if model_ids.is_empty() {
+					Ok(std::collections::HashMap::new())
+				} else {
+					Model::model_keys_by_ids(pool, &model_ids).await
+				}
+			},
+			Message::tool_executions_for_messages(pool, &message_ids),
+			Message::routed_models(pool, &message_ids),
+		)?;
+		Ok(MessageLookups {
+			model_keys,
+			tool_executions,
+			routed,
+		})
+	}
+
+	fn assemble_responses(
+		messages: Vec<Message>,
+		sibling_counts: &std::collections::HashMap<(Option<Uuid>, String), i64>,
+		mut lookups: MessageLookups,
+	) -> Vec<Self> {
+		messages
 			.into_iter()
 			.map(|m| {
 				let msg_id = m.id;
@@ -187,15 +233,21 @@ impl ChatMessageResponse {
 				let role = m.role.clone();
 				let mut response = Self::from(m);
 				if response.model_key.is_none() {
-					response.model_key = response.model_id.and_then(|model_id| model_keys.get(&model_id).cloned());
+					response.model_key = response.model_id.and_then(|model_id| lookups.model_keys.get(&model_id).cloned());
 				}
-				response.tool_calls = tool_executions.remove(&msg_id).filter(|tools| !tools.is_empty());
-				response.routed_model = routed.remove(&msg_id);
+				response.tool_calls = lookups.tool_executions.remove(&msg_id).filter(|tools| !tools.is_empty());
+				response.routed_model = lookups.routed.remove(&msg_id);
 				response.sibling_count = sibling_counts.get(&(parent_id, role)).copied().unwrap_or(1) as i32;
 				response
 			})
-			.collect())
+			.collect()
 	}
+}
+
+struct MessageLookups {
+	model_keys: std::collections::HashMap<Uuid, String>,
+	tool_executions: std::collections::HashMap<Uuid, Vec<ToolExecutionResponse>>,
+	routed: std::collections::HashMap<Uuid, RoutedModel>,
 }
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "UserPreferences"))]

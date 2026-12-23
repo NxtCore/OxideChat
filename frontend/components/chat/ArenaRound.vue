@@ -38,6 +38,7 @@ import {Check, Swords} from 'lucide-vue-next';
 import MessageItem from './MessageItem.vue';
 import {useChatStore} from '~/stores/chatStore';
 import {useMainStore} from '~/stores';
+import {isPersistedMessageId} from '~/utils/chatStream';
 import type {ArenaCandidate, ArenaRoundState} from '~/types/chat';
 
 const props = defineProps<{round: ArenaRoundState}>();
@@ -50,7 +51,7 @@ const winnerId = ref<string | null>(null);
 const columns = computed(() => (props.round.candidates.length % 2 ? 'md:grid-cols-3' : 'md:grid-cols-2'));
 
 function canPick(candidate: ArenaCandidate): boolean {
-	return !chatStore.isStreaming && !candidate.message.id.startsWith('streaming-');
+	return !chatStore.isStreaming && isPersistedMessageId(candidate.message.id);
 }
 
 function isWinner(candidate: ArenaCandidate): boolean {

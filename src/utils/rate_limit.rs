@@ -11,7 +11,7 @@ const EVICTION_INTERVAL: Duration = Duration::from_secs(60);
 /// Fixed window applied to every pre-authentication rate limit.
 pub const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
 
-static GLOBAL: LazyLock<RateLimiter> = LazyLock::new(RateLimiter::spawn);
+static GLOBAL: LazyLock<RateLimiter> = LazyLock::new(RateLimiter::spawn_global);
 static AUTH_IP_LIMIT: LazyLock<u64> = LazyLock::new(|| env_limit("AUTH_RATE_LIMIT_PER_MINUTE", 20));
 static GATEWAY_IP_LIMIT: LazyLock<u64> = LazyLock::new(|| env_limit("GATEWAY_PRE_AUTH_IP_LIMIT_PER_MINUTE", 120));
 static GATEWAY_KEY_LIMIT: LazyLock<u64> = LazyLock::new(|| env_limit("GATEWAY_PRE_AUTH_KEY_LIMIT_PER_MINUTE", 60));
@@ -90,6 +90,21 @@ impl RateLimiter {
 		let (requests, receiver) = mpsc::channel(MESSAGE_QUEUE);
 		tokio::spawn(Owner::default().run(receiver));
 		Self { requests }
+	}
+
+	#[cfg(test)]
+	fn spawn_global() -> Self {
+		let (requests, receiver) = mpsc::channel(MESSAGE_QUEUE);
+		std::thread::spawn(move || match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+			Ok(runtime) => runtime.block_on(Owner::default().run(receiver)),
+			Err(error) => tracing::error!(%error, "failed to start the rate limiter runtime"),
+		});
+		Self { requests }
+	}
+
+	#[cfg(not(test))]
+	fn spawn_global() -> Self {
+		Self::spawn()
 	}
 
 	/// Returns `true` when `key` is still below `limit` in its current fixed window.

@@ -71,6 +71,15 @@ pub struct GatewayModelsQuery {
 	pub model_type: Option<String>,
 }
 
+/// Request body for session-authenticated Developer Playground chat completions.
+#[derive(Debug, serde::Deserialize)]
+pub struct PlaygroundChatRequest {
+	/// Selected API key whose team access, limits, budgets, and logs govern the request.
+	pub key_id: Uuid,
+	/// OpenAI-compatible chat completion payload.
+	pub request: omniference::types::providers::openai::OpenAIChatRequest,
+}
+
 // Response Types
 
 /// Enabled provider model exposed through the OpenAI-compatible gateway.

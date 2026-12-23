@@ -371,6 +371,14 @@ async function streamCompletion(req, res, body, model) {
 		res.write('data: [DONE]\n\n');
 		return res.end();
 	}
+	if (body.messages?.at(-1)?.role === 'user' && lastUserText(body).includes('FAIL_SECOND_STEP')) {
+		send(chunk({content: 'Partial answer before the failure.'}));
+		send(chunk({tool_calls: [{index: 0, id: 'call_fail', type: 'function', function: {name: 'fail_next', arguments: '{}'}}]}));
+		send(chunk({}, 'tool_calls'));
+		send({id, object: 'chat.completion.chunk', created, model, choices: [], usage: usage()});
+		res.write('data: [DONE]\n\n');
+		return res.end();
+	}
 	if (wantsKnowledge(body)) {
 		const call = {index: 0, id: 'call_knowledge', type: 'function', function: {name: 'knowledge_search', arguments: JSON.stringify({query: lastUserText(body)})}};
 		send(chunk({tool_calls: [call]}));
@@ -489,6 +497,9 @@ const server = http.createServer(async (req, res) => {
 		const model = body.model ?? 'mock-chat';
 		if (typeof body.temperature === 'number' && (body.temperature < 0 || body.temperature > 2)) {
 			return sendJson(res, 400, {error: {message: `Invalid 'temperature': decimal above maximum value. Expected a value <= 2, but got ${body.temperature} instead.`, type: 'invalid_request_error', param: 'temperature'}});
+		}
+		if ((body.messages ?? []).some(message => message.tool_call_id === 'call_fail') && lastUserText(body).includes('FAIL_SECOND_STEP')) {
+			return sendJson(res, 400, {error: {message: 'mock: second step failed', type: 'invalid_request_error'}});
 		}
 		if (model === 'mock-error') {
 			return sendJson(res, 500, {error: {message: 'mock upstream failure', type: 'server_error'}});

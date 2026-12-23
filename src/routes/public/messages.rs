@@ -1,5 +1,5 @@
 use crate::types::{
-	AppError, ArenaRound, AuthUser, BranchFromMessageRequest, BranchResponse, Chat, ChatMessageResponse, ChatResponse, EditMessageRequest, JobState, Message, MessageListParams, ReasoningDetails,
+	AppError, ArenaRound, AuthUser, BranchFromMessageRequest, BranchResponse, Chat, ChatMessageResponse, EditMessageRequest, JobState, Message, MessageListParams, ReasoningDetails,
 	SendMessageRequest, SwitchForkRequest, UpdateMessageUiStateRequest, json_ok, validate_ui_state,
 };
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
@@ -137,50 +137,18 @@ pub async fn branch_from_message(State(state): State<Arc<JobState>>, user: AuthU
 		return Err(ErrorCode::NotFound.into());
 	}
 
-	let new_chat = Chat::create_branched(
+	let (new_chat, messages_to_copy) = Chat::branch(
 		&state.db,
 		&user.id,
-		req.workspace_id.or(source_chat.workspace_id).as_ref(),
-		req.title.as_deref().or(source_chat.title.as_deref()),
-		&chat_id,
-		&message_id,
+		(&source_chat, &source_message),
+		(req.workspace_id.as_ref(), req.title.as_deref()),
 	)
 	.await?;
 
-	crate::types::rag::KnowledgeBase::copy_chat_sources(&state.db, &chat_id, &new_chat.id).await?;
-	crate::types::route_pins::RoutePin::copy_chat(&state.db, &chat_id, &new_chat.id).await?;
-
-	let is_user_message = source_message.role == "user";
-
-	let messages_to_copy = if is_user_message {
-		Message::list_active_before(&state.db, &chat_id, source_message.created_at).await?
-	} else {
-		Message::list_active_up_to(&state.db, &chat_id, source_message.created_at).await?
-	};
-
-	Message::copy_to_chat(&state.db, &new_chat.id, &messages_to_copy).await?;
-
 	let message_count = messages_to_copy.len() as i64;
 	let last_message_at = messages_to_copy.last().map(|m| m.created_at);
-
-	let chat_response = ChatResponse {
-		id: new_chat.id,
-		workspace_id: new_chat.workspace_id,
-		title: new_chat.title,
-		is_pinned: new_chat.is_pinned,
-		is_archived: new_chat.is_archived,
-		is_temporary: new_chat.is_temporary,
-		expires_at: new_chat.expires_at,
-		branched_from_chat_id: new_chat.branched_from_chat_id,
-		branched_from_message_id: new_chat.branched_from_message_id,
-		sampling: new_chat.sampling.0,
-		subagent: None,
-		subagent_model_id: new_chat.subagent_model_id,
-		message_count,
-		last_message_at,
-		created_at: new_chat.created_at,
-		updated_at: new_chat.updated_at,
-	};
+	let chat_response = new_chat.to_response(message_count, last_message_at);
+	let is_user_message = source_message.role == "user";
 
 	let (prefill_content, prefill_parts) = if is_user_message {
 		(Some(source_message.content), source_message.content_parts)

@@ -188,9 +188,7 @@ mod tests {
 		let updated = Message::update_ui_state(&pool, &assistant_msg.id, &chat.id, &state, &scope).await?.ok_or("assistant message not updated")?;
 		assert_eq!(updated.ui_state.0, state);
 
-		let branched_chat = Chat::create_branched(&pool, &user_id, None, Some("Branched"), &chat.id, &assistant_msg.id).await?;
-		let active = Message::list_active_by_chat(&pool, &chat.id).await?;
-		Message::copy_to_chat(&pool, &branched_chat.id, &active).await?;
+		let (branched_chat, _) = Chat::branch(&pool, &user_id, (&chat, &assistant_msg), (None, Some("Branched"))).await?;
 
 		let copied = Message::list_active_by_chat(&pool, &branched_chat.id).await?;
 		let copied_assistant = copied.iter().find(|m| m.role == "assistant").ok_or("copied assistant missing")?;

@@ -27,9 +27,17 @@ use crate::utils::extract::MAX_UPLOAD_BYTES;
 use axum::{
 	Router,
 	extract::DefaultBodyLimit,
+	middleware::from_fn,
 	routing::{delete, get, patch, post, put},
 };
 use std::sync::Arc;
+
+fn playground_router() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/api/v1/developer/playground/completions", post(developer::playground_completions))
+		.route_layer(from_fn(crate::routes::gateway::playground_rate_limit))
+		.layer(from_fn(crate::routes::gateway::add_request_id))
+}
 
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
@@ -138,6 +146,7 @@ pub fn router() -> Router<Arc<JobState>> {
 			"/api/v1/developer/request-logs/retention",
 			get(developer::get_request_log_retention).put(developer::set_request_log_retention),
 		)
+		.merge(playground_router())
 		// Files (session-authenticated); /api/v1/images/{id} keeps serving links stored before files were unified
 		.route("/api/v1/files/{id}", get(files::serve_file))
 		.route("/api/v1/images/{id}", get(files::serve_file))

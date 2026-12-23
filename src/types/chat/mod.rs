@@ -153,6 +153,7 @@ pub struct Chat {
 	pub subagent_agent: Option<String>,
 	/// The model this chat's subagents run on, when the user fixed one.
 	pub subagent_model_id: Option<Uuid>,
+	pub excluded_mcp_connections: Vec<Uuid>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

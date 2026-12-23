@@ -1,5 +1,48 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import {copyFileSync, mkdirSync, readdirSync, readFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
+import type {Plugin} from 'vite';
+
+const LOBEHUB_ICONS_DIR = resolve(__dirname, 'node_modules/@lobehub/icons-static-svg/icons');
+const LOBEHUB_ICONS_PACKAGE = resolve(__dirname, 'node_modules/@lobehub/icons-static-svg/package.json');
+const LOBEHUB_ICONS_VERSION: string = JSON.parse(readFileSync(LOBEHUB_ICONS_PACKAGE, 'utf8')).version;
+const VIRTUAL_LOBEHUB_ID = 'virtual:lobehub-icon-names';
+const RESOLVED_VIRTUAL_LOBEHUB_ID = `\0${VIRTUAL_LOBEHUB_ID}`;
+
+function listLobehubIconNames(): string[] {
+	return readdirSync(LOBEHUB_ICONS_DIR)
+		.filter(file => file.endsWith('.svg') && !file.includes('-'))
+		.map(file => file.slice(0, -'.svg'.length))
+		.sort();
+}
+
+function lobehubIconsPlugin(): Plugin {
+	const names = listLobehubIconNames();
+	const nameSet = new Set(names);
+
+	return {
+		name: 'lobehub-static-icons',
+		resolveId(id) {
+			if (id === VIRTUAL_LOBEHUB_ID) return RESOLVED_VIRTUAL_LOBEHUB_ID;
+		},
+		load(id) {
+			if (id === RESOLVED_VIRTUAL_LOBEHUB_ID) {
+				return `export default ${JSON.stringify(names)};\nexport const version = ${JSON.stringify(LOBEHUB_ICONS_VERSION)};`;
+			}
+		},
+		configureServer(server) {
+			server.middlewares.use((req, res, next) => {
+				const urlPath = req.url?.split('?')[0] ?? '';
+				const match = urlPath.match(/\/icons\/providers\/([a-z0-9]+)\.svg$/i);
+				if (!match || !nameSet.has(match[1])) return next();
+				res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+				res.setHeader('Cache-Control', 'public, max-age=3600');
+				res.end(readFileSync(join(LOBEHUB_ICONS_DIR, `${match[1]}.svg`)));
+			});
+		},
+	};
+}
 
 export default defineNuxtConfig({
 	compatibilityDate: '2025-12-26',
@@ -12,9 +55,14 @@ export default defineNuxtConfig({
 			},
 		},
 	},
-	modules: ['@pinia/nuxt', 'floating-vue/nuxt', 'shadcn-nuxt', 'vue-sonner/nuxt'],
+	modules: ['@pinia/nuxt', 'shadcn-nuxt', 'vue-sonner/nuxt'],
 	plugins: ['plugins/fetch.ts'],
 	imports: {dirs: ['composables/api']},
+	routeRules: {
+		'/icons/providers/**': {
+			headers: {'cache-control': 'public, max-age=31536000, immutable'},
+		},
+	},
 	runtimeConfig: {
 		baseURL: '',
 		public: {baseURL: ''},
@@ -23,7 +71,16 @@ export default defineNuxtConfig({
 		server: {
 			allowedHosts: ['.local'],
 		},
-		plugins: [tailwindcss()],
+		plugins: [tailwindcss(), lobehubIconsPlugin()],
+	},
+	hooks: {
+		'nitro:build:public-assets'(nitro) {
+			const destDir = join(nitro.options.output.publicDir, 'icons', 'providers');
+			mkdirSync(destDir, {recursive: true});
+			for (const name of listLobehubIconNames()) {
+				copyFileSync(join(LOBEHUB_ICONS_DIR, `${name}.svg`), join(destDir, `${name}.svg`));
+			}
+		},
 	},
 	vueSonner: {
 		css: true,

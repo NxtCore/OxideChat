@@ -529,6 +529,120 @@ mod prepare {
 		assert!(error.contains("Original message not found"), "{error}");
 		Ok(())
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_regenerate_failure_leaves_the_chats_knowledge_bases_unchanged(pool: PgPool) -> TestResult {
+		use crate::types::rag::KnowledgeBase;
+
+		let setup = setup(&pool).await?;
+		let connection_id: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO rag_connections (name, kind, mode) VALUES ('Prepare connection', 'pgvector', 'managed') RETURNING id",
+		)
+		.fetch_one(&pool)
+		.await?;
+		let attached: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO knowledge_bases (name, connection_id, scope, owner_id, created_by) VALUES ('Attached', $1, 'personal', $2, $2) RETURNING id",
+		)
+		.bind(connection_id)
+		.bind(setup.user.id)
+		.fetch_one(&pool)
+		.await?;
+		let requested: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO knowledge_bases (name, connection_id, scope, owner_id, created_by) VALUES ('Requested', $1, 'personal', $2, $2) RETURNING id",
+		)
+		.bind(connection_id)
+		.bind(setup.user.id)
+		.fetch_one(&pool)
+		.await?;
+		sqlx::query("INSERT INTO chat_knowledge_bases (chat_id, knowledge_base_id) VALUES ($1, $2)")
+			.bind(setup.chat_id)
+			.bind(attached)
+			.execute(&pool)
+			.await?;
+
+		let mut req = request("prepare-model", Some(&uuid::Uuid::new_v4().to_string()))?;
+		req.knowledge_base_ids = Some(vec![requested]);
+		let error = rejection(&setup, &req).await?;
+		assert!(error.contains("Original message not found"), "{error}");
+		assert_eq!(KnowledgeBase::chat_ids(&pool, &setup.chat_id).await?, vec![attached]);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_retry_replaces_an_answer_saved_after_the_connection_was_lost(pool: PgPool) -> TestResult {
+		use crate::types::chat::runner::prepare::select_fork;
+
+		let setup = setup(&pool).await?;
+		let mut ids: Vec<uuid::Uuid> = Vec::new();
+		for role in ["user", "assistant", "user"] {
+			let id = sqlx::query_scalar("INSERT INTO messages (chat_id, role, content, parent_id) VALUES ($1, $2, 'text', $3) RETURNING id")
+				.bind(setup.chat_id)
+				.bind(role)
+				.bind(ids.last())
+				.fetch_one(&pool)
+				.await?;
+			ids.push(id);
+		}
+		let mut req = request("prepare-model", None)?;
+		req.skip_user_message = true;
+		let fork = || async { select_fork(&pool, &setup.chat_id, &req, None).await.map(|(parent, index, history)| (parent, index, history.len())).map_err(|error| format!("{error:?}")) };
+		assert_eq!(fork().await?, (Some(ids[2]), 1, 3));
+
+		sqlx::query("INSERT INTO messages (chat_id, role, content, parent_id) VALUES ($1, 'assistant', 'finished', $2)")
+			.bind(setup.chat_id)
+			.bind(ids[2])
+			.execute(&pool)
+			.await?;
+		assert_eq!(fork().await?, (Some(ids[2]), 2, 3), "the saved answer is replaced and not sent to the model");
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_regeneration_replaces_the_answer_only_once_it_is_saved(pool: PgPool) -> TestResult {
+		crate::config::Config::init(&pool).await?;
+		crate::i18n::I18n::init(&pool).await;
+		let setup = setup(&pool).await?;
+		let mut ids: Vec<uuid::Uuid> = Vec::new();
+		for role in ["user", "assistant", "user", "assistant"] {
+			let id = sqlx::query_scalar("INSERT INTO messages (chat_id, role, content, parent_id) VALUES ($1, $2, 'text', $3) RETURNING id")
+				.bind(setup.chat_id)
+				.bind(role)
+				.bind(ids.last())
+				.fetch_one(&pool)
+				.await?;
+			ids.push(id);
+		}
+		let active = || async { Message::list_active_by_chat(&pool, &setup.chat_id).await.map(|messages| messages.iter().map(|message| message.id).collect::<Vec<_>>()) };
+
+		let mut req = request("prepare-model", Some(&ids[1].to_string()))?;
+		req.skip_user_message = true;
+		let error = rejection(&setup, &req).await?;
+		assert!(error.contains("model_not_found"), "{error}");
+		assert_eq!(active().await?, ids, "a failed regeneration leaves the chat as it was");
+
+		let model_id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM models WHERE model_id = 'prepare-model'").fetch_one(&pool).await?;
+		let (reasoning_details, usage_details, cost_details, request_settings) = (ReasoningDetails::default(), UsageDetails::default(), CostDetails::default(), RequestSettings::default());
+		let save = |is_active_fork, fork_index| StreamingAssistantMessageCreate {
+			chat_id: &setup.chat_id,
+			content: "new",
+			content_parts: None,
+			reasoning_content: None,
+			model_id: &model_id,
+			reasoning_details: &reasoning_details,
+			usage_details: &usage_details,
+			cost_details: &cost_details,
+			request_settings: &request_settings,
+			parent_id: Some(ids[0]),
+			fork_index,
+			is_active_fork,
+			arena_round_id: None,
+		};
+		Message::create_streaming_assistant(&pool, save(false, 2)).await?;
+		assert_eq!(active().await?, ids, "an inactive answer replaces nothing");
+		let saved = Message::create_streaming_assistant(&pool, save(true, 3)).await?;
+		assert_eq!(active().await?, vec![ids[0], saved.id]);
+		Ok(())
+	}
 }
 
 #[cfg(test)]

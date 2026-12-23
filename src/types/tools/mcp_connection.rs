@@ -529,6 +529,9 @@ impl McpConnection {
 	///
 	/// Returns an error when the query fails.
 	pub async fn labels_by_server(pool: &PgPool, user_id: &Uuid, server_ids: &[Uuid], chat_id: Option<&Uuid>) -> Result<HashMap<Uuid, Vec<String>>, sqlx::Error> {
+		if server_ids.is_empty() {
+			return Ok(HashMap::new());
+		}
 		let rows: Vec<(Uuid, Vec<String>)> = sqlx::query_as(AssertSqlSafe(format!(
 			r"SELECT server_id, array_agg(label ORDER BY created_at)
 			FROM mcp_connections
@@ -543,16 +546,6 @@ impl McpConnection {
 		.fetch_all(pool)
 		.await?;
 		Ok(rows.into_iter().collect())
-	}
-
-	/// The accounts a chat may not use.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the query fails.
-	pub async fn excluded_for_chat(pool: &PgPool, chat_id: &Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
-		let ids: Option<Vec<Uuid>> = sqlx::query_scalar("SELECT excluded_mcp_connections FROM chats WHERE id = $1").bind(chat_id).fetch_optional(pool).await?;
-		Ok(ids.unwrap_or_default())
 	}
 
 	/// Replaces the accounts the user's chat may not use, keeping only IDs of their own connections; `None` keeps them.

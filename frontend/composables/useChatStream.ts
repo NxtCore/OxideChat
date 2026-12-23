@@ -7,7 +7,8 @@ import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {baseModelId} from '~/utils/presets';
 import {localMcpRequest} from '~/utils/localMcp';
-import type {ChatMessage} from '~/types/chat';
+import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
+import type {ActiveChatStream, ChatMessage} from '~/types/chat';
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
 	const server = preferencesStore.userMcpServers.find(s => s.id === serverId);
@@ -22,17 +23,18 @@ async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferenc
 	return {result: text};
 }
 
-function newMessage(modelStore: ReturnType<typeof useModelStore>, id: string, role: 'user' | 'assistant', content: string): ChatMessage {
+function newMessage(modelStore: ReturnType<typeof useModelStore>, chatId: string, id: string, role: 'user' | 'assistant', content: string, parts?: any[]): ChatMessage {
 	const modelKey = modelStore.selectedModel?.model_id ?? '';
 	return {
 		id,
+		chat_id: chatId,
 		client_id: id,
 		role,
 		content,
 		reasoning_content: null,
 		model_id: modelKey,
 		model_key: modelKey,
-		cost_details: {input: null, output: null, reasoning: null},
+		cost_details: {input: null, output: null, reasoning: null, total: null},
 		usage_details: {input_tokens: null, output_tokens: null, reasoning_tokens: null, latency_ms: null, reasoning_latency_ms: null},
 		reasoning_details: {effort: modelStore.reasoningEffort, budget_tokens: modelStore.reasoningBudget},
 		request_settings: {
@@ -42,7 +44,7 @@ function newMessage(modelStore: ReturnType<typeof useModelStore>, id: string, ro
 			enabled_tools: [...modelStore.enabledTools],
 		},
 		tool_calls: [],
-		...(role === 'assistant' ? {content_parts: [], ui_state: {}} : {}),
+		...(role === 'assistant' ? {content_parts: [], ui_state: {}} : parts && parts.length > 0 ? {content_parts: parts} : {}),
 		created_at: new Date().toISOString(),
 		parent_id: null,
 		fork_index: 1,
@@ -50,19 +52,43 @@ function newMessage(modelStore: ReturnType<typeof useModelStore>, id: string, ro
 	};
 }
 
+function makePlaceholderId(prefix: string): string {
+	return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function markFailed(message: ChatMessage, code: string | null, reason: string) {
+	if (message.stream_error) return;
+	message.stream_error = {code, message: reason};
+	message.id = toFailedMessageId(message.id);
+}
+
 export function useChatStream() {
 	const chatStore = useChatStore();
 	const modelStore = useModelStore();
 	const preferencesStore = usePreferencesStore();
 
-	function applyEvent(data: any, chatId: string, userMessageId: string | null, msg: ChatMessage | undefined, cachedUserMsg?: ChatMessage, streamingMessageId?: string): Promise<void> | void {
-		const userMsg = cachedUserMsg ?? (userMessageId ? chatStore.messages.find(m => m.id === userMessageId) : undefined);
+	/** Removes the copy of a message that a reload added while its placeholder was still waiting for the saved ID. */
+	function dropLoadedCopy(message: ChatMessage) {
+		if (chatStore.messages.includes(message)) chatStore.messages = chatStore.messages.filter(m => m === message || m.id !== message.id);
+	}
+
+	/** Shows the answer and the messages after it again that a failed regeneration right before this message hid. */
+	function restoreReplacedAnswer(message: ChatMessage, chatId: string) {
+		const previous = chatStore.messages[chatStore.messages.indexOf(message) - 1];
+		if (previous?.regenerate_from_message_id && !isPersistedMessageId(previous.id)) void chatStore.fetchChat(chatId, {silent: true});
+	}
+
+	function applyEvent(data: any, chatId: string, msg: ChatMessage | undefined, streamEntry?: ActiveChatStream): Promise<void> | void {
+		const userMsg = streamEntry?.userMessage ?? undefined;
 
 		switch (data.type) {
 			case 'user_message_saved':
 				if (userMsg) {
-					Object.assign(userMsg, data.message);
-					userMsg.client_id = userMessageId ?? data.message.id;
+					const clientId = userMsg.client_id ?? userMsg.id;
+					Object.assign(userMsg, data.message, {chat_id: chatId});
+					userMsg.client_id = clientId;
+					dropLoadedCopy(userMsg);
+					restoreReplacedAnswer(userMsg, chatId);
 				}
 				break;
 			case 'interactive_ui':
@@ -126,29 +152,44 @@ export function useChatStream() {
 			}
 			case 'client_tool_call':
 				return submitClientToolCall(data, chatId, msg);
-			case 'tokens':
+			case 'tokens': {
 				if (msg) {
 					msg.usage_details.input_tokens = data.input;
 					msg.usage_details.output_tokens = data.output;
 					msg.usage_details.reasoning_tokens = data.reasoning;
 				}
-				modelStore.contextTokens = data.input + data.output;
+				const totalTokens = (data.input || 0) + (data.output || 0);
+				if (streamEntry) streamEntry.contextTokens = totalTokens;
+				if (chatStore.activeChat?.id === chatId) {
+					modelStore.contextTokens = totalTokens;
+				}
 				break;
+			}
 			case 'cost':
 				if (msg) Object.assign(msg.cost_details, data.cost_details);
 				break;
 			case 'done': {
-				const liveMsg = streamingMessageId ? chatStore.messages.find(m => m.id === streamingMessageId) : msg;
+				const liveMsg = streamEntry?.assistantMessage ?? msg;
 				if (liveMsg) {
 					const pendingUiState = liveMsg.ui_state && Object.keys(liveMsg.ui_state).length > 0 ? {...liveMsg.ui_state} : null;
+					const clientId = liveMsg.client_id ?? liveMsg.id;
 					Object.assign(liveMsg, data.message, {chat_id: chatId});
+					liveMsg.client_id = clientId;
 					if (pendingUiState) {
 						liveMsg.ui_state = {...(liveMsg.ui_state ?? {}), ...pendingUiState};
 					}
-				} else if (chatStore.activeChat?.id === chatId) {
-					chatStore.fetchChat(chatId, {silent: true});
+					dropLoadedCopy(liveMsg);
 				}
-				chatStore.streamingChatId = null;
+				if (streamEntry) {
+					chatStore.clearStream(streamEntry);
+					if (liveMsg?.stream_error) chatStore.keepFailedStream(streamEntry);
+					else chatStore.markChatCompletedUnread(chatId, 'replied');
+				}
+				if (chatStore.activeChat?.id === chatId) {
+					if (!liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id)) {
+						chatStore.fetchChat(chatId, {silent: true});
+					}
+				}
 				const chat = chatStore.chats.find(c => c.id === chatId);
 				if (chat) {
 					chat.message_count += 2;
@@ -164,9 +205,8 @@ export function useChatStream() {
 				if (chat) chat.title = data.title;
 				break;
 			}
-			case 'arena_started':
-				chatStore.messages = chatStore.messages.filter(m => m.id !== msg?.id);
-				chatStore.arenaRound = {
+			case 'arena_started': {
+				const arenaRound = {
 					id: data.round_id,
 					user_message_id: userMsg?.id ?? null,
 					decided: false,
@@ -179,9 +219,19 @@ export function useChatStream() {
 						failed: false,
 					})),
 				};
+				if (streamEntry) {
+					streamEntry.arenaRound = arenaRound;
+				}
+				if (chatStore.activeChat?.id === chatId) {
+					const placeholderId = streamEntry?.assistantMessage.id ?? msg?.id;
+					if (placeholderId) chatStore.messages = chatStore.messages.filter(m => m.id !== placeholderId);
+					chatStore.arenaRound = streamEntry?.arenaRound ?? arenaRound;
+				}
 				break;
+			}
 			case 'arena_candidate': {
-				const candidate = chatStore.arenaRound?.candidates[data.candidate];
+				const round = streamEntry?.arenaRound ?? (chatStore.activeChat?.id === chatId ? chatStore.arenaRound : null);
+				const candidate = round?.candidates[data.candidate];
 				if (!candidate) break;
 				if (data.event.type === 'done') {
 					Object.assign(candidate.message, data.event.message);
@@ -189,13 +239,15 @@ export function useChatStream() {
 					candidate.failed = true;
 					if (!candidate.message.content) candidate.message.content = data.event.message;
 				} else {
-					return applyEvent(data.event, chatId, null, candidate.message);
+					return applyEvent(data.event, chatId, candidate.message, streamEntry);
 				}
 				break;
 			}
 			case 'arena_done': {
-				chatStore.streamingChatId = null;
-				if (chatStore.arenaRound) chatStore.arenaRound.user_message_id = userMsg?.id ?? chatStore.arenaRound.user_message_id;
+				const round = streamEntry?.arenaRound ?? (chatStore.activeChat?.id === chatId ? chatStore.arenaRound : null);
+				if (round) round.user_message_id = userMsg?.id ?? round.user_message_id;
+				if (streamEntry) chatStore.clearStream(streamEntry);
+				chatStore.markChatCompletedUnread(chatId, 'replied');
 				const chat = chatStore.chats.find(c => c.id === chatId);
 				if (chat) chat.updated_at = new Date().toISOString();
 				useBudgetStore()
@@ -209,10 +261,10 @@ export function useChatStream() {
 			case 'subagent':
 				return subagentEvent(data.agent_id, data.event);
 			case 'waiting_for_agents':
-				chatStore.waitingForAgents = true;
+				if (streamEntry) streamEntry.waitingForAgents = true;
 				break;
 			case 'agent_result':
-				chatStore.waitingForAgents = false;
+				if (streamEntry) streamEntry.waitingForAgents = false;
 				if (msg) {
 					if (!msg.content_parts) msg.content_parts = [];
 					msg.content_parts.push({type: 'agent_result', agent_id: data.agent_id, agent: data.agent, status: data.status, result: data.result});
@@ -234,16 +286,15 @@ export function useChatStream() {
 				break;
 			}
 			case 'error': {
-				const liveMsg = streamingMessageId ? chatStore.messages.find(m => m.id === streamingMessageId) : msg;
+				const liveMsg = streamEntry?.assistantMessage ?? msg;
 				if (data.code === 'guard_blocked') {
 					if (liveMsg) liveMsg.guard_blocked = data.message;
-					chatStore.streamingChatId = null;
+					if (streamEntry) chatStore.clearStream(streamEntry);
+					chatStore.markChatCompletedUnread(chatId, 'failed');
 					break;
 				}
-				useMainStore().toast(data.message, {type: 'error'});
 				console.error('Stream error:', data.code, data.message);
-				if (liveMsg) liveMsg.content = `Error: ${data.message}`;
-				chatStore.streamingChatId = null;
+				if (liveMsg) markFailed(liveMsg, data.code ?? null, data.message || useMainStore().getTranslation('chat.errors.request_failed'));
 				break;
 			}
 		}
@@ -301,8 +352,8 @@ export function useChatStream() {
 			case 'title':
 				return;
 		}
-		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push(newMessage(modelStore, placeholderId, 'assistant', ''));
-		return applyEvent(event, agentId, null, chatStore.messages.find(m => m.id === placeholderId));
+		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push(newMessage(modelStore, agentId, placeholderId, 'assistant', ''));
+		return applyEvent(event, agentId, chatStore.messages.find(m => m.id === placeholderId));
 	}
 
 	async function submitClientToolCall(data: any, chatId: string, msg: ChatMessage | undefined): Promise<void> {
@@ -329,12 +380,23 @@ export function useChatStream() {
 		if (toolCall && !hasError) toolCall.output = JSON.stringify(result);
 	}
 
-	function restoreUnsavedDraft(userMessageId: string | null, streamingMessageId: string, content: string, parts?: any[]): boolean {
-		const userMsg = userMessageId ? chatStore.messages.find(m => m.id === userMessageId) : undefined;
-		if (!userMsg) return false;
-		chatStore.messages = chatStore.messages.filter(m => m.id !== streamingMessageId && m.id !== userMessageId);
+	function restoreUnsavedDraft({chatId, userMessage, assistantMessage}: ActiveChatStream, content: string, parts?: any[]): boolean {
+		if (!userMessage || isPersistedMessageId(userMessage.id) || chatStore.activeChat?.id !== chatId) return false;
+		chatStore.messages = chatStore.messages.filter(m => m.id !== assistantMessage.id && m.id !== userMessage.id);
 		chatStore.stageDraft(content, parts);
 		return true;
+	}
+
+	/** Ends a stream that sent no `done`: an unsaved message returns to the composer, an arena round is loaded as the server saved it, any other failed turn is kept to be shown and retried. */
+	async function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): Promise<boolean> {
+		chatStore.clearStream(streamEntry);
+		const error = streamEntry.assistantMessage.stream_error;
+		const refused = restoreUnsavedDraft(streamEntry, content, parts);
+		const openArena = Boolean(streamEntry.arenaRound) && chatStore.activeChat?.id === streamEntry.chatId;
+		if ((refused || openArena) && error) useMainStore().toast(error.message, {type: 'error'});
+		if (!refused && error) chatStore.keepFailedStream(streamEntry);
+		if (openArena || (!refused && !error && chatStore.activeChat?.id === streamEntry.chatId)) await chatStore.fetchChat(streamEntry.chatId, {silent: true});
+		return refused;
 	}
 
 	/** Streams a turn; resolves to true when the server refused it before saving the user message. */
@@ -345,19 +407,25 @@ export function useChatStream() {
 			return false;
 		}
 
-		chatStore.streamingChatId = chatId;
-		chatStore.waitingForAgents = false;
+		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
+		const streamingMessageId = makePlaceholderId('streaming');
+		const userMessage = userMessageId ? newMessage(modelStore, chatId, userMessageId, 'user', content, parts) : null;
+		const assistantMessage: ChatMessage = {...newMessage(modelStore, chatId, streamingMessageId, 'assistant', ''), regenerate_from_message_id: regenerateFromMessageId};
 
-		const userMessageId = skipUserMessage ? null : `user-${Date.now()}`;
-		let userMsgRef: ChatMessage | undefined;
-		if (userMessageId) {
-			chatStore.messages.push(newMessage(modelStore, userMessageId, 'user', content));
-			userMsgRef = chatStore.messages[chatStore.messages.length - 1];
+		const streamEntry = chatStore.registerStream({
+			chatId,
+			userMessage,
+			assistantMessage,
+			arenaRound: null,
+			waitingForAgents: false,
+			contextTokens: null,
+		});
+
+		if (chatStore.activeChat?.id === chatId) {
+			chatStore.arenaRound = null;
+			if (streamEntry.userMessage) chatStore.messages.push(streamEntry.userMessage);
+			chatStore.messages.push(streamEntry.assistantMessage);
 		}
-
-		const streamingMessageId = `streaming-${Date.now()}`;
-		chatStore.messages.push(newMessage(modelStore, streamingMessageId, 'assistant', ''));
-		const streamingMsgRef = chatStore.messages[chatStore.messages.length - 1];
 
 		try {
 			const baseUrl = useRuntimeConfig().public.apiBase || '';
@@ -390,7 +458,13 @@ export function useChatStream() {
 				body: JSON.stringify(body),
 			});
 
-			if (!response.ok) throw new Error(`Stream request failed: ${response.status}`);
+			if (!response.ok) {
+				const bodyText = await response.text().catch(() => '');
+				const message = extractStreamErrorMessage(bodyText) ?? useMainStore().getTranslation('chat.errors.request_failed');
+				console.error('Stream HTTP error:', response.status, message);
+				markFailed(streamEntry.assistantMessage, `http_${response.status}`, message);
+				return await endUnfinished(streamEntry, content, parts);
+			}
 
 			const reader = response.body?.getReader();
 			if (!reader) throw new Error('No response body');
@@ -412,27 +486,34 @@ export function useChatStream() {
 					if (!jsonStr) continue;
 
 					try {
-						const maybePromise = applyEvent(JSON.parse(jsonStr), chatId, userMessageId, streamingMsgRef, userMsgRef, streamingMessageId);
+						const maybePromise = applyEvent(JSON.parse(jsonStr), chatId, streamEntry.assistantMessage, streamEntry);
 						if (maybePromise) await maybePromise;
 					} catch (e) {
 						console.error('Failed to parse SSE event:', e);
 					}
 				}
 			}
-			// A stream that ends without `done` or `error`, such as a stopped turn that had written nothing, leaves its placeholder behind.
-			const unfinished = chatStore.streamingChatId === chatId;
-			if (unfinished) chatStore.streamingChatId = null;
-			const refused = restoreUnsavedDraft(userMessageId, streamingMessageId, content, parts);
-			if (unfinished && !refused && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
-			return refused;
+			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
+			return await endUnfinished(streamEntry, content, parts);
 		} catch (e) {
 			console.error('Failed to stream:', e);
-			chatStore.streamingChatId = null;
-			restoreUnsavedDraft(userMessageId, streamingMessageId, content, parts);
-			chatStore.messages = chatStore.messages.filter(m => m.id !== streamingMessageId && m.id !== userMessageId);
-			return false;
+			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
+			markFailed(streamEntry.assistantMessage, 'network_error', useMainStore().getTranslation('chat.errors.network_failed'));
+			return endUnfinished(streamEntry, content, parts);
 		}
 	}
 
-	return {sendAndStream};
+	/** Answers the prompt of an answer again: a saved answer gets another version, a failed one is replaced. */
+	async function retryTurn(messageId: string) {
+		const chatId = chatStore.activeChat?.id;
+		if (!chatId || chatStore.isStreaming) return;
+		const params = buildRetryParams(chatStore.messages, messageId);
+		if (!params) return;
+
+		chatStore.messages = chatStore.messages.slice(0, params.sliceIndex);
+		await sendAndStream(chatId, params.userMessage.content, params.userMessage.content_parts ?? undefined, params.skipUserMessage, params.regenerateFromMessageId);
+		if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
+	}
+
+	return {sendAndStream, retryTurn};
 }

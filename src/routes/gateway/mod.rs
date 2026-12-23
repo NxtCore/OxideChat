@@ -1,11 +1,13 @@
 use crate::ai;
 use crate::types::guard::{GUARD_HEADER, with_guard_action};
 use crate::types::{
-	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE, INFERENCE_WRITE_SCOPE, JobState,
-	RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, add_request_id_header, authenticate_owned, bearer_token_prefix, error_response,
+	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE,
+	INFERENCE_WRITE_SCOPE, JobState, PlaygroundChatRequest, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, ServedTarget,
+	add_request_id_header, admit_inference, authenticate_owned, authenticate_playground_owned, bearer_token_prefix, cache_key_hash, error_response,
 	gateway_context_headers, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
-	ServedTarget, with_served_target,
+	with_served_target,
 };
+use crate::utils::gateway_limits;
 use axum::extract::{Extension, Request, State};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
@@ -17,6 +19,7 @@ use omniference::types::providers::OpenAIModelsResponse;
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use std::future::Future;
 use std::sync::Arc;
+use uuid::Uuid;
 
 pub mod anthropic;
 pub mod media;
@@ -52,6 +55,57 @@ pub async fn run_models(state: &JobState, context: &GatewayAuthContext, model_ty
 /// Runs an authorized `OpenAI` chat request.
 pub async fn run_chat(request: OpenAIChatRequest, inference: GatewayInference, run: GatewayRun<'_>) -> Response {
 	run_skin(inference, run, SkinAwareJson(request), OpenAIChatSkin::handle_chat).await
+}
+
+/// Admits and runs an `OpenAI` chat completion through the gateway pipeline.
+pub async fn execute_chat_completion(
+	state: &JobState,
+	context: &GatewayAuthContext,
+	mut log: RequestLogContext,
+	mut request: OpenAIChatRequest,
+) -> Response {
+	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
+	let scope = GatewayRequestScope {
+		db: &state.db,
+		context,
+		log,
+		usage_type: GatewayRoute::CHAT.usage_type,
+		streaming: request.stream.unwrap_or(false),
+	};
+	let requested = request.model.clone();
+	let mut cached_stats = None;
+	let estimate = |inference: &mut GatewayInference| {
+		if inference.preset.is_some() {
+			inference.apply_preset_to_chat(&mut request);
+			cached_stats = None;
+		}
+		inference.chat_estimate_cached(&context.policy, &mut request, &mut cached_stats)
+	};
+	let admitted = match admit_inference(state, scope, GatewayRoute::CHAT, &requested, estimate).await {
+		Ok(admitted) => admitted,
+		Err(response) => return *response,
+	};
+	request.model.clone_from(&admitted.inference.engine_model_id);
+	let response = run_chat(request, admitted.inference, admitted.run).await;
+	gateway_limits::complete(state, admitted.admission, response)
+}
+
+/// Authenticates a signed-in user's selected API key and runs a Developer Playground chat completion.
+pub async fn run_playground_chat(state: &JobState, user_id: &Uuid, log: RequestLogContext, payload: PlaygroundChatRequest) -> Response {
+	let context = match authenticate_playground_owned(state, user_id, &payload.key_id).await {
+		Ok(context) => context,
+		Err(rejection) => {
+			let (response, owner) = *rejection;
+			if let Some(owner) = owner {
+				log_auth_rejection(state, (log, GatewayRoute::CHAT), owner, response.status()).await;
+			}
+			return response;
+		}
+	};
+	let context_headers = gateway_context_headers(&context);
+	let mut response = execute_chat_completion(state, &context, log, payload.request).await;
+	response.headers_mut().extend(context_headers);
+	response
 }
 
 /// Runs an authorized request through an Omniference skin handler with the request's `oxide_*`
@@ -155,6 +209,14 @@ async fn authenticate_request(state: &JobState, mut request: Request, next: Next
 	let mut response = next.run(request).await;
 	response.headers_mut().extend(headers);
 	response
+}
+
+/// Axum middleware rate limiting Developer Playground requests by client IP before authentication.
+pub async fn playground_rate_limit(request: Request, next: Next) -> Response {
+	if let Some(response) = pre_auth_rate_limited(crate::middleware::client_ip(&request), None).await {
+		return response;
+	}
+	next.run(request).await
 }
 
 /// Axum middleware assigning a unique request identifier response header and log context.

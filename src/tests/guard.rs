@@ -537,7 +537,7 @@ mod tests {
 			let pin = crate::types::route_pins::RoutePin::guard_for_chat(&pool, &chat.id).await?.ok_or("no pin")?;
 			assert_eq!(pin.model_id, Some(other));
 			let branch = Chat::create(&pool, &user, None, Some("branch")).await?;
-			crate::types::route_pins::RoutePin::copy_chat(&pool, &chat.id, &branch.id).await?;
+			crate::types::route_pins::RoutePin::copy_chat_in(&pool, &chat.id, &branch.id).await?;
 			let copied = crate::types::route_pins::RoutePin::guard_for_chat(&pool, &branch.id).await?.ok_or("branch lost the pin")?;
 			assert_eq!(copied.model_id, Some(other));
 
