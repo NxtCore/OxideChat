@@ -1,11 +1,11 @@
 <template>
 	<ShadDialog v-model:open="open">
-		<ShadDialogContent class="max-w-md" data-testid="shortcuts-help-dialog">
+		<ShadDialogContent class="max-w-md">
 			<ShadDialogHeader>
 				<ShadDialogTitle>{{ store.getTranslation('chat.shortcuts.title') }}</ShadDialogTitle>
 				<ShadDialogDescription>{{ store.getTranslation('chat.shortcuts.description') }}</ShadDialogDescription>
 			</ShadDialogHeader>
-			<ul class="divide-y divide-border">
+			<ul class="divide-y divide-border" data-testid="shortcuts-help-dialog">
 				<li v-for="item in shortcuts" :key="item.labelKey" class="flex items-center justify-between gap-4 py-2.5 text-sm">
 					<span class="text-foreground">{{ store.getTranslation(item.labelKey) }}</span>
 					<span class="flex shrink-0 items-center gap-1">
