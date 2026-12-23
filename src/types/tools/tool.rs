@@ -575,14 +575,35 @@ impl Tool {
 
 	/// Display names of the generated tools for a given MCP server and owner scope.
 	pub async fn names_for_mcp_server(pool: &sqlx::PgPool, server_id: &Uuid, owner_id: Option<&Uuid>) -> Result<Vec<String>, sqlx::Error> {
-		let rows: Vec<(String,)> = sqlx::query_as(
-			"SELECT display_name FROM tools WHERE source_kind = 'MCP' AND owner_id IS NOT DISTINCT FROM $2 AND source_config->>'mcp_server_id' = $1 ORDER BY display_name",
+		Ok(Self::names_for_mcp_servers(pool, std::slice::from_ref(server_id), owner_id).await?.remove(server_id).unwrap_or_default())
+	}
+
+	/// Display names of the generated tools for a batch of MCP servers in an owner scope.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the query fails.
+	pub async fn names_for_mcp_servers(pool: &sqlx::PgPool, server_ids: &[Uuid], owner_id: Option<&Uuid>) -> Result<HashMap<Uuid, Vec<String>>, sqlx::Error> {
+		if server_ids.is_empty() {
+			return Ok(HashMap::new());
+		}
+		let id_strings: Vec<String> = server_ids.iter().map(Uuid::to_string).collect();
+		let rows = sqlx::query!(
+			r#"SELECT source_config->>'mcp_server_id' AS "server_id!", display_name FROM tools
+			 WHERE source_kind = 'MCP' AND owner_id IS NOT DISTINCT FROM $2 AND (source_config->>'mcp_server_id') = ANY($1::text[])
+			 ORDER BY display_name"#,
+			&id_strings,
+			owner_id
 		)
-		.bind(server_id.to_string())
-		.bind(owner_id)
 		.fetch_all(pool)
 		.await?;
-		Ok(rows.into_iter().map(|r| r.0).collect())
+		let mut by_server: HashMap<Uuid, Vec<String>> = HashMap::new();
+		for row in rows {
+			if let Ok(server_id) = Uuid::parse_str(&row.server_id) {
+				by_server.entry(server_id).or_default().push(row.display_name);
+			}
+		}
+		Ok(by_server)
 	}
 
 	/// List enabled tools visible to the user in the chat tool selector

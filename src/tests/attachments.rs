@@ -81,7 +81,7 @@ mod extraction {
 #[cfg(test)]
 mod storage {
 	use crate::tests::support::{TestResult, insert_user};
-	use crate::types::chat::runner::prepare::{attachment_bytes, fit_context};
+	use crate::types::chat::runner::prepare::{attachment_bytes_with_cache, fit_context};
 	use crate::types::models::Model;
 	use crate::types::{
 		FileError, Chat, ChatAttachment, CostDetails, Message, ReasoningDetails, RequestSettings, StreamRequest, StreamingUserMessageCreate, UsageDetails,
@@ -132,15 +132,15 @@ mod storage {
 		assert!(attachment.token_count > 0);
 
 		let req = request(json!([{"type": "file", "attachment_id": attachment.id, "filename": "notes.txt"}]))?;
-		let bytes = attachment_bytes(&pool, &owner, &req).await.map_err(|error| format!("{error:?}"))?;
+		let (bytes, _) = attachment_bytes_with_cache(&pool, &owner, &req).await.map_err(|error| format!("{error:?}"))?;
 		assert_eq!(bytes, attachment.prompt_text().len() as u64);
 		let twice = request(json!([
 			{"type": "file", "attachment_id": attachment.id, "filename": "notes.txt"},
 			{"type": "file", "attachment_id": attachment.id, "filename": "notes.txt"}
 		]))?;
-		let doubled = attachment_bytes(&pool, &owner, &twice).await.map_err(|error| format!("{error:?}"))?;
+		let (doubled, _) = attachment_bytes_with_cache(&pool, &owner, &twice).await.map_err(|error| format!("{error:?}"))?;
 		assert_eq!(doubled, 2 * bytes);
-		assert!(attachment_bytes(&pool, &stranger, &req).await.is_err());
+		assert!(attachment_bytes_with_cache(&pool, &stranger, &req).await.is_err());
 		Ok(())
 	}
 
@@ -161,7 +161,7 @@ mod storage {
 		assert_eq!(originals.get(&attachment.id).map(Vec::as_slice), Some(PDF));
 		assert!(ChatAttachment::originals(&pool, &stranger, &[attachment.id]).await?.is_empty());
 		let attachment = ChatAttachment { filename: "report.pdf".to_owned(), ..attachment };
-		let omniference::types::ContentPart::File { filename, file_data, .. } = attachment.file_part(PDF) else {
+		let omniference::types::ContentPart::File { filename, file_data, .. } = attachment.file_part_from_data_uri(ChatAttachment::encode_pdf_data_uri(PDF)) else {
 			return Err("not a file part".into());
 		};
 		assert_eq!(filename.as_deref(), Some("report.pdf"));

@@ -1498,7 +1498,9 @@ CREATE INDEX IF NOT EXISTS idx_chats_workspace ON chats(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_chats_updated ON chats(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chats_pinned ON chats(user_id, is_pinned) WHERE is_pinned = true;
 CREATE INDEX IF NOT EXISTS idx_chats_branched_from ON chats(branched_from_chat_id) WHERE branched_from_chat_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_chats_user_workspace_active ON chats(user_id, workspace_id) WHERE is_archived = false AND parent_chat_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id);
+CREATE INDEX IF NOT EXISTS idx_messages_chat_active_created ON messages(chat_id, created_at) WHERE is_active_fork = true;
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages(parent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_fork ON messages(parent_id, fork_index);
@@ -1511,6 +1513,7 @@ CREATE INDEX IF NOT EXISTS idx_wasm_blobs_hash ON wasm_blobs(sha256_hash);
 CREATE INDEX IF NOT EXISTS idx_tools_owner ON tools(owner_id);
 CREATE INDEX IF NOT EXISTS idx_tools_source ON tools(source_kind);
 CREATE INDEX IF NOT EXISTS idx_tools_enabled ON tools(is_enabled) WHERE is_enabled = true;
+CREATE INDEX IF NOT EXISTS idx_tools_mcp_server ON tools((source_config->>'mcp_server_id'), owner_id) WHERE source_kind = 'MCP';
 CREATE INDEX IF NOT EXISTS idx_user_tool_settings_user ON user_tool_settings(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_tool_settings_tool ON user_tool_settings(tool_id);
 CREATE INDEX IF NOT EXISTS idx_mcp_servers_owner ON mcp_servers(owner_id);
@@ -1965,6 +1968,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'chat.tool_selector.title', 'Werkzeuge'),
     ('de', 'chat.tool_selector.tools', 'Werkzeuge'),
     ('de', 'chat.tool_selector.unknown_server', 'Unbekannter MCP-Server'),
+    ('de', 'accessibility.skip_to_content', 'Zum Hauptinhalt springen'),
+    ('de', 'common.actions', 'Aktionen'),
+    ('de', 'common.add', 'Hinzufügen'),
+    ('de', 'common.copy', 'Kopieren'),
     ('de', 'common.cancel', 'Abbrechen'),
     ('de', 'common.close', 'Schließen'),
     ('de', 'common.copied', 'Kopiert'),
@@ -3136,6 +3143,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'chat.tool_selector.title', 'Tools'),
     ('en', 'chat.tool_selector.tools', 'tools'),
     ('en', 'chat.tool_selector.unknown_server', 'Unknown MCP server'),
+    ('en', 'accessibility.skip_to_content', 'Skip to main content'),
+    ('en', 'common.actions', 'Actions'),
+    ('en', 'common.add', 'Add'),
+    ('en', 'common.copy', 'Copy'),
     ('en', 'common.cancel', 'Cancel'),
     ('en', 'common.close', 'Close'),
     ('en', 'common.copied', 'Copied'),
@@ -3873,6 +3884,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'gateway.errors.auth_missing', 'Missing bearer authentication'),
     ('en', 'gateway.errors.auth_invalid', 'Invalid bearer authentication'),
     ('en', 'gateway.errors.api_key_incorrect', 'Incorrect API key provided'),
+    ('en', 'gateway.errors.key_unusable', 'This API key can''t be used. It was revoked or disabled, has expired, or its team no longer has gateway access.'),
     ('en', 'gateway.errors.auth_unavailable', 'Authentication service unavailable'),
     ('en', 'gateway.errors.insufficient_scope', 'API key is not permitted to use this endpoint'),
     ('en', 'gateway.errors.list_models', 'Failed to list models'),
@@ -3885,6 +3897,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.auth_missing', 'Bearer-Authentifizierung fehlt'),
     ('de', 'gateway.errors.auth_invalid', 'Ungültige Bearer-Authentifizierung'),
     ('de', 'gateway.errors.api_key_incorrect', 'Der angegebene API-Schlüssel ist ungültig'),
+    ('de', 'gateway.errors.key_unusable', 'Dieser API-Schlüssel kann nicht verwendet werden. Er wurde widerrufen oder deaktiviert, ist abgelaufen oder sein Team hat keinen Gateway-Zugriff mehr.'),
     ('de', 'gateway.errors.auth_unavailable', 'Authentifizierungsdienst ist nicht verfügbar'),
     ('de', 'gateway.errors.insufficient_scope', 'Der API-Schlüssel ist für diesen Endpunkt nicht berechtigt'),
     ('de', 'gateway.errors.list_models', 'Modelle konnten nicht geladen werden'),
@@ -4025,9 +4038,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.playground.pick_key', 'Select a key'),
     ('en', 'developer.playground.model', 'Model'),
     ('en', 'developer.playground.pick_model', 'Select a model'),
-    ('en', 'developer.playground.token', 'Key secret'),
-    ('en', 'developer.playground.token_placeholder', 'Paste the full key'),
-    ('en', 'developer.playground.token_hint', 'Full keys are only shown at creation. The secret stays in this page and is never stored.'),
     ('en', 'developer.playground.prompt', 'Message'),
     ('en', 'developer.playground.send', 'Send'),
     ('en', 'developer.playground.stop', 'Stop'),
@@ -4125,9 +4135,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.playground.pick_key', 'Schlüssel auswählen'),
     ('de', 'developer.playground.model', 'Modell'),
     ('de', 'developer.playground.pick_model', 'Modell auswählen'),
-    ('de', 'developer.playground.token', 'Geheimer Schlüssel'),
-    ('de', 'developer.playground.token_placeholder', 'Vollständigen Schlüssel einfügen'),
-    ('de', 'developer.playground.token_hint', 'Vollständige Schlüssel werden nur bei der Erstellung angezeigt. Das Geheimnis bleibt auf dieser Seite und wird nie gespeichert.'),
     ('de', 'developer.playground.prompt', 'Nachricht'),
     ('de', 'developer.playground.send', 'Senden'),
     ('de', 'developer.playground.stop', 'Stopp'),
@@ -4363,8 +4370,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.playground.tab_chat', 'Conversation'),
     ('en', 'developer.playground.tab_code', 'Code'),
     ('en', 'developer.playground.tab_details', 'Request details'),
-    ('en', 'developer.playground.token_known', 'Secret available until you reload this page'),
-    ('en', 'developer.playground.forget', 'Forget'),
+    ('en', 'developer.playground.session_auth_hint', 'Authenticated via your signed-in session using this key''s limits and logs.'),
+    ('en', 'developer.playground.session_expired', 'Your session has expired. Sign in again in another tab, then retry.'),
     ('en', 'developer.playground.system', 'System prompt'),
     ('en', 'developer.playground.system_placeholder', 'Optional instructions for the model'),
     ('en', 'developer.playground.temperature', 'Temperature'),
@@ -4453,8 +4460,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.playground.tab_chat', 'Unterhaltung'),
     ('de', 'developer.playground.tab_code', 'Code'),
     ('de', 'developer.playground.tab_details', 'Anfragedetails'),
-    ('de', 'developer.playground.token_known', 'Geheimnis verfügbar, bis du diese Seite neu lädst'),
-    ('de', 'developer.playground.forget', 'Vergessen'),
+    ('de', 'developer.playground.session_auth_hint', 'Über deine angemeldete Sitzung authentifiziert – Limits und Protokolle dieses Schlüssels gelten.'),
+    ('de', 'developer.playground.session_expired', 'Deine Sitzung ist abgelaufen. Melde dich in einem anderen Tab wieder an und versuche es erneut.'),
     ('de', 'developer.playground.system', 'System-Prompt'),
     ('de', 'developer.playground.system_placeholder', 'Optionale Anweisungen für das Modell'),
     ('de', 'developer.playground.temperature', 'Temperatur'),

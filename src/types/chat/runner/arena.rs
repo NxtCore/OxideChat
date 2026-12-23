@@ -1,5 +1,5 @@
 use super::agent::{sse, turn_events};
-use super::prepare::{PreparedTurn, TurnError, TurnRole, admit, internal, output_estimate, prompt_bytes, require_knowledge_access, require_model_access, store_user_message};
+use super::prepare::{PreparedTurn, TurnError, TurnRole, admit, attachment_bytes_with_cache, internal, output_estimate, prompt_size, require_knowledge_access, require_model_access, store_user_message};
 use super::request::{RequestInputs, build_request};
 use super::title::{TitleJob, generate_title};
 use crate::i18n::I18n;
@@ -35,6 +35,19 @@ fn unavailable(key: &str) -> TurnError {
 	TurnError::new("not_found", I18n::get().translate(key, &None))
 }
 
+/// The request without the user's reasoning, sampling, tool and provider choices, so every model of the arena runs alike.
+fn without_choices(req: &StreamRequest) -> StreamRequest {
+	StreamRequest {
+		reasoning_effort: None,
+		reasoning_budget_tokens: None,
+		tools_enabled: None,
+		sampling: None,
+		provider_slug: None,
+		provider_routing_mode: None,
+		..req.clone()
+	}
+}
+
 /// Checks every model of the arena and reserves budget for each, all or nothing, then stores the user message once and
 /// builds one request per model with the arena's prompt, sampling and the level's reasoning.
 ///
@@ -44,6 +57,10 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		return Err(TurnError::new("invalid_request", I18n::get().translate("chat.arena.errors.no_regenerate", &None)));
 	}
 	let db = &state.db;
+	let (history_bytes, (attached, loaded_attachments)) = tokio::try_join!(
+		async { Message::active_prompt_bytes(db, &chat.id).await.map_err(internal("Failed to check budget status")) },
+		attachment_bytes_with_cache(db, &user.id, req),
+	)?;
 	let mut levels = Vec::with_capacity(preset.levels.len());
 	for level in preset.levels.iter() {
 		let model = Model::find_by_id(db, &level.model_id)
@@ -55,7 +72,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		require_knowledge_access(db, &user.id, &chat.id, &model.id, None).await?;
 		let level_preset = preset.clone().at_level(Some(&level.key)).ok_or_else(|| unavailable("presets.errors.level_not_found"))?;
 		let config = ModelConfig::find_system_by_stable_key(db, &model.model_id).await.ok().flatten();
-		let bytes = prompt_bytes(db, (&user.id, &chat.id), req, (&model, config.as_ref(), false), Some(&level_preset)).await?;
+		let bytes = prompt_size((&model, config.as_ref(), false), (history_bytes, attached, req), Some(&level_preset))?;
 		let budget = admit(state, user.id, &model, bytes).await?;
 		levels.push((model, level_preset, config, budget));
 	}
@@ -77,15 +94,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		.await
 		.map_err(internal("Failed to start the arena round"))?;
 	let history = Message::list_active_by_chat(db, &chat.id).await.map_err(internal("Failed to fetch messages"))?;
-	let arena_req = StreamRequest {
-		reasoning_effort: None,
-		reasoning_budget_tokens: None,
-		tools_enabled: None,
-		sampling: None,
-		provider_slug: None,
-		provider_routing_mode: None,
-		..req.clone()
-	};
+	let arena_req = without_choices(req);
 
 	let cancel = CancellationToken::new();
 	let mut candidates = Vec::with_capacity(levels.len());
@@ -102,6 +111,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 			provider_slugs: &[],
 			config_tools: false,
 			interactive_ui: false,
+			prefetched_attachments: Some(&loaded_attachments),
 		};
 		let mut ir = build_request(db, &inputs, history.clone()).await?;
 		ir.metadata.insert("oxide_request_type".to_string(), ARENA_REQUEST_TYPE.to_string());

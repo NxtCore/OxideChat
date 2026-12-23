@@ -1,5 +1,5 @@
 use crate::routes::gateway::media::{run_form, run_json};
-use crate::routes::gateway::{run_chat, run_models, run_responses};
+use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
 };
@@ -40,33 +40,10 @@ pub async fn list_models(State(state): State<Arc<JobState>>, Extension(context):
 pub async fn chat_completions(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<GatewayAuthContext>,
-	Extension(mut log): Extension<RequestLogContext>,
-	SkinAwareJson(mut request): SkinAwareJson<OpenAIChatRequest>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(request): SkinAwareJson<OpenAIChatRequest>,
 ) -> Response {
-	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
-	let scope = GatewayRequestScope {
-		db: &state.db,
-		context: &context,
-		log,
-		usage_type: GatewayRoute::CHAT.usage_type,
-		streaming: request.stream.unwrap_or(false),
-	};
-	let requested = request.model.clone();
-	let mut cached_stats = None;
-	let estimate = |inference: &mut GatewayInference| {
-		if inference.preset.is_some() {
-			inference.apply_preset_to_chat(&mut request);
-			cached_stats = None;
-		}
-		inference.chat_estimate_cached(&context.policy, &mut request, &mut cached_stats)
-	};
-	let admitted = match admit_inference(&state, scope, GatewayRoute::CHAT, &requested, estimate).await {
-		Ok(admitted) => admitted,
-		Err(response) => return *response,
-	};
-	request.model.clone_from(&admitted.inference.engine_model_id);
-	let response = run_chat(request, admitted.inference, admitted.run).await;
-	gateway_limits::complete(&state, admitted.admission, response)
+	execute_chat_completion(&state, &context, log, request).await
 }
 
 /// Runs an authorized OpenAI-compatible responses request.

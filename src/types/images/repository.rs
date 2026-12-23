@@ -1,3 +1,4 @@
+use super::rows::IdImageRow;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -98,6 +99,38 @@ impl ImageContent {
 			.await
 	}
 
+	/// Loads a batch of images the user may read: their own images and icons.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the query fails.
+	pub async fn find_many_for_user(pool: &PgPool, ids: &[Uuid], user_id: Uuid) -> Result<std::collections::HashMap<Uuid, Self>, sqlx::Error> {
+		if ids.is_empty() {
+			return Ok(std::collections::HashMap::new());
+		}
+		let rows = sqlx::query_as!(
+			IdImageRow,
+			"SELECT id, data, file_path, mime_type FROM files WHERE id = ANY($1) AND kind = 'image' AND (user_id = $2 OR source IN ('icon', 'model_icon'))",
+			ids,
+			user_id
+		)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows
+			.into_iter()
+			.map(|row| {
+				(
+					row.id,
+					Self {
+						data: row.data,
+						file_path: row.file_path,
+						mime_type: row.mime_type,
+					},
+				)
+			})
+			.collect())
+	}
+
 	/// Stores a caption for an image.
 	///
 	/// # Errors
@@ -108,17 +141,22 @@ impl ImageContent {
 		Ok(())
 	}
 
-	/// Returns the stored caption of one of the user's images, if any.
+	/// Returns stored captions for a batch of the user's images.
 	///
 	/// # Errors
 	///
 	/// Returns a database error when the query fails.
-	pub async fn caption(pool: &PgPool, id: Uuid, user_id: Uuid) -> Result<Option<String>, sqlx::Error> {
-		let row: Option<(Option<String>,)> = sqlx::query_as("SELECT text FROM files WHERE id = $1 AND kind = 'image' AND user_id = $2")
-			.bind(id)
-			.bind(user_id)
-			.fetch_optional(pool)
-			.await?;
-		Ok(row.and_then(|r| r.0))
+	pub async fn captions_for_user(pool: &PgPool, ids: &[Uuid], user_id: Uuid) -> Result<std::collections::HashMap<Uuid, String>, sqlx::Error> {
+		if ids.is_empty() {
+			return Ok(std::collections::HashMap::new());
+		}
+		let rows = sqlx::query!(
+			r#"SELECT id, text AS "text!" FROM files WHERE id = ANY($1) AND kind = 'image' AND user_id = $2 AND text IS NOT NULL"#,
+			ids,
+			user_id
+		)
+		.fetch_all(pool)
+		.await?;
+		Ok(rows.into_iter().map(|row| (row.id, row.text)).collect())
 	}
 }

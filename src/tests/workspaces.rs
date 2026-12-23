@@ -90,4 +90,40 @@ mod tests {
 			.unwrap();
 		assert_eq!(remaining, 0);
 	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn workspace_chat_counts_are_user_scoped_and_exclude_archived_and_subagents(pool: PgPool) {
+		let user_a = create_user(&pool, "counts_a").await;
+		let user_b = create_user(&pool, "counts_b").await;
+
+		let default_a = Workspace::create(&pool, &user_a, "Default A", None, None, true).await.unwrap();
+		let project_a = Workspace::create(&pool, &user_a, "Project A", None, None, false).await.unwrap();
+		let empty_a = Workspace::create(&pool, &user_a, "Empty A", None, None, false).await.unwrap();
+		let default_b = Workspace::create(&pool, &user_b, "Default B", None, None, true).await.unwrap();
+
+		let _unassigned_a = Chat::create(&pool, &user_a, None, Some("Unassigned")).await.unwrap();
+		let _direct_default_a = Chat::create(&pool, &user_a, Some(&default_a.id), Some("Direct")).await.unwrap();
+		let parent_a = Chat::create(&pool, &user_a, Some(&project_a.id), Some("Project")).await.unwrap();
+		let archived_a = Chat::create(&pool, &user_a, Some(&project_a.id), Some("Archived")).await.unwrap();
+		sqlx::query("UPDATE chats SET is_archived = true WHERE id = $1").bind(archived_a.id).execute(&pool).await.unwrap();
+		sqlx::query("INSERT INTO chats (user_id, workspace_id, title, parent_chat_id, subagent_status) VALUES ($1, $2, 'Sub', $3, 'done')")
+			.bind(user_a)
+			.bind(project_a.id)
+			.bind(parent_a.id)
+			.execute(&pool)
+			.await
+			.unwrap();
+		let _other_user_chat = Chat::create(&pool, &user_b, None, Some("Other")).await.unwrap();
+
+		let list_a = Workspace::list_with_counts(&pool, &user_a).await.unwrap();
+		let by_id: std::collections::HashMap<Uuid, i64> = list_a.iter().map(|w| (w.id, w.chat_count)).collect();
+		assert_eq!(by_id.get(&default_a.id), Some(&2));
+		assert_eq!(by_id.get(&project_a.id), Some(&1));
+		assert_eq!(by_id.get(&empty_a.id), Some(&0));
+
+		assert_eq!(Workspace::find_with_count(&pool, &default_a.id, &user_a).await.unwrap().unwrap().chat_count, 2);
+		assert_eq!(Workspace::find_with_count(&pool, &project_a.id, &user_a).await.unwrap().unwrap().chat_count, 1);
+		assert_eq!(Workspace::find_with_count(&pool, &empty_a.id, &user_a).await.unwrap().unwrap().chat_count, 0);
+		assert_eq!(Workspace::find_with_count(&pool, &default_b.id, &user_b).await.unwrap().unwrap().chat_count, 1);
+	}
 }

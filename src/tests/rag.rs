@@ -1604,7 +1604,9 @@ mod model_access {
 			.bind(base.id)
 			.execute(&pool)
 			.await?;
-		KnowledgeBase::copy_chat_sources(&pool, &chat_id, &branch).await?;
+		let mut tx = pool.begin().await?;
+		KnowledgeBase::copy_chat_sources_in(&mut tx, &chat_id, &branch).await?;
+		tx.commit().await?;
 		assert!(!chat_allows_model(&pool, &branch, &other).await?, "a branch keeps the restriction");
 		assert_eq!(KnowledgeBase::chat_ids(&pool, &branch).await?, vec![base.id], "a branch keeps the attached bases");
 

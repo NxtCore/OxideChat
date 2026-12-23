@@ -531,6 +531,44 @@ mod prepare {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_regenerate_failure_leaves_the_chats_knowledge_bases_unchanged(pool: PgPool) -> TestResult {
+		use crate::types::rag::KnowledgeBase;
+
+		let setup = setup(&pool).await?;
+		let connection_id: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO rag_connections (name, kind, mode) VALUES ('Prepare connection', 'pgvector', 'managed') RETURNING id",
+		)
+		.fetch_one(&pool)
+		.await?;
+		let attached: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO knowledge_bases (name, connection_id, scope, owner_id, created_by) VALUES ('Attached', $1, 'personal', $2, $2) RETURNING id",
+		)
+		.bind(connection_id)
+		.bind(setup.user.id)
+		.fetch_one(&pool)
+		.await?;
+		let requested: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO knowledge_bases (name, connection_id, scope, owner_id, created_by) VALUES ('Requested', $1, 'personal', $2, $2) RETURNING id",
+		)
+		.bind(connection_id)
+		.bind(setup.user.id)
+		.fetch_one(&pool)
+		.await?;
+		sqlx::query("INSERT INTO chat_knowledge_bases (chat_id, knowledge_base_id) VALUES ($1, $2)")
+			.bind(setup.chat_id)
+			.bind(attached)
+			.execute(&pool)
+			.await?;
+
+		let mut req = request("prepare-model", Some(&uuid::Uuid::new_v4().to_string()))?;
+		req.knowledge_base_ids = Some(vec![requested]);
+		let error = rejection(&setup, &req).await?;
+		assert!(error.contains("Original message not found"), "{error}");
+		assert_eq!(KnowledgeBase::chat_ids(&pool, &setup.chat_id).await?, vec![attached]);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn a_retry_replaces_an_answer_saved_after_the_connection_was_lost(pool: PgPool) -> TestResult {
 		use crate::types::chat::runner::prepare::select_fork;
 

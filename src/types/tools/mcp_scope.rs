@@ -57,11 +57,18 @@ impl McpScope {
 			Self::System => McpServer::list_system(pool).await?,
 			Self::User(id) => McpServer::list_owned(pool, id).await?,
 		};
-		let mut responses = Vec::with_capacity(servers.len());
-		for server in servers {
-			responses.push(server.into_response_with_tools(pool, self.owner_id()).await);
+		if servers.is_empty() {
+			return Ok(Vec::new());
 		}
-		Ok(responses)
+		let server_ids: Vec<Uuid> = servers.iter().map(|s| s.id).collect();
+		let mut names_by_server = super::Tool::names_for_mcp_servers(pool, &server_ids, self.owner_id()).await.unwrap_or_default();
+		Ok(servers
+			.into_iter()
+			.map(|server| {
+				let names = names_by_server.remove(&server.id).unwrap_or_default();
+				server.into_response_with_tool_names(names)
+			})
+			.collect())
 	}
 
 	/// Validate the request against this scope's transport policy and create the server.
