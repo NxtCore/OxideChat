@@ -15,7 +15,7 @@ use uuid::Uuid;
 /// GET /api/v1/chats
 pub async fn list_chats(State(state): State<Arc<JobState>>, user: AuthUser, Query(page): Query<PageQuery>, Query(params): Query<ChatListParams>) -> Result<Response, AppError> {
 	let pagination = Chat::pagination(&page);
-	let mut chats = Chat::list_by_user(&state.db, &user.id, params.workspace_id.as_ref(), params.include_archived, pagination.limit, pagination.offset).await?;
+	let mut chats = Chat::list_by_user(&state.db, &user.id, &params, pagination.limit, pagination.offset).await?;
 	let has_more = chats.len() > pagination.page_size;
 	chats.truncate(pagination.page_size);
 	let chat_ids: Vec<Uuid> = chats.iter().map(|c| c.id).collect();

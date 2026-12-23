@@ -1,6 +1,17 @@
 import {describe, expect, test} from 'bun:test';
-import {formatChatAsJson, formatChatAsMarkdown, sanitizeFilename, splitHighlightSegments} from './chatExport';
+import {formatChatAsJson, formatChatAsMarkdown, sanitizeFilename, type ExportTranslate} from './chatExport';
 import type {ChatWithMessages} from '~/types/chat';
+
+const translations: Record<string, string> = {
+	'chat.export.untitled': 'Untitled chat',
+	'chat.export.exported_at': 'Exported on {date}',
+	'chat.export.role.user': 'User',
+	'chat.export.role.assistant': 'Assistant',
+	'chat.export.role.system': 'System',
+	'chat.export.reasoning': 'Reasoning',
+};
+
+const t: ExportTranslate = (key, args = {}) => (translations[key] ?? key).replace(/{(\w+)}/g, (match, name) => args[name] ?? match);
 
 function makeChatData(): ChatWithMessages {
 	return {
@@ -10,6 +21,8 @@ function makeChatData(): ChatWithMessages {
 			title: 'Rust Async Guide',
 			is_pinned: false,
 			is_archived: false,
+			branched_from_chat_id: null,
+			branched_from_message_id: null,
 			sampling: {},
 			subagent_model_id: null,
 			message_count: 2,
@@ -61,11 +74,18 @@ function makeChatData(): ChatWithMessages {
 
 describe('chatExport', () => {
 	test('formats Markdown with H1 title, timestamp, reasoning, and turns', () => {
-		const md = formatChatAsMarkdown(makeChatData(), undefined, '2026-01-02T00:00:00Z');
+		const md = formatChatAsMarkdown(makeChatData(), t, undefined, '2026-01-02T00:00:00Z');
 		expect(md).toContain('# Rust Async Guide');
-		expect(md).toContain('_Exported at 2026-01-02T00:00:00Z_');
+		expect(md).toContain('_Exported on 2026-01-02T00:00:00Z_');
 		expect(md).toContain('## User\n\nHow does Tokio work?');
 		expect(md).toContain('## Assistant\n\n<details>\n<summary>Reasoning</summary>\n\nThink about work-stealing executors.\n\n</details>\n\nTokio is an asynchronous runtime for Rust.');
+	});
+
+	test('formats Markdown with the translated untitled title', () => {
+		const data = makeChatData();
+		data.chat.title = null;
+		const md = formatChatAsMarkdown(data, t, undefined, '2026-01-02T00:00:00Z');
+		expect(md).toContain('# Untitled chat');
 	});
 
 	test('formats JSON with target chat metadata and messages', () => {
@@ -81,14 +101,5 @@ describe('chatExport', () => {
 	test('sanitizes filenames cleanly', () => {
 		expect(sanitizeFilename('Rust / Async: Guide!', 'abc')).toBe('rust-async-guide');
 		expect(sanitizeFilename('   ', 'abc')).toBe('chat-abc');
-	});
-
-	test('splits highlight segments safely without HTML injection', () => {
-		const segments = splitHighlightSegments('Debug <script> kubernetes pods', 'kubernetes');
-		expect(segments).toEqual([
-			{text: 'Debug <script> ', highlighted: false},
-			{text: 'kubernetes', highlighted: true},
-			{text: ' pods', highlighted: false},
-		]);
 	});
 });

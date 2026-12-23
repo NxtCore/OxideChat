@@ -89,7 +89,6 @@ const store = useMainStore();
 
 const shortcutLabel = computed(() => (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘K' : 'Ctrl+K'));
 
-/** The main chat whose subagents are listed under it: the open chat, or the main chat of an open subagent. */
 const lineageId = computed(() => chatStore.parentChat?.id ?? chatStore.activeChat?.id ?? null);
 
 interface ChatGroup {

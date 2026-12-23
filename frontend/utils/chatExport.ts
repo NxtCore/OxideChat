@@ -2,10 +2,7 @@ import type {ChatMessage, ChatWithMessages} from '~/types/chat';
 
 export type AssistantContentFormatter = (message: ChatMessage) => string;
 
-export interface HighlightSegment {
-	text: string;
-	highlighted: boolean;
-}
+export type ExportTranslate = (key: string, args?: {[key: string]: any}) => string;
 
 /**
  * Sanitizes a chat title or ID into a safe download filename stem.
@@ -48,54 +45,25 @@ export function formatChatAsJson(
  */
 export function formatChatAsMarkdown(
 	data: ChatWithMessages,
+	t: ExportTranslate,
 	formatAssistantContent?: AssistantContentFormatter,
 	exportedAt: string = new Date().toISOString()
 ): string {
-	const title = data.chat.title?.trim() || 'Untitled chat';
-	const lines: string[] = [`# ${title}`, '', `_Exported at ${exportedAt}_`, ''];
+	const title = data.chat.title?.trim() || t('chat.export.untitled');
+	const lines: string[] = [`# ${title}`, '', `_${t('chat.export.exported_at', {date: exportedAt})}_`, ''];
 
 	for (const message of data.messages) {
-		const roleLabel = message.role === 'user' ? 'User' : message.role === 'assistant' ? 'Assistant' : 'System';
+		const roleLabel = t(`chat.export.role.${message.role}`);
 		const content = message.role === 'assistant' && formatAssistantContent ? formatAssistantContent(message) : message.content;
 
 		lines.push(`## ${roleLabel}`, '');
 
 		if (message.reasoning_content?.trim()) {
-			lines.push('<details>', '<summary>Reasoning</summary>', '', message.reasoning_content.trim(), '', '</details>', '');
+			lines.push('<details>', `<summary>${t('chat.export.reasoning')}</summary>`, '', message.reasoning_content.trim(), '', '</details>', '');
 		}
 
 		lines.push(content.trim(), '');
 	}
 
 	return lines.join('\n').trimEnd() + '\n';
-}
-
-/**
- * Splits text into plain and highlighted segments matching any whitespace-separated
- * query term (case-insensitive), safe for rendering with Vue text interpolation.
- */
-export function splitHighlightSegments(text: string, query: string): HighlightSegment[] {
-	if (!text) return [];
-	const terms = Array.from(
-		new Set(
-			query
-				.trim()
-				.split(/\s+/)
-				.map(t => t.replace(/^["'()]+|["'()]+$/g, ''))
-				.filter(t => t.length >= 2)
-		)
-	);
-	if (terms.length === 0) {
-		return [{text, highlighted: false}];
-	}
-
-	const escaped = terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-	const pattern = new RegExp(`(${escaped.join('|')})`, 'gi');
-	const parts = text.split(pattern).filter(p => p.length > 0);
-	const lowerTerms = new Set(terms.map(t => t.toLowerCase()));
-
-	return parts.map(part => ({
-		text: part,
-		highlighted: lowerTerms.has(part.toLowerCase()),
-	}));
 }

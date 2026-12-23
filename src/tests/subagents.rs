@@ -215,7 +215,7 @@ mod database {
 	async fn subagent_chats_stay_out_of_lists_and_go_with_their_main_chat(pool: PgPool) -> TestResult {
 		let fixture = fixture(&pool).await?;
 		let child = child(&fixture, "Researcher").await?;
-		let listed: Vec<Uuid> = Chat::list_by_user(&pool, &fixture.user.id, None, true, 50, 0).await?.iter().map(|chat| chat.id).collect();
+		let listed: Vec<Uuid> = Chat::list_by_user(&pool, &fixture.user.id, &ChatListParams { include_archived: true, ..Default::default() }, 50, 0).await?.iter().map(|chat| chat.id).collect();
 		assert_eq!(listed, vec![fixture.chat.id]);
 		assert!(child.is_subagent());
 		assert_eq!(child.subagent_info(false).map(|info| info.status), Some(SubagentStatus::Interrupted));

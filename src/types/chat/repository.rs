@@ -10,10 +10,10 @@ use super::rows::{ChatSearchRow, SiblingCountRow, ToolExecutionRow, WorkspaceWit
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
 use crate::types::rag::KnowledgeBase;
 use crate::types::route_pins::RoutePin;
-use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, RunningTurns};
+use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, Pagination, RunningTurns};
 use crate::utils::response::ErrorCode;
 use super::{
-	Chat, ChatMessageResponse, ChatResponse, ChatSearchHighlights, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatListParams, ChatMessageResponse, ChatResponse, ChatSampling, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -93,76 +93,66 @@ impl Workspace {
 }
 
 impl Chat {
-	#[allow(clippy::too_many_arguments)]
 	pub async fn list_by_user(
 		pool: &PgPool,
 		user_id: &Uuid,
-		workspace_id: Option<&Uuid>,
-		include_archived: bool,
+		params: &ChatListParams,
 		limit: i64,
 		offset: i64,
 	) -> Result<Vec<Self>, sqlx::Error> {
-		if include_archived {
-			if let Some(ws_id) = workspace_id {
-				sqlx::query_as::<_, Chat>(
-					r#"
-					SELECT * FROM chats
-					WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND parent_chat_id IS NULL
-					ORDER BY is_pinned DESC, updated_at DESC
-					LIMIT $3 OFFSET $4
-					"#,
-				)
-				.bind(user_id)
-				.bind(ws_id)
-				.bind(limit)
-				.bind(offset)
-				.fetch_all(pool)
-				.await
-			} else {
-				sqlx::query_as::<_, Chat>(
-					r#"
-					SELECT * FROM chats
-					WHERE user_id = $1 AND parent_chat_id IS NULL
-					ORDER BY is_pinned DESC, updated_at DESC
-					LIMIT $2 OFFSET $3
-					"#,
-				)
-				.bind(user_id)
-				.bind(limit)
-				.bind(offset)
-				.fetch_all(pool)
-				.await
-			}
-		} else if let Some(ws_id) = workspace_id {
-			sqlx::query_as::<_, Chat>(
-				r#"
-				SELECT * FROM chats
-				WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND is_archived = false AND parent_chat_id IS NULL
-				ORDER BY is_pinned DESC, updated_at DESC
-				LIMIT $3 OFFSET $4
-				"#,
-			)
-			.bind(user_id)
-			.bind(ws_id)
-			.bind(limit)
-			.bind(offset)
-			.fetch_all(pool)
-			.await
-		} else {
-			sqlx::query_as::<_, Chat>(
-				r#"
-				SELECT * FROM chats
-				WHERE user_id = $1 AND is_archived = false AND parent_chat_id IS NULL
-				ORDER BY is_pinned DESC, updated_at DESC
-				LIMIT $2 OFFSET $3
-				"#,
-			)
-			.bind(user_id)
-			.bind(limit)
-			.bind(offset)
-			.fetch_all(pool)
-			.await
-		}
+		sqlx::query_as!(
+			Chat,
+			r#"
+			SELECT
+				id,
+				workspace_id,
+				title,
+				is_pinned AS "is_pinned!",
+				is_archived AS "is_archived!",
+				branched_from_chat_id,
+				branched_from_message_id,
+				sampling AS "sampling: sqlx::types::Json<ChatSampling>",
+				parent_chat_id,
+				subagent_status,
+				subagent_agent,
+				subagent_model_id,
+				excluded_mcp_connections,
+				created_at AS "created_at!",
+				updated_at AS "updated_at!"
+			FROM chats
+			WHERE user_id = $1
+			  AND parent_chat_id IS NULL
+			  AND (
+			      ($2 AND is_archived)
+			      OR (NOT $2 AND ($3 OR is_archived = false))
+			  )
+			  AND (
+			      $4::uuid IS NULL
+			      OR workspace_id = $4
+			      OR (workspace_id IS NULL AND EXISTS (
+			          SELECT 1 FROM workspaces w WHERE w.id = $4 AND w.user_id = $1 AND w.is_default
+			      ))
+			  )
+			  AND (
+			      $5::bool IS NULL OR $6::timestamptz IS NULL OR $7::uuid IS NULL
+			      OR (is_pinned, updated_at, id) < ($5, $6, $7)
+			  )
+			ORDER BY is_pinned DESC, updated_at DESC, id DESC
+			LIMIT $8
+			OFFSET CASE WHEN $5::bool IS NOT NULL AND $6::timestamptz IS NOT NULL AND $7::uuid IS NOT NULL THEN 0::bigint ELSE $9 END
+			"#,
+			user_id,
+			params.archived_only,
+			params.include_archived,
+			params.workspace_id,
+			params.before_pinned,
+			params.before_updated_at,
+			params.before_id,
+			limit,
+			offset,
+		)
+		.fetch_all(pool)
+		.await
 	}
 
 	pub async fn find_by_id_and_user(pool: &PgPool, id: &Uuid, user_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
@@ -300,7 +290,8 @@ impl Chat {
 	/// Full-text searches a user's chats across `chats.title` and active-fork `messages.content`.
 	///
 	/// Excludes subagent chats (`parent_chat_id IS NULL`), respects `workspace_id` and `include_archived`,
-	/// and returns paginated results with matched text snippets.
+	/// and returns paginated results with matched text snippets. The last word matches as a prefix, so results
+	/// appear while the user types, unless it is quoted or excluded.
 	///
 	/// # Errors
 	///
@@ -314,95 +305,105 @@ impl Chat {
 	) -> Result<Page<ChatSearchResultResponse>, AppError> {
 		let query = params.validated_query().ok_or(ErrorCode::ValidationFailed)?;
 		let pagination = Self::pagination(page);
+		let mut rows = Self::search_rows(pool, user_id, query, params, &pagination).await?;
+		let has_more = rows.len() > pagination.page_size;
+		rows.truncate(pagination.page_size);
+		let chat_ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+		let stats = Self::message_stats_batch(pool, &chat_ids).await?;
+		let items = rows
+			.into_iter()
+			.map(|row| {
+				let (chat, highlights) = row.into_parts();
+				let (count, last) = stats.get(&chat.id).copied().unwrap_or((0, None));
+				ChatSearchResultResponse { chat: chat.to_response(count, last), highlights }
+			})
+			.collect();
+		Ok(Page { has_more, items })
+	}
 
-		let mut rows = sqlx::query_as::<_, ChatSearchRow>(
+	/// Forces a plan per query: a cached generic plan ignores how common the searched words are and scans every
+	/// message of the user.
+	async fn search_rows(
+		pool: &PgPool,
+		user_id: &Uuid,
+		query: &str,
+		params: &ChatSearchParams,
+		pagination: &Pagination,
+	) -> Result<Vec<ChatSearchRow>, sqlx::Error> {
+		let mut tx = pool.begin().await?;
+		sqlx::query("SET LOCAL plan_cache_mode = force_custom_plan").execute(&mut *tx).await?;
+		let rows = sqlx::query_as!(
+			ChatSearchRow,
 			r#"
-			WITH q AS (
-				SELECT websearch_to_tsquery('simple', $2) AS tsq
+			WITH q AS NOT MATERIALIZED (
+				SELECT CASE WHEN typed::text ~ '(^|[ (])''[^'' ]+''$' AND $2 NOT LIKE '%"' THEN (typed::text || ':*')::tsquery ELSE typed END AS tsq
+				FROM (SELECT websearch_to_tsquery('simple', $2) AS typed) AS input
+			),
+			scope AS NOT MATERIALIZED (
+				SELECT c.id, c.search, c.updated_at
+				FROM chats c
+				WHERE c.user_id = $1
+				  AND c.parent_chat_id IS NULL
+				  AND ($4::bool OR c.is_archived = false)
+				  AND ($3::uuid IS NULL OR c.workspace_id = $3 OR (c.workspace_id IS NULL AND EXISTS (
+				      SELECT 1 FROM workspaces w WHERE w.id = $3 AND w.user_id = $1 AND w.is_default
+				  )))
+			),
+			hits AS (
+				SELECT s.id AS chat_id, s.updated_at, NULL::uuid AS message_id, ts_rank_cd(s.search, q.tsq) * 2 AS rank
+				FROM scope s
+				CROSS JOIN q
+				WHERE s.search @@ q.tsq
+				UNION ALL
+				SELECT s.id, s.updated_at, m.id, ts_rank_cd(m.search, q.tsq)
+				FROM messages m
+				JOIN scope s ON s.id = m.chat_id
+				CROSS JOIN q
+				WHERE m.search @@ q.tsq AND m.is_active_fork
+			),
+			page AS (
+				SELECT chat_id, updated_at, MAX(rank) AS rank, BOOL_OR(message_id IS NULL) AS title_matched,
+					(ARRAY_AGG(message_id ORDER BY rank DESC, message_id) FILTER (WHERE message_id IS NOT NULL))[1] AS message_id
+				FROM hits
+				GROUP BY chat_id, updated_at
+				ORDER BY rank DESC, updated_at DESC, chat_id DESC
+				LIMIT $5 OFFSET $6
 			)
 			SELECT
-				c.id,
+				c.id AS "id!",
 				c.workspace_id,
 				c.title,
-				c.is_pinned,
-				c.is_archived,
+				c.is_pinned AS "is_pinned!",
+				c.is_archived AS "is_archived!",
 				c.branched_from_chat_id,
 				c.branched_from_message_id,
-				c.sampling,
+				c.sampling AS "sampling!: sqlx::types::Json<ChatSampling>",
 				c.parent_chat_id,
 				c.subagent_status,
 				c.subagent_agent,
 				c.subagent_model_id,
-				c.excluded_mcp_connections,
-				c.created_at,
-				c.updated_at,
-				best_msg.snippet AS snippet,
-				(c.search @@ q.tsq) AS title_matched,
-				(best_msg.msg_rank IS NOT NULL) AS message_matched
-			FROM chats c
+				c.excluded_mcp_connections AS "excluded_mcp_connections!",
+				c.created_at AS "created_at!",
+				c.updated_at AS "updated_at!",
+				CASE WHEN p.title_matched THEN ts_headline('simple', c.title, q.tsq, 'HighlightAll=true, StartSel=' || chr(2) || ', StopSel=' || chr(3)) END AS title_headline,
+				ts_headline('simple', m.content, q.tsq, 'MaxWords=24, MinWords=8, MaxFragments=1, FragmentDelimiter=" ... ", StartSel=' || chr(2) || ', StopSel=' || chr(3)) AS snippet
+			FROM page p
+			JOIN chats c ON c.id = p.chat_id
+			LEFT JOIN messages m ON m.id = p.message_id
 			CROSS JOIN q
-			LEFT JOIN LATERAL (
-				SELECT
-					ts_rank_cd(m.search, q.tsq) AS msg_rank,
-					ts_headline(
-						'simple',
-						m.content,
-						q.tsq,
-						'StartSel="", StopSel="", MaxWords=24, MinWords=8, MaxFragments=1, FragmentDelimiter=" ... "'
-					) AS snippet
-				FROM messages m
-				WHERE m.chat_id = c.id
-				  AND m.is_active_fork = true
-				  AND m.search @@ q.tsq
-				ORDER BY ts_rank_cd(m.search, q.tsq) DESC, m.created_at DESC
-				LIMIT 1
-			) best_msg ON true
-			WHERE c.user_id = $1
-			  AND c.parent_chat_id IS NULL
-			  AND ($4::bool = true OR c.is_archived = false)
-			  AND (
-				$3::uuid IS NULL
-				OR c.workspace_id = $3
-				OR (c.workspace_id IS NULL AND EXISTS (
-					SELECT 1 FROM workspaces w WHERE w.id = $3 AND w.user_id = $1 AND w.is_default
-				))
-			  )
-			  AND ((c.search @@ q.tsq) OR best_msg.msg_rank IS NOT NULL)
-			ORDER BY GREATEST(
-				CASE WHEN c.search @@ q.tsq THEN ts_rank_cd(c.search, q.tsq) * 2.0 ELSE 0.0 END,
-				COALESCE(best_msg.msg_rank, 0.0)
-			) DESC,
-			c.updated_at DESC
-			LIMIT $5 OFFSET $6
+			ORDER BY p.rank DESC, p.updated_at DESC, c.id DESC
 			"#,
+			user_id,
+			query,
+			params.workspace_id,
+			params.include_archived,
+			pagination.limit,
+			pagination.offset,
 		)
-		.bind(user_id)
-		.bind(query)
-		.bind(params.workspace_id)
-		.bind(params.include_archived)
-		.bind(pagination.limit)
-		.bind(pagination.offset)
-		.fetch_all(pool)
+		.fetch_all(&mut *tx)
 		.await?;
-
-		let has_more = rows.len() > pagination.page_size;
-		rows.truncate(pagination.page_size);
-
-		let chat_ids: Vec<Uuid> = rows.iter().map(|r| r.chat.id).collect();
-		let stats = Self::message_stats_batch(pool, &chat_ids).await?;
-
-		let items = rows
-			.into_iter()
-			.map(|row| {
-				let (count, last) = stats.get(&row.chat.id).copied().unwrap_or((0, None));
-				ChatSearchResultResponse {
-					chat: row.chat.to_response(count, last),
-					highlights: ChatSearchHighlights { title: None, snippet: row.snippet },
-				}
-			})
-			.collect();
-
-		Ok(Page { has_more, items })
+		tx.commit().await?;
+		Ok(rows)
 	}
 }
 

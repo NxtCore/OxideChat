@@ -71,7 +71,7 @@ pub struct UpdateChatRequest {
 	pub is_archived: Option<bool>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ChatListParams {
 	pub workspace_id: Option<Uuid>,
 	#[serde(default)]

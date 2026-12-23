@@ -10,6 +10,7 @@ import {isPresetKey} from '~/utils/presets';
 import type {ArenaRoundResponse} from '~/types/presets';
 import type {ActiveChatStream, ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
 import {mergeActiveStreamMessages} from '~/utils/chatStream';
+import {chatBelongsToShownList, cursorFromPage, insertChatSorted, type ChatListCursor} from '~/utils/chatList';
 
 const inflightChatFetches = new Map<string, Promise<ChatWithMessages | null>>();
 
@@ -17,13 +18,19 @@ interface ChatState {
 	chats: Chat[];
 	activeChat: Chat | null;
 	chatsLoading: boolean;
-	currentPage: number;
+	chatCursor: ChatListCursor | null;
+	chatListSequence: number;
 	hasMoreChats: boolean;
 	chatsLoadingMore: boolean;
 	lastWorkspaceId: string | undefined;
 
 	archivedChatItems: Chat[];
 	archivedChatsLoading: boolean;
+	archivedCursor: ChatListCursor | null;
+	archivedListSequence: number;
+	archivedHasMore: boolean;
+	archivedChatsLoadingMore: boolean;
+	archivedLoadFailed: boolean;
 
 	messages: ChatMessage[];
 	messagesLoading: boolean;
@@ -60,13 +67,19 @@ export const useChatStore = defineStore('chat', {
 		chats: [],
 		activeChat: null,
 		chatsLoading: false,
-		currentPage: 1,
+		chatCursor: null,
+		chatListSequence: 0,
 		hasMoreChats: false,
 		chatsLoadingMore: false,
 		lastWorkspaceId: undefined,
 
 		archivedChatItems: [],
 		archivedChatsLoading: false,
+		archivedCursor: null,
+		archivedListSequence: 0,
+		archivedHasMore: false,
+		archivedChatsLoadingMore: false,
+		archivedLoadFailed: false,
 
 		draftSampling: {},
 
@@ -146,10 +159,6 @@ export const useChatStore = defineStore('chat', {
 		recentChats(): Chat[] {
 			return this.chats.filter(c => !c.is_pinned && !c.is_archived).sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
 		},
-
-		archivedChats(): Chat[] {
-			return this.chats.filter(c => c.is_archived);
-		},
 	},
 
 	actions: {
@@ -183,18 +192,19 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		resetPagination() {
-			this.currentPage = 1;
+			this.chatCursor = null;
 			this.hasMoreChats = false;
 			this.chatsLoadingMore = false;
 		},
 
 		async fetchChats(params?: ChatListParams & {append?: boolean}) {
 			const append = Boolean(params?.append);
-			const targetPage = params?.page ?? 1;
+			const sequence = ++this.chatListSequence;
 			if (append) {
 				this.chatsLoadingMore = true;
 			} else {
 				this.chatsLoading = true;
+				this.chatsLoadingMore = false;
 				this.lastWorkspaceId = params?.workspace_id;
 			}
 			try {
@@ -202,11 +212,16 @@ export const useChatStore = defineStore('chat', {
 				const query = new URLSearchParams();
 				if (params?.workspace_id) query.set('workspace_id', params.workspace_id);
 				if (params?.include_archived) query.set('include_archived', 'true');
-				if (targetPage > 1 || params?.page) query.set('page', targetPage.toString());
+				if (append && this.chatCursor) {
+					query.set('before_pinned', String(this.chatCursor.pinned));
+					query.set('before_updated_at', this.chatCursor.updated_at);
+					query.set('before_id', this.chatCursor.id);
+				}
 				if (params?.size) query.set('size', params.size.toString());
 
 				const url = `/api/v1/chats${query.toString() ? '?' + query.toString() : ''}`;
 				const pageData = await $customFetch<PaginatedResponse<Chat>>(url);
+				if (sequence !== this.chatListSequence) return;
 				if (append) {
 					const seen = new Set(this.chats.map(c => c.id));
 					for (const chat of pageData.items) {
@@ -218,15 +233,17 @@ export const useChatStore = defineStore('chat', {
 				} else {
 					this.chats = pageData.items;
 				}
-				this.currentPage = targetPage;
+				this.chatCursor = cursorFromPage(pageData.items);
 				this.hasMoreChats = pageData.has_more;
 			} catch (e) {
-				console.error('Failed to fetch chats:', e);
+				if (sequence === this.chatListSequence) console.error('Failed to fetch chats:', e);
 			} finally {
-				if (append) {
-					this.chatsLoadingMore = false;
-				} else {
-					this.chatsLoading = false;
+				if (sequence === this.chatListSequence) {
+					if (append) {
+						this.chatsLoadingMore = false;
+					} else {
+						this.chatsLoading = false;
+					}
 				}
 			}
 		},
@@ -235,44 +252,62 @@ export const useChatStore = defineStore('chat', {
 			if (!this.hasMoreChats || this.chatsLoadingMore || this.chatsLoading) return;
 			await this.fetchChats({
 				workspace_id: workspaceId ?? this.lastWorkspaceId,
-				page: this.currentPage + 1,
 				append: true,
 			});
 		},
 
-		async fetchArchivedChats() {
-			this.archivedChatsLoading = true;
+		async fetchArchivedChats(params?: {append?: boolean}) {
+			const append = Boolean(params?.append);
+			const sequence = ++this.archivedListSequence;
+			if (append) {
+				this.archivedChatsLoadingMore = true;
+			} else {
+				this.archivedChatsLoading = true;
+				this.archivedChatsLoadingMore = false;
+				this.archivedLoadFailed = false;
+			}
 			try {
 				const {$customFetch} = useNuxtApp();
-				const archived: Chat[] = [];
-				const seen = new Set<string>();
-				let page = 1;
-				const maxPages = 20;
-
-				while (page <= maxPages) {
-					const query = new URLSearchParams({
-						include_archived: 'true',
-						page: String(page),
-						size: '100',
-					});
-					const pageData = await $customFetch<PaginatedResponse<Chat>>(`/api/v1/chats?${query.toString()}`);
+				const query = new URLSearchParams({archived_only: 'true', size: '20'});
+				if (append && this.archivedCursor) {
+					query.set('before_pinned', String(this.archivedCursor.pinned));
+					query.set('before_updated_at', this.archivedCursor.updated_at);
+					query.set('before_id', this.archivedCursor.id);
+				}
+				const pageData = await $customFetch<PaginatedResponse<Chat>>(`/api/v1/chats?${query.toString()}`);
+				if (sequence !== this.archivedListSequence) return;
+				if (append) {
+					const seen = new Set(this.archivedChatItems.map(c => c.id));
 					for (const chat of pageData.items) {
-						if (chat.is_archived && !seen.has(chat.id)) {
+						if (!seen.has(chat.id)) {
 							seen.add(chat.id);
-							archived.push(chat);
+							this.archivedChatItems.push(chat);
 						}
 					}
-					if (!pageData.has_more) break;
-					page += 1;
+				} else {
+					this.archivedChatItems = pageData.items;
 				}
-
-				archived.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
-				this.archivedChatItems = archived;
+				this.archivedCursor = cursorFromPage(pageData.items);
+				this.archivedHasMore = pageData.has_more;
 			} catch (e) {
-				console.error('Failed to fetch archived chats:', e);
+				if (sequence === this.archivedListSequence) {
+					console.error('Failed to fetch archived chats:', e);
+					this.archivedLoadFailed = true;
+				}
 			} finally {
-				this.archivedChatsLoading = false;
+				if (sequence === this.archivedListSequence) {
+					if (append) {
+						this.archivedChatsLoadingMore = false;
+					} else {
+						this.archivedChatsLoading = false;
+					}
+				}
 			}
+		},
+
+		async loadMoreArchivedChats() {
+			if (!this.archivedHasMore || this.archivedChatsLoadingMore || this.archivedChatsLoading) return;
+			await this.fetchArchivedChats({append: true});
 		},
 
 		/** Fetches a chat and its active messages without mutating `activeChat`, `messages`, or `messagesLoading`. */
@@ -454,6 +489,7 @@ export const useChatStore = defineStore('chat', {
 				})) as Chat;
 				const index = this.chats.findIndex(c => c.id === id);
 				if (index !== -1) this.chats[index] = updated;
+				this.syncChatInList(updated);
 				if (this.activeChat?.id === id) this.activeChat = updated;
 
 				const archivedIdx = this.archivedChatItems.findIndex(c => c.id === id);
@@ -468,6 +504,16 @@ export const useChatStore = defineStore('chat', {
 			} catch (e) {
 				console.error('Failed to update chat:', e);
 				return false;
+			}
+		},
+
+		syncChatInList(chat: Chat) {
+			const workspaceStore = useWorkspaceStore();
+			const index = this.chats.findIndex(c => c.id === chat.id);
+			if (chatBelongsToShownList(chat, workspaceStore.activeWorkspaceId, workspaceStore.defaultWorkspace?.id)) {
+				if (index === -1) insertChatSorted(this.chats, chat);
+			} else if (index !== -1) {
+				this.chats.splice(index, 1);
 			}
 		},
 

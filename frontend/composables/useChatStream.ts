@@ -8,7 +8,7 @@ import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {baseModelId} from '~/utils/presets';
 import {localMcpRequest} from '~/utils/localMcp';
 import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
-import type {ActiveChatStream, ChatMessage} from '~/types/chat';
+import type {ActiveChatStream, Chat, ChatMessage} from '~/types/chat';
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
 	const server = preferencesStore.userMcpServers.find(s => s.id === serverId);
@@ -70,6 +70,10 @@ export function useChatStream() {
 	/** Removes the copy of a message that a reload added while its placeholder was still waiting for the saved ID. */
 	function dropLoadedCopy(message: ChatMessage) {
 		if (chatStore.messages.includes(message)) chatStore.messages = chatStore.messages.filter(m => m === message || m.id !== message.id);
+	}
+
+	function streamChat(chatId: string): Chat | null {
+		return chatStore.chats.find(c => c.id === chatId) ?? (chatStore.activeChat?.id === chatId ? chatStore.activeChat : null);
 	}
 
 	/** Shows the answer and the messages after it again that a failed regeneration right before this message hid. */
@@ -190,10 +194,11 @@ export function useChatStream() {
 						chatStore.fetchChat(chatId, {silent: true});
 					}
 				}
-				const chat = chatStore.chats.find(c => c.id === chatId);
+				const chat = streamChat(chatId);
 				if (chat) {
 					chat.message_count += 2;
 					chat.updated_at = new Date().toISOString();
+					chatStore.syncChatInList(chat);
 				}
 				useBudgetStore()
 					.fetchMyBudget()
@@ -201,8 +206,11 @@ export function useChatStream() {
 				break;
 			}
 			case 'title': {
-				const chat = chatStore.chats.find(c => c.id === chatId);
-				if (chat) chat.title = data.title;
+				const chat = streamChat(chatId);
+				if (chat) {
+					chat.title = data.title;
+					chatStore.syncChatInList(chat);
+				}
 				break;
 			}
 			case 'arena_started': {
@@ -248,8 +256,11 @@ export function useChatStream() {
 				if (round) round.user_message_id = userMsg?.id ?? round.user_message_id;
 				if (streamEntry) chatStore.clearStream(streamEntry);
 				chatStore.markChatCompletedUnread(chatId, 'replied');
-				const chat = chatStore.chats.find(c => c.id === chatId);
-				if (chat) chat.updated_at = new Date().toISOString();
+				const chat = streamChat(chatId);
+				if (chat) {
+					chat.updated_at = new Date().toISOString();
+					chatStore.syncChatInList(chat);
+				}
 				useBudgetStore()
 					.fetchMyBudget()
 					.catch(() => {});

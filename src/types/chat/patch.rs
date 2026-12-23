@@ -1,7 +1,7 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{Chat, ChatSampling, CreateWorkspaceRequest, Message, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
+use super::{Chat, ChatSampling, CreateWorkspaceRequest, ImportedChat, Message, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
 
 impl Workspace {
 	pub async fn create_from_request(pool: &PgPool, user_id: &Uuid, req: &CreateWorkspaceRequest) -> Result<Self, sqlx::Error> {
@@ -283,6 +283,61 @@ impl Chat {
 			.await?;
 		Ok(result.rows_affected() > 0)
 	}
+
+	/// Inserts all imported chats in one UNNEST statement, generating UUIDs in Rust.
+	/// Returns the generated chat IDs in the same order as `chats`.
+	///
+	/// # Errors
+	/// Returns a database error when the insert fails.
+	pub async fn insert_imported_batch<'e, E: sqlx::PgExecutor<'e>>(
+		executor: E,
+		user_id: &Uuid,
+		workspace_id: Option<&Uuid>,
+		chats: &[ImportedChat],
+	) -> Result<Vec<Uuid>, sqlx::Error> {
+		if chats.is_empty() {
+			return Ok(Vec::new());
+		}
+
+		let len = chats.len();
+		let mut ids = Vec::with_capacity(len);
+		let mut titles = Vec::with_capacity(len);
+		let mut is_pinned = Vec::with_capacity(len);
+		let mut is_archived = Vec::with_capacity(len);
+		let mut created_ats = Vec::with_capacity(len);
+		let mut updated_ats = Vec::with_capacity(len);
+
+		for chat in chats {
+			ids.push(Uuid::new_v4());
+			titles.push(chat.title.as_deref());
+			is_pinned.push(chat.is_pinned);
+			is_archived.push(chat.is_archived);
+			created_ats.push(chat.created_at);
+			updated_ats.push(chat.updated_at);
+		}
+
+		sqlx::query(
+			r#"
+			INSERT INTO chats (id, user_id, workspace_id, title, is_pinned, is_archived, created_at, updated_at)
+			SELECT u.id, $1, $2, u.title, u.is_pinned, u.is_archived, u.created_at, u.updated_at
+			FROM UNNEST(
+				$3::uuid[], $4::text[], $5::bool[], $6::bool[], $7::timestamptz[], $8::timestamptz[]
+			) AS u(id, title, is_pinned, is_archived, created_at, updated_at)
+			"#,
+		)
+		.bind(user_id)
+		.bind(workspace_id)
+		.bind(&ids)
+		.bind(&titles)
+		.bind(&is_pinned)
+		.bind(&is_archived)
+		.bind(&created_ats)
+		.bind(&updated_ats)
+		.execute(executor)
+		.await?;
+
+		Ok(ids)
+	}
 }
 
 impl Message {
@@ -547,6 +602,66 @@ impl Message {
 			.execute(pool)
 			.await?;
 		Ok(result.rows_affected() > 0)
+	}
+
+	/// Inserts all messages of imported chats in one UNNEST statement, generating UUIDs in Rust
+	/// and linking each message to the one before it via `parent_id`.
+	///
+	/// # Errors
+	/// Returns a database error when the insert fails.
+	pub async fn insert_imported_batch<'e, E: sqlx::PgExecutor<'e>>(
+		executor: E,
+		chat_ids: &[Uuid],
+		chats: &[ImportedChat],
+	) -> Result<(), sqlx::Error> {
+		let total: usize = chats.iter().map(|c| c.messages.len()).sum();
+		if total == 0 {
+			return Ok(());
+		}
+
+		let mut ids = Vec::with_capacity(total);
+		let mut chat_id_col = Vec::with_capacity(total);
+		let mut roles = Vec::with_capacity(total);
+		let mut contents = Vec::with_capacity(total);
+		let mut reasoning_contents = Vec::with_capacity(total);
+		let mut parent_ids = Vec::with_capacity(total);
+		let mut created_ats = Vec::with_capacity(total);
+
+		for (chat_id, chat) in chat_ids.iter().zip(chats.iter()) {
+			let mut prev_id: Option<Uuid> = None;
+			for msg in &chat.messages {
+				let msg_id = Uuid::new_v4();
+				ids.push(msg_id);
+				chat_id_col.push(*chat_id);
+				roles.push(msg.role.as_str());
+				contents.push(msg.content.as_str());
+				reasoning_contents.push(msg.reasoning_content.as_deref());
+				parent_ids.push(prev_id);
+				created_ats.push(msg.created_at);
+				prev_id = Some(msg_id);
+			}
+		}
+
+		sqlx::query(
+			r#"
+			INSERT INTO messages (id, chat_id, role, content, reasoning_content, parent_id, fork_index, is_active_fork, created_at, updated_at)
+			SELECT u.id, u.chat_id, u.role, u.content, u.reasoning_content, u.parent_id, 1, TRUE, u.created_at, u.created_at
+			FROM UNNEST(
+				$1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::uuid[], $7::timestamptz[]
+			) AS u(id, chat_id, role, content, reasoning_content, parent_id, created_at)
+			"#,
+		)
+		.bind(&ids)
+		.bind(&chat_id_col)
+		.bind(&roles)
+		.bind(&contents)
+		.bind(&reasoning_contents)
+		.bind(&parent_ids)
+		.bind(&created_ats)
+		.execute(executor)
+		.await?;
+
+		Ok(())
 	}
 }
 

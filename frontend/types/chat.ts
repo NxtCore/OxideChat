@@ -9,7 +9,10 @@ import type {ThemeCssVars} from './generated/ThemeCssVars';
 
 export type {Chat} from './generated/Chat';
 export type {ChatSearchResult} from './generated/ChatSearchResult';
+export type {ChatSearchHighlights} from './generated/ChatSearchHighlights';
 export type {ImportChatsResponse} from './generated/ImportChatsResponse';
+export type {ImportWarning} from './generated/ImportWarning';
+export type {ImportWarningReason} from './generated/ImportWarningReason';
 export type {ParentChat, SubagentStatus, SubagentSummary};
 
 /** What the open tab saw of a subagent while it ran. */
@@ -207,14 +210,5 @@ export interface FetchedTheme {
 export interface ChatListParams {
 	workspace_id?: string;
 	include_archived?: boolean;
-	page?: number;
-	size?: number;
-}
-
-export interface ChatSearchParams {
-	q: string;
-	workspace_id?: string;
-	include_archived?: boolean;
-	page?: number;
 	size?: number;
 }

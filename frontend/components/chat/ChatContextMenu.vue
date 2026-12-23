@@ -107,6 +107,7 @@ import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import {useMainStore} from '~/stores';
 import {messageMarkdown} from '~/utils/interactiveUi';
+import {downloadFile} from '~/utils/developer';
 import {formatChatAsJson, formatChatAsMarkdown, sanitizeFilename} from '~/utils/chatExport';
 
 const props = defineProps<{
@@ -150,7 +151,6 @@ async function moveToWorkspace(workspaceId: string) {
 		return;
 	}
 	await chatStore.updateChat(props.chat.id, {workspace_id: workspaceId});
-	await chatStore.fetchChats({workspace_id: workspaceStore.activeWorkspaceId || undefined});
 	workspaceStore.fetchWorkspaces();
 }
 
@@ -165,17 +165,10 @@ async function exportChat(format: 'json' | 'markdown') {
 		}
 		const formatAssistant = (message: ChatMessage) => messageMarkdown(message, store.base?.interactive_ui, store.getTranslation);
 		const stem = sanitizeFilename(data.chat.title, data.chat.id);
-		const content = format === 'json' ? formatChatAsJson(data, formatAssistant) : formatChatAsMarkdown(data, formatAssistant);
+		const content = format === 'json' ? formatChatAsJson(data, formatAssistant) : formatChatAsMarkdown(data, store.getTranslation, formatAssistant);
 		const mime = format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8';
 		const ext = format === 'json' ? 'json' : 'md';
-
-		const blob = new Blob([content], {type: mime});
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `${stem}.${ext}`;
-		a.click();
-		URL.revokeObjectURL(url);
+		downloadFile(`${stem}.${ext}`, content, mime);
 	} finally {
 		exporting.value = false;
 	}

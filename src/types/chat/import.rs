@@ -1,19 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, SubsecRound, TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{Chat, ImportChatsResponse, ImportWarning, ImportWarningReason};
+use super::{Chat, ChatResponse, ChatSampling, ImportChatsResponse, ImportWarning, ImportWarningReason, Message};
 
 /// Maximum number of chats allowed in a single import request.
-pub const MAX_IMPORT_CHATS: usize = 200;
+pub const MAX_IMPORT_CHATS: usize = 5_000;
 /// Maximum number of messages allowed per imported chat.
-pub const MAX_IMPORT_MESSAGES_PER_CHAT: usize = 2_000;
+pub const MAX_IMPORT_MESSAGES_PER_CHAT: usize = 5_000;
 /// Maximum total number of messages allowed across a single import request.
-pub const MAX_IMPORT_TOTAL_MESSAGES: usize = 20_000;
+pub const MAX_IMPORT_TOTAL_MESSAGES: usize = 100_000;
 /// Maximum length of a chat title (`chats.title` is `VARCHAR(255)`).
 const MAX_TITLE_CHARS: usize = 255;
 
@@ -80,6 +80,25 @@ pub struct ParsedImport {
 	pub warnings: Vec<ImportWarning>,
 }
 
+struct RawMessage {
+	role: String,
+	content: String,
+	reasoning_content: Option<String>,
+	created_at: Option<DateTime<Utc>>,
+}
+
+struct RawChat {
+	title: Option<String>,
+	is_pinned: bool,
+	is_archived: bool,
+	created_at: Option<DateTime<Utc>>,
+	updated_at: Option<DateTime<Utc>>,
+	messages: Vec<RawMessage>,
+	dropped_count: usize,
+}
+
+type ChatReader = fn(&Value) -> Option<RawChat>;
+
 #[derive(Debug, Deserialize)]
 struct OxideChatExport {
 	chat: OxideChatMeta,
@@ -105,6 +124,10 @@ struct OxideMessageExport {
 	role: String,
 	#[serde(default)]
 	content: String,
+	#[serde(default)]
+	content_parts: Option<Vec<Value>>,
+	#[serde(default)]
+	tool_calls: Option<Vec<Value>>,
 	#[serde(default)]
 	reasoning_content: Option<String>,
 	#[serde(default)]
@@ -155,7 +178,9 @@ struct ChatGptAuthor {
 #[derive(Debug, Deserialize)]
 struct ChatGptContent {
 	#[serde(default)]
-	parts: Vec<Value>,
+	parts: Option<Vec<Value>>,
+	#[serde(default)]
+	text: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,8 +189,13 @@ struct ChatGptMetadata {
 	is_visually_hidden_from_conversation: Option<bool>,
 }
 
+fn strip_nul(s: &str) -> String {
+	s.chars().filter(|&c| c != '\u{0}').collect()
+}
+
 fn truncate_title(title: Option<String>) -> Option<String> {
-	let trimmed = title?.trim().to_owned();
+	let cleaned = strip_nul(&title?);
+	let trimmed = cleaned.trim().to_owned();
 	if trimmed.is_empty() {
 		return None;
 	}
@@ -175,65 +205,146 @@ fn truncate_title(title: Option<String>) -> Option<String> {
 	Some(trimmed.chars().take(MAX_TITLE_CHARS).collect())
 }
 
-fn timestamp_from_unix_f64(ts: Option<f64>, fallback: DateTime<Utc>) -> DateTime<Utc> {
-	let Some(ts) = ts.filter(|v| v.is_finite() && *v > 0.0) else {
-		return fallback;
-	};
+fn timestamp_from_unix_f64(ts: f64) -> Option<DateTime<Utc>> {
+	if !ts.is_finite() || ts <= 0.0 {
+		return None;
+	}
 	#[allow(clippy::cast_possible_truncation)]
-	let secs = ts.trunc() as i64;
-	#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-	let nanos = ((ts.fract()) * 1_000_000_000.0).clamp(0.0, 999_999_999.0) as u32;
-	Utc.timestamp_opt(secs, nanos).single().unwrap_or(fallback)
+	let micros = (ts * 1_000_000.0) as i64;
+	Utc.timestamp_micros(micros).single()
 }
 
-fn normalize_oxide_export(item: OxideChatExport, index: usize, now: DateTime<Utc>, warnings: &mut Vec<ImportWarning>) -> Result<Option<ImportedChat>, ChatImportError> {
-	let mut messages = Vec::with_capacity(item.messages.len());
-	for msg in item.messages {
+/// Rounds to the microseconds Postgres stores and drops times outside the years 1 to 9999.
+fn storable_time(time: DateTime<Utc>) -> Option<DateTime<Utc>> {
+	(1..=9999).contains(&time.year()).then(|| time.trunc_subsecs(6))
+}
+
+/// Makes the times of a message chain strictly increasing: a missing time, or one that is not later than the
+/// previous one, becomes the previous time plus a microsecond. Leading messages without a time start at `start`.
+fn increasing_times(times: &[Option<DateTime<Utc>>], start: DateTime<Utc>) -> Vec<DateTime<Utc>> {
+	let mut previous: Option<DateTime<Utc>> = None;
+	times
+		.iter()
+		.map(|time| {
+			let next = match (previous, *time) {
+				(None, time) => time.unwrap_or(start),
+				(Some(previous), Some(time)) if time > previous => time,
+				(Some(previous), _) => previous + Duration::microseconds(1),
+			};
+			previous = Some(next);
+			next
+		})
+		.collect()
+}
+
+fn is_text_part(part: &Value) -> bool {
+	match part {
+		Value::String(_) => true,
+		Value::Object(obj) => {
+			let t = obj.get("type").and_then(Value::as_str);
+			t == Some("text") || (t.is_none() && obj.get("text").is_some())
+		}
+		_ => false,
+	}
+}
+
+fn part_text(part: &Value) -> Option<&str> {
+	match part {
+		Value::String(s) => Some(s.as_str()),
+		Value::Object(obj) => obj.get("text").and_then(Value::as_str),
+		_ => None,
+	}
+}
+
+fn part_name(part: &Value) -> Option<&str> {
+	let Value::Object(obj) = part else {
+		return None;
+	};
+	obj.get("filename")
+		.and_then(Value::as_str)
+		.or_else(|| obj.get("name").and_then(Value::as_str))
+		.filter(|s| !s.is_empty())
+}
+
+fn extract_text_from_parts(parts: &[Value]) -> String {
+	parts
+		.iter()
+		.filter(|p| is_text_part(p))
+		.filter_map(part_text)
+		.filter(|s| !s.is_empty())
+		.collect::<Vec<_>>()
+		.join("\n")
+}
+
+fn count_non_text_parts(parts: &[Value]) -> usize {
+	parts.iter().filter(|p| !is_text_part(p)).count()
+}
+
+fn attachment_placeholders(parts: &[Value]) -> Vec<String> {
+	parts
+		.iter()
+		.filter(|p| !is_text_part(p))
+		.map(|p| match part_name(p) {
+			Some(name) => format!("📎 {name}"),
+			None => String::from("📎"),
+		})
+		.collect()
+}
+
+/// Returns the text of a message, or a placeholder line per attachment when it has no text.
+fn message_content(text: &str, parts: &[Value]) -> Option<String> {
+	let text = strip_nul(text);
+	if !text.trim().is_empty() {
+		return Some(text);
+	}
+	let placeholders = attachment_placeholders(parts);
+	(!placeholders.is_empty()).then(|| strip_nul(&placeholders.join("\n")))
+}
+
+fn read_oxide_chat(raw: &Value) -> Option<RawChat> {
+	let export = OxideChatExport::deserialize(raw).ok()?;
+	let mut messages = Vec::with_capacity(export.messages.len());
+	let mut dropped_count = 0;
+
+	for msg in export.messages {
 		let role = msg.role.trim().to_ascii_lowercase();
 		if role != "user" && role != "assistant" {
 			continue;
 		}
-		if msg.content.trim().is_empty() {
+		let parts = msg.content_parts.unwrap_or_default();
+		dropped_count += count_non_text_parts(&parts) + msg.tool_calls.map_or(0, |calls| calls.len());
+
+		let text = if msg.content.trim().is_empty() { extract_text_from_parts(&parts) } else { msg.content };
+		let Some(content) = message_content(&text, &parts) else {
 			continue;
-		}
-		messages.push(ImportedMessage {
+		};
+		messages.push(RawMessage {
 			role,
-			content: msg.content,
-			reasoning_content: msg.reasoning_content.filter(|r| !r.trim().is_empty()),
-			created_at: msg.created_at.unwrap_or(now),
+			content,
+			reasoning_content: msg.reasoning_content.map(|r| strip_nul(&r)).filter(|r| !r.trim().is_empty()),
+			created_at: msg.created_at,
 		});
 	}
-	if messages.len() > MAX_IMPORT_MESSAGES_PER_CHAT {
-		return Err(ChatImportError::TooManyMessages);
-	}
-	if messages.is_empty() {
-		warnings.push(ImportWarning { reason: ImportWarningReason::NoMessages, index: index + 1, title: item.chat.title.clone(), count: None });
-		return Ok(None);
-	}
-	let created_at = item.chat.created_at.unwrap_or_else(|| messages.first().map_or(now, |m| m.created_at));
-	let updated_at = item.chat.updated_at.unwrap_or_else(|| messages.last().map_or(created_at, |m| m.created_at));
-	Ok(Some(ImportedChat {
-		title: truncate_title(item.chat.title),
-		is_pinned: item.chat.is_pinned,
-		is_archived: item.chat.is_archived,
-		created_at,
-		updated_at,
+
+	Some(RawChat {
+		title: export.chat.title,
+		is_pinned: export.chat.is_pinned,
+		is_archived: export.chat.is_archived,
+		created_at: export.chat.created_at,
+		updated_at: export.chat.updated_at,
 		messages,
-	}))
+		dropped_count,
+	})
 }
 
 fn extract_chatgpt_text(content: &ChatGptContent) -> String {
-	content
-		.parts
-		.iter()
-		.filter_map(|part| match part {
-			Value::String(text) => Some(text.as_str()),
-			Value::Object(obj) => obj.get("text").and_then(Value::as_str),
-			_ => None,
-		})
-		.filter(|s| !s.is_empty())
-		.collect::<Vec<_>>()
-		.join("\n")
+	if let Some(parts) = &content.parts {
+		let text = extract_text_from_parts(parts);
+		if !text.trim().is_empty() {
+			return text;
+		}
+	}
+	content.text.clone().unwrap_or_default()
 }
 
 fn pick_chatgpt_leaf(conv: &ChatGptConversation) -> Option<&str> {
@@ -253,12 +364,7 @@ fn pick_chatgpt_leaf(conv: &ChatGptConversation) -> Option<&str> {
 		.map(|(id, _)| id.as_str())
 }
 
-fn normalize_chatgpt_conversation(conv: &ChatGptConversation, index: usize, now: DateTime<Utc>, warnings: &mut Vec<ImportWarning>) -> Result<Option<ImportedChat>, ChatImportError> {
-	let Some(start_id) = pick_chatgpt_leaf(conv) else {
-		warnings.push(ImportWarning { reason: ImportWarningReason::NoMessages, index: index + 1, title: conv.title.clone(), count: None });
-		return Ok(None);
-	};
-
+fn walk_chatgpt_chain<'a>(conv: &'a ChatGptConversation, start_id: &str) -> Vec<&'a ChatGptNode> {
 	let mut chain: Vec<&ChatGptNode> = Vec::new();
 	let mut visited: HashSet<&str> = HashSet::new();
 	let mut cursor = Some(start_id);
@@ -273,110 +379,133 @@ fn normalize_chatgpt_conversation(conv: &ChatGptConversation, index: usize, now:
 		cursor = node.parent.as_deref();
 	}
 	chain.reverse();
+	chain
+}
 
-	let mut messages = Vec::new();
-	for node in chain {
-		let Some(msg) = &node.message else {
-			continue;
-		};
+fn read_chatgpt_chat(raw: &Value) -> Option<RawChat> {
+	let conv = ChatGptConversation::deserialize(raw).ok()?;
+	let chain = pick_chatgpt_leaf(&conv).map(|leaf| walk_chatgpt_chain(&conv, leaf)).unwrap_or_default();
+	let mut messages = Vec::with_capacity(chain.len());
+	let mut dropped_count = 0;
+
+	for msg in chain.into_iter().filter_map(|node| node.message.as_ref()) {
 		if msg.metadata.as_ref().and_then(|m| m.is_visually_hidden_from_conversation) == Some(true) {
 			continue;
 		}
 		let role = msg.author.as_ref().map_or("", |a| a.role.as_str());
-		if role != "user" && role != "assistant" {
-			continue;
+		if role == "tool" {
+			dropped_count += 1;
 		}
-		let Some(content) = &msg.content else {
+		let Some(content) = msg.content.as_ref().filter(|_| role == "user" || role == "assistant") else {
 			continue;
 		};
-		let text = extract_chatgpt_text(content);
-		if text.trim().is_empty() {
+		let parts = content.parts.as_deref().unwrap_or_default();
+		dropped_count += count_non_text_parts(parts);
+
+		let Some(content) = message_content(&extract_chatgpt_text(content), parts) else {
 			continue;
-		}
-		messages.push(ImportedMessage {
+		};
+		messages.push(RawMessage {
 			role: role.to_owned(),
-			content: text,
+			content,
 			reasoning_content: None,
-			created_at: timestamp_from_unix_f64(msg.create_time, now),
+			created_at: msg.create_time.and_then(timestamp_from_unix_f64),
 		});
 	}
 
-	if messages.len() > MAX_IMPORT_MESSAGES_PER_CHAT {
-		return Err(ChatImportError::TooManyMessages);
-	}
-	if messages.is_empty() {
-		warnings.push(ImportWarning { reason: ImportWarningReason::NoMessages, index: index + 1, title: conv.title.clone(), count: None });
-		return Ok(None);
-	}
-
-	let created_at = timestamp_from_unix_f64(conv.create_time, messages.first().map_or(now, |m| m.created_at));
-	let updated_at = timestamp_from_unix_f64(conv.update_time, messages.last().map_or(created_at, |m| m.created_at));
-	Ok(Some(ImportedChat {
-		title: truncate_title(conv.title.clone()),
+	Some(RawChat {
 		is_pinned: false,
 		is_archived: false,
-		created_at,
+		created_at: conv.create_time.and_then(timestamp_from_unix_f64),
+		updated_at: conv.update_time.and_then(timestamp_from_unix_f64),
+		title: conv.title,
+		messages,
+		dropped_count,
+	})
+}
+
+fn raw_title(raw: &Value) -> Option<String> {
+	let title = raw.get("title").or_else(|| raw.get("chat")?.get("title"))?;
+	truncate_title(title.as_str().map(str::to_owned))
+}
+
+/// Turns one entry of the file into a chat, or the warning that explains why it was skipped.
+fn normalize_chat(raw: &Value, read: ChatReader, now: DateTime<Utc>) -> Result<(ImportedChat, usize), (ImportWarningReason, Option<usize>)> {
+	let chat = read(raw).ok_or((ImportWarningReason::Malformed, None))?;
+	if chat.messages.is_empty() {
+		return Err((ImportWarningReason::NoMessages, None));
+	}
+	if chat.messages.len() > MAX_IMPORT_MESSAGES_PER_CHAT {
+		return Err((ImportWarningReason::TooManyMessages, Some(chat.messages.len())));
+	}
+
+	let times: Vec<_> = chat.messages.iter().map(|m| m.created_at.and_then(storable_time)).collect();
+	let chat_created_at = chat.created_at.and_then(storable_time);
+	let start = chat_created_at.or_else(|| times.iter().flatten().next().copied()).unwrap_or_else(|| now.trunc_subsecs(6));
+	let times = increasing_times(&times, start);
+	let updated_at = chat.updated_at.and_then(storable_time).or_else(|| times.last().copied()).unwrap_or(start);
+
+	let messages = chat
+		.messages
+		.into_iter()
+		.zip(times)
+		.map(|(msg, created_at)| ImportedMessage {
+			role: msg.role,
+			content: msg.content,
+			reasoning_content: msg.reasoning_content,
+			created_at,
+		})
+		.collect();
+	let imported = ImportedChat {
+		title: truncate_title(chat.title),
+		is_pinned: chat.is_pinned,
+		is_archived: chat.is_archived,
+		created_at: chat_created_at.unwrap_or(start),
 		updated_at,
 		messages,
-	}))
+	};
+	Ok((imported, chat.dropped_count))
 }
 
-fn parse_oxide_list(items: Vec<Value>, now: DateTime<Utc>) -> Result<ParsedImport, ChatImportError> {
+fn detect_reader(item: &Value) -> Option<ChatReader> {
+	let map = item.as_object()?;
+	if map.contains_key("chat") && map.contains_key("messages") {
+		return Some(read_oxide_chat);
+	}
+	map.contains_key("mapping").then_some(read_chatgpt_chat as ChatReader)
+}
+
+fn parse_list(items: &[Value], read: ChatReader) -> Result<ParsedImport, ChatImportError> {
 	if items.len() > MAX_IMPORT_CHATS {
 		return Err(ChatImportError::TooManyChats);
 	}
+	let now = Utc::now();
 	let mut chats = Vec::with_capacity(items.len());
-	let mut skipped_count = 0;
 	let mut warnings = Vec::new();
-	let mut total_messages = 0usize;
+	let mut total_messages = 0;
 
-	for (index, raw) in items.into_iter().enumerate() {
-		let export: OxideChatExport = serde_json::from_value(raw).map_err(|_| ChatImportError::UnsupportedFormat)?;
-		match normalize_oxide_export(export, index, now, &mut warnings)? {
-			Some(chat) => {
-				total_messages = total_messages.saturating_add(chat.messages.len());
+	for (index, raw) in items.iter().enumerate() {
+		let (reason, count) = match normalize_chat(raw, read, now) {
+			Ok((chat, dropped_count)) => {
+				total_messages += chat.messages.len();
 				if total_messages > MAX_IMPORT_TOTAL_MESSAGES {
 					return Err(ChatImportError::TooManyMessages);
 				}
 				chats.push(chat);
+				if dropped_count == 0 {
+					continue;
+				}
+				(ImportWarningReason::ContentDropped, Some(dropped_count))
 			}
-			None => skipped_count += 1,
-		}
+			Err(skipped) => skipped,
+		};
+		warnings.push(ImportWarning { reason, index: index + 1, title: raw_title(raw), count });
 	}
 
 	if chats.is_empty() {
 		return Err(ChatImportError::EmptyImport);
 	}
-	Ok(ParsedImport { chats, skipped_count, warnings })
-}
-
-fn parse_chatgpt_list(items: Vec<Value>, now: DateTime<Utc>) -> Result<ParsedImport, ChatImportError> {
-	if items.len() > MAX_IMPORT_CHATS {
-		return Err(ChatImportError::TooManyChats);
-	}
-	let mut chats = Vec::with_capacity(items.len());
-	let mut skipped_count = 0;
-	let mut warnings = Vec::new();
-	let mut total_messages = 0usize;
-
-	for (index, raw) in items.into_iter().enumerate() {
-		let conv: ChatGptConversation = serde_json::from_value(raw).map_err(|_| ChatImportError::UnsupportedFormat)?;
-		match normalize_chatgpt_conversation(&conv, index, now, &mut warnings)? {
-			Some(chat) => {
-				total_messages = total_messages.saturating_add(chat.messages.len());
-				if total_messages > MAX_IMPORT_TOTAL_MESSAGES {
-					return Err(ChatImportError::TooManyMessages);
-				}
-				chats.push(chat);
-			}
-			None => skipped_count += 1,
-		}
-	}
-
-	if chats.is_empty() {
-		return Err(ChatImportError::EmptyImport);
-	}
-	Ok(ParsedImport { chats, skipped_count, warnings })
+	Ok(ParsedImport { skipped_count: items.len() - chats.len(), chats, warnings })
 }
 
 /// Detects the export format and parses raw JSON bytes into normalized chats.
@@ -386,32 +515,23 @@ fn parse_chatgpt_list(items: Vec<Value>, now: DateTime<Utc>) -> Result<ParsedImp
 /// - `OxideChat` multi-chat JSON array (`[ { "chat": ..., "messages": [...] }, ... ]`)
 /// - `ChatGPT` `conversations.json` array (`[ { "mapping": { ... }, "current_node": ... }, ... ]`)
 ///
+/// The format is detected from the first recognisable item, not only the first.
+/// Malformed items are skipped with a warning instead of rejecting the file.
+///
 /// # Errors
 ///
 /// Returns `ChatImportError` if the JSON is malformed, the format is unrecognized,
 /// limits are exceeded, or no importable conversations with messages exist.
 pub fn parse_import_payload(bytes: &[u8]) -> Result<ParsedImport, ChatImportError> {
-	let value: Value = serde_json::from_slice(bytes).map_err(|_| ChatImportError::InvalidJson)?;
-	let now = Utc::now();
-
-	match value {
-		Value::Object(ref map) if map.contains_key("chat") && map.contains_key("messages") => parse_oxide_list(vec![value], now),
-		Value::Object(ref map) if map.contains_key("mapping") => parse_chatgpt_list(vec![value], now),
-		Value::Array(items) => {
-			if items.is_empty() {
-				return Err(ChatImportError::EmptyImport);
-			}
-			let first = items.first().and_then(Value::as_object).ok_or(ChatImportError::UnsupportedFormat)?;
-			if first.contains_key("chat") && first.contains_key("messages") {
-				parse_oxide_list(items, now)
-			} else if first.contains_key("mapping") {
-				parse_chatgpt_list(items, now)
-			} else {
-				Err(ChatImportError::UnsupportedFormat)
-			}
-		}
-		_ => Err(ChatImportError::UnsupportedFormat),
+	let items = match serde_json::from_slice(bytes).map_err(|_| ChatImportError::InvalidJson)? {
+		Value::Array(items) => items,
+		value => vec![value],
+	};
+	if items.is_empty() {
+		return Err(ChatImportError::EmptyImport);
 	}
+	let read = items.iter().find_map(detect_reader).ok_or(ChatImportError::UnsupportedFormat)?;
+	parse_list(&items, read)
 }
 
 impl Chat {
@@ -431,54 +551,34 @@ impl Chat {
 
 		let parsed = parse_import_payload(bytes)?;
 		let mut tx = pool.begin().await?;
-		let mut created_chats = Vec::with_capacity(parsed.chats.len());
 
-		for imported in &parsed.chats {
-			let chat = sqlx::query_as::<_, Self>(
-				r#"
-				INSERT INTO chats (user_id, workspace_id, title, is_pinned, is_archived, created_at, updated_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7)
-				RETURNING *
-				"#,
-			)
-			.bind(user_id)
-			.bind(workspace_id)
-			.bind(imported.title.as_deref())
-			.bind(imported.is_pinned)
-			.bind(imported.is_archived)
-			.bind(imported.created_at)
-			.bind(imported.updated_at)
-			.fetch_one(&mut *tx)
-			.await?;
-
-			let mut parent_id: Option<Uuid> = None;
-			let mut last_message_at: Option<DateTime<Utc>> = None;
-
-			for msg in &imported.messages {
-				let msg_id: Uuid = sqlx::query_scalar(
-					r#"
-					INSERT INTO messages (chat_id, role, content, reasoning_content, parent_id, fork_index, is_active_fork, created_at, updated_at)
-					VALUES ($1, $2, $3, $4, $5, 1, TRUE, $6, $6)
-					RETURNING id
-					"#,
-				)
-				.bind(chat.id)
-				.bind(&msg.role)
-				.bind(&msg.content)
-				.bind(msg.reasoning_content.as_deref())
-				.bind(parent_id)
-				.bind(msg.created_at)
-				.fetch_one(&mut *tx)
-				.await?;
-				parent_id = Some(msg_id);
-				last_message_at = Some(msg.created_at);
-			}
-
-			let message_count = i64::try_from(imported.messages.len()).unwrap_or(i64::MAX);
-			created_chats.push(chat.to_response(message_count, last_message_at));
-		}
+		let chat_ids = Self::insert_imported_batch(&mut *tx, user_id, workspace_id, &parsed.chats).await?;
+		Message::insert_imported_batch(&mut *tx, &chat_ids, &parsed.chats).await?;
 
 		tx.commit().await?;
+
+		let workspace = workspace_id.copied();
+		let created_chats: Vec<ChatResponse> = parsed
+			.chats
+			.iter()
+			.zip(chat_ids.iter())
+			.map(|(imported, &chat_id)| ChatResponse {
+				id: chat_id,
+				workspace_id: workspace,
+				title: imported.title.clone(),
+				is_pinned: imported.is_pinned,
+				is_archived: imported.is_archived,
+				branched_from_chat_id: None,
+				branched_from_message_id: None,
+				sampling: ChatSampling::default(),
+				subagent: None,
+				subagent_model_id: None,
+				message_count: i64::try_from(imported.messages.len()).unwrap_or(i64::MAX),
+				last_message_at: imported.messages.last().map(|m| m.created_at),
+				created_at: imported.created_at,
+				updated_at: imported.updated_at,
+			})
+			.collect();
 
 		Ok(ImportChatsResponse {
 			imported_count: created_chats.len(),
