@@ -521,15 +521,14 @@ mod websearch {
 	}
 
 	#[test]
-	fn staan_results_prefer_scored_passages_over_the_preview() -> TestResult {
+	fn staan_results_keep_the_preview_and_the_requested_count() -> TestResult {
 		let response = json!({"search_id": "s", "query": {"q": "rust"}, "web": {"results": [
-			{"title": "Read", "url": "https://a.example", "snippet": "Preview", "extra_snippets": [{"chunk": "First", "score": 0.9}, {"chunk": "Second", "score": 0.4}]},
-			{"title": "Unread", "url": "https://b.example", "snippet": "Preview", "extra_snippets": []},
-			{"title": "Plain", "url": "https://c.example", "snippet": "Preview"},
+			{"title": "A", "url": "https://a.example", "snippet": "Preview A"},
+			{"title": "B", "url": "https://b.example", "snippet": "Preview B"},
 		]}});
 		let all = serde_json::from_value::<StaanSearchResponse>(response.clone())?.into_results(None);
 		let descriptions: Vec<_> = all.iter().map(|result| result.description.as_deref()).collect();
-		assert_eq!(descriptions, [Some("First\n\nSecond"), Some("Preview"), Some("Preview")]);
+		assert_eq!(descriptions, [Some("Preview A"), Some("Preview B")]);
 
 		let limited = serde_json::from_value::<StaanSearchResponse>(response)?.into_results(Some(1));
 		assert_eq!(limited.len(), 1);

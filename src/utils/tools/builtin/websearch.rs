@@ -38,7 +38,6 @@ pub struct WebsearchResult {
 struct StaanSearchRequest<'a> {
 	q: &'a str,
 	market: &'static str,
-	extra_snippets: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,13 +55,6 @@ struct StaanResult {
 	title: Option<String>,
 	url: String,
 	snippet: Option<String>,
-	#[serde(default)]
-	extra_snippets: Vec<StaanSnippet>,
-}
-
-#[derive(Debug, Deserialize)]
-struct StaanSnippet {
-	chunk: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -195,7 +187,7 @@ pub fn staan_market(language: Language) -> &'static str {
 }
 
 impl StaanSearchResponse {
-	/// The first `limit` results, each described by its scored passages, or by its preview when Staan could not read the page.
+	/// The first `limit` results, each described by its preview.
 	pub(crate) fn into_results(self, limit: Option<u32>) -> Vec<WebsearchResult> {
 		self.web
 			.results
@@ -204,11 +196,7 @@ impl StaanSearchResponse {
 			.map(|r| WebsearchResult {
 				title: r.title,
 				url: r.url,
-				description: if r.extra_snippets.is_empty() {
-					r.snippet
-				} else {
-					Some(r.extra_snippets.into_iter().map(|snippet| snippet.chunk).collect::<Vec<_>>().join("\n\n"))
-				},
+				description: r.snippet,
 			})
 			.collect()
 	}
@@ -304,7 +292,6 @@ impl WebsearchExecutor {
 		let request_body = StaanSearchRequest {
 			q: &input.query,
 			market: staan_market(preferred.unwrap_or_else(Language::current)),
-			extra_snippets: true,
 		};
 		let response: StaanSearchResponse = self.post_json(STAAN_SEARCH_URL, Some(api_key), "Staan", &request_body).await?;
 		Ok(Self::format_results(&response.into_results(input.num_results), "staan", false))
