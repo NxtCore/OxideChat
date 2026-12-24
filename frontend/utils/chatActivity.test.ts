@@ -1,7 +1,8 @@
 import {describe, expect, test} from 'bun:test';
 import {formatDuration, groupTurn, knowledgeSources, thoughtExcerpt, toolImage, toolLabel, toolState, toolTarget} from './chatActivity';
 
-const roleOf = (part: string) => (part.startsWith('step') ? 'step' : part.startsWith('result') ? 'result' : part.startsWith('text') ? 'text' : 'content');
+const roleOf = (part: string) =>
+	part.startsWith('step') ? 'step' : part.startsWith('agent') ? 'agent' : part.startsWith('result') ? 'result' : part.startsWith('text') ? 'text' : 'content';
 
 describe('groupTurn', () => {
 	test('folds text between steps and keeps the answer outside', () => {
@@ -22,6 +23,26 @@ describe('groupTurn', () => {
 	test('leaves an answer without steps alone', () => {
 		expect(groupTurn(['text1'], roleOf, true)).toEqual([{part: 'text1'}]);
 		expect(groupTurn([], roleOf, true)).toEqual([]);
+	});
+	test('keeps the last text when a turn ends on an agent or result', () => {
+		expect(groupTurn(['step1', 'text1', 'agent1', 'result1'], roleOf, true)).toEqual([{steps: ['step1']}, {part: 'text1'}, {steps: ['agent1', 'result1']}]);
+		expect(groupTurn(['step1', 'text1', 'agent1'], roleOf, true)).toEqual([{steps: ['step1']}, {part: 'text1'}, {steps: ['agent1']}]);
+	});
+	test('keeps text written while a subagent is open visible', () => {
+		expect(groupTurn(['agent1', 'text1', 'step1', 'text2', 'result1', 'text3'], roleOf, true)).toEqual([
+			{steps: ['agent1']},
+			{part: 'text1'},
+			{steps: ['step1']},
+			{part: 'text2'},
+			{steps: ['result1']},
+			{part: 'text3'},
+		]);
+	});
+	test('keeps text visible while any subagent is still open', () => {
+		expect(groupTurn(['agent1', 'agent2', 'result1', 'text1', 'step1', 'text2'], roleOf, true)).toEqual([{steps: ['agent1', 'agent2', 'result1']}, {part: 'text1'}, {steps: ['step1']}, {part: 'text2'}]);
+	});
+	test('folds text between steps again once all results are in', () => {
+		expect(groupTurn(['agent1', 'result1', 'text1', 'step1', 'text2'], roleOf, true)).toEqual([{steps: ['agent1', 'result1', 'text1', 'step1']}, {part: 'text2'}]);
 	});
 });
 

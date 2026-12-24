@@ -29,7 +29,7 @@
 			<div class="flex-1 overflow-y-auto px-5 py-5" data-testid="reasoning-content">
 				<ol class="space-y-5">
 					<li v-for="step in steps" :key="step.key" :data-testid="stepTestId(step)" :data-status="step.state" class="text-sm">
-						<ActivityDetail v-if="step.kind === 'thought' || step.kind === 'note'" :step="step" @code-click="emit('code-click', $event)" />
+						<ActivityDetail v-if="step.kind === 'thought' || step.kind === 'note'" :step="step" @content-click="emit('content-click', $event)" />
 						<div v-else class="rounded-xl bg-muted/50">
 							<button type="button" :aria-expanded="expanded.has(step.key)" class="flex w-full items-start gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-muted focus-ring-visible" @click="toggle(step.key)">
 								<ActivityStepIcon :step="step" size="h-4 w-4" class="mt-0.5 shrink-0" :class="step.state === 'failed' ? 'text-destructive' : ''" />
@@ -41,7 +41,7 @@
 									<span v-if="!expanded.has(step.key)" class="line-clamp-2 text-[13px] text-muted-foreground">{{ step.detail }}</span>
 								</span>
 							</button>
-							<div v-if="expanded.has(step.key)" class="activity-reveal px-3 pb-3 pl-[38px]"><ActivityDetail :step="step" @code-click="emit('code-click', $event)" /></div>
+							<div v-if="expanded.has(step.key)" class="activity-reveal px-3 pb-3 pl-[38px]"><ActivityDetail :step="step" @content-click="emit('content-click', $event)" /></div>
 						</div>
 					</li>
 				</ol>
@@ -59,7 +59,7 @@ import ActivityDetail from './ActivityDetail.vue';
 import ActivityStepIcon from './ActivityStepIcon.vue';
 
 const props = defineProps<ActivityProps>();
-const emit = defineEmits<{'code-click': [event: MouseEvent]}>();
+const emit = defineEmits<{'content-click': [event: MouseEvent]}>();
 const store = useMainStore();
 const inspected = useInspectedActivity();
 const {expanded, toggle} = useExpandedSteps();
@@ -83,7 +83,6 @@ onKeyStroke('Escape', () => {
 	if (isInspected.value && document.getElementById('chat-inspector')?.contains(document.activeElement)) close();
 });
 
-/** One icon per kind of step, at most four. */
 const stack = computed(() => {
 	const seen = new Map<unknown, ActivityStep>();
 	for (const step of props.steps) {

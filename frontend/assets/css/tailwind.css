@@ -280,7 +280,6 @@ body {
 		@apply bg-background text-foreground font-sans;
 	}
 
-	/* Focusable only as the target of the skip link, so a click on empty space must not outline the whole page */
 	#main-content {
 		outline: none;
 	}
@@ -580,7 +579,6 @@ body {
 	margin-bottom: 0;
 }
 
-/* Chat activity, see components/chat/activity */
 .activity-shimmer {
 	background: linear-gradient(100deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%) 100% 0 / 250% 100%;
 	background-clip: text;

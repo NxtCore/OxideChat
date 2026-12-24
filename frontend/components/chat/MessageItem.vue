@@ -1,28 +1,21 @@
 <template>
-	<div class="group relative flex gap-4" :class="isUser && !leftAligned ? 'flex-row-reverse' : ''" data-testid="message" :data-role="message.role">
-		<span v-if="chatStyle === 'thread' && chatStore.messages.at(-1)?.id !== message.id" class="absolute left-4 top-8 -bottom-8 w-px bg-border/50" aria-hidden="true" />
-		<span v-if="chatStyle === 'thread' && displayParts.some(part => part.type === 'activity')" class="absolute bottom-0 left-4 top-8 w-px bg-border/50" aria-hidden="true" />
-		<div v-if="chatStyle === 'thread'" class="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full overflow-hidden bg-muted">
-			<User v-if="isUser" class="h-4 w-4 text-muted-foreground" />
-			<template v-else>
-				<div v-if="providerIcon?.type === 'svg'" class="h-full w-full p-1.5 [&>svg]:h-full [&>svg]:w-full" v-html="providerIcon.icon" />
-				<img v-else-if="providerIcon?.type === 'png'" :src="providerIcon.icon" class="h-full w-full object-contain p-1.5" alt="Provider icon" />
-				<Bot v-else class="h-4 w-4 text-muted-foreground" />
-			</template>
+	<div class="group relative flex gap-4" data-testid="message" :data-role="message.role">
+		<div v-if="chatStyle === 'thread' && !isUser" class="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full overflow-hidden bg-muted">
+			<div v-if="providerIcon?.type === 'svg'" class="h-full w-full p-1.5 [&>svg]:h-full [&>svg]:w-full" v-html="providerIcon.icon" />
+			<img v-else-if="providerIcon?.type === 'png'" :src="providerIcon.icon" class="h-full w-full object-contain p-1.5" alt="Provider icon" />
+			<Bot v-else class="h-4 w-4 text-muted-foreground" />
 		</div>
 
-		<div class="flex min-w-0 flex-1 flex-col gap-2" :class="[isUser && !leftAligned ? 'items-end' : 'items-start', chatStyle === 'thread' ? 'pt-1' : '']">
-			<ChatActivity v-if="soleActivity" :chat-style="chatStyle" :steps="soleActivity" :streaming="isStreaming" :last="!message.content" only :message="message" :run="0" @code-click="handleCodeBlockClick" />
-
-			<div v-if="!isUser && hasInterleavedParts" class="flex flex-col w-full max-w-3xl gap-3">
+		<div class="flex min-w-0 flex-1 flex-col gap-2" :class="[isUser ? 'items-end' : 'items-start', chatStyle === 'thread' && !isUser ? 'pt-1' : '']">
+			<div v-if="!isUser && displayParts.length" class="flex flex-col w-full max-w-3xl gap-3">
 				<template v-for="(part, idx) in displayParts" :key="idx">
-					<ChatActivity v-if="part.type === 'activity'" :chat-style="chatStyle" :steps="part.steps" :streaming="isStreaming" :last="idx === displayParts.length - 1" :only="displayParts.filter(other => other.type === 'activity').length === 1" :message="message" :run="idx" @code-click="handleCodeBlockClick" />
+					<ChatActivity v-if="part.type === 'activity'" :chat-style="chatStyle" :steps="part.steps" :streaming="isStreaming" :last="hasInterleavedParts ? idx === displayParts.length - 1 : !message.content" :only="displayParts.filter(other => other.type === 'activity').length === 1" :message="message" :run="idx" @content-click="handleContentClick" />
 					<template v-else-if="part.type === 'text' && part.segments">
 						<template v-for="seg in part.segments" :key="seg.key">
 							<div
 								v-if="seg.type === 'markdown' && seg.blocks"
 								class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
-								@click="handleCodeBlockClick"
+								@click="handleContentClick"
 							>
 								<div v-for="block in seg.blocks" :key="block.key" v-html="block.html" />
 							</div>
@@ -30,7 +23,7 @@
 								v-else-if="seg.type === 'markdown'"
 								class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 								v-html="seg.html"
-								@click="handleCodeBlockClick"
+								@click="handleContentClick"
 							/>
 							<InteractiveUiRenderer
 								v-else
@@ -47,7 +40,7 @@
 					<div
 						v-else-if="part.type === 'text' && part.blocks"
 						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
-						@click="handleCodeBlockClick"
+						@click="handleContentClick"
 					>
 						<div v-for="block in part.blocks" :key="block.key" v-html="block.html" />
 					</div>
@@ -55,7 +48,7 @@
 						v-else-if="part.type === 'text'"
 						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 						v-html="part.html"
-						@click="handleCodeBlockClick"
+						@click="handleContentClick"
 					/>
 					<button
 						v-else-if="part.type === 'image'"
@@ -100,19 +93,19 @@
 			</div>
 
 			<!-- User message content with edit button -->
-			<div v-if="isUser && (message.content || !isStreaming)" class="relative flex min-w-0 flex-col gap-2" :class="leftAligned ? 'items-start self-stretch' : 'items-end'">
+			<div v-if="isUser && (message.content || !isStreaming)" class="relative flex w-full min-w-0 flex-col items-end gap-2">
 				<div v-if="!isEditing && isTask" class="w-full max-w-3xl rounded-xl border border-border bg-card" data-testid="subagent-task">
 					<div class="border-b border-border px-4 py-2 text-xs text-muted-foreground">
 						{{ store.getTranslation('subagents.task') }}<template v-if="chatStore.activeChat?.subagent?.agent"> · {{ chatStore.activeChat.subagent.agent }}</template>
 					</div>
-					<div class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-none px-4 py-2 text-foreground" v-html="renderedContent" @click="handleCodeBlockClick" />
+					<div class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-none px-4 py-2 text-foreground" v-html="renderedContent" @click="handleContentClick" />
 				</div>
 				<div
 					v-else-if="!isEditing"
 					class="prose prose-sm md:prose-base chat-prose dark:prose-invert text-foreground"
 					:class="userBubbleClass"
 					v-html="renderedContent"
-					@click="handleCodeBlockClick"
+					@click="handleContentClick"
 				/>
 				<div v-else class="w-full max-w-3xl">
 					<textarea
@@ -129,8 +122,7 @@
 				</div>
 				<div
 					v-if="!isEditing && !isStreaming && !chatStore.activeChat?.subagent"
-					class="absolute right-0 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
-					:class="leftAligned ? 'top-0 bg-background' : 'top-full z-10'"
+					class="absolute right-0 top-full z-10 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
 				>
 					<template v-if="message.sibling_count > 1">
 						<ShadButton
@@ -249,7 +241,7 @@
 					<div
 						v-if="seg.type === 'markdown' && seg.blocks"
 						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
-						@click="handleCodeBlockClick"
+						@click="handleContentClick"
 					>
 						<div v-for="block in seg.blocks" :key="block.key" v-html="block.html" />
 					</div>
@@ -257,7 +249,7 @@
 						v-else-if="seg.type === 'markdown'"
 						class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 						v-html="seg.html"
-						@click="handleCodeBlockClick"
+						@click="handleContentClick"
 					/>
 					<InteractiveUiRenderer
 						v-else
@@ -274,7 +266,7 @@
 			<div
 				v-else-if="!isUser && !hasInterleavedParts && isStreaming && message.content"
 				class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
-				@click="handleCodeBlockClick"
+				@click="handleContentClick"
 			>
 				<div v-for="block in renderedContentBlocks" :key="block.key" v-html="block.html" />
 			</div>
@@ -282,7 +274,7 @@
 				v-else-if="!isUser && !hasInterleavedParts && (message.content || (!isStreaming && !message.stream_error))"
 				class="prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl"
 				v-html="renderedContent"
-				@click="handleCodeBlockClick"
+				@click="handleContentClick"
 			/>
 
 			<div
@@ -384,7 +376,7 @@
 </template>
 
 <script setup lang="ts">
-import {User, Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, AlertCircle, RotateCcw, X} from 'lucide-vue-next';
+import {Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, AlertCircle, RotateCcw, X} from 'lucide-vue-next';
 import ModelIcon from '~/components/ModelIcon.vue';
 import {isPersistedMessageId} from '~/utils/chatStream';
 import MessageActions from './MessageActions.vue';
@@ -422,7 +414,6 @@ const props = defineProps<{
 }>();
 
 const preferredStyle = useChatStyle();
-/** Arena answers stand side by side, where only the compact style has room. */
 const chatStyle = computed(() => (props.blind ? 'log' : preferredStyle.value));
 const chatStore = useChatStore();
 const modelStore = useModelStore();
@@ -507,8 +498,7 @@ const editTextarea = ref<HTMLTextAreaElement | null>(null);
 const userCopied = ref(false);
 
 const isUser = computed(() => props.message.role === 'user');
-const leftAligned = computed(() => chatStyle.value === 'thread');
-const userBubbleClass = computed(() => ({log: 'max-w-[85%] rounded-2xl rounded-br-md bg-muted px-4 py-2.5', thread: 'max-w-none font-medium', inspector: 'max-w-[85%] rounded-3xl bg-muted px-5 py-2.5'})[chatStyle.value]);
+const userBubbleClass = computed(() => `max-w-[85%] bg-muted py-2.5 ${chatStyle.value === 'inspector' ? 'rounded-3xl px-5' : 'rounded-2xl rounded-br-md px-4'}`);
 /** The first message of a subagent chat is the task its main chat gave it. */
 const isTask = computed(() => isUser.value && !!chatStore.activeChat?.subagent && chatStore.messages[0]?.id === props.message.id);
 
@@ -736,18 +726,22 @@ function rawStep(part: OrderedPart, key: string): RawStep | [] {
 	if (part.type === 'reasoning') return {kind: 'thought', key, text: part.text, html: part.html, blocks: part.blocks};
 	if (part.type === 'text') return {kind: 'note', key, text: part.text, html: part.html, blocks: part.blocks};
 	if (part.type === 'tool_call' && part.tool) return {kind: 'tool', key: part.tool.tool_call_id, tool: {...part.tool, tool_name: part.name}};
-	if (part.type === 'subagent' && part.tool) return {kind: 'agent', key: part.tool.tool_call_id, tool: part.tool, savedResult: part.savedResult};
+	if (part.type === 'subagent' && part.tool) return {kind: 'agent', key: part.tool.tool_call_id, tool: part.tool, agentId: part.agentId, savedResult: part.savedResult};
 	if (part.type === 'agent_result') return {kind: 'agent_result', key, agentId: part.agentId, agent: part.agent, status: part.status, result: part.result};
 	return [];
 }
 
-/** The parts as they are shown, with every run of work folded into one activity. */
 const displayParts = computed<(OrderedPart | {type: 'activity'; steps: RawStep[]})[]>(() => {
+	if (!hasInterleavedParts.value) {
+		const sole = soleActivity.value;
+		return sole ? [{type: 'activity' as const, steps: sole}] : [];
+	}
 	const started = new Set(orderedParts.value.map(part => (part.type === 'subagent' ? part.agentId : null)));
 	const indexed = orderedParts.value.map((part, index) => ({part, key: `part-${index}`})).filter(({part}) => part.type !== 'text' || part.text.trim());
 	return groupTurn(indexed, ({part}) => {
 		if (part.type === 'text') return part.segments ? 'content' : 'text';
 		if (part.type === 'agent_result') return 'result';
+		if (part.type === 'subagent') return part.agentId && !part.tool?.error ? 'agent' : 'step';
 		return part.type === 'image' ? 'content' : 'step';
 	}, !isStreaming.value).flatMap<OrderedPart | {type: 'activity'; steps: RawStep[]}>(block => {
 		if ('part' in block) return block.part.part;
@@ -756,7 +750,6 @@ const displayParts = computed<(OrderedPart | {type: 'activity'; steps: RawStep[]
 	});
 });
 
-/** The activity of an answer saved without parts: its reasoning and tool calls, or nothing yet while the first words are on their way. */
 const soleActivity = computed<RawStep[] | null>(() => {
 	if (isUser.value || hasInterleavedParts.value) return null;
 	const steps: RawStep[] = (props.message.tool_calls ?? []).map(tool => ({kind: 'tool', key: tool.tool_call_id, tool}));
@@ -800,7 +793,7 @@ const renderedReasoningBlocks = computed<RenderedMarkdownBlock[]>(() => {
 	return renderStreamingBlocks(framedReasoning.value, reasoningBlockCache);
 });
 
-function handleCodeBlockClick(event: MouseEvent) {
+function handleContentClick(event: MouseEvent) {
 	handleCodeButtons(event);
 
 	const target = event.target as HTMLElement;

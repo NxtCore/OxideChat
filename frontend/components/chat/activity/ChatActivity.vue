@@ -1,5 +1,5 @@
 <template>
-	<component :is="STYLES[chatStyle]" v-bind="activity" data-testid="chat-activity" :data-live="live" @code-click="emit('code-click', $event)" />
+	<component :is="STYLES[chatStyle]" v-bind="activity" data-testid="chat-activity" :data-live="live" @content-click="emit('content-click', $event)" />
 </template>
 
 <script setup lang="ts">
@@ -10,7 +10,7 @@ import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
 import type {ChatMessage, SubagentStatus} from '~/types/chat';
 import type {ChatStyle} from '~/types/generated/ChatStyle';
-import {formatDuration, parseJson, thoughtExcerpt, toolLabel, toolState, toolTarget, type ActivityProps, type ActivityState, type ActivityStep, type RawStep} from '~/utils/chatActivity';
+import {formatDuration, isSoleThought, parseJson, thoughtExcerpt, toolLabel, toolState, toolTarget, type ActivityProps, type ActivityState, type ActivityStep, type RawStep} from '~/utils/chatActivity';
 import ActivityInspector from './ActivityInspector.vue';
 import ActivityLog from './ActivityLog.vue';
 import ActivityThread from './ActivityThread.vue';
@@ -20,16 +20,13 @@ const STYLES: Record<ChatStyle, Component> = {log: ActivityLog, thread: Activity
 const props = defineProps<{
 	chatStyle: ChatStyle;
 	steps: RawStep[];
-	/** The answer is still being written. */
 	streaming: boolean;
-	/** Nothing follows this run of work yet. */
 	last: boolean;
-	/** The only run of work of its answer, so the times saved for the answer are its own. */
 	only: boolean;
 	message: ChatMessage;
 	run: number;
 }>();
-const emit = defineEmits<{'code-click': [event: MouseEvent]}>();
+const emit = defineEmits<{'content-click': [event: MouseEvent]}>();
 
 const store = useMainStore();
 const chatStore = useChatStore();
@@ -45,50 +42,53 @@ const TOOL_ICONS: [RegExp, Component][] = [
 ];
 
 const clock = reactive(new Map<string, {start: number; end: number | null}>());
-const work = reactive({start: null as number | null, end: null as number | null});
 
 const AGENT_STATES: Record<SubagentStatus, ActivityState> = {running: 'running', done: 'done', failed: 'failed', cancelled: 'stopped', interrupted: 'stopped', user_chat: 'done'};
 
 type AgentStep = Extract<RawStep, {kind: 'agent'}>;
 
-function agentId(step: AgentStep): string | null {
-	return parseJson(step.tool.output)?.agent_id ?? parseJson(step.tool.input_args)?.agent_id ?? null;
-}
-
 function agentStatus(step: AgentStep): SubagentStatus | null {
-	const id = agentId(step);
 	if (step.tool.error) return 'failed';
-	if (!id) return null;
-	return chatStore.subagentLive[id]?.status ?? step.savedResult?.status ?? chatStore.subagentStatus(id);
+	if (!step.agentId) return null;
+	return chatStore.subagentLive[step.agentId]?.status ?? step.savedResult?.status ?? chatStore.subagentStatus(step.agentId);
 }
 
-/** Work goes on while nothing follows it, or while a subagent it started still runs behind the text that follows. */
 const live = computed(() => props.streaming && (props.last || props.steps.some(step => step.kind === 'agent' && agentStatus(step) === 'running')));
 
 function agentStep(step: AgentStep | Extract<RawStep, {kind: 'agent_result'}>): ActivityStep {
-	const input = step.kind === 'agent' ? (parseJson(step.tool.input_args) ?? {}) : {};
-	const output = step.kind === 'agent' ? (parseJson(step.tool.output) ?? {}) : {};
-	const id = step.kind === 'agent' ? agentId(step) : step.agentId;
+	const call =
+		step.kind === 'agent'
+			? {tool: step.tool, input: parseJson(step.tool.input_args) ?? {}, name: parseJson(step.tool.output)?.agent, status: agentStatus(step) ?? (live.value ? 'running' : 'interrupted'), result: step.savedResult?.result}
+			: {tool: undefined, input: {}, name: step.agent, status: step.status, result: step.result};
+	const id = step.agentId;
 	const watched = id ? chatStore.subagentLive[id] : undefined;
 	const listed = chatStore.subagents.find(agent => agent.id === id);
 	const modelId = id ? chatStore.subagentModelId(id) : null;
-	const status = step.kind === 'agent' ? (agentStatus(step) ?? (live.value ? 'running' : 'interrupted')) : step.status;
-	const state = AGENT_STATES[status];
-	const finished = watched ? (watched.finishedAt ?? nowMs.value) : listed?.finished_at ? Date.parse(listed.finished_at) : null;
+	const state = AGENT_STATES[call.status];
+	const name = watched?.agent ?? call.name ?? listed?.agent ?? store.getTranslation('subagents.card.agent');
+	const task = call.input.task ?? call.input.message ?? watched?.task ?? '';
+	const result = watched?.result ?? call.result ?? null;
+
 	const started = watched?.startedAt ?? (listed ? Date.parse(listed.created_at) : null);
-	const name = watched?.agent ?? output.agent ?? listed?.agent ?? (step.kind === 'agent_result' ? step.agent : store.getTranslation('subagents.card.agent'));
-	const task = input.task ?? input.message ?? watched?.task ?? '';
-	const result = watched?.result ?? (step.kind === 'agent' ? (step.savedResult?.result ?? null) : step.result);
-	const activity = status !== 'running' || !watched?.activity ? null : watched.activity === 'writing' ? store.getTranslation('subagents.card.writing') : store.getTranslation('subagents.card.using_tool', {tool: toolLabel(watched.activity)});
+	let finished = listed?.finished_at ? Date.parse(listed.finished_at) : null;
+	if (watched) finished = watched.finishedAt ?? nowMs.value;
+	let status = started !== null && finished !== null ? formatDuration(finished - started) : '';
+	if (state === 'failed' || state === 'stopped') status = store.getTranslation(`subagents.status.${call.status}`);
+
+	let activity: string | null = null;
+	if (call.status === 'running' && watched?.activity) {
+		activity = watched.activity === 'writing' ? store.getTranslation('subagents.card.writing') : store.getTranslation('subagents.card.using_tool', {tool: toolLabel(watched.activity)});
+	}
+
 	return {
 		key: step.key,
 		kind: 'agent',
 		state,
-		status: state === 'failed' || state === 'stopped' ? store.getTranslation(`subagents.status.${status}`) : started !== null && finished !== null ? formatDuration(finished - started) : '',
+		status,
 		title: name,
 		detail: task || result || '',
 		icon: Bot,
-		tool: step.kind === 'agent' ? step.tool : undefined,
+		tool: call.tool,
 		agent: {id, name, task, activity, model: modelStore.models.find(model => model.id === modelId), result},
 	};
 }
@@ -103,8 +103,6 @@ watch(
 	() => [live.value, ...props.steps.map((step, index) => `${step.key}:${isRunning(step, index)}`)].join(),
 	() => {
 		const now = Date.now();
-		if (live.value && work.start === null) work.start = now;
-		work.end = live.value || work.start === null ? null : now;
 		props.steps.forEach((step, index) => {
 			const entry = clock.get(step.key);
 			if (isRunning(step, index)) {
@@ -117,15 +115,14 @@ watch(
 	{immediate: true}
 );
 
-const nowMs = useSharedSecondClock(() => live.value || chatStore.subagents.some(agent => chatStore.subagentLive[agent.id]?.status === 'running'));
-
-const soleThought = computed(() => props.steps.length === 1 && props.steps[0]?.kind === 'thought');
+const nowMs = useSharedSecondClock(() => props.streaming || live.value || chatStore.subagents.some(agent => chatStore.subagentLive[agent.id]?.status === 'running'));
 
 function duration(step: RawStep): number | null {
 	if (step.kind === 'tool' && step.tool.execution_ms != null) return step.tool.execution_ms;
+	if (step.kind === 'thought' && isSoleThought(props.steps) && props.message.usage_details.reasoning_latency_ms != null) return props.message.usage_details.reasoning_latency_ms;
 	const entry = clock.get(step.key);
 	if (entry) return Math.max(0, (entry.end ?? nowMs.value) - entry.start);
-	return step.kind === 'thought' && soleThought.value ? props.message.usage_details.reasoning_latency_ms : null;
+	return null;
 }
 
 const steps = computed<ActivityStep[]>(() => {
@@ -150,13 +147,13 @@ const steps = computed<ActivityStep[]>(() => {
 });
 
 const activity = computed<ActivityProps>(() => {
-	const total = work.start !== null ? (work.end ?? nowMs.value) - work.start : props.only ? props.message.usage_details.latency_ms : null;
-	const elapsed = total ? formatDuration(Math.max(0, total)) : null;
+	const turnMs = props.streaming ? nowMs.value - Date.parse(props.message.created_at) : props.only ? props.message.usage_details.latency_ms : null;
+	const elapsed = turnMs !== null && (live.value || props.only) ? formatDuration(Math.max(0, turnMs)) : null;
 	const running = steps.value.filter(step => step.state === 'running' && step.kind !== 'thought');
 	const names = running.map(step => step.title).join(', ');
 	let title: string;
 	if (live.value) title = running.length ? store.getTranslation(running.every(step => step.kind === 'agent') ? 'chat.activity.waiting_for' : 'chat.activity.running', {name: names}) : store.getTranslation('chat.activity.thinking');
-	else if (soleThought.value) title = steps.value[0]?.status ? store.getTranslation('chat.activity.thought_for', {time: steps.value[0].status}) : store.getTranslation('chat.activity.thought');
+	else if (isSoleThought(props.steps)) title = steps.value[0]?.status ? store.getTranslation('chat.activity.thought_for', {time: steps.value[0].status}) : store.getTranslation('chat.activity.thought');
 	else if (elapsed) title = store.getTranslation('chat.activity.worked_for', {time: elapsed});
 	else title = steps.value.length === 1 ? store.getTranslation('chat.activity.step') : store.getTranslation('chat.activity.steps', {count: String(steps.value.length)});
 	return {id: `${props.message.client_id ?? props.message.id}-${props.run}`, steps: steps.value, live: live.value, title, elapsed, failed: steps.value.filter(step => step.state === 'failed').length};

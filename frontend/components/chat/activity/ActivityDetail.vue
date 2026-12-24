@@ -1,5 +1,5 @@
 <template>
-	<div v-if="step.html || step.blocks" class="prose prose-sm max-w-none dark:prose-invert chat-prose [&>div:first-child>:first-child]:mt-0! [&>div:last-child>:last-child]:mb-0!" :class="step.kind === 'thought' ? 'activity-thought' : ''" data-testid="activity-prose" @click="emit('code-click', $event)">
+	<div v-if="step.html || step.blocks" class="prose prose-sm max-w-none dark:prose-invert chat-prose [&>div:first-child>:first-child]:mt-0! [&>div:last-child>:last-child]:mb-0!" :class="step.kind === 'thought' ? 'activity-thought' : ''" data-testid="activity-prose" @click="emit('content-click', $event)">
 		<template v-if="step.blocks"><div v-for="block in step.blocks" :key="block.key" v-html="block.html" /></template>
 		<div v-else v-html="step.html" />
 	</div>
@@ -27,13 +27,13 @@
 		<p v-if="step.tool.error" role="alert" class="whitespace-pre-wrap break-words text-destructive">{{ step.tool.error }}</p>
 		<ul v-else-if="sources.length" class="space-y-2">
 			<li v-for="source in sources" :key="source.n" class="leading-relaxed">
-				<component :is="source.url ? 'a' : 'span'" :href="source.url || undefined" :target="source.url ? '_blank' : undefined" :rel="source.url ? 'noopener noreferrer' : undefined" class="font-medium text-foreground" :class="source.url ? 'underline decoration-border underline-offset-4 hover:decoration-foreground' : ''">
+				<SourceLink :url="source.url" class="font-medium text-foreground" :class="source.url ? 'underline decoration-border underline-offset-4 hover:decoration-foreground' : ''">
 					{{ source.title }}{{ source.section ? ` › ${source.section}` : '' }}
-				</component>
+				</SourceLink>
 				<p class="line-clamp-2 text-muted-foreground">{{ source.text }}</p>
 			</li>
 		</ul>
-		<button v-else-if="image" type="button" class="block w-fit max-w-full overflow-hidden rounded-lg transition-opacity hover:opacity-90 focus-ring-visible" data-preview-image @click="emit('code-click', $event)">
+		<button v-else-if="image" type="button" class="block w-fit max-w-full overflow-hidden rounded-lg transition-opacity hover:opacity-90 focus-ring-visible" data-preview-image @click="emit('content-click', $event)">
 			<img :src="image" class="max-h-96 max-w-full object-contain" :alt="store.getTranslation('chat.tool_execution.generated_image')" />
 		</button>
 		<pre v-else-if="output" class="max-h-56 overflow-auto rounded-lg bg-muted/60 px-3 py-2 font-mono text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap break-words" tabindex="0">{{ output }}</pre>
@@ -44,9 +44,10 @@
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {knowledgeSources, parseJson, toolImage, type ActivityStep} from '~/utils/chatActivity';
+import SourceLink from './SourceLink.vue';
 
 const props = defineProps<{step: ActivityStep}>();
-const emit = defineEmits<{'code-click': [event: MouseEvent]}>();
+const emit = defineEmits<{'content-click': [event: MouseEvent]}>();
 const store = useMainStore();
 const chatStore = useChatStore();
 

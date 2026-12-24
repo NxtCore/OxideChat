@@ -265,7 +265,7 @@ pub enum ChatStyle {
 	/// One folded line per run of work.
 	#[default]
 	Log,
-	/// Every step on a line through the whole chat.
+	/// Every step of a run of work on a line.
 	Thread,
 	/// Only answers in the chat, the work in a side panel.
 	Inspector,

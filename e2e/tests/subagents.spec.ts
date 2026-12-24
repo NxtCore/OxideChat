@@ -95,8 +95,10 @@ test.describe('subagents', () => {
 		await expect(page).toHaveURL(new RegExp(chatId));
 		await expect(page.getByTestId('composer-send')).toBeVisible({timeout: 30_000});
 
+		const titles = await page.getByTestId('reasoning-toggle').allInnerTexts();
 		await page.reload();
 		await expect(page.getByText('Mock summary: Mock reply: Fast task')).toBeVisible();
+		await expect(page.getByTestId('reasoning-toggle')).toHaveText(titles);
 		await expect(cards(page)).toHaveCount(0);
 		await page.getByTestId('reasoning-toggle').first().click();
 		await expect(cards(page)).toHaveCount(2);
@@ -109,6 +111,11 @@ test.describe('subagents', () => {
 			await pickStyle(api, 'thread');
 			await page.goto(`/chats/${chatId}`);
 			await expect(cards(page)).toHaveCount(2);
+			const question = page.locator('[data-testid="message"][data-role="user"]').first();
+			const row = (await question.boundingBox())!;
+			const bubble = (await question.locator('.chat-prose').boundingBox())!;
+			expect(bubble.x + bubble.width).toBeCloseTo(row.x + row.width, 0);
+			expect(bubble.x).toBeGreaterThan(row.x + row.width / 2);
 
 			await pickStyle(api, 'inspector');
 			await page.reload();

@@ -45,7 +45,6 @@ function lobehubIconsPlugin(): Plugin {
 	};
 }
 
-/** Lazy chunks name the stylesheets they preload, but Vite leaves those names out of the chunk hash, so a CSS-only change would keep the URL and caches would go on loading the old stylesheet. */
 function hashChunksWithCssPlugin(): Plugin {
 	const styles = new Map<string, string>();
 	return {

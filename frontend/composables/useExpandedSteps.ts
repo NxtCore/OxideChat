@@ -1,4 +1,3 @@
-/** Which steps of an activity the reader opened. */
 export function useExpandedSteps() {
 	const expanded = ref(new Set<string>());
 

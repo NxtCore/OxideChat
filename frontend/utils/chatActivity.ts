@@ -1,6 +1,8 @@
 import type {Component} from 'vue';
 import type {RenderedMarkdownBlock} from '~/composables/useMarkdown';
 import type {ChatMessageToolCall, ModelList, SubagentStatus} from '~/types/chat';
+import {fileUrl} from '../composables/api/files';
+import {formatElapsed} from './subagents';
 
 export type ActivityState = 'running' | 'done' | 'failed' | 'stopped';
 
@@ -8,17 +10,13 @@ export type KnowledgeSource = {n: number; title: string; section: string | null;
 
 export type TurnBlock<T> = {steps: T[]} | {part: T};
 
-/**
- * Splits an answer into runs of work and the parts to read. Text before another step belongs to the work, text after the
- * last step is the answer. Parts that must stay visible (images, interactive cards) always end a run, and so does text
- * before a `result`: what was written while a subagent still worked was meant to be read. A turn that `ended` on a step,
- * because it failed or was stopped, keeps its last text visible, since no answer follows.
- */
-export function groupTurn<T>(parts: T[], roleOf: (part: T) => 'step' | 'result' | 'text' | 'content', ended: boolean): TurnBlock<T>[] {
-	const lastText = ended && parts.length && roleOf(parts.at(-1)!) === 'step' ? parts.findLast(part => roleOf(part) === 'text') : undefined;
+export function groupTurn<T>(parts: T[], roleOf: (part: T) => 'step' | 'agent' | 'result' | 'text' | 'content', ended: boolean): TurnBlock<T>[] {
+	const finalRole = parts.length ? roleOf(parts.at(-1)!) : null;
+	const lastText = ended && (finalRole === 'step' || finalRole === 'agent' || finalRole === 'result') ? parts.findLast(part => roleOf(part) === 'text') : undefined;
 	const blocks: TurnBlock<T>[] = [];
 	let run: T[] = [];
 	let texts: T[] = [];
+	let openAgents = 0;
 	const flush = () => {
 		if (run.length) blocks.push({steps: run});
 		blocks.push(...texts.map(part => ({part})));
@@ -26,11 +24,14 @@ export function groupTurn<T>(parts: T[], roleOf: (part: T) => 'step' | 'result' 
 		texts = [];
 	};
 	for (const part of parts) {
-		const role = part === lastText ? 'content' : roleOf(part);
+		let role = part === lastText ? 'content' : roleOf(part);
+		if (role === 'text' && openAgents > 0) role = 'content';
 		if (role === 'result' && texts.length) flush();
-		if (role === 'step' || role === 'result') {
+		if (role === 'step' || role === 'agent' || role === 'result') {
 			run.push(...texts, part);
 			texts = [];
+			if (role === 'agent') openAgents++;
+			if (role === 'result') openAgents = Math.max(0, openAgents - 1);
 		} else if (role === 'text') {
 			texts.push(part);
 		} else {
@@ -51,7 +52,6 @@ export function parseJson(value: unknown): any {
 	}
 }
 
-/** `query_usage` or `github__search-issues` as `Query usage` and `Search issues`. */
 export function toolLabel(name: string): string {
 	const words = (name.split('__').pop() || name).replace(/[_-]+/g, ' ').trim();
 	return words.charAt(0).toUpperCase() + words.slice(1);
@@ -59,7 +59,6 @@ export function toolLabel(name: string): string {
 
 const TELLING_ARGUMENTS = ['query', 'q', 'url', 'path', 'file', 'filename', 'command', 'prompt', 'name', 'title', 'id'];
 
-/** The argument that says most about a call, for the one line a step gets. */
 export function toolTarget(args: unknown): string {
 	const input = parseJson(args);
 	if (!input || typeof input !== 'object') return '';
@@ -68,13 +67,11 @@ export function toolTarget(args: unknown): string {
 	return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
 }
 
-/** The first sentence of a thought without its Markdown. */
 export function thoughtExcerpt(text: string): string {
 	const plain = text.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim();
 	return plain.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? plain;
 }
 
-/** A subagent this answer started, one that reported back from an earlier answer, or any other step. */
 export const stepTestId = (step: ActivityStep) => (step.kind !== 'agent' ? 'activity-step' : step.tool ? 'subagent-card' : 'subagent-result');
 
 export function toolState(tool: Pick<ChatMessageToolCall, 'output' | 'error' | 'execution_ms'>, live: boolean): ActivityState {
@@ -85,8 +82,7 @@ export function toolState(tool: Pick<ChatMessageToolCall, 'output' | 'error' | '
 
 export function formatDuration(ms: number): string {
 	if (ms < 950) return `${Math.max(0.1, ms / 1000).toFixed(1)}s`;
-	const seconds = Math.round(ms / 1000);
-	return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+	return formatElapsed(0, ms);
 }
 
 export function knowledgeSources(tool: Pick<ChatMessageToolCall, 'tool_name' | 'output'>): KnowledgeSource[] {
@@ -112,11 +108,10 @@ export function knowledgeSources(tool: Pick<ChatMessageToolCall, 'tool_name' | '
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
 const FILE_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/** The image a tool answered with, as an address that can be shown. */
 export function toolImage(output: unknown): string | null {
 	const result = parseJson(output);
 	if (!result || typeof result !== 'object') return null;
-	if (typeof result.image_id === 'string' && FILE_ID.test(result.image_id)) return `/api/v1/files/${result.image_id}`;
+	if (typeof result.image_id === 'string' && FILE_ID.test(result.image_id)) return fileUrl(result.image_id);
 	const named = [result.image_url, result.image_reference].find(url => typeof url === 'string' && /^(data:image\/|https?:\/\/|\/)/.test(url));
 	if (named) return named;
 	const url = typeof result.url === 'string' ? result.url : '';
@@ -125,11 +120,10 @@ export function toolImage(output: unknown): string | null {
 
 type Rendered = {html?: string; blocks?: RenderedMarkdownBlock[]};
 
-/** A step as it stands in the message. */
 export type RawStep =
 	| ({kind: 'thought' | 'note'; key: string; text: string} & Rendered)
 	| {kind: 'tool'; key: string; tool: ChatMessageToolCall}
-	| {kind: 'agent'; key: string; tool: ChatMessageToolCall; savedResult: {status: SubagentStatus; result: string} | null}
+	| {kind: 'agent'; key: string; tool: ChatMessageToolCall; agentId: string | null; savedResult: {status: SubagentStatus; result: string} | null}
 	| {kind: 'agent_result'; key: string; agentId: string; agent: string; status: SubagentStatus; result: string};
 
 export interface StepAgent {
@@ -137,17 +131,14 @@ export interface StepAgent {
 	name: string;
 	task: string;
 	model?: ModelList;
-	/** What it is doing right now, while this tab watches it. */
 	activity: string | null;
 	result: string | null;
 }
 
-/** A step ready to be shown, whatever the chat style. */
 export interface ActivityStep {
 	key: string;
 	kind: 'thought' | 'note' | 'tool' | 'agent';
 	state: ActivityState;
-	/** How long it took, or how it ended when it did not finish. */
 	status: string;
 	title: string;
 	detail: string;
@@ -159,14 +150,14 @@ export interface ActivityStep {
 }
 
 export interface ActivityProps {
-	/** Stays the same from the first streamed word to the saved answer. */
 	id: string;
 	steps: ActivityStep[];
-	/** The turn is still working in this run. */
 	live: boolean;
-	/** What it does now while live, else how long it took or how many steps it had. */
 	title: string;
-	/** How many steps failed. */
 	failed: number;
 	elapsed: string | null;
+}
+
+export function isSoleThought(steps: {kind: string}[]): boolean {
+	return steps.length === 1 && steps[0]?.kind === 'thought';
 }
