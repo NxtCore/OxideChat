@@ -1,11 +1,14 @@
 <template>
 	<div class="flex flex-col h-full">
 		<ShadButton
-			class="mx-2 mt-2 mb-4 flex items-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
+			class="mx-2 mt-2 mb-1 flex items-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
 			@click="createNewChat"
 		>
 			<Plus class="h-4 w-4" />
 			<span>{{ store.getTranslation('chat.list.new_chat') }}</span>
+		</ShadButton>
+		<ShadButton as-child variant="ghost" class="mx-2 mb-4 justify-start rounded-lg px-3" :class="onImages ? 'bg-muted text-foreground' : 'text-muted-foreground'">
+			<NuxtLink to="/images" data-testid="sidebar-images"><Image class="h-4 w-4" />{{ store.getTranslation('images.title') }}</NuxtLink>
 		</ShadButton>
 		<div class="flex-1 space-y-1 overflow-y-auto px-2">
 			<template v-if="chatStore.chatsLoading">
@@ -41,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import {Plus} from 'lucide-vue-next';
+import {Image, Plus} from 'lucide-vue-next';
 import ChatListItem from './ChatListItem.vue';
 import ChatContextMenu from './ChatContextMenu.vue';
 import SubagentListItem from './SubagentListItem.vue';
@@ -55,6 +58,8 @@ const router = useRouter();
 
 const chatStore = useChatStore();
 const store = useMainStore();
+
+const onImages = computed(() => useRoute().path.startsWith('/images'));
 
 const contextMenuChat = ref<Chat | null>(null);
 
