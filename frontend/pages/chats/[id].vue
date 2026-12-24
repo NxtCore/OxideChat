@@ -26,12 +26,13 @@
 					<BookmarkCheck class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
 					{{ store.getTranslation('chat.temporary.save') }}
 				</ShadButton>
-				<ShadButton size="sm" variant="ghost" class="h-7 text-xs text-destructive hover:bg-destructive/10" data-testid="delete-temporary-chat" @click="handleDeleteTemporary">
+				<ShadButton size="sm" variant="ghost" class="h-7 text-xs text-destructive hover:bg-destructive/10" data-testid="delete-temporary-chat" @click="showDeleteDialog = true">
 					<Trash2 class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
 					{{ store.getTranslation('chat.context_menu.delete') }}
 				</ShadButton>
 			</div>
 		</div>
+		<ChatDeleteDialog v-if="chatStore.activeChat" v-model:open="showDeleteDialog" :chat="chatStore.activeChat" />
 		<MessageList :messages="chatStore.messages" :loading="chatStore.messagesLoading" />
 		<ChatComposer @send="handleSendMessage" />
 	</div>
@@ -42,6 +43,7 @@ import {ArrowLeft, BookmarkCheck, ChevronRight, EyeOff, Trash2} from 'lucide-vue
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
+import ChatDeleteDialog from '~/components/chat/ChatDeleteDialog.vue';
 import MessageList from '~/components/chat/MessageList.vue';
 import ChatComposer from '~/components/chat/ChatComposer.vue';
 import {useRoute} from '#app';
@@ -53,25 +55,18 @@ const {sendAndStream} = useChatStream();
 const router = useRouter();
 const route = useRoute();
 const savingTemporary = ref(false);
+const showDeleteDialog = ref(false);
 
 async function handleSaveTemporary() {
 	const chat = chatStore.activeChat;
 	if (!chat || savingTemporary.value) return;
 	savingTemporary.value = true;
 	try {
-		const saved = await chatStore.saveTemporaryChat(chat.id, workspaceStore.activeWorkspaceId || undefined);
-		if (saved) {
-			store.toast(store.getTranslation('chat.temporary.saved'), {type: 'success'});
-		}
+		const saved = await chatStore.saveTemporaryChat(chat.id);
+		store.toast(store.getTranslation(saved ? 'chat.temporary.saved' : 'chat.temporary.save_failed'), {type: saved ? 'success' : 'error'});
 	} finally {
 		savingTemporary.value = false;
 	}
-}
-
-async function handleDeleteTemporary() {
-	const chat = chatStore.activeChat;
-	if (!chat) return;
-	await chatStore.deleteChat(chat.id);
 }
 
 const chatTitle = computed(() => chatStore.activeChat?.title || store.getTranslation('chat.list.new_chat') || 'Chat');

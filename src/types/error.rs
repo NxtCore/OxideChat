@@ -201,7 +201,6 @@ impl AppError {
 			Self::Guard(error) if error.has_reason() => Some(error.reason()),
 			Self::File(error) if code != ErrorCode::InternalError => Some(error.reason()),
 			Self::McpAuth(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
-			Self::ChatShare(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			Self::ChatImport(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			_ => None,
 		}

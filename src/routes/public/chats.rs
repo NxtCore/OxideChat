@@ -71,18 +71,7 @@ pub async fn update_chat(State(state): State<Arc<JobState>>, user: AuthUser, Pat
 			return Err(ErrorCode::NotFound.into());
 		}
 
-	let chat = Chat::update(
-		&state.db,
-		&id,
-		&user.id,
-		req.title.as_deref(),
-		req.workspace_id.as_ref().map(|w| w.as_ref()),
-		req.is_pinned,
-		req.is_archived,
-		req.is_temporary,
-	)
-	.await?
-	.ok_or(ErrorCode::NotFound)?;
+	let chat = Chat::update(&state.db, &id, &user.id, &req).await?.ok_or(ErrorCode::NotFound)?;
 	json_ok(chat.response(&state.db).await?)
 }
 
@@ -148,7 +137,7 @@ pub async fn delete_chat(State(state): State<Arc<JobState>>, user: AuthUser, Pat
 
 /// `GET /api/v1/chats/{id}/share`
 pub async fn get_chat_share(State(state): State<Arc<JobState>>, user: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
-	json_ok(ChatShare::find_active_for_chat(&state.db, &id, &user.id).await?)
+	json_ok(ChatShare::find_for_chat(&state.db, &id, &user.id).await?)
 }
 
 /// `POST /api/v1/chats/{id}/share`
@@ -184,5 +173,5 @@ pub async fn get_shared_chat(
 	Extension(RequestContext { user }): Extension<RequestContext>,
 	Path(token): Path<String>,
 ) -> Result<Response, AppError> {
-	json_ok(ChatShare::fetch_by_token(&state.db, &token, user.as_ref()).await?)
+	json_ok(ChatShare::fetch_by_token(&state.db, &token, user.is_some()).await?)
 }

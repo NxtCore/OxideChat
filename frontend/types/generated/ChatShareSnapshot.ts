@@ -3,8 +3,5 @@ import type { SharedMessageSnapshot } from "./SharedMessageSnapshot";
 
 /**
  * Immutable active-fork snapshot stored on a `chat_shares` row.
- *
- * Redacts owner PII, workspace ID, cost details, usage details, internal tool metadata,
- * and inactive edit forks.
  */
 export type ChatShareSnapshot = { title: string | null, messages: Array<SharedMessageSnapshot>, captured_at: string, };

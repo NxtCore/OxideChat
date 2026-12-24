@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
+use super::ShareVisibility;
 use crate::types::{AttachmentSettings, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration};
 use crate::i18n::Language;
 use crate::utils::response::ErrorCode;
@@ -65,7 +66,7 @@ pub struct CreateChatRequest {
 	pub expires_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 pub struct UpdateChatRequest {
 	pub title: Option<String>,
@@ -73,7 +74,25 @@ pub struct UpdateChatRequest {
 	pub workspace_id: Option<Option<Uuid>>,
 	pub is_pinned: Option<bool>,
 	pub is_archived: Option<bool>,
+	/// `false` saves a temporary chat; `true` is refused, since a saved chat never becomes temporary.
 	pub is_temporary: Option<bool>,
+}
+
+/// Request body for `POST /api/v1/chats/{id}/share`.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct CreateChatShareRequest {
+	#[serde(default)]
+	pub visibility: ShareVisibility,
+}
+
+/// Request body for `PATCH /api/v1/chats/{id}/share`.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct UpdateChatShareRequest {
+	pub visibility: Option<ShareVisibility>,
+	#[serde(default)]
+	pub refresh_snapshot: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]

@@ -1,7 +1,7 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{Chat, ChatSampling, CreateWorkspaceRequest, ImportedChat, Message, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
+use super::{Chat, ChatSampling, CreateWorkspaceRequest, ImportedChat, Message, UpdateChatRequest, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
 
 impl Workspace {
 	pub async fn create_from_request(pool: &PgPool, user_id: &Uuid, req: &CreateWorkspaceRequest) -> Result<Self, sqlx::Error> {
@@ -182,21 +182,11 @@ impl Workspace {
 }
 
 impl Chat {
-	#[allow(clippy::too_many_arguments)]
-	pub async fn update(
-		pool: &PgPool,
-		id: &Uuid,
-		user_id: &Uuid,
-		title: Option<&str>,
-		workspace_id: Option<Option<&Uuid>>,
-		is_pinned: Option<bool>,
-		is_archived: Option<bool>,
-		is_temporary: Option<bool>,
-	) -> Result<Option<Self>, sqlx::Error> {
-		let update_workspace = workspace_id.is_some();
-		let workspace_value = workspace_id.flatten();
-		let convert_to_saved = is_temporary == Some(false);
-
+	/// Changes the fields set in `req`; `is_temporary: false` saves a temporary chat for good.
+	///
+	/// # Errors
+	/// Returns a database error when the update fails.
+	pub async fn update(pool: &PgPool, id: &Uuid, user_id: &Uuid, req: &UpdateChatRequest) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Chat>(
 			r#"
 			UPDATE chats
@@ -213,12 +203,12 @@ impl Chat {
 		)
 		.bind(id)
 		.bind(user_id)
-		.bind(title)
-		.bind(workspace_value)
-		.bind(is_pinned)
-		.bind(is_archived)
-		.bind(update_workspace)
-		.bind(convert_to_saved)
+		.bind(req.title.as_deref())
+		.bind(req.workspace_id.flatten())
+		.bind(req.is_pinned)
+		.bind(req.is_archived)
+		.bind(req.workspace_id.is_some())
+		.bind(req.is_temporary == Some(false))
 		.fetch_optional(pool)
 		.await
 	}

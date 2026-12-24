@@ -16,6 +16,9 @@ export function useBootAuth() {
 	const router = useRouter();
 	const route = useRoute();
 
+	const isAuthPage = () => route.path.startsWith('/auth');
+	const isPublicPage = () => isAuthPage() || route.path.startsWith('/share/');
+
 	async function checkAuth(): Promise<{authenticated: boolean}> {
 		try {
 			const tasks: Promise<unknown>[] = [];
@@ -81,32 +84,22 @@ export function useBootAuth() {
 				return {authenticated: false};
 			}
 
-			const isAuthPage = route.path.startsWith('/auth');
-			const isSharePage = route.path.startsWith('/share/');
-
-			if (store.auth.isAuthenticated && isAuthPage) {
-				await router.push('/');
+			if (store.auth.isAuthenticated && isAuthPage()) {
+				await router.push(safeRedirect(route.query.redirect));
 				return {authenticated: false};
 			}
 
-			if (!store.auth.isAuthenticated && !isAuthPage && !isSharePage) {
+			if (!store.auth.isAuthenticated && !isPublicPage()) {
 				await router.push('/auth/login');
-				return {authenticated: false};
 			}
 
-			if (!store.auth.isAuthenticated && (isAuthPage || isSharePage)) {
-				return {authenticated: false};
-			}
-
-			return {authenticated: true};
+			return {authenticated: store.auth.isAuthenticated};
 		} catch (error) {
 			console.error('Auth check error:', error);
 			if (isServerUnreachable(error)) {
 				return {authenticated: false};
 			}
-			const isAuthPage = route.path.startsWith('/auth');
-			const isSharePage = route.path.startsWith('/share/');
-			if (!isAuthPage && !isSharePage) {
+			if (!isPublicPage()) {
 				await router.push('/auth/login');
 			}
 			return {authenticated: false};

@@ -12,11 +12,11 @@ async function setProfile(profile: Profile) {
 	await fetch(`${MOCK_IDP_URL}/profile`, {method: 'POST', body: JSON.stringify(profile)});
 }
 
-async function signInWithProvider(browser: Browser, baseURL: string, check: (page: Page) => Promise<void>) {
+async function signInWithProvider(browser: Browser, baseURL: string, check: (page: Page) => Promise<void>, from = '/auth/login') {
 	const visitor = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}});
 	try {
 		const page = await visitor.newPage();
-		await page.goto('/auth/login');
+		await page.goto(from);
 		await page.getByTestId(`oauth-button-${SLUG}`).click();
 		await check(page);
 	} finally {
@@ -66,6 +66,12 @@ test.describe('custom sign-in providers', () => {
 		});
 		const token = await (await fetch(`${MOCK_IDP_URL}/last-token-request`)).json();
 		expect(token).toMatchObject({grant_type: 'authorization_code', code: 'mock-code', has_code_verifier: true});
+	});
+
+	test('signing in returns to the page it started from, never to another host', async ({browser, baseURL}) => {
+		await setProfile({sub: 'idp-new', email: 'new-idp@e2e.test', email_verified: true, name: 'Idp New'});
+		await signInWithProvider(browser, baseURL!, page => expect(page).toHaveURL(`${baseURL}/share/unknown`), '/auth/login?redirect=%2Fshare%2Funknown');
+		await signInWithProvider(browser, baseURL!, page => expect(page).toHaveURL(`${baseURL}/`), '/auth/login?redirect=%2F%2Fevil.test');
 	});
 
 	test('an unverified email is refused with an explanation', async ({browser, baseURL, t}) => {

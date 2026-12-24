@@ -1,12 +1,12 @@
 <template>
 	<div class="mx-auto w-full max-w-4xl px-4 py-8" data-testid="shared-chat-page">
 		<div v-if="loading" class="space-y-4">
-			<div class="h-8 w-1/3 animate-pulse rounded bg-muted" />
+			<ShadSkeleton class="h-8 w-1/3" />
 			<div v-for="i in 3" :key="i" class="flex gap-3">
-				<div class="h-8 w-8 animate-pulse rounded-full bg-muted" />
+				<ShadSkeleton class="h-8 w-8 rounded-full" />
 				<div class="flex-1 space-y-2">
-					<div class="h-4 w-1/4 animate-pulse rounded bg-muted" />
-					<div class="h-20 animate-pulse rounded-xl bg-muted" />
+					<ShadSkeleton class="h-4 w-1/4" />
+					<ShadSkeleton class="h-20 rounded-xl" />
 				</div>
 			</div>
 		</div>
@@ -21,11 +21,9 @@
 					<ShadCardDescription>{{ store.getTranslation('chat.share.viewer_auth_required_desc') }}</ShadCardDescription>
 				</ShadCardHeader>
 				<ShadCardContent class="flex justify-center">
-					<NuxtLink :to="loginRedirectUrl">
-						<ShadButton data-testid="share-sign-in-btn">
-							{{ store.getTranslation('chat.share.viewer_sign_in') }}
-						</ShadButton>
-					</NuxtLink>
+					<ShadButton as-child data-testid="share-sign-in-btn">
+						<NuxtLink :to="withRedirect('/auth/login', route.path)">{{ store.getTranslation('chat.share.viewer_sign_in') }}</NuxtLink>
+					</ShadButton>
 				</ShadCardContent>
 			</ShadCard>
 		</div>
@@ -42,6 +40,21 @@
 			</ShadCard>
 		</div>
 
+		<div v-else-if="status === 'error'" class="mx-auto max-w-md py-16" data-testid="share-error" role="alert">
+			<ShadCard>
+				<ShadCardHeader class="text-center">
+					<div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+						<AlertCircle class="h-6 w-6" />
+					</div>
+					<ShadCardTitle>{{ store.getTranslation('chat.share.viewer_error_title') }}</ShadCardTitle>
+					<ShadCardDescription>{{ store.getTranslation('chat.share.viewer_error_desc') }}</ShadCardDescription>
+				</ShadCardHeader>
+				<ShadCardContent class="flex justify-center">
+					<ShadButton data-testid="share-retry" @click="loadSharedChat">{{ store.getTranslation('chat.stream_error.retry') }}</ShadButton>
+				</ShadCardContent>
+			</ShadCard>
+		</div>
+
 		<article v-else-if="shared" class="space-y-6" data-testid="share-snapshot-content">
 			<div class="border-b border-border pb-4">
 				<div class="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -55,7 +68,7 @@
 						}}
 					</span>
 					<span>·</span>
-					<time :datetime="shared.snapshot.captured_at">{{ formatDate(shared.snapshot.captured_at) }}</time>
+					<time :datetime="shared.snapshot.captured_at">{{ formatDateTime(shared.snapshot.captured_at) }}</time>
 				</div>
 				<h1 class="text-2xl font-semibold text-foreground" data-testid="share-snapshot-title">
 					{{ shared.snapshot.title || store.getTranslation('chat.list.new_chat') }}
@@ -81,12 +94,12 @@
 						<div v-if="message.role !== 'user' && message.model_key" class="mb-1.5 text-xs font-medium text-muted-foreground">
 							{{ message.model_key }}
 						</div>
-						<details v-if="message.reasoning_content" class="mb-3 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-							<summary class="cursor-pointer select-none font-medium text-foreground/80">Reasoning</summary>
-							<div class="prose prose-xs dark:prose-invert mt-2 max-w-none" v-html="renderComplete(message.reasoning_content)" />
-						</details>
-						<div v-if="message.role === 'user'" class="whitespace-pre-wrap break-words">{{ message.content }}</div>
-						<div v-else class="prose prose-sm dark:prose-invert max-w-none break-words" v-html="renderComplete(message.content)" />
+						<div v-if="message.role === 'user' && message.content" class="whitespace-pre-wrap break-words">{{ message.content }}</div>
+						<div v-else-if="message.content" class="prose prose-sm dark:prose-invert max-w-none break-words" v-html="renderMessage(message)" @click="handleCodeBlockClick" />
+						<ul v-if="message.image_count > 0 || message.file_names.length > 0" class="mt-1 space-y-1 text-xs italic opacity-80" data-testid="shared-message-omitted">
+							<li v-if="message.image_count > 0">{{ store.getTranslation('chat.share.viewer_images', {count: String(message.image_count)}) }}</li>
+							<li v-for="(name, fileIndex) in message.file_names" :key="fileIndex" class="break-all">{{ store.getTranslation('chat.share.viewer_file', {name}) }}</li>
+						</ul>
 					</div>
 
 					<div v-if="message.role === 'user'" class="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
@@ -95,36 +108,38 @@
 				</div>
 			</div>
 		</article>
+		<CodePreview v-if="previewData" :code="previewData.code" :language="previewData.language" is-open @close="closePreview" />
 	</div>
 </template>
 
 <script setup lang="ts">
-import {Bot, Globe, Link2Off, Lock, User} from 'lucide-vue-next';
+import {AlertCircle, Bot, Globe, Link2Off, Lock, User} from 'lucide-vue-next';
+import CodePreview from '~/components/chat/CodePreview.vue';
 import {getSharedChat} from '~/composables/api/shares';
 import {useMainStore} from '~/stores';
-import type {SharedChatResponse} from '~/types/chat';
+import type {SharedChatResponse, SharedMessageSnapshot} from '~/types/chat';
+import {formatDateTime} from '~/utils/format';
+import {interactiveUiToMarkdown} from '~/utils/interactiveUi';
 
 definePageMeta({
 	layout: 'share',
+	titleKey: 'chat.share.viewer_badge',
+	titleFallback: 'Shared snapshot',
 });
 
 const route = useRoute();
 const store = useMainStore();
 const {renderComplete} = useMarkdown();
+const {previewData, handleCodeBlockClick, closePreview} = useCodeBlockActions();
 
 const token = computed(() => String(route.params.token ?? ''));
-const loginRedirectUrl = computed(() => `/auth/login?redirect=${encodeURIComponent(`/share/${token.value}`)}`);
 
 const loading = ref(true);
-const status = ref<'ok' | 'auth_required' | 'not_found'>('ok');
+const status = ref<'ok' | 'auth_required' | 'not_found' | 'error'>('ok');
 const shared = ref<SharedChatResponse | null>(null);
 
-function formatDate(iso: string): string {
-	try {
-		return new Date(iso).toLocaleString();
-	} catch {
-		return iso;
-	}
+function renderMessage(message: SharedMessageSnapshot): string {
+	return renderComplete(message.interactive_ui ? interactiveUiToMarkdown(message.content, null, store.getTranslation) : message.content);
 }
 
 async function loadSharedChat() {
@@ -133,19 +148,16 @@ async function loadSharedChat() {
 	try {
 		shared.value = await getSharedChat(token.value);
 		status.value = 'ok';
-	} catch (err: any) {
-		const code = err?.statusCode ?? err?.status ?? err?.response?.status;
-		status.value = code === 401 ? 'auth_required' : 'not_found';
+	} catch (e: any) {
+		if (e?.statusCode === 401) status.value = 'auth_required';
+		else if (e?.statusCode === 404) status.value = 'not_found';
+		else status.value = 'error';
 	} finally {
 		loading.value = false;
 	}
 }
 
-watch(token, () => {
-	loadSharedChat();
-});
+watch(token, loadSharedChat);
 
-onMounted(() => {
-	loadSharedChat();
-});
+onMounted(loadSharedChat);
 </script>

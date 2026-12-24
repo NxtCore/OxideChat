@@ -224,14 +224,19 @@ async fn provider_status_job(state: Arc<super::JobState>) {
 	}
 }
 
-/// Deletes chat attachments no message refers to once per hour.
+/// Deletes chat attachments and images no message refers to once per hour.
 async fn attachment_cleanup_job(state: Arc<super::JobState>) {
 	loop {
-		if let Err(error) = ChatAttachment::delete_unreferenced(&state.db).await {
-			tracing::error!(%error, "chat attachment cleanup failed");
+		if let Err(error) = delete_unreferenced_files(&state.db).await {
+			tracing::error!(%error, "chat file cleanup failed");
 		}
 		tokio::time::sleep(Duration::from_secs(ATTACHMENT_CLEANUP_INTERVAL_SECS)).await;
 	}
+}
+
+async fn delete_unreferenced_files(pool: &PgPool) -> Result<(), sqlx::Error> {
+	ChatAttachment::delete_unreferenced(pool).await?;
+	crate::types::delete_unreferenced_images(pool).await
 }
 
 /// Hard-deletes expired temporary chats (cascading to their messages) every 5 minutes.

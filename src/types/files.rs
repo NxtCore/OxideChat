@@ -16,6 +16,9 @@ pub const CHAT_ATTACHMENT_SOURCE: &str = "chat_attachment";
 /// The `source` of an image a user uploaded to a chat message.
 pub const IMAGE_UPLOAD_SOURCE: &str = "upload";
 
+/// The `source` of an image the image generation tool made.
+pub const IMAGEGEN_SOURCE: &str = "imagegen";
+
 /// The `source` of an image uploaded as an icon, which every signed-in user may see.
 pub const ICON_SOURCE: &str = "icon";
 

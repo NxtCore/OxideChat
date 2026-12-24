@@ -15,6 +15,8 @@ pub struct OAuthState {
 	pub csrf_token: String,
 	pub pkce_verifier: String,
 	pub provider_slug: String,
+	/// The page to open after signing in, checked by [`OAuthInitParams::return_path`].
+	pub redirect: Option<String>,
 }
 
 #[derive(Debug, Clone)]

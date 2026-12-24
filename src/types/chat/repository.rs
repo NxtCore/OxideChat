@@ -249,7 +249,7 @@ impl Chat {
 	}
 
 	/// Creates a chat branched from `branched_from_chat_id` at `branched_from_message_id`, copying its sampling and
-	/// excluded MCP accounts.
+	/// excluded MCP accounts; the branch of a temporary chat is temporary and expires with it.
 	///
 	/// # Errors
 	/// Returns a database error when the chat cannot be stored.
@@ -264,9 +264,11 @@ impl Chat {
 	) -> Result<Self, sqlx::Error> {
 		sqlx::query_as::<_, Chat>(
 			r#"
-			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling, excluded_mcp_connections)
+			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling, excluded_mcp_connections, is_temporary, expires_at)
 			VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT sampling FROM chats WHERE id = $4 AND user_id = $1), '{}'::jsonb),
-			        COALESCE((SELECT excluded_mcp_connections FROM chats WHERE id = $4 AND user_id = $1), '{}'))
+			        COALESCE((SELECT excluded_mcp_connections FROM chats WHERE id = $4 AND user_id = $1), '{}'),
+			        COALESCE((SELECT is_temporary FROM chats WHERE id = $4 AND user_id = $1), false),
+			        (SELECT expires_at FROM chats WHERE id = $4 AND user_id = $1))
 			RETURNING *
 			"#,
 		)

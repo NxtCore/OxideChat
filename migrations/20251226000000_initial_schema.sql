@@ -345,18 +345,15 @@ CREATE INDEX IF NOT EXISTS idx_chats_temporary_expires_at ON chats(expires_at) W
 CREATE TABLE IF NOT EXISTS chat_shares (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     token VARCHAR(64) NOT NULL UNIQUE,
-    chat_id UUID NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    chat_id UUID NOT NULL UNIQUE REFERENCES chats(id) ON DELETE CASCADE,
     owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    visibility VARCHAR(20) NOT NULL DEFAULT 'authenticated' CONSTRAINT chat_shares_visibility_check CHECK (visibility IN ('authenticated', 'public')),
+    visibility TEXT NOT NULL DEFAULT 'authenticated' CONSTRAINT chat_shares_visibility_check CHECK (visibility IN ('authenticated', 'public')),
     snapshot JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    revoked_at TIMESTAMPTZ
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_chat_shares_chat_id ON chat_shares(chat_id);
 CREATE INDEX IF NOT EXISTS idx_chat_shares_owner_id ON chat_shares(owner_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_shares_active_chat ON chat_shares(chat_id) WHERE revoked_at IS NULL;
 
 -- Messages
 CREATE TABLE IF NOT EXISTS messages (
@@ -644,7 +641,7 @@ CREATE TABLE IF NOT EXISTS tool_functions (
 -- Tool executions - audit log for tool calls
 CREATE TABLE IF NOT EXISTS tool_executions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    message_id UUID REFERENCES messages(id) ON DELETE SET NULL,
+    message_id UUID REFERENCES messages(id) ON DELETE CASCADE,
     tool_id UUID REFERENCES tools(id) ON DELETE SET NULL,
     tool_function UUID REFERENCES tool_functions(id) ON DELETE SET NULL,
 
@@ -1545,6 +1542,7 @@ CREATE INDEX IF NOT EXISTS idx_user_tool_settings_tool ON user_tool_settings(too
 CREATE INDEX IF NOT EXISTS idx_mcp_servers_owner ON mcp_servers(owner_id);
 CREATE INDEX IF NOT EXISTS idx_mcp_servers_enabled ON mcp_servers(is_enabled) WHERE is_enabled = true;
 CREATE INDEX IF NOT EXISTS idx_tool_executions_message ON tool_executions(message_id);
+CREATE INDEX IF NOT EXISTS idx_tool_executions_image ON tool_executions((output->>'image_id')) WHERE output ? 'image_id';
 CREATE INDEX IF NOT EXISTS idx_tool_executions_tool ON tool_executions(tool_id);
 CREATE INDEX IF NOT EXISTS idx_tool_executions_created ON tool_executions(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tool_executions_function ON tool_executions(tool_function);
@@ -1653,7 +1651,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'chat.context_menu.unarchive', 'Aus Archiv entnehmen'),
     ('de', 'chat.context_menu.unpin', 'Lösen'),
     ('de', 'chat.share.title', 'Chat teilen'),
-    ('de', 'chat.share.description', 'Erstellen Sie einen schreibgeschützten Schnappschuss des aktiven Gesprächsverlaufs. Private Metadaten werden entfernt.'),
+    ('de', 'chat.share.description', 'Erstellt einen schreibgeschützten Schnappschuss des aktiven Gesprächsverlaufs. Dateien erscheinen nur mit ihrem Namen. Bilder, Tool-Schritte und die Überlegungen des Modells werden nicht geteilt.'),
     ('de', 'chat.share.visibility', 'Sichtbarkeit'),
     ('de', 'chat.share.visibility_authenticated', 'Angemeldete Benutzer'),
     ('de', 'chat.share.visibility_authenticated_desc', 'Nur angemeldete Mitglieder dieser Instanz können den Link ansehen.'),
@@ -1675,11 +1673,20 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'chat.share.viewer_not_found_title', 'Geteilter Chat nicht gefunden'),
     ('de', 'chat.share.viewer_not_found_desc', 'Dieser Link existiert nicht, wurde widerrufen oder der ursprüngliche Chat wurde gelöscht.'),
     ('de', 'chat.share.viewer_open_app', 'Zu {app}'),
+    ('de', 'chat.share.error', 'Der Freigabelink konnte nicht geändert werden. Bitte erneut versuchen.'),
+    ('de', 'chat.share.copy_failed', 'Der Link konnte nicht kopiert werden. Er lässt sich aus dem Feld kopieren.'),
+    ('de', 'chat.share.viewer_error_title', 'Geteilter Chat konnte nicht geladen werden'),
+    ('de', 'chat.share.viewer_error_desc', 'Etwas ist schiefgelaufen. Bitte die Verbindung prüfen und erneut versuchen.'),
+    ('de', 'chat.share.viewer_file', 'Datei nicht enthalten: {name}'),
+    ('de', 'chat.share.viewer_images', 'Nicht enthaltene Bilder: {count}'),
     ('de', 'chat.temporary.toggle', 'Temporärer Chat'),
     ('de', 'chat.temporary.active_hint', 'Temporärer Chat aktiv — erscheint nicht im Verlauf und wird nach 24 Stunden automatisch gelöscht.'),
     ('de', 'chat.temporary.banner', 'Temporärer Chat — wird nach Ablauf automatisch gelöscht.'),
     ('de', 'chat.temporary.save', 'Chat speichern'),
     ('de', 'chat.temporary.saved', 'Chat im Verlauf gespeichert'),
+    ('de', 'chat.temporary.save_failed', 'Der Chat konnte nicht gespeichert werden. Möglicherweise ist er abgelaufen.'),
+    ('de', 'chat.errors.delete_failed', 'Der Chat konnte nicht gelöscht werden. Bitte erneut versuchen.'),
+    ('de', 'chat.errors.chat_not_found', 'Dieser Chat existiert nicht mehr. Temporäre Chats werden nach Ablauf gelöscht.'),
     ('de', 'chat.empty_state.desc_1', 'Fragen Sie mich alles über Code, Mathematik oder kreatives Schreiben.'),
     ('de', 'chat.empty_state.desc_2', 'Ich helfe Ihnen beim Brainstorming, der Datenanalyse oder beim Schreiben von Inhalten.'),
     ('de', 'chat.empty_state.desc_3', 'Brauchen Sie Hilfe bei einem Projekt? Beschreiben Sie einfach, woran Sie arbeiten.'),
@@ -2855,7 +2862,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'chat.context_menu.unarchive', 'Unarchive'),
     ('en', 'chat.context_menu.unpin', 'Unpin'),
     ('en', 'chat.share.title', 'Share chat'),
-    ('en', 'chat.share.description', 'Create a read-only snapshot of the active conversation branch. Private metadata is redacted.'),
+    ('en', 'chat.share.description', 'Create a read-only snapshot of the active conversation branch. Files appear by name only. Images, tool steps and the model''s reasoning are not shared.'),
     ('en', 'chat.share.visibility', 'Visibility'),
     ('en', 'chat.share.visibility_authenticated', 'Signed-in users'),
     ('en', 'chat.share.visibility_authenticated_desc', 'Only signed-in members of this instance can view this link.'),
@@ -2877,11 +2884,20 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'chat.share.viewer_not_found_title', 'Shared conversation not found'),
     ('en', 'chat.share.viewer_not_found_desc', 'This share link does not exist, has been revoked, or the original chat was deleted.'),
     ('en', 'chat.share.viewer_open_app', 'Open {app}'),
+    ('en', 'chat.share.error', 'The share link could not be changed. Try again.'),
+    ('en', 'chat.share.copy_failed', 'The link could not be copied. Copy it from the field instead.'),
+    ('en', 'chat.share.viewer_error_title', 'Shared conversation could not be loaded'),
+    ('en', 'chat.share.viewer_error_desc', 'Something went wrong. Check your connection and try again.'),
+    ('en', 'chat.share.viewer_file', 'File not included: {name}'),
+    ('en', 'chat.share.viewer_images', 'Images not included: {count}'),
     ('en', 'chat.temporary.toggle', 'Temporary chat'),
     ('en', 'chat.temporary.active_hint', 'Temporary chat on — hidden from history and auto-deleted after 24 hours.'),
     ('en', 'chat.temporary.banner', 'Temporary chat — auto-deletes when it expires.'),
     ('en', 'chat.temporary.save', 'Save chat'),
     ('en', 'chat.temporary.saved', 'Chat saved to history'),
+    ('en', 'chat.temporary.save_failed', 'The chat could not be saved. It may have expired.'),
+    ('en', 'chat.errors.delete_failed', 'The chat could not be deleted. Try again.'),
+    ('en', 'chat.errors.chat_not_found', 'This chat no longer exists. Temporary chats are deleted when they expire.'),
     ('en', 'chat.empty_state.desc_1', 'Ask me anything about code, math, or creative writing.'),
     ('en', 'chat.empty_state.desc_2', 'I can help you brainstorm, analyze data, or write content.'),
     ('en', 'chat.empty_state.desc_3', 'Need help with a project? Just describe what you''re working on.'),

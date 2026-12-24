@@ -4,4 +4,4 @@ import type { ShareVisibility } from "./ShareVisibility";
 /**
  * Share management response returned to the chat owner.
  */
-export type ChatShareResponse = { id: string, token: string, chat_id: string, visibility: ShareVisibility, message_count: number, created_at: string, updated_at: string, };
+export type ChatShareResponse = { id: string, token: string, chat_id: string, visibility: ShareVisibility, created_at: string, updated_at: string, };

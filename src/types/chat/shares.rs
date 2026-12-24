@@ -1,45 +1,29 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use sqlx::types::Json;
 use uuid::Uuid;
 
-use crate::types::User;
 use crate::types::models::Model;
 
-use super::{Chat, Message};
+use super::rows::SharedChatRow;
+use super::{Chat, ChatShareResponse, ChatShareSnapshot, Message, MessagePart, SharedChatResponse, SharedMessageSnapshot, UpdateChatShareRequest};
 
-/// Number of cryptographically random bytes in each share token (192 bits >= 128 bits).
+/// Number of cryptographically random bytes in each share token (192 bits).
 const SHARE_TOKEN_BYTES: usize = 24;
 
 /// Access policy for a shared conversation snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum ShareVisibility {
 	#[default]
 	Authenticated,
 	Public,
-}
-
-impl ShareVisibility {
-	#[must_use]
-	pub const fn as_str(self) -> &'static str {
-		match self {
-			Self::Authenticated => "authenticated",
-			Self::Public => "public",
-		}
-	}
-
-	#[must_use]
-	pub fn from_db(value: &str) -> Self {
-		match value {
-			"public" => Self::Public,
-			_ => Self::Authenticated,
-		}
-	}
 }
 
 /// Domain errors for chat share management and read-only viewing.
@@ -57,120 +41,51 @@ pub enum ChatShareError {
 	Database(#[from] sqlx::Error),
 }
 
-impl ChatShareError {
-	#[must_use]
-	pub const fn reason(&self) -> &'static str {
-		match self {
-			Self::TemporaryChatNotShareable => "temporary_chat_not_shareable",
-			Self::SubagentNotShareable => "subagent_not_shareable",
-			Self::NotFound => "not_found",
-			Self::NotAuthenticated => "not_authenticated",
-			Self::Database(_) => "database_error",
+/// The text of a message; the texts of separate tool steps, which `content` runs together, become paragraphs.
+fn shared_content(content: String, parts: &[MessagePart]) -> String {
+	let steps: Vec<&str> = parts
+		.iter()
+		.filter_map(|part| match part {
+			MessagePart::Text { text } => Some(text.as_str()),
+			_ => None,
+		})
+		.collect();
+	if steps.concat() == content { steps.join("\n\n") } else { content }
+}
+
+impl SharedMessageSnapshot {
+	/// Reduces a message to what a viewer may see; `None` when nothing of it is left to show.
+	fn from_message(message: Message, model_key: Option<String>) -> Option<Self> {
+		let parts: Vec<MessagePart> = message.content_parts.and_then(|parts| serde_json::from_value(parts).ok()).unwrap_or_default();
+		let image_count = parts.iter().filter(|part| matches!(part, MessagePart::Image { .. })).count();
+		let file_names: Vec<String> = parts
+			.iter()
+			.filter_map(|part| match part {
+				MessagePart::File { filename, .. } => Some(filename.clone()),
+				_ => None,
+			})
+			.collect();
+		let content = shared_content(message.content, &parts);
+		if content.trim().is_empty() && image_count == 0 && file_names.is_empty() {
+			return None;
 		}
+		Some(Self {
+			role: message.role,
+			content,
+			model_key,
+			interactive_ui: message.request_settings.0.interactive_ui_provider_id.is_some(),
+			image_count,
+			file_names,
+			created_at: message.created_at,
+		})
 	}
-}
-
-/// One redacted message inside an immutable conversation share snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct SharedMessageSnapshot {
-	pub role: String,
-	pub content: String,
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub reasoning_content: Option<String>,
-	#[serde(skip_serializing_if = "Option::is_none")]
-	pub model_key: Option<String>,
-	pub created_at: DateTime<Utc>,
-}
-
-/// Immutable active-fork snapshot stored on a `chat_shares` row.
-///
-/// Redacts owner PII, workspace ID, cost details, usage details, internal tool metadata,
-/// and inactive edit forks.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct ChatShareSnapshot {
-	pub title: Option<String>,
-	pub messages: Vec<SharedMessageSnapshot>,
-	pub captured_at: DateTime<Utc>,
-}
-
-/// Request body for `POST /api/v1/chats/{id}/share`.
-#[derive(Debug, Default, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
-pub struct CreateChatShareRequest {
-	#[serde(default)]
-	pub visibility: ShareVisibility,
-}
-
-/// Request body for `PATCH /api/v1/chats/{id}/share`.
-#[derive(Debug, Default, Deserialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
-pub struct UpdateChatShareRequest {
-	pub visibility: Option<ShareVisibility>,
-	#[serde(default)]
-	pub refresh_snapshot: bool,
-}
-
-/// Share management response returned to the chat owner.
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct ChatShareResponse {
-	pub id: Uuid,
-	pub token: String,
-	pub chat_id: Uuid,
-	pub visibility: ShareVisibility,
-	pub message_count: usize,
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
-}
-
-/// Read-only shared conversation response returned by `GET /api/v1/shares/{token}`.
-#[derive(Debug, Clone, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
-pub struct SharedChatResponse {
-	pub visibility: ShareVisibility,
-	pub snapshot: ChatShareSnapshot,
-	pub created_at: DateTime<Utc>,
-	pub updated_at: DateTime<Utc>,
-}
-
-struct ChatShareRow {
-	id: Uuid,
-	token: String,
-	chat_id: Uuid,
-	visibility: String,
-	snapshot: sqlx::types::Json<ChatShareSnapshot>,
-	created_at: DateTime<Utc>,
-	updated_at: DateTime<Utc>,
-}
-
-impl From<ChatShareRow> for ChatShareResponse {
-	fn from(row: ChatShareRow) -> Self {
-		Self {
-			id: row.id,
-			token: row.token,
-			chat_id: row.chat_id,
-			visibility: ShareVisibility::from_db(&row.visibility),
-			message_count: row.snapshot.0.messages.len(),
-			created_at: row.created_at,
-			updated_at: row.updated_at,
-		}
-	}
-}
-
-struct SharedChatViewRow {
-	visibility: String,
-	snapshot: sqlx::types::Json<ChatShareSnapshot>,
-	created_at: DateTime<Utc>,
-	updated_at: DateTime<Utc>,
 }
 
 /// Domain operations for revocable conversation snapshot shares.
 pub struct ChatShare;
 
 impl ChatShare {
-	/// Generates a URL-safe cryptographic token with at least 128 bits of entropy (192 bits).
+	/// Generates a URL-safe cryptographic token with 192 bits of entropy.
 	#[must_use]
 	pub fn generate_token() -> String {
 		let mut bytes = [0u8; SHARE_TOKEN_BYTES];
@@ -178,71 +93,55 @@ impl ChatShare {
 		URL_SAFE_NO_PAD.encode(bytes)
 	}
 
-	/// Captures an immutable, redacted snapshot of the chat's active message fork.
+	/// Captures an immutable, redacted snapshot of the chat's active message fork, without reasoning, tool steps and
+	/// the content of images and files.
 	///
 	/// # Errors
 	///
 	/// Returns a database error if the chat's active messages or model keys cannot be queried.
-	pub async fn build_snapshot(pool: &PgPool, chat: &Chat) -> Result<ChatShareSnapshot, sqlx::Error> {
+	pub async fn build_snapshot(pool: &PgPool, chat: Chat) -> Result<ChatShareSnapshot, sqlx::Error> {
 		let messages = Message::list_active_by_chat(pool, &chat.id).await?;
 		let model_ids: Vec<Uuid> = messages.iter().filter_map(|m| m.model_id).collect();
 		let model_keys = Model::model_keys_by_ids(pool, &model_ids).await?;
 
-		let shared_messages = messages
+		let messages = messages
 			.into_iter()
 			.filter(|m| !m.guard_blocked)
-			.map(|m| {
-				let model_key = m
-					.request_settings
-					.0
-					.model_key
-					.or_else(|| m.model_id.and_then(|id| model_keys.get(&id).cloned()));
-				SharedMessageSnapshot {
-					role: m.role,
-					content: m.content,
-					reasoning_content: m.reasoning_content,
-					model_key,
-					created_at: m.created_at,
-				}
+			.filter_map(|mut m| {
+				let model_key = m.request_settings.0.model_key.take().or_else(|| m.model_id.and_then(|id| model_keys.get(&id).cloned()));
+				SharedMessageSnapshot::from_message(m, model_key)
 			})
 			.collect();
 
-		Ok(ChatShareSnapshot {
-			title: chat.title.clone(),
-			messages: shared_messages,
-			captured_at: Utc::now(),
-		})
+		Ok(ChatShareSnapshot { title: chat.title, messages, captured_at: Utc::now() })
 	}
 
-	/// Loads the active (non-revoked) share for a user's chat, or `None` if not shared yet.
+	/// Loads the share of a user's chat, or `None` if it is not shared.
 	///
 	/// # Errors
 	///
 	/// Returns `ChatShareError::NotFound` if the chat does not belong to `owner_id`,
 	/// or a database error if the query fails.
-	pub async fn find_active_for_chat(pool: &PgPool, chat_id: &Uuid, owner_id: &Uuid) -> Result<Option<ChatShareResponse>, ChatShareError> {
-		let chat = Chat::find_by_id_and_user(pool, chat_id, owner_id).await?.ok_or(ChatShareError::NotFound)?;
-		if chat.is_temporary {
-			return Ok(None);
+	pub async fn find_for_chat(pool: &PgPool, chat_id: &Uuid, owner_id: &Uuid) -> Result<Option<ChatShareResponse>, ChatShareError> {
+		if !Chat::exists_for_user(pool, chat_id, owner_id).await? {
+			return Err(ChatShareError::NotFound);
 		}
-		let row = sqlx::query_as!(
-			ChatShareRow,
+		let share = sqlx::query_as!(
+			ChatShareResponse,
 			r#"
-			SELECT id, token, chat_id, visibility, snapshot AS "snapshot!: sqlx::types::Json<ChatShareSnapshot>", created_at, updated_at
+			SELECT id, token, chat_id, visibility AS "visibility: ShareVisibility", created_at, updated_at
 			FROM chat_shares
-			WHERE chat_id = $1 AND owner_id = $2 AND revoked_at IS NULL
+			WHERE chat_id = $1 AND owner_id = $2
 			"#,
 			chat_id,
 			owner_id,
 		)
 		.fetch_optional(pool)
 		.await?;
-		Ok(row.map(ChatShareResponse::from))
+		Ok(share)
 	}
 
-	/// Creates a new active share for `chat_id`, or refreshes and updates visibility of the existing active share.
-	///
-	/// Blocks sharing of temporary chats and subagent chats.
+	/// Shares `chat_id`; a chat that is already shared keeps its link and gets a new snapshot and visibility.
 	///
 	/// # Errors
 	///
@@ -252,127 +151,88 @@ impl ChatShare {
 	/// or a database error if persistence fails.
 	pub async fn create_or_update(pool: &PgPool, chat_id: &Uuid, owner_id: &Uuid, visibility: ShareVisibility) -> Result<ChatShareResponse, ChatShareError> {
 		let chat = Self::require_shareable_chat(pool, chat_id, owner_id).await?;
-		let snapshot = Self::build_snapshot(pool, &chat).await?;
-		let snapshot_json = sqlx::types::Json(&snapshot);
+		let snapshot = Self::build_snapshot(pool, chat).await?;
 
-		let existing = sqlx::query_as!(
-			ChatShareRow,
-			r#"
-			UPDATE chat_shares
-			SET visibility = $3, snapshot = $4, updated_at = NOW()
-			WHERE chat_id = $1 AND owner_id = $2 AND revoked_at IS NULL
-			RETURNING id, token, chat_id, visibility, snapshot AS "snapshot!: sqlx::types::Json<ChatShareSnapshot>", created_at, updated_at
-			"#,
-			chat_id,
-			owner_id,
-			visibility.as_str(),
-			snapshot_json as _,
-		)
-		.fetch_optional(pool)
-		.await?;
-
-		if let Some(row) = existing {
-			return Ok(ChatShareResponse::from(row));
-		}
-
-		let token = Self::generate_token();
-		let inserted = sqlx::query_as!(
-			ChatShareRow,
+		let share = sqlx::query_as!(
+			ChatShareResponse,
 			r#"
 			INSERT INTO chat_shares (token, chat_id, owner_id, visibility, snapshot)
 			VALUES ($1, $2, $3, $4, $5)
-			RETURNING id, token, chat_id, visibility, snapshot AS "snapshot!: sqlx::types::Json<ChatShareSnapshot>", created_at, updated_at
+			ON CONFLICT (chat_id) DO UPDATE
+			SET visibility = EXCLUDED.visibility, snapshot = EXCLUDED.snapshot, updated_at = NOW()
+			RETURNING id, token, chat_id, visibility AS "visibility: ShareVisibility", created_at, updated_at
 			"#,
-			token,
+			Self::generate_token(),
 			chat_id,
 			owner_id,
-			visibility.as_str(),
-			snapshot_json as _,
+			visibility as ShareVisibility,
+			Json(snapshot) as Json<ChatShareSnapshot>,
 		)
 		.fetch_one(pool)
 		.await?;
-
-		Ok(ChatShareResponse::from(inserted))
+		Ok(share)
 	}
 
-	/// Updates visibility and/or refreshes the snapshot of an existing active share.
+	/// Updates visibility and/or refreshes the snapshot of an existing share.
 	///
 	/// # Errors
 	///
-	/// Returns `ChatShareError::NotFound` if the chat or active share does not exist,
+	/// Returns `ChatShareError::NotFound` if the chat or share does not exist,
 	/// `ChatShareError::TemporaryChatNotShareable` / `ChatShareError::SubagentNotShareable` if disallowed,
 	/// or a database error if the update fails.
 	pub async fn update_for_chat(pool: &PgPool, chat_id: &Uuid, owner_id: &Uuid, req: &UpdateChatShareRequest) -> Result<ChatShareResponse, ChatShareError> {
 		let chat = Self::require_shareable_chat(pool, chat_id, owner_id).await?;
-		let refreshed_snapshot = if req.refresh_snapshot {
-			Some(sqlx::types::Json(Self::build_snapshot(pool, &chat).await?))
-		} else {
-			None
-		};
-		let visibility = req.visibility.map(ShareVisibility::as_str);
+		let snapshot = if req.refresh_snapshot { Some(Json(Self::build_snapshot(pool, chat).await?)) } else { None };
 
-		let updated = sqlx::query_as!(
-			ChatShareRow,
+		sqlx::query_as!(
+			ChatShareResponse,
 			r#"
 			UPDATE chat_shares
 			SET visibility = COALESCE($3, visibility),
 			    snapshot = COALESCE($4, snapshot),
 			    updated_at = NOW()
-			WHERE chat_id = $1 AND owner_id = $2 AND revoked_at IS NULL
-			RETURNING id, token, chat_id, visibility, snapshot AS "snapshot!: sqlx::types::Json<ChatShareSnapshot>", created_at, updated_at
+			WHERE chat_id = $1 AND owner_id = $2
+			RETURNING id, token, chat_id, visibility AS "visibility: ShareVisibility", created_at, updated_at
 			"#,
 			chat_id,
 			owner_id,
-			visibility,
-			refreshed_snapshot as Option<sqlx::types::Json<ChatShareSnapshot>>,
+			req.visibility as Option<ShareVisibility>,
+			snapshot as Option<Json<ChatShareSnapshot>>,
 		)
 		.fetch_optional(pool)
 		.await?
-		.ok_or(ChatShareError::NotFound)?;
-
-		Ok(ChatShareResponse::from(updated))
+		.ok_or(ChatShareError::NotFound)
 	}
 
-	/// Revokes the active share for `chat_id` so its token immediately returns `404 Not Found`.
+	/// Revokes the share of `chat_id`: its snapshot is deleted and its link answers `404` from then on.
 	///
 	/// # Errors
 	///
-	/// Returns `ChatShareError::NotFound` if no active share exists for `owner_id` on `chat_id`,
-	/// or a database error if the update fails.
+	/// Returns `ChatShareError::NotFound` if `owner_id` does not share `chat_id`,
+	/// or a database error if the delete fails.
 	pub async fn revoke_for_chat(pool: &PgPool, chat_id: &Uuid, owner_id: &Uuid) -> Result<(), ChatShareError> {
-		let result = sqlx::query!(
-			r#"
-			UPDATE chat_shares
-			SET revoked_at = NOW(), updated_at = NOW()
-			WHERE chat_id = $1 AND owner_id = $2 AND revoked_at IS NULL
-			"#,
-			chat_id,
-			owner_id,
-		)
-		.execute(pool)
-		.await?;
-
+		let result = sqlx::query!("DELETE FROM chat_shares WHERE chat_id = $1 AND owner_id = $2", chat_id, owner_id).execute(pool).await?;
 		if result.rows_affected() == 0 {
 			return Err(ChatShareError::NotFound);
 		}
 		Ok(())
 	}
 
-	/// Fetches a read-only shared conversation by token, enforcing visibility and revocation rules.
-	///
-	/// Unknown, revoked, or cascade-deleted tokens all return `ChatShareError::NotFound` (`404`).
-	/// Authenticated shares without a signed-in `viewer` return `ChatShareError::NotAuthenticated` (`401`).
+	/// Fetches a read-only shared conversation by token.
 	///
 	/// # Errors
 	///
-	/// Returns `ChatShareError::NotFound`, `ChatShareError::NotAuthenticated`, or a database error.
-	pub async fn fetch_by_token(pool: &PgPool, token: &str, viewer: Option<&User>) -> Result<SharedChatResponse, ChatShareError> {
+	/// Returns `ChatShareError::NotFound` (`404`) for an unknown or revoked token and while the owner's account is
+	/// disabled, `ChatShareError::NotAuthenticated` (`401`) for an authenticated share without a signed-in viewer,
+	/// or a database error.
+	pub async fn fetch_by_token(pool: &PgPool, token: &str, signed_in: bool) -> Result<SharedChatResponse, ChatShareError> {
 		let row = sqlx::query_as!(
-			SharedChatViewRow,
+			SharedChatRow,
 			r#"
-			SELECT visibility, snapshot AS "snapshot!: sqlx::types::Json<ChatShareSnapshot>", created_at, updated_at
-			FROM chat_shares
-			WHERE token = $1 AND revoked_at IS NULL
+			SELECT s.visibility AS "visibility: ShareVisibility", s.snapshot AS "snapshot: Json<ChatShareSnapshot>", s.created_at, s.updated_at
+			FROM chat_shares s
+			JOIN users u ON u.id = s.owner_id
+			WHERE s.token = $1 AND u.disabled_at IS NULL
 			"#,
 			token,
 		)
@@ -380,17 +240,10 @@ impl ChatShare {
 		.await?
 		.ok_or(ChatShareError::NotFound)?;
 
-		let visibility = ShareVisibility::from_db(&row.visibility);
-		if visibility == ShareVisibility::Authenticated && viewer.is_none() {
+		if row.visibility == ShareVisibility::Authenticated && !signed_in {
 			return Err(ChatShareError::NotAuthenticated);
 		}
-
-		Ok(SharedChatResponse {
-			visibility,
-			snapshot: row.snapshot.0,
-			created_at: row.created_at,
-			updated_at: row.updated_at,
-		})
+		Ok(SharedChatResponse::from(row))
 	}
 
 	async fn require_shareable_chat(pool: &PgPool, chat_id: &Uuid, owner_id: &Uuid) -> Result<Chat, ChatShareError> {

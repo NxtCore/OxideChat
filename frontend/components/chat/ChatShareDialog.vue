@@ -15,33 +15,21 @@
 					<p class="text-xs font-medium text-muted-foreground">{{ store.getTranslation('chat.share.visibility') }}</p>
 					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						<button
+							v-for="option in VISIBILITIES"
+							:key="option.value"
 							type="button"
-							data-testid="share-visibility-authenticated"
+							:data-testid="`share-visibility-${option.value}`"
+							:aria-pressed="visibility === option.value"
 							class="flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors"
-							:class="visibility === 'authenticated' ? 'border-primary bg-primary/10' : 'border-border hover:bg-accent'"
+							:class="visibility === option.value ? 'border-primary bg-primary/10' : 'border-border hover:bg-accent'"
 							:disabled="busy"
-							@click="selectVisibility('authenticated')"
+							@click="selectVisibility(option.value)"
 						>
-							<div class="flex items-center gap-1.5 text-sm font-medium text-foreground">
-								<Lock class="h-4 w-4" />
-								<span>{{ store.getTranslation('chat.share.visibility_authenticated') }}</span>
-							</div>
-							<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.share.visibility_authenticated_desc') }}</span>
-						</button>
-
-						<button
-							type="button"
-							data-testid="share-visibility-public"
-							class="flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors"
-							:class="visibility === 'public' ? 'border-primary bg-primary/10' : 'border-border hover:bg-accent'"
-							:disabled="busy"
-							@click="selectVisibility('public')"
-						>
-							<div class="flex items-center gap-1.5 text-sm font-medium text-foreground">
-								<Globe class="h-4 w-4" />
-								<span>{{ store.getTranslation('chat.share.visibility_public') }}</span>
-							</div>
-							<span class="text-xs text-muted-foreground">{{ store.getTranslation('chat.share.visibility_public_desc') }}</span>
+							<span class="flex items-center gap-1.5 text-sm font-medium text-foreground">
+								<component :is="option.icon" class="h-4 w-4" aria-hidden="true" />
+								{{ store.getTranslation(`chat.share.visibility_${option.value}`) }}
+							</span>
+							<span class="text-xs text-muted-foreground">{{ store.getTranslation(`chat.share.visibility_${option.value}_desc`) }}</span>
 						</button>
 					</div>
 				</div>
@@ -100,6 +88,12 @@ import {Check, Copy, Globe, Link2, Loader2, Lock, RefreshCw, Trash2} from 'lucid
 import {createChatShare, getChatShare, revokeChatShare, updateChatShare} from '~/composables/api/shares';
 import {useMainStore} from '~/stores';
 import type {Chat, ChatShareResponse, ShareVisibility} from '~/types/chat';
+import {errorMessage} from '~/utils/format';
+
+const VISIBILITIES: {value: ShareVisibility; icon: typeof Lock}[] = [
+	{value: 'authenticated', icon: Lock},
+	{value: 'public', icon: Globe},
+];
 
 const open = defineModel<boolean>('open', {default: false});
 
@@ -114,93 +108,69 @@ const loading = ref(false);
 const busy = ref(false);
 const copied = ref(false);
 
-const shareUrl = computed(() => {
-	if (!share.value || typeof window === 'undefined') return '';
-	return `${window.location.origin}/share/${share.value.token}`;
-});
+const shareUrl = computed(() => (share.value ? `${window.location.origin}/share/${share.value.token}` : ''));
 
-async function loadShare() {
-	loading.value = true;
-	copied.value = false;
+/** Runs one request, blocks the dialog meanwhile and reports a failure; `false` when it failed. */
+async function run(action: () => Promise<void>, pending = busy): Promise<boolean> {
+	pending.value = true;
 	try {
-		const existing = await getChatShare(props.chat.id);
-		share.value = existing;
-		visibility.value = existing?.visibility ?? 'authenticated';
-	} catch (e: any) {
-		store.toast(e?.message || store.getTranslation('errors.generic'), {type: 'error'});
+		await action();
+		return true;
+	} catch (e) {
+		store.toast(errorMessage(e, store.getTranslation('chat.share.error')), {type: 'error'});
+		return false;
 	} finally {
-		loading.value = false;
+		pending.value = false;
 	}
 }
 
 watch(open, isOpen => {
-	if (isOpen) loadShare();
+	if (!isOpen) return;
+	copied.value = false;
+	run(async () => {
+		share.value = await getChatShare(props.chat.id);
+		visibility.value = share.value?.visibility ?? 'authenticated';
+	}, loading);
 });
 
 async function selectVisibility(next: ShareVisibility) {
+	const previous = visibility.value;
 	visibility.value = next;
 	if (!share.value || share.value.visibility === next) return;
-	busy.value = true;
-	try {
+	const changed = await run(async () => {
 		share.value = await updateChatShare(props.chat.id, {visibility: next});
-	} catch (e: any) {
-		visibility.value = share.value.visibility;
-		store.toast(e?.message || store.getTranslation('errors.generic'), {type: 'error'});
-	} finally {
-		busy.value = false;
-	}
+	});
+	if (!changed) visibility.value = previous;
 }
 
 async function handleCreate() {
-	busy.value = true;
-	try {
+	const created = await run(async () => {
 		share.value = await createChatShare(props.chat.id, {visibility: visibility.value});
-		await copyLink();
-	} catch (e: any) {
-		store.toast(e?.message || store.getTranslation('errors.generic'), {type: 'error'});
-	} finally {
-		busy.value = false;
-	}
+	});
+	if (created) await copyLink();
 }
 
 async function handleRefresh() {
-	if (!share.value) return;
-	busy.value = true;
-	try {
+	await run(async () => {
 		share.value = await updateChatShare(props.chat.id, {refresh_snapshot: true});
 		store.toast(store.getTranslation('chat.share.refreshed'), {type: 'success'});
-	} catch (e: any) {
-		store.toast(e?.message || store.getTranslation('errors.generic'), {type: 'error'});
-	} finally {
-		busy.value = false;
-	}
+	});
 }
 
 async function handleRevoke() {
-	if (!share.value) return;
-	busy.value = true;
-	try {
+	await run(async () => {
 		await revokeChatShare(props.chat.id);
 		share.value = null;
 		store.toast(store.getTranslation('chat.share.revoked'), {type: 'success'});
-	} catch (e: any) {
-		store.toast(e?.message || store.getTranslation('errors.generic'), {type: 'error'});
-	} finally {
-		busy.value = false;
-	}
+	});
 }
 
 async function copyLink() {
-	if (!shareUrl.value) return;
-	try {
-		await navigator.clipboard.writeText(shareUrl.value);
-		copied.value = true;
-		store.toast(store.getTranslation('chat.share.copied'), {type: 'success'});
-		setTimeout(() => {
-			copied.value = false;
-		}, 2000);
-	} catch {
-		// Clipboard API may be unavailable in non-HTTPS contexts
+	copied.value = await store.copyToClipboard(shareUrl.value);
+	if (!copied.value) {
+		store.toast(store.getTranslation('chat.share.copy_failed'), {type: 'error'});
+		return;
 	}
+	setTimeout(() => (copied.value = false), 2000);
 }
 </script>

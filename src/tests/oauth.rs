@@ -4,6 +4,24 @@
 
 #[cfg(test)]
 mod tests {
+	mod return_path {
+		use crate::types::oauth::OAuthInitParams;
+
+		fn kept(path: &str) -> bool {
+			OAuthInitParams { redirect: Some(path.to_owned()) }.return_path().is_some()
+		}
+
+		#[test]
+		fn only_pages_of_this_installation_are_kept() {
+			assert!(kept("/share/a-B_9"));
+			assert!(kept("/settings/admin-config?tab=sign_in"));
+			for path in ["", "share/x", "//evil.test", "/\\evil.test", "https://evil.test", "/a;b", "/a\r\nb", "/a b"] {
+				assert!(!kept(path), "{path:?}");
+			}
+			assert!(!kept(&format!("/{}", "a".repeat(600))));
+		}
+	}
+
 	mod claims {
 		use crate::types::oauth::{ClaimMapping, OAuthUserInfo};
 		use serde_json::json;

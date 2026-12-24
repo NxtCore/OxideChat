@@ -100,3 +100,22 @@ impl ChatSearchRow {
 		(chat, highlights)
 	}
 }
+
+#[derive(Debug)]
+pub(super) struct SharedChatRow {
+	pub visibility: super::ShareVisibility,
+	pub snapshot: sqlx::types::Json<super::ChatShareSnapshot>,
+	pub created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
+}
+
+impl From<SharedChatRow> for super::SharedChatResponse {
+	fn from(row: SharedChatRow) -> Self {
+		Self {
+			visibility: row.visibility,
+			snapshot: row.snapshot.0,
+			created_at: row.created_at,
+			updated_at: row.updated_at,
+		}
+	}
+}

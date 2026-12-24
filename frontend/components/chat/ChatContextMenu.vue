@@ -91,28 +91,14 @@
 		</ShadDialogContent>
 	</ShadDialog>
 
-	<ShadDialog v-model:open="showDeleteDialog">
-		<ShadDialogContent class="sm:max-w-md">
-			<ShadDialogHeader>
-				<ShadDialogTitle>{{ store.getTranslation('chat.context_menu.delete') }}</ShadDialogTitle>
-				<ShadDialogDescription>{{ store.getTranslation('chat.context_menu.delete_confirm') }}</ShadDialogDescription>
-			</ShadDialogHeader>
-			<ShadDialogFooter>
-				<ShadButton variant="outline" @click="showDeleteDialog = false">
-					{{ store.getTranslation('common.cancel') }}
-				</ShadButton>
-				<ShadButton variant="destructive" @click="executeDelete">
-					{{ store.getTranslation('chat.context_menu.delete') }}
-				</ShadButton>
-			</ShadDialogFooter>
-		</ShadDialogContent>
-	</ShadDialog>
+	<ChatDeleteDialog v-model:open="showDeleteDialog" :chat="chat" />
 
 	<ChatShareDialog v-model:open="showShareDialog" :chat="chat" />
 </template>
 
 <script setup lang="ts">
 import {Pin, Pencil, FolderInput, Archive, Share2, Download, FileText, Trash2, Check} from 'lucide-vue-next';
+import ChatDeleteDialog from './ChatDeleteDialog.vue';
 import ChatShareDialog from './ChatShareDialog.vue';
 import type {Chat, ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
@@ -193,10 +179,5 @@ function openShareDialog() {
 
 function openDeleteDialog() {
 	showDeleteDialog.value = true;
-}
-
-async function executeDelete() {
-	await chatStore.deleteChat(props.chat.id);
-	showDeleteDialog.value = false;
 }
 </script>
