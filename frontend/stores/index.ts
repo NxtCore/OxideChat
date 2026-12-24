@@ -333,6 +333,7 @@ export const useMainStore = defineStore('main', {
 			useBudgetStore().$reset();
 			useModelStore().$reset();
 			useKnowledgeStore().$reset();
+			useImageStore().$reset();
 			useNoticeStore().reset();
 		},
 		async applyLanguage() {
