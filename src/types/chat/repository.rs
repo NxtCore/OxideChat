@@ -2,7 +2,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 use crate::i18n::Language;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -10,17 +10,12 @@ use super::rows::{ChatSearchRow, SiblingCountRow, ToolExecutionRow, WorkspaceWit
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
 use crate::types::rag::KnowledgeBase;
 use crate::types::route_pins::RoutePin;
-use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, Pagination, RunningTurns};
+use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, Pagination, RunningTurns, TemporaryChatSettings};
 use crate::utils::response::ErrorCode;
 use super::{
 	Chat, ChatListParams, ChatMessageResponse, ChatResponse, ChatSampling, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, CreateChatRequest, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
-
-/// Default lifetime in hours for a temporary chat when no custom `expires_at` is provided.
-pub const DEFAULT_TEMPORARY_CHAT_TTL_HOURS: i64 = 24;
-/// Maximum allowed lifetime in days for a temporary chat.
-const MAX_TEMPORARY_CHAT_TTL_DAYS: i64 = 30;
 
 /// `SELECT` of the columns `Message` reads. `SELECT *` would also send the `search` vector, which is about as large as
 /// the text itself.
@@ -215,41 +210,32 @@ impl Chat {
 		.await
 	}
 
-	/// Creates a normal or temporary chat from a `CreateChatRequest`.
-	///
-	/// Temporary chats receive an `expires_at` timestamp (defaulting to 24 hours, capped at 30 days).
+	/// Creates a normal chat, or a temporary one that expires after the admin's retention.
 	///
 	/// # Errors
 	///
 	/// Returns a database error if the insert fails.
-	pub async fn create_from_request(pool: &PgPool, user_id: &Uuid, req: &CreateChatRequest) -> Result<Self, sqlx::Error> {
+	pub async fn create_from_request(pool: &PgPool, user_id: &Uuid, req: &CreateChatRequest, temporary: TemporaryChatSettings) -> Result<Self, sqlx::Error> {
 		if !req.is_temporary {
 			return Self::create(pool, user_id, req.workspace_id.as_ref(), req.title.as_deref()).await;
 		}
-		let now = Utc::now();
-		let max_expiry = now + Duration::days(MAX_TEMPORARY_CHAT_TTL_DAYS);
-		let expires_at = req
-			.expires_at
-			.filter(|ts| *ts > now)
-			.map_or_else(|| now + Duration::hours(DEFAULT_TEMPORARY_CHAT_TTL_HOURS), |ts| ts.min(max_expiry));
-
 		sqlx::query_as::<_, Chat>(
 			r#"
 			INSERT INTO chats (user_id, workspace_id, title, is_temporary, expires_at)
-			VALUES ($1, $2, $3, true, $4)
+			VALUES ($1, $2, $3, true, NOW() + INTERVAL '1 hour' * $4)
 			RETURNING *
 			"#,
 		)
 		.bind(user_id)
 		.bind(req.workspace_id.as_ref())
 		.bind(req.title.as_deref())
-		.bind(expires_at)
+		.bind(f64::from(temporary.retention_hours))
 		.fetch_one(pool)
 		.await
 	}
 
 	/// Creates a chat branched from `branched_from_chat_id` at `branched_from_message_id`, copying its sampling and
-	/// excluded MCP accounts; the branch of a temporary chat is temporary and expires with it.
+	/// excluded MCP accounts; the branch of a temporary chat is temporary and starts with its remaining time.
 	///
 	/// # Errors
 	/// Returns a database error when the chat cannot be stored.

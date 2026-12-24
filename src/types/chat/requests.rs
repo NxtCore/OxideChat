@@ -3,7 +3,7 @@ use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
 use super::ShareVisibility;
-use crate::types::{AttachmentSettings, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration};
+use crate::types::{AttachmentSettings, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, TemporaryChatSettings, ThemeCssVars, TitleGeneration};
 use crate::i18n::Language;
 use crate::utils::response::ErrorCode;
 
@@ -63,7 +63,6 @@ pub struct CreateChatRequest {
 	pub title: Option<String>,
 	#[serde(default)]
 	pub is_temporary: bool,
-	pub expires_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -231,6 +230,7 @@ pub struct UpdateGlobalConfigRequest {
 	pub registration: Option<Registration>,
 	pub storage: Option<StorageSettings>,
 	pub attachments: Option<AttachmentSettings>,
+	pub temporary_chats: Option<TemporaryChatSettings>,
 	pub interactive_ui: Option<UpdateInteractiveUiRequest>,
 	#[serde(default, deserialize_with = "deserialize_nullable_field")]
 	pub default_starters: Option<Option<Vec<String>>>,

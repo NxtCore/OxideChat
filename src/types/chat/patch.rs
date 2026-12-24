@@ -1,6 +1,8 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use crate::types::TemporaryChatSettings;
+
 use super::{Chat, ChatSampling, CreateWorkspaceRequest, ImportedChat, Message, UpdateChatRequest, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
 
 impl Workspace {
@@ -285,6 +287,38 @@ impl Chat {
 			.bind(user_id)
 			.fetch_all(pool)
 			.await
+	}
+
+	/// Restarts the retention of a temporary chat for a new message, also from one of its subagent chats. In constant use
+	/// it still ends [`TemporaryChatSettings::MAX_HOURS`] after it was created.
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the update fails.
+	pub async fn renew_temporary(&self, pool: &PgPool, temporary: TemporaryChatSettings) -> Result<(), sqlx::Error> {
+		if !self.is_temporary && !self.is_subagent() {
+			return Ok(());
+		}
+		sqlx::query("UPDATE chats SET expires_at = LEAST(NOW() + INTERVAL '1 hour' * $2, created_at + INTERVAL '1 hour' * $3) WHERE id = $1 AND is_temporary")
+			.bind(self.parent_chat_id.unwrap_or(self.id))
+			.bind(f64::from(temporary.retention_hours))
+			.bind(f64::from(TemporaryChatSettings::MAX_HOURS))
+			.execute(pool)
+			.await?;
+		Ok(())
+	}
+
+	/// Applies a shorter retention to the temporary chats that would outlive it; a longer one counts from their next message.
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the update fails.
+	pub async fn shorten_temporary<'e, E: sqlx::PgExecutor<'e>>(executor: E, temporary: TemporaryChatSettings) -> Result<(), sqlx::Error> {
+		sqlx::query("UPDATE chats SET expires_at = NOW() + INTERVAL '1 hour' * $1 WHERE is_temporary AND expires_at > NOW() + INTERVAL '1 hour' * $1")
+			.bind(f64::from(temporary.retention_hours))
+			.execute(executor)
+			.await?;
+		Ok(())
 	}
 
 	/// Hard-deletes expired temporary chats, cascading to their messages, subagents, and shares.

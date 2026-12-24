@@ -8,8 +8,8 @@
 use crate::i18n::Language;
 use crate::logging::AuditLog;
 use crate::types::{
-	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, GuardSettings, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
-	StorageSettings, SubagentSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest,
+	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, Chat, GuardSettings, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
+	StorageSettings, SubagentSettings, TemporaryChatSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest,
 };
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
@@ -49,6 +49,8 @@ pub struct ConfigValues {
 	pub storage: StorageSettings,
 	/// Whether original PDFs are kept and sent to models that read them; off by default.
 	pub attachments: AttachmentSettings,
+	/// How long temporary chats are kept.
+	pub temporary_chats: TemporaryChatSettings,
 	/// Where native interactive UI answers are enabled in web chat.
 	pub interactive_ui: InteractiveUiSettings,
 	/// Global default conversation starters for regular models; `None` uses the built-in ones, an empty list (the default) shows none.
@@ -71,6 +73,7 @@ impl Default for ConfigValues {
 			registration: Registration::default(),
 			storage: StorageSettings::default(),
 			attachments: AttachmentSettings::default(),
+			temporary_chats: TemporaryChatSettings::default(),
 			interactive_ui: InteractiveUiSettings::default(),
 			default_starters: Some(Vec::new()),
 			guard: GuardSettings::default(),
@@ -194,6 +197,12 @@ impl Config {
 	#[must_use]
 	pub fn attachments(&self) -> AttachmentSettings {
 		self.values.load().attachments
+	}
+
+	/// Get the temporary chat settings.
+	#[must_use]
+	pub fn temporary_chats(&self) -> TemporaryChatSettings {
+		self.values.load().temporary_chats
 	}
 
 	/// Get the interactive UI scope settings.
@@ -349,6 +358,10 @@ impl Config {
 		if let Some(attachments) = req.attachments {
 			Self::upsert_config(&mut **tx, "attachments_native_pdf", if attachments.native_pdf { "true" } else { "false" }).await?;
 		}
+		if let Some(temporary) = req.temporary_chats {
+			Self::upsert_config(&mut **tx, "temporary_chat_retention_hours", &temporary.retention_hours.to_string()).await?;
+			Chat::shorten_temporary(&mut **tx, temporary).await?;
+		}
 		if let Some(interactive_ui) = req.interactive_ui {
 			Self::upsert_config(&mut **tx, "interactive_ui_all_models", if interactive_ui.all_models { "true" } else { "false" }).await?;
 		}
@@ -458,6 +471,7 @@ impl Config {
 				"title_generation_enabled" => values.title_generation.enabled = row.value == "true",
 				"registration_enabled" => values.registration.enabled = row.value == "true",
 				"attachments_native_pdf" => values.attachments.native_pdf = row.value == "true",
+				"temporary_chat_retention_hours" => values.temporary_chats.retention_hours = row.value.parse().unwrap_or(values.temporary_chats.retention_hours),
 				"interactive_ui_all_models" => values.interactive_ui.all_models = row.value == "true",
 				"interactive_ui_providers" => {
 					if let Ok(ids) = serde_json::from_str(&row.value) {

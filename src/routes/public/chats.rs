@@ -1,3 +1,4 @@
+use crate::config::Config;
 use crate::types::{
 	AppError, AuthUser, BaseType, Chat, ChatListParams, ChatSampling, ChatSearchParams, ChatShare, CreateChatRequest, CreateChatShareRequest, DeletedChatsResponse, ImportChatsParams, JobState,
 	Page, PageQuery, RequestContext, UpdateChatRequest, UpdateChatShareRequest, json_ok,
@@ -50,7 +51,7 @@ pub async fn create_chat(State(state): State<Arc<JobState>>, user: AuthUser, Jso
 			return Err(ErrorCode::NotFound.into());
 		}
 
-	let chat = Chat::create_from_request(&state.db, &user.id, &req).await?;
+	let chat = Chat::create_from_request(&state.db, &user.id, &req, Config::get().temporary_chats()).await?;
 	let response = chat.response(&state.db).await?;
 	Ok(ResponseBuilder::new(ResponseBody::Json(response)).status(StatusCode::CREATED).build())
 }

@@ -74,7 +74,7 @@
 			</div>
 			<ChatComposer @send="onSend" />
 			<p v-if="temporary" class="mt-2 text-center text-xs text-muted-foreground" data-testid="temporary-chat-hint">
-				{{ store.getTranslation('chat.temporary.active_hint') }}
+				{{ store.getTranslation('chat.temporary.active_hint', {time: formatHours(store.base?.temporary_chats.retention_hours ?? 24, store.base?.language)}) }}
 			</p>
 		</div>
 		<div v-if="resolvedStarters.length > 0" class="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">

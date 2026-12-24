@@ -10,6 +10,7 @@ import type { Registration } from "./Registration";
 import type { Role } from "./Role";
 import type { StorageSettings } from "./StorageSettings";
 import type { SubagentSettings } from "./SubagentSettings";
+import type { TemporaryChatSettings } from "./TemporaryChatSettings";
 import type { ThemeCssVars } from "./ThemeCssVars";
 import type { TitleGeneration } from "./TitleGeneration";
 
@@ -66,6 +67,10 @@ storage: StorageSettings,
  * How attached files reach the model.
  */
 attachments: AttachmentSettings, 
+/**
+ * How long temporary chats are kept.
+ */
+temporary_chats: TemporaryChatSettings, 
 /**
  * Where native interactive UI answers are enabled in web chat.
  */

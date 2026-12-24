@@ -282,8 +282,8 @@ mod easter_eggs {
 #[cfg(test)]
 mod temporary_chats {
 	use crate::tests::support::{TestResult, create_user};
-	use crate::types::{Chat, ChatAttachment, ChatListParams, ChatSearchParams, CreateChatRequest, Message, PageQuery, ReasoningDetails, UpdateChatRequest, Workspace, delete_unreferenced_images, store_image};
-	use chrono::{Duration, Utc};
+	use crate::types::{Chat, ChatAttachment, ChatListParams, ChatSearchParams, CreateChatRequest, Message, PageQuery, ReasoningDetails, TemporaryChatSettings, UpdateChatRequest, Workspace, delete_unreferenced_images, store_image};
+	use chrono::{DateTime, Utc};
 	use sqlx::PgPool;
 
 	#[sqlx::test(migrations = "./migrations")]
@@ -299,8 +299,8 @@ mod temporary_chats {
 				workspace_id: Some(workspace.id),
 				title: Some("Saved elsewhere".to_owned()),
 				is_temporary: true,
-				expires_at: None,
 			},
+			TemporaryChatSettings::default(),
 		)
 		.await?;
 		assert!(temp.is_temporary);
@@ -372,8 +372,8 @@ mod temporary_chats {
 				workspace_id: None,
 				title: None,
 				is_temporary: true,
-				expires_at: Some(Utc::now() + Duration::hours(2)),
 			},
+			TemporaryChatSettings::default(),
 		)
 		.await?;
 		let expired_temp = Chat::create_from_request(
@@ -383,8 +383,8 @@ mod temporary_chats {
 				workspace_id: None,
 				title: None,
 				is_temporary: true,
-				expires_at: None,
 			},
+			TemporaryChatSettings::default(),
 		)
 		.await?;
 		let saved = Chat::create(&pool, &user_id, None, Some("Saved")).await?;
@@ -412,6 +412,63 @@ mod temporary_chats {
 		Ok(())
 	}
 
+	#[test]
+	fn retention_is_limited_to_30_days() {
+		let valid = |retention_hours| TemporaryChatSettings { retention_hours }.is_valid();
+		assert!(TemporaryChatSettings::default().is_valid());
+		assert!(valid(1) && valid(720));
+		assert!(!valid(0) && !valid(721));
+	}
+
+	/// Whole hours until the chat expires, `None` for a saved one.
+	async fn hours_left(pool: &PgPool, id: &uuid::Uuid) -> Result<Option<i64>, sqlx::Error> {
+		let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT expires_at FROM chats WHERE id = $1").bind(id).fetch_one(pool).await?;
+		Ok(expires_at.map(|at| ((at - Utc::now()).num_seconds() + 1800).div_euclid(3600)))
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn every_message_restarts_the_retention_up_to_30_days(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let ten = TemporaryChatSettings { retention_hours: 10 };
+		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, ten).await?;
+		let saved = Chat::create(&pool, &user_id, None, None).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(10));
+
+		sqlx::query("UPDATE chats SET expires_at = NOW() + INTERVAL '1 hour' WHERE id = $1").bind(temp.id).execute(&pool).await?;
+		temp.renew_temporary(&pool, ten).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(10));
+
+		sqlx::query("UPDATE chats SET expires_at = NOW() + INTERVAL '1 hour' WHERE id = $1").bind(temp.id).execute(&pool).await?;
+		let agent_id: uuid::Uuid = sqlx::query_scalar("INSERT INTO chats (user_id, parent_chat_id, subagent_status) VALUES ($1, $2, 'done') RETURNING id")
+			.bind(user_id)
+			.bind(temp.id)
+			.fetch_one(&pool)
+			.await?;
+		let agent = Chat::find_by_id_and_user(&pool, &agent_id, &user_id).await?.ok_or("subagent missing")?;
+		agent.renew_temporary(&pool, ten).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(10));
+		assert_eq!(hours_left(&pool, &agent_id).await?, None);
+
+		sqlx::query("UPDATE chats SET created_at = NOW() - INTERVAL '716 hours' WHERE id = $1").bind(temp.id).execute(&pool).await?;
+		temp.renew_temporary(&pool, ten).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(4));
+
+		saved.renew_temporary(&pool, ten).await?;
+		assert_eq!(hours_left(&pool, &saved.id).await?, None);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn only_a_shorter_retention_applies_to_existing_chats(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, TemporaryChatSettings { retention_hours: 24 }).await?;
+		Chat::shorten_temporary(&pool, TemporaryChatSettings { retention_hours: 100 }).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(24));
+		Chat::shorten_temporary(&pool, TemporaryChatSettings { retention_hours: 2 }).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(2));
+		Ok(())
+	}
+
 	async fn message_with_parts(pool: &PgPool, chat_id: &uuid::Uuid, parts: serde_json::Value) -> Result<uuid::Uuid, sqlx::Error> {
 		sqlx::query_scalar("INSERT INTO messages (chat_id, role, content, content_parts) VALUES ($1, 'user', 'text', $2) RETURNING id")
 			.bind(chat_id)
@@ -423,7 +480,7 @@ mod temporary_chats {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn purging_removes_tool_data_and_images_but_keeps_images_other_chats_show(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
-		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true, expires_at: None }).await?;
+		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, TemporaryChatSettings::default()).await?;
 		let saved = Chat::create(&pool, &user_id, None, Some("Saved")).await?;
 		let only_temp = store_image(&pool, b"only temp", "image/png", Some(user_id), Some("imagegen")).await?.id;
 		let shown_twice = store_image(&pool, b"both", "image/png", Some(user_id), Some("upload")).await?.id;
@@ -461,9 +518,9 @@ mod temporary_chats {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
-	async fn a_branch_of_a_temporary_chat_expires_with_it(pool: PgPool) -> TestResult {
+	async fn a_branch_of_a_temporary_chat_starts_with_its_remaining_time(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
-		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true, expires_at: None }).await?;
+		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, TemporaryChatSettings::default()).await?;
 		let saved = Chat::create(&pool, &user_id, None, None).await?;
 		let secret = Message::create_user_message(&pool, &temp.id, "secret", None, &ReasoningDetails::default()).await?;
 		let plain = Message::create_user_message(&pool, &saved.id, "plain", None, &ReasoningDetails::default()).await?;
@@ -481,7 +538,7 @@ mod temporary_chats {
 mod snapshot_shares {
 	use crate::tests::support::{TestResult, create_user};
 	use crate::types::{
-		Chat, ChatShare, ChatShareError, CreateChatRequest, Message, ReasoningDetails, ShareVisibility, UpdateChatShareRequest, User,
+		Chat, ChatShare, ChatShareError, CreateChatRequest, Message, ReasoningDetails, ShareVisibility, TemporaryChatSettings, UpdateChatShareRequest, User,
 	};
 	use base64::Engine;
 	use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -506,8 +563,8 @@ mod snapshot_shares {
 				workspace_id: None,
 				title: None,
 				is_temporary: true,
-				expires_at: None,
 			},
+			TemporaryChatSettings::default(),
 		)
 		.await?;
 
@@ -670,8 +727,8 @@ mod snapshot_shares {
 				workspace_id: None,
 				title: None,
 				is_temporary: true,
-				expires_at: None,
 			},
+			TemporaryChatSettings::default(),
 		)
 		.await?;
 

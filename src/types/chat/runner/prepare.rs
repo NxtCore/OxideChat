@@ -1,6 +1,7 @@
 use super::arena::{ArenaTurn, prepare_arena_turn};
 use super::subagents::{AgentOffer, AgentSetup, offer_agents};
 use super::request::{RequestInputs, build_request, turn_routing, turn_tool_ids};
+use crate::config::Config;
 use crate::types::catalog::GatewayCatalogModel;
 use crate::types::models::Model;
 use crate::types::providers::ProviderKind;
@@ -424,6 +425,7 @@ pub async fn prepare_turn(state: &Arc<JobState>, user: &User, chat_id: Uuid, req
 	}
 
 	let (model, preset) = model_res?;
+	chat.renew_temporary(db, Config::get().temporary_chats()).await.map_err(internal("Failed to update chat"))?;
 	match preset {
 		Some(ref arena) if arena.is_arena() && chat.is_subagent() => Err(TurnError::new("invalid_request", I18n::get().translate("subagents.errors.no_arena", &None))),
 		Some(preset) if preset.is_arena() => {

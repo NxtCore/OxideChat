@@ -35,6 +35,8 @@ pub struct BaseResponse {
 	pub storage: StorageSettings,
 	/// How attached files reach the model.
 	pub attachments: AttachmentSettings,
+	/// How long temporary chats are kept.
+	pub temporary_chats: TemporaryChatSettings,
 	/// Where native interactive UI answers are enabled in web chat.
 	pub interactive_ui: InteractiveUiSettings,
 	/// Global default conversation starters for regular models; `None` uses the localized built-in ones, `Some(vec![])` (the default) shows none.
@@ -86,6 +88,31 @@ impl StorageSettings {
 pub struct AttachmentSettings {
 	/// Keep uploaded PDFs and send the original file to models that read PDFs, instead of only its extracted text.
 	pub native_pdf: bool,
+}
+
+/// Admin setting for temporary chats; the admin PATCH takes the same shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TemporaryChatSettings {
+	/// Hours after the last message until a temporary chat is deleted.
+	pub retention_hours: u32,
+}
+
+impl TemporaryChatSettings {
+	/// Longest retention, and the longest a temporary chat in constant use can live.
+	pub const MAX_HOURS: u32 = 720;
+
+	/// Whether the retention is between one hour and its maximum.
+	#[must_use]
+	pub fn is_valid(&self) -> bool {
+		(1..=Self::MAX_HOURS).contains(&self.retention_hours)
+	}
+}
+
+impl Default for TemporaryChatSettings {
+	fn default() -> Self {
+		Self { retention_hours: 24 }
+	}
 }
 
 /// Where native interactive UI answers are enabled in web chat.

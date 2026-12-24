@@ -42,11 +42,11 @@ test.describe('temporary chats', () => {
 		await page.goto('/');
 		await pickModel(page, t, seed.model.displayName);
 		await page.getByTestId('temporary-chat-toggle').click();
-		await expect(page.getByTestId('temporary-chat-hint')).toBeVisible();
+		await expect(page.getByTestId('temporary-chat-hint')).toHaveText(t('chat.temporary.active_hint', {time: '24 hours'}));
 		await composer(page).fill('Keep this between us');
 		await composer(page).press('Enter');
 		await expect(page.locator('[data-testid="message"][data-role="assistant"]')).toContainText('Mock reply');
-		await expect(page.getByTestId('temporary-chat-banner')).toBeVisible();
+		await expect(page.getByTestId('temporary-chat-banner')).toContainText(t('chat.temporary.banner', {time: 'in 24 hours'}));
 
 		const id = new URL(page.url()).pathname.split('/').pop()!;
 		const listed = async () => (await api.get('/api/v1/chats?size=50')).items.some((chat: {id: string}) => chat.id === id);
@@ -73,6 +73,33 @@ test.describe('temporary chats', () => {
 		await expect(page).toHaveURL(/\/$/);
 		await expect(composer(page)).toHaveValue('Sensitive prompt');
 		await expect(page.getByTestId('temporary-chat-toggle')).toHaveAttribute('aria-pressed', 'true');
+	});
+
+	test('live as long as an admin sets', async ({page, t, api}) => {
+		const kept = await api.post('/api/v1/chats', {is_temporary: true});
+		await page.goto('/settings/admin-config?tab=chat');
+		await expect(page.getByTestId('config-temporary-never-store')).toBeDisabled();
+		await expect(page.getByText(t('common.coming_soon'), {exact: true})).toBeVisible();
+		const retention = page.getByTestId('config-temporary-retention');
+		await expect(retention).toHaveValue('24');
+		try {
+			await retention.fill('721');
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page.getByText(t('settings.admin_config.temporary_retention_invalid')).first()).toBeVisible();
+			await retention.fill('2');
+			await page.getByTestId('settings-save-bar-save').click();
+			await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+			expect((await api.get('/api/v1/base')).temporary_chats).toEqual({retention_hours: 2});
+
+			await page.goto('/');
+			await page.getByTestId('temporary-chat-toggle').click();
+			await expect(page.getByTestId('temporary-chat-hint')).toHaveText(t('chat.temporary.active_hint', {time: '2 hours'}));
+			await page.goto(`/chats/${kept.id}`);
+			await expect(page.getByTestId('temporary-chat-banner')).toContainText('in 2 hours');
+		} finally {
+			await api.patch('/api/v1/admin/config', {temporary_chats: {retention_hours: 24}});
+			await api.delete(`/api/v1/chats/${kept.id}`);
+		}
 	});
 
 	test('ask before deleting, and an expired one sends its visitor to a new chat', async ({page, t, api, allowErrors}) => {

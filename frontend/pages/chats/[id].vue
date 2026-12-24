@@ -19,7 +19,7 @@
 		>
 			<div class="flex items-center gap-2 min-w-0">
 				<EyeOff class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-				<span class="truncate">{{ store.getTranslation('chat.temporary.banner') }}</span>
+				<span>{{ store.getTranslation('chat.temporary.banner', {time: temporaryTimeLeft}) }}</span>
 			</div>
 			<div class="flex shrink-0 items-center gap-2">
 				<ShadButton size="sm" variant="secondary" class="h-7 text-xs" data-testid="save-temporary-chat" :disabled="savingTemporary" @click="handleSaveTemporary">
@@ -47,6 +47,7 @@ import ChatDeleteDialog from '~/components/chat/ChatDeleteDialog.vue';
 import MessageList from '~/components/chat/MessageList.vue';
 import ChatComposer from '~/components/chat/ChatComposer.vue';
 import {useRoute} from '#app';
+import {useNow} from '@vueuse/core';
 
 const store = useMainStore();
 const chatStore = useChatStore();
@@ -68,6 +69,9 @@ async function handleSaveTemporary() {
 		savingTemporary.value = false;
 	}
 }
+
+const now = useNow({interval: 30_000});
+const temporaryTimeLeft = computed(() => (chatStore.activeChat?.expires_at ? formatTimeUntil(chatStore.activeChat.expires_at, now.value.getTime(), store.base?.language) : ''));
 
 const chatTitle = computed(() => chatStore.activeChat?.title || store.getTranslation('chat.list.new_chat') || 'Chat');
 
