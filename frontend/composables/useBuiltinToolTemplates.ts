@@ -14,7 +14,7 @@ export function useBuiltinToolTemplates() {
 		{
 			name: 'websearch',
 			display_name: 'Web Search',
-			description: 'Search web using Exa or Tavily for current and accurate information',
+			description: store.getTranslation('settings.tools.websearch.description'),
 			source_kind: 'BUILTIN',
 			icon: Globe,
 			source_config: {builtin_id: 'websearch'},
@@ -51,7 +51,7 @@ export function useBuiltinToolTemplates() {
 					provider: {
 						type: 'string',
 						title: 'Provider',
-						enum: ['exa', 'tavily'],
+						enum: ['staan', 'exa', 'tavily'],
 						description: 'Web search provider to use',
 					},
 					region: {

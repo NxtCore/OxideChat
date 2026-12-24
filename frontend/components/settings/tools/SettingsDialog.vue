@@ -31,8 +31,8 @@
 					</template>
 					<template v-else-if="field.enum && field.enum.length > 0">
 						<ShadSelect v-model="userSettings[key]">
-							<ShadSelectTrigger :id="`setting-${key}`">
-								<ShadSelectValue :placeholder="field.description || store.getTranslation('settings.tools.select_placeholder')" />
+							<ShadSelectTrigger :id="`setting-${key}`" class="w-full">
+								<ShadSelectValue :placeholder="store.getTranslation('settings.tools.select_placeholder')" />
 							</ShadSelectTrigger>
 							<ShadSelectContent>
 								<ShadSelectItem v-for="option in field.enum" :key="option" :value="option">
@@ -83,7 +83,14 @@ const store = useMainStore();
 const saving = ref(false);
 const userSettings = ref<Record<string, string>>({});
 
-const settingsFields = computed(() => props.tool?.settings_schema?.properties ?? {});
+const builtinToolTemplates = useBuiltinToolTemplates();
+
+const settingsFields = computed<Record<string, any>>(() => {
+	const template = props.tool?.source_kind === 'BUILTIN' ? builtinToolTemplates.value.find(({name}) => name === props.tool?.name) : undefined;
+	const fields: Record<string, any> = {...(template ?? props.tool)?.settings_schema?.properties};
+	if (template?.name === 'websearch' && userSettings.value.provider !== 'exa') delete fields.region;
+	return fields;
+});
 
 const isImagegenSettings = computed(() => props.tool?.source_config?.builtin_id === 'imagegen');
 
