@@ -408,21 +408,15 @@ impl Tool {
 		Ok(revealed)
 	}
 
-	#[deprecated(note = "Use to_tool_specs with functions instead")]
-	pub fn to_tool_spec(&self) -> omniference::types::ToolSpec {
-		omniference::types::ToolSpec::JsonSchema {
-			name: self.name.clone(),
-			description: self.description.clone(),
-			schema: self.input_schema.clone(),
-			strict: Some(false),
-			defer_loading: false,
-		}
-	}
-
 	pub fn to_tool_specs(&self, functions: &[ToolFunction]) -> Vec<omniference::types::ToolSpec> {
 		if functions.is_empty() {
-			#[allow(deprecated)]
-			return vec![self.to_tool_spec()];
+			return vec![omniference::types::ToolSpec::JsonSchema {
+				name: self.name.clone(),
+				description: self.description.clone(),
+				schema: self.input_schema.clone(),
+				strict: Some(false),
+				defer_loading: false,
+			}];
 		}
 
 		functions

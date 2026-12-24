@@ -18,7 +18,7 @@ async function chatWithReply(page: Page, t: (key: string) => string, displayName
 	await composer.fill('Say ok in one word.');
 	await composer.press('Enter');
 	await expect(assistantMessages(page)).toHaveCount(1, {timeout: 60_000});
-	await expect(page.getByTestId('streaming-message')).toHaveCount(0, {timeout: 60_000});
+	await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 	const reply = assistantMessages(page).first();
 	await expect(reply.getByTestId('message-action-copy')).toBeAttached();
 	await reply.hover();

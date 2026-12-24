@@ -79,7 +79,7 @@ pub async fn execute_chat_completion(
 			inference.apply_preset_to_chat(&mut request);
 			cached_stats = None;
 		}
-		inference.chat_estimate_cached(&context.policy, &mut request, &mut cached_stats)
+		inference.chat_estimate(&context.policy, &mut request, &mut cached_stats)
 	};
 	let admitted = match admit_inference(state, scope, GatewayRoute::CHAT, &requested, estimate).await {
 		Ok(admitted) => admitted,

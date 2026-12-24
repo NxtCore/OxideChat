@@ -485,3 +485,139 @@ mod wasm_limits {
 		assert!(err.to_string().contains("WASM execution failed"), "unexpected error: {err}");
 	}
 }
+
+#[cfg(test)]
+mod websearch {
+	use axum::{Json, Router, http::HeaderMap, http::StatusCode, routing::post};
+	use serde_json::{Value, json};
+	use tokio::net::TcpListener;
+
+	use crate::tests::support::TestResult;
+	use crate::utils::tools::builtin::websearch::{WebsearchExecutor, WebsearchResult};
+	use crate::utils::tools::{ToolContext, ToolError, ToolExecutor};
+
+	async fn echo_headers(headers: HeaderMap) -> Json<Value> {
+		let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
+		Json(json!({"authorization": header("authorization"), "content_type": header("content-type")}))
+	}
+
+	async fn post_error(executor: &WebsearchExecutor, url: &str, label: &str) -> Option<ToolError> {
+		executor.post_json::<Value, Value>(url, None, label, &json!({})).await.err()
+	}
+
+	#[test]
+	fn only_crawl_results_name_a_mode() {
+		let results = [WebsearchResult {
+			title: Some("Example".to_string()),
+			url: "https://example.com".to_string(),
+			description: Some("Snippet".to_string()),
+		}];
+		let search = WebsearchExecutor::format_results(&results, "exa", false);
+		assert_eq!((&search["count"], &search["provider"]), (&json!(1), &json!("exa")));
+		assert!(search.get("mode").is_none());
+		let crawl = WebsearchExecutor::format_results(&results, "tavily", true);
+		assert_eq!((&crawl["count"], &crawl["provider"], &crawl["mode"]), (&json!(1), &json!("tavily"), &json!("crawl")));
+	}
+
+	#[tokio::test]
+	async fn requests_send_their_headers_and_errors_name_the_provider() -> TestResult {
+		let app = Router::new()
+			.route("/ok", post(echo_headers))
+			.route("/err", post(|| async { (StatusCode::BAD_GATEWAY, "upstream down") }))
+			.route("/bad-json", post(|| async { "not-json" }));
+		let listener = TcpListener::bind("127.0.0.1:0").await?;
+		let base = format!("http://{}", listener.local_addr()?);
+		let server = tokio::spawn(async move { axum::serve(listener, app).await });
+		let executor = WebsearchExecutor::new()?;
+
+		let with_key: Value = executor.post_json(&format!("{base}/ok"), Some("secret"), "Exa", &json!({})).await?;
+		assert_eq!(with_key, json!({"authorization": "Bearer secret", "content_type": "application/json"}));
+		let without_key: Value = executor.post_json(&format!("{base}/ok"), None, "Tavily", &json!({})).await?;
+		assert_eq!(without_key, json!({"authorization": null, "content_type": "application/json"}));
+
+		let status = post_error(&executor, &format!("{base}/err"), "Tavily Extract").await;
+		assert!(
+			matches!(&status, Some(ToolError::HttpError(message)) if message == "Tavily Extract API error 502 Bad Gateway: upstream down"),
+			"{status:?}"
+		);
+		let parse = post_error(&executor, &format!("{base}/bad-json"), "Exa").await;
+		assert!(
+			matches!(&parse, Some(ToolError::ExecutionFailed(message)) if message.starts_with("Failed to parse Exa response: ")),
+			"{parse:?}"
+		);
+
+		server.abort();
+		assert!(server.await.is_err_and(|error| error.is_cancelled()));
+		let unreachable = post_error(&executor, &format!("{base}/ok"), "Exa").await;
+		assert!(
+			matches!(&unreachable, Some(ToolError::HttpError(message)) if message.starts_with("Exa API request failed: ")),
+			"{unreachable:?}"
+		);
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn search_and_crawl_refuse_invalid_input() -> TestResult {
+		let executor = WebsearchExecutor::new()?;
+		for (function, provider) in [("search", "exa"), ("search", "tavily"), ("crawl", "exa"), ("crawl", "tavily")] {
+			let ctx = ToolContext {
+				settings: json!({"api_key": "k", "provider": provider}),
+				function_name: Some(function.to_string()),
+				..ToolContext::default()
+			};
+			let error = executor.execute(json!({"wrong": 1}), &ctx).await.err();
+			assert!(
+				matches!(&error, Some(ToolError::InvalidInput(message)) if message.starts_with("Invalid input: ")),
+				"{function} {provider}: {error:?}"
+			);
+		}
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tool_specs {
+	use chrono::Utc;
+	use omniference::types::ToolSpec;
+	use serde_json::{Value, json};
+	use uuid::Uuid;
+
+	use crate::types::{Tool, ToolSourceKind};
+
+	#[test]
+	fn a_tool_without_functions_is_offered_with_its_own_schema() {
+		let schema = json!({"type": "object", "properties": {"q": {"type": "string"}}});
+		let tool = Tool {
+			id: Uuid::nil(),
+			owner_id: None,
+			name: "mcp_search".to_string(),
+			display_name: "MCP Search".to_string(),
+			description: Some("Searches docs".to_string()),
+			icon: None,
+			source_kind: ToolSourceKind::Mcp,
+			source_config: Value::Null,
+			input_schema: schema.clone(),
+			settings_schema: Value::Null,
+			system_prompt: None,
+			is_enabled: true,
+			can_test: false,
+			created_at: Utc::now(),
+			updated_at: Utc::now(),
+		};
+		let specs = tool.to_tool_specs(&[]);
+		let [
+			ToolSpec::JsonSchema {
+				name,
+				description,
+				schema: offered,
+				strict,
+				defer_loading,
+			},
+		] = specs.as_slice()
+		else {
+			panic!("expected one JSON schema tool, got {specs:?}");
+		};
+		assert_eq!((name.as_str(), description.as_deref(), offered), ("mcp_search", Some("Searches docs"), &schema));
+		assert_eq!((*strict, *defer_loading), (Some(false), false));
+	}
+}

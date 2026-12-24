@@ -12,6 +12,88 @@ struct ProviderSpendRow {
 	spent_amount: Decimal,
 }
 
+macro_rules! analytics_aggregates {
+	() => {
+		"COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens, \
+		 COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens, \
+		 COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens, \
+		 COALESCE(SUM(ue.cost_total), 0)::numeric AS cost_total, \
+		 COUNT(*)::bigint AS request_count "
+	};
+}
+
+macro_rules! analytics_base_where {
+	() => {
+		"WHERE ue.created_at >= $1 AND ue.created_at <= $2 \
+		 AND ($3::uuid IS NULL OR ue.user_id = $3) \
+		 AND ($4::uuid IS NULL OR ue.team_id = $4) \
+		 AND ($5::uuid IS NULL OR ue.api_key_id = $5) "
+	};
+}
+
+const ANALYTICS_BY_API_KEY_SQL: &str = concat!(
+	"SELECT k.id, k.name, k.last_four, ",
+	analytics_aggregates!(),
+	"FROM usage_events ue ",
+	"LEFT JOIN gateway_api_keys k ON k.id = ue.api_key_id ",
+	analytics_base_where!(),
+	"AND ue.api_key_id IS NOT NULL ",
+	"GROUP BY k.id, k.name, k.last_four ",
+	"ORDER BY cost_total DESC"
+);
+
+const ANALYTICS_BY_MODEL_SQL: &str = concat!(
+	"SELECT m.id, COALESCE(m.display_name, '[deleted]') AS label, p.name AS provider, m.model_id AS model_key, sys_mc.icon, ",
+	analytics_aggregates!(),
+	"FROM usage_events ue ",
+	"LEFT JOIN models m ON m.id = ue.model_id ",
+	"LEFT JOIN providers p ON p.id = m.provider_id ",
+	"LEFT JOIN model_configs sys_mc ON sys_mc.model_id = m.id AND sys_mc.owner_id IS NULL ",
+	analytics_base_where!(),
+	"GROUP BY m.id, m.display_name, p.name, m.model_id, sys_mc.icon ",
+	"ORDER BY cost_total DESC"
+);
+
+const ANALYTICS_BY_USER_SQL: &str = concat!(
+	"SELECT u.id, COALESCE(u.username, u.email, '') AS label, ",
+	analytics_aggregates!(),
+	"FROM usage_events ue ",
+	"LEFT JOIN users u ON u.id = ue.user_id ",
+	analytics_base_where!(),
+	"GROUP BY u.id, u.username, u.email ",
+	"ORDER BY cost_total DESC"
+);
+
+const ANALYTICS_BY_TEAM_SQL: &str = concat!(
+	"SELECT t.id, COALESCE(t.name, '') AS label, ",
+	analytics_aggregates!(),
+	"FROM usage_events ue ",
+	"LEFT JOIN teams t ON t.id = ue.team_id ",
+	analytics_base_where!(),
+	"GROUP BY t.id, t.name ",
+	"ORDER BY cost_total DESC"
+);
+
+const ANALYTICS_BY_DAY_SQL: &str = concat!(
+	"SELECT NULL::uuid AS id, to_char(date_trunc('day', ue.created_at), 'YYYY-MM-DD') AS label, ",
+	analytics_aggregates!(),
+	"FROM usage_events ue ",
+	analytics_base_where!(),
+	"GROUP BY date_trunc('day', ue.created_at) ",
+	"ORDER BY label ASC"
+);
+
+const ANALYTICS_BY_DAY_MODEL_SQL: &str = concat!(
+	"SELECT to_char(date_trunc('day', ue.created_at), 'YYYY-MM-DD') AS day, ",
+	"m.id AS model_id, COALESCE(m.display_name, '[deleted]') AS model_name, ",
+	analytics_aggregates!(),
+	"FROM usage_events ue ",
+	"LEFT JOIN models m ON m.id = ue.model_id ",
+	analytics_base_where!(),
+	"GROUP BY date_trunc('day', ue.created_at), m.id, m.display_name ",
+	"ORDER BY day ASC, cost_total DESC"
+);
+
 impl UsageEvent {
 	pub async fn current_month_spend_by_provider(pool: &PgPool, provider_ids: &[Uuid]) -> Result<HashMap<Uuid, Decimal>, sqlx::Error> {
 		if provider_ids.is_empty() {
@@ -225,193 +307,43 @@ impl UsageEvent {
 		.await
 	}
 
-	pub async fn analytics(pool: &PgPool, from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>, group_by: &str, filter: UsageFilter) -> Result<Vec<AnalyticsRow>, sqlx::Error> {
+	async fn run_analytics_query<T>(
+		pool: &PgPool,
+		sql: &'static str,
+		from: Option<DateTime<Utc>>,
+		to: Option<DateTime<Utc>>,
+		filter: UsageFilter,
+	) -> Result<Vec<T>, sqlx::Error>
+	where
+		T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
+	{
 		let end = to.unwrap_or_else(Utc::now);
 		let start = from.unwrap_or(end - Duration::days(30));
-		match group_by {
-			"user" => Self::by_user(pool, start, end, filter).await,
-			"team" => Self::by_team(pool, start, end, filter).await,
-			"day" => Self::by_day(pool, start, end, filter).await,
-			_ => Self::by_model(pool, start, end, filter).await,
-		}
+		sqlx::query_as::<_, T>(sql)
+			.bind(start)
+			.bind(end)
+			.bind(filter.user_id)
+			.bind(filter.team_id)
+			.bind(filter.api_key_id)
+			.fetch_all(pool)
+			.await
+	}
+
+	pub async fn analytics(pool: &PgPool, from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>, group_by: &str, filter: UsageFilter) -> Result<Vec<AnalyticsRow>, sqlx::Error> {
+		let sql = match group_by {
+			"user" => ANALYTICS_BY_USER_SQL,
+			"team" => ANALYTICS_BY_TEAM_SQL,
+			"day" => ANALYTICS_BY_DAY_SQL,
+			_ => ANALYTICS_BY_MODEL_SQL,
+		};
+		Self::run_analytics_query(pool, sql, from, to, filter).await
 	}
 
 	pub async fn api_key_analytics(pool: &PgPool, from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>, filter: UsageFilter) -> Result<Vec<ApiKeyAnalyticsRow>, sqlx::Error> {
-		let end = to.unwrap_or_else(Utc::now);
-		let start = from.unwrap_or(end - Duration::days(30));
-		sqlx::query_as::<_, ApiKeyAnalyticsRow>(
-			r#"
-			SELECT k.id, k.name, k.last_four,
-			       COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens,
-			       COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens,
-			       COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens,
-			       COALESCE(SUM(ue.cost_total), 0)::numeric AS cost_total,
-			       COUNT(*)::bigint AS request_count
-			FROM usage_events ue
-			LEFT JOIN gateway_api_keys k ON k.id = ue.api_key_id
-			WHERE ue.created_at >= $1 AND ue.created_at <= $2
-			  AND ue.api_key_id IS NOT NULL
-			  AND ($3::uuid IS NULL OR ue.user_id = $3)
-			  AND ($4::uuid IS NULL OR ue.team_id = $4)
-			  AND ($5::uuid IS NULL OR ue.api_key_id = $5)
-			GROUP BY k.id, k.name, k.last_four
-			ORDER BY cost_total DESC
-			"#,
-		)
-		.bind(start)
-		.bind(end)
-		.bind(filter.user_id)
-		.bind(filter.team_id)
-		.bind(filter.api_key_id)
-		.fetch_all(pool)
-		.await
+		Self::run_analytics_query(pool, ANALYTICS_BY_API_KEY_SQL, from, to, filter).await
 	}
 
 	pub async fn day_model_analytics(pool: &PgPool, from: Option<DateTime<Utc>>, to: Option<DateTime<Utc>>, filter: UsageFilter) -> Result<Vec<AnalyticsDayModelRow>, sqlx::Error> {
-		let end = to.unwrap_or_else(Utc::now);
-		let start = from.unwrap_or(end - Duration::days(30));
-		Self::by_day_by_model(pool, start, end, filter).await
-	}
-
-	async fn by_model(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>, filter: UsageFilter) -> Result<Vec<AnalyticsRow>, sqlx::Error> {
-		sqlx::query_as::<_, AnalyticsRow>(
-			r#"
-			SELECT m.id, COALESCE(m.display_name, '[deleted]') AS label, p.name AS provider, m.model_id AS model_key, sys_mc.icon,
-			       COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens,
-			       COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens,
-			       COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens,
-			       COALESCE(SUM(ue.cost_total), 0)::numeric AS cost_total,
-			       COUNT(*)::bigint AS request_count
-			FROM usage_events ue
-			LEFT JOIN models m ON m.id = ue.model_id
-			LEFT JOIN providers p ON p.id = m.provider_id
-			LEFT JOIN model_configs sys_mc ON sys_mc.model_id = m.id AND sys_mc.owner_id IS NULL
-			WHERE ue.created_at >= $1 AND ue.created_at <= $2
-			  AND ($3::uuid IS NULL OR ue.user_id = $3)
-			  AND ($4::uuid IS NULL OR ue.team_id = $4)
-			  AND ($5::uuid IS NULL OR ue.api_key_id = $5)
-			GROUP BY m.id, m.display_name, p.name, m.model_id, sys_mc.icon
-			ORDER BY cost_total DESC
-			"#,
-		)
-		.bind(start)
-		.bind(end)
-		.bind(filter.user_id)
-		.bind(filter.team_id)
-		.bind(filter.api_key_id)
-		.fetch_all(pool)
-		.await
-	}
-
-	async fn by_user(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>, filter: UsageFilter) -> Result<Vec<AnalyticsRow>, sqlx::Error> {
-		sqlx::query_as::<_, AnalyticsRow>(
-			r#"
-			SELECT u.id, COALESCE(u.username, u.email, '') AS label,
-			       COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens,
-			       COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens,
-			       COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens,
-			       COALESCE(SUM(ue.cost_total), 0)::numeric AS cost_total,
-			       COUNT(*)::bigint AS request_count
-			FROM usage_events ue
-			LEFT JOIN users u ON u.id = ue.user_id
-			WHERE ue.created_at >= $1 AND ue.created_at <= $2
-			  AND ($3::uuid IS NULL OR ue.user_id = $3)
-			  AND ($4::uuid IS NULL OR ue.team_id = $4)
-			  AND ($5::uuid IS NULL OR ue.api_key_id = $5)
-			GROUP BY u.id, u.username, u.email
-			ORDER BY cost_total DESC
-			"#,
-		)
-		.bind(start)
-		.bind(end)
-		.bind(filter.user_id)
-		.bind(filter.team_id)
-		.bind(filter.api_key_id)
-		.fetch_all(pool)
-		.await
-	}
-
-	async fn by_team(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>, filter: UsageFilter) -> Result<Vec<AnalyticsRow>, sqlx::Error> {
-		sqlx::query_as::<_, AnalyticsRow>(
-			r#"
-			SELECT t.id, COALESCE(t.name, '') AS label,
-			       COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens,
-			       COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens,
-			       COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens,
-			       COALESCE(SUM(ue.cost_total), 0)::numeric AS cost_total,
-			       COUNT(*)::bigint AS request_count
-			FROM usage_events ue
-			LEFT JOIN teams t ON t.id = ue.team_id
-			WHERE ue.created_at >= $1 AND ue.created_at <= $2
-			  AND ($3::uuid IS NULL OR ue.user_id = $3)
-			  AND ($4::uuid IS NULL OR ue.team_id = $4)
-			  AND ($5::uuid IS NULL OR ue.api_key_id = $5)
-			GROUP BY t.id, t.name
-			ORDER BY cost_total DESC
-			"#,
-		)
-		.bind(start)
-		.bind(end)
-		.bind(filter.user_id)
-		.bind(filter.team_id)
-		.bind(filter.api_key_id)
-		.fetch_all(pool)
-		.await
-	}
-
-	async fn by_day(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>, filter: UsageFilter) -> Result<Vec<AnalyticsRow>, sqlx::Error> {
-		sqlx::query_as::<_, AnalyticsRow>(
-			r#"
-			SELECT NULL::uuid AS id, to_char(date_trunc('day', ue.created_at), 'YYYY-MM-DD') AS label,
-			       COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens,
-			       COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens,
-			       COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens,
-			       COALESCE(SUM(ue.cost_total), 0)::numeric AS cost_total,
-			       COUNT(*)::bigint AS request_count
-			FROM usage_events ue
-			WHERE ue.created_at >= $1 AND ue.created_at <= $2
-			  AND ($3::uuid IS NULL OR ue.user_id = $3)
-			  AND ($4::uuid IS NULL OR ue.team_id = $4)
-			  AND ($5::uuid IS NULL OR ue.api_key_id = $5)
-			GROUP BY date_trunc('day', ue.created_at)
-			ORDER BY label ASC
-			"#,
-		)
-		.bind(start)
-		.bind(end)
-		.bind(filter.user_id)
-		.bind(filter.team_id)
-		.bind(filter.api_key_id)
-		.fetch_all(pool)
-		.await
-	}
-
-	async fn by_day_by_model(pool: &PgPool, start: DateTime<Utc>, end: DateTime<Utc>, filter: UsageFilter) -> Result<Vec<AnalyticsDayModelRow>, sqlx::Error> {
-		sqlx::query_as::<_, AnalyticsDayModelRow>(
-			r#"
-			SELECT to_char(date_trunc('day', ue.created_at), 'YYYY-MM-DD') AS day,
-			       m.id AS model_id, COALESCE(m.display_name, '[deleted]') AS model_name,
-			       COALESCE(SUM(ue.input_tokens), 0)::bigint AS input_tokens,
-			       COALESCE(SUM(ue.output_tokens), 0)::bigint AS output_tokens,
-			       COALESCE(SUM(ue.reasoning_tokens), 0)::bigint AS reasoning_tokens,
-			       COALESCE(SUM(ue.cost_total), 0)::numeric AS cost_total,
-			       COUNT(*)::bigint AS request_count
-			FROM usage_events ue
-			LEFT JOIN models m ON m.id = ue.model_id
-			WHERE ue.created_at >= $1 AND ue.created_at <= $2
-			  AND ($3::uuid IS NULL OR ue.user_id = $3)
-			  AND ($4::uuid IS NULL OR ue.team_id = $4)
-			  AND ($5::uuid IS NULL OR ue.api_key_id = $5)
-			GROUP BY date_trunc('day', ue.created_at), m.id, m.display_name
-			ORDER BY day ASC, cost_total DESC
-			"#,
-		)
-		.bind(start)
-		.bind(end)
-		.bind(filter.user_id)
-		.bind(filter.team_id)
-		.bind(filter.api_key_id)
-		.fetch_all(pool)
-		.await
+		Self::run_analytics_query(pool, ANALYTICS_BY_DAY_MODEL_SQL, from, to, filter).await
 	}
 }

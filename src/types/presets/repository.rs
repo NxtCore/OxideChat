@@ -193,6 +193,7 @@ impl Preset {
 	///
 	/// # Errors
 	/// Returns the database error when the query fails.
+	#[cfg(test)]
 	pub async fn find_visible(pool: &PgPool, user_id: &Uuid, id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(concat!("SELECT ", preset_columns!(), " FROM model_presets WHERE id = $2 AND preset_visible_to_user(model_presets, $1)"))
 			.bind(user_id)

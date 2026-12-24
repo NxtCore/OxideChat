@@ -13,8 +13,6 @@ export const patchAdminModel = (id: string, body: object) => useNuxtApp().$custo
 
 export const modelPricing = (id: string) => useNuxtApp().$customFetch(`${adminModelsPath}/${id}/pricing`);
 
-export const saveModelPricing = (id: string, body: object) => useNuxtApp().$customFetch(`${adminModelsPath}/${id}/pricing`, {method: 'PUT', body});
-
 export const deleteModelPricing = (id: string) => useNuxtApp().$customFetch(`${adminModelsPath}/${id}/pricing`, {method: 'DELETE'});
 
 export const adminProviderOptions = (id: string, refresh = false) =>

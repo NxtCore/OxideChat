@@ -88,27 +88,17 @@ impl<'a> RequestLogBatchColumns<'a> {
 	}
 }
 
-impl RequestLog {
-	/// Inserts one request log row.
-	///
-	/// A second row for the same request id is merged into the first, so a
-	/// request never shows up twice. A success after a failed or interrupted
-	/// attempt (a gateway model fallback) names the target that answered. A
-	/// gateway model deleted while the request ran is stored as none.
-	///
-	/// # Errors
-	///
-	/// Returns an error when the row cannot be stored.
-	pub async fn record(pool: &PgPool, params: RequestLogRecord<'_>) -> Result<Self, sqlx::Error> {
-		sqlx::query_as::<_, Self>(
-			r#"
-			INSERT INTO gateway_request_logs (
-				user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category,
-				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-				(SELECT id FROM gateway_models WHERE id = $21))
+macro_rules! request_log_insert_columns {
+	() => {
+		"user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code, \
+		 input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category, \
+		 streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id"
+	};
+}
+
+macro_rules! request_log_on_conflict_update {
+	() => {
+		r#"
 			ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
 				status = CASE
 					WHEN gateway_request_logs.error_category IN ('interrupted', 'upstream') AND EXCLUDED.status = 'success' THEN 'success'
@@ -134,35 +124,76 @@ impl RequestLog {
 				time_to_first_token_ms = COALESCE(EXCLUDED.time_to_first_token_ms, gateway_request_logs.time_to_first_token_ms),
 				preset_id = COALESCE(gateway_request_logs.preset_id, EXCLUDED.preset_id),
 				gateway_model_id = COALESCE(gateway_request_logs.gateway_model_id, EXCLUDED.gateway_model_id)
-			RETURNING id, user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
-			          input_tokens, output_tokens, reasoning_tokens, cost_total, created_at, request_id, provider,
-			          error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id,
-			          gateway_model_id, (SELECT m.model_id FROM models m WHERE m.id = gateway_request_logs.model_id) AS served_model_id
-			"#,
-		)
-		.bind(params.user_id)
-		.bind(params.team_id)
-		.bind(params.api_key_id)
-		.bind(params.model_id)
-		.bind(params.public_model_id)
-		.bind(params.request_type)
-		.bind(params.status.as_str())
-		.bind(params.status_code)
-		.bind(params.input_tokens)
-		.bind(params.output_tokens)
-		.bind(params.reasoning_tokens)
-		.bind(params.cost_total)
-		.bind(params.request_id)
-		.bind(params.provider)
-		.bind(params.error_category.map(RequestLogErrorCategory::as_str))
-		.bind(params.streaming)
-		.bind(params.latency_ms)
-		.bind(params.finish_reason)
-		.bind(params.time_to_first_token_ms)
-		.bind(params.preset_id)
-		.bind(params.gateway_model_id)
-		.fetch_one(pool)
-		.await
+		"#
+	};
+}
+
+const RECORD_SQL: &str = concat!(
+	"INSERT INTO gateway_request_logs (",
+	request_log_insert_columns!(),
+	") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, ",
+	"(SELECT id FROM gateway_models WHERE id = $21))",
+	request_log_on_conflict_update!(),
+	"RETURNING id, user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code, ",
+	"input_tokens, output_tokens, reasoning_tokens, cost_total, created_at, request_id, provider, ",
+	"error_category, streaming, latency_ms, finish_reason, time_to_first_token_ms, routed_from_model_id, ",
+	"gateway_model_id, (SELECT m.model_id FROM models m WHERE m.id = gateway_request_logs.model_id) AS served_model_id"
+);
+
+const RECORD_BATCH_SQL: &str = concat!(
+	"INSERT INTO gateway_request_logs (",
+	request_log_insert_columns!(),
+	") SELECT ",
+	"r.user_id, r.team_id, r.api_key_id, r.model_id, r.public_model_id, r.request_type, r.status, r.status_code, ",
+	"r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total, r.request_id, r.provider, r.error_category, ",
+	"r.streaming, r.latency_ms, r.finish_reason, r.time_to_first_token_ms, r.preset_id, ",
+	"CASE WHEN r.gateway_model_id IS NOT NULL THEN (SELECT gm.id FROM gateway_models gm WHERE gm.id = r.gateway_model_id) END ",
+	"FROM UNNEST(",
+	"$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::int4[], ",
+	"$9::int4[], $10::int4[], $11::int4[], $12::numeric[], $13::uuid[], $14::text[], $15::text[], ",
+	"$16::bool[], $17::int4[], $18::text[], $19::int4[], $20::uuid[], $21::uuid[]",
+	") AS r(",
+	request_log_insert_columns!(),
+	")",
+	request_log_on_conflict_update!()
+);
+
+impl RequestLog {
+	/// Inserts one request log row.
+	///
+	/// A second row for the same request id is merged into the first, so a
+	/// request never shows up twice. A success after a failed or interrupted
+	/// attempt (a gateway model fallback) names the target that answered. A
+	/// gateway model deleted while the request ran is stored as none.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the row cannot be stored.
+	pub async fn record(pool: &PgPool, params: RequestLogRecord<'_>) -> Result<Self, sqlx::Error> {
+		sqlx::query_as::<_, Self>(RECORD_SQL)
+			.bind(params.user_id)
+			.bind(params.team_id)
+			.bind(params.api_key_id)
+			.bind(params.model_id)
+			.bind(params.public_model_id)
+			.bind(params.request_type)
+			.bind(params.status.as_str())
+			.bind(params.status_code)
+			.bind(params.input_tokens)
+			.bind(params.output_tokens)
+			.bind(params.reasoning_tokens)
+			.bind(params.cost_total)
+			.bind(params.request_id)
+			.bind(params.provider)
+			.bind(params.error_category.map(RequestLogErrorCategory::as_str))
+			.bind(params.streaming)
+			.bind(params.latency_ms)
+			.bind(params.finish_reason)
+			.bind(params.time_to_first_token_ms)
+			.bind(params.preset_id)
+			.bind(params.gateway_model_id)
+			.fetch_one(pool)
+			.await
 	}
 
 	/// Inserts a batch of gateway request logs using an existing pool or transaction.
@@ -177,77 +208,30 @@ impl RequestLog {
 			return Ok(());
 		}
 		let cols = RequestLogBatchColumns::from_records(records);
-		sqlx::query(
-			r#"
-			INSERT INTO gateway_request_logs (
-				user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category,
-				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id
-			)
-			SELECT
-				r.user_id, r.team_id, r.api_key_id, r.model_id, r.public_model_id, r.request_type, r.status, r.status_code,
-				r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total, r.request_id, r.provider, r.error_category,
-				r.streaming, r.latency_ms, r.finish_reason, r.time_to_first_token_ms, r.preset_id,
-				CASE WHEN r.gateway_model_id IS NOT NULL THEN (SELECT gm.id FROM gateway_models gm WHERE gm.id = r.gateway_model_id) END
-			FROM UNNEST(
-				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::int4[],
-				$9::int4[], $10::int4[], $11::int4[], $12::numeric[], $13::uuid[], $14::text[], $15::text[],
-				$16::bool[], $17::int4[], $18::text[], $19::int4[], $20::uuid[], $21::uuid[]
-			) AS r(
-				user_id, team_id, api_key_id, model_id, public_model_id, request_type, status, status_code,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, request_id, provider, error_category,
-				streaming, latency_ms, finish_reason, time_to_first_token_ms, preset_id, gateway_model_id
-			)
-			ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
-				status = CASE
-					WHEN gateway_request_logs.error_category IN ('interrupted', 'upstream') AND EXCLUDED.status = 'success' THEN 'success'
-					ELSE gateway_request_logs.status
-				END,
-				status_code = COALESCE(gateway_request_logs.status_code, EXCLUDED.status_code),
-				error_category = CASE
-					WHEN gateway_request_logs.status = 'success' THEN NULL
-					WHEN gateway_request_logs.error_category IN ('interrupted', 'upstream') AND EXCLUDED.status = 'success' THEN NULL
-					ELSE COALESCE(gateway_request_logs.error_category, EXCLUDED.error_category)
-				END,
-				model_id = CASE WHEN EXCLUDED.status = 'success' THEN COALESCE(EXCLUDED.model_id, gateway_request_logs.model_id) ELSE gateway_request_logs.model_id END,
-				provider = CASE
-					WHEN EXCLUDED.status = 'success' THEN COALESCE(EXCLUDED.provider, gateway_request_logs.provider)
-					ELSE COALESCE(gateway_request_logs.provider, EXCLUDED.provider)
-				END,
-				input_tokens = GREATEST(gateway_request_logs.input_tokens, EXCLUDED.input_tokens),
-				output_tokens = GREATEST(gateway_request_logs.output_tokens, EXCLUDED.output_tokens),
-				reasoning_tokens = GREATEST(gateway_request_logs.reasoning_tokens, EXCLUDED.reasoning_tokens),
-				cost_total = GREATEST(gateway_request_logs.cost_total, EXCLUDED.cost_total),
-				latency_ms = GREATEST(gateway_request_logs.latency_ms, EXCLUDED.latency_ms),
-				finish_reason = COALESCE(EXCLUDED.finish_reason, gateway_request_logs.finish_reason),
-				time_to_first_token_ms = COALESCE(EXCLUDED.time_to_first_token_ms, gateway_request_logs.time_to_first_token_ms),
-				preset_id = COALESCE(gateway_request_logs.preset_id, EXCLUDED.preset_id),
-				gateway_model_id = COALESCE(gateway_request_logs.gateway_model_id, EXCLUDED.gateway_model_id)
-			"#,
-		)
-		.bind(&cols.user_ids)
-		.bind(&cols.team_ids)
-		.bind(&cols.api_key_ids)
-		.bind(&cols.model_ids)
-		.bind(&cols.public_model_ids)
-		.bind(&cols.request_types)
-		.bind(&cols.statuses)
-		.bind(&cols.status_codes)
-		.bind(&cols.input_tokens)
-		.bind(&cols.output_tokens)
-		.bind(&cols.reasoning_tokens)
-		.bind(&cols.cost_totals)
-		.bind(&cols.request_ids)
-		.bind(&cols.providers)
-		.bind(&cols.error_categories)
-		.bind(&cols.streamings)
-		.bind(&cols.latencies)
-		.bind(&cols.finish_reasons)
-		.bind(&cols.ttfts)
-		.bind(&cols.preset_ids)
-		.bind(&cols.gateway_model_ids)
-		.execute(executor)
-		.await?;
+		sqlx::query(RECORD_BATCH_SQL)
+			.bind(&cols.user_ids)
+			.bind(&cols.team_ids)
+			.bind(&cols.api_key_ids)
+			.bind(&cols.model_ids)
+			.bind(&cols.public_model_ids)
+			.bind(&cols.request_types)
+			.bind(&cols.statuses)
+			.bind(&cols.status_codes)
+			.bind(&cols.input_tokens)
+			.bind(&cols.output_tokens)
+			.bind(&cols.reasoning_tokens)
+			.bind(&cols.cost_totals)
+			.bind(&cols.request_ids)
+			.bind(&cols.providers)
+			.bind(&cols.error_categories)
+			.bind(&cols.streamings)
+			.bind(&cols.latencies)
+			.bind(&cols.finish_reasons)
+			.bind(&cols.ttfts)
+			.bind(&cols.preset_ids)
+			.bind(&cols.gateway_model_ids)
+			.execute(executor)
+			.await?;
 		Ok(())
 	}
 

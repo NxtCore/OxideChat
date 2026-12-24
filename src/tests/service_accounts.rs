@@ -534,6 +534,10 @@ mod usage {
 		let by_key = UsageEvent::api_key_analytics(&pool, None, None, team_filter).await?;
 		assert_eq!(by_key.len(), 1);
 		assert_eq!(by_key[0].id, Some(key.id));
+		let by_day = UsageEvent::analytics(&pool, None, None, "day", team_filter).await?;
+		assert_eq!(by_day.iter().map(|row| row.request_count).collect::<Vec<_>>(), [1]);
+		let by_day_model = UsageEvent::day_model_analytics(&pool, None, None, team_filter).await?;
+		assert_eq!(by_day_model.iter().map(|row| row.request_count).collect::<Vec<_>>(), [1]);
 		let for_user = UsageFilter {
 			user_id: Some(setup.admin_id),
 			..UsageFilter::default()

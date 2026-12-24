@@ -25,7 +25,7 @@ async function sendInNewChat(page: Page, t: (key: string) => string, modelName: 
 	await composer.press('Enter');
 	await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}/);
 	await expect(page.locator('[data-testid="message"][data-role="assistant"]')).toHaveCount(1, {timeout: 60_000});
-	await expect(page.getByTestId('streaming-message')).toHaveCount(0, {timeout: 60_000});
+	await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 	await budgetRefresh;
 }
 

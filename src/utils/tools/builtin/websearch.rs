@@ -141,6 +141,50 @@ impl WebsearchExecutor {
 		Ok(Self { client })
 	}
 
+	pub(crate) async fn post_json<Req, Res>(&self, url: &str, bearer_key: Option<&str>, error_label: &str, body: &Req) -> Result<Res, ToolError>
+	where
+		Req: Serialize + Sync,
+		Res: for<'de> Deserialize<'de>,
+	{
+		let mut request = self.client.post(url).header("Content-Type", "application/json");
+		if let Some(api_key) = bearer_key {
+			request = request.header("Authorization", format!("Bearer {api_key}"));
+		}
+		let response = request
+			.json(body)
+			.send()
+			.await
+			.map_err(|e| ToolError::HttpError(format!("{error_label} API request failed: {e}")))?;
+
+		let status = response.status();
+		if !status.is_success() {
+			let error_body = response.text().await.unwrap_or_default();
+			return Err(ToolError::HttpError(format!("{error_label} API error {status}: {error_body}")));
+		}
+
+		response
+			.json()
+			.await
+			.map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse {error_label} response: {e}")))
+	}
+
+	pub(crate) fn format_results(results: &[WebsearchResult], provider: &str, crawl: bool) -> Value {
+		if crawl {
+			json!({
+				"results": results,
+				"count": results.len(),
+				"provider": provider,
+				"mode": "crawl"
+			})
+		} else {
+			json!({
+				"results": results,
+				"count": results.len(),
+				"provider": provider
+			})
+		}
+	}
+
 	async fn execute_exa(&self, input: &WebsearchInput, api_key: &str, base_url: &str) -> Result<Value, ToolError> {
 		let request_body = ExaSearchRequest {
 			query: input.query.clone(),
@@ -148,28 +192,7 @@ impl WebsearchExecutor {
 			use_autoprompt: Some(true),
 			contents: ExaContentsConfig { text: true, highlights: true },
 		};
-
-		let response = self
-			.client
-			.post(format!("{base_url}/search"))
-			.header("Authorization", format!("Bearer {api_key}"))
-			.header("Content-Type", "application/json")
-			.json(&request_body)
-			.send()
-			.await
-			.map_err(|e| ToolError::HttpError(format!("Exa API request failed: {e}")))?;
-
-		let status = response.status();
-		if !status.is_success() {
-			let error_body = response.text().await.unwrap_or_default();
-			return Err(ToolError::HttpError(format!("Exa API error {status}: {error_body}")));
-		}
-
-		let exa_response: ExaSearchResponse = response
-			.json()
-			.await
-			.map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse Exa response: {e}")))?;
-
+		let exa_response: ExaSearchResponse = self.post_json(&format!("{base_url}/search"), Some(api_key), "Exa", &request_body).await?;
 		let results: Vec<WebsearchResult> = exa_response
 			.results
 			.into_iter()
@@ -179,12 +202,7 @@ impl WebsearchExecutor {
 				description: r.text,
 			})
 			.collect();
-
-		Ok(json!({
-			"results": results,
-			"count": results.len(),
-			"provider": "exa"
-		}))
+		Ok(Self::format_results(&results, "exa", false))
 	}
 
 	async fn execute_crawl_exa(&self, input: &CrawlInput, api_key: &str, base_url: &str) -> Result<Value, ToolError> {
@@ -192,28 +210,7 @@ impl WebsearchExecutor {
 			ids: vec![input.url.clone()],
 			text: true,
 		};
-
-		let response = self
-			.client
-			.post(format!("{base_url}/contents"))
-			.header("Authorization", format!("Bearer {api_key}"))
-			.header("Content-Type", "application/json")
-			.json(&request_body)
-			.send()
-			.await
-			.map_err(|e| ToolError::HttpError(format!("Exa API request failed: {e}")))?;
-
-		let status = response.status();
-		if !status.is_success() {
-			let error_body = response.text().await.unwrap_or_default();
-			return Err(ToolError::HttpError(format!("Exa API error {status}: {error_body}")));
-		}
-
-		let exa_response: ExaContentsResponse = response
-			.json()
-			.await
-			.map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse Exa response: {e}")))?;
-
+		let exa_response: ExaContentsResponse = self.post_json(&format!("{base_url}/contents"), Some(api_key), "Exa", &request_body).await?;
 		let results: Vec<WebsearchResult> = exa_response
 			.results
 			.into_iter()
@@ -223,13 +220,7 @@ impl WebsearchExecutor {
 				description: Some(r.text),
 			})
 			.collect();
-
-		Ok(json!({
-			"results": results,
-			"count": results.len(),
-			"provider": "exa",
-			"mode": "crawl"
-		}))
+		Ok(Self::format_results(&results, "exa", true))
 	}
 
 	async fn execute_tavily(&self, input: &WebsearchInput, api_key: &str) -> Result<Value, ToolError> {
@@ -240,27 +231,7 @@ impl WebsearchExecutor {
 			include_answer: true,
 			include_raw_content: true,
 		};
-
-		let response = self
-			.client
-			.post(TAVILY_API_URL)
-			.header("Content-Type", "application/json")
-			.json(&request_body)
-			.send()
-			.await
-			.map_err(|e| ToolError::HttpError(format!("Tavily API request failed: {e}")))?;
-
-		let status = response.status();
-		if !status.is_success() {
-			let error_body = response.text().await.unwrap_or_default();
-			return Err(ToolError::HttpError(format!("Tavily API error {status}: {error_body}")));
-		}
-
-		let tavily_response: TavilySearchResponse = response
-			.json()
-			.await
-			.map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse Tavily response: {e}")))?;
-
+		let tavily_response: TavilySearchResponse = self.post_json(TAVILY_API_URL, None, "Tavily", &request_body).await?;
 		let results: Vec<WebsearchResult> = tavily_response
 			.results
 			.into_iter()
@@ -270,40 +241,16 @@ impl WebsearchExecutor {
 				description: r.content,
 			})
 			.collect();
-
-		Ok(json!({
-			"results": results,
-			"count": results.len(),
-			"provider": "tavily"
-		}))
+		Ok(Self::format_results(&results, "tavily", false))
 	}
+
 	async fn execute_crawl_tavily(&self, input: &CrawlInput, api_key: &str) -> Result<Value, ToolError> {
 		let request_body = TavilyExtractRequest {
 			api_key: api_key.to_string(),
 			urls: vec![input.url.clone()],
 			include_images: false,
 		};
-
-		let response = self
-			.client
-			.post(TAVILY_EXTRACT_URL)
-			.header("Content-Type", "application/json")
-			.json(&request_body)
-			.send()
-			.await
-			.map_err(|e| ToolError::HttpError(format!("Tavily Extract API request failed: {e}")))?;
-
-		let status = response.status();
-		if !status.is_success() {
-			let error_body = response.text().await.unwrap_or_default();
-			return Err(ToolError::HttpError(format!("Tavily Extract API error {status}: {error_body}")));
-		}
-
-		let tavily_response: TavilyExtractResponse = response
-			.json()
-			.await
-			.map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse Tavily Extract response: {e}")))?;
-
+		let tavily_response: TavilyExtractResponse = self.post_json(TAVILY_EXTRACT_URL, None, "Tavily Extract", &request_body).await?;
 		let results: Vec<WebsearchResult> = tavily_response
 			.results
 			.into_iter()
@@ -313,13 +260,7 @@ impl WebsearchExecutor {
 				description: r.raw_content,
 			})
 			.collect();
-
-		Ok(json!({
-			"results": results,
-			"count": results.len(),
-			"provider": "tavily",
-			"mode": "crawl"
-		}))
+		Ok(Self::format_results(&results, "tavily", true))
 	}
 }
 
@@ -329,7 +270,7 @@ impl ToolExecutor for WebsearchExecutor {
 		let function = match ctx.function_name.as_deref() {
 			Some("search" | "websearch") | None => "search",
 			Some("crawl") => "crawl",
-			Some(other) => return Err(ToolError::ExecutionFailed(format!("Unknown function: {}", other))),
+			Some(other) => return Err(ToolError::ExecutionFailed(format!("Unknown function: {other}"))),
 		};
 
 		let api_key = ctx
@@ -341,22 +282,22 @@ impl ToolExecutor for WebsearchExecutor {
 		let provider = ctx.settings.get("provider").and_then(Value::as_str).unwrap_or("exa");
 		let exa_url = exa_base_url(ctx.settings.get("region").and_then(Value::as_str));
 
-		match (function, provider) {
-			("crawl", "tavily") => {
+		match function {
+			"crawl" => {
 				let crawl_input: CrawlInput = serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(format!("Invalid input: {e}")))?;
-				self.execute_crawl_tavily(&crawl_input, api_key).await
-			}
-			("crawl", _) => {
-				let crawl_input: CrawlInput = serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(format!("Invalid input: {e}")))?;
-				self.execute_crawl_exa(&crawl_input, api_key, exa_url).await
-			}
-			(_, "tavily") => {
-				let search_input: WebsearchInput = serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(format!("Invalid input: {e}")))?;
-				self.execute_tavily(&search_input, api_key).await
+				if provider == "tavily" {
+					self.execute_crawl_tavily(&crawl_input, api_key).await
+				} else {
+					self.execute_crawl_exa(&crawl_input, api_key, exa_url).await
+				}
 			}
 			_ => {
 				let search_input: WebsearchInput = serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(format!("Invalid input: {e}")))?;
-				self.execute_exa(&search_input, api_key, exa_url).await
+				if provider == "tavily" {
+					self.execute_tavily(&search_input, api_key).await
+				} else {
+					self.execute_exa(&search_input, api_key, exa_url).await
+				}
 			}
 		}
 	}
