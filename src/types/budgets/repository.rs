@@ -111,52 +111,11 @@ impl<'a> AssignmentTargetScope<'a> {
 		}
 	}
 
-	fn advisory_lock_key(self, kind: &str) -> i64 {
+	/// The team and user ID columns of an assignment to this target; exactly one is set.
+	fn columns(self) -> (Option<&'a Uuid>, Option<&'a Uuid>) {
 		match self {
-			Self::Team(team_id) => Budget::advisory_lock_key(kind, Some(team_id), None),
-			Self::User(user_id) => Budget::advisory_lock_key(kind, None, Some(user_id)),
-		}
-	}
-
-	fn audit_event(self) -> &'static str {
-		match self {
-			Self::Team(_) => EVENT_TEAM_BUDGET_UPDATED,
-			Self::User(_) => EVENT_USER_BUDGET_UPDATED,
-		}
-	}
-
-	fn audit_target(self) -> &'static str {
-		match self {
-			Self::Team(_) => AUDIT_TEAM_TARGET,
-			Self::User(_) => AUDIT_USER_TARGET,
-		}
-	}
-
-	fn delete_same_kind_sql(self) -> &'static str {
-		match self {
-			Self::Team(_) => "DELETE FROM budget_assignments ba USING budgets b WHERE ba.budget_id = b.id AND ba.team_id = $1 AND b.kind = $2::budget_kind",
-			Self::User(_) => "DELETE FROM budget_assignments ba USING budgets b WHERE ba.budget_id = b.id AND ba.user_id = $1 AND b.kind = $2::budget_kind",
-		}
-	}
-
-	fn insert_sql(self) -> &'static str {
-		match self {
-			Self::Team(_) => "INSERT INTO budget_assignments (budget_id, team_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-			Self::User(_) => "INSERT INTO budget_assignments (budget_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-		}
-	}
-
-	fn delete_budget_sql(self) -> &'static str {
-		match self {
-			Self::Team(_) => "DELETE FROM budget_assignments WHERE budget_id = $1 AND team_id = $2",
-			Self::User(_) => "DELETE FROM budget_assignments WHERE budget_id = $1 AND user_id = $2",
-		}
-	}
-
-	fn budget_ids_sql(self) -> &'static str {
-		match self {
-			Self::Team(_) => "SELECT budget_id FROM budget_assignments WHERE team_id = $1 ORDER BY budget_id",
-			Self::User(_) => "SELECT budget_id FROM budget_assignments WHERE user_id = $1 ORDER BY budget_id",
+			Self::Team(id) => (Some(id), None),
+			Self::User(id) => (None, Some(id)),
 		}
 	}
 }
@@ -396,50 +355,62 @@ impl Budget {
 	}
 
 	async fn assign_target_in(tx: &mut Transaction<'_, Postgres>, budget_id: Uuid, kind: &str, target: AssignmentTargetScope<'_>) -> Result<(), sqlx::Error> {
-		let lock_key = target.advisory_lock_key(kind);
+		let lock_key = Self::advisory_lock_key(kind, target.id());
+		let (team_id, user_id) = target.columns();
 		sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key).execute(&mut **tx).await?;
-		sqlx::query(target.delete_same_kind_sql())
-			.bind(target.id())
-			.bind(kind)
-			.execute(&mut **tx)
-			.await?;
-		sqlx::query(target.insert_sql())
+		sqlx::query(
+			r#"
+			DELETE FROM budget_assignments ba
+			USING budgets b
+			WHERE ba.budget_id = b.id
+			  AND (ba.team_id = $1 OR ba.user_id = $2)
+			  AND b.kind = $3::budget_kind
+			"#,
+		)
+		.bind(team_id)
+		.bind(user_id)
+		.bind(kind)
+		.execute(&mut **tx)
+		.await?;
+		sqlx::query("INSERT INTO budget_assignments (budget_id, team_id, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
 			.bind(budget_id)
-			.bind(target.id())
+			.bind(team_id)
+			.bind(user_id)
 			.execute(&mut **tx)
 			.await?;
 		Ok(())
 	}
 
 	async fn target_budget_ids(tx: &mut Transaction<'_, Postgres>, target: AssignmentTargetScope<'_>) -> Result<Vec<Uuid>, sqlx::Error> {
-		sqlx::query_scalar(target.budget_ids_sql())
-			.bind(target.id())
+		let (team_id, user_id) = target.columns();
+		sqlx::query_scalar("SELECT budget_id FROM budget_assignments WHERE team_id = $1 OR user_id = $2 ORDER BY budget_id")
+			.bind(team_id)
+			.bind(user_id)
 			.fetch_all(&mut **tx)
 			.await
 	}
 
 	async fn audit_target_budget(tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, target: AssignmentTargetScope<'_>, before: &[Uuid]) -> Result<(), sqlx::Error> {
 		let after = Self::target_budget_ids(tx, target).await?;
+		let (event, target_type) = match target {
+			AssignmentTargetScope::Team(_) => (EVENT_TEAM_BUDGET_UPDATED, AUDIT_TEAM_TARGET),
+			AssignmentTargetScope::User(_) => (EVENT_USER_BUDGET_UPDATED, AUDIT_USER_TARGET),
+		};
 		let entry = AuditEntry {
-			event: target.audit_event(),
+			event,
 			actor_id,
-			target_type: target.audit_target(),
+			target_type,
 			target_id: target.id(),
 			metadata: json!({ "before": { "budget_ids": before }, "after": { "budget_ids": after } }),
 		};
 		AuditLog::write(tx, entry).await
 	}
 
-	fn advisory_lock_key(kind: &str, team_id: Option<&Uuid>, user_id: Option<&Uuid>) -> i64 {
+	fn advisory_lock_key(kind: &str, target_id: &Uuid) -> i64 {
 		use std::hash::{Hash, Hasher};
 		let mut h = std::collections::hash_map::DefaultHasher::new();
 		kind.hash(&mut h);
-		if let Some(id) = team_id {
-			id.hash(&mut h);
-		}
-		if let Some(id) = user_id {
-			id.hash(&mut h);
-		}
+		target_id.hash(&mut h);
 		h.finish() as i64
 	}
 
@@ -484,7 +455,13 @@ impl Budget {
 		if assign {
 			Self::assign_target_in(tx, self.id, self.kind.as_str(), target).await?;
 		} else {
-			sqlx::query(target.delete_budget_sql()).bind(self.id).bind(target.id()).execute(&mut **tx).await?;
+			let (team_id, user_id) = target.columns();
+			sqlx::query("DELETE FROM budget_assignments WHERE budget_id = $1 AND (team_id = $2 OR user_id = $3)")
+				.bind(self.id)
+				.bind(team_id)
+				.bind(user_id)
+				.execute(&mut **tx)
+				.await?;
 		}
 		Self::audit_target_budget(tx, actor_id, target, &before).await
 	}

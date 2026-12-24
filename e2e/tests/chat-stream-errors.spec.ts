@@ -26,7 +26,7 @@ const errorCard = (page: Page) => page.getByTestId('message-stream-error');
 
 async function expectAnswered(page: Page, count = 1) {
 	await expect(messages(page, 'assistant')).toHaveCount(count, {timeout: 30_000});
-	await expect(page.getByTestId('streaming-message')).toHaveCount(0, {timeout: 30_000});
+	await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 30_000});
 	await expect(errorCard(page)).toHaveCount(0);
 }
 

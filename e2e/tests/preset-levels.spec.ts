@@ -113,7 +113,7 @@ test.describe('preset levels', () => {
 			await page.getByTestId('composer-send').click();
 			await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}/);
 			await expect(assistantMessages(page)).toHaveCount(1, {timeout: 60_000});
-			await expect(page.getByTestId('streaming-message')).toHaveCount(0, {timeout: 60_000});
+			await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 			chatId = page.url().split('/').pop();
 
 			const storedAssistant = async () => {

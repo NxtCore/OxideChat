@@ -612,11 +612,11 @@ mod estimate {
 		let mut two_choices_req: omniference::types::providers::openai::OpenAIChatRequest =
 			serde_json::from_value(serde_json::json!({"model": "m", "n": 2, "messages": [{"role": "user", "content": "hello"}]}))?;
 		let mut external = fields(serde_json::json!({"previous_response_id": "opaque-history"}));
-		let default = inference.chat_estimate_cached(&limited, &mut default_req, &mut None).limiter_tokens()?;
-		let explicit = inference.chat_estimate_cached(&limited, &mut explicit_req, &mut None).limiter_tokens()?;
+		let default = inference.chat_estimate(&limited, &mut default_req, &mut None).limiter_tokens()?;
+		let explicit = inference.chat_estimate(&limited, &mut explicit_req, &mut None).limiter_tokens()?;
 		assert_eq!(explicit, default + 100);
-		assert_eq!(inference.chat_estimate_cached(&limited, &mut two_choices_req, &mut None).limiter_tokens()?, default * 2);
-		assert_eq!(inference.messages_estimate_cached(&limited, &mut external, &mut None).limiter_tokens()?, 1100);
+		assert_eq!(inference.chat_estimate(&limited, &mut two_choices_req, &mut None).limiter_tokens()?, default * 2);
+		assert_eq!(inference.messages_estimate(&limited, &mut external, &mut None).limiter_tokens()?, 1100);
 		let unknown = GatewayInference {
 			model_id: Uuid::nil(),
 			provider_id: Uuid::nil(),
@@ -635,8 +635,8 @@ mod estimate {
 		};
 		let mut unknown_text = fields(serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}));
 		let mut unknown_external = fields(serde_json::json!({"previous_response_id": "opaque-history", "max_tokens": 100}));
-		assert!(unknown.messages_estimate_cached(&limited, &mut unknown_text, &mut None).limiter_tokens().is_err());
-		assert!(unknown.messages_estimate_cached(&limited, &mut unknown_external, &mut None).limiter_tokens().is_err());
+		assert!(unknown.messages_estimate(&limited, &mut unknown_text, &mut None).limiter_tokens().is_err());
+		assert!(unknown.messages_estimate(&limited, &mut unknown_external, &mut None).limiter_tokens().is_err());
 		Ok(())
 	}
 
@@ -663,7 +663,7 @@ mod estimate {
 			estimate: crate::types::TokenEstimate::default(),
 		};
 		let policy = GatewayRatePolicy::default();
-		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate_cached(&policy, kind, &fields(body), &mut None).tokens();
+		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate(&policy, kind, &fields(body), &mut None).tokens();
 		let one_request = UnitEstimate {
 			requests: 1,
 			..UnitEstimate::default()
@@ -690,11 +690,11 @@ mod estimate {
 		assert_eq!((speech.units.characters, speech.units.output_audio_tokens, speech.output), (5, 10, 0));
 
 		let decision_with_image = fields(serde_json::json!({"model": "m", "input": [{"type": "input_image", "image_url": "https://example.com/cat.png"}]}));
-		assert!(inference.media_estimate_cached(&policy, MediaKind::Decision, &decision_with_image, &mut None).limiter_tokens().is_ok());
+		assert!(inference.media_estimate(&policy, MediaKind::Decision, &decision_with_image, &mut None).limiter_tokens().is_ok());
 		let mut limited = GatewayRatePolicy::default();
 		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
-		assert!(inference.media_estimate_cached(&limited, MediaKind::Decision, &decision_with_image, &mut None).limiter_tokens().is_err());
-		assert_eq!(inference.media_estimate_cached(&limited, MediaKind::Speech, &fields(serde_json::json!({"model": "m", "input": "hi"})), &mut None).limiter_tokens()?, speech_input_tokens());
+		assert!(inference.media_estimate(&limited, MediaKind::Decision, &decision_with_image, &mut None).limiter_tokens().is_err());
+		assert_eq!(inference.media_estimate(&limited, MediaKind::Speech, &fields(serde_json::json!({"model": "m", "input": "hi"})), &mut None).limiter_tokens()?, speech_input_tokens());
 		Ok(())
 	}
 

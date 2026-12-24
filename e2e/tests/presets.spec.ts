@@ -72,7 +72,7 @@ test.describe('presets', () => {
 			await page.getByTestId('preset-starter').filter({hasText: starter}).click();
 			await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}/);
 			await expect(assistantMessages(page)).toHaveCount(1, {timeout: 60_000});
-			await expect(page.getByTestId('streaming-message')).toHaveCount(0, {timeout: 60_000});
+			await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 			const chatUrl = page.url();
 			const chatId = chatUrl.split('/').pop();
 			const savedReply = async () => {

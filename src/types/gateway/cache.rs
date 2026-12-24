@@ -461,11 +461,13 @@ impl GatewayCache {
 	}
 
 	/// Returns `true` when the subject is known to have no enabled budgets.
+	#[cfg(test)]
 	#[must_use]
 	pub fn budgets_are_empty(&self, subject: BudgetSubject) -> bool {
 		self.get_budgets(subject).is_some_and(|defs| defs.is_empty())
 	}
 
+	#[cfg(test)]
 	pub fn set_budgets_empty(&self, subject: BudgetSubject, epoch: u64) {
 		self.put_budgets(subject, Arc::new(Vec::new()), epoch);
 	}

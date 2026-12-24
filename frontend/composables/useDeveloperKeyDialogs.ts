@@ -1,3 +1,4 @@
+import type {UnwrapNestedRefs} from 'vue';
 import {useDeveloperStore} from '@/stores/developerStore';
 import type {DeveloperKey, DeveloperKeyRotation, DeveloperKeyWithToken} from '~/types/developer';
 
@@ -48,11 +49,10 @@ export function useDeveloperKeyDialogs() {
 		revealToken,
 		revealTitle,
 		revealPreviousExpiry,
-		showToken,
 		onCreated,
 		onRotated,
 		revoke,
 	};
 }
 
-export type DeveloperKeyDialogsState = ReturnType<typeof useDeveloperKeyDialogs>;
+export type DeveloperKeyDialogsState = UnwrapNestedRefs<ReturnType<typeof useDeveloperKeyDialogs>>;

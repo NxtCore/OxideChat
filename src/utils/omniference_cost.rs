@@ -167,14 +167,8 @@ impl OxideCostSink {
 
 	#[allow(clippy::cognitive_complexity)]
 	async fn flush_prepared_batch(&self, records: &[(Box<CostRecord>, DateTime<Utc>)], prepared: &[PreparedBatchRow]) -> bool {
-		let usage_rows: Vec<UsageEventRecord<'_>> = prepared
-			.iter()
-			.map(|row| build_usage_row(&records[row.idx].0, &row.ctx))
-			.collect();
-		let log_rows: Vec<RequestLogRecord<'_>> = prepared
-			.iter()
-			.filter_map(|row| build_log_row(&records[row.idx].0, &row.ctx))
-			.collect();
+		let usage_rows: Vec<UsageEventRecord<'_>> = prepared.iter().map(|row| build_usage_row(&records[row.idx].0, &row.ctx)).collect();
+		let log_rows: Vec<RequestLogRecord<'_>> = prepared.iter().filter_map(|row| build_log_row(&records[row.idx].0, &row.ctx)).collect();
 		let Ok(mut tx) = self.state.db.begin().await else {
 			return false;
 		};

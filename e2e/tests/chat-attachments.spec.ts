@@ -36,7 +36,7 @@ test.describe('chat file attachments', () => {
 		await composer.press('Enter');
 		await expect(page).toHaveURL(/\/chats\/[0-9a-f-]{36}/);
 		await expect(assistantMessages(page)).toHaveCount(1, {timeout: 60_000});
-		await expect(page.getByTestId('streaming-message')).toHaveCount(0, {timeout: 60_000});
+		await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 		await expect(page.getByTestId('attached-file')).toHaveCount(0);
 		await expect(userMessages(page).getByTestId('message-attachment')).toHaveText('notes.md');
 		if (LLM.isMock) await expect(assistantMessages(page).first()).toContainText(secret);
@@ -112,7 +112,7 @@ test.describe('chat file attachments', () => {
 			await composer.fill('Reply with one short word.');
 			await composer.press('Enter');
 			await expect(assistantMessages(page)).toHaveCount(1, {timeout: 60_000});
-			await expect(page.getByTestId('streaming-message')).toHaveCount(0, {timeout: 60_000});
+			await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 			await expect(composer).toBeEnabled({timeout: 60_000});
 			await expect(assistantMessages(page).first()).not.toBeEmpty();
 			if (LLM.isMock) await expect(assistantMessages(page).first()).not.toContainText('Hello page one');

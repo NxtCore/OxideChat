@@ -105,7 +105,7 @@ impl GatewayInference {
 	/// Bounds a non-chat request from its JSON body or form text fields: text input plus the units
 	/// each kind is billed by (one request, searches, audio seconds and tokens, characters, images),
 	/// reusing inspected [`PayloadStats`] across fallback targets.
-	pub fn media_estimate_cached(
+	pub fn media_estimate(
 		&self,
 		policy: &GatewayRatePolicy,
 		kind: MediaKind,
@@ -127,7 +127,7 @@ impl GatewayInference {
 
 	/// Bounds a Chat Completions request; the output maximum is applied only when token rules reserve it,
 	/// reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
-	pub fn chat_estimate_cached(
+	pub fn chat_estimate(
 		&self,
 		policy: &GatewayRatePolicy,
 		request: &mut OpenAIChatRequest,
@@ -154,7 +154,7 @@ impl GatewayInference {
 
 	/// Bounds a Responses request; the output maximum is applied only when token rules reserve it,
 	/// reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
-	pub fn responses_estimate_cached(
+	pub fn responses_estimate(
 		&self,
 		policy: &GatewayRatePolicy,
 		request: &mut OpenAIResponsesRequestPayload,
@@ -181,7 +181,7 @@ impl GatewayInference {
 
 	/// Bounds an Anthropic Messages request; the output maximum is applied only when token rules reserve it,
 	/// reusing inspected [`PayloadStats`] across fallback targets when the payload is unchanged.
-	pub fn messages_estimate_cached(
+	pub fn messages_estimate(
 		&self,
 		policy: &GatewayRatePolicy,
 		request: &mut Map<String, Value>,

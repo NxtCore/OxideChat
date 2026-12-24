@@ -223,16 +223,6 @@ impl GatewayCredential {
 		Self::authenticate_cached(pool, cache, key_id, |credential| credential.user_id == Some(*user_id)).await
 	}
 
-	/// Authenticates a gateway API key owned by a signed-in user without using the credential cache.
-	///
-	/// # Errors
-	///
-	/// Returns the authentication error together with the key owner when the authenticated user
-	/// owns the rejected key.
-	pub async fn authenticate_for_user(pool: &PgPool, user_id: &Uuid, key_id: &Uuid) -> Result<GatewayAuthContext, GatewayAuthFailure> {
-		Self::authenticate_uncached(pool, key_id, |credential| credential.user_id == Some(*user_id)).await
-	}
-
 	/// Authenticates a gateway token and returns its enabled team-pinned context.
 	///
 	/// Invalid tokens and disabled, revoked, or expired keys return
@@ -529,6 +519,7 @@ impl GatewayProviderModel {
 	/// # Errors
 	///
 	/// Returns an error when model-access storage cannot be queried.
+	#[cfg(test)]
 	pub async fn resolve_accessible(pool: &PgPool, context: &GatewayAuthContext, requested_id: &str) -> Result<Option<Uuid>, sqlx::Error> {
 		match Self::resolve_inference(pool, context, requested_id).await {
 			Ok(inference) => Ok(Some(inference.model_id)),

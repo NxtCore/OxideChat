@@ -45,11 +45,18 @@ fn main() {
 	}
 }
 
-async fn serve() {
-	dotenvy::dotenv().ok();
+fn load_env_and_init_logging() {
+	let env_file = dotenvy::dotenv();
 
 	let log_filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
 	tracing_subscriber::fmt().with_env_filter(log_filter).with_target(true).init();
+	if env_file.is_err_and(|error| !error.not_found()) {
+		tracing::error!("the .env file could not be read completely; settings from the first faulty line on are ignored");
+	}
+}
+
+async fn serve() {
+	load_env_and_init_logging();
 
 	let db_host = std::env::var("POSTGRES_HOST").unwrap_or_else(|_| "localhost".to_string());
 	let db_port = std::env::var("POSTGRES_PORT").unwrap_or_else(|_| "5432".to_string());

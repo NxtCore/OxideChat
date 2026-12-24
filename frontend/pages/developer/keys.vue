@@ -5,7 +5,7 @@
 				<h2 class="text-lg font-semibold text-foreground">{{ store.getTranslation('developer.keys.title') }}</h2>
 				<p class="text-sm text-muted-foreground">{{ store.getTranslation('developer.keys.description') }}</p>
 			</div>
-			<ShadButton size="sm" :disabled="!developer.teams.length" @click="createOpen = true">
+			<ShadButton size="sm" :disabled="!developer.teams.length" @click="dialogs.createOpen = true">
 				<Plus class="h-4 w-4" />
 				{{ store.getTranslation('developer.keys.create') }}
 			</ShadButton>
@@ -36,7 +36,7 @@
 			<p class="max-w-sm text-sm text-muted-foreground">
 				{{ store.getTranslation(developer.teams.length ? 'developer.keys.empty' : 'developer.create.no_teams') }}
 			</p>
-			<ShadButton v-if="developer.teams.length" class="mt-2" @click="createOpen = true">{{ store.getTranslation('developer.keys.create') }}</ShadButton>
+			<ShadButton v-if="developer.teams.length" class="mt-2" @click="dialogs.createOpen = true">{{ store.getTranslation('developer.keys.create') }}</ShadButton>
 		</div>
 
 		<ul v-else class="space-y-3">
@@ -45,6 +45,8 @@
 				:key="apiKey.id"
 				:api-key="apiKey"
 				:test-id="`key-${apiKey.name}`"
+				:dialogs="dialogs"
+				editable
 			>
 				<template #meta>
 					{{ developer.teamById(apiKey.team_id)?.name ?? store.getTranslation('developer.keys.unknown_team') }}
@@ -80,18 +82,6 @@
 					<ShadButton variant="outline" size="sm" @click="renameTarget = apiKey; renameValue = apiKey.name">
 						<Pencil class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.rename') }}
 					</ShadButton>
-					<ShadButton variant="outline" size="sm" @click="limitsTarget = apiKey">
-						<Gauge class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.limits') }}
-					</ShadButton>
-					<ShadButton variant="outline" size="sm" @click="budgetTarget = apiKey">
-						<Wallet class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.budget') }}
-					</ShadButton>
-					<ShadButton v-if="!apiKey.admin_disabled" variant="outline" size="sm" @click="rotateTarget = apiKey">
-						<RefreshCw class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.rotate') }}
-					</ShadButton>
-					<ShadButton variant="outline" size="sm" class="text-destructive hover:text-destructive" @click="revokeTarget = apiKey">
-						<Ban class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.revoke') }}
-					</ShadButton>
 				</template>
 			</DeveloperKeyCard>
 		</ul>
@@ -121,7 +111,7 @@
 <script setup lang="ts">
 definePageMeta({titleKey: 'developer.nav.keys', titleFallback: 'API Keys'});
 
-import {AlertTriangle, Ban, FlaskConical, Gauge, KeyRound, Pencil, Plus, RefreshCw, Wallet} from 'lucide-vue-next';
+import {AlertTriangle, FlaskConical, KeyRound, Pencil, Plus} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 import {useBudgetStore} from '@/stores/budgetStore';
 import {useDeveloperStore} from '@/stores/developerStore';
@@ -133,8 +123,7 @@ const developer = useDeveloperStore();
 const budgetStore = useBudgetStore();
 
 const budgetBlocked = computed(() => budgetStore.myStatus?.decision === 'block');
-const dialogs = useDeveloperKeyDialogs();
-const {createOpen, rotateTarget, limitsTarget, budgetTarget, revokeTarget} = dialogs;
+const dialogs = reactive(useDeveloperKeyDialogs());
 const renameTarget = ref<DeveloperKey | null>(null);
 const renameValue = ref('');
 

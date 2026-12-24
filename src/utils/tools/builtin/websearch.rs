@@ -141,7 +141,7 @@ impl WebsearchExecutor {
 		Ok(Self { client })
 	}
 
-	async fn post_json<Req, Res>(&self, url: &str, bearer_key: Option<&str>, error_label: &str, body: &Req) -> Result<Res, ToolError>
+	pub(crate) async fn post_json<Req, Res>(&self, url: &str, bearer_key: Option<&str>, error_label: &str, body: &Req) -> Result<Res, ToolError>
 	where
 		Req: Serialize + Sync,
 		Res: for<'de> Deserialize<'de>,
@@ -168,7 +168,7 @@ impl WebsearchExecutor {
 			.map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse {error_label} response: {e}")))
 	}
 
-	fn format_results(results: &[WebsearchResult], provider: &str, crawl: bool) -> Value {
+	pub(crate) fn format_results(results: &[WebsearchResult], provider: &str, crawl: bool) -> Value {
 		if crawl {
 			json!({
 				"results": results,
@@ -300,91 +300,5 @@ impl ToolExecutor for WebsearchExecutor {
 				}
 			}
 		}
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-	use axum::{Router, http::HeaderMap, routing::post};
-	use tokio::net::TcpListener;
-
-	#[test]
-	fn format_results_omits_mode_for_search_and_includes_it_for_crawl() {
-		let items = vec![WebsearchResult {
-			title: Some("Example".to_string()),
-			url: "https://example.com".to_string(),
-			description: Some("Snippet".to_string()),
-		}];
-		let search = WebsearchExecutor::format_results(&items, "exa", false);
-		assert_eq!(search["count"], 1);
-		assert_eq!(search["provider"], "exa");
-		assert!(search.get("mode").is_none());
-
-		let crawl = WebsearchExecutor::format_results(&items, "tavily", true);
-		assert_eq!(crawl["count"], 1);
-		assert_eq!(crawl["provider"], "tavily");
-		assert_eq!(crawl["mode"], "crawl");
-	}
-
-	#[tokio::test]
-	async fn post_json_preserves_headers_and_error_prefixes() {
-		let app = Router::new()
-			.route(
-				"/ok",
-				post(|headers: HeaderMap| async move {
-					let auth = headers.get("authorization").and_then(|v| v.to_str().ok()).map(str::to_owned);
-					axum::Json(json!({"auth": auth}))
-				}),
-			)
-			.route("/err", post(|| async { (axum::http::StatusCode::BAD_GATEWAY, "upstream down") }))
-			.route("/bad-json", post(|| async { "not-json" }));
-
-		let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind test server");
-		let addr = listener.local_addr().expect("local addr");
-		let server = tokio::spawn(async move {
-			let _ = axum::serve(listener, app).await;
-		});
-
-		let executor = WebsearchExecutor::new().expect("executor");
-		let base = format!("http://{addr}");
-
-		let with_auth: Value = executor.post_json(&format!("{base}/ok"), Some("secret"), "Exa", &json!({})).await.expect("exa ok");
-		assert_eq!(with_auth["auth"], "Bearer secret");
-
-		let without_auth: Value = executor.post_json(&format!("{base}/ok"), None, "Tavily", &json!({})).await.expect("tavily ok");
-		assert!(without_auth["auth"].is_null());
-
-		let status_err = executor.post_json::<Value, Value>(&format!("{base}/err"), None, "Tavily Extract", &json!({})).await.unwrap_err();
-		assert!(matches!(status_err, ToolError::HttpError(ref msg) if msg.starts_with("Tavily Extract API error 502")));
-
-		let parse_err = executor.post_json::<Value, Value>(&format!("{base}/bad-json"), Some("k"), "Exa", &json!({})).await.unwrap_err();
-		assert!(matches!(parse_err, ToolError::ExecutionFailed(ref msg) if msg.starts_with("Failed to parse Exa response:")));
-
-		server.abort();
-	}
-
-	#[tokio::test]
-	async fn execute_rejects_invalid_inputs_for_search_and_crawl() {
-		let executor = WebsearchExecutor::new().expect("executor");
-		let search_ctx = ToolContext {
-			user_id: None,
-			settings: json!({"api_key": "k", "provider": "exa"}),
-			timeout_ms: None,
-			function_name: Some("search".to_string()),
-			db: None,
-			budget_ledger: None,
-			chat_id: None,
-		};
-		let err = executor.execute(json!({"wrong": 1}), &search_ctx).await.unwrap_err();
-		assert!(matches!(err, ToolError::InvalidInput(ref msg) if msg.starts_with("Invalid input:")));
-
-		let crawl_ctx = ToolContext {
-			function_name: Some("crawl".to_string()),
-			settings: json!({"api_key": "k", "provider": "tavily"}),
-			..search_ctx
-		};
-		let err = executor.execute(json!({"wrong": 1}), &crawl_ctx).await.unwrap_err();
-		assert!(matches!(err, ToolError::InvalidInput(ref msg) if msg.starts_with("Invalid input:")));
 	}
 }

@@ -1,28 +1,28 @@
 <template>
-	<DeveloperCreateKeyDialog v-model:open="dialogs.createOpen.value" :service-account="serviceAccount" @created="dialogs.onCreated" />
+	<DeveloperCreateKeyDialog v-model:open="dialogs.createOpen" :service-account="serviceAccount" @created="dialogs.onCreated" />
 	<DeveloperRotateKeyDialog
-		:open="!!dialogs.rotateTarget.value"
-		:api-key="dialogs.rotateTarget.value"
-		@update:open="dialogs.rotateTarget.value = null"
+		:open="!!dialogs.rotateTarget"
+		:api-key="dialogs.rotateTarget"
+		@update:open="dialogs.rotateTarget = null"
 		@rotated="dialogs.onRotated"
 	/>
-	<DeveloperKeyLimitsDialog :open="!!dialogs.limitsTarget.value" :api-key="dialogs.limitsTarget.value" @update:open="dialogs.limitsTarget.value = null" />
-	<DeveloperKeyBudgetDialog :open="!!dialogs.budgetTarget.value" :api-key="dialogs.budgetTarget.value" @update:open="dialogs.budgetTarget.value = null" />
+	<DeveloperKeyLimitsDialog :open="!!dialogs.limitsTarget" :api-key="dialogs.limitsTarget" @update:open="dialogs.limitsTarget = null" />
+	<DeveloperKeyBudgetDialog :open="!!dialogs.budgetTarget" :api-key="dialogs.budgetTarget" @update:open="dialogs.budgetTarget = null" />
 	<DeveloperKeyRevealDialog
-		v-model:open="dialogs.revealOpen.value"
-		:token="dialogs.revealToken.value"
-		:title="dialogs.revealTitle.value"
-		:previous-expires-at="dialogs.revealPreviousExpiry.value"
+		v-model:open="dialogs.revealOpen"
+		:token="dialogs.revealToken"
+		:title="dialogs.revealTitle"
+		:previous-expires-at="dialogs.revealPreviousExpiry"
 	/>
 
-	<ShadDialog :open="!!dialogs.revokeTarget.value" @update:open="dialogs.revokeTarget.value = null">
+	<ShadDialog :open="!!dialogs.revokeTarget" @update:open="dialogs.revokeTarget = null">
 		<ShadDialogContent class="sm:max-w-[440px]">
 			<ShadDialogHeader>
 				<ShadDialogTitle>{{ store.getTranslation('developer.revoke.title') }}</ShadDialogTitle>
-				<ShadDialogDescription>{{ store.getTranslation('developer.revoke.description', {name: dialogs.revokeTarget.value?.name ?? ''}) }}</ShadDialogDescription>
+				<ShadDialogDescription>{{ store.getTranslation('developer.revoke.description', {name: dialogs.revokeTarget?.name ?? ''}) }}</ShadDialogDescription>
 			</ShadDialogHeader>
 			<ShadDialogFooter>
-				<ShadButton variant="outline" @click="dialogs.revokeTarget.value = null">{{ store.getTranslation('common.cancel') }}</ShadButton>
+				<ShadButton variant="outline" @click="dialogs.revokeTarget = null">{{ store.getTranslation('common.cancel') }}</ShadButton>
 				<ShadButton variant="destructive" @click="dialogs.revoke">{{ store.getTranslation('developer.keys.revoke') }}</ShadButton>
 			</ShadDialogFooter>
 		</ShadDialogContent>

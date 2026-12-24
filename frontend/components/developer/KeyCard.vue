@@ -26,18 +26,37 @@
 
 			<div v-if="!apiKey.revoked_at" class="flex flex-wrap items-center gap-2">
 				<slot name="actions" />
+				<template v-if="editable">
+					<ShadButton variant="outline" size="sm" @click="dialogs.limitsTarget = apiKey">
+						<Gauge class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.limits') }}
+					</ShadButton>
+					<ShadButton variant="outline" size="sm" @click="dialogs.budgetTarget = apiKey">
+						<Wallet class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.budget') }}
+					</ShadButton>
+					<ShadButton v-if="!apiKey.admin_disabled" variant="outline" size="sm" @click="dialogs.rotateTarget = apiKey">
+						<RefreshCw class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.rotate') }}
+					</ShadButton>
+				</template>
+				<ShadButton variant="outline" size="sm" class="text-destructive hover:text-destructive" @click="dialogs.revokeTarget = apiKey">
+					<Ban class="h-3.5 w-3.5" />{{ store.getTranslation('developer.keys.revoke') }}
+				</ShadButton>
 			</div>
 		</div>
 	</li>
 </template>
 
 <script setup lang="ts">
+import {Ban, Gauge, RefreshCw, Wallet} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
+import type {DeveloperKeyDialogsState} from '~/composables/useDeveloperKeyDialogs';
 import type {DeveloperKey} from '~/types/developer';
 
 defineProps<{
 	apiKey: DeveloperKey;
 	testId: string;
+	dialogs: DeveloperKeyDialogsState;
+	/** Whether the limits, budget and rotate actions are offered. */
+	editable?: boolean;
 }>();
 
 const store = useMainStore();
