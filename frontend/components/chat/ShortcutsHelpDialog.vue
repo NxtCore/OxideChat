@@ -32,16 +32,12 @@ import {useMainStore} from '~/stores';
 const open = defineModel<boolean>('open', {default: false});
 const store = useMainStore();
 
-const isMac = ref(false);
-onMounted(() => {
-	isMac.value = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-});
-
 const keyName = (key: string) => store.getTranslation(`chat.shortcuts.key_${key}`);
-const modKey = computed(() => keyName(isMac.value ? 'cmd' : 'ctrl'));
+const modKey = useModKey();
 
 const shortcuts = computed(() => [
 	{labelKey: 'chat.shortcuts.new_chat', combos: [[modKey.value, keyName('shift'), 'O']]},
+	{labelKey: 'chat.list.search_chats', combos: [[modKey.value, 'K']]},
 	{labelKey: 'chat.shortcuts.stop_stream', combos: [[keyName('esc')]]},
 	{labelKey: 'chat.shortcuts.focus_composer', combos: [['/']]},
 	{labelKey: 'chat.shortcuts.toggle_help', combos: [['?'], [modKey.value, '/']]},

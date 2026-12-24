@@ -94,7 +94,7 @@ export function levelToRequest(level: PresetLevelResponse): PresetLevel {
 	return {key: level.key, label: level.label, hint: level.hint, model_id: level.model_id, reasoning: {...level.reasoning}};
 }
 
-function slugifyPart(part: string): string {
+export function slugifyPart(part: string): string {
 	return part
 		.normalize('NFKD')
 		.replace(/\p{M}/gu, '')

@@ -1,5 +1,6 @@
 //! Handler error type shared by all routes.
 
+use crate::types::chat::ChatImportError;
 use crate::types::files::FileError;
 use crate::types::gateway_models::GatewayModelError;
 use crate::types::guard::GuardError;
@@ -65,6 +66,9 @@ pub enum AppError {
 	/// A chat share could not be created, updated, revoked, or viewed.
 	#[error(transparent)]
 	ChatShare(#[from] ChatShareError),
+	/// A chat import payload was invalid or could not be persisted.
+	#[error(transparent)]
+	ChatImport(#[from] ChatImportError),
 }
 
 /// Returns true when the database rejected a statement because of a unique constraint.
@@ -146,6 +150,9 @@ impl AppError {
 			Self::ChatShare(ChatShareError::NotAuthenticated) => ErrorCode::NotAuthenticated,
 			Self::ChatShare(ChatShareError::Database(_)) => ErrorCode::InternalError,
 			Self::ChatShare(_) => ErrorCode::ValidationFailed,
+			Self::ChatImport(ChatImportError::WorkspaceNotFound) => ErrorCode::NotFound,
+			Self::ChatImport(ChatImportError::Database(_)) => ErrorCode::InternalError,
+			Self::ChatImport(_) => ErrorCode::ValidationFailed,
 		}
 	}
 }
@@ -195,6 +202,7 @@ impl AppError {
 			Self::File(error) if code != ErrorCode::InternalError => Some(error.reason()),
 			Self::McpAuth(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			Self::ChatShare(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
+			Self::ChatImport(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			_ => None,
 		}
 	}

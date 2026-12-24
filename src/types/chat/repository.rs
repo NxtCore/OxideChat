@@ -6,13 +6,14 @@ use chrono::{DateTime, Duration, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::rows::{SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
+use super::rows::{ChatSearchRow, SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
 use crate::types::rag::KnowledgeBase;
 use crate::types::route_pins::RoutePin;
-use crate::types::{ArenaRound, RunningTurns};
+use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, Pagination, RunningTurns};
+use crate::utils::response::ErrorCode;
 use super::{
-	Chat, ChatMessageResponse, ChatResponse, ChatWithMessagesResponse, CreateChatRequest, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatListParams, ChatMessageResponse, ChatResponse, ChatSampling, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, CreateChatRequest, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -20,6 +21,18 @@ use super::{
 pub const DEFAULT_TEMPORARY_CHAT_TTL_HOURS: i64 = 24;
 /// Maximum allowed lifetime in days for a temporary chat.
 const MAX_TEMPORARY_CHAT_TTL_DAYS: i64 = 30;
+
+/// `SELECT` of the columns `Message` reads. `SELECT *` would also send the `search` vector, which is about as large as
+/// the text itself.
+macro_rules! select_messages {
+	($rest:literal) => {
+		concat!(
+			"SELECT id, role, content, content_parts, reasoning_content, model_id, cost_details, usage_details, reasoning_details, ",
+			"request_settings, created_at, parent_id, fork_index, arena_round_id, guard_blocked, ui_state FROM messages ",
+			$rest
+		)
+	};
+}
 
 impl Workspace {
 	pub async fn list_with_counts(pool: &PgPool, user_id: &Uuid) -> Result<Vec<WorkspaceResponse>, sqlx::Error> {
@@ -98,76 +111,76 @@ impl Workspace {
 }
 
 impl Chat {
-	#[allow(clippy::too_many_arguments)]
+	/// Lists a user's main chats, pinned and recently updated first; a cursor in `params` replaces `offset`.
+	///
+	/// # Errors
+	///
+	/// Returns `ErrorCode::ValidationFailed` for an incomplete cursor, or a database error when the query fails.
 	pub async fn list_by_user(
 		pool: &PgPool,
 		user_id: &Uuid,
-		workspace_id: Option<&Uuid>,
-		include_archived: bool,
+		params: &ChatListParams,
 		limit: i64,
 		offset: i64,
-	) -> Result<Vec<Self>, sqlx::Error> {
-		if include_archived {
-			if let Some(ws_id) = workspace_id {
-				sqlx::query_as::<_, Chat>(
-					r#"
-					SELECT * FROM chats
-					WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND parent_chat_id IS NULL AND is_temporary = false
-					ORDER BY is_pinned DESC, updated_at DESC
-					LIMIT $3 OFFSET $4
-					"#,
-				)
-				.bind(user_id)
-				.bind(ws_id)
-				.bind(limit)
-				.bind(offset)
-				.fetch_all(pool)
-				.await
-			} else {
-				sqlx::query_as::<_, Chat>(
-					r#"
-					SELECT * FROM chats
-					WHERE user_id = $1 AND parent_chat_id IS NULL AND is_temporary = false
-					ORDER BY is_pinned DESC, updated_at DESC
-					LIMIT $2 OFFSET $3
-					"#,
-				)
-				.bind(user_id)
-				.bind(limit)
-				.bind(offset)
-				.fetch_all(pool)
-				.await
-			}
-		} else if let Some(ws_id) = workspace_id {
-			sqlx::query_as::<_, Chat>(
-				r#"
-				SELECT * FROM chats
-				WHERE user_id = $1 AND (workspace_id = $2 OR (workspace_id IS NULL AND EXISTS(SELECT 1 FROM workspaces WHERE id = $2 AND is_default))) AND is_archived = false AND parent_chat_id IS NULL AND is_temporary = false
-				ORDER BY is_pinned DESC, updated_at DESC
-				LIMIT $3 OFFSET $4
-				"#,
-			)
-			.bind(user_id)
-			.bind(ws_id)
-			.bind(limit)
-			.bind(offset)
-			.fetch_all(pool)
-			.await
-		} else {
-			sqlx::query_as::<_, Chat>(
-				r#"
-				SELECT * FROM chats
-				WHERE user_id = $1 AND is_archived = false AND parent_chat_id IS NULL AND is_temporary = false
-				ORDER BY is_pinned DESC, updated_at DESC
-				LIMIT $2 OFFSET $3
-				"#,
-			)
-			.bind(user_id)
-			.bind(limit)
-			.bind(offset)
-			.fetch_all(pool)
-			.await
-		}
+	) -> Result<Vec<Self>, AppError> {
+		let cursor = params.cursor()?;
+		let chats = sqlx::query_as!(
+			Chat,
+			r#"
+			SELECT
+				id,
+				workspace_id,
+				title,
+				is_pinned AS "is_pinned!",
+				is_archived AS "is_archived!",
+				is_temporary,
+				expires_at,
+				branched_from_chat_id,
+				branched_from_message_id,
+				sampling AS "sampling: sqlx::types::Json<ChatSampling>",
+				parent_chat_id,
+				subagent_status,
+				subagent_agent,
+				subagent_model_id,
+				excluded_mcp_connections,
+				created_at AS "created_at!",
+				updated_at AS "updated_at!"
+			FROM chats
+			WHERE user_id = $1
+			  AND parent_chat_id IS NULL
+			  AND is_temporary = false
+			  AND (
+			      ($2 AND is_archived)
+			      OR (NOT $2 AND ($3 OR is_archived = false))
+			  )
+			  AND (
+			      $4::uuid IS NULL
+			      OR workspace_id = $4
+			      OR (workspace_id IS NULL AND EXISTS (
+			          SELECT 1 FROM workspaces w WHERE w.id = $4 AND w.user_id = $1 AND w.is_default
+			      ))
+			  )
+			  AND (
+			      $5::bool IS NULL
+			      OR (is_pinned, updated_at, id) < ($5, $6::timestamptz, $7::uuid)
+			  )
+			ORDER BY is_pinned DESC, updated_at DESC, id DESC
+			LIMIT $8
+			OFFSET CASE WHEN $5::bool IS NULL THEN $9 ELSE 0::bigint END
+			"#,
+			user_id,
+			params.archived_only,
+			params.include_archived,
+			params.workspace_id,
+			cursor.map(|c| c.pinned),
+			cursor.map(|c| c.updated_at),
+			cursor.map(|c| c.id),
+			limit,
+			offset,
+		)
+		.fetch_all(pool)
+		.await?;
+		Ok(chats)
 	}
 
 	pub async fn find_by_id_and_user(pool: &PgPool, id: &Uuid, user_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
@@ -334,6 +347,128 @@ impl Chat {
 			.await?;
 		Ok(exists.0)
 	}
+
+	/// Full-text searches a user's chats across `chats.title` and active-fork `messages.content`.
+	///
+	/// Excludes subagent chats (`parent_chat_id IS NULL`), respects `workspace_id` and `include_archived`,
+	/// and returns paginated results with matched text snippets. The last word matches as a prefix, so results
+	/// appear while the user types, unless it is quoted or excluded.
+	///
+	/// # Errors
+	///
+	/// Returns `ErrorCode::ValidationFailed` if the search query is empty or exceeds `MAX_SEARCH_QUERY_LEN`,
+	/// or a database error if the query fails.
+	pub async fn search_for_user(
+		pool: &PgPool,
+		user_id: &Uuid,
+		params: &ChatSearchParams,
+		page: &PageQuery,
+	) -> Result<Page<ChatSearchResultResponse>, AppError> {
+		let query = params.validated_query().ok_or(ErrorCode::ValidationFailed)?;
+		let pagination = Self::pagination(page);
+		let mut rows = Self::search_rows(pool, user_id, query, params, &pagination).await?;
+		let has_more = rows.len() > pagination.page_size;
+		rows.truncate(pagination.page_size);
+		let chat_ids: Vec<Uuid> = rows.iter().map(|r| r.id).collect();
+		let stats = Self::message_stats_batch(pool, &chat_ids).await?;
+		let items = rows
+			.into_iter()
+			.map(|row| {
+				let (chat, highlights) = row.into_parts();
+				let (count, last) = stats.get(&chat.id).copied().unwrap_or((0, None));
+				ChatSearchResultResponse { chat: chat.to_response(count, last), highlights }
+			})
+			.collect();
+		Ok(Page { has_more, items })
+	}
+
+	/// Forces a plan per query: a cached generic plan ignores how common the searched words are and scans every
+	/// message of the user.
+	async fn search_rows(
+		pool: &PgPool,
+		user_id: &Uuid,
+		query: &str,
+		params: &ChatSearchParams,
+		pagination: &Pagination,
+	) -> Result<Vec<ChatSearchRow>, sqlx::Error> {
+		let mut tx = pool.begin().await?;
+		sqlx::query("SET LOCAL plan_cache_mode = force_custom_plan").execute(&mut *tx).await?;
+		let rows = sqlx::query_as!(
+			ChatSearchRow,
+			r#"
+			WITH q AS NOT MATERIALIZED (
+				SELECT CASE WHEN typed::text ~ '(^|[ (])''[^'' ]+''$' AND $2 NOT LIKE '%"' THEN (typed::text || ':*')::tsquery ELSE typed END AS tsq
+				FROM (SELECT websearch_to_tsquery('simple', $2) AS typed) AS input
+			),
+			scope AS NOT MATERIALIZED (
+				SELECT c.id, c.search, c.updated_at
+				FROM chats c
+				WHERE c.user_id = $1
+				  AND c.parent_chat_id IS NULL
+				  AND c.is_temporary = false
+				  AND ($4::bool OR c.is_archived = false)
+				  AND ($3::uuid IS NULL OR c.workspace_id = $3 OR (c.workspace_id IS NULL AND EXISTS (
+				      SELECT 1 FROM workspaces w WHERE w.id = $3 AND w.user_id = $1 AND w.is_default
+				  )))
+			),
+			hits AS (
+				SELECT s.id AS chat_id, s.updated_at, NULL::uuid AS message_id, ts_rank_cd(s.search, q.tsq) * 2 AS rank
+				FROM scope s
+				CROSS JOIN q
+				WHERE s.search @@ q.tsq
+				UNION ALL
+				SELECT s.id, s.updated_at, m.id, ts_rank_cd(m.search, q.tsq)
+				FROM messages m
+				JOIN scope s ON s.id = m.chat_id
+				CROSS JOIN q
+				WHERE m.search @@ q.tsq AND m.is_active_fork
+			),
+			page AS (
+				SELECT chat_id, updated_at, MAX(rank) AS rank, BOOL_OR(message_id IS NULL) AS title_matched,
+					(ARRAY_AGG(message_id ORDER BY rank DESC, message_id) FILTER (WHERE message_id IS NOT NULL))[1] AS message_id
+				FROM hits
+				GROUP BY chat_id, updated_at
+				ORDER BY rank DESC, updated_at DESC, chat_id DESC
+				LIMIT $5 OFFSET $6
+			)
+			SELECT
+				c.id AS "id!",
+				c.workspace_id,
+				c.title,
+				c.is_pinned AS "is_pinned!",
+				c.is_archived AS "is_archived!",
+				c.is_temporary AS "is_temporary!",
+				c.expires_at,
+				c.branched_from_chat_id,
+				c.branched_from_message_id,
+				c.sampling AS "sampling!: sqlx::types::Json<ChatSampling>",
+				c.parent_chat_id,
+				c.subagent_status,
+				c.subagent_agent,
+				c.subagent_model_id,
+				c.excluded_mcp_connections AS "excluded_mcp_connections!",
+				c.created_at AS "created_at!",
+				c.updated_at AS "updated_at!",
+				CASE WHEN p.title_matched THEN ts_headline('simple', c.title, q.tsq, 'HighlightAll=true, StartSel=' || chr(2) || ', StopSel=' || chr(3)) END AS title_headline,
+				ts_headline('simple', m.content, q.tsq, 'MaxWords=24, MinWords=8, MaxFragments=1, FragmentDelimiter=" ... ", StartSel=' || chr(2) || ', StopSel=' || chr(3)) AS snippet
+			FROM page p
+			JOIN chats c ON c.id = p.chat_id
+			LEFT JOIN messages m ON m.id = p.message_id
+			CROSS JOIN q
+			ORDER BY p.rank DESC, p.updated_at DESC, c.id DESC
+			"#,
+			user_id,
+			query,
+			params.workspace_id,
+			params.include_archived,
+			pagination.limit,
+			pagination.offset,
+		)
+		.fetch_all(&mut *tx)
+		.await?;
+		tx.commit().await?;
+		Ok(rows)
+	}
 }
 
 impl Message {
@@ -384,7 +519,7 @@ impl Message {
 	}
 
 	pub async fn list_active_by_chat(pool: &PgPool, chat_id: &Uuid) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = true ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = true ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.fetch_all(pool)
 			.await
@@ -392,39 +527,27 @@ impl Message {
 
 	pub async fn list_by_chat(pool: &PgPool, chat_id: &Uuid, before: Option<&Uuid>, after: Option<&Uuid>) -> Result<Vec<Self>, sqlx::Error> {
 		if let Some(before_id) = before {
-			return sqlx::query_as::<_, Message>(
-				r#"
-				SELECT * FROM messages
-				WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < (SELECT created_at FROM messages WHERE id = $2)
-				ORDER BY created_at DESC
-				"#,
-			)
-			.bind(chat_id)
-			.bind(before_id)
-			.fetch_all(pool)
-			.await;
+			return sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < (SELECT created_at FROM messages WHERE id = $2) ORDER BY created_at DESC"))
+				.bind(chat_id)
+				.bind(before_id)
+				.fetch_all(pool)
+				.await;
 		}
 		if let Some(after_id) = after {
-			return sqlx::query_as::<_, Message>(
-				r#"
-				SELECT * FROM messages
-				WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at > (SELECT created_at FROM messages WHERE id = $2)
-				ORDER BY created_at ASC
-				"#,
-			)
-			.bind(chat_id)
-			.bind(after_id)
-			.fetch_all(pool)
-			.await;
+			return sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at > (SELECT created_at FROM messages WHERE id = $2) ORDER BY created_at ASC"))
+				.bind(chat_id)
+				.bind(after_id)
+				.fetch_all(pool)
+				.await;
 		}
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = TRUE ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.fetch_all(pool)
 			.await
 	}
 
 	pub async fn list_active_before(pool: &PgPool, chat_id: &Uuid, before_at: DateTime<Utc>) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < $2 ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at < $2 ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.bind(before_at)
 			.fetch_all(pool)
@@ -432,7 +555,7 @@ impl Message {
 	}
 
 	pub async fn list_active_up_to(pool: &PgPool, chat_id: &Uuid, up_to_at: DateTime<Utc>) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at <= $2 ORDER BY created_at ASC")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND is_active_fork = TRUE AND created_at <= $2 ORDER BY created_at ASC"))
 			.bind(chat_id)
 			.bind(up_to_at)
 			.fetch_all(pool)
@@ -440,7 +563,7 @@ impl Message {
 	}
 
 	pub async fn find_by_id_and_chat(pool: &PgPool, id: &Uuid, chat_id: &Uuid) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE id = $1 AND chat_id = $2")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE id = $1 AND chat_id = $2"))
 			.bind(id)
 			.bind(chat_id)
 			.fetch_optional(pool)
@@ -552,7 +675,7 @@ impl Message {
 	}
 
 	pub async fn siblings(pool: &PgPool, chat_id: &Uuid, parent_id: Option<&Uuid>) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as::<_, Message>("SELECT * FROM messages WHERE chat_id = $1 AND parent_id IS NOT DISTINCT FROM $2 ORDER BY fork_index")
+		sqlx::query_as::<_, Message>(select_messages!("WHERE chat_id = $1 AND parent_id IS NOT DISTINCT FROM $2 ORDER BY fork_index"))
 			.bind(chat_id)
 			.bind(parent_id)
 			.fetch_all(pool)

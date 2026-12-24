@@ -39,23 +39,12 @@ fn playground_router() -> Router<Arc<JobState>> {
 		.layer(from_fn(crate::routes::gateway::add_request_id))
 }
 
-pub fn router() -> Router<Arc<JobState>> {
+fn chat_router() -> Router<Arc<JobState>> {
 	Router::new()
-		.route("/api/v1/assignments/options", get(assignments::options))
-		.route("/api/v1/health", get(base::health))
-		.route("/api/v1/base", get(base::get_base))
-		.route("/api/v1/i18n/{locale}", get(base::get_i18n_locale))
-		.route("/api/v1/users/@me", get(users::get_me))
-		.route("/api/v1/users/@me/sessions", get(users::list_my_sessions))
-		.route("/api/v1/users/@me/sessions/{id}", delete(users::revoke_my_session))
-		.route("/api/v1/me/budget", get(users::get_my_budget))
-		.route("/api/v1/me/analytics", get(users::get_my_analytics))
-		.route("/api/v1/users/@me/preferences", get(preferences::get_preferences).patch(preferences::update_preferences))
-		// Workspaces
-		.route("/api/v1/workspaces", get(workspaces::list_workspaces).post(workspaces::create_workspace))
-		.route("/api/v1/workspaces/{id}", get(workspaces::get_workspace).patch(workspaces::update_workspace).delete(workspaces::delete_workspace))
 		// Chats
 		.route("/api/v1/chats", get(chats::list_chats).post(chats::create_chat))
+		.route("/api/v1/chats/search", get(chats::search_chats))
+		.route("/api/v1/chats/import", post(chats::import_chats).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)))
 		.route("/api/v1/chats/{id}", get(chats::get_chat).patch(chats::update_chat).delete(chats::delete_chat))
 		.route("/api/v1/chats/{id}/sampling", put(chats::update_chat_sampling))
 		.route("/api/v1/chats/{id}/subagent-model", put(chats::update_subagent_model))
@@ -76,6 +65,24 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/chats/{chat_id}/messages/{message_id}/fork", delete(messages::delete_fork))
 		.route("/api/v1/chats/{chat_id}/messages/{message_id}/branch", post(messages::branch_from_message))
 		.route("/api/v1/chats/{chat_id}/messages/{message_id}/ui-state", put(messages::update_message_ui_state))
+}
+
+pub fn router() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/api/v1/assignments/options", get(assignments::options))
+		.route("/api/v1/health", get(base::health))
+		.route("/api/v1/base", get(base::get_base))
+		.route("/api/v1/i18n/{locale}", get(base::get_i18n_locale))
+		.route("/api/v1/users/@me", get(users::get_me))
+		.route("/api/v1/users/@me/sessions", get(users::list_my_sessions))
+		.route("/api/v1/users/@me/sessions/{id}", delete(users::revoke_my_session))
+		.route("/api/v1/me/budget", get(users::get_my_budget))
+		.route("/api/v1/me/analytics", get(users::get_my_analytics))
+		.route("/api/v1/users/@me/preferences", get(preferences::get_preferences).patch(preferences::update_preferences))
+		// Workspaces
+		.route("/api/v1/workspaces", get(workspaces::list_workspaces).post(workspaces::create_workspace))
+		.route("/api/v1/workspaces/{id}", get(workspaces::get_workspace).patch(workspaces::update_workspace).delete(workspaces::delete_workspace))
+		.merge(chat_router())
 		// Models
 		.route("/api/v1/models", get(models::list_models))
 		.route("/api/v1/models/{id}/favorite", post(models::set_model_favorite))

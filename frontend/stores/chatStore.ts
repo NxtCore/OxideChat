@@ -11,6 +11,7 @@ import type {ArenaRoundResponse} from '~/types/presets';
 import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
 import type {ActiveChatStream, ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
 import {mergeActiveStreamMessages} from '~/utils/chatStream';
+import {appendUnique, chatBelongsToShownList, cursorFromPage, cursorQuery, insertChatSorted, type ChatListCursor} from '~/utils/chatList';
 
 const inflightChatFetches = new Map<string, Promise<ChatWithMessages | null>>();
 
@@ -18,6 +19,18 @@ interface ChatState {
 	chats: Chat[];
 	activeChat: Chat | null;
 	chatsLoading: boolean;
+	chatCursor: ChatListCursor | null;
+	chatListSequence: number;
+	hasMoreChats: boolean;
+	chatsLoadingMore: boolean;
+
+	archivedChatItems: Chat[];
+	archivedChatsLoading: boolean;
+	archivedCursor: ChatListCursor | null;
+	archivedListSequence: number;
+	archivedHasMore: boolean;
+	archivedChatsLoadingMore: boolean;
+	archivedLoadFailed: boolean;
 
 	messages: ChatMessage[];
 	messagesLoading: boolean;
@@ -55,6 +68,19 @@ export const useChatStore = defineStore('chat', {
 		chats: [],
 		activeChat: null,
 		chatsLoading: false,
+		chatCursor: null,
+		chatListSequence: 0,
+		hasMoreChats: false,
+		chatsLoadingMore: false,
+
+		archivedChatItems: [],
+		archivedChatsLoading: false,
+		archivedCursor: null,
+		archivedListSequence: 0,
+		archivedHasMore: false,
+		archivedChatsLoadingMore: false,
+		archivedLoadFailed: false,
+
 		draftSampling: {},
 
 		messages: [],
@@ -134,10 +160,6 @@ export const useChatStore = defineStore('chat', {
 		recentChats(): Chat[] {
 			return this.chats.filter(c => !c.is_pinned && !c.is_archived).sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
 		},
-
-		archivedChats(): Chat[] {
-			return this.chats.filter(c => c.is_archived);
-		},
 	},
 
 	actions: {
@@ -170,23 +192,107 @@ export const useChatStore = defineStore('chat', {
 			delete this.completedUnreadChatIds[chatId];
 		},
 
-		async fetchChats(params?: ChatListParams) {
-			this.chatsLoading = true;
+		async fetchChats(params?: ChatListParams & {append?: boolean}) {
+			const append = Boolean(params?.append);
+			const sequence = ++this.chatListSequence;
+			if (append) {
+				this.chatsLoadingMore = true;
+			} else {
+				this.chatsLoading = true;
+				this.chatsLoadingMore = false;
+				this.chatCursor = null;
+				this.hasMoreChats = false;
+			}
 			try {
 				const {$customFetch} = useNuxtApp();
-				const query = new URLSearchParams();
-				if (params?.workspace_id) query.set('workspace_id', params.workspace_id);
-				if (params?.include_archived) query.set('include_archived', 'true');
-				if (params?.page) query.set('page', params.page.toString());
-				if (params?.size) query.set('size', params.size.toString());
-
-				const url = `/api/v1/chats${query.toString() ? '?' + query.toString() : ''}`;
-				const chats = await $customFetch<PaginatedResponse<Chat>>(url);
-				this.chats = chats.items;
+				const {append: _, ...filters} = params ?? {};
+				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {...filters, ...cursorQuery(this.chatCursor)}});
+				if (sequence !== this.chatListSequence) return;
+				if (append) {
+					appendUnique(this.chats, pageData.items, chat => chat.id);
+				} else {
+					this.chats = pageData.items;
+				}
+				this.chatCursor = cursorFromPage(pageData.items);
+				this.hasMoreChats = pageData.has_more;
 			} catch (e) {
+				if (sequence !== this.chatListSequence) return;
 				console.error('Failed to fetch chats:', e);
+				if (append) {
+					const store = useMainStore();
+					store.toast(store.getTranslation('chat.list.load_more_failed'), {type: 'error'});
+				}
 			} finally {
-				this.chatsLoading = false;
+				if (sequence === this.chatListSequence) {
+					if (append) {
+						this.chatsLoadingMore = false;
+					} else {
+						this.chatsLoading = false;
+					}
+				}
+			}
+		},
+
+		async loadMoreChats() {
+			if (!this.hasMoreChats || this.chatsLoadingMore || this.chatsLoading) return;
+			await this.fetchChats({
+				workspace_id: useWorkspaceStore().activeWorkspaceId || undefined,
+				append: true,
+			});
+		},
+
+		async fetchArchivedChats(params?: {append?: boolean}) {
+			const append = Boolean(params?.append);
+			const sequence = ++this.archivedListSequence;
+			this.archivedLoadFailed = false;
+			if (append) {
+				this.archivedChatsLoadingMore = true;
+			} else {
+				this.archivedChatsLoading = true;
+				this.archivedChatsLoadingMore = false;
+				this.archivedCursor = null;
+				this.archivedHasMore = false;
+			}
+			try {
+				const {$customFetch} = useNuxtApp();
+				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {archived_only: true, size: 20, ...cursorQuery(this.archivedCursor)}});
+				if (sequence !== this.archivedListSequence) return;
+				if (append) {
+					appendUnique(this.archivedChatItems, pageData.items, chat => chat.id);
+				} else {
+					this.archivedChatItems = pageData.items;
+				}
+				this.archivedCursor = cursorFromPage(pageData.items);
+				this.archivedHasMore = pageData.has_more;
+			} catch (e) {
+				if (sequence === this.archivedListSequence) {
+					console.error('Failed to fetch archived chats:', e);
+					this.archivedLoadFailed = true;
+				}
+			} finally {
+				if (sequence === this.archivedListSequence) {
+					if (append) {
+						this.archivedChatsLoadingMore = false;
+					} else {
+						this.archivedChatsLoading = false;
+					}
+				}
+			}
+		},
+
+		async loadMoreArchivedChats() {
+			if (!this.archivedHasMore || this.archivedChatsLoadingMore || this.archivedChatsLoading) return;
+			await this.fetchArchivedChats({append: true});
+		},
+
+		/** Fetches a chat and its active messages without mutating `activeChat`, `messages`, or `messagesLoading`. */
+		async fetchChatForExport(id: string): Promise<ChatWithMessages | null> {
+			try {
+				const {$customFetch} = useNuxtApp();
+				return await $customFetch<ChatWithMessages>(`/api/v1/chats/${id}`);
+			} catch (e) {
+				console.error('Failed to fetch chat for export:', e);
+				return null;
 			}
 		},
 
@@ -360,8 +466,16 @@ export const useChatStore = defineStore('chat', {
 				})) as Chat;
 				const index = this.chats.findIndex(c => c.id === id);
 				if (index !== -1) this.chats[index] = updated;
-				else if (!updated.is_temporary) this.chats.unshift(updated);
+				this.syncChatInList(updated);
 				if (this.activeChat?.id === id) this.activeChat = updated;
+
+				const archivedIdx = this.archivedChatItems.findIndex(c => c.id === id);
+				if (updated.is_archived) {
+					if (archivedIdx !== -1) this.archivedChatItems[archivedIdx] = updated;
+					else this.archivedChatItems.unshift(updated);
+				} else if (archivedIdx !== -1) {
+					this.archivedChatItems.splice(archivedIdx, 1);
+				}
 				return true;
 			} catch (e) {
 				console.error('Failed to update chat:', e);
@@ -378,6 +492,16 @@ export const useChatStore = defineStore('chat', {
 				useWorkspaceStore().fetchWorkspaces();
 			}
 			return ok;
+		},
+
+		syncChatInList(chat: Chat) {
+			const workspaceStore = useWorkspaceStore();
+			const index = this.chats.findIndex(c => c.id === chat.id);
+			if (chatBelongsToShownList(chat, workspaceStore.activeWorkspaceId, workspaceStore.defaultWorkspace?.id)) {
+				if (index === -1) insertChatSorted(this.chats, chat);
+			} else if (index !== -1) {
+				this.chats.splice(index, 1);
+			}
 		},
 
 		stageDraft(content: string, parts?: any[]) {
@@ -409,6 +533,7 @@ export const useChatStore = defineStore('chat', {
 				const deleted = await $customFetch<DeletedChatsResponse>(`/api/v1/chats/${id}`, {method: 'DELETE'});
 				for (const chatId of deleted.chat_ids) clearChatDraft(userId, chatId);
 				this.chats = this.chats.filter(c => c.id !== id);
+				this.archivedChatItems = this.archivedChatItems.filter(c => c.id !== id);
 				delete this.activeStreams[id];
 				delete this.failedStreams[id];
 				delete this.completedUnreadChatIds[id];
