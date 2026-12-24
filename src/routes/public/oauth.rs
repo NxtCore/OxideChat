@@ -62,10 +62,6 @@ fn read_state(cookies: &Cookies, params: &OAuthCallbackParams, slug: &str) -> Re
 	Ok(oauth_state)
 }
 
-fn error_redirect(code: &str) -> Response {
-	Redirect::temporary(&format!("/auth/error?code={code}")).into_response()
-}
-
 fn log_failure(state: &JobState, user: Option<&User>) {
 	AuditLog::log(&state.db, LogEvent::OAuthLoginFailed, user.map(|u| u.id), user.map(|_| EntityType::User), user.map(|u| u.id));
 }
@@ -93,7 +89,7 @@ pub async fn oauth_callback(
 
 	let Some(code) = params.code.as_deref().filter(|_| params.error.is_none()) else {
 		log_failure(&state, None);
-		return Ok(error_redirect("oauth_token_error"));
+		return Ok(Redirect::temporary(&oauth_state.error_page("oauth_token_error")).into_response());
 	};
 
 	let access_token = oauth::exchange_code(&provider, code, &oauth_state).await.map_err(|e| {
@@ -116,7 +112,7 @@ pub async fn oauth_callback(
 			})?;
 			if !created {
 				log_failure(&state, Some(&user));
-				return Ok(error_redirect("account_disabled"));
+				return Ok(Redirect::temporary(&oauth_state.error_page("account_disabled")).into_response());
 			}
 			log_success(&state, &user, kind);
 			Ok(Redirect::temporary(oauth_state.redirect.as_deref().unwrap_or("/")).into_response())
@@ -128,12 +124,13 @@ pub async fn oauth_callback(
 		}
 		Err(refused) => {
 			log_failure(&state, None);
-			Ok(error_redirect(match refused {
+			let code = match refused {
 				SignInError::EmailNotVerified => "oauth_email_not_verified",
 				SignInError::RegistrationClosed => "oauth_registration_closed",
 				SignInError::AccountDisabled => "account_disabled",
 				_ => "oauth_user_info_error",
-			}))
+			};
+			Ok(Redirect::temporary(&oauth_state.error_page(code)).into_response())
 		}
 	}
 }

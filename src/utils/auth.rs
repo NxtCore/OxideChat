@@ -2,7 +2,10 @@ use argon2::{
 	Algorithm, Argon2, Params, Version,
 	password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, Utc};
+use rand::Rng;
 use sha2::Digest;
 use sqlx::postgres::PgPool;
 use tower_cookies::{Cookie, Cookies, cookie::SameSite};
@@ -20,6 +23,20 @@ pub const MIN_USERNAME_LENGTH: usize = 3;
 const ARGON2_MEMORY_KIB: u32 = 65536;
 const ARGON2_ITERATIONS: u32 = 3;
 const ARGON2_PARALLELISM: u32 = 1;
+
+/// `BYTES` cryptographically random bytes as a URL-safe token.
+#[must_use]
+pub fn random_token<const BYTES: usize>() -> String {
+	let mut bytes = [0u8; BYTES];
+	rand::rng().fill_bytes(&mut bytes);
+	URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Whether a redirect to `path` stays on this installation.
+#[must_use]
+pub fn is_site_path(path: &str) -> bool {
+	path.starts_with('/') && !path.starts_with("//") && !path.contains('\\') && !path.chars().any(char::is_control)
+}
 
 /// Argon2id with explicitly pinned parameters.
 fn argon2() -> Argon2<'static> {

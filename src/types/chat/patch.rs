@@ -308,16 +308,25 @@ impl Chat {
 		Ok(())
 	}
 
-	/// Applies a shorter retention to the temporary chats that would outlive it; a longer one counts from their next message.
+	/// Applies a shorter retention to existing temporary chats, counted from their last message, also one in a subagent chat,
+	/// so chats idle for longer are due at once; a longer one counts from their next message.
 	///
 	/// # Errors
 	///
 	/// Returns a database error if the update fails.
 	pub async fn shorten_temporary<'e, E: sqlx::PgExecutor<'e>>(executor: E, temporary: TemporaryChatSettings) -> Result<(), sqlx::Error> {
-		sqlx::query("UPDATE chats SET expires_at = NOW() + INTERVAL '1 hour' * $1 WHERE is_temporary AND expires_at > NOW() + INTERVAL '1 hour' * $1")
-			.bind(f64::from(temporary.retention_hours))
-			.execute(executor)
-			.await?;
+		sqlx::query(
+			r#"
+			UPDATE chats c
+			SET expires_at = LEAST(c.expires_at, INTERVAL '1 hour' * $1 + COALESCE((
+				SELECT MAX(m.created_at) FROM messages m JOIN chats owner ON owner.id = m.chat_id WHERE owner.id = c.id OR owner.parent_chat_id = c.id
+			), c.created_at))
+			WHERE c.is_temporary
+			"#,
+		)
+		.bind(f64::from(temporary.retention_hours))
+		.execute(executor)
+		.await?;
 		Ok(())
 	}
 
@@ -528,7 +537,7 @@ impl Message {
 	}
 
 	/// Copies `messages` into `new_chat_id` in one statement, remapping their parent links onto the new IDs and keeping
-	/// their order and timestamps; returns the map from old message ID to new ID.
+	/// their order, timestamps, guard blocks and routed models; returns the map from old message ID to new ID.
 	///
 	/// # Errors
 	/// Returns a database error when the insert fails or a message cannot be serialized.
@@ -562,6 +571,8 @@ impl Message {
 		let mut ui_states = Vec::with_capacity(len);
 		let mut parent_ids = Vec::with_capacity(len);
 		let mut created_ats = Vec::with_capacity(len);
+		let mut guard_blocked = Vec::with_capacity(len);
+		let mut source_ids = Vec::with_capacity(len);
 
 		for msg in messages {
 			roles.push(msg.role.as_str());
@@ -576,6 +587,8 @@ impl Message {
 			ui_states.push(&msg.ui_state);
 			parent_ids.push(msg.parent_id.and_then(|pid| old_to_new.get(&pid).copied()));
 			created_ats.push(msg.created_at);
+			guard_blocked.push(msg.guard_blocked);
+			source_ids.push(msg.id);
 		}
 
 		sqlx::query(
@@ -583,19 +596,22 @@ impl Message {
 			INSERT INTO messages (
 				id, chat_id, role, content, content_parts, reasoning_content, model_id,
 				cost_details, usage_details, reasoning_details, request_settings, ui_state,
-				parent_id, fork_index, is_active_fork, created_at
+				parent_id, fork_index, is_active_fork, created_at, guard_blocked, routed_model_id
 			)
 			SELECT
 				u.id, $1, u.role, u.content, u.content_parts, u.reasoning_content, u.model_id,
 				u.cost_details, u.usage_details, u.reasoning_details, u.request_settings, u.ui_state,
-				u.parent_id, 1, TRUE, u.created_at
+				u.parent_id, 1, TRUE, u.created_at, u.guard_blocked, source.routed_model_id
 			FROM UNNEST(
 				$2::uuid[], $3::text[], $4::text[], $5::jsonb[], $6::text[], $7::uuid[],
-				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::jsonb[], $13::uuid[], $14::timestamptz[]
+				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::jsonb[], $13::uuid[], $14::timestamptz[],
+				$15::boolean[], $16::uuid[]
 			) AS u(
 				id, role, content, content_parts, reasoning_content, model_id,
-				cost_details, usage_details, reasoning_details, request_settings, ui_state, parent_id, created_at
+				cost_details, usage_details, reasoning_details, request_settings, ui_state, parent_id, created_at,
+				guard_blocked, source_id
 			)
+			LEFT JOIN messages source ON source.id = u.source_id
 			"#,
 		)
 		.bind(new_chat_id)
@@ -612,6 +628,8 @@ impl Message {
 		.bind(&ui_states)
 		.bind(&parent_ids)
 		.bind(&created_ats)
+		.bind(&guard_blocked)
+		.bind(&source_ids)
 		.execute(executor)
 		.await?;
 

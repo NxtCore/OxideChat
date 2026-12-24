@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests {
 	mod return_path {
-		use crate::types::oauth::OAuthInitParams;
+		use crate::types::oauth::{OAuthInitParams, OAuthState};
 
 		fn kept(path: &str) -> bool {
 			OAuthInitParams { redirect: Some(path.to_owned()) }.return_path().is_some()
@@ -18,7 +18,20 @@ mod tests {
 			for path in ["", "share/x", "//evil.test", "/\\evil.test", "https://evil.test", "/a;b", "/a\r\nb", "/a b"] {
 				assert!(!kept(path), "{path:?}");
 			}
-			assert!(!kept(&format!("/{}", "a".repeat(600))));
+			assert!(kept(&format!("/{}", "a".repeat(511))));
+			assert!(!kept(&format!("/{}", "a".repeat(512))));
+		}
+
+		#[test]
+		fn the_error_page_keeps_the_page_to_return_to() {
+			let state = |redirect: Option<&str>| OAuthState {
+				csrf_token: String::new(),
+				pkce_verifier: String::new(),
+				provider_slug: String::new(),
+				redirect: redirect.map(str::to_owned),
+			};
+			assert_eq!(state(None).error_page("account_disabled"), "/auth/error?code=account_disabled");
+			assert_eq!(state(Some("/a?b=%20&c=d")).error_page("x"), "/auth/error?code=x&redirect=/a?b=%2520%26c=d");
 		}
 	}
 

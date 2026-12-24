@@ -1,4 +1,4 @@
-const RETURN_PATH = /^\/(?!\/)[\w\-./~%?=&]*$/;
+const RETURN_PATH = /^\/(?!\/)[\w\-./~%?=&]{0,511}$/;
 
 /** The page to open after signing in; `/` for anything that could lead to another host. `OAuthInitParams::return_path` in the backend follows the same rule. */
 export function safeRedirect(value: unknown): string {

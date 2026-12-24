@@ -1,6 +1,7 @@
 //! Users' sign-ins to OAuth MCP servers (`mcp_connections`) and the sign-ins they started (`mcp_oauth_pending`).
 
 use super::McpServer;
+use crate::utils::auth::{is_site_path, random_token};
 use crate::utils::encryption::{decrypt_api_key, encrypt_api_key};
 use crate::utils::outbound::same_origin;
 use crate::utils::tools::mcp::McpUrlPolicy;
@@ -8,7 +9,6 @@ use crate::utils::tools::mcp_oauth::{self, AuthorizationRequest, ClientCredentia
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
-use rand::Rng;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -135,12 +135,6 @@ const USABLE_IN_CHAT: &str = "NOT (id = ANY(COALESCE((SELECT excluded_mcp_connec
 
 const COLUMNS: &str = "id, label, access_token, refresh_token, expires_at, token_endpoint, resource";
 
-fn random_token() -> String {
-	let mut bytes = [0u8; 32];
-	rand::rng().fill_bytes(&mut bytes);
-	URL_SAFE_NO_PAD.encode(bytes)
-}
-
 fn sha256_b64(value: &str) -> String {
 	URL_SAFE_NO_PAD.encode(Sha256::digest(value.as_bytes()))
 }
@@ -168,7 +162,7 @@ pub fn checked_label(label: &str) -> Result<&str, McpAuthError> {
 #[must_use]
 pub fn safe_return_to(return_to: Option<&str>) -> String {
 	match return_to {
-		Some(path) if path.starts_with('/') && !path.starts_with("//") && !path.contains('\\') && !path.chars().any(char::is_control) => path.to_string(),
+		Some(path) if is_site_path(path) => path.to_string(),
 		_ => "/".to_string(),
 	}
 }
@@ -331,7 +325,7 @@ impl McpServer {
 		let server = mcp_oauth::discover(self.url(), self.url_policy()).await?;
 		let client = self.sign_in_client(pool, &server, &redirect_uri).await?;
 		let scopes = self.configured_scopes().unwrap_or_else(|| server.scopes.clone());
-		let (state, verifier) = (random_token(), random_token());
+		let (state, verifier) = (random_token::<32>(), random_token::<32>());
 		let url = mcp_oauth::authorization_url(
 			&server,
 			&client,

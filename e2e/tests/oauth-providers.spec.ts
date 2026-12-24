@@ -79,7 +79,9 @@ test.describe('custom sign-in providers', () => {
 		await signInWithProvider(browser, baseURL!, async page => {
 			await expect(page).toHaveURL(/\/auth\/error\?code=oauth_email_not_verified/);
 			await expect(page.getByText(t('auth.errors.oauth_email_not_verified_title'))).toBeVisible();
-		});
+			await page.getByRole('button', {name: t('auth.errors.back_to_login')}).click();
+			await expect(page).toHaveURL(`${baseURL}/auth/login?redirect=%2Fshare%2Funknown`);
+		}, '/auth/login?redirect=%2Fshare%2Funknown');
 	});
 
 	test('a verified email links to the existing account', async ({browser, baseURL, api}) => {

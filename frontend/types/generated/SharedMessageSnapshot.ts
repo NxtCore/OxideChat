@@ -15,4 +15,4 @@ image_count: number,
 /**
  * Names of the attached files; their content is not shared.
  */
-file_names: Array<string>, created_at: string, };
+file_names: Array<string>, };

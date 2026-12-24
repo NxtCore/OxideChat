@@ -190,7 +190,7 @@ export function useChatStream() {
 					else chatStore.markChatCompletedUnread(chatId, 'replied');
 				}
 				if (chatStore.activeChat?.id === chatId) {
-					if (!liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id)) {
+					if (chatStore.activeChat.is_temporary || !liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id)) {
 						chatStore.fetchChat(chatId, {silent: true});
 					}
 				}
@@ -398,6 +398,15 @@ export function useChatStream() {
 		return true;
 	}
 
+	/** Leaves the open chat when it is gone, such as an expired temporary one, and takes an unsent message along to a new chat of the same kind. */
+	async function leaveGoneChat({chatId, userMessage}: ActiveChatStream, content: string, parts?: any[]) {
+		const temporary = Boolean(chatStore.activeChat?.is_temporary);
+		await chatStore.leaveMissingChat(chatId);
+		if (!userMessage) return;
+		chatStore.draftTemporary = temporary;
+		chatStore.stageDraft(content, parts);
+	}
+
 	/** Ends a stream that sent no `done`: an unsaved message returns to the composer, an arena round is loaded as the server saved it, any other failed turn is kept to be shown and retried. */
 	async function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): Promise<boolean> {
 		chatStore.clearStream(streamEntry);
@@ -406,6 +415,10 @@ export function useChatStream() {
 			useBudgetStore()
 				.fetchMyBudget()
 				.catch(() => {});
+		}
+		if (error?.code === 'chat_not_found' && chatStore.activeChat?.id === streamEntry.chatId) {
+			await leaveGoneChat(streamEntry, content, parts);
+			return false;
 		}
 		const refused = restoreUnsavedDraft(streamEntry, content, parts);
 		const openArena = Boolean(streamEntry.arenaRound) && chatStore.activeChat?.id === streamEntry.chatId;

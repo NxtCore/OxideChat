@@ -1,19 +1,17 @@
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::Utc;
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::types::models::Model;
+use crate::utils::auth::random_token;
 
 use super::rows::SharedChatRow;
 use super::{Chat, ChatShareResponse, ChatShareSnapshot, Message, MessagePart, SharedChatResponse, SharedMessageSnapshot, UpdateChatShareRequest};
 
 /// Number of cryptographically random bytes in each share token (192 bits).
-const SHARE_TOKEN_BYTES: usize = 24;
+pub const SHARE_TOKEN_BYTES: usize = 24;
 
 /// Access policy for a shared conversation snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, sqlx::Type)]
@@ -76,7 +74,6 @@ impl SharedMessageSnapshot {
 			interactive_ui: message.request_settings.0.interactive_ui_provider_id.is_some(),
 			image_count,
 			file_names,
-			created_at: message.created_at,
 		})
 	}
 }
@@ -85,30 +82,27 @@ impl SharedMessageSnapshot {
 pub struct ChatShare;
 
 impl ChatShare {
-	/// Generates a URL-safe cryptographic token with 192 bits of entropy.
-	#[must_use]
-	pub fn generate_token() -> String {
-		let mut bytes = [0u8; SHARE_TOKEN_BYTES];
-		rand::rng().fill_bytes(&mut bytes);
-		URL_SAFE_NO_PAD.encode(bytes)
-	}
-
 	/// Captures an immutable, redacted snapshot of the chat's active message fork, without reasoning, tool steps and
-	/// the content of images and files.
+	/// the content of images and files. An answer a guard rule routed to another model names that model.
 	///
 	/// # Errors
 	///
 	/// Returns a database error if the chat's active messages or model keys cannot be queried.
 	pub async fn build_snapshot(pool: &PgPool, chat: Chat) -> Result<ChatShareSnapshot, sqlx::Error> {
 		let messages = Message::list_active_by_chat(pool, &chat.id).await?;
-		let model_ids: Vec<Uuid> = messages.iter().filter_map(|m| m.model_id).collect();
+		let message_ids: Vec<Uuid> = messages.iter().map(|m| m.id).collect();
+		let routed = Message::routed_models(pool, &message_ids).await?;
+		let model_ids: Vec<Uuid> = messages.iter().filter_map(|m| m.model_id).chain(routed.values().map(|model| model.id)).collect();
 		let model_keys = Model::model_keys_by_ids(pool, &model_ids).await?;
 
 		let messages = messages
 			.into_iter()
 			.filter(|m| !m.guard_blocked)
 			.filter_map(|mut m| {
-				let model_key = m.request_settings.0.model_key.take().or_else(|| m.model_id.and_then(|id| model_keys.get(&id).cloned()));
+				let model_key = match routed.get(&m.id) {
+					Some(model) => model_keys.get(&model.id).cloned(),
+					None => m.request_settings.0.model_key.take().or_else(|| m.model_id.and_then(|id| model_keys.get(&id).cloned())),
+				};
 				SharedMessageSnapshot::from_message(m, model_key)
 			})
 			.collect();
@@ -162,7 +156,7 @@ impl ChatShare {
 			SET visibility = EXCLUDED.visibility, snapshot = EXCLUDED.snapshot, updated_at = NOW()
 			RETURNING id, token, chat_id, visibility AS "visibility: ShareVisibility", created_at, updated_at
 			"#,
-			Self::generate_token(),
+			random_token::<SHARE_TOKEN_BYTES>(),
 			chat_id,
 			owner_id,
 			visibility as ShareVisibility,

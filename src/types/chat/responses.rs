@@ -575,7 +575,6 @@ pub struct SharedMessageSnapshot {
 	pub image_count: usize,
 	/// Names of the attached files; their content is not shared.
 	pub file_names: Vec<String>,
-	pub created_at: DateTime<Utc>,
 }
 
 /// Immutable active-fork snapshot stored on a `chat_shares` row.

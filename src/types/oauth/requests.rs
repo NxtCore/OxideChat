@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+use crate::utils::auth::is_site_path;
+
 /// Longest return path kept in the sign-in state cookie.
 const MAX_RETURN_PATH_LEN: usize = 512;
 
@@ -14,12 +16,8 @@ impl OAuthInitParams {
 	/// break the state cookie. `safeRedirect` in the frontend follows the same rule.
 	#[must_use]
 	pub fn return_path(self) -> Option<String> {
-		self.redirect.filter(|path| {
-			path.len() <= MAX_RETURN_PATH_LEN
-				&& path.starts_with('/')
-				&& !path.starts_with("//")
-				&& path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.~%?=&".contains(c))
-		})
+		self.redirect
+			.filter(|path| path.len() <= MAX_RETURN_PATH_LEN && is_site_path(path) && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.~%?=&".contains(c)))
 	}
 }
 

@@ -250,11 +250,12 @@ impl Chat {
 	) -> Result<Self, sqlx::Error> {
 		sqlx::query_as::<_, Chat>(
 			r#"
-			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling, excluded_mcp_connections, is_temporary, expires_at)
+			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling, excluded_mcp_connections, is_temporary, expires_at, created_at)
 			VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT sampling FROM chats WHERE id = $4 AND user_id = $1), '{}'::jsonb),
 			        COALESCE((SELECT excluded_mcp_connections FROM chats WHERE id = $4 AND user_id = $1), '{}'),
 			        COALESCE((SELECT is_temporary FROM chats WHERE id = $4 AND user_id = $1), false),
-			        (SELECT expires_at FROM chats WHERE id = $4 AND user_id = $1))
+			        (SELECT expires_at FROM chats WHERE id = $4 AND user_id = $1),
+			        COALESCE((SELECT created_at FROM chats WHERE id = $4 AND user_id = $1 AND is_temporary), NOW()))
 			RETURNING *
 			"#,
 		)
@@ -267,9 +268,16 @@ impl Chat {
 		.await
 	}
 
+	/// Whether an answer gives this chat a generated title; a temporary one stays untitled.
+	#[must_use]
+	pub fn needs_title(&self) -> bool {
+		self.title.is_none() && !self.is_temporary
+	}
+
 	/// Creates a branch of `source_chat` at `source_message` in one transaction: messages before a user message, or up to
 	/// any other message, are copied in order with their parent links and timestamps, along with the chat's knowledge
-	/// sources and route pins; the workspace and title overrides fall back to the source chat's.
+	/// sources and route pins; the workspace and title overrides fall back to the source chat's. A branch of a temporary chat
+	/// also takes over its creation time, so branching does not extend how long its messages can live.
 	///
 	/// # Errors
 	/// Returns a database error when the branch cannot be created or copied.

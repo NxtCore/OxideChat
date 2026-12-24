@@ -69,10 +69,10 @@ mod agent {
 		})
 	}
 
-	fn run(fixture: &Fixture) -> AgentRun {
+	fn turn(fixture: &Fixture) -> PreparedTurn {
 		let mut ir = omniference::types::ChatRequestIR::default();
 		ir.metadata.insert("oxide_user_id".to_string(), fixture.user_id.to_string());
-		let turn = PreparedTurn {
+		PreparedTurn {
 			chat_id: fixture.chat_id,
 			model_id: fixture.model_id,
 			reservation: None,
@@ -93,8 +93,27 @@ mod agent {
 			running: None,
 			agents: None,
 			role: crate::types::chat::runner::prepare::TurnRole::Main,
+		}
+	}
+
+	fn run(fixture: &Fixture) -> AgentRun {
+		AgentRun::new(Arc::clone(&fixture.state), turn(fixture), Instant::now())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_block_marks_an_edited_message_but_no_answered_one(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool).await?;
+		let prompt = Uuid::new_v4();
+		let answering = |assistant_fork_index, arena_round_id| PreparedTurn {
+			assistant_parent_id: Some(prompt),
+			assistant_fork_index,
+			arena_round_id,
+			..turn(&fixture)
 		};
-		AgentRun::new(Arc::clone(&fixture.state), turn, Instant::now())
+		assert_eq!(answering(1, None).blockable_message(), Some(prompt));
+		assert_eq!(answering(2, None).blockable_message(), None, "a regeneration");
+		assert_eq!(answering(1, Some(Uuid::new_v4())).blockable_message(), None, "one arena answer");
+		Ok(())
 	}
 
 	fn cost(total: f64) -> StreamEvent {

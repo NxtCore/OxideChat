@@ -365,28 +365,8 @@ mod temporary_chats {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn expired_temporary_chats_purge_with_cascading_messages(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
-		let active_temp = Chat::create_from_request(
-			&pool,
-			&user_id,
-			&CreateChatRequest {
-				workspace_id: None,
-				title: None,
-				is_temporary: true,
-			},
-			TemporaryChatSettings::default(),
-		)
-		.await?;
-		let expired_temp = Chat::create_from_request(
-			&pool,
-			&user_id,
-			&CreateChatRequest {
-				workspace_id: None,
-				title: None,
-				is_temporary: true,
-			},
-			TemporaryChatSettings::default(),
-		)
-		.await?;
+		let active_temp = temporary_chat(&pool, &user_id, TemporaryChatSettings::default()).await?;
+		let expired_temp = temporary_chat(&pool, &user_id, TemporaryChatSettings::default()).await?;
 		let saved = Chat::create(&pool, &user_id, None, Some("Saved")).await?;
 
 		Message::create_user_message(&pool, &expired_temp.id, "ephemeral secret", None, &ReasoningDetails::default()).await?;
@@ -420,6 +400,11 @@ mod temporary_chats {
 		assert!(!valid(0) && !valid(721));
 	}
 
+	/// An untitled temporary chat of the user.
+	pub(super) async fn temporary_chat(pool: &PgPool, user_id: &uuid::Uuid, settings: TemporaryChatSettings) -> Result<Chat, sqlx::Error> {
+		Chat::create_from_request(pool, user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, settings).await
+	}
+
 	/// Whole hours until the chat expires, `None` for a saved one.
 	async fn hours_left(pool: &PgPool, id: &uuid::Uuid) -> Result<Option<i64>, sqlx::Error> {
 		let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT expires_at FROM chats WHERE id = $1").bind(id).fetch_one(pool).await?;
@@ -430,7 +415,7 @@ mod temporary_chats {
 	async fn every_message_restarts_the_retention_up_to_30_days(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
 		let ten = TemporaryChatSettings { retention_hours: 10 };
-		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, ten).await?;
+		let temp = temporary_chat(&pool, &user_id, ten).await?;
 		let saved = Chat::create(&pool, &user_id, None, None).await?;
 		assert_eq!(hours_left(&pool, &temp.id).await?, Some(10));
 
@@ -461,11 +446,19 @@ mod temporary_chats {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn only_a_shorter_retention_applies_to_existing_chats(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
-		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, TemporaryChatSettings { retention_hours: 24 }).await?;
+		let temp = temporary_chat(&pool, &user_id, TemporaryChatSettings { retention_hours: 24 }).await?;
 		Chat::shorten_temporary(&pool, TemporaryChatSettings { retention_hours: 100 }).await?;
 		assert_eq!(hours_left(&pool, &temp.id).await?, Some(24));
-		Chat::shorten_temporary(&pool, TemporaryChatSettings { retention_hours: 2 }).await?;
-		assert_eq!(hours_left(&pool, &temp.id).await?, Some(2));
+		Chat::shorten_temporary(&pool, TemporaryChatSettings { retention_hours: 20 }).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(20));
+
+		sqlx::query("UPDATE chats SET created_at = NOW() - INTERVAL '9 hours' WHERE id = $1").bind(temp.id).execute(&pool).await?;
+		let message = Message::create_user_message(&pool, &temp.id, "hello", None, &ReasoningDetails::default()).await?;
+		sqlx::query("UPDATE messages SET created_at = NOW() - INTERVAL '3 hours' WHERE id = $1").bind(message.id).execute(&pool).await?;
+		Chat::shorten_temporary(&pool, TemporaryChatSettings { retention_hours: 5 }).await?;
+		assert_eq!(hours_left(&pool, &temp.id).await?, Some(2), "the time since the last message counts");
+		Chat::shorten_temporary(&pool, TemporaryChatSettings { retention_hours: 1 }).await?;
+		assert_eq!(Chat::purge_expired_temporary(&pool).await?, 1, "a chat idle for longer is due at once");
 		Ok(())
 	}
 
@@ -480,7 +473,7 @@ mod temporary_chats {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn purging_removes_tool_data_and_images_but_keeps_images_other_chats_show(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
-		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, TemporaryChatSettings::default()).await?;
+		let temp = temporary_chat(&pool, &user_id, TemporaryChatSettings::default()).await?;
 		let saved = Chat::create(&pool, &user_id, None, Some("Saved")).await?;
 		let only_temp = store_image(&pool, b"only temp", "image/png", Some(user_id), Some("imagegen")).await?.id;
 		let shown_twice = store_image(&pool, b"both", "image/png", Some(user_id), Some("upload")).await?.id;
@@ -520,7 +513,7 @@ mod temporary_chats {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn a_branch_of_a_temporary_chat_starts_with_its_remaining_time(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
-		let temp = Chat::create_from_request(&pool, &user_id, &CreateChatRequest { workspace_id: None, title: None, is_temporary: true }, TemporaryChatSettings::default()).await?;
+		let temp = temporary_chat(&pool, &user_id, TemporaryChatSettings::default()).await?;
 		let saved = Chat::create(&pool, &user_id, None, None).await?;
 		let secret = Message::create_user_message(&pool, &temp.id, "secret", None, &ReasoningDetails::default()).await?;
 		let plain = Message::create_user_message(&pool, &saved.id, "plain", None, &ReasoningDetails::default()).await?;
@@ -528,17 +521,22 @@ mod temporary_chats {
 		let (branch, _) = Chat::branch(&pool, &user_id, (&temp, &secret), (None, None)).await?;
 		assert!(branch.is_temporary);
 		assert_eq!(branch.expires_at, temp.expires_at);
+		assert_eq!(branch.created_at, temp.created_at, "branching does not extend the longest life of a temporary chat");
 		let (branch, _) = Chat::branch(&pool, &user_id, (&saved, &plain), (None, None)).await?;
 		assert!(!branch.is_temporary);
+		assert!(branch.created_at > saved.created_at);
 		Ok(())
 	}
 }
 
 #[cfg(test)]
 mod snapshot_shares {
+	use super::temporary_chats::temporary_chat;
+	use crate::tests::gateway::support::create_provider_model;
 	use crate::tests::support::{TestResult, create_user};
+	use crate::utils::auth::random_token;
 	use crate::types::{
-		Chat, ChatShare, ChatShareError, CreateChatRequest, Message, ReasoningDetails, ShareVisibility, TemporaryChatSettings, UpdateChatShareRequest, User,
+		Chat, ChatShare, ChatShareError, Message, SHARE_TOKEN_BYTES, ReasoningDetails, ShareVisibility, TemporaryChatSettings, UpdateChatShareRequest, User,
 	};
 	use base64::Engine;
 	use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -546,27 +544,17 @@ mod snapshot_shares {
 
 	#[test]
 	fn generated_tokens_have_at_least_128_bits_of_entropy() -> TestResult {
-		let token = ChatShare::generate_token();
+		let token = random_token::<SHARE_TOKEN_BYTES>();
 		let decoded = URL_SAFE_NO_PAD.decode(&token)?;
 		assert!(decoded.len() >= 16, "expected >= 128 bits, got {} bytes", decoded.len());
-		assert_ne!(token, ChatShare::generate_token());
+		assert_ne!(token, random_token::<SHARE_TOKEN_BYTES>());
 		Ok(())
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn temporary_chats_cannot_be_shared(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
-		let temp = Chat::create_from_request(
-			&pool,
-			&user_id,
-			&CreateChatRequest {
-				workspace_id: None,
-				title: None,
-				is_temporary: true,
-			},
-			TemporaryChatSettings::default(),
-		)
-		.await?;
+		let temp = temporary_chat(&pool, &user_id, TemporaryChatSettings::default()).await?;
 
 		let err = ChatShare::create_or_update(&pool, &temp.id, &user_id, ShareVisibility::Public)
 			.await
@@ -653,6 +641,36 @@ mod snapshot_shares {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_shared_branch_leaves_out_blocked_messages_and_names_the_routed_model(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let chat = Chat::create(&pool, &user_id, None, None).await?;
+		let (_, asked) = create_provider_model(&pool, "Asked Provider", "asked-model").await?;
+		let (_, answered) = create_provider_model(&pool, "Routed Provider", "routed-model").await?;
+		let blocked = Message::create_user_message(&pool, &chat.id, "customer secret", None, &ReasoningDetails::default()).await?;
+		Message::mark_guard_blocked(&pool, &blocked.id).await?;
+		Message::create_user_message(&pool, &chat.id, "harmless", None, &ReasoningDetails::default()).await?;
+		let answer: uuid::Uuid = sqlx::query_scalar(
+			"INSERT INTO messages (chat_id, role, content, model_id, routed_model_id, request_settings) VALUES ($1, 'assistant', 'answer', $2, $3, $4) RETURNING id",
+		)
+		.bind(chat.id)
+		.bind(asked)
+		.bind(answered)
+		.bind(serde_json::json!({"model_key": "asked-model"}))
+		.fetch_one(&pool)
+		.await?;
+		let answer = Message::find_by_id_and_chat(&pool, &answer, &chat.id).await?.ok_or("answer missing")?;
+		let (branch, _) = Chat::branch(&pool, &user_id, (&chat, &answer), (None, None)).await?;
+
+		for id in [chat.id, branch.id] {
+			let share = ChatShare::create_or_update(&pool, &id, &user_id, ShareVisibility::Public).await?;
+			let messages = ChatShare::fetch_by_token(&pool, &share.token, false).await?.snapshot.messages;
+			assert_eq!(messages.iter().map(|message| message.content.as_str()).collect::<Vec<_>>(), ["harmless", "answer"]);
+			assert_eq!(messages[1].model_key.as_deref(), Some("routed-model"));
+		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn parallel_requests_share_a_chat_once(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
 		let chat = Chat::create(&pool, &user_id, None, None).await?;
@@ -720,17 +738,7 @@ mod snapshot_shares {
 
 		let saved_chat = Chat::create(&pool, &owner_id, None, Some("Shared Doc")).await?;
 		Message::create_user_message(&pool, &saved_chat.id, "Visible message", None, &ReasoningDetails::default()).await?;
-		let temp_chat = Chat::create_from_request(
-			&pool,
-			&owner_id,
-			&CreateChatRequest {
-				workspace_id: None,
-				title: None,
-				is_temporary: true,
-			},
-			TemporaryChatSettings::default(),
-		)
-		.await?;
+		let temp_chat = temporary_chat(&pool, &owner_id, TemporaryChatSettings::default()).await?;
 
 		let router = crate::routes::build_router(crate::tests::gateway::support::job_state(pool.clone()));
 

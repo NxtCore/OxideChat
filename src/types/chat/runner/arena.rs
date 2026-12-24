@@ -147,7 +147,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		options: preset.arena.0,
 		user_message,
 		candidates,
-		title_question: (chat.title.is_none() && !chat.is_temporary).then(|| req.content.clone()),
+		title_question: chat.needs_title().then(|| req.content.clone()),
 		cancel,
 		running: None,
 	})
@@ -181,6 +181,7 @@ pub fn stream_arena(state: Arc<JobState>, turn: ArenaTurn, start_time: Instant) 
 			stream_responses: options.stream_responses,
 			show_reasoning: options.show_reasoning,
 		});
+		let user_message_id = user_message.id;
 		let mut saved: ChatMessageResponse = user_message.into();
 		redact(&mut saved, true);
 		yield sse(StreamData::UserMessageSaved { message: saved });
@@ -193,7 +194,11 @@ pub fn stream_arena(state: Arc<JobState>, turn: ArenaTurn, start_time: Instant) 
 		let mut merged = futures_util::stream::select_all(streams);
 		let mut held = Vec::new();
 		let mut answer = None;
+		let mut blocked = 0;
 		while let Some((candidate, event)) = merged.next().await {
+			if matches!(&event, StreamData::Error { code, .. } if code == "guard_blocked") {
+				blocked += 1;
+			}
 			let event = match event {
 				StreamData::Done { mut message } => {
 					if answer.is_none() && !message.content.is_empty() {
@@ -214,6 +219,11 @@ pub fn stream_arena(state: Arc<JobState>, turn: ArenaTurn, start_time: Instant) 
 			} else {
 				held.push(wrapped);
 			}
+		}
+		if blocked == models.len()
+			&& let Err(error) = Message::mark_guard_blocked(&state.db, &user_message_id).await
+		{
+			tracing::error!(%error, message_id = %user_message_id, "failed to mark a blocked message");
 		}
 		for event in held {
 			yield sse(event);

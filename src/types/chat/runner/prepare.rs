@@ -94,6 +94,15 @@ pub struct PreparedTurn {
 	pub(crate) role: TurnRole,
 }
 
+impl PreparedTurn {
+	/// The user message a guard block of this turn marks, also when it was stored before the turn, as an edited one is.
+	/// `None` for another answer to an answered message and for one arena answer, whose block says nothing about the others.
+	pub(crate) fn blockable_message(&self) -> Option<Uuid> {
+		let first_answer = self.assistant_fork_index == 1 && self.arena_round_id.is_none();
+		self.user_message.as_ref().map(|message| message.id).or_else(|| self.assistant_parent_id.filter(|_| first_answer))
+	}
+}
+
 /// A prepared turn: one reply, or an arena round where every model of the arena answers.
 pub enum Turn {
 	Single(Box<PreparedTurn>),
@@ -417,7 +426,7 @@ pub async fn prepare_turn(state: &Arc<JobState>, user: &User, chat_id: Uuid, req
 
 	let chat = chat_res
 		.map_err(internal("Failed to fetch chat"))?
-		.ok_or_else(|| TurnError::new("not_found", "Chat not found"))?;
+		.ok_or_else(|| TurnError::new("chat_not_found", "Chat not found"))?;
 
 	pending_res?;
 	if chat.is_subagent() && req.regenerate_from_message_id.is_some() {
@@ -604,7 +613,7 @@ async fn prepare_single(
 		reasoning_effort: req.reasoning_effort.clone(),
 		reasoning_budget_tokens: req.reasoning_budget_tokens,
 		request_settings,
-		needs_title: chat.title.is_none() && !chat.is_temporary,
+		needs_title: chat.needs_title(),
 		active: true,
 		arena_round_id: None,
 		knowledge_base_ids: knowledge.iter().map(|base| base.id).collect(),

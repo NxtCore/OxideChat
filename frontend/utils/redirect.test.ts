@@ -7,8 +7,13 @@ describe('safeRedirect', () => {
 		expect(safeRedirect('/settings/admin-config?tab=sign_in')).toBe('/settings/admin-config?tab=sign_in');
 	});
 
+	test('keeps the longest path the backend accepts', () => {
+		const path = `/${'a'.repeat(511)}`;
+		expect(safeRedirect(path)).toBe(path);
+	});
+
 	test('falls back to the start page for other hosts and malformed values', () => {
-		for (const value of [undefined, ['/share/x'], '', 'share/x', '//evil.test', '/\\evil.test', 'https://evil.test', '/a;b', '/a\nb']) {
+		for (const value of [undefined, ['/share/x'], '', 'share/x', '//evil.test', '/\\evil.test', 'https://evil.test', '/a;b', '/a\nb', `/${'a'.repeat(512)}`]) {
 			expect(safeRedirect(value)).toBe('/');
 		}
 	});

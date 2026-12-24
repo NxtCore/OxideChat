@@ -1,20 +1,17 @@
 import type {Browser, Page} from '@playwright/test';
+import {formatHours, formatTimeUntil} from '../../frontend/utils/duration';
+import {pickModel} from './support/chat';
 import {collectBrowserErrors, expect, test, untranslatedKeys, type Api} from './support/fixtures';
 import {LLM, MEMBER} from './support/constants';
 import {uniqueName} from './support/gateway';
 
 const STREAM = /\/api\/v1\/chats\/[^/]+\/stream$/;
 
+/** The words for a deletion in that many hours. */
+const inHours = (hours: number) => formatTimeUntil(new Date(hours * 3_600_000).toISOString(), 0);
+
 const composer = (page: Page) => page.locator('textarea').first();
 const sidebarChats = (page: Page, title: string) => page.getByTestId('sidebar-chat').filter({hasText: title});
-
-async function pickModel(page: Page, t: (key: string) => string, displayName: string) {
-	await page.getByTestId('model-selector').click();
-	const search = page.getByPlaceholder(t('chat.model_selector.search_models'));
-	await search.fill(displayName);
-	await page.getByText(displayName, {exact: true}).last().click();
-	await expect(search).toBeHidden();
-}
 
 async function importChat(api: Api, title: string): Promise<string> {
 	const messages = [
@@ -42,11 +39,11 @@ test.describe('temporary chats', () => {
 		await page.goto('/');
 		await pickModel(page, t, seed.model.displayName);
 		await page.getByTestId('temporary-chat-toggle').click();
-		await expect(page.getByTestId('temporary-chat-hint')).toHaveText(t('chat.temporary.active_hint', {time: '24 hours'}));
+		await expect(page.getByTestId('temporary-chat-hint')).toHaveText(t('chat.temporary.active_hint', {time: formatHours(24)}));
 		await composer(page).fill('Keep this between us');
 		await composer(page).press('Enter');
 		await expect(page.locator('[data-testid="message"][data-role="assistant"]')).toContainText('Mock reply');
-		await expect(page.getByTestId('temporary-chat-banner')).toContainText(t('chat.temporary.banner', {time: 'in 24 hours'}));
+		await expect(page.getByTestId('temporary-chat-banner')).toContainText(t('chat.temporary.banner', {time: inHours(24)}));
 
 		const id = new URL(page.url()).pathname.split('/').pop()!;
 		const listed = async () => (await api.get('/api/v1/chats?size=50')).items.some((chat: {id: string}) => chat.id === id);
@@ -75,7 +72,7 @@ test.describe('temporary chats', () => {
 		await expect(page.getByTestId('temporary-chat-toggle')).toHaveAttribute('aria-pressed', 'true');
 	});
 
-	test('live as long as an admin sets', async ({page, t, api}) => {
+	test('live as long as an admin sets', async ({page, t, api, seed}) => {
 		const kept = await api.post('/api/v1/chats', {is_temporary: true});
 		await page.goto('/settings/admin-config?tab=chat');
 		await expect(page.getByTestId('config-temporary-never-store')).toBeDisabled();
@@ -93,9 +90,15 @@ test.describe('temporary chats', () => {
 
 			await page.goto('/');
 			await page.getByTestId('temporary-chat-toggle').click();
-			await expect(page.getByTestId('temporary-chat-hint')).toHaveText(t('chat.temporary.active_hint', {time: '2 hours'}));
+			await expect(page.getByTestId('temporary-chat-hint')).toHaveText(t('chat.temporary.active_hint', {time: formatHours(2)}));
 			await page.goto(`/chats/${kept.id}`);
-			await expect(page.getByTestId('temporary-chat-banner')).toContainText('in 2 hours');
+			await expect(page.getByTestId('temporary-chat-banner')).toContainText(t('chat.temporary.banner', {time: inHours(2)}));
+
+			await api.patch('/api/v1/admin/config', {temporary_chats: {retention_hours: 24}});
+			await pickModel(page, t, seed.model.displayName);
+			await composer(page).fill('Still here');
+			await composer(page).press('Enter');
+			await expect(page.getByTestId('temporary-chat-banner')).toContainText(t('chat.temporary.banner', {time: inHours(24)}), {timeout: 60_000});
 		} finally {
 			await api.patch('/api/v1/admin/config', {temporary_chats: {retention_hours: 24}});
 			await api.delete(`/api/v1/chats/${kept.id}`);
@@ -114,6 +117,20 @@ test.describe('temporary chats', () => {
 		await expect(page).toHaveURL(/\/$/);
 		await expect(page.getByText(t('chat.errors.chat_not_found'))).toBeVisible();
 		await expect(page.getByTestId('temporary-chat-toggle')).toBeVisible();
+	});
+
+	test('one that expires while it is open hands the message over to a new temporary chat', async ({page, t, api, seed, allowErrors}) => {
+		allowErrors(/Chat not found/);
+		const chat = await api.post('/api/v1/chats', {is_temporary: true});
+		await page.goto(`/chats/${chat.id}`);
+		await expect(page.getByTestId('temporary-chat-banner')).toBeVisible();
+		await pickModel(page, t, seed.model.displayName);
+		await api.delete(`/api/v1/chats/${chat.id}`);
+		await composer(page).fill('Too late');
+		await composer(page).press('Enter');
+		await expect(page).toHaveURL(/\/$/);
+		await expect(composer(page)).toHaveValue('Too late');
+		await expect(page.getByTestId('temporary-chat-toggle')).toHaveAttribute('aria-pressed', 'true');
 	});
 });
 
