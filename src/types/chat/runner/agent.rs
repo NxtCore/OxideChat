@@ -1048,7 +1048,7 @@ pub(crate) fn turn_events(state: Arc<JobState>, mut turn: PreparedTurn, start_ti
 			yield StreamData::InteractiveUi { model_id: turn.model_id, provider_id };
 		}
 		let engine = ai::get();
-		let user_message_id = turn.user_message.as_ref().map(|m| m.id);
+		let user_message_id = turn.blockable_message();
 		let cancel = turn.cancel.clone();
 		let agents = turn.agents.take().map(|setup| Subagents::new(Arc::clone(&state), setup, cancel.clone()));
 		let run = AgentRun::new(state, turn, start_time);

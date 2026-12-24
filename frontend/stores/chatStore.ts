@@ -59,6 +59,8 @@ interface ChatState {
 	pendingBranchChatId: string | null;
 
 	draftSampling: ChatSampling;
+	/** Whether the next new chat is temporary. */
+	draftTemporary: boolean;
 
 	initialized: boolean;
 }
@@ -82,6 +84,7 @@ export const useChatStore = defineStore('chat', {
 		archivedLoadFailed: false,
 
 		draftSampling: {},
+		draftTemporary: false,
 
 		messages: [],
 		messagesLoading: false,
@@ -302,14 +305,17 @@ export const useChatStore = defineStore('chat', {
 				const {$customFetch} = useNuxtApp();
 				const chat = await $customFetch('/api/v1/chats', {
 					method: 'POST',
-					body: data || {},
+					body: {...data, is_temporary: this.draftTemporary},
 				});
 				let newChat = chat as Chat;
 				if (Object.keys(this.draftSampling).length > 0) {
 					newChat = await $customFetch<Chat>(`/api/v1/chats/${newChat.id}/sampling`, {method: 'PUT', body: this.draftSampling});
 					this.draftSampling = {};
 				}
-				this.chats.unshift(newChat);
+				if (!newChat.is_temporary) {
+					this.chats.unshift(newChat);
+				}
+				this.draftTemporary = false;
 				this.activeChat = newChat;
 				this.messages = [];
 				this.arenaRound = null;
@@ -338,6 +344,7 @@ export const useChatStore = defineStore('chat', {
 
 		async _fetchChatImpl(id: string, opts: { silent?: boolean } = {}): Promise<ChatWithMessages | null> {
 			if (!opts.silent) this.messagesLoading = true;
+			const router = useRouter();
 			try {
 			const {$customFetch} = useNuxtApp();
 			const streamBefore = this.activeStreams[id];
@@ -398,10 +405,24 @@ export const useChatStore = defineStore('chat', {
 				return chatWithMessages;
 			} catch (e) {
 				console.error('Failed to fetch chat:', e);
+				if (!opts.silent && (e as {statusCode?: number}).statusCode === 404 && router.currentRoute.value.path === `/chats/${id}`) {
+					await this.leaveMissingChat(id);
+				}
 				return null;
 			} finally {
 				this.messagesLoading = false;
 			}
+		},
+
+		/** Leaves the page of a chat that is gone on the server, such as an expired temporary one, so nothing is written into it. */
+		async leaveMissingChat(id: string) {
+			const store = useMainStore();
+			const router = useRouter();
+			clearChatDraft(store.auth.user?.id ?? '', id);
+			this.chats = this.chats.filter(c => c.id !== id);
+			store.toast(store.getTranslation('chat.errors.chat_not_found'), {type: 'error'});
+			await this.setActiveChat(null);
+			await router.replace('/');
 		},
 
 		/** Picks the winning answer of the pending arena round, then reloads the chat, which continues with the winner. */
@@ -474,12 +495,19 @@ export const useChatStore = defineStore('chat', {
 				} else if (archivedIdx !== -1) {
 					this.archivedChatItems.splice(archivedIdx, 1);
 				}
-
 				return true;
 			} catch (e) {
 				console.error('Failed to update chat:', e);
 				return false;
 			}
+		},
+
+		async saveTemporaryChat(id: string): Promise<boolean> {
+			const ok = await this.updateChat(id, {is_temporary: false});
+			if (ok) {
+				useWorkspaceStore().fetchWorkspaces();
+			}
+			return ok;
 		},
 
 		syncChatInList(chat: Chat) {
@@ -610,7 +638,7 @@ export const useChatStore = defineStore('chat', {
 				});
 				const branchResult = response as {chat: Chat; prefill_content?: string; prefill_parts?: any[]};
 				const newChat = branchResult.chat;
-				this.chats.unshift(newChat);
+				if (!newChat.is_temporary) this.chats.unshift(newChat);
 
 				if (branchResult.prefill_content || branchResult.prefill_parts) {
 					this.pendingBranchChatId = newChat.id;

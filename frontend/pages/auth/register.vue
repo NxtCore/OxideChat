@@ -54,7 +54,7 @@
 							</ShadButton>
 							<p class="text-center text-sm text-muted-foreground">
 								{{ store.getTranslation('auth.register.have_account') }}
-								<NuxtLink to="/auth/login" class="underline underline-offset-4 hover:text-primary">{{
+								<NuxtLink :to="withRedirect('/auth/login', route.query.redirect)" class="underline underline-offset-4 hover:text-primary">{{
 									store.getTranslation('auth.register.sign_in')
 								}}</NuxtLink>
 							</p>
@@ -77,6 +77,7 @@ definePageMeta({
 
 const store = useMainStore();
 const router = useRouter();
+const route = useRoute();
 
 const form = ref({
 	email: '',
@@ -93,7 +94,7 @@ const fieldErrors = ref({
 });
 
 watchEffect(() => {
-	if (store.base && !store.base.registration.enabled) router.replace('/auth/login');
+	if (store.base && !store.base.registration.enabled) router.replace(withRedirect('/auth/login', route.query.redirect));
 });
 
 const passwordStrength = ref<{isValid: boolean} | null>(null);
@@ -118,7 +119,7 @@ async function handleRegister() {
 
 	try {
 		await store.register(form.value.email, form.value.username, form.value.password);
-		router.push('/');
+		router.push(safeRedirect(route.query.redirect));
 	} catch (e: any) {
 		formError.value = e.message || store.getTranslation('auth.errors.internal_error');
 	} finally {

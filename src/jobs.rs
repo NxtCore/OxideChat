@@ -7,7 +7,7 @@ use crate::types::guard::{GuardEvent, GuardVerdict};
 use crate::types::providers::Provider;
 use crate::types::request_logs::RequestLog;
 use crate::types::tools::McpServer;
-use crate::types::{ChatAttachment, User};
+use crate::types::{Chat, ChatAttachment, User};
 use crate::utils::provider_billing::refresh_provider_billing;
 use crate::utils::providers::sync_provider_models;
 use futures_util::{StreamExt, stream};
@@ -21,6 +21,7 @@ const PROVIDER_SYNC_INTERVAL_SECS: u64 = 500; // 5 minutes
 const PROVIDER_BILLING_INTERVAL_SECS: u64 = 900; // 15 minutes
 const REQUEST_LOG_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 const ATTACHMENT_CLEANUP_INTERVAL_SECS: u64 = 3600; // 1 hour
+const TEMPORARY_CHAT_CLEANUP_INTERVAL_SECS: u64 = 300; // 5 minutes
 const GUARD_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 const GATEWAY_PIN_PRUNE_INTERVAL_SECS: u64 = 3600;
 const PROVIDER_STATUS_INTERVAL_SECS: u64 = 120; // 2 minutes
@@ -49,6 +50,7 @@ pub async fn start_job_scheduler(state: Arc<super::JobState>) {
 		tokio::spawn(crate::types::rag::rag_ingest_worker(Arc::clone(&state))),
 		tokio::spawn(crate::types::rag::rag_ingest_worker(Arc::clone(&state))),
 		tokio::spawn(attachment_cleanup_job(Arc::clone(&state))),
+		tokio::spawn(temporary_chat_cleanup_job(Arc::clone(&state))),
 		tokio::spawn(guard_prune_job(Arc::clone(&state))),
 		tokio::spawn(gateway_pin_prune_job(Arc::clone(&state))),
 		tokio::spawn(provider_status_job(Arc::clone(&state))),
@@ -222,13 +224,30 @@ async fn provider_status_job(state: Arc<super::JobState>) {
 	}
 }
 
-/// Deletes chat attachments no message refers to once per hour.
+/// Deletes chat attachments and images no message refers to once per hour.
 async fn attachment_cleanup_job(state: Arc<super::JobState>) {
 	loop {
-		if let Err(error) = ChatAttachment::delete_unreferenced(&state.db).await {
-			tracing::error!(%error, "chat attachment cleanup failed");
+		if let Err(error) = delete_unreferenced_files(&state.db).await {
+			tracing::error!(%error, "chat file cleanup failed");
 		}
 		tokio::time::sleep(Duration::from_secs(ATTACHMENT_CLEANUP_INTERVAL_SECS)).await;
+	}
+}
+
+async fn delete_unreferenced_files(pool: &PgPool) -> Result<(), sqlx::Error> {
+	ChatAttachment::delete_unreferenced(pool).await?;
+	crate::types::delete_unreferenced_images(pool).await
+}
+
+/// Hard-deletes expired temporary chats (cascading to their messages) every 5 minutes.
+async fn temporary_chat_cleanup_job(state: Arc<super::JobState>) {
+	loop {
+		match Chat::purge_expired_temporary(&state.db).await {
+			Ok(count) if count > 0 => tracing::info!(count, "purged expired temporary chats"),
+			Ok(_) => {}
+			Err(error) => tracing::error!(%error, "temporary chat cleanup failed"),
+		}
+		tokio::time::sleep(Duration::from_secs(TEMPORARY_CHAT_CLEANUP_INTERVAL_SECS)).await;
 	}
 }
 

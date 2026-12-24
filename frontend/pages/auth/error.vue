@@ -12,7 +12,7 @@
 				<ShadCardContent>
 					<div class="flex flex-col gap-4">
 						<div class="flex flex-col gap-2">
-							<ShadButton @click="navigateTo('/auth/login')" class="w-full">
+							<ShadButton @click="navigateTo(withRedirect('/auth/login', route.query.redirect))" class="w-full">
 								{{ store.getTranslation('auth.errors.back_to_login') }}
 							</ShadButton>
 							<ShadButton variant="outline" @click="navigateTo('/')" class="w-full">

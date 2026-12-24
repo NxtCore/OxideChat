@@ -463,9 +463,6 @@ import {useIconsStore} from '~/stores/icons';
 import {useMainStore} from '~/stores';
 import {
 	useMarkdown,
-	extractCodeForPreview,
-	ICON_COPY,
-	ICON_CHECK,
 	createStreamingBlockCache,
 	type RenderedMarkdownBlock,
 	type StreamingBlockCache,
@@ -552,7 +549,7 @@ function getPartBlockCache(index: number): StreamingBlockCache {
 }
 
 const showReasoning = ref(false);
-const previewData = ref<{code: string; language: string} | null>(null);
+const {previewData, handleCodeBlockClick: handleCodeButtons, closePreview} = useCodeBlockActions();
 const showImagePreview = ref(false);
 const imagePreviewUrl = ref<string | null>(null);
 const imagePreviewFilename = ref<string | undefined>(undefined);
@@ -845,42 +842,14 @@ const renderedReasoningBlocks = computed<RenderedMarkdownBlock[]>(() => {
 });
 
 function handleCodeBlockClick(event: MouseEvent) {
-	const target = event.target as HTMLElement;
+	handleCodeButtons(event);
 
-	const copyBtn = target.closest('.code-block-copy-btn') as HTMLElement | null;
-	const previewBtn = target.closest('.code-block-preview-btn') as HTMLElement | null;
-
-	if (copyBtn) {
-		const wrapper = copyBtn.closest('.code-block-wrapper');
-		const codeEl = wrapper?.querySelector('code');
-		if (codeEl) {
-			navigator.clipboard.writeText(codeEl.textContent || '');
-			copyBtn.classList.add('copied');
-			copyBtn.innerHTML = ICON_CHECK;
-			setTimeout(() => {
-				copyBtn.classList.remove('copied');
-				copyBtn.innerHTML = ICON_COPY;
-			}, 2000);
-		}
-	}
-
-	if (previewBtn) {
-		const result = extractCodeForPreview(previewBtn);
-		if (result) {
-			previewData.value = result;
-		}
-	}
-
-	const imgTag = target.closest('img') as HTMLImageElement | null;
+	const imgTag = (event.target as HTMLElement).closest('img') as HTMLImageElement | null;
 	if (imgTag && imgTag.src) {
 		const alt = imgTag.alt || 'image';
 		const filename = `${alt.replace(/\s+/g, '-').replace(/[^a-zA-Z0-9-_]/g, '')}.png`;
 		openImagePreview(imgTag.src, filename);
 	}
-}
-
-function closePreview() {
-	previewData.value = null;
 }
 
 function openImagePreview(url: string, filename?: string) {

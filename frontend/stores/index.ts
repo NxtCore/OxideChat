@@ -343,16 +343,19 @@ export const useMainStore = defineStore('main', {
 				this.base.language = nextLanguage;
 			}
 		},
-		async copyToClipboard(text: string) {
+		/** Copies text and confirms it with a toast; `false` when the browser refuses. */
+		async copyToClipboard(text: string): Promise<boolean> {
 			try {
 				if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
 					console.error('Clipboard API is not available in this environment.');
-					return;
+					return false;
 				}
 				await navigator.clipboard.writeText(text);
 				this.toast(this.getTranslation('common.copy_to_clipboard'), {description: text});
+				return true;
 			} catch (error) {
 				console.error('Failed to copy text to clipboard:', error);
+				return false;
 			}
 		},
 		toast(title: string, options?: {description?: string; type?: 'success' | 'error' | 'warning' | 'info' | 'loading'; duration?: number}) {

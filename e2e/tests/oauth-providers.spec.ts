@@ -12,11 +12,11 @@ async function setProfile(profile: Profile) {
 	await fetch(`${MOCK_IDP_URL}/profile`, {method: 'POST', body: JSON.stringify(profile)});
 }
 
-async function signInWithProvider(browser: Browser, baseURL: string, check: (page: Page) => Promise<void>) {
+async function signInWithProvider(browser: Browser, baseURL: string, check: (page: Page) => Promise<void>, from = '/auth/login') {
 	const visitor = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}});
 	try {
 		const page = await visitor.newPage();
-		await page.goto('/auth/login');
+		await page.goto(from);
 		await page.getByTestId(`oauth-button-${SLUG}`).click();
 		await check(page);
 	} finally {
@@ -68,12 +68,20 @@ test.describe('custom sign-in providers', () => {
 		expect(token).toMatchObject({grant_type: 'authorization_code', code: 'mock-code', has_code_verifier: true});
 	});
 
+	test('signing in returns to the page it started from, never to another host', async ({browser, baseURL}) => {
+		await setProfile({sub: 'idp-new', email: 'new-idp@e2e.test', email_verified: true, name: 'Idp New'});
+		await signInWithProvider(browser, baseURL!, page => expect(page).toHaveURL(`${baseURL}/share/unknown`), '/auth/login?redirect=%2Fshare%2Funknown');
+		await signInWithProvider(browser, baseURL!, page => expect(page).toHaveURL(`${baseURL}/`), '/auth/login?redirect=%2F%2Fevil.test');
+	});
+
 	test('an unverified email is refused with an explanation', async ({browser, baseURL, t}) => {
 		await setProfile({sub: 'idp-unverified', email: 'unverified@e2e.test', email_verified: false, name: 'Unverified'});
 		await signInWithProvider(browser, baseURL!, async page => {
 			await expect(page).toHaveURL(/\/auth\/error\?code=oauth_email_not_verified/);
 			await expect(page.getByText(t('auth.errors.oauth_email_not_verified_title'))).toBeVisible();
-		});
+			await page.getByRole('button', {name: t('auth.errors.back_to_login')}).click();
+			await expect(page).toHaveURL(`${baseURL}/auth/login?redirect=%2Fshare%2Funknown`);
+		}, '/auth/login?redirect=%2Fshare%2Funknown');
 	});
 
 	test('a verified email links to the existing account', async ({browser, baseURL, api}) => {

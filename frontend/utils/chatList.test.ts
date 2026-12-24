@@ -9,6 +9,8 @@ function makeChat(overrides: Partial<Chat> = {}): Chat {
 		title: null,
 		is_pinned: false,
 		is_archived: false,
+		is_temporary: false,
+		expires_at: null,
 		branched_from_chat_id: null,
 		branched_from_message_id: null,
 		sampling: {},
@@ -46,9 +48,10 @@ describe('loading the next page', () => {
 });
 
 describe('chatBelongsToShownList', () => {
-	test('excludes subagent and archived chats', () => {
+	test('excludes subagent, archived, and temporary chats', () => {
 		expect(chatBelongsToShownList(makeChat({subagent: {parent_chat_id: 'main', status: 'running', agent: null}}), null, 'ws-default')).toBe(false);
 		expect(chatBelongsToShownList(makeChat({is_archived: true}), null, 'ws-default')).toBe(false);
+		expect(chatBelongsToShownList(makeChat({is_temporary: true}), null, 'ws-default')).toBe(false);
 	});
 
 	test('shows all chats when no workspace is active', () => {

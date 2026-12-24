@@ -1,4 +1,5 @@
 use super::rows::IdImageRow;
+use crate::types::files::{IMAGE_UPLOAD_SOURCE, IMAGEGEN_SOURCE};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -129,6 +130,33 @@ impl ImageContent {
 				)
 			})
 			.collect())
+	}
+
+	/// Deletes uploaded and generated images older than a day that no message shows any more, and returns the paths of
+	/// those kept as files.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the delete fails.
+	pub async fn delete_unreferenced(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+		let paths: Vec<Option<String>> = sqlx::query_scalar(
+			r#"
+			DELETE FROM files f
+			WHERE f.kind = 'image'
+			  AND f.source = ANY($1)
+			  AND f.created_at < NOW() - INTERVAL '1 day'
+			  AND NOT EXISTS (
+			      SELECT 1 FROM messages m
+			      WHERE m.content_parts @> jsonb_build_array(jsonb_build_object('type', 'image', 'image_id', f.id::text))
+			  )
+			  AND NOT EXISTS (SELECT 1 FROM tool_executions t WHERE t.output ? 'image_id' AND t.output->>'image_id' = f.id::text)
+			RETURNING f.file_path
+			"#,
+		)
+		.bind([IMAGE_UPLOAD_SOURCE, IMAGEGEN_SOURCE])
+		.fetch_all(pool)
+		.await?;
+		Ok(paths.into_iter().flatten().collect())
 	}
 
 	/// Stores a caption for an image.

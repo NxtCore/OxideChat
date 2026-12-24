@@ -1,6 +1,6 @@
 <template>
 	<div class="flex h-full flex-col">
-		<ChatEmptyState @send="handleSendMessage" />
+		<ChatEmptyState v-model:temporary="chatStore.draftTemporary" @send="handleSendMessage" />
 	</div>
 </template>
 
@@ -20,6 +20,7 @@ const nuxtApp = useNuxtApp();
 async function handleSendMessage(content: string, parts?: any[]) {
 	let chatId = '';
 	let stream: Promise<boolean> | undefined;
+	const temporary = chatStore.draftTemporary;
 
 	const start = async () => {
 		const shown = new Promise(resolve => nuxtApp.hooks.hookOnce('page:finish', resolve));
@@ -42,6 +43,7 @@ async function handleSendMessage(content: string, parts?: any[]) {
 	const refused = await stream;
 	if (refused && (await chatStore.discardIfEmpty(chatId))) {
 		await router.push('/');
+		chatStore.draftTemporary = temporary;
 		chatStore.stageDraft(content, parts);
 	}
 }

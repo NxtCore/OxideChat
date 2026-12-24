@@ -40,7 +40,7 @@
 							</ShadButton>
 							<p v-if="store.base?.registration.enabled" class="text-center text-sm text-muted-foreground" data-testid="login-register-link">
 								{{ store.getTranslation('auth.login.no_account') }}
-								<NuxtLink to="/auth/register" class="underline underline-offset-4 hover:text-primary">{{
+								<NuxtLink :to="withRedirect('/auth/register', route.query.redirect)" class="underline underline-offset-4 hover:text-primary">{{
 									store.getTranslation('auth.login.sign_up')
 								}}</NuxtLink>
 							</p>
@@ -63,6 +63,7 @@ definePageMeta({
 
 const store = useMainStore();
 const router = useRouter();
+const route = useRoute();
 
 const form = ref({
 	email: '',
@@ -78,7 +79,7 @@ async function handleLogin() {
 
 	try {
 		await store.login(form.value.email, form.value.password);
-		router.push('/');
+		router.push(safeRedirect(route.query.redirect));
 	} catch (e: any) {
 		if (isServerUnreachable(e)) {
 			formError.value = 'Server is starting up, please wait…';

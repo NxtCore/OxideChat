@@ -120,7 +120,7 @@ impl ImageGenExecutor {
 		let db = ctx.db.as_ref().ok_or_else(|| ToolError::Internal("Database not available".to_string()))?;
 		let image = response.images.into_iter().next().ok_or_else(|| ToolError::ExecutionFailed("Image provider returned no images".to_string()))?;
 		let mime = detected_image_mime(&image.bytes).ok_or_else(|| ToolError::ExecutionFailed("Image provider returned unsupported image content".to_string()))?;
-		let stored = store_image(db, &image.bytes, mime, ctx.user_id, Some("imagegen")).await.map_err(|e| ToolError::Internal(e.to_string()))?;
+		let stored = store_image(db, &image.bytes, mime, ctx.user_id, Some(crate::types::files::IMAGEGEN_SOURCE)).await.map_err(|e| ToolError::Internal(e.to_string()))?;
 		if !caption.is_empty()
 			&& let Err(error) = set_image_caption(db, stored.id, caption).await {
 				tracing::error!(image_id = %stored.id, %error, "Failed to store image caption");

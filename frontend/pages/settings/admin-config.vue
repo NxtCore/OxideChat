@@ -83,6 +83,28 @@
 			</div>
 
 			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.temporary_retention')" :hint="store.getTranslation('settings.admin_config.temporary_retention_hint')">
+					<ShadInput
+						v-model.number="form.temporary_chats.retention_hours"
+						type="number"
+						min="1"
+						:max="MAX_TEMPORARY_HOURS"
+						class="w-24"
+						:aria-label="store.getTranslation('settings.admin_config.temporary_retention')"
+						:disabled="!canEdit || settingsForm.saving"
+						data-testid="config-temporary-retention"
+					/>
+				</SettingsRow>
+
+				<SettingsRow :label="store.getTranslation('settings.admin_config.temporary_never_store')" :hint="store.getTranslation('settings.admin_config.temporary_never_store_hint')">
+					<div class="flex items-center gap-3">
+						<ShadBadge variant="secondary">{{ store.getTranslation('common.coming_soon') }}</ShadBadge>
+						<ShadSwitch :model-value="false" disabled :aria-label="store.getTranslation('settings.admin_config.temporary_never_store')" data-testid="config-temporary-never-store" />
+					</div>
+				</SettingsRow>
+			</div>
+
+			<div class="rounded-lg border border-border bg-card p-6">
 				<SettingsRow :label="store.getTranslation('settings.admin_config.title_generation')" :hint="store.getTranslation('settings.admin_config.title_generation_hint')">
 					<ShadSwitch v-model="form.title_generation.enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-title-generation" />
 				</SettingsRow>
@@ -273,6 +295,7 @@ import type {AssignmentTarget} from '~/types/assignments';
 const TABS = ['general', 'chat', 'providers', 'sign_in'];
 const NO_THEME = 'none';
 const CUSTOM_THEME = 'custom';
+const MAX_TEMPORARY_HOURS = 720;
 
 const store = useMainStore();
 const themeStore = useThemeStore();
@@ -311,6 +334,9 @@ const form = reactive({
 	},
 	attachments: {
 		native_pdf: store.base?.attachments.native_pdf ?? false,
+	},
+	temporary_chats: {
+		retention_hours: store.base?.temporary_chats.retention_hours ?? 24,
 	},
 	interactive_ui: {
 		all_models: store.base?.interactive_ui?.all_models ?? false,
@@ -376,6 +402,11 @@ function subagentLimitsInvalid(): boolean {
 	return !Number.isInteger(max_concurrent) || max_concurrent < 1 || max_concurrent > 16 || !Number.isInteger(max_per_turn) || max_per_turn < 1 || max_per_turn > 32;
 }
 
+function temporaryRetentionInvalid(): boolean {
+	const hours = form.temporary_chats.retention_hours;
+	return !Number.isInteger(hours) || hours < 1 || hours > MAX_TEMPORARY_HOURS;
+}
+
 const titleModel = ref<ModelList | null>(null);
 const titleModelReasons = computed(() => !!form.title_generation.model_id && !!titleModel.value?.capabilities.some(capability => capability.startsWith('REASONING')));
 
@@ -407,6 +438,7 @@ const settingsForm = useSettingsForm({
 	validate: () => {
 		if (quotaValue(form.storage.quota_mb) === undefined) return 'settings.admin_config.storage_quota_invalid';
 		if (subagentLimitsInvalid()) return 'settings.admin_config.subagents_limits_invalid';
+		if (temporaryRetentionInvalid()) return 'settings.admin_config.temporary_retention_invalid';
 		if (defaultStartersInvalid()) return 'settings.admin_config.default_starters_invalid';
 		return emptyAllowlistError(form.provider_routing.allowed_providers);
 	},

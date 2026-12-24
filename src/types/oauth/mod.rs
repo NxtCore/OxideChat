@@ -15,6 +15,20 @@ pub struct OAuthState {
 	pub csrf_token: String,
 	pub pkce_verifier: String,
 	pub provider_slug: String,
+	/// The page to open after signing in, checked by [`OAuthInitParams::return_path`].
+	pub redirect: Option<String>,
+}
+
+impl OAuthState {
+	/// The page that explains why sign-in failed; it keeps the page to return to for the next try. Of the characters
+	/// `return_path` accepts, only `%` and `&` have a meaning inside a query value.
+	#[must_use]
+	pub fn error_page(&self, code: &str) -> String {
+		match &self.redirect {
+			Some(path) => format!("/auth/error?code={code}&redirect={}", path.replace('%', "%25").replace('&', "%26")),
+			None => format!("/auth/error?code={code}"),
+		}
+	}
 }
 
 #[derive(Debug, Clone)]

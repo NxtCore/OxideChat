@@ -3,7 +3,7 @@
 //! Handles the sign-in flow for the providers admins have configured.
 
 use crate::logging::{AuditLog, EntityType, LogEvent};
-use crate::types::oauth::{OAuthCallbackParams, OAuthProvider, OAuthState, SignInError, SignInKind};
+use crate::types::oauth::{OAuthCallbackParams, OAuthInitParams, OAuthProvider, OAuthState, SignInError, SignInKind};
 use crate::types::{AppError, JobState, User};
 use crate::utils::auth::{cookie_secure_from_env, create_session};
 use crate::utils::oauth;
@@ -22,18 +22,20 @@ async fn enabled_provider(state: &JobState, slug: &str) -> Result<OAuthProvider,
 /// GET /api/v1/auth/oauth/{slug}
 ///
 /// Initiates OAuth flow by redirecting to provider's authorization URL.
-/// Sets a secure cookie with CSRF state and PKCE verifier.
+/// Sets a secure cookie with CSRF state, PKCE verifier and the page to return to.
 ///
 /// # Errors
 ///
 /// Returns 400 if the provider does not exist or is disabled.
-pub async fn oauth_init(Path(slug): Path<String>, State(state): State<Arc<JobState>>, cookies: Cookies) -> Result<Response, AppError> {
+pub async fn oauth_init(Path(slug): Path<String>, Query(params): Query<OAuthInitParams>, State(state): State<Arc<JobState>>, cookies: Cookies) -> Result<Response, AppError> {
 	let provider = enabled_provider(&state, &slug).await?;
 
-	let (auth_url, oauth_state) = oauth::generate_auth_url(&provider).map_err(|e| {
+	let (auth_url, mut oauth_state) = oauth::generate_auth_url(&provider).map_err(|e| {
 		tracing::error!("[OAUTH] Failed to generate auth URL: {e}");
 		ErrorCode::InternalError
 	})?;
+
+	oauth_state.redirect = params.return_path();
 
 	let state_json = serde_json::to_string(&oauth_state).map_err(|e| {
 		tracing::error!("[OAUTH] Failed to serialize state: {e}");
@@ -60,10 +62,6 @@ fn read_state(cookies: &Cookies, params: &OAuthCallbackParams, slug: &str) -> Re
 	Ok(oauth_state)
 }
 
-fn error_redirect(code: &str) -> Response {
-	Redirect::temporary(&format!("/auth/error?code={code}")).into_response()
-}
-
 fn log_failure(state: &JobState, user: Option<&User>) {
 	AuditLog::log(&state.db, LogEvent::OAuthLoginFailed, user.map(|u| u.id), user.map(|_| EntityType::User), user.map(|u| u.id));
 }
@@ -75,7 +73,7 @@ fn log_failure(state: &JobState, user: Option<&User>) {
 /// 2. Exchanges code for access token
 /// 3. Reads the user's profile from the provider
 /// 4. Signs in, links by verified email or creates the account
-/// 5. Creates session and redirects to app
+/// 5. Creates session and redirects to the page sign-in started from
 pub async fn oauth_callback(
 	Path(slug): Path<String>,
 	Query(params): Query<OAuthCallbackParams>,
@@ -91,7 +89,7 @@ pub async fn oauth_callback(
 
 	let Some(code) = params.code.as_deref().filter(|_| params.error.is_none()) else {
 		log_failure(&state, None);
-		return Ok(error_redirect("oauth_token_error"));
+		return Ok(Redirect::temporary(&oauth_state.error_page("oauth_token_error")).into_response());
 	};
 
 	let access_token = oauth::exchange_code(&provider, code, &oauth_state).await.map_err(|e| {
@@ -114,10 +112,10 @@ pub async fn oauth_callback(
 			})?;
 			if !created {
 				log_failure(&state, Some(&user));
-				return Ok(error_redirect("account_disabled"));
+				return Ok(Redirect::temporary(&oauth_state.error_page("account_disabled")).into_response());
 			}
 			log_success(&state, &user, kind);
-			Ok(Redirect::temporary("/").into_response())
+			Ok(Redirect::temporary(oauth_state.redirect.as_deref().unwrap_or("/")).into_response())
 		}
 		Err(SignInError::Database(e)) => {
 			tracing::error!("[OAUTH] Failed to sign in: {e}");
@@ -126,12 +124,13 @@ pub async fn oauth_callback(
 		}
 		Err(refused) => {
 			log_failure(&state, None);
-			Ok(error_redirect(match refused {
+			let code = match refused {
 				SignInError::EmailNotVerified => "oauth_email_not_verified",
 				SignInError::RegistrationClosed => "oauth_registration_closed",
 				SignInError::AccountDisabled => "account_disabled",
 				_ => "oauth_user_info_error",
-			}))
+			};
+			Ok(Redirect::temporary(&oauth_state.error_page(code)).into_response())
 		}
 	}
 }

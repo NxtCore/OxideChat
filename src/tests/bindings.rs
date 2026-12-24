@@ -28,7 +28,7 @@ mod tests {
 		}
 		export!(
 			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice, crate::types::notices::AdminNotice, crate::types::notices::ManualNoticeInput, crate::types::notices::NoticeProvider,
-			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest,
+			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest, ShareVisibility, SharedMessageSnapshot, ChatShareSnapshot, CreateChatShareRequest, UpdateChatShareRequest, ChatShareResponse, SharedChatResponse,
 			SessionResponse, AuthResponse,
 			TestProviderResponse,
 			TranslationsResponse,

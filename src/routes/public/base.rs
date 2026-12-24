@@ -133,6 +133,7 @@ pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestConte
 		registration: config.registration(),
 		storage: config.storage(),
 		attachments: config.attachments(),
+		temporary_chats: config.temporary_chats(),
 		interactive_ui: config.interactive_ui(),
 		default_starters: config.default_starters(),
 		rag: RagStatus {
