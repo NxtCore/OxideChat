@@ -450,6 +450,10 @@ const server = http.createServer(async (req, res) => {
 		}
 	}
 
+	// An OpenAI server that only counts: every request has as many tokens as its body has fields.
+	if (url.pathname === '/counting/v1/models') return sendJson(res, 200, {object: 'list', data: [{id: 'mock-count', object: 'model', created: 0, owned_by: 'mock'}]});
+	if (url.pathname === '/counting/v1/responses/input_tokens') return sendJson(res, 200, {object: 'response.input_tokens', input_tokens: Object.keys(await readBody(req)).length});
+
 	// Lists the media models but fails every request, for gateway model fallback.
 	if (url.pathname.startsWith('/media-down/')) {
 		if (req.method === 'GET' && url.pathname === '/media-down/v1/models') return media(req, res, '/v1/models');

@@ -68,6 +68,12 @@ pub async fn init(state: &Arc<JobState>) {
 	println!("[AI] Engine initialized with {} system providers", provider_count);
 }
 
+/// The guard every chat request passes, for requests that do not go through the middleware chain; `None` before the engine starts.
+#[must_use]
+pub fn guard() -> Option<Arc<GuardMiddleware>> {
+	OF_GUARD.get().cloned()
+}
+
 /// The Omniference reported-cost config for a provider; warns when its currency has no rate yet.
 fn reported_cost_config(provider: &Provider, usd_per_unit: &std::collections::HashMap<String, rust_decimal::Decimal>) -> Option<omniference::reported_cost::ReportedCost> {
 	let config = provider.reported_cost.as_ref()?.0.to_omniference(usd_per_unit);

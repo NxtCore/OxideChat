@@ -1,4 +1,5 @@
 use crate::routes::gateway::run_skin;
+use crate::routes::gateway::tokens::run_count;
 use crate::types::{GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, RequestLogContext};
 use crate::types::{admit_inference, error_response, translation};
 use crate::utils::gateway_limits;
@@ -6,7 +7,7 @@ use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use omniference::server::SkinAwareJson;
-use omniference::skins::{AnthropicErrorHandler, AnthropicMessagesSkin, SkinErrorHandler};
+use omniference::skins::{AnthropicErrorHandler, AnthropicMessagesSkin, Skin, SkinErrorHandler};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -77,4 +78,17 @@ pub async fn messages(
 	let handler = |ctx, metadata, body| AnthropicMessagesSkin::handle_messages(ctx, metadata, headers, body);
 	let response = run_skin(admitted.inference, admitted.run, SkinAwareJson(Value::Object(body)), handler).await;
 	gateway_limits::complete(&state, admitted.admission, response)
+}
+
+/// Counts the input tokens of a Messages request; `anthropic-version` and `anthropic-beta` are forwarded unchanged.
+pub async fn count_tokens(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	headers: HeaderMap,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let messages = |body, model| AnthropicMessagesSkin::external_to_ir(body, model).ok().map(|ir| ir.messages);
+	let handler = |ctx, metadata, body| AnthropicMessagesSkin::handle_count_tokens(ctx, metadata, headers, body);
+	run_count(&state, (&context, log), GatewayRoute::COUNT_TOKENS, body, (messages, handler)).await
 }
