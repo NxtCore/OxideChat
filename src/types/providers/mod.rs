@@ -101,6 +101,8 @@ pub enum Protocol {
 	Ocr,
 	Completions,
 	Fim,
+	Moderations,
+	ChatModerations,
 }
 
 impl Protocol {
@@ -122,6 +124,8 @@ impl Protocol {
 			Self::Ocr => OmniProtocol::Ocr,
 			Self::Completions => OmniProtocol::Completions,
 			Self::Fim => OmniProtocol::Fim,
+			Self::Moderations => OmniProtocol::Moderations,
+			Self::ChatModerations => OmniProtocol::ChatModerations,
 		}
 	}
 
@@ -144,6 +148,8 @@ impl Protocol {
 			OmniProtocol::Ocr => Self::Ocr,
 			OmniProtocol::Completions => Self::Completions,
 			OmniProtocol::Fim => Self::Fim,
+			OmniProtocol::Moderations => Self::Moderations,
+			OmniProtocol::ChatModerations => Self::ChatModerations,
 			_ => return None,
 		})
 	}

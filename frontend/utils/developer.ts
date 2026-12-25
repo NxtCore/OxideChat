@@ -28,6 +28,8 @@ export const GATEWAY_ENDPOINTS = [
 			{method: 'POST', path: '/embeddings', type: 'embedding', protocol: 'embeddings'},
 			{method: 'POST', path: '/rerank', type: 'reranking', protocol: 'rerank'},
 			{method: 'POST', path: '/ocr', type: 'ocr', protocol: 'ocr'},
+			{method: 'POST', path: '/moderations', type: 'moderation', protocol: 'moderations'},
+			{method: 'POST', path: '/chat/moderations', type: 'moderation', protocol: 'chat_moderations'},
 			{method: 'POST', path: '/decisions', type: 'decision', protocol: 'decisions'},
 			{method: 'POST', path: '/systemone', type: 'systemone', protocol: 'systemone'},
 			{method: 'POST', path: '/images/generations', type: 'image', protocol: 'images'},

@@ -90,6 +90,8 @@ impl GatewayRoute {
 	pub const OCR: Self = Self::inference("/ocr", "gateway.ocr");
 	pub const FIM: Self = Self::inference("/fim/completions", "gateway.fim");
 	pub const COMPLETIONS: Self = Self::inference("/completions", "gateway.completions");
+	pub const CHAT_MODERATIONS: Self = Self::inference("/chat/moderations", "gateway.chat_moderations");
+	pub const MODERATIONS: Self = Self::inference("/moderations", "gateway.moderations");
 	pub const DECISIONS: Self = Self::inference("/decisions", "gateway.decisions");
 	pub const SYSTEMONE: Self = Self::inference("/systemone", "gateway.systemone");
 	pub const IMAGE_GENERATIONS: Self = Self::inference("/images/generations", "gateway.image_generations");
@@ -104,7 +106,7 @@ impl GatewayRoute {
 	pub const UTILITY: [Self; 2] = [Self::INPUT_TOKENS, Self::COUNT_TOKENS];
 	/// Every inference route, used to name the route of a request rejected before its handler ran; a path that ends
 	/// with another one comes first.
-	pub const INFERENCE: [Self; 15] = [
+	pub const INFERENCE: [Self; 17] = [
 		Self::CHAT,
 		Self::RESPONSES,
 		Self::EMBEDDINGS,
@@ -112,6 +114,8 @@ impl GatewayRoute {
 		Self::OCR,
 		Self::FIM,
 		Self::COMPLETIONS,
+		Self::CHAT_MODERATIONS,
+		Self::MODERATIONS,
 		Self::DECISIONS,
 		Self::SYSTEMONE,
 		Self::IMAGE_GENERATIONS,
