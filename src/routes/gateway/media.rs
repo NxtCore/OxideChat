@@ -1,14 +1,16 @@
 //! Non-chat gateway inference: embeddings, rerank, decisions, images and audio.
 
-use super::{finish_skin, run_skin, send_skin};
+use super::{finish_skin, send_skin};
+use crate::types::guard::with_guard_action;
 use crate::types::{
-	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaFallback, MediaKind, admit_inference, error_response,
-	reject_model_access, translation,
+	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, GatewayRun, JobState, MediaFallback, MediaKind, admit_inference,
+	error_response, image_provider_field, reject_model_access, request_metadata, translation,
 };
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
 use axum::http::StatusCode;
 use axum::response::Response;
+use omniference::adapters::AdapterError;
 use omniference::server::SkinAwareJson;
 use omniference::skins::{SkinContext, SkinRequestMetadata};
 use serde_json::{Map, Value};
@@ -24,11 +26,15 @@ where
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
-	let body = move |model: String| {
+	let image = ImageFields::of(kind, &body);
+	let body = move |model: String, provider: Option<Value>| {
 		body.insert("model".to_owned(), Value::String(model));
+		if let Some(provider) = provider {
+			body.insert("provider".to_owned(), provider);
+		}
 		std::future::ready(SkinAwareJson(body))
 	};
-	run_with_fallback(state, admitted, body, handler).await
+	run_with_fallback(state, admitted, image, body, handler).await
 }
 
 /// Runs a multipart non-chat request through its Omniference skin handler; `files` names the
@@ -43,16 +49,59 @@ where
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
+	let image = ImageFields::of(kind, &fields);
 	let form = &form;
-	let body = |model: String| async move { form.multipart_with_model(&model).await };
-	run_with_fallback(state, admitted, body, handler).await
+	let body = |model: String, provider: Option<Value>| async move {
+		let provider = provider.map(|provider| provider.to_string());
+		let mut replaced = vec![("model", model.as_str())];
+		replaced.extend(provider.as_deref().map(|provider| ("provider", provider)));
+		form.multipart_with(&replaced).await
+	};
+	run_with_fallback(state, admitted, image, body, handler).await
+}
+
+/// What the guard and the provider allowlist read from an image request, which skips the engine's middlewares.
+pub(crate) struct ImageFields {
+	prompt: String,
+	provider: Option<Value>,
+}
+
+impl ImageFields {
+	fn of(kind: MediaKind, fields: &Map<String, Value>) -> Option<Self> {
+		matches!(kind, MediaKind::Image { .. }).then(|| Self {
+			prompt: fields.get("prompt").and_then(Value::as_str).unwrap_or_default().to_owned(),
+			provider: fields.get("provider").cloned(),
+		})
+	}
+
+	/// Checks the prompt against the guard rules and returns the `provider` field to send to the target of `inference`.
+	async fn admit(&self, state: &JobState, run: &GatewayRun<'_>, inference: &GatewayInference) -> Result<Option<Value>, AdapterError> {
+		let SkinRequestMetadata(metadata) = request_metadata(run, inference);
+		if let Some(guard) = crate::ai::guard() {
+			guard.check_image_prompt(&self.prompt, &metadata).await?;
+		}
+		image_provider_field(&state.db, &inference.provider_kind, &metadata, self.provider.as_ref()).await
+	}
+}
+
+fn refused(error: AdapterError) -> Response {
+	match error {
+		AdapterError::Forbidden { code, message } => error_response(StatusCode::FORBIDDEN, message, "permission_error", code),
+		_ => error_response(
+			StatusCode::INTERNAL_SERVER_ERROR,
+			translation("gateway.errors.model_resolve"),
+			"server_error",
+			"internal_error",
+		),
+	}
 }
 
 /// Runs a non-chat request through [`MediaFallback`] and finalizes its skin response and rate-limit reservation.
 pub(crate) async fn run_with_fallback<B, BFut, F, Fut>(
 	state: &JobState,
 	admitted: AdmittedInference<'_>,
-	body: impl FnOnce(String) -> BFut + Clone + Send + Sync,
+	image: Option<ImageFields>,
+	body: impl FnOnce(String, Option<Value>) -> BFut + Clone + Send + Sync,
 	handler: F,
 ) -> Response
 where
@@ -62,20 +111,32 @@ where
 	Fut: Future<Output = Response> + Send,
 {
 	let AdmittedInference { mut inference, run, admission } = admitted;
+	let attempt = async |inference: &GatewayInference| {
+		let provider = match &image {
+			Some(image) => match image.admit(state, &run, inference).await {
+				Ok(provider) => provider,
+				Err(error) => return refused(error),
+			},
+			None => None,
+		};
+		let payload = body.clone()(inference.engine_model_id.clone(), provider).await;
+		send_skin(inference, &run, payload, &handler).await.0
+	};
 	let Some(mut fallback) = MediaFallback::start(&inference) else {
-		let payload = body(inference.engine_model_id.clone()).await;
-		let response = run_skin(inference, run, payload, handler).await;
+		let (response, enforced) = with_guard_action(attempt(&inference)).await;
+		let response = finish_skin(inference, &run, response, enforced).await;
 		return gateway_limits::complete(state, admission, response);
 	};
+	let mut enforced = None;
 	while let Some(model_id) = fallback.next_target(state, &run, &mut inference).await {
-		let payload = body.clone()(inference.engine_model_id.clone()).await;
-		let (response, _) = send_skin(&inference, &run, payload, &handler).await;
+		let (response, action) = with_guard_action(attempt(&inference)).await;
+		enforced = action;
 		if fallback.record(model_id, &inference, response) {
 			break;
 		}
 	}
 	let response = match fallback.finish(&mut inference) {
-		Ok(response) => finish_skin(inference, &run, response, None).await,
+		Ok(response) => finish_skin(inference, &run, response, enforced).await,
 		Err(error) => {
 			let requested = inference.public_model_id.clone();
 			reject_model_access(&run.scope, Some(&inference), error, &requested).await

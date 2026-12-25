@@ -19,6 +19,7 @@ impl GuardTestRequest {
 			role,
 			parts: vec![ContentPart::Text(content.to_string())],
 			name: None,
+			is_error: None,
 		};
 		let system = self
 			.system_prompt

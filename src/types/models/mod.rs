@@ -57,6 +57,8 @@ pub struct ModelSyncInput {
 	pub output_modalities: Value,
 	pub context_length: Option<i32>,
 	pub max_tokens: Option<i32>,
+	/// The options an image model takes.
+	pub image_support: Option<Value>,
 }
 
 pub struct ModelSyncSummary {

@@ -661,7 +661,7 @@ impl Model {
 		}
 
 		let mut query_builder = sqlx::QueryBuilder::new(
-			"INSERT INTO models (provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, context_length, max_tokens) ",
+			"INSERT INTO models (provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, context_length, max_tokens, image_support) ",
 		);
 
 		query_builder.push_values(items, |mut builder, item| {
@@ -673,7 +673,8 @@ impl Model {
 				.push_bind(&item.input_modalities)
 				.push_bind(&item.output_modalities)
 				.push_bind(item.context_length)
-				.push_bind(item.max_tokens);
+				.push_bind(item.max_tokens)
+				.push_bind(&item.image_support);
 		});
 
 		query_builder.build().execute(connection).await?;
@@ -693,6 +694,7 @@ impl Model {
 		let output_modalities: Vec<&Value> = items.iter().map(|item| &item.output_modalities).collect();
 		let context_lengths: Vec<Option<i32>> = items.iter().map(|item| item.context_length).collect();
 		let max_tokens: Vec<Option<i32>> = items.iter().map(|item| item.max_tokens).collect();
+		let image_support: Vec<Option<&Value>> = items.iter().map(|item| item.image_support.as_ref()).collect();
 
 		sqlx::query(
 			r#"
@@ -703,11 +705,12 @@ impl Model {
 				output_modalities = u.output_modalities,
 				context_length = u.context_length,
 				max_tokens = u.max_tokens,
+				image_support = u.image_support,
 				is_enabled = NOT m.disabled_by_admin,
 				updated_at = NOW()
 			FROM (
-				SELECT * FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::jsonb[], $5::jsonb[], $6::jsonb[], $7::int[], $8::int[])
-				AS t(provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, context_length, max_tokens)
+				SELECT * FROM UNNEST($1::uuid[], $2::text[], $3::text[], $4::jsonb[], $5::jsonb[], $6::jsonb[], $7::int[], $8::int[], $9::jsonb[])
+				AS t(provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, context_length, max_tokens, image_support)
 			) AS u
 			WHERE m.provider_id = u.provider_id AND m.model_id = u.model_id
 			"#,
@@ -720,6 +723,7 @@ impl Model {
 		.bind(&output_modalities)
 		.bind(&context_lengths)
 		.bind(&max_tokens)
+		.bind(&image_support)
 		.execute(connection)
 		.await?;
 
@@ -1130,13 +1134,13 @@ impl ModelPricing {
 		let usage = omniference::catalog::UsageBreakdown {
 			input_tokens: clamp(tokens.input),
 			output_tokens: clamp(tokens.output),
-			input_audio_tokens: clamp(priced(rates.input_audio, units.input_audio_tokens)),
-			output_audio_tokens: clamp(priced(rates.output_audio, units.output_audio_tokens)),
-			input_audio_seconds: priced(rates.per_audio_second, units.audio_seconds) as f64,
-			input_characters: priced(rates.per_character, units.characters),
+			input_audio_tokens: clamp(priced(rates.optional.input_audio, units.input_audio_tokens)),
+			output_audio_tokens: clamp(priced(rates.optional.output_audio, units.output_audio_tokens)),
+			input_audio_seconds: priced(rates.optional.per_audio_second, units.audio_seconds) as f64,
+			input_characters: priced(rates.optional.per_character, units.characters),
 			requests: units.requests,
-			searches: clamp(priced(rates.per_search, u64::from(units.searches))),
-			pages: clamp(priced(rates.per_page, u64::from(units.pages))),
+			searches: clamp(priced(rates.optional.per_search, u64::from(units.searches))),
+			pages: clamp(priced(rates.optional.per_page, u64::from(units.pages))),
 			..Default::default()
 		};
 		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)
@@ -1165,7 +1169,7 @@ impl ModelPricing {
 
 impl Model {
 	/// Marks the models a user's budget currently blocks; a failed budget lookup marks none.
-	pub async fn mark_budget_blocked(pool: &sqlx::PgPool, user_id: Uuid, models: &mut [ModelListPublic]) {
+	pub async fn mark_budget_blocked(pool: &sqlx::PgPool, user_id: Uuid, models: impl IntoIterator<Item = &mut ModelListPublic> + Send) {
 		let blocked_ids: std::collections::HashSet<Uuid> = match crate::types::Budget::status_for(pool, crate::types::BudgetSubject::user(user_id)).await {
 			Ok(status) => status.blocked_model_ids.into_iter().collect(),
 			Err(e) => {

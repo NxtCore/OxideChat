@@ -355,7 +355,7 @@ mod store {
 mod fallback {
 	use crate::types::*;
 	use axum::http::{HeaderMap, HeaderValue};
-	use omniference::adapter::{AdapterError, UpstreamHints};
+	use omniference::adapters::{AdapterError, UpstreamHints};
 	use omniference::types::{ChatRequestIR, ContentPart, Message, Role};
 	use uuid::Uuid;
 
@@ -445,6 +445,7 @@ mod fallback {
 			role,
 			parts: vec![ContentPart::Text(text.to_owned())],
 			name: None,
+			is_error: None,
 		}
 	}
 
@@ -500,7 +501,7 @@ mod routing {
 	use crate::types::*;
 	use async_trait::async_trait;
 	use futures_util::StreamExt;
-	use omniference::adapter::{AdapterError, UpstreamHints};
+	use omniference::adapters::{AdapterError, UpstreamHints};
 	use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 	use omniference::stream::StreamEvent;
 	use omniference::types::{ChatRequestIR, ContentPart, Message, Role};
@@ -661,6 +662,7 @@ mod routing {
 				role: Role::User,
 				parts: vec![ContentPart::Text("hello".to_owned())],
 				name: None,
+				is_error: None,
 			}],
 			metadata: metadata.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),
 			..Default::default()
@@ -794,7 +796,7 @@ mod routing {
 		let run = GatewayRun { scope, reservation_id: admission.reservation.id };
 		let admitted = AdmittedInference { inference, run, admission };
 		let body = json!({"input": "hello"});
-		let response = run_with_fallback(&state, admitted, move |_| std::future::ready(body), handler).await;
+		let response = run_with_fallback(&state, admitted, None, move |_, _| std::future::ready(body), handler).await;
 		let attempts: Vec<Uuid> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
 		assert_eq!(attempts, [first, second, third, first, third], "a refused key is tried only once");
 		assert_eq!(response.status().as_u16(), 503, "the last failure is answered");

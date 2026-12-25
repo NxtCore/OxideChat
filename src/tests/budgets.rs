@@ -493,7 +493,7 @@ mod image_tool {
 		let budget = create_budget(&pool, "10", "block").await?;
 		assign(&pool, budget, Some(fixture.user_id), None, None).await?;
 		let ctx = ctx(&pool, &fixture, Some(BudgetLedger::spawn()));
-		let estimate = image_tool_estimate(100, 0);
+		let estimate = image_estimate(100, 0, 1);
 
 		let admission = reserve_budget(&ctx, &fixture.model_id, estimate.clone()).await.map_err(|error| error.to_string())?;
 		assert!(admission.reservation.is_some());
@@ -508,7 +508,7 @@ mod image_tool {
 	async fn a_user_request_without_a_ledger_fails_closed(pool: PgPool) -> TestResult {
 		let fixture = fixture(&pool, 1_000_000.0).await?;
 		let ctx = ctx(&pool, &fixture, None);
-		assert!(matches!(reserve_budget(&ctx, &fixture.model_id, image_tool_estimate(100, 0)).await, Err(ToolError::Internal(_))));
+		assert!(matches!(reserve_budget(&ctx, &fixture.model_id, image_estimate(100, 0, 1)).await, Err(ToolError::Internal(_))));
 		Ok(())
 	}
 }

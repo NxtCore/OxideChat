@@ -28,8 +28,8 @@ const emit = defineEmits<{select: [id: string]}>();
 
 const store = useMainStore();
 const open = ref(false);
-const params = reactive({type: 'image', action: props.action, output: props.output});
-const picker = reactive(useModelPicker({params}));
+const params = reactive({action: props.action, output: props.output});
+const picker = reactive(useModelPicker({endpoint: imageModelsPath, params}));
 
 watch(open, opened => {
 	if (!opened) return;

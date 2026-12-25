@@ -350,6 +350,7 @@ mod database {
 			role: Role::User,
 			parts: vec![ContentPart::Text("the prompt".to_string())],
 			name: None,
+			is_error: None,
 		});
 		let mut run = AgentRun::new(Arc::clone(&fixture.state), prepared, Instant::now());
 		run.add_notes(vec![AgentResult {

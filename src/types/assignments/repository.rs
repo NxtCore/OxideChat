@@ -6,7 +6,7 @@ use crate::types::consts::{
 };
 use crate::types::models::ProviderTab;
 use crate::types::notices::Notice;
-use crate::types::{AppError, BaseType, Budget, GuardRule, InteractiveUiSettings, Page, PageQuery, User};
+use crate::types::{AppError, BaseType, Budget, GuardRule, ImageAccess, InteractiveUiSettings, Page, PageQuery, User};
 use crate::utils::response::ErrorCode;
 use sqlx::PgPool;
 
@@ -16,7 +16,7 @@ impl AssignmentContext {
 			Self::Notices => ADMIN_NOTICES_EDIT,
 			Self::Budgets => ADMIN_BUDGETS_EDIT,
 			Self::Guardrails => ADMIN_GUARD_EDIT,
-			Self::InteractiveUi => ADMIN_CONFIG_EDIT,
+			Self::InteractiveUi | Self::Images => ADMIN_CONFIG_EDIT,
 		}
 	}
 
@@ -27,6 +27,7 @@ impl AssignmentContext {
 			Self::Budgets => &Budget::ASSIGNMENT_KINDS,
 			Self::Guardrails => &GuardRule::ASSIGNMENT_KINDS,
 			Self::InteractiveUi => &InteractiveUiSettings::ASSIGNMENT_KINDS,
+			Self::Images => &ImageAccess::ASSIGNMENT_KINDS,
 		};
 		kinds
 			.iter()

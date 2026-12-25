@@ -3,6 +3,9 @@
 		<div class="mx-auto max-w-6xl px-4 py-6 lg:px-8">
 			<h1 class="mb-4 text-xl font-semibold text-foreground">{{ store.getTranslation('images.title') }}</h1>
 			<ImageComposer ref="composer" />
+			<p v-if="images.modelsLoaded && !images.models.length" class="mt-3 text-sm text-muted-foreground" data-testid="image-no-models">
+				{{ store.getTranslation('images.no_models') }}
+			</p>
 
 			<div v-if="failed" class="mt-10 flex flex-col items-center gap-3 text-center" role="alert">
 				<p class="text-sm text-muted-foreground">{{ store.getTranslation('images.load_failed') }}</p>
@@ -49,6 +52,8 @@ import ImageRunRow from '~/components/images/ImageRunRow.vue';
 import {useChatStore} from '~/stores/chatStore';
 import type {ImageRun} from '~/types/images';
 
+definePageMeta({titleKey: 'images.title', titleFallback: 'Images'});
+
 const store = useMainStore();
 const images = useImageStore();
 const chatStore = useChatStore();
@@ -57,6 +62,8 @@ const composer = ref<InstanceType<typeof ImageComposer>>();
 const removing = ref<ImageRun | null>(null);
 const failed = ref(false);
 
+const allowed = store.base?.images.available ?? false;
+if (!allowed) navigateTo('/', {replace: true});
 if (chatStore.activeChat) chatStore.setActiveChat(null);
 
 async function load() {
@@ -85,5 +92,5 @@ async function remove() {
 
 useIntervalFn(() => images.running && images.refreshRunning().catch(() => {}), 2000);
 
-onMounted(() => (images.loaded ? images.refresh().catch(() => {}) : load()));
+onMounted(() => allowed && (images.loaded ? images.refresh().catch(() => {}) : load()));
 </script>

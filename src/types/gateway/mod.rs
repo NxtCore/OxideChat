@@ -18,7 +18,7 @@ pub use admin::*;
 pub use admission::*;
 pub(crate) use body::ReservedBody;
 pub use cache::{CachedCredential, GatewayCache};
-pub use estimate::{GatewayEstimate, MediaKind, image_tool_estimate, knowledge_estimate};
+pub use estimate::{GatewayEstimate, MediaKind, image_estimate, knowledge_estimate};
 pub use form::{GatewayForm, GatewayFormError};
 pub use keys::*;
 pub use limiter::*;
@@ -115,6 +115,7 @@ impl From<GatewayProviderModel> for OpenAIModel {
 			owned_by: Some(model.provider_name),
 			model_type: Some(model_type.to_string()),
 			capabilities: model.capabilities.0,
+			reasoning_budget: None,
 		}
 	}
 }
@@ -147,6 +148,7 @@ pub fn model_type(capabilities: &[String], output_modalities: &[String]) -> &'st
 		pricing: None,
 		reasoning_budget: None,
 		chat_protocol: None,
+		image: None,
 	}
 	.model_type()
 }

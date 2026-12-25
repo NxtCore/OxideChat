@@ -4,6 +4,7 @@ import type {ImageAction, ImageModel, ImageOutput, ImageRun, ImageRunRequest} fr
 export const useImageStore = defineStore('images', {
 	state: () => ({
 		models: [] as ImageModel[],
+		modelsLoaded: false,
 		runs: [] as ImageRun[],
 		page: 0,
 		hasMore: true,
@@ -15,9 +16,10 @@ export const useImageStore = defineStore('images', {
 	},
 	actions: {
 		ensureModels(): Promise<void> {
-			if (this.models.length) return Promise.resolve();
+			if (this.modelsLoaded) return Promise.resolve();
 			return inflight('image-models', async () => {
 				this.models = (await imageModels()).items;
+				this.modelsLoaded = true;
 			});
 		},
 		async loadMore() {
@@ -57,9 +59,11 @@ export const useImageStore = defineStore('images', {
 			await deleteImageRun(id);
 			this.runs = this.runs.filter(run => run.id !== id);
 		},
-		/** The model for an action: the given one if it can, else the first that can. */
-		modelFor(action: ImageAction, output: ImageOutput, preferred?: string): ImageModel | undefined {
-			const able = this.models.filter(model => model.image.actions.includes(action) && model.image.outputs.includes(output));
+		/** The model for an action that sends `references` pictures: the given one if it can, else the first that can. */
+		modelFor(action: ImageAction, output: ImageOutput, preferred?: string, references = 0): ImageModel | undefined {
+			const able = this.models.filter(
+				model => model.image.actions.includes(action) && model.image.outputs.includes(output) && model.image.max_references >= references && !model.budget_blocked,
+			);
 			return able.find(model => model.id === preferred) ?? able[0];
 		},
 	},

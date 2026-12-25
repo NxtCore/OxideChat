@@ -4,7 +4,7 @@
 			<div class="min-w-0 flex-1">
 				<h2 :id="`run-${run.id}`" class="line-clamp-2 max-w-[75ch] text-sm text-foreground">{{ run.prompt }}</h2>
 				<p class="mt-1 flex flex-wrap gap-x-3 text-xs tabular-nums text-muted-foreground">
-					<span>{{ run.model.display_name }}</span>
+					<span v-if="run.model">{{ run.model.display_name }}</span>
 					<span v-if="run.resolution">{{ run.resolution }}</span>
 					<span v-if="run.cost !== null">{{ formatMoney(run.cost) }}</span>
 					<time :datetime="run.created_at">{{ formatDateTime(run.created_at) }}</time>
@@ -53,9 +53,12 @@
 				</span>
 			</NuxtLink>
 			<template v-if="run.status === 'running'">
-				<ImagePending v-for="index in run.count - run.results.length" :key="index" :run="run" :draft="index === 1 ? run.draft : null" />
+				<ImagePending v-for="index in run.count" :key="index" :run="run" />
 			</template>
 		</div>
+		<p v-if="run.status === 'done' && run.error" class="mt-2 flex items-center gap-2 text-sm text-muted-foreground" role="status" data-testid="image-run-notice">
+			<AlertTriangle class="h-4 w-4 shrink-0" />{{ run.error }}
+		</p>
 	</article>
 </template>
 

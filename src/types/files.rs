@@ -19,6 +19,9 @@ pub const IMAGE_UPLOAD_SOURCE: &str = "upload";
 /// The `source` of an image the image generation tool made.
 pub const IMAGEGEN_SOURCE: &str = "imagegen";
 
+/// The `source` of a picture or SVG a run of the Images page made.
+pub const IMAGE_RUN_SOURCE: &str = "image_run";
+
 /// The `source` of an image uploaded as an icon, which every signed-in user may see.
 pub const ICON_SOURCE: &str = "icon";
 
@@ -209,6 +212,19 @@ impl FileStorage {
 			return Err(FileError::QuotaExceeded);
 		}
 		Ok(tx)
+	}
+
+	/// Refuses to start something that will store files once the user's storage quota is used up.
+	///
+	/// # Errors
+	///
+	/// Returns [`FileError::QuotaExceeded`] or a database error.
+	pub async fn check_room(pool: &PgPool, user_id: &Uuid) -> Result<(), FileError> {
+		let storage = Config::get().storage();
+		if storage.quota_mb.is_some() && !storage.allows_upload(Self::used_bytes(pool, user_id).await?, 1) {
+			return Err(FileError::QuotaExceeded);
+		}
+		Ok(())
 	}
 
 	/// Starts the transaction that replaces a stored file's kept bytes with its extracted text of `text_bytes`,

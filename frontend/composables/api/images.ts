@@ -4,7 +4,10 @@ import type {ImageModel, ImageRun, ImageRunRequest, ImageVersion} from '~/types/
 const runsPath = '/api/v1/image-runs';
 const versionsPath = (imageId: string) => `/api/v1/image-versions/${encodeURIComponent(imageId)}`;
 
-export const imageModels = () => useNuxtApp().$customFetch<PaginatedResponse<ImageModel>>(modelsPath, {params: {type: 'image', size: '100'}});
+export const imageModelsPath = '/api/v1/image-models';
+
+/** Every image model the user may use; the list has no pages. */
+export const imageModels = () => useNuxtApp().$customFetch<PaginatedResponse<ImageModel>>(imageModelsPath);
 
 export const imageRuns = (page: number) => useNuxtApp().$customFetch<PaginatedResponse<ImageRun>>(runsPath, {params: {page: String(page), size: '20'}});
 

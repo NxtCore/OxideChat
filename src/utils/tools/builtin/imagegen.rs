@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use omniference::adapters::AdapterError;
 use omniference::types::{ImageInput, ImageOperation, ImageOptions, ImageRequestIR, ImageResponse, ModelRef};
 use reqwest::{Client, Url, header::CONTENT_TYPE, redirect::Policy};
 use serde::Deserialize;
@@ -11,7 +12,7 @@ use super::super::executor::{ToolContext, ToolError, ToolExecutor};
 use crate::ai::provider_to_config;
 use crate::types::models::Model;
 use crate::types::providers::{Provider, ProviderKind};
-use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_tool_estimate};
+use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_estimate, image_provider_field};
 use crate::types::{get_image_for_user, set_image_caption, store_image};
 use crate::utils::images::{detected_image_mime, safe_image_mime};
 use crate::utils::outbound::{is_allowed_ip, read_limited};
@@ -144,6 +145,7 @@ impl ToolExecutor for ImageGenExecutor {
 			return Err(ToolError::ExecutionFailed("Configured model does not support image editing".to_string()));
 		}
 		let (prompt, input_images, options) = match operation {
+			ImageOperation::Upscale => return Err(ToolError::InvalidInput("Images cannot be enlarged here".to_string())),
 			ImageOperation::Generate => {
 				let input: GenerateImageInput = serde_json::from_value(input).map_err(|error| ToolError::InvalidInput(error.to_string()))?;
 				(input.prompt, Vec::new(), ImageOptions { size: input.size, quality: input.quality, ..ImageOptions::default() })
@@ -160,7 +162,14 @@ impl ToolExecutor for ImageGenExecutor {
 				(input.prompt, vec![self.input_image(&reference, ctx).await?], ImageOptions::default())
 			}
 		};
-		let admission = reserve_budget(ctx, &model.id, image_tool_estimate(prompt.len() as u64, input_images.len() as u64)).await?;
+		let admission = reserve_budget(ctx, &model.id, image_estimate(prompt.len() as u64, input_images.len() as u64, 1)).await?;
+		let metadata = usage_metadata(ctx, &model, &admission);
+		let db = ctx.db.as_ref().ok_or_else(|| ToolError::Internal("Database not available".to_string()))?;
+		let raw_request = match image_provider_field(db, &provider.kind, &metadata, None).await {
+			Ok(field) => field.map(|field| serde_json::Map::from_iter([("provider".to_string(), field)])),
+			Err(AdapterError::Forbidden { message, .. }) => return Err(ToolError::ExecutionFailed(message)),
+			Err(error) => return Err(ToolError::Internal(error.to_string())),
+		};
 		let caption = prompt.clone();
 		let provider_config = provider_to_config(&provider).map_err(|error| ToolError::Internal(error.to_string()))?;
 		let request = ImageRequestIR {
@@ -171,6 +180,8 @@ impl ToolExecutor for ImageGenExecutor {
 				source_model: None,
 				input_modalities: Vec::new(),
 				output_modalities: Vec::new(),
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			operation,
 			prompt,
@@ -178,8 +189,8 @@ impl ToolExecutor for ImageGenExecutor {
 			input_images,
 			options,
 			mask: None,
-			raw_request: None,
-			metadata: usage_metadata(ctx, &model, &admission),
+			raw_request,
+			metadata,
 		};
 		let engine = crate::ai::get();
 		let response = engine.image(request).await.map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;

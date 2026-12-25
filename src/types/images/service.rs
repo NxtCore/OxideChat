@@ -117,12 +117,17 @@ pub async fn store_image_in(db: &mut PgConnection, data: &[u8], mime_type: &str,
 ///
 /// Returns a database error when the delete fails; a file that cannot be removed is only logged.
 pub async fn delete_unreferenced_images(db: &PgPool) -> Result<(), sqlx::Error> {
-	for path in ImageContent::delete_unreferenced(db).await? {
+	remove_stored_files(ImageContent::delete_unreferenced(db).await?).await;
+	Ok(())
+}
+
+/// Removes the files of deleted images from disk; one that cannot be removed is only logged.
+pub(super) async fn remove_stored_files(paths: impl IntoIterator<Item = String, IntoIter: Send> + Send) {
+	for path in paths {
 		if let Err(error) = fs::remove_file(storage_path().join(&path)).await {
 			tracing::warn!(%error, path, "failed to remove the file of a deleted image");
 		}
 	}
-	Ok(())
 }
 
 /// Store an image from a base64 data URI (e.g., "data:image/png;base64,...")

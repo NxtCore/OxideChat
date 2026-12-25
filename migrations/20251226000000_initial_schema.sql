@@ -205,6 +205,7 @@ CREATE TABLE IF NOT EXISTS models (
     is_enabled BOOLEAN DEFAULT true,
     display_name_edited BOOLEAN NOT NULL DEFAULT false,
     disabled_by_admin BOOLEAN NOT NULL DEFAULT false,
+    image_support JSONB,  -- the options an image model takes (Omniference's ImageSupport); NULL when they are not known
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(provider_id, model_id),
@@ -441,6 +442,41 @@ CREATE TABLE IF NOT EXISTS files (
 );
 
 CREATE INDEX IF NOT EXISTS idx_files_user_id ON files(user_id);
+
+-- The Images page: a run is one request, and every change to a result is a run of its own whose root is the first result.
+CREATE TABLE IF NOT EXISTS image_runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    root_id UUID,
+    model_id UUID REFERENCES models(id) ON DELETE SET NULL,  -- NULL for an SVG edited by hand
+    action TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    output TEXT NOT NULL CHECK (output IN ('image', 'svg')),
+    aspect_ratio TEXT,
+    resolution TEXT,
+    count SMALLINT NOT NULL DEFAULT 1 CHECK (count BETWEEN 1 AND 4),
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')),
+    error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS image_results (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    run_id UUID NOT NULL REFERENCES image_runs(id) ON DELETE CASCADE,
+    position SMALLINT NOT NULL,
+    file_id UUID NOT NULL REFERENCES files(id),
+    kind TEXT NOT NULL CHECK (kind IN ('image', 'svg')),
+    width INTEGER NOT NULL CHECK (width > 0),
+    height INTEGER NOT NULL CHECK (height > 0),
+    layer_ids UUID[] NOT NULL DEFAULT '{}'  -- files of a result split into layers, back to front
+);
+
+ALTER TABLE image_runs ADD CONSTRAINT image_runs_root_id_fkey FOREIGN KEY (root_id) REFERENCES image_results(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_image_runs_user_created ON image_runs(user_id, created_at DESC) WHERE root_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_image_runs_root ON image_runs(root_id) WHERE root_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_image_runs_model ON image_runs(model_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_image_results_run ON image_results(run_id);
+CREATE INDEX IF NOT EXISTS idx_image_results_file ON image_results(file_id);
 
 INSERT INTO roles (name, is_builtin) VALUES ('admin', true), ('user', true) ON CONFLICT DO NOTHING;
 
@@ -1017,11 +1053,14 @@ CREATE TABLE IF NOT EXISTS usage_events (
     cost_total NUMERIC(12,6) NOT NULL DEFAULT 0 CHECK (cost_total >= 0),
     -- The guard event a check request belongs to; no foreign key, events may be deleted first.
     guard_event_id UUID,
+    -- The Images page run a request belongs to; no foreign key, runs may be deleted first.
+    image_run_id UUID,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_usage_events_user_created ON usage_events(user_id, created_at) INCLUDE (cost_total);
 CREATE INDEX IF NOT EXISTS idx_usage_events_guard_event ON usage_events(guard_event_id) WHERE guard_event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_usage_events_image_run ON usage_events(image_run_id) WHERE image_run_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_usage_events_model_created ON usage_events(model_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_usage_events_team_created ON usage_events(team_id, created_at) INCLUDE (cost_total);
 CREATE INDEX IF NOT EXISTS idx_usage_events_api_key_created ON usage_events(api_key_id, created_at) INCLUDE (cost_total);
@@ -8882,8 +8921,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'images.generate', 'Erstellen'),
     ('en', 'images.creating', 'Creating'),
     ('de', 'images.creating', 'Wird erstellt'),
-    ('en', 'images.drawing', 'Drawing'),
-    ('de', 'images.drawing', 'Wird gezeichnet'),
     ('en', 'images.start_failed', 'The image could not be started. Try again.'),
     ('de', 'images.start_failed', 'Das Bild konnte nicht gestartet werden. Versuchen Sie es erneut.'),
     ('en', 'images.failed', 'The image could not be created. Try again or pick another model.'),
@@ -8958,8 +8995,6 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'images.actions.transparent', 'Hintergrund entfernen'),
     ('en', 'images.actions.upscale', 'Enlarge to 4K'),
     ('de', 'images.actions.upscale', 'Auf 4K vergrößern'),
-    ('en', 'images.actions.animate', 'Animate'),
-    ('de', 'images.actions.animate', 'Animieren'),
     ('en', 'images.actions.edit', 'Edited by hand'),
     ('de', 'images.actions.edit', 'Von Hand bearbeitet'),
     ('en', 'images.layers.title', 'Layers'),
@@ -9003,5 +9038,33 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'images.svg.discard', 'Discard'),
     ('de', 'images.svg.discard', 'Verwerfen'),
     ('en', 'images.svg.save', 'Save as new version'),
-    ('de', 'images.svg.save', 'Als neue Version speichern')
+    ('de', 'images.svg.save', 'Als neue Version speichern'),
+    ('en', 'images.error.invalid', 'This request is not valid.'),
+    ('de', 'images.error.invalid', 'Diese Anfrage ist ungültig.'),
+    ('en', 'images.error.model_unavailable', 'This model is not available or cannot do this.'),
+    ('de', 'images.error.model_unavailable', 'Dieses Modell ist nicht verfügbar oder kann das nicht.'),
+    ('en', 'images.error.invalid_svg', 'This SVG could not be read.'),
+    ('de', 'images.error.invalid_svg', 'Dieses SVG konnte nicht gelesen werden.'),
+    ('en', 'images.error.budget_exceeded', 'Your budget is used up.'),
+    ('de', 'images.error.budget_exceeded', 'Ihr Budget ist aufgebraucht.'),
+    ('en', 'images.error.timed_out', 'The model took too long to answer.'),
+    ('de', 'images.error.timed_out', 'Das Modell hat zu lange gebraucht.'),
+    ('en', 'images.error.interrupted', 'The server was restarted before this image was finished.'),
+    ('de', 'images.error.interrupted', 'Der Server wurde neu gestartet, bevor dieses Bild fertig war.'),
+    ('en', 'images.error.svg_missing', 'The provider could not build the SVG and returned a PNG instead. It was still billed.'),
+    ('de', 'images.error.svg_missing', 'Der Anbieter konnte das SVG nicht erstellen und hat stattdessen ein PNG geliefert. Es wurde trotzdem berechnet.'),
+    ('en', 'images.error.partial', 'Some of the results could not be created.'),
+    ('de', 'images.error.partial', 'Einige Ergebnisse konnten nicht erstellt werden.'),
+    ('en', 'settings.admin_config.tabs.images', 'Images'),
+    ('de', 'settings.admin_config.tabs.images', 'Bilder'),
+    ('en', 'settings.admin_config.images_enabled', 'Images page'),
+    ('de', 'settings.admin_config.images_enabled', 'Seite „Bilder“'),
+    ('en', 'settings.admin_config.images_enabled_hint', 'Lets users create and change pictures and SVGs with the image models their teams may use. Every request counts toward their budget.'),
+    ('de', 'settings.admin_config.images_enabled_hint', 'Benutzer können Bilder und SVGs mit den Bildmodellen erstellen und ändern, die ihre Teams verwenden dürfen. Jede Anfrage zählt zu ihrem Budget.'),
+    ('en', 'settings.admin_config.images_access', 'Who can use it'),
+    ('de', 'settings.admin_config.images_access', 'Wer sie verwenden darf'),
+    ('en', 'settings.admin_config.images_access_hint', 'Everyone, or only the teams and users you choose. Images stay stored when someone loses access.'),
+    ('de', 'settings.admin_config.images_access_hint', 'Alle oder nur die ausgewählten Teams und Benutzer. Bilder bleiben gespeichert, wenn jemand den Zugriff verliert.'),
+    ('en', 'settings.admin_config.images_access_empty', 'Nobody can use the Images page.'),
+    ('de', 'settings.admin_config.images_access_empty', 'Niemand kann die Seite „Bilder“ verwenden.')
 ON CONFLICT (language, key_path) DO NOTHING;

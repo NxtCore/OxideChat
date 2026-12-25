@@ -22,6 +22,7 @@ dependencies = [
  "http-body",
  "hyper",
  "hyper-util",
+ "image",
  "infer",
  "libc",
  "mimalloc",
@@ -29,6 +30,7 @@ dependencies = [
  "omniference",
  "pdf-extract",
  "pdf_oxide",
+ "quick-xml",
  "rand 0.10.5",
  "reqwest",
  "rust_decimal",
@@ -719,6 +721,12 @@ checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
 
 [[package]]
 name = "colorchoice"
@@ -1515,7 +1523,6 @@ checksum = "9a31d2a3fbaaeb2af2368bbdd904aa8e812d3c04a1ee10d3171f52d556e5d0a3"
 dependencies = [
  "futures-channel",
  "futures-core",
- "futures-executor",
  "futures-io",
  "futures-sink",
  "futures-task",
@@ -1676,6 +1683,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
 dependencies = [
  "polyval",
+]
+
+[[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "color_quant",
+ "weezl 0.1.12",
 ]
 
 [[package]]
@@ -2160,12 +2177,25 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "color_quant",
+ "gif",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
  "tiff",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c8d2831f3eb9706eeac62164959a288f12c047a3c53b353c6c00d5d60eb5c7f"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -2941,9 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "omniference"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bed03d74c556fc5017c2241219fa69ff848b9688afcc18a9802dbf8bda8a894"
+version = "0.18.0"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -2954,8 +2982,6 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "crc32fast",
- "dotenvy",
- "futures",
  "futures-util",
  "google-cloud-auth",
  "hex",
@@ -2963,7 +2989,6 @@ dependencies = [
  "hyper",
  "include_dir",
  "percent-encoding",
- "regex",
  "reqwest",
  "serde",
  "serde_json",
@@ -2971,7 +2996,6 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
- "tokio-stream",
  "tokio-util",
  "toml 1.2.1+spec-1.1.0",
  "tower",

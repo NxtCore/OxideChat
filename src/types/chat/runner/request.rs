@@ -339,6 +339,7 @@ fn apply_resolved_tools_and_system_prompt(inputs: &RequestInputs<'_>, ir: &mut C
 				role: Role::System,
 				parts: vec![ContentPart::Text(system_segments.join("\n\n"))],
 				name: None,
+				is_error: None,
 			},
 		);
 	}

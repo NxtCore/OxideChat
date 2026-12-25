@@ -41,7 +41,7 @@ reqwest = { version = "0.13", default-features = false, features = [
     "stream",
 ] }
 tower-http = { version = "0.7", features = ["cors"] }
-omniference = { version = "0.17.0", features = ["google-auth"] }
+omniference = { version = "0.18.0", features = ["google-auth"] }
 aes-gcm = "0.11"
 rand = "0.10"
 rust_decimal = { version = "1.43.0", features = ["db-postgres", "serde"] }
@@ -58,6 +58,8 @@ thiserror = "2"
 async-trait = "0.1"
 anyhow = "1"
 infer = "0.22"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+quick-xml = "0.42"
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
 html2text = "0.17"
 libc = "0.2"

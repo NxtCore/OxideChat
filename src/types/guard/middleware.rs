@@ -16,9 +16,9 @@ use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError
 use rust_decimal::Decimal;
 use futures_util::StreamExt;
 use async_trait::async_trait;
-use omniference::adapter::AdapterError;
+use omniference::adapters::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
-use omniference::types::ChatRequestIR;
+use omniference::types::{ChatRequestIR, ContentPart, Message, Role};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
@@ -75,12 +75,12 @@ impl GuardMiddleware {
 	}
 
 	/// What happens to the request: an enforced rule's block or reroute, else a web chat's pin.
-	async fn check(&self, request: &ChatRequestIR) -> anyhow::Result<Outcome> {
-		let request_type = request.metadata.get("oxide_request_type").map_or("gateway", String::as_str);
+	async fn check(&self, messages: &[Message], metadata: &BTreeMap<String, String>) -> anyhow::Result<Outcome> {
+		let request_type = metadata.get("oxide_request_type").map_or("gateway", String::as_str);
 		if UNCHECKED_REQUEST_TYPES.contains(&request_type) {
 			return Ok(Outcome::Pass);
 		}
-		let chat_id = request.metadata.get(KNOWLEDGE_CHAT_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok());
+		let chat_id = metadata.get(KNOWLEDGE_CHAT_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok());
 		let pin = self.pinned(chat_id.as_ref()).await?;
 		if request_type == "title" {
 			return Ok(pin);
@@ -90,19 +90,48 @@ impl GuardMiddleware {
 		} else {
 			GuardSource::WebChat
 		};
-		let subject = subject_of(&request.metadata);
-		let billing = billing(&subject, chat_id, request);
+		let subject = subject_of(metadata);
+		let billing = billing(&subject, chat_id, metadata);
 		let checked = match source {
-			GuardSource::WebChat => self.check_web_chat(request, &subject, &billing).await?,
-			GuardSource::Gateway => self.check_gateway(request, &subject, &billing).await?,
+			GuardSource::WebChat => self.check_web_chat(messages, &subject, &billing).await?,
+			GuardSource::Gateway => self.check_gateway(messages, &subject, &billing).await?,
 		};
 		let Some((rules, results)) = checked else {
 			return Ok(pin);
 		};
-		if let Err(error) = record(&self.state.db, &rules, &results, &subject, &request.metadata).await {
+		if let Err(error) = record(&self.state.db, &rules, &results, &subject, metadata).await {
 			tracing::error!(%error, "failed to record guard events");
 		}
 		Ok(outcome(&rules, &results, chat_id, pin))
+	}
+
+	/// Checks the prompt of an image request, which does not pass through the middleware. A rule that would reroute it
+	/// refuses it, since reroute targets are chat models.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to answer with, also when the check could not run.
+	pub async fn check_image_prompt(&self, prompt: &str, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+		if prompt.trim().is_empty() {
+			return Ok(());
+		}
+		let message = Message {
+			role: Role::User,
+			parts: vec![ContentPart::Text(prompt.to_string())],
+			name: None,
+			is_error: None,
+		};
+		let refusal = match self.check(&[message], metadata).await {
+			Ok(Outcome::Pass) => return Ok(()),
+			Ok(Outcome::Block(error)) => error,
+			Ok(Outcome::Reroute { .. }) => blocked(I18n::get().translate("guard.reroute_unavailable", &None)),
+			Err(error) => {
+				tracing::error!(%error, "guard check of an image prompt failed");
+				return Err(AdapterError::Internal("guard check failed".to_string()));
+			}
+		};
+		record_guard_action(crate::types::GUARD_BLOCKED);
+		Err(refusal)
 	}
 
 	/// A web chat's pin as a reroute; nothing for other requests.
@@ -151,7 +180,7 @@ impl GuardMiddleware {
 		if rules.is_empty() {
 			return Ok(Outcome::Pass);
 		}
-		let billing = billing(&subject, None, request);
+		let billing = billing(&subject, None, &request.metadata);
 		let results = evaluate_gateway(&self.state, &rules, &units, &billing, subject.api_key_id).await;
 		let (rules, results): Checked = rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip();
 		let decision = outcome(&rules, &results, None, Outcome::Pass);
@@ -218,8 +247,8 @@ impl GuardMiddleware {
 	}
 
 	/// The new user message, checked by every rule.
-	async fn check_web_chat(&self, request: &ChatRequestIR, subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
-		let Some(prompt) = guard_prompt(&request.messages) else {
+	async fn check_web_chat(&self, messages: &[Message], subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+		let Some(prompt) = guard_prompt(messages) else {
 			return Ok(None);
 		};
 		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::WebChat, GuardStage::Input).await?;
@@ -231,7 +260,7 @@ impl GuardMiddleware {
 	}
 
 	/// Every message the key's earlier requests did not already pass.
-	async fn check_gateway(&self, request: &ChatRequestIR, subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+	async fn check_gateway(&self, messages: &[Message], subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
 		if self.state.gateway_cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, subject) {
 			return Ok(None);
 		}
@@ -241,7 +270,7 @@ impl GuardMiddleware {
 			self.state.gateway_cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, subject, epoch);
 			return Ok(None);
 		}
-		let units = message_texts(&request.messages);
+		let units = message_texts(messages);
 		if units.is_empty() {
 			return Ok(None);
 		}
@@ -276,13 +305,13 @@ fn outcome(rules: &[GuardRule], results: &[GuardRuleResult], chat_id: Option<Uui
 }
 
 /// Live checks are billed to the request's subject as `guard`.
-fn billing<'a>(subject: &'a GuardSubject, chat_id: Option<Uuid>, request: &ChatRequestIR) -> GuardBilling<'a> {
+fn billing<'a>(subject: &'a GuardSubject, chat_id: Option<Uuid>, metadata: &BTreeMap<String, String>) -> GuardBilling<'a> {
 	GuardBilling {
 		subject,
 		request_type: "guard",
 		event_id: None,
 		chat_id,
-		within: request.metadata.get(BUDGET_RESERVATION_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok()),
+		within: metadata.get(BUDGET_RESERVATION_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok()),
 	}
 }
 
@@ -297,7 +326,7 @@ fn blocked(message: String) -> AdapterError {
 #[async_trait]
 impl Middleware for GuardMiddleware {
 	async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
-		let admission = match self.check(&request).await? {
+		let admission = match self.check(&request.messages, &request.metadata).await? {
 			Outcome::Pass => return next.handle(request, cancel).await,
 			Outcome::Block(error) => {
 				record_guard_action(crate::types::GUARD_BLOCKED);

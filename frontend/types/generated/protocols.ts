@@ -45,7 +45,7 @@ export const KIND_OWN_API: Record<string, Protocol[]> = {
 	CUSTOM: [],
 	CORTECS: [],
 	MISTRAL: [],
-	BEDROCK: [],
+	BEDROCK: ['embeddings', 'images'],
 };
 
 /** The path Omniference appends to a provider's base URL for each protocol. */

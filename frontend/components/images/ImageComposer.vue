@@ -182,7 +182,7 @@ async function submit() {
 
 function reuse(run: ImageRun) {
 	output.value = run.output;
-	modelId.value = run.model.id;
+	modelId.value = run.model?.id;
 	prompt.value = run.prompt;
 	count.value = String(run.count);
 	nextTick(() => {

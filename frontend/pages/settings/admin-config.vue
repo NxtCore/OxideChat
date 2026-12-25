@@ -253,6 +253,32 @@
 			</div>
 		</div>
 
+		<div v-show="currentTab === 'images'">
+			<div class="rounded-lg border border-border bg-card p-6">
+				<SettingsRow :label="store.getTranslation('settings.admin_config.images_enabled')" :hint="store.getTranslation('settings.admin_config.images_enabled_hint')">
+					<ShadSwitch v-model="form.images.enabled" :disabled="!canEdit || settingsForm.saving" data-testid="config-images" />
+				</SettingsRow>
+
+				<SettingsRow
+					v-if="form.images.enabled"
+					:label="store.getTranslation('settings.admin_config.images_access')"
+					:hint="store.getTranslation('settings.admin_config.images_access_hint')"
+					stacked
+				>
+					<SettingsAssignmentPicker
+						v-if="imageAssignments.data.value"
+						context="images"
+						:kinds="imageAssignments.data.value.kinds"
+						:model-value="imageAssignments.targets.value"
+						:disabled="!canEdit || settingsForm.saving"
+						:empty-hint="store.getTranslation('settings.admin_config.images_access_empty')"
+						test-id="config-images-targets"
+						@update:model-value="imageAssignments.stage"
+					/>
+				</SettingsRow>
+			</div>
+		</div>
+
 		<div v-show="currentTab === 'providers'" class="space-y-6">
 			<div class="rounded-lg border border-border bg-card p-6">
 				<SettingsRow :label="store.getTranslation('settings.admin_config.provider_selector.label')" :hint="store.getTranslation('settings.admin_config.provider_selector.hint')">
@@ -292,7 +318,7 @@ import {AlertTriangle} from 'lucide-vue-next';
 import type {ModelList} from '~/types/chat';
 import type {AssignmentTarget} from '~/types/assignments';
 
-const TABS = ['general', 'chat', 'providers', 'sign_in'];
+const TABS = ['general', 'chat', 'images', 'providers', 'sign_in'];
 const NO_THEME = 'none';
 const CUSTOM_THEME = 'custom';
 const MAX_TEMPORARY_HOURS = 720;
@@ -340,6 +366,9 @@ const form = reactive({
 	},
 	interactive_ui: {
 		all_models: store.base?.interactive_ui?.all_models ?? false,
+	},
+	images: {
+		enabled: store.base?.images.enabled ?? false,
 	},
 	default_starters_mode: initialStartersMode(store.base?.default_starters),
 	default_starters: padStarters(store.base?.default_starters),
@@ -445,7 +474,7 @@ const settingsForm = useSettingsForm({
 	savedKey: 'settings.admin_config.save_success',
 	errorKey: 'settings.admin_config.save_error',
 	save: async () => {
-		const selectorChanged = store.base?.provider_routing.selector_enabled !== form.provider_routing.selector_enabled;
+		const accessChanged = store.base?.provider_routing.selector_enabled !== form.provider_routing.selector_enabled || store.base?.images.enabled !== form.images.enabled;
 		form.storage.quota_mb = quotaValue(form.storage.quota_mb) ?? null;
 		const starters = defaultStartersPayload();
 		const {default_starters_mode: _mode, default_starters: _raw, ...payloadRest} = form;
@@ -453,9 +482,9 @@ const settingsForm = useSettingsForm({
 		form.default_starters = padStarters(starters);
 		form.default_starters_mode = initialStartersMode(starters);
 		emptyStartersMode = 'disabled';
-		if (selectorChanged) store.refreshChatProviderSelector();
+		if (accessChanged) store.refreshUserAccess();
 		if (store.base) {
-			const {language, interactive_ui, default_starters_mode: _m, default_starters: _s, ...rest} = form;
+			const {language, interactive_ui, default_starters_mode: _m, default_starters: _s, images: _i, ...rest} = form;
 			Object.assign(store.base, JSON.parse(JSON.stringify(rest)), {
 				default_language: language,
 				default_starters: starters,
@@ -483,6 +512,10 @@ const interactiveAssignments = useAssignments({
 });
 settingsForm.register(interactiveAssignments.part);
 
+const IMAGE_ASSIGNMENTS_PATH = '/api/v1/admin/config/images/assignments';
+const imageAssignments = useAssignments({path: IMAGE_ASSIGNMENTS_PATH, standalone: true, saved: () => store.refreshUserAccess()});
+settingsForm.register(imageAssignments.part);
+
 function describeInteractiveTarget(target: AssignmentTarget): string {
 	return store.getTranslation(
 		target.kind === 'provider' ? 'settings.admin_config.interactive_ui_describe_provider' : 'settings.admin_config.interactive_ui_describe_model',
@@ -492,5 +525,6 @@ function describeInteractiveTarget(target: AssignmentTarget): string {
 onMounted(() => {
 	themeStore.fetchAllThemes();
 	void interactiveAssignments.load(INTERACTIVE_UI_ASSIGNMENTS_PATH);
+	void imageAssignments.load(IMAGE_ASSIGNMENTS_PATH);
 });
 </script>

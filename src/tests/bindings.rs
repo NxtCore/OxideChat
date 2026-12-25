@@ -88,6 +88,7 @@ mod tests {
 			UserBudgetOverviewResponse,
 			UserBudgetStatus,
 			TeamRole,
+			ImageModelResponse, ImageRunResponse, ImageVersionResponse, StartImageRunRequest,
 			RoleResponse,
 			PermissionResponse,
 			SaveRoleRequest,

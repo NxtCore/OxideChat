@@ -20,7 +20,7 @@
 				</span>
 				<kbd class="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:inline-block">{{ modKey }}+K</kbd>
 			</ShadButton>
-			<ShadButton as-child variant="ghost" class="justify-start rounded-lg px-3" :class="onImages ? 'bg-muted text-foreground' : 'text-muted-foreground'">
+			<ShadButton v-if="store.base?.images.available" as-child variant="ghost" class="justify-start rounded-lg px-3" :class="onImages ? 'bg-muted text-foreground' : 'text-muted-foreground'">
 				<NuxtLink to="/images" data-testid="sidebar-images"><Image class="h-4 w-4" />{{ store.getTranslation('images.title') }}</NuxtLink>
 			</ShadButton>
 		</div>

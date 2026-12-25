@@ -41,6 +41,12 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 			serde_json::to_value(&model.input_modalities).map_err(|source| ProviderSyncError::Serialize { field: "input_modalities", model: model.id.clone(), source })?;
 		let output_modalities_json =
 			serde_json::to_value(&model.output_modalities).map_err(|source| ProviderSyncError::Serialize { field: "output_modalities", model: model.id.clone(), source })?;
+		let image_support_json = model
+			.image
+			.as_ref()
+			.map(serde_json::to_value)
+			.transpose()
+			.map_err(|source| ProviderSyncError::Serialize { field: "image", model: model.id.clone(), source })?;
 
 		sync_models.push(ModelSyncInput {
 			provider_id: provider.id,
@@ -51,6 +57,7 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 			output_modalities: output_modalities_json,
 			context_length: model.context_length.map(|c| c as i32),
 			max_tokens: model.max_tokens.map(|c| c as i32),
+			image_support: image_support_json,
 		});
 	}
 

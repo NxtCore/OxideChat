@@ -130,6 +130,7 @@ mod tests {
 			role,
 			parts: vec![ContentPart::Text(content.to_string())],
 			name: None,
+			is_error: None,
 		}
 	}
 
@@ -891,10 +892,16 @@ mod tests {
 			enforced.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
 			let error = send(&pool, user, "chat", "my password is hunter2").await.err().ok_or("expected a block")?;
 			use omniference::skins::SkinErrorHandler;
-			let response = omniference::skins::OpenAIErrorHandler.handle_inference_error(&omniference::adapter::InferenceError::from_handler_error(error));
+			let response = omniference::skins::OpenAIErrorHandler.handle_inference_error(&omniference::adapters::InferenceError::from_handler_error(error));
 			assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
 			let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 10_000).await?)?;
 			assert_eq!(body["error"]["code"], "guard_blocked");
+
+			let metadata = [("oxide_user_id", user.to_string()), ("oxide_request_type", "image".to_string())].map(|(key, value)| (key.to_string(), value)).into();
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			let image = guard.check_image_prompt("my password is hunter2", &metadata).await;
+			assert!(matches!(image, Err(omniference::adapters::AdapterError::Forbidden { ref code, .. }) if code == "guard_blocked"), "{image:?}");
+			assert!(guard.check_image_prompt(" ", &metadata).await.is_ok(), "actions without a prompt have nothing to check");
 
 			assert!(send(&pool, user, "title", "my password is hunter2").await.is_ok());
 			assert!(send(&pool, user, "rag_ocr", "my password is hunter2").await.is_ok(), "document reading is no prompt");
@@ -903,7 +910,7 @@ mod tests {
 				.bind(user)
 				.fetch_all(&pool)
 				.await?;
-			assert_eq!(events.len(), 3);
+			assert_eq!(events.len(), 5);
 			assert!(events.iter().all(|(_, action, error)| action == "block" && error.is_some()));
 			let stored: String = sqlx::query_scalar("SELECT COALESCE(string_agg(row_to_json(e)::text, ''), '') FROM guard_events e")
 				.fetch_one(&pool)

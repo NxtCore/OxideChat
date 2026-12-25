@@ -15,10 +15,14 @@ export const noSvgEdits = (): SvgEdits => ({colors: {}, texts: {}, hidden: []});
 
 export const hasSvgEdits = (edits: SvgEdits) => edits.hidden.length > 0 || Object.keys(edits.colors).length > 0 || Object.keys(edits.texts).length > 0;
 
-// shortcut: only hex colours are listed, rgb() and named ones stay as they are; add them once models are seen to use them.
-const COLOR = /(?<![\w-])((?:fill|stroke|stop-color|flood-color|lighting-color|color)\s*(?:=\s*["']|:\s*))(#(?:[0-9a-f]{6}|[0-9a-f]{3}))(?![\w-])/gi;
+// shortcut: only hex colours and plain rgb() ones, which Recraft writes, are listed; add named ones once models are seen to use them.
+const COLOR = /(?<![\w-])((?:fill|stroke|stop-color|flood-color|lighting-color|color)\s*(?:=\s*["']|:\s*))(#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![\w-])|rgb\(\s*\d{1,3}(?:\s*,\s*|\s+)\d{1,3}(?:\s*,\s*|\s+)\d{1,3}\s*\))/gi;
 
-const longHex = (hex: string) => (hex.length === 4 ? `#${[...hex.slice(1)].map(digit => digit + digit).join('')}` : hex).toLowerCase();
+/** `#abc`, `#AABBCC` and `rgb(170, 187, 204)` as `#aabbcc`. */
+function longHex(color: string): string {
+	if (!color.startsWith('#')) return `#${color.match(/\d+/g)!.map(part => Math.min(255, Number(part)).toString(16).padStart(2, '0')).join('')}`;
+	return (color.length === 4 ? `#${[...color.slice(1)].map(digit => digit + digit).join('')}` : color).toLowerCase();
+}
 
 /** The colours of an SVG as six-digit hex values, the most used first. */
 export function svgColors(markup: string): string[] {
@@ -85,16 +89,14 @@ export function applySvgEdits(markup: string, edits: SvgEdits, focus: number | n
 	return new XMLSerializer().serializeToString(doc);
 }
 
-/** An unfinished SVG as a picture: the HTML parser closes the tags the model has not written yet. */
-export function draftUrl(draft: string): string | undefined {
-	const svg = new DOMParser().parseFromString(draft, 'text/html').querySelector('svg');
-	return svg ? `data:image/svg+xml,${encodeURIComponent(new XMLSerializer().serializeToString(svg))}` : undefined;
-}
-
-/** Draws pictures over each other, back to front, into one PNG. */
-export async function toPng(urls: string[], width: number, height: number): Promise<Blob> {
+/** Draws pictures over each other, back to front, into one PNG; `background` fills what they leave transparent. */
+export async function toPng(urls: string[], width: number, height: number, background?: string): Promise<Blob> {
 	const canvas = Object.assign(document.createElement('canvas'), {width, height});
 	const context = canvas.getContext('2d')!;
+	if (background) {
+		context.fillStyle = background;
+		context.fillRect(0, 0, width, height);
+	}
 	for (const url of urls) {
 		const image = new Image(width, height);
 		image.src = url;

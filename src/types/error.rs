@@ -7,7 +7,7 @@ use crate::types::guard::GuardError;
 use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
 use crate::types::tools::McpAuthError;
-use crate::types::{ArenaError, ChatShareError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
+use crate::types::{ImageRunError, ArenaError, ChatShareError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
 use axum::response::{IntoResponse, Response};
@@ -63,6 +63,9 @@ pub enum AppError {
 	/// A sign-in to an MCP server could not be started, finished or used.
 	#[error(transparent)]
 	McpAuth(#[from] McpAuthError),
+	/// An image run could not be started, found or saved.
+	#[error(transparent)]
+	ImageRun(#[from] ImageRunError),
 	/// A chat share could not be created, updated, revoked, or viewed.
 	#[error(transparent)]
 	ChatShare(#[from] ChatShareError),
@@ -135,6 +138,10 @@ impl AppError {
 			Self::File(FileError::Database(_) | FileError::Storage(_)) => ErrorCode::InternalError,
 			Self::File(FileError::Busy | FileError::QuotaExceeded | FileError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::File(_) => ErrorCode::ValidationFailed,
+			Self::ImageRun(ImageRunError::NotFound) => ErrorCode::NotFound,
+			Self::ImageRun(ImageRunError::Database(_) | ImageRunError::File(FileError::Database(_) | FileError::Storage(_))) => ErrorCode::InternalError,
+			Self::ImageRun(ImageRunError::File(_)) => ErrorCode::TooManyRequests,
+			Self::ImageRun(_) => ErrorCode::ValidationFailed,
 			Self::Guard(GuardError::NotFound) => ErrorCode::NotFound,
 			Self::Guard(GuardError::Conflict) => ErrorCode::GuardRuleChanged,
 			Self::Guard(GuardError::RateLimited) => ErrorCode::TooManyRequests,
@@ -199,6 +206,8 @@ impl AppError {
 			Self::Rag(error) if matches!(code, ErrorCode::ValidationFailed | ErrorCode::TooManyRequests) => Some(error.reason()),
 			Self::GatewayModel(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			Self::Guard(error) if error.has_reason() => Some(error.reason()),
+			Self::ImageRun(ImageRunError::File(error)) if code != ErrorCode::InternalError => Some(error.reason()),
+			Self::ImageRun(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			Self::File(error) if code != ErrorCode::InternalError => Some(error.reason()),
 			Self::McpAuth(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),
 			Self::ChatImport(error) if code == ErrorCode::ValidationFailed => Some(error.reason()),

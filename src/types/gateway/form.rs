@@ -116,24 +116,24 @@ impl GatewayForm {
 	/// Returns the rejection the multipart extractor reports.
 	#[cfg(test)]
 	pub async fn multipart(&self) -> Result<Multipart, MultipartRejection> {
-		self.encode_multipart(None).await
+		self.encode_multipart(&[]).await
 	}
 
-	/// Like [`Self::multipart`], replacing the `model` field with `model` without cloning the uploaded file parts.
+	/// Like [`Self::multipart`], replacing the named text fields without cloning the uploaded file parts.
 	///
 	/// # Errors
 	/// Returns the rejection the multipart extractor reports.
-	pub async fn multipart_with_model(&self, model: &str) -> Result<Multipart, MultipartRejection> {
-		self.encode_multipart(Some(model)).await
+	pub async fn multipart_with(&self, fields: &[(&str, &str)]) -> Result<Multipart, MultipartRejection> {
+		self.encode_multipart(fields).await
 	}
 
-	async fn encode_multipart(&self, model_override: Option<&str>) -> Result<Multipart, MultipartRejection> {
+	async fn encode_multipart(&self, overrides: &[(&str, &str)]) -> Result<Multipart, MultipartRejection> {
 		let boundary = format!("oxide-{}", Uuid::new_v4().simple());
-		let extra = model_override.map_or(0, |model| model.len() + 128);
+		let extra = overrides.iter().map(|(_, value)| value.len() + 128).sum::<usize>();
 		let size = self.parts.iter().map(|part| part.bytes.len() + 256).sum::<usize>() + extra + 64;
 		let mut body = Vec::with_capacity(size);
 		for part in &self.parts {
-			if model_override.is_some() && part.name == "model" {
+			if overrides.iter().any(|(name, _)| part.name == *name) {
 				continue;
 			}
 			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"", quoted(&part.name)).as_bytes());
@@ -148,8 +148,8 @@ impl GatewayForm {
 			body.extend_from_slice(&part.bytes);
 			body.extend_from_slice(b"\r\n");
 		}
-		if let Some(model) = model_override {
-			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n").as_bytes());
+		for (name, value) in overrides {
+			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
 		}
 		body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 		let mut request = Request::new(Body::from(body));

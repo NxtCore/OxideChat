@@ -16,6 +16,12 @@ describe('svg colours', () => {
 		expect(changed).toContain('url(#abc)');
 	});
 
+	test('rgb() colours count as the hex colour they stand for', () => {
+		const rgb = '<path fill="rgb(170,187,204)"/><path style="stroke: RGB( 17 34 51 )"/><path fill="#aabbcc"/><path fill="rgb(10%,0%,0%)"/>';
+		expect(svgColors(rgb)).toEqual(['#aabbcc', '#112233']);
+		expect(recolorSvg(rgb, {'#aabbcc': '#ff0000'})).toStartWith('<path fill="#ff0000"/><path style="stroke: RGB( 17 34 51 )"/><path fill="#ff0000"/>');
+	});
+
 	test('two swapped colours do not overwrite each other', () => {
 		expect(recolorSvg('<a fill="#111111"/><a fill="#222222"/>', {'#111111': '#222222', '#222222': '#111111'})).toBe('<a fill="#222222"/><a fill="#111111"/>');
 	});

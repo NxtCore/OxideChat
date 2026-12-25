@@ -7,7 +7,7 @@ use crate::logging::{AuditLog, LogEvent};
 use crate::types::consts::{ADMIN_CONFIG_EDIT, ADMIN_CONFIG_VIEW};
 use crate::utils::response::ErrorCode;
 use crate::types::{
-	AppError, AuthUser, GlobalConfigResponse, InteractiveUiSettings, JobState, MAX_INSTANCE_NAME_CHARS, ReplaceAssignmentsRequest, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok,
+	AppError, AuthUser, GlobalConfigResponse, ImageAccess, InteractiveUiSettings, JobState, MAX_INSTANCE_NAME_CHARS, ReplaceAssignmentsRequest, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok,
 	normalize_starters,
 };
 use axum::{Json, extract::State, response::Response};
@@ -95,4 +95,28 @@ pub async fn replace_interactive_ui_assignments(
 		.await
 		.map_err(|error| error.map_or_else(|| ErrorCode::ValidationFailed.into(), AppError::from))?;
 	json_ok(Config::interactive_ui_assignments(&state.db, &settings).await?)
+}
+
+/// GET /api/v1/admin/config/images/assignments
+///
+/// Lists who may use the Images page.
+pub async fn get_image_assignments(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
+	auth.require_any(&state.db, &[ADMIN_CONFIG_VIEW, ADMIN_CONFIG_EDIT]).await?;
+	json_ok(Config::get().image_access().assignments(&state.db).await?)
+}
+
+/// PUT /api/v1/admin/config/images/assignments
+///
+/// Replaces who may use the Images page.
+pub async fn replace_image_assignments(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<ReplaceAssignmentsRequest>) -> Result<Response, AppError> {
+	auth.require(&state.db, ADMIN_CONFIG_EDIT).await?;
+	if !req.is_valid_for(&ImageAccess::ASSIGNMENT_KINDS) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
+	let access = ImageAccess::from(&req);
+	Config::get()
+		.replace_image_access(&state.db, &auth.id, &access)
+		.await
+		.map_err(|error| error.map_or_else(|| ErrorCode::ValidationFailed.into(), AppError::from))?;
+	json_ok(access.assignments(&state.db).await?)
 }
