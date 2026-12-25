@@ -5,6 +5,7 @@ use super::{ServedTarget, TargetWalk, status_action};
 use crate::types::{
 	GatewayInference, GatewayModelAccessError, GatewayProviderModel, GatewayRoute, GatewayRun, JobState, error_response, translation,
 };
+use crate::types::guard::GUARD_HEADER;
 use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::types::Protocol;
@@ -49,10 +50,12 @@ impl MediaFallback {
 		None
 	}
 
-	/// Records the response from `model_id` and returns `true` when the walk should stop.
+	/// Records the response from `model_id` and returns `true` when the walk should stop. A prompt a guard rule refused
+	/// stops it without cooling the target down, which did nothing wrong.
 	pub fn record(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) -> bool {
 		let status = response.status();
-		let done = status.is_success() || self.walk.failed(model_id, status_action(Some(status.as_u16()), ""));
+		let refused = response.headers().contains_key(GUARD_HEADER);
+		let done = status.is_success() || refused || self.walk.failed(model_id, status_action(Some(status.as_u16()), ""));
 		self.last = Some((response, inference.served()));
 		done
 	}

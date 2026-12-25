@@ -38,6 +38,8 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.route("/chat/completions", post(public::openai::chat_completions))
 		.route("/responses", post(public::openai::responses))
 		.route("/responses/input_tokens", post(public::openai::input_tokens))
+		.route("/completions", post(public::openai::completions))
+		.route("/fim/completions", post(public::openai::fim_completions))
 		.route("/embeddings", post(public::openai::embeddings))
 		.route("/rerank", post(public::openai::rerank))
 		.route("/decisions", post(public::openai::decisions))

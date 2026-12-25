@@ -23,6 +23,8 @@ export const GATEWAY_ENDPOINTS = [
 			{method: 'POST', path: '/chat/completions', type: 'chat', protocol: 'chat'},
 			{method: 'POST', path: '/responses', type: 'chat', protocol: 'responses'},
 			{method: 'POST', path: '/responses/input_tokens', type: null, label: 'developer.endpoints.count_tokens'},
+			{method: 'POST', path: '/completions', type: 'chat', protocol: 'completions'},
+			{method: 'POST', path: '/fim/completions', type: 'chat', protocol: 'fim'},
 			{method: 'POST', path: '/embeddings', type: 'embedding', protocol: 'embeddings'},
 			{method: 'POST', path: '/rerank', type: 'reranking', protocol: 'rerank'},
 			{method: 'POST', path: '/ocr', type: 'ocr', protocol: 'ocr'},

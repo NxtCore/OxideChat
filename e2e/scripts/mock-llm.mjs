@@ -7,7 +7,7 @@ export const USAGE = {prompt_tokens: 1000, completion_tokens: 2000};
 export const REPORTED_COST = 86;
 
 const MODELS = ['mock-chat', 'mock-error', 'mock-slow'];
-const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr'];
+const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr', 'mock-code'];
 const SYSTEM_ONE_MODELS = ['mock-jev'];
 // Under /chonk: the Mistral models of the Chonk easter egg, one per cat.
 const CHONK_MODELS = ['mistral-large-4', 'mistral-5-nano', 'mistral-5-flash'];
@@ -298,6 +298,25 @@ async function media(req, res, path) {
 				model,
 				results: body.documents.map((_, index) => ({index, relevance_score: 1 / (index + 1)})),
 				usage: {total_tokens: MEDIA_USAGE.rerankTokens, search_units: MEDIA_USAGE.searchUnits},
+			});
+		case '/v1/completions': {
+			const base = {id: `cmpl-mock-${Date.now()}`, object: 'text_completion', created: Math.floor(Date.now() / 1000), model};
+			const usage = {prompt_tokens: MEDIA_USAGE.completionInput, completion_tokens: MEDIA_USAGE.completionOutput, total_tokens: MEDIA_USAGE.completionInput + MEDIA_USAGE.completionOutput};
+			const choice = {index: 0, text: `a, b): ${body.suffix ?? ''}`, logprobs: null, finish_reason: 'stop'};
+			if (!body.stream) return sendJson(res, 200, {...base, choices: [choice], usage});
+			res.writeHead(200, {'content-type': 'text/event-stream'});
+			res.write(`data: ${JSON.stringify({...base, choices: [choice]})}\n\n`);
+			if (body.stream_options?.include_usage) res.write(`data: ${JSON.stringify({...base, choices: [], usage})}\n\n`);
+			return res.end('data: [DONE]\n\n');
+		}
+		case '/v1/fim/completions':
+			return sendJson(res, 200, {
+				id: `fim-mock-${Date.now()}`,
+				object: 'chat.completion',
+				created: Math.floor(Date.now() / 1000),
+				model,
+				choices: [{index: 0, message: {role: 'assistant', content: `a, b): ${body.suffix}`}, finish_reason: 'stop'}],
+				usage: {prompt_tokens: MEDIA_USAGE.completionInput, completion_tokens: MEDIA_USAGE.completionOutput, total_tokens: MEDIA_USAGE.completionInput + MEDIA_USAGE.completionOutput},
 			});
 		case '/v1/ocr':
 			if (body.document?.type !== 'document_url') return sendJson(res, 400, {error: {message: "mock: expected a 'document_url' document", type: 'invalid_request_error'}});
