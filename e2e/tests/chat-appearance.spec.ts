@@ -3,7 +3,7 @@ import {test, expect, type Api} from './support/fixtures';
 import {LLM} from './support/constants';
 import {ensurePricing} from './support/providers';
 
-const DEFAULTS = {streaming_animation: 'fade', use_remend: true};
+const DEFAULTS = {chat_style: 'log', streaming_animation: 'fade', use_remend: true};
 
 async function streamSlowReply(page: Page, api: Api, t: (key: string) => string, providerId: string) {
 	const models: {id: string; model_id: string; display_name: string}[] = await api.get(`/api/v1/admin/providers/${providerId}/models`);
@@ -43,6 +43,18 @@ test.describe('chat appearance', () => {
 		await expect(page.getByTestId('appearance-remend')).toHaveAttribute('data-state', 'unchecked');
 		await expect(page.getByTestId('appearance-animation-typewriter')).toHaveClass(/ring-primary/);
 		await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+	});
+
+	test('the chat style is saved with the appearance settings', async ({page, api, t}) => {
+		await page.goto('/settings/appearance');
+		await expect(page.getByTestId('appearance-chat-style-log')).toHaveAttribute('aria-pressed', 'true');
+		await page.getByTestId('appearance-chat-style-inspector').click();
+		await page.getByTestId('settings-save-bar-save').click();
+		await expect(page.getByText(t('settings.appearance.saved')).first()).toBeVisible();
+		expect(await api.get('/api/v1/users/@me/preferences')).toMatchObject({chat_style: 'inspector'});
+
+		await page.reload();
+		await expect(page.getByTestId('appearance-chat-style-inspector')).toHaveAttribute('aria-pressed', 'true');
 	});
 
 	test('fade and slide animate new text, the typewriter types behind a caret', async ({page, api, t, seed}) => {

@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::i18n::Language;
 use crate::types::ProviderRoutingSettings;
 use crate::types::models::Model;
-use super::{ChatSampling, EasterEgg, CostDetails, Message, ReasoningDetails, RequestSettings, ThemeCssVars, ToolExecutionResponse, UsageDetails, UserPreferences};
+use super::{ChatSampling, ChatStyle, EasterEgg, CostDetails, Message, ReasoningDetails, RequestSettings, ShareVisibility, ThemeCssVars, ToolExecutionResponse, UsageDetails, UserPreferences};
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "Workspace"))]
@@ -62,6 +62,8 @@ pub struct ChatResponse {
 	pub title: Option<String>,
 	pub is_pinned: bool,
 	pub is_archived: bool,
+	pub is_temporary: bool,
+	pub expires_at: Option<DateTime<Utc>>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub branched_from_chat_id: Option<Uuid>,
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -263,6 +265,7 @@ pub struct PreferencesResponse {
 	pub default_tools: Vec<String>,
 	pub favorite_model_keys: Vec<String>,
 	pub streaming_animation: String,
+	pub chat_style: ChatStyle,
 	pub use_remend: bool,
 	pub theme_css_vars: ThemeCssVars,
 	pub custom_theme_urls: Vec<String>,
@@ -287,6 +290,7 @@ impl From<UserPreferences> for PreferencesResponse {
 			default_tools: serde_json::from_value(p.default_tools).unwrap_or_default(),
 			favorite_model_keys: serde_json::from_value(p.favorite_model_keys).unwrap_or_default(),
 			streaming_animation: p.streaming_animation,
+			chat_style: ChatStyle::parse(&p.chat_style).unwrap_or_default(),
 			use_remend: p.use_remend,
 			theme_css_vars: serde_json::from_value(p.theme_css_vars).unwrap_or_default(),
 			custom_theme_urls: serde_json::from_value(p.custom_theme_urls).unwrap_or_default(),
@@ -305,6 +309,7 @@ impl Default for PreferencesResponse {
 			default_tools: Vec::new(),
 			favorite_model_keys: Vec::new(),
 			streaming_animation: "fade".to_string(),
+			chat_style: ChatStyle::default(),
 			use_remend: true,
 			theme_css_vars: ThemeCssVars::default(),
 			custom_theme_urls: Vec::new(),
@@ -558,4 +563,50 @@ pub struct ImportWarning {
 	pub title: Option<String>,
 	/// Messages of a chat that has too many, or attachments and tool results that were dropped.
 	pub count: Option<usize>,
+}
+
+/// One message of a conversation share snapshot, reduced to what a viewer may see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SharedMessageSnapshot {
+	pub role: String,
+	pub content: String,
+	pub model_key: Option<String>,
+	/// Whether `content` holds interactive UI components, which the viewer turns into Markdown.
+	pub interactive_ui: bool,
+	/// Images of the message; only their number is shared.
+	pub image_count: usize,
+	/// Names of the attached files; their content is not shared.
+	pub file_names: Vec<String>,
+}
+
+/// Immutable active-fork snapshot stored on a `chat_shares` row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ChatShareSnapshot {
+	pub title: Option<String>,
+	pub messages: Vec<SharedMessageSnapshot>,
+	pub captured_at: DateTime<Utc>,
+}
+
+/// Share management response returned to the chat owner.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ChatShareResponse {
+	pub id: Uuid,
+	pub token: String,
+	pub chat_id: Uuid,
+	pub visibility: ShareVisibility,
+	pub created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
+}
+
+/// Read-only shared conversation response returned by `GET /api/v1/shares/{token}`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SharedChatResponse {
+	pub visibility: ShareVisibility,
+	pub snapshot: ChatShareSnapshot,
+	pub created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
 }

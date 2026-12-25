@@ -23,7 +23,7 @@ export function appendUnique<T>(list: T[], items: T[], idOf: (item: T) => string
 }
 
 export function chatBelongsToShownList(chat: Chat, activeWorkspaceId: string | null, defaultWorkspaceId: string | null | undefined): boolean {
-	if (chat.subagent || chat.is_archived) return false;
+	if (chat.subagent || chat.is_archived || chat.is_temporary) return false;
 	if (!activeWorkspaceId) return true;
 	if (chat.workspace_id === activeWorkspaceId) return true;
 	return chat.workspace_id === null && defaultWorkspaceId === activeWorkspaceId;

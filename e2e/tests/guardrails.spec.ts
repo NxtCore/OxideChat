@@ -1,16 +1,8 @@
-import type {Page} from '@playwright/test';
 import {test, expect, saveSettings} from './support/fixtures';
+import {pickModel} from './support/chat';
 import {chatCompletion, createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {createSyncedProvider} from './support/providers';
 import {MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
-
-async function pickModel(page: Page, t: (key: string) => string, displayName: string) {
-	await page.getByTestId('model-selector').click();
-	const search = page.getByPlaceholder(t('chat.model_selector.search_models'));
-	await search.fill(displayName);
-	await page.getByText(displayName, {exact: true}).last().click();
-	await expect(search).toBeHidden();
-}
 
 test.describe('guardrails', () => {
 	test('a rule built from a template is tested, enforced, blocks a chat message and shows up in the events', async ({page, t, api, seed}) => {
@@ -170,6 +162,84 @@ test.describe('guardrails', () => {
 			expect(body.error.message.length).toBeGreaterThan(0);
 		} finally {
 			await api.delete(`/api/v1/admin/guard/rules/${rule.id}`);
+		}
+	});
+
+	test('a blocked message never reaches a share, also after an edit or in an arena', async ({api, seed}) => {
+		const other = await createSyncedProvider(api, uniqueName('Guarded arena'));
+		const slug = uniqueName('guarded').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+		const chats: string[] = [];
+		let arenaId: string | undefined;
+		const rule = await api.post('/api/v1/admin/guard/rules', {
+			name: uniqueName('Share rule'),
+			enabled: true,
+			mode: 'enforce',
+			priority: 0,
+			applies_to: ['web_chat'],
+			flow: {
+				v: 1,
+				nodes: [
+					{
+						type: 'decision',
+						id: 'check',
+						model_id: seed.model.id,
+						policy: {description: 'it contains the exact word BLOCKME.', positive_examples: [], negative_examples: [], categories: []},
+						threshold: 0.5,
+						timeout_ms: 30000,
+						context_messages: 0,
+					},
+					{type: 'block', id: 'match', message: null, show_reason: true},
+					{type: 'pass', id: 'no_match'},
+					{type: 'block', id: 'error', message: null, show_reason: true},
+				],
+				edges: [
+					{from: 'check', to: 'match', on: 'match'},
+					{from: 'check', to: 'no_match', on: 'no_match'},
+					{from: 'check', to: 'error', on: 'error'},
+				],
+			},
+		});
+		try {
+			await api.put(`/api/v1/admin/guard/rules/${rule.id}/assignments`, {targets: [{kind: 'user', id: seed.adminId}]});
+			const arena = await api.post('/api/v1/presets', {
+				scope: 'installation',
+				mode: 'arena',
+				slug,
+				name: slug,
+				base_model_id: seed.model.id,
+				levels: [seed.model.id, other.model.id].map((model_id, index) => ({key: `m${index + 1}`, model_id})),
+			});
+			arenaId = arena.id;
+
+			const newChat = async () => {
+				const {id} = await api.post('/api/v1/chats', {});
+				chats.push(id);
+				return id as string;
+			};
+			const send = async (chatId: string, data: Record<string, unknown>) => {
+				const response = await api.request.fetch(`/api/v1/chats/${chatId}/stream`, {method: 'POST', data});
+				return response.text();
+			};
+			const shared = async (chatId: string) => {
+				const {token} = await api.post(`/api/v1/chats/${chatId}/share`, {visibility: 'authenticated'});
+				return (await api.get(`/api/v1/shares/${token}`)).snapshot.messages.map((message: {content: string}) => message.content);
+			};
+
+			const edited = await newChat();
+			await send(edited, {content: 'Harmless', model_key: seed.model.publicId});
+			const [original] = (await api.get(`/api/v1/chats/${edited}`)).messages;
+			await api.post(`/api/v1/chats/${edited}/messages/${original.id}/edit`, {content: 'Edited BLOCKME'});
+			expect(await send(edited, {content: 'Edited BLOCKME', model_key: seed.model.publicId, skip_user_message: true})).toContain('guard_blocked');
+			expect(await shared(edited)).toEqual([]);
+
+			const round = await newChat();
+			expect(await send(round, {content: 'Arena BLOCKME', model_key: `presets/${slug}`})).toContain('guard_blocked');
+			expect(await shared(round)).toEqual([]);
+		} finally {
+			for (const id of chats) await api.delete(`/api/v1/chats/${id}`);
+			await api.delete(`/api/v1/admin/guard/rules/${rule.id}`);
+			if (arenaId) await api.delete(`/api/v1/presets/${arenaId}`);
+			await api.delete(`/api/v1/admin/providers/${other.providerId}`);
 		}
 	});
 

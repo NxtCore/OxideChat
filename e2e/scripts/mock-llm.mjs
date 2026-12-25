@@ -387,6 +387,7 @@ async function streamCompletion(req, res, body, model) {
 		res.write('data: [DONE]\n\n');
 		return res.end();
 	}
+	if (lastUserText(body).includes('THINK_FIRST')) send(chunk({reasoning_content: 'Mock thought about the question.'}));
 	const words = replyFor(body).split(' ');
 	const delay = model === 'mock-slow' ? 400 : 5;
 	for (const [index, word] of words.entries()) {

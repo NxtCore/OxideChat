@@ -12,6 +12,7 @@ mod repository;
 mod requests;
 mod responses;
 mod rows;
+mod shares;
 mod subagents;
 
 pub use attachments::*;
@@ -19,6 +20,7 @@ pub use import::*;
 pub use interactive_ui::*;
 pub use requests::*;
 pub use responses::*;
+pub use shares::*;
 pub use subagents::*;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -140,6 +142,8 @@ pub struct Chat {
 	pub title: Option<String>,
 	pub is_pinned: bool,
 	pub is_archived: bool,
+	pub is_temporary: bool,
+	pub expires_at: Option<DateTime<Utc>>,
 	pub branched_from_chat_id: Option<Uuid>,
 	pub branched_from_message_id: Option<Uuid>,
 	pub sampling: sqlx::types::Json<ChatSampling>,
@@ -213,6 +217,7 @@ pub struct UserPreferences {
 	pub default_tools: serde_json::Value,
 	pub favorite_model_keys: serde_json::Value,
 	pub streaming_animation: String,
+	pub chat_style: String,
 	pub use_remend: bool,
 	pub theme_css_vars: serde_json::Value,
 	pub custom_theme_urls: serde_json::Value,
@@ -234,6 +239,7 @@ impl UserPreferences {
 			default_tools: serde_json::json!([]),
 			favorite_model_keys: serde_json::json!([]),
 			streaming_animation: String::from("fade"),
+			chat_style: String::from(ChatStyle::default().as_str()),
 			use_remend: true,
 			theme_css_vars: serde_json::json!({}),
 			custom_theme_urls: serde_json::json!([]),
@@ -250,6 +256,36 @@ impl crate::types::BaseType for Workspace {}
 impl crate::types::BaseType for Chat {}
 impl crate::types::BaseType for Message {}
 impl crate::types::BaseType for UserPreferences {}
+
+/// How reasoning, tool calls and subagents are shown in a chat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ChatStyle {
+	/// One folded line per run of work.
+	#[default]
+	Log,
+	/// Every step of a run of work on a line.
+	Thread,
+	/// Only answers in the chat, the work in a side panel.
+	Inspector,
+}
+
+impl ChatStyle {
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Log => "log",
+			Self::Thread => "thread",
+			Self::Inspector => "inspector",
+		}
+	}
+
+	#[must_use]
+	pub fn parse(value: &str) -> Option<Self> {
+		[Self::Log, Self::Thread, Self::Inspector].into_iter().find(|style| style.as_str() == value)
+	}
+}
 
 /// A hidden character a user can meet in chat, kept in `user_preferences.easter_eggs_found` once met.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

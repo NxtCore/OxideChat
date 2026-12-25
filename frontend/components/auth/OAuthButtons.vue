@@ -33,9 +33,10 @@ import {LogIn} from 'lucide-vue-next';
 import {useMainStore} from '@/stores';
 
 const store = useMainStore();
+const route = useRoute();
 const providers = computed(() => store.base?.oauth_providers ?? []);
 
 function signIn(key: string) {
-	window.location.href = oauthUrl(key);
+	window.location.href = withRedirect(oauthUrl(key), route.query.redirect);
 }
 </script>

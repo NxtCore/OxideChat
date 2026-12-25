@@ -7,7 +7,7 @@ use crate::types::guard::GuardError;
 use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
 use crate::types::tools::McpAuthError;
-use crate::types::{ArenaError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
+use crate::types::{ArenaError, ChatShareError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
 use axum::response::{IntoResponse, Response};
@@ -63,6 +63,9 @@ pub enum AppError {
 	/// A sign-in to an MCP server could not be started, finished or used.
 	#[error(transparent)]
 	McpAuth(#[from] McpAuthError),
+	/// A chat share could not be created, updated, revoked, or viewed.
+	#[error(transparent)]
+	ChatShare(#[from] ChatShareError),
 	/// A chat import payload was invalid or could not be persisted.
 	#[error(transparent)]
 	ChatImport(#[from] ChatImportError),
@@ -143,6 +146,10 @@ impl AppError {
 			Self::McpAuth(McpAuthError::NotFound) => ErrorCode::NotFound,
 			Self::McpAuth(McpAuthError::Database(_) | McpAuthError::Encryption(_)) => ErrorCode::InternalError,
 			Self::McpAuth(_) => ErrorCode::ValidationFailed,
+			Self::ChatShare(ChatShareError::NotFound) => ErrorCode::NotFound,
+			Self::ChatShare(ChatShareError::NotAuthenticated) => ErrorCode::NotAuthenticated,
+			Self::ChatShare(ChatShareError::Database(_)) => ErrorCode::InternalError,
+			Self::ChatShare(_) => ErrorCode::ValidationFailed,
 			Self::ChatImport(ChatImportError::WorkspaceNotFound) => ErrorCode::NotFound,
 			Self::ChatImport(ChatImportError::Database(_)) => ErrorCode::InternalError,
 			Self::ChatImport(_) => ErrorCode::ValidationFailed,

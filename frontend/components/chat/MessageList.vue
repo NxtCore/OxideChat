@@ -1,6 +1,6 @@
 <template>
 	<div ref="containerRef" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat messages" class="flex-1 overflow-y-auto p-4">
-		<div v-if="loading" role="status" aria-busy="true" class="mx-auto max-w-4xl space-y-4">
+		<div v-if="loading" role="status" aria-busy="true" class="mx-auto max-w-3xl space-y-4">
 			<span class="sr-only">Loading messages</span>
 			<div v-for="i in 3" :key="i" class="flex gap-3" aria-hidden="true">
 				<div class="h-8 w-8 animate-pulse rounded-full bg-muted" />
@@ -10,7 +10,7 @@
 				</div>
 			</div>
 		</div>
-		<div v-else class="mx-auto max-w-4xl space-y-4">
+		<div v-else class="mx-auto max-w-3xl space-y-8 pb-6 pt-2">
 			<TransitionGroup name="message">
 				<MessageItem v-for="message in messages" :key="message.client_id ?? message.id" :message="message" />
 			</TransitionGroup>

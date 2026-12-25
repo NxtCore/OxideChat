@@ -1,19 +1,18 @@
 use std::collections::HashMap;
-#[cfg(test)]
-use crate::i18n::Language;
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::rows::{ChatSearchRow, SiblingCountRow, ToolExecutionRow, WorkspaceWithCount};
+use crate::i18n::Language;
 use crate::types::files::CHAT_ATTACHMENT_SOURCE;
 use crate::types::rag::KnowledgeBase;
 use crate::types::route_pins::RoutePin;
-use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, Pagination, RunningTurns};
+use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, Pagination, RunningTurns, TemporaryChatSettings};
 use crate::utils::response::ErrorCode;
 use super::{
-	Chat, ChatListParams, ChatMessageResponse, ChatResponse, ChatSampling, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatListParams, ChatMessageResponse, ChatResponse, ChatSampling, ChatSearchParams, ChatSearchResultResponse, ChatStyle, ChatWithMessagesResponse, CreateChatRequest, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -39,7 +38,7 @@ impl Workspace {
 				SELECT COALESCE(ch.workspace_id, d.id) AS workspace_id, COUNT(*) AS chat_count
 				FROM chats ch
 				LEFT JOIN workspaces d ON d.user_id = ch.user_id AND d.is_default
-				WHERE ch.user_id = $1 AND ch.is_archived = false AND ch.parent_chat_id IS NULL
+				WHERE ch.user_id = $1 AND ch.is_archived = false AND ch.parent_chat_id IS NULL AND ch.is_temporary = false
 				GROUP BY 1
 			) c ON w.id = c.workspace_id
 			WHERE w.user_id = $1
@@ -63,6 +62,7 @@ impl Workspace {
 					WHERE ch.user_id = w.user_id
 					  AND ch.is_archived = false
 					  AND ch.parent_chat_id IS NULL
+					  AND ch.is_temporary = false
 					  AND (ch.workspace_id = w.id OR (w.is_default AND ch.workspace_id IS NULL))
 				) AS chat_count
 			FROM workspaces w
@@ -127,6 +127,8 @@ impl Chat {
 				title,
 				is_pinned AS "is_pinned!",
 				is_archived AS "is_archived!",
+				is_temporary,
+				expires_at,
 				branched_from_chat_id,
 				branched_from_message_id,
 				sampling AS "sampling: sqlx::types::Json<ChatSampling>",
@@ -140,6 +142,7 @@ impl Chat {
 			FROM chats
 			WHERE user_id = $1
 			  AND parent_chat_id IS NULL
+			  AND is_temporary = false
 			  AND (
 			      ($2 AND is_archived)
 			      OR (NOT $2 AND ($3 OR is_archived = false))
@@ -206,8 +209,32 @@ impl Chat {
 		.await
 	}
 
+	/// Creates a normal chat, or a temporary one that expires after the admin's retention.
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the insert fails.
+	pub async fn create_from_request(pool: &PgPool, user_id: &Uuid, req: &CreateChatRequest, temporary: TemporaryChatSettings) -> Result<Self, sqlx::Error> {
+		if !req.is_temporary {
+			return Self::create(pool, user_id, req.workspace_id.as_ref(), req.title.as_deref()).await;
+		}
+		sqlx::query_as::<_, Chat>(
+			r#"
+			INSERT INTO chats (user_id, workspace_id, title, is_temporary, expires_at)
+			VALUES ($1, $2, $3, true, NOW() + INTERVAL '1 hour' * $4)
+			RETURNING *
+			"#,
+		)
+		.bind(user_id)
+		.bind(req.workspace_id.as_ref())
+		.bind(req.title.as_deref())
+		.bind(f64::from(temporary.retention_hours))
+		.fetch_one(pool)
+		.await
+	}
+
 	/// Creates a chat branched from `branched_from_chat_id` at `branched_from_message_id`, copying its sampling and
-	/// excluded MCP accounts.
+	/// excluded MCP accounts; the branch of a temporary chat is temporary and starts with its remaining time.
 	///
 	/// # Errors
 	/// Returns a database error when the chat cannot be stored.
@@ -222,9 +249,12 @@ impl Chat {
 	) -> Result<Self, sqlx::Error> {
 		sqlx::query_as::<_, Chat>(
 			r#"
-			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling, excluded_mcp_connections)
+			INSERT INTO chats (user_id, workspace_id, title, branched_from_chat_id, branched_from_message_id, sampling, excluded_mcp_connections, is_temporary, expires_at, created_at)
 			VALUES ($1, $2, $3, $4, $5, COALESCE((SELECT sampling FROM chats WHERE id = $4 AND user_id = $1), '{}'::jsonb),
-			        COALESCE((SELECT excluded_mcp_connections FROM chats WHERE id = $4 AND user_id = $1), '{}'))
+			        COALESCE((SELECT excluded_mcp_connections FROM chats WHERE id = $4 AND user_id = $1), '{}'),
+			        COALESCE((SELECT is_temporary FROM chats WHERE id = $4 AND user_id = $1), false),
+			        (SELECT expires_at FROM chats WHERE id = $4 AND user_id = $1),
+			        COALESCE((SELECT created_at FROM chats WHERE id = $4 AND user_id = $1 AND is_temporary), NOW()))
 			RETURNING *
 			"#,
 		)
@@ -237,9 +267,16 @@ impl Chat {
 		.await
 	}
 
+	/// Whether an answer gives this chat a generated title; a temporary one stays untitled.
+	#[must_use]
+	pub fn needs_title(&self) -> bool {
+		self.title.is_none() && !self.is_temporary
+	}
+
 	/// Creates a branch of `source_chat` at `source_message` in one transaction: messages before a user message, or up to
 	/// any other message, are copied in order with their parent links and timestamps, along with the chat's knowledge
-	/// sources and route pins; the workspace and title overrides fall back to the source chat's.
+	/// sources and route pins; the workspace and title overrides fall back to the source chat's. A branch of a temporary chat
+	/// also takes over its creation time, so branching does not extend how long its messages can live.
 	///
 	/// # Errors
 	/// Returns a database error when the branch cannot be created or copied.
@@ -363,6 +400,7 @@ impl Chat {
 				FROM chats c
 				WHERE c.user_id = $1
 				  AND c.parent_chat_id IS NULL
+				  AND c.is_temporary = false
 				  AND ($4::bool OR c.is_archived = false)
 				  AND ($3::uuid IS NULL OR c.workspace_id = $3 OR (c.workspace_id IS NULL AND EXISTS (
 				      SELECT 1 FROM workspaces w WHERE w.id = $3 AND w.user_id = $1 AND w.is_default
@@ -394,6 +432,8 @@ impl Chat {
 				c.title,
 				c.is_pinned AS "is_pinned!",
 				c.is_archived AS "is_archived!",
+				c.is_temporary AS "is_temporary!",
+				c.expires_at,
 				c.branched_from_chat_id,
 				c.branched_from_message_id,
 				c.sampling AS "sampling!: sqlx::types::Json<ChatSampling>",
@@ -771,8 +811,8 @@ impl UserPreferences {
 			r#"
 			INSERT INTO user_preferences (user_id, default_model_key, favorite_model_keys,
 			                              streaming_animation, use_remend, theme_css_vars, custom_theme_urls,
-			                              default_provider_slug, default_tools, language, easter_eggs, easter_eggs_found)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $12, COALESCE($14, true), ARRAY(SELECT DISTINCT unnest(COALESCE($15::text[], '{}'))))
+			                              default_provider_slug, default_tools, language, easter_eggs, easter_eggs_found, chat_style)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $12, COALESCE($14, true), ARRAY(SELECT DISTINCT unnest(COALESCE($15::text[], '{}'))), COALESCE($16, 'log'))
 			ON CONFLICT (user_id) DO UPDATE
 				SET default_model_key = CASE WHEN $10 THEN $2 ELSE user_preferences.default_model_key END,
 				    favorite_model_keys = CASE WHEN $3::jsonb = 'null'::jsonb THEN user_preferences.favorite_model_keys ELSE $3::jsonb END,
@@ -785,6 +825,7 @@ impl UserPreferences {
 				    language = CASE WHEN $13 THEN $12 ELSE user_preferences.language END,
 				    easter_eggs = COALESCE($14, user_preferences.easter_eggs),
 				    easter_eggs_found = ARRAY(SELECT DISTINCT unnest(user_preferences.easter_eggs_found || COALESCE($15::text[], '{}'))),
+				    chat_style = COALESCE($16, user_preferences.chat_style),
 				    updated_at = NOW()
 			RETURNING *
 			"#,
@@ -804,6 +845,7 @@ impl UserPreferences {
 		.bind(prefs.language.is_some())
 		.bind(prefs.easter_eggs.as_ref().and_then(|eggs| eggs.enabled))
 		.bind(prefs.easter_eggs.as_ref().and_then(|eggs| eggs.found.as_ref()).map(|found| found.iter().map(|egg| egg.as_str()).collect::<Vec<_>>()))
+		.bind(prefs.chat_style.map(ChatStyle::as_str))
 		.fetch_one(pool)
 		.await
 	}
@@ -813,7 +855,6 @@ impl UserPreferences {
 	/// # Errors
 	///
 	/// Returns an error if the query fails.
-	#[cfg(test)]
 	pub async fn language_for(pool: &PgPool, user_id: &Uuid) -> Result<Option<Language>, sqlx::Error> {
 		let language: Option<Option<String>> = sqlx::query_scalar("SELECT language FROM user_preferences WHERE user_id = $1")
 			.bind(user_id)
@@ -833,6 +874,8 @@ impl Chat {
 			title: self.title.clone(),
 			is_pinned: self.is_pinned,
 			is_archived: self.is_archived,
+			is_temporary: self.is_temporary,
+			expires_at: self.expires_at,
 			branched_from_chat_id: self.branched_from_chat_id,
 			branched_from_message_id: self.branched_from_message_id,
 			sampling: self.sampling.0.clone(),

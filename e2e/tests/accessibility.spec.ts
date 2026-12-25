@@ -30,6 +30,16 @@ test.describe('WCAG 2.2 accessibility regressions', () => {
 		await expect(page.locator('main#main-content')).toHaveCount(1);
 	});
 
+	test('a key press after a click on empty space does not outline the page', async ({page}) => {
+		await page.goto('/');
+		await page.locator('textarea').first().waitFor();
+		const main = page.locator('main#main-content');
+		await main.click({position: {x: 20, y: 20}});
+		await expect(main).toBeFocused();
+		await page.keyboard.press('Shift');
+		await expect(main).toHaveCSS('outline-style', 'none');
+	});
+
 	test('save bar does not obscure focused controls when scrolling settings forms', async ({page}) => {
 		await page.goto('/settings/appearance');
 		await page.waitForLoadState('networkidle');

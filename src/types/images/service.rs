@@ -110,6 +110,21 @@ pub async fn store_image_in(db: &mut PgConnection, data: &[u8], mime_type: &str,
 	})
 }
 
+/// Deletes uploaded and generated images no message shows any more, with their files on disk; see
+/// [`ImageContent::delete_unreferenced`].
+///
+/// # Errors
+///
+/// Returns a database error when the delete fails; a file that cannot be removed is only logged.
+pub async fn delete_unreferenced_images(db: &PgPool) -> Result<(), sqlx::Error> {
+	for path in ImageContent::delete_unreferenced(db).await? {
+		if let Err(error) = fs::remove_file(storage_path().join(&path)).await {
+			tracing::warn!(%error, path, "failed to remove the file of a deleted image");
+		}
+	}
+	Ok(())
+}
+
 /// Store an image from a base64 data URI (e.g., "data:image/png;base64,...")
 pub async fn store_from_data_uri(db: &PgPool, data_uri: &str, user_id: Option<Uuid>, source: Option<&str>) -> Result<StoredImage, ImageError> {
 	let (mime_type, data) = parse_data_uri(data_uri)?;

@@ -3,27 +3,26 @@
 		<button
 			type="button"
 			:aria-expanded="open"
-			class="flex w-fit items-center gap-2 rounded-md text-primary transition-opacity hover:opacity-80 select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			class="flex w-fit items-center gap-2 rounded-md py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-ring-visible"
 			data-testid="reasoning-toggle"
 			@click="open = !open"
 		>
-			<Brain class="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-			<span class="text-[10px] font-bold uppercase tracking-widest">{{ store.getTranslation('chat.message_item.reasoning') }}</span>
-			<ChevronDown class="h-3 w-3 transition-transform" :class="open ? 'rotate-180' : ''" aria-hidden="true" />
+			{{ store.getTranslation('chat.activity.thought') }}
+			<ChevronRight class="h-3.5 w-3.5 transition-transform duration-200" :class="open ? 'rotate-90' : ''" aria-hidden="true" />
 		</button>
 		<Transition name="expand">
-			<div v-if="open" class="rounded-xl bg-muted/50 border p-4" data-testid="reasoning-content">
-				<div v-if="blocks && blocks.length > 0" class="prose prose-sm dark:prose-invert max-w-none opacity-80" @click="emit('code-click', $event)">
+			<div v-if="open" class="activity-thought" data-testid="reasoning-content">
+				<div v-if="blocks && blocks.length > 0" class="prose prose-sm dark:prose-invert chat-prose max-w-none" @click="emit('code-click', $event)">
 					<div v-for="block in blocks" :key="block.key" v-html="block.html" />
 				</div>
-				<div v-else class="prose prose-sm dark:prose-invert max-w-none opacity-80" v-html="html" @click="emit('code-click', $event)" />
+				<div v-else class="prose prose-sm dark:prose-invert chat-prose max-w-none" v-html="html" @click="emit('code-click', $event)" />
 			</div>
 		</Transition>
 	</div>
 </template>
 
 <script setup lang="ts">
-import {Brain, ChevronDown} from 'lucide-vue-next';
+import {ChevronRight} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import type {RenderedMarkdownBlock} from '~/composables/useMarkdown';
 

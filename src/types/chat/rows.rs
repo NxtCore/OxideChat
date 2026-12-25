@@ -56,6 +56,8 @@ pub(super) struct ChatSearchRow {
 	pub title: Option<String>,
 	pub is_pinned: bool,
 	pub is_archived: bool,
+	pub is_temporary: bool,
+	pub expires_at: Option<DateTime<Utc>>,
 	pub branched_from_chat_id: Option<Uuid>,
 	pub branched_from_message_id: Option<Uuid>,
 	pub sampling: sqlx::types::Json<super::ChatSampling>,
@@ -78,6 +80,8 @@ impl ChatSearchRow {
 			title: self.title,
 			is_pinned: self.is_pinned,
 			is_archived: self.is_archived,
+			is_temporary: self.is_temporary,
+			expires_at: self.expires_at,
 			branched_from_chat_id: self.branched_from_chat_id,
 			branched_from_message_id: self.branched_from_message_id,
 			sampling: self.sampling,
@@ -94,5 +98,24 @@ impl ChatSearchRow {
 			snippet: self.snippet,
 		};
 		(chat, highlights)
+	}
+}
+
+#[derive(Debug)]
+pub(super) struct SharedChatRow {
+	pub visibility: super::ShareVisibility,
+	pub snapshot: sqlx::types::Json<super::ChatShareSnapshot>,
+	pub created_at: DateTime<Utc>,
+	pub updated_at: DateTime<Utc>,
+}
+
+impl From<SharedChatRow> for super::SharedChatResponse {
+	fn from(row: SharedChatRow) -> Self {
+		Self {
+			visibility: row.visibility,
+			snapshot: row.snapshot.0,
+			created_at: row.created_at,
+			updated_at: row.updated_at,
+		}
 	}
 }

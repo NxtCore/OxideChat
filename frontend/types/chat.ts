@@ -3,9 +3,13 @@ import type {Chat} from './generated/Chat';
 import type {ParentChat} from './generated/ParentChat';
 import type {SubagentStatus} from './generated/SubagentStatus';
 import type {SubagentSummary} from './generated/SubagentSummary';
+import type {CreateChatRequest as GeneratedCreateChatRequest} from './generated/CreateChatRequest';
+import type {CreateChatShareRequest as GeneratedCreateChatShareRequest} from './generated/CreateChatShareRequest';
 import type {CreateMcpServerRequest as GeneratedCreateMcpServerRequest} from './generated/CreateMcpServerRequest';
 import type {CreateWorkspaceRequest as GeneratedCreateWorkspaceRequest} from './generated/CreateWorkspaceRequest';
+import type {ShareVisibility} from './generated/ShareVisibility';
 import type {ThemeCssVars} from './generated/ThemeCssVars';
+import type {UpdateChatShareRequest as GeneratedUpdateChatShareRequest} from './generated/UpdateChatShareRequest';
 
 export type {Chat} from './generated/Chat';
 export type {ChatSearchResult} from './generated/ChatSearchResult';
@@ -44,8 +48,12 @@ export type {ProviderTab} from './generated/ProviderTab';
 export type {Workspace} from './generated/Workspace';
 export type {McpServer} from './generated/McpServer';
 export type {UpdateMcpServerRequest} from './generated/UpdateMcpServerRequest';
-export type {CreateChatRequest} from './generated/CreateChatRequest';
 export type {UpdateChatRequest} from './generated/UpdateChatRequest';
+export type {ChatShareResponse} from './generated/ChatShareResponse';
+export type {ChatShareSnapshot} from './generated/ChatShareSnapshot';
+export type {ShareVisibility};
+export type {SharedChatResponse} from './generated/SharedChatResponse';
+export type {SharedMessageSnapshot} from './generated/SharedMessageSnapshot';
 export type {UpdatePreferencesRequest} from './generated/UpdatePreferencesRequest';
 export type {ModelList} from './generated/ModelList';
 export type {ModelListAdmin} from './generated/ModelListAdmin';
@@ -58,6 +66,12 @@ export type {SendMessageRequest} from './generated/SendMessageRequest';
 export type {Page as PaginatedResponse} from './generated/Page';
 export type {McpDiscoveryResult} from './generated/McpDiscoveryResult';
 export type {UpdateWorkspaceRequest} from './generated/UpdateWorkspaceRequest';
+
+export type CreateChatRequest = Omit<GeneratedCreateChatRequest, 'is_temporary'> & {is_temporary?: boolean};
+
+export type CreateChatShareRequest = Omit<GeneratedCreateChatShareRequest, 'visibility'> & {visibility?: ShareVisibility};
+
+export type UpdateChatShareRequest = Omit<GeneratedUpdateChatShareRequest, 'refresh_snapshot'> & {refresh_snapshot?: boolean};
 
 export type CreateWorkspaceRequest = Omit<GeneratedCreateWorkspaceRequest, 'is_default'> & {is_default?: boolean};
 

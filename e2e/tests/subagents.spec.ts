@@ -26,6 +26,16 @@ async function send(page: Page, text: string) {
 
 const cards = (page: Page) => page.getByTestId('subagent-card');
 
+async function openAgent(page: Page, task: string) {
+	const card = cards(page).filter({hasText: task});
+	await card.getByRole('button').first().click();
+	await card.getByTestId('activity-open-chat').click();
+}
+
+async function pickStyle(api: Api, style: 'log' | 'thread' | 'inspector') {
+	await api.patch('/api/v1/users/@me/preferences', {chat_style: style});
+}
+
 test.describe.configure({mode: 'serial'});
 
 // Always runs on the local stand-in, whose chat model starts a fast and a slow subagent whenever the agent tools are offered.
@@ -79,24 +89,85 @@ test.describe('subagents', () => {
 		await expect(page.getByTestId('sidebar-subagent')).toHaveCount(2);
 
 		await expect(page.getByTestId('composer-stop')).toHaveCount(0);
-		await cards(page).filter({hasText: 'Slow task'}).click();
+		await openAgent(page, 'Slow task');
 		await page.getByTestId('composer-stop').click();
 		await page.getByTestId('subagent-back').click();
 		await expect(page).toHaveURL(new RegExp(chatId));
-		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'cancelled', {timeout: 30_000});
 		await expect(page.getByTestId('composer-send')).toBeVisible({timeout: 30_000});
 
+		const titles = await page.getByTestId('reasoning-toggle').allInnerTexts();
 		await page.reload();
+		await expect(page.getByText('Mock summary: Mock reply: Fast task')).toBeVisible();
+		await expect(page.getByTestId('reasoning-toggle')).toHaveText(titles);
+		await expect(cards(page)).toHaveCount(0);
+		await page.getByTestId('reasoning-toggle').first().click();
 		await expect(cards(page)).toHaveCount(2);
 		await expect(cards(page).filter({hasText: 'Fast task'})).toHaveAttribute('data-status', 'done');
-		await expect(page.getByTestId('subagent-result').first()).toBeVisible();
-		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'cancelled');
-		await expect(page.getByText('Mock summary: Mock reply: Fast task')).toBeVisible();
+		await expect(cards(page).filter({hasText: 'Slow task'})).toHaveAttribute('data-status', 'stopped');
+	});
+
+	test('the timeline shows every step at once, the side panel only when asked', async ({page, api, t}) => {
+		try {
+			await pickStyle(api, 'thread');
+			await page.goto(`/chats/${chatId}`);
+			await expect(cards(page)).toHaveCount(2);
+			const question = page.locator('[data-testid="message"][data-role="user"]').first();
+			const row = (await question.boundingBox())!;
+			const bubble = (await question.getByTestId('user-bubble').boundingBox())!;
+			expect(bubble.x + bubble.width).toBeCloseTo(row.x + row.width, 0);
+			expect(bubble.x).toBeGreaterThan(row.x + row.width / 2);
+
+			await pickStyle(api, 'inspector');
+			await page.reload();
+			const toggle = page.getByTestId('reasoning-toggle').first();
+			const panel = page.getByTestId('chat-inspector');
+			await expect(toggle).toBeVisible();
+			await expect(panel).toBeHidden();
+			await toggle.click();
+			await expect(panel.getByTestId('subagent-card')).toHaveCount(2);
+			await panel.getByRole('button', {name: t('chat.activity.close')}).click();
+			await expect(panel).toBeHidden();
+			await expect(toggle).toBeFocused();
+			await toggle.click();
+			await page.keyboard.press('Escape');
+			await expect(panel).toBeHidden();
+		} finally {
+			await pickStyle(api, 'log');
+		}
+	});
+
+	test('a subagent that ran twice keeps the result of each run', async ({page, api}) => {
+		const chat = await api.get(`/api/v1/chats/${chatId}`);
+		const answer = chat.messages.find((message: {role: string}) => message.role === 'assistant');
+		const agent = {agent_id: chat.subagents[0].id, agent: 'Twice'};
+		const call = (id: string, name: string) => ({type: 'tool_call', id, name, arguments: {}});
+		const run = (id: string, input: object) => ({tool_call_id: id, tool_name: `tool_${id}`, input_args: input, output: agent, error: null, execution_ms: 5});
+		answer.content_parts = [
+			{type: 'text', text: 'Before any work.'},
+			call('first', 'spawn_agent'),
+			{type: 'agent_result', ...agent, status: 'done', result: 'First result'},
+			call('second', 'message_agent'),
+			{type: 'agent_result', ...agent, status: 'failed', result: 'Second result'},
+			{type: 'text', text: 'All done.'},
+		];
+		answer.tool_calls = [run('first', {task: 'First task'}), run('second', {...agent, message: 'Second task'})];
+		await page.route(`**/api/v1/chats/${chatId}`, route => route.fulfill({json: chat}));
+
+		await page.goto(`/chats/${chatId}`);
+		await expect(page.getByText('Before any work.')).toBeVisible();
+		await page.getByTestId('reasoning-toggle').first().click();
+		await expect(cards(page)).toHaveCount(2);
+		for (const [index, status, result] of [[0, 'done', 'First result'], [1, 'failed', 'Second result']] as const) {
+			await expect(cards(page).nth(index)).toHaveAttribute('data-status', status);
+			await cards(page).nth(index).getByRole('button').first().click();
+			await expect(cards(page).nth(index).getByTestId('subagent-card-result')).toHaveText(result);
+		}
 	});
 
 	test('a finished subagent opens as its own chat and takes new messages', async ({page, api}) => {
 		await page.goto(`/chats/${chatId}`);
-		await cards(page).filter({hasText: 'Fast task'}).click();
+		await page.getByTestId('reasoning-toggle').first().click();
+		await openAgent(page, 'Fast task');
 		await expect(page).not.toHaveURL(new RegExp(chatId));
 		const agentId = page.url().match(/chats\/([0-9a-f-]{36})/)![1]!;
 		await expect(page.getByTestId('subagent-back')).toBeVisible();

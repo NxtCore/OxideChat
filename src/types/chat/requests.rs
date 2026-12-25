@@ -2,7 +2,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
-use crate::types::{AttachmentSettings, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, ThemeCssVars, TitleGeneration};
+use super::ShareVisibility;
+use crate::types::{AttachmentSettings, ChatStyle, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, TemporaryChatSettings, ThemeCssVars, TitleGeneration};
 use crate::i18n::Language;
 use crate::utils::response::ErrorCode;
 
@@ -60,9 +61,11 @@ pub struct DeleteWorkspaceParams {
 pub struct CreateChatRequest {
 	pub workspace_id: Option<Uuid>,
 	pub title: Option<String>,
+	#[serde(default)]
+	pub is_temporary: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 pub struct UpdateChatRequest {
 	pub title: Option<String>,
@@ -70,6 +73,25 @@ pub struct UpdateChatRequest {
 	pub workspace_id: Option<Option<Uuid>>,
 	pub is_pinned: Option<bool>,
 	pub is_archived: Option<bool>,
+	/// `false` saves a temporary chat; `true` is refused, since a saved chat never becomes temporary.
+	pub is_temporary: Option<bool>,
+}
+
+/// Request body for `POST /api/v1/chats/{id}/share`.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct CreateChatShareRequest {
+	#[serde(default)]
+	pub visibility: ShareVisibility,
+}
+
+/// Request body for `PATCH /api/v1/chats/{id}/share`.
+#[derive(Debug, Default, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
+pub struct UpdateChatShareRequest {
+	pub visibility: Option<ShareVisibility>,
+	#[serde(default)]
+	pub refresh_snapshot: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -179,6 +201,7 @@ pub struct UpdatePreferencesRequest {
 	pub default_tools: Option<Vec<String>>,
 	pub favorite_model_keys: Option<Vec<String>>,
 	pub streaming_animation: Option<String>,
+	pub chat_style: Option<ChatStyle>,
 	pub use_remend: Option<bool>,
 	pub theme_css_vars: Option<ThemeCssVars>,
 	pub custom_theme_urls: Option<Vec<String>>,
@@ -208,6 +231,7 @@ pub struct UpdateGlobalConfigRequest {
 	pub registration: Option<Registration>,
 	pub storage: Option<StorageSettings>,
 	pub attachments: Option<AttachmentSettings>,
+	pub temporary_chats: Option<TemporaryChatSettings>,
 	pub interactive_ui: Option<UpdateInteractiveUiRequest>,
 	#[serde(default, deserialize_with = "deserialize_nullable_field")]
 	pub default_starters: Option<Option<Vec<String>>>,

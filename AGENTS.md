@@ -24,7 +24,7 @@ Before you change code in an area, read its topic file: it holds the behaviour, 
 | Settings or Developer pages, themes, CSP, model pickers, forms (`frontend/`) | `docs/agents/frontend.md` |
 | Composer, message rendering, interactive UI, easter eggs (`frontend/components/chat/`, `frontend/utils/interactiveUi/`) | `docs/agents/frontend-chat.md` |
 | Images page, SVG editing (`frontend/pages/images/`, `frontend/components/images/`, `frontend/utils/svgEdit.ts`) | `docs/agents/images.md` |
-| Docker image, `nginx.conf`, `serve_http`, sqlx version, gateway benchmark (`bench/`) | `docs/agents/operations.md` |
+| Docker image, `nginx.conf`, `serve_http`, sqlx version, gateway benchmark (`bench/`), boat dev sandboxes (`scripts/boat/`) | `docs/agents/operations.md` |
 
 Topic files name each other's entries without a path; find one with `grep -rn "<name>" docs/agents`.
 

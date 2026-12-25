@@ -1,7 +1,9 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::{Chat, ChatSampling, CreateWorkspaceRequest, ImportedChat, Message, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
+use crate::types::TemporaryChatSettings;
+
+use super::{Chat, ChatSampling, CreateWorkspaceRequest, ImportedChat, Message, UpdateChatRequest, UpdateWorkspaceRequest, Workspace, WorkspaceDeleteAction};
 
 impl Workspace {
 	pub async fn create_from_request(pool: &PgPool, user_id: &Uuid, req: &CreateWorkspaceRequest) -> Result<Self, sqlx::Error> {
@@ -182,19 +184,11 @@ impl Workspace {
 }
 
 impl Chat {
-	#[allow(clippy::too_many_arguments)]
-	pub async fn update(
-		pool: &PgPool,
-		id: &Uuid,
-		user_id: &Uuid,
-		title: Option<&str>,
-		workspace_id: Option<Option<&Uuid>>,
-		is_pinned: Option<bool>,
-		is_archived: Option<bool>,
-	) -> Result<Option<Self>, sqlx::Error> {
-		let update_workspace = workspace_id.is_some();
-		let workspace_value = workspace_id.flatten();
-
+	/// Changes the fields set in `req`; `is_temporary: false` saves a temporary chat for good.
+	///
+	/// # Errors
+	/// Returns a database error when the update fails.
+	pub async fn update(pool: &PgPool, id: &Uuid, user_id: &Uuid, req: &UpdateChatRequest) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Chat>(
 			r#"
 			UPDATE chats
@@ -202,6 +196,8 @@ impl Chat {
 			    workspace_id = CASE WHEN $7 THEN $4 ELSE workspace_id END,
 			    is_pinned = COALESCE($5, is_pinned),
 			    is_archived = COALESCE($6, is_archived),
+			    is_temporary = CASE WHEN $8 THEN false ELSE is_temporary END,
+			    expires_at = CASE WHEN $8 THEN NULL ELSE expires_at END,
 			    updated_at = NOW()
 			WHERE id = $1 AND user_id = $2
 			RETURNING *
@@ -209,21 +205,22 @@ impl Chat {
 		)
 		.bind(id)
 		.bind(user_id)
-		.bind(title)
-		.bind(workspace_value)
-		.bind(is_pinned)
-		.bind(is_archived)
-		.bind(update_workspace)
+		.bind(req.title.as_deref())
+		.bind(req.workspace_id.flatten())
+		.bind(req.is_pinned)
+		.bind(req.is_archived)
+		.bind(req.workspace_id.is_some())
+		.bind(req.is_temporary == Some(false))
 		.fetch_optional(pool)
 		.await
 	}
 
-	/// Sets a generated title unless the chat got one meanwhile, without moving the chat in the list.
+	/// Sets a generated title unless the chat got one meanwhile or is temporary, without moving the chat in the list.
 	///
 	/// # Errors
 	/// Returns an error if the update fails.
 	pub async fn set_generated_title(pool: &PgPool, id: &Uuid, title: &str) -> Result<bool, sqlx::Error> {
-		let result = sqlx::query("UPDATE chats SET title = $2 WHERE id = $1 AND title IS NULL")
+		let result = sqlx::query("UPDATE chats SET title = $2 WHERE id = $1 AND title IS NULL AND is_temporary = false")
 			.bind(id)
 			.bind(title)
 			.execute(pool)
@@ -290,6 +287,59 @@ impl Chat {
 			.bind(user_id)
 			.fetch_all(pool)
 			.await
+	}
+
+	/// Restarts the retention of a temporary chat for a new message, also from one of its subagent chats. In constant use
+	/// it still ends [`TemporaryChatSettings::MAX_HOURS`] after it was created.
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the update fails.
+	pub async fn renew_temporary(&self, pool: &PgPool, temporary: TemporaryChatSettings) -> Result<(), sqlx::Error> {
+		if !self.is_temporary && !self.is_subagent() {
+			return Ok(());
+		}
+		sqlx::query("UPDATE chats SET expires_at = LEAST(NOW() + INTERVAL '1 hour' * $2, created_at + INTERVAL '1 hour' * $3) WHERE id = $1 AND is_temporary")
+			.bind(self.parent_chat_id.unwrap_or(self.id))
+			.bind(f64::from(temporary.retention_hours))
+			.bind(f64::from(TemporaryChatSettings::MAX_HOURS))
+			.execute(pool)
+			.await?;
+		Ok(())
+	}
+
+	/// Applies a shorter retention to existing temporary chats, counted from their last message, also one in a subagent chat,
+	/// so chats idle for longer are due at once; a longer one counts from their next message.
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the update fails.
+	pub async fn shorten_temporary<'e, E: sqlx::PgExecutor<'e>>(executor: E, temporary: TemporaryChatSettings) -> Result<(), sqlx::Error> {
+		sqlx::query(
+			r#"
+			UPDATE chats c
+			SET expires_at = LEAST(c.expires_at, INTERVAL '1 hour' * $1 + COALESCE((
+				SELECT MAX(m.created_at) FROM messages m JOIN chats owner ON owner.id = m.chat_id WHERE owner.id = c.id OR owner.parent_chat_id = c.id
+			), c.created_at))
+			WHERE c.is_temporary
+			"#,
+		)
+		.bind(f64::from(temporary.retention_hours))
+		.execute(executor)
+		.await?;
+		Ok(())
+	}
+
+	/// Hard-deletes expired temporary chats, cascading to their messages, subagents, and shares.
+	///
+	/// # Errors
+	///
+	/// Returns a database error if the delete fails.
+	pub async fn purge_expired_temporary(pool: &PgPool) -> Result<u64, sqlx::Error> {
+		let result = sqlx::query!("DELETE FROM chats WHERE is_temporary = true AND expires_at <= NOW()")
+			.execute(pool)
+			.await?;
+		Ok(result.rows_affected())
 	}
 
 	/// Inserts all imported chats in one UNNEST statement, generating UUIDs in Rust.
@@ -487,7 +537,7 @@ impl Message {
 	}
 
 	/// Copies `messages` into `new_chat_id` in one statement, remapping their parent links onto the new IDs and keeping
-	/// their order and timestamps; returns the map from old message ID to new ID.
+	/// their order, timestamps, guard blocks and routed models; returns the map from old message ID to new ID.
 	///
 	/// # Errors
 	/// Returns a database error when the insert fails or a message cannot be serialized.
@@ -521,6 +571,8 @@ impl Message {
 		let mut ui_states = Vec::with_capacity(len);
 		let mut parent_ids = Vec::with_capacity(len);
 		let mut created_ats = Vec::with_capacity(len);
+		let mut guard_blocked = Vec::with_capacity(len);
+		let mut source_ids = Vec::with_capacity(len);
 
 		for msg in messages {
 			roles.push(msg.role.as_str());
@@ -535,6 +587,8 @@ impl Message {
 			ui_states.push(&msg.ui_state);
 			parent_ids.push(msg.parent_id.and_then(|pid| old_to_new.get(&pid).copied()));
 			created_ats.push(msg.created_at);
+			guard_blocked.push(msg.guard_blocked);
+			source_ids.push(msg.id);
 		}
 
 		sqlx::query(
@@ -542,19 +596,22 @@ impl Message {
 			INSERT INTO messages (
 				id, chat_id, role, content, content_parts, reasoning_content, model_id,
 				cost_details, usage_details, reasoning_details, request_settings, ui_state,
-				parent_id, fork_index, is_active_fork, created_at
+				parent_id, fork_index, is_active_fork, created_at, guard_blocked, routed_model_id
 			)
 			SELECT
 				u.id, $1, u.role, u.content, u.content_parts, u.reasoning_content, u.model_id,
 				u.cost_details, u.usage_details, u.reasoning_details, u.request_settings, u.ui_state,
-				u.parent_id, 1, TRUE, u.created_at
+				u.parent_id, 1, TRUE, u.created_at, u.guard_blocked, source.routed_model_id
 			FROM UNNEST(
 				$2::uuid[], $3::text[], $4::text[], $5::jsonb[], $6::text[], $7::uuid[],
-				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::jsonb[], $13::uuid[], $14::timestamptz[]
+				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::jsonb[], $13::uuid[], $14::timestamptz[],
+				$15::boolean[], $16::uuid[]
 			) AS u(
 				id, role, content, content_parts, reasoning_content, model_id,
-				cost_details, usage_details, reasoning_details, request_settings, ui_state, parent_id, created_at
+				cost_details, usage_details, reasoning_details, request_settings, ui_state, parent_id, created_at,
+				guard_blocked, source_id
 			)
+			LEFT JOIN messages source ON source.id = u.source_id
 			"#,
 		)
 		.bind(new_chat_id)
@@ -571,6 +628,8 @@ impl Message {
 		.bind(&ui_states)
 		.bind(&parent_ids)
 		.bind(&created_ats)
+		.bind(&guard_blocked)
+		.bind(&source_ids)
 		.execute(executor)
 		.await?;
 

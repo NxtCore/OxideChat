@@ -40,6 +40,15 @@
 
 			<ShadDropdownMenuSeparator />
 
+			<ShadDropdownMenuItem
+				v-if="!chat.is_temporary && !chat.subagent"
+				data-testid="chat-menu-share"
+				@select="openShareDialog"
+			>
+				<Share2 class="h-4 w-4" aria-hidden="true" />
+				<span>{{ store.getTranslation('chat.context_menu.share') }}</span>
+			</ShadDropdownMenuItem>
+
 			<ShadDropdownMenuItem data-testid="chat-export-json" :disabled="exporting" @select="exportChat('json')">
 				<Download class="h-4 w-4" aria-hidden="true" />
 				<span>{{ store.getTranslation('chat.context_menu.export_json') }}</span>
@@ -82,26 +91,15 @@
 		</ShadDialogContent>
 	</ShadDialog>
 
-	<ShadDialog v-model:open="showDeleteDialog">
-		<ShadDialogContent class="sm:max-w-md">
-			<ShadDialogHeader>
-				<ShadDialogTitle>{{ store.getTranslation('chat.context_menu.delete') }}</ShadDialogTitle>
-				<ShadDialogDescription>{{ store.getTranslation('chat.context_menu.delete_confirm') }}</ShadDialogDescription>
-			</ShadDialogHeader>
-			<ShadDialogFooter>
-				<ShadButton variant="outline" @click="showDeleteDialog = false">
-					{{ store.getTranslation('common.cancel') }}
-				</ShadButton>
-				<ShadButton variant="destructive" @click="executeDelete">
-					{{ store.getTranslation('chat.context_menu.delete') }}
-				</ShadButton>
-			</ShadDialogFooter>
-		</ShadDialogContent>
-	</ShadDialog>
+	<ChatDeleteDialog v-model:open="showDeleteDialog" :chat="chat" />
+
+	<ChatShareDialog v-model:open="showShareDialog" :chat="chat" />
 </template>
 
 <script setup lang="ts">
-import {Pin, Pencil, FolderInput, Archive, Download, FileText, Trash2, Check} from 'lucide-vue-next';
+import {Pin, Pencil, FolderInput, Archive, Share2, Download, FileText, Trash2, Check} from 'lucide-vue-next';
+import ChatDeleteDialog from './ChatDeleteDialog.vue';
+import ChatShareDialog from './ChatShareDialog.vue';
 import type {Chat, ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
@@ -121,6 +119,7 @@ const workspaceStore = useWorkspaceStore();
 const store = useMainStore();
 const showRenameDialog = ref(false);
 const showDeleteDialog = ref(false);
+const showShareDialog = ref(false);
 const renameValue = ref('');
 const exporting = ref(false);
 
@@ -174,12 +173,11 @@ async function exportChat(format: 'json' | 'markdown') {
 	}
 }
 
-function openDeleteDialog() {
-	showDeleteDialog.value = true;
+function openShareDialog() {
+	showShareDialog.value = true;
 }
 
-async function executeDelete() {
-	await chatStore.deleteChat(props.chat.id);
-	showDeleteDialog.value = false;
+function openDeleteDialog() {
+	showDeleteDialog.value = true;
 }
 </script>

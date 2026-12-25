@@ -182,6 +182,8 @@ test.describe('knowledge bases', () => {
 			const reply = page.locator('[data-testid="message"][data-role="assistant"]').first();
 			await expect(reply).toContainText('Mock answer: Holidays are booked in the HR portal. [1]', {timeout: 60_000});
 			await expect(page.getByTestId('knowledge-source-chip').first()).toContainText('[1] Holidays');
+			await page.reload();
+			await expect(page.getByTestId('knowledge-source-chip').first()).toContainText('[1] Holidays');
 
 			chatId = page.url().match(/chats\/([0-9a-f-]{36})/)![1]!;
 			expect((await (await page.request.get(`/api/v1/chats/${chatId}`)).json()).knowledge_base_ids).toEqual([baseId]);

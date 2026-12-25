@@ -39,6 +39,34 @@ fn playground_router() -> Router<Arc<JobState>> {
 		.layer(from_fn(crate::routes::gateway::add_request_id))
 }
 
+fn chat_router() -> Router<Arc<JobState>> {
+	Router::new()
+		// Chats
+		.route("/api/v1/chats", get(chats::list_chats).post(chats::create_chat))
+		.route("/api/v1/chats/search", get(chats::search_chats))
+		.route("/api/v1/chats/import", post(chats::import_chats).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)))
+		.route("/api/v1/chats/{id}", get(chats::get_chat).patch(chats::update_chat).delete(chats::delete_chat))
+		.route("/api/v1/chats/{id}/sampling", put(chats::update_chat_sampling))
+		.route("/api/v1/chats/{id}/subagent-model", put(chats::update_subagent_model))
+		.route("/api/v1/chats/{id}/stop", post(chats::stop_chat))
+		.route("/api/v1/chats/{id}/share", get(chats::get_chat_share).post(chats::create_chat_share).patch(chats::update_chat_share).delete(chats::revoke_chat_share))
+		.route("/api/v1/shares/{token}", get(chats::get_shared_chat))
+		.route("/api/v1/chats/{chat_id}/subagents/{agent_id}/cancel", post(chats::cancel_subagent))
+		// Messages
+		.route("/api/v1/chats/{chat_id}/messages", get(messages::list_messages).post(messages::send_message))
+		.route("/api/v1/chats/{chat_id}/stream", post(streaming::stream_completion))
+		.route("/api/v1/chats/{chat_id}/arena-rounds/{round_id}", get(arena::get_round))
+		.route("/api/v1/chats/{chat_id}/arena-rounds/{round_id}/pick", post(arena::pick))
+		.route("/api/v1/chats/{chat_id}/stream/tool-result", post(streaming::submit_client_tool_result))
+		// Message Forks
+		.route("/api/v1/chats/{chat_id}/messages/{message_id}/edit", post(messages::edit_message))
+		.route("/api/v1/chats/{chat_id}/messages/{message_id}/switch-fork", post(messages::switch_fork))
+		.route("/api/v1/chats/{chat_id}/messages/{message_id}/siblings", get(messages::get_siblings))
+		.route("/api/v1/chats/{chat_id}/messages/{message_id}/fork", delete(messages::delete_fork))
+		.route("/api/v1/chats/{chat_id}/messages/{message_id}/branch", post(messages::branch_from_message))
+		.route("/api/v1/chats/{chat_id}/messages/{message_id}/ui-state", put(messages::update_message_ui_state))
+}
+
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
 		.route("/api/v1/assignments/options", get(assignments::options))
@@ -54,28 +82,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		// Workspaces
 		.route("/api/v1/workspaces", get(workspaces::list_workspaces).post(workspaces::create_workspace))
 		.route("/api/v1/workspaces/{id}", get(workspaces::get_workspace).patch(workspaces::update_workspace).delete(workspaces::delete_workspace))
-		// Chats
-		.route("/api/v1/chats", get(chats::list_chats).post(chats::create_chat))
-		.route("/api/v1/chats/search", get(chats::search_chats))
-		.route("/api/v1/chats/import", post(chats::import_chats).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)))
-		.route("/api/v1/chats/{id}", get(chats::get_chat).patch(chats::update_chat).delete(chats::delete_chat))
-		.route("/api/v1/chats/{id}/sampling", put(chats::update_chat_sampling))
-		.route("/api/v1/chats/{id}/subagent-model", put(chats::update_subagent_model))
-		.route("/api/v1/chats/{id}/stop", post(chats::stop_chat))
-		.route("/api/v1/chats/{chat_id}/subagents/{agent_id}/cancel", post(chats::cancel_subagent))
-		// Messages
-		.route("/api/v1/chats/{chat_id}/messages", get(messages::list_messages).post(messages::send_message))
-		.route("/api/v1/chats/{chat_id}/stream", post(streaming::stream_completion))
-		.route("/api/v1/chats/{chat_id}/arena-rounds/{round_id}", get(arena::get_round))
-		.route("/api/v1/chats/{chat_id}/arena-rounds/{round_id}/pick", post(arena::pick))
-		.route("/api/v1/chats/{chat_id}/stream/tool-result", post(streaming::submit_client_tool_result))
-		// Message Forks
-		.route("/api/v1/chats/{chat_id}/messages/{message_id}/edit", post(messages::edit_message))
-		.route("/api/v1/chats/{chat_id}/messages/{message_id}/switch-fork", post(messages::switch_fork))
-		.route("/api/v1/chats/{chat_id}/messages/{message_id}/siblings", get(messages::get_siblings))
-		.route("/api/v1/chats/{chat_id}/messages/{message_id}/fork", delete(messages::delete_fork))
-		.route("/api/v1/chats/{chat_id}/messages/{message_id}/branch", post(messages::branch_from_message))
-		.route("/api/v1/chats/{chat_id}/messages/{message_id}/ui-state", put(messages::update_message_ui_state))
+		.merge(chat_router())
 		// Models
 		.route("/api/v1/models", get(models::list_models))
 		.route("/api/v1/models/{id}/favorite", post(models::set_model_favorite))

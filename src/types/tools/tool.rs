@@ -247,7 +247,7 @@ impl Tool {
 		let tool = sqlx::query_as::<_, Tool>(
 			r#"
 			UPDATE tools SET
-				name = COALESCE($2, name),
+				name = CASE WHEN source_kind = 'BUILTIN' THEN name ELSE COALESCE($2, name) END,
 				display_name = COALESCE($3, display_name),
 				description = COALESCE($4, description),
 				icon = COALESCE($5, icon),

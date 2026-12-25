@@ -45,6 +45,9 @@ pub async fn update_global_config(State(state): State<Arc<JobState>>, auth: Auth
 	if req.subagents.is_some_and(|subagents| !subagents.is_valid()) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
+	if req.temporary_chats.is_some_and(|temporary| !temporary.is_valid()) {
+		return Err(ErrorCode::ValidationFailed.into());
+	}
 	if req.storage.is_some_and(|storage| storage.quota_mb == Some(0)) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
