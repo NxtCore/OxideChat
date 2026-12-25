@@ -16,7 +16,7 @@
 					<TabsContent value="general" class="space-y-4 mt-0">
 						<div class="space-y-2">
 							<Label for="tool-name">{{ store.getTranslation('settings.tools.identifier') }}</Label>
-							<Input id="tool-name" v-model="toolForm.name" :placeholder="store.getTranslation('settings.tools.identifier_placeholder')" />
+							<Input id="tool-name" v-model="toolForm.name" :disabled="isBuiltinTool" :placeholder="store.getTranslation('settings.tools.identifier_placeholder')" />
 						</div>
 						<div class="space-y-2">
 							<Label for="tool-display-name">{{ store.getTranslation('settings.tools.display_name') }}</Label>

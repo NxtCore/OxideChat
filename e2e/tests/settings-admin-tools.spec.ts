@@ -146,14 +146,16 @@ test.describe('web search settings', () => {
 			await page.goto('/settings/tools');
 			await page.getByTestId(`tool-settings-${tool.id}`).click();
 			const dialog = page.getByRole('dialog');
-			const provider = dialog.locator('#setting-provider');
-			const region = dialog.locator('#setting-region');
+			const provider = dialog.getByTestId('setting-provider');
+			const region = dialog.getByTestId('setting-region');
 			await expect(region).toBeHidden();
 
 			await provider.click();
 			await expect(page.getByRole('option')).toHaveText(['staan', 'exa', 'tavily']);
 			await page.getByRole('option', {name: 'exa'}).click();
 			await expect(region).toBeVisible();
+			await region.click();
+			await page.getByRole('option', {name: 'eu'}).click();
 			await expect(dialog.getByText(t('settings.tools.websearch.region_description'))).toBeVisible();
 			const [regionBox, dialogBox] = [await region.boundingBox(), await dialog.boundingBox()];
 			expect(regionBox!.x + regionBox!.width).toBeLessThanOrEqual(dialogBox!.x + dialogBox!.width);
@@ -161,10 +163,10 @@ test.describe('web search settings', () => {
 			await provider.click();
 			await page.getByRole('option', {name: 'staan'}).click();
 			await expect(region).toBeHidden();
-			await dialog.locator('#setting-api_key').fill('staan-key');
+			await dialog.getByTestId('setting-api_key').fill('staan-key');
 			await dialog.getByRole('button', {name: t('common.save')}).click();
 			await expect(dialog).toBeHidden();
-			expect(await api.get(`/api/v1/admin/tools/${tool.id}/settings`)).toMatchObject({provider: 'staan', api_key: '***'});
+			expect(await api.get(`/api/v1/admin/tools/${tool.id}/settings`)).toEqual({provider: 'staan', api_key: '***'});
 		} finally {
 			await api.delete(`/api/v1/admin/tools/${tool.id}`);
 		}

@@ -31,7 +31,7 @@
 					</template>
 					<template v-else-if="field.enum && field.enum.length > 0">
 						<ShadSelect v-model="userSettings[key]">
-							<ShadSelectTrigger :id="`setting-${key}`" class="w-full">
+							<ShadSelectTrigger :id="`setting-${key}`" :data-testid="`setting-${key}`" class="w-full">
 								<ShadSelectValue :placeholder="store.getTranslation('settings.tools.select_placeholder')" />
 							</ShadSelectTrigger>
 							<ShadSelectContent>
@@ -42,7 +42,7 @@
 						</ShadSelect>
 					</template>
 					<template v-else>
-						<Input :id="`setting-${key}`" v-model="userSettings[key]" :type="field.secret ? 'password' : 'text'" :placeholder="field.description || ''" />
+						<Input :id="`setting-${key}`" :data-testid="`setting-${key}`" v-model="userSettings[key]" :type="field.secret ? 'password' : 'text'" :placeholder="field.description || ''" />
 					</template>
 					<p v-if="field.description && field.enum" class="text-xs text-muted-foreground">{{ field.description }}</p>
 				</div>
@@ -85,12 +85,18 @@ const userSettings = ref<Record<string, string>>({});
 
 const builtinToolTemplates = useBuiltinToolTemplates();
 
-const settingsFields = computed<Record<string, any>>(() => {
+const allSettingsFields = computed<Record<string, any>>(() => {
 	const template = props.tool?.source_kind === 'BUILTIN' ? builtinToolTemplates.value.find(({name}) => name === props.tool?.name) : undefined;
-	const fields: Record<string, any> = {...(template ?? props.tool)?.settings_schema?.properties};
-	if (template?.name === 'websearch' && userSettings.value.provider !== 'exa') delete fields.region;
-	return fields;
+	return (template ?? props.tool)?.settings_schema?.properties ?? {};
 });
+
+const settingsFields = computed(() =>
+	Object.fromEntries(
+		Object.entries(allSettingsFields.value).filter(([, field]) =>
+			Object.entries(field.visible_when ?? {}).every(([other, value]) => userSettings.value[other] === value),
+		),
+	),
+);
 
 const isImagegenSettings = computed(() => props.tool?.source_config?.builtin_id === 'imagegen');
 
@@ -111,7 +117,9 @@ async function saveSettings() {
 	if (!props.tool) return;
 	saving.value = true;
 	try {
-		await saveToolSettings(props.tool.id, {settings: userSettings.value});
+		const hidden = Object.keys(allSettingsFields.value).filter(key => !(key in settingsFields.value));
+		const settings = Object.fromEntries(Object.entries(userSettings.value).filter(([key]) => !hidden.includes(key)));
+		await saveToolSettings(props.tool.id, {settings});
 		store.toast('Settings saved', {type: 'success'});
 		open.value = false;
 		emit('saved');

@@ -294,6 +294,43 @@ mod tests {
 		assert_eq!(stored().await.unwrap(), json!({"region": "eu"}));
 	}
 
+	#[sqlx::test]
+	async fn a_builtin_tool_keeps_its_name(pool: sqlx::PgPool) -> crate::tests::support::TestResult {
+		use crate::types::tools::{CreateToolRequest, Tool, ToolSourceKind, UpdateToolRequest};
+
+		let create = CreateToolRequest {
+			name: "websearch".to_string(),
+			display_name: "Web Search".to_string(),
+			description: None,
+			icon: None,
+			source_kind: ToolSourceKind::Builtin,
+			source_config: json!({"builtin_id": "websearch"}),
+			input_schema: None,
+			settings_schema: json!({}),
+			functions: vec![],
+			is_enabled: true,
+			system_prompt: None,
+			can_test: true,
+		};
+		let (tool, _) = Tool::create_system(&pool, &create).await?;
+		let rename = UpdateToolRequest {
+			name: Some("search_the_web".to_string()),
+			display_name: Some("Search".to_string()),
+			description: None,
+			icon: None,
+			source_config: None,
+			input_schema: None,
+			settings_schema: None,
+			functions: None,
+			delete_function_ids: None,
+			is_enabled: None,
+			system_prompt: None,
+		};
+		let (updated, _) = Tool::update_system(&pool, &tool.id, &rename).await?.ok_or("tool not found")?;
+		assert_eq!((updated.name.as_str(), updated.display_name.as_str()), ("websearch", "Search"));
+		Ok(())
+	}
+
 	#[tokio::test]
 	async fn http_executor_blocks_restricted_and_private_targets_by_default() {
 		let server = spawn_server(ok_response()).await;
@@ -521,17 +558,14 @@ mod websearch {
 	}
 
 	#[test]
-	fn staan_results_keep_the_preview_and_the_requested_count() -> TestResult {
+	fn staan_results_keep_the_preview() -> TestResult {
 		let response = json!({"search_id": "s", "query": {"q": "rust"}, "web": {"results": [
 			{"title": "A", "url": "https://a.example", "snippet": "Preview A"},
 			{"title": "B", "url": "https://b.example", "snippet": "Preview B"},
 		]}});
-		let all = serde_json::from_value::<StaanSearchResponse>(response.clone())?.into_results(None);
+		let all = serde_json::from_value::<StaanSearchResponse>(response)?.into_results();
 		let descriptions: Vec<_> = all.iter().map(|result| result.description.as_deref()).collect();
 		assert_eq!(descriptions, [Some("Preview A"), Some("Preview B")]);
-
-		let limited = serde_json::from_value::<StaanSearchResponse>(response)?.into_results(Some(1));
-		assert_eq!(limited.len(), 1);
 		assert_eq!((staan_market(Language::En), staan_market(Language::De)), ("en-us", "de-de"));
 		Ok(())
 	}
@@ -613,6 +647,29 @@ mod websearch {
 				"{function} {provider}: {error:?}"
 			);
 		}
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn a_missing_or_unknown_provider_is_refused() -> TestResult {
+		let executor = WebsearchExecutor::new()?;
+		let input = json!({"query": "rust"});
+		let missing = ToolContext {
+			settings: json!({"api_key": "k"}),
+			..ToolContext::default()
+		};
+		let error = executor.execute(input.clone(), &missing).await.err();
+		assert!(matches!(&error, Some(ToolError::MissingSetting(setting)) if setting == "provider"), "{error:?}");
+
+		let unknown = ToolContext {
+			settings: json!({"api_key": "k", "provider": "bing"}),
+			..ToolContext::default()
+		};
+		let error = executor.execute(input, &unknown).await.err();
+		assert!(
+			matches!(&error, Some(ToolError::ExecutionFailed(message)) if message == "Unknown web search provider: bing"),
+			"{error:?}"
+		);
 		Ok(())
 	}
 }
