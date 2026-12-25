@@ -492,8 +492,9 @@ mod websearch {
 	use serde_json::{Value, json};
 	use tokio::net::TcpListener;
 
+	use crate::i18n::Language;
 	use crate::tests::support::TestResult;
-	use crate::utils::tools::builtin::websearch::{WebsearchExecutor, WebsearchResult};
+	use crate::utils::tools::builtin::websearch::{StaanFetchResponse, StaanSearchResponse, WebsearchExecutor, WebsearchResult, staan_market};
 	use crate::utils::tools::{ToolContext, ToolError, ToolExecutor};
 
 	async fn echo_headers(headers: HeaderMap) -> Json<Value> {
@@ -517,6 +518,40 @@ mod websearch {
 		assert!(search.get("mode").is_none());
 		let crawl = WebsearchExecutor::format_results(&results, "tavily", true);
 		assert_eq!((&crawl["count"], &crawl["provider"], &crawl["mode"]), (&json!(1), &json!("tavily"), &json!("crawl")));
+	}
+
+	#[test]
+	fn staan_results_keep_the_preview_and_the_requested_count() -> TestResult {
+		let response = json!({"search_id": "s", "query": {"q": "rust"}, "web": {"results": [
+			{"title": "A", "url": "https://a.example", "snippet": "Preview A"},
+			{"title": "B", "url": "https://b.example", "snippet": "Preview B"},
+		]}});
+		let all = serde_json::from_value::<StaanSearchResponse>(response.clone())?.into_results(None);
+		let descriptions: Vec<_> = all.iter().map(|result| result.description.as_deref()).collect();
+		assert_eq!(descriptions, [Some("Preview A"), Some("Preview B")]);
+
+		let limited = serde_json::from_value::<StaanSearchResponse>(response)?.into_results(Some(1));
+		assert_eq!(limited.len(), 1);
+		assert_eq!((staan_market(Language::En), staan_market(Language::De)), ("en-us", "de-de"));
+		Ok(())
+	}
+
+	#[test]
+	fn a_page_staan_could_not_fetch_is_an_error() -> TestResult {
+		let page = json!({"request_id": "r", "results": [{"url": "https://a.example", "title": "A", "content": "# A"}], "errors": [], "usage": {"urls_billed": 1}});
+		let results = serde_json::from_value::<StaanFetchResponse>(page)?
+			.into_results()
+			.map_err(|error| error.to_string())?;
+		assert_eq!(results.first().and_then(|result| result.description.as_deref()), Some("# A"));
+
+		let failed =
+			json!({"request_id": "r", "results": [], "errors": [{"url": "https://a.example", "status": "not_found", "message": "The page was not found (HTTP 404)"}]});
+		let error = serde_json::from_value::<StaanFetchResponse>(failed)?.into_results().err();
+		assert!(
+			matches!(&error, Some(ToolError::ExecutionFailed(message)) if message == "Staan could not fetch the page: The page was not found (HTTP 404)"),
+			"{error:?}"
+		);
+		Ok(())
 	}
 
 	#[tokio::test]
@@ -559,7 +594,14 @@ mod websearch {
 	#[tokio::test]
 	async fn search_and_crawl_refuse_invalid_input() -> TestResult {
 		let executor = WebsearchExecutor::new()?;
-		for (function, provider) in [("search", "exa"), ("search", "tavily"), ("crawl", "exa"), ("crawl", "tavily")] {
+		for (function, provider) in [
+			("search", "staan"),
+			("search", "exa"),
+			("search", "tavily"),
+			("crawl", "staan"),
+			("crawl", "exa"),
+			("crawl", "tavily"),
+		] {
 			let ctx = ToolContext {
 				settings: json!({"api_key": "k", "provider": provider}),
 				function_name: Some(function.to_string()),

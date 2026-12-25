@@ -68,7 +68,7 @@
 								</ShadButton>
 							</template>
 							<template v-else>
-								<ShadButton v-if="tool.settings_schema" variant="outline" size="sm" class="gap-2" @click="openSettingsDialog(tool)">
+								<ShadButton v-if="tool.settings_schema" variant="outline" size="sm" class="gap-2" :data-testid="`tool-settings-${tool.id}`" @click="openSettingsDialog(tool)">
 									<Key class="h-4 w-4" />
 								</ShadButton>
 								<ShadButton variant="outline" size="sm" class="gap-2" @click="openEditDialog(tool)">

@@ -5,7 +5,11 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 use super::super::executor::{ToolContext, ToolError, ToolExecutor};
+use crate::i18n::Language;
+use crate::types::UserPreferences;
 
+const STAAN_SEARCH_URL: &str = "https://api.staan.ai/v2/search/web";
+const STAAN_FETCH_URL: &str = "https://api.staan.ai/v1/fetch";
 const EXA_GLOBAL_URL: &str = "https://api.exa.ai";
 const EXA_EU_URL: &str = "https://api.eu.exa.ai";
 const TAVILY_API_URL: &str = "https://api.tavily.com/search";
@@ -28,6 +32,52 @@ pub struct WebsearchResult {
 	pub title: Option<String>,
 	pub url: String,
 	pub description: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct StaanSearchRequest<'a> {
+	q: &'a str,
+	market: &'static str,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct StaanSearchResponse {
+	web: StaanWebResults,
+}
+
+#[derive(Debug, Deserialize)]
+struct StaanWebResults {
+	results: Vec<StaanResult>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StaanResult {
+	title: Option<String>,
+	url: String,
+	snippet: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct StaanFetchRequest<'a> {
+	urls: [&'a str; 1],
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct StaanFetchResponse {
+	results: Vec<StaanPage>,
+	errors: Vec<StaanFetchError>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StaanPage {
+	url: String,
+	title: Option<String>,
+	content: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StaanFetchError {
+	message: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -127,6 +177,53 @@ pub fn exa_base_url(region: Option<&str>) -> &'static str {
 	}
 }
 
+/// Returns the Staan market for a language; without one Staan searches the French market.
+#[must_use]
+pub fn staan_market(language: Language) -> &'static str {
+	match language {
+		Language::En => "en-us",
+		Language::De => "de-de",
+	}
+}
+
+impl StaanSearchResponse {
+	/// The first `limit` results, each described by its preview.
+	pub(crate) fn into_results(self, limit: Option<u32>) -> Vec<WebsearchResult> {
+		self.web
+			.results
+			.into_iter()
+			.take(limit.map_or(usize::MAX, |limit| limit as usize))
+			.map(|r| WebsearchResult {
+				title: r.title,
+				url: r.url,
+				description: r.snippet,
+			})
+			.collect()
+	}
+}
+
+impl StaanFetchResponse {
+	/// The fetched pages.
+	///
+	/// # Errors
+	///
+	/// Returns Staan's message when it could not fetch the page, which it reports in a successful response.
+	pub(crate) fn into_results(self) -> Result<Vec<WebsearchResult>, ToolError> {
+		if let Some(error) = self.errors.into_iter().next() {
+			return Err(ToolError::ExecutionFailed(format!("Staan could not fetch the page: {}", error.message)));
+		}
+		Ok(self
+			.results
+			.into_iter()
+			.map(|r| WebsearchResult {
+				title: r.title,
+				url: r.url,
+				description: r.content,
+			})
+			.collect())
+	}
+}
+
 pub struct WebsearchExecutor {
 	client: Client,
 }
@@ -183,6 +280,27 @@ impl WebsearchExecutor {
 				"provider": provider
 			})
 		}
+	}
+
+	async fn execute_staan(&self, input: &WebsearchInput, api_key: &str, ctx: &ToolContext) -> Result<Value, ToolError> {
+		let preferred = match (&ctx.db, &ctx.user_id) {
+			(Some(db), Some(user_id)) => UserPreferences::language_for(db, user_id)
+				.await
+				.map_err(|e| ToolError::Internal(format!("Failed to load the user's language: {e}")))?,
+			_ => None,
+		};
+		let request_body = StaanSearchRequest {
+			q: &input.query,
+			market: staan_market(preferred.unwrap_or_else(Language::current)),
+		};
+		let response: StaanSearchResponse = self.post_json(STAAN_SEARCH_URL, Some(api_key), "Staan", &request_body).await?;
+		Ok(Self::format_results(&response.into_results(input.num_results), "staan", false))
+	}
+
+	async fn execute_crawl_staan(&self, input: &CrawlInput, api_key: &str) -> Result<Value, ToolError> {
+		let request_body = StaanFetchRequest { urls: [&input.url] };
+		let response: StaanFetchResponse = self.post_json(STAAN_FETCH_URL, Some(api_key), "Staan Fetch", &request_body).await?;
+		Ok(Self::format_results(&response.into_results()?, "staan", true))
 	}
 
 	async fn execute_exa(&self, input: &WebsearchInput, api_key: &str, base_url: &str) -> Result<Value, ToolError> {
@@ -285,18 +403,18 @@ impl ToolExecutor for WebsearchExecutor {
 		match function {
 			"crawl" => {
 				let crawl_input: CrawlInput = serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(format!("Invalid input: {e}")))?;
-				if provider == "tavily" {
-					self.execute_crawl_tavily(&crawl_input, api_key).await
-				} else {
-					self.execute_crawl_exa(&crawl_input, api_key, exa_url).await
+				match provider {
+					"staan" => self.execute_crawl_staan(&crawl_input, api_key).await,
+					"tavily" => self.execute_crawl_tavily(&crawl_input, api_key).await,
+					_ => self.execute_crawl_exa(&crawl_input, api_key, exa_url).await,
 				}
 			}
 			_ => {
 				let search_input: WebsearchInput = serde_json::from_value(input).map_err(|e| ToolError::InvalidInput(format!("Invalid input: {e}")))?;
-				if provider == "tavily" {
-					self.execute_tavily(&search_input, api_key).await
-				} else {
-					self.execute_exa(&search_input, api_key, exa_url).await
+				match provider {
+					"staan" => self.execute_staan(&search_input, api_key, ctx).await,
+					"tavily" => self.execute_tavily(&search_input, api_key).await,
+					_ => self.execute_exa(&search_input, api_key, exa_url).await,
 				}
 			}
 		}
