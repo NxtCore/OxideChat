@@ -93,6 +93,28 @@ pub struct UnitEstimate {
 	pub searches: u32,
 	/// Document pages read by OCR.
 	pub pages: u32,
+	pub video: Option<VideoEstimate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The video a request asks for.
+pub struct VideoEstimate {
+	pub seconds: u32,
+	/// The short side in pixels.
+	pub height: u32,
+	pub audio: bool,
+}
+
+impl VideoEstimate {
+	#[must_use]
+	/// What the video is priced by.
+	pub fn usage(self) -> omniference::catalog::VideoUsage {
+		omniference::catalog::VideoUsage {
+			seconds: f64::from(self.seconds),
+			resolution: Some(if self.height >= 2160 { "4k".to_owned() } else { format!("{}p", self.height) }),
+			audio: Some(self.audio),
+		}
+	}
 }
 
 impl TokenEstimate {
@@ -110,6 +132,7 @@ impl TokenEstimate {
 				requests: 0,
 				searches: 0,
 				pages: 0,
+				video: None,
 			},
 			service_tier: None,
 		}

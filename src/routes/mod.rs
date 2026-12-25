@@ -26,6 +26,8 @@ fn stored_router() -> Router<Arc<JobState>> {
 		.route("/responses/{id}", get(public::openai::stored).delete(public::openai::stored))
 		.route("/responses/{id}/cancel", post(public::openai::stored))
 		.route("/responses/{id}/input_items", get(public::openai::stored))
+		.route("/videos/{id}", get(public::openai::stored).delete(public::openai::stored))
+		.route("/videos/{id}/content", get(public::openai::stored))
 		.route("/conversations", post(public::openai::stored))
 		.route("/conversations/{id}", get(public::openai::stored).post(public::openai::stored).delete(public::openai::stored))
 		.route("/conversations/{id}/items", get(public::openai::stored).post(public::openai::stored))
@@ -44,6 +46,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.route("/images/edits", post(public::openai::image_edits))
 		.route("/ocr", post(public::openai::ocr))
 		.route("/moderations", post(public::openai::moderations))
+		.route("/videos", post(public::openai::videos))
 		.route("/audio/transcriptions", post(public::openai::transcriptions))
 		.route("/audio/translations", post(public::openai::translations))
 		.layer(DefaultBodyLimit::max(GATEWAY_UPLOAD_LIMIT_BYTES));

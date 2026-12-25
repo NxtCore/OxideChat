@@ -1,4 +1,4 @@
-//! Stored responses and conversations: their IDs name no model, so [`ProviderObject`] says which provider keeps an
+//! Stored responses, conversations and video jobs: their IDs name no model, so [`ProviderObject`] says which provider keeps an
 //! object and whether the calling key may use it. These calls run no inference; like token counts they are free, use up
 //! only request limits and are not logged.
 
@@ -20,11 +20,12 @@ use std::collections::BTreeMap;
 /// Names the provider that keeps a new conversation, when the key's team can use several that do.
 pub const PROVIDER_HEADER: &str = "x-oxide-provider";
 
-/// Runs an authorized call on a stored response or a conversation.
+/// Runs an authorized call on a stored response, a conversation or a video job.
 pub async fn run_stored(state: &JobState, (context, log): (&GatewayAuthContext, RequestLogContext), headers: &HeaderMap, call: StoredCall) -> Response {
 	let route = match ObjectKind::of(&call) {
 		ObjectKind::Response => GatewayRoute::STORED_RESPONSES,
 		ObjectKind::Conversation => GatewayRoute::CONVERSATIONS,
+		ObjectKind::Video => GatewayRoute::VIDEO_JOBS,
 	};
 	gateway_limits::run_limited(state, context, route, Ok(0), |_| async {
 		if let Some(refusal) = refused_items(context, log, route, &call).await {

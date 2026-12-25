@@ -1,5 +1,5 @@
 use super::{GatewayInference, GatewayLimitError, GatewayRatePolicy};
-use crate::types::{TokenEstimate, UnitEstimate};
+use crate::types::{TokenEstimate, UnitEstimate, VideoEstimate};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde::ser::{
 	self, Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple, SerializeTupleStruct, SerializeTupleVariant, Serializer,
@@ -32,6 +32,9 @@ const IMAGE_INPUT_TOKENS: u64 = 6_000;
 /// Output tokens reserved for every generated image.
 const IMAGE_OUTPUT_TOKENS: u64 = 8_000;
 
+/// Seconds of a video whose request names no length.
+const DEFAULT_VIDEO_SECONDS: u64 = 8;
+
 #[derive(Clone, Copy, Debug)]
 /// What a non-chat request is, as far as estimating it needs; its text fields are passed alongside.
 pub enum MediaKind {
@@ -43,6 +46,8 @@ pub enum MediaKind {
 	Ocr,
 	/// `/completions` and `/fim/completions`, bounded by [`GatewayInference::completion_estimate`].
 	Completion,
+	/// `/videos`, billed per generated second.
+	Video,
 	/// `/moderations` and `/chat/moderations`, which providers offer for free and without counting tokens.
 	Moderation,
 	/// `/decisions`, whose input may carry images.
@@ -119,7 +124,7 @@ impl GatewayInference {
 		let stats = *cached.get_or_insert_with(|| inspect_map(fields));
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
-			MediaKind::Ocr | MediaKind::Moderation => Ok(0),
+			MediaKind::Ocr | MediaKind::Moderation | MediaKind::Video => Ok(0),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -247,6 +252,7 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	match kind {
 		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion | MediaKind::Moderation => {}
 		MediaKind::Rerank => units.searches = 1,
+		MediaKind::Video => units.video = Some(video_estimate(fields)),
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
 		MediaKind::Image { images } => {
@@ -269,6 +275,31 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	}
 	estimate.units = units;
 	estimate
+}
+
+/// Seconds, resolution and sound as every provider names them, else what most models default to; when a request leaves
+/// sound open it is taken to have it, which costs more.
+fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
+	let number = |name: &str| fields.get(name).and_then(|value| value.as_u64().or_else(|| value.as_str()?.trim().parse().ok()));
+	let seconds = number("seconds").or_else(|| number("duration")).unwrap_or(DEFAULT_VIDEO_SECONDS);
+	let text = |name: &str| fields.get(name).and_then(Value::as_str).map(str::to_ascii_lowercase);
+	let named = text("resolution").and_then(|resolution| match resolution.as_str() {
+		"4k" => Some(2160),
+		"2k" => Some(1440),
+		"1k" => Some(1080),
+		other => other.trim_end_matches('p').parse().ok(),
+	});
+	let sized = || {
+		let size = text("size")?;
+		let (width, height) = size.split_once('x')?;
+		Some(width.trim().parse::<u32>().ok()?.min(height.trim().parse().ok()?))
+	};
+	let silent = fields.get("generate_audio").is_some_and(|value| value == false || value == "false");
+	VideoEstimate {
+		seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
+		height: named.or_else(sized).unwrap_or(720),
+		audio: !silent,
+	}
 }
 
 fn image_count(fields: &Map<String, Value>) -> u64 {

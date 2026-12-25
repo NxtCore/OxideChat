@@ -1,6 +1,6 @@
-//! Objects a provider keeps for a gateway key: stored responses and conversations. Every key shares the provider's own
+//! Objects a provider keeps for a gateway key: stored responses, conversations and video jobs. Every key shares the provider's own
 //! API key, so the provider cannot tell them apart: this table knows which provider keeps an object and whose it is.
-//! A response that runs in the background is also a [`ProviderJob`] until it finished and its usage is recorded.
+//! A video, or a response that runs in the background, is also a [`ProviderJob`] until it finished and its usage is recorded.
 
 mod jobs;
 mod middleware;
@@ -22,6 +22,7 @@ use uuid::Uuid;
 pub enum ObjectKind {
 	Response,
 	Conversation,
+	Video,
 }
 
 impl ObjectKind {
@@ -31,13 +32,18 @@ impl ObjectKind {
 		match self {
 			Self::Response => Protocol::StoredResponses,
 			Self::Conversation => Protocol::Conversations,
+			Self::Video => Protocol::Videos,
 		}
 	}
 
 	/// The kind of object a call is about.
 	#[must_use]
 	pub fn of(call: &StoredCall) -> Self {
-		if call.protocol == Protocol::Conversations { Self::Conversation } else { Self::Response }
+		match call.protocol {
+			Protocol::Conversations => Self::Conversation,
+			Protocol::Videos => Self::Video,
+			_ => Self::Response,
+		}
 	}
 }
 

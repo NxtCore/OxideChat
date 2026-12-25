@@ -4,8 +4,8 @@ use sqlx::PgPool;
 use sqlx::types::Json;
 use uuid::Uuid;
 
-/// Days providers keep stored responses.
-const RESPONSE_RETENTION_DAYS: i32 = 30;
+/// Days providers keep stored responses; videos go earlier.
+const RETENTION_DAYS: i32 = 30;
 
 macro_rules! object_select {
 	() => {
@@ -113,14 +113,14 @@ impl ProviderObject {
 		Ok(())
 	}
 
-	/// Deletes responses past the time providers keep them. Conversations do not expire.
+	/// Deletes responses and videos past the time providers keep them. Conversations do not expire.
 	///
 	/// # Errors
 	///
 	/// Returns an error when the rows cannot be deleted.
 	pub async fn prune(pool: &PgPool) -> Result<u64, sqlx::Error> {
-		let deleted = sqlx::query("DELETE FROM gateway_provider_objects WHERE kind = 'response' AND created_at < NOW() - make_interval(days => $1)")
-			.bind(RESPONSE_RETENTION_DAYS)
+		let deleted = sqlx::query("DELETE FROM gateway_provider_objects WHERE kind <> 'conversation' AND created_at < NOW() - make_interval(days => $1)")
+			.bind(RETENTION_DAYS)
 			.execute(pool)
 			.await?;
 		Ok(deleted.rows_affected())

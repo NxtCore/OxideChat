@@ -35,6 +35,9 @@ pub struct ProviderJob {
 	pub metadata: BTreeMap<String, String>,
 	/// Held on the key's budgets while the job runs.
 	pub estimated_cost: Decimal,
+	/// A video job as it was started; the finished one may not repeat its length or resolution.
+	#[serde(default, skip_serializing_if = "Value::is_null")]
+	pub created: Value,
 }
 
 impl ProviderJob {
@@ -128,7 +131,7 @@ impl ProviderObject {
 	/// Returns an error when the provider cannot be asked or the job cannot be taken; it is then still open.
 	pub async fn settle(&self, state: &JobState, reservation: Option<Uuid>) -> anyhow::Result<JobProgress> {
 		let finished = match self.read().await {
-			Ok(object) if !is_finished(self.kind, &object) => return Ok(JobProgress::Running),
+			Ok(object) if !is_finished(&object) => return Ok(JobProgress::Running),
 			Ok(object) => object,
 			// The provider no longer has it, so nothing will ever say what it used.
 			Err(InferenceError::Provider { http_status: Some(404), .. }) => Value::Null,
@@ -163,16 +166,18 @@ impl ProviderObject {
 		let Some(provider) = ai::registered_provider(&self.provider_name).await else {
 			return false;
 		};
-		ai::get()
-			.service()
-			.record_response(&provider, &job.model, finished, job.started_at().into(), job.metadata.clone())
-			.await
+		let engine = ai::get();
+		let (service, started_at, metadata) = (engine.service(), job.started_at().into(), job.metadata.clone());
+		match self.kind {
+			ObjectKind::Video => service.record_video(&provider, &job.model, (&job.created, finished), started_at, metadata).await,
+			_ => service.record_response(&provider, &job.model, finished, started_at, metadata).await,
+		}
 	}
 }
 
-/// Whether the provider is done with the object.
+/// Whether the provider is done with the response or video.
 #[must_use]
-pub fn is_finished(_kind: ObjectKind, object: &Value) -> bool {
+pub fn is_finished(object: &Value) -> bool {
 	!matches!(object["status"].as_str(), Some("queued" | "in_progress"))
 }
 
