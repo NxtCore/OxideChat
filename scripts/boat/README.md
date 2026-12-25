@@ -35,12 +35,14 @@ The provider key is in the sandbox's files and database, and so in every copy. D
 
 ```bash
 boat new --from oxidechat-dev --ttl 7200          # or: boat fork <base-id> --ttl 7200 --wait
-boat exec <id> --cwd OxideChat "git fetch && git switch <branch>"
+scripts/boat/sync.sh <id>                         # copies your local checkout to the sandbox, uncommitted work included
 boat exec <id> --cwd OxideChat --timeout 0 "bash scripts/boat/setup.sh"
 boat forward <id> --remote 8080                   # http://localhost:8080
 ```
 
-Logins and a gateway API key are in `.data/boat-dev.json` on the sandbox. Push your work, then `boat delete <id>`.
+Logins and a gateway API key are in `.data/boat-dev.json` on the sandbox. Edit locally and sync again after changes, or connect an editor to the sandbox and work there; a sync overwrites what you changed on the sandbox. `boat delete <id>` when you are done.
+
+Claude Code works this way through the `boat-dev` skill when you mention boat. To make it the default for yourself, say so in `CLAUDE.local.md`, which is not committed: `I develop on boat, use the boat-dev skill to build, run and test.`
 
 - Nuxt reloads on its own. After a backend change run `sudo systemctl restart oxidechat-backend`, which also compiles; run `cargo build` first to see compile errors.
 - Logs: `journalctl -u oxidechat-backend -f`, `journalctl -u oxidechat-frontend -f`.
@@ -52,4 +54,4 @@ Logins and a gateway API key are in `.data/boat-dev.json` on the sandbox. Push y
 
 A branch that edits the initial migration does not start on an existing database. `bash scripts/boat/setup.sh --reset-db` drops it, migrates and seeds again. Everything you added by hand is lost.
 
-To refresh the base, pull `master` on it, run the setup with `--reset-db` and save the snapshot under the same name.
+To refresh the base, run `git fetch && git checkout --force --detach origin/master` on it, then the setup with `--reset-db`, and save the snapshot under the same name.
