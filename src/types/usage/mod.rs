@@ -36,6 +36,8 @@ pub struct UsageEventRecord<'a> {
 	pub cost_total: Decimal,
 	/// The guard event a check request belongs to.
 	pub guard_event_id: Option<Uuid>,
+	/// The Images page run the request belongs to.
+	pub image_run_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

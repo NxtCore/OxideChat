@@ -8,7 +8,7 @@
 use crate::i18n::Language;
 use crate::logging::AuditLog;
 use crate::types::{
-	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, Chat, GuardSettings, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
+	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, Chat, GuardSettings, ImageAccess, ImageSettings, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
 	StorageSettings, SubagentSettings, TemporaryChatSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest,
 };
 use arc_swap::ArcSwap;
@@ -57,6 +57,10 @@ pub struct ConfigValues {
 	pub default_starters: Option<Vec<String>>,
 	/// How long guard events are kept.
 	pub guard: GuardSettings,
+	/// The Images page; off by default.
+	pub images: ImageSettings,
+	/// Who may use the Images page while it is on.
+	pub image_access: ImageAccess,
 }
 
 impl Default for ConfigValues {
@@ -77,6 +81,8 @@ impl Default for ConfigValues {
 			interactive_ui: InteractiveUiSettings::default(),
 			default_starters: Some(Vec::new()),
 			guard: GuardSettings::default(),
+			images: ImageSettings::default(),
+			image_access: ImageAccess::default(),
 		}
 	}
 }
@@ -319,6 +325,49 @@ impl Config {
 		Ok(values.interactive_ui)
 	}
 
+	/// Get the Images page setting.
+	#[must_use]
+	pub fn images(&self) -> ImageSettings {
+		self.values.load().images
+	}
+
+	/// Get who may use the Images page while it is on.
+	#[must_use]
+	pub fn image_access(&self) -> ImageAccess {
+		self.values.load().image_access.clone()
+	}
+
+	/// Whether the Images page is on and the user may use it.
+	///
+	/// # Errors
+	/// Returns a database error when the user's teams cannot be read.
+	pub async fn allows_images(&self, pool: &PgPool, user_id: &Uuid) -> Result<bool, sqlx::Error> {
+		let values = self.values.load_full();
+		Ok(values.images.enabled && values.image_access.includes(pool, user_id).await?)
+	}
+
+	/// Stores who may use the Images page, audited in the same transaction, and reloads config.
+	///
+	/// # Errors
+	/// Returns `Err(None)` when a team or user does not exist, or `Err(Some(sqlx::Error))` on database failure.
+	pub async fn replace_image_access(&self, pool: &PgPool, actor_id: &Uuid, access: &ImageAccess) -> Result<(), Option<sqlx::Error>> {
+		let mut tx = pool.begin().await?;
+		let existing: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM teams WHERE id = ANY($1)) + (SELECT COUNT(*) FROM users WHERE id = ANY($2))")
+			.bind(&access.team_ids)
+			.bind(&access.user_ids)
+			.fetch_one(&mut *tx)
+			.await?;
+		if usize::try_from(existing).ok() != Some(access.team_ids.len() + access.user_ids.len()) {
+			return Err(None);
+		}
+		let json = serde_json::to_string(access).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+		Self::upsert_config(&mut *tx, "image_access", &json).await?;
+		let metadata = serde_json::json!({"setting": "image_access", "before": self.image_access(), "after": access});
+		AuditLog::write_config(&mut tx, actor_id, &metadata).await?;
+		tx.commit().await?;
+		Ok(self.reload(pool).await?)
+	}
+
 	/// Get the guard settings.
 	#[must_use]
 	pub fn guard(&self) -> GuardSettings {
@@ -343,6 +392,9 @@ impl Config {
 		Self::store_settings(&mut tx, req).await?;
 		Self::store_chat_settings(&mut tx, req).await?;
 		Self::store_registration(&mut tx, req.registration).await?;
+		if let Some(images) = req.images {
+			Self::upsert_config(&mut *tx, "images_enabled", if images.enabled { "true" } else { "false" }).await?;
+		}
 		if let Some(storage) = req.storage {
 			Self::set_or_clear(&mut tx, "storage_quota_mb", Some(&storage.quota_mb.map(|mb| mb.to_string()))).await?;
 		}
@@ -472,6 +524,8 @@ impl Config {
 				"registration_enabled" => values.registration.enabled = row.value == "true",
 				"attachments_native_pdf" => values.attachments.native_pdf = row.value == "true",
 				"temporary_chat_retention_hours" => values.temporary_chats.retention_hours = row.value.parse().unwrap_or(values.temporary_chats.retention_hours),
+				"images_enabled" => values.images.enabled = row.value == "true",
+				"image_access" => values.image_access = serde_json::from_str(&row.value).map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
 				"interactive_ui_all_models" => values.interactive_ui.all_models = row.value == "true",
 				"interactive_ui_providers" => {
 					if let Ok(ids) = serde_json::from_str(&row.value) {

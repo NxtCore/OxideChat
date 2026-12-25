@@ -52,6 +52,16 @@ fn notice_routes() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/notices/providers/{id}/mute", put(notices::mute_provider))
 }
 
+fn config_routes() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/api/v1/admin/config", patch(config::update_global_config))
+		.route(
+			"/api/v1/admin/config/interactive-ui/assignments",
+			get(config::get_interactive_ui_assignments).put(config::replace_interactive_ui_assignments),
+		)
+		.route("/api/v1/admin/config/images/assignments", get(config::get_image_assignments).put(config::replace_image_assignments))
+}
+
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
 		// Admin i18n
@@ -151,12 +161,7 @@ pub fn router() -> Router<Arc<JobState>> {
 		.route("/api/v1/admin/models/{id}/pricing", get(models::get_model_pricing).put(models::put_model_pricing).delete(models::delete_model_pricing))
 		.route("/api/v1/admin/models/{id}/provider-options", get(catalog::list_provider_options))
 		.route("/api/v1/admin/models/{id}/provider-options/refresh", post(catalog::refresh_provider_options))
-		// Admin Config
-		.route("/api/v1/admin/config", patch(config::update_global_config))
-		.route(
-			"/api/v1/admin/config/interactive-ui/assignments",
-			get(config::get_interactive_ui_assignments).put(config::replace_interactive_ui_assignments),
-		)
+		.merge(config_routes())
 		.route("/api/v1/admin/upstream-providers", get(upstream_providers::list_upstream_providers))
 		.route("/api/v1/admin/upstream-providers/sync", post(upstream_providers::sync_upstream_providers))
 		.route("/api/v1/config", get(config::get_global_config))

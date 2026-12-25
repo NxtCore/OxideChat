@@ -209,6 +209,39 @@ function imageReply(count) {
 	};
 }
 
+// Under /studio: an OpenRouter-like router with a picture model and a vector model, for the Images page.
+const STUDIO_MODELS = [
+	{
+		id: 'studio/paint',
+		name: 'Studio Paint',
+		architecture: {input_modalities: ['text', 'image'], output_modalities: ['image']},
+		supported_parameters: {aspect_ratio: {type: 'enum', values: ['1:1', '16:9']}, n: {type: 'range', min: 1, max: 4}, input_references: {type: 'range', min: 0, max: 4}},
+	},
+	{
+		id: 'studio/vector',
+		name: 'Studio Vector',
+		architecture: {input_modalities: ['text', 'image'], output_modalities: ['image']},
+		supported_parameters: {aspect_ratio: {type: 'enum', values: ['1:1']}, output_format: {type: 'enum', values: ['svg']}, n: {type: 'range', min: 1, max: 1}, input_references: {type: 'range', min: 0, max: 1}},
+	},
+];
+// The script must never reach a user.
+const STUDIO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><script>alert(1)</script><g id="sky"><rect width="64" height="64" fill="#0ea5e9"/></g><g id="sun"><circle cx="32" cy="32" r="12" fill="#facc15"/></g><text x="4" y="60">Hello</text></svg>';
+
+async function studio(req, res, path) {
+	if (req.method === 'GET' && path.startsWith('/v1/models')) return sendJson(res, 200, {data: []});
+	if (req.method === 'GET' && path === '/v1/images/models') return sendJson(res, 200, {data: STUDIO_MODELS});
+	if (req.method !== 'POST' || path !== '/v1/images') return sendJson(res, 404, {error: {message: `mock: no studio route for ${req.method} ${path}`}});
+	const body = await readBody(req);
+	await new Promise(resolve => setTimeout(resolve, 700));
+	if (body.provider?.only && !body.provider.only.includes('studio')) return sendJson(res, 404, {error: {message: 'mock: no allowed providers are available', code: 404}});
+	if (body.prompt.includes('REFUSEME')) return sendJson(res, 400, {error: {message: 'mock: this prompt was refused', code: 400}});
+	const vector = body.model === 'studio/vector';
+	if (vector && body.output_format !== 'svg') return sendJson(res, 400, {error: {message: 'mock: vector models return svg only', code: 400}});
+	if (vector && body.input_references?.some(reference => !reference.image_url.url.startsWith('data:image/png'))) return sendJson(res, 400, {error: {message: 'mock: references must be pictures', code: 400}});
+	const image = vector ? {b64_json: Buffer.from(STUDIO_SVG).toString('base64'), media_type: 'image/svg+xml'} : {b64_json: PNG, media_type: 'image/png'};
+	return sendJson(res, 200, {created: 0, data: Array.from({length: body.n ?? 1}, () => image), usage: {cost: 0.04 * (body.n ?? 1)}});
+}
+
 // A read-only Qdrant collection someone else's pipeline filled; vectors match mock-embed's size.
 const QDRANT_COLLECTIONS = {
 	handbook: {
@@ -459,6 +492,14 @@ const server = http.createServer(async (req, res) => {
 	if (url.pathname.startsWith('/media/')) {
 		try {
 			return await media(req, res, url.pathname.slice('/media'.length));
+		} catch {
+			return sendJson(res, 400, {error: {message: 'mock: invalid request body', type: 'invalid_request_error'}});
+		}
+	}
+
+	if (url.pathname.startsWith('/studio/')) {
+		try {
+			return await studio(req, res, url.pathname.slice('/studio'.length));
 		} catch {
 			return sendJson(res, 400, {error: {message: 'mock: invalid request body', type: 'invalid_request_error'}});
 		}

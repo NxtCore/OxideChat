@@ -572,7 +572,7 @@ async function saveTeam() {
 	const wasMember = isOwnTeam(selectedTeam.value);
 	const isMember = isOwnTeam(updated);
 	const selectorChanged = selectedTeam.value.provider_routing.selector_enabled !== updated.provider_routing.selector_enabled;
-	if (wasMember !== isMember || (isMember && selectorChanged)) store.refreshChatProviderSelector();
+	if (wasMember !== isMember || (isMember && selectorChanged)) store.refreshUserAccess();
 	selectedTeam.value = updated;
 	applySelected(updated);
 	await loadTeams();
@@ -587,7 +587,7 @@ async function deleteSelected() {
 	saving.value = true;
 	try {
 		await deleteAdminTeam(selectedTeam.value.id);
-		if (isOwnTeam(selectedTeam.value)) store.refreshChatProviderSelector();
+		if (isOwnTeam(selectedTeam.value)) store.refreshUserAccess();
 		store.toast(store.getTranslation('settings.teams.delete_success'), {type: 'success'});
 		deleteOpen.value = false;
 		selectedTeam.value = null;

@@ -8,6 +8,7 @@ mod tests {
 			role,
 			parts: vec![ContentPart::Text(content.to_string())],
 			name: None,
+			is_error: None,
 		}
 	}
 
@@ -25,6 +26,7 @@ mod tests {
 				arguments: r#"{"path":".env"}"#.to_string(),
 			}],
 			name: None,
+			is_error: None,
 		};
 		let messages = [
 			text(Role::System, "sys"),

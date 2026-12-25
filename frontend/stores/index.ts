@@ -197,10 +197,11 @@ export const useMainStore = defineStore('main', {
 				.map(({id, name, is_builtin}) => ({id, name, is_builtin, created_at: createdAt.get(id) ?? new Date().toISOString()}))
 				.sort((a, b) => a.name.localeCompare(b.name));
 		},
-		async refreshChatProviderSelector() {
+		/** Loads again what the current user may use, after an admin changed it. */
+		async refreshUserAccess() {
 			try {
 				const base = await useNuxtApp().$customFetch<Base>('/api/v1/base');
-				if (this.base && base) this.base.chat_provider_selector = base.chat_provider_selector;
+				if (this.base && base) Object.assign(this.base, {chat_provider_selector: base.chat_provider_selector, images: base.images});
 			} catch (e: any) {
 				console.error('Failed to refresh the provider selector:', e?.toString());
 			}
@@ -333,6 +334,7 @@ export const useMainStore = defineStore('main', {
 			useBudgetStore().$reset();
 			useModelStore().$reset();
 			useKnowledgeStore().$reset();
+			useImageStore().$reset();
 			useNoticeStore().reset();
 		},
 		async applyLanguage() {

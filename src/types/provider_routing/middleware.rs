@@ -5,9 +5,11 @@ use crate::types::models::Model;
 use crate::types::providers::ProviderKind;
 use crate::types::rag::{KNOWLEDGE_CHAT_METADATA_KEY, ModelAccess, ModelTargets, RoutedModel};
 use async_trait::async_trait;
-use omniference::adapter::AdapterError;
+use omniference::adapters::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::types::{ChatRequestIR, ProviderRouting};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -41,11 +43,7 @@ impl ProviderRoutingMiddleware {
 		let Some(kind) = kind.filter(ProviderKind::routes_upstream) else {
 			return Ok(current);
 		};
-		let policy = match (metadata_uuid(&request.metadata, "oxide_team_id"), metadata_uuid(&request.metadata, "oxide_user_id")) {
-			(Some(team_id), _) => EffectiveProviderRouting::for_team(pool, &team_id).await?,
-			(None, Some(user_id)) => EffectiveProviderRouting::for_user(pool, &user_id).await?,
-			(None, None) => EffectiveProviderRouting::installation(),
-		};
+		let policy = policy_for(pool, &request.metadata).await?;
 		policy.restrict(&kind, current).map_err(|error| not_allowed(&error).into())
 	}
 
@@ -116,6 +114,56 @@ impl Middleware for ProviderRoutingMiddleware {
 		request.provider_routing = self.knowledge_routing(&request).await?;
 		next.handle(request, cancel).await
 	}
+}
+
+/// The routing policy of a request's subject: its key's team, else its user's teams, else the installation.
+async fn policy_for(pool: &PgPool, metadata: &BTreeMap<String, String>) -> Result<EffectiveProviderRouting, sqlx::Error> {
+	match (metadata_uuid(metadata, "oxide_team_id"), metadata_uuid(metadata, "oxide_user_id")) {
+		(Some(team_id), _) => EffectiveProviderRouting::for_team(pool, &team_id).await,
+		(None, Some(user_id)) => EffectiveProviderRouting::for_user(pool, &user_id).await,
+		(None, None) => Ok(EffectiveProviderRouting::installation()),
+	}
+}
+
+/// The `provider` field an image request to a provider of `kind` must carry so it only reaches the upstream providers
+/// its subject may use; `None` when no allowlist applies. Image requests do not pass the middleware. `current` is the
+/// client's own field: an object, or its JSON text in a multipart form.
+///
+/// Only `OpenRouter` takes such a field, so an allowlist for another routing provider refuses the request.
+///
+/// # Errors
+///
+/// Returns the refusal to answer with, or an internal error when the policy cannot be loaded.
+pub async fn image_provider_field(pool: &PgPool, kind: &ProviderKind, metadata: &BTreeMap<String, String>, current: Option<&Value>) -> Result<Option<Value>, AdapterError> {
+	if !kind.routes_upstream() {
+		return Ok(None);
+	}
+	let policy = policy_for(pool, metadata).await.map_err(|error| {
+		tracing::error!(%error, "failed to load the provider allowlist of an image request");
+		AdapterError::Internal("provider allowlist unavailable".to_string())
+	})?;
+	if !policy.is_restricted(kind) {
+		return Ok(None);
+	}
+	if *kind != ProviderKind::Openrouter {
+		return Err(not_allowed(&ProviderRoutingError::NoneAllowed));
+	}
+	let current = match current {
+		Some(Value::String(text)) => serde_json::from_str(text).ok(),
+		current => current.cloned(),
+	};
+	let mut field = match current {
+		Some(Value::Object(field)) => field,
+		_ => Map::new(),
+	};
+	let requested = serde_json::from_value(Value::Object(field.clone())).ok();
+	let routing = policy.restrict(kind, requested).map_err(|error| not_allowed(&error))?.unwrap_or_default();
+	field.retain(|key, _| !["order", "only"].iter().any(|name| key.eq_ignore_ascii_case(name)));
+	field.insert("only".to_string(), json!(routing.only));
+	if let Some(order) = routing.order {
+		field.insert("order".to_string(), json!(order));
+	}
+	Ok(Some(Value::Object(field)))
 }
 
 fn metadata_uuid(metadata: &BTreeMap<String, String>, key: &str) -> Option<Uuid> {

@@ -378,6 +378,7 @@ impl GatewayModel {
 					owned_by: Some(GATEWAY_MODEL_OWNER.to_string()),
 					model_type: Some(model_type.to_string()),
 					capabilities: row.capabilities.0.clone(),
+					reasoning_budget: None,
 				});
 			}
 		}
@@ -415,6 +416,7 @@ impl GatewayModel {
 			owned_by: Some(GATEWAY_MODEL_OWNER.to_string()),
 			model_type: Some(model_type(&row.capabilities.0, &row.output_modalities.0).to_string()),
 			capabilities: row.capabilities.0,
+			reasoning_budget: None,
 		}));
 		listed.sort_by_key(|model| model.id.to_lowercase());
 		Ok(listed)

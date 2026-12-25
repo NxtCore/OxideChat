@@ -1,0 +1,459 @@
+#[cfg(test)]
+mod tests {
+	use crate::types::*;
+
+	mod svg {
+		use super::*;
+
+		const NAMESPACE: &str = "xmlns=\"http://www.w3.org/2000/svg\"";
+
+		fn clean(body: &str) -> String {
+			sanitize_svg(&format!("<svg {NAMESPACE} viewBox=\"0 0 20 10\">{body}</svg>")).map(|svg| svg.markup).unwrap_or_default()
+		}
+
+		#[test]
+		fn artwork_pictures_fonts_and_animations_stay() {
+			let kept = [
+				r#"<g id="sky" transform="translate(1 2)"><path d="M0 0L1 1" fill="url(#sun)"/></g>"#,
+				r##"<use href="#sky" xlink:href="#sky"/>"##,
+				r#"<image href="data:image/png;base64,iVBORw0KGgo=" width="4" height="4"/>"#,
+				r#"<text x="1">Tom &amp; Ana &lt;3 &#233;</text>"#,
+				r#"<animate attributeName="opacity" values="0;1" dur="1s"/>"#,
+				r#"<filter id="blur"><feGaussianBlur stdDeviation="2"/></filter>"#,
+			];
+			for element in kept {
+				assert!(clean(element).contains(element), "{element}: {}", clean(element));
+			}
+			let fonts = "@font-face{font-family:A;src:url(data:font/woff2;base64,d09GMg==) format(\"woff2\")}.a{fill:url('#sun')}";
+			let styled = clean(&format!("<style>{fonts}</style>"));
+			assert!(styled.contains("url(data:font/woff2;base64,d09GMg==)") && styled.contains("url(&apos;#sun&apos;)"), "{styled}");
+			assert_eq!(clean(&format!("<style><![CDATA[{fonts}]]></style>")), styled);
+		}
+
+		#[test]
+		fn code_and_outside_addresses_go() {
+			let refused = [
+				"<script>alert(1)</script>",
+				"<SCRIPT>alert(1)</SCRIPT>",
+				"<svg:script xmlns:svg=\"http://www.w3.org/2000/svg\">alert(1)</svg:script>",
+				"<foreignObject><body xmlns=\"http://www.w3.org/1999/xhtml\"><iframe src=\"//evil.test\"/></body></foreignObject>",
+				"<rect onclick=\"alert(1)\"/>",
+				"<rect ONLOAD=\"alert(1)\"/>",
+				"<a href=\"javascript:alert(1)\"><path/></a>",
+				"<a xlink:href=\" java&#115;cript:alert(1)\"><path/></a>",
+				"<image href=\"https://evil.test/a.png\"/>",
+				"<image href=\"data:image/svg+xml;base64,alert\"/>",
+				"<use href=\"https://evil.test/a.svg#x\"/>",
+				"<set attributeName=\"href\" to=\"javascript:alert(1)\"/>",
+				"<animate attributeName=\"xlink:href\" values=\"javascript:alert(1)\"/>",
+				"<rect fill=\"url(https://evil.test/a)\"/>",
+				"<rect style=\"background:URL( 'https://evil.test/a' )\"/>",
+				"<rect style=\"background:\\75rl(https://evil.test/a)\"/>",
+				"<style>@import 'https://evil.test/a.css';</style>",
+				"<style>a{background:image-set('https://evil.test/a' 1x)}</style>",
+				"<style>a{background:u&#114;l(https://evil.test/a)}</style>",
+			];
+			for element in refused {
+				let cleaned = clean(element).to_lowercase();
+				assert!(cleaned.ends_with("</svg>"), "{element} broke the file: {cleaned}");
+				for word in ["script", "alert", "iframe", "evil.test\"", "evil.test/a.", "url(https", "onclick", "onload", "image-set"] {
+					assert!(!cleaned.contains(word), "{element} left {word}: {cleaned}");
+				}
+			}
+			let entity = format!("<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><svg {NAMESPACE}><!-- c --><text>&x;ok</text></svg>");
+			let cleaned = sanitize_svg(&entity).map(|svg| svg.markup).unwrap_or_default();
+			assert!(cleaned.starts_with("<svg") && cleaned.contains("<text>ok</text>") && !cleaned.contains("ENTITY"), "{cleaned}");
+		}
+
+		#[test]
+		fn the_root_names_its_namespace_and_size() {
+			let sizes = [
+				("viewBox=\"0 0 1024 512\"", (1024, 512)),
+				("width=\"100%\" height=\"100%\" viewBox=\"0,0,30.4,20\"", (30, 20)),
+				("width=\"64px\" height=\"32\"", (64, 32)),
+				("width=\"100\" viewBox=\"0 0 20 10\"", (100, 50)),
+				("", (300, 150)),
+			];
+			for (attributes, size) in sizes {
+				let svg = sanitize_svg(&format!("<svg {attributes}><path/></svg>")).unwrap_or_else(|| panic!("{attributes}"));
+				assert_eq!((svg.width, svg.height), size, "{attributes}");
+				assert!(svg.markup.contains(NAMESPACE) && svg.markup.contains(&format!("width=\"{}\"", size.0)), "{}", svg.markup);
+				assert_eq!(sanitize_svg(&svg.markup).as_ref(), Some(&svg), "cleaning again changes nothing");
+			}
+		}
+
+		#[test]
+		fn files_that_are_no_complete_svg_are_refused() {
+			for file in ["", "text", "<html/>", "<svg><g></svg>", "<svg><g>", "<svg/><svg/>", "<svg xmlns=\"http://www.w3.org/1999/xhtml\"/>"] {
+				assert_eq!(sanitize_svg(file), None, "{file}");
+			}
+		}
+	}
+
+	mod planning {
+		use super::*;
+		use crate::types::models::ModelListPublic;
+		use crate::types::providers::{ProviderKind, ProviderSlim};
+		use omniference::types::{ImageMask, ImageOperation, ImageSupport};
+		use uuid::Uuid;
+
+		fn model(support: Option<ImageSupport>) -> ImageModel {
+			ImageModel {
+				model: ModelListPublic {
+					id: Uuid::nil(),
+					model_id: "p/m".to_owned(),
+					display_name: "M".to_owned(),
+					capabilities: vec!["IMAGE_GENERATION".to_owned(), "IMAGE_EDITING".to_owned()],
+					input_modalities: Vec::new(),
+					output_modalities: vec!["IMAGE".to_owned()],
+					context_length: None,
+					max_tokens: None,
+					is_enabled: true,
+					provider: ProviderSlim {
+						id: Uuid::nil(),
+						name: "P".to_owned(),
+						kind: ProviderKind::Openrouter,
+					},
+					icon: None,
+					description: None,
+					is_favorite: false,
+					budget_blocked: false,
+				},
+				support,
+			}
+		}
+
+		fn list(values: &[&str]) -> Vec<String> {
+			values.iter().map(|value| (*value).to_owned()).collect()
+		}
+
+		fn nano() -> ImageModel {
+			model(Some(ImageSupport {
+				aspect_ratios: list(&["auto", "1:1"]),
+				resolutions: list(&["1K", "4K"]),
+				output_formats: list(&["png", "jpeg", "svg"]),
+				backgrounds: list(&["transparent"]),
+				max_images: Some(1),
+				max_input_images: Some(3),
+				mask: Some(ImageMask::White),
+				upscale_resolutions: list(&["2K", "4K"]),
+				layers: true,
+				..ImageSupport::default()
+			}))
+		}
+
+		fn request(action: ImageAction, output: ImageOutput) -> StartImageRunRequest {
+			let typed = matches!(action, ImageAction::Generate | ImageAction::Change | ImageAction::Area);
+			StartImageRunRequest {
+				action,
+				model_id: Uuid::nil(),
+				prompt: if typed { " a cat ".to_owned() } else { String::new() },
+				output,
+				aspect_ratio: None,
+				resolution: None,
+				count: None,
+				reference_ids: Vec::new(),
+				source_id: (action != ImageAction::Generate).then(Uuid::nil),
+				area: (action == ImageAction::Area).then_some(ImageArea {
+					x: 0.5,
+					y: 0.0,
+					width: 0.5,
+					height: 0.5,
+				}),
+			}
+		}
+
+		#[test]
+		fn abilities_follow_the_options_a_model_lists() {
+			let nano = nano().abilities();
+			assert_eq!(nano.outputs, [ImageOutput::Image, ImageOutput::Svg]);
+			assert_eq!(nano.actions.len(), 7);
+			assert_eq!(nano.aspect_ratios, ["1:1"]);
+
+			let vector = model(Some(ImageSupport {
+				output_formats: list(&["svg"]),
+				max_input_images: Some(1),
+				..ImageSupport::default()
+			}))
+			.abilities();
+			assert_eq!(vector.outputs, [ImageOutput::Svg]);
+			assert_eq!(vector.actions, [ImageAction::Generate, ImageAction::Change, ImageAction::Vectorize]);
+
+			let editor = model(Some(ImageSupport {
+				min_input_images: Some(1),
+				max_input_images: Some(1),
+				..ImageSupport::default()
+			}));
+			assert_eq!(editor.abilities().actions, [ImageAction::Change]);
+			assert_eq!(model(None).abilities().actions, [ImageAction::Generate, ImageAction::Change]);
+		}
+
+		#[test]
+		fn several_results_are_split_into_requests_the_model_takes() {
+			let mut run = request(ImageAction::Generate, ImageOutput::Image);
+			run.count = Some(4);
+			assert_eq!(ImagePlan::new(&run, &nano(), None).map(|plan| plan.requests).unwrap_or_default(), [1, 1, 1, 1]);
+			let three = model(Some(ImageSupport {
+				max_images: Some(3),
+				..ImageSupport::default()
+			}));
+			assert_eq!(ImagePlan::new(&run, &three, None).map(|plan| plan.requests).unwrap_or_default(), [3, 1]);
+		}
+
+		#[test]
+		fn every_action_sends_what_it_stands_for() {
+			let plan = |action, output, source| ImagePlan::new(&request(action, output), &nano(), source);
+			let image = Some(ImageOutput::Image);
+
+			let generated = plan(ImageAction::Generate, ImageOutput::Svg, None).unwrap();
+			assert_eq!((generated.operation, generated.prompt.as_str(), generated.options.output_format.as_deref()), (ImageOperation::Generate, "a cat", Some("svg")));
+			let area = plan(ImageAction::Area, ImageOutput::Image, image).unwrap();
+			assert!(area.operation == ImageOperation::Edit && area.mask.is_some());
+			let cut = plan(ImageAction::Transparent, ImageOutput::Image, image).unwrap();
+			assert_eq!((cut.options.background.as_deref(), cut.options.output_format.as_deref()), (Some("transparent"), Some("png")));
+			let large = plan(ImageAction::Upscale, ImageOutput::Image, image).unwrap();
+			assert_eq!((large.operation, large.prompt.as_str(), large.options.resolution.as_deref()), (ImageOperation::Upscale, "", Some("4K")));
+			assert!(!plan(ImageAction::Vectorize, ImageOutput::Svg, image).unwrap().prompt.is_empty());
+		}
+
+		#[test]
+		fn requests_that_do_not_fit_are_refused() {
+			let nano = nano();
+			let image = Some(ImageOutput::Image);
+			let refused = |change: fn(&mut StartImageRunRequest), action: ImageAction, source: Option<ImageOutput>| {
+				let output = if action == ImageAction::Vectorize { ImageOutput::Svg } else { ImageOutput::Image };
+				let mut request = request(action, output);
+				change(&mut request);
+				ImagePlan::new(&request, &nano, source).err()
+			};
+			let invalid = [
+				refused(|run| run.prompt.clear(), ImageAction::Generate, None),
+				refused(|run| run.prompt = "x".repeat(MAX_IMAGE_PROMPT_CHARS + 1), ImageAction::Generate, None),
+				refused(|run| run.count = Some(5), ImageAction::Generate, None),
+				refused(|run| run.count = Some(2), ImageAction::Change, image),
+				refused(|run| run.aspect_ratio = Some("7:1".to_owned()), ImageAction::Generate, None),
+				refused(|run| run.resolution = Some("9K".to_owned()), ImageAction::Generate, None),
+				refused(|run| run.source_id = None, ImageAction::Change, None),
+				refused(|run| run.area = None, ImageAction::Area, image),
+				refused(|run| run.area = run.area.map(|area| ImageArea { width: 0.6, ..area }), ImageAction::Area, image),
+				refused(|run| run.area = run.area.map(|area| ImageArea { x: f64::NAN, ..area }), ImageAction::Area, image),
+				refused(|run| run.output = ImageOutput::Image, ImageAction::Vectorize, image),
+				refused(|_| {}, ImageAction::Change, Some(ImageOutput::Svg)),
+			];
+			for (index, error) in invalid.into_iter().enumerate() {
+				assert!(matches!(error, Some(ImageRunError::Invalid)), "case {index}: {error:?}");
+			}
+			let unavailable = [
+				refused(|run| run.reference_ids = vec![Uuid::nil(); 4], ImageAction::Generate, None),
+				refused(|run| run.reference_ids = vec![Uuid::nil(); 3], ImageAction::Change, image),
+				ImagePlan::new(&request(ImageAction::Edit, ImageOutput::Svg), &nano, None).err(),
+				ImagePlan::new(&request(ImageAction::Layers, ImageOutput::Image), &model(None), image).err(),
+			];
+			for (index, error) in unavailable.into_iter().enumerate() {
+				assert!(matches!(error, Some(ImageRunError::ModelUnavailable)), "case {index}: {error:?}");
+			}
+		}
+
+		#[test]
+		fn masks_mark_the_selected_area() {
+			let area = ImageArea {
+				x: 0.5,
+				y: 0.0,
+				width: 0.5,
+				height: 0.5,
+			};
+			let white = image::load_from_memory(&area.mask((4, 4), ImageMask::White).unwrap().bytes).unwrap().to_luma8();
+			let marked: Vec<(u32, u32)> = white.enumerate_pixels().filter(|(_, _, pixel)| pixel.0[0] == 255).map(|(x, y, _)| (x, y)).collect();
+			assert_eq!(marked, [(2, 0), (3, 0), (2, 1), (3, 1)]);
+			let clear = image::load_from_memory(&area.mask((4, 4), ImageMask::Transparent).unwrap().bytes).unwrap().to_rgba8();
+			assert_eq!((clear.get_pixel(3, 0).0[3], clear.get_pixel(0, 0).0[3]), (0, 255));
+		}
+	}
+
+	mod database {
+		use super::*;
+		use crate::config::Config;
+		use crate::i18n::I18n;
+		use crate::tests::gateway::support::{create_provider_model, create_team};
+		use crate::tests::support::{TestResult, create_user, paged};
+		use crate::types::files::IMAGE_RUN_SOURCE;
+		use omniference::adapters::AdapterError;
+		use serde_json::json;
+		use sqlx::PgPool;
+		use std::collections::BTreeMap;
+		use uuid::Uuid;
+
+		const SVG: &str = "<svg viewBox=\"0 0 8 8\"><path fill=\"#ff0000\"/></svg>";
+
+		/// A finished run with one stored SVG result; returns the run and the result.
+		async fn finished_run(pool: &PgPool, user_id: Uuid, model_id: Uuid) -> TestResult<(Uuid, Uuid)> {
+			let file = store_image(pool, b"<svg/>", "image/svg+xml", Some(user_id), Some(IMAGE_RUN_SOURCE)).await?;
+			let run: Uuid = sqlx::query_scalar(
+				"INSERT INTO image_runs (user_id, model_id, action, prompt, output, status) VALUES ($1, $2, 'generate', 'a fox', 'svg', 'done') RETURNING id",
+			)
+			.bind(user_id)
+			.bind(model_id)
+			.fetch_one(pool)
+			.await?;
+			let result: Uuid = sqlx::query_scalar("INSERT INTO image_results (run_id, position, file_id, kind, width, height) VALUES ($1, 0, $2, 'svg', 8, 8) RETURNING id")
+				.bind(run)
+				.bind(file.id)
+				.fetch_one(pool)
+				.await?;
+			sqlx::query("INSERT INTO usage_events (user_id, model_id, request_type, cost_total, image_run_id) VALUES ($1, $2, 'image', 0.08, $3)")
+				.bind(user_id)
+				.bind(model_id)
+				.bind(run)
+				.execute(pool)
+				.await?;
+			Ok((run, result))
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn changes_add_versions_and_deleting_the_run_removes_them_all(pool: PgPool) -> TestResult {
+			Config::init(&pool).await?;
+			let user = create_user(&pool).await?;
+			let stranger = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
+			let (run, original) = finished_run(&pool, user, model).await?;
+
+			let first = ImageRun::save_svg(&pool, &user, &original, SVG).await?;
+			let second = ImageRun::save_svg(&pool, &user, &first.result.as_ref().ok_or("no result")?.id, SVG).await?;
+			assert!(matches!(ImageRun::save_svg(&pool, &user, &original, "<svg>").await, Err(ImageRunError::InvalidSvg)));
+			assert!(matches!(ImageRun::save_svg(&pool, &stranger, &original, SVG).await, Err(ImageRunError::NotFound)));
+
+			let last = second.result.ok_or("no result")?.id;
+			let versions = ImageRun::versions(&pool, &user, &last).await?;
+			assert_eq!(versions.iter().map(|version| version.run.action).collect::<Vec<_>>(), [ImageAction::Generate, ImageAction::Edit, ImageAction::Edit]);
+			assert_eq!(versions.last().and_then(|version| version.result.as_ref()).map(|result| result.id), Some(last));
+
+			let page = ImageRun::list(&pool, &user, &paged(1, 20)).await?;
+			assert_eq!(page.items.len(), 1, "versions are not runs of their own in the history");
+			assert_eq!((page.items[0].cost, page.items[0].results[0].version_count), (Some(0.08), 3));
+			assert!(ImageRun::list(&pool, &stranger, &paged(1, 20)).await?.items.is_empty());
+			assert!(matches!(ImageRun::versions(&pool, &stranger, &last).await, Err(ImageRunError::NotFound)));
+			assert!(matches!(ImageRun::delete(&pool, &stranger, &run).await, Err(ImageRunError::NotFound)));
+
+			ImageRun::delete(&pool, &user, &run).await?;
+			let left: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM image_runs) + (SELECT COUNT(*) FROM image_results) + (SELECT COUNT(*) FROM files)")
+				.fetch_one(&pool)
+				.await?;
+			assert_eq!(left, 0);
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn the_cleanup_keeps_files_of_runs_and_their_layers(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
+			let (_, result) = finished_run(&pool, user, model).await?;
+			let layer = store_image(&pool, b"layer", "image/png", Some(user), Some(IMAGE_RUN_SOURCE)).await?;
+			let orphan = store_image(&pool, b"orphan", "image/png", None, Some(IMAGE_RUN_SOURCE)).await?;
+			sqlx::query("UPDATE image_results SET layer_ids = ARRAY[$1] WHERE id = $2").bind(layer.id).bind(result).execute(&pool).await?;
+			sqlx::query("UPDATE files SET created_at = NOW() - INTERVAL '2 days'").execute(&pool).await?;
+
+			delete_unreferenced_images(&pool).await?;
+			let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM files").fetch_all(&pool).await?;
+			assert!(left.len() == 2 && left.contains(&layer.id) && !left.contains(&orphan.id));
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn runs_a_restart_interrupted_are_closed(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
+			let (run, _) = finished_run(&pool, user, model).await?;
+			sqlx::query("UPDATE image_runs SET status = 'running'").execute(&pool).await?;
+			ImageRun::fail_interrupted(&pool, "restarted").await;
+			let run = ImageRun::find(&pool, &user, &run).await?;
+			assert_eq!((run.status, run.error.as_deref()), (ImageRunStatus::Failed, Some("restarted")));
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn models_are_listed_by_what_they_can_do_with_their_usual_cost(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let stranger = create_user(&pool).await?;
+			create_team(&pool, user, "Artists", true).await?;
+			let (provider, vector) = create_provider_model(&pool, "Studio", "studio/vector").await?;
+			sqlx::query("UPDATE models SET output_modalities = '[\"IMAGE\"]', image_support = $1 WHERE id = $2")
+				.bind(json!({"output_formats": ["svg"], "max_input_images": 1}))
+				.bind(vector)
+				.execute(&pool)
+				.await?;
+			sqlx::query("INSERT INTO models (provider_id, model_id, display_name, is_enabled, output_modalities) VALUES ($1, 'studio/paint', 'Paint', true, '[\"IMAGE\"]'), ($1, 'studio/chat', 'Chat', true, '[\"TEXT\"]')")
+				.bind(provider)
+				.execute(&pool)
+				.await?;
+			finished_run(&pool, user, vector).await?;
+
+			let all = ImageModel::search(&pool, &user, &ImageModelParams::default()).await?;
+			assert_eq!(all.iter().map(|model| model.model.model_id.as_str()).collect::<Vec<_>>(), ["studio/paint", "studio/vector"]);
+			let params = ImageModelParams {
+				action: Some(ImageAction::Vectorize),
+				output: Some(ImageOutput::Svg),
+				..ImageModelParams::default()
+			};
+			let able = ImageModel::search(&pool, &user, &params).await?;
+			assert_eq!(able.len(), 1);
+			assert_eq!(able[0].image.usual_costs, BTreeMap::from([(ImageAction::Generate, 0.08)]));
+			assert!(ImageModel::search(&pool, &stranger, &ImageModelParams::default()).await?.is_empty(), "no team, no models");
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn access_is_for_everyone_or_the_chosen_teams_and_users(pool: PgPool) -> TestResult {
+			let member = create_user(&pool).await?;
+			let named = create_user(&pool).await?;
+			let stranger = create_user(&pool).await?;
+			let team = create_team(&pool, member, "Artists", true).await?;
+			assert!(ImageAccess::default().includes(&pool, &stranger).await?);
+			let chosen = ImageAccess {
+				everyone: false,
+				team_ids: vec![team],
+				user_ids: vec![named],
+			};
+			assert!(chosen.includes(&pool, &member).await? && chosen.includes(&pool, &named).await? && !chosen.includes(&pool, &stranger).await?);
+			assert_eq!(chosen.assignments(&pool).await?.targets.len(), 2);
+
+			// `Config::get()` is one per test process, so the switch is checked through a stored update only.
+			Config::init(&pool).await?;
+			let config = Config::get();
+			let unknown = ImageAccess {
+				user_ids: vec![Uuid::new_v4()],
+				..chosen.clone()
+			};
+			assert!(matches!(config.replace_image_access(&pool, &member, &unknown).await, Err(None)));
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn an_allowlist_narrows_image_requests_to_its_providers(pool: PgPool) -> TestResult {
+			use crate::types::providers::ProviderKind;
+			Config::init(&pool).await?;
+			I18n::init(&pool).await;
+			let user = create_user(&pool).await?;
+			let team = create_team(&pool, user, "Artists", true).await?;
+			let metadata = BTreeMap::from([("oxide_user_id".to_string(), user.to_string())]);
+			assert!(matches!(image_provider_field(&pool, &ProviderKind::Openrouter, &metadata, None).await, Ok(None)));
+
+			sqlx::query("UPDATE teams SET allowed_upstream_providers = $1 WHERE id = $2")
+				.bind(json!({"OPENROUTER": ["recraft"], "CORTECS": ["scaleway"]}))
+				.bind(team)
+				.execute(&pool)
+				.await?;
+			let field = image_provider_field(&pool, &ProviderKind::Openrouter, &metadata, None).await.map_err(|error| error.to_string())?;
+			assert_eq!(field, Some(json!({"only": ["recraft"]})));
+			let form = json!("{\"data_collection\": \"deny\", \"ONLY\": [\"evil\"]}");
+			let field = image_provider_field(&pool, &ProviderKind::Openrouter, &metadata, Some(&form)).await.map_err(|error| error.to_string())?;
+			assert_eq!(field, Some(json!({"data_collection": "deny", "only": ["recraft"]})), "a form carries the object as text");
+			let other = json!({"only": ["google-vertex"]});
+			for (kind, current) in [(ProviderKind::Openrouter, Some(&other)), (ProviderKind::Cortecs, None)] {
+				let refused = image_provider_field(&pool, &kind, &metadata, current).await;
+				assert!(matches!(refused, Err(AdapterError::Forbidden { ref code, .. }) if code == "provider_not_allowed"), "{refused:?}");
+			}
+			assert!(matches!(image_provider_field(&pool, &ProviderKind::Google, &metadata, None).await, Ok(None)));
+			Ok(())
+		}
+	}
+}

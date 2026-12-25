@@ -16,6 +16,9 @@ use axum::{
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// Lets a served SVG show its embedded pictures, fonts and styles, but run and load nothing.
+const SVG_POLICY: &str = "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
+
 /// Upload a file and store it the way its purpose asks for.
 ///
 /// POST /api/v1/files
@@ -51,7 +54,11 @@ pub async fn serve_file(State(state): State<Arc<JobState>>, Extension(RequestCon
 	headers.insert(header::CACHE_CONTROL, header::HeaderValue::from_static(cache_control));
 	headers.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
 
-	if let Some(safe_mime) = safe_image_mime(&data, &mime_type) {
+	// Stored SVGs were cleaned; the policy is a second barrier for one that is opened on its own.
+	if mime_type == "image/svg+xml" {
+		headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("image/svg+xml"));
+		headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(SVG_POLICY));
+	} else if let Some(safe_mime) = safe_image_mime(&data, &mime_type) {
 		headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(safe_mime));
 	} else {
 		headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/octet-stream"));

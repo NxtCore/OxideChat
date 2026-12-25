@@ -10,7 +10,7 @@ use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, JobState, T
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use omniference::adapter::AdapterError;
+use omniference::adapters::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::StreamEvent;
 use omniference::types::ChatRequestIR;

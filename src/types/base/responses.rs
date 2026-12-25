@@ -39,6 +39,8 @@ pub struct BaseResponse {
 	pub temporary_chats: TemporaryChatSettings,
 	/// Where native interactive UI answers are enabled in web chat.
 	pub interactive_ui: InteractiveUiSettings,
+	/// The Images page, and whether the current user may use it.
+	pub images: ImagesStatus,
 	/// Global default conversation starters for regular models; `None` uses the localized built-in ones, `Some(vec![])` (the default) shows none.
 	pub default_starters: Option<Vec<String>>,
 	/// Whether knowledge bases are switched on.
@@ -113,6 +115,23 @@ impl Default for TemporaryChatSettings {
 	fn default() -> Self {
 		Self { retention_hours: 24 }
 	}
+}
+
+/// Admin setting for the Images page; the admin PATCH takes the same shape. Off by default. Who may use it is assigned
+/// on its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct ImageSettings {
+	pub enabled: bool,
+}
+
+/// The Images page as the current user gets it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ImagesStatus {
+	/// The admin's switch.
+	pub enabled: bool,
+	/// On, and the current user is among those who may use it.
+	pub available: bool,
 }
 
 /// Where native interactive UI answers are enabled in web chat.

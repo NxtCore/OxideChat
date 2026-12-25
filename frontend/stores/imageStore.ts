@@ -1,0 +1,70 @@
+import {defineStore} from 'pinia';
+import type {ImageAction, ImageModel, ImageOutput, ImageRun, ImageRunRequest} from '~/types/images';
+
+export const useImageStore = defineStore('images', {
+	state: () => ({
+		models: [] as ImageModel[],
+		modelsLoaded: false,
+		runs: [] as ImageRun[],
+		page: 0,
+		hasMore: true,
+		loading: false,
+		loaded: false,
+	}),
+	getters: {
+		running: state => state.runs.some(run => run.status === 'running'),
+	},
+	actions: {
+		ensureModels(): Promise<void> {
+			if (this.modelsLoaded) return Promise.resolve();
+			return inflight('image-models', async () => {
+				this.models = (await imageModels()).items;
+				this.modelsLoaded = true;
+			});
+		},
+		async loadMore() {
+			if (this.loading || !this.hasMore) return;
+			this.loading = true;
+			try {
+				const next = await imageRuns(this.page + 1);
+				const known = new Set(this.runs.map(run => run.id));
+				this.runs.push(...next.items.filter(run => !known.has(run.id)));
+				this.hasMore = next.has_more;
+				this.page += 1;
+				this.loaded = true;
+			} finally {
+				this.loading = false;
+			}
+		},
+		/** Loads the newest runs again, because a change to an image also changes its tile here. */
+		async refresh() {
+			const newest = await imageRuns(1);
+			const ids = new Set(newest.items.map(run => run.id));
+			this.runs = [...newest.items, ...this.runs.filter(run => !ids.has(run.id))];
+			if (!this.loaded) Object.assign(this, {page: 1, hasMore: newest.has_more, loaded: true});
+		},
+		async start(request: ImageRunRequest): Promise<ImageRun> {
+			const run = await startImageRun(request);
+			if (!request.source_id) this.runs.unshift(run);
+			return run;
+		},
+		async refreshRunning() {
+			const running = this.runs.filter(run => run.status === 'running');
+			for (const run of await Promise.all(running.map(run => imageRun(run.id)))) {
+				const index = this.runs.findIndex(known => known.id === run.id);
+				if (index >= 0) this.runs[index] = run;
+			}
+		},
+		async remove(id: string) {
+			await deleteImageRun(id);
+			this.runs = this.runs.filter(run => run.id !== id);
+		},
+		/** The model for an action that sends `references` pictures: the given one if it can, else the first that can. */
+		modelFor(action: ImageAction, output: ImageOutput, preferred?: string, references = 0): ImageModel | undefined {
+			const able = this.models.filter(
+				model => model.image.actions.includes(action) && model.image.outputs.includes(output) && model.image.max_references >= references && !model.budget_blocked,
+			);
+			return able.find(model => model.id === preferred) ?? able[0];
+		},
+	},
+});

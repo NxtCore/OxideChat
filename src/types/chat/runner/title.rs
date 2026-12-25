@@ -47,11 +47,13 @@ fn title_messages(conversation: String) -> Vec<OmniMessage> {
 			role: Role::System,
 			parts: vec![ContentPart::Text(TITLE_PROMPT.to_string())],
 			name: None,
+			is_error: None,
 		},
 		OmniMessage {
 			role: Role::User,
 			parts: vec![ContentPart::Text(conversation)],
 			name: None,
+			is_error: None,
 		},
 	]
 }

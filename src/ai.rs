@@ -222,6 +222,11 @@ pub fn get() -> Arc<OmniferenceEngine> {
 	OF_ENGINE.get().expect("AI engine not initialized").load_full()
 }
 
+/// The guard every request passes; image requests call it themselves. `None` before the engine starts.
+pub fn guard() -> Option<Arc<GuardMiddleware>> {
+	OF_GUARD.get().cloned()
+}
+
 /// Drains pending inference usage before application state is closed.
 pub async fn shutdown() {
 	if let Some(cost_queue) = OF_COST_QUEUE.get() {
