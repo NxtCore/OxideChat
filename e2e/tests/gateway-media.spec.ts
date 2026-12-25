@@ -2,6 +2,7 @@ import type {APIRequestContext} from '@playwright/test';
 import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {MEDIA_USAGE, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
+import {openProviderPage} from './support/providers';
 
 const PRICES = {
 	'mock-embed': {input: 10, output: 0},
@@ -179,6 +180,33 @@ test.describe('OpenAI gateway: non-chat models', () => {
 			await page.getByRole('option', {name: t('developer.model_type.image'), exact: true}).click();
 			await expect(page.locator('[data-testid^="model-row-"]')).toHaveCount(1);
 			await expect(page.getByTestId(`model-row-${ids['mock-image']}`)).toBeVisible();
+		} finally {
+			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
+			await api.delete(`/api/v1/admin/providers/${provider.id}`);
+		}
+	});
+
+	test('a provider with only Cohere\'s v2 rerank answers v1 requests', async ({page, t, api, seed}) => {
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Cohere'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['rerank_v2']});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('rerank-key'));
+		try {
+			expect((await api.post(`/api/v1/admin/providers/${provider.id}/sync`)).success).toBe(true);
+			const synced: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+			const model = synced.find(candidate => candidate.model_id.endsWith('/mock-rerank'))!;
+			await api.put(`/api/v1/admin/models/${model.id}/pricing`, {pricing: {...PRICES['mock-rerank'], tiers: []}});
+			const response = await page.request.post('/openai/v1/rerank', {
+				headers: {authorization: `Bearer ${key.token}`},
+				failOnStatusCode: false,
+				data: {model: model.model_id, query: 'oxide', documents: ['iron', {text: 'rust', id: 7}], return_documents: true},
+			});
+			expect(response.status(), await response.text()).toBe(200);
+			expect((await response.json()).results.map((result: {document: unknown}) => result.document)).toEqual([{text: 'iron'}, {text: 'rust', id: 7}]);
+			const log = await waitForLog(api, key.id, response.headers()['x-request-id']);
+			expect(Number(log.cost_total)).toBeCloseTo(MEDIA_USAGE.searchUnits * PRICES['mock-rerank'].per_search, 9);
+
+			await openProviderPage(page, provider.id, 'endpoints');
+			await expect(page.getByTestId('provider-protocol-rerank_v2')).toContainText(t('developer.protocol.rerank_v2'));
+			await expect(page.getByTestId('provider-protocol-rerank_v2')).toContainText('/v2/rerank');
 		} finally {
 			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
 			await api.delete(`/api/v1/admin/providers/${provider.id}`);

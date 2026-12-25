@@ -327,6 +327,9 @@ async function media(req, res, path) {
 			};
 			return sendJson(res, 200, {id: `modr-mock-${Date.now()}`, model, results: inputs.map(verdict)});
 		}
+		case '/v2/rerank':
+			if (body.return_documents !== undefined || body.documents.some(document => typeof document !== 'string')) return sendJson(res, 400, {message: 'mock: v2 takes only text documents'});
+			return sendJson(res, 200, {results: body.documents.map((_, index) => ({index, relevance_score: 1 / (index + 1)})), meta: {billed_units: {search_units: MEDIA_USAGE.searchUnits}}});
 		case '/v1/ocr':
 			if (body.document?.type !== 'document_url') return sendJson(res, 400, {error: {message: "mock: expected a 'document_url' document", type: 'invalid_request_error'}});
 			return sendJson(res, 200, {
