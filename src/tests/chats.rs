@@ -797,6 +797,29 @@ mod snapshot_shares {
 }
 
 #[cfg(test)]
+mod chat_style {
+	use crate::tests::support::{TestResult, create_user};
+	use crate::types::{ChatStyle, PreferencesResponse, UpdatePreferencesRequest, UserPreferences};
+	use sqlx::PgPool;
+
+	#[sqlx::test]
+	async fn a_picked_style_survives_other_changes(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		sqlx::query("INSERT INTO user_preferences (user_id) VALUES ($1)").bind(user_id).execute(&pool).await?;
+		for (json, expected) in [("{}", ChatStyle::Log), (r#"{"chat_style": "inspector"}"#, ChatStyle::Inspector), (r#"{"use_remend": false}"#, ChatStyle::Inspector)] {
+			let prefs = UserPreferences::upsert(&pool, &user_id, &serde_json::from_str(json)?).await?;
+			assert_eq!(PreferencesResponse::from(prefs).chat_style, expected);
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn an_unknown_style_is_rejected() {
+		assert!(serde_json::from_str::<UpdatePreferencesRequest>(r#"{"chat_style": "sentence"}"#).is_err());
+	}
+}
+
+#[cfg(test)]
 mod perf_regressions {
 	use crate::tests::support::{TestResult, insert_user};
 	use crate::types::chat::runner::history::get_omni_messages;

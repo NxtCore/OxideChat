@@ -3,7 +3,7 @@ use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
 use super::ShareVisibility;
-use crate::types::{AttachmentSettings, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, TemporaryChatSettings, ThemeCssVars, TitleGeneration};
+use crate::types::{AttachmentSettings, ChatStyle, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, TemporaryChatSettings, ThemeCssVars, TitleGeneration};
 use crate::i18n::Language;
 use crate::utils::response::ErrorCode;
 
@@ -201,6 +201,7 @@ pub struct UpdatePreferencesRequest {
 	pub default_tools: Option<Vec<String>>,
 	pub favorite_model_keys: Option<Vec<String>>,
 	pub streaming_animation: Option<String>,
+	pub chat_style: Option<ChatStyle>,
 	pub use_remend: Option<bool>,
 	pub theme_css_vars: Option<ThemeCssVars>,
 	pub custom_theme_urls: Option<Vec<String>>,

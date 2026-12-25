@@ -13,7 +13,7 @@ use crate::types::route_pins::RoutePin;
 use crate::types::{AppError, ArenaRound, BaseType, Page, PageQuery, Pagination, RunningTurns, TemporaryChatSettings};
 use crate::utils::response::ErrorCode;
 use super::{
-	Chat, ChatListParams, ChatMessageResponse, ChatResponse, ChatSampling, ChatSearchParams, ChatSearchResultResponse, ChatWithMessagesResponse, CreateChatRequest, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
+	Chat, ChatListParams, ChatMessageResponse, ChatResponse, ChatSampling, ChatSearchParams, ChatSearchResultResponse, ChatStyle, ChatWithMessagesResponse, CreateChatRequest, ParentChat, CostDetails, HistoryBytes, Message, ReasoningDetails, RequestSettings, RoutedModel, StreamingAssistantMessageCreate, StreamingUserMessageCreate, ToolExecutionResponse,
 	UpdatePreferencesRequest, UsageDetails, UserPreferences, Workspace, WorkspaceResponse,
 };
 
@@ -812,8 +812,8 @@ impl UserPreferences {
 			r#"
 			INSERT INTO user_preferences (user_id, default_model_key, favorite_model_keys,
 			                              streaming_animation, use_remend, theme_css_vars, custom_theme_urls,
-			                              default_provider_slug, default_tools, language, easter_eggs, easter_eggs_found)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $12, COALESCE($14, true), ARRAY(SELECT DISTINCT unnest(COALESCE($15::text[], '{}'))))
+			                              default_provider_slug, default_tools, language, easter_eggs, easter_eggs_found, chat_style)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $12, COALESCE($14, true), ARRAY(SELECT DISTINCT unnest(COALESCE($15::text[], '{}'))), COALESCE($16, 'log'))
 			ON CONFLICT (user_id) DO UPDATE
 				SET default_model_key = CASE WHEN $10 THEN $2 ELSE user_preferences.default_model_key END,
 				    favorite_model_keys = CASE WHEN $3::jsonb = 'null'::jsonb THEN user_preferences.favorite_model_keys ELSE $3::jsonb END,
@@ -826,6 +826,7 @@ impl UserPreferences {
 				    language = CASE WHEN $13 THEN $12 ELSE user_preferences.language END,
 				    easter_eggs = COALESCE($14, user_preferences.easter_eggs),
 				    easter_eggs_found = ARRAY(SELECT DISTINCT unnest(user_preferences.easter_eggs_found || COALESCE($15::text[], '{}'))),
+				    chat_style = COALESCE($16, user_preferences.chat_style),
 				    updated_at = NOW()
 			RETURNING *
 			"#,
@@ -845,6 +846,7 @@ impl UserPreferences {
 		.bind(prefs.language.is_some())
 		.bind(prefs.easter_eggs.as_ref().and_then(|eggs| eggs.enabled))
 		.bind(prefs.easter_eggs.as_ref().and_then(|eggs| eggs.found.as_ref()).map(|found| found.iter().map(|egg| egg.as_str()).collect::<Vec<_>>()))
+		.bind(prefs.chat_style.map(ChatStyle::as_str))
 		.fetch_one(pool)
 		.await
 	}

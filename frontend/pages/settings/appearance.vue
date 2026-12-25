@@ -13,6 +13,8 @@ import ImportThemeDialog from '~/components/themes/ImportThemeDialog.vue';
 import type {ThemePreference} from '~/lib/apply-theme';
 import type {Language} from '~/types/generated/Language';
 import type {StreamingAnimation} from '~/types/chat';
+import type {ChatStyle} from '~/types/generated/ChatStyle';
+import {CHAT_STYLES} from '~/composables/useChatStyle';
 import {STREAMING_ANIMATIONS} from '~/composables/useStreamAnimation';
 import {Sun, Moon, Monitor, Shuffle, Plus, RotateCcw, ExternalLink, Search, CheckCircle} from 'lucide-vue-next';
 
@@ -27,6 +29,7 @@ const languageChoice = computed({
 	set: (value: string) => (language.value = value === DEFAULT_LANGUAGE ? null : (value as Language)),
 });
 
+const chatStyle = ref<ChatStyle>(mainStore.preferences?.chat_style ?? 'log');
 const streamingAnimation = ref<StreamingAnimation>((mainStore.preferences?.streaming_animation as StreamingAnimation) ?? 'fade');
 const useRemend = ref(mainStore.preferences?.use_remend ?? true);
 const easterEggs = ref(mainStore.preferences?.easter_eggs.enabled ?? true);
@@ -51,11 +54,12 @@ const filteredCustomThemes = computed(() => {
 	return themeStore.customThemes.filter(t => t.name.toLowerCase().includes(searchQuery.value.toLowerCase()));
 });
 
-type ChatDisplay = {streamingAnimation: StreamingAnimation; useRemend: boolean; easterEggs: boolean};
+type ChatDisplay = {chatStyle: ChatStyle; streamingAnimation: StreamingAnimation; useRemend: boolean; easterEggs: boolean};
 
 const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: Language | null}>({
 	value: () => ({
 		language: language.value,
+		chatStyle: chatStyle.value,
 		streamingAnimation: streamingAnimation.value,
 		useRemend: useRemend.value,
 		easterEggs: easterEggs.value,
@@ -66,8 +70,9 @@ const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: La
 		customThemeUrls: themeStore.customThemeUrls,
 	}),
 	normalize: ({currentMode, ...rest}) => rest,
-	restore: ({language: savedLanguage, streamingAnimation: savedAnimation, useRemend: savedRemend, easterEggs: savedEasterEggs, ...saved}) => {
+	restore: ({language: savedLanguage, chatStyle: savedChatStyle, streamingAnimation: savedAnimation, useRemend: savedRemend, easterEggs: savedEasterEggs, ...saved}) => {
 		language.value = savedLanguage;
+		chatStyle.value = savedChatStyle;
 		streamingAnimation.value = savedAnimation;
 		useRemend.value = savedRemend;
 		easterEggs.value = savedEasterEggs;
@@ -82,6 +87,7 @@ const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: La
 			theme_css_vars: themeStore.cssVars,
 			custom_theme_urls: themeStore.customThemeUrls,
 			language: language.value,
+			chat_style: chatStyle.value,
 			streaming_animation: streamingAnimation.value,
 			use_remend: useRemend.value,
 			easter_eggs: {enabled: easterEggs.value},
@@ -96,6 +102,7 @@ watch(
 	(preferences, previous) => {
 		if (previous) return;
 		language.value = preferences?.language ?? null;
+		chatStyle.value = preferences?.chat_style ?? 'log';
 		streamingAnimation.value = (preferences?.streaming_animation as StreamingAnimation) ?? 'fade';
 		useRemend.value = preferences?.use_remend ?? true;
 		easterEggs.value = preferences?.easter_eggs.enabled ?? true;
@@ -160,6 +167,32 @@ onMounted(() => {
 								</div>
 							</div>
 						</div>
+					</button>
+				</div>
+			</div>
+
+			<div class="space-y-4">
+				<div>
+					<h3 class="font-semibold text-foreground">{{ mainStore.getTranslation('settings.appearance.chat_style') }}</h3>
+					<p class="mt-1 text-sm text-muted-foreground">{{ mainStore.getTranslation('settings.appearance.chat_style_description') }}</p>
+				</div>
+
+				<div class="grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
+					<button
+						v-for="style in CHAT_STYLES"
+						:key="style"
+						type="button"
+						:aria-pressed="chatStyle === style"
+						class="cursor-pointer rounded-lg border-0 bg-muted/20 p-4 text-left transition-all duration-200 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+						:class="chatStyle === style ? 'bg-primary/5 ring-1 ring-primary/20' : 'hover:ring-1 hover:ring-border'"
+						:data-testid="`appearance-chat-style-${style}`"
+						@click="chatStyle = style"
+					>
+						<div class="flex items-center gap-2">
+							<span class="text-sm font-medium text-foreground">{{ mainStore.getTranslation(`settings.appearance.chat_style_${style}`) }}</span>
+							<CheckCircle v-if="chatStyle === style" class="ml-auto h-4 w-4 text-primary" aria-hidden="true" />
+						</div>
+						<p class="mt-1 text-xs text-muted-foreground">{{ mainStore.getTranslation(`settings.appearance.chat_style_${style}_description`) }}</p>
 					</button>
 				</div>
 			</div>

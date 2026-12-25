@@ -51,7 +51,7 @@ export function useChatShortcuts() {
 					helpOpen.value = false;
 					return;
 				}
-				if (layerOpen) return;
+				if (layerOpen || document.getElementById('chat-inspector')?.contains(document.activeElement)) return;
 				const composerTextarea = document.getElementById(COMPOSER_TEXTAREA_ID);
 				if (isEditableTarget(event.target) && event.target !== composerTextarea) return;
 				if (chatStore.canStop) {

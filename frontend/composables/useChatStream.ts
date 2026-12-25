@@ -142,7 +142,7 @@ export function useChatStream() {
 			case 'tool_result': {
 				const toolCall = msg?.tool_calls?.find(tc => tc.tool_call_id === data.id);
 				if (toolCall) {
-					toolCall.output = data.output ? JSON.stringify(data.output) : null;
+					toolCall.output = JSON.stringify(data.output ?? null);
 					toolCall.error = data.error || null;
 				}
 				const imageId = data.output?.image_id;
@@ -363,7 +363,7 @@ export function useChatStream() {
 			case 'title':
 				return;
 		}
-		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push(newMessage(modelStore, agentId, placeholderId, 'assistant', ''));
+		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push({...newMessage(modelStore, agentId, placeholderId, 'assistant', ''), created_at: new Date(live?.startedAt ?? Date.now()).toISOString()});
 		return applyEvent(event, agentId, chatStore.messages.find(m => m.id === placeholderId));
 	}
 

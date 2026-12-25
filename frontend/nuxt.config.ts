@@ -1,4 +1,5 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync, readdirSync, readFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
@@ -44,6 +45,17 @@ function lobehubIconsPlugin(): Plugin {
 	};
 }
 
+function hashChunksWithCssPlugin(): Plugin {
+	const styles = new Map<string, string>();
+	return {
+		name: 'hash-chunks-with-css',
+		transform(code, id) {
+			if (/\.css($|\?)|[?&]type=style/.test(id)) styles.set(id.replace(__dirname, ''), code);
+		},
+		augmentChunkHash: () => createHash('sha256').update(JSON.stringify([...styles].sort())).digest('hex'),
+	};
+}
+
 export default defineNuxtConfig({
 	compatibilityDate: '2025-12-26',
 	devtools: {enabled: true},
@@ -71,7 +83,7 @@ export default defineNuxtConfig({
 		server: {
 			allowedHosts: ['.local'],
 		},
-		plugins: [tailwindcss(), lobehubIconsPlugin()],
+		plugins: [tailwindcss(), lobehubIconsPlugin(), hashChunksWithCssPlugin()],
 	},
 	hooks: {
 		'nitro:build:public-assets'(nitro) {

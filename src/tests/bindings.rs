@@ -83,7 +83,7 @@ mod tests {
 			TeamDetailedResponse,
 			TeamResponse,
 			ToolResponse,
-			UpdateChatRequest, UpdateMessageUiStateRequest, UpdatePreferencesRequest, UpdateEasterEggs, EasterEggs, EasterEgg,
+			UpdateChatRequest, UpdateMessageUiStateRequest, UpdatePreferencesRequest, UpdateEasterEggs, EasterEggs, EasterEgg, ChatStyle,
 			UpdateProviderBillingRequest, UpdateWorkspaceRequest, UpstreamProviderResponse, UpstreamGatewayResponse, UpstreamSyncResponse,
 			UserBudgetOverviewResponse,
 			UserBudgetStatus,
