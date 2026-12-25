@@ -13,7 +13,7 @@ export function useBuiltinToolTemplates() {
 	return computed(() => [
 		{
 			name: 'websearch',
-			display_name: 'Web Search',
+			display_name: store.getTranslation('settings.tools.websearch.display_name'),
 			description: store.getTranslation('settings.tools.websearch.description'),
 			source_kind: 'BUILTIN',
 			icon: Globe,
@@ -47,18 +47,24 @@ export function useBuiltinToolTemplates() {
 				type: 'object',
 				required: ['api_key', 'provider'],
 				properties: {
-					api_key: {type: 'string', title: 'API Key', secret: true, description: 'Get your API key from specified provider'},
+					api_key: {
+						type: 'string',
+						title: store.getTranslation('settings.tools.websearch.api_key'),
+						secret: true,
+						description: store.getTranslation('settings.tools.websearch.api_key_description'),
+					},
 					provider: {
 						type: 'string',
-						title: 'Provider',
+						title: store.getTranslation('settings.tools.websearch.provider'),
 						enum: ['staan', 'exa', 'tavily'],
-						description: 'Web search provider to use',
+						description: store.getTranslation('settings.tools.websearch.provider_description'),
 					},
 					region: {
 						type: 'string',
 						title: store.getTranslation('settings.tools.websearch.region'),
 						enum: ['global', 'eu'],
 						description: store.getTranslation('settings.tools.websearch.region_description'),
+						visible_when: {provider: 'exa'},
 					},
 				},
 			},

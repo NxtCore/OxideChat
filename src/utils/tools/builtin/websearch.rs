@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 use super::super::executor::{ToolContext, ToolError, ToolExecutor};
+use super::super::http::MAX_TOOL_RESPONSE_BYTES;
 use crate::i18n::Language;
 use crate::types::UserPreferences;
+use crate::utils::outbound::read_limited;
 
 const STAAN_SEARCH_URL: &str = "https://api.staan.ai/v2/search/web";
 const STAAN_FETCH_URL: &str = "https://api.staan.ai/v1/fetch";
@@ -38,6 +40,8 @@ pub struct WebsearchResult {
 struct StaanSearchRequest<'a> {
 	q: &'a str,
 	market: &'static str,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	count: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -187,18 +191,9 @@ pub fn staan_market(language: Language) -> &'static str {
 }
 
 impl StaanSearchResponse {
-	/// The first `limit` results, each described by its preview.
-	pub(crate) fn into_results(self, limit: Option<u32>) -> Vec<WebsearchResult> {
-		self.web
-			.results
-			.into_iter()
-			.take(limit.map_or(usize::MAX, |limit| limit as usize))
-			.map(|r| WebsearchResult {
-				title: r.title,
-				url: r.url,
-				description: r.snippet,
-			})
-			.collect()
+	/// The results, each described by its preview.
+	pub(crate) fn into_results(self) -> Vec<WebsearchResult> {
+		self.web.results.into_iter().map(WebsearchResult::from).collect()
 	}
 }
 
@@ -212,15 +207,67 @@ impl StaanFetchResponse {
 		if let Some(error) = self.errors.into_iter().next() {
 			return Err(ToolError::ExecutionFailed(format!("Staan could not fetch the page: {}", error.message)));
 		}
-		Ok(self
-			.results
-			.into_iter()
-			.map(|r| WebsearchResult {
-				title: r.title,
-				url: r.url,
-				description: r.content,
-			})
-			.collect())
+		Ok(self.results.into_iter().map(WebsearchResult::from).collect())
+	}
+}
+
+impl From<StaanResult> for WebsearchResult {
+	fn from(r: StaanResult) -> Self {
+		Self {
+			title: r.title,
+			url: r.url,
+			description: r.snippet,
+		}
+	}
+}
+
+impl From<StaanPage> for WebsearchResult {
+	fn from(r: StaanPage) -> Self {
+		Self {
+			title: r.title,
+			url: r.url,
+			description: r.content,
+		}
+	}
+}
+
+impl From<ExaResult> for WebsearchResult {
+	fn from(r: ExaResult) -> Self {
+		Self {
+			title: r.title,
+			url: r.url,
+			description: r.text,
+		}
+	}
+}
+
+impl From<ExaContentResult> for WebsearchResult {
+	fn from(r: ExaContentResult) -> Self {
+		Self {
+			title: r.title,
+			url: r.url,
+			description: Some(r.text),
+		}
+	}
+}
+
+impl From<TavilyResult> for WebsearchResult {
+	fn from(r: TavilyResult) -> Self {
+		Self {
+			title: r.title,
+			url: r.url,
+			description: r.content,
+		}
+	}
+}
+
+impl From<TavilyExtractResult> for WebsearchResult {
+	fn from(r: TavilyExtractResult) -> Self {
+		Self {
+			title: None,
+			url: r.url,
+			description: r.raw_content,
+		}
 	}
 }
 
@@ -254,15 +301,14 @@ impl WebsearchExecutor {
 			.map_err(|e| ToolError::HttpError(format!("{error_label} API request failed: {e}")))?;
 
 		let status = response.status();
+		let body = read_limited(response, MAX_TOOL_RESPONSE_BYTES)
+			.await
+			.map_err(|e| ToolError::HttpError(format!("{error_label} API response could not be read: {e}")))?;
 		if !status.is_success() {
-			let error_body = response.text().await.unwrap_or_default();
-			return Err(ToolError::HttpError(format!("{error_label} API error {status}: {error_body}")));
+			return Err(ToolError::HttpError(format!("{error_label} API error {status}: {}", String::from_utf8_lossy(&body))));
 		}
 
-		response
-			.json()
-			.await
-			.map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse {error_label} response: {e}")))
+		serde_json::from_slice(&body).map_err(|e| ToolError::ExecutionFailed(format!("Failed to parse {error_label} response: {e}")))
 	}
 
 	pub(crate) fn format_results(results: &[WebsearchResult], provider: &str, crawl: bool) -> Value {
@@ -292,9 +338,10 @@ impl WebsearchExecutor {
 		let request_body = StaanSearchRequest {
 			q: &input.query,
 			market: staan_market(preferred.unwrap_or_else(Language::current)),
+			count: input.num_results,
 		};
 		let response: StaanSearchResponse = self.post_json(STAAN_SEARCH_URL, Some(api_key), "Staan", &request_body).await?;
-		Ok(Self::format_results(&response.into_results(input.num_results), "staan", false))
+		Ok(Self::format_results(&response.into_results(), "staan", false))
 	}
 
 	async fn execute_crawl_staan(&self, input: &CrawlInput, api_key: &str) -> Result<Value, ToolError> {
@@ -311,15 +358,7 @@ impl WebsearchExecutor {
 			contents: ExaContentsConfig { text: true, highlights: true },
 		};
 		let exa_response: ExaSearchResponse = self.post_json(&format!("{base_url}/search"), Some(api_key), "Exa", &request_body).await?;
-		let results: Vec<WebsearchResult> = exa_response
-			.results
-			.into_iter()
-			.map(|r| WebsearchResult {
-				title: r.title,
-				url: r.url,
-				description: r.text,
-			})
-			.collect();
+		let results: Vec<WebsearchResult> = exa_response.results.into_iter().map(WebsearchResult::from).collect();
 		Ok(Self::format_results(&results, "exa", false))
 	}
 
@@ -329,15 +368,7 @@ impl WebsearchExecutor {
 			text: true,
 		};
 		let exa_response: ExaContentsResponse = self.post_json(&format!("{base_url}/contents"), Some(api_key), "Exa", &request_body).await?;
-		let results: Vec<WebsearchResult> = exa_response
-			.results
-			.into_iter()
-			.map(|r| WebsearchResult {
-				title: r.title,
-				url: r.url,
-				description: Some(r.text),
-			})
-			.collect();
+		let results: Vec<WebsearchResult> = exa_response.results.into_iter().map(WebsearchResult::from).collect();
 		Ok(Self::format_results(&results, "exa", true))
 	}
 
@@ -350,15 +381,7 @@ impl WebsearchExecutor {
 			include_raw_content: true,
 		};
 		let tavily_response: TavilySearchResponse = self.post_json(TAVILY_API_URL, None, "Tavily", &request_body).await?;
-		let results: Vec<WebsearchResult> = tavily_response
-			.results
-			.into_iter()
-			.map(|r| WebsearchResult {
-				title: r.title,
-				url: r.url,
-				description: r.content,
-			})
-			.collect();
+		let results: Vec<WebsearchResult> = tavily_response.results.into_iter().map(WebsearchResult::from).collect();
 		Ok(Self::format_results(&results, "tavily", false))
 	}
 
@@ -369,17 +392,13 @@ impl WebsearchExecutor {
 			include_images: false,
 		};
 		let tavily_response: TavilyExtractResponse = self.post_json(TAVILY_EXTRACT_URL, None, "Tavily Extract", &request_body).await?;
-		let results: Vec<WebsearchResult> = tavily_response
-			.results
-			.into_iter()
-			.map(|r| WebsearchResult {
-				title: None,
-				url: r.url,
-				description: r.raw_content,
-			})
-			.collect();
+		let results: Vec<WebsearchResult> = tavily_response.results.into_iter().map(WebsearchResult::from).collect();
 		Ok(Self::format_results(&results, "tavily", true))
 	}
+}
+
+fn unknown_provider(provider: &str) -> ToolError {
+	ToolError::ExecutionFailed(format!("Unknown web search provider: {provider}"))
 }
 
 #[async_trait]
@@ -397,7 +416,11 @@ impl ToolExecutor for WebsearchExecutor {
 			.and_then(Value::as_str)
 			.ok_or_else(|| ToolError::MissingSetting("api_key".to_string()))?;
 
-		let provider = ctx.settings.get("provider").and_then(Value::as_str).unwrap_or("exa");
+		let provider = ctx
+			.settings
+			.get("provider")
+			.and_then(Value::as_str)
+			.ok_or_else(|| ToolError::MissingSetting("provider".to_string()))?;
 		let exa_url = exa_base_url(ctx.settings.get("region").and_then(Value::as_str));
 
 		match function {
@@ -406,7 +429,8 @@ impl ToolExecutor for WebsearchExecutor {
 				match provider {
 					"staan" => self.execute_crawl_staan(&crawl_input, api_key).await,
 					"tavily" => self.execute_crawl_tavily(&crawl_input, api_key).await,
-					_ => self.execute_crawl_exa(&crawl_input, api_key, exa_url).await,
+					"exa" => self.execute_crawl_exa(&crawl_input, api_key, exa_url).await,
+					other => Err(unknown_provider(other)),
 				}
 			}
 			_ => {
@@ -414,7 +438,8 @@ impl ToolExecutor for WebsearchExecutor {
 				match provider {
 					"staan" => self.execute_staan(&search_input, api_key, ctx).await,
 					"tavily" => self.execute_tavily(&search_input, api_key).await,
-					_ => self.execute_exa(&search_input, api_key, exa_url).await,
+					"exa" => self.execute_exa(&search_input, api_key, exa_url).await,
+					other => Err(unknown_provider(other)),
 				}
 			}
 		}
