@@ -1,0 +1,144 @@
+#[cfg(test)]
+mod storage {
+	use crate::tests::gateway::support::{TestResult, create_key, create_key_in_new_team, create_provider_model, create_team, create_user};
+	use crate::tests::support::insert_user;
+	use crate::types::{GatewayAuthContext, GatewayCredential, ObjectKind, ProviderJob, ProviderObject};
+	use sqlx::PgPool;
+	use uuid::Uuid;
+
+	async fn context(pool: &PgPool, token: &str) -> TestResult<GatewayAuthContext> {
+		Ok(GatewayCredential::authenticate(pool, token).await?)
+	}
+
+	fn job() -> ProviderJob {
+		ProviderJob {
+			model: "m".to_owned(),
+			metadata: Default::default(),
+			estimated_cost: rust_decimal::Decimal::ONE,
+		}
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn an_object_belongs_to_the_keys_of_one_user_in_one_team(pool: PgPool) -> TestResult {
+		let owner = create_user(&pool).await?;
+		let colleague = insert_user(&pool, "colleague").await?;
+		let team = create_team(&pool, owner, "Shared", true).await?;
+		sqlx::query("INSERT INTO team_members (team_id, user_id) VALUES ($1, $2)").bind(team).bind(colleague).execute(&pool).await?;
+		let scopes = || serde_json::json!(["inference:write"]);
+		let (key_id, own) = create_key(&pool, owner, team, scopes()).await?;
+		let (_, second) = create_key(&pool, owner, team, scopes()).await?;
+		let (_, elsewhere) = create_key_in_new_team(&pool, owner, scopes()).await?;
+		let (_, colleagues) = create_key(&pool, colleague, team, scopes()).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		ProviderObject::insert(&pool, (ObjectKind::Response, "resp_1"), &provider_id, &key_id, None).await?;
+
+		for (token, allowed) in [(&own, true), (&second, true), (&elsewhere, false), (&colleagues, false)] {
+			let context = context(&pool, token).await?;
+			let found = ProviderObject::find_for_key(&pool, &context, ObjectKind::Response, "resp_1").await?;
+			assert_eq!(found.map(|object| object.provider_name), allowed.then(|| "Keeper".to_owned()));
+			assert_eq!(ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Response, "resp_1").await?, !allowed);
+			assert!(ProviderObject::find_for_key(&pool, &context, ObjectKind::Conversation, "resp_1").await?.is_none());
+			assert!(!ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Response, "resp_unknown").await?);
+		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_job_is_taken_once_and_old_responses_are_forgotten(pool: PgPool) -> TestResult {
+		let user = create_user(&pool).await?;
+		let (key_id, _) = create_key_in_new_team(&pool, user, serde_json::json!(["inference:write"])).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		let insert = |kind, id: &'static str, job: Option<ProviderJob>| {
+			let pool = pool.clone();
+			async move { ProviderObject::insert(&pool, (kind, id), &provider_id, &key_id, job.as_ref()).await }
+		};
+		insert(ObjectKind::Response, "resp_job", Some(job())).await?;
+		insert(ObjectKind::Response, "resp_done", None).await?;
+		insert(ObjectKind::Conversation, "conv_1", None).await?;
+		let unfinished = ProviderObject::unfinished(&pool).await?;
+		assert_eq!(unfinished.iter().map(|object| object.object_id.as_str()).collect::<Vec<_>>(), ["resp_job"]);
+		assert_eq!(unfinished[0].take_job(&pool).await?.map(|job| job.model), Some("m".to_owned()));
+		assert!(unfinished[0].take_job(&pool).await?.is_none());
+
+		sqlx::query("UPDATE gateway_provider_objects SET created_at = NOW() - INTERVAL '31 days'").execute(&pool).await?;
+		assert_eq!(ProviderObject::prune(&pool).await?, 2);
+		let left: Vec<String> = sqlx::query_scalar("SELECT object_id FROM gateway_provider_objects").fetch_all(&pool).await?;
+		assert_eq!(left, ["conv_1"]);
+		Ok(())
+	}
+
+	#[test]
+	fn requests_name_the_objects_they_continue() {
+		use crate::types::continued_objects;
+		assert!(continued_objects(None, None).is_empty());
+		let conversation = serde_json::json!({"id": "conv_1"});
+		assert_eq!(
+			continued_objects(Some("resp_1"), Some(&conversation)),
+			[(ObjectKind::Response, "resp_1".to_owned()), (ObjectKind::Conversation, "conv_1".to_owned())]
+		);
+		assert_eq!(continued_objects(None, Some(&serde_json::json!("conv_2"))), [(ObjectKind::Conversation, "conv_2".to_owned())]);
+	}
+
+	mod middleware {
+		use super::*;
+		use crate::tests::gateway::support::{job_state, model_ref};
+		use crate::types::StoredResponsesMiddleware;
+		use async_trait::async_trait;
+		use futures_util::StreamExt;
+		use omniference::middleware::{ChatStream, Middleware, RequestHandler};
+		use omniference::stream::StreamEvent;
+		use omniference::types::{ChatRequestIR, ProviderKind};
+		use serde_json::{Value, json};
+		use tokio_util::sync::CancellationToken;
+
+		struct Answers(Value);
+
+		#[async_trait]
+		impl RequestHandler for Answers {
+			async fn handle(&self, _request: ChatRequestIR, _cancel: CancellationToken) -> anyhow::Result<ChatStream> {
+				let events = [StreamEvent::OpenAIResponsesResponse { response: self.0.clone() }, StreamEvent::Done];
+				Ok(Box::new(futures_util::stream::iter(events)))
+			}
+		}
+
+		async fn send(pool: &PgPool, (key_id, provider_id, model_id): (Uuid, Uuid, Uuid), body: Value, answer: Value) -> TestResult {
+			let mut model = model_ref();
+			model.provider.endpoint.kind = ProviderKind::OpenAI;
+			model.provider.catalog_provider_slug = None;
+			let metadata = [("oxide_api_key_id", key_id), ("oxide_provider_id", provider_id), ("oxide_model_id", model_id)];
+			let request = ChatRequestIR {
+				model,
+				openai_responses_request: Some(Box::new(body)),
+				metadata: metadata.into_iter().map(|(name, id)| (name.to_owned(), id.to_string())).collect(),
+				..ChatRequestIR::default()
+			};
+			let stream = StoredResponsesMiddleware::new(job_state(pool.clone())).handle(request, CancellationToken::new(), &Answers(answer)).await?;
+			assert_eq!(stream.count().await, 2);
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn stored_responses_are_remembered_and_background_ones_stay_open(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let (key_id, _) = create_key_in_new_team(&pool, user, json!(["inference:write"])).await?;
+			let (provider_id, model_id) = create_provider_model(&pool, "Keeper", "m").await?;
+			assert_eq!(crate::types::PROVIDER_ID_METADATA_KEY, "oxide_provider_id");
+			let ids = (key_id, provider_id, model_id);
+			send(&pool, ids, json!({"input": "hi", "store": false}), json!({"id": "resp_unstored", "status": "completed"})).await?;
+			send(&pool, ids, json!({"input": "hi"}), json!({"id": "resp_plain", "status": "completed"})).await?;
+			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_queued", "status": "queued"})).await?;
+			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_fast", "status": "completed"})).await?;
+
+			let mut rows: Vec<(String, bool)> = Vec::new();
+			for _ in 0..50 {
+				rows = sqlx::query_as("SELECT object_id, job IS NOT NULL FROM gateway_provider_objects ORDER BY object_id").fetch_all(&pool).await?;
+				if rows.len() == 3 {
+					break;
+				}
+				tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+			}
+			assert_eq!(rows, [("resp_fast".to_owned(), false), ("resp_plain".to_owned(), false), ("resp_queued".to_owned(), true)]);
+			Ok(())
+		}
+	}
+}

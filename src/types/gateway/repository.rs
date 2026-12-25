@@ -393,6 +393,23 @@ impl GatewayProviderModel {
 		Ok(listed)
 	}
 
+	/// The providers with a model the key's team may use.
+	///
+	/// # Errors
+	///
+	/// Returns an error when model-access storage cannot be queried.
+	pub async fn providers_for_context(pool: &PgPool, context: &GatewayAuthContext) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+		sqlx::query_as(concat!(
+			"SELECT DISTINCT p.id, p.name FROM models m JOIN providers p ON p.id = m.provider_id WHERE ",
+			accessible_to_key!(),
+			" ORDER BY p.name"
+		))
+		.bind(context.user_id)
+		.bind(context.team_id)
+		.fetch_all(pool)
+		.await
+	}
+
 	async fn accessible_model_ids(pool: &PgPool, context: &GatewayAuthContext, ids: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
 		sqlx::query_scalar(concat!(
 			"SELECT m.id FROM models m JOIN providers p ON p.id = m.provider_id WHERE m.id = ANY($3) AND ",

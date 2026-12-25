@@ -1,16 +1,18 @@
 use crate::routes::gateway::media::{run_completion, run_form, run_json};
+use crate::routes::gateway::stored::{foreign_object, run_stored, unknown_object};
 use crate::routes::gateway::tokens::run_count;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
 };
-use crate::types::{admit_inference, cache_key_hash, error_response, translation};
+use crate::types::{admit_inference, cache_key_hash, continued_objects, error_response, translation};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, Query, Request, State};
-use axum::http::StatusCode;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{DEFAULT_MODERATION_MODEL, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIModerationsSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
+use omniference::skins::{DEFAULT_MODERATION_MODEL, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIModerationsSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, OpenAIStoredSkin, Skin, SkinErrorHandler, SystemOneSkin};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -55,6 +57,15 @@ pub async fn responses(
 	SkinAwareJson(mut request): SkinAwareJson<OpenAIResponsesRequestPayload>,
 ) -> Response {
 	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
+	let conversation = request.conversation.as_ref().and_then(|conversation| serde_json::to_value(conversation).ok());
+	match foreign_object(&state, &context, &continued_objects(request.previous_response_id.as_deref(), conversation.as_ref())).await {
+		Ok(None) => {}
+		Ok(Some(object_id)) => return unknown_object(&object_id),
+		Err(error) => {
+			tracing::error!(%error, "failed to look up the response a request continues");
+			return error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.stored_lookup"), "server_error", "internal_error");
+		}
+	}
 	let scope = GatewayRequestScope {
 		db: &state.db,
 		context: &context,
@@ -96,6 +107,20 @@ pub async fn input_tokens(
 ) -> Response {
 	let messages = |body, model| OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok().map(|ir| ir.messages);
 	run_count(&state, (&context, log), GatewayRoute::INPUT_TOKENS, body, (messages, OpenAIResponsesSkin::handle_input_tokens)).await
+}
+
+/// Runs an authorized call on a stored response (read, delete, cancel, input items) or the Conversations API.
+pub async fn stored(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	(method, uri, headers): (Method, Uri, HeaderMap),
+	body: Bytes,
+) -> Response {
+	match OpenAIStoredSkin::call(method, &uri, &body) {
+		Some(call) => run_stored(&state, (&context, log), &headers, call).await,
+		None => error_response(StatusCode::BAD_REQUEST, translation("gateway.errors.invalid_json"), "invalid_request_error", "invalid_request_body"),
+	}
 }
 
 fn media_scope<'a>(state: &'a JobState, context: &'a GatewayAuthContext, log: RequestLogContext, route: GatewayRoute, streaming: bool) -> GatewayRequestScope<'a> {

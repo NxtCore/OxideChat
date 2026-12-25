@@ -361,6 +361,35 @@ async function media(req, res, path) {
 	}
 }
 
+// An OpenAI server that keeps responses and conversations; a background response finishes with its second read.
+const keptObjects = new Map();
+async function stored(req, res, path) {
+	if (path === '/v1/models') return sendJson(res, 200, {object: 'list', data: [{id: 'mock-stored', object: 'model', created: 0, owned_by: 'mock'}]});
+	const usage = {input_tokens: 100, input_tokens_details: {cached_tokens: 0}, output_tokens: 50, output_tokens_details: {reasoning_tokens: 0}, total_tokens: 150};
+	const output = [{type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{type: 'output_text', text: 'pong', annotations: []}]}];
+	if (req.method === 'POST' && path === '/v1/responses') {
+		const body = await readBody(req);
+		const response = {id: `resp_mock_${Date.now()}`, object: 'response', created_at: 0, model: body.model, status: 'completed', output, usage};
+		keptObjects.set(response.id, {value: response, reads: body.background ? 2 : 0});
+		return sendJson(res, 200, body.background ? {...response, status: 'queued', output: [], usage: null} : response);
+	}
+	if (req.method === 'POST' && path === '/v1/conversations') {
+		const conversation = {id: `conv_mock_${Date.now()}`, object: 'conversation', created_at: 0, metadata: (await readBody(req)).metadata ?? {}};
+		keptObjects.set(conversation.id, {value: conversation, reads: 0});
+		return sendJson(res, 200, conversation);
+	}
+	const [, , id, rest] = path.slice(1).split('/');
+	const kept = keptObjects.get(id);
+	if (!kept) return sendJson(res, 404, {error: {message: `mock: no object ${id}`, type: 'invalid_request_error'}});
+	if (req.method === 'DELETE') {
+		keptObjects.delete(id);
+		return sendJson(res, 200, {id, deleted: true});
+	}
+	if (rest === 'input_items') return sendJson(res, 200, {object: 'list', data: [{type: 'message', role: 'user'}], has_more: false});
+	kept.reads = Math.max(0, kept.reads - 1);
+	return sendJson(res, 200, kept.reads > 0 ? {...kept.value, status: 'in_progress', output: [], usage: null} : kept.value);
+}
+
 // A System One server: every question about a state that contains BLOCKME is answered with a match.
 function systemOneAnswer(question, flagged) {
 	if (question.type === 'choice') {
@@ -480,6 +509,8 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, 400, {detail: 'mock: invalid request body'});
 		}
 	}
+
+	if (url.pathname.startsWith('/stored/')) return stored(req, res, url.pathname.slice('/stored'.length));
 
 	// An OpenAI server that only counts: every request has as many tokens as its body has fields.
 	if (url.pathname === '/counting/v1/models') return sendJson(res, 200, {object: 'list', data: [{id: 'mock-count', object: 'model', created: 0, owned_by: 'mock'}]});

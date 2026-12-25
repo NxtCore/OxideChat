@@ -130,6 +130,7 @@ async fn serve() {
 		running_turns: crate::types::RunningTurns::default(),
 	});
 	ai::init(&app_state).await;
+	types::resume_jobs(&app_state).await;
 
 	tokio::spawn(jobs::start_job_scheduler(app_state.clone()));
 
