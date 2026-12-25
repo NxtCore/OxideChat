@@ -1,0 +1,6 @@
+http://:8080 {
+	bind 127.0.0.1
+	@api path /api/* /openai/* /anthropic/*
+	reverse_proxy @api 127.0.0.1:4301
+	reverse_proxy 127.0.0.1:5174
+}
