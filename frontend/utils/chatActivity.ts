@@ -28,6 +28,7 @@ export function groupTurn<T>(parts: T[], roleOf: (part: T) => 'step' | 'agent' |
 		if (role === 'text' && openAgents > 0) role = 'content';
 		if (role === 'result' && texts.length) flush();
 		if (role === 'step' || role === 'agent' || role === 'result') {
+			if (!run.length) flush();
 			run.push(...texts, part);
 			texts = [];
 			if (role === 'agent') openAgents++;

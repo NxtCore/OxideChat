@@ -363,7 +363,7 @@ export function useChatStream() {
 			case 'title':
 				return;
 		}
-		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push(newMessage(modelStore, agentId, placeholderId, 'assistant', ''));
+		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push({...newMessage(modelStore, agentId, placeholderId, 'assistant', ''), created_at: new Date(live?.startedAt ?? Date.now()).toISOString()});
 		return applyEvent(event, agentId, chatStore.messages.find(m => m.id === placeholderId));
 	}
 

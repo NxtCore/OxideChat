@@ -64,7 +64,7 @@
 						/>
 					</button>
 				</template>
-				<ActivitySources v-if="!isStreaming" :tools="message.tool_calls" />
+				<ActivitySources v-if="!isStreaming" :tools="toolCalls" />
 			</div>
 
 			<div v-if="isUser && attachedImages.length > 0" class="flex gap-2 flex-wrap max-w-3xl mb-2">
@@ -104,6 +104,7 @@
 					v-else-if="!isEditing"
 					class="prose prose-sm md:prose-base chat-prose dark:prose-invert text-foreground"
 					:class="userBubbleClass"
+					data-testid="user-bubble"
 					v-html="renderedContent"
 					@click="handleContentClick"
 				/>
@@ -502,6 +503,8 @@ const userBubbleClass = computed(() => `max-w-[85%] bg-muted py-2.5 ${chatStyle.
 /** The first message of a subagent chat is the task its main chat gave it. */
 const isTask = computed(() => isUser.value && !!chatStore.activeChat?.subagent && chatStore.messages[0]?.id === props.message.id);
 
+type AgentResultPart = Extract<ChatMessageContentPart, {type: 'agent_result'}>;
+
 const SUBAGENT_CALLS = ['spawn_agent', 'message_agent'];
 
 function subagentId(value: unknown): string | null {
@@ -679,23 +682,29 @@ watch(isStreaming, streaming => {
 	if (!streaming) flushStreamFrame();
 });
 
-const orderedParts = computed(() => {
+const toolCalls = computed(() => {
 	const parts = props.message.content_parts;
-	if (!Array.isArray(parts)) return [];
+	const names = new Map(Array.isArray(parts) ? parts.flatMap(part => (part.type === 'tool_call' ? [[part.id, part.name] as const] : [])) : []);
+	return (props.message.tool_calls ?? []).map(tool => ({...tool, tool_name: names.get(tool.tool_call_id) ?? tool.tool_name}));
+});
+
+const orderedParts = computed(() => {
+	if (!Array.isArray(props.message.content_parts)) return [];
+	const parts = props.message.content_parts.filter(part => part.type !== 'tool_result' && part.type !== 'file');
 	const streaming = isStreaming.value;
 	if (streaming) void streamFrameTick.value;
-	const results = new Map(parts.flatMap(part => (part.type === 'agent_result' ? [[part.agent_id, {status: part.status, result: part.result}] as const] : [])));
-	return parts.filter(part => part.type !== 'tool_result' && part.type !== 'file').map((part, index) => {
+	return parts.map((part, index) => {
 		if (part.type === 'agent_result') {
-			return {type: 'agent_result' as const, agentId: part.agent_id, agent: part.agent, status: part.status, result: part.result};
+			return {type: 'agent_result' as const, saved: part, agentId: part.agent_id, agent: part.agent, status: part.status, result: part.result};
 		}
 		if (part.type === 'tool_call') {
-			const tool = props.message.tool_calls?.find(tc => tc.tool_call_id === part.id);
+			const tool = toolCalls.value.find(tc => tc.tool_call_id === part.id);
 			if (SUBAGENT_CALLS.includes(part.name)) {
 				const agentId = subagentId(tool?.output) ?? subagentId(tool?.input_args);
-				return {type: 'subagent' as const, tool, agentId, savedResult: (agentId && results.get(agentId)) || null};
+				const savedResult = tool?.error ? undefined : parts.slice(index + 1).find((later): later is AgentResultPart => later.type === 'agent_result' && later.agent_id === agentId);
+				return {type: 'subagent' as const, tool, agentId, savedResult: savedResult ?? null};
 			}
-			return {type: 'tool_call' as const, tool, name: part.name};
+			return {type: 'tool_call' as const, tool};
 		}
 		if (part.type === 'image') {
 			return {
@@ -725,7 +734,7 @@ type OrderedPart = (typeof orderedParts.value)[number];
 function rawStep(part: OrderedPart, key: string): RawStep | [] {
 	if (part.type === 'reasoning') return {kind: 'thought', key, text: part.text, html: part.html, blocks: part.blocks};
 	if (part.type === 'text') return {kind: 'note', key, text: part.text, html: part.html, blocks: part.blocks};
-	if (part.type === 'tool_call' && part.tool) return {kind: 'tool', key: part.tool.tool_call_id, tool: {...part.tool, tool_name: part.name}};
+	if (part.type === 'tool_call' && part.tool) return {kind: 'tool', key: part.tool.tool_call_id, tool: part.tool};
 	if (part.type === 'subagent' && part.tool) return {kind: 'agent', key: part.tool.tool_call_id, tool: part.tool, agentId: part.agentId, savedResult: part.savedResult};
 	if (part.type === 'agent_result') return {kind: 'agent_result', key, agentId: part.agentId, agent: part.agent, status: part.status, result: part.result};
 	return [];
@@ -736,7 +745,7 @@ const displayParts = computed<(OrderedPart | {type: 'activity'; steps: RawStep[]
 		const sole = soleActivity.value;
 		return sole ? [{type: 'activity' as const, steps: sole}] : [];
 	}
-	const started = new Set(orderedParts.value.map(part => (part.type === 'subagent' ? part.agentId : null)));
+	const shownByCall = new Set(orderedParts.value.map(part => (part.type === 'subagent' ? part.savedResult : null)));
 	const indexed = orderedParts.value.map((part, index) => ({part, key: `part-${index}`})).filter(({part}) => part.type !== 'text' || part.text.trim());
 	return groupTurn(indexed, ({part}) => {
 		if (part.type === 'text') return part.segments ? 'content' : 'text';
@@ -745,14 +754,14 @@ const displayParts = computed<(OrderedPart | {type: 'activity'; steps: RawStep[]
 		return part.type === 'image' ? 'content' : 'step';
 	}, !isStreaming.value).flatMap<OrderedPart | {type: 'activity'; steps: RawStep[]}>(block => {
 		if ('part' in block) return block.part.part;
-		const steps = block.steps.flatMap(({part, key}) => (part.type === 'agent_result' && started.has(part.agentId) ? [] : rawStep(part, key)));
+		const steps = block.steps.flatMap(({part, key}) => (part.type === 'agent_result' && shownByCall.has(part.saved) ? [] : rawStep(part, key)));
 		return steps.length ? {type: 'activity' as const, steps} : [];
 	});
 });
 
 const soleActivity = computed<RawStep[] | null>(() => {
 	if (isUser.value || hasInterleavedParts.value) return null;
-	const steps: RawStep[] = (props.message.tool_calls ?? []).map(tool => ({kind: 'tool', key: tool.tool_call_id, tool}));
+	const steps: RawStep[] = toolCalls.value.map(tool => ({kind: 'tool', key: tool.tool_call_id, tool}));
 	if (props.message.reasoning_content) {
 		steps.unshift({kind: 'thought', key: 'part-0', text: isStreaming.value ? framedReasoning.value : props.message.reasoning_content, html: isStreaming.value ? undefined : renderedReasoning.value, blocks: isStreaming.value ? renderedReasoningBlocks.value : undefined});
 	}

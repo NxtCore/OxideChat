@@ -7,7 +7,7 @@
 	<div v-else-if="step.agent" class="space-y-2.5 text-[13px] leading-relaxed">
 		<p class="text-muted-foreground">{{ step.agent.task }}</p>
 		<p v-if="step.agent.activity" class="text-foreground" data-testid="subagent-card-activity">{{ step.agent.activity }}</p>
-		<p v-else-if="step.agent.result" class="line-clamp-4 whitespace-pre-line text-foreground">{{ step.agent.result }}</p>
+		<p v-else-if="step.agent.result" class="max-h-56 overflow-auto whitespace-pre-line break-words text-foreground" tabindex="0" data-testid="subagent-card-result">{{ step.agent.result }}</p>
 		<p v-if="step.tool?.error" role="alert" class="whitespace-pre-wrap text-destructive">{{ step.tool.error }}</p>
 		<div v-if="step.agent.id" class="flex gap-4">
 			<NuxtLink :to="`/chats/${step.agent.id}`" class="rounded-sm font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-ring-visible" data-testid="activity-open-chat">{{ store.getTranslation('chat.activity.open_chat') }}</NuxtLink>

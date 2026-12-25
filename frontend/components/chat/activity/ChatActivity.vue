@@ -50,7 +50,7 @@ type AgentStep = Extract<RawStep, {kind: 'agent'}>;
 function agentStatus(step: AgentStep): SubagentStatus | null {
 	if (step.tool.error) return 'failed';
 	if (!step.agentId) return null;
-	return chatStore.subagentLive[step.agentId]?.status ?? step.savedResult?.status ?? chatStore.subagentStatus(step.agentId);
+	return step.savedResult?.status ?? chatStore.subagentStatus(step.agentId);
 }
 
 const live = computed(() => props.streaming && (props.last || props.steps.some(step => step.kind === 'agent' && agentStatus(step) === 'running')));
@@ -61,7 +61,8 @@ function agentStep(step: AgentStep | Extract<RawStep, {kind: 'agent_result'}>): 
 			? {tool: step.tool, input: parseJson(step.tool.input_args) ?? {}, name: parseJson(step.tool.output)?.agent, status: agentStatus(step) ?? (live.value ? 'running' : 'interrupted'), result: step.savedResult?.result}
 			: {tool: undefined, input: {}, name: step.agent, status: step.status, result: step.result};
 	const id = step.agentId;
-	const watched = id ? chatStore.subagentLive[id] : undefined;
+	const watched = id && call.result === undefined && !call.tool?.error ? chatStore.subagentLive[id] : undefined;
+	const runs = chatStore.messages.flatMap(message => (Array.isArray(message.content_parts) ? message.content_parts : [])).filter(part => part.type === 'agent_result' && part.agent_id === id).length;
 	const listed = chatStore.subagents.find(agent => agent.id === id);
 	const modelId = id ? chatStore.subagentModelId(id) : null;
 	const state = AGENT_STATES[call.status];
@@ -69,7 +70,7 @@ function agentStep(step: AgentStep | Extract<RawStep, {kind: 'agent_result'}>): 
 	const task = call.input.task ?? call.input.message ?? watched?.task ?? '';
 	const result = watched?.result ?? call.result ?? null;
 
-	const started = watched?.startedAt ?? (listed ? Date.parse(listed.created_at) : null);
+	const started = watched?.startedAt ?? (listed && runs <= 1 ? Date.parse(listed.created_at) : null);
 	let finished = listed?.finished_at ? Date.parse(listed.finished_at) : null;
 	if (watched) finished = watched.finishedAt ?? nowMs.value;
 	let status = started !== null && finished !== null ? formatDuration(finished - started) : '';

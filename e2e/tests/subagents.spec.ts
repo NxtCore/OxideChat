@@ -113,14 +113,14 @@ test.describe('subagents', () => {
 			await expect(cards(page)).toHaveCount(2);
 			const question = page.locator('[data-testid="message"][data-role="user"]').first();
 			const row = (await question.boundingBox())!;
-			const bubble = (await question.locator('.chat-prose').boundingBox())!;
+			const bubble = (await question.getByTestId('user-bubble').boundingBox())!;
 			expect(bubble.x + bubble.width).toBeCloseTo(row.x + row.width, 0);
 			expect(bubble.x).toBeGreaterThan(row.x + row.width / 2);
 
 			await pickStyle(api, 'inspector');
 			await page.reload();
 			const toggle = page.getByTestId('reasoning-toggle').first();
-			const panel = page.locator('#chat-inspector');
+			const panel = page.getByTestId('chat-inspector');
 			await expect(toggle).toBeVisible();
 			await expect(panel).toBeHidden();
 			await toggle.click();
@@ -133,6 +133,34 @@ test.describe('subagents', () => {
 			await expect(panel).toBeHidden();
 		} finally {
 			await pickStyle(api, 'log');
+		}
+	});
+
+	test('a subagent that ran twice keeps the result of each run', async ({page, api}) => {
+		const chat = await api.get(`/api/v1/chats/${chatId}`);
+		const answer = chat.messages.find((message: {role: string}) => message.role === 'assistant');
+		const agent = {agent_id: chat.subagents[0].id, agent: 'Twice'};
+		const call = (id: string, name: string) => ({type: 'tool_call', id, name, arguments: {}});
+		const run = (id: string, input: object) => ({tool_call_id: id, tool_name: `tool_${id}`, input_args: input, output: agent, error: null, execution_ms: 5});
+		answer.content_parts = [
+			{type: 'text', text: 'Before any work.'},
+			call('first', 'spawn_agent'),
+			{type: 'agent_result', ...agent, status: 'done', result: 'First result'},
+			call('second', 'message_agent'),
+			{type: 'agent_result', ...agent, status: 'failed', result: 'Second result'},
+			{type: 'text', text: 'All done.'},
+		];
+		answer.tool_calls = [run('first', {task: 'First task'}), run('second', {...agent, message: 'Second task'})];
+		await page.route(`**/api/v1/chats/${chatId}`, route => route.fulfill({json: chat}));
+
+		await page.goto(`/chats/${chatId}`);
+		await expect(page.getByText('Before any work.')).toBeVisible();
+		await page.getByTestId('reasoning-toggle').first().click();
+		await expect(cards(page)).toHaveCount(2);
+		for (const [index, status, result] of [[0, 'done', 'First result'], [1, 'failed', 'Second result']] as const) {
+			await expect(cards(page).nth(index)).toHaveAttribute('data-status', status);
+			await cards(page).nth(index).getByRole('button').first().click();
+			await expect(cards(page).nth(index).getByTestId('subagent-card-result')).toHaveText(result);
 		}
 	});
 

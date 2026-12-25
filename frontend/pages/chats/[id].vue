@@ -39,6 +39,7 @@
 		</div>
 		<aside
 			id="chat-inspector"
+			data-testid="chat-inspector"
 			class="flex w-full shrink-0 flex-col bg-background max-lg:fixed max-lg:inset-0 max-lg:z-40 empty:hidden lg:w-[400px] lg:border-l lg:border-border/40"
 			:aria-label="store.getTranslation('chat.activity.title')"
 		/>

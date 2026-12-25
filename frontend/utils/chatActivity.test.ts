@@ -8,6 +8,9 @@ describe('groupTurn', () => {
 	test('folds text between steps and keeps the answer outside', () => {
 		expect(groupTurn(['step1', 'text1', 'step2', 'text2'], roleOf, true)).toEqual([{steps: ['step1', 'text1', 'step2']}, {part: 'text2'}]);
 	});
+	test('keeps text before the first step outside', () => {
+		expect(groupTurn(['text1', 'step1', 'text2', 'step2', 'text3'], roleOf, true)).toEqual([{part: 'text1'}, {steps: ['step1', 'text2', 'step2']}, {part: 'text3'}]);
+	});
 	test('never folds an image or the text before it', () => {
 		expect(groupTurn(['step1', 'text1', 'image', 'step2', 'text2'], roleOf, true)).toEqual([{steps: ['step1']}, {part: 'text1'}, {part: 'image'}, {steps: ['step2']}, {part: 'text2'}]);
 	});

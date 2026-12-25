@@ -45,6 +45,20 @@ test.describe('web chat', () => {
 		await expect(assistantMessages(page).first()).toContainText(reply);
 	});
 
+	test('a reply with reasoning but no tools opens again after a reload', async ({page, t, seed}) => {
+		test.skip(!LLM.isMock, 'only the local stand-in reasons on cue');
+		await page.goto('/');
+		await pickModel(page, t, seed.model.displayName);
+		await send(page, 'THINK_FIRST and answer.');
+		await expectReplyCount(page, 1);
+
+		await page.reload();
+		const reply = assistantMessages(page).first();
+		await expect(reply).toContainText('Mock reply: THINK_FIRST');
+		await reply.getByTestId('reasoning-toggle').click();
+		await expect(reply.getByTestId('reasoning-content')).toContainText('Mock thought about the question.');
+	});
+
 	test('a reply cannot draw forms, style sheets or overlays, and code stays highlighted', async ({page, t, seed}) => {
 		test.skip(!LLM.isMock, 'only the local stand-in echoes the prompt back as the reply');
 		await page.goto('/');
