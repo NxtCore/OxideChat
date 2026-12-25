@@ -295,6 +295,8 @@ pub(crate) async fn model_ref(model: &Model, provider: &Provider) -> Result<Mode
 		model_id: provider.fixed_upstream_id(&model.model_id).unwrap_or(bare).to_string(),
 		input_modalities: Vec::new(),
 		output_modalities: Vec::new(),
+		capabilities: Vec::new(),
+		reasoning_budget: None,
 	})
 }
 

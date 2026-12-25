@@ -171,6 +171,8 @@ impl ToolExecutor for ImageGenExecutor {
 				source_model: None,
 				input_modalities: Vec::new(),
 				output_modalities: Vec::new(),
+				capabilities: Vec::new(),
+				reasoning_budget: None,
 			},
 			operation,
 			prompt,

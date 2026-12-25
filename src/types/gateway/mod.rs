@@ -115,6 +115,7 @@ impl From<GatewayProviderModel> for OpenAIModel {
 			owned_by: Some(model.provider_name),
 			model_type: Some(model_type.to_string()),
 			capabilities: model.capabilities.0,
+			reasoning_budget: None,
 		}
 	}
 }

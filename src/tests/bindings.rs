@@ -189,7 +189,7 @@ mod tests {
 			Ok(serde_json::to_value(value)?.as_str().ok_or("not a string")?.to_owned())
 		}
 		let list = |protocols: &[OmniProtocol]| -> Result<String, Box<dyn Error>> {
-			Ok(protocols.iter().map(|protocol| Ok(format!("'{}'", name(Protocol::from_omni(*protocol))?))).collect::<Result<Vec<_>, Box<dyn Error>>>()?.join(", "))
+			Ok(protocols.iter().filter_map(|protocol| Protocol::from_omni(*protocol)).map(|protocol| Ok(format!("'{}'", name(protocol)?))).collect::<Result<Vec<_>, Box<dyn Error>>>()?.join(", "))
 		};
 		let mut out = String::from("import type {Protocol} from './Protocol';\n\n");
 		writeln!(out, "export const MODEL_TYPES = [{}] as const;\n", omniference::types::MODEL_TYPES.map(|kind| format!("'{kind}'")).join(", "))?;
@@ -200,7 +200,7 @@ mod tests {
 		writeln!(out, "/** The chat protocol each provider kind speaks itself; null for kinds with an API of their own. */")?;
 		writeln!(out, "export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {{")?;
 		for kind in ProviderKind::ALL {
-			let own = kind.to_omni_kind().chat_protocol().map(|protocol| name(Protocol::from_omni(protocol))).transpose()?;
+			let own = kind.to_omni_kind().chat_protocol().and_then(Protocol::from_omni).map(name).transpose()?;
 			writeln!(out, "\t{}: {},", name(kind)?, own.map_or_else(|| "null".to_owned(), |own| format!("'{own}'")))?;
 		}
 		writeln!(out, "}};\n\n/** The protocols each provider kind serves 1:1 without listing them. */")?;
@@ -216,7 +216,8 @@ mod tests {
 		writeln!(out, "}};\n\n/** The path Omniference appends to a provider's base URL for each protocol. */")?;
 		writeln!(out, "export const UPSTREAM_PATHS: Record<Protocol, string> = {{")?;
 		for protocol in OmniProtocol::ALL {
-			writeln!(out, "\t{}: '{}',", name(Protocol::from_omni(protocol))?, protocol.path())?;
+			let Some(known) = Protocol::from_omni(protocol) else { continue };
+			writeln!(out, "\t{}: '{}',", name(known)?, protocol.path())?;
 		}
 		writeln!(out, "}};")?;
 		fs::write(format!("{OUT_DIR}/protocols.ts"), out)?;

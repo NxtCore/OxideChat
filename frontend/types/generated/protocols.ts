@@ -1,6 +1,6 @@
 import type {Protocol} from './Protocol';
 
-export const MODEL_TYPES = ['chat', 'embedding', 'reranking', 'transcription', 'speech', 'image', 'decision', 'systemone', 'ocr'] as const;
+export const MODEL_TYPES = ['chat', 'embedding', 'reranking', 'transcription', 'speech', 'image', 'video', 'decision', 'systemone', 'ocr', 'moderation'] as const;
 
 export const CHAT_PROTOCOLS: Protocol[] = ['chat', 'responses', 'messages'];
 
@@ -45,7 +45,7 @@ export const KIND_OWN_API: Record<string, Protocol[]> = {
 	CUSTOM: [],
 	CORTECS: [],
 	MISTRAL: [],
-	BEDROCK: [],
+	BEDROCK: ['embeddings', 'images', 'rerank'],
 };
 
 /** The path Omniference appends to a provider's base URL for each protocol. */

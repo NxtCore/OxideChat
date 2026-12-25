@@ -271,8 +271,8 @@ impl AgentRun {
 		})
 	}
 
-	async fn block_user_message(&self, error: &omniference::adapter::InferenceError, user_message_id: Option<Uuid>) {
-		let (omniference::adapter::InferenceError::Forbidden { code, .. }, Some(id)) = (error, user_message_id) else {
+	async fn block_user_message(&self, error: &omniference::adapters::InferenceError, user_message_id: Option<Uuid>) {
+		let (omniference::adapters::InferenceError::Forbidden { code, .. }, Some(id)) = (error, user_message_id) else {
 			return;
 		};
 		if code == "guard_blocked"
@@ -282,8 +282,8 @@ impl AgentRun {
 		}
 	}
 
-	fn chat_failed(&self, error: &omniference::adapter::InferenceError) -> StreamData {
-		if let omniference::adapter::InferenceError::Forbidden { code, message } = error {
+	fn chat_failed(&self, error: &omniference::adapters::InferenceError) -> StreamData {
+		if let omniference::adapters::InferenceError::Forbidden { code, message } = error {
 			return error_event(code, message.clone());
 		}
 		tracing::error!(%error, iteration = self.iteration, "failed to start chat iteration");
@@ -619,6 +619,7 @@ impl AgentRun {
 				role: Role::Assistant,
 				parts: assistant_parts,
 				name: None,
+				is_error: None,
 			});
 		}
 
@@ -640,6 +641,7 @@ impl AgentRun {
 				role: Role::Tool,
 				parts: vec![ContentPart::Text(result_text)],
 				name: Some(exec.call_id.clone()),
+				is_error: None,
 			});
 			self.assistant_message_parts.push(MessagePart::ToolResult { tool_call_id: exec.call_id.clone() });
 

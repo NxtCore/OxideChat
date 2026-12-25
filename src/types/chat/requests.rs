@@ -359,7 +359,7 @@ fn valid_custom_key(key: &str) -> bool {
 	!key.is_empty()
 		&& key.len() <= MAX_CUSTOM_SAMPLING_KEY_LEN
 		&& key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-		&& !omniference::adapter::is_reserved_extra_body_key(key)
+		&& !omniference::is_reserved_extra_body_key(key)
 		&& !is_routing_custom_key(key)
 }
 

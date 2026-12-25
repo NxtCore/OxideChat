@@ -502,11 +502,13 @@ async fn chat(model: omniference::types::ModelRef, instructions: String, prompt:
 				role: Role::System,
 				parts: vec![ContentPart::Text(instructions)],
 				name: None,
+				is_error: None,
 			},
 			Message {
 				role: Role::User,
 				parts: vec![ContentPart::Text(prompt.to_string())],
 				name: None,
+				is_error: None,
 			},
 		],
 		sampling: Sampling {

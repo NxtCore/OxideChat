@@ -425,7 +425,7 @@ impl Model {
 					$6 = 'guard'
 					AND COALESCE(m.is_enabled, false)
 					AND COALESCE(p.is_enabled, false)
-					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR']
+					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'MODERATION', 'VIDEO_GENERATION']
 					AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS'
 					AND NOT ((COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'IMAGE_GENERATION' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE') AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'DECISION' AND NOT (COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'TEXT' AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE' AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['TOOLS', 'REASONING']))
 				)
@@ -438,7 +438,7 @@ impl Model {
 						OR (
 							EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.input_modalities, m.input_modalities, '[]'::jsonb)) AS input(value) WHERE LOWER(input.value) = 'image')
 							AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb)) AS output(value) WHERE LOWER(output.value) = 'text')
-							AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE']
+							AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE', 'MODERATION', 'VIDEO_GENERATION']
 						)
 					)
 				)
@@ -1130,13 +1130,13 @@ impl ModelPricing {
 		let usage = omniference::catalog::UsageBreakdown {
 			input_tokens: clamp(tokens.input),
 			output_tokens: clamp(tokens.output),
-			input_audio_tokens: clamp(priced(rates.input_audio, units.input_audio_tokens)),
-			output_audio_tokens: clamp(priced(rates.output_audio, units.output_audio_tokens)),
-			input_audio_seconds: priced(rates.per_audio_second, units.audio_seconds) as f64,
-			input_characters: priced(rates.per_character, units.characters),
+			input_audio_tokens: clamp(priced(rates.optional.input_audio, units.input_audio_tokens)),
+			output_audio_tokens: clamp(priced(rates.optional.output_audio, units.output_audio_tokens)),
+			input_audio_seconds: priced(rates.optional.per_audio_second, units.audio_seconds) as f64,
+			input_characters: priced(rates.optional.per_character, units.characters),
 			requests: units.requests,
-			searches: clamp(priced(rates.per_search, u64::from(units.searches))),
-			pages: clamp(priced(rates.per_page, u64::from(units.pages))),
+			searches: clamp(priced(rates.optional.per_search, u64::from(units.searches))),
+			pages: clamp(priced(rates.optional.per_page, u64::from(units.pages))),
 			..Default::default()
 		};
 		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)

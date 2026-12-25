@@ -314,7 +314,7 @@ pub fn source_for(kind: &ProviderKind, base_url: &str, paths: &ProviderPaths) ->
 /// # Errors
 /// Returns the request error when the feed cannot be reached or answers with an error status.
 pub async fn download(feed: &str) -> Result<String, reqwest::Error> {
-	omniference::adapter::shared_http_client()
+	omniference::shared_http_client()
 		.get(feed)
 		.timeout(TIMEOUT)
 		.send()

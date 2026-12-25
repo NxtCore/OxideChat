@@ -122,8 +122,9 @@ impl Protocol {
 	}
 
 	#[must_use]
-	pub fn from_omni(protocol: OmniProtocol) -> Self {
-		match protocol {
+	/// `None` for a protocol Omniference has and this app does not offer yet.
+	pub fn from_omni(protocol: OmniProtocol) -> Option<Self> {
+		Some(match protocol {
 			OmniProtocol::Chat => Self::Chat,
 			OmniProtocol::Responses => Self::Responses,
 			OmniProtocol::Messages => Self::Messages,
@@ -137,7 +138,8 @@ impl Protocol {
 			OmniProtocol::Translations => Self::Translations,
 			OmniProtocol::Speech => Self::Speech,
 			OmniProtocol::Ocr => Self::Ocr,
-		}
+			_ => return None,
+		})
 	}
 
 	/// Whether a provider can speak this protocol as its main chat protocol (`providers.chat_protocol`).
@@ -176,10 +178,12 @@ impl RouteResponse {
 		let main = chat_protocol.filter(|protocol| protocol.is_chat()).map(Protocol::to_omni).or_else(|| omni_kind.chat_protocol());
 		omniference::router::Route::all_for(&omni_kind, vendor.as_deref(), &protocols, main, OmniProtocol::for_model_type(model_type))
 			.into_iter()
-			.map(|route| Self {
-				inbound: Protocol::from_omni(route.inbound),
-				outbound: route.outbound.map(Protocol::from_omni),
-				native: route.native,
+			.filter_map(|route| {
+				Some(Self {
+					inbound: Protocol::from_omni(route.inbound)?,
+					outbound: route.outbound.and_then(Protocol::from_omni),
+					native: route.native,
+				})
 			})
 			.collect()
 	}

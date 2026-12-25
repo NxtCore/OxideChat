@@ -230,11 +230,13 @@ impl OcrPlan {
 				role: Role::System,
 				parts: vec![ContentPart::Text(self.prompt.clone())],
 				name: None,
+				is_error: None,
 			},
 			OmniMessage {
 				role: Role::User,
 				parts: vec![part, ContentPart::Text(instruction.to_owned())],
 				name: None,
+				is_error: None,
 			},
 		];
 		let mut stream = crate::ai::get().chat(ir).await.map_err(|error| RagError::OcrFailed(error.to_string()))?;
