@@ -7,7 +7,7 @@ description: Builds, runs and tests OxideChat on a boat.dev cloud sandbox instea
 
 Edit in the local checkout with your normal tools; it is the source of truth. The sandbox only builds, runs and tests what you sync to it. Every branch has one sandbox, a fork of the user's base. `scripts/boat/README.md` describes how the base is built, the ports and the logins.
 
-If `boat list` fails, the CLI is missing or signed out (on Windows it is in `~/.ascii/bin`): ask the user to install it or to run `boat login`.
+If `boat list` fails, the CLI is missing or signed out (on Windows it is in `~/.ascii/bin`): give the user the commands of step 1 of "Prepare the base once" in the README.
 
 ## 1. Get the branch's sandbox
 
@@ -23,7 +23,7 @@ boat list --all --label branch=<branch> --json
   boat fork <base-id> --wait --ttl 7200 --label branch=<branch> --json
   ```
 
-- No base either: follow "Prepare the base once" in the README. It needs the user's provider key, so ask first.
+- No base either: the user is new to boat. Walk them through "Prepare the base once" in the README. The account, `boat login` and filling in `scripts/boat/.env` are theirs to do, so the provider key stays out of the chat; the rest is yours. Then go on with the copy.
 
 Leave the base itself alone: it is the user's template, and it is not yours to sync to, reset or delete.
 

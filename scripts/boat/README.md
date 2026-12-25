@@ -13,21 +13,25 @@ All ports listen on the sandbox's loopback address only. The services start on t
 
 ## Prepare the base once
 
-1. Give your boat environment this repository, and fill in the seed settings, which decide the provider and the models:
+1. Create an account at [boat.dev](https://boat.dev) (paid, with a trial that asks for a card; the `default` size on the smallest plan is enough). Install the CLI and sign in:
 
    ```bash
-   cp scripts/boat/.env.example scripts/boat/.env
-   boat env set-file <environment> OxideChat/scripts/boat/.env --from scripts/boat/.env
+   curl -fsSL https://boat.dev/install | sh        # Windows, in PowerShell: irm https://boat.dev/install.ps1 | iex
+   boat login
    ```
 
-2. Create the sandbox and run the setup (about 10 minutes):
+2. Copy `scripts/boat/.env.example` to `scripts/boat/.env` and fill in the key of your model provider. The file decides the provider and the models of the sample data.
+
+3. Create the sandbox and run the setup (about 10 minutes). It needs neither a GitHub connection nor any settings in the boat dashboard:
 
    ```bash
    boat new --name oxidechat-base --ttl 7200
+   boat exec <id> --timeout 300 "[ -d OxideChat ] || git clone https://github.com/NxtCore/OxideChat"
+   boat scp scripts/boat/.env <id>:OxideChat/scripts/boat/.env
    boat exec <id> --cwd OxideChat --timeout 0 "bash scripts/boat/setup.sh"
    ```
 
-3. Save it with `boat snapshot <id> oxidechat-dev`. Where saved snapshots are not available, such as in boat's free trial, `boat stop <id>` and fork it instead.
+4. Save it with `boat snapshot <id> oxidechat-dev`, then `boat stop <id>`. Where saved snapshots are not available, such as in boat's free trial, only stop it: it can be forked.
 
 The provider key is in the sandbox's files and database, and so in every copy. Do not make a share code of the snapshot.
 

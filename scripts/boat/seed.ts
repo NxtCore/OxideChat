@@ -70,7 +70,7 @@ if (!(await admin.get('/api/v1/base')).needs_setup) {
 	process.exit(0);
 }
 if (!settings.apiKey || !settings.chatModels.length) {
-	console.log('SEED_PROVIDER_API_KEY and SEED_CHAT_MODELS are not set, so nothing was seeded. See README.md.');
+	console.log('SEED_PROVIDER_API_KEY or SEED_CHAT_MODELS is not set, so nothing was seeded. Fill in scripts/boat/.env and run setup.sh again.');
 	process.exit(0);
 }
 
