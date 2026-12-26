@@ -741,6 +741,16 @@ mod estimate {
 		assert_eq!(GatewayRoute::for_path("/openai/v1/unknown").usage_type, GatewayRoute::CHAT.usage_type);
 		assert!(GatewayRoute::CHAT.accepts_presets() && GatewayRoute::RESPONSES.accepts_presets());
 		assert!(GatewayRoute::INFERENCE[2..].iter().all(|route| !route.accepts_presets()));
+		assert_eq!(GatewayRoute::for_path("/openai/v1/responses/input_tokens").usage_type, "gateway.input_tokens");
+		for (path, usage_type) in [
+			("/openai/v1/responses", "gateway.responses"),
+			("/openai/v1/responses/resp_1", "gateway.stored_responses"),
+			("/openai/v1/responses/resp_1/cancel", "gateway.stored_responses"),
+			("/openai/v1/conversations", "gateway.conversations"),
+			("/openai/v1/conversations/conv_1/items", "gateway.conversations"),
+		] {
+			assert_eq!(GatewayRoute::for_path(path).usage_type, usage_type);
+		}
 		assert_eq!(GatewayRoute::for_path("/openai/v1/responses/input_tokens").class, GatewayRouteClass::Utility);
 		assert_eq!(GatewayRoute::for_path("/anthropic/v1/messages/count_tokens").class, GatewayRouteClass::Utility);
 		assert!(GatewayRoute::INPUT_TOKENS.accepts_presets() && !GatewayRoute::COUNT_TOKENS.accepts_presets());
@@ -1396,6 +1406,41 @@ mod http {
 		let (path, body) = ("/anthropic/v1/messages/count_tokens", json!({"model": "absent/model", "messages": [{"role": "user", "content": "hi"}]}));
 		let (status, answer) = anthropic(&router, "POST", path, Some(&writer), Some(&body)).await?;
 		assert_eq!((status, anthropic_error(&answer)), (404, "not_found_error"));
+		assert!(logged(&pool).await?.is_empty());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn stored_objects_of_others_do_not_exist_for_a_key(pool: PgPool) -> TestResult {
+		let owner = create_user(&pool).await?;
+		let other = insert_user(&pool, "other").await?;
+		let (key_id, _) = create_key_in_new_team(&pool, owner, json!(["inference:write"])).await?;
+		let (_, token) = create_key_in_new_team(&pool, other, json!(["inference:write"])).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		for (kind, id) in [(ObjectKind::Response, "resp_1"), (ObjectKind::Conversation, "conv_1")] {
+			ProviderObject::insert(&pool, (kind, id), &provider_id, &key_id, None).await?;
+		}
+		let (router, _) = router(pool.clone()).await?;
+		for (method, path) in [
+			("GET", "/openai/v1/responses/resp_1"),
+			("DELETE", "/openai/v1/responses/resp_1"),
+			("POST", "/openai/v1/responses/resp_1/cancel"),
+			("GET", "/openai/v1/responses/resp_1/input_items"),
+			("GET", "/openai/v1/conversations/conv_1"),
+			("DELETE", "/openai/v1/conversations/conv_1/items/msg_1"),
+			("GET", "/openai/v1/responses/resp_unknown"),
+		] {
+			let response = send(&router, method, path, Some(&token)).await?;
+			assert_eq!(assert_error(response, 404).await?["error"]["code"], "not_found", "{method} {path}");
+		}
+		for body in [json!({"model": "keeper/m", "input": "hi", "previous_response_id": "resp_1"}), json!({"model": "keeper/m", "input": "hi", "conversation": "conv_1"})] {
+			let response = post(&router, "/openai/v1/responses", &token, json_request(&body)).await?;
+			assert_eq!(assert_error(response, 404).await?["error"]["code"], "not_found");
+		}
+		let created = post(&router, "/openai/v1/conversations", &token, json_request(&json!({}))).await?;
+		assert_eq!(assert_error(created, 400).await?["error"]["code"], "provider_required");
+		let broken = post(&router, "/openai/v1/conversations", &token, ("application/json", b"{".to_vec())).await?;
+		assert_eq!(assert_error(broken, 400).await?["error"]["code"], "invalid_request_body");
 		assert!(logged(&pool).await?.is_empty());
 		Ok(())
 	}

@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 pub mod anthropic;
 pub mod media;
+pub mod stored;
 pub mod tokens;
 
 /// Lists the models visible to an authorized gateway API key, only those of `model_type` when set.

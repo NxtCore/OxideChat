@@ -104,6 +104,8 @@ impl GatewayRoute {
 	pub const COUNT_TOKENS: Self = Self::utility("/messages/count_tokens", "gateway.count_tokens");
 	/// Routes a key with inference permission calls that run no inference, so they are free and not logged.
 	pub const UTILITY: [Self; 2] = [Self::INPUT_TOKENS, Self::COUNT_TOKENS];
+	pub const STORED_RESPONSES: Self = Self::utility("/responses/{id}", "gateway.stored_responses");
+	pub const CONVERSATIONS: Self = Self::utility("/conversations", "gateway.conversations");
 	/// Every inference route, used to name the route of a request rejected before its handler ran; a path that ends
 	/// with another one comes first.
 	pub const INFERENCE: [Self; 17] = [
@@ -145,6 +147,11 @@ impl GatewayRoute {
 	#[must_use]
 	/// The write route a request path ends with; chat when none matches.
 	pub fn for_path(path: &str) -> Self {
+		for (object, route) in [("/responses/", Self::STORED_RESPONSES), ("/conversations", Self::CONVERSATIONS)] {
+			if path.contains(object) && !path.ends_with(Self::INPUT_TOKENS.path) {
+				return route;
+			}
+		}
 		Self::INFERENCE.into_iter().chain(Self::UTILITY).find(|route| path.ends_with(route.path)).unwrap_or(Self::CHAT)
 	}
 

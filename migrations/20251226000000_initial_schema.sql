@@ -4020,6 +4020,12 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'gateway.errors.insufficient_scope', 'API key is not permitted to use this endpoint'),
     ('en', 'gateway.errors.list_models', 'Failed to list models'),
     ('en', 'gateway.errors.model_missing', 'Missing required parameter: ''model''.'),
+    ('en', 'gateway.errors.stored_not_found', 'No object found with ID ''{id}''.'),
+    ('en', 'gateway.errors.stored_running', 'This response is still running. Cancel it or wait until it finished before you delete it.'),
+    ('en', 'gateway.errors.stored_lookup', 'The stored object could not be looked up'),
+    ('en', 'gateway.errors.conversation_unsupported', 'No provider your key can use stores conversations'),
+    ('en', 'gateway.errors.conversation_provider', 'Several providers can store conversations. Name one in the {header} header: {providers}'),
+    ('en', 'gateway.errors.invalid_json', 'The request body is not valid JSON'),
     ('en', 'gateway.errors.request_conversion', 'Failed to process request'),
     ('en', 'gateway.errors.budget_exceeded', 'Budget exceeded for this model'),
     ('en', 'gateway.errors.model_resolve', 'Failed to resolve model'),
@@ -4033,6 +4039,12 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.insufficient_scope', 'Der API-Schlüssel ist für diesen Endpunkt nicht berechtigt'),
     ('de', 'gateway.errors.list_models', 'Modelle konnten nicht geladen werden'),
     ('de', 'gateway.errors.model_missing', 'Erforderlicher Parameter fehlt: ''model''.'),
+    ('de', 'gateway.errors.stored_not_found', 'Kein Objekt mit der ID ''{id}'' gefunden.'),
+    ('de', 'gateway.errors.stored_running', 'Diese Antwort läuft noch. Brich sie ab oder warte, bis sie fertig ist, bevor du sie löschst.'),
+    ('de', 'gateway.errors.stored_lookup', 'Das gespeicherte Objekt konnte nicht nachgeschlagen werden'),
+    ('de', 'gateway.errors.conversation_unsupported', 'Kein Anbieter, den dein Schlüssel nutzen kann, speichert Unterhaltungen'),
+    ('de', 'gateway.errors.conversation_provider', 'Mehrere Anbieter können Unterhaltungen speichern. Nenne einen im Header {header}: {providers}'),
+    ('de', 'gateway.errors.invalid_json', 'Der Anfrageinhalt ist kein gültiges JSON'),
     ('de', 'gateway.errors.request_conversion', 'Anfrage konnte nicht verarbeitet werden'),
     ('de', 'gateway.errors.budget_exceeded', 'Budget für dieses Modell überschritten'),
     ('de', 'gateway.errors.model_resolve', 'Modell konnte nicht aufgelöst werden'),
@@ -4493,6 +4505,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.protocol.moderations', 'Moderation'),
     ('en', 'developer.protocol.chat_moderations', 'Conversation moderation (Mistral)'),
     ('en', 'developer.protocol.rerank_v2', 'Rerank (Cohere v2)'),
+    ('en', 'developer.protocol.stored_responses', 'Stored responses'),
+    ('en', 'developer.protocol.conversations', 'Conversations'),
     ('en', 'developer.models.filter_reasoning', 'Reasoning'),
     ('en', 'developer.models.filter_vision', 'Vision'),
     ('en', 'developer.models.filter_image', 'Image output'),
@@ -4503,6 +4517,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.models.all_types', 'All types'),
     ('en', 'developer.endpoints.models', 'Lists the models your key can call'),
     ('en', 'developer.endpoints.count_tokens', 'Counts the input tokens of a request, for free'),
+    ('en', 'developer.endpoints.stored_responses', 'Read, delete or cancel a stored response'),
+    ('en', 'developer.endpoints.conversations', 'Create, read and change conversations and their items'),
     ('en', 'developer.model_type.chat', 'Chat'),
     ('en', 'developer.model_type.embedding', 'Embeddings'),
     ('en', 'developer.model_type.reranking', 'Rerank'),
@@ -4591,6 +4607,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.protocol.moderations', 'Moderation'),
     ('de', 'developer.protocol.chat_moderations', 'Moderation einer Unterhaltung (Mistral)'),
     ('de', 'developer.protocol.rerank_v2', 'Reranking (Cohere v2)'),
+    ('de', 'developer.protocol.stored_responses', 'Gespeicherte Antworten'),
+    ('de', 'developer.protocol.conversations', 'Unterhaltungen'),
     ('de', 'developer.models.filter_reasoning', 'Reasoning'),
     ('de', 'developer.models.filter_vision', 'Bildeingabe'),
     ('de', 'developer.models.filter_image', 'Bildausgabe'),
@@ -4601,6 +4619,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.models.all_types', 'Alle Typen'),
     ('de', 'developer.endpoints.models', 'Listet die Modelle, die dein Schlüssel aufrufen kann'),
     ('de', 'developer.endpoints.count_tokens', 'Zählt kostenlos die Eingabe-Tokens einer Anfrage'),
+    ('de', 'developer.endpoints.stored_responses', 'Eine gespeicherte Antwort lesen, löschen oder abbrechen'),
+    ('de', 'developer.endpoints.conversations', 'Unterhaltungen und ihre Einträge anlegen, lesen und ändern'),
     ('de', 'developer.model_type.chat', 'Chat'),
     ('de', 'developer.model_type.embedding', 'Embeddings'),
     ('de', 'developer.model_type.reranking', 'Reranking'),
@@ -7943,6 +7963,22 @@ CREATE TABLE IF NOT EXISTS gateway_route_pins (
     PRIMARY KEY (api_key_id, gateway_model_id, conversation)
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
+
+-- Stored responses and conversations: which provider keeps them and which key made them, since the provider only sees
+-- its own API key. `job` holds what is needed to record a background response once it finished (`ProviderJob`), NULL afterwards.
+CREATE TABLE IF NOT EXISTS gateway_provider_objects (
+    kind TEXT NOT NULL CHECK (kind IN ('response', 'conversation')),
+    object_id TEXT NOT NULL,
+    provider_id UUID NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    api_key_id UUID NOT NULL REFERENCES gateway_api_keys(id) ON DELETE CASCADE,
+    job JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (kind, object_id, provider_id)
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_key ON gateway_provider_objects (api_key_id);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_provider ON gateway_provider_objects (provider_id);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_created ON gateway_provider_objects (kind, created_at);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_open ON gateway_provider_objects (created_at) WHERE job IS NOT NULL;
 
 ALTER TABLE gateway_request_logs DROP CONSTRAINT IF EXISTS gateway_request_logs_gateway_model_id_fkey;
 ALTER TABLE gateway_request_logs ADD CONSTRAINT gateway_request_logs_gateway_model_id_fkey

@@ -204,11 +204,15 @@ async fn prune_guard(pool: &PgPool) -> Result<(), sqlx::Error> {
 	Ok(())
 }
 
-/// Deletes gateway model pins unused for an hour, once per hour.
+/// Deletes gateway model pins unused for an hour and responses their provider no longer keeps, once per hour.
 async fn gateway_pin_prune_job(state: Arc<super::JobState>) {
 	loop {
-		if let Err(error) = crate::types::GatewayRoutePin::prune(&state.db).await {
-			tracing::error!(%error, "gateway pin prune failed");
+		let pruned = async {
+			crate::types::ProviderObject::prune(&state.db).await?;
+			crate::types::GatewayRoutePin::prune(&state.db).await
+		};
+		if let Err(error) = pruned.await {
+			tracing::error!(%error, "gateway pin and stored response prune failed");
 		}
 		tokio::time::sleep(Duration::from_secs(GATEWAY_PIN_PRUNE_INTERVAL_SECS)).await;
 	}
