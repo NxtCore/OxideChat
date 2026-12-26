@@ -31,6 +31,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 	let upload_router = Router::new()
 		.route("/images/edits", post(public::openai::image_edits))
 		.route("/ocr", post(public::openai::ocr))
+		.route("/moderations", post(public::openai::moderations))
 		.route("/audio/transcriptions", post(public::openai::transcriptions))
 		.route("/audio/translations", post(public::openai::translations))
 		.layer(DefaultBodyLimit::max(GATEWAY_UPLOAD_LIMIT_BYTES));
@@ -40,6 +41,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.route("/responses/input_tokens", post(public::openai::input_tokens))
 		.route("/completions", post(public::openai::completions))
 		.route("/fim/completions", post(public::openai::fim_completions))
+		.route("/chat/moderations", post(public::openai::chat_moderations))
 		.route("/embeddings", post(public::openai::embeddings))
 		.route("/rerank", post(public::openai::rerank))
 		.route("/decisions", post(public::openai::decisions))

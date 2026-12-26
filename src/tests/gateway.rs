@@ -705,6 +705,13 @@ mod estimate {
 	}
 
 	#[test]
+	fn moderation_reserves_one_request_and_no_tokens() {
+		let body = fields(serde_json::json!({"model": "m", "input": "hello"}));
+		let estimate = no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens();
+		assert_eq!((estimate.total(), estimate.units), (0, UnitEstimate { requests: 1, ..UnitEstimate::default() }));
+	}
+
+	#[test]
 	fn completions_reserve_every_choice_of_every_prompt() {
 		let policy = GatewayRatePolicy::default();
 		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &mut fields(body), &mut None).tokens();
@@ -1017,6 +1024,13 @@ mod models {
 	}
 
 	#[test]
+	fn free_standing_model_types_come_from_their_capability() {
+		for (capability, output, expected) in [("MODERATION", "TEXT", "moderation"), ("OCR", "TEXT", "ocr")] {
+			assert_eq!(model_type(&[capability.to_owned()], &[output.to_owned()]), expected);
+		}
+	}
+
+	#[test]
 	fn listed_models_carry_their_omniference_type() {
 		let codes = |codes: &[&str]| codes.iter().map(ToString::to_string).collect::<Vec<String>>();
 		assert_eq!(model_type(&codes(&["TOOLS"]), &codes(&["TEXT"])), "chat");
@@ -1286,6 +1300,8 @@ mod http {
 			("/openai/v1/ocr", json_request(&json!({"model": "absent/model", "document": {"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"}}))),
 			("/openai/v1/completions", json_request(&json!({"model": "absent/model", "prompt": "def add("}))),
 			("/openai/v1/fim/completions", json_request(&json!({"model": "absent/model", "prompt": "def add(", "suffix": "return a + b"}))),
+			("/openai/v1/moderations", json_request(&json!({"input": "hello"}))),
+			("/openai/v1/chat/moderations", json_request(&json!({"model": "absent/model", "input": [{"role": "user", "content": "hello"}]}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1301,11 +1317,13 @@ mod http {
 		assert_eq!(
 			types,
 			[
+				"gateway.chat_moderations Some(404) absent/model",
 				"gateway.completions Some(404) absent/model",
 				"gateway.decisions Some(404) absent/model",
 				"gateway.embeddings Some(404) absent/model",
 				"gateway.fim Some(404) absent/model",
 				"gateway.image_generations Some(404) absent/model",
+				"gateway.moderations Some(404) omni-moderation-latest",
 				"gateway.ocr Some(404) absent/model",
 				"gateway.rerank Some(404) absent/model",
 				"gateway.speech Some(404) absent/model",

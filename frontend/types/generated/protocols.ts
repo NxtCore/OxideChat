@@ -7,7 +7,7 @@ export const CHAT_PROTOCOLS: Protocol[] = ['chat', 'responses', 'messages'];
 export const DECISION_PROTOCOLS: Protocol[] = ['decisions', 'systemone'];
 
 /** The routes besides chat and decisions, each with one OpenAI-shaped wire format. */
-export const MEDIA_PROTOCOLS: Protocol[] = ['embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'ocr', 'completions', 'fim'];
+export const MEDIA_PROTOCOLS: Protocol[] = ['embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'ocr', 'completions', 'fim', 'moderations', 'chat_moderations'];
 
 /** The chat protocol each provider kind speaks itself; null for kinds with an API of their own. */
 export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
@@ -24,14 +24,14 @@ export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
 
 /** The protocols each provider kind serves 1:1 without listing them. */
 export const KIND_OWN_PROTOCOLS: Record<string, Protocol[]> = {
-	OPENAI: ['responses', 'decisions', 'embeddings', 'images', 'image_edits', 'transcriptions', 'translations', 'speech'],
+	OPENAI: ['responses', 'decisions', 'embeddings', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'moderations'],
 	OPENAI_COMPAT: ['chat'],
 	OPENROUTER: ['responses', 'systemone', 'embeddings', 'rerank', 'transcriptions', 'speech', 'completions'],
 	ANTHROPIC: ['messages'],
 	GOOGLE: [],
 	CUSTOM: [],
 	CORTECS: ['responses', 'decisions', 'systemone', 'embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'speech', 'ocr'],
-	MISTRAL: ['responses', 'embeddings', 'transcriptions', 'speech', 'ocr', 'fim'],
+	MISTRAL: ['responses', 'embeddings', 'transcriptions', 'speech', 'ocr', 'fim', 'moderations', 'chat_moderations'],
 	BEDROCK: [],
 };
 
@@ -65,4 +65,6 @@ export const UPSTREAM_PATHS: Record<Protocol, string> = {
 	ocr: '/v1/ocr',
 	completions: '/v1/completions',
 	fim: '/v1/fim/completions',
+	moderations: '/v1/moderations',
+	chat_moderations: '/v1/chat/moderations',
 };

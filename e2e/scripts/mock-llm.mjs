@@ -7,7 +7,7 @@ export const USAGE = {prompt_tokens: 1000, completion_tokens: 2000};
 export const REPORTED_COST = 86;
 
 const MODELS = ['mock-chat', 'mock-error', 'mock-slow'];
-const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr', 'mock-code'];
+const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr', 'mock-code', 'mock-moderation'];
 const SYSTEM_ONE_MODELS = ['mock-jev'];
 // Under /chonk: the Mistral models of the Chonk easter egg, one per cat.
 const CHONK_MODELS = ['mistral-large-4', 'mistral-5-nano', 'mistral-5-flash'];
@@ -318,6 +318,15 @@ async function media(req, res, path) {
 				choices: [{index: 0, message: {role: 'assistant', content: `a, b): ${body.suffix}`}, finish_reason: 'stop'}],
 				usage: {prompt_tokens: MEDIA_USAGE.completionInput, completion_tokens: MEDIA_USAGE.completionOutput, total_tokens: MEDIA_USAGE.completionInput + MEDIA_USAGE.completionOutput},
 			});
+		case '/v1/moderations':
+		case '/v1/chat/moderations': {
+			const inputs = path === '/v1/moderations' && Array.isArray(body.input) ? body.input : [body.input];
+			const verdict = input => {
+				const flagged = JSON.stringify(input).includes('BLOCKME');
+				return {flagged, categories: {violence: flagged}, category_scores: {violence: flagged ? 0.95 : 0.01}};
+			};
+			return sendJson(res, 200, {id: `modr-mock-${Date.now()}`, model, results: inputs.map(verdict)});
+		}
 		case '/v1/ocr':
 			if (body.document?.type !== 'document_url') return sendJson(res, 400, {error: {message: "mock: expected a 'document_url' document", type: 'invalid_request_error'}});
 			return sendJson(res, 200, {

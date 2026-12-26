@@ -43,6 +43,8 @@ pub enum MediaKind {
 	Ocr,
 	/// `/completions` and `/fim/completions`, bounded by [`GatewayInference::completion_estimate`].
 	Completion,
+	/// `/moderations` and `/chat/moderations`, which providers offer for free and without counting tokens.
+	Moderation,
 	/// `/decisions`, whose input may carry images.
 	Decision,
 	/// `/images/generations` and `/images/edits`, with the number of uploaded images.
@@ -117,7 +119,7 @@ impl GatewayInference {
 		let stats = *cached.get_or_insert_with(|| inspect_map(fields));
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
-			MediaKind::Ocr => Ok(0),
+			MediaKind::Ocr | MediaKind::Moderation => Ok(0),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -243,7 +245,7 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut units = UnitEstimate { requests: 1, ..UnitEstimate::default() };
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
-		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion => {}
+		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion | MediaKind::Moderation => {}
 		MediaKind::Rerank => units.searches = 1,
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),

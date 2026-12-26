@@ -10,7 +10,7 @@ use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
+use omniference::skins::{DEFAULT_MODERATION_MODEL, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIModerationsSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -166,6 +166,33 @@ pub async fn fim_completions(
 	let route = GatewayRoute::FIM;
 	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
 	run_completion(&state, scope, route, body, OpenAICompletionsSkin::handle_fim).await
+}
+
+/// Runs an authorized moderation request; one that names no model gets `OpenAI`'s default, as from `OpenAI` itself.
+pub async fn moderations(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(mut body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::MODERATIONS;
+	if body.get("model").is_none_or(Value::is_null) {
+		body.insert("model".to_owned(), DEFAULT_MODERATION_MODEL.into());
+	}
+	let scope = media_scope(&state, &context, log, route, false);
+	run_json(&state, scope, (route, MediaKind::Moderation), body, OpenAIModerationsSkin::handle_moderations).await
+}
+
+/// Runs an authorized moderation of a conversation (Mistral shape).
+pub async fn chat_moderations(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::CHAT_MODERATIONS;
+	let scope = media_scope(&state, &context, log, route, false);
+	run_json(&state, scope, (route, MediaKind::Moderation), body, OpenAIModerationsSkin::handle_chat_moderations).await
 }
 
 fn is_streaming(body: &Map<String, Value>) -> bool {
