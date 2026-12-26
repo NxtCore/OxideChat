@@ -280,8 +280,12 @@ test.describe('Images page', () => {
 			await page.keyboard.press('Escape');
 			await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
 			await page.getByTestId('model-selector').click();
+			const found = page.waitForResponse(response => new URL(response.url()).searchParams.get('query') === seed.model.publicId);
 			await search.fill(seed.model.publicId);
+			await found;
+			const saved = page.waitForResponse(response => response.url().endsWith(`/api/v1/models/${seed.model.id}/favorite`));
 			await star.click();
+			await saved;
 			await page.keyboard.press('Escape');
 			await page.getByTestId('sidebar-images').click();
 			await openPicker();
