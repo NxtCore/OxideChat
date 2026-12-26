@@ -1,6 +1,6 @@
 //! The Images page: models, runs and the versions of a result.
 
-use crate::types::{AppError, AuthUser, ImagesPageAccess, ImageModel, ImageRun, JobState, PageQuery, SaveSvgRequest, StartImageRunRequest, json_ok};
+use crate::types::{AppError, AuthUser, ImageCursor, ImagesPageAccess, ImageModel, ImageRun, JobState, PageQuery, SaveSvgRequest, StartImageRunRequest, json_ok};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -19,9 +19,9 @@ pub async fn list_models(State(state): State<Arc<JobState>>, user: AuthUser) -> 
 /// GET /api/v1/image-runs
 ///
 /// The user's runs that made new images, newest first.
-pub async fn list_runs(State(state): State<Arc<JobState>>, user: AuthUser, Query(page): Query<PageQuery>) -> Result<Response, AppError> {
+pub async fn list_runs(State(state): State<Arc<JobState>>, user: AuthUser, Query(page): Query<PageQuery>, Query(cursor): Query<ImageCursor>) -> Result<Response, AppError> {
 	ImagesPageAccess::require(&state.db, &user).await?;
-	json_ok(ImageRun::list(&state.db, &user.id, &page).await?)
+	json_ok(ImageRun::list(&state.db, &user.id, &page, &cursor).await?)
 }
 
 /// POST /api/v1/image-runs

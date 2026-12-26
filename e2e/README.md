@@ -10,7 +10,7 @@ real LLM provider with a cheap model.
 | 3100 | Proxy that routes `/api`, `/openai`, `/anthropic` and `/health` like nginx does in production | `scripts/proxy.mjs` |
 | 3101 | Backend binary (`target/debug/OxideChat`) | `scripts/start-backend.mjs` |
 | 3102 | Nuxt production build | `scripts/start-frontend.mjs` |
-| 3103 | Local stand-in provider, used only when no API key is configured | `scripts/mock-llm.mjs` |
+| 3103 | Local stand-in provider for deterministic tests and runs without a key | `scripts/mock-llm.mjs` |
 | 3104 | Local stand-in sign-in provider (OIDC discovery, authorize, token, userinfo) | `scripts/mock-idp.mjs` |
 
 Every run drops and recreates the `oxidechat_e2e` database, so the first test walks through the real
@@ -37,6 +37,10 @@ decisions, images, speech to text and text to speech), which `gateway-media.spec
 provider to check that every non-chat gateway route is billed and logged like chat. Under `/qdrant` it
 serves a small read-only Qdrant collection for `knowledge.spec.ts`, and its chat model calls the
 `knowledge_search` tool once whenever a request offers it.
+
+The Images specs use only local models, including for SVG chat and guard decisions. When a real
+provider is configured, the fixture disables it for each Images test and restores it afterwards.
+Run these tests with the default single worker, since provider settings are shared.
 
 ## How dynamic costs are checked
 

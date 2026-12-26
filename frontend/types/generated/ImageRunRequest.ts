@@ -2,6 +2,7 @@
 import type { ImageAction } from "./ImageAction";
 import type { ImageArea } from "./ImageArea";
 import type { ImageOutput } from "./ImageOutput";
+import type { PictureFormat } from "./PictureFormat";
 
 /**
  * Starts a run: new images, or a new version of `source_id`.
@@ -10,9 +11,9 @@ export type ImageRunRequest = { action: ImageAction, model_id: string,
 /**
  * Required for `generate`, `change` and `area`; the other actions need none.
  */
-prompt: string, output: ImageOutput, count?: number, 
+prompt: string, output: ImageOutput, format: PictureFormat, count?: number, 
 /**
  * Uploaded images or earlier results. Image models read no SVG, so a change to an SVG sends a picture of it here;
  * a chat model reads its code instead.
  */
-reference_ids?: Array<string>, source_id?: string, area?: ImageArea, aspect_ratio?: string, resolution?: string, quality?: string, };
+reference_ids?: Array<string>, source_id?: string, area?: ImageArea, };

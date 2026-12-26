@@ -192,14 +192,12 @@ async function submit() {
 			model_id: model.value!.id,
 			prompt: prompt.value.trim(),
 			output: output.value,
-			aspect_ratio: ratio.value || undefined,
-			resolution: resolution.value || undefined,
-			quality: quality.value === 'auto' ? undefined : quality.value,
+			format: imageFormat(model.value!.image, {aspect_ratio: ratio.value, resolution: resolution.value, quality: quality.value}),
 			count: Number(count.value),
 			reference_ids: references.value.map(reference => reference.id),
 		});
 	} catch (error) {
-		toast.error(errorMessage(error, store.getTranslation('images.start_failed')));
+		toast.error(imageErrorMessage(error, 'images.start_failed'));
 	} finally {
 		starting.value = false;
 	}
@@ -211,9 +209,11 @@ function reuse(run: ImageRun) {
 	prompt.value = run.prompt;
 	count.value = String(run.count);
 	nextTick(() => {
-		if (run.aspect_ratio && ratios.value.includes(run.aspect_ratio)) ratio.value = run.aspect_ratio;
-		if (run.resolution && resolutions.value.includes(run.resolution)) resolution.value = run.resolution;
-		quality.value = run.quality && qualities.value.includes(run.quality) ? run.quality : 'auto';
+		if (!model.value) return;
+		const format = imageFormat(model.value.image, run.format);
+		ratio.value = format.aspect_ratio ?? ratios.value[0] ?? '';
+		resolution.value = format.resolution ?? resolutions.value[0] ?? '';
+		quality.value = format.quality ?? 'auto';
 		promptField.value?.$el.focus();
 	});
 }

@@ -109,8 +109,6 @@ pub struct ImageRunResponse {
 	pub output: ImageOutput,
 	/// `None` for an SVG edited by hand and once the model was deleted.
 	pub model: Option<ImageRunModel>,
-	#[serde(flatten)]
-	#[cfg_attr(test, ts(flatten))]
 	pub format: PictureFormat,
 	pub count: i16,
 	pub status: ImageRunStatus,

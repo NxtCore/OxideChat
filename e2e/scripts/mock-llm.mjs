@@ -198,8 +198,8 @@ function formFields(raw) {
 	for (const match of raw.toString('latin1').matchAll(/name="([^"]+)"(?:; filename="[^"]*")?\r\n(?:Content-Type: [^\r]*\r\n)?\r\n/g)) {
 		fields[match[1]] = [...(fields[match[1]] ?? []), match.index];
 	}
-	const text = name => {
-		const at = fields[name]?.[0];
+	const text = (name, index = 0) => {
+		const at = fields[name]?.[index];
 		if (at === undefined) return undefined;
 		const rest = raw.toString('latin1').slice(at);
 		const start = rest.indexOf('\r\n\r\n') + 4;
@@ -295,8 +295,9 @@ async function painters(req, res, url) {
 	if (value('output_format') === 'svg') return refuse('svg.model is missing');
 	if (vendor === 'cortecs') {
 		if (edits ? form.count('image') !== 1 : body.response_format !== 'b64_json') return refuse(edits ? 'one image per edit' : 'links are not read');
-		const allowed = value('allowed_providers');
-		if (allowed && ![allowed].flat().includes('google')) return refuse('no allowed provider serves this model');
+		const allowed = form ? Array.from({length: form.count('allowed_providers')}, (_, i) => form.text('allowed_providers', i)) : [body.allowed_providers ?? []].flat();
+		if (value('prompt') === 'Check both providers' && (allowed.length !== 2 || !allowed.includes('scaleway'))) return refuse('missing routing fields');
+		if (allowed.length && !allowed.includes('google')) return refuse('no allowed provider serves this model');
 	}
 	const reply = imageReply(Number(value('n') ?? 1));
 	await pause;

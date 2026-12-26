@@ -2,6 +2,12 @@ use super::{ImageAction, ImageOutput};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+#[derive(Debug, Default, Deserialize)]
+pub struct ImageCursor {
+	pub before: Option<chrono::DateTime<chrono::Utc>>,
+	pub before_id: Option<Uuid>,
+}
+
 /// The part of a picture to change, as fractions of its width and height.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -37,8 +43,7 @@ pub struct StartImageRunRequest {
 	#[serde(default)]
 	pub prompt: String,
 	pub output: ImageOutput,
-	#[serde(flatten)]
-	#[cfg_attr(test, ts(flatten))]
+	#[serde(default)]
 	pub format: PictureFormat,
 	#[cfg_attr(test, ts(optional))]
 	pub count: Option<u8>,

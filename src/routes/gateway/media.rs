@@ -9,10 +9,12 @@ use crate::types::{
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use omniference::adapters::AdapterError;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{SkinContext, SkinRequestMetadata};
+use omniference::skins::common::SkinInputError;
+use omniference::skins::{OpenAIImagesSkin, SkinContext, SkinRequestMetadata};
+use omniference::types::{ImageOperation, ModelOperation};
 use serde_json::{Map, Value};
 use std::future::Future;
 
@@ -37,10 +39,76 @@ where
 	run_with_fallback(state, admitted, image, body, handler).await
 }
 
-/// Runs a multipart non-chat request through its Omniference skin handler; `files` names the
-/// parts that are uploads rather than text fields. A form repeats a field for every item of a list and carries an object
-/// as text.
-pub async fn run_form<F, Fut>(state: &JobState, scope: GatewayRequestScope<'_>, (route, kind): (GatewayRoute, MediaKind), (form, files): (GatewayForm, &[&str]), handler: F) -> Response
+pub(crate) async fn run_image_edit(state: &JobState, scope: GatewayRequestScope<'_>, form: GatewayForm) -> Response {
+	const FILES: [&str; 3] = ["image", "image[]", "mask"];
+	let (images, _) = form.files(&FILES);
+	let kind = MediaKind::Image { images };
+	let mut fields = form.fields(&FILES);
+	if fields.get("prompt").is_some_and(|prompt| !prompt.is_string()) {
+		return error_response(
+			StatusCode::BAD_REQUEST,
+			translation("images.error.invalid"),
+			"invalid_request_error",
+			"invalid_request_body",
+		);
+	}
+	let admitted = match admit(state, scope, (GatewayRoute::IMAGE_EDITS, kind), &mut fields).await {
+		Ok(admitted) => admitted,
+		Err(response) => return *response,
+	};
+	let image = ImageFields::of(kind, &fields);
+	let body = move |model: String, routing: Option<RoutingField>| {
+		fields.insert("model".to_owned(), Value::String(model.clone()));
+		if let Some((name, value)) = routing {
+			fields.insert(name.to_owned(), value);
+		}
+		std::future::ready((model, fields, form))
+	};
+	run_with_fallback(state, admitted, image, body, send_image_edit).await
+}
+
+async fn send_image_edit(
+	State(ctx): State<SkinContext>,
+	metadata: Option<Extension<SkinRequestMetadata>>,
+	(model, fields, form): (String, Map<String, Value>, GatewayForm),
+) -> Response {
+	let model = match ctx.resolve_model_for(&model, ModelOperation::ImageEditing).await {
+		Ok(model) => model,
+		Err(response) => return response,
+	};
+	let (images, mask) = form.image_inputs();
+	let mut request = match OpenAIImagesSkin::external_to_ir(fields, images, mask, ImageOperation::Edit, model) {
+		Ok(request) => request,
+		Err(SkinInputError::Json(error)) => return ctx.handle_json_error(error),
+		Err(SkinInputError::Invalid(message)) => return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body"),
+	};
+	let svg = request
+		.options
+		.output_format
+		.as_deref()
+		.is_some_and(|format| matches!(format.to_ascii_lowercase().trim_start_matches("image/"), "svg" | "svg+xml"));
+	if let Some(Extension(SkinRequestMetadata(values))) = metadata {
+		request.metadata = values;
+	}
+	let id = request.metadata.entry("request_id".to_owned()).or_insert_with(|| uuid::Uuid::new_v4().to_string());
+	request.request_id = Some(id.clone());
+	match ctx.image(request).await {
+		Ok(response) if svg && response.raw.is_none() && !response.images.iter().any(omniference::types::ImageOutput::is_svg) => {
+			error_response(StatusCode::BAD_GATEWAY, translation("images.error.svg_missing"), "api_error", "svg_missing")
+		}
+		Ok(response) => axum::Json(OpenAIImagesSkin::render(response)).into_response(),
+		Err(error) => ctx.handle_inference_error(&error),
+	}
+}
+
+/// Runs a multipart audio request through its Omniference skin handler.
+pub async fn run_form<F, Fut>(
+	state: &JobState,
+	scope: GatewayRequestScope<'_>,
+	(route, kind): (GatewayRoute, MediaKind),
+	(form, files): (GatewayForm, &[&str]),
+	handler: F,
+) -> Response
 where
 	F: Fn(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, Result<Multipart, MultipartRejection>) -> Fut + Send + Sync,
 	Fut: Future<Output = Response> + Send,
@@ -50,18 +118,9 @@ where
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
-	let image = ImageFields::of(kind, &fields);
 	let form = &form;
-	let body = |model: String, routing: Option<RoutingField>| async move {
-		let (name, values) = routing.map_or(("", Vec::new()), |(name, value)| match value {
-			Value::Array(items) => (name, items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()),
-			value => (name, vec![value.to_string()]),
-		});
-		let mut replaced = vec![("model", model.as_str())];
-		replaced.extend(values.iter().map(|value| (name, value.as_str())));
-		form.multipart_with(&replaced).await
-	};
-	run_with_fallback(state, admitted, image, body, handler).await
+	let body = |model: String, _| async move { form.multipart_with(&[("model", model.as_str())]).await };
+	run_with_fallback(state, admitted, None, body, handler).await
 }
 
 fn refused(error: AdapterError) -> Response {
@@ -78,15 +137,16 @@ fn refused(error: AdapterError) -> Response {
 
 /// Runs a non-chat request through [`MediaFallback`] and finalizes its skin response and rate-limit reservation. The
 /// guard's refusal of an image prompt is final; a target that may not take the request is only left out.
-pub(crate) async fn run_with_fallback<B, BFut, F, Fut>(
+pub(crate) async fn run_with_fallback<B, BFut, F, Fut, Build>(
 	state: &JobState,
 	admitted: AdmittedInference<'_>,
 	image: Option<ImageFields>,
-	body: impl FnOnce(String, Option<RoutingField>) -> BFut + Clone + Send + Sync,
+	body: Build,
 	handler: F,
 ) -> Response
 where
 	B: Send,
+	Build: FnOnce(String, Option<RoutingField>) -> BFut + Clone + Send + Sync,
 	BFut: Future<Output = B> + Send,
 	F: Fn(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, B) -> Fut + Send + Sync,
 	Fut: Future<Output = Response> + Send,
@@ -100,22 +160,22 @@ where
 		}
 	}
 	let admitted = inference.model_id;
-	let attempt = async |inference: &GatewayInference| {
+	let attempt = async |inference: &GatewayInference, build: Build| {
 		let routing = match &image {
 			Some(image) => image.admit(state, &run, inference, &admitted).await.map_err(|error| Box::new(refused(error)))?,
 			None => None,
 		};
-		let payload = body.clone()(inference.engine_model_id.clone(), routing).await;
+		let payload = build(inference.engine_model_id.clone(), routing).await;
 		Ok::<Response, Box<Response>>(send_skin(inference, &run, payload, &handler).await.0)
 	};
 	let Some(mut fallback) = MediaFallback::start(&inference) else {
-		let (answer, enforced) = with_guard_action(attempt(&inference)).await;
+		let (answer, enforced) = with_guard_action(attempt(&inference, body)).await;
 		let response = finish_skin(inference, &run, answer.unwrap_or_else(|refusal| *refusal), enforced).await;
 		return gateway_limits::complete(state, admission, response);
 	};
 	let mut enforced = None;
 	while let Some(model_id) = fallback.next_target(state, &run, &mut inference).await {
-		let (answer, action) = with_guard_action(attempt(&inference)).await;
+		let (answer, action) = with_guard_action(attempt(&inference, body.clone())).await;
 		enforced = action;
 		match answer {
 			Ok(response) => {

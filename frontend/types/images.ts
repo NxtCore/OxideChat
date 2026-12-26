@@ -1,3 +1,4 @@
+export type {PictureFormat} from './generated/PictureFormat';
 export type {ImageAction} from './generated/ImageAction';
 export type {ImageArea} from './generated/ImageArea';
 export type {ImageLayer} from './generated/ImageLayer';

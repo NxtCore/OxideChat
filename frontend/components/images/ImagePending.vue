@@ -2,7 +2,7 @@
 	<div
 		class="relative overflow-hidden rounded-xl"
 		:class="preview ? 'bg-artwork' : 'animate-pulse bg-muted motion-reduce:animate-none'"
-		:style="{aspectRatio: (run.aspect_ratio ?? '1:1').replace(':', '/')}"
+		:style="{aspectRatio: (run.format.aspect_ratio ?? '1:1').replace(':', '/')}"
 		role="status"
 		data-testid="image-pending"
 	>

@@ -33,12 +33,11 @@ export const useImageStore = defineStore('images', {
 				this.modelsLoaded = true;
 			});
 		},
-		/** Loads the page after the runs held here, which are always the newest ones, so a deleted or new run shifts no page past one. */
 		async loadMore() {
 			if (this.loading || !this.hasMore) return;
 			this.loading = true;
 			try {
-				const next = await imageRuns(Math.floor(this.runs.length / IMAGE_RUNS_PAGE_SIZE) + 1);
+				const next = await imageRuns(this.runs.at(-1));
 				const known = new Set(this.runs.map(run => run.id));
 				this.runs.push(...next.items.filter(run => !known.has(run.id)));
 				this.hasMore = next.has_more;
@@ -48,10 +47,17 @@ export const useImageStore = defineStore('images', {
 			}
 		},
 		/** Loads the newest runs again, because a change to an image also changes its tile here. */
-		async refresh() {
-			const asked = new Set(this.runs.map(run => run.id));
-			const newest = await imageRuns(1);
-			Object.assign(this, withNewestRuns({runs: this.runs, hasMore: this.hasMore}, asked, newest), {loaded: true});
+		async refresh(poll = false) {
+			if (this.loading) return;
+			this.loading = true;
+			try {
+				const asked = new Set(this.runs.map(run => run.id));
+				const size = poll ? IMAGE_RUNS_PAGE_SIZE : Math.min(100, Math.max(IMAGE_RUNS_PAGE_SIZE, asked.size));
+				const newest = await imageRuns(undefined, size);
+				Object.assign(this, withNewestRuns({runs: this.runs, hasMore: this.hasMore}, asked, newest, poll), {loaded: true});
+			} finally {
+				this.loading = false;
+			}
 		},
 		async start(request: ImageRunRequest): Promise<ImageRun> {
 			const run = await startImageRun(request);
@@ -59,8 +65,9 @@ export const useImageStore = defineStore('images', {
 			return run;
 		},
 		async refreshRunning() {
+			if (this.loading) return;
 			const running = new Set(this.runs.filter(run => run.status === 'running').map(run => run.id));
-			await this.refresh();
+			await this.refresh(true);
 			await Promise.all(
 				this.runs
 					.slice(IMAGE_RUNS_PAGE_SIZE)
@@ -86,11 +93,12 @@ export const useImageStore = defineStore('images', {
 		async remove(id: string) {
 			await deleteImageRun(id);
 			this.runs = this.runs.filter(run => run.id !== id);
-			await this.loadMore().catch(() => {});
+			if (this.hasMore) await this.refresh().catch(() => {});
 		},
 		/** The model for an action that sends `references` pictures: the given one if it can, else an image model, else the user's default or a favourite chat model. */
 		modelFor(action: ImageAction, output: ImageOutput, preferred?: string, references = 0): ImageModel | undefined {
-			const able = this.modelsFor(action, output, references).filter(model => !model.budget_blocked);
+			const budget = useBudgetStore();
+			const able = this.modelsFor(action, output, references).filter(model => !budget.isModelBlocked(model));
 			const defaultKey = useMainStore().preferences?.effective_default_model_key;
 			return (
 				able.find(model => model.id === preferred) ??

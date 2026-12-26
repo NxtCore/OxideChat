@@ -11,7 +11,7 @@ pub mod sources;
 mod upstream;
 
 pub use middleware::{ProviderRoutingMiddleware, image_routing_field};
-pub(crate) use middleware::{narrow, not_allowed_key};
+pub(crate) use middleware::{image_routing_request, narrow, not_allowed_key};
 pub use upstream::sync_one as sync_upstream_providers;
 
 use crate::types::providers::ProviderKind;

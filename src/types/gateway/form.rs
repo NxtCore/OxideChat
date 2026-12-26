@@ -1,6 +1,7 @@
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Multipart, Request, multipart::MultipartRejection};
 use axum::http::{Extensions, HeaderValue, StatusCode, header::CONTENT_TYPE};
+use omniference::types::ImageInput;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -98,6 +99,23 @@ impl GatewayForm {
 			}
 		}
 		fields
+	}
+
+	pub(crate) fn image_inputs(&self) -> (Vec<ImageInput>, Option<ImageInput>) {
+		let mut images = Vec::new();
+		let mut mask = None;
+		for part in &self.parts {
+			let input = || ImageInput {
+				bytes: part.bytes.to_vec(),
+				media_type: part.content_type.as_deref().unwrap_or("image/png").to_owned(),
+			};
+			match part.name.as_str() {
+				"image" | "image[]" => images.push(input()),
+				"mask" => mask = Some(input()),
+				_ => {}
+			}
+		}
+		(images, mask)
 	}
 
 	#[must_use]

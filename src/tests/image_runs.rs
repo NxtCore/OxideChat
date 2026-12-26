@@ -512,10 +512,10 @@ mod tests {
 			assert_eq!(versions.iter().map(|version| version.run.action).collect::<Vec<_>>(), [ImageAction::Generate, ImageAction::Edit, ImageAction::Edit]);
 			assert_eq!(versions.last().and_then(|version| version.result.as_ref()).map(|result| result.id), Some(last));
 
-			let page = ImageRun::list(&pool, &user, &paged(1, 20)).await?;
+			let page = ImageRun::list(&pool, &user, &paged(1, 20), &ImageCursor::default()).await?;
 			assert_eq!(page.items.len(), 1, "versions are not runs of their own in the history");
 			assert_eq!((page.items[0].cost, page.items[0].results[0].version_count), (Some(0.08), 3));
-			assert!(ImageRun::list(&pool, &stranger, &paged(1, 20)).await?.items.is_empty());
+			assert!(ImageRun::list(&pool, &stranger, &paged(1, 20), &ImageCursor::default()).await?.items.is_empty());
 			assert!(matches!(ImageRun::versions(&pool, &stranger, &last).await, Err(ImageRunError::NotFound)));
 			assert!(matches!(ImageRun::delete(&pool, &stranger, &run).await, Err(ImageRunError::NotFound)));
 
@@ -528,40 +528,113 @@ mod tests {
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
+		async fn history_continues_after_a_deleted_cursor_with_matching_timestamps(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			sqlx::query("INSERT INTO image_runs (user_id, action, prompt, output) SELECT $1, 'generate', 'cat', 'image' FROM generate_series(1, 60)")
+				.bind(user).execute(&pool).await?;
+			let all = ImageRun::list(&pool, &user, &paged(1, 60), &ImageCursor::default()).await?;
+			let last = &all.items[39];
+			let cursor = ImageCursor { before: Some(last.created_at), before_id: Some(last.id) };
+			ImageRun::delete(&pool, &user, &all.items[24].id).await?;
+			ImageRun::delete(&pool, &user, &last.id).await?;
+			let next = ImageRun::list(&pool, &user, &paged(1, 20), &cursor).await?;
+			assert!(!next.has_more);
+			assert_eq!(next.items.len(), 20);
+			assert_eq!(next.items[0].id, all.items[40].id);
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn a_chat_keeps_its_picture_after_the_run_is_deleted(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
+			let (run, original) = finished_run(&pool, user, model).await?;
+			let file: Uuid = sqlx::query_scalar("SELECT file_id FROM image_results WHERE id = $1")
+				.bind(original)
+				.fetch_one(&pool)
+				.await?;
+			let chat: Uuid = sqlx::query_scalar("INSERT INTO chats (user_id) VALUES ($1) RETURNING id")
+				.bind(user)
+				.fetch_one(&pool)
+				.await?;
+			sqlx::query("INSERT INTO messages (chat_id, role, content, content_parts) VALUES ($1, 'user', '', $2)")
+				.bind(chat)
+				.bind(json!([{"type":"image","image_id":file}]))
+				.execute(&pool)
+				.await?;
+			ImageRun::delete(&pool, &user, &run).await?;
+			assert!(get_image_for_user(&pool, file, user).await?.is_some());
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn only_manual_versions_count_as_uploads(pool: PgPool) -> TestResult {
+			use crate::types::files::{FileError, IMAGE_UPLOAD_SOURCE};
+			Config::init(&pool).await?;
+			let user = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
+			let (_, original) = finished_run(&pool, user, model).await?;
+			sqlx::query("INSERT INTO files (user_id, kind, mime_type, size_bytes, source, data) SELECT $1, 'image', 'image/png', 1, $2, 'x' FROM generate_series(1,59)")
+				.bind(user)
+				.bind(IMAGE_UPLOAD_SOURCE)
+				.execute(&pool)
+				.await?;
+			ImageRun::save_svg(&pool, &user, &original, SVG).await?;
+			assert!(matches!(
+				ImageRun::save_svg(&pool, &user, &original, SVG).await,
+				Err(ImageRunError::File(FileError::RateLimited))
+			));
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
 		async fn a_change_that_is_being_stored_leaves_no_file_behind_a_deleted_run(pool: PgPool) -> TestResult {
 			let user = create_user(&pool).await?;
 			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
 			let (run, original) = finished_run(&pool, user, model).await?;
-			let change: Uuid = sqlx::query_scalar("INSERT INTO image_runs (user_id, root_id, model_id, action, prompt, output) VALUES ($1, $2, $3, 'change', 'red', 'svg') RETURNING id")
-				.bind(user)
-				.bind(original)
-				.bind(model)
-				.fetch_one(&pool)
-				.await?;
+			let change: Uuid = sqlx::query_scalar(
+				"INSERT INTO image_runs (user_id, root_id, model_id, action, prompt, output) VALUES ($1, $2, $3, 'change', 'red', 'svg') RETURNING id",
+			)
+			.bind(user)
+			.bind(original)
+			.bind(model)
+			.fetch_one(&pool)
+			.await?;
 			let mut storing = pool.begin().await?;
-			sqlx::query("SELECT id FROM image_runs WHERE id = $1 FOR UPDATE").bind(change).execute(&mut *storing).await?;
-			let deleting = tokio::spawn({
-				let pool = pool.clone();
-				async move { ImageRun::delete(&pool, &user, &run).await }
-			});
-			let mut waits = false;
-			for _ in 0..250 {
-				waits = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").fetch_one(&pool).await?;
-				if waits {
-					break;
-				}
-				tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-			}
-			assert!(waits, "deleting waits for the change");
-			let file = store_image_in(&mut storing, b"<svg/>", "image/svg+xml", Some(user), Some(IMAGE_RUN_SOURCE)).await?;
-			sqlx::query("INSERT INTO image_results (run_id, position, file_id, kind, width, height) VALUES ($1, 0, $2, 'svg', 8, 8)")
+			sqlx::query("SELECT id FROM image_runs WHERE id = $1 FOR UPDATE")
 				.bind(change)
-				.bind(file.id)
 				.execute(&mut *storing)
 				.await?;
-			storing.commit().await?;
-			deleting.await??;
-			let left: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM image_runs) + (SELECT COUNT(*) FROM files)").fetch_one(&pool).await?;
+			let deleting = ImageRun::delete(&pool, &user, &run);
+			let finish = async {
+				let mut waits = false;
+				for _ in 0..250 {
+					waits = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')")
+						.fetch_one(&pool)
+						.await?;
+					if waits {
+						break;
+					}
+					tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+				}
+				assert!(waits, "deleting waits for the change");
+				let file = store_image_in(&mut storing, b"<svg/>", "image/svg+xml", Some(user), Some(IMAGE_RUN_SOURCE))
+					.await
+					.map_err(|error| crate::types::files::FileError::Storage(error.to_string()))?;
+				sqlx::query("INSERT INTO image_results (run_id, position, file_id, kind, width, height) VALUES ($1, 0, $2, 'svg', 8, 8)")
+					.bind(change)
+					.bind(file.id)
+					.execute(&mut *storing)
+					.await?;
+				storing.commit().await?;
+				Ok::<(), ImageRunError>(())
+			};
+			let (deleted, finished) = tokio::join!(deleting, finish);
+			deleted?;
+			finished?;
+			let left: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM image_runs) + (SELECT COUNT(*) FROM files)")
+				.fetch_one(&pool)
+				.await?;
 			assert_eq!(left, 0);
 			Ok(())
 		}
@@ -646,6 +719,7 @@ mod tests {
 			let listed: Vec<(&str, bool)> = all.iter().map(|model| (model.model.model_id.as_str(), model.image.writes_code)).collect();
 			assert_eq!(listed, [("studio/chat", true), ("studio/paint", false), ("studio/vector", false)], "chat models write SVGs");
 			assert_eq!(all[0].image.outputs, [ImageOutput::Svg]);
+			assert!(all[1].image.actions.contains(&ImageAction::Change));
 			assert_eq!(all[2].image.usual_costs, BTreeMap::from([(ImageAction::Generate, 0.08)]));
 			assert!(ImageModel::list(&pool, &stranger).await?.is_empty(), "no team, no models");
 			sqlx::query("UPDATE providers SET kind = 'OPENROUTER' WHERE id = $1").bind(provider).execute(&pool).await?;

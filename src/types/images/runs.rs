@@ -1,6 +1,9 @@
 use super::rows::{ImageResultRow, ImageRunRow, SourceResult};
-use super::{ImageAction, ImageOutput, ImageResultResponse, ImageRun, ImageRunError, ImageRunResponse, ImageRunStatus, ImageVersionResponse, StartImageRunRequest, remove_stored_files, sanitize_svg, store_image_in};
-use crate::types::files::{FileError, FileStorage, IMAGE_RUN_SOURCE};
+use super::{
+	ImageAction, ImageContent, ImageCursor, ImageOutput, ImageResultResponse, ImageRun, ImageRunError, ImageRunResponse, ImageRunStatus, ImageVersionResponse, StartImageRunRequest,
+	remove_stored_files, sanitize_svg, store_image_in,
+};
+use crate::types::files::{FileError, FileStorage, IMAGE_UPLOAD_SOURCE};
 use crate::types::{BaseType, Page, PageQuery};
 use sqlx::{PgConnection, PgPool, QueryBuilder};
 use std::collections::HashMap;
@@ -9,7 +12,7 @@ use uuid::Uuid;
 /// Which runs of a user to read.
 enum Runs<'a> {
 	/// The history: runs that made new images, newest first.
-	Page(&'a PageQuery),
+	Page(&'a PageQuery, &'a ImageCursor),
 	One(&'a Uuid),
 	/// Every version of the image that `root` is the first result of, oldest first.
 	Versions(&'a Uuid),
@@ -30,8 +33,8 @@ impl ImageRun {
 	/// # Errors
 	///
 	/// Returns the database error when a query fails.
-	pub async fn list(pool: &PgPool, user_id: &Uuid, query: &PageQuery) -> Result<Page<ImageRunResponse>, sqlx::Error> {
-		let mut items = Self::load(pool, user_id, Runs::Page(query)).await?;
+	pub async fn list(pool: &PgPool, user_id: &Uuid, query: &PageQuery, cursor: &ImageCursor) -> Result<Page<ImageRunResponse>, sqlx::Error> {
+		let mut items = Self::load(pool, user_id, Runs::Page(query, cursor)).await?;
 		let page_size = Self::pagination(query).page_size;
 		let has_more = items.len() > page_size;
 		items.truncate(page_size);
@@ -66,10 +69,10 @@ impl ImageRun {
 	}
 
 	async fn load(pool: &PgPool, user_id: &Uuid, runs: Runs<'_>) -> Result<Vec<ImageRunResponse>, sqlx::Error> {
-		let (id, root_id, page) = match runs {
-			Runs::Page(query) => (None, None, Some(Self::pagination(query))),
-			Runs::One(id) => (Some(id), None, None),
-			Runs::Versions(root_id) => (None, Some(root_id), None),
+		let (id, root_id, page, cursor) = match runs {
+			Runs::Page(query, cursor) => (None, None, Some(Self::pagination(query)), cursor.before.zip(cursor.before_id)),
+			Runs::One(id) => (Some(id), None, None, None),
+			Runs::Versions(root_id) => (None, Some(root_id), None, None),
 		};
 		let rows = sqlx::query_as!(
 			ImageRunRow,
@@ -85,16 +88,18 @@ impl ImageRun {
 			  AND CASE
 			      WHEN $2::uuid IS NOT NULL THEN r.id = $2
 			      WHEN $3::uuid IS NOT NULL THEN r.root_id = $3 OR r.id = (SELECT i.run_id FROM image_results i WHERE i.id = $3)
-			      ELSE r.root_id IS NULL
+			      ELSE r.root_id IS NULL AND ($6::timestamptz IS NULL OR (r.created_at, r.id) < ($6, $7::uuid))
 			  END
-			ORDER BY CASE WHEN $3::uuid IS NULL THEN r.created_at END DESC, r.created_at, r.id
+			ORDER BY CASE WHEN $3::uuid IS NULL THEN r.created_at END DESC, r.created_at, r.id DESC
 			LIMIT $4 OFFSET $5
 			"#,
 			user_id,
 			id,
 			root_id,
 			page.as_ref().map(|page| page.limit),
-			page.as_ref().map_or(0, |page| page.offset)
+			page.as_ref().map_or(0, |page| page.offset),
+			cursor.map(|(created_at, _)| created_at),
+			cursor.map(|(_, id)| id)
 		)
 		.fetch_all(pool)
 		.await?;
@@ -248,7 +253,7 @@ impl ImageRun {
 		)
 		.fetch_one(&mut *tx)
 		.await?;
-		let stored = store_image_in(&mut tx, svg.markup.as_bytes(), "image/svg+xml", Some(*user_id), Some(IMAGE_RUN_SOURCE))
+		let stored = store_image_in(&mut tx, svg.markup.as_bytes(), "image/svg+xml", Some(*user_id), Some(IMAGE_UPLOAD_SOURCE))
 			.await
 			.map_err(|error| FileError::Storage(error.to_string()))?;
 		let result = NewResult {
@@ -298,19 +303,9 @@ impl ImageRun {
 		.fetch_all(&mut *tx)
 		.await?;
 		sqlx::query!("DELETE FROM image_runs WHERE id = $1", id).execute(&mut *tx).await?;
-		let paths = sqlx::query_scalar!(
-			r#"
-			DELETE FROM files f
-			WHERE f.id = ANY($1) AND f.user_id = $2 AND NOT EXISTS (SELECT 1 FROM image_results i WHERE i.file_id = f.id)
-			RETURNING f.file_path
-			"#,
-			&files,
-			user_id
-		)
-		.fetch_all(&mut *tx)
-		.await?;
+		let paths = ImageContent::delete_unused(&mut tx, Some(user_id), &files).await?;
 		tx.commit().await?;
-		remove_stored_files(paths.into_iter().flatten()).await;
+		remove_stored_files(paths).await;
 		Ok(())
 	}
 }

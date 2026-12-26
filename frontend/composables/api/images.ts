@@ -1,3 +1,4 @@
+import {fileErrorReason} from './files';
 import type {PaginatedResponse} from '~/types/chat';
 import type {ImageModel, ImageRun, ImageRunRequest, ImageVersion} from '~/types/images';
 
@@ -9,8 +10,15 @@ export const imageModels = () => useNuxtApp().$customFetch<ImageModel[]>('/api/v
 
 export const IMAGE_RUNS_PAGE_SIZE = 20;
 
-export const imageRuns = (page: number) =>
-	useNuxtApp().$customFetch<PaginatedResponse<ImageRun>>(runsPath, {params: {page: String(page), size: String(IMAGE_RUNS_PAGE_SIZE)}});
+export const imageRuns = (before?: ImageRun, size = IMAGE_RUNS_PAGE_SIZE) =>
+	useNuxtApp().$customFetch<PaginatedResponse<ImageRun>>(runsPath, {params: {size: String(size), before: before?.created_at, before_id: before?.id}});
+
+export function imageErrorMessage(error: unknown, fallback: string) {
+	const reason = fileErrorReason(error);
+	if (!reason) return errorMessage(error, useMainStore().getTranslation(fallback));
+	const scope = ['invalid', 'invalid_svg', 'model_unavailable'].includes(reason) ? 'images' : 'files';
+	return useMainStore().getTranslation(`${scope}.error.${reason}`);
+}
 
 export const imageRun = (id: string) => useNuxtApp().$customFetch<ImageRun>(`${runsPath}/${id}`);
 

@@ -21,29 +21,36 @@ export function useImageVersions(imageId: Ref<string>, allowed: boolean, stay: (
 
 	async function load() {
 		if (!allowed) return;
+		const id = imageId.value;
 		failed.value = false;
 		try {
-			[versions.value] = await Promise.all([imageVersions(imageId.value), images.ensureModels()]);
+			const [loaded] = await Promise.all([imageVersions(id), images.ensureModels()]);
+			if (imageId.value !== id) return;
+			versions.value = loaded;
 			failed.value = !current.value;
 		} catch {
-			failed.value = true;
+			if (imageId.value === id) failed.value = true;
 		}
 	}
 
 	/** Adds a change that was just started; its result opens by itself while the user stays here and edits nothing. */
 	function follow(run: ImageRun) {
-		versions.value.push({run, result: null});
+		versions.value = [...versions.value.filter(version => version.run.id !== run.id), {run, result: null}];
 		followed.value = run.id;
 	}
 
 	function open(version: ImageVersion) {
-		if (!versions.value.includes(version)) versions.value.push(version);
+		if (!versions.value.some(known => known.run.id === version.run.id)) versions.value = [...versions.value, version];
 		router.replace(`/images/${version.result!.id}`);
 	}
 
 	async function refresh() {
-		const pending = versions.value.filter(version => version.run.status === 'running').map(version => version.run.id);
-		versions.value = await imageVersions(imageId.value);
+		const previous = versions.value;
+		const id = imageId.value;
+		const latest = await imageVersions(id);
+		if (previous !== versions.value || id !== imageId.value) return;
+		const pending = previous.filter(version => version.run.status === 'running').map(version => version.run.id);
+		versions.value = latest;
 		const ended = versions.value.filter(version => pending.includes(version.run.id) && version.run.status !== 'running');
 		if (ended.length) images.spent();
 		const finished = ended.find(version => version.result && version.run.id === followed.value);

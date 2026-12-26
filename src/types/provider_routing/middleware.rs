@@ -125,6 +125,11 @@ async fn policy_for(pool: &PgPool, metadata: &BTreeMap<String, String>) -> Resul
 	}
 }
 
+pub(crate) async fn image_routing_request(pool: &PgPool, kind: &ProviderKind, metadata: &BTreeMap<String, String>) -> Result<Option<Map<String, Value>>, AdapterError> {
+	let field = image_routing_field(pool, kind, metadata, &Map::new()).await?;
+	Ok(field.map(|(name, value)| Map::from_iter([(name.to_owned(), value)])))
+}
+
 /// The field an image request to a provider of `kind` must carry so it only reaches the upstream providers its subject
 /// may use, by name; `None` when no allowlist applies. Image requests do not pass the middleware. `fields` are the
 /// client's own, whose choice is kept as far as it is allowed: `OpenRouter`'s `provider` object (its JSON text in a

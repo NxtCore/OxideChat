@@ -9,14 +9,13 @@ use super::{
 use crate::i18n::{I18n, Language};
 use crate::types::files::{FileError, FileStorage, IMAGE_RUN_SOURCE};
 use crate::types::models::ModelListPublic;
-use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate, image_estimate, image_routing_field};
+use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate, image_estimate, image_routing_request};
 use crate::utils::images::{detected_image_mime, safe_image_mime};
 use futures_util::StreamExt;
 use futures_util::future::join_all;
 use omniference::adapters::{AdapterError, InferenceError};
 use omniference::stream::StreamEvent;
 use omniference::types::{ChatRequestIR, ImageInput, ImageOutput as ProviderImage, ImageRequestIR, Modality, ModelRef};
-use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -117,8 +116,9 @@ impl ImageRun {
 			inputs,
 			source,
 		};
+		let run = Self::find(pool, user_id, &run_id).await?;
 		tokio::spawn(Language::current().scope(runner.run()));
-		Self::find(pool, user_id, &run_id).await
+		Ok(run)
 	}
 }
 
@@ -126,13 +126,16 @@ impl ImageRun {
 async fn load_inputs(pool: &PgPool, user_id: &Uuid, source: Option<&SourceResult>, reference_ids: &[Uuid]) -> Result<Vec<ImageInput>, ImageRunError> {
 	let mut ids: Vec<Uuid> = source.filter(|source| source.kind == ImageOutput::Image).map(|source| source.file_id).into_iter().collect();
 	ids.extend(ImageRun::reference_files(pool, user_id, reference_ids).await?);
-	let files = get_images_for_user(pool, &ids, *user_id).await.map_err(|error| FileError::Storage(error.to_string()))?;
+	let mut files = get_images_for_user(pool, &ids, *user_id)
+		.await
+		.map_err(|error| FileError::Storage(error.to_string()))?;
 	ids.iter()
-		.map(|id| {
-			let (bytes, mime) = files.get(id).ok_or(ImageRunError::NotFound)?;
-			let media_type = safe_image_mime(bytes, mime).ok_or(ImageRunError::Invalid)?;
+		.enumerate()
+		.map(|(index, id)| {
+			let (bytes, mime) = if ids[index + 1..].contains(id) { files.get(id).cloned() } else { files.remove(id) }.ok_or(ImageRunError::NotFound)?;
+			let media_type = safe_image_mime(&bytes, &mime).ok_or(ImageRunError::Invalid)?;
 			Ok(ImageInput {
-				bytes: bytes.clone(),
+				bytes,
 				media_type: media_type.to_owned(),
 			})
 		})
@@ -144,17 +147,17 @@ fn message(key: &str) -> String {
 }
 
 impl Runner {
-	async fn run(self) {
-		let (state, run_id) = (Arc::clone(&self.state), self.run_id);
+	async fn run(mut self) {
+		let run_id = self.run_id;
 		if let Err(failure) = self.execute().await
-			&& let Err(error) = ImageRun::fail(&state.db, &run_id, failure.reason()).await
+			&& let Err(error) = ImageRun::fail(&self.state.db, &run_id, failure.reason()).await
 		{
 			tracing::error!(%error, %run_id, "failed to close an image run");
 		}
 	}
 
 	/// Sends the run's requests and stores what they return.
-	async fn execute(mut self) -> Result<(), RunFailure> {
+	async fn execute(&mut self) -> Result<(), RunFailure> {
 		let mut metadata = image_usage_metadata(&self.user_id, &self.model.id);
 		metadata.insert(IMAGE_RUN_METADATA_KEY.to_string(), self.run_id.to_string());
 		let answers = if self.writes_code { self.write(&metadata).await? } else { self.draw(&metadata).await? };
@@ -176,7 +179,6 @@ impl Runner {
 			(pictures, shape_differs) = tokio::task::spawn_blocking(move || pasted(area, &original, pictures)).await.ok().flatten().ok_or(RunFailure::Logged)?;
 			note = note.or(shape_differs.then_some("area_shape"));
 		}
-		self.inputs = Vec::new();
 		self.store(pictures, note).await.map_err(|error| {
 			tracing::error!(%error, run_id = %self.run_id, "failed to store the results of an image run");
 			RunFailure::Logged
@@ -185,16 +187,35 @@ impl Runner {
 
 	/// The answers of an image model, one per request. Image requests skip the engine's middlewares, so the guard and the
 	/// provider allowlist are asked here.
-	async fn draw(&self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, RunFailure> {
+	async fn draw(&mut self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, RunFailure> {
 		if let Some(guard) = crate::ai::guard() {
 			guard.check_image_prompt(&self.prompt, metadata).await.map_err(|error| described(&error.into()))?;
 		}
-		let field = image_routing_field(&self.state.db, &self.model.provider.kind, metadata, &Map::new())
+		let raw_request = image_routing_request(&self.state.db, &self.model.provider.kind, metadata)
 			.await
 			.map_err(|error: AdapterError| described(&error.into()))?;
-		let raw_request = field.map(|(name, value)| Map::from_iter([(name.to_owned(), value)]));
 		let mask = self.mask().await?;
-		Ok(join_all(self.plan.requests.iter().map(|count| self.send(*count, metadata, raw_request.clone(), mask.clone()))).await)
+		let mut model = self.target.clone();
+		model.provider.endpoint.timeout = u64::try_from(REQUEST_DEADLINE.as_millis()).ok();
+		let request = ImageRequestIR {
+			model,
+			operation: self.plan.operation,
+			prompt: self.plan.prompt.clone(),
+			request_id: None,
+			input_images: std::mem::take(&mut self.inputs),
+			options: self.plan.options.clone(),
+			mask,
+			raw_request,
+			metadata: metadata.clone(),
+		};
+		if self.plan.area.is_some() {
+			self.inputs.extend(request.input_images.first().cloned());
+		}
+		let (last, rest) = self.plan.requests.split_last().ok_or(RunFailure::Logged)?;
+		let mut requests = Vec::with_capacity(self.plan.requests.len());
+		requests.extend(rest.iter().map(|count| self.send(*count, request.clone())));
+		requests.push(self.send(*last, request));
+		Ok(join_all(requests).await)
 	}
 
 	/// The SVGs a chat model writes, one per request. Its requests pass the engine's middlewares like any chat and name
@@ -284,25 +305,12 @@ impl Runner {
 
 	/// One upstream request for `count` images, with a budget reservation of its own. It runs in a task that keeps the
 	/// reservation, so a request the run no longer waits for is still charged when its answer arrives.
-	async fn send(&self, count: u32, metadata: &BTreeMap<String, String>, raw_request: Option<Map<String, Value>>, mask: Option<ImageInput>) -> Answer {
-		let admission = self.reserve(image_estimate(self.plan.prompt.len() as u64, self.inputs.len() as u64, count)).await?;
-		let mut metadata = metadata.clone();
-		metadata.extend(admission.metadata());
-		let mut options = self.plan.options.clone();
-		options.n = (count > 1).then_some(count);
-		let mut model = self.target.clone();
-		model.provider.endpoint.timeout = u64::try_from(REQUEST_DEADLINE.as_millis()).ok();
-		let request = ImageRequestIR {
-			model,
-			operation: self.plan.operation,
-			prompt: self.plan.prompt.clone(),
-			request_id: None,
-			input_images: self.inputs.clone(),
-			options,
-			mask,
-			raw_request,
-			metadata,
-		};
+	async fn send(&self, count: u32, mut request: ImageRequestIR) -> Answer {
+		let admission = self
+			.reserve(image_estimate(request.prompt.len() as u64, request.input_images.len() as u64, count))
+			.await?;
+		request.metadata.extend(admission.metadata());
+		request.options.n = (count > 1).then_some(count);
 		let answer = tokio::spawn(async move {
 			let _held = admission;
 			crate::ai::get().image(request).await

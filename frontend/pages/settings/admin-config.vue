@@ -483,7 +483,7 @@ const settingsForm = useSettingsForm({
 		form.default_starters = padStarters(starters);
 		form.default_starters_mode = initialStartersMode(starters);
 		emptyStartersMode = 'disabled';
-		if (accessChanged && !imageAssignments.isDirty.value) store.refreshUserAccess();
+		if (accessChanged && !imageAssignments.isDirty.value) await store.refreshUserAccess();
 		if (store.base) {
 			const {language, interactive_ui, default_starters_mode: _m, default_starters: _s, images: _i, ...rest} = form;
 			Object.assign(store.base, JSON.parse(JSON.stringify(rest)), {
@@ -514,7 +514,12 @@ const interactiveAssignments = useAssignments({
 settingsForm.register(interactiveAssignments.part);
 
 const IMAGE_ASSIGNMENTS_PATH = '/api/v1/admin/config/images/assignments';
-const imageAssignments = useAssignments({path: IMAGE_ASSIGNMENTS_PATH, standalone: true, saved: () => store.refreshUserAccess()});
+const imageAssignments = useAssignments({
+	path: IMAGE_ASSIGNMENTS_PATH,
+	standalone: true,
+	first: () => form.images.enabled && !store.base?.images.enabled,
+	saved: () => store.refreshUserAccess(),
+});
 settingsForm.register(imageAssignments.part);
 
 function describeInteractiveTarget(target: AssignmentTarget): string {

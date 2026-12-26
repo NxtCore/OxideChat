@@ -7,7 +7,6 @@ use sqlx::types::Json;
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
-const EDITING_CAPABILITY: &str = "IMAGE_EDITING";
 /// The size the "Enlarge" action asks for.
 pub(super) const UPSCALE_RESOLUTION: &str = "4K";
 
@@ -36,7 +35,7 @@ impl ImageModel {
 			}
 		} else {
 			support.unwrap_or_else(|| ImageSupport {
-				max_input_images: has(&model.capabilities, EDITING_CAPABILITY).then_some(1),
+				max_input_images: Some(1),
 				..ImageSupport::default()
 			})
 		};

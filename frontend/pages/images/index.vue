@@ -19,7 +19,7 @@
 				<p class="mt-1 max-w-[65ch] text-sm text-muted-foreground">{{ store.getTranslation('images.empty_text') }}</p>
 			</div>
 			<div v-else class="mt-10 space-y-10">
-				<ImageRunRow v-for="run in images.runs" :key="run.id" :run="run" @reuse="reuse(run)" @remove="removing = run" />
+				<ImageRunRow v-for="run in images.runs" :key="run.id" :run="run" @reuse="composer?.reuse(run)" @remove="removing = run" />
 				<div v-if="images.hasMore" class="flex justify-center">
 					<ShadButton variant="outline" :disabled="images.loading" @click="load(images.loadMore)"
 						><Loader2 v-if="images.loading" class="animate-spin" />{{ store.getTranslation('images.load_more') }}</ShadButton
@@ -74,10 +74,6 @@ async function load(loadRuns: () => Promise<void>) {
 		failed.value = !images.loaded;
 		if (images.loaded) toast.error(store.getTranslation('images.load_failed'));
 	}
-}
-
-function reuse(run: ImageRun) {
-	composer.value?.reuse(run);
 }
 
 async function remove() {

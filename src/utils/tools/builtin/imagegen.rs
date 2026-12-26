@@ -12,7 +12,7 @@ use super::super::executor::{ToolContext, ToolError, ToolExecutor};
 use crate::ai::provider_to_config;
 use crate::types::models::Model;
 use crate::types::providers::{Provider, ProviderKind};
-use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_estimate, image_routing_field, image_usage_metadata};
+use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_estimate, image_routing_request, image_usage_metadata};
 use crate::types::{get_image_for_user, set_image_caption, store_image};
 use crate::utils::images::{detected_image_mime, safe_image_mime};
 use crate::utils::outbound::{is_allowed_ip, read_limited};
@@ -165,8 +165,8 @@ impl ToolExecutor for ImageGenExecutor {
 		let admission = reserve_budget(ctx, &model.id, image_estimate(prompt.len() as u64, input_images.len() as u64, 1)).await?;
 		let metadata = usage_metadata(ctx, &model, &admission);
 		let db = ctx.db.as_ref().ok_or_else(|| ToolError::Internal("Database not available".to_string()))?;
-		let raw_request = match image_routing_field(db, &provider.kind, &metadata, &serde_json::Map::new()).await {
-			Ok(field) => field.map(|(name, value)| serde_json::Map::from_iter([(name.to_string(), value)])),
+		let raw_request = match image_routing_request(db, &provider.kind, &metadata).await {
+			Ok(request) => request,
 			Err(AdapterError::Forbidden { message, .. }) => return Err(ToolError::ExecutionFailed(message)),
 			Err(error) => return Err(ToolError::Internal(error.to_string())),
 		};

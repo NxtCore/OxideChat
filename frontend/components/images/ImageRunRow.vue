@@ -5,7 +5,7 @@
 				<h2 :id="`run-${run.id}`" class="line-clamp-2 max-w-[75ch] text-sm text-foreground">{{ run.prompt }}</h2>
 				<p class="mt-1 flex flex-wrap gap-x-3 text-xs tabular-nums text-muted-foreground">
 					<span v-if="run.model">{{ run.model.display_name }}</span>
-					<span v-if="run.resolution">{{ run.resolution }}</span>
+					<span v-if="run.format.resolution">{{ run.format.resolution }}</span>
 					<span v-if="run.cost !== null">{{ formatMoney(run.cost) }}</span>
 					<time :datetime="run.created_at">{{ formatDateTime(run.created_at) }}</time>
 				</p>

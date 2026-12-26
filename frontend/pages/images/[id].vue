@@ -277,7 +277,7 @@ async function attempt(request: () => Promise<void>, failure: string) {
 	try {
 		await request();
 	} catch (error) {
-		toast.error(errorMessage(error, store.getTranslation(failure)));
+		toast.error(imageErrorMessage(error, failure));
 	} finally {
 		starting.value = false;
 	}
@@ -291,15 +291,13 @@ const start = (request: Omit<ImageRunRequest, 'source_id'>) =>
 		area.value = null;
 	}, 'images.start_failed');
 
-const run = (action: ImageAction, model: ImageModel, output: ImageOutput) => start({action, model_id: model.id, prompt: '', output});
+const run = (action: ImageAction, model: ImageModel, output: ImageOutput) => start({format: {}, action, model_id: model.id, prompt: '', output});
 
 function change() {
 	const model = selecting.value ? areaModel.value : changeModel.value;
 	if (!prompt.value.trim() || !model || !current.value) return;
-	start({action: selecting.value ? 'area' : 'change', model_id: model.id, prompt: prompt.value.trim(), output: current.value.kind, area: area.value ?? undefined});
+	start({format: {}, action: selecting.value ? 'area' : 'change', model_id: model.id, prompt: prompt.value.trim(), output: current.value.kind, area: area.value ?? undefined});
 }
-
-const offered = (options: string[], value?: string) => options.find(option => option === value);
 
 const more = () =>
 	attempt(async () => {
@@ -310,9 +308,7 @@ const more = () =>
 			model_id: id,
 			prompt: run.prompt || versions.value[0]!.run.prompt,
 			output: current.value!.kind,
-			aspect_ratio: offered(image.aspect_ratios, run.aspect_ratio),
-			resolution: offered(image.resolutions, run.resolution),
-			quality: offered(image.qualities, run.quality),
+			format: imageFormat(image, run.format),
 			count: 4,
 			reference_ids: current.value!.kind === 'svg' ? await svgReferences(id, 'generate') : [imageId.value],
 		});
