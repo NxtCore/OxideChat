@@ -195,6 +195,7 @@ test.describe('Images page', () => {
 		const rows = page.getByTestId('picker-model');
 		const vector = rows.filter({hasText: 'Studio Vector'});
 		await expect(vector).toHaveCount(1);
+		await expect(rows.first(), 'models made for SVGs come before chat models').toContainText('Studio Vector');
 		const provider = (await api.get(`/api/v1/admin/providers/${providerId}`)).name;
 		await page.getByRole('button', {name: provider, exact: true}).click();
 		await expect(rows).toHaveCount(1);

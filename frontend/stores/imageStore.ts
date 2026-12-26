@@ -15,12 +15,15 @@ export const useImageStore = defineStore('images', {
 		running: state => state.runs.some(run => run.status === 'running'),
 		/** The models that can do `action` with `references` pictures. A chat model needs none to change an SVG or draw it again: it has the code or the prompt. */
 		modelsFor: state => (action: ImageAction, output: ImageOutput, references = 0): ImageModel[] =>
-			state.models.filter(
-				({image}) =>
-					image.actions.includes(action) &&
-					image.outputs.includes(output) &&
-					(image.max_references >= references || (image.writes_code && action !== 'vectorize'))
-			),
+			state.models
+				.filter(
+					({image}) =>
+						image.actions.includes(action) &&
+						image.outputs.includes(output) &&
+						(image.max_references >= references || (image.writes_code && action !== 'vectorize'))
+				)
+				// The few models made for SVGs would drown among the chat models.
+				.sort((a, b) => Number(a.image.writes_code) - Number(b.image.writes_code)),
 	},
 	actions: {
 		ensureModels(): Promise<void> {
