@@ -49,14 +49,23 @@ test.describe('Images page', () => {
 
 	test.afterEach(async ({api}) => {
 		await api.put('/api/v1/admin/config/images/assignments', EVERYONE);
-		await api.patch('/api/v1/admin/config', {images: {enabled: false}});
+		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
 		await api.delete(`/api/v1/admin/providers/${providerId}`);
 	});
 
-	test('an SVG is made, edited by hand, changed by a model and deleted', async ({page, t}) => {
+	test('the page is on until an admin turns it off', async ({page}) => {
+		await page.goto('/');
+		await expect(page.getByTestId('sidebar-images')).toBeVisible();
+
 		await page.goto('/settings/admin-config?tab=images');
 		await page.getByTestId('config-images').click();
 		await saveSettings(page);
+		await page.goto('/');
+		await expect(page.getByTestId('app-name')).toBeVisible();
+		await expect(page.getByTestId('sidebar-images')).toHaveCount(0);
+	});
+
+	test('an SVG is made, edited by hand, changed by a model and deleted', async ({page, t}) => {
 		await page.goto('/');
 		await page.getByTestId('sidebar-images').click();
 		await expect(page).toHaveURL(/\/images$/);
@@ -68,7 +77,7 @@ test.describe('Images page', () => {
 		await expect(page).toHaveURL(/\/images\/[0-9a-f-]{36}$/);
 
 		await page.getByTestId('svg-tab-code').click();
-		const code = page.locator('pre code');
+		const code = page.getByTestId('svg-code');
 		await expect(code).toContainText('id="sun"');
 		await expect(code).not.toContainText('script');
 		await page.getByRole('tab', {name: t('images.svg.edit')}).click();
@@ -91,9 +100,11 @@ test.describe('Images page', () => {
 	});
 
 	test('a picture becomes an SVG, and a refused prompt says why', async ({page, t, api}) => {
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
 		await page.goto('/images');
+		const budget = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/budget');
 		const run = await generate(page, t, `A red barn ${Date.now()}`);
+		await expect(run.getByTestId('image-result')).toBeVisible();
+		await budget;
 		await run.getByTestId('image-result').click();
 		await page.getByTestId('image-action-vectorize').click();
 		await expect(page.getByTestId('image-canvas').getByTestId('image-creating')).toBeVisible();
@@ -108,7 +119,6 @@ test.describe('Images page', () => {
 	});
 
 	test('models of every provider are offered with what their APIs take', async ({page, t, api}) => {
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
 		const painters = [
 			{vendor: 'openai', kind: 'OPENAI', model: 'gpt-image-2.6-flare', ratio: true, quality: true, reported_cost: undefined},
 			{vendor: 'cortecs', kind: 'CORTECS', model: 'gemini-3.1-flash-image', ratio: true, quality: false, reported_cost: {unit: 'credits', usd_per_credit: '0.000001', source: 'usage.cost'}},
@@ -154,8 +164,7 @@ test.describe('Images page', () => {
 		}
 	});
 
-	test('a chat model writes an SVG and changes its code, and appears for SVGs only', async ({page, t, api, seed}) => {
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+	test('a chat model writes an SVG and changes its code, and appears for SVGs only', async ({page, t, seed}) => {
 		await page.goto('/images');
 		await page.getByTestId('image-model').click();
 		await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.publicId);
@@ -173,11 +182,10 @@ test.describe('Images page', () => {
 		await page.getByTestId('image-change-submit').click();
 		await expect(page.getByTestId('image-version')).toHaveCount(2, {timeout: 30_000});
 		await page.getByTestId('svg-tab-code').click();
-		await expect(page.locator('pre code')).not.toContainText('script');
+		await expect(page.getByTestId('svg-code')).not.toContainText('script');
 	});
 
-	test('a model that only removes backgrounds is offered for that alone', async ({page, t, api}) => {
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+	test('a model that only removes backgrounds is offered for that alone', async ({page, t}) => {
 		await page.goto('/images');
 		const run = await generate(page, t, `A cat ${Date.now()}`);
 		await run.getByTestId('image-result').click();
@@ -191,7 +199,6 @@ test.describe('Images page', () => {
 	});
 
 	test('the model picker filters by provider and favourites', async ({page, api}) => {
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
 		await page.goto('/images');
 		await page.getByTestId('image-output-svg').click();
 		await page.getByTestId('image-model').click();
@@ -212,9 +219,51 @@ test.describe('Images page', () => {
 		await expect(vector).toHaveCount(1);
 	});
 
+	test('a favourite chosen in the composer is one on the page too, without a reload', async ({page, t, api, seed}) => {
+		await api.post(`/api/v1/models/${seed.model.id}/favorite`, {is_favorite: false});
+		const search = page.getByPlaceholder(t('chat.model_selector.search_models'));
+		const star = page.getByTestId('picker-model').filter({hasText: seed.model.displayName}).first().getByRole('button', {name: t('chat.model_selector.toggle_favorite')});
+		const openPicker = async () => {
+			await page.getByTestId('image-output-svg').click();
+			await page.getByTestId('image-model').click();
+			await search.fill(seed.model.publicId);
+		};
+		try {
+			await page.goto('/images');
+			await openPicker();
+			await expect(star).toHaveAttribute('aria-pressed', 'false');
+			await page.keyboard.press('Escape');
+			await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+			await page.getByTestId('model-selector').click();
+			await search.fill(seed.model.publicId);
+			await star.click();
+			await page.keyboard.press('Escape');
+			await page.getByTestId('sidebar-images').click();
+			await openPicker();
+			await expect(star).toHaveAttribute('aria-pressed', 'true');
+		} finally {
+			await api.post(`/api/v1/models/${seed.model.id}/favorite`, {is_favorite: false});
+		}
+	});
+
+	test('deleting a run hides none of the older ones', async ({page, t, api}) => {
+		const models: {id: string; model_id: string}[] = await api.get('/api/v1/image-models');
+		const paint = models.find(model => model.model_id.endsWith('studio/paint'))!;
+		const mark = `Row ${Date.now()}`;
+		for (let index = 1; index <= 22; index++) await api.post('/api/v1/image-runs', {action: 'generate', model_id: paint.id, prompt: `${mark} no. ${index}.`, output: 'image'});
+		await page.goto('/images');
+		const rows = page.getByTestId('image-run').filter({hasText: mark});
+		await expect(rows).toHaveCount(20);
+		await rows.first().getByRole('button', {name: t('images.delete')}).click();
+		await page.getByRole('dialog').getByRole('button', {name: t('images.delete')}).click();
+		await expect(rows.filter({hasText: 'no. 22.'})).toHaveCount(0);
+		await page.getByRole('button', {name: t('images.load_more')}).click();
+		await expect(rows.filter({hasText: 'no. 1.'})).toHaveCount(1);
+		await expect(rows).toHaveCount(21);
+	});
+
 	test('only the chosen users get the page', async ({page, api, browser, baseURL, seed, allowErrors}) => {
 		allowErrors(/403/);
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
 		await api.put('/api/v1/admin/config/images/assignments', {targets: [{kind: 'user', id: seed.memberId}]});
 		await page.goto('/');
 		await expect(page.locator('textarea').first()).toBeVisible();
@@ -233,7 +282,6 @@ test.describe('Images page', () => {
 
 	test('guard rules and the provider allowlist cover the page and the gateway image routes', async ({page, t, api, request, seed, allowErrors}) => {
 		allowErrors(/403|404/);
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
 		const routing = (await api.get('/api/v1/config')).provider_routing;
 		const models: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${providerId}/models`);
 		const paint = models.find(model => model.model_id.endsWith('studio/paint'))!;
@@ -272,6 +320,31 @@ test.describe('Images page', () => {
 				expect(blocked.headers()['x-oxide-guard']).toBe('blocked');
 				expect((await blocked.json()).error).toMatchObject({code: 'guard_blocked', message: 'Not in pictures'});
 			}
+			const second = models.find(model => model.model_id.endsWith('studio/vector'))!;
+			const name = uniqueName('e2e-images');
+			const gateway = await api.post('/api/v1/admin/gateway-models', {
+				name,
+				enabled: true,
+				retries: 0,
+				first_chunk_timeout_ms: null,
+				aliases: [],
+				targets: [
+					{model_id: paint.id, priority: 0, weight: 1},
+					{model_id: second.id, priority: 1, weight: 1},
+				],
+			});
+			try {
+				const ask = (prompt: string) => request.post('/openai/v1/images/generations', {headers, data: {model: name, prompt}});
+				const blocked = await ask('BLOCKME');
+				expect(blocked.status(), 'a block is final, whatever the other target allows').toBe(403);
+				expect(blocked.headers()['x-oxide-guard']).toBe('blocked');
+				const answered = await ask('a barn');
+				expect(answered.status()).toBe(200);
+				expect(answered.headers()['x-oxide-model'], 'a blocked prompt cools no target down').toBe(paint.model_id);
+			} finally {
+				await api.delete(`/api/v1/admin/gateway-models/${gateway.id}`);
+			}
+
 			await page.goto('/images');
 			const run = await generate(page, t, `BLOCKME ${Date.now()}`);
 			await expect(run.getByRole('alert')).toContainText('Not in pictures');
@@ -286,8 +359,7 @@ test.describe('Images page', () => {
 		}
 	});
 
-	test('the link is there right after signing in, without a reload', async ({page, context, api, t}) => {
-		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+	test('the link is there right after signing in, without a reload', async ({page, context, t}) => {
 		await context.clearCookies();
 		await page.goto('/auth/login');
 		await page.getByLabel(t('auth.login.email')).fill(ADMIN.email);

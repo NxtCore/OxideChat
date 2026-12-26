@@ -7,7 +7,7 @@
 				<img
 					:src="layer.url"
 					alt=""
-					class="h-10 w-14 shrink-0 rounded border border-border bg-white object-contain"
+					class="h-10 w-14 shrink-0 rounded border border-border bg-artwork object-contain"
 					:class="{'opacity-30': hidden.includes(layer.id)}"
 				/>
 				<span class="min-w-0 flex-1 truncate" :class="{'text-muted-foreground line-through': hidden.includes(layer.id)}">{{ name }}</span>
@@ -44,7 +44,7 @@ const store = useMainStore();
 
 const frontFirst = computed(() =>
 	props.layers
-		.map((layer, index) => ({layer, name: layer.name ?? store.getTranslation(index === 0 ? 'images.layers.background' : 'images.layers.layer', {number: index})}))
+		.map((layer, index) => ({layer, name: store.getTranslation(index === 0 ? 'images.layers.background' : 'images.layers.layer', {number: index})}))
 		.reverse()
 );
 

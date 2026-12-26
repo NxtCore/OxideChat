@@ -7,10 +7,10 @@ const versionsPath = (imageId: string) => `/api/v1/image-versions/${encodeURICom
 /** Every model the user may make images with; the list has no pages. */
 export const imageModels = () => useNuxtApp().$customFetch<ImageModel[]>('/api/v1/image-models');
 
-export const setModelFavorite = (id: string, isFavorite: boolean) =>
-	useNuxtApp().$customFetch(`/api/v1/models/${id}/favorite`, {method: 'POST', body: {is_favorite: isFavorite}});
+export const IMAGE_RUNS_PAGE_SIZE = 20;
 
-export const imageRuns = (page: number) => useNuxtApp().$customFetch<PaginatedResponse<ImageRun>>(runsPath, {params: {page: String(page), size: '20'}});
+export const imageRuns = (page: number) =>
+	useNuxtApp().$customFetch<PaginatedResponse<ImageRun>>(runsPath, {params: {page: String(page), size: String(IMAGE_RUNS_PAGE_SIZE)}});
 
 export const imageRun = (id: string) => useNuxtApp().$customFetch<ImageRun>(`${runsPath}/${id}`);
 

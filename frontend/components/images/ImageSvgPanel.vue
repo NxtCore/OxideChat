@@ -75,7 +75,7 @@
 			<ShadButton variant="outline" size="sm" class="self-start" data-testid="svg-copy" @click="copy(code)"
 				><Check v-if="copied" /><Copy v-else />{{ store.getTranslation(copied ? 'images.svg.copied' : 'images.svg.copy') }}</ShadButton
 			>
-			<pre class="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-background p-3 text-xs leading-relaxed" tabindex="0"><code>{{ code }}</code></pre>
+			<pre class="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-background p-3 text-xs leading-relaxed" tabindex="0" data-testid="svg-code"><code>{{ code }}</code></pre>
 		</ShadTabsContent>
 
 		<div v-if="hasSvgEdits(edits)" class="flex shrink-0 gap-2 border-t border-border p-4" data-testid="svg-save-bar">

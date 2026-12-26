@@ -23,7 +23,8 @@ pub struct ImagePlan {
 	pub requests: Vec<u32>,
 	/// The selected area: only this part of the answer is kept.
 	pub area: Option<ImageArea>,
-	/// Whether the model gets a mask of the area; the prompt names the area otherwise.
+	/// Whether the model gets a mask of the area; the prompt names the area otherwise. `OpenAI`'s models do not see what a
+	/// mask covers and lose it, so they get the whole picture and a description.
 	pub mask: bool,
 }
 
@@ -47,14 +48,13 @@ impl ImagePlan {
 		let valid = is_consistent(request)
 			&& (source.is_none() || inputs > 0 || model.writes_code)
 			&& (1..=MAX_IMAGE_COUNT).contains(&count)
-			&& lists(&abilities.aspect_ratios, request.aspect_ratio.as_ref())
-			&& lists(&abilities.resolutions, request.resolution.as_ref())
-			&& lists(&abilities.qualities, request.quality.as_ref());
+			&& lists(&abilities.aspect_ratios, request.format.aspect_ratio.as_ref())
+			&& lists(&abilities.resolutions, request.format.resolution.as_ref())
+			&& lists(&abilities.qualities, request.format.quality.as_ref());
 		if !valid {
 			return Err(ImageRunError::Invalid);
 		}
 		let per_request = model.support.max_images.unwrap_or(1).max(1);
-		// OpenAI's models do not see what a mask covers and lose it, so they get the whole picture and a description.
 		let mask = request.area.is_some() && model.support.mask == Some(ImageMask::White);
 		Ok(Self {
 			operation: match request.action {
@@ -97,19 +97,20 @@ fn is_consistent(request: &StartImageRunRequest) -> bool {
 		&& request.output == output
 }
 
+/// The options to send. A transparent picture asks for PNG, because JPEG, the default of several models, has no
+/// transparency.
 fn options(request: &StartImageRunRequest, model: &ImageModel) -> ImageOptions {
 	let transparent = request.action == ImageAction::Transparent;
 	let support = &model.support;
 	ImageOptions {
-		resolution: if request.action == ImageAction::Upscale { Some(UPSCALE_RESOLUTION.to_owned()) } else { request.resolution.clone() },
-		aspect_ratio: request.aspect_ratio.clone(),
+		resolution: if request.action == ImageAction::Upscale { Some(UPSCALE_RESOLUTION.to_owned()) } else { request.format.resolution.clone() },
+		aspect_ratio: request.format.aspect_ratio.clone(),
 		output_format: match request.output {
 			ImageOutput::Svg => Some("svg".to_owned()),
-			// JPEG, the default of several models, has no transparency.
 			ImageOutput::Image if transparent && support.output_formats.iter().any(|format| format == "png") => Some("png".to_owned()),
 			ImageOutput::Image => None,
 		},
-		quality: request.quality.clone(),
+		quality: request.format.quality.clone(),
 		background: (transparent && support.tool.is_none()).then(|| "transparent".to_owned()),
 		..ImageOptions::default()
 	}

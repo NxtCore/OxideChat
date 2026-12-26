@@ -1,5 +1,5 @@
 use super::{ImageAction, ImageOutput};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// The part of a picture to change, as fractions of its width and height.
@@ -12,6 +12,21 @@ pub struct ImageArea {
 	pub height: f64,
 }
 
+/// How a picture should come out; a model takes only the options it lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PictureFormat {
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub aspect_ratio: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub resolution: Option<String>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub quality: Option<String>,
+}
+
 /// Starts a run: new images, or a new version of `source_id`.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ImageRunRequest"))]
@@ -22,12 +37,9 @@ pub struct StartImageRunRequest {
 	#[serde(default)]
 	pub prompt: String,
 	pub output: ImageOutput,
-	#[cfg_attr(test, ts(optional))]
-	pub aspect_ratio: Option<String>,
-	#[cfg_attr(test, ts(optional))]
-	pub resolution: Option<String>,
-	#[cfg_attr(test, ts(optional))]
-	pub quality: Option<String>,
+	#[serde(flatten)]
+	#[cfg_attr(test, ts(flatten))]
+	pub format: PictureFormat,
 	#[cfg_attr(test, ts(optional))]
 	pub count: Option<u8>,
 	/// Uploaded images or earlier results. Image models read no SVG, so a change to an SVG sends a picture of it here;

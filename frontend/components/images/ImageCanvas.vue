@@ -1,6 +1,5 @@
 <template>
 	<div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/40 p-4 lg:p-8" style="container-type: size">
-		<!-- The largest box of the picture's shape that fits, so the area drawn on it matches the picture. -->
 		<div
 			ref="frame"
 			class="relative overflow-hidden rounded-lg"
@@ -21,7 +20,7 @@
 			/>
 			<span
 				v-if="selecting && area"
-				class="absolute rounded-sm outline-2 outline-primary shadow-[0_0_0_9999px_rgb(0_0_0/0.55)]"
+				class="absolute rounded-sm outline-2 outline-primary shadow-[0_0_0_9999px_var(--artwork-dim)]"
 				:style="{left: percent(area.x), top: percent(area.y), width: percent(area.width), height: percent(area.height)}"
 				data-testid="image-area"
 			/>
@@ -36,6 +35,7 @@ import type {ImageArea, ImageResult} from '~/types/images';
 const props = defineProps<{result: ImageResult; urls: string[]; alt: string; selecting: boolean; transparent: boolean}>();
 const area = defineModel<ImageArea | null>('area', {required: true});
 
+/** The largest box of the picture's shape that fits, so the area drawn on it matches the picture. */
 const frame = ref<HTMLElement>();
 const from = ref<{x: number; y: number} | null>(null);
 
@@ -63,6 +63,6 @@ function move(event: PointerEvent) {
 
 <style scoped>
 .transparency {
-	background: repeating-conic-gradient(#d9d9d9 0 25%, #ffffff 0 50%) 0 0 / 20px 20px;
+	background: repeating-conic-gradient(var(--artwork-shade) 0 25%, var(--artwork) 0 50%) 0 0 / 20px 20px;
 }
 </style>

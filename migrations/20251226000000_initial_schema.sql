@@ -9077,6 +9077,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'images.error.no_svg', 'Das Modell hat kein vollständiges SVG geliefert. Versuchen Sie es erneut oder wählen Sie ein anderes Modell.'),
     ('en', 'images.error.svg_too_long', 'This SVG is too long for a chat model to change. Pick an image model or edit it by hand.'),
     ('de', 'images.error.svg_too_long', 'Dieses SVG ist zu lang, um es von einem Chatmodell ändern zu lassen. Wählen Sie ein Bildmodell oder bearbeiten Sie es von Hand.'),
+    ('en', 'images.error.layers_missing', 'The model returned one picture instead of layers. It was still billed.'),
+    ('de', 'images.error.layers_missing', 'Das Modell hat ein einzelnes Bild statt Ebenen geliefert. Es wurde trotzdem berechnet.'),
     ('en', 'images.error.partial', 'Some of the results could not be created.'),
     ('de', 'images.error.partial', 'Einige Ergebnisse konnten nicht erstellt werden.'),
     ('en', 'settings.admin_config.tabs.images', 'Images'),

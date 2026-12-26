@@ -35,7 +35,7 @@
 				:key="result.id"
 				:to="`/images/${result.id}`"
 				class="group relative block overflow-hidden rounded-xl bg-muted outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
-				:class="{'bg-white': result.kind === 'svg'}"
+				:class="{'bg-artwork': result.kind === 'svg'}"
 				:style="{aspectRatio: `${result.width}/${result.height}`}"
 				data-testid="image-result"
 			>

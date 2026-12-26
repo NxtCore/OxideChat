@@ -6,7 +6,7 @@ use crate::i18n::{I18n, Language};
 use crate::types::oauth::OAuthProvider;
 use crate::types::providers::ProviderKind;
 use crate::types::rag::RagConfig;
-use crate::types::{AppError, BaseResponse, ChatProviderSelectorResponse, EffectiveProviderRouting, ImagesStatus, InstanceResponse, JobState, RagStatus, RequestContext, Role, User, json_ok};
+use crate::types::{AppError, BaseResponse, ChatProviderSelectorResponse, EffectiveProviderRouting, InstanceResponse, JobState, RagStatus, RequestContext, Role, User, json_ok};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
@@ -102,13 +102,7 @@ pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestConte
 	};
 
 	let config = crate::config::Config::get();
-	let images = ImagesStatus {
-		enabled: config.images().enabled,
-		available: match &user {
-			Some(user) => config.allows_images(&state.db, &user.id).await.map_err(AppError::database)?,
-			None => false,
-		},
-	};
+	let images = config.images_status(&state.db, user.as_ref().map(|user| &user.id)).await.map_err(AppError::database)?;
 
 	let roles = match user {
 		Some(_) => Role::list_all(&state.db).await.unwrap_or_else(|e| {

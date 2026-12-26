@@ -7,13 +7,13 @@ use uuid::Uuid;
 
 /// Who may use the Images page while it is on; everyone unless an admin chose.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ImageAccess {
+pub struct ImagesPageAccess {
 	pub everyone: bool,
 	pub team_ids: Vec<Uuid>,
 	pub user_ids: Vec<Uuid>,
 }
 
-impl Default for ImageAccess {
+impl Default for ImagesPageAccess {
 	fn default() -> Self {
 		Self {
 			everyone: true,
@@ -23,7 +23,7 @@ impl Default for ImageAccess {
 	}
 }
 
-impl From<&ReplaceAssignmentsRequest> for ImageAccess {
+impl From<&ReplaceAssignmentsRequest> for ImagesPageAccess {
 	fn from(request: &ReplaceAssignmentsRequest) -> Self {
 		Self {
 			everyone: request.targets.iter().any(|target| target.kind == AssignmentKind::Everyone),
@@ -33,7 +33,7 @@ impl From<&ReplaceAssignmentsRequest> for ImageAccess {
 	}
 }
 
-impl ImageAccess {
+impl ImagesPageAccess {
 	pub const ASSIGNMENT_KINDS: [AssignmentKind; 3] = [AssignmentKind::Everyone, AssignmentKind::Team, AssignmentKind::User];
 
 	/// Whether the user is among those chosen here, directly or through a team.

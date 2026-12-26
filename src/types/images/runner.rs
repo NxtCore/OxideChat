@@ -1,11 +1,15 @@
 use super::code::{self, SvgSource};
 use super::plan::ImagePlan;
-use super::runs::{NewResult, SourceResult};
-use super::{IMAGE_RUN_METADATA_KEY, ImageAction, ImageArea, ImageModel, ImageOutput, ImageRun, ImageRunError, ImageRunResponse, StartImageRunRequest, get_images_for_user, sanitize_svg, store_image_in};
+use super::rows::SourceResult;
+use super::runs::NewResult;
+use super::{
+	IMAGE_RUN_METADATA_KEY, ImageAction, ImageArea, ImageModel, ImageOutput, ImageRun, ImageRunError, ImageRunResponse, StartImageRunRequest, get_images_for_user, image_usage_metadata, sanitize_svg,
+	store_image_in,
+};
 use crate::i18n::{I18n, Language};
 use crate::types::files::{FileError, FileStorage, IMAGE_RUN_SOURCE};
 use crate::types::models::ModelListPublic;
-use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate, image_estimate, image_routing_field};
+use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate, image_estimate, image_routing_field};
 use crate::utils::images::{detected_image_mime, safe_image_mime};
 use futures_util::StreamExt;
 use futures_util::future::join_all;
@@ -20,8 +24,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-/// Longest one upstream request may take; large pictures of thinking models need several minutes.
+/// Longest a run waits for one upstream request; large pictures of thinking models need several minutes.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+/// Longest an image request stays open after its run stopped waiting: its provider bills what it still finishes, and
+/// only an answer that arrives is recorded.
+const REQUEST_DEADLINE_MS: u64 = 1_800_000;
 /// How often a run shows more of an SVG that is being written.
 const PREVIEW_INTERVAL: Duration = Duration::from_millis(1500);
 /// Output reserved for an SVG by a model without a known output limit.
@@ -47,16 +54,33 @@ struct Runner {
 	source: Option<SourceResult>,
 }
 
-/// What one upstream request returned, or what the user reads about its failure (`None`: only the log explains it).
-type Answer = Result<Vec<ProviderImage>, Option<String>>;
-
-/// A stored picture of a run.
-struct StoredPicture {
-	file_id: Uuid,
-	kind: ImageOutput,
-	width: i32,
-	height: i32,
+/// Why a run or one of its requests failed.
+#[derive(Debug, thiserror::Error)]
+enum RunFailure {
+	/// The user reads this reason.
+	#[error("{0}")]
+	Shown(String),
+	/// Only the server log explains it.
+	#[error("logged")]
+	Logged,
 }
+
+impl RunFailure {
+	/// The reason `images.error.<key>`.
+	fn translated(key: &str) -> Self {
+		Self::Shown(message(key))
+	}
+
+	fn reason(&self) -> Option<&str> {
+		match self {
+			Self::Shown(reason) => Some(reason),
+			Self::Logged => None,
+		}
+	}
+}
+
+/// What one upstream request returned.
+type Answer = Result<Vec<ProviderImage>, RunFailure>;
 
 impl ImageRun {
 	/// Checks and stores a run and starts it in the background; its results appear once it is `done`.
@@ -119,22 +143,17 @@ fn message(key: &str) -> String {
 impl Runner {
 	async fn run(self) {
 		let (state, run_id) = (Arc::clone(&self.state), self.run_id);
-		if let Err(reason) = self.execute().await
-			&& let Err(error) = ImageRun::fail(&state.db, &run_id, reason.as_deref()).await
+		if let Err(failure) = self.execute().await
+			&& let Err(error) = ImageRun::fail(&state.db, &run_id, failure.reason()).await
 		{
 			tracing::error!(%error, %run_id, "failed to close an image run");
 		}
 	}
 
-	/// Sends the run's requests and stores what they return. The error is what the user reads, `None` for one that
-	/// only the server log explains.
-	async fn execute(mut self) -> Result<(), Option<String>> {
-		let metadata = BTreeMap::from([
-			("oxide_user_id".to_string(), self.user_id.to_string()),
-			("oxide_model_id".to_string(), self.model.id.to_string()),
-			("oxide_request_type".to_string(), "image".to_string()),
-			(IMAGE_RUN_METADATA_KEY.to_string(), self.run_id.to_string()),
-		]);
+	/// Sends the run's requests and stores what they return.
+	async fn execute(mut self) -> Result<(), RunFailure> {
+		let mut metadata = image_usage_metadata(&self.user_id, &self.model.id);
+		metadata.insert(IMAGE_RUN_METADATA_KEY.to_string(), self.run_id.to_string());
 		let answers = if self.writes_code { self.write(&metadata).await? } else { self.draw(&metadata).await? };
 		let mut pictures = Vec::with_capacity(answers.len());
 		let mut failure = None;
@@ -145,23 +164,23 @@ impl Runner {
 			}
 		}
 		if pictures.is_empty() {
-			return Err(failure.flatten());
+			return Err(failure.unwrap_or(RunFailure::Logged));
 		}
 		let partial = failure.is_some();
 		if let Some(area) = self.plan.area {
 			let original = std::mem::take(&mut self.inputs).into_iter().next().map(|input| input.bytes).unwrap_or_default();
-			pictures = tokio::task::spawn_blocking(move || pasted(area, &original, pictures)).await.ok().flatten().ok_or(None)?;
+			pictures = tokio::task::spawn_blocking(move || pasted(area, &original, pictures)).await.ok().flatten().ok_or(RunFailure::Logged)?;
 		}
 		self.inputs = Vec::new();
 		self.store(pictures, partial).await.map_err(|error| {
 			tracing::error!(%error, run_id = %self.run_id, "failed to store the results of an image run");
-			None
+			RunFailure::Logged
 		})
 	}
 
-	/// The answers of an image model, one per request.
-	async fn draw(&self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, Option<String>> {
-		// Image requests skip the engine's middlewares, so the guard and the provider allowlist are asked here.
+	/// The answers of an image model, one per request. Image requests skip the engine's middlewares, so the guard and the
+	/// provider allowlist are asked here.
+	async fn draw(&self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, RunFailure> {
 		if let Some(guard) = crate::ai::guard() {
 			guard.check_image_prompt(&self.prompt, metadata).await.map_err(|error| described(&error.into()))?;
 		}
@@ -173,15 +192,16 @@ impl Runner {
 		Ok(join_all(self.plan.requests.iter().map(|count| self.send(*count, metadata, raw_request.clone(), mask.clone()))).await)
 	}
 
-	/// The SVGs a chat model writes, one per request. Its requests pass the engine's middlewares like any chat.
-	async fn write(&mut self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, Option<String>> {
+	/// The SVGs a chat model writes, one per request. Its requests pass the engine's middlewares like any chat and name
+	/// what the model reads as stored here, which an admin may have corrected.
+	async fn write(&mut self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, RunFailure> {
 		let source = match self.source.as_ref().filter(|source| source.kind == ImageOutput::Svg) {
 			Some(source) => Some(self.svg_source(&source.file_id).await?),
 			None => None,
 		};
 		let inputs = std::mem::take(&mut self.inputs);
 		let pictures = tokio::task::spawn_blocking(move || inputs.iter().map(code::readable_picture).collect::<Option<Vec<_>>>());
-		let pictures = pictures.await.ok().flatten().ok_or_else(|| Some(message("invalid")))?;
+		let pictures = pictures.await.ok().flatten().ok_or_else(|| RunFailure::translated("invalid"))?;
 		let messages = code::messages(self.action, &self.plan.prompt, source.as_ref(), &pictures);
 		let requests = (0..self.plan.requests.len()).map(|index| {
 			let mut request = ChatRequestIR {
@@ -191,20 +211,19 @@ impl Runner {
 				stream: true,
 				..ChatRequestIR::default()
 			};
-			// An admin may have corrected what the model reads.
 			request.model.input_modalities = self.model.input_modalities.iter().filter_map(|code| Modality::from_code(code)).collect();
 			self.write_one(request, source.as_ref(), index == 0)
 		});
 		Ok(join_all(requests).await)
 	}
 
-	async fn svg_source(&self, file_id: &Uuid) -> Result<SvgSource, Option<String>> {
+	async fn svg_source(&self, file_id: &Uuid) -> Result<SvgSource, RunFailure> {
 		let files = get_images_for_user(&self.state.db, std::slice::from_ref(file_id), self.user_id).await.map_err(|error| {
 			tracing::error!(%error, run_id = %self.run_id, "failed to load the SVG to change");
-			None
+			RunFailure::Logged
 		})?;
-		let markup = files.get(file_id).and_then(|(bytes, _)| std::str::from_utf8(bytes).ok()).ok_or_else(|| Some(message("invalid_svg")))?;
-		SvgSource::new(markup).ok_or_else(|| Some(message("svg_too_long")))
+		let markup = files.get(file_id).and_then(|(bytes, _)| std::str::from_utf8(bytes).ok()).ok_or_else(|| RunFailure::translated("invalid_svg"))?;
+		SvgSource::new(markup).ok_or_else(|| RunFailure::translated("svg_too_long"))
 	}
 
 	/// One chat request, with a budget reservation of its own; `previews` shows the drawing while it is written.
@@ -212,17 +231,17 @@ impl Runner {
 		let bytes = crate::types::chat::runner::agent::prompt_bytes(&request.messages);
 		let output = self.model.max_tokens.and_then(|tokens| u64::try_from(tokens).ok()).filter(|tokens| *tokens > 0).unwrap_or(CODE_OUTPUT_TOKENS);
 		let admission = self.reserve(TokenEstimate::text(TokenEstimate::input_for_bytes(bytes), output)).await?;
-		request.metadata.extend(reservation_metadata(&admission));
+		request.metadata.extend(admission.metadata());
 		match tokio::time::timeout(REQUEST_TIMEOUT, self.read_svg(request, source, previews)).await {
 			Ok(svg) => Ok(vec![ProviderImage {
 				bytes: svg?.into_bytes(),
 				media_type: "image/svg+xml".to_owned(),
 			}]),
-			Err(_) => Err(Some(message("timed_out"))),
+			Err(_) => Err(RunFailure::translated("timed_out")),
 		}
 	}
 
-	async fn read_svg(&self, request: ChatRequestIR, source: Option<&SvgSource>, previews: bool) -> Result<String, Option<String>> {
+	async fn read_svg(&self, request: ChatRequestIR, source: Option<&SvgSource>, previews: bool) -> Result<String, RunFailure> {
 		let mut stream = crate::ai::get().chat(request).await.map_err(|error| {
 			tracing::warn!(%error, run_id = %self.run_id, model = %self.model.model_id, "SVG request failed");
 			described(&error)
@@ -234,7 +253,7 @@ impl Runner {
 				StreamEvent::TextDelta { content } => reply.push_str(&content),
 				StreamEvent::Error { code, message } => {
 					tracing::warn!(%code, %message, run_id = %self.run_id, model = %self.model.model_id, "SVG request failed");
-					return Err(None);
+					return Err(RunFailure::Logged);
 				}
 				StreamEvent::Done => break,
 				_ => {}
@@ -244,7 +263,7 @@ impl Runner {
 				shown = Instant::now();
 			}
 		}
-		code::finished_svg(&reply, source).ok_or_else(|| Some(message("no_svg")))
+		code::finished_svg(&reply, source).ok_or_else(|| RunFailure::translated("no_svg"))
 	}
 
 	async fn show_preview(&self, reply: &str, source: Option<&SvgSource>) {
@@ -257,29 +276,32 @@ impl Runner {
 	}
 
 	/// The mask to send, if the model takes one.
-	async fn mask(&self) -> Result<Option<ImageInput>, Option<String>> {
+	async fn mask(&self) -> Result<Option<ImageInput>, RunFailure> {
 		let (Some(area), Some(first)) = (self.plan.area.filter(|_| self.plan.mask), self.inputs.first()) else {
 			return Ok(None);
 		};
-		let size = dimensions(&first.bytes).ok_or_else(|| Some(message("invalid")))?;
+		let size = dimensions(&first.bytes).ok_or_else(|| RunFailure::translated("invalid"))?;
 		match tokio::task::spawn_blocking(move || area.mask(size)).await {
 			Ok(Ok(mask)) => Ok(Some(mask)),
 			failed => {
 				tracing::error!(?failed, "failed to draw an image mask");
-				Err(None)
+				Err(RunFailure::Logged)
 			}
 		}
 	}
 
-	/// One upstream request for `count` images, with a budget reservation of its own.
+	/// One upstream request for `count` images, with a budget reservation of its own. It runs in a task that keeps the
+	/// reservation, so a request the run no longer waits for is still charged when its answer arrives.
 	async fn send(&self, count: u32, metadata: &BTreeMap<String, String>, raw_request: Option<Map<String, Value>>, mask: Option<ImageInput>) -> Answer {
 		let admission = self.reserve(image_estimate(self.plan.prompt.len() as u64, self.inputs.len() as u64, count)).await?;
 		let mut metadata = metadata.clone();
-		metadata.extend(reservation_metadata(&admission));
+		metadata.extend(admission.metadata());
 		let mut options = self.plan.options.clone();
 		options.n = (count > 1).then_some(count);
+		let mut model = self.target.clone();
+		model.provider.endpoint.timeout = Some(REQUEST_DEADLINE_MS);
 		let request = ImageRequestIR {
-			model: self.target.clone(),
+			model,
 			operation: self.plan.operation,
 			prompt: self.plan.prompt.clone(),
 			request_id: None,
@@ -289,26 +311,34 @@ impl Runner {
 			raw_request,
 			metadata,
 		};
-		match tokio::time::timeout(REQUEST_TIMEOUT, crate::ai::get().image(request)).await {
-			Ok(Ok(response)) => Ok(response.images),
-			Ok(Err(error)) => {
+		let answer = tokio::spawn(async move {
+			let _held = admission;
+			crate::ai::get().image(request).await
+		});
+		match tokio::time::timeout(REQUEST_TIMEOUT, answer).await {
+			Ok(Ok(Ok(response))) => Ok(response.images),
+			Ok(Ok(Err(error))) => {
 				tracing::warn!(%error, run_id = %self.run_id, model = %self.model.model_id, "image request failed");
 				Err(described(&error))
 			}
-			Err(_) => Err(Some(message("timed_out"))),
+			Ok(Err(error)) => {
+				tracing::error!(%error, run_id = %self.run_id, "image request task failed");
+				Err(RunFailure::Logged)
+			}
+			Err(_) => Err(RunFailure::translated("timed_out")),
 		}
 	}
 
-	async fn reserve(&self, estimate: TokenEstimate) -> Result<BudgetAdmission, Option<String>> {
+	async fn reserve(&self, estimate: TokenEstimate) -> Result<BudgetAdmission, RunFailure> {
 		self.state
 			.budget_ledger
 			.reserve_for_model(&self.state.db, BudgetSubject::user(self.user_id), &self.model.id, estimate)
 			.await
 			.map_err(|error| match error {
-				BudgetError::Exceeded => Some(message("budget_exceeded")),
+				BudgetError::Exceeded => RunFailure::translated("budget_exceeded"),
 				error => {
 					tracing::error!(%error, "failed to check the budget of an image run");
-					None
+					RunFailure::Logged
 				}
 			})
 	}
@@ -326,16 +356,18 @@ impl Runner {
 		let missing_svg = self.output == ImageOutput::Svg && stored.iter().any(|picture| picture.kind != ImageOutput::Svg);
 		let problem = if missing_svg {
 			Some(message("svg_missing"))
+		} else if self.action == ImageAction::Layers && stored.len() == 1 {
+			Some(message("layers_missing"))
 		} else {
 			partial.then(|| message("partial"))
 		};
-		ImageRun::finish(&mut tx, &self.run_id, &self.results(&stored), problem.as_deref()).await?;
+		ImageRun::finish(&mut tx, &self.run_id, &self.results(stored), problem.as_deref()).await?;
 		tx.commit().await?;
 		Ok(())
 	}
 
 	/// `None` for a picture that is neither a readable image nor an SVG.
-	async fn store_picture(&self, tx: &mut Transaction<'_, Postgres>, picture: ProviderImage) -> Result<Option<StoredPicture>, ImageRunError> {
+	async fn store_picture(&self, tx: &mut Transaction<'_, Postgres>, picture: ProviderImage) -> Result<Option<NewResult>, ImageRunError> {
 		let is_svg = picture.is_svg();
 		let read = tokio::task::spawn_blocking(move || read_picture(picture.bytes, is_svg)).await.ok().flatten();
 		let Some((bytes, mime, (width, height))) = read else {
@@ -345,17 +377,18 @@ impl Runner {
 		let file = store_image_in(tx, &bytes, mime, Some(self.user_id), Some(IMAGE_RUN_SOURCE))
 			.await
 			.map_err(|error| FileError::Storage(error.to_string()))?;
-		Ok(Some(StoredPicture {
+		Ok(Some(NewResult {
 			file_id: file.id,
 			kind: if is_svg { ImageOutput::Svg } else { ImageOutput::Image },
 			width,
 			height,
+			layer_ids: Vec::new(),
 		}))
 	}
 
 	/// One result per picture; the layers of a split picture are one result that shows the picture they were split from.
-	fn results(&self, pictures: &[StoredPicture]) -> Vec<NewResult> {
-		if let (ImageAction::Layers, [first, _, ..], Some(source)) = (self.action, pictures, &self.source) {
+	fn results(&self, pictures: Vec<NewResult>) -> Vec<NewResult> {
+		if let (ImageAction::Layers, [first, _, ..], Some(source)) = (self.action, pictures.as_slice(), &self.source) {
 			return vec![NewResult {
 				file_id: source.file_id,
 				kind: ImageOutput::Image,
@@ -365,20 +398,7 @@ impl Runner {
 			}];
 		}
 		pictures
-			.iter()
-			.map(|picture| NewResult {
-				file_id: picture.file_id,
-				kind: picture.kind,
-				width: picture.width,
-				height: picture.height,
-				layer_ids: Vec::new(),
-			})
-			.collect()
 	}
-}
-
-fn reservation_metadata(admission: &BudgetAdmission) -> Option<(String, String)> {
-	admission.reservation.as_ref().map(|reservation| (BUDGET_RESERVATION_METADATA_KEY.to_string(), reservation.id.to_string()))
 }
 
 /// The answers of a model with only `area` taken from them; `None` when one cannot be read.
@@ -414,7 +434,7 @@ fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// What the user may read about a failed request: a policy's refusal, or why the provider refused this prompt or
 /// picture. Other provider errors concern the installation and stay in the log.
-fn described(error: &InferenceError) -> Option<String> {
+fn described(error: &InferenceError) -> RunFailure {
 	let text = match error {
 		InferenceError::Forbidden { message, .. } => message,
 		InferenceError::Provider {
@@ -422,8 +442,8 @@ fn described(error: &InferenceError) -> Option<String> {
 			http_status: Some(400 | 422),
 			..
 		} => message,
-		InferenceError::Timeout => return Some(message("timed_out")),
-		_ => return None,
+		InferenceError::Timeout => return RunFailure::translated("timed_out"),
+		_ => return RunFailure::Logged,
 	};
-	Some(text.chars().take(MAX_ERROR_CHARS).collect())
+	RunFailure::Shown(text.chars().take(MAX_ERROR_CHARS).collect())
 }

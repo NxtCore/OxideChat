@@ -112,14 +112,8 @@ impl GuardMiddleware {
 	///
 	/// Returns the refusal to answer with, also when the check could not run.
 	pub async fn check_image_prompt(&self, prompt: &str, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
-		if prompt.trim().is_empty() {
+		let Some(message) = prompt_message(prompt) else {
 			return Ok(());
-		}
-		let message = Message {
-			role: Role::User,
-			parts: vec![ContentPart::Text(prompt.to_string())],
-			name: None,
-			is_error: None,
 		};
 		let refusal = match self.check(&[message], metadata).await {
 			Ok(Outcome::Pass) => return Ok(()),
@@ -134,6 +128,18 @@ impl GuardMiddleware {
 		Err(refusal)
 	}
 
+	/// [`Self::check_target`] for the prompt of an image request.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to answer with when no other target takes the request.
+	pub async fn check_image_target(&self, prompt: &str, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+		let Some(message) = prompt_message(prompt) else {
+			return Ok(());
+		};
+		self.check_target(&[message], metadata).await.inspect_err(|_| record_guard_action(crate::types::GUARD_BLOCKED))
+	}
+
 	/// A web chat's pin as a reroute; nothing for other requests.
 	async fn pinned(&self, chat_id: Option<&Uuid>) -> anyhow::Result<Outcome> {
 		let pinned = match chat_id {
@@ -143,7 +149,7 @@ impl GuardMiddleware {
 		Ok(pinned.map_or(Outcome::Pass, |pin| Outcome::Reroute { model_id: pin.model_id, pin: None }))
 	}
 
-	/// Whether a gateway model's fallback target may take `request`, already pointed at it: checks only rules assigned
+	/// Whether a gateway model's fallback target may take the request with these `messages`, whose `metadata` already names it: checks only rules assigned
 	/// to the new target model (subject-level rules already ran on the admitted target). An enforced block or reroute
 	/// refuses the target; an unexecuted reroute is not recorded as an enforced event so a later target's 200 response
 	/// is never marked `x-oxide-guard: rerouted`.
@@ -151,9 +157,9 @@ impl GuardMiddleware {
 	/// # Errors
 	///
 	/// Returns the refusal to answer with when no other target takes the request.
-	pub async fn check_target(&self, request: &ChatRequestIR) -> Result<(), AdapterError> {
+	pub async fn check_target(&self, messages: &[Message], metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
 		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
-		match self.evaluate_target(request).await {
+		match self.evaluate_target(messages, metadata).await {
 			Ok(Outcome::Pass) => Ok(()),
 			Ok(Outcome::Block(error)) => Err(error),
 			Ok(Outcome::Reroute { .. }) => Err(unavailable()),
@@ -164,13 +170,13 @@ impl GuardMiddleware {
 		}
 	}
 
-	async fn evaluate_target(&self, request: &ChatRequestIR) -> anyhow::Result<Outcome> {
-		let request_type = request.metadata.get("oxide_request_type").map_or("gateway", String::as_str);
+	async fn evaluate_target(&self, messages: &[Message], metadata: &BTreeMap<String, String>) -> anyhow::Result<Outcome> {
+		let request_type = metadata.get("oxide_request_type").map_or("gateway", String::as_str);
 		if UNCHECKED_REQUEST_TYPES.contains(&request_type) {
 			return Ok(Outcome::Pass);
 		}
-		let subject = subject_of(&request.metadata);
-		let (Some(model_id), units) = (subject.model_id, message_texts(&request.messages)) else {
+		let subject = subject_of(metadata);
+		let (Some(model_id), units) = (subject.model_id, message_texts(messages)) else {
 			return Ok(Outcome::Pass);
 		};
 		if units.is_empty() {
@@ -180,12 +186,12 @@ impl GuardMiddleware {
 		if rules.is_empty() {
 			return Ok(Outcome::Pass);
 		}
-		let billing = billing(&subject, None, &request.metadata);
+		let billing = billing(&subject, None, metadata);
 		let results = evaluate_gateway(&self.state, &rules, &units, &billing, subject.api_key_id).await;
 		let (rules, results): Checked = rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip();
 		let decision = outcome(&rules, &results, None, Outcome::Pass);
 		if !matches!(decision, Outcome::Reroute { .. })
-			&& let Err(error) = record(&self.state.db, &rules, &results, &subject, &request.metadata).await
+			&& let Err(error) = record(&self.state.db, &rules, &results, &subject, metadata).await
 		{
 			tracing::error!(%error, "failed to record guard events");
 		}
@@ -277,6 +283,16 @@ impl GuardMiddleware {
 		let results = evaluate_gateway(&self.state, &rules, &units, billing, subject.api_key_id).await;
 		Ok(Some(rules.into_iter().zip(results).filter_map(|(rule, result)| Some((rule, result?))).unzip()))
 	}
+}
+
+/// An image prompt as the user message the rules read; `None` when there is nothing to check.
+fn prompt_message(prompt: &str) -> Option<Message> {
+	(!prompt.trim().is_empty()).then(|| Message {
+		role: Role::User,
+		parts: vec![ContentPart::Text(prompt.to_owned())],
+		name: None,
+		is_error: None,
+	})
 }
 
 /// The subject from the request's `oxide_*` metadata.

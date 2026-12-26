@@ -117,11 +117,17 @@ impl Default for TemporaryChatSettings {
 	}
 }
 
-/// Admin setting for the Images page; the admin PATCH takes the same shape. Off by default. Who may use it is assigned
+/// Admin setting for the Images page; the admin PATCH takes the same shape. On by default. Who may use it is assigned
 /// on its own.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct ImageSettings {
 	pub enabled: bool,
+}
+
+impl Default for ImageSettings {
+	fn default() -> Self {
+		Self { enabled: true }
+	}
 }
 
 /// The Images page as the current user gets it.

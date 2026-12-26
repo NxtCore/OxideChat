@@ -109,7 +109,7 @@ mod storage {
 
 		let untouched = Provider::patch_system(&pool, &provider_id, &ProviderPatch { name: Some("Azure EU"), ..Default::default() }).await?.ok_or("provider missing")?;
 		assert_eq!(untouched.region.as_deref(), Some("eu"), "a patch without a region keeps it");
-		let unpriced = ProviderPatch { vendor: Some(Some("mistral")), ..Default::default() };
+		let unpriced = ProviderPatch { vendor: Some(Some("deepseek")), ..Default::default() };
 		assert!(matches!(Provider::patch_system(&pool, &provider_id, &unpriced).await, Err(AppError::Code(ErrorCode::ValidationFailed))), "a vendor without regional prices keeps no region");
 		let us_only = ProviderPatch { vendor: Some(Some("anthropic")), ..Default::default() };
 		assert!(matches!(Provider::patch_system(&pool, &provider_id, &us_only).await, Err(AppError::Code(ErrorCode::ValidationFailed))), "Anthropic prices only US processing apart");

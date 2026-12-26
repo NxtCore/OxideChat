@@ -8,11 +8,12 @@
 use crate::i18n::Language;
 use crate::logging::AuditLog;
 use crate::types::{
-	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, Chat, GuardSettings, ImageAccess, ImageSettings, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
+	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, Chat, GuardSettings, ImageSettings, ImagesPageAccess, ImagesStatus, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
 	StorageSettings, SubagentSettings, TemporaryChatSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest,
 };
 use arc_swap::ArcSwap;
 use sqlx::PgPool;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
@@ -57,10 +58,10 @@ pub struct ConfigValues {
 	pub default_starters: Option<Vec<String>>,
 	/// How long guard events are kept.
 	pub guard: GuardSettings,
-	/// The Images page; off by default.
+	/// The Images page; on by default.
 	pub images: ImageSettings,
 	/// Who may use the Images page while it is on.
-	pub image_access: ImageAccess,
+	pub image_access: ImagesPageAccess,
 }
 
 impl Default for ConfigValues {
@@ -82,7 +83,7 @@ impl Default for ConfigValues {
 			default_starters: Some(Vec::new()),
 			guard: GuardSettings::default(),
 			images: ImageSettings::default(),
-			image_access: ImageAccess::default(),
+			image_access: ImagesPageAccess::default(),
 		}
 	}
 }
@@ -333,7 +334,7 @@ impl Config {
 
 	/// Get who may use the Images page while it is on.
 	#[must_use]
-	pub fn image_access(&self) -> ImageAccess {
+	pub fn image_access(&self) -> ImagesPageAccess {
 		self.values.load().image_access.clone()
 	}
 
@@ -346,11 +347,25 @@ impl Config {
 		Ok(values.images.enabled && values.image_access.includes(pool, user_id).await?)
 	}
 
+	/// The Images page as `user_id` gets it, or a visitor who is not signed in.
+	///
+	/// # Errors
+	/// Returns a database error when the user's teams cannot be read.
+	pub async fn images_status(&self, pool: &PgPool, user_id: Option<&Uuid>) -> Result<ImagesStatus, sqlx::Error> {
+		Ok(ImagesStatus {
+			enabled: self.images().enabled,
+			available: match user_id {
+				Some(user_id) => self.allows_images(pool, user_id).await?,
+				None => false,
+			},
+		})
+	}
+
 	/// Stores who may use the Images page, audited in the same transaction, and reloads config.
 	///
 	/// # Errors
 	/// Returns `Err(None)` when a team or user does not exist, or `Err(Some(sqlx::Error))` on database failure.
-	pub async fn replace_image_access(&self, pool: &PgPool, actor_id: &Uuid, access: &ImageAccess) -> Result<(), Option<sqlx::Error>> {
+	pub async fn replace_image_access(&self, pool: &PgPool, actor_id: &Uuid, access: &ImagesPageAccess) -> Result<(), Option<sqlx::Error>> {
 		let mut tx = pool.begin().await?;
 		let existing: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM teams WHERE id = ANY($1)) + (SELECT COUNT(*) FROM users WHERE id = ANY($2))")
 			.bind(&access.team_ids)
@@ -360,9 +375,11 @@ impl Config {
 		if usize::try_from(existing).ok() != Some(access.team_ids.len() + access.user_ids.len()) {
 			return Err(None);
 		}
+		let stored: Option<String> = sqlx::query_scalar("SELECT value FROM app_config WHERE key = 'image_access' FOR UPDATE").fetch_optional(&mut *tx).await?;
+		let before: ImagesPageAccess = stored.and_then(|value| serde_json::from_str(&value).ok()).unwrap_or_default();
 		let json = serde_json::to_string(access).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
 		Self::upsert_config(&mut *tx, "image_access", &json).await?;
-		let metadata = serde_json::json!({"setting": "image_access", "before": self.image_access(), "after": access});
+		let metadata = serde_json::json!({"setting": "image_access", "before": before, "after": access});
 		AuditLog::write_config(&mut tx, actor_id, &metadata).await?;
 		tx.commit().await?;
 		Ok(self.reload(pool).await?)
@@ -383,12 +400,13 @@ impl Config {
 		self.reload(pool).await
 	}
 
-	/// Store the given settings in one transaction and reload config.
+	/// Store the given settings and an audit row with what changed in one transaction and reload config.
 	///
 	/// # Errors
 	/// Returns an error if serialization or a database write fails; nothing is changed then.
-	pub async fn apply_update(&self, pool: &PgPool, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
+	pub async fn apply_update(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
 		let mut tx = pool.begin().await?;
+		let mut before = Self::lock_stored(&mut tx).await?;
 		Self::store_settings(&mut tx, req).await?;
 		Self::store_chat_settings(&mut tx, req).await?;
 		Self::store_registration(&mut tx, req.registration).await?;
@@ -398,8 +416,17 @@ impl Config {
 		if let Some(storage) = req.storage {
 			Self::set_or_clear(&mut tx, "storage_quota_mb", Some(&storage.quota_mb.map(|mb| mb.to_string()))).await?;
 		}
+		let mut after = Self::lock_stored(&mut tx).await?;
+		before.retain(|key, value| after.get(key) != Some(value) || after.remove(key).is_none());
+		AuditLog::write_config(&mut tx, actor_id, &serde_json::json!({"before": before, "after": after})).await?;
 		tx.commit().await?;
 		self.reload(pool).await
+	}
+
+	/// Every stored setting, locked until the transaction ends.
+	async fn lock_stored(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<BTreeMap<String, String>, sqlx::Error> {
+		let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM app_config ORDER BY key FOR UPDATE").fetch_all(&mut **tx).await?;
+		Ok(rows.into_iter().collect())
 	}
 
 	async fn store_chat_settings(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {

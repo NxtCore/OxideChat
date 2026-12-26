@@ -1,8 +1,8 @@
-use super::rows::{ImageResultRow, ImageRunRow};
+use super::rows::{ImageResultRow, ImageRunRow, SourceResult};
 use super::{ImageAction, ImageOutput, ImageResultResponse, ImageRun, ImageRunError, ImageRunResponse, ImageRunStatus, ImageVersionResponse, StartImageRunRequest, remove_stored_files, sanitize_svg, store_image_in};
 use crate::types::files::{FileError, FileStorage, IMAGE_RUN_SOURCE};
 use crate::types::{BaseType, Page, PageQuery};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, QueryBuilder};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -22,13 +22,6 @@ pub(super) struct NewResult {
 	pub width: i32,
 	pub height: i32,
 	pub layer_ids: Vec<Uuid>,
-}
-
-/// The result a change starts from.
-pub(super) struct SourceResult {
-	pub root_id: Uuid,
-	pub file_id: Uuid,
-	pub kind: ImageOutput,
 }
 
 impl ImageRun {
@@ -185,31 +178,28 @@ impl ImageRun {
 			request.action as ImageAction,
 			request.prompt.trim(),
 			request.output as ImageOutput,
-			request.aspect_ratio,
-			request.resolution,
-			request.quality,
+			request.format.aspect_ratio,
+			request.format.resolution,
+			request.format.quality,
 			i16::from(request.count.unwrap_or(1))
 		)
 		.fetch_one(pool)
 		.await
 	}
 
-	/// Stores the results of a run and closes it.
+	/// Stores the results of a run, at least one, and closes it.
 	pub(super) async fn finish(connection: &mut PgConnection, run_id: &Uuid, results: &[NewResult], error: Option<&str>) -> Result<(), sqlx::Error> {
-		for (position, result) in (0_i16..).zip(results) {
-			sqlx::query!(
-				"INSERT INTO image_results (run_id, position, file_id, kind, width, height, layer_ids) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-				run_id,
-				position,
-				result.file_id,
-				result.kind as ImageOutput,
-				result.width,
-				result.height,
-				&result.layer_ids
-			)
-			.execute(&mut *connection)
-			.await?;
-		}
+		let mut insert = QueryBuilder::new("INSERT INTO image_results (run_id, position, file_id, kind, width, height, layer_ids) ");
+		insert.push_values((0_i16..).zip(results), |mut row, (position, result)| {
+			row.push_bind(run_id)
+				.push_bind(position)
+				.push_bind(result.file_id)
+				.push_bind(result.kind)
+				.push_bind(result.width)
+				.push_bind(result.height)
+				.push_bind(&result.layer_ids);
+		});
+		insert.build().execute(&mut *connection).await?;
 		sqlx::query!("UPDATE image_runs SET status = 'done', error = $2, preview = NULL WHERE id = $1", run_id, error).execute(connection).await?;
 		Ok(())
 	}
@@ -265,7 +255,8 @@ impl ImageRun {
 		Ok(ImageVersionResponse { result: run.results.first().cloned(), run })
 	}
 
-	/// Deletes a run with its results, all their versions and their files.
+	/// Deletes a run with its results, all their versions and their files. The file of a version split into layers belongs
+	/// to the picture it was split from and stays with it.
 	///
 	/// # Errors
 	///
@@ -289,9 +280,17 @@ impl ImageRun {
 		if deleted.rows_affected() == 0 {
 			return Err(ImageRunError::NotFound);
 		}
-		let paths = sqlx::query_scalar!("DELETE FROM files WHERE id = ANY($1) AND user_id = $2 RETURNING file_path", &files, user_id)
-			.fetch_all(&mut *tx)
-			.await?;
+		let paths = sqlx::query_scalar!(
+			r#"
+			DELETE FROM files f
+			WHERE f.id = ANY($1) AND f.user_id = $2 AND NOT EXISTS (SELECT 1 FROM image_results i WHERE i.file_id = f.id)
+			RETURNING f.file_path
+			"#,
+			&files,
+			user_id
+		)
+		.fetch_all(&mut *tx)
+		.await?;
 		tx.commit().await?;
 		remove_stored_files(paths.into_iter().flatten()).await;
 		Ok(())

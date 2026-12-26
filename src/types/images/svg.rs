@@ -82,7 +82,8 @@ struct Cleaner {
 	open: Vec<String>,
 	/// How deep the reader is inside a dropped element.
 	dropped: usize,
-	/// The rules of the `<style>` being read.
+	/// The rules of the `<style>` being read, which holds only text: an element inside would end them for the cleaner,
+	/// while a browser reads on.
 	style: Option<String>,
 	/// Set once the root was read.
 	size: Option<(i32, i32)>,
@@ -111,7 +112,7 @@ impl Cleaner {
 			return None;
 		}
 		let attributes = attributes(element);
-		if self.dropped > 0 || !is_kept(name, &attributes) {
+		if self.dropped > 0 || self.style.is_some() || !is_kept(name, &attributes) {
 			self.dropped += usize::from(!is_empty);
 			return Some(());
 		}
@@ -249,10 +250,29 @@ fn is_local(address: &str) -> bool {
 	address.starts_with('#') || EMBEDDED.iter().any(|prefix| starts_with(address, prefix))
 }
 
-/// CSS without imports and addresses outside the file. Backslashes go first, because they can spell `url` in ways the
-/// search below does not see.
+/// Whether an address in CSS stays inside the file. One with a quote, bracket or line break is refused: a browser would
+/// end it earlier than the search in [`clean_css`] does.
+fn is_local_in_css(address: &str) -> bool {
+	is_local(address) && !address.contains(['"', '\'', '(', ')', '{', '}', '\n', '\r', '\u{c}'])
+}
+
+/// CSS with a space for every comment, which can hide where an address really ends.
+fn without_comments(css: &str) -> String {
+	let mut clean = String::with_capacity(css.len());
+	let mut rest = css;
+	while let Some((before, comment)) = rest.split_once("/*") {
+		clean.push_str(before);
+		clean.push(' ');
+		rest = comment.split_once("*/").map_or("", |(_, after)| after);
+	}
+	clean.push_str(rest);
+	clean
+}
+
+/// CSS without comments, imports and addresses outside the file. Backslashes go first, because they can spell `url` in
+/// ways the search below does not see. What is cut out leaves a space, so that nothing new forms around it.
 fn clean_css(css: &str) -> String {
-	let mut rest = css.replace('\\', "");
+	let mut rest = without_comments(&css.replace('\\', ""));
 	for function in ["image-set(", "src("] {
 		while let Some(at) = rest.to_ascii_lowercase().find(function) {
 			rest.replace_range(at..at + function.len(), "none(");
@@ -260,7 +280,7 @@ fn clean_css(css: &str) -> String {
 	}
 	while let Some(at) = rest.to_ascii_lowercase().find("@import") {
 		let end = rest[at..].find(';').map_or(rest.len(), |length| at + length + 1);
-		rest.replace_range(at..end, "");
+		rest.replace_range(at..end, " ");
 	}
 	let lower = rest.to_ascii_lowercase();
 	let mut clean = String::with_capacity(rest.len());
@@ -276,7 +296,7 @@ fn clean_css(css: &str) -> String {
 		let address = rest[start..end].trim().trim_matches(['"', '\'']);
 		clean.push_str(&rest[from..at]);
 		from = (end + 1).min(rest.len());
-		if closing.is_some() && is_local(address) {
+		if closing.is_some() && is_local_in_css(address) {
 			clean.push_str(&rest[at..from]);
 		} else {
 			clean.push_str("none");

@@ -12,7 +12,7 @@ use super::super::executor::{ToolContext, ToolError, ToolExecutor};
 use crate::ai::provider_to_config;
 use crate::types::models::Model;
 use crate::types::providers::{Provider, ProviderKind};
-use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_estimate, image_routing_field};
+use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, TokenEstimate, image_estimate, image_routing_field, image_usage_metadata};
 use crate::types::{get_image_for_user, set_image_caption, store_image};
 use crate::utils::images::{detected_image_mime, safe_image_mime};
 use crate::utils::outbound::{is_allowed_ip, read_limited};
@@ -243,13 +243,7 @@ fn usage_metadata(ctx: &ToolContext, model: &Model, admission: &BudgetAdmission)
 	let Some(user_id) = ctx.user_id else {
 		return BTreeMap::new();
 	};
-	let mut metadata = BTreeMap::from([
-		("oxide_user_id".to_string(), user_id.to_string()),
-		("oxide_model_id".to_string(), model.id.to_string()),
-		("oxide_request_type".to_string(), "image".to_string()),
-	]);
-	if let Some(reservation) = &admission.reservation {
-		metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), reservation.id.to_string());
-	}
+	let mut metadata = image_usage_metadata(&user_id, &model.id);
+	metadata.extend(admission.metadata());
 	metadata
 }

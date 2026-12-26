@@ -24,6 +24,7 @@ mod tests {
 			for element in kept {
 				assert!(clean(element).contains(element), "{element}: {}", clean(element));
 			}
+			assert!(clean("<style>/* sky */.a{fill:url(#sun)}</style>").contains(".a{fill:url(#sun)}"));
 			let fonts = "@font-face{font-family:A;src:url(data:font/woff2;base64,d09GMg==) format(\"woff2\")}.a{fill:url('#sun')}";
 			let styled = clean(&format!("<style>{fonts}</style>"));
 			assert!(styled.contains("url(data:font/woff2;base64,d09GMg==)") && styled.contains("url(&apos;#sun&apos;)"), "{styled}");
@@ -52,6 +53,12 @@ mod tests {
 				"<style>@import 'https://evil.test/a.css';</style>",
 				"<style>a{background:image-set('https://evil.test/a' 1x)}</style>",
 				"<style>a{background:u&#114;l(https://evil.test/a)}</style>",
+				"<style><g></g>@import url(https://evil.test/a.css);</style>",
+				"<style><g>a</g>a{fill:url(https://evil.test/a)}</style>",
+				"<style>/*url(\"#*/a{fill:url(https://evil.test/a)}/*\")*/</style>",
+				"<style>/@import;*url(\"#*/a{fill:url(https://evil.test/a)}b{content:\")\"}</style>",
+				"<style>a{fill:url(\"#\n);fill:url(https://evil.test/a)\")}</style>",
+				"<style>a{fill:u/**/rl(https://evil.test/a)}</style>",
 			];
 			for element in refused {
 				let cleaned = clean(element).to_lowercase();
@@ -114,6 +121,31 @@ mod tests {
 			}
 			assert!(shown > 60, "{shown}");
 			assert!(unfinished_svg("<svg viewBox=\"0 0 4 4\"><script>alert(1)</script><g id=\"a\"><path d=\"M", None).is_some_and(|svg| svg.contains("id=\"a\"") && !svg.contains("alert")));
+		}
+
+		#[test]
+		fn photos_are_turned_the_right_way_up() -> Result<(), Box<dyn std::error::Error>> {
+			let photo = |width: u32, height: u32, orientation: u8| {
+				let mut bytes = std::io::Cursor::new(Vec::new());
+				image::RgbImage::from_fn(width, height, |x, _| image::Rgb(if x < width / 2 { [255, 0, 0] } else { [0, 0, 255] })).write_to(&mut bytes, image::ImageFormat::Jpeg)?;
+				let mut bytes = bytes.into_inner();
+				let mut exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+				exif.extend([orientation, 0, 0, 0, 0, 0, 0]);
+				bytes.splice(2..2, exif);
+				Ok::<_, image::ImageError>(omniference::types::ImageInput {
+					bytes,
+					media_type: "image/jpeg".to_owned(),
+				})
+			};
+			for (width, height, size) in [(40, 20, (20, 40)), (2000, 1000, (768, 1536))] {
+				let turned = readable_picture(&photo(width, height, 6)?).ok_or("unreadable")?;
+				let turned = image::load_from_memory(&turned.bytes)?.to_rgb8();
+				assert_eq!(turned.dimensions(), size);
+				assert!(turned.get_pixel(size.0 / 2, 2).0[0] > 200, "the left of the stored picture is its top");
+			}
+			let upright = photo(40, 20, 1)?;
+			assert_eq!(readable_picture(&upright).ok_or("unreadable")?.bytes, upright.bytes, "nothing to change");
+			Ok(())
 		}
 
 		#[test]
@@ -192,9 +224,7 @@ mod tests {
 				model_id: Uuid::nil(),
 				prompt: if typed { " a cat ".to_owned() } else { String::new() },
 				output,
-				aspect_ratio: None,
-				resolution: None,
-				quality: None,
+				format: PictureFormat::default(),
 				count: None,
 				reference_ids: Vec::new(),
 				source_id: (action != ImageAction::Generate).then(Uuid::nil),
@@ -274,11 +304,11 @@ mod tests {
 			}));
 			assert_eq!(painter.abilities().qualities, ["low", "high"]);
 			let mut run = request(ImageAction::Generate, ImageOutput::Image);
-			run.quality = Some("high".to_owned());
+			run.format.quality = Some("high".to_owned());
 			run.count = Some(2);
 			let plan = ImagePlan::new(&run, &painter, None).unwrap();
 			assert_eq!((plan.options.quality.as_deref(), plan.requests), (Some("high"), vec![2]));
-			run.quality = Some("best".to_owned());
+			run.format.quality = Some("best".to_owned());
 			assert!(matches!(ImagePlan::new(&run, &painter, None), Err(ImageRunError::Invalid)));
 		}
 
@@ -371,8 +401,8 @@ mod tests {
 				refused(|run| run.prompt = "x".repeat(MAX_IMAGE_PROMPT_CHARS + 1), ImageAction::Generate, None),
 				refused(|run| run.count = Some(5), ImageAction::Generate, None),
 				refused(|run| run.count = Some(2), ImageAction::Change, image),
-				refused(|run| run.aspect_ratio = Some("7:1".to_owned()), ImageAction::Generate, None),
-				refused(|run| run.resolution = Some("9K".to_owned()), ImageAction::Generate, None),
+				refused(|run| run.format.aspect_ratio = Some("7:1".to_owned()), ImageAction::Generate, None),
+				refused(|run| run.format.resolution = Some("9K".to_owned()), ImageAction::Generate, None),
 				refused(|run| run.source_id = None, ImageAction::Change, None),
 				refused(|run| run.area = None, ImageAction::Area, image),
 				refused(|run| run.area = run.area.map(|area| ImageArea { width: 0.6, ..area }), ImageAction::Area, image),
@@ -481,6 +511,34 @@ mod tests {
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
+		async fn deleting_a_split_version_keeps_the_picture_it_shares(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
+			let (_, original) = finished_run(&pool, user, model).await?;
+			let layer = store_image(&pool, b"layer", "image/png", Some(user), Some(IMAGE_RUN_SOURCE)).await?;
+			let split: Uuid = sqlx::query_scalar(
+				"INSERT INTO image_runs (user_id, root_id, model_id, action, prompt, output, status) VALUES ($1, $2, $3, 'layers', '', 'image', 'done') RETURNING id",
+			)
+			.bind(user)
+			.bind(original)
+			.bind(model)
+			.fetch_one(&pool)
+			.await?;
+			sqlx::query("INSERT INTO image_results (run_id, position, file_id, kind, width, height, layer_ids) SELECT $1, 0, file_id, 'image', 8, 8, ARRAY[$3] FROM image_results WHERE id = $2")
+				.bind(split)
+				.bind(original)
+				.bind(layer.id)
+				.execute(&pool)
+				.await?;
+
+			ImageRun::delete(&pool, &user, &split).await?;
+			assert_eq!(ImageRun::versions(&pool, &user, &original).await?.len(), 1);
+			let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM files").fetch_all(&pool).await?;
+			assert!(left.len() == 1 && !left.contains(&layer.id), "only the layers go");
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
 		async fn the_cleanup_keeps_files_of_runs_and_their_layers(pool: PgPool) -> TestResult {
 			let user = create_user(&pool).await?;
 			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
@@ -546,8 +604,8 @@ mod tests {
 			let named = create_user(&pool).await?;
 			let stranger = create_user(&pool).await?;
 			let team = create_team(&pool, member, "Artists", true).await?;
-			assert!(ImageAccess::default().includes(&pool, &stranger).await?);
-			let chosen = ImageAccess {
+			assert!(ImagesPageAccess::default().includes(&pool, &stranger).await?);
+			let chosen = ImagesPageAccess {
 				everyone: false,
 				team_ids: vec![team],
 				user_ids: vec![named],
@@ -555,14 +613,17 @@ mod tests {
 			assert!(chosen.includes(&pool, &member).await? && chosen.includes(&pool, &named).await? && !chosen.includes(&pool, &stranger).await?);
 			assert_eq!(chosen.assignments(&pool).await?.targets.len(), 2);
 
-			// `Config::get()` is one per test process, so the switch is checked through a stored update only.
 			Config::init(&pool).await?;
 			let config = Config::get();
-			let unknown = ImageAccess {
+			let unknown = ImagesPageAccess {
 				user_ids: vec![Uuid::new_v4()],
 				..chosen.clone()
 			};
 			assert!(matches!(config.replace_image_access(&pool, &member, &unknown).await, Err(None)));
+			config.replace_image_access(&pool, &member, &chosen).await.map_err(|error| error.map_or_else(|| "a target is missing".to_owned(), |error| error.to_string()))?;
+			config.replace_image_access(&pool, &member, &ImagesPageAccess::default()).await.map_err(|error| error.map_or_else(|| "a target is missing".to_owned(), |error| error.to_string()))?;
+			let audited: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM audit_logs WHERE event = 'config_updated' ORDER BY xmin::text::bigint DESC LIMIT 1").fetch_one(&pool).await?;
+			assert_eq!((&audited["before"]["user_ids"][0], &audited["after"]["everyone"]), (&json!(named), &json!(true)));
 			Ok(())
 		}
 

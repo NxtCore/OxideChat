@@ -22,7 +22,7 @@
 					:aria-pressed="model.is_favorite"
 					class="inline-flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
 					data-testid="image-model-favorite"
-					@click="images.toggleFavorite(model.id)"
+					@click="modelStore.toggleFavoriteModel(model.id)"
 				>
 					<Star class="h-4 w-4" :class="{'fill-primary stroke-primary': model.is_favorite}" aria-hidden="true" />
 				</button>
@@ -52,6 +52,7 @@ import RowTooltip from '~/components/chat/RowTooltip.vue';
 import ModelIcon from '~/components/ModelIcon.vue';
 import ModelPickerPopover from '~/components/ModelPickerPopover.vue';
 import {useBudgetStore} from '~/stores/budgetStore';
+import {useModelStore} from '~/stores/modelStore';
 import type {ModelList} from '~/types/chat';
 import type {ImageAction, ImageModel, ImageOutput} from '~/types/images';
 
@@ -63,6 +64,7 @@ const PAGE_SIZE = 50;
 const store = useMainStore();
 const images = useImageStore();
 const budgetStore = useBudgetStore();
+const modelStore = useModelStore();
 
 const open = ref(false);
 const searchQuery = ref('');

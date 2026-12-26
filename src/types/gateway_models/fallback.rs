@@ -491,7 +491,7 @@ impl GatewayFallbackMiddleware {
 		}
 		let mut served = self.switch(&mut attempt, model_id).await.ok_or(Skipped::Unavailable)?;
 		if *model_id != plan.admitted {
-			self.guard.check_target(&attempt).await.map_err(Skipped::Refused)?;
+			self.guard.check_target(&attempt.messages, &attempt.metadata).await.map_err(Skipped::Refused)?;
 		}
 		if let Some(reservation) = plan.reservation {
 			self.state.budget_ledger.release(reservation);

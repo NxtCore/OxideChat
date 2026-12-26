@@ -1,6 +1,8 @@
-use super::{ImageAction, ImageLayer, ImageOutput, ImageResultResponse, ImageRunModel, ImageRunResponse, ImageRunStatus};
+use super::{ImageAction, ImageLayer, ImageOutput, ImageResultResponse, ImageRunModel, ImageRunResponse, ImageRunStatus, PictureFormat};
 use crate::utils::images::image_url;
 use chrono::{DateTime, Utc};
+use omniference::types::ImageSupport;
+use sqlx::types::Json;
 use uuid::Uuid;
 
 pub(super) struct IdImageRow {
@@ -8,6 +10,20 @@ pub(super) struct IdImageRow {
 	pub data: Option<Vec<u8>>,
 	pub file_path: Option<String>,
 	pub mime_type: String,
+}
+
+/// A model's part of [`super::ImageModel`].
+pub(super) struct ImageModelRow {
+	pub id: Uuid,
+	pub support: Option<Json<ImageSupport>>,
+	pub writes_code: bool,
+}
+
+/// The result a change starts from.
+pub(super) struct SourceResult {
+	pub root_id: Uuid,
+	pub file_id: Uuid,
+	pub kind: ImageOutput,
 }
 
 pub(super) struct ImageRunRow {
@@ -53,9 +69,11 @@ impl From<ImageRunRow> for ImageRunResponse {
 			prompt: row.prompt,
 			output: row.output,
 			model,
-			aspect_ratio: row.aspect_ratio,
-			resolution: row.resolution,
-			quality: row.quality,
+			format: PictureFormat {
+				aspect_ratio: row.aspect_ratio,
+				resolution: row.resolution,
+				quality: row.quality,
+			},
 			count: row.count,
 			status: row.status,
 			preview: row.preview,

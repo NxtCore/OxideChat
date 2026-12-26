@@ -51,7 +51,7 @@
 							v-if="version.result"
 							:to="`/images/${version.result.id}`"
 							replace
-							class="block h-14 w-14 overflow-hidden rounded-lg border-2 bg-white bg-clip-padding outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
+							class="block h-14 w-14 overflow-hidden rounded-lg border-2 bg-artwork bg-clip-padding outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60"
 							:class="position === index ? 'border-primary' : 'border-transparent opacity-70 hover:opacity-100'"
 							:aria-current="position === index ? 'true' : undefined"
 							:aria-label="versionLabel(version, position)"
@@ -158,7 +158,7 @@
 </template>
 
 <script setup lang="ts">
-import {onKeyStroke, useIntervalFn, useObjectUrl} from '@vueuse/core';
+import {onKeyStroke, useObjectUrl} from '@vueuse/core';
 import {AlertTriangle, ArrowLeft, BoxSelect, Download, Layers, Loader2, Maximize2, PenTool, Scissors, Sparkles} from 'lucide-vue-next';
 import {toast} from 'vue-sonner';
 import ImageCanvas from '~/components/images/ImageCanvas.vue';
@@ -170,7 +170,7 @@ import type {ImageAction, ImageArea, ImageModel, ImageOutput, ImageRunRequest, I
 import {postFile} from '~/composables/api/files';
 import {readSvg, saveAs, svgUrl, toPng} from '~/utils/svgEdit';
 
-// One page for all versions: switching between them must not load everything again.
+/** One page for all versions: switching between them must not load everything again. */
 definePageMeta({key: 'image', titleKey: 'images.title', titleFallback: 'Images'});
 
 const ACTIONS: {action: ImageAction; for: ImageOutput; makes: ImageOutput; icon: typeof Layers}[] = [
@@ -188,8 +188,9 @@ const router = useRouter();
 const allowed = store.base?.images.available ?? false;
 if (!allowed) navigateTo('/', {replace: true});
 
-const versions = ref<ImageVersion[]>([]);
-const failed = ref(false);
+const imageId = computed(() => String(route.params.id));
+const {versions, failed, index, current, waiting, load, follow, open} = useImageVersions(imageId, allowed);
+
 const starting = ref(false);
 const prompt = ref('');
 const modelId = ref<string>();
@@ -198,15 +199,8 @@ const area = ref<ImageArea | null>(null);
 const hiddenLayers = ref<string[]>([]);
 const markup = ref('');
 const preview = ref('');
-const followed = ref<string | null>(null);
 
-const imageId = computed(() => String(route.params.id));
-const index = computed(() => versions.value.findIndex(version => version.result?.id === imageId.value));
-const current = computed(() => versions.value[index.value]?.result ?? null);
 const madeWith = computed(() => versions.value[index.value]?.run.model?.id);
-
-/** The change the user waits for on the version they started it from; `preview` is what a chat model has drawn so far. */
-const waiting = computed(() => versions.value.find(version => version.run.id === followed.value && version.run.status === 'running')?.run);
 
 const previewUrl = useObjectUrl(computed(() => (preview.value ? new Blob([preview.value], {type: 'image/svg+xml'}) : null)));
 const shownUrls = computed(() => {
@@ -216,7 +210,7 @@ const shownUrls = computed(() => {
 	return [current.value.kind === 'svg' && previewUrl.value ? previewUrl.value : current.value.url];
 });
 
-// Every action here sends the picture itself as a reference, except that a chat model reads the code of an SVG.
+/** The model for an action on this version. Every action sends the picture itself as a reference, except that a chat model reads the code of an SVG. */
 const forOutput = (action: ImageAction) => (current.value ? images.modelFor(action, current.value.kind, modelId.value ?? madeWith.value, 1) : undefined);
 const changeModel = computed(() => forOutput('change'));
 const areaModel = computed(() => (current.value?.kind === 'image' ? forOutput('area') : undefined));
@@ -243,29 +237,12 @@ function versionLabel({run}: ImageVersion, position: number): string {
 	return store.getTranslation(`images.actions.${run.action}`);
 }
 
-async function load() {
-	if (!allowed) return;
-	failed.value = false;
-	try {
-		[versions.value] = await Promise.all([imageVersions(imageId.value), images.ensureModels()]);
-		failed.value = !current.value;
-	} catch {
-		failed.value = true;
-	}
-}
-
-watch(
-	imageId,
-	id => {
-		followed.value = null;
-		area.value = null;
-		selecting.value = false;
-		hiddenLayers.value = [];
-		modelId.value = undefined;
-		if (!versions.value.some(version => version.result?.id === id)) load();
-	},
-	{immediate: true}
-);
+watch(imageId, () => {
+	area.value = null;
+	selecting.value = false;
+	hiddenLayers.value = [];
+	modelId.value = undefined;
+});
 
 watch(current, async result => {
 	markup.value = preview.value = '';
@@ -279,16 +256,6 @@ watch(current, async result => {
 	}
 });
 
-/** Shows a finished version by itself when the user is still on the one it was made from. */
-async function refresh() {
-	const before = versions.value;
-	const pending = before.filter(version => version.run.status === 'running').map(version => version.run.id);
-	const next = await imageVersions(imageId.value);
-	versions.value = next;
-	const finished = next.find(version => pending.includes(version.run.id) && version.result);
-	if (finished && finished.run.id === followed.value) router.replace(`/images/${finished.result!.id}`);
-}
-
 /** An SVG as a reference for a model that reads pictures only: a PNG of what is shown. */
 async function svgReferences(modelId: string, action: ImageAction): Promise<string[]> {
 	const {width, height, kind} = current.value!;
@@ -299,23 +266,25 @@ async function svgReferences(modelId: string, action: ImageAction): Promise<stri
 	return [(await postFile(new File([png], 'image.png', {type: 'image/png'}), 'image')).id];
 }
 
-useIntervalFn(() => versions.value.some(version => version.run.status === 'running') && refresh().catch(() => {}), 2000);
-
-async function start(request: Omit<ImageRunRequest, 'source_id'>) {
+/** Runs one of the page's requests, with its buttons disabled and `failure` shown when it is refused. */
+async function attempt(request: () => Promise<void>, failure: string) {
 	starting.value = true;
 	try {
-		const run = await images.start({...request, source_id: imageId.value, reference_ids: await svgReferences(request.model_id, request.action)});
-		versions.value.push({run, result: null});
-		followed.value = run.id;
-		prompt.value = '';
-		selecting.value = false;
-		area.value = null;
+		await request();
 	} catch (error) {
-		toast.error(errorMessage(error, store.getTranslation('images.start_failed')));
+		toast.error(errorMessage(error, store.getTranslation(failure)));
 	} finally {
 		starting.value = false;
 	}
 }
+
+const start = (request: Omit<ImageRunRequest, 'source_id'>) =>
+	attempt(async () => {
+		follow(await images.start({...request, source_id: imageId.value, reference_ids: await svgReferences(request.model_id, request.action)}));
+		prompt.value = '';
+		selecting.value = false;
+		area.value = null;
+	}, 'images.start_failed');
 
 const run = (action: ImageAction, model: ImageModel, output: ImageOutput) => start({action, model_id: model.id, prompt: '', output});
 
@@ -325,43 +294,27 @@ function change() {
 	start({action: selecting.value ? 'area' : 'change', model_id: model.id, prompt: prompt.value.trim(), output: current.value.kind, area: area.value ?? undefined});
 }
 
-const offered = (options: string[], value: string | null) => options.find(option => option === value);
+const offered = (options: string[], value?: string) => options.find(option => option === value);
 
-async function more() {
-	const {run} = versions.value[index.value]!;
-	starting.value = true;
-	try {
+const more = () =>
+	attempt(async () => {
+		const {run} = versions.value[index.value]!;
+		const {id, image} = moreModel.value!;
 		await images.start({
 			action: 'generate',
-			model_id: moreModel.value!.id,
+			model_id: id,
 			prompt: run.prompt || versions.value[0]!.run.prompt,
 			output: current.value!.kind,
-			aspect_ratio: offered(moreModel.value!.image.aspect_ratios, run.aspect_ratio),
-			resolution: offered(moreModel.value!.image.resolutions, run.resolution),
-			quality: offered(moreModel.value!.image.qualities, run.quality),
+			aspect_ratio: offered(image.aspect_ratios, run.aspect_ratio),
+			resolution: offered(image.resolutions, run.resolution),
+			quality: offered(image.qualities, run.quality),
 			count: 4,
-			reference_ids: current.value!.kind === 'svg' ? await svgReferences(moreModel.value!.id, 'generate') : [imageId.value],
+			reference_ids: current.value!.kind === 'svg' ? await svgReferences(id, 'generate') : [imageId.value],
 		});
 		router.push('/images');
-	} catch (error) {
-		toast.error(errorMessage(error, store.getTranslation('images.start_failed')));
-	} finally {
-		starting.value = false;
-	}
-}
+	}, 'images.start_failed');
 
-async function save(svg: string) {
-	starting.value = true;
-	try {
-		const version = await saveSvgVersion(imageId.value, svg);
-		versions.value.push(version);
-		router.replace(`/images/${version.result!.id}`);
-	} catch (error) {
-		toast.error(errorMessage(error, store.getTranslation('images.save_failed')));
-	} finally {
-		starting.value = false;
-	}
-}
+const save = (svg: string) => attempt(async () => open(await saveSvgVersion(imageId.value, svg)), 'images.save_failed');
 
 function toggleArea() {
 	selecting.value = !selecting.value;

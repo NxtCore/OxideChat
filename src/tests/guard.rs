@@ -902,6 +902,7 @@ mod tests {
 			let image = guard.check_image_prompt("my password is hunter2", &metadata).await;
 			assert!(matches!(image, Err(omniference::adapters::AdapterError::Forbidden { ref code, .. }) if code == "guard_blocked"), "{image:?}");
 			assert!(guard.check_image_prompt(" ", &metadata).await.is_ok(), "actions without a prompt have nothing to check");
+			assert!(guard.check_image_target("my password is hunter2", &metadata).await.is_ok(), "a fallback target is checked by its own rules only");
 
 			assert!(send(&pool, user, "title", "my password is hunter2").await.is_ok());
 			assert!(send(&pool, user, "rag_ocr", "my password is hunter2").await.is_ok(), "document reading is no prompt");

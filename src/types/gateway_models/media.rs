@@ -1,7 +1,7 @@
 //! Non-chat gateway model fallback: embeddings, rerank, decisions, images and audio never pass Omniference's
 //! middleware chain, so [`MediaFallback`] walks a gateway model's targets around the skin call using [`TargetWalk`].
 
-use super::{ServedTarget, TargetWalk, status_action};
+use super::{FailureAction, ServedTarget, TargetWalk, status_action};
 use crate::types::{
 	GatewayInference, GatewayModelAccessError, GatewayProviderModel, GatewayRoute, GatewayRun, JobState, error_response, translation,
 };
@@ -55,6 +55,13 @@ impl MediaFallback {
 		let done = status.is_success() || self.walk.failed(model_id, status_action(Some(status.as_u16()), ""));
 		self.last = Some((response, inference.served()));
 		done
+	}
+
+	/// Leaves out `model_id`, which may not take the request, without a cooldown: its provider did not fail. `response`
+	/// is the answer when no other target takes it.
+	pub fn refuse(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) {
+		self.walk.failed(model_id, FailureAction::Skip);
+		self.last = Some((response, inference.served()));
 	}
 
 	/// Finishes the walk, updating `inference` to the answering target or returning `503 gateway_model_unavailable`

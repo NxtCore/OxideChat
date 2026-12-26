@@ -60,7 +60,7 @@ Requirements: Docker, Bun, Rust.
 ```bash
 cd e2e
 bun install
-bunx playwright install chromium
+bunx playwright install chromium firefox webkit
 bun run db:start
 cargo build
 bunx playwright test
@@ -68,6 +68,7 @@ bunx playwright test
 
 Use PowerShell for `bun run db:start` on Windows, because Git Bash rewrites the `--tmpfs` path.
 
+- `images.spec.ts` also runs in Firefox and WebKit, because browsers differ in how they draw an SVG into a PNG; every other spec runs in Chromium only. `--project=chromium` leaves the other two out.
 - `E2E_SKIP_BUILD=1` reuses the existing `frontend/.output` build, which saves about 3 minutes per run.
 - `bunx playwright test --ui` opens the interactive runner.
 - `bunx playwright show-report` opens the HTML report with traces, screenshots and videos of failures.

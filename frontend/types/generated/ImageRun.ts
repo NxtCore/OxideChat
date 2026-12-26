@@ -9,7 +9,7 @@ export type ImageRun = { id: string, action: ImageAction, prompt: string, output
 /**
  * `None` for an SVG edited by hand and once the model was deleted.
  */
-model: ImageRunModel | null, aspect_ratio: string | null, resolution: string | null, quality: string | null, count: number, status: ImageRunStatus, 
+model: ImageRunModel | null, count: number, status: ImageRunStatus, 
 /**
  * What can already be drawn of an SVG that a chat model is still writing.
  */
@@ -17,4 +17,4 @@ preview: string | null,
 /**
  * Why the run failed, or what is wrong with the results of a finished one.
  */
-error: string | null, cost: number | null, created_at: string, results: Array<ImageResult>, };
+error: string | null, cost: number | null, created_at: string, results: Array<ImageResult>, aspect_ratio?: string, resolution?: string, quality?: string, };

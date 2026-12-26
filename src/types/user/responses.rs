@@ -47,6 +47,8 @@ pub struct UserListResponse {
 pub struct AuthResponse {
 	pub user: UserResponse,
 	pub chat_provider_selector: crate::types::ChatProviderSelectorResponse,
+	/// The Images page, and whether this user may use it.
+	pub images: crate::types::ImagesStatus,
 }
 
 #[derive(Debug, Serialize)]

@@ -1,3 +1,4 @@
+use super::rows::ImageModelRow;
 use super::{ImageAbilities, ImageAction, ImageModelResponse, ImageOutput};
 use crate::types::models::{Model, ModelListPublic};
 use omniference::types::{ImageSupport, ImageTool, Protocol};
@@ -20,12 +21,6 @@ pub struct ImageModel {
 	pub model: ModelListPublic,
 	pub support: ImageSupport,
 	pub writes_code: bool,
-}
-
-struct ImageModelRow {
-	id: Uuid,
-	support: Option<Json<ImageSupport>>,
-	writes_code: bool,
 }
 
 impl ImageModel {
@@ -120,7 +115,8 @@ impl ImageModel {
 	}
 
 	/// What the page offers for this model. A model that takes a picture can turn it into the output it makes, and
-	/// change a part of it, since the rest is put back; a model without a prompt does only what it is made for.
+	/// change a part of it, since the rest is put back; a model without a prompt does only what it is made for. The choice
+	/// `auto` is not listed, because leaving an option out already lets the model choose.
 	#[must_use]
 	pub fn abilities(&self) -> ImageAbilities {
 		let support = &self.support;
@@ -139,7 +135,6 @@ impl ImageModel {
 			(ImageAction::Upscale, support.upscale_resolutions.iter().any(|size| size == UPSCALE_RESOLUTION)),
 		];
 		let outputs = [(ImageOutput::Image, image), (ImageOutput::Svg, svg)];
-		// Leaving an option out already lets the model choose.
 		let choices = |values: &[String]| values.iter().filter(|value| *value != "auto").cloned().collect();
 		ImageAbilities {
 			outputs: outputs.into_iter().filter_map(|(output, offered)| offered.then_some(output)).collect(),

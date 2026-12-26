@@ -2,8 +2,9 @@
 
 use super::{ImageAction, sanitize_svg};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use image::ImageFormat;
 use image::imageops::FilterType;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use omniference::types::{ContentPart, ImageInput, Message, Role};
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -84,14 +85,23 @@ pub(super) fn messages(action: ImageAction, prompt: &str, source: Option<&SvgSou
 	vec![message(Role::System, vec![ContentPart::Text(INSTRUCTIONS.to_owned())]), message(Role::User, parts)]
 }
 
-/// A picture in a size chat models take; `None` when it cannot be read.
-pub(super) fn readable_picture(picture: &ImageInput) -> Option<ImageInput> {
-	let decoded = image::load_from_memory(&picture.bytes).ok()?;
-	if decoded.width().max(decoded.height()) <= PICTURE_SIDE {
+/// A picture in a size chat models take and the right way up, since not every one of them reads the orientation a camera
+/// stored; `None` when it cannot be read.
+#[must_use]
+pub fn readable_picture(picture: &ImageInput) -> Option<ImageInput> {
+	let mut decoder = ImageReader::new(Cursor::new(&picture.bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+	let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+	let mut decoded = DynamicImage::from_decoder(decoder).ok()?;
+	let fits = decoded.width().max(decoded.height()) <= PICTURE_SIDE;
+	if fits && orientation == Orientation::NoTransforms {
 		return Some(picture.clone());
 	}
+	if !fits {
+		decoded = decoded.resize(PICTURE_SIDE, PICTURE_SIDE, FilterType::Triangle);
+	}
+	decoded.apply_orientation(orientation);
 	let mut bytes = Cursor::new(Vec::new());
-	decoded.resize(PICTURE_SIDE, PICTURE_SIDE, FilterType::Triangle).write_to(&mut bytes, ImageFormat::Png).ok()?;
+	decoded.write_to(&mut bytes, ImageFormat::Png).ok()?;
 	Some(ImageInput {
 		bytes: bytes.into_inner(),
 		media_type: "image/png".to_owned(),

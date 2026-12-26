@@ -197,11 +197,14 @@ export const useMainStore = defineStore('main', {
 				.map(({id, name, is_builtin}) => ({id, name, is_builtin, created_at: createdAt.get(id) ?? new Date().toISOString()}))
 				.sort((a, b) => a.name.localeCompare(b.name));
 		},
-		/** Loads again what the current user may use, after signing in or an admin's change. */
+		applyUserAccess({chat_provider_selector, images}: Pick<Base, 'chat_provider_selector' | 'images'>) {
+			if (this.base) Object.assign(this.base, {chat_provider_selector, images});
+		},
+		/** Loads again what the current user may use, after an admin's change. */
 		async refreshUserAccess() {
 			try {
 				const base = await useNuxtApp().$customFetch<Base>('/api/v1/base');
-				if (this.base && base) Object.assign(this.base, {chat_provider_selector: base.chat_provider_selector, images: base.images});
+				if (base) this.applyUserAccess(base);
 			} catch (e: any) {
 				console.error('Failed to refresh what the user may use:', e?.toString());
 			}
@@ -271,9 +274,7 @@ export const useMainStore = defineStore('main', {
 			});
 			if (response) {
 				this.setUser(response.user);
-				if (this.base && response.chat_provider_selector) {
-					this.base.chat_provider_selector = response.chat_provider_selector;
-				}
+				this.applyUserAccess(response);
 				await Promise.all([this.getBaseData(), chatStore.init()]);
 				await this.applyLanguage();
 			}
@@ -287,7 +288,8 @@ export const useMainStore = defineStore('main', {
 			});
 			if (response) {
 				this.setUser(response.user);
-				await Promise.all([this.applyLanguage(), this.refreshUserAccess()]);
+				this.applyUserAccess(response);
+				await this.applyLanguage();
 			}
 			return response;
 		},
@@ -300,7 +302,8 @@ export const useMainStore = defineStore('main', {
 			});
 			if (response) {
 				this.setUser(response.user);
-				await Promise.all([this.applyLanguage(), this.refreshUserAccess()]);
+				this.applyUserAccess(response);
+				await this.applyLanguage();
 				await chatStore.init();
 			}
 			return response;

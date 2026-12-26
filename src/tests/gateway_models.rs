@@ -805,6 +805,50 @@ mod routing {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn an_image_target_that_may_not_take_the_request_is_skipped_without_a_cooldown(pool: PgPool) -> TestResult {
+		use crate::routes::gateway::media::run_with_fallback;
+		use axum::extract::{Extension, State};
+		use axum::response::Response;
+		use omniference::skins::{SkinContext, SkinRequestMetadata};
+
+		crate::i18n::I18n::init(&pool).await;
+		crate::config::Config::init(&pool).await?;
+		let setup = setup(&pool).await?;
+		let [first, second, _] = setup.targets;
+		sqlx::query("UPDATE gateway_model_targets SET priority = position WHERE gateway_model_id = $1").bind(setup.gateway_id).execute(&pool).await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENROUTER' WHERE id = (SELECT provider_id FROM models WHERE id = $1)").bind(first).execute(&pool).await?;
+		sqlx::query("UPDATE teams SET allowed_upstream_providers = $1").bind(json!({"OPENROUTER": ["studio"]})).execute(&pool).await?;
+		let state = job_state(pool.clone());
+		let context = GatewayCredential::authenticate(&pool, &setup.token).await?;
+		let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+		let handler = |_: State<SkinContext>, metadata: Option<Extension<SkinRequestMetadata>>, (): ()| {
+			let model_id: Uuid = metadata.and_then(|Extension(metadata)| metadata.0.get("oxide_model_id")?.parse().ok()).unwrap_or_default();
+			let _ = sender.send(model_id);
+			std::future::ready(Response::new(axum::body::Body::empty()))
+		};
+		let route = GatewayRoute::for_path("/openai/v1/images/generations");
+		let scope = GatewayRequestScope {
+			db: &pool,
+			context: &context,
+			log: RequestLogContext::start(),
+			usage_type: route.usage_type,
+			streaming: false,
+		};
+		let mut inference = GatewayProviderModel::resolve_inference(&pool, &context, &setup.name).await?;
+		inference.estimate = TokenEstimate::text(10, 0);
+		let admission = crate::utils::gateway_limits::admit(&state, &context, route, Ok(10)).await.map_err(|error| anyhow::anyhow!("{error:?}"))?;
+		let run = GatewayRun { scope, reservation_id: admission.reservation.id };
+		let admitted = AdmittedInference { inference, run, admission };
+		let fields = json!({"prompt": "a barn", "provider": {"only": ["elsewhere"]}});
+		let image = ImageFields::of(MediaKind::Image { images: 0 }, fields.as_object().ok_or("no fields")?);
+		let response = run_with_fallback(&state, admitted, image, |_, _| std::future::ready(()), handler).await;
+		let attempts: Vec<Uuid> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
+		assert_eq!((response.status().as_u16(), attempts), (200, vec![second]));
+		assert!(!cooling_down(&setup.gateway_id, &first), "its provider did not fail");
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn cache_key_pin_beats_session_pin_during_admission(pool: PgPool) -> TestResult {
 		use axum::http::{HeaderMap, HeaderValue};
 

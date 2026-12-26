@@ -15,7 +15,7 @@ export const noSvgEdits = (): SvgEdits => ({colors: {}, texts: {}, hidden: []});
 
 export const hasSvgEdits = (edits: SvgEdits) => edits.hidden.length > 0 || Object.keys(edits.colors).length > 0 || Object.keys(edits.texts).length > 0;
 
-// shortcut: only hex colours and plain rgb() ones, which Recraft writes, are listed; add named ones once models are seen to use them.
+/** shortcut: only hex colours and plain rgb() ones, which Recraft writes, are listed; add named ones once models are seen to use them. */
 const COLOR = /(?<![\w-])((?:fill|stroke|stop-color|flood-color|lighting-color|color)\s*(?:=\s*["']|:\s*))(#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![\w-])|rgb\(\s*\d{1,3}(?:\s*,\s*|\s+)\d{1,3}(?:\s*,\s*|\s+)\d{1,3}\s*\))/gi;
 
 /** `#abc`, `#AABBCC` and `rgb(170, 187, 204)` as `#aabbcc`. */

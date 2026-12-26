@@ -14,7 +14,7 @@ mod svg;
 pub use abilities::ImageModel;
 pub use access::*;
 #[cfg(test)]
-pub use code::{SvgSource, finished_svg, unfinished_svg};
+pub use code::{SvgSource, finished_svg, readable_picture, unfinished_svg};
 #[cfg(test)]
 pub use plan::ImagePlan;
 pub use repository::*;
@@ -24,9 +24,21 @@ pub use service::*;
 pub use svg::sanitize_svg;
 
 use crate::types::files::FileError;
+use std::collections::BTreeMap;
+use uuid::Uuid;
 
 /// Metadata key naming the Images page run a request belongs to; its usage keeps it, so a run's cost is the sum of those rows.
 pub const IMAGE_RUN_METADATA_KEY: &str = "oxide_image_run_id";
+
+/// The metadata every image request of a user carries, so that its usage is recorded for them and the model.
+#[must_use]
+pub fn image_usage_metadata(user_id: &Uuid, model_id: &Uuid) -> BTreeMap<String, String> {
+	BTreeMap::from([
+		("oxide_user_id".to_string(), user_id.to_string()),
+		("oxide_model_id".to_string(), model_id.to_string()),
+		("oxide_request_type".to_string(), "image".to_string()),
+	])
+}
 
 /// Most characters of a prompt on the Images page.
 pub const MAX_IMAGE_PROMPT_CHARS: usize = 10_000;
