@@ -18,7 +18,7 @@ use futures_util::StreamExt;
 use async_trait::async_trait;
 use omniference::adapters::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
-use omniference::types::ChatRequestIR;
+use omniference::types::{ChatRequestIR, Message};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
@@ -133,6 +133,32 @@ impl GuardMiddleware {
 				Err(unavailable())
 			}
 		}
+	}
+
+	/// Checks messages that reach a provider without passing the middleware chain, such as a token count. A rule that
+	/// would block or reroute them refuses the request: a caller has no other model to send them to.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to answer with.
+	pub async fn check_messages(&self, metadata: &BTreeMap<String, String>, messages: Vec<Message>) -> Result<(), AdapterError> {
+		let request = ChatRequestIR { messages, metadata: metadata.clone(), ..ChatRequestIR::default() };
+		let unavailable = || blocked(I18n::get().translate("guard.reroute_unavailable", &None));
+		match self.check(&request).await {
+			Ok(Outcome::Pass) => Ok(()),
+			Ok(Outcome::Block(error)) => Err(error),
+			Ok(Outcome::Reroute { .. }) => Err(unavailable()),
+			Err(error) => {
+				tracing::error!(%error, "guard check of a request outside the middleware chain failed");
+				Err(unavailable())
+			}
+		}
+	}
+
+	/// Whether gateway rules may apply to the subject of `metadata`, so callers skip building messages when none do.
+	#[must_use]
+	pub fn has_gateway_rules(&self, metadata: &BTreeMap<String, String>) -> bool {
+		!self.state.gateway_cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, &subject_of(metadata))
 	}
 
 	async fn evaluate_target(&self, request: &ChatRequestIR) -> anyhow::Result<Outcome> {

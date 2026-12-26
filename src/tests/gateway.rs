@@ -714,6 +714,9 @@ mod estimate {
 		assert_eq!(GatewayRoute::for_path("/openai/v1/unknown").usage_type, GatewayRoute::CHAT.usage_type);
 		assert!(GatewayRoute::CHAT.accepts_presets() && GatewayRoute::RESPONSES.accepts_presets());
 		assert!(GatewayRoute::INFERENCE[2..].iter().all(|route| !route.accepts_presets()));
+		assert_eq!(GatewayRoute::for_path("/openai/v1/responses/input_tokens").class, GatewayRouteClass::Utility);
+		assert_eq!(GatewayRoute::for_path("/anthropic/v1/messages/count_tokens").class, GatewayRouteClass::Utility);
+		assert!(GatewayRoute::INPUT_TOKENS.accepts_presets() && !GatewayRoute::COUNT_TOKENS.accepts_presets());
 	}
 }
 
@@ -1331,6 +1334,27 @@ mod http {
 		assert_eq!((body["data"].as_array().map(Vec::len), &body["has_more"]), (Some(0), &json!(false)));
 		let logged: Vec<_> = logged(&pool).await?.into_iter().map(|(request_type, status, _)| (request_type, status)).collect();
 		assert_eq!(logged, [("gateway.messages".to_owned(), Some(403)), ("gateway.messages".to_owned(), Some(404))]);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn token_counting_checks_the_key_and_model_and_is_never_logged(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let (_, reader) = create_key_in_new_team(&pool, user_id, json!(["inference:read"])).await?;
+		let (_, writer) = create_key_in_new_team(&pool, user_id, json!(["inference:write"])).await?;
+		let (router, _) = router(pool.clone()).await?;
+		let (path, body) = ("/openai/v1/responses/input_tokens", json!({"model": "absent/model", "input": "hi"}));
+		let forbidden = post(&router, path, &reader, json_request(&body)).await?;
+		assert_error(forbidden, 403).await?;
+		let missing = post(&router, path, &writer, json_request(&json!({"input": "hi"}))).await?;
+		assert_eq!(assert_error(missing, 400).await?["error"]["code"], "missing_required_parameter");
+		let absent = post(&router, path, &writer, json_request(&body)).await?;
+		assert_eq!(assert_error(absent, 404).await?["error"]["code"], "model_not_found");
+
+		let (path, body) = ("/anthropic/v1/messages/count_tokens", json!({"model": "absent/model", "messages": [{"role": "user", "content": "hi"}]}));
+		let (status, answer) = anthropic(&router, "POST", path, Some(&writer), Some(&body)).await?;
+		assert_eq!((status, anthropic_error(&answer)), (404, "not_found_error"));
+		assert!(logged(&pool).await?.is_empty());
 		Ok(())
 	}
 

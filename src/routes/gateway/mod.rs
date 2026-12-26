@@ -1,7 +1,7 @@
 use crate::ai;
 use crate::types::guard::{GUARD_HEADER, with_guard_action};
 use crate::types::{
-	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, INFERENCE_READ_SCOPE,
+	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRouteClass, GatewayRun, INFERENCE_READ_SCOPE,
 	INFERENCE_WRITE_SCOPE, JobState, PlaygroundChatRequest, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, ServedTarget,
 	add_request_id_header, admit_inference, authenticate_owned, authenticate_playground_owned, bearer_token_prefix, cache_key_hash, error_response,
 	gateway_context_headers, log_auth_rejection, log_upstream_failure, pre_auth_rate_limited, record_failed_authentication, request_metadata, translation,
@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 pub mod anthropic;
 pub mod media;
+pub mod tokens;
 
 /// Lists the models visible to an authorized gateway API key, only those of `model_type` when set.
 pub async fn run_models(state: &JobState, context: &GatewayAuthContext, model_type: Option<&str>) -> Response {
@@ -199,7 +200,9 @@ async fn authenticate_request(state: &JobState, mut request: Request, next: Next
 			let log = request.extensions().get::<RequestLogContext>().copied();
 			if let (Some(owner), Some(log)) = (owner.filter(|_| scope == INFERENCE_WRITE_SCOPE), log) {
 				let route = GatewayRoute::for_path(request.uri().path());
-				log_auth_rejection(state, (log, route), owner, response.status()).await;
+				if route.class == GatewayRouteClass::Inference {
+					log_auth_rejection(state, (log, route), owner, response.status()).await;
+				}
 			}
 			return response;
 		}

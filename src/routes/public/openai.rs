@@ -1,4 +1,5 @@
 use crate::routes::gateway::media::{run_form, run_json};
+use crate::routes::gateway::tokens::run_count;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
@@ -9,7 +10,7 @@ use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, SkinErrorHandler, SystemOneSkin};
+use omniference::skins::{OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -84,6 +85,17 @@ pub async fn responses(
 	request.model = Some(admitted.inference.engine_model_id.clone());
 	let response = run_responses(request, admitted.inference, admitted.run).await;
 	gateway_limits::complete(&state, admitted.admission, response)
+}
+
+/// Counts the input tokens of a Responses request.
+pub async fn input_tokens(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let messages = |body, model| OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok().map(|ir| ir.messages);
+	run_count(&state, (&context, log), GatewayRoute::INPUT_TOKENS, body, (messages, OpenAIResponsesSkin::handle_input_tokens)).await
 }
 
 fn media_scope<'a>(state: &'a JobState, context: &'a GatewayAuthContext, log: RequestLogContext, route: GatewayRoute, streaming: bool) -> GatewayRequestScope<'a> {
