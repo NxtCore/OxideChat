@@ -197,13 +197,13 @@ export const useMainStore = defineStore('main', {
 				.map(({id, name, is_builtin}) => ({id, name, is_builtin, created_at: createdAt.get(id) ?? new Date().toISOString()}))
 				.sort((a, b) => a.name.localeCompare(b.name));
 		},
-		/** Loads again what the current user may use, after an admin changed it. */
+		/** Loads again what the current user may use, after signing in or an admin's change. */
 		async refreshUserAccess() {
 			try {
 				const base = await useNuxtApp().$customFetch<Base>('/api/v1/base');
 				if (this.base && base) Object.assign(this.base, {chat_provider_selector: base.chat_provider_selector, images: base.images});
 			} catch (e: any) {
-				console.error('Failed to refresh the provider selector:', e?.toString());
+				console.error('Failed to refresh what the user may use:', e?.toString());
 			}
 		},
 		async _pollUntilHealthy() {
@@ -287,10 +287,7 @@ export const useMainStore = defineStore('main', {
 			});
 			if (response) {
 				this.setUser(response.user);
-				await this.applyLanguage();
-				if (this.base && response.chat_provider_selector) {
-					this.base.chat_provider_selector = response.chat_provider_selector;
-				}
+				await Promise.all([this.applyLanguage(), this.refreshUserAccess()]);
 			}
 			return response;
 		},
@@ -303,10 +300,7 @@ export const useMainStore = defineStore('main', {
 			});
 			if (response) {
 				this.setUser(response.user);
-				await this.applyLanguage();
-				if (this.base && response.chat_provider_selector) {
-					this.base.chat_provider_selector = response.chat_provider_selector;
-				}
+				await Promise.all([this.applyLanguage(), this.refreshUserAccess()]);
 				await chatStore.init();
 			}
 			return response;

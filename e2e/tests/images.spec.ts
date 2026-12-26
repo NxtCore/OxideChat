@@ -1,6 +1,6 @@
 import type {Page} from '@playwright/test';
 import {test, expect, saveSettings, type Api} from './support/fixtures';
-import {AUTH_FILES, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
+import {ADMIN, AUTH_FILES, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 import {createKeyViaApi, uniqueName} from './support/gateway';
 
 const EVERYONE = {targets: [{kind: 'everyone'}]};
@@ -281,5 +281,17 @@ test.describe('Images page', () => {
 			await api.patch('/api/v1/admin/config', {provider_routing: routing});
 			await api.delete(`/api/v1/admin/guard/rules/${rule.id}`);
 		}
+	});
+
+	test('the link is there right after signing in, without a reload', async ({page, context, api, t}) => {
+		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+		await context.clearCookies();
+		await page.goto('/auth/login');
+		await page.getByLabel(t('auth.login.email')).fill(ADMIN.email);
+		await page.getByLabel(t('auth.login.password')).fill(ADMIN.password);
+		await page.getByRole('button', {name: t('auth.login.submit')}).click();
+		await page.getByTestId('sidebar-images').click();
+		await expect(page).toHaveURL(/\/images$/);
+		await expect(page.getByRole('combobox', {name: t('images.count')})).toHaveText(t('images.count_one'));
 	});
 });
