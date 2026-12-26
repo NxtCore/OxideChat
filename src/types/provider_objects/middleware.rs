@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::StreamEvent;
 use omniference::types::{ChatRequestIR, Protocol};
+use serde_json::Value;
 use sqlx::types::Json;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -60,6 +61,7 @@ impl StoredResponsesMiddleware {
 			model: request.model.model_id.clone(),
 			metadata: request.metadata.clone(),
 			estimated_cost: estimated_cost.unwrap_or_default(),
+			created: Value::Null,
 		}
 	}
 }
@@ -89,7 +91,7 @@ impl PendingResponse {
 			self.object_id = Some(id.to_owned());
 			self.remember(id.to_owned()).await;
 		}
-		if self.object_id.is_some() && self.job.is_some() && response["status"].is_string() && is_finished(ObjectKind::Response, response) {
+		if self.object_id.is_some() && self.job.is_some() && response["status"].is_string() && is_finished(response) {
 			self.job = None;
 			if let Some(object) = self.object(None)
 				&& let Err(error) = object.take_job(&self.state.db).await

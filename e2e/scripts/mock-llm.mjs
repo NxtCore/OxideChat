@@ -361,6 +361,35 @@ async function media(req, res, path) {
 	}
 }
 
+// A server with OpenAI's video API; a job completes with its second read, unless its prompt asks it to fail.
+const videoJobs = new Map();
+async function video(req, res, path) {
+	if (path === '/v1/models') return sendJson(res, 200, {object: 'list', data: [{id: 'mock-video', object: 'model', created: 0, owned_by: 'mock'}]});
+	if (req.method === 'POST' && path === '/v1/videos') {
+		const isForm = (req.headers['content-type'] ?? '').startsWith('multipart/form-data');
+		const form = isForm ? formFields(await readRaw(req)) : undefined;
+		const body = form ? Object.fromEntries(['model', 'prompt', 'seconds', 'size'].map(name => [name, form.text(name)])) : await readBody(req);
+		const job = {id: `video_mock_${Date.now()}`, object: 'video', model: body.model, status: 'queued', progress: 0, seconds: String(body.seconds ?? 4), size: body.size ?? '1280x720', error: null};
+		videoJobs.set(job.id, {job, reads: 0, fails: body.prompt.includes('FAIL')});
+		return sendJson(res, 200, job);
+	}
+	const [, , id, rest] = path.slice(1).split('/');
+	const kept = videoJobs.get(id);
+	if (!kept) return sendJson(res, 404, {error: {message: `mock: no video ${id}`, type: 'invalid_request_error'}});
+	if (req.method === 'DELETE') {
+		videoJobs.delete(id);
+		return sendJson(res, 200, {id, object: 'video.deleted', deleted: true});
+	}
+	if (rest === 'content') {
+		res.writeHead(200, {'content-type': 'video/mp4'});
+		return res.end(Buffer.from('mock video'));
+	}
+	kept.reads += 1;
+	if (kept.reads < 2) return sendJson(res, 200, {...kept.job, status: 'in_progress', progress: 50});
+	if (kept.fails) return sendJson(res, 200, {...kept.job, status: 'failed', error: {code: 'mock_failure', message: 'mock: the job failed'}});
+	return sendJson(res, 200, {...kept.job, status: 'completed', progress: 100});
+}
+
 // An OpenAI server that keeps responses and conversations; a background response finishes with its second read.
 const keptObjects = new Map();
 async function stored(req, res, path) {
@@ -510,6 +539,7 @@ const server = http.createServer(async (req, res) => {
 		}
 	}
 
+	if (url.pathname.startsWith('/video/')) return video(req, res, url.pathname.slice('/video'.length));
 	if (url.pathname.startsWith('/stored/')) return stored(req, res, url.pathname.slice('/stored'.length));
 
 	// An OpenAI server that only counts: every request has as many tokens as its body has fields.

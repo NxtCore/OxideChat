@@ -27,6 +27,45 @@ function file(name: string, mimeType: string, size: number) {
 	return {name, mimeType, buffer: Buffer.alloc(size, 7)};
 }
 
+test.describe('gateway: video jobs', () => {
+	test('a video is billed per second once its job completed, and a failed one is free', async ({page, t, api, seed}) => {
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Video'), base_url: `${MOCK_LLM_URL}/video`, api_key: MOCK_LLM_KEY, protocols: ['videos']});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('video-key'));
+		try {
+			expect((await api.post(`/api/v1/admin/providers/${provider.id}/sync`)).success).toBe(true);
+			const [model] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+			await api.put(`/api/v1/admin/models/${model.id}/pricing`, {pricing: {input: 0, output: 0, per_video_second: 0.4, tiers: []}});
+			const headers = {authorization: `Bearer ${key.token}`};
+			const call = (method: string, path: string, options: Record<string, unknown> = {}) => page.request.fetch(`/openai/v1${path}`, {method, headers, failOnStatusCode: false, ...options});
+
+			const created = await call('POST', '/videos', {multipart: {model: model.model_id, prompt: 'a rusty gear turning', seconds: '6', input_reference: file('gear.png', 'image/png', 2048)}});
+			expect(created.status(), await created.text()).toBe(200);
+			const {id, status} = await created.json();
+			expect(status).toBe('queued');
+			const log = await waitForLog(api, key.id, created.headers()['x-request-id']);
+			expect([log.request_type, log.status]).toEqual(['gateway.videos', 'success']);
+			expect(Number(log.cost_total)).toBeCloseTo(6 * 0.4, 9);
+			expect((await (await call('GET', `/videos/${id}`)).json()).status).toBe('completed');
+			const content = await call('GET', `/videos/${id}/content`);
+			expect(content.headers()['content-type']).toBe('video/mp4');
+			expect((await content.body()).toString()).toBe('mock video');
+			expect((await call('DELETE', `/videos/${id}`)).status()).toBe(200);
+			expect((await call('GET', `/videos/${id}`)).status()).toBe(404);
+
+			const failing = await call('POST', '/videos', {data: {model: model.model_id, prompt: 'FAIL please', seconds: 4}});
+			expect(failing.status(), await failing.text()).toBe(200);
+			const failure = await waitForLog(api, key.id, failing.headers()['x-request-id']);
+			expect([failure.status, failure.error_category, Number(failure.cost_total)]).toEqual(['error', 'upstream', 0]);
+
+			await page.goto('/developer/endpoints');
+			await expect(page.getByTestId('gateway-route-videos')).toContainText(t('developer.model_type.video'));
+		} finally {
+			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
+			await api.delete(`/api/v1/admin/providers/${provider.id}`);
+		}
+	});
+});
+
 test.describe('OpenAI gateway: non-chat models', () => {
 	test('every non-chat route is admitted, billed and logged like chat', async ({page, t, api, seed}) => {
 		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions', 'embeddings', 'rerank', 'ocr', 'completions', 'fim', 'moderations', 'chat_moderations', 'images', 'image_edits', 'transcriptions', 'translations', 'speech']});

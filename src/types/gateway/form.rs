@@ -128,6 +128,12 @@ impl GatewayForm {
 	}
 
 	async fn encode_multipart(&self, model_override: Option<&str>) -> Result<Multipart, MultipartRejection> {
+		Multipart::from_request(self.encode(model_override), &()).await
+	}
+
+	/// The form as a multipart request, with `model_override` in place of its `model` field.
+	#[must_use]
+	pub fn encode(&self, model_override: Option<&str>) -> Request {
 		let boundary = format!("oxide-{}", Uuid::new_v4().simple());
 		let extra = model_override.map_or(0, |model| model.len() + 128);
 		let size = self.parts.iter().map(|part| part.bytes.len() + 256).sum::<usize>() + extra + 64;
@@ -157,7 +163,7 @@ impl GatewayForm {
 		if let Ok(value) = HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")) {
 			request.headers_mut().insert(CONTENT_TYPE, value);
 		}
-		Multipart::from_request(request, &()).await
+		request
 	}
 }
 

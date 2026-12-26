@@ -36,6 +36,8 @@ export const GATEWAY_ENDPOINTS = [
 			{method: 'POST', path: '/systemone', type: 'systemone', protocol: 'systemone'},
 			{method: 'POST', path: '/images/generations', type: 'image', protocol: 'images'},
 			{method: 'POST', path: '/images/edits', type: 'image', protocol: 'image_edits'},
+			{method: 'POST', path: '/videos', type: 'video', protocol: 'videos'},
+			{method: 'GET', path: '/videos/{id}', type: null, label: 'developer.endpoints.video_jobs'},
 			{method: 'POST', path: '/audio/transcriptions', type: 'transcription', protocol: 'transcriptions'},
 			{method: 'POST', path: '/audio/translations', type: 'transcription', protocol: 'translations'},
 			{method: 'POST', path: '/audio/speech', type: 'speech', protocol: 'speech'},

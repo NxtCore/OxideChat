@@ -705,6 +705,16 @@ mod estimate {
 	}
 
 	#[test]
+	fn videos_reserve_the_seconds_they_ask_for() {
+		let estimate = |body| no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Video, &fields(body), &mut None).tokens();
+		let video = |body: serde_json::Value| estimate(body).units.video;
+		let asked = VideoEstimate { seconds: 4, height: 1080, audio: false };
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat", "seconds": "4", "size": "1080x1920", "generate_audio": false})), Some(asked));
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat", "duration": 4, "resolution": "4K"})), Some(VideoEstimate { height: 2160, audio: true, ..asked }));
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat"})), Some(VideoEstimate { seconds: 8, height: 720, audio: true }));
+	}
+
+	#[test]
 	fn moderation_reserves_one_request_and_no_tokens() {
 		let body = fields(serde_json::json!({"model": "m", "input": "hello"}));
 		let estimate = no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens();
@@ -747,6 +757,8 @@ mod estimate {
 			("/openai/v1/responses/resp_1", "gateway.stored_responses"),
 			("/openai/v1/responses/resp_1/cancel", "gateway.stored_responses"),
 			("/openai/v1/conversations", "gateway.conversations"),
+			("/openai/v1/videos", "gateway.videos"),
+			("/openai/v1/videos/video_1/content", "gateway.video_jobs"),
 			("/openai/v1/conversations/conv_1/items", "gateway.conversations"),
 		] {
 			assert_eq!(GatewayRoute::for_path(path).usage_type, usage_type);
@@ -1035,7 +1047,7 @@ mod models {
 
 	#[test]
 	fn free_standing_model_types_come_from_their_capability() {
-		for (capability, output, expected) in [("MODERATION", "TEXT", "moderation"), ("OCR", "TEXT", "ocr")] {
+		for (capability, output, expected) in [("MODERATION", "TEXT", "moderation"), ("OCR", "TEXT", "ocr"), ("VIDEO_GENERATION", "VIDEO", "video")] {
 			assert_eq!(model_type(&[capability.to_owned()], &[output.to_owned()]), expected);
 		}
 	}
@@ -1312,6 +1324,7 @@ mod http {
 			("/openai/v1/fim/completions", json_request(&json!({"model": "absent/model", "prompt": "def add(", "suffix": "return a + b"}))),
 			("/openai/v1/moderations", json_request(&json!({"input": "hello"}))),
 			("/openai/v1/chat/moderations", json_request(&json!({"model": "absent/model", "input": [{"role": "user", "content": "hello"}]}))),
+			("/openai/v1/videos", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1340,6 +1353,7 @@ mod http {
 				"gateway.systemone Some(404) absent/model",
 				"gateway.transcriptions Some(404) absent/model",
 				"gateway.translations Some(404) absent/model",
+				"gateway.videos Some(404) absent/model",
 			]
 		);
 		Ok(())
@@ -1417,7 +1431,7 @@ mod http {
 		let (key_id, _) = create_key_in_new_team(&pool, owner, json!(["inference:write"])).await?;
 		let (_, token) = create_key_in_new_team(&pool, other, json!(["inference:write"])).await?;
 		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
-		for (kind, id) in [(ObjectKind::Response, "resp_1"), (ObjectKind::Conversation, "conv_1")] {
+		for (kind, id) in [(ObjectKind::Response, "resp_1"), (ObjectKind::Conversation, "conv_1"), (ObjectKind::Video, "video_1")] {
 			ProviderObject::insert(&pool, (kind, id), &provider_id, &key_id, None).await?;
 		}
 		let (router, _) = router(pool.clone()).await?;
@@ -1429,6 +1443,8 @@ mod http {
 			("GET", "/openai/v1/conversations/conv_1"),
 			("DELETE", "/openai/v1/conversations/conv_1/items/msg_1"),
 			("GET", "/openai/v1/responses/resp_unknown"),
+			("GET", "/openai/v1/videos/video_1"),
+			("GET", "/openai/v1/videos/video_1/content"),
 		] {
 			let response = send(&router, method, path, Some(&token)).await?;
 			assert_eq!(assert_error(response, 404).await?["error"]["code"], "not_found", "{method} {path}");

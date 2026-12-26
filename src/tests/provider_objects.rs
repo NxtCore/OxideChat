@@ -15,6 +15,7 @@ mod storage {
 			model: "m".to_owned(),
 			metadata: Default::default(),
 			estimated_cost: rust_decimal::Decimal::ONE,
+			created: serde_json::Value::Null,
 		}
 	}
 

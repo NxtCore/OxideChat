@@ -106,6 +106,7 @@ pub enum Protocol {
 	RerankV2,
 	StoredResponses,
 	Conversations,
+	Videos,
 }
 
 impl Protocol {
@@ -132,6 +133,7 @@ impl Protocol {
 			Self::RerankV2 => OmniProtocol::RerankV2,
 			Self::StoredResponses => OmniProtocol::StoredResponses,
 			Self::Conversations => OmniProtocol::Conversations,
+			Self::Videos => OmniProtocol::Videos,
 		}
 	}
 
@@ -159,7 +161,7 @@ impl Protocol {
 			OmniProtocol::RerankV2 => Self::RerankV2,
 			OmniProtocol::StoredResponses => Self::StoredResponses,
 			OmniProtocol::Conversations => Self::Conversations,
-			_ => return None,
+			OmniProtocol::Videos => Self::Videos,
 		})
 	}
 

@@ -58,6 +58,28 @@ pub struct PriceRates {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(optional))]
 	pub per_page: Option<f64>,
+	/// USD per second of generated video.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub per_video_second: Option<f64>,
+	/// Catalog rates that replace `per_video_second` for some resolutions, or with or without sound.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[cfg_attr(test, ts(as = "Option<Vec<PriceVideoRate>>", optional))]
+	pub video_rates: Vec<PriceVideoRate>,
+}
+
+/// USD per generated second of the videos that match every condition it sets.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PriceVideoRate {
+	/// `720p`, `1080p` or `4k`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub resolution: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub audio: Option<bool>,
+	pub per_second: f64,
 }
 
 /// Rates that apply once the prompt has at least `min_context_tokens` input tokens.
@@ -263,13 +285,16 @@ impl PriceRates {
 			per_request: self.per_request.or(below.per_request),
 			per_search: self.per_search.or(below.per_search),
 			per_page: self.per_page.or(below.per_page),
+			per_video_second: self.per_video_second.or(below.per_video_second),
+			// A manual rate per second counts for every video, so the catalog's exceptions no longer apply.
+			video_rates: if self.per_video_second.is_some() { self.video_rates.clone() } else { below.video_rates.clone() },
 		}
 	}
 
-	/// Whether any per-unit rate (audio second, character, request, search, page) is above zero.
+	/// Whether any per-unit rate (audio second, character, request, search, page, video second) is above zero.
 	#[must_use]
 	pub fn charges_per_unit(&self) -> bool {
-		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page]
+		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page, self.per_video_second]
 			.into_iter()
 			.flatten()
 			.any(|rate| rate > 0.0)
