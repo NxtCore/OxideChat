@@ -99,6 +99,8 @@ pub enum Protocol {
 	Translations,
 	Speech,
 	Ocr,
+	Completions,
+	Fim,
 }
 
 impl Protocol {
@@ -118,6 +120,8 @@ impl Protocol {
 			Self::Translations => OmniProtocol::Translations,
 			Self::Speech => OmniProtocol::Speech,
 			Self::Ocr => OmniProtocol::Ocr,
+			Self::Completions => OmniProtocol::Completions,
+			Self::Fim => OmniProtocol::Fim,
 		}
 	}
 
@@ -138,6 +142,8 @@ impl Protocol {
 			OmniProtocol::Translations => Self::Translations,
 			OmniProtocol::Speech => Self::Speech,
 			OmniProtocol::Ocr => Self::Ocr,
+			OmniProtocol::Completions => Self::Completions,
+			OmniProtocol::Fim => Self::Fim,
 			_ => return None,
 		})
 	}

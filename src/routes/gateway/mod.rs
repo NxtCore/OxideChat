@@ -135,12 +135,13 @@ where
 	with_served_target(handler(State(skin_context), Some(Extension(metadata)), body)).await
 }
 
-/// Marks a guard's answer, logs an upstream failure and ties the budget reservation to the response body.
+/// Marks a guard's answer (unless [`tokens::guard_refusal`] already did), logs an upstream failure and ties the budget reservation to the response body.
 pub(crate) async fn finish_skin(inference: GatewayInference, run: &GatewayRun<'_>, mut response: Response, enforced: Option<&'static str>) -> Response {
 	let status = response.status();
 	let guard_action = match (status, enforced) {
 		(StatusCode::FORBIDDEN, Some(GUARD_BLOCKED)) => Some(GUARD_BLOCKED),
 		(s, Some("rerouted")) if s.is_success() => Some("rerouted"),
+		_ if response.headers().get(GUARD_HEADER).is_some_and(|value| value == GUARD_BLOCKED) => Some(GUARD_BLOCKED),
 		_ => None,
 	};
 	if let Some(action) = guard_action {

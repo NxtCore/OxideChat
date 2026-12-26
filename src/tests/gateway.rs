@@ -646,9 +646,8 @@ mod estimate {
 		value.as_object().cloned().unwrap_or_default()
 	}
 
-	#[test]
-	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
-		let inference = GatewayInference {
+	fn no_model() -> GatewayInference {
+		GatewayInference {
 			model_id: Uuid::nil(),
 			provider_id: Uuid::nil(),
 			provider_kind: crate::types::providers::ProviderKind::Openai,
@@ -663,7 +662,12 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
-		};
+		}
+	}
+
+	#[test]
+	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
+		let inference = no_model();
 		let policy = GatewayRatePolicy::default();
 		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate(&policy, kind, &fields(body), &mut None).tokens();
 		let one_request = UnitEstimate {
@@ -698,6 +702,22 @@ mod estimate {
 		assert!(inference.media_estimate(&limited, MediaKind::Decision, &decision_with_image, &mut None).limiter_tokens().is_err());
 		assert_eq!(inference.media_estimate(&limited, MediaKind::Speech, &fields(serde_json::json!({"model": "m", "input": "hi"})), &mut None).limiter_tokens()?, speech_input_tokens());
 		Ok(())
+	}
+
+	#[test]
+	fn completions_reserve_every_choice_of_every_prompt() {
+		let policy = GatewayRatePolicy::default();
+		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &mut fields(body), &mut None).tokens();
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": 2, "best_of": 3, "max_tokens": 10})).output, 60);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
+		let mut unbounded = fields(serde_json::json!({"model": "m", "prompt": "a"}));
+		let capped = GatewayInference { max_output_tokens: Some(64), ..no_model() };
+		assert_eq!(capped.completion_estimate(&policy, &mut unbounded, &mut None).tokens().output, 64);
+		assert!(!unbounded.contains_key("max_tokens"), "the model decides unless token rules reserve the maximum");
+		let mut limited = GatewayRatePolicy::default();
+		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
+		assert!(capped.completion_estimate(&limited, &mut unbounded, &mut None).limiter_tokens().is_ok());
+		assert_eq!(unbounded["max_tokens"], 64);
 	}
 
 	fn speech_input_tokens() -> u64 {
@@ -1264,6 +1284,8 @@ mod http {
 			("/openai/v1/embeddings", json_request(&json!({"model": "absent/model", "input": "hello"}))),
 			("/openai/v1/rerank", json_request(&json!({"model": "absent/model", "query": "q", "documents": ["a"]}))),
 			("/openai/v1/ocr", json_request(&json!({"model": "absent/model", "document": {"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"}}))),
+			("/openai/v1/completions", json_request(&json!({"model": "absent/model", "prompt": "def add("}))),
+			("/openai/v1/fim/completions", json_request(&json!({"model": "absent/model", "prompt": "def add(", "suffix": "return a + b"}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1279,8 +1301,10 @@ mod http {
 		assert_eq!(
 			types,
 			[
+				"gateway.completions Some(404) absent/model",
 				"gateway.decisions Some(404) absent/model",
 				"gateway.embeddings Some(404) absent/model",
+				"gateway.fim Some(404) absent/model",
 				"gateway.image_generations Some(404) absent/model",
 				"gateway.ocr Some(404) absent/model",
 				"gateway.rerank Some(404) absent/model",

@@ -1,5 +1,6 @@
-//! Non-chat gateway inference: embeddings, rerank, decisions, images and audio.
+//! Non-chat gateway inference: embeddings, rerank, decisions, images, audio and text completions.
 
+use super::tokens::guard_refusal;
 use super::{finish_skin, run_skin, send_skin};
 use crate::types::{
 	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaFallback, MediaKind, admit_inference, error_response,
@@ -11,6 +12,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
 use omniference::skins::{SkinContext, SkinRequestMetadata};
+use omniference::types::{ContentPart, Message, Role};
 use serde_json::{Map, Value};
 use std::future::Future;
 
@@ -29,6 +31,45 @@ where
 		std::future::ready(SkinAwareJson(body))
 	};
 	run_with_fallback(state, admitted, body, handler).await
+}
+
+/// Runs a text completion through its Omniference skin handler. Its prompt goes to models that also chat, but not through
+/// the middleware chain, so every target's guard rules check it here first.
+pub async fn run_completion<F, Fut>(state: &JobState, scope: GatewayRequestScope<'_>, route: GatewayRoute, body: Map<String, Value>, handler: F) -> Response
+where
+	F: Fn(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, SkinAwareJson<Map<String, Value>>) -> Fut + Send + Sync,
+	Fut: Future<Output = Response> + Send,
+{
+	let handler = &handler;
+	let guarded = |context, metadata: Option<Extension<SkinRequestMetadata>>, body: SkinAwareJson<Map<String, Value>>| async move {
+		if let Some(Extension(metadata)) = &metadata
+			&& let Some(refusal) = guard_refusal(metadata, async { Some(completion_messages(&body.0)) }).await
+		{
+			return refusal;
+		}
+		handler(context, metadata, body).await
+	};
+	run_json(state, scope, (route, MediaKind::Completion), body, guarded).await
+}
+
+/// The prompts and the suffix as user messages. Prompts of token IDs are passed on as the numbers they are, which a rule
+/// cannot read but its model still sees.
+fn completion_messages(body: &Map<String, Value>) -> Vec<Message> {
+	let prompts = match body.get("prompt") {
+		Some(Value::Array(prompts)) if prompts.iter().all(Value::is_string) => prompts.iter().collect(),
+		prompt => prompt.into_iter().collect::<Vec<_>>(),
+	};
+	prompts
+		.into_iter()
+		.chain(body.get("suffix"))
+		.filter(|text| !text.is_null())
+		.map(|text| Message {
+			role: Role::User,
+			parts: vec![ContentPart::Text(text.as_str().map_or_else(|| text.to_string(), str::to_owned))],
+			name: None,
+			is_error: None,
+		})
+		.collect()
 }
 
 /// Runs a multipart non-chat request through its Omniference skin handler; `files` names the
@@ -95,6 +136,9 @@ async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kin
 	};
 	let context = scope.context;
 	let mut cached_stats = None;
-	let estimate = |inference: &mut GatewayInference| inference.media_estimate(&context.policy, kind, fields, &mut cached_stats);
+	let estimate = |inference: &mut GatewayInference| match kind {
+		MediaKind::Completion => inference.completion_estimate(&context.policy, fields, &mut cached_stats),
+		_ => inference.media_estimate(&context.policy, kind, fields, &mut cached_stats),
+	};
 	admit_inference(state, scope, route, &requested, estimate).await
 }

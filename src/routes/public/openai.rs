@@ -1,4 +1,4 @@
-use crate::routes::gateway::media::{run_form, run_json};
+use crate::routes::gateway::media::{run_completion, run_form, run_json};
 use crate::routes::gateway::tokens::run_count;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
@@ -10,7 +10,7 @@ use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{OpenAIAudioSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
+use omniference::skins::{OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -142,6 +142,34 @@ pub async fn ocr(
 	let route = GatewayRoute::OCR;
 	let scope = media_scope(&state, &context, log, route, false);
 	run_json(&state, scope, (route, MediaKind::Ocr), body, OpenAIOcrSkin::handle_ocr).await
+}
+
+/// Runs an authorized OpenAI-compatible text completion request, with a `suffix` to fill in the middle.
+pub async fn completions(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::COMPLETIONS;
+	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
+	run_completion(&state, scope, route, body, OpenAICompletionsSkin::handle_completions).await
+}
+
+/// Runs an authorized fill-in-the-middle request (Mistral shape).
+pub async fn fim_completions(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::FIM;
+	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
+	run_completion(&state, scope, route, body, OpenAICompletionsSkin::handle_fim).await
+}
+
+fn is_streaming(body: &Map<String, Value>) -> bool {
+	body.get("stream").and_then(Value::as_bool).unwrap_or(false)
 }
 
 /// Runs an authorized OpenAI-compatible decisions request.

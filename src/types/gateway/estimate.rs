@@ -41,6 +41,8 @@ pub enum MediaKind {
 	Rerank,
 	/// `/ocr`, billed per page; the document is not text input.
 	Ocr,
+	/// `/completions` and `/fim/completions`, bounded by [`GatewayInference::completion_estimate`].
+	Completion,
 	/// `/decisions`, whose input may carry images.
 	Decision,
 	/// `/images/generations` and `/images/edits`, with the number of uploaded images.
@@ -123,6 +125,26 @@ impl GatewayInference {
 			result,
 			limited: policy.has_token_rules(),
 		}
+	}
+
+	/// Bounds a text completion: every choice of every prompt may reach the output maximum, which is applied only when
+	/// token rules reserve it.
+	pub fn completion_estimate(&self, policy: &GatewayRatePolicy, request: &mut Map<String, Value>, cached: &mut Option<PayloadStats>) -> GatewayEstimate {
+		let limited = policy.has_token_rules();
+		if limited && request.get("max_tokens").is_none_or(Value::is_null) && let Some(max) = self.max_output_tokens {
+			request.insert("max_tokens".to_owned(), Value::from(max));
+			*cached = None;
+		}
+		let stats = *cached.get_or_insert_with(|| inspect_map(request));
+		let count = |name: &str| request.get(name).and_then(Value::as_u64);
+		let prompts = match request.get("prompt") {
+			Some(Value::Array(prompts)) if !prompts.first().is_some_and(Value::is_number) => prompts.len() as u64,
+			_ => 1,
+		};
+		let choices = count("n").max(count("best_of")).unwrap_or(1).max(1).saturating_mul(prompts.max(1));
+		let output = count("max_tokens").or(self.max_output_tokens.map(u64::from)).ok_or(GatewayLimitError::Misconfigured);
+		let result = output.map(|output| TokenEstimate::text(TokenEstimate::input_for_bytes(stats.bytes), output.saturating_mul(choices)));
+		GatewayEstimate { result, limited }
 	}
 
 	/// Bounds a Chat Completions request; the output maximum is applied only when token rules reserve it,
@@ -221,7 +243,7 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut units = UnitEstimate { requests: 1, ..UnitEstimate::default() };
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
-		MediaKind::Embeddings | MediaKind::Decision => {}
+		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion => {}
 		MediaKind::Rerank => units.searches = 1,
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
