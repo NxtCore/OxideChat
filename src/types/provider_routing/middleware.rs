@@ -5,7 +5,7 @@ use crate::types::models::Model;
 use crate::types::providers::ProviderKind;
 use crate::types::rag::{KNOWLEDGE_CHAT_METADATA_KEY, ModelAccess, ModelTargets, RoutedModel};
 use async_trait::async_trait;
-use omniference::adapter::AdapterError;
+use omniference::adapters::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::types::{ChatRequestIR, ProviderRouting};
 use std::collections::BTreeMap;

@@ -355,7 +355,7 @@ mod store {
 mod fallback {
 	use crate::types::*;
 	use axum::http::{HeaderMap, HeaderValue};
-	use omniference::adapter::{AdapterError, UpstreamHints};
+	use omniference::adapters::{AdapterError, UpstreamHints};
 	use omniference::types::{ChatRequestIR, ContentPart, Message, Role};
 	use uuid::Uuid;
 
@@ -445,6 +445,7 @@ mod fallback {
 			role,
 			parts: vec![ContentPart::Text(text.to_owned())],
 			name: None,
+			is_error: None,
 		}
 	}
 
@@ -500,7 +501,7 @@ mod routing {
 	use crate::types::*;
 	use async_trait::async_trait;
 	use futures_util::StreamExt;
-	use omniference::adapter::{AdapterError, UpstreamHints};
+	use omniference::adapters::{AdapterError, UpstreamHints};
 	use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 	use omniference::stream::StreamEvent;
 	use omniference::types::{ChatRequestIR, ContentPart, Message, Role};
@@ -661,6 +662,7 @@ mod routing {
 				role: Role::User,
 				parts: vec![ContentPart::Text("hello".to_owned())],
 				name: None,
+				is_error: None,
 			}],
 			metadata: metadata.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),
 			..Default::default()

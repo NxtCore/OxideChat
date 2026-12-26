@@ -228,10 +228,10 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 
 -- Whether a model answers chat requests, from its capabilities and output modalities (the admin's or the model's own):
--- not embeddings, reranking, speech, OCR or System One, not an image generator (image output counts even with tools or reasoning) and not decisions only.
+-- not embeddings, reranking, speech, OCR, System One, moderation or videos, not an image generator (image output counts even with tools or reasoning) and not decisions only.
 CREATE OR REPLACE FUNCTION model_serves_chat(caps JSONB, outputs JSONB) RETURNS BOOLEAN
 LANGUAGE SQL IMMUTABLE AS $$
-    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE']
+    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE', 'MODERATION', 'VIDEO_GENERATION']
         AND NOT outputs ? 'EMBEDDINGS'
         AND NOT ((caps ? 'IMAGE_GENERATION' OR outputs ? 'IMAGE') AND NOT caps ? 'DECISION' AND NOT (outputs ? 'TEXT' AND NOT outputs ? 'IMAGE' AND caps ?| ARRAY['TOOLS', 'REASONING']))
         AND NOT (caps ? 'DECISION' AND NOT caps ?| ARRAY['TOOLS', 'REASONING'])
@@ -4024,7 +4024,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'gateway.errors.budget_exceeded', 'Budget exceeded for this model'),
     ('en', 'gateway.errors.model_resolve', 'Failed to resolve model'),
     ('en', 'gateway.errors.gateway_model_unavailable', 'No model behind this gateway model can take the request right now'),
-    ('en', 'gateway.errors.invalid_type', 'Invalid model type. Use one of: chat, embedding, reranking, transcription, speech, image, decision, systemone.'),
+    ('en', 'gateway.errors.invalid_type', 'Invalid model type. Use one of: chat, embedding, reranking, transcription, speech, image, video, decision, systemone, ocr, moderation.'),
     ('de', 'gateway.errors.auth_missing', 'Bearer-Authentifizierung fehlt'),
     ('de', 'gateway.errors.auth_invalid', 'Ungültige Bearer-Authentifizierung'),
     ('de', 'gateway.errors.api_key_incorrect', 'Der angegebene API-Schlüssel ist ungültig'),
@@ -4037,7 +4037,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.budget_exceeded', 'Budget für dieses Modell überschritten'),
     ('de', 'gateway.errors.model_resolve', 'Modell konnte nicht aufgelöst werden'),
     ('de', 'gateway.errors.gateway_model_unavailable', 'Kein Modell hinter diesem Gateway-Modell kann die Anfrage gerade annehmen'),
-    ('de', 'gateway.errors.invalid_type', 'Ungültiger Modelltyp. Erlaubt sind: chat, embedding, reranking, transcription, speech, image, decision, systemone.'),
+    ('de', 'gateway.errors.invalid_type', 'Ungültiger Modelltyp. Erlaubt sind: chat, embedding, reranking, transcription, speech, image, video, decision, systemone, ocr, moderation.'),
     ('en', 'gateway.errors.limit_requests', 'Request limit exceeded. Please retry later.'),
     ('en', 'gateway.errors.limit_tokens', 'Token limit exceeded. Reduce the requested tokens or retry later.'),
     ('en', 'gateway.errors.limit_concurrency', 'Concurrent request limit exceeded. Please retry later.'),
@@ -4497,6 +4497,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.model_type.transcription', 'Speech to text'),
     ('en', 'developer.model_type.speech', 'Text to speech'),
     ('en', 'developer.model_type.ocr', 'Document reading'),
+    ('en', 'developer.model_type.moderation', 'Moderation'),
+    ('en', 'developer.model_type.video', 'Videos'),
     ('en', 'developer.model_type.systemone', 'System One'),
     ('en', 'developer.playground.tab_chat', 'Conversation'),
     ('en', 'developer.playground.tab_code', 'Code'),
@@ -4587,6 +4589,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.model_type.transcription', 'Sprache zu Text'),
     ('de', 'developer.model_type.speech', 'Text zu Sprache'),
     ('de', 'developer.model_type.ocr', 'Dokumente lesen'),
+    ('de', 'developer.model_type.moderation', 'Moderation'),
+    ('de', 'developer.model_type.video', 'Videos'),
     ('de', 'developer.model_type.systemone', 'System One'),
     ('de', 'developer.playground.tab_chat', 'Unterhaltung'),
     ('de', 'developer.playground.tab_code', 'Code'),

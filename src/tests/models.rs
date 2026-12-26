@@ -858,7 +858,7 @@ mod catalog_pricing {
 	async fn budget_estimates_use_the_context_tier_the_prompt_reaches(pool: PgPool) -> TestResult {
 		let reference = models_dev("gpt-5.4").await?;
 		let tier = reference.tiers.iter().min_by_key(|tier| tier.min_context_tokens).ok_or("no tier")?;
-		let tier_input = tier.input.ok_or("tier has no input rate")?;
+		let tier_input = tier.rates.input.ok_or("tier has no input rate")?;
 		let served = serve(&pool, "gpt-5.4").await?;
 
 		let tokens = crate::types::TokenEstimate::text(u64::from(tier.min_context_tokens), 0);
@@ -1063,7 +1063,7 @@ mod price_sheets {
 			..PriceSheet::default()
 		};
 		let engine = catalog.to_engine().ok_or("priced sheet")?;
-		assert_eq!(engine.per_character, Some(0.000_015));
+		assert_eq!(engine.optional.per_character, Some(0.000_015));
 		assert_eq!(PriceSheet::from_engine(&engine).rates, catalog.rates);
 
 		let sheet = PriceSheet {

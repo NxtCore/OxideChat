@@ -88,6 +88,7 @@ fn tool_message(execs: Option<&Vec<ToolExecutionResponse>>, call_id: &str) -> Om
 		role: Role::Tool,
 		parts: vec![ContentPart::Text(content)],
 		name: Some(call_id.to_string()),
+		is_error: None,
 	}
 }
 
@@ -248,6 +249,7 @@ fn assistant_messages(access: &mut ImageAccess<'_>, stored_parts: Vec<MessagePar
 						role: Role::Assistant,
 						parts: std::mem::take(&mut buffer),
 						name: None,
+						is_error: None,
 					});
 				}
 				result.push(agent_result_message(&agent_id, &agent, &status, &text));
@@ -258,6 +260,7 @@ fn assistant_messages(access: &mut ImageAccess<'_>, stored_parts: Vec<MessagePar
 						role: Role::Assistant,
 						parts: std::mem::take(&mut buffer),
 						name: None,
+						is_error: None,
 					});
 				}
 				unresolved_calls.retain(|c| c != &tool_call_id);
@@ -271,6 +274,7 @@ fn assistant_messages(access: &mut ImageAccess<'_>, stored_parts: Vec<MessagePar
 			role: Role::Assistant,
 			parts: buffer,
 			name: None,
+			is_error: None,
 		});
 	}
 	for call_id in unresolved_calls {
@@ -349,6 +353,7 @@ pub(crate) async fn get_omni_messages(
 				role: if is_assistant { Role::Assistant } else { Role::User },
 				parts: vec![ContentPart::Text(m.content)],
 				name: None,
+				is_error: None,
 			});
 			continue;
 		};
@@ -361,6 +366,7 @@ pub(crate) async fn get_omni_messages(
 				role: Role::User,
 				parts,
 				name: None,
+				is_error: None,
 			});
 		}
 	}

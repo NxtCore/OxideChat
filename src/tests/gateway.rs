@@ -150,6 +150,8 @@ pub mod support {
 			model_id: "test-model".to_string(),
 			input_modalities: Vec::new(),
 			output_modalities: Vec::new(),
+			capabilities: Vec::new(),
+			reasoning_budget: None,
 		}
 	}
 }
@@ -1237,7 +1239,7 @@ mod http {
 		assert_eq!(ids(json_body(chat).await?), ["\"typed/chatty\""]);
 		let all = send(&router, "GET", MODELS_PATH, Some(&token)).await?;
 		assert_eq!(ids(json_body(all).await?).len(), 2);
-		let unknown = send(&router, "GET", "/openai/v1/models?type=video", Some(&token)).await?;
+		let unknown = send(&router, "GET", "/openai/v1/models?type=hologram", Some(&token)).await?;
 		let unknown = assert_error(unknown, 400).await?;
 		assert_eq!(unknown["error"]["code"], "invalid_type");
 		Ok(())

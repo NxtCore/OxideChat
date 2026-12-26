@@ -16,7 +16,7 @@ use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError
 use rust_decimal::Decimal;
 use futures_util::StreamExt;
 use async_trait::async_trait;
-use omniference::adapter::AdapterError;
+use omniference::adapters::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::types::ChatRequestIR;
 use std::collections::BTreeMap;
