@@ -90,21 +90,58 @@ mod tests {
 		}
 	}
 
+	mod code {
+		use super::*;
+
+		#[test]
+		fn replies_are_read_without_what_surrounds_the_svg() {
+			let reply = "Here it is:\n```svg\n<svg viewBox=\"0 0 4 4\"><path/></svg>\n```\nEnjoy";
+			assert_eq!(finished_svg(reply, None).as_deref(), Some("<svg viewBox=\"0 0 4 4\"><path/></svg>"));
+			for reply in ["I cannot draw that", "<svg><path/>", "</svg><svg>"] {
+				assert_eq!(finished_svg(reply, None), None, "{reply}");
+			}
+		}
+
+		#[test]
+		fn an_unfinished_svg_can_be_shown_at_any_point() {
+			let reply = "```svg\n<svg viewBox=\"0 0 4 4\"><g id=\"sun\"><circle r=\"1\"/><text>Hi</text></g><path d=\"M0 0\"/></svg>";
+			let mut shown = 0;
+			for end in 0..=reply.len() {
+				if let Some(preview) = unfinished_svg(&reply[..end], None) {
+					assert_eq!(sanitize_svg(&preview).map(|svg| svg.markup), Some(preview), "it is complete and clean");
+					shown += 1;
+				}
+			}
+			assert!(shown > 60, "{shown}");
+			assert!(unfinished_svg("<svg viewBox=\"0 0 4 4\"><script>alert(1)</script><g id=\"a\"><path d=\"M", None).is_some_and(|svg| svg.contains("id=\"a\"") && !svg.contains("alert")));
+		}
+
+		#[test]
+		fn embedded_pictures_are_not_sent_and_come_back() {
+			let picture = format!("data:image/png;base64,{}", "iVBO".repeat(100));
+			let markup = format!("<svg><image href=\"{picture}\"/><text>data: small</text></svg>");
+			let source = SvgSource::new(&markup).unwrap();
+			assert!(source.code.len() < 100 && source.code.contains("data: small"), "{}", source.code);
+			let changed = source.code.replace("<text>", "<text x=\"1\">");
+			assert_eq!(finished_svg(&changed, Some(&source)), Some(markup.replace("<text>", "<text x=\"1\">")));
+			assert!(SvgSource::new(&"x".repeat(200_001)).is_none());
+		}
+	}
+
 	mod planning {
 		use super::*;
 		use crate::types::models::ModelListPublic;
 		use crate::types::providers::{ProviderKind, ProviderSlim};
-		use omniference::types::{ImageMask, ImageOperation, ImageSupport};
+		use omniference::types::{ImageMask, ImageOperation, ImageSupport, ImageTool};
 		use uuid::Uuid;
 
-		fn model(support: Option<ImageSupport>) -> ImageModel {
-			ImageModel {
-				model: ModelListPublic {
+		fn listed(modalities: &[&str]) -> ModelListPublic {
+				ModelListPublic {
 					id: Uuid::nil(),
 					model_id: "p/m".to_owned(),
 					display_name: "M".to_owned(),
 					capabilities: vec!["IMAGE_GENERATION".to_owned(), "IMAGE_EDITING".to_owned()],
-					input_modalities: Vec::new(),
+					input_modalities: list(modalities),
 					output_modalities: vec!["IMAGE".to_owned()],
 					context_length: None,
 					max_tokens: None,
@@ -118,9 +155,15 @@ mod tests {
 					description: None,
 					is_favorite: false,
 					budget_blocked: false,
-				},
-				support,
-			}
+				}
+		}
+
+		fn model(support: Option<ImageSupport>) -> ImageModel {
+			ImageModel::new(listed(&[]), support, false)
+		}
+
+		fn chat_model(modalities: &[&str]) -> ImageModel {
+			ImageModel::new(listed(modalities), None, true)
 		}
 
 		fn list(values: &[&str]) -> Vec<String> {
@@ -151,6 +194,7 @@ mod tests {
 				output,
 				aspect_ratio: None,
 				resolution: None,
+				quality: None,
 				count: None,
 				reference_ids: Vec::new(),
 				source_id: (action != ImageAction::Generate).then(Uuid::nil),
@@ -184,8 +228,104 @@ mod tests {
 				max_input_images: Some(1),
 				..ImageSupport::default()
 			}));
-			assert_eq!(editor.abilities().actions, [ImageAction::Change]);
-			assert_eq!(model(None).abilities().actions, [ImageAction::Generate, ImageAction::Change]);
+			assert_eq!(editor.abilities().actions, [ImageAction::Change, ImageAction::Area]);
+			assert_eq!(model(None).abilities().actions, [ImageAction::Generate, ImageAction::Change, ImageAction::Area]);
+		}
+
+		#[test]
+		fn a_model_without_a_prompt_does_only_what_it_is_made_for() {
+			let tool = |tool| {
+				model(Some(ImageSupport {
+					min_input_images: Some(1),
+					max_input_images: Some(1),
+					output_formats: list(&["png"]),
+					tool: Some(tool),
+					..ImageSupport::default()
+				}))
+			};
+			let remover = tool(ImageTool::RemoveBackground);
+			assert_eq!(remover.abilities().actions, [ImageAction::Transparent]);
+			assert!(tool(ImageTool::Unknown).abilities().actions.is_empty());
+			let plan = ImagePlan::new(&request(ImageAction::Transparent, ImageOutput::Image), &remover, Some(ImageOutput::Image)).unwrap();
+			assert_eq!((plan.prompt.as_str(), plan.options.background.as_deref(), plan.options.output_format.as_deref()), ("", None, Some("png")));
+		}
+
+		#[test]
+		fn chat_models_make_svgs_and_change_their_code() {
+			let writer = chat_model(&["TEXT"]);
+			assert_eq!(writer.abilities().outputs, [ImageOutput::Svg]);
+			assert_eq!(writer.abilities().actions, [ImageAction::Generate, ImageAction::Change]);
+			let change = request(ImageAction::Change, ImageOutput::Svg);
+			assert!(ImagePlan::new(&change, &writer, Some(ImageOutput::Svg)).is_ok(), "it reads the code, so no picture is needed");
+			assert!(matches!(ImagePlan::new(&request(ImageAction::Generate, ImageOutput::Image), &writer, None), Err(ImageRunError::ModelUnavailable)));
+
+			let seeing = chat_model(&["TEXT", "IMAGE"]);
+			assert_eq!(seeing.abilities().actions, [ImageAction::Generate, ImageAction::Change, ImageAction::Vectorize]);
+			assert!(ImagePlan::new(&request(ImageAction::Vectorize, ImageOutput::Svg), &seeing, Some(ImageOutput::Image)).is_ok());
+		}
+
+		#[test]
+		fn listed_qualities_are_offered_and_sent() {
+			let painter = model(Some(ImageSupport {
+				qualities: list(&["auto", "low", "high"]),
+				max_images: Some(4),
+				output_formats: list(&["png", "svg"]),
+				..ImageSupport::default()
+			}));
+			assert_eq!(painter.abilities().qualities, ["low", "high"]);
+			let mut run = request(ImageAction::Generate, ImageOutput::Image);
+			run.quality = Some("high".to_owned());
+			run.count = Some(2);
+			let plan = ImagePlan::new(&run, &painter, None).unwrap();
+			assert_eq!((plan.options.quality.as_deref(), plan.requests), (Some("high"), vec![2]));
+			run.quality = Some("best".to_owned());
+			assert!(matches!(ImagePlan::new(&run, &painter, None), Err(ImageRunError::Invalid)));
+		}
+
+		#[test]
+		fn an_area_changes_nothing_around_it() {
+			use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+			let file = |width, height, colour: [u8; 4]| {
+				let mut bytes = std::io::Cursor::new(Vec::new());
+				DynamicImage::ImageRgba8(RgbaImage::from_pixel(width, height, Rgba(colour))).write_to(&mut bytes, ImageFormat::Png).unwrap();
+				bytes.into_inner()
+			};
+			let area = ImageArea {
+				x: 0.5,
+				y: 0.0,
+				width: 0.5,
+				height: 0.5,
+			};
+			let pasted = area.paste(&file(200, 100, [10, 20, 30, 255]), &file(64, 64, [250, 0, 0, 255])).unwrap();
+			let picture = image::load_from_memory(&pasted).unwrap().to_rgba8();
+			assert_eq!(picture.dimensions(), (200, 100), "the answer takes the size of the original");
+			for (x, y, pixel) in picture.enumerate_pixels() {
+				if x < 100 || y >= 50 {
+					assert_eq!(pixel.0, [10, 20, 30, 255], "{x},{y}");
+				}
+			}
+			assert_eq!(picture.get_pixel(150, 20).0, [250, 0, 0, 255]);
+			assert_eq!(picture.get_pixel(199, 0).0, [250, 0, 0, 255], "the picture's own border is not softened");
+
+			let see_through = image::load_from_memory(&area.paste(&file(200, 100, [10, 20, 30, 255]), &file(200, 100, [0, 0, 0, 0])).unwrap()).unwrap().to_rgba8();
+			assert_eq!(see_through.get_pixel(150, 20).0, [10, 20, 30, 255], "an empty answer leaves the picture whole");
+		}
+
+		#[test]
+		fn a_model_without_masks_is_told_the_area() {
+			let run = request(ImageAction::Area, ImageOutput::Image);
+			let plan = ImagePlan::new(&run, &model(None), Some(ImageOutput::Image)).unwrap();
+			assert!(!plan.mask && plan.area.is_some());
+			assert!(plan.prompt.contains("from 50% to 100%") && plan.prompt.contains("from 0% to 50%") && plan.prompt.contains("a cat"), "{}", plan.prompt);
+			let masked = ImagePlan::new(&run, &nano(), Some(ImageOutput::Image)).unwrap();
+			assert_eq!((masked.prompt.as_str(), masked.mask), ("a cat", true));
+			let blind = model(Some(ImageSupport {
+				max_input_images: Some(1),
+				mask: Some(ImageMask::Transparent),
+				..ImageSupport::default()
+			}));
+			let plan = ImagePlan::new(&run, &blind, Some(ImageOutput::Image)).unwrap();
+			assert!(!plan.mask && plan.prompt.contains("50%"), "a model that cannot see what the mask covers would lose it");
 		}
 
 		#[test]
@@ -208,7 +348,7 @@ mod tests {
 			let generated = plan(ImageAction::Generate, ImageOutput::Svg, None).unwrap();
 			assert_eq!((generated.operation, generated.prompt.as_str(), generated.options.output_format.as_deref()), (ImageOperation::Generate, "a cat", Some("svg")));
 			let area = plan(ImageAction::Area, ImageOutput::Image, image).unwrap();
-			assert!(area.operation == ImageOperation::Edit && area.mask.is_some());
+			assert!(area.operation == ImageOperation::Edit && area.mask && area.area.is_some());
 			let cut = plan(ImageAction::Transparent, ImageOutput::Image, image).unwrap();
 			assert_eq!((cut.options.background.as_deref(), cut.options.output_format.as_deref()), (Some("transparent"), Some("png")));
 			let large = plan(ImageAction::Upscale, ImageOutput::Image, image).unwrap();
@@ -262,11 +402,9 @@ mod tests {
 				width: 0.5,
 				height: 0.5,
 			};
-			let white = image::load_from_memory(&area.mask((4, 4), ImageMask::White).unwrap().bytes).unwrap().to_luma8();
+			let white = image::load_from_memory(&area.mask((4, 4)).unwrap().bytes).unwrap().to_luma8();
 			let marked: Vec<(u32, u32)> = white.enumerate_pixels().filter(|(_, _, pixel)| pixel.0[0] == 255).map(|(x, y, _)| (x, y)).collect();
 			assert_eq!(marked, [(2, 0), (3, 0), (2, 1), (3, 1)]);
-			let clear = image::load_from_memory(&area.mask((4, 4), ImageMask::Transparent).unwrap().bytes).unwrap().to_rgba8();
-			assert_eq!((clear.get_pixel(3, 0).0[3], clear.get_pixel(0, 0).0[3]), (0, 255));
 		}
 	}
 
@@ -381,23 +519,24 @@ mod tests {
 				.bind(vector)
 				.execute(&pool)
 				.await?;
-			sqlx::query("INSERT INTO models (provider_id, model_id, display_name, is_enabled, output_modalities) VALUES ($1, 'studio/paint', 'Paint', true, '[\"IMAGE\"]'), ($1, 'studio/chat', 'Chat', true, '[\"TEXT\"]')")
+			sqlx::query("INSERT INTO models (provider_id, model_id, display_name, is_enabled, output_modalities) VALUES ($1, 'studio/paint', 'Paint', true, '[\"IMAGE\"]'), ($1, 'studio/chat', 'Chat', true, '[\"TEXT\"]'), ($1, 'studio/other', 'Unserved', true, '[\"IMAGE\"]')")
 				.bind(provider)
+				.execute(&pool)
+				.await?;
+			sqlx::query("INSERT INTO model_configs (model_id, stable_key, name, output_modalities) SELECT id, model_id, 'Paint', '[\"IMAGE\"]' FROM models WHERE model_id = 'studio/paint'")
 				.execute(&pool)
 				.await?;
 			finished_run(&pool, user, vector).await?;
 
-			let all = ImageModel::search(&pool, &user, &ImageModelParams::default()).await?;
-			assert_eq!(all.iter().map(|model| model.model.model_id.as_str()).collect::<Vec<_>>(), ["studio/paint", "studio/vector"]);
-			let params = ImageModelParams {
-				action: Some(ImageAction::Vectorize),
-				output: Some(ImageOutput::Svg),
-				..ImageModelParams::default()
-			};
-			let able = ImageModel::search(&pool, &user, &params).await?;
-			assert_eq!(able.len(), 1);
-			assert_eq!(able[0].image.usual_costs, BTreeMap::from([(ImageAction::Generate, 0.08)]));
-			assert!(ImageModel::search(&pool, &stranger, &ImageModelParams::default()).await?.is_empty(), "no team, no models");
+			let all = ImageModel::list(&pool, &user).await?;
+			let listed: Vec<(&str, bool)> = all.iter().map(|model| (model.model.model_id.as_str(), model.image.writes_code)).collect();
+			assert_eq!(listed, [("studio/chat", true), ("studio/paint", false), ("studio/vector", false)], "chat models write SVGs");
+			assert_eq!(all[0].image.outputs, [ImageOutput::Svg]);
+			assert_eq!(all[2].image.usual_costs, BTreeMap::from([(ImageAction::Generate, 0.08)]));
+			assert!(ImageModel::list(&pool, &stranger).await?.is_empty(), "no team, no models");
+			sqlx::query("UPDATE providers SET kind = 'OPENROUTER' WHERE id = $1").bind(provider).execute(&pool).await?;
+			let routed = ImageModel::list(&pool, &user).await?;
+			assert_eq!(routed.len(), 2, "OpenRouter lists the options of every model its image route serves");
 			Ok(())
 		}
 
@@ -435,24 +574,36 @@ mod tests {
 			let user = create_user(&pool).await?;
 			let team = create_team(&pool, user, "Artists", true).await?;
 			let metadata = BTreeMap::from([("oxide_user_id".to_string(), user.to_string())]);
-			assert!(matches!(image_provider_field(&pool, &ProviderKind::Openrouter, &metadata, None).await, Ok(None)));
+			let fields = |fields: serde_json::Value| fields.as_object().cloned().unwrap_or_default();
+			assert!(matches!(image_routing_field(&pool, &ProviderKind::Openrouter, &metadata, &fields(json!({}))).await, Ok(None)));
 
 			sqlx::query("UPDATE teams SET allowed_upstream_providers = $1 WHERE id = $2")
 				.bind(json!({"OPENROUTER": ["recraft"], "CORTECS": ["scaleway"]}))
 				.bind(team)
 				.execute(&pool)
 				.await?;
-			let field = image_provider_field(&pool, &ProviderKind::Openrouter, &metadata, None).await.map_err(|error| error.to_string())?;
-			assert_eq!(field, Some(json!({"only": ["recraft"]})));
-			let form = json!("{\"data_collection\": \"deny\", \"ONLY\": [\"evil\"]}");
-			let field = image_provider_field(&pool, &ProviderKind::Openrouter, &metadata, Some(&form)).await.map_err(|error| error.to_string())?;
-			assert_eq!(field, Some(json!({"data_collection": "deny", "only": ["recraft"]})), "a form carries the object as text");
-			let other = json!({"only": ["google-vertex"]});
-			for (kind, current) in [(ProviderKind::Openrouter, Some(&other)), (ProviderKind::Cortecs, None)] {
-				let refused = image_provider_field(&pool, &kind, &metadata, current).await;
+			let allowed = [
+				(ProviderKind::Openrouter, json!({}), ("provider", json!({"only": ["recraft"]}))),
+				(
+					ProviderKind::Openrouter,
+					json!({"provider": "{\"data_collection\": \"deny\", \"ONLY\": [\"evil\"]}"}),
+					("provider", json!({"data_collection": "deny", "only": ["recraft"]})),
+				),
+				(ProviderKind::Cortecs, json!({}), ("allowed_providers", json!(["scaleway"]))),
+				(ProviderKind::Cortecs, json!({"allowed_providers": "scaleway"}), ("allowed_providers", json!(["scaleway"]))),
+			];
+			for (kind, sent, expected) in allowed {
+				let field = image_routing_field(&pool, &kind, &metadata, &fields(sent)).await.map_err(|error| error.to_string())?;
+				assert_eq!(field, Some(expected));
+			}
+			for (kind, sent) in [
+				(ProviderKind::Openrouter, json!({"provider": {"only": ["google-vertex"]}})),
+				(ProviderKind::Cortecs, json!({"allowed_providers": ["scaleway", "google"]})),
+			] {
+				let refused = image_routing_field(&pool, &kind, &metadata, &fields(sent)).await;
 				assert!(matches!(refused, Err(AdapterError::Forbidden { ref code, .. }) if code == "provider_not_allowed"), "{refused:?}");
 			}
-			assert!(matches!(image_provider_field(&pool, &ProviderKind::Google, &metadata, None).await, Ok(None)));
+			assert!(matches!(image_routing_field(&pool, &ProviderKind::Google, &metadata, &fields(json!({}))).await, Ok(None)));
 			Ok(())
 		}
 	}

@@ -53,7 +53,10 @@ pub struct ImageAbilities {
 	pub actions: Vec<ImageAction>,
 	pub aspect_ratios: Vec<String>,
 	pub resolutions: Vec<String>,
+	pub qualities: Vec<String>,
 	pub max_references: u32,
+	/// A chat model that writes SVGs as code; it changes an SVG without a picture of it.
+	pub writes_code: bool,
 	/// Average cost in USD of one result of this model here in the last 30 days, per action it ran.
 	pub usual_costs: BTreeMap<ImageAction, f64>,
 }
@@ -107,8 +110,11 @@ pub struct ImageRunResponse {
 	pub model: Option<ImageRunModel>,
 	pub aspect_ratio: Option<String>,
 	pub resolution: Option<String>,
+	pub quality: Option<String>,
 	pub count: i16,
 	pub status: ImageRunStatus,
+	/// What can already be drawn of an SVG that a chat model is still writing.
+	pub preview: Option<String>,
 	/// Why the run failed, or what is wrong with the results of a finished one.
 	pub error: Option<String>,
 	pub cost: Option<f64>,

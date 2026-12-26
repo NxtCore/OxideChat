@@ -57,6 +57,14 @@
 					<ShadSelectItem v-for="option in resolutions" :key="option" :value="option">{{ option }}</ShadSelectItem>
 				</ShadSelectContent>
 			</ShadSelect>
+			<ShadSelect v-if="qualities.length" v-model="quality">
+				<ShadSelectTrigger size="sm" :class="plainTrigger" :aria-label="store.getTranslation('images.quality.label')" data-testid="image-quality">{{
+					qualityLabel(quality)
+				}}</ShadSelectTrigger>
+				<ShadSelectContent>
+					<ShadSelectItem v-for="option in ['auto', ...qualities]" :key="option" :value="option">{{ qualityLabel(option) }}</ShadSelectItem>
+				</ShadSelectContent>
+			</ShadSelect>
 			<ShadSelect v-model="count">
 				<ShadSelectTrigger size="sm" :class="plainTrigger" :aria-label="store.getTranslation('images.count')">{{ countLabel(count) }}</ShadSelectTrigger>
 				<ShadSelectContent>
@@ -97,6 +105,7 @@ const output = ref<ImageOutput>('image');
 const modelId = ref<string>();
 const ratio = ref('1:1');
 const resolution = ref('');
+const quality = ref('auto');
 const count = ref('4');
 const references = ref<{id: string; url: string}[]>([]);
 const uploading = ref(false);
@@ -105,13 +114,17 @@ const dragging = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const promptField = ref<{$el: HTMLTextAreaElement}>();
 
+/** The qualities with a translation; a provider may list others. */
+const QUALITIES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
 const plainTrigger = 'border-transparent bg-transparent px-2 shadow-none hover:bg-accent dark:bg-transparent dark:hover:bg-accent/50';
 
 const model = computed(() => images.modelFor('generate', output.value, modelId.value));
 const ratios = computed(() => model.value?.image.aspect_ratios ?? []);
 const resolutions = computed(() => model.value?.image.resolutions ?? []);
+const qualities = computed(() => model.value?.image.qualities ?? []);
 const canReference = computed(() => references.value.length < (model.value?.image.max_references ?? 0));
 const canSubmit = computed(() => Boolean(prompt.value.trim() && model.value && !starting.value && !uploading.value));
+const qualityLabel = (value: string) => (QUALITIES.includes(value) ? store.getTranslation(`images.quality.${value}`) : value);
 const countLabel = (value: string) => store.getTranslation(value === '1' ? 'images.count_one' : 'images.count_many', {count: value});
 
 watch(
@@ -120,6 +133,7 @@ watch(
 		if (!next) return;
 		if (!ratios.value.includes(ratio.value)) ratio.value = ratios.value[0] ?? '';
 		if (!resolutions.value.includes(resolution.value)) resolution.value = resolutions.value[0] ?? '';
+		if (!qualities.value.includes(quality.value)) quality.value = 'auto';
 		references.value = references.value.slice(0, next.image.max_references);
 	},
 	{immediate: true}
@@ -170,6 +184,7 @@ async function submit() {
 			output: output.value,
 			aspect_ratio: ratio.value || undefined,
 			resolution: resolution.value || undefined,
+			quality: quality.value === 'auto' ? undefined : quality.value,
 			count: Number(count.value),
 			reference_ids: references.value.map(reference => reference.id),
 		});
@@ -188,6 +203,7 @@ function reuse(run: ImageRun) {
 	nextTick(() => {
 		if (run.aspect_ratio && ratios.value.includes(run.aspect_ratio)) ratio.value = run.aspect_ratio;
 		if (run.resolution && resolutions.value.includes(run.resolution)) resolution.value = run.resolution;
+		quality.value = run.quality && qualities.value.includes(run.quality) ? run.quality : 'auto';
 		promptField.value?.$el.focus();
 	});
 }

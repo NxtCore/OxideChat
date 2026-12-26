@@ -2,17 +2,6 @@ use super::{ImageAction, ImageOutput};
 use serde::Deserialize;
 use uuid::Uuid;
 
-/// Query of the image model list.
-#[derive(Debug, Default, Deserialize)]
-pub struct ImageModelParams {
-	/// Only models that can do this and return `output`.
-	pub action: Option<ImageAction>,
-	pub output: Option<ImageOutput>,
-	pub query: Option<String>,
-	pub is_favorite: Option<bool>,
-	pub provider_id: Option<Uuid>,
-}
-
 /// The part of a picture to change, as fractions of its width and height.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -38,8 +27,11 @@ pub struct StartImageRunRequest {
 	#[cfg_attr(test, ts(optional))]
 	pub resolution: Option<String>,
 	#[cfg_attr(test, ts(optional))]
+	pub quality: Option<String>,
+	#[cfg_attr(test, ts(optional))]
 	pub count: Option<u8>,
-	/// Uploaded images or earlier results. Image models read no SVG, so a change to an SVG sends a picture of it here.
+	/// Uploaded images or earlier results. Image models read no SVG, so a change to an SVG sends a picture of it here;
+	/// a chat model reads its code instead.
 	#[serde(default)]
 	#[cfg_attr(test, ts(optional, as = "Option<Vec<Uuid>>"))]
 	pub reference_ids: Vec<Uuid>,

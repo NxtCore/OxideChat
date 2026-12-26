@@ -109,3 +109,6 @@ export async function toPng(urls: string[], width: number, height: number, backg
 export function saveAs(url: string, filename: string) {
 	Object.assign(document.createElement('a'), {href: url, download: filename}).click();
 }
+
+/** An address that shows SVG markup in an `<img>`, where it can run nothing. */
+export const svgUrl = (markup: string) => `data:image/svg+xml,${encodeURIComponent(markup)}`;

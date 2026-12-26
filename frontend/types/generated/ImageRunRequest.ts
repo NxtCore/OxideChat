@@ -10,8 +10,9 @@ export type ImageRunRequest = { action: ImageAction, model_id: string,
 /**
  * Required for `generate`, `change` and `area`; the other actions need none.
  */
-prompt: string, output: ImageOutput, aspect_ratio?: string, resolution?: string, count?: number, 
+prompt: string, output: ImageOutput, aspect_ratio?: string, resolution?: string, quality?: string, count?: number, 
 /**
- * Uploaded images or earlier results. Image models read no SVG, so a change to an SVG sends a picture of it here.
+ * Uploaded images or earlier results. Image models read no SVG, so a change to an SVG sends a picture of it here;
+ * a chat model reads its code instead.
  */
 reference_ids?: Array<string>, source_id?: string, area?: ImageArea, };

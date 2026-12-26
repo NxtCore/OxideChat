@@ -4,10 +4,11 @@ import type {ImageModel, ImageRun, ImageRunRequest, ImageVersion} from '~/types/
 const runsPath = '/api/v1/image-runs';
 const versionsPath = (imageId: string) => `/api/v1/image-versions/${encodeURIComponent(imageId)}`;
 
-export const imageModelsPath = '/api/v1/image-models';
+/** Every model the user may make images with; the list has no pages. */
+export const imageModels = () => useNuxtApp().$customFetch<ImageModel[]>('/api/v1/image-models');
 
-/** Every image model the user may use; the list has no pages. */
-export const imageModels = () => useNuxtApp().$customFetch<PaginatedResponse<ImageModel>>(imageModelsPath);
+export const setModelFavorite = (id: string, isFavorite: boolean) =>
+	useNuxtApp().$customFetch(`/api/v1/models/${id}/favorite`, {method: 'POST', body: {is_favorite: isFavorite}});
 
 export const imageRuns = (page: number) => useNuxtApp().$customFetch<PaginatedResponse<ImageRun>>(runsPath, {params: {page: String(page), size: '20'}});
 

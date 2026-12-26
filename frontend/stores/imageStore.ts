@@ -13,12 +13,20 @@ export const useImageStore = defineStore('images', {
 	}),
 	getters: {
 		running: state => state.runs.some(run => run.status === 'running'),
+		/** The models that can do `action` with `references` pictures. A chat model needs none to change an SVG or draw it again: it has the code or the prompt. */
+		modelsFor: state => (action: ImageAction, output: ImageOutput, references = 0): ImageModel[] =>
+			state.models.filter(
+				({image}) =>
+					image.actions.includes(action) &&
+					image.outputs.includes(output) &&
+					(image.max_references >= references || (image.writes_code && action !== 'vectorize'))
+			),
 	},
 	actions: {
 		ensureModels(): Promise<void> {
 			if (this.modelsLoaded) return Promise.resolve();
 			return inflight('image-models', async () => {
-				this.models = (await imageModels()).items;
+				this.models = await imageModels();
 				this.modelsLoaded = true;
 			});
 		},
@@ -59,12 +67,27 @@ export const useImageStore = defineStore('images', {
 			await deleteImageRun(id);
 			this.runs = this.runs.filter(run => run.id !== id);
 		},
-		/** The model for an action that sends `references` pictures: the given one if it can, else the first that can. */
+		/** The model for an action that sends `references` pictures: the given one if it can, else an image model, else the user's default or a favourite chat model. */
 		modelFor(action: ImageAction, output: ImageOutput, preferred?: string, references = 0): ImageModel | undefined {
-			const able = this.models.filter(
-				model => model.image.actions.includes(action) && model.image.outputs.includes(output) && model.image.max_references >= references && !model.budget_blocked,
+			const able = this.modelsFor(action, output, references).filter(model => !model.budget_blocked);
+			const defaultKey = useMainStore().preferences?.effective_default_model_key;
+			return (
+				able.find(model => model.id === preferred) ??
+				able.find(model => !model.image.writes_code) ??
+				able.find(model => model.model_id === defaultKey) ??
+				able.find(model => model.is_favorite) ??
+				able[0]
 			);
-			return able.find(model => model.id === preferred) ?? able[0];
+		},
+		async toggleFavorite(id: string) {
+			const model = this.models.find(model => model.id === id);
+			if (!model) return;
+			model.is_favorite = !model.is_favorite;
+			try {
+				await setModelFavorite(id, model.is_favorite);
+			} catch {
+				model.is_favorite = !model.is_favorite;
+			}
 		},
 	},
 });

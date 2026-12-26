@@ -1,5 +1,6 @@
 mod abilities;
 mod access;
+mod code;
 mod plan;
 mod repository;
 mod requests;
@@ -12,6 +13,8 @@ mod svg;
 
 pub use abilities::ImageModel;
 pub use access::*;
+#[cfg(test)]
+pub use code::{SvgSource, finished_svg, unfinished_svg};
 #[cfg(test)]
 pub use plan::ImagePlan;
 pub use repository::*;

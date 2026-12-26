@@ -83,7 +83,7 @@ impl ImageRun {
 			r#"
 			SELECT r.id, r.action AS "action: ImageAction", r.prompt, r.output AS "output: ImageOutput",
 			       m.id AS "model_id?", m.model_id AS "model_key?", m.display_name AS "model_name?", p.name AS "provider_name?",
-			       r.aspect_ratio, r.resolution, r.count, r.status AS "status: ImageRunStatus", r.error,
+			       r.aspect_ratio, r.resolution, r.quality, r.count, r.status AS "status: ImageRunStatus", r.preview, r.error,
 			       (SELECT SUM(u.cost_total)::float8 FROM usage_events u WHERE u.image_run_id = r.id) AS cost, r.created_at
 			FROM image_runs r
 			LEFT JOIN models m ON m.id = r.model_id
@@ -175,8 +175,8 @@ impl ImageRun {
 	pub(super) async fn insert(pool: &PgPool, user_id: &Uuid, request: &StartImageRunRequest, root_id: Option<&Uuid>) -> Result<Uuid, sqlx::Error> {
 		sqlx::query_scalar!(
 			r#"
-			INSERT INTO image_runs (user_id, root_id, model_id, action, prompt, output, aspect_ratio, resolution, count)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			INSERT INTO image_runs (user_id, root_id, model_id, action, prompt, output, aspect_ratio, resolution, quality, count)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			RETURNING id
 			"#,
 			user_id,
@@ -187,6 +187,7 @@ impl ImageRun {
 			request.output as ImageOutput,
 			request.aspect_ratio,
 			request.resolution,
+			request.quality,
 			i16::from(request.count.unwrap_or(1))
 		)
 		.fetch_one(pool)
@@ -209,19 +210,25 @@ impl ImageRun {
 			.execute(&mut *connection)
 			.await?;
 		}
-		sqlx::query!("UPDATE image_runs SET status = 'done', error = $2 WHERE id = $1", run_id, error).execute(connection).await?;
+		sqlx::query!("UPDATE image_runs SET status = 'done', error = $2, preview = NULL WHERE id = $1", run_id, error).execute(connection).await?;
+		Ok(())
+	}
+
+	/// Shows what a running run has drawn so far.
+	pub(super) async fn show_preview(pool: &PgPool, run_id: &Uuid, preview: &str) -> Result<(), sqlx::Error> {
+		sqlx::query!("UPDATE image_runs SET preview = $2 WHERE id = $1 AND status = 'running'", run_id, preview).execute(pool).await?;
 		Ok(())
 	}
 
 	/// Closes a run that made nothing.
 	pub(super) async fn fail(pool: &PgPool, run_id: &Uuid, error: Option<&str>) -> Result<(), sqlx::Error> {
-		sqlx::query!("UPDATE image_runs SET status = 'failed', error = $2 WHERE id = $1", run_id, error).execute(pool).await?;
+		sqlx::query!("UPDATE image_runs SET status = 'failed', error = $2, preview = NULL WHERE id = $1", run_id, error).execute(pool).await?;
 		Ok(())
 	}
 
 	/// Closes the runs a stopped server left unfinished; called once at startup, before a new run can start.
 	pub async fn fail_interrupted(pool: &PgPool, reason: &str) {
-		if let Err(error) = sqlx::query!("UPDATE image_runs SET status = 'failed', error = $1 WHERE status = 'running'", reason).execute(pool).await {
+		if let Err(error) = sqlx::query!("UPDATE image_runs SET status = 'failed', error = $1, preview = NULL WHERE status = 'running'", reason).execute(pool).await {
 			tracing::error!(%error, "failed to close interrupted image runs");
 		}
 	}

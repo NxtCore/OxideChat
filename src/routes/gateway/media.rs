@@ -4,7 +4,7 @@ use super::{finish_skin, send_skin};
 use crate::types::guard::with_guard_action;
 use crate::types::{
 	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, GatewayRun, JobState, MediaFallback, MediaKind, admit_inference,
-	error_response, image_provider_field, reject_model_access, request_metadata, translation,
+	error_response, image_routing_field, reject_model_access, request_metadata, translation,
 };
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
@@ -27,10 +27,10 @@ where
 		Err(response) => return *response,
 	};
 	let image = ImageFields::of(kind, &body);
-	let body = move |model: String, provider: Option<Value>| {
+	let body = move |model: String, routing: Option<RoutingField>| {
 		body.insert("model".to_owned(), Value::String(model));
-		if let Some(provider) = provider {
-			body.insert("provider".to_owned(), provider);
+		if let Some((name, value)) = routing {
+			body.insert(name.to_owned(), value);
 		}
 		std::future::ready(SkinAwareJson(body))
 	};
@@ -51,36 +51,43 @@ where
 	};
 	let image = ImageFields::of(kind, &fields);
 	let form = &form;
-	let body = |model: String, provider: Option<Value>| async move {
-		let provider = provider.map(|provider| provider.to_string());
+	let body = |model: String, routing: Option<RoutingField>| async move {
+		// A form repeats the field for every item of a list and carries an object as text.
+		let (name, values) = routing.map_or(("", Vec::new()), |(name, value)| match value {
+			Value::Array(items) => (name, items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()),
+			value => (name, vec![value.to_string()]),
+		});
 		let mut replaced = vec![("model", model.as_str())];
-		replaced.extend(provider.as_deref().map(|provider| ("provider", provider)));
+		replaced.extend(values.iter().map(|value| (name, value.as_str())));
 		form.multipart_with(&replaced).await
 	};
 	run_with_fallback(state, admitted, image, body, handler).await
 }
 
+/// The request field that keeps an image request to the allowed upstream providers, by name.
+type RoutingField = (&'static str, Value);
+
 /// What the guard and the provider allowlist read from an image request, which skips the engine's middlewares.
 pub(crate) struct ImageFields {
 	prompt: String,
-	provider: Option<Value>,
+	fields: Map<String, Value>,
 }
 
 impl ImageFields {
 	fn of(kind: MediaKind, fields: &Map<String, Value>) -> Option<Self> {
 		matches!(kind, MediaKind::Image { .. }).then(|| Self {
 			prompt: fields.get("prompt").and_then(Value::as_str).unwrap_or_default().to_owned(),
-			provider: fields.get("provider").cloned(),
+			fields: ["provider", "allowed_providers"].iter().filter_map(|name| Some(((*name).to_owned(), fields.get(*name)?.clone()))).collect(),
 		})
 	}
 
-	/// Checks the prompt against the guard rules and returns the `provider` field to send to the target of `inference`.
-	async fn admit(&self, state: &JobState, run: &GatewayRun<'_>, inference: &GatewayInference) -> Result<Option<Value>, AdapterError> {
+	/// Checks the prompt against the guard rules and returns the routing field to send to the target of `inference`.
+	async fn admit(&self, state: &JobState, run: &GatewayRun<'_>, inference: &GatewayInference) -> Result<Option<RoutingField>, AdapterError> {
 		let SkinRequestMetadata(metadata) = request_metadata(run, inference);
 		if let Some(guard) = crate::ai::guard() {
 			guard.check_image_prompt(&self.prompt, &metadata).await?;
 		}
-		image_provider_field(&state.db, &inference.provider_kind, &metadata, self.provider.as_ref()).await
+		image_routing_field(&state.db, &inference.provider_kind, &metadata, &self.fields).await
 	}
 }
 
@@ -101,7 +108,7 @@ pub(crate) async fn run_with_fallback<B, BFut, F, Fut>(
 	state: &JobState,
 	admitted: AdmittedInference<'_>,
 	image: Option<ImageFields>,
-	body: impl FnOnce(String, Option<Value>) -> BFut + Clone + Send + Sync,
+	body: impl FnOnce(String, Option<RoutingField>) -> BFut + Clone + Send + Sync,
 	handler: F,
 ) -> Response
 where

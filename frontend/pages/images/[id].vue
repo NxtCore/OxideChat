@@ -96,6 +96,7 @@
 							:selected="selecting ? areaModel : changeModel"
 							:action="selecting ? 'area' : 'change'"
 							:output="current.kind"
+							:references="1"
 							@select="modelId = $event"
 						/>
 						<ShadButton
@@ -161,7 +162,7 @@ import ImageModelSelect from '~/components/images/ImageModelSelect.vue';
 import ImageSvgPanel from '~/components/images/ImageSvgPanel.vue';
 import type {ImageAction, ImageArea, ImageModel, ImageOutput, ImageRunRequest, ImageVersion} from '~/types/images';
 import {postFile} from '~/composables/api/files';
-import {readSvg, saveAs, toPng} from '~/utils/svgEdit';
+import {readSvg, saveAs, svgUrl, toPng} from '~/utils/svgEdit';
 
 // One page for all versions: switching between them must not load everything again.
 definePageMeta({key: 'image', titleKey: 'images.title', titleFallback: 'Images'});
@@ -191,20 +192,25 @@ const area = ref<ImageArea | null>(null);
 const hiddenLayers = ref<string[]>([]);
 const markup = ref('');
 const preview = ref('');
+const followed = ref<string | null>(null);
 
 const imageId = computed(() => String(route.params.id));
 const index = computed(() => versions.value.findIndex(version => version.result?.id === imageId.value));
 const current = computed(() => versions.value[index.value]?.result ?? null);
 const madeWith = computed(() => versions.value[index.value]?.run.model?.id);
 
+/** What a chat model has drawn so far of the change the user waits for. */
+const drawing = computed(() => versions.value.find(version => version.run.id === followed.value && version.run.status === 'running')?.run.preview);
+
 const previewUrl = useObjectUrl(computed(() => (preview.value ? new Blob([preview.value], {type: 'image/svg+xml'}) : null)));
 const shownUrls = computed(() => {
 	if (!current.value) return [];
+	if (drawing.value) return [svgUrl(drawing.value)];
 	if (current.value.layers.length) return current.value.layers.filter(layer => !hiddenLayers.value.includes(layer.id)).map(layer => layer.url);
 	return [current.value.kind === 'svg' && previewUrl.value ? previewUrl.value : current.value.url];
 });
 
-// Every action here sends the picture itself as a reference.
+// Every action here sends the picture itself as a reference, except that a chat model reads the code of an SVG.
 const forOutput = (action: ImageAction) => (current.value ? images.modelFor(action, current.value.kind, modelId.value ?? madeWith.value, 1) : undefined);
 const changeModel = computed(() => forOutput('change'));
 const areaModel = computed(() => (current.value?.kind === 'image' ? forOutput('area') : undefined));
@@ -273,28 +279,27 @@ async function refresh() {
 	const next = await imageVersions(imageId.value);
 	versions.value = next;
 	const finished = next.find(version => pending.includes(version.run.id) && version.result);
-	if (finished && finished.run.id === followed) router.replace(`/images/${finished.result!.id}`);
+	if (finished && finished.run.id === followed.value) router.replace(`/images/${finished.result!.id}`);
 }
 
-/** The current picture as references a model can read: none read SVG, so one is sent as a PNG of what is shown. */
-async function svgReferences(): Promise<string[]> {
+/** An SVG as a reference for a model that reads pictures only: a PNG of what is shown. */
+async function svgReferences(modelId: string, action: ImageAction): Promise<string[]> {
 	const {width, height, kind} = current.value!;
-	if (kind !== 'svg') return [];
+	const {image} = images.models.find(model => model.id === modelId)!;
+	if (kind !== 'svg' || (image.writes_code && (action === 'change' || !image.max_references))) return [];
 	const scale = Math.max(1024 / Math.max(width, height), 256 / Math.min(width, height));
 	const png = await toPng(shownUrls.value, Math.round(width * scale), Math.round(height * scale), '#ffffff');
 	return [(await postFile(new File([png], 'image.png', {type: 'image/png'}), 'image')).id];
 }
-
-let followed: string | null = null;
 
 useIntervalFn(() => versions.value.some(version => version.run.status === 'running') && refresh().catch(() => {}), 2000);
 
 async function start(request: Omit<ImageRunRequest, 'source_id'>) {
 	starting.value = true;
 	try {
-		const run = await images.start({...request, source_id: imageId.value, reference_ids: await svgReferences()});
+		const run = await images.start({...request, source_id: imageId.value, reference_ids: await svgReferences(request.model_id, request.action)});
 		versions.value.push({run, result: null});
-		followed = run.id;
+		followed.value = run.id;
 		prompt.value = '';
 		selecting.value = false;
 		area.value = null;
@@ -326,8 +331,9 @@ async function more() {
 			output: current.value!.kind,
 			aspect_ratio: offered(moreModel.value!.image.aspect_ratios, run.aspect_ratio),
 			resolution: offered(moreModel.value!.image.resolutions, run.resolution),
+			quality: offered(moreModel.value!.image.qualities, run.quality),
 			count: 4,
-			reference_ids: current.value!.kind === 'svg' ? await svgReferences() : [imageId.value],
+			reference_ids: current.value!.kind === 'svg' ? await svgReferences(moreModel.value!.id, 'generate') : [imageId.value],
 		});
 		router.push('/images');
 	} catch (error) {

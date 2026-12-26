@@ -125,16 +125,20 @@ async fn policy_for(pool: &PgPool, metadata: &BTreeMap<String, String>) -> Resul
 	}
 }
 
-/// The `provider` field an image request to a provider of `kind` must carry so it only reaches the upstream providers
-/// its subject may use; `None` when no allowlist applies. Image requests do not pass the middleware. `current` is the
-/// client's own field: an object, or its JSON text in a multipart form.
-///
-/// Only `OpenRouter` takes such a field, so an allowlist for another routing provider refuses the request.
+/// The field an image request to a provider of `kind` must carry so it only reaches the upstream providers its subject
+/// may use, by name; `None` when no allowlist applies. Image requests do not pass the middleware. `fields` are the
+/// client's own, whose choice is kept as far as it is allowed: `OpenRouter`'s `provider` object (its JSON text in a
+/// multipart form), or Cortecs' `allowed_providers`.
 ///
 /// # Errors
 ///
 /// Returns the refusal to answer with, or an internal error when the policy cannot be loaded.
-pub async fn image_provider_field(pool: &PgPool, kind: &ProviderKind, metadata: &BTreeMap<String, String>, current: Option<&Value>) -> Result<Option<Value>, AdapterError> {
+pub async fn image_routing_field(
+	pool: &PgPool,
+	kind: &ProviderKind,
+	metadata: &BTreeMap<String, String>,
+	fields: &Map<String, Value>,
+) -> Result<Option<(&'static str, Value)>, AdapterError> {
 	if !kind.routes_upstream() {
 		return Ok(None);
 	}
@@ -145,26 +149,40 @@ pub async fn image_provider_field(pool: &PgPool, kind: &ProviderKind, metadata: 
 	if !policy.is_restricted(kind) {
 		return Ok(None);
 	}
-	if *kind != ProviderKind::Openrouter {
-		return Err(not_allowed(&ProviderRoutingError::NoneAllowed));
+	let restrict = |requested| Ok::<_, AdapterError>(policy.restrict(kind, requested).map_err(|error| not_allowed(&error))?.unwrap_or_default());
+	match kind {
+		ProviderKind::Openrouter => {
+			let mut field = match fields.get("provider") {
+				Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+				Some(Value::Object(field)) => field.clone(),
+				_ => Map::new(),
+			};
+			let routing = restrict(serde_json::from_value(Value::Object(field.clone())).ok())?;
+			field.retain(|key, _| !["order", "only"].iter().any(|name| key.eq_ignore_ascii_case(name)));
+			field.insert("only".to_string(), json!(routing.only));
+			if let Some(order) = routing.order {
+				field.insert("order".to_string(), json!(order));
+			}
+			Ok(Some(("provider", Value::Object(field))))
+		}
+		ProviderKind::Cortecs => {
+			let only = match fields.get(CORTECS_ALLOWED_PROVIDERS) {
+				Some(Value::Array(slugs)) => slugs.iter().filter_map(|slug| slug.as_str().map(str::to_owned)).collect(),
+				Some(Value::String(slug)) => vec![slug.clone()],
+				_ => Vec::new(),
+			};
+			let routing = restrict((!only.is_empty()).then(|| ProviderRouting {
+				only: Some(only),
+				..ProviderRouting::default()
+			}))?;
+			Ok(Some((CORTECS_ALLOWED_PROVIDERS, json!(routing.only))))
+		}
+		_ => Err(not_allowed(&ProviderRoutingError::NoneAllowed)),
 	}
-	let current = match current {
-		Some(Value::String(text)) => serde_json::from_str(text).ok(),
-		current => current.cloned(),
-	};
-	let mut field = match current {
-		Some(Value::Object(field)) => field,
-		_ => Map::new(),
-	};
-	let requested = serde_json::from_value(Value::Object(field.clone())).ok();
-	let routing = policy.restrict(kind, requested).map_err(|error| not_allowed(&error))?.unwrap_or_default();
-	field.retain(|key, _| !["order", "only"].iter().any(|name| key.eq_ignore_ascii_case(name)));
-	field.insert("only".to_string(), json!(routing.only));
-	if let Some(order) = routing.order {
-		field.insert("order".to_string(), json!(order));
-	}
-	Ok(Some(Value::Object(field)))
 }
+
+/// Cortecs' list of the upstream providers a request may reach.
+const CORTECS_ALLOWED_PROVIDERS: &str = "allowed_providers";
 
 fn metadata_uuid(metadata: &BTreeMap<String, String>, key: &str) -> Option<Uuid> {
 	metadata.get(key).and_then(|value| Uuid::parse_str(value).ok())

@@ -121,7 +121,10 @@ import type {ModelList} from '~/types/chat';
 
 const props = defineProps<{
 	/** The model list with its search, paging and filter: `reactive(useModelPicker(...))`, owned by the caller. */
-	picker: ModelPickerState;
+	picker: Pick<
+		ModelPickerState,
+		'models' | 'providers' | 'loading' | 'loadingMore' | 'searchQuery' | 'selectedFilter' | 'canLoadMore' | 'onSearchInput' | 'selectFilter'
+	> & {loadMore: () => unknown};
 	/** Shown in place of the models, when the caller has nothing to list. */
 	empty?: string | null;
 	isSelected?: (model: ModelList) => boolean;

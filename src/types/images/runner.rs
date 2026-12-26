@@ -1,24 +1,31 @@
+use super::code::{self, SvgSource};
 use super::plan::ImagePlan;
 use super::runs::{NewResult, SourceResult};
-use super::{IMAGE_RUN_METADATA_KEY, ImageAction, ImageModel, ImageOutput, ImageRun, ImageRunError, ImageRunResponse, StartImageRunRequest, get_images_for_user, sanitize_svg, store_image_in};
+use super::{IMAGE_RUN_METADATA_KEY, ImageAction, ImageArea, ImageModel, ImageOutput, ImageRun, ImageRunError, ImageRunResponse, StartImageRunRequest, get_images_for_user, sanitize_svg, store_image_in};
 use crate::i18n::{I18n, Language};
 use crate::types::files::{FileError, FileStorage, IMAGE_RUN_SOURCE};
 use crate::types::models::ModelListPublic;
-use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, JobState, image_estimate, image_provider_field};
+use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetSubject, JobState, TokenEstimate, image_estimate, image_routing_field};
 use crate::utils::images::{detected_image_mime, safe_image_mime};
+use futures_util::StreamExt;
 use futures_util::future::join_all;
 use omniference::adapters::{AdapterError, InferenceError};
-use omniference::types::{ImageInput, ImageOutput as ProviderImage, ImageRequestIR, ModelRef};
+use omniference::stream::StreamEvent;
+use omniference::types::{ChatRequestIR, ImageInput, ImageOutput as ProviderImage, ImageRequestIR, Modality, ModelRef};
 use serde_json::{Map, Value};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 /// Longest one upstream request may take; large pictures of thinking models need several minutes.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+/// How often a run shows more of an SVG that is being written.
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(1500);
+/// Output reserved for an SVG by a model without a known output limit.
+const CODE_OUTPUT_TOKENS: u64 = 16_000;
 /// Longest provider message kept as the reason of a failed run.
 const MAX_ERROR_CHARS: usize = 300;
 
@@ -34,9 +41,14 @@ struct Runner {
 	plan: ImagePlan,
 	target: ModelRef,
 	model: ModelListPublic,
+	/// A chat model, which writes the SVG as code.
+	writes_code: bool,
 	inputs: Vec<ImageInput>,
 	source: Option<SourceResult>,
 }
+
+/// What one upstream request returned, or what the user reads about its failure (`None`: only the log explains it).
+type Answer = Result<Vec<ProviderImage>, Option<String>>;
 
 /// A stored picture of a run.
 struct StoredPicture {
@@ -73,6 +85,7 @@ impl ImageRun {
 			prompt: request.prompt,
 			plan,
 			target,
+			writes_code: model.writes_code,
 			model: model.model,
 			inputs,
 			source,
@@ -122,16 +135,7 @@ impl Runner {
 			("oxide_request_type".to_string(), "image".to_string()),
 			(IMAGE_RUN_METADATA_KEY.to_string(), self.run_id.to_string()),
 		]);
-		if let Some(guard) = crate::ai::guard() {
-			guard.check_image_prompt(&self.prompt, &metadata).await.map_err(|error| described(&error.into()))?;
-		}
-		let field = image_provider_field(&self.state.db, &self.model.provider.kind, &metadata, None)
-			.await
-			.map_err(|error: AdapterError| described(&error.into()))?;
-		let raw_request = field.map(|field| Map::from_iter([("provider".to_string(), field)]));
-		let mask = self.mask().await?;
-
-		let answers = join_all(self.plan.requests.iter().map(|count| self.send(*count, &metadata, raw_request.clone(), mask.clone()))).await;
+		let answers = if self.writes_code { self.write(&metadata).await? } else { self.draw(&metadata).await? };
 		let mut pictures = Vec::with_capacity(answers.len());
 		let mut failure = None;
 		for answer in answers {
@@ -144,6 +148,10 @@ impl Runner {
 			return Err(failure.flatten());
 		}
 		let partial = failure.is_some();
+		if let Some(area) = self.plan.area {
+			let original = std::mem::take(&mut self.inputs).into_iter().next().map(|input| input.bytes).unwrap_or_default();
+			pictures = tokio::task::spawn_blocking(move || pasted(area, &original, pictures)).await.ok().flatten().ok_or(None)?;
+		}
 		self.inputs = Vec::new();
 		self.store(pictures, partial).await.map_err(|error| {
 			tracing::error!(%error, run_id = %self.run_id, "failed to store the results of an image run");
@@ -151,13 +159,110 @@ impl Runner {
 		})
 	}
 
+	/// The answers of an image model, one per request.
+	async fn draw(&self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, Option<String>> {
+		// Image requests skip the engine's middlewares, so the guard and the provider allowlist are asked here.
+		if let Some(guard) = crate::ai::guard() {
+			guard.check_image_prompt(&self.prompt, metadata).await.map_err(|error| described(&error.into()))?;
+		}
+		let field = image_routing_field(&self.state.db, &self.model.provider.kind, metadata, &Map::new())
+			.await
+			.map_err(|error: AdapterError| described(&error.into()))?;
+		let raw_request = field.map(|(name, value)| Map::from_iter([(name.to_owned(), value)]));
+		let mask = self.mask().await?;
+		Ok(join_all(self.plan.requests.iter().map(|count| self.send(*count, metadata, raw_request.clone(), mask.clone()))).await)
+	}
+
+	/// The SVGs a chat model writes, one per request. Its requests pass the engine's middlewares like any chat.
+	async fn write(&mut self, metadata: &BTreeMap<String, String>) -> Result<Vec<Answer>, Option<String>> {
+		let source = match self.source.as_ref().filter(|source| source.kind == ImageOutput::Svg) {
+			Some(source) => Some(self.svg_source(&source.file_id).await?),
+			None => None,
+		};
+		let inputs = std::mem::take(&mut self.inputs);
+		let pictures = tokio::task::spawn_blocking(move || inputs.iter().map(code::readable_picture).collect::<Option<Vec<_>>>());
+		let pictures = pictures.await.ok().flatten().ok_or_else(|| Some(message("invalid")))?;
+		let messages = code::messages(self.action, &self.plan.prompt, source.as_ref(), &pictures);
+		let requests = (0..self.plan.requests.len()).map(|index| {
+			let mut request = ChatRequestIR {
+				model: self.target.clone(),
+				messages: messages.clone(),
+				metadata: metadata.clone(),
+				stream: true,
+				..ChatRequestIR::default()
+			};
+			// An admin may have corrected what the model reads.
+			request.model.input_modalities = self.model.input_modalities.iter().filter_map(|code| Modality::from_code(code)).collect();
+			self.write_one(request, source.as_ref(), index == 0)
+		});
+		Ok(join_all(requests).await)
+	}
+
+	async fn svg_source(&self, file_id: &Uuid) -> Result<SvgSource, Option<String>> {
+		let files = get_images_for_user(&self.state.db, std::slice::from_ref(file_id), self.user_id).await.map_err(|error| {
+			tracing::error!(%error, run_id = %self.run_id, "failed to load the SVG to change");
+			None
+		})?;
+		let markup = files.get(file_id).and_then(|(bytes, _)| std::str::from_utf8(bytes).ok()).ok_or_else(|| Some(message("invalid_svg")))?;
+		SvgSource::new(markup).ok_or_else(|| Some(message("svg_too_long")))
+	}
+
+	/// One chat request, with a budget reservation of its own; `previews` shows the drawing while it is written.
+	async fn write_one(&self, mut request: ChatRequestIR, source: Option<&SvgSource>, previews: bool) -> Answer {
+		let bytes = crate::types::chat::runner::agent::prompt_bytes(&request.messages);
+		let output = self.model.max_tokens.and_then(|tokens| u64::try_from(tokens).ok()).filter(|tokens| *tokens > 0).unwrap_or(CODE_OUTPUT_TOKENS);
+		let admission = self.reserve(TokenEstimate::text(TokenEstimate::input_for_bytes(bytes), output)).await?;
+		request.metadata.extend(reservation_metadata(&admission));
+		match tokio::time::timeout(REQUEST_TIMEOUT, self.read_svg(request, source, previews)).await {
+			Ok(svg) => Ok(vec![ProviderImage {
+				bytes: svg?.into_bytes(),
+				media_type: "image/svg+xml".to_owned(),
+			}]),
+			Err(_) => Err(Some(message("timed_out"))),
+		}
+	}
+
+	async fn read_svg(&self, request: ChatRequestIR, source: Option<&SvgSource>, previews: bool) -> Result<String, Option<String>> {
+		let mut stream = crate::ai::get().chat(request).await.map_err(|error| {
+			tracing::warn!(%error, run_id = %self.run_id, model = %self.model.model_id, "SVG request failed");
+			described(&error)
+		})?;
+		let mut reply = String::new();
+		let mut shown = Instant::now();
+		while let Some(event) = stream.next().await {
+			match event {
+				StreamEvent::TextDelta { content } => reply.push_str(&content),
+				StreamEvent::Error { code, message } => {
+					tracing::warn!(%code, %message, run_id = %self.run_id, model = %self.model.model_id, "SVG request failed");
+					return Err(None);
+				}
+				StreamEvent::Done => break,
+				_ => {}
+			}
+			if previews && shown.elapsed() >= PREVIEW_INTERVAL {
+				self.show_preview(&reply, source).await;
+				shown = Instant::now();
+			}
+		}
+		code::finished_svg(&reply, source).ok_or_else(|| Some(message("no_svg")))
+	}
+
+	async fn show_preview(&self, reply: &str, source: Option<&SvgSource>) {
+		let Some(preview) = code::unfinished_svg(reply, source) else {
+			return;
+		};
+		if let Err(error) = ImageRun::show_preview(&self.state.db, &self.run_id, &preview).await {
+			tracing::warn!(%error, run_id = %self.run_id, "failed to show a preview");
+		}
+	}
+
+	/// The mask to send, if the model takes one.
 	async fn mask(&self) -> Result<Option<ImageInput>, Option<String>> {
-		let (Some((area, kind)), Some(first)) = (self.plan.mask, self.inputs.first()) else {
+		let (Some(area), Some(first)) = (self.plan.area.filter(|_| self.plan.mask), self.inputs.first()) else {
 			return Ok(None);
 		};
 		let size = dimensions(&first.bytes).ok_or_else(|| Some(message("invalid")))?;
-		let mask = tokio::task::spawn_blocking(move || area.mask(size, kind)).await;
-		match mask {
+		match tokio::task::spawn_blocking(move || area.mask(size)).await {
 			Ok(Ok(mask)) => Ok(Some(mask)),
 			failed => {
 				tracing::error!(?failed, "failed to draw an image mask");
@@ -167,12 +272,10 @@ impl Runner {
 	}
 
 	/// One upstream request for `count` images, with a budget reservation of its own.
-	async fn send(&self, count: u32, metadata: &BTreeMap<String, String>, raw_request: Option<Map<String, Value>>, mask: Option<ImageInput>) -> Result<Vec<ProviderImage>, Option<String>> {
-		let admission = self.reserve(count).await?;
+	async fn send(&self, count: u32, metadata: &BTreeMap<String, String>, raw_request: Option<Map<String, Value>>, mask: Option<ImageInput>) -> Answer {
+		let admission = self.reserve(image_estimate(self.plan.prompt.len() as u64, self.inputs.len() as u64, count)).await?;
 		let mut metadata = metadata.clone();
-		if let Some(reservation) = &admission.reservation {
-			metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), reservation.id.to_string());
-		}
+		metadata.extend(reservation_metadata(&admission));
 		let mut options = self.plan.options.clone();
 		options.n = (count > 1).then_some(count);
 		let request = ImageRequestIR {
@@ -196,8 +299,7 @@ impl Runner {
 		}
 	}
 
-	async fn reserve(&self, count: u32) -> Result<BudgetAdmission, Option<String>> {
-		let estimate = image_estimate(self.plan.prompt.len() as u64, self.inputs.len() as u64, count);
+	async fn reserve(&self, estimate: TokenEstimate) -> Result<BudgetAdmission, Option<String>> {
 		self.state
 			.budget_ledger
 			.reserve_for_model(&self.state.db, BudgetSubject::user(self.user_id), &self.model.id, estimate)
@@ -273,6 +375,26 @@ impl Runner {
 			})
 			.collect()
 	}
+}
+
+fn reservation_metadata(admission: &BudgetAdmission) -> Option<(String, String)> {
+	admission.reservation.as_ref().map(|reservation| (BUDGET_RESERVATION_METADATA_KEY.to_string(), reservation.id.to_string()))
+}
+
+/// The answers of a model with only `area` taken from them; `None` when one cannot be read.
+fn pasted(area: ImageArea, original: &[u8], answers: Vec<ProviderImage>) -> Option<Vec<ProviderImage>> {
+	answers
+		.into_iter()
+		.map(|answer| {
+			Some(ProviderImage {
+				bytes: area
+					.paste(original, &answer.bytes)
+					.inspect_err(|error| tracing::warn!(%error, "failed to put a changed area into its picture"))
+					.ok()?,
+				media_type: "image/png".to_owned(),
+			})
+		})
+		.collect()
 }
 
 /// The bytes to store for a provider's picture, their type and size.

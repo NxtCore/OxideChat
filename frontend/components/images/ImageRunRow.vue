@@ -53,7 +53,7 @@
 				</span>
 			</NuxtLink>
 			<template v-if="run.status === 'running'">
-				<ImagePending v-for="index in run.count" :key="index" :run="run" />
+				<ImagePending v-for="index in run.count" :key="index" :run="run" :preview="index === 1 ? run.preview : null" />
 			</template>
 		</div>
 		<p v-if="run.status === 'done' && run.error" class="mt-2 flex items-center gap-2 text-sm text-muted-foreground" role="status" data-testid="image-run-notice">

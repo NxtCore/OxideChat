@@ -22,6 +22,22 @@ async function generate(page: Page, t: (key: string) => string, prompt: string) 
 	return run;
 }
 
+async function pickModel(page: Page, model: string) {
+	await page.getByTestId('image-model').click();
+	await page.getByRole('dialog').getByRole('textbox').fill(model);
+	await page.getByTestId('picker-model').filter({hasText: model}).first().getByRole('button').first().click();
+}
+
+async function selectArea(page: Page) {
+	await page.getByTestId('image-select-area').click();
+	const box = (await page.getByTestId('image-canvas').boundingBox())!;
+	await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6, {steps: 4});
+	await page.mouse.up();
+	await expect(page.getByTestId('image-area')).toBeVisible();
+}
+
 test.describe('Images page', () => {
 	test.describe.configure({mode: 'serial'});
 
@@ -86,6 +102,110 @@ test.describe('Images page', () => {
 		await page.goto('/images');
 		const refused = await generate(page, t, `REFUSEME ${Date.now()}`);
 		await expect(refused.getByRole('alert')).toContainText('this prompt was refused');
+	});
+
+	test('models of every provider are offered with what their APIs take', async ({page, t, api}) => {
+		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+		const painters = [
+			{vendor: 'openai', kind: 'OPENAI', model: 'gpt-image-2.6-flare', ratio: true, quality: true, reported_cost: undefined},
+			{vendor: 'cortecs', kind: 'CORTECS', model: 'gemini-3.1-flash-image', ratio: true, quality: false, reported_cost: {unit: 'credits', usd_per_credit: '0.000001', source: 'usage.cost'}},
+			{vendor: 'google', kind: 'GOOGLE', model: 'gemini-nano-banana-3', ratio: true, quality: false, reported_cost: undefined},
+		];
+		const created: string[] = [];
+		try {
+			for (const {vendor, kind, reported_cost} of painters) {
+				const provider = await api.post('/api/v1/admin/providers', {kind, name: uniqueName(vendor), base_url: `${MOCK_LLM_URL}/painters/${vendor}`, api_key: MOCK_LLM_KEY, reported_cost});
+				created.push(provider.id);
+				const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
+				expect(sync.success, JSON.stringify(sync)).toBe(true);
+			}
+			for (const {vendor, model, ratio, quality} of painters) {
+				await page.goto('/images');
+				await pickModel(page, model);
+				await expect(page.getByTestId('image-ratio')).toHaveCount(ratio ? 1 : 0);
+				await expect(page.getByTestId('image-quality')).toHaveCount(quality ? 1 : 0);
+				await page.getByTestId('image-ratio').click();
+				await page.getByRole('option', {name: '16:9'}).click();
+				if (quality) {
+					await page.getByTestId('image-quality').click();
+					await page.getByRole('option', {name: t('images.quality.low')}).click();
+				}
+				const run = await generate(page, t, `A ${vendor} house ${Date.now()}`);
+				await expect(run.getByTestId('image-result')).toBeVisible();
+				await run.getByTestId('image-result').click();
+				await page.getByTestId('image-change').fill('Paint it green');
+				await page.getByTestId('image-change-submit').click();
+				await expect(page.getByTestId('image-version')).toHaveCount(2);
+				await selectArea(page);
+				await page.getByTestId('image-change').fill('A red door');
+				await page.getByTestId('image-change-submit').click();
+				await expect(page.getByTestId('image-version')).toHaveCount(3);
+				await expect(page.getByTestId('image-version-pending')).toHaveCount(0);
+			}
+			await expect(async () => {
+				const runs: {items: {model: {id: string} | null; prompt: string; cost: number | null}[]} = await api.get('/api/v1/image-runs');
+				for (const {vendor} of painters) expect(runs.items.find(run => run.prompt.startsWith(`A ${vendor} house`))?.cost, vendor).toBeGreaterThan(0);
+			}).toPass();
+		} finally {
+			for (const id of created) await api.delete(`/api/v1/admin/providers/${id}`);
+		}
+	});
+
+	test('a chat model writes an SVG and changes its code, and appears for SVGs only', async ({page, t, api, seed}) => {
+		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+		await page.goto('/images');
+		await page.getByTestId('image-model').click();
+		await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.publicId);
+		await expect(page.getByTestId('picker-model')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+
+		await page.getByTestId('image-output-svg').click();
+		await pickModel(page, seed.model.publicId);
+		const run = await generate(page, t, `A lighthouse ${Date.now()}`);
+		await expect(run.getByTestId('image-preview')).toBeVisible({timeout: 30_000});
+		await expect(run.getByTestId('image-result')).toBeVisible({timeout: 30_000});
+		await run.getByTestId('image-result').click();
+		await page.getByTestId('image-change').fill('Add a boat');
+		await expect(page.getByTestId('image-model')).toContainText(seed.model.displayName);
+		await page.getByTestId('image-change-submit').click();
+		await expect(page.getByTestId('image-version')).toHaveCount(2, {timeout: 30_000});
+		await page.getByTestId('svg-tab-code').click();
+		await expect(page.locator('pre code')).not.toContainText('script');
+	});
+
+	test('a model that only removes backgrounds is offered for that alone', async ({page, t, api}) => {
+		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+		await page.goto('/images');
+		const run = await generate(page, t, `A cat ${Date.now()}`);
+		await run.getByTestId('image-result').click();
+		await page.getByTestId('image-model').click();
+		await expect(page.getByTestId('picker-model').first()).toBeVisible();
+		await expect(page.getByTestId('picker-model').filter({hasText: 'Remove Background'})).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(page.getByTestId('image-action-transparent')).toContainText('Remove Background');
+		await page.getByTestId('image-action-transparent').click();
+		await expect(page.getByTestId('image-version')).toHaveCount(2);
+	});
+
+	test('the model picker filters by provider and favourites', async ({page, api}) => {
+		await api.patch('/api/v1/admin/config', {images: {enabled: true}});
+		await page.goto('/images');
+		await page.getByTestId('image-output-svg').click();
+		await page.getByTestId('image-model').click();
+		const rows = page.getByTestId('picker-model');
+		const vector = rows.filter({hasText: 'Studio Vector'});
+		await expect(vector).toHaveCount(1);
+		const provider = (await api.get(`/api/v1/admin/providers/${providerId}`)).name;
+		await page.getByRole('button', {name: provider, exact: true}).click();
+		await expect(rows).toHaveCount(1);
+		await vector.getByTestId('image-model-favorite').click();
+		await page.getByTestId('image-model-favorites').click();
+		await expect(vector).toHaveCount(1);
+		await page.reload();
+		await page.getByTestId('image-output-svg').click();
+		await page.getByTestId('image-model').click();
+		await page.getByTestId('image-model-favorites').click();
+		await expect(vector).toHaveCount(1);
 	});
 
 	test('only the chosen users get the page', async ({page, api, browser, baseURL, seed, allowErrors}) => {

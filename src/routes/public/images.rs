@@ -1,6 +1,6 @@
 //! The Images page: models, runs and the versions of a result.
 
-use crate::types::{AppError, AuthUser, ImageAccess, ImageModel, ImageModelParams, ImageRun, JobState, Page, PageQuery, SaveSvgRequest, StartImageRunRequest, json_ok};
+use crate::types::{AppError, AuthUser, ImageAccess, ImageModel, ImageRun, JobState, PageQuery, SaveSvgRequest, StartImageRunRequest, json_ok};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -10,13 +10,10 @@ use uuid::Uuid;
 
 /// GET /api/v1/image-models
 ///
-/// The image models the user may use and what each can do; always complete, so there is never a second page.
-pub async fn list_models(State(state): State<Arc<JobState>>, user: AuthUser, Query(params): Query<ImageModelParams>) -> Result<Response, AppError> {
+/// The models the user may make images with and what each can do: image models, and chat models for SVGs.
+pub async fn list_models(State(state): State<Arc<JobState>>, user: AuthUser) -> Result<Response, AppError> {
 	ImageAccess::require(&state.db, &user).await?;
-	json_ok(Page {
-		has_more: false,
-		items: ImageModel::search(&state.db, &user.id, &params).await?,
-	})
+	json_ok(ImageModel::list(&state.db, &user.id).await?)
 }
 
 /// GET /api/v1/image-runs
