@@ -35,7 +35,11 @@
 					:alt="versions[index]!.run.prompt"
 					:selecting="selecting"
 					:transparent="current.kind === 'svg' || current.layers.length > 0 || versions[index]!.run.action === 'transparent'"
-				/>
+				>
+					<div v-if="waiting" class="absolute inset-0 flex" :class="waiting.preview ? 'items-end p-2' : 'items-center justify-center bg-background/60'">
+						<ImageCreating :run="waiting" />
+					</div>
+				</ImageCanvas>
 
 				<p v-if="versions[index]?.run.error" class="flex shrink-0 items-center gap-2 px-4 py-2 text-sm text-muted-foreground" role="status" data-testid="image-notice">
 					<AlertTriangle class="h-4 w-4 shrink-0" />{{ versions[index]!.run.error }}
@@ -122,11 +126,12 @@
 							<button
 								type="button"
 								class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/60 disabled:opacity-50"
-								:disabled="starting"
+								:disabled="starting || waiting?.action === offer.action"
 								:data-testid="`image-action-${offer.action}`"
 								@click="run(offer.action, offer.model, offer.output)"
 							>
-								<component :is="offer.icon" class="h-4 w-4 shrink-0 text-muted-foreground" />
+								<Loader2 v-if="waiting?.action === offer.action" class="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
+								<component :is="offer.icon" v-else class="h-4 w-4 shrink-0 text-muted-foreground" />
 								<span class="min-w-0 flex-1">
 									<span class="block text-sm">{{ store.getTranslation(`images.actions.${offer.action}`) }}</span>
 									<span class="block truncate text-xs text-muted-foreground">{{
@@ -157,6 +162,7 @@ import {onKeyStroke, useIntervalFn, useObjectUrl} from '@vueuse/core';
 import {AlertTriangle, ArrowLeft, BoxSelect, Download, Layers, Loader2, Maximize2, PenTool, Scissors, Sparkles} from 'lucide-vue-next';
 import {toast} from 'vue-sonner';
 import ImageCanvas from '~/components/images/ImageCanvas.vue';
+import ImageCreating from '~/components/images/ImageCreating.vue';
 import ImageLayersPanel from '~/components/images/ImageLayersPanel.vue';
 import ImageModelSelect from '~/components/images/ImageModelSelect.vue';
 import ImageSvgPanel from '~/components/images/ImageSvgPanel.vue';
@@ -199,13 +205,13 @@ const index = computed(() => versions.value.findIndex(version => version.result?
 const current = computed(() => versions.value[index.value]?.result ?? null);
 const madeWith = computed(() => versions.value[index.value]?.run.model?.id);
 
-/** What a chat model has drawn so far of the change the user waits for. */
-const drawing = computed(() => versions.value.find(version => version.run.id === followed.value && version.run.status === 'running')?.run.preview);
+/** The change the user waits for on the version they started it from; `preview` is what a chat model has drawn so far. */
+const waiting = computed(() => versions.value.find(version => version.run.id === followed.value && version.run.status === 'running')?.run);
 
 const previewUrl = useObjectUrl(computed(() => (preview.value ? new Blob([preview.value], {type: 'image/svg+xml'}) : null)));
 const shownUrls = computed(() => {
 	if (!current.value) return [];
-	if (drawing.value) return [svgUrl(drawing.value)];
+	if (waiting.value?.preview) return [svgUrl(waiting.value.preview)];
 	if (current.value.layers.length) return current.value.layers.filter(layer => !hiddenLayers.value.includes(layer.id)).map(layer => layer.url);
 	return [current.value.kind === 'svg' && previewUrl.value ? previewUrl.value : current.value.url];
 });
@@ -251,6 +257,7 @@ async function load() {
 watch(
 	imageId,
 	id => {
+		followed.value = null;
 		area.value = null;
 		selecting.value = false;
 		hiddenLayers.value = [];

@@ -96,7 +96,10 @@ test.describe('Images page', () => {
 		const run = await generate(page, t, `A red barn ${Date.now()}`);
 		await run.getByTestId('image-result').click();
 		await page.getByTestId('image-action-vectorize').click();
+		await expect(page.getByTestId('image-canvas').getByTestId('image-creating')).toBeVisible();
+		await expect(page.getByTestId('image-action-vectorize')).toBeDisabled();
 		await expect(page.getByTestId('image-version')).toHaveCount(2);
+		await expect(page.getByTestId('image-creating')).toHaveCount(0);
 		await expect(page.getByTestId('svg-color').first()).toBeVisible();
 
 		await page.goto('/images');

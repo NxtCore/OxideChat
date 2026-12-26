@@ -25,6 +25,7 @@
 				:style="{left: percent(area.x), top: percent(area.y), width: percent(area.width), height: percent(area.height)}"
 				data-testid="image-area"
 			/>
+			<slot />
 		</div>
 	</div>
 </template>
