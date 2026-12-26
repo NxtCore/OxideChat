@@ -406,7 +406,7 @@ impl Config {
 	/// Returns an error if serialization or a database write fails; nothing is changed then.
 	pub async fn apply_update(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
 		let mut tx = pool.begin().await?;
-		let mut before = Self::lock_stored(&mut tx).await?;
+		let before = Self::lock_stored(&mut tx).await?;
 		Self::store_settings(&mut tx, req).await?;
 		Self::store_chat_settings(&mut tx, req).await?;
 		Self::store_registration(&mut tx, req.registration).await?;
@@ -416,11 +416,16 @@ impl Config {
 		if let Some(storage) = req.storage {
 			Self::set_or_clear(&mut tx, "storage_quota_mb", Some(&storage.quota_mb.map(|mb| mb.to_string()))).await?;
 		}
-		let mut after = Self::lock_stored(&mut tx).await?;
-		before.retain(|key, value| after.get(key) != Some(value) || after.remove(key).is_none());
-		AuditLog::write_config(&mut tx, actor_id, &serde_json::json!({"before": before, "after": after})).await?;
+		let after = Self::lock_stored(&mut tx).await?;
+		let metadata = serde_json::json!({"before": Self::differing(&before, &after), "after": Self::differing(&after, &before)});
+		AuditLog::write_config(&mut tx, actor_id, &metadata).await?;
 		tx.commit().await?;
 		self.reload(pool).await
+	}
+
+	/// The entries of `settings` that `other` lacks or stores with another value.
+	fn differing<'a>(settings: &'a BTreeMap<String, String>, other: &BTreeMap<String, String>) -> BTreeMap<&'a String, &'a String> {
+		settings.iter().filter(|(key, value)| other.get(*key) != Some(*value)).collect()
 	}
 
 	/// Every stored setting, locked until the transaction ends.

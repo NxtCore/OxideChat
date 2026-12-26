@@ -56,16 +56,7 @@
 						<span class="min-w-0 flex-1 truncate" :class="{'text-muted-foreground line-through': edits.hidden.includes(part.index)}">{{
 							labelOf(part)
 						}}</span>
-						<ShadButton
-							variant="ghost"
-							size="icon-sm"
-							:aria-label="store.getTranslation(edits.hidden.includes(part.index) ? 'images.show_part' : 'images.hide_part', {name: labelOf(part)})"
-							@focus="focus = part.index"
-							@blur="focus = null"
-							@click="toggle(part.index)"
-						>
-							<EyeOff v-if="edits.hidden.includes(part.index)" class="text-muted-foreground" /><Eye v-else />
-						</ShadButton>
+						<ImageHideButton :id="part.index" v-model:hidden="edits.hidden" :name="labelOf(part)" @focus="focus = part.index" @blur="focus = null" />
 					</li>
 				</ul>
 			</section>
@@ -89,16 +80,17 @@
 
 <script setup lang="ts">
 import {useClipboard} from '@vueuse/core';
-import {Check, Copy, Eye, EyeOff, Loader2} from 'lucide-vue-next';
-import {applySvgEdits, hasSvgEdits, noSvgEdits, readSvg, svgColors, type SvgPart} from '~/utils/svgEdit';
+import {Check, Copy, Loader2} from 'lucide-vue-next';
+import ImageHideButton from '~/components/images/ImageHideButton.vue';
+import {applySvgEdits, hasSvgEdits, noSvgEdits, readSvg, svgColors, type SvgEdits, type SvgPart} from '~/utils/svgEdit';
 
 const props = defineProps<{markup: string; saving: boolean}>();
 const emit = defineEmits<{save: [svg: string]; preview: [svg: string]}>();
+const edits = defineModel<SvgEdits>('edits', {required: true});
 
 const store = useMainStore();
 const {copy, copied} = useClipboard();
 
-const edits = ref(noSvgEdits());
 const focus = ref<number | null>(null);
 
 const colors = computed(() => svgColors(props.markup).slice(0, 24));
@@ -117,10 +109,5 @@ function setColor(color: string, value: string) {
 function setText(index: number, value: string) {
 	if (value === content.value.texts[index]) delete edits.value.texts[index];
 	else edits.value.texts[index] = value;
-}
-
-function toggle(index: number) {
-	const {hidden} = edits.value;
-	edits.value.hidden = hidden.includes(index) ? hidden.filter(part => part !== index) : [...hidden, index];
 }
 </script>

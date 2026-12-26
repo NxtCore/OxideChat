@@ -187,6 +187,14 @@ impl ImageRun {
 		.await
 	}
 
+	/// Keeps a run from being deleted until the transaction ends; `false` when the user has no such run (any more).
+	pub(super) async fn lock(connection: &mut PgConnection, user_id: &Uuid, id: &Uuid) -> Result<bool, sqlx::Error> {
+		let run = sqlx::query_scalar!("SELECT id FROM image_runs WHERE id = $1 AND user_id = $2 FOR UPDATE", id, user_id)
+			.fetch_optional(connection)
+			.await?;
+		Ok(run.is_some())
+	}
+
 	/// Stores the results of a run, at least one, and closes it.
 	pub(super) async fn finish(connection: &mut PgConnection, run_id: &Uuid, results: &[NewResult], error: Option<&str>) -> Result<(), sqlx::Error> {
 		let mut insert = QueryBuilder::new("INSERT INTO image_results (run_id, position, file_id, kind, width, height, layer_ids) ");
@@ -230,11 +238,9 @@ impl ImageRun {
 	/// [`ImageRunError::NotFound`], [`ImageRunError::InvalidSvg`], a storage error such as a full quota, or the database error.
 	pub async fn save_svg(pool: &PgPool, user_id: &Uuid, source_id: &Uuid, svg: &str) -> Result<ImageVersionResponse, ImageRunError> {
 		let source = Self::source(pool, user_id, source_id).await?;
-		let svg = sanitize_svg(svg).ok_or(ImageRunError::InvalidSvg)?;
+		let markup = svg.to_owned();
+		let svg = tokio::task::spawn_blocking(move || sanitize_svg(&markup)).await.ok().flatten().ok_or(ImageRunError::InvalidSvg)?;
 		let mut tx = FileStorage::begin_store(pool, user_id, svg.markup.len()).await?;
-		let stored = store_image_in(&mut tx, svg.markup.as_bytes(), "image/svg+xml", Some(*user_id), Some(IMAGE_RUN_SOURCE))
-			.await
-			.map_err(|error| FileError::Storage(error.to_string()))?;
 		let run_id = sqlx::query_scalar!(
 			"INSERT INTO image_runs (user_id, root_id, action, prompt, output) VALUES ($1, $2, 'edit', '', 'svg') RETURNING id",
 			user_id,
@@ -242,6 +248,9 @@ impl ImageRun {
 		)
 		.fetch_one(&mut *tx)
 		.await?;
+		let stored = store_image_in(&mut tx, svg.markup.as_bytes(), "image/svg+xml", Some(*user_id), Some(IMAGE_RUN_SOURCE))
+			.await
+			.map_err(|error| FileError::Storage(error.to_string()))?;
 		let result = NewResult {
 			file_id: stored.id,
 			kind: ImageOutput::Svg,
@@ -255,31 +264,40 @@ impl ImageRun {
 		Ok(ImageVersionResponse { result: run.results.first().cloned(), run })
 	}
 
+	/// Locks a run, its results and the changes made to them until the transaction ends; returns the results.
+	async fn lock_with_versions(connection: &mut PgConnection, user_id: &Uuid, id: &Uuid) -> Result<Vec<Uuid>, ImageRunError> {
+		if !Self::lock(&mut *connection, user_id, id).await? {
+			return Err(ImageRunError::NotFound);
+		}
+		let results = sqlx::query_scalar!("SELECT id FROM image_results WHERE run_id = $1 FOR UPDATE", id).fetch_all(&mut *connection).await?;
+		sqlx::query!("SELECT id FROM image_runs WHERE root_id = ANY($1) FOR UPDATE", &results).fetch_all(connection).await?;
+		Ok(results)
+	}
+
 	/// Deletes a run with its results, all their versions and their files. The file of a version split into layers belongs
-	/// to the picture it was split from and stays with it.
+	/// to the picture it was split from and stays with it. Waits for a change that is just storing its results, so that
+	/// their files are deleted too; one that finishes later finds its run gone and stores nothing.
 	///
 	/// # Errors
 	///
 	/// [`ImageRunError::NotFound`], or the database error; nothing is deleted then.
 	pub async fn delete(pool: &PgPool, user_id: &Uuid, id: &Uuid) -> Result<(), ImageRunError> {
 		let mut tx = pool.begin().await?;
+		let originals = Self::lock_with_versions(&mut tx, user_id, id).await?;
 		let files: Vec<Uuid> = sqlx::query_scalar!(
 			r#"
 			SELECT DISTINCT file.id AS "id!"
 			FROM image_results i
 			JOIN image_runs r ON r.id = i.run_id
 			CROSS JOIN LATERAL UNNEST(i.layer_ids || i.file_id) AS file(id)
-			WHERE r.user_id = $2 AND (r.id = $1 OR r.root_id IN (SELECT id FROM image_results WHERE run_id = $1))
+			WHERE r.id = $1 OR r.root_id = ANY($2)
 			"#,
 			id,
-			user_id
+			&originals
 		)
 		.fetch_all(&mut *tx)
 		.await?;
-		let deleted = sqlx::query!("DELETE FROM image_runs WHERE id = $1 AND user_id = $2", id, user_id).execute(&mut *tx).await?;
-		if deleted.rows_affected() == 0 {
-			return Err(ImageRunError::NotFound);
-		}
+		sqlx::query!("DELETE FROM image_runs WHERE id = $1", id).execute(&mut *tx).await?;
 		let paths = sqlx::query_scalar!(
 			r#"
 			DELETE FROM files f

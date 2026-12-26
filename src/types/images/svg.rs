@@ -269,19 +269,29 @@ fn without_comments(css: &str) -> String {
 	clean
 }
 
+/// `css` with `replacement` for every part that starts with `start`, in upper or lower case. `length` measures such a part
+/// in the text that begins with it. Reads the text once, since a file may repeat a part a million times.
+fn replace_parts(css: &str, start: &str, replacement: &str, length: impl Fn(&str) -> usize) -> String {
+	let lower = css.to_ascii_lowercase();
+	let mut clean = String::with_capacity(css.len());
+	let mut from = 0;
+	while let Some(at) = lower[from..].find(start).map(|at| from + at) {
+		clean.push_str(&css[from..at]);
+		clean.push_str(replacement);
+		from = at + length(&css[at..]);
+	}
+	clean.push_str(&css[from..]);
+	clean
+}
+
 /// CSS without comments, imports and addresses outside the file. Backslashes go first, because they can spell `url` in
 /// ways the search below does not see. What is cut out leaves a space, so that nothing new forms around it.
 fn clean_css(css: &str) -> String {
 	let mut rest = without_comments(&css.replace('\\', ""));
 	for function in ["image-set(", "src("] {
-		while let Some(at) = rest.to_ascii_lowercase().find(function) {
-			rest.replace_range(at..at + function.len(), "none(");
-		}
+		rest = replace_parts(&rest, function, "none(", |_| function.len());
 	}
-	while let Some(at) = rest.to_ascii_lowercase().find("@import") {
-		let end = rest[at..].find(';').map_or(rest.len(), |length| at + length + 1);
-		rest.replace_range(at..end, " ");
-	}
+	let rest = replace_parts(&rest, "@import", " ", |rule| rule.find(';').map_or(rule.len(), |end| end + 1));
 	let lower = rest.to_ascii_lowercase();
 	let mut clean = String::with_capacity(rest.len());
 	let mut from = 0;

@@ -4,8 +4,8 @@ import type {ImageRun, ImageVersion} from '~/types/images';
 
 const POLL_MS = 2000;
 
-/** The versions of the image a page shows, by the result ID in its address; polls while one is made. */
-export function useImageVersions(imageId: Ref<string>, allowed: boolean) {
+/** The versions of the image a page shows, by the result ID in its address; polls while one is made. A finished change opens by itself unless `stay` says that the user would lose something. */
+export function useImageVersions(imageId: Ref<string>, allowed: boolean, stay: () => boolean) {
 	const images = useImageStore();
 	const router = useRouter();
 
@@ -30,7 +30,7 @@ export function useImageVersions(imageId: Ref<string>, allowed: boolean) {
 		}
 	}
 
-	/** Adds a change that was just started; its result opens by itself while the user stays here. */
+	/** Adds a change that was just started; its result opens by itself while the user stays here and edits nothing. */
 	function follow(run: ImageRun) {
 		versions.value.push({run, result: null});
 		followed.value = run.id;
@@ -47,7 +47,7 @@ export function useImageVersions(imageId: Ref<string>, allowed: boolean) {
 		const ended = versions.value.filter(version => pending.includes(version.run.id) && version.run.status !== 'running');
 		if (ended.length) images.spent();
 		const finished = ended.find(version => version.result && version.run.id === followed.value);
-		if (finished) open(finished);
+		if (finished && !stay()) open(finished);
 	}
 
 	watch(

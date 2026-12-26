@@ -73,6 +73,15 @@ mod tests {
 		}
 
 		#[test]
+		fn a_file_that_repeats_what_goes_is_still_read_quickly() {
+			for part in ["src(", "image-set(", "@import;", "url(", "/*", "url(\"#a\")"] {
+				let started = std::time::Instant::now();
+				clean(&format!("<style>{}</style>", part.repeat(2_000_000 / part.len())));
+				assert!(started.elapsed().as_secs() < 20, "{part}: {:?}", started.elapsed());
+			}
+		}
+
+		#[test]
 		fn the_root_names_its_namespace_and_size() {
 			let sizes = [
 				("viewBox=\"0 0 1024 512\"", (1024, 512)),
@@ -342,6 +351,14 @@ mod tests {
 		}
 
 		#[test]
+		fn answers_of_another_shape_are_noticed() {
+			let photo = (1000, 667);
+			for (answer, differs) in [((1000, 667), false), ((1536, 1024), false), ((1024, 1024), true), ((667, 1000), true)] {
+				assert_eq!(shapes_differ(photo, answer), differs, "{answer:?}");
+			}
+		}
+
+		#[test]
 		fn a_model_without_masks_is_told_the_area() {
 			let run = request(ImageAction::Area, ImageOutput::Image);
 			let plan = ImagePlan::new(&run, &model(None), Some(ImageOutput::Image)).unwrap();
@@ -506,6 +523,45 @@ mod tests {
 			let left: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM image_runs) + (SELECT COUNT(*) FROM image_results) + (SELECT COUNT(*) FROM files)")
 				.fetch_one(&pool)
 				.await?;
+			assert_eq!(left, 0);
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn a_change_that_is_being_stored_leaves_no_file_behind_a_deleted_run(pool: PgPool) -> TestResult {
+			let user = create_user(&pool).await?;
+			let (_, model) = create_provider_model(&pool, "Vector", "vector/v1").await?;
+			let (run, original) = finished_run(&pool, user, model).await?;
+			let change: Uuid = sqlx::query_scalar("INSERT INTO image_runs (user_id, root_id, model_id, action, prompt, output) VALUES ($1, $2, $3, 'change', 'red', 'svg') RETURNING id")
+				.bind(user)
+				.bind(original)
+				.bind(model)
+				.fetch_one(&pool)
+				.await?;
+			let mut storing = pool.begin().await?;
+			sqlx::query("SELECT id FROM image_runs WHERE id = $1 FOR UPDATE").bind(change).execute(&mut *storing).await?;
+			let deleting = tokio::spawn({
+				let pool = pool.clone();
+				async move { ImageRun::delete(&pool, &user, &run).await }
+			});
+			let mut waits = false;
+			for _ in 0..250 {
+				waits = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").fetch_one(&pool).await?;
+				if waits {
+					break;
+				}
+				tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+			}
+			assert!(waits, "deleting waits for the change");
+			let file = store_image_in(&mut storing, b"<svg/>", "image/svg+xml", Some(user), Some(IMAGE_RUN_SOURCE)).await?;
+			sqlx::query("INSERT INTO image_results (run_id, position, file_id, kind, width, height) VALUES ($1, 0, $2, 'svg', 8, 8)")
+				.bind(change)
+				.bind(file.id)
+				.execute(&mut *storing)
+				.await?;
+			storing.commit().await?;
+			deleting.await??;
+			let left: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM image_runs) + (SELECT COUNT(*) FROM files)").fetch_one(&pool).await?;
 			assert_eq!(left, 0);
 			Ok(())
 		}

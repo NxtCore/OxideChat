@@ -9081,6 +9081,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'images.error.layers_missing', 'Das Modell hat ein einzelnes Bild statt Ebenen geliefert. Es wurde trotzdem berechnet.'),
     ('en', 'images.error.partial', 'Some of the results could not be created.'),
     ('de', 'images.error.partial', 'Einige Ergebnisse konnten nicht erstellt werden.'),
+    ('en', 'images.error.area_shape', 'The model returned a picture of another shape, so the change may be shifted within the selected area.'),
+    ('de', 'images.error.area_shape', 'Das Modell hat ein Bild mit anderem Seitenverhältnis geliefert. Die Änderung kann im ausgewählten Bereich verschoben sein.'),
     ('en', 'settings.admin_config.tabs.images', 'Images'),
     ('de', 'settings.admin_config.tabs.images', 'Bilder'),
     ('en', 'settings.admin_config.images_enabled', 'Images page'),
@@ -9091,6 +9093,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.admin_config.images_access', 'Wer sie verwenden darf'),
     ('en', 'settings.admin_config.images_access_hint', 'Everyone, or only the teams and users you choose. Images stay stored when someone loses access.'),
     ('de', 'settings.admin_config.images_access_hint', 'Alle oder nur die ausgewählten Teams und Benutzer. Bilder bleiben gespeichert, wenn jemand den Zugriff verliert.'),
+    ('en', 'settings.admin_config.images_access_describe', 'May use the Images page.'),
+    ('de', 'settings.admin_config.images_access_describe', 'Darf die Seite „Bilder“ verwenden.'),
     ('en', 'settings.admin_config.images_access_empty', 'Nobody can use the Images page.'),
     ('de', 'settings.admin_config.images_access_empty', 'Niemand kann die Seite „Bilder“ verwenden.')
 ON CONFLICT (language, key_path) DO NOTHING;

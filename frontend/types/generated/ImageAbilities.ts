@@ -5,7 +5,7 @@ import type { ImageOutput } from "./ImageOutput";
 /**
  * What an image model can do; controls it does not list stay hidden.
  */
-export type ImageSupport = { outputs: Array<ImageOutput>, actions: Array<ImageAction>, aspect_ratios: Array<string>, resolutions: Array<string>, qualities: Array<string>, max_references: number, 
+export type ImageAbilities = { outputs: Array<ImageOutput>, actions: Array<ImageAction>, aspect_ratios: Array<string>, resolutions: Array<string>, qualities: Array<string>, max_references: number, 
 /**
  * A chat model that writes SVGs as code; it changes an SVG without a picture of it.
  */

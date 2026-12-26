@@ -116,7 +116,7 @@
 			</div>
 
 			<aside class="flex shrink-0 flex-col lg:min-h-0 border-border bg-card max-lg:border-t lg:w-80 lg:border-l" :aria-label="store.getTranslation('images.tools')">
-				<ImageSvgPanel v-if="current.kind === 'svg' && markup" :key="current.id" :markup="markup" :saving="starting" @preview="preview = $event" @save="save" />
+				<ImageSvgPanel v-if="current.kind === 'svg' && markup" :key="current.id" v-model:edits="edits" :markup="markup" :saving="starting" @preview="preview = $event" @save="save" />
 				<ImageLayersPanel v-else-if="current.layers.length" v-model:hidden="hiddenLayers" :layers="current.layers" />
 
 				<section v-if="offers.length" class="shrink-0 p-4" :class="{'border-t border-border': current.kind === 'svg' || current.layers.length}">
@@ -168,7 +168,7 @@ import ImageModelSelect from '~/components/images/ImageModelSelect.vue';
 import ImageSvgPanel from '~/components/images/ImageSvgPanel.vue';
 import type {ImageAction, ImageArea, ImageModel, ImageOutput, ImageRunRequest, ImageVersion} from '~/types/images';
 import {postFile} from '~/composables/api/files';
-import {readSvg, saveAs, svgUrl, toPng} from '~/utils/svgEdit';
+import {hasSvgEdits, noSvgEdits, readSvg, saveAs, svgUrl, toPng} from '~/utils/svgEdit';
 
 /** One page for all versions: switching between them must not load everything again. */
 definePageMeta({key: 'image', titleKey: 'images.title', titleFallback: 'Images'});
@@ -189,7 +189,8 @@ const allowed = store.base?.images.available ?? false;
 if (!allowed) navigateTo('/', {replace: true});
 
 const imageId = computed(() => String(route.params.id));
-const {versions, failed, index, current, waiting, load, follow, open} = useImageVersions(imageId, allowed);
+const edits = ref(noSvgEdits());
+const {versions, failed, index, current, waiting, load, follow, open} = useImageVersions(imageId, allowed, () => hasSvgEdits(edits.value));
 
 const starting = ref(false);
 const prompt = ref('');
@@ -203,12 +204,13 @@ const preview = ref('');
 const madeWith = computed(() => versions.value[index.value]?.run.model?.id);
 
 const previewUrl = useObjectUrl(computed(() => (preview.value ? new Blob([preview.value], {type: 'image/svg+xml'}) : null)));
-const shownUrls = computed(() => {
+const pictureUrls = computed(() => {
 	if (!current.value) return [];
-	if (waiting.value?.preview) return [svgUrl(waiting.value.preview)];
 	if (current.value.layers.length) return current.value.layers.filter(layer => !hiddenLayers.value.includes(layer.id)).map(layer => layer.url);
 	return [current.value.kind === 'svg' && previewUrl.value ? previewUrl.value : current.value.url];
 });
+/** While a chat model draws, the canvas shows its unfinished drawing, which is never downloaded or sent. */
+const shownUrls = computed(() => (waiting.value?.preview ? [svgUrl(waiting.value.preview)] : pictureUrls.value));
 
 /** The model for an action on this version. Every action sends the picture itself as a reference, except that a chat model reads the code of an SVG. */
 const forOutput = (action: ImageAction) => (current.value ? images.modelFor(action, current.value.kind, modelId.value ?? madeWith.value, 1) : undefined);
@@ -244,8 +246,11 @@ watch(imageId, () => {
 	modelId.value = undefined;
 });
 
-watch(current, async result => {
+/** Polling replaces `current` every time, so only another version counts as a change: this throws the user's edits away. */
+watch(() => current.value?.id, async () => {
+	const result = current.value;
 	markup.value = preview.value = '';
+	edits.value = noSvgEdits();
 	if (result?.kind !== 'svg') return;
 	try {
 		const text = await (await fetch(result.url)).text();
@@ -256,13 +261,13 @@ watch(current, async result => {
 	}
 });
 
-/** An SVG as a reference for a model that reads pictures only: a PNG of what is shown. */
+/** An SVG as a reference for a model that reads pictures only: a PNG of it with the user's edits. */
 async function svgReferences(modelId: string, action: ImageAction): Promise<string[]> {
 	const {width, height, kind} = current.value!;
 	const {image} = images.models.find(model => model.id === modelId)!;
 	if (kind !== 'svg' || (image.writes_code && (action === 'change' || !image.max_references))) return [];
 	const scale = Math.max(1024 / Math.max(width, height), 256 / Math.min(width, height));
-	const png = await toPng(shownUrls.value, Math.round(width * scale), Math.round(height * scale), '#ffffff');
+	const png = await toPng(pictureUrls.value, Math.round(width * scale), Math.round(height * scale), '#ffffff');
 	return [(await postFile(new File([png], 'image.png', {type: 'image/png'}), 'image')).id];
 }
 
@@ -337,7 +342,7 @@ async function downloadPng() {
 	const {width, height, kind} = current.value!;
 	const scale = kind === 'svg' ? Math.max(1, 2048 / Math.max(width, height)) : 1;
 	try {
-		const url = URL.createObjectURL(await toPng(shownUrls.value, Math.round(width * scale), Math.round(height * scale)));
+		const url = URL.createObjectURL(await toPng(pictureUrls.value, Math.round(width * scale), Math.round(height * scale)));
 		saveAs(url, `${filename.value}.png`);
 		setTimeout(() => URL.revokeObjectURL(url), 1000);
 	} catch {

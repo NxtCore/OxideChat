@@ -185,6 +185,51 @@ test.describe('Images page', () => {
 		await expect(page.getByTestId('svg-code')).not.toContainText('script');
 	});
 
+	test('edits by hand survive a change that is running, and its result waits for the user', async ({page, t, seed}) => {
+		await page.goto('/images');
+		await page.getByTestId('image-output-svg').click();
+		await pickModel(page, seed.model.publicId);
+		const run = await generate(page, t, `A windmill ${Date.now()}`);
+		await run.getByTestId('image-result').click({timeout: 30_000});
+		await page.getByTestId('image-change').fill('Add a boat');
+		await page.getByTestId('image-change-submit').click();
+		await expect(page.getByTestId('image-version-pending')).toBeVisible();
+		await page.getByTestId('svg-text').fill('Edited by hand');
+		await expect(page.getByTestId('image-version')).toHaveCount(2, {timeout: 30_000});
+		await expect(page.getByTestId('image-version').first()).toHaveAttribute('aria-current', 'true');
+		await expect(page.getByTestId('svg-text')).toHaveValue('Edited by hand');
+		await page.getByTestId('svg-save').click();
+		await expect(page.getByTestId('image-version')).toHaveCount(3);
+		await expect(page.getByTestId('svg-text')).toHaveValue('Edited by hand');
+		await expect(page.getByTestId('svg-save')).toHaveCount(0);
+	});
+
+	test('the page follows models and runs that change elsewhere', async ({page, t, api}) => {
+		await page.goto('/images');
+		await page.getByTestId('image-output-svg').click();
+		await page.getByTestId('image-model').click();
+		const vector = page.getByTestId('picker-model').filter({hasText: 'Studio Vector'});
+		await expect(vector).toHaveCount(1);
+		await page.keyboard.press('Escape');
+		await page.getByRole('tab', {name: t('images.output_image')}).click();
+		const run = await generate(page, t, `A kite ${Date.now()}`);
+		const {items}: {items: {id: string}[]} = await api.get('/api/v1/image-runs');
+		await api.delete(`/api/v1/image-runs/${items[0]!.id}`);
+		await expect(run).toHaveCount(0);
+
+		const open = (path: string) => page.evaluate(target => (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$router.push(target), path);
+		await open('/settings/providers');
+		await page.getByTestId(`provider-enabled-${providerId}`).click();
+		await expect(page.getByTestId(`provider-enabled-${providerId}`)).not.toBeChecked();
+		const models = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/image-models');
+		await open('/images');
+		await models;
+		await expect(page.getByTestId('image-output-svg'), 'only chat models are left, which make SVGs').toHaveCount(0);
+		await page.getByTestId('image-model').click();
+		await expect(page.getByTestId('picker-model').first()).toBeVisible();
+		await expect(vector).toHaveCount(0);
+	});
+
 	test('a model that only removes backgrounds is offered for that alone', async ({page, t}) => {
 		await page.goto('/images');
 		const run = await generate(page, t, `A cat ${Date.now()}`);

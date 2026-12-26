@@ -9,7 +9,7 @@
 
 			<div v-if="failed" class="mt-10 flex flex-col items-center gap-3 text-center" role="alert">
 				<p class="text-sm text-muted-foreground">{{ store.getTranslation('images.load_failed') }}</p>
-				<ShadButton variant="outline" @click="load">{{ store.getTranslation('common.refresh') }}</ShadButton>
+				<ShadButton variant="outline" @click="load(images.loadMore)">{{ store.getTranslation('common.refresh') }}</ShadButton>
 			</div>
 			<div v-else-if="!images.loaded" class="mt-10 grid grid-cols-2 gap-3 lg:grid-cols-4">
 				<ShadSkeleton v-for="index in 4" :key="index" class="aspect-square rounded-xl" />
@@ -21,7 +21,7 @@
 			<div v-else class="mt-10 space-y-10">
 				<ImageRunRow v-for="run in images.runs" :key="run.id" :run="run" @reuse="reuse(run)" @remove="removing = run" />
 				<div v-if="images.hasMore" class="flex justify-center">
-					<ShadButton variant="outline" :disabled="images.loading" @click="load"
+					<ShadButton variant="outline" :disabled="images.loading" @click="load(images.loadMore)"
 						><Loader2 v-if="images.loading" class="animate-spin" />{{ store.getTranslation('images.load_more') }}</ShadButton
 					>
 				</div>
@@ -66,10 +66,10 @@ const allowed = store.base?.images.available ?? false;
 if (!allowed) navigateTo('/', {replace: true});
 if (chatStore.activeChat) chatStore.setActiveChat(null);
 
-async function load() {
+async function load(loadRuns: () => Promise<void>) {
 	failed.value = false;
 	try {
-		await Promise.all([images.ensureModels(), images.loadMore()]);
+		await Promise.all([images.ensureModels(), loadRuns()]);
 	} catch {
 		failed.value = !images.loaded;
 		if (images.loaded) toast.error(store.getTranslation('images.load_failed'));
@@ -92,5 +92,5 @@ async function remove() {
 
 useIntervalFn(() => images.running && images.refreshRunning().catch(() => {}), 2000);
 
-onMounted(() => allowed && (images.loaded ? images.refresh().catch(() => {}) : load()));
+onMounted(() => allowed && load(images.loaded ? images.refresh : images.loadMore));
 </script>

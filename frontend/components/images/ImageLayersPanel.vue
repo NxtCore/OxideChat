@@ -19,21 +19,15 @@
 					@click="saveAs(layer.url, `${name}.png`)"
 					><Download
 				/></ShadButton>
-				<ShadButton
-					variant="ghost"
-					size="icon-sm"
-					:aria-label="store.getTranslation(hidden.includes(layer.id) ? 'images.show_part' : 'images.hide_part', {name})"
-					@click="toggle(layer.id)"
-				>
-					<EyeOff v-if="hidden.includes(layer.id)" class="text-muted-foreground" /><Eye v-else />
-				</ShadButton>
+				<ImageHideButton :id="layer.id" v-model:hidden="hidden" :name="name" />
 			</li>
 		</ul>
 	</section>
 </template>
 
 <script setup lang="ts">
-import {Download, Eye, EyeOff} from 'lucide-vue-next';
+import {Download} from 'lucide-vue-next';
+import ImageHideButton from '~/components/images/ImageHideButton.vue';
 import type {ImageLayer} from '~/types/images';
 import {saveAs} from '~/utils/svgEdit';
 
@@ -47,8 +41,4 @@ const frontFirst = computed(() =>
 		.map((layer, index) => ({layer, name: store.getTranslation(index === 0 ? 'images.layers.background' : 'images.layers.layer', {number: index})}))
 		.reverse()
 );
-
-function toggle(id: string) {
-	hidden.value = hidden.value.includes(id) ? hidden.value.filter(layer => layer !== id) : [...hidden.value, id];
-}
 </script>

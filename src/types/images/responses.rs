@@ -48,7 +48,7 @@ pub enum ImageRunStatus {
 
 /// What an image model can do; controls it does not list stay hidden.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ImageSupport"))]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ImageAbilities {
 	pub outputs: Vec<ImageOutput>,
 	pub actions: Vec<ImageAction>,

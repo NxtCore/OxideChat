@@ -49,10 +49,9 @@ export const useImageStore = defineStore('images', {
 		},
 		/** Loads the newest runs again, because a change to an image also changes its tile here. */
 		async refresh() {
+			const asked = new Set(this.runs.map(run => run.id));
 			const newest = await imageRuns(1);
-			const ids = new Set(newest.items.map(run => run.id));
-			this.runs = [...newest.items, ...this.runs.filter(run => !ids.has(run.id))];
-			if (!this.loaded) Object.assign(this, {hasMore: newest.has_more, loaded: true});
+			Object.assign(this, withNewestRuns({runs: this.runs, hasMore: this.hasMore}, asked, newest), {loaded: true});
 		},
 		async start(request: ImageRunRequest): Promise<ImageRun> {
 			const run = await startImageRun(request);
@@ -60,11 +59,24 @@ export const useImageStore = defineStore('images', {
 			return run;
 		},
 		async refreshRunning() {
-			const running = this.runs.filter(run => run.status === 'running');
-			for (const run of await Promise.all(running.map(run => imageRun(run.id)))) {
-				const index = this.runs.findIndex(known => known.id === run.id);
-				if (index >= 0) this.runs[index] = run;
-				if (run.status !== 'running') this.spent();
+			const running = new Set(this.runs.filter(run => run.status === 'running').map(run => run.id));
+			await this.refresh();
+			await Promise.all(
+				this.runs
+					.slice(IMAGE_RUNS_PAGE_SIZE)
+					.filter(run => run.status === 'running')
+					.map(run => this.refreshOlder(run.id))
+			);
+			for (const run of this.runs) if (run.status === 'running') running.delete(run.id);
+			if (running.size) this.spent();
+		},
+		/** Loads a run again that is not among the newest ones; one that was deleted elsewhere goes. */
+		async refreshOlder(id: string) {
+			try {
+				const run = await imageRun(id);
+				this.runs = this.runs.map(known => (known.id === id ? run : known));
+			} catch (error) {
+				if ((error as {status?: number}).status === 404) this.runs = this.runs.filter(run => run.id !== id);
 			}
 		},
 		/** Loads the user's budget again after a run, which may have used it up. */

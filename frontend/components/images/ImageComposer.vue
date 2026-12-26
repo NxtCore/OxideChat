@@ -36,7 +36,7 @@
 		/>
 
 		<div class="flex flex-wrap items-center gap-1 p-2">
-			<ShadTabs v-model="output" class="mr-1">
+			<ShadTabs v-if="outputs.length > 1" v-model="output" class="mr-1">
 				<ShadTabsList class="h-8" :aria-label="store.getTranslation('images.output')">
 					<ShadTabsTrigger value="image" class="px-3">{{ store.getTranslation('images.output_image') }}</ShadTabsTrigger>
 					<ShadTabsTrigger value="svg" class="px-3" data-testid="image-output-svg">{{ store.getTranslation('images.output_svg') }}</ShadTabsTrigger>
@@ -118,6 +118,8 @@ const promptField = ref<{$el: HTMLTextAreaElement}>();
 const QUALITIES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
 const plainTrigger = 'border-transparent bg-transparent px-2 shadow-none hover:bg-accent dark:bg-transparent dark:hover:bg-accent/50';
 
+/** What some model can make; both until the models are loaded. */
+const outputs = computed(() => (['image', 'svg'] as const).filter(kind => !images.modelsLoaded || images.modelsFor('generate', kind).length));
 const model = computed(() => images.modelFor('generate', output.value, modelId.value));
 const ratios = computed(() => model.value?.image.aspect_ratios ?? []);
 const resolutions = computed(() => model.value?.image.resolutions ?? []);
@@ -135,6 +137,14 @@ watch(
 		if (!resolutions.value.includes(resolution.value)) resolution.value = resolutions.value[0] ?? '';
 		if (!qualities.value.includes(quality.value)) quality.value = 'auto';
 		references.value = references.value.slice(0, next.image.max_references);
+	},
+	{immediate: true}
+);
+
+watch(
+	[outputs, output],
+	() => {
+		if (outputs.value.length && !outputs.value.includes(output.value)) output.value = outputs.value[0]!;
 	},
 	{immediate: true}
 );

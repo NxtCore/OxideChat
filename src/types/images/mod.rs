@@ -17,6 +17,8 @@ pub use access::*;
 pub use code::{SvgSource, finished_svg, readable_picture, unfinished_svg};
 #[cfg(test)]
 pub use plan::ImagePlan;
+#[cfg(test)]
+pub use runner::shapes_differ;
 pub use repository::*;
 pub use requests::*;
 pub use responses::*;

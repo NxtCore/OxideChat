@@ -271,6 +271,7 @@
 						:kinds="imageAssignments.data.value.kinds"
 						:model-value="imageAssignments.targets.value"
 						:disabled="!canEdit || settingsForm.saving"
+						:describe="() => store.getTranslation('settings.admin_config.images_access_describe')"
 						:empty-hint="store.getTranslation('settings.admin_config.images_access_empty')"
 						test-id="config-images-targets"
 						@update:model-value="imageAssignments.stage"
@@ -482,7 +483,7 @@ const settingsForm = useSettingsForm({
 		form.default_starters = padStarters(starters);
 		form.default_starters_mode = initialStartersMode(starters);
 		emptyStartersMode = 'disabled';
-		if (accessChanged) store.refreshUserAccess();
+		if (accessChanged && !imageAssignments.isDirty.value) store.refreshUserAccess();
 		if (store.base) {
 			const {language, interactive_ui, default_starters_mode: _m, default_starters: _s, images: _i, ...rest} = form;
 			Object.assign(store.base, JSON.parse(JSON.stringify(rest)), {
