@@ -1,6 +1,6 @@
 use crate::utils::encryption::EncryptionError;
 use crate::utils::outbound::OutboundError;
-use omniference::adapter::AdapterError;
+use omniference::adapters::AdapterError;
 use omniference::service::{DiscoveryError, ProviderRegistrationError};
 
 /// Why a provider's models, catalog or endpoint options could not be synced or tested; `to_string()` is the message shown to admins and logged.

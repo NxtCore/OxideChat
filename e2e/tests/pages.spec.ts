@@ -3,6 +3,7 @@ import {AUTH_FILES, MEMBER} from './support/constants';
 
 const ADMIN_PAGES = [
 	'/',
+	'/images',
 	'/settings/profile',
 	'/settings/usage',
 	'/settings/appearance',
@@ -33,7 +34,7 @@ const ADMIN_PAGES = [
 	'/developer/playground',
 ];
 
-const MEMBER_PAGES = ['/', '/settings/profile', '/settings/usage', '/settings/presets', '/settings/appearance', '/settings/sessions', '/developer/keys', '/developer/endpoints', '/developer/logs', '/developer/usage', '/developer/models', '/developer/playground'];
+const MEMBER_PAGES = ['/', '/images', '/settings/profile', '/settings/usage', '/settings/presets', '/settings/appearance', '/settings/sessions', '/developer/keys', '/developer/endpoints', '/developer/logs', '/developer/usage', '/developer/models', '/developer/playground'];
 
 async function visit(page: import('@playwright/test').Page, path: string) {
 	await page.goto(path);

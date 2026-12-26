@@ -200,6 +200,7 @@ mod agent {
 			completion_tokens_details: Some(CompletionTokensDetails {
 				reasoning_tokens: reasoning,
 				audio_tokens: 0,
+				image_tokens: None,
 				accepted_prediction_tokens: 0,
 				rejected_prediction_tokens: 0,
 			}),

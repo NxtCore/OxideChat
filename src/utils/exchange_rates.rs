@@ -11,7 +11,7 @@ pub const ECB_DAILY_URL: &str = "https://www.ecb.europa.eu/stats/eurofxref/eurof
 /// # Errors
 /// Returns an [`ExchangeRateError`] when the file cannot be fetched, parsed or stored.
 pub async fn refresh_exchange_rates(pool: &PgPool) -> Result<bool, ExchangeRateError> {
-	let xml = omniference::adapter::shared_http_client()
+	let xml = omniference::shared_http_client()
 		.get(ECB_DAILY_URL)
 		.timeout(Duration::from_secs(20))
 		.send()

@@ -1589,7 +1589,7 @@ mod model_access {
 
 		let error = send(&pool, chat_id, other).await.err().ok_or("expected a refusal")?;
 		use omniference::skins::SkinErrorHandler;
-		let response = omniference::skins::OpenAIErrorHandler.handle_inference_error(&omniference::adapter::InferenceError::from_handler_error(error));
+		let response = omniference::skins::OpenAIErrorHandler.handle_inference_error(&omniference::adapters::InferenceError::from_handler_error(error));
 		assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
 		let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 10_000).await?)?;
 		assert_eq!(body["error"]["code"], "knowledge_model_not_allowed");
@@ -1914,7 +1914,7 @@ mod ocr {
 	fn page_rates_reach_the_engine_and_count_as_charging() {
 		let sheet: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "per_page": 0.002})).expect("sheet");
 		assert!(sheet.rates.charges_per_unit());
-		assert_eq!(sheet.to_engine().and_then(|pricing| pricing.per_page), Some(0.002));
+		assert_eq!(sheet.to_engine().and_then(|pricing| pricing.optional.per_page), Some(0.002));
 		let timed: PriceSheet = serde_json::from_value(serde_json::json!({
 			"input": 0, "output": 0,
 			"windows": [{"start": "08:00", "end": "18:00", "rates": {"per_page": 0.004}}]

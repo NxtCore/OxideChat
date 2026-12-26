@@ -540,6 +540,7 @@ mod tests {
 			output_modalities: json!(["IMAGE"]),
 			context_length: None,
 			max_tokens: None,
+			image_support: None,
 		}];
 		let restored = Model::sync_provider_models(&pool, &provider_id, &discovered).await.unwrap();
 		assert_eq!(restored.added, 0);
@@ -570,6 +571,7 @@ mod tests {
 				output_modalities: json!(["TEXT"]),
 				context_length: None,
 				max_tokens: None,
+				image_support: None,
 			})
 			.collect();
 		Model::sync_provider_models(&pool, &provider_id, &discovered).await.unwrap();
@@ -750,8 +752,8 @@ mod catalog_pricing {
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn a_model_without_a_manual_price_reports_the_models_dev_price(pool: PgPool) -> TestResult {
-		let reference = models_dev("gpt-5").await?;
-		let served = serve(&pool, "gpt-5").await?;
+		let reference = models_dev("gpt-5.1").await?;
+		let served = serve(&pool, "gpt-5.1").await?;
 
 		let pricing = ModelPricing::effective(&pool, &served.model_id).await?.ok_or("model missing")?;
 		assert_eq!(pricing.reported_input, Decimal::from_f64(reference.input));
@@ -769,9 +771,9 @@ mod catalog_pricing {
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn a_manual_price_reaches_omniference_for_its_provider_only(pool: PgPool) -> TestResult {
-		let reference = models_dev("gpt-5").await?;
-		let priced = serve(&pool, "gpt-5").await?;
-		let other = serve(&pool, "gpt-5").await?;
+		let reference = models_dev("gpt-5.1").await?;
+		let priced = serve(&pool, "gpt-5.1").await?;
+		let other = serve(&pool, "gpt-5.1").await?;
 		let actor = create_user(&pool).await?;
 		let priced_provider = catalog_provider(&priced.provider_name, &ProviderKind::Openai);
 		let other_provider = catalog_provider(&other.provider_name, &ProviderKind::Openai);
@@ -783,23 +785,23 @@ mod catalog_pricing {
 		assert_eq!(untouched.reported_input, Decimal::from_f64(reference.input));
 		assert!(untouched.override_pricing.is_none());
 
-		let engine_price = catalog().effective_pricing(&priced_provider, "gpt-5").await.ok_or("override missing")?;
+		let engine_price = catalog().effective_pricing(&priced_provider, "gpt-5.1").await.ok_or("override missing")?;
 		assert_eq!((engine_price.input, engine_price.output), (42.0, 84.0));
 		assert!(engine_price.tiers.is_empty());
-		assert_eq!(catalog().effective_pricing(&other_provider, "gpt-5").await, Some(reference));
+		assert_eq!(catalog().effective_pricing(&other_provider, "gpt-5.1").await, Some(reference));
 		let overrides = ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?;
 		assert_eq!(overrides.len(), 1);
-		assert_eq!((overrides[0].0.as_str(), overrides[0].1.as_str()), (priced.provider_name.as_str(), "gpt-5"));
+		assert_eq!((overrides[0].0.as_str(), overrides[0].1.as_str()), (priced.provider_name.as_str(), "gpt-5.1"));
 		sqlx::query("UPDATE models SET is_enabled = false WHERE id = $1").bind(priced.model_id).execute(&pool).await?;
 		ModelPricing::push_to_engine(&pool, &priced.model_id).await?;
-		assert_eq!(catalog().pricing_override(&priced_provider, "gpt-5").await, None);
-		assert!(catalog().pricing_override(&other_provider, "gpt-5").await.is_none());
+		assert_eq!(catalog().pricing_override(&priced_provider, "gpt-5.1").await, None);
+		assert!(catalog().pricing_override(&other_provider, "gpt-5.1").await.is_none());
 		sqlx::query("UPDATE models SET is_enabled = true WHERE id = $1").bind(priced.model_id).execute(&pool).await?;
 		ModelPricing::push_provider(&pool, &priced.provider_name).await?;
-		assert!(catalog().pricing_override(&priced_provider, "gpt-5").await.is_some());
+		assert!(catalog().pricing_override(&priced_provider, "gpt-5.1").await.is_some());
 
 		ModelPricing::delete_override(&pool, &priced.model_id, &actor).await?;
-		assert_eq!(catalog().pricing_override(&priced_provider, "gpt-5").await, None);
+		assert_eq!(catalog().pricing_override(&priced_provider, "gpt-5.1").await, None);
 		assert!(ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?.is_empty());
 		assert_eq!(audit_events(&pool, &priced.model_id).await?, vec!["model_pricing_updated", "model_pricing_deleted"]);
 		Ok(())
@@ -858,7 +860,7 @@ mod catalog_pricing {
 	async fn budget_estimates_use_the_context_tier_the_prompt_reaches(pool: PgPool) -> TestResult {
 		let reference = models_dev("gpt-5.4").await?;
 		let tier = reference.tiers.iter().min_by_key(|tier| tier.min_context_tokens).ok_or("no tier")?;
-		let tier_input = tier.input.ok_or("tier has no input rate")?;
+		let tier_input = tier.rates.input.ok_or("tier has no input rate")?;
 		let served = serve(&pool, "gpt-5.4").await?;
 
 		let tokens = crate::types::TokenEstimate::text(u64::from(tier.min_context_tokens), 0);
@@ -870,7 +872,7 @@ mod catalog_pricing {
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn invalid_prices_are_refused_and_not_stored(pool: PgPool) -> TestResult {
-		let known = serve(&pool, "gpt-5").await?;
+		let known = serve(&pool, "gpt-5.1").await?;
 		let unknown = serve(&pool, "in-house-model").await?;
 		let actor = create_user(&pool).await?;
 		let only_input = PriceSheet {
@@ -1063,7 +1065,7 @@ mod price_sheets {
 			..PriceSheet::default()
 		};
 		let engine = catalog.to_engine().ok_or("priced sheet")?;
-		assert_eq!(engine.per_character, Some(0.000_015));
+		assert_eq!(engine.optional.per_character, Some(0.000_015));
 		assert_eq!(PriceSheet::from_engine(&engine).rates, catalog.rates);
 
 		let sheet = PriceSheet {

@@ -381,6 +381,7 @@ impl GatewayProviderModel {
 					owned_by: Some(RESERVED_PROVIDER_NAME.to_string()),
 					model_type: Some("chat".to_string()),
 					capabilities: Vec::new(),
+					reasoning_budget: None,
 				};
 				if preset.model_ids().any(|id| accessible.contains(&id)) {
 					listed.push(entry(preset.key()));

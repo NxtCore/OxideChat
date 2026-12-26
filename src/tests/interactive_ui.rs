@@ -30,7 +30,7 @@ mod tests {
 	#[test]
 	fn rerouted_requests_lose_the_interactive_ui_prompt() {
 		use omniference::types::{ChatRequestIR, ContentPart, Message as OmniMessage, Role};
-		let system = |text: String| OmniMessage { role: Role::System, parts: vec![ContentPart::Text(text)], name: None };
+		let system = |text: String| OmniMessage { role: Role::System, parts: vec![ContentPart::Text(text)], name: None, is_error: None };
 		let mut request = ChatRequestIR { messages: vec![system(format!("Be brief.\n\n{INTERACTIVE_UI_PROMPT}"))], ..Default::default() };
 		crate::types::drop_interactive_ui_prompt(&mut request);
 		assert!(matches!(request.messages[0].parts.first(), Some(ContentPart::Text(text)) if text == "Be brief."));

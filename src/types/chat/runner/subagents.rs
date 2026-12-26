@@ -63,6 +63,7 @@ pub(crate) fn agent_result_message(agent_id: &Uuid, agent: &str, status: &str, r
 		role: Role::User,
 		parts: vec![ContentPart::Text(text)],
 		name: None,
+		is_error: None,
 	}
 }
 

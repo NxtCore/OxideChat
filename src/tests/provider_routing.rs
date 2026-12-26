@@ -399,7 +399,7 @@ mod tests {
 			};
 			let error = run_middleware(&pool, &[("oxide_model_id", model), ("oxide_user_id", user)], Some(refused)).await.err().ok_or("expected a refusal")?;
 			use omniference::skins::SkinErrorHandler;
-			let response = omniference::skins::OpenAIErrorHandler.handle_inference_error(&omniference::adapter::InferenceError::from_handler_error(error));
+			let response = omniference::skins::OpenAIErrorHandler.handle_inference_error(&omniference::adapters::InferenceError::from_handler_error(error));
 			assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
 			let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 10_000).await?)?;
 			assert_eq!(body["error"]["code"], "provider_not_allowed");

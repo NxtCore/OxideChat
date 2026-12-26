@@ -289,6 +289,8 @@ pub(crate) async fn model_ref(model: &Model, provider: &Provider) -> Result<Mode
 		provider_config.endpoint.chat_protocol = Some(protocol);
 	}
 	Ok(ModelRef {
+		capabilities: discovered.as_ref().map(|entry| entry.capabilities.clone()).unwrap_or_default(),
+		reasoning_budget: discovered.as_ref().and_then(|entry| entry.reasoning_budget.clone()),
 		source_model: discovered.and_then(|entry| entry.source_model),
 		alias: model.display_name.clone(),
 		provider: provider_config,
