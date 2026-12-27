@@ -1,5 +1,6 @@
 // Serves the packaged app with the web app's public files and forwards the API, as nginx.conf does.
 // PORT (3200) and API (http://127.0.0.1:3000) can be set in the environment, the port also with `--port`.
+// It answers only this computer; `--host=0.0.0.0` lets phones in the same network connect too.
 // `--dev` runs `nsh dev` on the next port and serves that instead, because it has neither the public files nor
 // an answer for a host name such as `oxidechat.local`.
 import {spawn} from 'node:child_process';
@@ -16,7 +17,7 @@ import {isHandled} from '../lib/class-names.mjs';
 const here = join(fileURLToPath(import.meta.url), '../..');
 const icons = join(here, '../frontend/node_modules/@lobehub/icons-static-svg/icons');
 const api = new URL(process.env.API ?? 'http://127.0.0.1:3000');
-const {values: options} = parseArgs({options: {dev: {type: 'boolean'}, port: {type: 'string'}}});
+const {values: options} = parseArgs({options: {dev: {type: 'boolean'}, host: {type: 'string', default: '127.0.0.1'}, port: {type: 'string'}}});
 const port = Number(options.port ?? process.env.PORT ?? 3200);
 const dev = options.dev ? new URL(`http://127.0.0.1:${port + 1}`) : null;
 const app = join(here, '.nsh/out/OxideChat');
@@ -118,7 +119,7 @@ function startNsh() {
 }
 
 // Both, because `localhost` is the IPv6 address for some browsers and proxies.
-for (const host of ['127.0.0.1', '::1']) {
+for (const host of [options.host, '::1']) {
 	const server = http.createServer(answer);
 	if (dev) server.on('upgrade', upgrade);
 	server.on('error', error => {

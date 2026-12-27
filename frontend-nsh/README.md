@@ -16,7 +16,7 @@ With hot reload:
 bun run dev --port=5174
 ```
 
-It answers to `localhost`, IP addresses and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). That can also be the `https` address of the proxy; Node must trust its certificate (`NODE_EXTRA_CA_CERTS`). NSH itself runs on the next port, here 5175, which has no API and no icons.
+It answers to `localhost`, IP addresses and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). That can also be the `https` address of the proxy; Node must trust its certificate (`NODE_EXTRA_CA_CERTS`). NSH itself runs on the next port, here 5175, which has no API and no icons. For a phone in the same network, add `--host=0.0.0.0` and enter this computer's address with port 5174 in the app.
 
 The packaged web app:
 
