@@ -1,5 +1,5 @@
 // vue-sonner's toast() and <Toaster>, with its measures and timing.
-import {Overlay, signal, Text, View} from 'nsh';
+import {Overlay, safeArea, signal, Text, View} from 'nsh';
 import type {JSX} from 'nsh';
 import {CheckCircle2, Info, Loader2, OctagonX, TriangleAlert} from './icons';
 import {cx} from './utils';
@@ -66,7 +66,7 @@ const ICONS: Record<string, any> = {success: CheckCircle2, info: Info, warning: 
 export function ShadToaster(props: {position?: string; visibleToasts?: number; toastOptions?: any; class?: string}): JSX.Element {
 	return (
 		<If when={list().length}>
-			<Overlay class='top-6 left-0 right-0 items-center gap-3.5' style={{pointerEvents: 'box-none'}}>
+			<Overlay class='left-0 right-0 items-center gap-3.5' style={{pointerEvents: 'box-none', top: 24 + safeArea().top}}>
 				<Each of={list().slice(0, props.visibleToasts ?? 3)} key={item => item.key}>
 					{item => {
 						const Icon = ICONS[item().type ?? ''];

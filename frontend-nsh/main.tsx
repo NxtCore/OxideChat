@@ -1,11 +1,11 @@
 import './node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2';
-import {mount, safeArea, Scroll, View} from 'nsh';
+import {mount, Scroll, View} from 'nsh';
 import App from './app';
 import {startHead, startRouter} from './lib/nuxt';
 import {createStores} from './lib/pinia';
 import fetchPlugin from './plugins/fetch';
 import themePlugin from './plugins/theme.client';
-import {bottomInset} from './lib/screen';
+import {barsPadding} from './lib/screen';
 import {startTheme} from './lib/theme-bridge';
 import {native, usePage} from './lib/browser';
 import './stores/budgetStore';
@@ -37,7 +37,7 @@ startHead();
 startRouter();
 
 mount(() => (
-	<View class='size-full bg-background' style={{paddingTop: safeArea().top, paddingBottom: bottomInset()}}>
+	<View class='size-full bg-background' style={barsPadding()}>
 		<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass='min-h-full text-base text-foreground tracking-normal'>
 			<App />
 		</Scroll>

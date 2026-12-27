@@ -1,5 +1,6 @@
 import {window} from '../../../lib/browser';
 import {View, Text, Scroll, windowSize} from 'nsh';
+import {barsPadding} from '../../../lib/screen';
 import {each, css, onKeys, allKeys, unref} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {HtmlDiv, HtmlLabel} from '../../../ui/html';
@@ -263,7 +264,7 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 	});
 
 	return (
-		<View class='shrink min-w-auto fixed inset-0 z-40 flex flex-col bg-background' testID='guard-designer'>
+		<View class='shrink min-w-auto fixed inset-0 z-40 flex flex-col bg-background' style={barsPadding()} testID='guard-designer'>
 			<View class='flex h-14 shrink-0 items-center gap-2 border-b border-border px-3' web={{element: 'header'}}>
 				<ShadButton
 					class='shrink-0'

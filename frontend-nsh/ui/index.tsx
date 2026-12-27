@@ -1,6 +1,6 @@
 // The shadcn components of frontend/components/ui, with the same classes, over nsh/base.
 import {cleanup, computed as memo, context, effect, safeArea, Scroll, signal, Text, untracked, View, windowSize} from 'nsh';
-import {bottomInset} from '../lib/screen';
+import {barsPadding} from '../lib/screen';
 import type {JSX, Signal} from 'nsh';
 import {Dialog, Input, Menu, MenuItem, MenuSeparator, Popover, Sheet, Slider, Submenu, Switch, Tooltip, Checkbox} from 'nsh/base';
 import {document, registerInput, window} from '../lib/browser';
@@ -224,7 +224,7 @@ const field = (multiline: boolean, base: string) =>
 
 export const ShadInput = field(
 	false,
-	'border-input placeholder:text-muted-foreground selection:bg-primary dark:bg-input/30 flex h-9 w-full min-w-0 rounded-md border bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none disabled:opacity-50 md:text-sm'
+	'border-input placeholder:text-muted-foreground selection:bg-primary dark:bg-input/30 flex h-9 w-full min-w-0 shrink rounded-md border bg-transparent px-3 py-1 text-base shadow-xs transition-[color,box-shadow] outline-none disabled:opacity-50 md:text-sm'
 );
 export const ShadTextarea = field(
 	true,
@@ -953,9 +953,6 @@ export const ShadSheetClose = ShadDialogClose;
 export const ShadSheetHeader = box('flex flex-col gap-1.5 p-4');
 export const ShadSheetTitle = box('block text-foreground font-semibold');
 export const ShadSheetDescription = box('block text-muted-foreground text-sm');
-/** Room for the system's bars, which a sheet at the edge of the screen reaches under. */
-const barsPadding = () => ({paddingTop: safeArea().top, paddingBottom: bottomInset()});
-
 export function ShadSheetContent(props: Props): JSX.Element {
 	const dialog = DialogContext();
 	return (

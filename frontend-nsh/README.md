@@ -18,7 +18,7 @@ bun run build
 API=http://127.0.0.1:3000 PORT=3200 node scripts/serve.mjs
 ```
 
-`nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts` runs the self-checks.
+`nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts tests/ticks.test.ts` runs the self-checks.
 
 ### As a desktop or an Android app
 
