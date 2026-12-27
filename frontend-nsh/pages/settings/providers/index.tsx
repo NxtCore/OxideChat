@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {each, css} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {HtmlDiv} from '../../../ui/html';
@@ -172,6 +173,7 @@ export default function PagesSettingsProvidersIndex(props: ComponentProps) {
 										<HtmlDiv
 											class='grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-border px-4 py-3 last:border-0 hover:bg-accent/40 md:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,1.3fr)_4.5rem]'
 											testID={`provider-row-${provider().kind}`}
+											{...attributes({'data-provider': provider().name})}
 											onClick={() => {
 												open(provider());
 											}}

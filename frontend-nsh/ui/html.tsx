@@ -5,6 +5,7 @@ import {Checkbox, Input, Link} from 'nsh/base';
 import {document, native, registerInput, window} from '../lib/browser';
 import {labelText, nameControl, readLabel} from '../lib/labels';
 import {svgUrl, useIconClass} from '../lib/icon';
+import {attributes, fileInput, realPage} from '../lib/page-parts';
 import {css} from '../lib/vue';
 import theme from '../theme.json';
 import {cx, themed} from '../lib/utils';
@@ -29,6 +30,7 @@ export function domEvent(source: any = {}, target: any = {}) {
 		offsetY: source.position?.y ?? 0,
 		button: source.button === 'right' ? 2 : source.button === 'middle' ? 1 : 0,
 		detail: source.clickCount ?? 1,
+		pointerId: source.pointerId,
 		pointerType: source.pointerType,
 		target,
 		currentTarget: target,
@@ -73,6 +75,7 @@ export function hostProps(props: any): any {
 		return handler ? (event: any) => handler({...domEvent(event), ...extra(event)}) : undefined;
 	};
 	return {
+		...attributes(props),
 		ref: (node: any) => {
 			trigger?.ref?.(node);
 			props.ref?.(node);
@@ -328,6 +331,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 	return {
 		target,
 		host: {
+			...attributes(props),
 			ref: (value: any) => {
 				node = value;
 				props.ref?.(target);
@@ -363,7 +367,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 				return props.testID;
 			},
 			get nativeID() {
-				return props.id;
+				return props.id ?? fieldId;
 			},
 			get tooltip() {
 				return props.tooltip;
@@ -432,12 +436,14 @@ function pickNative(props: any) {
 export function HtmlInput(props: any): JSX.Element {
 	const type = untracked(() => props.type ?? 'text');
 	if (type === 'file' || type === 'color') {
-		const control = {click: () => pickNative(props), focus: () => pickNative(props), toggle: () => pickNative(props), value: '', set files(_: any) {}};
+		const field = type === 'file' ? fileInput(props) : null;
+		const pick = () => (field ? field.click() : pickNative(props));
+		const control = {click: pick, focus: pick, toggle: pick, value: '', set files(_: any) {}};
 		props.ref?.(control);
 		const label = LabelContext();
 		if (label) label.control = control;
 		if (props.id) cleanup(registerInput(props.id, control));
-		if (type === 'file') return null;
+		if (type === 'file') return field;
 		return (
 			<View
 				class={cx('border-border', props.class)}
@@ -489,7 +495,7 @@ export function HtmlInput(props: any): JSX.Element {
 			/>
 		);
 	}
-	if (type === 'date' || type === 'datetime-local') return <DateInput {...props} />;
+	if (!realPage && (type === 'date' || type === 'datetime-local')) return <DateInput {...props} />;
 	const {host} = fieldProps(props, false);
 	return <Input {...host} class={cx('border-border outline-none placeholder:text-[#757575]', props.class)} />;
 }
@@ -988,9 +994,19 @@ export function HtmlTr(props: any): JSX.Element {
 		section: own,
 		first: () => own?.rows()[0] === id,
 		last: () => own?.rows().at(-1) === id,
-		testID: props.testID,
+		testID: realPage ? undefined : props.testID,
 	};
-	return <RowContext.Provider value={row}>{props.children}</RowContext.Provider>;
+	return (
+		<RowContext.Provider value={row}>
+			{realPage ? (
+				<View {...hostProps(props)} role='row' style={{display: 'contents'} as any}>
+					{props.children}
+				</View>
+			) : (
+				props.children
+			)}
+		</RowContext.Provider>
+	);
 }
 
 const BOX = /^(?:dark:)?(bg-|border|opacity-|transition|text-|font-|uppercase|tracking-|align-|cursor-|divide-|leading-)/;

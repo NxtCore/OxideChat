@@ -85,7 +85,12 @@ const arrayHandler: ProxyHandler<any[]> = {
 		if (key === RAW) return target;
 		if (typeof key === 'symbol' && key !== Symbol.iterator) return Reflect.get(target, key);
 		track(target, ALL);
-		if (SEARCH.has(key as string)) return (item: any, from?: number) => (target as any)[key](toRaw(item), ...(from === undefined ? [] : [from]));
+		// A plain array that was stored whole can hold items as proxies.
+		if (SEARCH.has(key as string))
+			return (item: any, ...from: number[]) => {
+				const found = (target as any)[key](item, ...from);
+				return found === -1 || found === false ? (target as any)[key](toRaw(item), ...from) : found;
+			};
 		const value = Reflect.get(target, key, receiver);
 		return typeof value === 'function' ? value : unwrap(value);
 	},
@@ -358,6 +363,8 @@ interface WatchOptions {
 export function watch(source: any, callback: (value: any, old: any, onCleanup: (fn: () => void) => void) => any, options: WatchOptions = {}): WatchStopHandle {
 	const many = Array.isArray(source) && !toRawIsReactive(source);
 	const deep = options.deep || (!many && !isRef(source) && typeof source !== 'function');
+	// A reactive object stays the same object when it changes, so a watch over several sources counts any run as a change.
+	const always = deep || (many && source.some((item: any) => typeof item !== 'function' && !isRef(item)));
 	const read = () => {
 		const one = (item: any) => (typeof item === 'function' ? item() : isRef(item) ? item.value : traverse(item));
 		const value = many ? source.map(one) : one(source);
@@ -382,7 +389,7 @@ export function watch(source: any, callback: (value: any, old: any, onCleanup: (
 	effect(() => {
 		if (stopped) return;
 		const value = read();
-		const changed = deep ? !first : many ? value.some((item: any, i: number) => !Object.is(item, previous[i])) : !Object.is(value, previous);
+		const changed = always ? !first : many ? value.some((item: any, i: number) => !Object.is(item, previous[i])) : !Object.is(value, previous);
 		first = false;
 		if (changed) run(value);
 	});

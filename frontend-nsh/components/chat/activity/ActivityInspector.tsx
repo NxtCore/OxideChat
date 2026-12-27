@@ -1,3 +1,4 @@
+import {attributes} from '../../../lib/page-parts';
 import {document} from '../../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, each, unref} from '../../../lib/vue';
@@ -106,6 +107,7 @@ export default function ChatActivityInspector(props: ActivityProps & ComponentPr
 							ref={(el: any) => {
 								heading.value = dom(el);
 							}}
+							{...attributes({tabindex: -1})}
 							role='header'
 							accessibilityLevel={2}
 						>
@@ -120,7 +122,7 @@ export default function ChatActivityInspector(props: ActivityProps & ComponentPr
 						<View class='block space-y-5' web={{element: 'ol'}}>
 							<Each of={each(props.steps)} key={step => step.key}>
 								{step => (
-									<View class='block text-sm' testID={stepTestId(step())} web={{element: 'li'}}>
+									<View class='block text-sm' testID={stepTestId(step())} {...attributes({'data-status': step().state})} web={{element: 'li'}}>
 										<If
 											when={step().kind === 'thought' || step().kind === 'note'}
 											else={

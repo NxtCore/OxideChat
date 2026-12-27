@@ -1,3 +1,4 @@
+import {attributes} from '../../lib/page-parts';
 import {View, Text} from 'nsh';
 import {each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
@@ -45,7 +46,7 @@ export default function ChatArenaRound(props: {round: ArenaRoundState} & Compone
 	}
 
 	return (
-		<View class='shrink min-w-auto block space-y-3' testID='arena-round'>
+		<View class='shrink min-w-auto block space-y-3' testID='arena-round' {...attributes({'data-decided': props.round.decided})}>
 			<View class='flex items-center gap-2 text-sm text-muted-foreground'>
 				<Swords class='h-4 w-4 text-primary' />
 				<Text class='shrink min-w-auto'>{store.getTranslation(props.round.decided ? 'chat.arena.revealed' : 'chat.arena.pick_hint')}</Text>

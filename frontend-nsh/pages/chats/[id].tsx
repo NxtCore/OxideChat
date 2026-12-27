@@ -1,6 +1,7 @@
 import {teleported} from '../../lib/teleport';
 import {cx} from '../../lib/utils';
 import {View, Text} from 'nsh';
+import {attributes} from '../../lib/page-parts';
 import {ShadBreadcrumb, ShadBreadcrumbList, ShadBreadcrumbLink, ShadButton} from '../../ui';
 import {ArrowLeft, BookmarkCheck, ChevronRight, EyeOff, Trash2} from '../../lib/icons';
 import {useMainStore} from '../../stores';
@@ -156,6 +157,7 @@ export default function PagesChatsId(props: ComponentProps) {
 					<View
 						class='flex w-full shrink-0 flex-col bg-background max-lg:fixed max-lg:inset-0 max-lg:z-40 lg:w-[400px] lg:border-l lg:border-border/40'
 						testID='chat-inspector'
+						{...attributes({id: 'chat-inspector'})}
 						accessibilityLabel={store.getTranslation('chat.activity.title')}
 						web={{element: 'aside'}}
 					>

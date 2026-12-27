@@ -1,3 +1,4 @@
+import {attributes} from '../../lib/page-parts';
 import {View, Text, Scroll} from 'nsh';
 import {each, Dynamic} from '../../lib/vue';
 import {cx} from '../../lib/utils';
@@ -107,6 +108,7 @@ export default function ChatComposerNotices(props: {local: ComposerNotice[]} & C
 								index() === 0 && 'rounded-t-[15px]'
 							)}
 							testID={notice().testid ?? 'composer-notice'}
+							{...attributes({'data-level': notice().level})}
 							role={notice().level === 'critical' ? 'alert' : 'status'}
 						>
 							<Dynamic class='h-3.5 w-3.5 shrink-0' is={LEVEL_ICON[notice().level]} accessibilityElementsHidden />

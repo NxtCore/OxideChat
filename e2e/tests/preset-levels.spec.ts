@@ -190,6 +190,7 @@ test.describe('preset levels', () => {
 			await page.getByTestId('settings-save-bar-save').click();
 			await expect(page.getByText(t('presets.editor.saved')).first()).toBeVisible();
 
+			await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
 			await page.goBack();
 			await expect(page.getByTestId('model-selector')).toHaveAttribute('title', name);
 			await expect(page.getByTestId('composer-level')).toHaveCount(0);

@@ -2,15 +2,17 @@ import {spawn, spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'frontend');
+// `E2E_WEB=solid` tests the SolidJS build of frontend-nsh instead of the Nuxt app.
+const solid = process.env.E2E_WEB === 'solid';
+const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', solid ? 'frontend-nsh' : 'frontend');
 const shell = process.platform === 'win32';
 
 if (process.env.E2E_SKIP_BUILD !== '1') {
-	const build = spawnSync('bun', ['run', 'build'], {cwd: frontend, stdio: 'inherit', shell});
+	const build = spawnSync('bun', ['run', solid ? 'web:build' : 'build'], {cwd: frontend, stdio: 'inherit', shell});
 	if (build.status !== 0) process.exit(build.status ?? 1);
 }
 
-const child = spawn('bun', [path.join('.output', 'server', 'index.mjs')], {
+const child = spawn('bun', solid ? ['run', 'web:preview'] : [path.join('.output', 'server', 'index.mjs')], {
 	cwd: frontend,
 	stdio: 'inherit',
 	shell,

@@ -21,7 +21,7 @@ test('signal made inside a memo', async () => {
 	expect(seen).toEqual([1, 2]);
 });
 
-import {computed, reactive, ref} from '../lib/vue';
+import {computed, reactive, ref, toRaw, watch} from '../lib/vue';
 import {shownDate, storedDate} from '../ui/html';
 test('getter over nested keys', async () => {
 	const state: any = reactive({base: null, i18n: {}, failed: {}});
@@ -83,4 +83,22 @@ test('a computed object keeps its identity from before the flush to after it', a
 	query.value = 'b';
 	expect(search.value === before).toBe(false);
 	expect(search.value.q).toBe('b');
+});
+
+test('a watch over several sources sees a change inside a reactive object', async () => {
+	const page = ref(1);
+	const filters = reactive({state: 'all'});
+	const seen: string[] = [];
+	watch([page, filters], () => void seen.push(filters.state));
+	filters.state = 'resolved';
+	await tick();
+	expect(seen).toEqual(['resolved']);
+});
+
+test('an array finds an item that it holds as a proxy', () => {
+	const item = reactive({id: 1});
+	const held = reactive({items: [] as any[]});
+	held.items = [item];
+	expect(held.items.indexOf(item)).toBe(0);
+	expect(held.items.includes(toRaw(item))).toBe(false);
 });

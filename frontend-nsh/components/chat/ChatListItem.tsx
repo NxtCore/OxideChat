@@ -34,6 +34,7 @@ export default function ChatListItem(
 				'shrink min-w-auto group/chat-item relative flex w-full items-center gap-1 rounded-lg pr-1 transition-colors',
 				props.active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
 			)}
+			data-active={props.active}
 			onContextmenu={() => {
 				menuOpen.value = true;
 			}}

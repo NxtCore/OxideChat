@@ -1,3 +1,4 @@
+import {attributes} from '../../../lib/page-parts';
 import {View, Text} from 'nsh';
 import {useEmit, each, unref} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
@@ -43,7 +44,12 @@ export default function ChatActivityThread(props: ActivityProps & ComponentProps
 				<View class='block mt-3 w-full space-y-3 pb-1' testID='reasoning-content' web={{element: 'ol'}}>
 					<Each of={each(props.steps)} key={(step, index) => step.key}>
 						{(step, index) => (
-							<View class={cx('block relative', step().kind === 'agent' ? 'pl-2' : '')} testID={stepTestId(step())} web={{element: 'li'}}>
+							<View
+								class={cx('block relative', step().kind === 'agent' ? 'pl-2' : '')}
+								testID={stepTestId(step())}
+								{...attributes({'data-status': step().state})}
+								web={{element: 'li'}}
+							>
 								<If when={index() < props.steps.length - 1 || step().kind !== 'agent'}>
 									<View
 										class={cx('block absolute -left-8 -top-3 w-px bg-border/50 z-[1]', index() < props.steps.length - 1 ? 'bottom-0' : 'h-4')}

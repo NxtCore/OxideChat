@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {each, css} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {ShadSkeleton, ShadButton, ShadSwitch} from '../../../ui';
@@ -75,6 +76,7 @@ export default function SettingsGuardRuleList(props: ComponentProps) {
 									<View
 										class='flex overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-primary/40'
 										testID='guard-rule-card'
+										{...attributes({'data-rule-name': rule().name})}
 									>
 										<View
 											class={cx(

@@ -4,7 +4,7 @@ import {Markup} from '../../ui/html';
 import {ShadTabs, ShadTabsList, ShadTabsTrigger, ShadTextarea} from '../../ui';
 import {useMainStore} from '../../stores';
 import {useMarkdown} from '../../composables/useMarkdown';
-import {ref, readonly} from '../../lib/vue';
+import {ref} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
 
 export default function SettingsMarkdownField(
@@ -64,7 +64,7 @@ export default function SettingsMarkdownField(
 					}}
 					placeholder={props.placeholder}
 					maxlength={props.maxlength}
-					readonly={readonly}
+					readonly={props.readonly}
 					rows='5'
 				/>
 			</If>

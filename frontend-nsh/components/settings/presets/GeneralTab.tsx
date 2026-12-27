@@ -1,4 +1,5 @@
 import {View, Text, Scroll} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {useEmit} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {HtmlInput, WideScroll} from '../../../ui/html';
@@ -84,7 +85,7 @@ export default function SettingsPresetsGeneralTab(
 								autocomplete='off'
 								onInput={event => emit('slug', (event.target as HTMLInputElement).value)}
 							/>
-							<View class='shrink min-w-auto block pr-3' testID='preset-slug-status'>
+							<View class='shrink min-w-auto block pr-3' testID='preset-slug-status' {...attributes({'data-status': props.slugStatus})}>
 								<Text>
 									<If
 										when={props.slugStatus === 'checking'}

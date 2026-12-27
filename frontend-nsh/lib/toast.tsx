@@ -2,6 +2,7 @@
 import {Overlay, safeArea, signal, Text, View} from 'nsh';
 import type {JSX} from 'nsh';
 import {CheckCircle2, Info, Loader2, OctagonX, TriangleAlert} from './icons';
+import {attributes} from './page-parts';
 import {cx} from './utils';
 
 type Type = 'default' | 'success' | 'info' | 'warning' | 'error' | 'loading';
@@ -75,6 +76,7 @@ export function ShadToaster(props: {position?: string; visibleToasts?: number; t
 								role='status'
 								accessibilityLiveRegion='polite'
 								testID='toast'
+								{...attributes({'data-sonner-toast': ''})}
 								class={cx(
 									'flex flex-row w-[356px] max-w-full items-center gap-1.5 rounded-lg border border-border bg-popover p-4 text-[13px] text-secondary-foreground transition-all duration-300 shadow-[0_4px_12px_rgba(0,0,0,0.1)]',
 									item().leaving ? 'opacity-0 -translate-y-4' : '',

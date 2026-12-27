@@ -1,5 +1,6 @@
 import {DragHandle} from '../SortableList';
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {HtmlButton, HtmlInput} from '../../../ui/html';
@@ -99,7 +100,11 @@ export default function SettingsPresetsLevelsTab(
 						<View class='block space-y-3' role='radiogroup' accessibilityLabel={t('level_default')}>
 							<SettingsSortableList items={props.form.levels} itemKey={level => String(level.uid)} disabled={props.disabled}>
 								{(slot: any) => (
-									<View class='block space-y-3 rounded-lg border border-border bg-card p-3' testID='preset-level'>
+									<View
+										class='block space-y-3 rounded-lg border border-border bg-card p-3'
+										testID='preset-level'
+										{...attributes({'data-level': slot.item.key})}
+									>
 										<View class='flex items-center gap-2'>
 											<DragHandle
 												class={cx('shrink min-w-auto block drag-handle cursor-grab touch-none text-muted-foreground')}

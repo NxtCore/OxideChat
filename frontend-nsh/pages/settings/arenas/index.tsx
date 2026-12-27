@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlImg} from '../../../ui/html';
 import SettingsPage from '../../../components/settings/SettingsPage';
@@ -67,7 +68,11 @@ export default function PagesSettingsArenasIndex(props: ComponentProps) {
 							<View class='block space-y-2'>
 								<Each of={each(arenas.value)} key={arena => arena.id}>
 									{arena => (
-										<View class='flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3' testID='arena-row'>
+										<View
+											class='flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3'
+											testID='arena-row'
+											{...attributes({'data-preset-key': arena().key})}
+										>
 											<View class='flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-primary/10'>
 												<If when={arena().icon} else={<Swords class='h-5 w-5 text-primary' />}>
 													<HtmlImg class='shrink h-full w-full object-cover' src={arena().icon} alt='' />

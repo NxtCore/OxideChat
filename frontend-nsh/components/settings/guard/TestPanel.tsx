@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {useEmit, each, unref, Dynamic} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {HtmlLabel} from '../../../ui/html';
@@ -217,7 +218,11 @@ export default function SettingsGuardTestPanel(
 				</Text>
 			</View>
 			<If when={result.value}>
-				<View class={cx('border-border flex items-start gap-3 rounded-lg border p-4', outcomeClass.value)} testID='guard-test-outcome'>
+				<View
+					class={cx('border-border flex items-start gap-3 rounded-lg border p-4', outcomeClass.value)}
+					testID='guard-test-outcome'
+					{...attributes({'data-action': result.value?.outcome.action ?? 'pass'})}
+				>
 					<Dynamic class='mt-0.5 h-5 w-5 shrink-0' is={outcomeIcon.value} />
 					<View class='shrink block min-w-0 space-y-1'>
 						<Text class='font-medium' web={{element: 'p'}}>
@@ -240,7 +245,7 @@ export default function SettingsGuardTestPanel(
 				</If>
 				<Each of={each(result.value.results)} key={row => row.rule_id}>
 					{row => (
-						<View class='block rounded-lg border border-border bg-card p-4' testID='guard-test-result'>
+						<View class='block rounded-lg border border-border bg-card p-4' testID='guard-test-result' {...attributes({'data-matched': row().matched})}>
 							<View class='flex flex-wrap items-center gap-2'>
 								<Text class='shrink min-w-auto font-medium text-foreground'>{row().rule_name}</Text>
 								<Text

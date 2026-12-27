@@ -303,7 +303,12 @@ export default function ChatSearchModal(props: {open: boolean} & ComponentProps)
 																				>
 																					{(seg, segIdx) => (
 																						<If when={seg().highlighted} else={<>{seg().text}</>}>
-																							<Text class='rounded bg-primary/20 px-0.5 text-foreground'>{seg().text}</Text>
+																							<Text
+																								class='rounded bg-primary/20 px-0.5 text-foreground'
+																								web={{element: 'mark'}}
+																							>
+																								{seg().text}
+																							</Text>
 																						</If>
 																					)}
 																				</Each>
@@ -327,7 +332,10 @@ export default function ChatSearchModal(props: {open: boolean} & ComponentProps)
 																				>
 																					{(seg, segIdx) => (
 																						<If when={seg().highlighted} else={<>{seg().text}</>}>
-																							<Text class='rounded bg-primary/20 px-0.5 font-medium text-foreground'>
+																							<Text
+																								class='rounded bg-primary/20 px-0.5 font-medium text-foreground'
+																								web={{element: 'mark'}}
+																							>
 																								{seg().text}
 																							</Text>
 																						</If>

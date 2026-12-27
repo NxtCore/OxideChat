@@ -1,3 +1,4 @@
+import {attributes} from '../../../lib/page-parts';
 import {View, Text} from 'nsh';
 import {useEmit, each, unref} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
@@ -60,7 +61,7 @@ export default function ChatActivityLog(props: ActivityProps & ComponentProps) {
 					</If>
 					<Each of={each(rows.value)} key={step => step.key}>
 						{step => (
-							<View class='block' testID={stepTestId(step())} web={{element: 'li'}}>
+							<View class='block' testID={stepTestId(step())} {...attributes({'data-status': step().state})} web={{element: 'li'}}>
 								<If
 									when={step().kind === 'note' || (soleThought.value && open.value)}
 									else={

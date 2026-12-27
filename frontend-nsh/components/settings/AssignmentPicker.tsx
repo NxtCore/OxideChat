@@ -1,4 +1,5 @@
 import {View, Text, Scroll} from 'nsh';
+import {attributes} from '../../lib/page-parts';
 import {withDefaults, useEmit, each, unref, Dynamic} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
@@ -443,6 +444,7 @@ export default function SettingsAssignmentPicker(
 														<View
 															class='border-b border-border last:border-b-0 flex items-center gap-3 px-3 py-2.5'
 															testID={`${props.testId}-row`}
+															{...attributes({'data-inherited': target().inherited})}
 															web={{element: 'li'}}
 														>
 															<View class='flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted'>

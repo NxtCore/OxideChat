@@ -5,6 +5,10 @@
 	"scripts": {
 		"build": "node scripts/nsh.mjs package main.tsx --target web --out .nsh/web",
 		"dev": "node scripts/serve.mjs --dev",
+		"web": "vite --config web/vite.config.ts",
+		"web:build": "vite build --config web/vite.config.ts",
+		"web:preview": "vite preview --config web/vite.config.ts",
+		"web:check": "tsc -p web/tsconfig.json && bun test --conditions browser web/",
 		"keys": "node scripts/keys.mjs",
 		"interface": "node scripts/interface.mjs",
 		"app:android": "node scripts/shell-jar.mjs && node scripts/nsh.mjs package shell.tsx --target android",
@@ -23,5 +27,16 @@
 		"remend": "^1.5.3",
 		"shiki": "^4.8.2",
 		"tailwind-merge": "~3.7.3"
+	},
+	"devDependencies": {
+		"@floating-ui/dom": "^1.7.4",
+		"@tailwindcss/vite": "~4.3.5",
+		"@types/node": "^26.6.12",
+		"clsx": "~2.1.1",
+		"solid-js": "^1.9.21",
+		"tailwindcss": "~4.3.5",
+		"typescript": "~6.0.3",
+		"vite": "~8.4.5",
+		"vite-plugin-solid": "^2.11.17"
 	}
 }

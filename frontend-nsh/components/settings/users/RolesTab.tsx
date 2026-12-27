@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {cx} from '../../../lib/utils';
 import {useEmit, each} from '../../../lib/vue';
 import SettingsUsersSection from './Section';
@@ -66,6 +67,7 @@ export default function SettingsUsersRolesTab(props: {overview: UserOverviewResp
 											<View
 												class='border-b border-border last:border-b-0 flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2.5'
 												testID='user-permission'
+												{...attributes({'data-permission': permission().name})}
 												web={{element: 'li'}}
 											>
 												<View class='block min-w-0 flex-1 basis-56'>

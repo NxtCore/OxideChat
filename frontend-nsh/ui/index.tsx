@@ -7,6 +7,7 @@ import {document, registerInput, window} from '../lib/browser';
 import {nameControl} from '../lib/labels';
 import {Check, ChevronDown, ChevronLeft, ChevronRight, Circle, PanelLeft, X} from '../lib/icons';
 import {NuxtLink} from '../lib/nuxt';
+import {realPage} from '../lib/page-parts';
 import {renderSlot, useId, useModel} from '../lib/vue';
 import {useMediaQuery} from '../lib/vueuse';
 import {cn, raw} from '../lib/utils';
@@ -39,12 +40,13 @@ export {ShadRangeCalendar} from './calendar';
 
 type Props = {children?: any; class?: any; [key: string]: any};
 
-const box = (base: string, element?: any) =>
+const box = (base: string, element?: any, role?: any) =>
 	function Box(props: Props): JSX.Element {
 		return (
 			<View
 				{...hostProps(props)}
 				class={cn('border-border', base, props.class)}
+				role={props.role ?? role}
 				web={element ? {element} : undefined}
 				onPress={props.onClick ? event => props.onClick(domEvent(event)) : undefined}
 			>
@@ -85,7 +87,7 @@ export function ShadButton(props: Props): JSX.Element {
 	if (untracked(() => props.asChild !== undefined && props.asChild !== false)) {
 		const outer = useTrigger();
 		return (
-			<TriggerContext.Provider value={{...outer, class: () => cn(classes(), outer?.class?.(), props.class)}}>
+			<TriggerContext.Provider value={{...outer, class: () => cn(classes(), outer?.class?.(), props.class), testID: props.testID}}>
 				<IconContext.Provider value={{seen: () => untracked(withIcon) || queueMicrotask(() => withIcon.set(true))}}>{props.children}</IconContext.Provider>
 			</TriggerContext.Provider>
 		);
@@ -209,7 +211,7 @@ const FirstField = context<{taken: boolean} | null>(null);
 
 const field = (multiline: boolean, base: string) =>
 	function ShadField(props: Props): JSX.Element {
-		if (/^date/.test(untracked(() => props.type) ?? '')) return <DateInput {...props} field={ShadInput} />;
+		if (!realPage && /^date/.test(untracked(() => props.type) ?? '')) return <DateInput {...props} field={ShadInput} />;
 		const own = FieldContext();
 		const {host, target} = fieldProps(props, multiline, own?.id);
 		control(untracked(() => props.id) ?? own?.id, target);
@@ -240,6 +242,7 @@ export function ShadSwitch(props: Props): JSX.Element {
 	if (label) label.control = api;
 	return (
 		<Switch
+			nativeID={props.id ?? own?.id}
 			checked={!!model.value}
 			disabled={!!props.disabled}
 			testID={props.testID}
@@ -267,6 +270,7 @@ export function ShadCheckbox(props: Props): JSX.Element {
 	if (label) label.control = api;
 	return (
 		<Checkbox
+			nativeID={props.id ?? own?.id}
 			checked={model.value === true}
 			indeterminate={model.value === 'indeterminate'}
 			disabled={!!props.disabled}
@@ -957,14 +961,14 @@ export function ShadDialogContent(props: Props): JSX.Element {
 export const ShadDialogScrollContent = ShadDialogContent;
 export const ShadDialogHeader = box('flex flex-col gap-2 text-center sm:text-left');
 export const ShadDialogFooter = box('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end');
-export const ShadDialogTitle = box('block text-lg leading-none font-semibold');
+export const ShadDialogTitle = box('block text-lg leading-none font-semibold', undefined, 'header');
 export const ShadDialogDescription = box('block text-muted-foreground text-sm');
 
 export const ShadSheet = ShadDialog;
 export const ShadSheetTrigger = ShadDialogTrigger;
 export const ShadSheetClose = ShadDialogClose;
 export const ShadSheetHeader = box('flex flex-col gap-1.5 p-4');
-export const ShadSheetTitle = box('block text-foreground font-semibold');
+export const ShadSheetTitle = box('block text-foreground font-semibold', undefined, 'header');
 export const ShadSheetDescription = box('block text-muted-foreground text-sm');
 export function ShadSheetContent(props: Props): JSX.Element {
 	const dialog = DialogContext();
@@ -1218,7 +1222,15 @@ export const ShadSidebarContent = box('flex min-h-0 flex-1 flex-col gap-2 overfl
 export function ShadSidebarTrigger(props: Props): JSX.Element {
 	const sidebar = useSidebar();
 	return (
-		<ShadButton accessibilityLabel='Toggle Sidebar' {...props} variant='ghost' size='icon' class={cn('h-7 w-7', props.class)} onClick={sidebar.toggleSidebar}>
+		<ShadButton
+			accessibilityLabel='Toggle Sidebar'
+			data-sidebar='trigger'
+			{...props}
+			variant='ghost'
+			size='icon'
+			class={cn('h-7 w-7', props.class)}
+			onClick={sidebar.toggleSidebar}
+		>
 			<PanelLeft />
 		</ShadButton>
 	);

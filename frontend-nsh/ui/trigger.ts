@@ -8,6 +8,7 @@ export interface Trigger {
 	ref?: (node: any) => void;
 	press?: () => void;
 	role?: string;
+	testID?: string;
 	expanded?: () => boolean;
 }
 

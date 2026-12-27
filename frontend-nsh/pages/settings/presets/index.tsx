@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlImg, HtmlButton} from '../../../ui/html';
 import SettingsPage from '../../../components/settings/SettingsPage';
@@ -154,7 +155,11 @@ export default function PagesSettingsPresetsIndex(props: ComponentProps) {
 													</If>
 													<Each of={each(rows.value)} key={preset => preset.id}>
 														{preset => (
-															<View class='flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3' testID='preset-row'>
+															<View
+																class='flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3'
+																testID='preset-row'
+																{...attributes({'data-preset-key': preset().key})}
+															>
 																<View class='flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-primary/10'>
 																	<If when={preset().icon} else={<Wand2 class='h-5 w-5 text-primary' />}>
 																		<HtmlImg class='shrink h-full w-full object-cover' src={preset().icon} alt='' />

@@ -1,3 +1,4 @@
+import {attributes} from '../../lib/page-parts';
 import {View, Text} from 'nsh';
 import {dom} from '../../lib/dom';
 import {ShadSheet, ShadSheetTrigger, ShadButton, ShadSheetContent, ShadSheetHeader, ShadSheetTitle, ShadSheetDescription} from '../../ui';
@@ -142,6 +143,7 @@ export default function ChatSettingsMenu(props: ComponentProps) {
 							ref={(el: any) => {
 								heading.value = dom(el);
 							}}
+							{...attributes({tabindex: -1})}
 						>
 							{store.getTranslation('chat.composer.settings')}
 						</Text>

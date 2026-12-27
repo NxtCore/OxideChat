@@ -1,6 +1,7 @@
 import {View, effect, signal} from 'nsh';
 import {cx} from '../../lib/utils';
 import {useChonkMotion} from '../../lib/chonk';
+import {attributes} from '../../lib/page-parts';
 import {Svg, svgClass} from '../../ui/html';
 import type {EasterEgg} from '../../../frontend/types/generated/EasterEgg';
 import {CHONK_PALETTE, CHONK_PIXELS, CHONK_RUN_PIXELS} from '../../utils/easterEggs';
@@ -61,6 +62,7 @@ export default function ChatChonkCat(
 			class={cx('shrink-0', props.class)}
 			style={{aspectRatio: width.value / height.value, transformOrigin: 'bottom', ...motion.style}}
 			testID={`easter-egg-${props.kind}`}
+			{...attributes({'data-asleep': !!props.asleep, 'data-found': !props.silhouette})}
 			accessibilityElementsHidden
 		>
 			<Svg

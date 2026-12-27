@@ -95,7 +95,7 @@ export default function AppSidebar(props: ComponentProps) {
 								testID='sidebar-toggle'
 								accessibilityLabel={store.getTranslation('chat.shortcuts.toggle_sidebar')}
 								accessibilityHint={store.getTranslation('chat.shortcuts.toggle_sidebar')}
-								accessibilityState={{expanded: unref(open)}}
+								accessibilityState={{expanded: open()}}
 							/>
 						</If>
 					</View>

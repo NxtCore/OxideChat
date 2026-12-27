@@ -1,0 +1,23 @@
+// Replaces `lib/page-parts.ts`.
+import {host} from '../host';
+
+export const realPage = true;
+
+const OWN = /^(data-|aria-)|^(id|tabindex|type|name|min|max|step|rows|spellcheck|inputmode)$/;
+
+/** The attributes a page's own scripts, styles and tests look for. */
+export const attributes = (props: any): any => ({
+	attributes: () => Object.fromEntries(Object.keys(props).flatMap(name => (OWN.test(name) ? [[name, props[name]]] : []))),
+});
+
+export function fileInput(props: any): any {
+	const input = document.createElement('input');
+	input.type = 'file';
+	input.accept = props.accept ?? '';
+	input.multiple = props.multiple !== undefined && props.multiple !== false;
+	input.addEventListener('change', event => {
+		props.onInput?.(event);
+		props.onChange?.(event);
+	});
+	return host(input, new Proxy({...attributes(props)}, {get: (target, name) => (name === 'ref' ? undefined : (target[name] ?? props[name])), has: () => false}));
+}

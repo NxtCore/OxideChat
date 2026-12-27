@@ -1,3 +1,4 @@
+import {attributes} from '../../lib/page-parts';
 import {navigator, requestAnimationFrame, cancelAnimationFrame} from '../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {each, unref, onKeys} from '../../lib/vue';
@@ -565,7 +566,7 @@ export default function ChatMessageItem(
 	}
 
 	return (
-		<View class={cx('shrink min-w-auto group relative flex gap-4', props.class)} testID='message'>
+		<View class={cx('shrink min-w-auto group relative flex gap-4', props.class)} testID='message' {...attributes({'data-role': props.message.role})}>
 			<If when={chatStyle.value === 'thread' && !isUser.value}>
 				<View class='relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full overflow-hidden bg-muted'>
 					<If

@@ -1,4 +1,5 @@
 import {View, Text, Scroll} from 'nsh';
+import {cx} from '../../lib/utils';
 import {useEmit, renderSlot, each} from '../../lib/vue';
 import {ShadLabel, ShadTextarea, ShadSeparator, ShadButton, ShadInput, ShadSheetClose} from '../../ui';
 import {Loader2, Plus, X} from '../../lib/icons';

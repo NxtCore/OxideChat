@@ -1,3 +1,4 @@
 .nsh/
 node_modules/
 keys/
+.output/

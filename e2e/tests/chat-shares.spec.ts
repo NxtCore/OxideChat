@@ -60,7 +60,7 @@ test.describe('temporary chats', () => {
 		expect(await listed()).toBe(true);
 
 		await page.setViewportSize({width: 1280, height: 720});
-		await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+		await page.getByRole('button', {name: t('chat.list.new_chat'), exact: true}).first().click();
 		await expect(page.getByTestId('temporary-chat-toggle')).toHaveAttribute('aria-pressed', 'false');
 		await api.delete(`/api/v1/chats/${id}`);
 	});

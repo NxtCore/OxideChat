@@ -1,9 +1,10 @@
-import {Clipboard, Text, UrlScheme, computed as memo, context, effect, cleanup, signal, untracked} from 'nsh';
+import {Clipboard, Text, UrlScheme, batch, computed as memo, context, effect, cleanup, signal, untracked} from 'nsh';
 import type {JSX} from 'nsh';
 import {Link} from 'nsh/base';
 import {routes} from '../routes';
 import {BackHandler} from 'nsh/mobile';
 import {document, native, window} from './browser';
+import {attributes} from './page-parts';
 import {toast} from './toast';
 import {computed, reactive, ref, shallowRef, toValue, type Ref} from './vue';
 import {cx} from './utils';
@@ -62,6 +63,7 @@ function resolve(to: RouteLocationRaw): {location: Location; pages: typeof pages
 
 const route: Location = reactive({path: '', fullPath: '', query: {}, hash: '', params: {}, meta: {}, name: ''});
 const matched = signal<Matched[]>([]);
+const shownLayout = signal<{name: string; layout: any}[]>([]);
 /** The pages behind the one shown, where no browser keeps them. */
 const visited: string[] = [];
 const guards = new Set<(to: Location, from: Location) => any>();
@@ -80,21 +82,27 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 		}
 	}
 	const modules: any[] = await Promise.all(next.pages.map(page => page.load()));
-	if (id !== navigation) return;
 	next.location.meta = Object.assign({}, ...modules.map(module => module.meta));
+	const name = String(next.location.meta.layout ?? 'default');
+	const layout = (await layouts[name]?.())?.default;
+	if (id !== navigation) return;
 	if (next.location.meta.redirect) return go(next.location.meta.redirect, 'replace');
 	if (history !== 'none' && route.fullPath !== next.location.fullPath) {
 		if (!native) UrlScheme.setUrl(origin() + next.location.fullPath, {history});
 		else if (history === 'push') visited.push(route.fullPath);
 	}
-	Object.assign(route, next.location);
-	matched.set(
-		modules.map((module, i) => ({
-			key: i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file,
-			component: module.default,
-			meta: module.meta ?? {},
-		}))
-	);
+	batch(() => {
+		// The layout first: its old page goes with it, instead of building the new one once more.
+		if (layout && untracked(shownLayout)[0]?.name !== name) shownLayout.set([{name, layout}]);
+		Object.assign(route, next.location);
+		matched.set(
+			modules.map((module, i) => ({
+				key: i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file,
+				component: module.default,
+				meta: module.meta ?? {},
+			}))
+		);
+	});
 	// Not at the next frame: a view transition holds frames back until this hook has run.
 	setTimeout(() => callHook('page:finish'));
 }
@@ -166,16 +174,8 @@ const layouts: Record<string, () => Promise<any>> = {
 };
 
 export function NuxtLayout(props: {children?: any}): JSX.Element {
-	const shown = signal<{name: string; layout: any}[]>([]);
-	effect(() => {
-		if (!matched().length) return;
-		const name = String(route.meta.layout ?? 'default');
-		layouts[name]?.().then(module => {
-			if (shown()[0]?.name !== name) shown.set([{name, layout: module.default}]);
-		});
-	});
 	return (
-		<Each of={shown()} key={item => item.name}>
+		<Each of={shownLayout()} key={item => item.name}>
 			{item => {
 				const Layout = untracked(item).layout;
 				return <Layout>{props.children}</Layout>;
@@ -204,11 +204,12 @@ export function NuxtLink(props: any): JSX.Element {
 	}
 	return (
 		<Link
+			{...attributes(props)}
 			href={href()}
 			disabled={props.disabled}
 			class={cx('shrink min-w-auto border-border', trigger?.class?.(), props.class)}
 			style={props.style}
-			testID={props.testID}
+			testID={props.testID ?? trigger?.testID}
 			accessibilityLabel={props.accessibilityLabel}
 			current={props['aria-current'] ? true : undefined}
 			tooltip={trigger?.tooltip?.()}

@@ -23,7 +23,7 @@ import type {Distance} from '../../../../frontend/types/generated/Distance';
 import type {ExternalView} from '../../../../frontend/types/generated/ExternalView';
 import type {StoreError} from '../../../../frontend/types/generated/StoreError';
 import {parseFilterValue, sampleValue} from '../../../../frontend/utils/knowledge';
-import {ref, computed, watch, onMounted, readonly} from '../../../lib/vue';
+import {ref, computed, watch, onMounted} from '../../../lib/vue';
 import {testRagConnection, inspectCollection, ragErrorMessage, ragSetup} from '../../../composables/api/rag';
 import {errorMessage} from '../../../utils/format';
 import {adminModelsPath} from '../../../composables/api/models';
@@ -161,7 +161,7 @@ export default function SettingsKnowledgeSourceForm(props: {readonly?: boolean} 
 
 	return (
 		<If
-			when={readonly}
+			when={props.readonly}
 			else={
 				<View class='shrink min-w-auto block space-y-6' testID='knowledge-source' classList={props.classList}>
 					<Text class='text-sm text-muted-foreground' web={{element: 'p'}}>

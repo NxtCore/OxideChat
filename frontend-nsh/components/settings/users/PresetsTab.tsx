@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlImg} from '../../../ui/html';
 import SettingsUsersSection from './Section';
@@ -32,7 +33,12 @@ export default function SettingsUsersPresetsTab(props: {presets: AdminPresetResp
 			<View class='block rounded-lg border border-border bg-card' web={{element: 'ul'}}>
 				<Each of={each(props.presets)} key={preset => preset.id}>
 					{preset => (
-						<View class='border-b border-border last:border-b-0 flex items-center gap-4 px-4 py-3' testID='user-preset' web={{element: 'li'}}>
+						<View
+							class='border-b border-border last:border-b-0 flex items-center gap-4 px-4 py-3'
+							testID='user-preset'
+							{...attributes({'data-preset-key': preset().key})}
+							web={{element: 'li'}}
+						>
 							<View class='flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-primary/10'>
 								<If when={preset().icon} else={<Wand2 class='h-4 w-4 text-primary' />}>
 									<HtmlImg class='shrink h-full w-full object-cover' src={preset().icon} alt='' />

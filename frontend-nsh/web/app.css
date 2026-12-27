@@ -1,0 +1,105 @@
+/* The web app's stylesheet, plus the defaults NSH gives its views where the browser's differ. */
+@import '../../frontend/assets/css/tailwind.css';
+@source '../';
+@source not '../.nsh';
+@source not '../scripts';
+
+/* NSH's names for the states of a control. */
+@custom-variant checked (&:is(:checked, [aria-checked='true']));
+@custom-variant selected (&[aria-selected='true']);
+@custom-variant disabled (&:is(:disabled, [aria-disabled='true']));
+
+@layer base {
+	html,
+	body,
+	#app {
+		height: 100%;
+	}
+
+	.view {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		flex-shrink: 0;
+		min-width: 0;
+		text-align: inherit;
+	}
+	.view:is(.flex, .inline-flex):not(.flex-col, .flex-col-reverse) {
+		flex-direction: row;
+	}
+	.text {
+		flex-shrink: 0;
+		min-width: 0;
+		text-align: inherit;
+	}
+	.scroll-y {
+		overflow: hidden auto;
+	}
+	.scroll-x {
+		flex-direction: row;
+		overflow: auto hidden;
+	}
+	.icon {
+		display: block;
+		background: currentColor;
+		mask-size: 100% 100%;
+	}
+	textarea {
+		field-sizing: content;
+	}
+
+	.popup {
+		position: fixed;
+		inset: auto;
+		overflow: visible;
+		color: inherit;
+		background: none;
+	}
+	.popup-motion {
+		@starting-style {
+			opacity: 0;
+			scale: 0.95;
+		}
+	}
+	.overlay {
+		width: 100%;
+		pointer-events: none;
+	}
+	.overlay > * {
+		pointer-events: auto;
+	}
+	.modal {
+		position: fixed;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 100%;
+		max-width: none;
+		height: 100%;
+		max-height: none;
+		color: inherit;
+		background: rgb(0 0 0 / 0.8);
+		transition: opacity 200ms;
+		@starting-style {
+			opacity: 0;
+		}
+	}
+	.modal::backdrop {
+		background: none;
+	}
+	.sheet {
+		align-items: stretch;
+		justify-content: flex-end;
+	}
+	.sheet[data-side='left'] {
+		justify-content: flex-start;
+	}
+}
+
+@layer utilities {
+	.popup-menu {
+		max-height: var(--popup-room);
+		overflow-y: auto;
+	}
+}

@@ -1,4 +1,5 @@
 import {View, Text, Scroll} from 'nsh';
+import {attributes} from '../../lib/page-parts';
 import {cx} from '../../lib/utils';
 import {each} from '../../lib/vue';
 import {HtmlLabel} from '../../ui/html';
@@ -163,7 +164,11 @@ export default function PagesSettingsRoles(props: ComponentProps) {
 							<View class='block rounded-lg border border-border bg-card'>
 								<Each of={each(roles.value)} key={role => role.id}>
 									{role => (
-										<View class='border-b border-border last:border-b-0 flex items-center gap-4 px-4 py-3' testID='role-row'>
+										<View
+											class='border-b border-border last:border-b-0 flex items-center gap-4 px-4 py-3'
+											testID='role-row'
+											{...attributes({'data-role-name': role().name})}
+										>
 											<View class='flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10'>
 												<If when={role().is_builtin} else={<ShieldCheck class='h-4 w-4 text-primary' />}>
 													<Lock class='h-4 w-4 text-primary' />

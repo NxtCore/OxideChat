@@ -27,6 +27,7 @@ frontend/dist/
 frontend/public/app/
 frontend-nsh/node_modules/
 frontend-nsh/.nsh/
+frontend-nsh/.output/
 frontend-nsh/keys/
 
 # Local environment files

@@ -1,0 +1,17 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"lib": ["ESNext", "DOM", "DOM.Iterable"],
+		"types": ["vite/client", "node"],
+		"jsx": "preserve",
+		"jsxImportSource": "solid-js",
+		"strict": true,
+		"noImplicitAny": false,
+		"skipLibCheck": true,
+		"noEmit": true
+	},
+	"include": ["*.ts", "*.tsx", "replaced"],
+	"exclude": ["main.ts", "*.test.ts"]
+}

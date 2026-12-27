@@ -280,6 +280,7 @@ export default function ChatModelSelector(
 												isPresetBlocked(preset()) ? 'opacity-50 cursor-not-allowed' : 'hover:bg-accent/50'
 											)}
 											testID={isArena(preset()) ? 'picker-arena' : 'picker-preset'}
+											data-preset-key={preset().key}
 											onPointerenter={() => {
 												slot.setActiveRow(preset().key);
 											}}

@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlButton} from '../../../ui/html';
 import SettingsPage from '../../../components/settings/SettingsPage';
@@ -154,7 +155,11 @@ export default function PagesDeveloperGatewayModelsIndex(props: ComponentProps) 
 										<View class='block space-y-2'>
 											<Each of={each(gatewayModels.models)} key={model => model.id}>
 												{model => (
-													<View class='flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3' testID='gateway-model-row'>
+													<View
+														class='flex items-center gap-4 rounded-lg border border-border bg-card px-4 py-3'
+														testID='gateway-model-row'
+														{...attributes({'data-name': model().name})}
+													>
 														<View class='flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10'>
 															<Network class='h-5 w-5 text-primary' />
 														</View>
