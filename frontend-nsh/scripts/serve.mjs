@@ -1,15 +1,22 @@
 // Serves the packaged app with the web app's public files and forwards the API, as nginx.conf does.
-// PORT (3200) and API (http://127.0.0.1:3000) can be set in the environment.
+// PORT (3200) and API (http://127.0.0.1:3000) can be set in the environment, the port also with `--port`.
+// `--dev` runs `nsh dev` on the next port and serves that instead, because it has neither the public files nor
+// an answer for a host name such as `oxidechat.local`.
+import {spawn} from 'node:child_process';
 import {createReadStream, existsSync, readFileSync, statSync} from 'node:fs';
 import http from 'node:http';
 import {extname, join, normalize} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parseArgs} from 'node:util';
 
 const here = join(fileURLToPath(import.meta.url), '../..');
 const icons = join(here, '../frontend/node_modules/@lobehub/icons-static-svg/icons');
-const roots = [join(here, '.nsh/out/OxideChat'), join(here, '../frontend/public')];
 const api = new URL(process.env.API ?? 'http://127.0.0.1:3000');
-const port = Number(process.env.PORT ?? 3200);
+const {values: options} = parseArgs({options: {dev: {type: 'boolean'}, port: {type: 'string'}}});
+const port = Number(options.port ?? process.env.PORT ?? 3200);
+const dev = options.dev ? new URL(`http://127.0.0.1:${port + 1}`) : null;
+const app = join(here, '.nsh/out/OxideChat');
+const roots = [...(dev ? [] : [app]), join(here, '../frontend/public')];
 const TYPES = {
 	'.html': 'text/html; charset=utf-8',
 	'.js': 'text/javascript',
@@ -25,23 +32,33 @@ const TYPES = {
 
 const isFile = path => existsSync(path) && statSync(path).isFile();
 
-http.createServer((req, res) => {
-	const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-	if (/^\/(api|openai|anthropic)\/|^\/health$/.test(path)) {
-		const upstream = http.request(
-			{host: api.hostname, port: api.port, method: req.method, path: req.url, headers: {...req.headers, 'x-forwarded-for': req.socket.remoteAddress ?? ''}},
-			reply => {
-				res.writeHead(reply.statusCode ?? 502, reply.headers);
-				reply.pipe(res);
-			}
-		);
-		upstream.on('error', error => {
-			if (!res.headersSent) res.writeHead(502, {'content-type': 'text/plain'});
-			res.end(`proxy error: ${error.message}`);
-		});
-		res.on('close', () => upstream.destroy());
-		return req.pipe(upstream);
-	}
+function forward(req, target, headers) {
+	return http.request({host: target.hostname, port: target.port, method: req.method, path: req.url, headers: {...req.headers, ...headers}});
+}
+
+function proxy(req, res, target, headers) {
+	const upstream = forward(req, target, headers);
+	upstream.on('response', reply => {
+		res.writeHead(reply.statusCode ?? 502, reply.headers);
+		reply.pipe(res);
+	});
+	upstream.on('error', error => {
+		if (!res.headersSent) res.writeHead(502, {'content-type': 'text/plain'});
+		res.end(`proxy error: ${error.message}`);
+	});
+	res.on('close', () => upstream.destroy());
+	req.pipe(upstream);
+}
+
+// The hosts Nuxt's dev server accepts. Others are refused, so that no web page can reach the dev server under a name of its own.
+const isLocal = host => /^(localhost|127\.0\.0\.1|\[::1\]|[\w.-]+\.local)(:\d+)?$/i.test(host ?? '');
+
+const server = http.createServer((req, res) => {
+	if (dev && !isLocal(req.headers.host)) return res.writeHead(403).end();
+	const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
+		.replace(/^(\.\.[/\\])+/, '')
+		.replaceAll('\\', '/');
+	if (/^\/(api|openai|anthropic)\/|^\/health$/.test(path)) return proxy(req, res, api, {'x-forwarded-for': req.socket.remoteAddress ?? ''});
 	const file = path.startsWith('/icons/providers/') ? join(icons, path.slice('/icons/providers/'.length)) : roots.map(root => join(root, path)).find(isFile);
 	if (file && isFile(file)) {
 		const hashed = /\.[0-9a-f]{10}\./.test(file);
@@ -51,7 +68,36 @@ http.createServer((req, res) => {
 		});
 		return createReadStream(file).pipe(res);
 	}
+	if (path.startsWith('/icons/providers/')) return res.writeHead(404).end();
+	if (dev) return proxy(req, res, dev, {host: dev.host});
 	if (extname(path) && !(req.headers.accept ?? '').includes('text/html')) return res.writeHead(404).end();
 	res.writeHead(200, {'content-type': TYPES['.html'], 'cache-control': 'no-cache'});
-	res.end(readFileSync(join(roots[0], 'index.html')));
-}).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port} -> ${api.origin}`));
+	res.end(readFileSync(join(app, 'index.html')));
+});
+
+if (dev) {
+	server.on('upgrade', (req, socket, head) => {
+		if (!isLocal(req.headers.host) || (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)) return socket.destroy();
+		const upstream = forward(req, dev, {host: dev.host, origin: dev.origin});
+		upstream.on('upgrade', (reply, target, first) => {
+			const lines = reply.rawHeaders.flatMap((name, i, all) => (i % 2 ? [] : `${name}: ${all[i + 1]}`));
+			socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join('\r\n')}\r\n\r\n`);
+			socket.write(first);
+			target.write(head);
+			socket.pipe(target).pipe(socket);
+			target.on('error', () => socket.destroy());
+			socket.on('error', () => target.destroy());
+		});
+		upstream.on('response', () => socket.destroy());
+		upstream.on('error', () => socket.destroy());
+		upstream.end();
+	});
+	const nsh = spawn('nsh', ['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], {cwd: here, stdio: 'inherit'});
+	nsh.on('error', error => {
+		console.error(`nsh did not start: ${error.message}`);
+		process.exit(1);
+	});
+	nsh.on('exit', code => process.exit(code ?? 1));
+	for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => nsh.kill(signal));
+}
+server.listen(port, '127.0.0.1', () => console.log(`Open http://127.0.0.1:${port} (API: ${api.origin})`));

@@ -4,7 +4,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "nsh package main.tsx --target web",
-		"dev": "nsh dev main.tsx --target web",
+		"dev": "node scripts/serve.mjs --dev",
 		"keys": "node scripts/keys.mjs",
 		"interface": "node scripts/interface.mjs",
 		"app:android": "node scripts/shell-jar.mjs && nsh package shell.tsx --target android",
