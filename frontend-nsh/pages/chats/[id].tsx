@@ -9,6 +9,7 @@ import {useWorkspaceStore} from '../../stores/workspaceStore';
 import ChatDeleteDialog from '../../components/chat/ChatDeleteDialog';
 import MessageList from '../../components/chat/MessageList';
 import ChatComposer from '../../components/chat/ChatComposer';
+import ChatHeader from '../../components/chat/ChatHeader';
 import {useRoute} from '../../lib/nuxt';
 import {useNow} from '../../lib/vueuse';
 import {useChatStream} from '../../composables/useChatStream';
@@ -77,6 +78,7 @@ export default function PagesChatsId(props: ComponentProps) {
 					<Text class={cx('shrink sr-only')} role='header' accessibilityLevel={1}>
 						{chatTitle.value}
 					</Text>
+					<ChatHeader />
 					<If when={chatStore.parentChat}>
 						<ShadBreadcrumb
 							class='mx-auto w-full max-w-[50rem] px-4 pt-3'
@@ -102,14 +104,14 @@ export default function PagesChatsId(props: ComponentProps) {
 					</If>
 					<If when={chatStore.activeChat?.is_temporary}>
 						<View
-							class='shrink mx-auto mt-3 flex w-full max-w-[50rem] items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs text-foreground'
+							class='mx-auto flex w-[calc(100%-2rem)] max-w-3xl shrink-0 flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground max-md:mt-2'
 							testID='temporary-chat-banner'
 						>
-							<View class='shrink flex items-center gap-2 min-w-0'>
+							<View class='shrink flex min-w-0 grow basis-64 items-center gap-2'>
 								<EyeOff class='h-4 w-4 shrink-0 text-primary' accessibilityElementsHidden />
 								<Text class='shrink min-w-auto'>{store.getTranslation('chat.temporary.banner', {time: temporaryTimeLeft.value})}</Text>
 							</View>
-							<View class='min-w-auto flex shrink-0 items-center gap-2'>
+							<View class='shrink min-w-auto ml-auto flex flex-wrap items-center justify-end gap-2'>
 								<ShadButton
 									class='h-7 text-xs'
 									size='sm'
@@ -146,7 +148,7 @@ export default function PagesChatsId(props: ComponentProps) {
 						/>
 					</If>
 					<MessageList messages={chatStore.messages} loading={chatStore.messagesLoading} />
-					<ChatComposer onSend={handleSendMessage} />
+					<ChatComposer class='px-4 pb-2' onSend={handleSendMessage} />
 				</View>
 				<If when={teleported('chat-inspector')}>
 					<View

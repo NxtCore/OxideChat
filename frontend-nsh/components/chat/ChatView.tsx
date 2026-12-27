@@ -4,6 +4,7 @@ import {useMainStore} from '../../stores';
 import {useChatStore} from '../../stores/chatStore';
 import {useWorkspaceStore} from '../../stores/workspaceStore';
 import ChatEmptyState from './ChatEmptyState';
+import ChatHeader from './ChatHeader';
 import {useChatStream} from '../../composables/useChatStream';
 import {useRouter, useNuxtApp} from '../../lib/nuxt';
 import type {ComponentProps} from '../../lib/vue';
@@ -49,13 +50,8 @@ export default function ChatView(props: ComponentProps) {
 
 	return (
 		<View class='shrink min-w-auto flex h-full flex-col'>
-			<ChatEmptyState
-				temporary={chatStore.draftTemporary}
-				onUpdateTemporary={($value: any) => {
-					chatStore.draftTemporary = $value;
-				}}
-				onSend={handleSendMessage}
-			/>
+			<ChatHeader newChat />
+			<ChatEmptyState onSend={handleSendMessage} />
 		</View>
 	);
 }

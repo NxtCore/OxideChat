@@ -42,6 +42,6 @@ Share of pixels that differ visibly from the web app, over 50 pages with the sam
 
 | Screen | Mean | Pages under 1% | Largest |
 | --- | --- | --- | --- |
-| 1280×800, dark | 0.52% | 42 | Budgets, 3.9% |
-| 1280×800, light system theme | 0.52% | 42 | Budgets, 3.9% |
-| 390×844, dark | 0.89% | 39 | Chat, 7.6% (scrolled further down) |
+| 1280×800, dark | 0.50% | 42 | Budgets, 3.7% |
+| 1280×800, light system theme | 0.50% | 42 | Budgets, 3.7% |
+| 390×844, dark | 0.80% | 41 | Chat, 7.5% (scrolled further down) |

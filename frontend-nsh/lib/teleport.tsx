@@ -7,15 +7,18 @@ const target = (name: string) => {
 	return targets.get(name)!;
 };
 
-/** Shows its children in the `TeleportTarget` of the same name. */
-export function Teleport(props: {to: string; children?: any}): JSX.Element {
+/** Shows its children where `teleported(to)` is drawn, or in place while `disabled`. */
+export function Teleport(props: {to: string; disabled?: boolean; children?: any}): JSX.Element {
 	const slot = target(props.to);
 	const draw = () => props.children;
-	effect(() => untracked(() => slot.set(() => draw)));
+	effect(() => {
+		const away = !props.disabled;
+		untracked(() => (away ? slot.set(() => draw) : slot() === draw && slot.set(null)));
+	});
 	cleanup(() => {
 		if (untracked(slot) === draw) slot.set(null);
 	});
-	return null;
+	return <If when={props.disabled}>{props.children}</If>;
 }
 
 /** What is teleported to `name`, or null. */

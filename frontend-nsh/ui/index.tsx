@@ -1,8 +1,8 @@
 // The shadcn components of frontend/components/ui, with the same classes, over nsh/base.
-import {cleanup, computed as memo, context, Scroll, signal, Text, untracked, View, windowSize} from 'nsh';
+import {cleanup, computed as memo, context, effect, Scroll, signal, Text, untracked, View, windowSize} from 'nsh';
 import type {JSX, Signal} from 'nsh';
 import {Dialog, Input, Menu, MenuItem, MenuSeparator, Popover, Sheet, Slider, Submenu, Switch, Tooltip, Checkbox} from 'nsh/base';
-import {registerInput, window} from '../lib/browser';
+import {document, registerInput, window} from '../lib/browser';
 import {nameControl} from '../lib/labels';
 import {Check, ChevronDown, ChevronLeft, ChevronRight, Circle, PanelLeft, X} from '../lib/icons';
 import {NuxtLink} from '../lib/nuxt';
@@ -283,6 +283,8 @@ export function ShadCheckbox(props: Props): JSX.Element {
 
 export function ShadSlider(props: Props): JSX.Element {
 	const value = () => [props.modelValue ?? props.defaultValue ?? [props.min ?? 0]].flat()[0];
+	const first = FirstField();
+	if (first) first.taken = true;
 	return (
 		<Slider
 			value={Number(value())}
@@ -295,8 +297,8 @@ export function ShadSlider(props: Props): JSX.Element {
 			onChange={event => props.onUpdateModelValue?.([event.value].flat())}
 			onChangeEnd={event => props.onValueCommit?.([event.value].flat())}
 			class={cn('relative flex w-full items-center', props.class)}
-			trackClass='relative h-2 w-full grow overflow-hidden rounded-full bg-secondary border border-border'
-			rangeClass='h-full bg-primary'
+			trackClass='relative h-2 w-full grow justify-center rounded-full bg-secondary border border-border px-2.5'
+			rangeClass='h-1.5 rounded-full bg-primary shadow-[-10px_0_0_0_var(--primary)]'
 			thumbClass='h-5 w-5 rounded-full border-2 border-primary bg-background transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
 		/>
 	);
@@ -883,6 +885,20 @@ const opener = (popup: () => Popup | null, open: boolean) =>
 export const ShadDialogTrigger = opener(() => DialogContext(), true);
 export const ShadDialogClose = opener(() => DialogContext(), false);
 
+function DialogCloseButton(props: {close: () => void}): JSX.Element {
+	return (
+		<View
+			class='absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring'
+			role='button'
+			focusable
+			accessibilityLabel='Close'
+			onPress={props.close}
+		>
+			<X class='size-4' />
+		</View>
+	);
+}
+
 export function ShadDialogContent(props: Props): JSX.Element {
 	const dialog = DialogContext();
 	const classes = () => raw('m-auto border-border bg-background grid w-full gap-4 rounded-lg border p-6 shadow-lg sm:max-w-lg', props.class);
@@ -917,15 +933,7 @@ export function ShadDialogContent(props: Props): JSX.Element {
 					</If>
 				</TriggerContext.Provider>
 				<If when={!props.hideClose}>
-					<View
-						class='absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring'
-						role='button'
-						focusable
-						accessibilityLabel='Close'
-						onPress={close}
-					>
-						<X class='size-4' />
-					</View>
+					<DialogCloseButton close={close} />
 				</If>
 			</If>
 		</Dialog>
@@ -936,6 +944,33 @@ export const ShadDialogHeader = box('flex flex-col gap-2 text-center sm:text-lef
 export const ShadDialogFooter = box('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end');
 export const ShadDialogTitle = box('block text-lg leading-none font-semibold');
 export const ShadDialogDescription = box('block text-muted-foreground text-sm');
+
+export const ShadSheet = ShadDialog;
+export const ShadSheetTrigger = ShadDialogTrigger;
+export const ShadSheetClose = ShadDialogClose;
+export const ShadSheetHeader = box('flex flex-col gap-1.5 p-4');
+export const ShadSheetTitle = box('block text-foreground font-semibold');
+export const ShadSheetDescription = box('block text-muted-foreground text-sm');
+export function ShadSheetContent(props: Props): JSX.Element {
+	const dialog = DialogContext();
+	return (
+		<Sheet
+			side={props.side ?? 'right'}
+			autoFocus={!props.onOpenAutoFocus}
+			open={dialog?.open() ?? false}
+			onOpenChange={({open}) => dialog?.set(open)}
+			backdropClass='bg-black/80'
+			popupClass={cn('border-border bg-background flex h-full w-3/4 flex-col gap-4 border-l shadow-lg sm:max-w-sm', props.class)}
+		>
+			<TriggerContext.Provider value={null}>
+				<View class='flex min-h-0 flex-1 flex-col' testID={props.testID}>
+					{props.children}
+				</View>
+			</TriggerContext.Provider>
+			<DialogCloseButton close={() => dialog?.set(false)} />
+		</Sheet>
+	);
+}
 
 // Tabs and collapsibles
 
@@ -1083,11 +1118,22 @@ interface SidebarState {
 const SidebarContext = context<SidebarState | null>(null);
 export const useSidebar = () => SidebarContext()!;
 
+const SIDEBAR_COOKIE = 'sidebar_state';
+const iconSidebar = signal(false);
+/** Classes with the `group-data-[collapsible=icon]:` ones applied while the sidebar shows icons only, and left out otherwise. */
+export const iconic = (classes: string) =>
+	cn(iconSidebar() ? classes.replace(/group-data-\[collapsible=icon\]:/g, '') : classes.replace(/group-data-\[collapsible=icon\]:\S+/g, ''));
+
 export function ShadSidebarProvider(props: Props): JSX.Element {
 	const isMobile = useMediaQuery('(width < 48rem)');
 	const openMobile = signal(false);
-	const open = signal(true);
-	const toggleSidebar = () => (isMobile.value ? openMobile.set(!openMobile()) : open.set(!open()));
+	const open = signal(!document.cookie.includes(`${SIDEBAR_COOKIE}=false`));
+	const toggleSidebar = () => {
+		if (isMobile.value) return openMobile.set(!openMobile());
+		open.set(!open());
+		document.cookie = `${SIDEBAR_COOKIE}=${open()}; path=/; max-age=${60 * 60 * 24 * 7}`;
+	};
+	effect(() => iconSidebar.set(!open() && !isMobile.value));
 	const onKey = (event: any) => {
 		if (event.key !== 'b' || !(event.metaKey || event.ctrlKey)) return;
 		event.preventDefault();
@@ -1122,7 +1168,16 @@ export function ShadSidebar(props: Props): JSX.Element {
 		<If
 			when={props.collapsible !== 'none' && sidebar.isMobile.value}
 			else={
-				<View class={cn('border-border bg-sidebar text-sidebar-foreground flex h-full w-[16rem] shrink-0 flex-col', props.class)} testID={props.testID}>
+				<View
+					class={iconic(
+						cn(
+							'border-border bg-sidebar text-sidebar-foreground flex h-full w-[16rem] shrink-0 flex-col overflow-hidden transition-[width] duration-200 ease-linear',
+							props.class,
+							'group-data-[collapsible=icon]:w-[3rem]'
+						)
+					)}
+					testID={props.testID}
+				>
 					{props.children}
 				</View>
 			}
@@ -1146,7 +1201,7 @@ export const ShadSidebarContent = box('flex min-h-0 flex-1 flex-col gap-2 overfl
 export function ShadSidebarTrigger(props: Props): JSX.Element {
 	const sidebar = useSidebar();
 	return (
-		<ShadButton variant='ghost' size='icon' class={cn('h-7 w-7', props.class)} accessibilityLabel='Toggle Sidebar' onClick={sidebar.toggleSidebar}>
+		<ShadButton accessibilityLabel='Toggle Sidebar' {...props} variant='ghost' size='icon' class={cn('h-7 w-7', props.class)} onClick={sidebar.toggleSidebar}>
 			<PanelLeft />
 		</ShadButton>
 	);
@@ -1154,17 +1209,24 @@ export function ShadSidebarTrigger(props: Props): JSX.Element {
 export function ShadSidebarMenuButton(props: Props): JSX.Element {
 	const trigger = useTrigger();
 	const size = () => (props.size === 'sm' ? 'h-7 text-xs' : props.size === 'lg' ? 'h-12 text-sm' : 'h-8 text-sm');
+	const classes = () =>
+		cn(
+			'border-border flex w-full flex-row items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+			size(),
+			props.isActive ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground' : '',
+			props.class,
+			iconSidebar() ? cn('size-8 md:size-8', props.size === 'lg' ? 'p-0' : 'p-2') : ''
+		);
+	const tooltip = () => trigger?.tooltip?.() ?? (iconSidebar() ? props.tooltip : undefined);
+	if (untracked(() => props.asChild !== undefined && props.asChild !== false))
+		return <TriggerContext.Provider value={{...trigger, class: classes, tooltip}}>{props.children}</TriggerContext.Provider>;
 	return (
 		<View
 			{...hostProps(props)}
+			tooltip={tooltip()}
 			role='button'
 			focusable
-			class={cn(
-				'border-border flex w-full flex-row items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring',
-				size(),
-				props.isActive ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground' : '',
-				props.class
-			)}
+			class={classes()}
 			onPress={event => {
 				props.onClick?.(domEvent(event));
 				trigger?.press?.();

@@ -1,317 +1,152 @@
 import {View, Text} from 'nsh';
-import {allKeys, each} from '../../lib/vue';
-import {cx} from '../../lib/utils';
-import {ShadSelect, ShadSelectTrigger, ShadSelectContent, ShadSelectGroup, ShadSelectItem, ShadButton, ShadSelectValue, ShadInput} from '../../ui';
-import {Brain} from '../../lib/icons';
+import {ShadPopover, ShadPopoverTrigger, ShadButton, ShadPopoverContent, ShadSlider, ShadLabel, ShadInput} from '../../ui';
+import {Brain, ChevronDown} from '../../lib/icons';
 import {useModelStore} from '../../stores/modelStore';
 import {useMainStore} from '../../stores';
 import {cn} from '../../lib/utils';
-import {ShadPopover as Popover, ShadPopoverTrigger as PopoverTrigger, ShadPopoverContent as PopoverContent} from '../../ui';
-import {ShadSlider as Slider} from '../../ui';
-import {ref, computed, onMounted, watch} from '../../lib/vue';
+import {computed} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
 
-export default function ChatReasoningSelector(
-	props: {
-		class?: string;
-	} & ComponentProps
-) {
+export default function ChatReasoningSelector(props: ComponentProps) {
 	const store = useMainStore();
-
 	const modelStore = useModelStore();
+	const t = (key: string) => store.getTranslation(`chat.reasoning_selector.${key}`);
+	const title = computed(() => store.getTranslation('chat.composer.reasoning'));
+	const tokenLabel = computed(() => t('token_limit'));
+	const disabledLabel = computed(() => t('disabled'));
 
-	const effortLevel = ref('');
-	const tokenBudget = ref<number | undefined>(undefined);
-	const tempTokenInput = ref<number | undefined>(undefined);
-
-	const sliderValue = computed({
-		get: () => [tokenBudget.value || minTokens.value],
-		set: val => {
-			// Handled in handleSliderChange
-		},
-	});
-
-	const isTokenBudget = computed(() => {
-		const capabilities = modelStore.selectedModel?.capabilities || [];
-		return capabilities.some(cap => cap.startsWith('REASONING_BUDGET_TOKENS_'));
-	});
-
-	const availableEffortLevels = computed(() => {
-		const capabilities = modelStore.selectedModel?.capabilities || [];
-		const efforts = ['NONE', 'MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
-		return efforts.filter(effort => capabilities.includes(`REASONING_EFFORT_${effort}`));
-	});
-
-	const effortLabels = computed(() => {
-		return availableEffortLevels.value.map(effort => {
-			switch (effort) {
-				case 'NONE':
-					return store.getTranslation('chat.reasoning_selector.none');
-				case 'MINIMAL':
-					return store.getTranslation('chat.reasoning_selector.minimal');
-				case 'LOW':
-					return store.getTranslation('chat.reasoning_selector.low');
-				case 'MEDIUM':
-					return store.getTranslation('chat.reasoning_selector.medium');
-				case 'HIGH':
-					return store.getTranslation('chat.reasoning_selector.high');
-				case 'XHIGH':
-					return store.getTranslation('chat.reasoning_selector.extra_high');
-				default:
-					return effort;
-			}
-		});
-	});
-
-	const tokenBudgetRange = computed(() => {
-		const capabilities = modelStore.selectedModel?.capabilities || [];
-
-		for (const cap of capabilities) {
-			const match = cap.match(/REASONING_BUDGET_TOKENS_(\d+)_(\d+)/);
-			if (match) {
-				return {
-					min: parseInt(match[1] || '0'),
-					max: parseInt(match[2] || '0'),
-				};
-			}
+	const efforts = computed(() =>
+		['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
+			.filter(value => modelStore.availableReasoningEfforts.includes(value.toUpperCase()))
+			.map(value => ({value, label: t(value === 'xhigh' ? 'extra_high' : value)}))
+	);
+	const effortIndex = computed(() =>
+		Math.max(
+			0,
+			efforts.value.findIndex(option => option.value === (modelStore.reasoningEffort ?? 'none'))
+		)
+	);
+	const effortLabel = computed(() => efforts.value[effortIndex.value]?.label);
+	const budget = computed(() => {
+		for (const capability of modelStore.selectedModel?.capabilities ?? []) {
+			const match = capability.match(/^REASONING_BUDGET_TOKENS_(\d+)_(\d+)$/);
+			if (match) return {min: Number(match[1]), max: Number(match[2])};
 		}
-
-		return {min: 1024, max: 32768};
+		return null;
 	});
-
-	const minTokens = computed(() => tokenBudgetRange.value.min);
-	const maxTokens = computed(() => tokenBudgetRange.value.max);
 
 	const displayLabel = computed(() => {
-		const labels: string[] = [];
-
-		if (effortLevel.value && effortLevel.value !== 'NONE') {
-			const index = availableEffortLevels.value.indexOf(effortLevel.value);
-			labels.push(effortLabels.value[index] || store.getTranslation('chat.reasoning_selector.medium'));
-		}
-
-		if (isTokenBudget.value && tokenBudget.value) {
-			labels.push(`${Math.round(tokenBudget.value / 1024)}K ${store.getTranslation('chat.reasoning_selector.tokens')}`);
-		}
-
-		if (labels.length > 0) {
-			return labels.join(' / ');
-		}
-
-		return store.getTranslation('chat.reasoning_selector.disabled');
+		const tokens = budget.value && modelStore.reasoningBudget;
+		const label = tokens && tokens % 1024 === 0 ? `${tokens / 1024}K` : tokens?.toLocaleString();
+		return [modelStore.reasoningEffort === 'none' || !modelStore.reasoningEffort ? '' : effortLabel.value, label].filter(Boolean).join(' / ') || disabledLabel.value;
 	});
 
-	onMounted(() => {
-		syncFromStore();
-	});
-
-	function syncFromStore() {
-		const currentEffort = modelStore.reasoningEffort;
-		if (currentEffort) {
-			const upperEffort = currentEffort.toUpperCase().replace(/-/g, '_');
-			if (availableEffortLevels.value.includes(upperEffort)) {
-				effortLevel.value = upperEffort;
-			}
-		} else {
-			effortLevel.value = '';
-		}
-
-		if (modelStore.reasoningBudget !== null) {
-			tokenBudget.value = modelStore.reasoningBudget;
-			tempTokenInput.value = modelStore.reasoningBudget;
-		} else {
-			tokenBudget.value = undefined;
-			tempTokenInput.value = undefined;
-		}
+	function setEffort(values?: number[]) {
+		const option = efforts.value[values?.[0] ?? -1];
+		if (option) modelStore.setReasoningEffort(option.value);
 	}
 
-	// Keep UI in sync when the store changes
-	watch(
-		() => [modelStore.reasoningEffort, modelStore.reasoningBudget],
-		() => {
-			syncFromStore();
-		}
-	);
-
-	// When available effort levels change (model switch), ensure the selected UI value is valid
-	watch(availableEffortLevels, newV => {
-		if (effortLevel.value && !newV.includes(effortLevel.value)) {
-			effortLevel.value = '';
-		}
-	});
-
-	function handleEffortChange(value: any) {
-		const effortStr = value ? String(value) : '';
-		const effort = effortStr ? effortStr.toLowerCase().replace(/_/g, '-') : null;
-		modelStore.setReasoningEffort(effort);
+	function setBudget(value?: number) {
+		if (!budget.value || value === undefined || !Number.isFinite(value)) return;
+		const tokens = Math.min(budget.value.max, Math.max(budget.value.min, Math.round(value)));
+		modelStore.setReasoningEffort(String(tokens), true);
 	}
 
-	function handleSliderChange(val: number[] | undefined) {
-		if (val && val.length > 0) {
-			const newValue = val[0];
-			if (newValue !== undefined) {
-				tokenBudget.value = newValue;
-				tempTokenInput.value = newValue;
-				modelStore.setReasoningEffort(newValue.toString(), true);
-			}
-		}
-	}
-
-	function handleInputChange() {
-		if (tempTokenInput.value !== undefined) {
-			let val = tempTokenInput.value;
-			if (val < minTokens.value) val = minTokens.value;
-			if (val > maxTokens.value) val = maxTokens.value;
-
-			tokenBudget.value = val;
-			modelStore.setReasoningEffort(val.toString(), true);
-		} else {
-			resetToDisabled();
-		}
-	}
-
-	function resetToDisabled() {
-		tokenBudget.value = undefined;
-		tempTokenInput.value = undefined;
-		modelStore.setReasoningEffort(null, true);
+	function changeBudget(event: Event) {
+		const input = event.target as HTMLInputElement;
+		if (!input.value) modelStore.setReasoningEffort(null, true);
+		else setBudget(input.valueAsNumber);
+		input.value = String(modelStore.reasoningBudget ?? '');
 	}
 
 	return (
-		<If
-			when={!isTokenBudget.value}
-			else={
-				<View class={cx('shrink min-w-auto block space-y-2', props.class)}>
-					<Popover>
-						<PopoverTrigger asChild>
-							<ShadButton
-								class={cx(
-									cn(
-										'w-auto justify-between font-normal',
-										props.class,
-										tokenBudget.value || (effortLevel.value && effortLevel.value !== 'NONE')
-											? 'text-primary border-primary/50'
-											: 'text-muted-foreground'
-									)
-								)}
-								variant='outline'
-								testID='reasoning-selector'
-							>
-								<View class='shrink min-w-auto flex items-center gap-2'>
-									<Brain class='h-4 w-4' />
-									<If
-										when={tokenBudget.value || (effortLevel.value && effortLevel.value !== 'NONE')}
-										else={<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.reasoning_selector.disabled')}</Text>}
-									>
-										<Text class='shrink min-w-auto text-xs font-medium'>{displayLabel.value}</Text>
-									</If>
-								</View>
-							</ShadButton>
-						</PopoverTrigger>
-						<PopoverContent class='w-80'>
-							<View class='block space-y-4'>
-								<If when={availableEffortLevels.value.length > 0}>
-									<ShadSelect
-										modelValue={effortLevel.value}
-										onUpdateModelValue={allKeys(($value: any) => {
-											effortLevel.value = $value;
-										}, handleEffortChange)}
-										disabled={availableEffortLevels.value.length < 2}
-									>
-										<ShadSelectTrigger>
-											<Brain class='h-4 w-4' />
-											<ShadSelectValue placeholder={store.getTranslation('chat.reasoning_selector.disabled')} />
-										</ShadSelectTrigger>
-										<ShadSelectContent>
-											<ShadSelectGroup>
-												<Each of={each(effortLabels.value)} key={(label, index) => availableEffortLevels.value[index]}>
-													{(label, index) => (
-														<ShadSelectItem value={availableEffortLevels.value[index()]}>
-															<Text>{label()}</Text>
-														</ShadSelectItem>
-													)}
-												</Each>
-											</ShadSelectGroup>
-										</ShadSelectContent>
-									</ShadSelect>
-								</If>
-								<View class='flex justify-between items-center'>
-									<Text class='shrink min-w-auto font-medium leading-none' role='header' accessibilityLevel={4}>
-										{store.getTranslation('chat.reasoning_selector.token_limit')}
-									</Text>
-									<Text class='shrink min-w-auto text-xs text-muted-foreground'>
-										{minTokens.value}
-										{'-'}
-										{maxTokens.value}
-									</Text>
-								</View>
-								<View class='block pt-2'>
-									<Slider
-										modelValue={sliderValue.value}
-										onUpdateModelValue={allKeys(($value: any) => {
-											sliderValue.value = $value;
-										}, handleSliderChange)}
-										min={minTokens.value}
-										max={maxTokens.value}
-										step={1024}
-									/>
-								</View>
-								<View class='flex items-center gap-2'>
-									<ShadInput
-										class='h-8'
-										modelValue={tempTokenInput.value}
-										onUpdateModelValue={($value: any) => {
-											tempTokenInput.value = $value === '' ? '' : Number($value);
-										}}
-										type='number'
-										min={minTokens.value}
-										max={maxTokens.value}
-										placeholder={store.getTranslation('chat.reasoning_selector.disabled')}
-										onInput={handleInputChange}
-									/>
-									<ShadButton class='h-8 px-2 text-muted-foreground hover:text-foreground' variant='ghost' size='sm' onClick={resetToDisabled}>
-										<Text class='shrink min-w-auto'>{store.getTranslation('chat.reasoning_selector.disabled')}</Text>
-									</ShadButton>
-								</View>
-							</View>
-						</PopoverContent>
-					</Popover>
-				</View>
-			}
-		>
-			<View class={cx('shrink min-w-auto block space-y-2', props.class)}>
-				<ShadSelect
-					modelValue={effortLevel.value}
-					onUpdateModelValue={allKeys(($value: any) => {
-						effortLevel.value = $value;
-					}, handleEffortChange)}
-					disabled={modelStore.isReasoningRequired}
+		<ShadPopover>
+			<ShadPopoverTrigger asChild>
+				<ShadButton
+					class='min-w-0 shrink gap-1.5 rounded-full bg-muted/60 text-xs hover:bg-muted'
+					variant='ghost'
+					size='sm'
+					testID='reasoning-selector'
+					accessibilityLabel={`${title.value}: ${displayLabel.value}`}
 				>
-					<ShadSelectTrigger
-						class={cx(
-							cn(
-								'w-auto',
-								props.class,
-								modelStore.reasoningEffort && modelStore.reasoningEffort !== 'none' ? 'text-primary border-primary/50' : 'text-muted-foreground'
-							)
-						)}
-						testID='reasoning-selector'
-					>
-						<Brain class='h-4 w-4' />
-						<Text class='shrink min-w-auto text-xs font-medium'>{displayLabel.value}</Text>
-					</ShadSelectTrigger>
-					<ShadSelectContent>
-						<ShadSelectGroup>
-							<Each of={each(effortLabels.value)} key={(label, index) => availableEffortLevels.value[index]}>
-								{(label, index) => (
-									<ShadSelectItem value={availableEffortLevels.value[index()]}>
-										<Text>{label()}</Text>
-									</ShadSelectItem>
-								)}
-							</Each>
-						</ShadSelectGroup>
-					</ShadSelectContent>
-				</ShadSelect>
-			</View>
-		</If>
+					<Brain accessibilityElementsHidden />
+					<Text class='shrink truncate'>{displayLabel.value}</Text>
+					<ChevronDown class='size-3 text-muted-foreground' accessibilityElementsHidden />
+				</ShadButton>
+			</ShadPopoverTrigger>
+			<ShadPopoverContent
+				class='max-h-[var(--reka-popover-content-available-height)] w-72 max-w-[calc(100vw-1rem)] space-y-4 overflow-y-auto rounded-2xl p-4'
+				align='end'
+				collisionPadding={8}
+				testID='reasoning-panel'
+			>
+				<If when={efforts.value.length}>
+					<View class='block space-y-3'>
+						<View class='flex items-center justify-between gap-2 text-sm font-medium'>
+							<Text class='shrink min-w-auto'>{title.value}</Text>
+							<Text class='shrink min-w-auto text-primary'>{effortLabel.value}</Text>
+						</View>
+						<If when={efforts.value.length > 1}>
+							<ShadSlider
+								accessibilityLabel={`${title.value}: ${effortLabel.value}`}
+								modelValue={[effortIndex.value]}
+								max={efforts.value.length - 1}
+								step={1}
+								onUpdateModelValue={setEffort}
+							/>
+							<View class='flex justify-between text-xs text-muted-foreground'>
+								<Text class='shrink min-w-auto'>{efforts.value[0]?.label}</Text>
+								<Text class='shrink min-w-auto'>{efforts.value.at(-1)?.label}</Text>
+							</View>
+						</If>
+					</View>
+				</If>
+				<If when={budget.value}>
+					<View class='block space-y-3'>
+						<View class='flex items-center justify-between gap-2'>
+							<ShadLabel for='reasoning-budget'>
+								<Text class='shrink min-w-auto'>{tokenLabel.value}</Text>
+							</ShadLabel>
+							<ShadButton
+								class='text-xs text-muted-foreground'
+								variant='ghost'
+								size='sm'
+								disabled={modelStore.reasoningBudget === null}
+								onClick={() => {
+									modelStore.setReasoningEffort(null, true);
+								}}
+							>
+								<Text class='shrink min-w-auto'>{store.getTranslation('chat.sampling.reset')}</Text>
+							</ShadButton>
+						</View>
+						<If when={budget.value.max > budget.value.min}>
+							<ShadSlider
+								accessibilityLabel={tokenLabel.value}
+								modelValue={[modelStore.reasoningBudget ?? budget.value.min]}
+								min={budget.value.min}
+								max={budget.value.max}
+								step={Math.min(1024, budget.value.max - budget.value.min)}
+								onUpdateModelValue={values => setBudget(values?.[0])}
+							/>
+						</If>
+						<ShadInput
+							class='h-8'
+							id='reasoning-budget'
+							type='number'
+							min={budget.value.min}
+							max={budget.value.max}
+							modelValue={modelStore.reasoningBudget ?? ''}
+							placeholder={disabledLabel.value}
+							onChange={changeBudget}
+						/>
+						<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+							{budget.value.min.toLocaleString()}
+							{' – '}
+							{budget.value.max.toLocaleString()} {t('tokens')}
+						</Text>
+					</View>
+				</If>
+			</ShadPopoverContent>
+		</ShadPopover>
 	);
 }

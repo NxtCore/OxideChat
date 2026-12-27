@@ -1,5 +1,5 @@
 import {View, Text} from 'nsh';
-import {useEmit, each, css} from '../lib/vue';
+import {useEmit, unref, each, css} from '../lib/vue';
 import {cx} from '../lib/utils';
 import {HtmlImg, HtmlA} from '../ui/html';
 import ChatList from './chat/ChatList';
@@ -8,6 +8,7 @@ import WorkspaceManagerDialog from './workspace/WorkspaceManagerDialog';
 import {
 	ShadSidebar,
 	ShadSidebarHeader,
+	ShadSidebarTrigger,
 	ShadSidebarContent,
 	ShadSidebarFooter,
 	ShadDropdownMenu,
@@ -22,6 +23,7 @@ import {
 	ShadDropdownMenuSubTrigger,
 	ShadDropdownMenuSubContent,
 	ShadDropdownMenuItem,
+	iconic,
 } from '../ui';
 import {Archive, BookOpen, ChevronUp, Code2, LogOut, Settings, Settings2, Layers, Upload} from '../lib/icons';
 import ArchivedChatsDialog from './chat/ArchivedChatsDialog';
@@ -30,6 +32,7 @@ import {docsUrl} from '../../frontend/utils/links';
 import {useMainStore} from '../stores';
 import {useWorkspaceStore} from '../stores/workspaceStore';
 import {useBudgetStore} from '../stores/budgetStore';
+import {useSidebar} from '../ui';
 import {useRouter, useRoute} from '../lib/nuxt';
 import {ref, computed, onMounted} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
@@ -38,6 +41,7 @@ export default function AppSidebar(props: ComponentProps) {
 	const emit = useEmit(props);
 
 	const store = useMainStore();
+	const {isMobile, open} = useSidebar();
 	const workspaceStore = useWorkspaceStore();
 	const budgetStore = useBudgetStore();
 	const router = useRouter();
@@ -71,14 +75,26 @@ export default function AppSidebar(props: ComponentProps) {
 	return (
 		<>
 			<ShadSidebar class='border-r border-sidebar-border bg-sidebar/50' collapsible='icon'>
-				<ShadSidebarHeader class='border-b border-sidebar-border p-4'>
+				<ShadSidebarHeader class={iconic('border-b border-sidebar-border px-4 py-3.5 group-data-[collapsible=icon]:px-2')}>
 					<View class='flex items-center gap-3'>
-						<HtmlImg class='shrink h-6 w-6 object-contain' src={store.appIcon} alt='' testID='app-icon' />
-						<View class='shrink min-w-auto block group-data-[collapsible=icon]:hidden'>
-							<Text class='font-semibold text-foreground' testID='app-name' role='header' accessibilityLevel={2}>
-								{store.appName}
-							</Text>
-						</View>
+						<HtmlImg class={iconic('size-6 shrink-0 object-contain group-data-[collapsible=icon]:hidden')} src={store.appIcon} alt='' testID='app-icon' />
+						<Text
+							class={iconic('flex-1 truncate font-semibold text-foreground group-data-[collapsible=icon]:hidden')}
+							testID='app-name'
+							role='header'
+							accessibilityLevel={2}
+						>
+							{store.appName}
+						</Text>
+						<If when={!unref(isMobile)}>
+							<ShadSidebarTrigger
+								class='mx-auto text-muted-foreground'
+								testID='sidebar-toggle'
+								accessibilityLabel={store.getTranslation('chat.shortcuts.toggle_sidebar')}
+								accessibilityHint={store.getTranslation('chat.shortcuts.toggle_sidebar')}
+								accessibilityState={{expanded: unref(open)}}
+							/>
+						</If>
 					</View>
 				</ShadSidebarHeader>
 				<ShadSidebarContent class='p-2'>
@@ -88,9 +104,9 @@ export default function AppSidebar(props: ComponentProps) {
 						}}
 					/>
 				</ShadSidebarContent>
-				<ShadSidebarFooter class='border-t border-sidebar-border p-4'>
+				<ShadSidebarFooter class={iconic('border-t border-sidebar-border p-4 group-data-[collapsible=icon]:px-2')}>
 					<If when={budgetStore.pinned && budgetStore.myStatus?.budgets.length}>
-						<SidebarBudgetMeter class='px-2 pb-1 group-data-[collapsible=icon]:hidden' testID='pinned-budget' />
+						<SidebarBudgetMeter class={iconic('px-2 pb-1 group-data-[collapsible=icon]:hidden')} testID='pinned-budget' />
 					</If>
 					<ShadDropdownMenu>
 						<ShadDropdownMenuTrigger asChild>
@@ -104,11 +120,11 @@ export default function AppSidebar(props: ComponentProps) {
 										<Text>{userInitials.value}</Text>
 									</ShadAvatarFallback>
 								</ShadAvatar>
-								<View class='shrink min-w-auto flex flex-col items-start group-data-[collapsible=icon]:hidden'>
+								<View class={iconic('shrink min-w-auto flex flex-col items-start group-data-[collapsible=icon]:hidden')}>
 									<Text class='shrink font-medium'>{store.auth.user?.username || store.getTranslation('common.user')}</Text>
 									<Text class='shrink text-xs text-sidebar-foreground'>{store.auth.user?.email}</Text>
 								</View>
-								<ChevronUp class='ml-auto h-4 w-4 group-data-[collapsible=icon]:hidden' />
+								<ChevronUp class={iconic('ml-auto h-4 w-4 group-data-[collapsible=icon]:hidden')} />
 							</ShadSidebarMenuButton>
 						</ShadDropdownMenuTrigger>
 						<ShadDropdownMenuContent class='w-56 border-border bg-popover' side='top' sideOffset={4}>

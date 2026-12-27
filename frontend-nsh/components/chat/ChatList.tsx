@@ -1,7 +1,7 @@
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, unref, each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
-import {ShadButton} from '../../ui';
+import {ShadSidebarMenuButton, ShadButton, iconic} from '../../ui';
 import {NuxtLink} from '../../lib/nuxt';
 import {Image, Loader2, Plus, Search} from '../../lib/icons';
 import ChatListItem from './ChatListItem';
@@ -28,6 +28,7 @@ export default function ChatList(props: ComponentProps) {
 	const chatStore = useChatStore();
 	const store = useMainStore();
 
+	const actionClass = 'h-10 rounded-lg px-3 font-medium md:h-7.5 md:text-[13px]';
 	const modKey = useModKey();
 	const onImages = computed(() => useRoute().path.startsWith('/images'));
 
@@ -84,42 +85,47 @@ export default function ChatList(props: ComponentProps) {
 
 	return (
 		<View class='shrink min-w-auto flex flex-col h-full'>
-			<View class='shrink mx-2 mt-2 mb-3 flex flex-col gap-2'>
-				<ShadButton
-					class='flex items-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90'
+			<View class={iconic('shrink mx-2 mt-1 mb-3 flex flex-col gap-0.5 group-data-[collapsible=icon]:mx-0')}>
+				<ShadSidebarMenuButton
+					class={cx([actionClass, 'mb-0.5 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary'])}
+					tooltip={store.getTranslation('chat.list.new_chat')}
 					onClick={createNewChat}
 				>
-					<Plus class='h-4 w-4' />
-					<Text>{store.getTranslation('chat.list.new_chat')}</Text>
-				</ShadButton>
-				<ShadButton
-					class='flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:text-foreground'
-					variant='outline'
+					<Plus class='size-4' accessibilityElementsHidden />
+					<Text class={iconic('shrink truncate group-data-[collapsible=icon]:sr-only')}>{store.getTranslation('chat.list.new_chat')}</Text>
+				</ShadSidebarMenuButton>
+				<ShadSidebarMenuButton
+					class={cx([actionClass, 'text-muted-foreground'])}
+					tooltip={store.getTranslation('chat.list.search_chats')}
 					testID='sidebar-search-trigger'
 					onClick={() => {
 						emit('open-search');
 					}}
 				>
-					<View class='flex items-center gap-2 truncate'>
-						<Search class='h-3.5 w-3.5 shrink-0' />
-						<Text class='shrink truncate'>{store.getTranslation('chat.list.search_chats')}</Text>
-					</View>
-					<Text class='font-mono hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] sm:inline-block'>{unref(modKey)}+K</Text>
-				</ShadButton>
+					<Search class='size-4' accessibilityElementsHidden />
+					<Text class={iconic('shrink truncate group-data-[collapsible=icon]:sr-only')}>{store.getTranslation('chat.list.search_chats')}</Text>
+					<Text
+						class={iconic(
+							'shrink min-w-auto font-mono ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] md:inline-block group-data-[collapsible=icon]:hidden'
+						)}
+					>
+						{unref(modKey)}+K
+					</Text>
+				</ShadSidebarMenuButton>
 				<If when={store.base?.images.available}>
-					<ShadButton
-						class={cx('justify-start rounded-lg px-3', onImages.value ? 'bg-muted text-foreground' : 'text-muted-foreground')}
+					<ShadSidebarMenuButton
+						class={cx([actionClass, onImages.value ? 'bg-muted text-foreground' : 'text-muted-foreground'])}
 						asChild
-						variant='ghost'
+						tooltip={store.getTranslation('images.title')}
 					>
 						<NuxtLink to='/images' testID='sidebar-images'>
-							<Image class='h-4 w-4' />
-							<Text>{store.getTranslation('images.title')}</Text>
+							<Image class='size-4' accessibilityElementsHidden />
+							<Text class={iconic('truncate group-data-[collapsible=icon]:sr-only')}>{store.getTranslation('images.title')}</Text>
 						</NuxtLink>
-					</ShadButton>
+					</ShadSidebarMenuButton>
 				</If>
 			</View>
-			<Scroll class='flex-1' contentClass='block space-y-1 px-2'>
+			<Scroll class={iconic('flex-1 group-data-[collapsible=icon]:hidden')} contentClass='block space-y-1 px-2'>
 				<If
 					when={chatStore.chatsLoading}
 					else={

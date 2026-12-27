@@ -116,7 +116,7 @@ export default function ChatPresetLevelSelector(props: ComponentProps) {
 			>
 				<ShadPopoverTrigger asChild>
 					<HtmlButton
-						class='inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-muted/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50'
+						class='inline-flex h-8 min-w-0 items-center gap-1 rounded-full bg-muted/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50'
 						type='button'
 						testID='composer-level'
 						data-level={current.value.key}

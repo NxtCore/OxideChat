@@ -221,16 +221,22 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 						<ChevronDown class='h-3 w-3 text-muted-foreground' accessibilityElementsHidden />
 					</HtmlButton>
 				</PopoverTrigger>
-				<PopoverContent class={cx('w-[560px] max-w-[calc(100vw-1rem)] p-0 overflow-hidden')} align='start' sideOffset={8}>
-					<View class='flex h-[380px]'>
-						<View class='w-[240px] max-w-[50%] flex flex-col border-r border-border shrink-0'>
-							<View class={cx('shrink block relative border-b border-border focus-ring-within')}>
+				<PopoverContent
+					class='w-[560px] max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl p-0'
+					testID='provider-picker'
+					align='end'
+					sideOffset={8}
+					collisionPadding={8}
+				>
+					<View class='flex h-[min(460px,var(--reka-popover-content-available-height))] flex-col sm:h-[min(380px,var(--reka-popover-content-available-height))] sm:flex-row'>
+						<View class='border-border flex min-h-0 flex-1 flex-col border-b sm:w-60 sm:flex-none sm:border-r sm:border-b-0'>
+							<View class='border-border block group relative h-12 shrink-0 border-b p-2'>
 								<Search
-									class='absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none'
+									class='pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary'
 									accessibilityElementsHidden
 								/>
 								<HtmlInput
-									class='w-full pl-9 pr-11 py-2.5 text-sm bg-transparent outline-none placeholder:text-muted-foreground'
+									class='h-8 w-full rounded-md bg-muted/60 pr-9 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:inset-ring focus-visible:inset-ring-primary/50'
 									modelValue={searchQuery.value}
 									onUpdateModelValue={($value: any) => {
 										searchQuery.value = $value;
@@ -239,8 +245,8 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 									accessibilityLabel={store.getTranslation('chat.provider_selector.search_placeholder')}
 									placeholder={store.getTranslation('chat.provider_selector.search_placeholder')}
 								/>
-								<View class='block absolute right-2 top-1/2 -translate-y-1/2'>
-									<View class='block relative'>
+								<View class='absolute right-3 top-1/2 flex -translate-y-1/2'>
+									<View class='shrink min-w-auto block relative'>
 										<Text>
 											<HtmlButton
 												class={cx(
@@ -248,7 +254,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 													sortBy.value !== 'recommend' ? 'text-primary' : ''
 												)}
 												type='button'
-												accessibilityLabel='Sort providers'
+												accessibilityLabel={store.getTranslation('chat.provider_selector.sort_label')}
 												onClick={() => {
 													showSortMenu.value = !showSortMenu.value;
 												}}
@@ -281,7 +287,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 									</View>
 								</View>
 							</View>
-							<Scroll class='flex-1' contentClass='block'>
+							<Scroll class='min-h-0 flex-1 overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]' contentClass='block'>
 								<If
 									when={loading.value}
 									else={
@@ -293,7 +299,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 												)}
 											>
 												<HtmlButton
-													class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+													class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring'
 													type='button'
 													onMouseenter={() => {
 														hoveredOpt.value = null;
@@ -316,9 +322,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 													</View>
 													<View class='block flex-1 min-w-0'>
 														<Text class='text-sm font-medium'>{store.getTranslation('chat.provider_selector.automatic')}</Text>
-														<Text class='text-xs text-muted-foreground truncate'>
-															{store.getTranslation('chat.provider_selector.automatic_hint')}
-														</Text>
+														<Text class='text-xs text-muted-foreground'>{store.getTranslation('chat.provider_selector.automatic_hint')}</Text>
 													</View>
 													<If when={!modelStore.selectedProviderSlug}>
 														<Check class='h-4 w-4 text-primary shrink-0' accessibilityElementsHidden />
@@ -374,7 +378,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 																	])}
 																>
 																	<HtmlButton
-																		class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+																		class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring'
 																		type='button'
 																		disabled={rowDisabled(opt())}
 																		onMouseenter={() => {
@@ -481,12 +485,12 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 								</If>
 							</Scroll>
 						</View>
-						<View class='flex-1 flex flex-col overflow-hidden'>
+						<Scroll class='shrink min-h-0 min-w-0 overscroll-contain max-sm:max-h-[42%] sm:flex-1' contentClass='flex flex-col'>
 							<If
 								when={detailOpt.value === null}
 								else={
 									<>
-										<View class='shrink flex items-center gap-2 px-4 pt-4 pb-3 border-b border-border/50'>
+										<View class='border-border flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12'>
 											<View class='h-4 w-4 flex items-center justify-center shrink-0 overflow-hidden'>
 												<If
 													when={getProviderIconData(detailOpt.value.provider_name, detailOpt.value.provider_slug)?.type === 'svg'}
@@ -511,8 +515,8 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 											</View>
 											<Text class='shrink font-semibold text-sm truncate'>{detailOpt.value.provider_name || detailOpt.value.provider_slug}</Text>
 										</View>
-										<Scroll class='flex-1' contentClass='block px-4 py-3 space-y-2.5'>
-											<View class='flex items-center justify-between'>
+										<View class='shrink block space-y-1.5 px-4 py-2 text-xs sm:space-y-2.5 sm:py-3'>
+											<View class='flex items-center justify-between gap-2'>
 												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 													<Tag class='h-3 w-3' />
 													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_price')}</Text>
@@ -531,7 +535,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 													</>
 												</Text>
 											</View>
-											<View class='flex items-center justify-between'>
+											<View class='flex items-center justify-between gap-2'>
 												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 													<Cpu class='h-3 w-3' />
 													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_context')}</Text>
@@ -540,7 +544,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 													{formatContextFull(detailOpt.value.context_length)} {store.getTranslation('chat.provider_selector.context_tokens')}
 												</Text>
 											</View>
-											<View class='flex items-center justify-between'>
+											<View class='flex items-center justify-between gap-2'>
 												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 													<Clock class='h-3 w-3' />
 													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_latency')}</Text>
@@ -555,31 +559,31 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 													</>
 												</Text>
 											</View>
-											<View class='flex items-center justify-between'>
+											<View class='flex items-center justify-between gap-2'>
 												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 													<Gauge class='h-3 w-3' />
 													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_throughput')}</Text>
 												</View>
 												<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>{formatThroughput(detailOpt.value.throughput)}</Text>
 											</View>
-											<View class='flex items-center justify-between'>
+											<View class='flex items-center justify-between gap-2'>
 												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 													<Activity class='h-3 w-3' />
 													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_uptime')}</Text>
 												</View>
 												<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>{formatUptime(detailOpt.value.uptime)}</Text>
 											</View>
-										</Scroll>
+										</View>
 									</>
 								}
 							>
-								<View class='shrink flex items-center gap-2 px-4 pt-4 pb-3 border-b border-border/50'>
+								<View class='border-border flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12'>
 									<Sparkles class='h-4 w-4 text-muted-foreground shrink-0' />
 									<Text class='shrink min-w-auto font-semibold text-sm'>{store.getTranslation('chat.provider_selector.automatic')}</Text>
 								</View>
-								<Scroll class='flex-1' contentClass='block px-4 py-3 space-y-2.5'>
+								<View class='shrink block space-y-1.5 px-4 py-2 text-xs sm:space-y-2.5 sm:py-3'>
 									<If when={autoDetails.value}>
-										<View class='flex items-center justify-between'>
+										<View class='flex items-center justify-between gap-2'>
 											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 												<Tag class='h-3 w-3' />
 												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_price')}</Text>
@@ -596,7 +600,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 												</>
 											</Text>
 										</View>
-										<View class='flex items-center justify-between'>
+										<View class='flex items-center justify-between gap-2'>
 											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 												<Cpu class='h-3 w-3' />
 												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_context')}</Text>
@@ -605,7 +609,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 												{formatContextFull(autoDetails.value.context_length)} {store.getTranslation('chat.provider_selector.context_tokens')}
 											</Text>
 										</View>
-										<View class='flex items-center justify-between'>
+										<View class='flex items-center justify-between gap-2'>
 											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 												<Clock class='h-3 w-3' />
 												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_latency')}</Text>
@@ -620,7 +624,7 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 												</>
 											</Text>
 										</View>
-										<View class='flex items-center justify-between'>
+										<View class='flex items-center justify-between gap-2'>
 											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
 												<Gauge class='h-3 w-3' />
 												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_throughput')}</Text>
@@ -628,9 +632,9 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 											<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>{formatThroughput(autoDetails.value.throughput)}</Text>
 										</View>
 									</If>
-								</Scroll>
+								</View>
 							</If>
-						</View>
+						</Scroll>
 					</View>
 				</PopoverContent>
 			</Popover>

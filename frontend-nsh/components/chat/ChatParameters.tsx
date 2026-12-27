@@ -1,22 +1,20 @@
-import {View, Text} from 'nsh';
-import {each} from '../../lib/vue';
-import {cx} from '../../lib/utils';
-import {ShadPopover, ShadPopoverTrigger, ShadButton, ShadPopoverContent, ShadInput} from '../../ui';
-import {Loader2, Plus, SlidersHorizontal, X} from '../../lib/icons';
-import {cn} from '../../lib/utils';
+import {View, Text, Scroll} from 'nsh';
+import {useEmit, renderSlot, each} from '../../lib/vue';
+import {ShadLabel, ShadTextarea, ShadSeparator, ShadButton, ShadInput, ShadSheetClose} from '../../ui';
+import {Loader2, Plus, X} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import {useChatStore} from '../../stores/chatStore';
 import {useModelStore} from '../../stores/modelStore';
 import type {ChatSampling} from '../../../frontend/types/chat';
 import ParamCard from '../settings/models/ParamCard';
-import {computed, ref, reactive, watch} from '../../lib/vue';
+import {computed, ref, reactive} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
 
 type NumericKey = 'temperature' | 'top_p' | 'max_tokens' | 'frequency_penalty' | 'presence_penalty' | 'seed';
 
 type SliderParam = {key: Exclude<NumericKey, 'seed'>; def: number; min: number; max: number; step: number; show: (v: number) => string; labels: string[]};
 
-export default function ChatSamplingSelector(props: ComponentProps) {
+export default function ChatChatParameters(props: ComponentProps) {
 	const store = useMainStore();
 	const chatStore = useChatStore();
 	const modelStore = useModelStore();
@@ -51,7 +49,9 @@ export default function ChatSamplingSelector(props: ComponentProps) {
 
 	const numericKeys: NumericKey[] = ['temperature', 'top_p', 'max_tokens', 'frequency_penalty', 'presence_penalty', 'seed'];
 
-	const open = ref(false);
+	const emit = useEmit(props);
+	const current = chatStore.currentSampling;
+	const systemPrompt = ref(current.system_prompt ?? '');
 	const saving = ref(false);
 	const form = reactive<Record<NumericKey, number | null>>({
 		temperature: null,
@@ -61,19 +61,14 @@ export default function ChatSamplingSelector(props: ComponentProps) {
 		presence_penalty: null,
 		seed: null,
 	});
-	const customFields = ref<{key: string; value: string}[]>([]);
+	const customFields = ref(Object.entries(current.custom ?? {}).map(([key, value]) => ({key, value: JSON.stringify(value)})));
 
-	const current = computed<ChatSampling>(() => chatStore.currentSampling);
-	const activeCount = computed(() => chatStore.samplingActiveCount);
+	for (const key of numericKeys) form[key] = current[key] ?? null;
 
-	function load() {
-		for (const key of numericKeys) form[key] = current.value[key] ?? null;
-		customFields.value = Object.entries(current.value.custom ?? {}).map(([key, value]) => ({key, value: JSON.stringify(value)}));
+	function resetSampling() {
+		for (const key of numericKeys) form[key] = null;
+		customFields.value = [];
 	}
-
-	watch(open, isOpen => {
-		if (isOpen) load();
-	});
 
 	function toggle(key: NumericKey, def: number) {
 		form[key] = form[key] !== null ? null : def;
@@ -89,6 +84,7 @@ export default function ChatSamplingSelector(props: ComponentProps) {
 
 	function buildSampling(): ChatSampling {
 		const sampling: ChatSampling = {};
+		if (systemPrompt.value.trim()) sampling.system_prompt = systemPrompt.value.trim();
 		for (const key of numericKeys) {
 			const value = form[key];
 			if (typeof value === 'number' && Number.isFinite(value)) sampling[key] = value;
@@ -102,11 +98,11 @@ export default function ChatSamplingSelector(props: ComponentProps) {
 		return sampling;
 	}
 
-	async function persist(sampling: ChatSampling) {
+	async function save() {
 		saving.value = true;
 		try {
-			await chatStore.saveSampling(sampling);
-			open.value = false;
+			await chatStore.saveSampling(buildSampling());
+			emit('saved');
 			store.toast(t('saved'), {type: 'success'});
 		} catch (e: any) {
 			store.toast(e?.data?.errors?.[0]?.message || t('save_failed'), {type: 'error'});
@@ -115,41 +111,47 @@ export default function ChatSamplingSelector(props: ComponentProps) {
 		}
 	}
 
-	function save() {
-		return persist(buildSampling());
-	}
-
-	function reset() {
-		return persist({});
-	}
-
 	return (
-		<ShadPopover
-			open={open.value}
-			onUpdateOpen={($value: any) => {
-				open.value = $value;
-			}}
-		>
-			<ShadPopoverTrigger asChild>
-				<ShadButton
-					class={cx(cn('h-8 w-auto gap-1.5 px-2', activeCount.value > 0 ? 'text-primary' : 'text-muted-foreground'))}
-					variant='ghost'
-					testID='sampling-selector'
-					accessibilityLabel={t('title')}
-				>
-					<SlidersHorizontal class='h-4 w-4' />
-					<If when={activeCount.value > 0} else={<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.composer.default')}</Text>}>
-						<Text class='shrink min-w-auto text-xs font-medium tabular-nums' testID='sampling-active-count'>
-							{activeCount.value}
-						</Text>
-					</If>
-				</ShadButton>
-			</ShadPopoverTrigger>
-			<ShadPopoverContent class='w-96 max-w-[calc(100vw-1rem)] max-h-[70vh] overflow-y-auto space-y-4' align='start' testID='sampling-panel'>
-				<View class='block'>
-					<Text class='text-sm font-semibold text-foreground' role='header' accessibilityLevel={3}>
-						{t('title')}
+		<View class='shrink min-w-auto flex min-h-0 flex-1 flex-col' testID='sampling-panel'>
+			<Scroll class='min-h-0 flex-1 overscroll-contain' contentClass='block space-y-4 p-4'>
+				<View class='block space-y-2'>
+					<ShadLabel for='chat-system-prompt'>
+						<Text class='shrink min-w-auto'>{store.getTranslation('chat.composer.system_prompt')}</Text>
+					</ShadLabel>
+					<ShadTextarea
+						class='min-h-28 max-h-56 resize-y'
+						id='chat-system-prompt'
+						modelValue={systemPrompt.value}
+						onUpdateModelValue={($value: any) => {
+							systemPrompt.value = $value;
+						}}
+						testID='chat-system-prompt'
+						placeholder={store.getTranslation('chat.composer.system_prompt_placeholder')}
+						aria-describedby='chat-system-prompt-hint'
+						maxlength='50000'
+					/>
+					<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+						{store.getTranslation('chat.composer.system_prompt_hint')}
 					</Text>
+				</View>
+				{renderSlot(props.children)}
+				<ShadSeparator />
+				<View class='block'>
+					<View class='flex items-center justify-between gap-2'>
+						<Text class='shrink min-w-auto text-sm font-semibold text-foreground' role='header' accessibilityLevel={3}>
+							{t('title')}
+						</Text>
+						<ShadButton
+							class='text-xs text-muted-foreground'
+							variant='ghost'
+							size='sm'
+							testID='sampling-reset'
+							disabled={saving.value}
+							onClick={resetSampling}
+						>
+							<Text class='shrink min-w-auto'>{presetDefaults.value ? store.getTranslation('presets.sampling.reset') : t('reset')}</Text>
+						</ShadButton>
+					</View>
 					<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
 						{t('description')}
 					</Text>
@@ -260,18 +262,22 @@ export default function ChatSamplingSelector(props: ComponentProps) {
 						<Text class='shrink min-w-auto'>{t('add_custom')}</Text>
 					</ShadButton>
 				</View>
-				<View class='flex justify-between gap-2 pt-1'>
-					<ShadButton variant='ghost' size='sm' testID='sampling-reset' disabled={saving.value} onClick={reset}>
-						<Text class='shrink min-w-auto'>{presetDefaults.value ? store.getTranslation('presets.sampling.reset') : t('reset')}</Text>
-					</ShadButton>
-					<ShadButton size='sm' testID='sampling-save' disabled={saving.value} onClick={save}>
-						<If when={saving.value}>
-							<Loader2 class='h-3.5 w-3.5 animate-spin' />
-						</If>
-						<Text class='shrink min-w-auto'>{t('save')}</Text>
-					</ShadButton>
-				</View>
-			</ShadPopoverContent>
-		</ShadPopover>
+			</Scroll>
+			<View class='border-border flex shrink-0 justify-end gap-2 border-t p-4'>
+				<ShadSheetClose asChild>
+					<Text>
+						<ShadButton variant='ghost' size='sm' disabled={saving.value}>
+							<Text class='shrink min-w-auto'>{store.getTranslation('common.cancel')}</Text>
+						</ShadButton>
+					</Text>
+				</ShadSheetClose>
+				<ShadButton size='sm' testID='sampling-save' disabled={saving.value} onClick={save}>
+					<If when={saving.value}>
+						<Loader2 class='h-3.5 w-3.5 animate-spin' />
+					</If>
+					<Text class='shrink min-w-auto'>{t('save')}</Text>
+				</ShadButton>
+			</View>
+		</View>
 	);
 }

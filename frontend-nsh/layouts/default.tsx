@@ -7,6 +7,7 @@ import AppSidebar from '../components/AppSidebar';
 import ChatShortcutsHelpDialog from '../components/chat/ShortcutsHelpDialog';
 import ChatSearchModal from '../components/chat/ChatSearchModal';
 import {ShadSidebarProvider, ShadSidebarInset, ShadSidebarTrigger, ShadToaster} from '../ui';
+import {teleported} from '../lib/teleport';
 import {useHead} from '../lib/nuxt';
 import {useMainStore} from '../stores';
 import {useChatStore} from '../stores/chatStore';
@@ -66,7 +67,8 @@ export default function LayoutsDefault(props: ComponentProps) {
 								<ShadSidebarInset class='flex-1 flex flex-col min-w-0'>
 									<View class='flex items-center gap-2 px-3 py-2 border-b border-border md:hidden shrink-0' web={{element: 'header'}}>
 										<ShadSidebarTrigger class='h-8 w-8' />
-										<Text class='shrink min-w-auto font-semibold text-sm'>{store.appName}</Text>
+										<Text class='shrink truncate text-sm font-semibold'>{store.appName}</Text>
+										<View class='min-w-auto block ml-auto shrink-0'>{teleported('mobile-header-actions')?.()}</View>
 									</View>
 									<View class='block flex-1 min-h-0'>{renderSlot(props.children)}</View>
 								</ShadSidebarInset>

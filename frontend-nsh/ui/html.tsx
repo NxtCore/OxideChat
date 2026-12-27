@@ -301,6 +301,9 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 			current = value;
 			props.onUpdateModelValue?.(value);
 		},
+		get valueAsNumber() {
+			return current === '' ? NaN : Number(current);
+		},
 		focus: () => node?.focus(),
 		blur: () => node?.blur(),
 		select: () => node?.setSelection(0, current.length),

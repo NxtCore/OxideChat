@@ -1,10 +1,10 @@
-import {View, Text} from 'nsh';
-import {useModel, useEmit, each} from '../../lib/vue';
+import {View, Text, Scroll} from 'nsh';
+import {useEmit, each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {HtmlImg, Markup, HtmlButton} from '../../ui/html';
 import {ShadSeparator, ShadButton} from '../../ui';
 import {NuxtLink} from '../../lib/nuxt';
-import {Bot, EyeOff, Plus, Swords, Wand2} from '../../lib/icons';
+import {Bot, Plus, Swords, Wand2} from '../../lib/icons';
 import ChatComposer from './ChatComposer';
 import {useMainStore} from '../../stores';
 import {useChatStore} from '../../stores/chatStore';
@@ -20,8 +20,6 @@ import {formatHours} from '../../../frontend/utils/duration';
 import type {ComponentProps} from '../../lib/vue';
 
 export default function ChatEmptyState(props: ComponentProps) {
-	const temporary = useModel<boolean>(props, 'temporary', {default: false});
-
 	const emit = useEmit(props);
 
 	const store = useMainStore();
@@ -91,7 +89,10 @@ export default function ChatEmptyState(props: ComponentProps) {
 	}
 
 	return (
-		<View class={cx('shrink min-w-auto flex flex-1 flex-col items-center justify-center p-8', props.class)}>
+		<Scroll
+			class={cx('shrink min-w-auto min-h-0 flex-1 [&>*]:shrink-0', props.class)}
+			contentClass='flex grow flex-col items-center justify-center px-4 py-8 sm:px-8'
+		>
 			<If
 				when={preset.value}
 				else={
@@ -183,7 +184,7 @@ export default function ChatEmptyState(props: ComponentProps) {
 							</If>
 						</View>
 						<Text
-							class={cx('shrink text-2xl font-semibold text-foreground', {'mb-8': !modelDescription.value})}
+							class={cx('shrink text-center text-2xl font-semibold wrap-anywhere text-foreground', {'mb-8': !modelDescription.value})}
 							testID='model-empty-state-name'
 							role='header'
 							accessibilityLevel={1}
@@ -209,7 +210,7 @@ export default function ChatEmptyState(props: ComponentProps) {
 						<HtmlImg class='shrink h-full w-full object-cover' src={preset.value.icon} alt='' />
 					</If>
 				</View>
-				<Text class='shrink text-2xl font-semibold text-foreground' role='header' accessibilityLevel={1}>
+				<Text class='shrink text-center text-2xl font-semibold wrap-anywhere text-foreground' role='header' accessibilityLevel={1}>
 					{preset.value.name}
 				</Text>
 				<ShadSeparator class='my-6 max-w-2xl' />
@@ -225,27 +226,8 @@ export default function ChatEmptyState(props: ComponentProps) {
 				</If>
 			</If>
 			<View class='shrink block mb-4 w-full max-w-2xl'>
-				<View class='mb-2 flex items-center justify-end gap-2'>
-					<HtmlButton
-						class={cx(
-							'border-border shrink min-w-auto inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
-							temporary.value
-								? 'border-primary/40 bg-primary/15 text-primary'
-								: 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
-						)}
-						type='button'
-						testID='temporary-chat-toggle'
-						onClick={() => {
-							temporary.value = !temporary.value;
-						}}
-						accessibilityState={{pressed: temporary.value}}
-					>
-						<EyeOff class='h-3.5 w-3.5' />
-						<Text class='shrink min-w-auto'>{store.getTranslation('chat.temporary.toggle')}</Text>
-					</HtmlButton>
-				</View>
 				<ChatComposer onSend={onSend} />
-				<If when={temporary.value}>
+				<If when={chatStore.draftTemporary}>
 					<Text class='mt-2 text-center text-xs text-muted-foreground' testID='temporary-chat-hint' web={{element: 'p'}}>
 						{store.getTranslation('chat.temporary.active_hint', {time: formatHours(store.base?.temporary_chats.retention_hours ?? 24, store.base?.language)})}
 					</Text>
@@ -269,6 +251,6 @@ export default function ChatEmptyState(props: ComponentProps) {
 					</Each>
 				</View>
 			</If>
-		</View>
+		</Scroll>
 	);
 }

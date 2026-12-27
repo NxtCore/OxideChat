@@ -1,5 +1,5 @@
 import {window} from '../../lib/browser';
-import {View, Text} from 'nsh';
+import {View, Text, signal} from 'nsh';
 import {useEmit, each, onKeys} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
@@ -14,11 +14,11 @@ import {formatBudgetResetTime, useBudgetStore} from '../../stores/budgetStore';
 import {useMainStore} from '../../stores';
 import {ADMIN_PROVIDERS_EDIT} from '../../../frontend/types/generated/permissions';
 import ModelSelector from './ModelSelector';
-import PresetLevelSelector from './PresetLevelSelector';
 import ContextLimitIndicator from './ContextLimitIndicator';
+import ReasoningSelector from './ReasoningSelector';
+import PresetLevelSelector from './PresetLevelSelector';
 import ComposerNotices, {type ComposerNotice} from './ComposerNotices';
 import ToolSelector from './ToolSelector';
-import ChatSettingsMenu from './ChatSettingsMenu';
 import McpManagerDialog from '../mcp/McpManagerDialog';
 import ComposerCats from './ComposerCats';
 import {isPersistedMessageId} from '../../../frontend/utils/chatStream';
@@ -401,9 +401,18 @@ export default function ChatComposer(props: ComponentProps) {
 		attachedImages.value.splice(index, 1);
 	}
 
+	const width = signal(0);
+	const narrow = () => width() > 0 && width() < 448;
+	const models = () => (
+		<View class='shrink flex min-w-0 flex-1 items-center justify-between gap-2'>
+			<ModelSelector class='h-8 gap-1.5' />
+			<ContextLimitIndicator />
+		</View>
+	);
+
 	return (
-		<View class={cx('shrink min-w-auto block px-4', props.class)}>
-			<View class='block mx-auto max-w-3xl'>
+		<View class={cx('shrink min-w-auto block', props.class)}>
+			<View class='block mx-auto max-w-3xl' onLayout={event => width.set(event.bounds.size.width)}>
 				<HtmlDiv
 					class={cx(
 						'border-border relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]',
@@ -499,11 +508,16 @@ export default function ChatComposer(props: ComponentProps) {
 						onInput={autoResize}
 						onPaste={handlePaste}
 					/>
-					<View class='shrink flex items-center justify-between gap-1 px-2 py-1'>
-						<View class='flex min-w-0 flex-1 items-center gap-1'>
-							<HtmlButton
-								class={cx('inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-muted transition-colors focus-ring-visible')}
+					<If when={narrow()}>
+						<View class='px-2 pb-1'>{models()}</View>
+					</If>
+					<View class='shrink flex items-center justify-between gap-x-2 px-2 pb-2'>
+						<View class='min-w-auto flex shrink-0 items-center gap-1'>
+							<ShadButton
+								class='text-muted-foreground'
 								type='button'
+								variant='ghost'
+								size='icon-sm'
 								testID='composer-attach-file'
 								accessibilityLabel={store.getTranslation('chat.composer.attach_file')}
 								accessibilityHint={store.getTranslation('chat.composer.attach_file')}
@@ -513,7 +527,7 @@ export default function ChatComposer(props: ComponentProps) {
 								}}
 							>
 								<Paperclip class='h-4 w-4' accessibilityElementsHidden />
-							</HtmlButton>
+							</ShadButton>
 							<HtmlInput
 								class='shrink min-w-auto hidden'
 								ref={(el: any) => {
@@ -526,23 +540,25 @@ export default function ChatComposer(props: ComponentProps) {
 								multiple
 								onChange={handleDocumentSelect}
 							/>
-							<ModelSelector class='border-none! bg-transparent! shadow-none! hover:bg-muted/50' />
-							<If when={!arenaSelected.value}>
-								<If when={modelStore.hasToolCapability(modelStore.selectedModel)}>
-									<ToolSelector class='shrink-0' />
-								</If>
-								<ChatSettingsMenu />
+							<If when={!arenaSelected.value && modelStore.hasToolCapability(modelStore.selectedModel)}>
+								<ToolSelector />
 							</If>
 						</View>
-						<View class='min-w-auto flex shrink-0 items-center gap-1.5'>
+						<If when={!narrow()}>{models()}</If>
+						<View class={cx('flex min-w-0 items-center justify-end gap-2', narrow() ? 'flex-1' : 'max-w-[45%] flex-initial')}>
 							<PresetLevelSelector />
-							<ContextLimitIndicator />
+							<If
+								when={!arenaSelected.value && !modelStore.selectedModel?.level && modelStore.hasConfigurableReasoningCapability(modelStore.selectedModel)}
+							>
+								<ReasoningSelector />
+							</If>
 							<If
 								when={chatStore.canStop}
 								else={
 									<ShadButton
-										class='h-8 w-8 rounded-full bg-primary p-0 text-primary-foreground transition-all hover:bg-primary/90 disabled:opacity-50'
+										class='rounded-full'
 										testID='composer-send'
+										size='icon-sm'
 										accessibilityLabel={store.getTranslation('chat.composer.send')}
 										disabled={!canSend.value}
 										onClick={sendMessage}
@@ -554,8 +570,9 @@ export default function ChatComposer(props: ComponentProps) {
 								}
 							>
 								<ShadButton
-									class='h-8 w-8 rounded-full bg-primary p-0 text-primary-foreground transition-all hover:bg-primary/90'
+									class='rounded-full'
 									testID='composer-stop'
+									size='icon-sm'
 									accessibilityLabel={store.getTranslation('chat.composer.stop')}
 									accessibilityHint={store.getTranslation('chat.composer.stop')}
 									onClick={stopTurn}
@@ -566,7 +583,7 @@ export default function ChatComposer(props: ComponentProps) {
 						</View>
 					</View>
 				</HtmlDiv>
-				<Text class='mt-2 text-center text-[10px] text-muted-foreground opacity-50' web={{element: 'p'}}>
+				<Text class='mt-2 hidden text-center text-xs text-muted-foreground sm:block' web={{element: 'p'}}>
 					{store.getTranslation('chat.composer.hint')}
 				</Text>
 			</View>
