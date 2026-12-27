@@ -8,6 +8,9 @@ import themePlugin from './plugins/theme.client';
 import {barsPadding} from './lib/screen';
 import {startTheme} from './lib/theme-bridge';
 import {native, usePage} from './lib/browser';
+import {connection, followServer} from './lib/shell';
+import {shellText} from './lib/shell-text';
+import {toast} from './lib/toast';
 import './stores/budgetStore';
 import './stores/chatStore';
 import './stores/developerStore';
@@ -27,7 +30,13 @@ import './stores/providerBillingStore';
 import './stores/theme';
 import './stores/workspaceStore';
 
-if (native) usePage(await (await import('./lib/page')).openPage());
+if (native) {
+	const connected = await connection();
+	if (connected) {
+		followServer(connected, accept => toast.info(shellText('updated'), {duration: Infinity, action: {label: shellText('reload'), onClick: accept}}));
+	}
+	usePage(await (await import('./lib/page')).openPage());
+}
 
 createStores();
 fetchPlugin();

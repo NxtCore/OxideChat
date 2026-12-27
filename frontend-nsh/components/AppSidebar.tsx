@@ -25,7 +25,7 @@ import {
 	ShadDropdownMenuItem,
 	iconic,
 } from '../ui';
-import {Archive, BookOpen, ChevronUp, Code2, LogOut, Settings, Settings2, Layers, Upload} from '../lib/icons';
+import {Archive, BookOpen, ChevronUp, Code2, LogOut, Server, Settings, Settings2, Layers, Upload} from '../lib/icons';
 import ArchivedChatsDialog from './chat/ArchivedChatsDialog';
 import ImportChatsDialog from './chat/ImportChatsDialog';
 import {docsUrl} from '../../frontend/utils/links';
@@ -36,6 +36,9 @@ import {useSidebar} from '../ui';
 import {useRouter, useRoute} from '../lib/nuxt';
 import {ref, computed, onMounted} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
+import {native} from '../lib/browser';
+import {disconnect} from '../lib/shell';
+import {shellText} from '../lib/shell-text';
 
 export default function AppSidebar(props: ComponentProps) {
 	const emit = useEmit(props);
@@ -239,6 +242,16 @@ export default function AppSidebar(props: ComponentProps) {
 									<Text class='shrink min-w-auto'>{store.getTranslation('sidebar.documentation')}</Text>
 								</HtmlA>
 							</ShadDropdownMenuItem>
+							<If when={native}>
+								<ShadDropdownMenuItem
+									class='text-popover-foreground focus:bg-accent focus:text-accent-foreground'
+									testID='sidebar-change-server'
+									onClick={disconnect}
+								>
+									<Server class='mr-2 h-4 w-4' />
+									<Text class='shrink min-w-auto'>{shellText('change')}</Text>
+								</ShadDropdownMenuItem>
+							</If>
 							<ShadDropdownMenuItem class='text-popover-foreground focus:bg-accent focus:text-accent-foreground' onClick={handleLogout}>
 								<LogOut class='mr-2 h-4 w-4' />
 								<Text class='shrink min-w-auto'>{store.getTranslation('sidebar.logout')}</Text>

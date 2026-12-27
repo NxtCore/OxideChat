@@ -22,3 +22,5 @@ node_modules/
 .claude/worktrees/
 .codegraph
 CLAUDE.local.md
+
+frontend/public/app/

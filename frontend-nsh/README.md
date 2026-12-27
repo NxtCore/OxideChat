@@ -1,6 +1,6 @@
 # OxideChat on NSH (proof of concept)
 
-The Nuxt frontend in `../frontend`, ported to [NSH](https://nsh.dev) 0.11.1. It talks to the same backend and is meant to look and behave the same. Nothing in `../frontend` or the backend changed, and nothing deploys this folder.
+The Nuxt frontend in `../frontend`, ported to [NSH](https://nsh.dev) 0.11.1. It talks to the same backend and is meant to look and behave the same. Nothing in `../frontend` or the backend changed. The Docker image carries this port only as the interface for the apps, and only when it is built with a signing key.
 
 ## Run it
 
@@ -18,21 +18,59 @@ bun run build
 API=http://127.0.0.1:3000 PORT=3200 node scripts/serve.mjs
 ```
 
-`nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts tests/ticks.test.ts` runs the self-checks.
+`nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts tests/ticks.test.ts tests/server-address.test.ts` runs the self-checks.
 
-### As a desktop or an Android app
+## The apps
 
-Set `url` in `server.json` to the address the web app is served from. It must answer `/api` and the static files.
+An installed app is only a connect screen (`shell.tsx`). The user enters the address of a server, the app downloads the interface that this server ships, and runs it. So one app from a store works with servers of any version, and a server that is rolled back brings its old interface back.
+
+`lib/shell.ts` holds the logic:
+
+- `<server>/app/interface.json` names the version, the NSH version it needs and the checksum; `<server>/app/interface.nshpkg` is the signed interface (about 1.9 MB). NSH runs only a package signed with your key.
+- When the app starts, it compares the checksum and changes to the server's interface at once. While it runs, it asks every 10 minutes and shows a notice.
+- An interface that fails in its first seconds is dropped, and the connect screen says so.
+- Each server has its own sign-in and settings. "Change server" is in the user menu and on the login page.
+
+These must stay as they are once an app is in a store, because it cannot be changed for people who do not update: the two paths, the root key, and the storage key `shell` with its `server`, `sha256` and `servers`. The build number of every interface stays 2, or NSH refuses the rollback.
+
+### Signing keys, once
 
 ```bash
-nsh run main.tsx --target linux
+bun run keys
 ```
+
+This writes `keys/` (not in git) and the public root key into `nsh.json`, which you commit. Keep `keys/root.secret` offline: whoever has it can ship code to every app. Losing it means a new app for everyone. The release key signs the interfaces.
+
+### The interface
+
+For a server that runs from this checkout, before `bun run dev` or `bun run build` in `../frontend`, which serves it from `public/app/`:
 
 ```bash
-nsh package main.tsx --target android
+bun run interface
 ```
 
-An Android package is built for ARM phones; add `--abi x86_64` for an emulator. Android refuses plain `http` to a server that is not on the device, so a phone needs an `https` address.
+For the Docker image, from the root of the repository. Without the two arguments the image is built as before, and the apps cannot connect to it:
+
+```bash
+docker build --secret id=nsh_release_key,src=frontend-nsh/keys/release.secret --build-arg NSH_RELEASE_CERT="$(cat frontend-nsh/keys/release.cert)" -t oxidechat .
+```
+
+The release workflow does not pass them yet. An image that someone builds with other keys does not work with your apps.
+
+### Building the apps
+
+Results are in `.nsh/out/`. Build them again only for a new NSH version, a permission or a change to the connect screen.
+
+| App | Command | Needs |
+| --- | --- | --- |
+| Android | `bun run app:android` | Android SDK (API 36), `ANDROID_HOME`, a JDK. Add `--abi x86_64` for an emulator on an Intel or AMD computer |
+| Linux | `bun run app:linux` | Ubuntu 24.04 or newer |
+| Windows | `bun run app:windows` | Windows; Inno Setup for an installer |
+| macOS | `bun run app:macos` | A Mac with macOS 14 or newer; signed for this Mac only |
+
+Raise the NSH version in `scripts/install-nsh.sh` only after the apps with that version are out: an older app tells its user to update.
+
+To work on the interface itself without the connect screen, set `url` in `server.json` and run `nsh run main.tsx --target linux`.
 
 ## How it is built
 
@@ -54,12 +92,16 @@ An Android package is built for ARM phones; add `--abi x86_64` for an emulator. 
 Native apps only:
 
 - The session cookie is kept unencrypted in the app's own directory. Move it to the system's key store before a release.
+- The servers one app knows share its storage. A signed interface could read the session of another server, so sign only your own.
+- The app needs a server at the root of an address, not in a folder. It allows plain `http` and warns about it.
+- A server on an old version also brings the old bugs of its interface.
 - A phone cannot save a file the app made (CSV and JSON exports, chat exports, images). It needs `nsh-extra`'s `Share` module, and with it the Android NDK for each build.
 - Sign-in with a provider opens the browser, and the session does not come back to the app.
 - A few words in highlighted HTML code get another colour.
 - The request logs and the model list take about a second of CPU time to open on a desktop, other pages 0.1 to 0.3 seconds. On a phone they will feel slow.
 - Code in a chat is shown plain first and gets its colours a moment later.
-- macOS, Windows and iOS are untested.
+- On Windows, only the connect screen, the download and the restart were tested, in Wine 12. The interface itself crashed there inside Wine's own text library, so it needs a real Windows.
+- macOS is untested. There is no iOS app: it needs its own small host, like `android/`, and Apple may refuse downloaded interfaces.
 
 ## How close it is
 

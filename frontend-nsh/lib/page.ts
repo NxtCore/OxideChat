@@ -4,9 +4,10 @@ import {effect, keymap, OffscreenCanvas, openUrl, Path2D, Picker, platform, loca
 import {FileDialog, isAvailable, windows} from 'nsh/desktop';
 import {writeFile} from 'fs/promises';
 import DOMPurify from 'dompurify';
-import server from '../server.json';
+import fallback from '../server.json';
 import {cookieJar, matchesMedia, openDocument} from './native-dom';
 import {systemScheme} from './scheme';
+import {connection} from './shell';
 
 const host: any = globalThis;
 const KEYS = ['mod+k', 'mod+/', 'mod+b', 'mod+s', 'mod+shift+o', 'escape'];
@@ -31,19 +32,20 @@ function matchMedia(query: string) {
 	};
 }
 
-/** `localStorage` in memory, written through to NSH's storage. */
-async function openStorage() {
+/** `localStorage` in memory, written through to NSH's storage, apart for every server. */
+async function openStorage(server: string) {
+	const prefix = `${server}|`;
 	const values = new Map<string, string>();
-	for (const key of await Storage.keys()) values.set(key, (await Storage.getItem(key)) ?? '');
+	for (const key of await Storage.keys()) if (key.startsWith(prefix)) values.set(key.slice(prefix.length), (await Storage.getItem(key)) ?? '');
 	return {
 		getItem: (key: string) => values.get(key) ?? null,
 		setItem(key: string, value: string) {
 			values.set(key, String(value));
-			Storage.setItem(key, String(value)).catch(error => console.warn('Not stored:', error));
+			Storage.setItem(prefix + key, String(value)).catch(error => console.warn('Not stored:', error));
 		},
 		removeItem(key: string) {
 			values.delete(key);
-			Storage.removeItem(key);
+			Storage.removeItem(prefix + key);
 		},
 	};
 }
@@ -66,7 +68,8 @@ async function pick(input: any) {
 export async function openPage(): Promise<any> {
 	const dom = openDocument();
 	const {document} = dom;
-	const storage = await openStorage();
+	const server = {url: (await connection())?.server ?? fallback.url};
+	const storage = await openStorage(server.url);
 	const jar = cookieJar(storage);
 	const page: any = new EventTarget();
 

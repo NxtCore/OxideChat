@@ -12,7 +12,11 @@
 		"android": {"foreground": "icons/android-foreground.png", "background": "#121212"}
 	},
 	"android": {
-		"launchScreen": {"background": {"light": "#fcfcfc", "dark": "#121212"}}
+		"launchScreen": {"background": {"light": "#fcfcfc", "dark": "#121212"}},
+		"usesCleartextTraffic": true,
+		"allowBackup": false,
+		"libraries": [".nsh/shell.jar"],
+		"application": ["<provider android:name=\"dev.oxidechat.Shell\" android:authorities=\"${applicationId}.shell\" android:exported=\"false\"/>"]
 	},
 	"theme": "./theme.json",
 	"tailwind": {
@@ -37,5 +41,24 @@
 	},
 	"web": {
 		"base": "/"
-	}
+	},
+	"capabilities": {
+		"network": {"hosts": ["*"]},
+		"webview": {"hosts": ["*"]},
+		"fs": {"read": ["${dataDir}", "${cacheDir}"], "write": ["/"]},
+		"host": ["shell.*"],
+		"windows": {"kinds": ["normal", "dialog", "panel", "popup"]},
+		"openUrl": true,
+		"application": true,
+		"audio": true,
+		"clipboard": true,
+		"mediaSession": true,
+		"notifications": true,
+		"picker": true,
+		"share": true,
+		"speech": true,
+		"statusBar": true
+	},
+	"features": ["crypto", "editor", "emoji-picker", "highlight", "math", "media", "net", "plot", "rich-editor", "shader", "sound", "updater", "webp", "websocket", "webview", "zlib"],
+	"updater": {"source": "runtime", "publicKey": "", "packages": {"roots": []}}
 }

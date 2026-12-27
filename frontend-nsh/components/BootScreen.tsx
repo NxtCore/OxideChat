@@ -1,5 +1,7 @@
 import {cx} from '../lib/utils';
-import {navigator} from '../lib/browser';
+import {native, navigator} from '../lib/browser';
+import {disconnect} from '../lib/shell';
+import {shellText} from '../lib/shell-text';
 import {View, Text} from 'nsh';
 import {Svg, HtmlButton} from '../ui/html';
 import {useMainStore} from '../stores';
@@ -78,6 +80,16 @@ export default function BootScreen(props: ComponentProps) {
 				>
 					<Text>{t.value.retry_now}</Text>
 				</HtmlButton>
+				<If when={native}>
+					<HtmlButton
+						class='shrink rounded-md px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+						type='button'
+						testID='change-server'
+						onClick={disconnect}
+					>
+						<Text>{shellText('change')}</Text>
+					</HtmlButton>
+				</If>
 			</If>
 		</View>
 	);

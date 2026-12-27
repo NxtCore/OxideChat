@@ -1,7 +1,9 @@
 import {cx} from '../../lib/utils';
-import {document} from '../../lib/browser';
+import {document, native} from '../../lib/browser';
+import {disconnect} from '../../lib/shell';
+import {shellText} from '../../lib/shell-text';
 import {View, Text} from 'nsh';
-import {HtmlForm} from '../../ui/html';
+import {HtmlButton, HtmlForm} from '../../ui/html';
 import AuthOAuthButtons from '../../components/auth/OAuthButtons';
 import {ShadCard, ShadCardHeader, ShadCardTitle, ShadCardDescription, ShadCardContent, ShadFormField, ShadLabel, ShadInput, ShadButton} from '../../ui';
 import {NuxtLink} from '../../lib/nuxt';
@@ -145,6 +147,16 @@ export default function PagesAuthLogin(props: ComponentProps) {
 						</HtmlForm>
 					</ShadCardContent>
 				</ShadCard>
+				<If when={native}>
+					<HtmlButton
+						class='shrink self-center rounded-md px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+						type='button'
+						testID='change-server'
+						onClick={disconnect}
+					>
+						<Text>{shellText('change')}</Text>
+					</HtmlButton>
+				</If>
 			</View>
 		</View>
 	);

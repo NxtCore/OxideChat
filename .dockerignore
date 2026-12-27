@@ -24,6 +24,10 @@ frontend/node_modules/
 frontend/.nuxt/
 frontend/.output/
 frontend/dist/
+frontend/public/app/
+frontend-nsh/node_modules/
+frontend-nsh/.nsh/
+frontend-nsh/keys/
 
 # Local environment files
 .env

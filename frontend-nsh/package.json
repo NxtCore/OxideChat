@@ -4,7 +4,13 @@
 	"type": "module",
 	"scripts": {
 		"build": "nsh package main.tsx --target web",
-		"dev": "nsh dev main.tsx --target web"
+		"dev": "nsh dev main.tsx --target web",
+		"keys": "node scripts/keys.mjs",
+		"interface": "node scripts/interface.mjs",
+		"app:android": "node scripts/shell-jar.mjs && nsh package shell.tsx --target android",
+		"app:linux": "nsh package shell.tsx --target linux",
+		"app:macos": "nsh package shell.tsx --target macos --sign -",
+		"app:windows": "nsh package shell.tsx --target windows"
 	},
 	"dependencies": {
 		"@fontsource-variable/outfit": "^5.3.1",
