@@ -5,6 +5,7 @@
 import {spawn} from 'node:child_process';
 import {createReadStream, existsSync, readFileSync, statSync} from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import {isIP} from 'node:net';
 import {extname, join, normalize} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -35,18 +36,22 @@ const TYPES = {
 const isFile = path => existsSync(path) && statSync(path).isFile();
 
 function forward(req, target, headers) {
-	return http.request({host: target.hostname, port: target.port, method: req.method, path: req.url, headers: {...req.headers, ...headers}});
+	const {request} = target.protocol === 'https:' ? https : http;
+	return request({host: target.hostname, port: target.port, method: req.method, path: req.url, headers: {...req.headers, ...headers}});
 }
 
 function proxy(req, res, target, headers) {
 	const upstream = forward(req, target, headers);
 	upstream.on('response', reply => {
-		res.writeHead(reply.statusCode ?? 502, reply.headers);
+		// This page is plain http, where a browser may not keep a cookie marked Secure.
+		const cookies = reply.headers['set-cookie']?.map(cookie => cookie.replace(/;\s*secure(?=;|$)/i, ''));
+		res.writeHead(reply.statusCode ?? 502, {...reply.headers, ...(cookies && {'set-cookie': cookies})});
 		reply.pipe(res);
 	});
 	upstream.on('error', error => {
+		console.error(`${target.origin}: ${error.message || error.code}`);
 		if (!res.headersSent) res.writeHead(502, {'content-type': 'text/plain'});
-		res.end(`proxy error: ${error.message}`);
+		res.end(`proxy error: ${error.message || error.code}`);
 	});
 	res.on('close', () => upstream.destroy());
 	req.pipe(upstream);
@@ -63,7 +68,7 @@ function answer(req, res) {
 	const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
 		.replace(/^(\.\.[/\\])+/, '')
 		.replaceAll('\\', '/');
-	if (/^\/(api|openai|anthropic)\/|^\/health$/.test(path)) return proxy(req, res, api, {'x-forwarded-for': req.socket.remoteAddress ?? ''});
+	if (/^\/(api|openai|anthropic)\/|^\/health$/.test(path)) return proxy(req, res, api, {host: api.host, 'x-forwarded-for': req.socket.remoteAddress ?? ''});
 	const file = path.startsWith('/icons/providers/') ? join(icons, path.slice('/icons/providers/'.length)) : roots.map(root => join(root, path)).find(isFile);
 	if (file && isFile(file)) {
 		const hashed = /\.[0-9a-f]{10}\./.test(file);
