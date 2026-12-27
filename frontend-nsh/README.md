@@ -67,6 +67,30 @@ docker build --secret id=nsh_release_key,src=frontend-nsh/keys/release.secret --
 
 The release workflow does not pass them yet. An image that someone builds with other keys does not work with your apps.
 
+### A test server
+
+Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. Releases do not use these tags. In the browser the image shows the Nuxt frontend; the apps get the interface from this directory.
+
+For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image has no interface:
+
+- the secret `NSH_RELEASE_KEY` with the content of `keys/release.secret` (never `root.secret`)
+- the variable `NSH_RELEASE_CERT` with the content of `keys/release.cert`
+
+On the server, use a directory of its own, so that the test gets its own database and volumes. Put `docker-compose.yml` and a `.env` there as the main README describes, with `OXIDECHAT_VERSION=nsh`. If port 8080 is taken, add a `docker-compose.override.yml`:
+
+```yaml
+services:
+  oxidechat:
+    ports: !override
+      - "127.0.0.1:8081:8080"
+```
+
+To update it:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
 ### Building the apps
 
 Results are in `.nsh/out/`. Build them again only for a new NSH version, a permission or a change to the connect screen.

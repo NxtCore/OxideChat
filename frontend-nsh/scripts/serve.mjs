@@ -7,6 +7,7 @@ import {createReadStream, existsSync, readFileSync, statSync} from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import {isIP} from 'node:net';
+import {networkInterfaces} from 'node:os';
 import {extname, join, normalize} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
@@ -17,6 +18,7 @@ const icons = join(here, '../frontend/node_modules/@lobehub/icons-static-svg/ico
 const api = new URL(process.env.API ?? 'http://127.0.0.1:3000');
 const {values: options} = parseArgs({options: {dev: {type: 'boolean'}, host: {type: 'string', default: '127.0.0.1'}, port: {type: 'string'}}});
 const port = Number(options.port ?? process.env.PORT ?? 3200);
+const open = `${options.host === '0.0.0.0' ? '127.0.0.1' : options.host}:${port}`;
 const dev = options.dev ? new URL(`http://127.0.0.1:${port + 1}`) : null;
 const app = join(here, '.nsh/web/OxideChat');
 const roots = [...(dev ? [] : [app]), join(here, '../frontend/public')];
@@ -103,9 +105,7 @@ function upgrade(req, socket, head) {
 }
 
 function serveNsh() {
-	const nsh = startNsh(['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], line =>
-		console.error(line.replaceAll(dev.host, `127.0.0.1:${port}`))
-	);
+	const nsh = startNsh(['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], line => console.error(line.replaceAll(dev.host, open)));
 	nsh.on('exit', code => process.exit(code ?? 1));
 	for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => nsh.kill(signal));
 }
@@ -121,7 +121,9 @@ for (const host of [options.host, '::1']) {
 	});
 	server.listen(port, host, () => {
 		if (host === '::1') return;
-		console.log(`http://127.0.0.1:${port} (API: ${api.origin})`);
+		console.log(`http://${open} (API: ${api.origin})`);
+		const network = host === '0.0.0.0' ? Object.values(networkInterfaces()).flat() : [];
+		for (const {address, family, internal} of network) if (family === 'IPv4' && !internal) console.log(`On the network: http://${address}:${port}`);
 		if (dev) serveNsh();
 	});
 }
