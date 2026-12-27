@@ -327,6 +327,8 @@ const MAX_CUSTOM_SAMPLING_BYTES: usize = 16 * 1024;
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 pub struct ChatSampling {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub system_prompt: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub temperature: Option<f32>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub top_p: Option<f32>,
@@ -368,7 +370,10 @@ impl ChatSampling {
 	/// Returns `true` when every value is in range and the custom fields are allowed.
 	#[must_use]
 	pub fn is_valid(&self) -> bool {
-		in_range(self.temperature, 0.0, 2.0)
+		self.system_prompt
+			.as_deref()
+			.is_none_or(|prompt| !prompt.contains('\0') && prompt.chars().count() <= crate::types::presets::MAX_SYSTEM_PROMPT_LEN)
+			&& in_range(self.temperature, 0.0, 2.0)
 			&& in_range(self.top_p, 0.0, 1.0)
 			&& in_range(self.frequency_penalty, -2.0, 2.0)
 			&& in_range(self.presence_penalty, -2.0, 2.0)

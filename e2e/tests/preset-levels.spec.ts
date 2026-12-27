@@ -86,7 +86,7 @@ test.describe('preset levels', () => {
 			const level = page.getByTestId('composer-level');
 			await expect(level).toHaveAttribute('data-level', 'low');
 			await expect(level).toContainText(t('presets.level.low'));
-			await expect(page.getByTestId('composer-chip-reasoning')).toHaveCount(0);
+			await expect(page.getByTestId('reasoning-selector')).toHaveCount(0);
 
 			await level.click();
 			const panel = page.getByTestId('composer-level-panel');
@@ -130,6 +130,32 @@ test.describe('preset levels', () => {
 			await expect(page.getByTestId('composer-level')).toHaveAttribute('data-level', 'max');
 		} finally {
 			if (chatId) await api.delete(`/api/v1/chats/${chatId}`);
+			await api.delete(`/api/v1/presets/${preset.id}`);
+		}
+	});
+
+	test('a long level label leaves the model and send controls usable on a phone', async ({page, api, seed}) => {
+		const name = uniqueName('Research assistant');
+		const preset = await api.post('/api/v1/presets', {
+			slug: slugFor(name),
+			name,
+			base_model_id: seed.model.id,
+			levels: [
+				{key: 'low', label: 'Extended research and analysis', model_id: seed.model.id},
+				{key: 'high', model_id: seed.model.id},
+			],
+		});
+		try {
+			await page.setViewportSize({width: 320, height: 720});
+			await page.goto('/');
+			await pickPreset(page, preset.key);
+			const composer = page.getByTestId('chat-composer');
+			await expect(composer.getByTestId('model-selector-label')).toBeVisible();
+			await expect(composer.getByTestId('composer-send')).toBeInViewport({ratio: 1});
+			expect(await composer.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+			await composer.getByTestId('composer-level').click();
+			await expect(page.getByTestId('composer-level-panel')).toBeInViewport({ratio: 1});
+		} finally {
 			await api.delete(`/api/v1/presets/${preset.id}`);
 		}
 	});

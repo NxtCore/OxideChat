@@ -329,6 +329,7 @@ export const useMainStore = defineStore('main', {
 			useGatewayModelsStore().$reset();
 			usePreferencesStore().$reset();
 			useBudgetStore().$reset();
+			useChatStore().$reset();
 			useModelStore().$reset();
 			useKnowledgeStore().$reset();
 			useImageStore().$reset();

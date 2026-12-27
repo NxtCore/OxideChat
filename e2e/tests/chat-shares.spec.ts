@@ -48,11 +48,18 @@ test.describe('temporary chats', () => {
 		const id = new URL(page.url()).pathname.split('/').pop()!;
 		const listed = async () => (await api.get('/api/v1/chats?size=50')).items.some((chat: {id: string}) => chat.id === id);
 		expect(await listed()).toBe(false);
+		await page.setViewportSize({width: 320, height: 690});
+		const notice = page.getByTestId('temporary-chat-banner');
+		const text = await notice.getByText(t('chat.temporary.banner', {time: inHours(24)})).boundingBox();
+		const save = await page.getByTestId('save-temporary-chat').boundingBox();
+		expect(save!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+		await expect(page.getByTestId('delete-temporary-chat')).toBeInViewport({ratio: 1});
 		await page.getByTestId('save-temporary-chat').click();
 		await expect(page.getByText(t('chat.temporary.saved'))).toBeVisible();
 		await expect(page.getByTestId('temporary-chat-banner')).toHaveCount(0);
 		expect(await listed()).toBe(true);
 
+		await page.setViewportSize({width: 1280, height: 720});
 		await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
 		await expect(page.getByTestId('temporary-chat-toggle')).toHaveAttribute('aria-pressed', 'false');
 		await api.delete(`/api/v1/chats/${id}`);

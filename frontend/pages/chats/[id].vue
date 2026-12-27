@@ -2,6 +2,7 @@
 	<div class="flex h-full">
 		<div class="relative flex min-w-0 flex-1 flex-col">
 			<h1 class="sr-only">{{ chatTitle }}</h1>
+			<ChatHeader />
 			<ShadBreadcrumb v-if="chatStore.parentChat" class="mx-auto w-full max-w-[50rem] px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
 				<ShadBreadcrumbList>
 					<span>{{ store.getTranslation('subagents.started_from') }}</span>
@@ -15,14 +16,14 @@
 			</ShadBreadcrumb>
 			<div
 				v-if="chatStore.activeChat?.is_temporary"
-				class="mx-auto mt-3 flex w-full max-w-[50rem] items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs text-foreground"
+				class="mx-auto flex w-[calc(100%-2rem)] max-w-3xl shrink-0 flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground max-md:mt-2"
 				data-testid="temporary-chat-banner"
 			>
-				<div class="flex items-center gap-2 min-w-0">
+				<div class="flex min-w-0 grow basis-64 items-center gap-2">
 					<EyeOff class="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
 					<span>{{ store.getTranslation('chat.temporary.banner', {time: temporaryTimeLeft}) }}</span>
 				</div>
-				<div class="flex shrink-0 items-center gap-2">
+				<div class="ml-auto flex flex-wrap items-center justify-end gap-2">
 					<ShadButton size="sm" variant="secondary" class="h-7 text-xs" data-testid="save-temporary-chat" :disabled="savingTemporary" @click="handleSaveTemporary">
 						<BookmarkCheck class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
 						{{ store.getTranslation('chat.temporary.save') }}
@@ -35,7 +36,7 @@
 			</div>
 			<ChatDeleteDialog v-if="chatStore.activeChat" v-model:open="showDeleteDialog" :chat="chatStore.activeChat" />
 			<MessageList :messages="chatStore.messages" :loading="chatStore.messagesLoading" />
-			<ChatComposer @send="handleSendMessage" />
+			<ChatComposer class="px-4 pb-2" @send="handleSendMessage" />
 		</div>
 		<aside
 			id="chat-inspector"
@@ -54,6 +55,7 @@ import {useWorkspaceStore} from '~/stores/workspaceStore';
 import ChatDeleteDialog from '~/components/chat/ChatDeleteDialog.vue';
 import MessageList from '~/components/chat/MessageList.vue';
 import ChatComposer from '~/components/chat/ChatComposer.vue';
+import ChatHeader from '~/components/chat/ChatHeader.vue';
 import {useRoute} from '#app';
 import {useNow} from '@vueuse/core';
 

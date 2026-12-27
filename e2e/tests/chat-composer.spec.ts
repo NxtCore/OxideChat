@@ -5,14 +5,15 @@ import {uniqueName} from './support/gateway';
 
 const PREFIX = 'Acme Labs: ';
 
-async function dressUpModel(page: Page, modelId: string) {
+async function dressUpModel(page: Page, modelId: string, extraCapabilities: string[] = []) {
 	await page.route(/\/api\/v1\/models(\?|$)/, async route => {
 		const response = await route.fetch();
 		const body = await response.json();
 		for (const model of body.items ?? []) {
 			if (model.id !== modelId) continue;
 			model.display_name = `${PREFIX}${model.display_name}`;
-			model.capabilities = [...new Set([...model.capabilities, 'REASONING', 'REASONING_EFFORT_LOW', 'REASONING_EFFORT_HIGH'])];
+			model.context_length = 3500;
+			model.capabilities = [...new Set([...model.capabilities, 'TOOLS', 'REASONING', 'REASONING_EFFORT_LOW', 'REASONING_EFFORT_HIGH', ...extraCapabilities])];
 			model.provider = {...model.provider, kind: 'OPENROUTER'};
 		}
 		await route.fulfill({response, json: body});
@@ -59,55 +60,124 @@ async function pickSeedModel(page: Page, t: (key: string) => string, displayName
 }
 
 test.describe('chat composer bar', () => {
-	test('shows the model without its provider prefix and keeps changed settings visible', async ({page, t, seed}) => {
+	test('keeps reasoning in the composer and provider routing in the settings panel', async ({page, t, seed}) => {
 		await dressUpModel(page, seed.model.id);
 		await page.goto('/');
 		await pickSeedModel(page, t, seed.model.displayName);
 
-		const selector = page.getByTestId('model-selector');
+		const header = page.getByTestId('chat-header');
+		const selector = page.getByTestId('chat-composer').getByTestId('model-selector');
 		await expect(selector).toHaveAttribute('title', `${PREFIX}${seed.model.displayName}`);
 		await expect(selector.getByTestId('model-selector-label')).toHaveText(seed.model.displayName);
 
-		const settings = page.getByTestId('composer-settings');
-		await expect(settings.getByTestId('composer-chip-reasoning')).toHaveText(t('chat.reasoning_selector.low'));
-		await expect(settings.getByTestId('composer-chip-provider')).toHaveCount(0);
+		const reasoning = page.getByTestId('chat-composer').getByTestId('reasoning-selector');
+		await expect(reasoning).toHaveText(t('chat.reasoning_selector.low'));
+		await reasoning.click();
+		await page.getByTestId('reasoning-panel').getByRole('slider').press('ArrowRight');
+		await expect(reasoning).toHaveText(t('chat.reasoning_selector.high'));
+		await page.keyboard.press('Escape');
 
+		const settings = header.getByTestId('composer-settings');
 		await settings.click();
 		const panel = page.getByTestId('composer-settings-panel');
-		await expect(panel.getByRole('group', {name: t('chat.composer.reasoning')})).toBeVisible();
-		await expect(panel.getByRole('group', {name: t('chat.sampling.title')})).toBeVisible();
+		await expect(panel.getByTestId('reasoning-selector')).toHaveCount(0);
+		await expect(panel.getByTestId('chat-system-prompt')).toBeVisible();
+		await expect(panel.getByTestId('sampling-param-temperature')).toBeVisible();
 		const provider = panel.getByRole('group', {name: t('chat.provider_selector.title')});
 		await expect(provider).toContainText(t('chat.provider_selector.automatic'));
-
-		await panel.getByTestId('reasoning-selector').click();
-		await page.getByRole('option', {name: t('chat.reasoning_selector.high')}).click();
-		await expect(settings.getByTestId('composer-chip-reasoning')).toHaveText(t('chat.reasoning_selector.high'));
-
 		await provider.getByRole('button').click();
+		const picker = page.getByTestId('provider-picker');
+		const search = picker.getByPlaceholder(t('chat.provider_selector.search_placeholder'));
+		await search.fill('no-such-provider');
+		await expect(picker.getByText(t('chat.provider_selector.no_providers'))).toBeVisible();
+		await search.clear();
+		await page.setViewportSize({width: 320, height: 690});
+		await expect(picker).toBeInViewport({ratio: 1});
+		await expect(picker.getByRole('button', {name: /Acme Cloud/})).toBeInViewport({ratio: 1});
 		await page.getByRole('button', {name: /Acme Cloud/}).click();
-		await expect(settings.getByTestId('composer-chip-provider')).toHaveText('Acme Cloud');
-		await expect(settings).toHaveAttribute('aria-label', new RegExp(`${t('chat.reasoning_selector.high')}.*Acme Cloud`));
+		await expect(provider).toContainText('Acme Cloud');
+		await page.keyboard.press('Escape');
+		await expect(panel).toBeHidden();
+		await expect(settings).toHaveAttribute('aria-label', /Acme Cloud/);
+		await expect(reasoning).toHaveText(t('chat.reasoning_selector.high'));
 	});
 
-	test('every control stays reachable at 375px without overflowing the bar', async ({page, t, seed}) => {
+	test('a reasoning token budget can be adjusted independently of effort', async ({page, t, seed}) => {
+		await dressUpModel(page, seed.model.id, ['REASONING_BUDGET_TOKENS_1024_32768']);
+		await page.setViewportSize({width: 320, height: 690});
+		await page.goto('/');
+		await pickSeedModel(page, t, seed.model.displayName);
+		const trigger = page.getByTestId('reasoning-selector');
+		await trigger.click();
+		const panel = page.getByTestId('reasoning-panel');
+		await expect(panel).toBeInViewport({ratio: 1});
+		const name = t('chat.reasoning_selector.token_limit');
+		await panel.getByRole('slider', {name}).press('End');
+		const input = panel.getByRole('spinbutton', {name});
+		await expect(input).toHaveValue('32768');
+		await input.fill('800');
+		await input.blur();
+		await expect(input).toHaveValue('1024');
+		const reset = panel.getByRole('button', {name: t('chat.sampling.reset')});
+		await reset.click();
+		await expect(reset).toBeDisabled();
+		await expect(input).toHaveValue('');
+		await expect(trigger).toHaveText(t('chat.reasoning_selector.low'));
+	});
+
+	test('keeps temporary chat in the header and controls within the phone screen', async ({page, t, seed}) => {
 		await dressUpModel(page, seed.model.id);
 		await page.setViewportSize({width: 375, height: 812});
 		await page.goto('/');
 		await pickSeedModel(page, t, seed.model.displayName);
 
+		const header = page.getByTestId('chat-header');
 		const composer = page.getByTestId('chat-composer');
-		for (const id of ['model-selector', 'composer-settings', 'context-indicator', 'composer-send']) {
+		for (const id of ['temporary-chat-toggle', 'composer-settings']) {
+			await expect(header.getByTestId(id)).toBeInViewport({ratio: 1});
+		}
+		for (const id of ['model-selector-label', 'context-indicator', 'composer-attach-file', 'tool-selector', 'reasoning-selector', 'composer-send']) {
 			await expect(composer.getByTestId(id)).toBeInViewport({ratio: 1});
 		}
-		await expect(composer.getByTestId('composer-settings-count')).toHaveText('1');
-		const overflow = await composer.evaluate(element => element.scrollWidth - element.clientWidth);
-		expect(overflow).toBeLessThanOrEqual(0);
+		const temporary = header.getByTestId('temporary-chat-toggle');
+		const position = await temporary.boundingBox();
+		await temporary.click();
+		await expect(temporary).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByTestId('temporary-chat-hint')).toBeVisible();
+		expect(await temporary.boundingBox()).toEqual(position);
+		for (const area of [header, composer]) expect(await area.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
 
-		await composer.getByTestId('composer-settings').click();
+		await header.getByTestId('composer-settings').click();
 		const panel = page.getByTestId('composer-settings-panel');
 		await expect(panel).toBeInViewport({ratio: 1});
-		await panel.getByTestId('sampling-selector').click();
-		await expect(page.getByTestId('sampling-panel')).toBeInViewport({ratio: 1});
+		await expect(panel.getByTestId('sampling-save')).toBeInViewport({ratio: 1});
+		await panel.getByTestId('sampling-add-custom').click();
+		await expect(panel.getByTestId('sampling-custom-key')).toBeInViewport({ratio: 1});
+	});
+
+	test('shows context usage with the model and opens exact counts on a phone', async ({page, t, seed}) => {
+		test.skip(!LLM.isMock, 'uses the local model token counts');
+		await dressUpModel(page, seed.model.id);
+		await page.setViewportSize({width: 320, height: 690});
+		await page.goto('/');
+		await pickSeedModel(page, t, seed.model.displayName);
+		const composer = page.getByTestId('chat-composer');
+		const indicator = composer.getByTestId('context-indicator');
+		await expect(indicator).toHaveText('0%');
+		await composer.locator('textarea').fill('Hello');
+		await composer.getByTestId('composer-send').click();
+		await expect(indicator).toHaveText('86%');
+		await indicator.click();
+		const details = page.getByTestId('context-details');
+		await expect(details).toBeInViewport({ratio: 1});
+		await expect(details).toContainText(`3,000 / 3,500 ${t('chat.context_indicator.tokens')}`);
+		await expect(details).toContainText(t('chat.context_indicator.approaching_limit'));
+		await page.keyboard.press('Escape');
+		await expect(details).toBeHidden();
+		await page.reload();
+		await expect(indicator).toHaveText('86%');
+		await page.goto('/');
+		await expect(indicator).toHaveText('0%');
 	});
 
 	test('persists drafts across reloads and chat switches and clears them on send', async ({page, t, seed}) => {

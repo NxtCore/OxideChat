@@ -1,30 +1,37 @@
 <template>
 	<div class="flex flex-col h-full">
-		<div class="mx-2 mt-2 mb-3 flex flex-col gap-2">
-			<ShadButton
-				class="flex items-center gap-2 rounded-lg bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
+		<div class="mx-2 mt-1 mb-3 flex flex-col gap-0.5 group-data-[collapsible=icon]:mx-0">
+			<ShadSidebarMenuButton
+				:tooltip="store.getTranslation('chat.list.new_chat')"
+				:class="[actionClass, 'mb-0.5 bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary']"
 				@click="createNewChat"
 			>
-				<Plus class="h-4 w-4" />
-				<span>{{ store.getTranslation('chat.list.new_chat') }}</span>
-			</ShadButton>
-			<ShadButton
-				variant="outline"
+				<Plus class="size-4" aria-hidden="true" />
+				<span class="truncate group-data-[collapsible=icon]:sr-only">{{ store.getTranslation('chat.list.new_chat') }}</span>
+			</ShadSidebarMenuButton>
+			<ShadSidebarMenuButton
+				:tooltip="store.getTranslation('chat.list.search_chats')"
 				data-testid="sidebar-search-trigger"
-				class="flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:text-foreground"
+				:class="[actionClass, 'text-muted-foreground']"
 				@click="emit('open-search')"
 			>
-				<span class="flex items-center gap-2 truncate">
-					<Search class="h-3.5 w-3.5 shrink-0" />
-					<span class="truncate">{{ store.getTranslation('chat.list.search_chats') }}</span>
-				</span>
-				<kbd class="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:inline-block">{{ modKey }}+K</kbd>
-			</ShadButton>
-			<ShadButton v-if="store.base?.images.available" as-child variant="ghost" class="justify-start rounded-lg px-3" :class="onImages ? 'bg-muted text-foreground' : 'text-muted-foreground'">
-				<NuxtLink to="/images" data-testid="sidebar-images"><Image class="h-4 w-4" />{{ store.getTranslation('images.title') }}</NuxtLink>
-			</ShadButton>
+				<Search class="size-4" aria-hidden="true" />
+				<span class="truncate group-data-[collapsible=icon]:sr-only">{{ store.getTranslation('chat.list.search_chats') }}</span>
+				<kbd class="ml-auto hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] md:inline-block group-data-[collapsible=icon]:hidden">{{ modKey }}+K</kbd>
+			</ShadSidebarMenuButton>
+			<ShadSidebarMenuButton
+				v-if="store.base?.images.available"
+				as-child
+				:tooltip="store.getTranslation('images.title')"
+				:class="[actionClass, onImages ? 'bg-muted text-foreground' : 'text-muted-foreground']"
+			>
+				<NuxtLink to="/images" data-testid="sidebar-images">
+					<Image class="size-4" aria-hidden="true" />
+					<span class="truncate group-data-[collapsible=icon]:sr-only">{{ store.getTranslation('images.title') }}</span>
+				</NuxtLink>
+			</ShadSidebarMenuButton>
 		</div>
-		<div class="flex-1 space-y-1 overflow-y-auto px-2">
+		<div class="flex-1 space-y-1 overflow-y-auto px-2 group-data-[collapsible=icon]:hidden">
 			<template v-if="chatStore.chatsLoading">
 				<div v-for="i in 5" :key="i" class="mx-1 h-8 animate-pulse rounded-md bg-muted" />
 			</template>
@@ -88,6 +95,7 @@ const router = useRouter();
 const chatStore = useChatStore();
 const store = useMainStore();
 
+const actionClass = 'h-10 rounded-lg px-3 font-medium md:h-7.5 md:text-[13px]';
 const modKey = useModKey();
 const onImages = computed(() => useRoute().path.startsWith('/images'));
 

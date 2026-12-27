@@ -158,6 +158,34 @@ test.describe('knowledge bases', () => {
 		await expect(page).toHaveURL(/\/settings\/tools\/knowledge$/);
 	});
 
+	test('filtering knowledge on a phone keeps selections and shows source details', async ({page, t}) => {
+		await page.route('**/api/v1/knowledge-bases', async route => {
+			const response = await route.fetch();
+			const [base] = await response.json();
+			const extra = Array.from({length: 5}, (_, i) => ({
+				...base, id: crypto.randomUUID(), name: `Library ${i}`, description: `Handbook section ${i}`, mode: 'managed', document_count: 7, usable: true,
+			}));
+			await route.fulfill({response, json: [base, ...extra]});
+		});
+		await page.setViewportSize({width: 320, height: 690});
+		await page.goto('/');
+		await page.getByTestId('composer-settings').click();
+		const picker = page.getByTestId('composer-knowledge');
+		const filter = picker.getByTestId('knowledge-filter');
+		await filter.fill('section 4');
+		await expect(picker.getByRole('checkbox')).toHaveCount(1);
+		const result = picker.getByTestId('composer-knowledge-Library 4');
+		await expect(result).toContainText(t('knowledge.list.documents_count', {count: 7}));
+		await result.click();
+		await filter.fill('missing');
+		await expect(picker.getByRole('status')).toHaveText(t('assignments.no_results'));
+		await filter.clear();
+		await expect(result.getByRole('checkbox')).toBeChecked();
+		await result.getByRole('checkbox').press('Space');
+		await expect(picker.getByTestId('composer-chip-knowledge')).toBeHidden();
+		expect(await picker.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+	});
+
 	test('a member attaches the knowledge base in the composer and the answer cites its record', async ({browser, baseURL, t, seed}) => {
 		test.skip(!LLM.isMock, 'only the local stand-in calls the knowledge tool on cue');
 		const member = await browser.newContext({baseURL, storageState: AUTH_FILES.member});
@@ -172,7 +200,7 @@ test.describe('knowledge bases', () => {
 
 			await page.getByTestId('composer-settings').click();
 			await page.getByTestId(`composer-knowledge-${BASE}`).click();
-			await expect(page.getByTestId('composer-chip-knowledge')).toHaveText(t('chat.composer.knowledge_chip', {count: 1}));
+			await expect(page.getByTestId('composer-chip-knowledge')).toHaveText(t('chat.tool_selector.count', {count: 1}));
 			await page.keyboard.press('Escape');
 
 			const composer = page.locator('textarea').first();
