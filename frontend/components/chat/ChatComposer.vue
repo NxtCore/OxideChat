@@ -1,6 +1,6 @@
 <template>
-	<div class="px-4">
-		<div class="mx-auto max-w-3xl">
+	<div>
+		<div class="@container mx-auto max-w-3xl">
 			<div
 				data-testid="chat-composer"
 				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]"
@@ -68,19 +68,21 @@
 					@paste="handlePaste"
 				/>
 
-				<div class="flex items-center justify-between gap-1 px-2 py-1">
-					<div class="flex min-w-0 flex-1 items-center gap-1">
-						<button
+				<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 @md:flex-nowrap">
+					<div class="flex shrink-0 items-center gap-1">
+						<ShadButton
 							type="button"
+							variant="ghost"
+							size="icon-sm"
 							data-testid="composer-attach-file"
-							class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-muted transition-colors focus-ring-visible"
+							class="text-muted-foreground"
 							:aria-label="store.getTranslation('chat.composer.attach_file')"
 							:title="store.getTranslation('chat.composer.attach_file')"
 							:disabled="chatStore.isStreaming"
 							@click="documentInputRef?.click()"
 						>
 							<Paperclip class="h-4 w-4" aria-hidden="true" />
-						</button>
+						</ShadButton>
 						<input
 							ref="documentInputRef"
 							data-testid="composer-file-input"
@@ -91,20 +93,21 @@
 							class="hidden"
 							@change="handleDocumentSelect"
 						/>
-						<ModelSelector class="border-none! bg-transparent! shadow-none! hover:bg-muted/50" />
-						<template v-if="!arenaSelected">
-							<ToolSelector v-if="modelStore.hasToolCapability(modelStore.selectedModel)" class="shrink-0" />
-							<ChatSettingsMenu />
-						</template>
+						<ToolSelector v-if="!arenaSelected && modelStore.hasToolCapability(modelStore.selectedModel)" />
 					</div>
 
-					<div class="flex shrink-0 items-center gap-1.5">
-						<PresetLevelSelector />
+					<div class="order-first flex min-w-0 basis-full items-center justify-between gap-2 @md:order-none @md:flex-1">
+						<ModelSelector class="h-8 gap-1.5" />
 						<ContextLimitIndicator />
+					</div>
+					<div class="flex min-w-0 flex-1 items-center justify-end gap-2 @md:max-w-[45%] @md:flex-initial">
+						<PresetLevelSelector />
+						<ReasoningSelector v-if="!arenaSelected && !modelStore.selectedModel?.level && modelStore.hasConfigurableReasoningCapability(modelStore.selectedModel)" />
 						<ShadButton
 							v-if="chatStore.canStop"
 							data-testid="composer-stop"
-							class="h-8 w-8 rounded-full bg-primary p-0 text-primary-foreground transition-all hover:bg-primary/90"
+							size="icon-sm"
+							class="rounded-full"
 							:aria-label="store.getTranslation('chat.composer.stop')"
 							:title="store.getTranslation('chat.composer.stop')"
 							@click="stopTurn"
@@ -114,7 +117,8 @@
 						<ShadButton
 							v-else
 							data-testid="composer-send"
-							class="h-8 w-8 rounded-full bg-primary p-0 text-primary-foreground transition-all hover:bg-primary/90 disabled:opacity-50"
+							size="icon-sm"
+							class="rounded-full"
 							:aria-label="store.getTranslation('chat.composer.send')"
 							:disabled="!canSend"
 							@click="sendMessage"
@@ -126,7 +130,7 @@
 				</div>
 			</div>
 
-			<p class="mt-2 text-center text-[10px] text-muted-foreground opacity-50">{{ store.getTranslation('chat.composer.hint') }}</p>
+			<p class="mt-2 hidden text-center text-xs text-muted-foreground sm:block">{{ store.getTranslation('chat.composer.hint') }}</p>
 		</div>
 
 		<McpManagerDialog v-model:open="preferencesStore.mcpManagerOpen" />
@@ -143,11 +147,11 @@ import {formatBudgetResetTime, useBudgetStore} from '~/stores/budgetStore';
 import {useMainStore} from '~/stores';
 import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 import ModelSelector from './ModelSelector.vue';
-import PresetLevelSelector from './PresetLevelSelector.vue';
 import ContextLimitIndicator from './ContextLimitIndicator.vue';
+import ReasoningSelector from './ReasoningSelector.vue';
+import PresetLevelSelector from './PresetLevelSelector.vue';
 import ComposerNotices, {type ComposerNotice} from './ComposerNotices.vue';
 import ToolSelector from './ToolSelector.vue';
-import ChatSettingsMenu from './ChatSettingsMenu.vue';
 import McpManagerDialog from '../mcp/McpManagerDialog.vue';
 import ComposerCats from './ComposerCats.vue';
 import {isPersistedMessageId} from '~/utils/chatStream';

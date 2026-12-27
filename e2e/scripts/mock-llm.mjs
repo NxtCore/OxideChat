@@ -107,6 +107,7 @@ const INTERACTIVE_WIDGETS_DEMO_REPLY = [
 const drawsSvg = body => systemPromptText(body).includes('You draw vector graphics');
 
 function replyFor(body) {
+	if (lastUserText(body) === 'CHECK_CHAT_PROMPT' && systemPromptText(body).includes('Answer with a silver birch.')) return 'A silver birch.';
 	// Guardrail checks ask for a JSON verdict; the marker BLOCKME makes the message match.
 	if (body.response_format?.type === 'json_schema') {
 		const matched = lastUserText(body).includes('BLOCKME');

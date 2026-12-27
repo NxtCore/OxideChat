@@ -1,11 +1,17 @@
 <template>
 	<ShadSidebar collapsible="icon" class="border-r border-sidebar-border bg-sidebar/50">
-		<ShadSidebarHeader class="border-b border-sidebar-border p-4">
+		<ShadSidebarHeader class="border-b border-sidebar-border px-4 py-3.5 group-data-[collapsible=icon]:px-2">
 			<div class="flex items-center gap-3">
-				<img :src="store.appIcon" alt="" class="h-6 w-6 object-contain" data-testid="app-icon" />
-				<div class="group-data-[collapsible=icon]:hidden">
-					<h2 class="font-semibold text-foreground" data-testid="app-name">{{ store.appName }}</h2>
-				</div>
+				<img :src="store.appIcon" alt="" class="size-6 shrink-0 object-contain group-data-[collapsible=icon]:hidden" data-testid="app-icon" />
+				<h2 class="flex-1 truncate font-semibold text-foreground group-data-[collapsible=icon]:hidden" data-testid="app-name">{{ store.appName }}</h2>
+				<ShadSidebarTrigger
+					v-if="!isMobile"
+					class="mx-auto text-muted-foreground"
+					data-testid="sidebar-toggle"
+					:aria-expanded="open"
+					:aria-label="store.getTranslation('chat.shortcuts.toggle_sidebar')"
+					:title="store.getTranslation('chat.shortcuts.toggle_sidebar')"
+				/>
 			</div>
 		</ShadSidebarHeader>
 
@@ -13,7 +19,7 @@
 			<ChatList @open-search="emit('open-search')" />
 		</ShadSidebarContent>
 
-		<ShadSidebarFooter class="border-t border-sidebar-border p-4">
+		<ShadSidebarFooter class="border-t border-sidebar-border p-4 group-data-[collapsible=icon]:px-2">
 			<SidebarBudgetMeter
 				v-if="budgetStore.pinned && budgetStore.myStatus?.budgets.length"
 				class="px-2 pb-1 group-data-[collapsible=icon]:hidden"
@@ -123,10 +129,12 @@ import {docsUrl} from '~/utils/links';
 import {useMainStore} from '@/stores';
 import {useWorkspaceStore} from '@/stores/workspaceStore';
 import {useBudgetStore} from '@/stores/budgetStore';
+import {useSidebar} from '@/components/ui/sidebar';
 
 const emit = defineEmits<{'open-search': []}>();
 
 const store = useMainStore();
+const {isMobile, open} = useSidebar();
 const workspaceStore = useWorkspaceStore();
 const budgetStore = useBudgetStore();
 const router = useRouter();

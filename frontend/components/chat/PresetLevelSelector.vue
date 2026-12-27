@@ -7,7 +7,7 @@
 				:data-level="current.key"
 				:aria-label="`${t('chat.level.title')}: ${levelLabel(current)}`"
 				:disabled="chatStore.isStreaming"
-				class="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-muted/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+				class="inline-flex h-8 min-w-0 items-center gap-1 rounded-full bg-muted/60 px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
 			>
 				<span class="max-w-28 truncate">{{ levelLabel(current) }}</span>
 				<ChevronDown class="h-3 w-3 text-muted-foreground" />
