@@ -57,7 +57,8 @@ Native apps only:
 - A phone cannot save a file the app made (CSV and JSON exports, chat exports, images). It needs `nsh-extra`'s `Share` module, and with it the Android NDK for each build.
 - Sign-in with a provider opens the browser, and the session does not come back to the app.
 - A few words in highlighted HTML code get another colour.
-- The request logs and the model list take about a second of CPU time to open, other pages 0.1 to 0.3 seconds.
+- The request logs and the model list take about a second of CPU time to open on a desktop, other pages 0.1 to 0.3 seconds. On a phone they will feel slow.
+- Code in a chat is shown plain first and gets its colours a moment later.
 - macOS, Windows and iOS are untested.
 
 ## How close it is
@@ -66,6 +67,15 @@ Share of pixels that differ visibly from the web app, over 50 pages with the sam
 
 | Screen | Mean | Pages under 1% | Largest |
 | --- | --- | --- | --- |
-| 1280×800, dark | 0.50% | 42 | Budgets, 3.7% |
+| 1280×800, dark | 0.49% | 42 | Budgets, 3.7% |
 | 1280×800, light system theme | 0.50% | 42 | Budgets, 3.7% |
-| 390×844, dark | 0.80% | 41 | Chat, 7.5% (scrolled further down) |
+| 390×844, dark | 0.78% | 41 | Chat, 7.5% (scrolled further down) |
+
+The native apps draw text with the system's own engine, so single pixels always differ. For them the pictures are compared by the mean colour of 8×8 pixel blocks, over 48 pages:
+
+| App | Mean | Largest |
+| --- | --- | --- |
+| Linux, 1280×800 | 0.90% | Chat, 8.5% (scrolled further down, code colours) |
+| Android 11 emulator, 390×844 | 5.1% | API keys, 24% (a sentence fits on one line instead of two and moves the page up) |
+
+Android's higher figures come from text a pixel or two higher or lower and from lines that wrap at another word. The layout is the same.
