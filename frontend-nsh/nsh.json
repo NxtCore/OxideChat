@@ -60,5 +60,5 @@
 		"statusBar": true
 	},
 	"features": ["crypto", "editor", "emoji-picker", "highlight", "math", "media", "net", "plot", "rich-editor", "shader", "sound", "updater", "webp", "websocket", "webview", "zlib"],
-	"updater": {"source": "runtime", "publicKey": "", "packages": {"roots": []}}
+	"updater": {"source": "runtime", "publicKey": "gkOLgbbkJTEkqkcLXd9UzjTEUC0f3hUyoiG7+xBeS8Q=", "packages": {"roots": ["gkOLgbbkJTEkqkcLXd9UzjTEUC0f3hUyoiG7+xBeS8Q="]}}
 }
