@@ -1,0 +1,30 @@
+{
+	"name": "OxideChat",
+	"id": "dev.oxidechat.nsh",
+	"version": "0.1.0",
+	"build": 1,
+	"theme": "./theme.json",
+	"tailwind": {
+		"shadow": {
+			"2xs": "0px 1px 3px 0px rgba(0, 0, 0, 0.09)",
+			"xs": "0px 1px 3px 0px rgba(0, 0, 0, 0.09)",
+			"sm": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 1px 2px -1px rgba(0, 0, 0, 0.17)",
+			"md": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 2px 4px -1px rgba(0, 0, 0, 0.17)",
+			"lg": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 4px 6px -1px rgba(0, 0, 0, 0.17)",
+			"xl": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 8px 10px -1px rgba(0, 0, 0, 0.17)",
+			"2xl": "0px 1px 3px 0px rgba(0, 0, 0, 0.43)",
+			"DEFAULT": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 1px 2px -1px rgba(0, 0, 0, 0.17)"
+		},
+		"tracking": {
+			"tighter": -0.025,
+			"tight": 0,
+			"normal": 0.025,
+			"wide": 0.05,
+			"wider": 0.075,
+			"widest": 0.125
+		}
+	},
+	"web": {
+		"base": "/"
+	}
+}

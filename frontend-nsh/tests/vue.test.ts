@@ -1,0 +1,86 @@
+import {computed as memo, effect, signal} from 'nsh';
+import {expect, test} from 'nsh/test';
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 5));
+
+test('signal made inside a memo', async () => {
+	let inner: any;
+	const outer = signal(0);
+	const value = memo(() => {
+		outer();
+		inner ??= signal(1);
+		return inner();
+	});
+	const seen: number[] = [];
+	effect(() => void seen.push(value()));
+	outer.set(1);
+	await tick();
+	inner.set(2);
+	await tick();
+	expect(value()).toBe(2);
+	expect(seen).toEqual([1, 2]);
+});
+
+import {computed, reactive, ref} from '../lib/vue';
+import {shownDate, storedDate} from '../ui/html';
+test('getter over nested keys', async () => {
+	const state: any = reactive({base: null, i18n: {}, failed: {}});
+	const ready = computed(() => {
+		if (!state.base) return Object.keys(state.i18n).length > 0;
+		const lang = state.base.language === 'de' ? 'de' : 'en';
+		return Boolean(state.i18n[lang] || state.failed[lang]);
+	});
+	const seen: boolean[] = [];
+	effect(() => void seen.push(ready.value));
+	state.base = {language: 'en'};
+	await tick();
+	state.i18n.en = {a: 1};
+	await tick();
+	expect(ready.value).toBe(true);
+	expect(seen).toEqual([false, true]);
+});
+
+test('a computed is current and evaluated once while a write waits', async () => {
+	const count = ref(1);
+	let runs = 0;
+	const double = computed(() => (runs++, count.value * 2));
+	expect(double.value).toBe(2);
+	count.value = 2;
+	runs = 0;
+	expect([double.value, double.value, double.value]).toEqual([4, 4, 4]);
+	expect(runs).toBe(1);
+	await tick();
+	expect(double.value).toBe(4);
+});
+
+test('a Set in a ref can be copied, changed and put back', async () => {
+	const open = ref(new Set<string>());
+	const seen: boolean[] = [];
+	effect(() => void seen.push(open.value.has('a')));
+	const next = new Set(open.value);
+	next.add('a');
+	open.value = next;
+	await tick();
+	expect(seen).toEqual([false, true]);
+	expect([...open.value]).toEqual(['a']);
+});
+
+test('typed dates are stored as the browser stores them', () => {
+	expect(storedDate('1/2/2027', false)).toBe('2027-01-02');
+	expect(storedDate('01/02/2027, 12:05 AM', true)).toBe('2027-01-02T00:05');
+	expect(storedDate('01/02/2027, 01:05:09 PM', true)).toBe('2027-01-02T13:05:09');
+	expect([storedDate('01/02/20', false), storedDate('01/02/2027', true), storedDate('13/02/2027', false)]).toEqual([null, null, null]);
+	expect(shownDate('2027-01-02T13:05')).toBe('01/02/2027, 01:05 PM');
+});
+
+test('a computed object keeps its identity from before the flush to after it', async () => {
+	const query = ref('');
+	const search = computed(() => ({q: query.value}));
+	query.value = 'a';
+	const before = search.value;
+	await tick();
+	expect(search.value === before).toBe(true);
+	query.value = 'b';
+	expect(search.value === before).toBe(false);
+	expect(search.value.q).toBe('b');
+});

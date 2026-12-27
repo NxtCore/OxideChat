@@ -1,0 +1,346 @@
+import {Clipboard, Text, UrlScheme, computed as memo, context, effect, cleanup, signal, untracked} from 'nsh';
+import type {JSX} from 'nsh';
+import {Link} from 'nsh/base';
+import {routes} from '../routes';
+import {document, window} from './browser';
+import {toast} from './toast';
+import {computed, reactive, ref, shallowRef, toValue, type Ref} from './vue';
+import {cx} from './utils';
+import {useTrigger} from '../ui/trigger';
+
+type Query = Record<string, any>;
+export type RouteLocationRaw = string | {path?: string; query?: Query; hash?: string};
+interface Location {
+	path: string;
+	fullPath: string;
+	query: Query;
+	hash: string;
+	params: Record<string, string>;
+	meta: Record<string, any>;
+	name: string;
+}
+interface Matched {
+	key: string;
+	component: (props: any) => JSX.Element;
+	meta: Record<string, any>;
+}
+
+const origin = () => new URL(UrlScheme.url() ?? 'http://localhost/').origin;
+
+const pages = routes.map(route => {
+	const names: string[] = [];
+	const pattern = new RegExp(`^${route.path.replace(/\/:(\w+)/g, (_, name) => (names.push(name), '/([^/]+)'))}/?$`);
+	return {...route, names, pattern};
+});
+
+function resolve(to: RouteLocationRaw): {location: Location; pages: typeof pages} {
+	const from = route.path || '/';
+	let url: URL;
+	if (typeof to === 'string') url = new URL(to, `${origin()}${from}`);
+	else {
+		url = new URL(to.path ?? from, origin());
+		for (const [key, value] of Object.entries(to.query ?? {})) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+		url.hash = to.hash ?? '';
+	}
+	const params: Record<string, string> = {};
+	const path = url.pathname;
+	const matches = pages.filter(page => page.pattern.test(path));
+	const leaf = matches.sort((a, b) => a.names.length - b.names.length)[0];
+	leaf?.pattern
+		.exec(path)
+		?.slice(1)
+		.forEach((value, i) => (params[leaf.names[i]] = decodeURIComponent(value)));
+	const parents = leaf ? pages.filter(page => page !== leaf && page.file !== 'index' && leaf.file.startsWith(`${page.file}/`)) : [];
+	const query: Query = {};
+	for (const [key, value] of url.searchParams) query[key] = key in query ? [query[key], value].flat() : value;
+	return {
+		location: {path, fullPath: path + url.search + url.hash, query, hash: url.hash, params, meta: {}, name: leaf?.file ?? ''},
+		pages: leaf ? [...parents, leaf] : [],
+	};
+}
+
+const route: Location = reactive({path: '', fullPath: '', query: {}, hash: '', params: {}, meta: {}, name: ''});
+const matched = signal<Matched[]>([]);
+const guards = new Set<(to: Location, from: Location) => any>();
+let navigation = 0;
+
+async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): Promise<void> {
+	const id = ++navigation;
+	const next = resolve(to);
+	const samePage = route.name === next.location.name && JSON.stringify(route.params) === JSON.stringify(next.location.params);
+	if (!samePage) {
+		for (const guard of [...guards]) {
+			if ((await guard(next.location, route)) === false) {
+				if (history === 'none') UrlScheme.setUrl(origin() + route.fullPath, {history: 'push'});
+				return;
+			}
+		}
+	}
+	const modules: any[] = await Promise.all(next.pages.map(page => page.load()));
+	if (id !== navigation) return;
+	next.location.meta = Object.assign({}, ...modules.map(module => module.meta));
+	if (next.location.meta.redirect) return go(next.location.meta.redirect, 'replace');
+	if (history !== 'none' && route.fullPath !== next.location.fullPath) UrlScheme.setUrl(origin() + next.location.fullPath, {history});
+	Object.assign(route, next.location);
+	matched.set(
+		modules.map((module, i) => ({
+			key: i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file,
+			component: module.default,
+			meta: module.meta ?? {},
+		}))
+	);
+	// Not at the next frame: a view transition holds frames back until this hook has run.
+	setTimeout(() => callHook('page:finish'));
+}
+
+UrlScheme.on('change', ({url}) => void go(url, 'none'));
+
+const router = {
+	push: (to: RouteLocationRaw) => go(to, 'push'),
+	replace: (to: RouteLocationRaw) => go(to, 'replace'),
+	back: () => window.history.back(),
+	resolve: (to: RouteLocationRaw) => ({...resolve(to).location, href: resolve(to).location.fullPath}),
+	get currentRoute() {
+		return {value: route};
+	},
+};
+
+export const startRouter = () => go(UrlScheme.url() ?? '/', 'replace');
+export const useRoute = (): any => route;
+export const useRouter = (): any => router;
+
+export function navigateTo(to: RouteLocationRaw, options: {replace?: boolean; external?: boolean} = {}): any {
+	if (options.external) return void (window.location.href = to);
+	return go(to, options.replace ? 'replace' : 'push');
+}
+
+export function onBeforeRouteLeave(guard: (to: Location, from: Location) => any) {
+	guards.add(guard);
+	cleanup(() => void guards.delete(guard));
+}
+
+const Depth = context(0);
+
+export function NuxtPage(): JSX.Element {
+	const depth = Depth();
+	const entry = memo(() => {
+		const page = matched()[depth];
+		return page ? [page] : [];
+	});
+	return (
+		<Depth.Provider value={depth + 1}>
+			<Each of={entry()} key={page => page.key}>
+				{page => {
+					const Page = untracked(page).component;
+					return <Page />;
+				}}
+			</Each>
+		</Depth.Provider>
+	);
+}
+
+const layouts: Record<string, () => Promise<any>> = {
+	default: () => import('../layouts/default'),
+	developer: () => import('../layouts/developer'),
+	settings: () => import('../layouts/settings'),
+	share: () => import('../layouts/share'),
+};
+
+export function NuxtLayout(props: {children?: any}): JSX.Element {
+	const shown = signal<{name: string; layout: any}[]>([]);
+	effect(() => {
+		if (!matched().length) return;
+		const name = String(route.meta.layout ?? 'default');
+		layouts[name]?.().then(module => {
+			if (shown()[0]?.name !== name) shown.set([{name, layout: module.default}]);
+		});
+	});
+	return (
+		<Each of={shown()} key={item => item.name}>
+			{item => {
+				const Layout = untracked(item).layout;
+				return <Layout>{props.children}</Layout>;
+			}}
+		</Each>
+	);
+}
+
+export function NuxtLink(props: any): JSX.Element {
+	const trigger = useTrigger();
+	const target = () => props.to ?? props.href ?? '';
+	const external = () => props.external || props.target === '_blank' || /^[a-z]+:/i.test(String(target()));
+	const href = () => (external() || typeof target() === 'string' ? target() : router.resolve(target()).href);
+	const open = () => {
+		props.onClick?.({preventDefault() {}, stopPropagation() {}});
+		trigger?.press?.();
+		if (external()) window.open(href(), props.target ?? '_self', 'noopener');
+		else void router.push(target());
+	};
+	if (untracked(() => props.inline !== undefined)) {
+		return (
+			<Text role='link' class={cx(props.class)} testID={props.testID} accessibilityLabel={props.accessibilityLabel} onPress={open}>
+				{props.children}
+			</Text>
+		);
+	}
+	return (
+		<Link
+			href={href()}
+			disabled={props.disabled}
+			class={cx('shrink min-w-auto border-border', trigger?.class?.(), props.class)}
+			style={props.style}
+			testID={props.testID}
+			accessibilityLabel={props.accessibilityLabel}
+			current={props['aria-current'] ? true : undefined}
+			tooltip={trigger?.tooltip?.()}
+			ref={(node: any) => {
+				trigger?.ref?.(node);
+				props.ref?.(node);
+			}}
+			onOpen={open}
+			onFocusIn={props.onFocus}
+			onMouseEnter={props.onMouseenter}
+			onMouseLeave={props.onMouseleave}
+		>
+			{props.children}
+		</Link>
+	);
+}
+
+// ofetch, as far as the app uses it.
+export class FetchError extends Error {
+	status?: number;
+	statusCode?: number;
+	statusText?: string;
+	data?: any;
+	response?: Response;
+}
+
+interface FetchHooks {
+	onRequest?: (context: any) => any;
+	onRequestError?: (context: any) => any;
+	onResponse?: (context: any) => any;
+	onResponseError?: (context: any) => any;
+}
+type FetchOptions = Omit<RequestInit, 'body'> &
+	FetchHooks & {baseURL?: string; query?: Query; params?: Query; body?: any; responseType?: 'json' | 'text' | 'blob' | 'arrayBuffer' | 'stream'};
+
+async function request(path: string, options: FetchOptions): Promise<any> {
+	const {baseURL, query, params, body, responseType, onRequest, onRequestError, onResponse, onResponseError, ...init} = options;
+	const url = new URL(path, baseURL || origin());
+	for (const [key, value] of Object.entries({...params, ...query})) {
+		for (const item of [value].flat()) if (item !== undefined && item !== null) url.searchParams.append(key, String(item));
+	}
+	const headers = new Headers(init.headers);
+	const plain = body !== undefined && body !== null && (Array.isArray(body) || Object.prototype.toString.call(body) === '[object Object]');
+	if (plain && !headers.has('content-type')) headers.set('content-type', 'application/json');
+	if (!headers.has('accept')) headers.set('accept', 'application/json');
+	headers.delete('cookie');
+	const context: any = {request: path, options: {...options, headers}};
+	await onRequest?.(context);
+	let response: Response;
+	try {
+		response = await fetch(url.toString(), {...init, method: init.method?.toUpperCase(), headers, body: plain ? JSON.stringify(body) : body});
+	} catch (cause: any) {
+		await onRequestError?.({...context, error: cause});
+		if (cause?.name === 'AbortError') throw cause;
+		throw new FetchError(`[${init.method ?? 'GET'}] "${path}": <no response> ${cause?.message ?? cause}`);
+	}
+	context.response = response;
+	let data: any;
+	if (responseType === 'stream') data = response.body;
+	else if (responseType === 'blob') data = await response.blob();
+	else if (responseType === 'arrayBuffer') data = await response.arrayBuffer();
+	else {
+		const text = await response.text();
+		data = text;
+		if (responseType !== 'text' && text) {
+			try {
+				data = JSON.parse(text);
+			} catch {}
+		} else if (!text) data = undefined;
+	}
+	await onResponse?.({...context, response: Object.assign(response, {_data: data})});
+	if (response.ok) return data;
+	await onResponseError?.(context);
+	throw Object.assign(new FetchError(`[${init.method ?? 'GET'}] "${path}": ${response.status} ${response.statusText}`), {
+		status: response.status,
+		statusCode: response.status,
+		statusText: response.statusText,
+		data,
+		response,
+	});
+}
+
+export const $fetch: any = Object.assign((path: string, options: FetchOptions = {}) => request(path, options), {
+	create:
+		(defaults: FetchOptions) =>
+		(path: string, options: FetchOptions = {}) =>
+			request(path, {...defaults, ...options, headers: {...(defaults.headers as any), ...(options.headers as any)}}),
+});
+
+const once = new Map<string, (() => void)[]>();
+export const nuxtApp: Record<string, any> = {
+	$toast: toast,
+	hooks: {hookOnce: (name: string, fn: () => void) => void once.set(name, [...(once.get(name) ?? []), fn])},
+};
+function callHook(name: string) {
+	const waiting = once.get(name) ?? [];
+	once.delete(name);
+	waiting.forEach(fn => fn());
+}
+export const useNuxtApp = (): any => nuxtApp;
+export const defineNuxtPlugin = (setup: any) => () => {
+	const result = setup(nuxtApp);
+	for (const [name, value] of Object.entries(result?.provide ?? {})) nuxtApp[`$${name}`] = value;
+};
+export const useRuntimeConfig = (): any => ({baseURL: '', public: {baseURL: ''}});
+export const useRequestHeaders = (): Record<string, string> => ({});
+
+const states = new Map<string, Ref<any>>();
+
+export function useState<T>(key: string, init?: () => T): Ref<T> {
+	if (!states.has(key)) states.set(key, ref(init?.()) as Ref<any>);
+	return states.get(key)!;
+}
+
+export function clearNuxtState(key: string) {
+	const state = states.get(key);
+	if (state) state.value = undefined;
+}
+
+const heads = shallowRef<any[]>([]);
+
+export function useHead(head: any) {
+	heads.value = [...heads.value, head];
+	cleanup(() => void (heads.value = heads.value.filter(item => item !== head)));
+}
+
+export function startHead() {
+	const title = computed(() => {
+		const template = heads.value.findLast(head => head.titleTemplate)?.titleTemplate;
+		const text = toValue(heads.value.findLast(head => head.title && toValue(head.title))?.title) as string;
+		return template ? template(text) : text;
+	});
+	effect(() => void (document.title = title.value ?? 'OxideChat'));
+	effect(() => {
+		const lang = toValue(heads.value.findLast(head => head.htmlAttrs?.lang)?.htmlAttrs.lang);
+		if (lang) document.documentElement.setAttribute('lang', String(lang));
+	});
+	// As unhead does, the classes of the shown layouts are put back whenever a head entry is
+	// evaluated again, also when its title stays the same, and after the theme set its own.
+	effect(() => {
+		heads.value.forEach(head => [head.title, head.link, head.htmlAttrs?.lang, () => head.titleTemplate?.('')].forEach(toValue));
+		const classes = heads.value.flatMap(head => (head.bodyAttrs?.class ? String(toValue(head.bodyAttrs.class)).split(' ') : []));
+		queueMicrotask(() => document.body.classList.add(...classes));
+	});
+	effect(() => {
+		const icon = heads.value.flatMap(head => toValue(head.link) ?? []).findLast((link: any) => link.rel === 'icon');
+		if (!icon) return;
+		let link = document.querySelector('link[rel=icon]');
+		if (!link) document.head.appendChild((link = Object.assign(document.createElement('link'), {rel: 'icon'})));
+		link.setAttribute('href', icon.href);
+	});
+}
+
+export const copyText = (text: string) => Clipboard.writeText(text);

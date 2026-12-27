@@ -1,0 +1,20 @@
+{
+	"name": "oxidechat-nsh",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "nsh package main.tsx --target web",
+		"dev": "nsh dev main.tsx --target web"
+	},
+	"dependencies": {
+		"@fontsource-variable/outfit": "^5.3.1",
+		"dayjs": "~1.11.23",
+		"dompurify": "^3.5.2",
+		"marked": "^18.4.4",
+		"remend": "^1.5.3",
+		"shiki": "^4.8.2",
+		"@shikijs/langs": "^4.8.2",
+		"@shikijs/themes": "^4.8.2",
+		"tailwind-merge": "~3.7.3"
+	}
+}
