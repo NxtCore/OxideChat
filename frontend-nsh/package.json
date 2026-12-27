@@ -3,7 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "node scripts/nsh.mjs package main.tsx --target web",
+		"build": "node scripts/nsh.mjs package main.tsx --target web --out .nsh/web",
 		"dev": "node scripts/serve.mjs --dev",
 		"keys": "node scripts/keys.mjs",
 		"interface": "node scripts/interface.mjs",

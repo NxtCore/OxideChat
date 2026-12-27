@@ -2,10 +2,11 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {startNsh} from './nsh.mjs';
 
-const out = process.argv[2] ?? '../frontend/public/app';
+// Absolute, because Bun on Windows fails to make a folder that exists when its path starts with `..`.
+const out = resolve(process.argv[2] ?? '../frontend/public/app');
 const key = process.env.NSH_RELEASE_KEY_FILE ?? 'keys/release.secret';
 const cert = process.env.NSH_RELEASE_CERT_FILE ?? 'keys/release.cert';
 const file = join(out, 'interface.nshpkg');
