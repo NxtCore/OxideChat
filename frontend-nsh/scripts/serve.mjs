@@ -5,7 +5,9 @@
 import {spawn} from 'node:child_process';
 import {createReadStream, existsSync, readFileSync, statSync} from 'node:fs';
 import http from 'node:http';
+import {isIP} from 'node:net';
 import {extname, join, normalize} from 'node:path';
+import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 
@@ -51,9 +53,12 @@ function proxy(req, res, target, headers) {
 }
 
 // The hosts Nuxt's dev server accepts. Others are refused, so that no web page can reach the dev server under a name of its own.
-const isLocal = host => /^(localhost|127\.0\.0\.1|\[::1\]|[\w.-]+\.local)(:\d+)?$/i.test(host ?? '');
+function isLocal(host = '') {
+	const name = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+	return isIP(name) > 0 || /^(localhost|[\w.-]+\.local)$/i.test(name);
+}
 
-const server = http.createServer((req, res) => {
+function answer(req, res) {
 	if (dev && !isLocal(req.headers.host)) return res.writeHead(403).end();
 	const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
 		.replace(/^(\.\.[/\\])+/, '')
@@ -73,26 +78,28 @@ const server = http.createServer((req, res) => {
 	if (extname(path) && !(req.headers.accept ?? '').includes('text/html')) return res.writeHead(404).end();
 	res.writeHead(200, {'content-type': TYPES['.html'], 'cache-control': 'no-cache'});
 	res.end(readFileSync(join(app, 'index.html')));
-});
+}
 
-if (dev) {
-	server.on('upgrade', (req, socket, head) => {
-		if (!isLocal(req.headers.host) || (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)) return socket.destroy();
-		const upstream = forward(req, dev, {host: dev.host, origin: dev.origin});
-		upstream.on('upgrade', (reply, target, first) => {
-			const lines = reply.rawHeaders.flatMap((name, i, all) => (i % 2 ? [] : `${name}: ${all[i + 1]}`));
-			socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join('\r\n')}\r\n\r\n`);
-			socket.write(first);
-			target.write(head);
-			socket.pipe(target).pipe(socket);
-			target.on('error', () => socket.destroy());
-			socket.on('error', () => target.destroy());
-		});
-		upstream.on('response', () => socket.destroy());
-		upstream.on('error', () => socket.destroy());
-		upstream.end();
+function upgrade(req, socket, head) {
+	if (!isLocal(req.headers.host) || (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)) return socket.destroy();
+	const upstream = forward(req, dev, {host: dev.host, origin: dev.origin});
+	upstream.on('upgrade', (reply, target, first) => {
+		const lines = reply.rawHeaders.flatMap((name, i, all) => (i % 2 ? [] : `${name}: ${all[i + 1]}`));
+		socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join('\r\n')}\r\n\r\n`);
+		socket.write(first);
+		target.write(head);
+		socket.pipe(target).pipe(socket);
+		target.on('error', () => socket.destroy());
+		socket.on('error', () => target.destroy());
 	});
-	const nsh = spawn('nsh', ['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], {cwd: here, stdio: 'inherit'});
+	upstream.on('response', () => socket.destroy());
+	upstream.on('error', () => socket.destroy());
+	upstream.end();
+}
+
+function startNsh() {
+	const nsh = spawn('nsh', ['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], {cwd: here, stdio: ['inherit', 'inherit', 'pipe']});
+	createInterface({input: nsh.stderr}).on('line', line => console.error(line.replaceAll(dev.host, `127.0.0.1:${port}`)));
 	nsh.on('error', error => {
 		console.error(`nsh did not start: ${error.message}`);
 		process.exit(1);
@@ -100,4 +107,19 @@ if (dev) {
 	nsh.on('exit', code => process.exit(code ?? 1));
 	for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => nsh.kill(signal));
 }
-server.listen(port, '127.0.0.1', () => console.log(`Open http://127.0.0.1:${port} (API: ${api.origin})`));
+
+// Both, because `localhost` is the IPv6 address for some browsers and proxies.
+for (const host of ['127.0.0.1', '::1']) {
+	const server = http.createServer(answer);
+	if (dev) server.on('upgrade', upgrade);
+	server.on('error', error => {
+		if (host === '::1' && error.code !== 'EADDRINUSE') return;
+		console.error(`Port ${port} is not free on ${host}: ${error.message}`);
+		process.exit(1);
+	});
+	server.listen(port, host, () => {
+		if (host === '::1') return;
+		console.log(`http://127.0.0.1:${port} (API: ${api.origin})`);
+		if (dev) startNsh();
+	});
+}

@@ -16,7 +16,7 @@ With hot reload:
 bun run dev --port=5174
 ```
 
-It answers on `localhost`, `127.0.0.1` and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). NSH itself takes the next port, here 5175; do not open that one, it has no API and no icons.
+It answers to `localhost`, IP addresses and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). NSH itself runs on the next port, here 5175, which has no API and no icons.
 
 The packaged web app:
 
