@@ -168,7 +168,7 @@ export default function ChatPresetLevelSelector(props: ComponentProps) {
 						onKeydown={onKeydown}
 					>
 						<View
-							class='block absolute inset-y-0 left-0 rounded-full bg-foreground transition-[width] duration-150'
+							class='block absolute inset-y-0 left-0 rounded-full bg-foreground'
 							style={css({width: `calc(${position(currentIndex.value)} + ${THUMB / 2}px)`})}
 						/>
 						<Each of={each(levels.value)} key={(level, index) => `dot-${level.key}`}>

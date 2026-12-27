@@ -104,7 +104,11 @@ export default function SettingsAnalyticsTrendsTab(
 				<View class='grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
 					<View class='shrink block rounded-lg border border-border bg-card p-4'>
 						<View class='mb-4 flex items-center justify-between gap-3'>
-							<Text class='shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground' role='header' accessibilityLevel={4}>
+							<Text
+								class={cx('shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground')}
+								role='header'
+								accessibilityLevel={4}
+							>
 								{store.getTranslation('settings.analytics.spend_over_time')}
 							</Text>
 							<Text class='shrink min-w-auto text-xs font-medium text-muted-foreground tabular-nums whitespace-nowrap'>{formatCost(props.totalCost)}</Text>
@@ -122,7 +126,11 @@ export default function SettingsAnalyticsTrendsTab(
 					</View>
 					<View class='shrink block rounded-lg border border-border bg-card p-4'>
 						<View class='mb-4 flex items-center justify-between gap-3'>
-							<Text class='shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground' role='header' accessibilityLevel={4}>
+							<Text
+								class={cx('shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground')}
+								role='header'
+								accessibilityLevel={4}
+							>
 								{store.getTranslation('settings.analytics.trending')}
 							</Text>
 							<Text class='shrink min-w-auto text-xs text-muted-foreground'>{store.getTranslation('settings.analytics.spend')}</Text>
@@ -196,7 +204,11 @@ export default function SettingsAnalyticsTrendsTab(
 					<View class='grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
 						<View class='shrink block rounded-lg border border-border bg-card p-4'>
 							<View class='mb-4 flex items-center justify-between gap-3'>
-								<Text class='shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground' role='header' accessibilityLevel={4}>
+								<Text
+									class={cx('shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground')}
+									role='header'
+									accessibilityLevel={4}
+								>
 									{store.getTranslation('settings.analytics.spend_over_time')}
 								</Text>
 								<Text class='shrink min-w-auto text-xs font-medium text-muted-foreground tabular-nums whitespace-nowrap'>
@@ -221,7 +233,11 @@ export default function SettingsAnalyticsTrendsTab(
 						</View>
 						<View class='shrink block rounded-lg border border-border bg-card p-4'>
 							<View class='mb-4 flex items-center justify-between gap-3'>
-								<Text class='shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground' role='header' accessibilityLevel={4}>
+								<Text
+									class={cx('shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground')}
+									role='header'
+									accessibilityLevel={4}
+								>
 									{store.getTranslation('settings.analytics.trending')}
 								</Text>
 								<Text class='shrink min-w-auto text-xs text-muted-foreground'>{store.getTranslation('settings.analytics.trend')}</Text>
@@ -241,7 +257,11 @@ export default function SettingsAnalyticsTrendsTab(
 					<View class='grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
 						<View class='shrink block rounded-lg border border-border bg-card p-4'>
 							<View class='mb-4 flex items-center justify-between gap-3'>
-								<Text class='shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground' role='header' accessibilityLevel={4}>
+								<Text
+									class={cx('shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground')}
+									role='header'
+									accessibilityLevel={4}
+								>
 									{store.getTranslation('settings.analytics.spend_over_time')}
 								</Text>
 								<Text class='shrink min-w-auto text-xs font-medium text-muted-foreground tabular-nums whitespace-nowrap'>
@@ -266,7 +286,11 @@ export default function SettingsAnalyticsTrendsTab(
 						</View>
 						<View class='shrink block rounded-lg border border-border bg-card p-4'>
 							<View class='mb-4 flex items-center justify-between gap-3'>
-								<Text class='shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground' role='header' accessibilityLevel={4}>
+								<Text
+									class={cx('shrink min-w-auto text-xs font-semibold uppercase tracking-wider text-muted-foreground')}
+									role='header'
+									accessibilityLevel={4}
+								>
 									{store.getTranslation('settings.analytics.trending')}
 								</Text>
 								<Text class='shrink min-w-auto text-xs text-muted-foreground'>{store.getTranslation('settings.analytics.spend')}</Text>

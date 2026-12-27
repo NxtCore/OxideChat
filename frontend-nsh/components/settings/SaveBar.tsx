@@ -1,5 +1,6 @@
 import {window, document} from '../../lib/browser';
 import {View, Text} from 'nsh';
+import {cx} from '../../lib/utils';
 import {dom, ResizeObserver} from '../../lib/dom';
 import {ShadButton, ShadDialog, ShadDialogContent, ShadDialogHeader, ShadDialogTitle, ShadDialogDescription, ShadDialogFooter} from '../../ui';
 import {Loader2} from '../../lib/icons';
@@ -76,7 +77,9 @@ export default function SettingsSaveBar(props: {form: SettingsForm} & ComponentP
 		<>
 			<If when={props.form.isDirty}>
 				<View
-					class='z-20 flex items-center justify-between gap-3 rounded-lg border border-border bg-popover px-4 py-2.5 text-popover-foreground shadow-lg max-lg:fixed max-lg:inset-x-3 max-lg:bottom-3 lg:sticky lg:bottom-3 lg:mt-6 lg:mb-3'
+					class={cx(
+						'z-20 flex items-center justify-between gap-3 rounded-lg border border-border bg-popover px-4 py-2.5 text-popover-foreground shadow-lg max-lg:fixed max-lg:inset-x-3 max-lg:bottom-3 lg:sticky lg:bottom-3 lg:mt-6 lg:mb-3'
+					)}
 					ref={(el: any) => {
 						barEl.value = dom(el);
 					}}

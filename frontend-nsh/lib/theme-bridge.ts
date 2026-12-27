@@ -3,6 +3,7 @@ import {setColorScheme, setTheme, untracked} from 'nsh';
 import base from '../theme.json';
 import {useThemeStore} from '../stores/theme';
 import {document, native, window} from './browser';
+import {themed} from './utils';
 import {showScheme, systemScheme} from './scheme';
 
 function sync() {
@@ -24,6 +25,13 @@ function sync() {
 			'radius-xl': `${radius + 4}px`,
 		});
 	}
+	// NSH names the bundled font after its file.
+	for (const name of ['font-sans', 'font-mono']) if (own[name]) vars[name] = own[name].replace(/^(['"]?)Outfit( Variable)?\1(?=,|$)/, 'Outfit Thin');
+	themed.set({
+		tracking: own['tracking-normal'] ? parseFloat(own['tracking-normal']) : 0.025,
+		shadows: Object.fromEntries(Object.entries(own).filter(([name]) => /^shadow(-(2xs|xs|sm|md|lg|xl|2xl))?$/.test(name))),
+		font: vars['font-sans'].startsWith('Outfit') ? null : vars['font-sans'],
+	});
 	try {
 		setTheme({...base, cssVars: {theme: vars, light: {...base.cssVars.light, ...colors}, dark: {...base.cssVars.dark, ...colors}}});
 	} catch (error) {

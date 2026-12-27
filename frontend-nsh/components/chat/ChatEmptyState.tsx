@@ -120,7 +120,9 @@ export default function ChatEmptyState(props: ComponentProps) {
 										}
 									>
 										<View
-											class='shrink mb-8 flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-6 text-center shadow-sm'
+											class={cx(
+												'shrink mb-8 flex w-full max-w-md flex-col items-center rounded-2xl border border-border bg-card p-6 text-center shadow-sm'
+											)}
 											testID='zero-model-card'
 										>
 											<HtmlImg class='shrink mb-4 h-14 w-14 object-contain' src={store.appIcon} alt='' />
@@ -145,7 +147,9 @@ export default function ChatEmptyState(props: ComponentProps) {
 								}
 							>
 								<View
-									class='shrink mb-8 flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm'
+									class={cx(
+										'shrink mb-8 flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm'
+									)}
 									testID='models-load-error'
 								>
 									<Text class='shrink text-sm text-muted-foreground' web={{element: 'p'}}>

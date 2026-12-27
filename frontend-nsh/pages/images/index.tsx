@@ -117,7 +117,7 @@ export default function PagesImagesIndex(props: ComponentProps) {
 										<Text class='text-base font-medium text-foreground' role='header' accessibilityLevel={2}>
 											{store.getTranslation('images.empty_title')}
 										</Text>
-										<Text class='mt-1 max-w-[65ch] text-sm text-muted-foreground' web={{element: 'p'}}>
+										<Text class='mt-1 max-w-[597px] text-sm text-muted-foreground' web={{element: 'p'}}>
 											{store.getTranslation('images.empty_text')}
 										</Text>
 									</View>

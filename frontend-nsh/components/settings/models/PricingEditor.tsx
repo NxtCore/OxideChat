@@ -146,7 +146,7 @@ export default function SettingsModelsPricingEditor(
 				</Each>
 			</View>
 			<View class='block space-y-2' web={{element: 'section'}}>
-				<Text class='text-xs font-semibold uppercase tracking-wide text-muted-foreground' role='header' accessibilityLevel={5}>
+				<Text class={cx('text-xs font-semibold uppercase tracking-wide text-muted-foreground')} role='header' accessibilityLevel={5}>
 					{store.getTranslation('pricing.base_rates')}
 				</Text>
 				<View class='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
@@ -179,7 +179,7 @@ export default function SettingsModelsPricingEditor(
 			<View class='block space-y-2' testID='pricing-tiers' web={{element: 'section'}}>
 				<View class='flex items-center justify-between gap-3'>
 					<View class='shrink min-w-auto block'>
-						<Text class='text-xs font-semibold uppercase tracking-wide text-muted-foreground' role='header' accessibilityLevel={5}>
+						<Text class={cx('text-xs font-semibold uppercase tracking-wide text-muted-foreground')} role='header' accessibilityLevel={5}>
 							{store.getTranslation('pricing.context_tiers')}
 						</Text>
 						<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
@@ -268,7 +268,7 @@ export default function SettingsModelsPricingEditor(
 			<View class='block space-y-2' testID='pricing-service-tiers' web={{element: 'section'}}>
 				<View class='flex items-center justify-between gap-3'>
 					<View class='shrink min-w-auto block'>
-						<Text class='text-xs font-semibold uppercase tracking-wide text-muted-foreground' role='header' accessibilityLevel={5}>
+						<Text class={cx('text-xs font-semibold uppercase tracking-wide text-muted-foreground')} role='header' accessibilityLevel={5}>
 							{store.getTranslation('pricing.service_tiers')}
 						</Text>
 						<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
@@ -364,7 +364,7 @@ export default function SettingsModelsPricingEditor(
 			</View>
 			<View class='block space-y-2' testID='pricing-windows' web={{element: 'section'}}>
 				<View class='block'>
-					<Text class='text-xs font-semibold uppercase tracking-wide text-muted-foreground' role='header' accessibilityLevel={5}>
+					<Text class={cx('text-xs font-semibold uppercase tracking-wide text-muted-foreground')} role='header' accessibilityLevel={5}>
 						{store.getTranslation('pricing.windows')}
 					</Text>
 					<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>

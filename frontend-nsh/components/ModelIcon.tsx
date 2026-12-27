@@ -1,6 +1,6 @@
 import {View} from 'nsh';
 import {withDefaults} from '../lib/vue';
-import {cx} from '../lib/utils';
+import {cx, raw} from '../lib/utils';
 import {HtmlImg, Markup} from '../ui/html';
 import {Bot} from '../lib/icons';
 import {sanitizeSvg} from '../utils/sanitizeSvg';
@@ -58,7 +58,7 @@ export default function ModelIcon(
 					}
 				>
 					<Markup
-						class={cx('shrink min-w-auto flex shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full', props.size, props.class)}
+						class={raw('shrink min-w-auto flex shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full', props.size, props.class)}
 						html={sanitized(providerIcon.value.icon)}
 					/>
 				</If>

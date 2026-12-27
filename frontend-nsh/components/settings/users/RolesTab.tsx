@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {cx} from '../../../lib/utils';
 import {useEmit, each} from '../../../lib/vue';
 import SettingsUsersSection from './Section';
 import SettingsAssignmentPicker from '../AssignmentPicker';
@@ -56,7 +57,7 @@ export default function SettingsUsersRolesTab(props: {overview: UserOverviewResp
 					<Each of={each(groups.value)} key={group => group.id}>
 						{group => (
 							<View class='block space-y-1.5' testID={`user-permission-group-${group().id}`}>
-								<Text class='text-xs font-medium tracking-wide text-muted-foreground uppercase' web={{element: 'p'}}>
+								<Text class={cx('text-xs font-medium tracking-wide text-muted-foreground uppercase')} web={{element: 'p'}}>
 									{store.getTranslation(`roles.group.${group().id}`)}
 								</Text>
 								<View class='block rounded-lg border border-border bg-card' web={{element: 'ul'}}>

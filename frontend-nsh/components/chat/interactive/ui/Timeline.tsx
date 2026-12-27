@@ -47,7 +47,7 @@ export default function ChatInteractiveUiTimeline(props: {node: UiElementNode; p
 		<View class='shrink min-w-auto block space-y-3' testID='interactive-timeline'>
 			<If when={str('title')}>
 				<View class='flex items-center gap-3'>
-					<Text class='min-w-auto shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground'>{str('title')}</Text>
+					<Text class={cx('min-w-auto shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground')}>{str('title')}</Text>
 					<View class='min-w-auto block h-px flex-1 bg-border' />
 				</View>
 			</If>

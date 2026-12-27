@@ -20,7 +20,7 @@ export default function AreaHeader(props: {title: string; description: string; b
 				<ArrowLeft class='h-4 w-4 transition-transform group-hover:-translate-x-1' />
 				<Text class='shrink min-w-auto'>{props.backLabel}</Text>
 			</HtmlButton>
-			<Text class='text-3xl font-bold tracking-tight text-foreground' testID='area-header-title' role='header' accessibilityLevel={1}>
+			<Text class={cx('text-3xl font-bold tracking-tight text-foreground')} testID='area-header-title' role='header' accessibilityLevel={1}>
 				{props.title}
 			</Text>
 			<Text class='text-base text-muted-foreground' web={{element: 'p'}}>

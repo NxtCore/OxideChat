@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {cx} from '../../lib/utils';
 import {each, css} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {Svg, svgOn, svgClass, svgText} from '../../ui/html';
@@ -142,7 +143,9 @@ export default function SettingsRequestVolumeBarChart(
 					/>
 					<If when={hovered.value}>
 						<View
-							class='block pointer-events-none absolute z-20 w-48 rounded-lg border border-border bg-popover px-3 py-2 text-popover-foreground shadow-lg'
+							class={cx(
+								'block pointer-events-none absolute z-20 w-48 rounded-lg border border-border bg-popover px-3 py-2 text-popover-foreground shadow-lg'
+							)}
 							style={css({left: `${hovered.value.tx}px`, top: `${hovered.value.ty}px`})}
 						>
 							<Text class='truncate text-xs font-semibold text-muted-foreground' web={{element: 'p'}}>

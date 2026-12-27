@@ -233,7 +233,9 @@ export default function SettingsTokenAreaChart(
 					/>
 					<If when={hovered.value}>
 						<View
-							class='block pointer-events-none absolute z-20 w-52 rounded-lg border border-border bg-popover px-3 py-2.5 text-popover-foreground shadow-lg'
+							class={cx(
+								'block pointer-events-none absolute z-20 w-52 rounded-lg border border-border bg-popover px-3 py-2.5 text-popover-foreground shadow-lg'
+							)}
 							style={css({left: `${hovered.value.tx}px`, top: `${hovered.value.ty}px`})}
 						>
 							<Text class='mb-1.5 text-xs font-semibold text-muted-foreground' web={{element: 'p'}}>

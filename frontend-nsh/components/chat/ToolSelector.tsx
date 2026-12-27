@@ -3,7 +3,17 @@ import {each, Dynamic} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
 import {HtmlButton, HtmlLabel, HtmlDiv} from '../../ui/html';
-import {ShadPopover, ShadPopoverTrigger, ShadPopoverContent, ShadSwitch, ShadInput, ShadCollapsible, ShadCollapsibleTrigger, ShadCollapsibleContent} from '../../ui';
+import {
+	PopupRoom,
+	ShadPopover,
+	ShadPopoverTrigger,
+	ShadPopoverContent,
+	ShadSwitch,
+	ShadInput,
+	ShadCollapsible,
+	ShadCollapsibleTrigger,
+	ShadCollapsibleContent,
+} from '../../ui';
 import {computed, onMounted, ref, watch} from '../../lib/vue';
 import {ArrowLeft, Settings2, UsersRound, Bookmark, Check, ChevronRight, Lock, Minus, Search, Server, Wrench, Sparkles, Globe, Code} from '../../lib/icons';
 import {useMcpConnectionStore} from '../../stores/mcpConnectionStore';
@@ -286,377 +296,398 @@ export default function ChatToolSelector(
 				<If
 					when={showAccounts.value}
 					else={
-						<Scroll keyboardShouldPersistTaps='handled' class='max-h-[var(--reka-popover-content-available-height)]' contentClass='flex flex-col'>
-							<View class='shrink block border-b border-border p-2'>
-								<View class='flex items-center justify-between px-1 pb-1.5'>
-									<Text class='shrink min-w-auto font-semibold text-foreground'>{store.getTranslation('chat.tool_selector.title')}</Text>
-									<If when={modelStore.enabledTools.length > 0}>
-										<Text class='shrink min-w-auto text-xs tabular-nums text-muted-foreground'>
-											{store.getTranslation('chat.tool_selector.count', {count: modelStore.enabledTools.length})}
-										</Text>
-									</If>
-								</View>
-								<If when={modelStore.selectedModel?.preset?.tools_locked}>
-									<View
-										class='mx-1 mb-2 flex items-center gap-1.5 rounded-md bg-primary/10 px-2 py-1.5 text-xs text-primary'
-										testID='tools-locked-notice'
-										web={{element: 'p'}}
-									>
-										<Lock class='h-3.5 w-3.5 shrink-0' />
-										<Text class='shrink min-w-auto'>
-											{store.getTranslation('presets.tools_locked', {preset: modelStore.selectedModel.preset.name})}
-										</Text>
-									</View>
-								</If>
-								<View class='block relative'>
-									<Search class='pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground' />
-									<ShadInput
-										class='h-8 rounded-md border-border bg-background pl-7 pr-2 text-xs md:text-xs'
-										modelValue={search.value}
-										onUpdateModelValue={($value: any) => {
-											search.value = $value;
-										}}
-										type='text'
-										accessibilityLabel={store.getTranslation('chat.tool_selector.search_tools')}
-										placeholder={store.getTranslation('chat.tool_selector.search_tools')}
-									/>
-								</View>
-								<If when={!hasToolSupport.value}>
-									<Text class='px-1 pt-2 text-xs text-warning' web={{element: 'p'}}>
-										{store.getTranslation('chat.tool_selector.no_tool_support')}
-									</Text>
-								</If>
-							</View>
-							<Scroll keyboardShouldPersistTaps='handled' class='shrink max-h-72' contentClass='block p-1'>
-								<If
-									when={groupedHeads.value.length > 0}
-									else={
-										<View class='flex flex-col items-center gap-1 px-3 py-6 text-center'>
-											<Wrench class='h-6 w-6 text-muted-foreground/40' />
-											<Text class='shrink font-medium text-foreground' web={{element: 'p'}}>
-												{store.getTranslation('chat.tool_selector.no_tools')}
-											</Text>
-											<Text class='shrink text-xs text-muted-foreground' web={{element: 'p'}}>
-												{store.getTranslation('chat.tool_selector.no_tools_hint')}
-											</Text>
+						<PopupRoom>
+							{(room: () => number | undefined) => (
+								<Scroll keyboardShouldPersistTaps='handled' style={{maxHeight: room()}} contentClass='flex flex-col'>
+									<View class='shrink block border-b border-border p-2'>
+										<View class='flex items-center justify-between px-1 pb-1.5'>
+											<Text class='shrink min-w-auto font-semibold text-foreground'>{store.getTranslation('chat.tool_selector.title')}</Text>
+											<If when={modelStore.enabledTools.length > 0}>
+												<Text class='shrink min-w-auto text-xs tabular-nums text-muted-foreground'>
+													{store.getTranslation('chat.tool_selector.count', {count: modelStore.enabledTools.length})}
+												</Text>
+											</If>
 										</View>
-									}
-								>
-									<Each of={each(groupedHeads.value)} key={group => group.kind}>
-										{group => (
-											<>
-												<View class='flex items-center gap-1.5 px-2 py-1.5'>
-													<Dynamic class='size-3 text-muted-foreground' is={group().icon} />
-													<Text class='shrink min-w-auto text-[10px] font-semibold tracking-wide text-muted-foreground uppercase'>
-														{group().label}
+										<If when={modelStore.selectedModel?.preset?.tools_locked}>
+											<View
+												class='mx-1 mb-2 flex items-center gap-1.5 rounded-md bg-primary/10 px-2 py-1.5 text-xs text-primary'
+												testID='tools-locked-notice'
+												web={{element: 'p'}}
+											>
+												<Lock class='h-3.5 w-3.5 shrink-0' />
+												<Text class='shrink min-w-auto'>
+													{store.getTranslation('presets.tools_locked', {preset: modelStore.selectedModel.preset.name})}
+												</Text>
+											</View>
+										</If>
+										<View class='block relative'>
+											<Search class='pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground' />
+											<ShadInput
+												class='h-8 rounded-md border-border bg-background pl-7 pr-2 text-xs md:text-xs'
+												modelValue={search.value}
+												onUpdateModelValue={($value: any) => {
+													search.value = $value;
+												}}
+												type='text'
+												accessibilityLabel={store.getTranslation('chat.tool_selector.search_tools')}
+												placeholder={store.getTranslation('chat.tool_selector.search_tools')}
+											/>
+										</View>
+										<If when={!hasToolSupport.value}>
+											<Text class='px-1 pt-2 text-xs text-warning' web={{element: 'p'}}>
+												{store.getTranslation('chat.tool_selector.no_tool_support')}
+											</Text>
+										</If>
+									</View>
+									<Scroll keyboardShouldPersistTaps='handled' class='shrink max-h-72' contentClass='block p-1'>
+										<If
+											when={groupedHeads.value.length > 0}
+											else={
+												<View class='flex flex-col items-center gap-1 px-3 py-6 text-center'>
+													<Wrench class='h-6 w-6 text-muted-foreground/40' />
+													<Text class='shrink font-medium text-foreground' web={{element: 'p'}}>
+														{store.getTranslation('chat.tool_selector.no_tools')}
 													</Text>
-													<Text class='shrink min-w-auto ml-auto text-[10px] text-muted-foreground'>{group().heads.length}</Text>
+													<Text class='shrink text-xs text-muted-foreground' web={{element: 'p'}}>
+														{store.getTranslation('chat.tool_selector.no_tools_hint')}
+													</Text>
 												</View>
-												<Each of={each(group().heads)} key={head => head.id}>
-													{head => (
-														<If
-															when={!head().collapsible}
-															else={
-																<ShadCollapsible open={isExpanded(head().id)} onUpdateOpen={val => setExpanded(head().id, val)} asChild>
-																	<HtmlDiv class='rounded-md transition-colors hover:bg-muted/50'>
-																		<View class='flex items-center gap-2 px-2 py-1.5'>
-																			<HtmlButton
-																				class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-																				type='button'
-																				role='checkbox'
-																				accessibilityLabel={`${store.getTranslation('chat.tool_selector.select_all')} ${head().label}`}
-																				onClick={() => {
-																					toggleHead(head());
-																				}}
-																				accessibilityState={{
-																					checked:
-																						headSelectionState(head()) === 'indeterminate'
-																							? 'mixed'
-																							: headSelectionState(head()) === 'checked',
-																				}}
-																			>
-																				<View
-																					class={cx(
-																						'border-border shrink flex h-4 w-4 items-center justify-center rounded border transition-colors',
-																						headSelectionState(head()) === 'unchecked'
-																							? 'border-input bg-background'
-																							: 'border-primary bg-primary text-primary-foreground'
-																					)}
-																				>
-																					<If
-																						when={headSelectionState(head()) === 'checked'}
-																						else={
-																							<If when={headSelectionState(head()) === 'indeterminate'}>
-																								<Minus class='h-3 w-3' />
-																							</If>
-																						}
+											}
+										>
+											<Each of={each(groupedHeads.value)} key={group => group.kind}>
+												{group => (
+													<>
+														<View class='flex items-center gap-1.5 px-2 py-1.5'>
+															<Dynamic class='size-3 text-muted-foreground' is={group().icon} />
+															<Text class={cx('shrink min-w-auto text-[10px] font-semibold tracking-wide text-muted-foreground uppercase')}>
+																{group().label}
+															</Text>
+															<Text class='shrink min-w-auto ml-auto text-[10px] text-muted-foreground'>{group().heads.length}</Text>
+														</View>
+														<Each of={each(group().heads)} key={head => head.id}>
+															{head => (
+																<If
+																	when={!head().collapsible}
+																	else={
+																		<ShadCollapsible
+																			open={isExpanded(head().id)}
+																			onUpdateOpen={val => setExpanded(head().id, val)}
+																			asChild
+																		>
+																			<HtmlDiv class='rounded-md transition-colors hover:bg-muted/50'>
+																				<View class='flex items-center gap-2 px-2 py-1.5'>
+																					<HtmlButton
+																						class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+																						type='button'
+																						role='checkbox'
+																						accessibilityLabel={`${store.getTranslation('chat.tool_selector.select_all')} ${head().label}`}
+																						onClick={() => {
+																							toggleHead(head());
+																						}}
+																						accessibilityState={{
+																							checked:
+																								headSelectionState(head()) === 'indeterminate'
+																									? 'mixed'
+																									: headSelectionState(head()) === 'checked',
+																						}}
 																					>
-																						<Check class='h-3 w-3' />
-																					</If>
-																				</View>
-																			</HtmlButton>
-																			<ShadCollapsibleTrigger asChild>
-																				<HtmlButton class='flex min-w-0 flex-1 items-center gap-1.5 text-left' type='button'>
-																					<ChevronRight
-																						class={cx(
-																							'h-3 w-3 shrink-0 text-muted-foreground transition-transform',
-																							isExpanded(head().id) ? 'rotate-90' : ''
-																						)}
-																					/>
-																					<View class='block min-w-0 flex-1'>
-																						<View class='flex items-center justify-between gap-2'>
-																							<Text class='shrink truncate font-medium text-foreground'>
-																								{head().label}
-																							</Text>
-																							<Text class='min-w-auto shrink-0 text-xs tabular-nums text-muted-foreground'>
-																								{head().selectedCount}
-																								{'/'}
-																								{head().items.length}
-																							</Text>
-																						</View>
-																						<If when={head().description}>
-																							<Text class='truncate text-muted-foreground' web={{element: 'p'}}>
-																								{head().description}
-																							</Text>
-																						</If>
-																					</View>
-																				</HtmlButton>
-																			</ShadCollapsibleTrigger>
-																		</View>
-																		<ShadCollapsibleContent>
-																			<View class='block ml-6 border-l border-border pb-1 pl-1'>
-																				<Each of={each(head().items)} key={item => item.id}>
-																					{item => (
-																						<HtmlButton
-																							class='group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-																							type='button'
-																							role='checkbox'
-																							onClick={() => {
-																								toggleTool(item().id);
-																							}}
-																							accessibilityState={{checked: isSelected(item().id)}}
+																						<View
+																							class={cx(
+																								'border-border shrink flex h-4 w-4 items-center justify-center rounded border transition-colors',
+																								headSelectionState(head()) === 'unchecked'
+																									? 'border-input bg-background'
+																									: 'border-primary bg-primary text-primary-foreground'
+																							)}
 																						>
-																							<View
-																								class={cx(
-																									'border-border mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-																									isSelected(item().id)
-																										? 'border-primary bg-primary text-primary-foreground'
-																										: 'border-input bg-background'
-																								)}
+																							<If
+																								when={headSelectionState(head()) === 'checked'}
+																								else={
+																									<If when={headSelectionState(head()) === 'indeterminate'}>
+																										<Minus class='h-3 w-3' />
+																									</If>
+																								}
 																							>
-																								<If when={isSelected(item().id)}>
-																									<Check class='h-3 w-3' />
-																								</If>
-																							</View>
+																								<Check class='h-3 w-3' />
+																							</If>
+																						</View>
+																					</HtmlButton>
+																					<ShadCollapsibleTrigger asChild>
+																						<HtmlButton
+																							class='flex min-w-0 flex-1 items-center gap-1.5 text-left'
+																							type='button'
+																						>
+																							<ChevronRight
+																								class={cx(
+																									'h-3 w-3 shrink-0 text-muted-foreground transition-transform',
+																									isExpanded(head().id) ? 'rotate-90' : ''
+																								)}
+																							/>
 																							<View class='block min-w-0 flex-1'>
-																								<Text class='block truncate font-medium text-foreground'>
-																									{item().name}
-																								</Text>
-																								<If when={item().description}>
-																									<Text
-																										class='truncate text-xs text-muted-foreground'
-																										web={{element: 'p'}}
-																									>
-																										{item().description}
+																								<View class='flex items-center justify-between gap-2'>
+																									<Text class='shrink truncate font-medium text-foreground'>
+																										{head().label}
+																									</Text>
+																									<Text class='min-w-auto shrink-0 text-xs tabular-nums text-muted-foreground'>
+																										{head().selectedCount}
+																										{'/'}
+																										{head().items.length}
+																									</Text>
+																								</View>
+																								<If when={head().description}>
+																									<Text class='truncate text-muted-foreground' web={{element: 'p'}}>
+																										{head().description}
 																									</Text>
 																								</If>
 																							</View>
 																						</HtmlButton>
-																					)}
-																				</Each>
-																			</View>
-																		</ShadCollapsibleContent>
-																	</HtmlDiv>
-																</ShadCollapsible>
-															}
-														>
-															<HtmlButton
-																class='group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-																type='button'
-																role='checkbox'
-																onClick={() => {
-																	toggleTool(head().items[0].id);
-																}}
-																accessibilityState={{checked: isSelected(head().items[0].id)}}
-															>
-																<View
-																	class={cx(
-																		'border-border mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-																		isSelected(head().items[0].id)
-																			? 'border-primary bg-primary text-primary-foreground'
-																			: 'border-input bg-background'
-																	)}
+																					</ShadCollapsibleTrigger>
+																				</View>
+																				<ShadCollapsibleContent>
+																					<View class='block ml-6 border-l border-border pb-1 pl-1'>
+																						<Each of={each(head().items)} key={item => item.id}>
+																							{item => (
+																								<HtmlButton
+																									class='group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+																									type='button'
+																									role='checkbox'
+																									onClick={() => {
+																										toggleTool(item().id);
+																									}}
+																									accessibilityState={{checked: isSelected(item().id)}}
+																								>
+																									<View
+																										class={cx(
+																											'border-border mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+																											isSelected(item().id)
+																												? 'border-primary bg-primary text-primary-foreground'
+																												: 'border-input bg-background'
+																										)}
+																									>
+																										<If when={isSelected(item().id)}>
+																											<Check class='h-3 w-3' />
+																										</If>
+																									</View>
+																									<View class='block min-w-0 flex-1'>
+																										<Text class='block truncate font-medium text-foreground'>
+																											{item().name}
+																										</Text>
+																										<If when={item().description}>
+																											<Text
+																												class='truncate text-xs text-muted-foreground'
+																												web={{element: 'p'}}
+																											>
+																												{item().description}
+																											</Text>
+																										</If>
+																									</View>
+																								</HtmlButton>
+																							)}
+																						</Each>
+																					</View>
+																				</ShadCollapsibleContent>
+																			</HtmlDiv>
+																		</ShadCollapsible>
+																	}
 																>
-																	<If when={isSelected(head().items[0].id)}>
-																		<Check class='h-3 w-3' />
-																	</If>
-																</View>
-																<View class='block min-w-0 flex-1'>
-																	<View class='flex items-center justify-between gap-2'>
-																		<Text class='shrink truncate font-medium text-foreground'>{head().label}</Text>
-																		<If when={head().itemCount > 1}>
-																			<Text class='min-w-auto shrink-0 text-xs tabular-nums text-muted-foreground'>
-																				{head().itemCount}
-																			</Text>
-																		</If>
-																	</View>
-																	<If when={head().description}>
-																		<Text class='truncate text-[11px] text-muted-foreground' web={{element: 'p'}}>
-																			{head().description}
-																		</Text>
-																	</If>
-																</View>
-															</HtmlButton>
-														</If>
+																	<HtmlButton
+																		class='group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+																		type='button'
+																		role='checkbox'
+																		onClick={() => {
+																			toggleTool(head().items[0].id);
+																		}}
+																		accessibilityState={{checked: isSelected(head().items[0].id)}}
+																	>
+																		<View
+																			class={cx(
+																				'border-border mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
+																				isSelected(head().items[0].id)
+																					? 'border-primary bg-primary text-primary-foreground'
+																					: 'border-input bg-background'
+																			)}
+																		>
+																			<If when={isSelected(head().items[0].id)}>
+																				<Check class='h-3 w-3' />
+																			</If>
+																		</View>
+																		<View class='block min-w-0 flex-1'>
+																			<View class='flex items-center justify-between gap-2'>
+																				<Text class='shrink truncate font-medium text-foreground'>{head().label}</Text>
+																				<If when={head().itemCount > 1}>
+																					<Text class='min-w-auto shrink-0 text-xs tabular-nums text-muted-foreground'>
+																						{head().itemCount}
+																					</Text>
+																				</If>
+																			</View>
+																			<If when={head().description}>
+																				<Text class='truncate text-[11px] text-muted-foreground' web={{element: 'p'}}>
+																					{head().description}
+																				</Text>
+																			</If>
+																		</View>
+																	</HtmlButton>
+																</If>
+															)}
+														</Each>
+													</>
+												)}
+											</Each>
+										</If>
+									</Scroll>
+									<If when={allToolIds.value.length || modelStore.enabledTools.length}>
+										<View class='border-border shrink flex items-center gap-1 border-t p-1'>
+											<If when={allToolIds.value.length > 0}>
+												<HtmlButton
+													class='min-w-auto flex-1 rounded-md px-2 py-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+													type='button'
+													onClick={selectAll}
+												>
+													<Text>{store.getTranslation('chat.tool_selector.select_all')}</Text>
+												</HtmlButton>
+											</If>
+											<If when={modelStore.enabledTools.length > 0}>
+												<HtmlButton
+													class='min-w-auto flex-1 rounded-md px-2 py-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+													type='button'
+													onClick={clearAll}
+												>
+													<Text>{store.getTranslation('chat.tool_selector.clear')}</Text>
+												</HtmlButton>
+											</If>
+											<If when={allToolIds.value.length > 0}>
+												<HtmlButton
+													class={cx(
+														'min-w-auto inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 whitespace-nowrap transition-colors hover:bg-muted',
+														isCurrentSelectionDefault.value ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
 													)}
-												</Each>
-											</>
-										)}
-									</Each>
-								</If>
-							</Scroll>
-							<If when={allToolIds.value.length || modelStore.enabledTools.length}>
-								<View class='border-border shrink flex items-center gap-1 border-t p-1'>
-									<If when={allToolIds.value.length > 0}>
-										<HtmlButton
-											class='min-w-auto flex-1 rounded-md px-2 py-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
-											type='button'
-											onClick={selectAll}
-										>
-											<Text>{store.getTranslation('chat.tool_selector.select_all')}</Text>
-										</HtmlButton>
+													type='button'
+													onClick={saveAsDefaults}
+												>
+													<Bookmark class={cx('size-3 shrink-0', isCurrentSelectionDefault.value ? 'fill-primary' : '')} />
+													<Text class='shrink min-w-auto'>{store.getTranslation('chat.tool_selector.save_as_defaults')}</Text>
+												</HtmlButton>
+											</If>
+										</View>
 									</If>
-									<If when={modelStore.enabledTools.length > 0}>
+									<View class='shrink block border-t border-border p-1 text-muted-foreground'>
+										<If when={accountGroups.value.length}>
+											<HtmlButton
+												class='flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted hover:text-foreground'
+												ref={(el: any) => {
+													accountsButton.value = dom(el);
+												}}
+												type='button'
+												testID='tool-picker-accounts'
+												onClick={() => {
+													switchView(true);
+												}}
+											>
+												<UsersRound class='size-3.5' />
+												<Text class='shrink min-w-auto'>{store.getTranslation('chat.composer.mcp_accounts')}</Text>
+												<Text class='shrink min-w-auto ml-auto tabular-nums'>{accountCount.value}</Text>
+												<ChevronRight class='size-3.5' />
+											</HtmlButton>
+										</If>
 										<HtmlButton
-											class='min-w-auto flex-1 rounded-md px-2 py-1.5 whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground'
+											class='flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted hover:text-foreground'
 											type='button'
-											onClick={clearAll}
+											onClick={openMcpManager}
 										>
-											<Text>{store.getTranslation('chat.tool_selector.clear')}</Text>
+											<Server class='size-3.5' />
+											<Text class='shrink min-w-auto'>{store.getTranslation('mcp.tool_selector.manage')}</Text>
 										</HtmlButton>
-									</If>
-									<If when={allToolIds.value.length > 0}>
-										<HtmlButton
-											class={cx(
-												'min-w-auto inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 whitespace-nowrap transition-colors hover:bg-muted',
-												isCurrentSelectionDefault.value ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
-											)}
-											type='button'
-											onClick={saveAsDefaults}
-										>
-											<Bookmark class={cx('size-3 shrink-0', isCurrentSelectionDefault.value ? 'fill-primary' : '')} />
-											<Text class='shrink min-w-auto'>{store.getTranslation('chat.tool_selector.save_as_defaults')}</Text>
-										</HtmlButton>
-									</If>
-								</View>
-							</If>
-							<View class='shrink block border-t border-border p-1 text-muted-foreground'>
-								<If when={accountGroups.value.length}>
-									<HtmlButton
-										class='flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted hover:text-foreground'
-										ref={(el: any) => {
-											accountsButton.value = dom(el);
-										}}
-										type='button'
-										testID='tool-picker-accounts'
-										onClick={() => {
-											switchView(true);
-										}}
-									>
-										<UsersRound class='size-3.5' />
-										<Text class='shrink min-w-auto'>{store.getTranslation('chat.composer.mcp_accounts')}</Text>
-										<Text class='shrink min-w-auto ml-auto tabular-nums'>{accountCount.value}</Text>
-										<ChevronRight class='size-3.5' />
-									</HtmlButton>
-								</If>
-								<HtmlButton
-									class='flex w-full items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-muted hover:text-foreground'
-									type='button'
-									onClick={openMcpManager}
-								>
-									<Server class='size-3.5' />
-									<Text class='shrink min-w-auto'>{store.getTranslation('mcp.tool_selector.manage')}</Text>
-								</HtmlButton>
-							</View>
-						</Scroll>
+									</View>
+								</Scroll>
+							)}
+						</PopupRoom>
 					}
 				>
-					<View class='flex max-h-[var(--reka-popover-content-available-height)] flex-col' testID='composer-mcp-accounts'>
-						<View class='border-border shrink flex items-center gap-2 border-b p-2'>
-							<HtmlButton
-								class='grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted'
-								ref={(el: any) => {
-									backButton.value = dom(el);
-								}}
-								type='button'
-								accessibilityLabel={store.getTranslation('settings.back')}
-								onClick={() => {
-									switchView(false);
-								}}
-							>
-								<ArrowLeft class='size-4' />
-							</HtmlButton>
-							<View class='min-w-auto block flex-1'>
-								<Text class='font-semibold' web={{element: 'p'}}>
-									{store.getTranslation('chat.composer.mcp_accounts')}
-								</Text>
-								<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-									{store.getTranslation('mcp.accounts.chat')}
-								</Text>
-							</View>
-							<Text class='shrink min-w-auto pr-1 text-xs tabular-nums text-muted-foreground'>{accountCount.value}</Text>
-						</View>
-						<Scroll keyboardShouldPersistTaps='handled' class={cx('shrink max-h-80 overscroll-contain')} contentClass='block px-1'>
-							<Each of={each(accountGroups.value)} key={group => group.server.id}>
-								{group => (
-									<View class='border-b border-border last:border-b-0 block py-1.5' web={{element: 'section'}}>
-										<View class='flex items-center gap-1.5 px-2 pb-1 text-xs font-medium text-muted-foreground' role='header' accessibilityLevel={3}>
-											<Server class='size-3.5 shrink-0' />
-											<Text class={cx('shrink min-w-auto wrap-anywhere')}>{group().server.name}</Text>
-										</View>
-										<Each of={each(group().accounts)} key={account => account.id}>
-											{account => (
-												<HtmlLabel
-													class='flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted'
-													testID={`composer-mcp-account-${account().label}`}
-												>
-													<View class='shrink block min-w-0'>
-														<Text class={cx('block font-medium wrap-anywhere')}>{account().label}</Text>
-														<If when={account().account}>
-															<Text class='block truncate text-xs text-muted-foreground' accessibilityHint={account().account}>
-																{account().account}
-															</Text>
-														</If>
-														<If when={account().needs_reconnect}>
-															<Text class='block text-xs text-destructive'>{store.getTranslation('mcp.accounts.needs_reconnect')}</Text>
-														</If>
-													</View>
-													<ShadSwitch
-														modelValue={!mcpStore.excluded.includes(account().id)}
-														accessibilityLabel={`${group().server.name} · ${account().label}`}
-														onUpdateModelValue={() => {
-															mcpStore.toggle(account().id);
-														}}
-													/>
-												</HtmlLabel>
-											)}
-										</Each>
+					<PopupRoom>
+						{(room: () => number | undefined) => (
+							<View class='flex flex-col' style={{maxHeight: room()}} testID='composer-mcp-accounts'>
+								<View class='border-border shrink flex items-center gap-2 border-b p-2'>
+									<HtmlButton
+										class='grid size-8 shrink-0 place-items-center rounded-md hover:bg-muted'
+										ref={(el: any) => {
+											backButton.value = dom(el);
+										}}
+										type='button'
+										accessibilityLabel={store.getTranslation('settings.back')}
+										onClick={() => {
+											switchView(false);
+										}}
+									>
+										<ArrowLeft class='size-4' />
+									</HtmlButton>
+									<View class='min-w-auto block flex-1'>
+										<Text class='font-semibold' web={{element: 'p'}}>
+											{store.getTranslation('chat.composer.mcp_accounts')}
+										</Text>
+										<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+											{store.getTranslation('mcp.accounts.chat')}
+										</Text>
 									</View>
-								)}
-							</Each>
-						</Scroll>
-						<View class='border-border shrink block border-t p-1'>
-							<HtmlButton
-								class='flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted'
-								type='button'
-								testID='composer-manage-accounts'
-								onClick={openMcpManager}
-							>
-								<Settings2 class='size-3.5 text-muted-foreground' />
-								<Text class='shrink min-w-auto'>{store.getTranslation('mcp.accounts.manage')}</Text>
-							</HtmlButton>
-						</View>
-					</View>
+									<Text class='shrink min-w-auto pr-1 text-xs tabular-nums text-muted-foreground'>{accountCount.value}</Text>
+								</View>
+								<Scroll keyboardShouldPersistTaps='handled' class={cx('shrink max-h-80 overscroll-contain')} contentClass='block px-1'>
+									<Each of={each(accountGroups.value)} key={group => group.server.id}>
+										{group => (
+											<View class='border-b border-border last:border-b-0 block py-1.5' web={{element: 'section'}}>
+												<View
+													class='flex items-center gap-1.5 px-2 pb-1 text-xs font-medium text-muted-foreground'
+													role='header'
+													accessibilityLevel={3}
+												>
+													<Server class='size-3.5 shrink-0' />
+													<Text class={cx('shrink min-w-auto wrap-anywhere')}>{group().server.name}</Text>
+												</View>
+												<Each of={each(group().accounts)} key={account => account.id}>
+													{account => (
+														<HtmlLabel
+															class='flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted'
+															testID={`composer-mcp-account-${account().label}`}
+														>
+															<View class='shrink block min-w-0'>
+																<Text class={cx('block font-medium wrap-anywhere')}>{account().label}</Text>
+																<If when={account().account}>
+																	<Text class='block truncate text-xs text-muted-foreground' accessibilityHint={account().account}>
+																		{account().account}
+																	</Text>
+																</If>
+																<If when={account().needs_reconnect}>
+																	<Text class='block text-xs text-destructive'>
+																		{store.getTranslation('mcp.accounts.needs_reconnect')}
+																	</Text>
+																</If>
+															</View>
+															<ShadSwitch
+																modelValue={!mcpStore.excluded.includes(account().id)}
+																accessibilityLabel={`${group().server.name} · ${account().label}`}
+																onUpdateModelValue={() => {
+																	mcpStore.toggle(account().id);
+																}}
+															/>
+														</HtmlLabel>
+													)}
+												</Each>
+											</View>
+										)}
+									</Each>
+								</Scroll>
+								<View class='border-border shrink block border-t p-1'>
+									<HtmlButton
+										class='flex w-full items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted'
+										type='button'
+										testID='composer-manage-accounts'
+										onClick={openMcpManager}
+									>
+										<Settings2 class='size-3.5 text-muted-foreground' />
+										<Text class='shrink min-w-auto'>{store.getTranslation('mcp.accounts.manage')}</Text>
+									</HtmlButton>
+								</View>
+							</View>
+						)}
+					</PopupRoom>
 				</If>
 			</ShadPopoverContent>
 		</ShadPopover>

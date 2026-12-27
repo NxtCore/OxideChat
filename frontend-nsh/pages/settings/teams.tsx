@@ -632,7 +632,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 									<View class='grid gap-0 md:grid-cols-[16rem_1fr]'>
 										<View class='shrink block border-b border-border p-3 md:border-b-0 md:border-r'>
 											<Text
-												class='mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground'
+												class={cx('mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground')}
 												role='header'
 												accessibilityLevel={3}
 											>

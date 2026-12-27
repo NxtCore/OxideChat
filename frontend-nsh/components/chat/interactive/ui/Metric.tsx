@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {cx} from '../../../../lib/utils';
 import type {UiElementNode} from '../../../../../frontend/utils/interactiveUi';
 import {useInteractiveUiNode} from '../../../../composables/useInteractiveUiHost';
 import {computed} from '../../../../lib/vue';
@@ -21,7 +22,7 @@ export default function ChatInteractiveUiMetric(props: {node: UiElementNode; pat
 					{str('label')}
 				</Text>
 			</If>
-			<Text class='mt-0.5 text-xl font-semibold tracking-tight tabular-nums text-foreground' testID='interactive-metric-value' web={{element: 'p'}}>
+			<Text class={cx('mt-0.5 text-xl font-semibold tracking-tight tabular-nums text-foreground')} testID='interactive-metric-value' web={{element: 'p'}}>
 				{formatted.value}
 			</Text>
 			<If when={str('detail')}>

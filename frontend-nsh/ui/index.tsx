@@ -520,6 +520,11 @@ const triggerOf = (props: Props, outer: Trigger | null): JSX.Element => {
 };
 
 const PopoverContext = context<Popup | null>(null);
+const RoomContext = context<() => number | undefined>(() => undefined);
+/** Gives its content the height that is free beside the popup, reka's `--reka-popover-content-available-height`. */
+export function PopupRoom(props: {children: (room: () => number | undefined) => JSX.Element}): JSX.Element {
+	return props.children(RoomContext());
+}
 export function ShadPopover(props: Props): JSX.Element {
 	return <PopoverContext.Provider value={usePopup(props)}>{props.children}</PopoverContext.Provider>;
 }
@@ -557,9 +562,11 @@ export function ShadPopoverTrigger(props: Props): JSX.Element {
 			trigger={triggerOf(props, outer)}
 		>
 			<FirstField.Provider value={{taken: false}}>
-				<PopupBody class={classes()} testID={content()?.testID}>
-					{content()?.children}
-				</PopupBody>
+				<RoomContext.Provider value={() => room()}>
+					<PopupBody class={classes()} testID={content()?.testID}>
+						{content()?.children}
+					</PopupBody>
+				</RoomContext.Provider>
 			</FirstField.Provider>
 		</Popover>
 	);

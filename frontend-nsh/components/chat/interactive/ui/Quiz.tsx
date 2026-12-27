@@ -282,7 +282,11 @@ export default function ChatInteractiveUiQuiz(props: {node: UiElementNode; path:
 						>
 							<View class='block space-y-4 py-2'>
 								<View class='block space-y-1 text-center'>
-									<Text class='text-2xl font-semibold tracking-tight tabular-nums text-foreground' testID='interactive-quiz-score' web={{element: 'p'}}>
+									<Text
+										class={cx('text-2xl font-semibold tracking-tight tabular-nums text-foreground')}
+										testID='interactive-quiz-score'
+										web={{element: 'p'}}
+									>
 										{store.getTranslation('chat.interactive_ui.quiz_score', {score: score.value, total: questions.value.length})}
 									</Text>
 									<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>

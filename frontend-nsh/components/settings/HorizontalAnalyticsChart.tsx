@@ -1,4 +1,5 @@
 import {View, Text} from 'nsh';
+import {cx} from '../../lib/utils';
 import {css, each} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {Svg, svgOn, svgClass, svgText} from '../../ui/html';
@@ -135,7 +136,9 @@ export default function SettingsHorizontalAnalyticsChart(
 					/>
 					<If when={hoveredRow.value}>
 						<View
-							class='block pointer-events-none absolute z-20 min-w-56 rounded-lg border border-border bg-popover px-4 py-3 text-popover-foreground shadow-lg'
+							class={cx(
+								'block pointer-events-none absolute z-20 min-w-56 rounded-lg border border-border bg-popover px-4 py-3 text-popover-foreground shadow-lg'
+							)}
 							style={css({left: `${hoveredRow.value.x}px`, top: `${hoveredRow.value.y}px`})}
 						>
 							<Text class='mb-2 truncate text-sm font-semibold text-muted-foreground' web={{element: 'p'}}>

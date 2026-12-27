@@ -206,7 +206,9 @@ export default function ChatInteractiveUiFlashcards(props: {node: UiElementNode;
 									})
 								)}
 							>
-								<Text class='shrink mb-2 rounded-full bg-background px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground'>
+								<Text
+									class={cx('shrink mb-2 rounded-full bg-background px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground')}
+								>
 									{flipped.value
 										? store.getTranslation('chat.interactive_ui.flashcards_back')
 										: store.getTranslation('chat.interactive_ui.flashcards_front')}

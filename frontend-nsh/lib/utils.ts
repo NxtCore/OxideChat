@@ -1,24 +1,19 @@
-import {windowSize} from 'nsh';
+import {signal, windowSize} from 'nsh';
 import {screenHeight} from './screen';
 import {twMerge} from 'tailwind-merge';
+import {NOTHING, SAME, WINDOW} from './class-names.mjs';
 
 type ClassValue = string | number | null | false | undefined | ClassValue[] | Record<string, any>;
 
-const SAME: Record<string, string> = {
-	'flex-shrink-0': 'shrink-0',
-	'whitespace-pre': 'whitespace-nowrap',
-	'focus-ring-visible': 'focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring',
-	'focus-ring-within': 'focus-within:border-ring focus-within:ring-2 focus-within:ring-ring',
-	'sr-only': 'absolute size-px overflow-hidden opacity-0',
-};
-const NOTHING =
-	/^(break-(all|words)|wrap-anywhere|whitespace-pre-(wrap|line)|(\S+:)?overflow-[xy]-auto|(\S+:)?overflow-auto|overscroll-\S+|resize(-\S+)?|touch-\S+|animate-in|fade-in\S*|slide-in-\S+|zoom-in-\S+|list-(disc|decimal|inside)|activity-thought|drag-handle|max-w-12xl|group-data-\[collapsible=icon\]:hidden|\[view-transition-name:\S+|scroll-\S+|\[&.*|(\S+:)?scroll-m\S*|(\S+:)?not-sr-only)$/;
 const STATES: [RegExp, string][] = [
 	[/data-\[state=open\]:/, 'aria-expanded:'],
 	[/data-\[state=checked\]:/, 'checked:'],
 	[/data-\[state=(active|selected)\]:/, 'selected:'],
 	[/data-\[disabled\]:/, 'disabled:'],
 ];
+/** What a theme sets that NSH fixes when it builds the app: letter spacing in em, shadows by step, and the font for charts. */
+export const themed = signal<{tracking: number; shadows: Record<string, string>; font: string | null}>({tracking: 0.025, shadows: {}, font: null});
+const TRACKING: Record<string, number> = {tighter: -0.05, tight: -0.025, normal: 0, wide: 0.025, wider: 0.05, widest: 0.1};
 const BREAKPOINTS = [1536, 1280, 1024, 768, 640];
 
 /** A length of the page's viewport or root font in px: `90dvh`, `calc(100vw-1rem)`. */
@@ -38,7 +33,7 @@ const seen = new Map<string, string>();
 
 /** One of the web app's classes as the classes NSH has for it. */
 function translate(name: string): string {
-	if (/\[[^\]]*\d[sd]?v[hw]/.test(name)) {
+	if (WINDOW.test(name)) {
 		return name.replace(/\[(.*)\]/, (all, value) => {
 			const px = length(value);
 			return px === null ? all : `[${px}px]`;
@@ -48,6 +43,13 @@ function translate(name: string): string {
 	const named = /^(.*?(?:min-|max-)?h-)(?:screen|dvh|svh)$/.exec(name);
 	if (named) return `${named[1]}[${screenHeight()}px]`;
 	if (name === 'container') return `w-full max-w-[${BREAKPOINTS.find(at => windowSize().width >= at) ?? windowSize().width}px]`;
+	const tracking = /^((?:\S+:)?tracking-)([a-z]+)$/.exec(name);
+	if (tracking && tracking[2] in TRACKING) return `${tracking[1]}[${Math.round((themed().tracking + TRACKING[tracking[2]]) * 1000) / 1000}em]`;
+	const shadow = /^((?:\S+:)?shadow)(-(?:2xs|xs|sm|md|lg|xl|2xl))?$/.exec(name);
+	if (shadow) {
+		const value = themed().shadows[shadow[0].slice(shadow[1].length - 6)];
+		return value ? `${shadow[1]}-[${value.trim().replace(/,\s+/g, ',').replace(/\s+/g, '_')}]` : name;
+	}
 	let result = seen.get(name);
 	if (result === undefined) {
 		result = SAME[name] ?? (NOTHING.test(name) ? '' : STATES.reduce((value, [from, to]) => value.replace(from, to), name));

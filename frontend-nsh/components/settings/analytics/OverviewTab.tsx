@@ -96,7 +96,7 @@ export default function SettingsAnalyticsOverviewTab(
 					{kpi => (
 						<View class='shrink block rounded-lg border border-border bg-card p-4'>
 							<View class='flex items-start justify-between gap-2'>
-								<Text class='shrink min-w-auto text-xs text-muted-foreground uppercase tracking-wider' web={{element: 'p'}}>
+								<Text class={cx('shrink min-w-auto text-xs text-muted-foreground uppercase tracking-wider')} web={{element: 'p'}}>
 									{store.getTranslation(`settings.analytics.${kpi().label}`)}
 								</Text>
 								<Svg

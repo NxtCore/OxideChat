@@ -118,7 +118,7 @@ export default function SettingsModelsParametersTab(
 			<Each of={each(groups.value)} key={group => group.label}>
 				{group => (
 					<View class='block space-y-3'>
-						<Text class='text-xs font-semibold uppercase tracking-wider text-muted-foreground' web={{element: 'p'}}>
+						<Text class={cx('text-xs font-semibold uppercase tracking-wider text-muted-foreground')} web={{element: 'p'}}>
 							{t(group().label)}
 						</Text>
 						<View class='grid grid-cols-1 sm:grid-cols-2 gap-3'>
@@ -142,7 +142,7 @@ export default function SettingsModelsParametersTab(
 			</Each>
 			<If when={hasEffortReasoning.value || hasBudgetReasoning.value}>
 				<View class='block space-y-3'>
-					<Text class='text-xs font-semibold uppercase tracking-wider text-muted-foreground' web={{element: 'p'}}>
+					<Text class={cx('text-xs font-semibold uppercase tracking-wider text-muted-foreground')} web={{element: 'p'}}>
 						{t('param_group_reasoning')}
 					</Text>
 					<View class='grid grid-cols-1 sm:grid-cols-2 gap-3'>
@@ -201,7 +201,7 @@ export default function SettingsModelsParametersTab(
 				</View>
 			</If>
 			<View class='block space-y-3'>
-				<Text class='text-xs font-semibold uppercase tracking-wider text-muted-foreground' web={{element: 'p'}}>
+				<Text class={cx('text-xs font-semibold uppercase tracking-wider text-muted-foreground')} web={{element: 'p'}}>
 					{t('param_group_advanced')}
 				</Text>
 				<View class='grid grid-cols-1 sm:grid-cols-2 gap-3'>

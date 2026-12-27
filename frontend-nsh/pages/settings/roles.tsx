@@ -1,4 +1,5 @@
 import {View, Text, Scroll} from 'nsh';
+import {cx} from '../../lib/utils';
 import {each} from '../../lib/vue';
 import {HtmlLabel} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
@@ -253,7 +254,7 @@ export default function PagesSettingsRoles(props: ComponentProps) {
 						<Each of={each(groups.value)} key={group => group.id}>
 							{group => (
 								<View class='block space-y-1' testID={`role-group-${group().id}`}>
-									<Text class='text-xs font-medium tracking-wide text-muted-foreground uppercase' web={{element: 'p'}}>
+									<Text class={cx('text-xs font-medium tracking-wide text-muted-foreground uppercase')} web={{element: 'p'}}>
 										{store.getTranslation(`roles.group.${group().id}`)}
 									</Text>
 									<Each of={each(group().permissions)} key={permission => permission}>

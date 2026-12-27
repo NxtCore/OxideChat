@@ -10,6 +10,7 @@ import {startTheme} from './lib/theme-bridge';
 import {native, usePage} from './lib/browser';
 import {connection, followServer} from './lib/shell';
 import {shellText} from './lib/shell-text';
+import {cx} from './lib/utils';
 import {toast} from './lib/toast';
 import './stores/budgetStore';
 import './stores/chatStore';
@@ -47,7 +48,7 @@ startRouter();
 
 mount(() => (
 	<View class='size-full bg-background' style={barsPadding()}>
-		<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass='min-h-full text-base text-foreground tracking-normal'>
+		<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass={cx('min-h-full text-base text-foreground tracking-normal')}>
 			<App />
 		</Scroll>
 	</View>

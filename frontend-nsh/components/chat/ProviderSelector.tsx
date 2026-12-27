@@ -9,7 +9,7 @@ import {useMainStore} from '../../stores';
 import {useIconsStore} from '../../stores/icons';
 import {sanitizeSvg} from '../../utils/sanitizeSvg';
 import {cn} from '../../lib/utils';
-import {ShadPopover as Popover, ShadPopoverContent as PopoverContent, ShadPopoverTrigger as PopoverTrigger} from '../../ui';
+import {PopupRoom, ShadPopover as Popover, ShadPopoverContent as PopoverContent, ShadPopoverTrigger as PopoverTrigger} from '../../ui';
 import {ShadTooltip as Tooltip, ShadTooltipContent as TooltipContent, ShadTooltipTrigger as TooltipTrigger} from '../../ui';
 import type {ProviderOption} from '../../../frontend/types/chat';
 import {ref, computed, watch} from '../../lib/vue';
@@ -228,422 +228,452 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 					sideOffset={8}
 					collisionPadding={8}
 				>
-					<View class='flex h-[min(460px,var(--reka-popover-content-available-height))] flex-col sm:h-[min(380px,var(--reka-popover-content-available-height))] sm:flex-row'>
-						<View class='border-border flex min-h-0 flex-1 flex-col border-b sm:w-60 sm:flex-none sm:border-r sm:border-b-0'>
-							<View class='border-border block group relative h-12 shrink-0 border-b p-2'>
-								<Search
-									class='pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary'
-									accessibilityElementsHidden
-								/>
-								<HtmlInput
-									class='h-8 w-full rounded-md bg-muted/60 pr-9 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:inset-ring focus-visible:inset-ring-primary/50'
-									modelValue={searchQuery.value}
-									onUpdateModelValue={($value: any) => {
-										searchQuery.value = $value;
-									}}
-									type='text'
-									accessibilityLabel={store.getTranslation('chat.provider_selector.search_placeholder')}
-									placeholder={store.getTranslation('chat.provider_selector.search_placeholder')}
-								/>
-								<View class='absolute right-3 top-1/2 flex -translate-y-1/2'>
-									<View class='shrink min-w-auto block relative'>
-										<Text>
-											<HtmlButton
-												class={cx(
-													'inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-													sortBy.value !== 'recommend' ? 'text-primary' : ''
-												)}
-												type='button'
-												accessibilityLabel={store.getTranslation('chat.provider_selector.sort_label')}
-												onClick={() => {
-													showSortMenu.value = !showSortMenu.value;
-												}}
-												accessibilityState={{expanded: showSortMenu.value}}
-											>
-												<Filter class='h-3.5 w-3.5' accessibilityElementsHidden />
-											</HtmlButton>
-										</Text>
-										<If when={showSortMenu.value}>
-											<View class='block absolute right-0 top-7 z-50 w-40 rounded-md border border-border bg-popover shadow-md py-1'>
-												<Each of={each(sortOptions)} key={opt => opt.value}>
-													{opt => (
-														<HtmlButton
-															class='w-full px-3 py-1.5 text-xs text-left hover:bg-accent transition-colors flex items-center justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-															type='button'
-															onClick={() => {
-																sortBy.value = opt().value;
-																showSortMenu.value = false;
-															}}
-														>
-															<Text class='shrink min-w-auto'>{store.getTranslation(opt().labelKey)}</Text>
-															<If when={sortBy.value === opt().value}>
-																<Check class='h-3 w-3 text-primary' accessibilityElementsHidden />
-															</If>
-														</HtmlButton>
-													)}
-												</Each>
-											</View>
-										</If>
-									</View>
-								</View>
-							</View>
-							<Scroll
-								keyboardShouldPersistTaps='handled'
-								class='min-h-0 flex-1 overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]'
-								contentClass='block'
-							>
-								<If
-									when={loading.value}
-									else={
-										<>
-											<View
-												class={cx(
-													'flex w-full items-center gap-1 pr-2 transition-colors',
-													!modelStore.selectedProviderSlug && hoveredOpt.value === null ? 'bg-accent/70' : 'hover:bg-accent/40'
-												)}
-											>
-												<HtmlButton
-													class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring'
-													type='button'
-													onMouseenter={() => {
-														hoveredOpt.value = null;
-														isHoveringAuto.value = true;
-													}}
-													onMouseleave={() => {
-														isHoveringAuto.value = false;
-													}}
-													onFocus={() => {
-														hoveredOpt.value = null;
-														isHoveringAuto.value = true;
-													}}
-													onBlur={() => {
-														isHoveringAuto.value = false;
-													}}
-													onClick={selectAuto}
-												>
-													<View class='h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0'>
-														<Sparkles class='h-4 w-4 text-muted-foreground' accessibilityElementsHidden />
+					<PopupRoom>
+						{(room: () => number | undefined) => (
+							<View class='flex h-[460px] flex-col sm:h-[380px] sm:flex-row' style={{maxHeight: room()}}>
+								<View class='border-border flex min-h-0 flex-1 flex-col border-b sm:w-60 sm:flex-none sm:border-r sm:border-b-0'>
+									<View class='border-border block group relative h-12 shrink-0 border-b p-2'>
+										<Search
+											class='pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary'
+											accessibilityElementsHidden
+										/>
+										<HtmlInput
+											class='h-8 w-full rounded-md bg-muted/60 pr-9 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:inset-ring focus-visible:inset-ring-primary/50'
+											modelValue={searchQuery.value}
+											onUpdateModelValue={($value: any) => {
+												searchQuery.value = $value;
+											}}
+											type='text'
+											autofocus
+											accessibilityLabel={store.getTranslation('chat.provider_selector.search_placeholder')}
+											placeholder={store.getTranslation('chat.provider_selector.search_placeholder')}
+										/>
+										<View class='absolute right-3 top-1/2 flex -translate-y-1/2'>
+											<View class='shrink min-w-auto block relative'>
+												<Text>
+													<HtmlButton
+														class={cx(
+															'inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+															sortBy.value !== 'recommend' ? 'text-primary' : ''
+														)}
+														type='button'
+														accessibilityLabel={store.getTranslation('chat.provider_selector.sort_label')}
+														onClick={() => {
+															showSortMenu.value = !showSortMenu.value;
+														}}
+														accessibilityState={{expanded: showSortMenu.value}}
+													>
+														<Filter class='h-3.5 w-3.5' accessibilityElementsHidden />
+													</HtmlButton>
+												</Text>
+												<If when={showSortMenu.value}>
+													<View class={cx('block absolute right-0 top-7 z-50 w-40 rounded-md border border-border bg-popover shadow-md py-1')}>
+														<Each of={each(sortOptions)} key={opt => opt.value}>
+															{opt => (
+																<HtmlButton
+																	class='w-full px-3 py-1.5 text-xs text-left hover:bg-accent transition-colors flex items-center justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+																	type='button'
+																	onClick={() => {
+																		sortBy.value = opt().value;
+																		showSortMenu.value = false;
+																	}}
+																>
+																	<Text class='shrink min-w-auto'>{store.getTranslation(opt().labelKey)}</Text>
+																	<If when={sortBy.value === opt().value}>
+																		<Check class='h-3 w-3 text-primary' accessibilityElementsHidden />
+																	</If>
+																</HtmlButton>
+															)}
+														</Each>
 													</View>
-													<View class='block flex-1 min-w-0'>
-														<Text class='text-sm font-medium'>{store.getTranslation('chat.provider_selector.automatic')}</Text>
-														<Text class='text-xs text-muted-foreground'>{store.getTranslation('chat.provider_selector.automatic_hint')}</Text>
-													</View>
-													<If when={!modelStore.selectedProviderSlug}>
-														<Check class='h-4 w-4 text-primary shrink-0' accessibilityElementsHidden />
-													</If>
-												</HtmlButton>
-												<If when={selectedModelIsDefault.value}>
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<HtmlButton
-																class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-																type='button'
-																accessibilityLabel={store.getTranslation('chat.provider_selector.set_as_default')}
-																onClick={() => {
-																	setDefaultProvider(null);
-																}}
-																accessibilityState={{pressed: isDefaultProvider(null)}}
-															>
-																<Bookmark
-																	class={cx(
-																		'h-4 w-4',
-																		isDefaultProvider(null) ? 'fill-primary stroke-primary' : 'text-muted-foreground'
-																	)}
-																	accessibilityElementsHidden
-																/>
-															</HtmlButton>
-														</TooltipTrigger>
-														<TooltipContent>
-															<Text web={{element: 'p'}}>{store.getTranslation('chat.provider_selector.set_as_default')}</Text>
-														</TooltipContent>
-													</Tooltip>
 												</If>
 											</View>
-											<If
-												when={parentUnavailable.value}
-												else={
-													<If
-														when={sortedOptions.value.length > 0}
-														else={
-															<Text class='p-4 text-center text-xs text-muted-foreground'>
-																{store.getTranslation('chat.provider_selector.no_providers')}
-															</Text>
-														}
+										</View>
+									</View>
+									<Scroll
+										keyboardShouldPersistTaps='handled'
+										class='min-h-0 flex-1 overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]'
+										contentClass='block'
+									>
+										<If
+											when={loading.value}
+											else={
+												<>
+													<View
+														class={cx(
+															'flex w-full items-center gap-1 pr-2 transition-colors',
+															!modelStore.selectedProviderSlug && hoveredOpt.value === null ? 'bg-accent/70' : 'hover:bg-accent/40'
+														)}
 													>
-														<Each of={each(sortedOptions.value)} key={opt => opt.id}>
-															{opt => (
-																<View
-																	class={cx('flex w-full items-center gap-1 pr-2 transition-colors', [
-																		rowDisabled(opt()) ? 'opacity-40 pointer-events-none' : '',
-																		hoveredOpt.value?.id === opt().id ||
-																		(isSelected(opt()) && hoveredOpt.value === null && !isHoveringAuto.value)
-																			? 'bg-accent/70'
-																			: 'hover:bg-accent/40',
-																	])}
-																>
+														<HtmlButton
+															class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring'
+															type='button'
+															onMouseenter={() => {
+																hoveredOpt.value = null;
+																isHoveringAuto.value = true;
+															}}
+															onMouseleave={() => {
+																isHoveringAuto.value = false;
+															}}
+															onFocus={() => {
+																hoveredOpt.value = null;
+																isHoveringAuto.value = true;
+															}}
+															onBlur={() => {
+																isHoveringAuto.value = false;
+															}}
+															onClick={selectAuto}
+														>
+															<View class='h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0'>
+																<Sparkles class='h-4 w-4 text-muted-foreground' accessibilityElementsHidden />
+															</View>
+															<View class='block flex-1 min-w-0'>
+																<Text class='text-sm font-medium'>{store.getTranslation('chat.provider_selector.automatic')}</Text>
+																<Text class='text-xs text-muted-foreground'>
+																	{store.getTranslation('chat.provider_selector.automatic_hint')}
+																</Text>
+															</View>
+															<If when={!modelStore.selectedProviderSlug}>
+																<Check class='h-4 w-4 text-primary shrink-0' accessibilityElementsHidden />
+															</If>
+														</HtmlButton>
+														<If when={selectedModelIsDefault.value}>
+															<Tooltip>
+																<TooltipTrigger asChild>
 																	<HtmlButton
-																		class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring'
+																		class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 																		type='button'
-																		disabled={rowDisabled(opt())}
-																		onMouseenter={() => {
-																			hoveredOpt.value = opt();
-																			isHoveringAuto.value = false;
-																		}}
-																		onMouseleave={() => {
-																			hoveredOpt.value = null;
-																		}}
-																		onFocus={() => {
-																			hoveredOpt.value = opt();
-																			isHoveringAuto.value = false;
-																		}}
-																		onBlur={() => {
-																			hoveredOpt.value = null;
-																		}}
+																		accessibilityLabel={store.getTranslation('chat.provider_selector.set_as_default')}
 																		onClick={() => {
-																			selectOption(opt());
+																			setDefaultProvider(null);
 																		}}
+																		accessibilityState={{pressed: isDefaultProvider(null)}}
 																	>
-																		<View class='h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0 overflow-hidden'>
-																			<If
-																				when={getProviderIconData(opt().provider_name, opt().provider_slug)?.type === 'svg'}
-																				else={
-																					<If
-																						when={
-																							getProviderIconData(opt().provider_name, opt().provider_slug)?.type === 'png'
-																						}
-																						else={
-																							<Bot class='h-3.5 w-3.5 text-muted-foreground' accessibilityElementsHidden />
-																						}
-																					>
-																						<HtmlImg
-																							class='shrink h-4 w-4'
-																							src={getProviderIconData(opt().provider_name, opt().provider_slug)?.icon}
-																							alt=''
-																						/>
-																					</If>
-																				}
-																			>
-																				<Markup
-																					class='shrink h-4 w-4 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full'
-																					html={providerIconHtml(opt().provider_name, opt().provider_slug)}
-																				/>
-																			</If>
-																		</View>
-																		<View class='block flex-1 min-w-0'>
-																			<Text class='text-sm font-medium truncate'>
-																				{opt().provider_name || opt().provider_slug || '—'}
-																			</Text>
-																			<Text class='text-xs text-muted-foreground truncate'>{opt().provider_slug}</Text>
-																		</View>
-																		<View
-																			class={cx('block h-2 w-2 rounded-full shrink-0', getStatusColor(opt()))}
+																		<Bookmark
+																			class={cx(
+																				'h-4 w-4',
+																				isDefaultProvider(null) ? 'fill-primary stroke-primary' : 'text-muted-foreground'
+																			)}
 																			accessibilityElementsHidden
 																		/>
 																	</HtmlButton>
-																	<If when={selectedModelIsDefault.value}>
-																		<Tooltip>
-																			<TooltipTrigger asChild>
-																				<HtmlButton
-																					class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-																					type='button'
-																					accessibilityLabel={store.getTranslation('chat.provider_selector.set_as_default')}
-																					onClick={() => {
-																						setDefaultProvider(opt().provider_slug);
-																					}}
-																					accessibilityState={{pressed: isDefaultProvider(opt().provider_slug)}}
-																				>
-																					<Bookmark
-																						class={cx(
-																							'h-4 w-4',
-																							isDefaultProvider(opt().provider_slug)
-																								? 'fill-primary stroke-primary'
-																								: 'text-muted-foreground'
-																						)}
-																						accessibilityElementsHidden
-																					/>
-																				</HtmlButton>
-																			</TooltipTrigger>
-																			<TooltipContent>
-																				<Text web={{element: 'p'}}>
-																					{store.getTranslation('chat.provider_selector.set_as_default')}
-																				</Text>
-																			</TooltipContent>
-																		</Tooltip>
-																	</If>
-																</View>
-															)}
-														</Each>
+																</TooltipTrigger>
+																<TooltipContent>
+																	<Text web={{element: 'p'}}>{store.getTranslation('chat.provider_selector.set_as_default')}</Text>
+																</TooltipContent>
+															</Tooltip>
+														</If>
+													</View>
+													<If
+														when={parentUnavailable.value}
+														else={
+															<If
+																when={sortedOptions.value.length > 0}
+																else={
+																	<Text class='p-4 text-center text-xs text-muted-foreground'>
+																		{store.getTranslation('chat.provider_selector.no_providers')}
+																	</Text>
+																}
+															>
+																<Each of={each(sortedOptions.value)} key={opt => opt.id}>
+																	{opt => (
+																		<View
+																			class={cx('flex w-full items-center gap-1 pr-2 transition-colors', [
+																				rowDisabled(opt()) ? 'opacity-40 pointer-events-none' : '',
+																				hoveredOpt.value?.id === opt().id ||
+																				(isSelected(opt()) && hoveredOpt.value === null && !isHoveringAuto.value)
+																					? 'bg-accent/70'
+																					: 'hover:bg-accent/40',
+																			])}
+																		>
+																			<HtmlButton
+																				class='flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring'
+																				type='button'
+																				disabled={rowDisabled(opt())}
+																				onMouseenter={() => {
+																					hoveredOpt.value = opt();
+																					isHoveringAuto.value = false;
+																				}}
+																				onMouseleave={() => {
+																					hoveredOpt.value = null;
+																				}}
+																				onFocus={() => {
+																					hoveredOpt.value = opt();
+																					isHoveringAuto.value = false;
+																				}}
+																				onBlur={() => {
+																					hoveredOpt.value = null;
+																				}}
+																				onClick={() => {
+																					selectOption(opt());
+																				}}
+																			>
+																				<View class='h-8 w-8 rounded-lg bg-muted flex items-center justify-center shrink-0 overflow-hidden'>
+																					<If
+																						when={
+																							getProviderIconData(opt().provider_name, opt().provider_slug)?.type === 'svg'
+																						}
+																						else={
+																							<If
+																								when={
+																									getProviderIconData(opt().provider_name, opt().provider_slug)
+																										?.type === 'png'
+																								}
+																								else={
+																									<Bot
+																										class='h-3.5 w-3.5 text-muted-foreground'
+																										accessibilityElementsHidden
+																									/>
+																								}
+																							>
+																								<HtmlImg
+																									class='shrink h-4 w-4'
+																									src={
+																										getProviderIconData(opt().provider_name, opt().provider_slug)
+																											?.icon
+																									}
+																									alt=''
+																								/>
+																							</If>
+																						}
+																					>
+																						<Markup
+																							class='shrink h-4 w-4 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full'
+																							html={providerIconHtml(opt().provider_name, opt().provider_slug)}
+																						/>
+																					</If>
+																				</View>
+																				<View class='block flex-1 min-w-0'>
+																					<Text class='text-sm font-medium truncate'>
+																						{opt().provider_name || opt().provider_slug || '—'}
+																					</Text>
+																					<Text class='text-xs text-muted-foreground truncate'>{opt().provider_slug}</Text>
+																				</View>
+																				<View
+																					class={cx('block h-2 w-2 rounded-full shrink-0', getStatusColor(opt()))}
+																					accessibilityElementsHidden
+																				/>
+																			</HtmlButton>
+																			<If when={selectedModelIsDefault.value}>
+																				<Tooltip>
+																					<TooltipTrigger asChild>
+																						<HtmlButton
+																							class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+																							type='button'
+																							accessibilityLabel={store.getTranslation(
+																								'chat.provider_selector.set_as_default'
+																							)}
+																							onClick={() => {
+																								setDefaultProvider(opt().provider_slug);
+																							}}
+																							accessibilityState={{pressed: isDefaultProvider(opt().provider_slug)}}
+																						>
+																							<Bookmark
+																								class={cx(
+																									'h-4 w-4',
+																									isDefaultProvider(opt().provider_slug)
+																										? 'fill-primary stroke-primary'
+																										: 'text-muted-foreground'
+																								)}
+																								accessibilityElementsHidden
+																							/>
+																						</HtmlButton>
+																					</TooltipTrigger>
+																					<TooltipContent>
+																						<Text web={{element: 'p'}}>
+																							{store.getTranslation('chat.provider_selector.set_as_default')}
+																						</Text>
+																					</TooltipContent>
+																				</Tooltip>
+																			</If>
+																		</View>
+																	)}
+																</Each>
+															</If>
+														}
+													>
+														<Text class='p-4 text-center text-xs text-muted-foreground'>
+															{store.getTranslation('chat.provider_selector.unavailable_for_key')}
+														</Text>
 													</If>
-												}
-											>
-												<Text class='p-4 text-center text-xs text-muted-foreground'>
-													{store.getTranslation('chat.provider_selector.unavailable_for_key')}
-												</Text>
-											</If>
-										</>
-									}
+												</>
+											}
+										>
+											<View class='flex items-center justify-center py-8 text-muted-foreground'>
+												<Loader2 class='h-5 w-5 animate-spin' accessibilityElementsHidden />
+											</View>
+										</If>
+									</Scroll>
+								</View>
+								<Scroll
+									keyboardShouldPersistTaps='handled'
+									class='shrink min-h-0 min-w-0 overscroll-contain max-sm:max-h-[42%] sm:flex-1'
+									contentClass='flex flex-col'
 								>
-									<View class='flex items-center justify-center py-8 text-muted-foreground'>
-										<Loader2 class='h-5 w-5 animate-spin' accessibilityElementsHidden />
-									</View>
-								</If>
-							</Scroll>
-						</View>
-						<Scroll
-							keyboardShouldPersistTaps='handled'
-							class='shrink min-h-0 min-w-0 overscroll-contain max-sm:max-h-[42%] sm:flex-1'
-							contentClass='flex flex-col'
-						>
-							<If
-								when={detailOpt.value === null}
-								else={
-									<>
-										<View class='border-border flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12'>
-											<View class='h-4 w-4 flex items-center justify-center shrink-0 overflow-hidden'>
-												<If
-													when={getProviderIconData(detailOpt.value.provider_name, detailOpt.value.provider_slug)?.type === 'svg'}
-													else={
+									<If
+										when={detailOpt.value === null}
+										else={
+											<>
+												<View class='border-border flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12'>
+													<View class='h-4 w-4 flex items-center justify-center shrink-0 overflow-hidden'>
 														<If
-															when={getProviderIconData(detailOpt.value.provider_name, detailOpt.value.provider_slug)?.type === 'png'}
-															else={<Bot class='h-4 w-4 text-muted-foreground' />}
+															when={getProviderIconData(detailOpt.value.provider_name, detailOpt.value.provider_slug)?.type === 'svg'}
+															else={
+																<If
+																	when={
+																		getProviderIconData(detailOpt.value.provider_name, detailOpt.value.provider_slug)?.type === 'png'
+																	}
+																	else={<Bot class='h-4 w-4 text-muted-foreground' />}
+																>
+																	<HtmlImg
+																		class='shrink h-4 w-4'
+																		src={getProviderIconData(detailOpt.value.provider_name, detailOpt.value.provider_slug)?.icon}
+																		alt=''
+																	/>
+																</If>
+															}
 														>
-															<HtmlImg
-																class='shrink h-4 w-4'
-																src={getProviderIconData(detailOpt.value.provider_name, detailOpt.value.provider_slug)?.icon}
-																alt=''
+															<Markup
+																class='shrink h-4 w-4 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full'
+																html={providerIconHtml(detailOpt.value.provider_name, detailOpt.value.provider_slug)}
 															/>
 														</If>
-													}
-												>
-													<Markup
-														class='shrink h-4 w-4 flex items-center justify-center [&>svg]:h-full [&>svg]:w-full'
-														html={providerIconHtml(detailOpt.value.provider_name, detailOpt.value.provider_slug)}
-													/>
-												</If>
-											</View>
-											<Text class='shrink font-semibold text-sm truncate'>{detailOpt.value.provider_name || detailOpt.value.provider_slug}</Text>
+													</View>
+													<Text class='shrink font-semibold text-sm truncate'>
+														{detailOpt.value.provider_name || detailOpt.value.provider_slug}
+													</Text>
+												</View>
+												<View class='shrink block space-y-1.5 px-4 py-2 text-xs sm:space-y-2.5 sm:py-3'>
+													<View class='flex items-center justify-between gap-2'>
+														<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+															<Tag class='h-3 w-3' />
+															<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_price')}</Text>
+														</View>
+														<Text class='shrink min-w-auto text-right'>
+															<Text class='text-xs font-medium tabular-nums'>
+																{formatPrice(detailOpt.value.price_input)}
+																{' / '}
+																{formatPrice(detailOpt.value.price_output)}
+															</Text>
+															<>
+																<View class='h-0 w-1' />
+																<Text class='text-[10px] text-muted-foreground'>
+																	{store.getTranslation('chat.provider_selector.price_io_label')}
+																</Text>
+															</>
+														</Text>
+													</View>
+													<View class='flex items-center justify-between gap-2'>
+														<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+															<Cpu class='h-3 w-3' />
+															<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_context')}</Text>
+														</View>
+														<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>
+															{formatContextFull(detailOpt.value.context_length)}{' '}
+															{store.getTranslation('chat.provider_selector.context_tokens')}
+														</Text>
+													</View>
+													<View class='flex items-center justify-between gap-2'>
+														<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+															<Clock class='h-3 w-3' />
+															<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_latency')}</Text>
+														</View>
+														<Text class='shrink min-w-auto text-right'>
+															<Text class='text-xs font-medium tabular-nums'>{formatLatency(detailOpt.value.latency)}</Text>
+															<>
+																<View class='h-0 w-1' />
+																<Text class='text-[10px] text-muted-foreground'>
+																	{store.getTranslation('chat.provider_selector.latency_estimated')}
+																</Text>
+															</>
+														</Text>
+													</View>
+													<View class='flex items-center justify-between gap-2'>
+														<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+															<Gauge class='h-3 w-3' />
+															<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_throughput')}</Text>
+														</View>
+														<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>
+															{formatThroughput(detailOpt.value.throughput)}
+														</Text>
+													</View>
+													<View class='flex items-center justify-between gap-2'>
+														<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+															<Activity class='h-3 w-3' />
+															<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_uptime')}</Text>
+														</View>
+														<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>{formatUptime(detailOpt.value.uptime)}</Text>
+													</View>
+												</View>
+											</>
+										}
+									>
+										<View class='border-border flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12'>
+											<Sparkles class='h-4 w-4 text-muted-foreground shrink-0' />
+											<Text class='shrink min-w-auto font-semibold text-sm'>{store.getTranslation('chat.provider_selector.automatic')}</Text>
 										</View>
 										<View class='shrink block space-y-1.5 px-4 py-2 text-xs sm:space-y-2.5 sm:py-3'>
-											<View class='flex items-center justify-between gap-2'>
-												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-													<Tag class='h-3 w-3' />
-													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_price')}</Text>
-												</View>
-												<Text class='shrink min-w-auto text-right'>
-													<Text class='text-xs font-medium tabular-nums'>
-														{formatPrice(detailOpt.value.price_input)}
-														{' / '}
-														{formatPrice(detailOpt.value.price_output)}
-													</Text>
-													<>
-														<View class='h-0 w-1' />
-														<Text class='text-[10px] text-muted-foreground'>
-															{store.getTranslation('chat.provider_selector.price_io_label')}
+											<If when={autoDetails.value}>
+												<View class='flex items-center justify-between gap-2'>
+													<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+														<Tag class='h-3 w-3' />
+														<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_price')}</Text>
+													</View>
+													<Text class='shrink min-w-auto text-right'>
+														<Text class='text-xs font-medium tabular-nums'>
+															{formatPrice(autoDetails.value.price_input)}
+															{' / '}
+															{formatPrice(autoDetails.value.price_output)}
 														</Text>
-													</>
-												</Text>
-											</View>
-											<View class='flex items-center justify-between gap-2'>
-												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-													<Cpu class='h-3 w-3' />
-													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_context')}</Text>
-												</View>
-												<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>
-													{formatContextFull(detailOpt.value.context_length)} {store.getTranslation('chat.provider_selector.context_tokens')}
-												</Text>
-											</View>
-											<View class='flex items-center justify-between gap-2'>
-												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-													<Clock class='h-3 w-3' />
-													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_latency')}</Text>
-												</View>
-												<Text class='shrink min-w-auto text-right'>
-													<Text class='text-xs font-medium tabular-nums'>{formatLatency(detailOpt.value.latency)}</Text>
-													<>
-														<View class='h-0 w-1' />
-														<Text class='text-[10px] text-muted-foreground'>
-															{store.getTranslation('chat.provider_selector.latency_estimated')}
-														</Text>
-													</>
-												</Text>
-											</View>
-											<View class='flex items-center justify-between gap-2'>
-												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-													<Gauge class='h-3 w-3' />
-													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_throughput')}</Text>
-												</View>
-												<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>{formatThroughput(detailOpt.value.throughput)}</Text>
-											</View>
-											<View class='flex items-center justify-between gap-2'>
-												<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-													<Activity class='h-3 w-3' />
-													<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_uptime')}</Text>
-												</View>
-												<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>{formatUptime(detailOpt.value.uptime)}</Text>
-											</View>
-										</View>
-									</>
-								}
-							>
-								<View class='border-border flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12'>
-									<Sparkles class='h-4 w-4 text-muted-foreground shrink-0' />
-									<Text class='shrink min-w-auto font-semibold text-sm'>{store.getTranslation('chat.provider_selector.automatic')}</Text>
-								</View>
-								<View class='shrink block space-y-1.5 px-4 py-2 text-xs sm:space-y-2.5 sm:py-3'>
-									<If when={autoDetails.value}>
-										<View class='flex items-center justify-between gap-2'>
-											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-												<Tag class='h-3 w-3' />
-												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_price')}</Text>
-											</View>
-											<Text class='shrink min-w-auto text-right'>
-												<Text class='text-xs font-medium tabular-nums'>
-													{formatPrice(autoDetails.value.price_input)}
-													{' / '}
-													{formatPrice(autoDetails.value.price_output)}
-												</Text>
-												<>
-													<View class='h-0 w-1' />
-													<Text class='text-[10px] text-muted-foreground'>{store.getTranslation('chat.provider_selector.price_io_label')}</Text>
-												</>
-											</Text>
-										</View>
-										<View class='flex items-center justify-between gap-2'>
-											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-												<Cpu class='h-3 w-3' />
-												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_context')}</Text>
-											</View>
-											<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>
-												{formatContextFull(autoDetails.value.context_length)} {store.getTranslation('chat.provider_selector.context_tokens')}
-											</Text>
-										</View>
-										<View class='flex items-center justify-between gap-2'>
-											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-												<Clock class='h-3 w-3' />
-												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_latency')}</Text>
-											</View>
-											<Text class='shrink min-w-auto text-right'>
-												<Text class='text-xs font-medium tabular-nums'>{formatLatency(autoDetails.value.latency)}</Text>
-												<>
-													<View class='h-0 w-1' />
-													<Text class='text-[10px] text-muted-foreground'>
-														{store.getTranslation('chat.provider_selector.latency_estimated')}
+														<>
+															<View class='h-0 w-1' />
+															<Text class='text-[10px] text-muted-foreground'>
+																{store.getTranslation('chat.provider_selector.price_io_label')}
+															</Text>
+														</>
 													</Text>
-												</>
-											</Text>
-										</View>
-										<View class='flex items-center justify-between gap-2'>
-											<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
-												<Gauge class='h-3 w-3' />
-												<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_throughput')}</Text>
-											</View>
-											<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>{formatThroughput(autoDetails.value.throughput)}</Text>
+												</View>
+												<View class='flex items-center justify-between gap-2'>
+													<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+														<Cpu class='h-3 w-3' />
+														<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_context')}</Text>
+													</View>
+													<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>
+														{formatContextFull(autoDetails.value.context_length)}{' '}
+														{store.getTranslation('chat.provider_selector.context_tokens')}
+													</Text>
+												</View>
+												<View class='flex items-center justify-between gap-2'>
+													<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+														<Clock class='h-3 w-3' />
+														<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_latency')}</Text>
+													</View>
+													<Text class='shrink min-w-auto text-right'>
+														<Text class='text-xs font-medium tabular-nums'>{formatLatency(autoDetails.value.latency)}</Text>
+														<>
+															<View class='h-0 w-1' />
+															<Text class='text-[10px] text-muted-foreground'>
+																{store.getTranslation('chat.provider_selector.latency_estimated')}
+															</Text>
+														</>
+													</Text>
+												</View>
+												<View class='flex items-center justify-between gap-2'>
+													<View class='shrink min-w-auto flex items-center gap-1.5 text-muted-foreground'>
+														<Gauge class='h-3 w-3' />
+														<Text class='shrink min-w-auto text-xs'>{store.getTranslation('chat.provider_selector.col_throughput')}</Text>
+													</View>
+													<Text class='shrink min-w-auto text-xs font-medium tabular-nums'>
+														{formatThroughput(autoDetails.value.throughput)}
+													</Text>
+												</View>
+											</If>
 										</View>
 									</If>
-								</View>
-							</If>
-						</Scroll>
-					</View>
+								</Scroll>
+							</View>
+						)}
+					</PopupRoom>
 				</PopoverContent>
 			</Popover>
 		</If>

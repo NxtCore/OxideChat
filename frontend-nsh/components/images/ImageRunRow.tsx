@@ -20,7 +20,7 @@ export default function ImagesImageRunRow(props: {run: ImageRun} & ComponentProp
 		<View class='shrink min-w-auto block' testID='image-run' web={{element: 'article'}}>
 			<View class='mb-3 flex items-start gap-4'>
 				<View class='block min-w-0 flex-1'>
-					<Text class='line-clamp-2 max-w-[75ch] text-sm text-foreground' role='header' accessibilityLevel={2}>
+					<Text class='line-clamp-2 max-w-[689px] text-sm text-foreground' role='header' accessibilityLevel={2}>
 						{props.run.prompt}
 					</Text>
 					<View class='mt-1 flex flex-wrap gap-x-3 text-xs tabular-nums text-muted-foreground' web={{element: 'p'}}>

@@ -88,6 +88,8 @@ To work on the interface itself without the connect screen, set `url` in `server
 - `lib/` stands in for what the Vue code imports: `vue.ts` (refs, reactive, computed and watch over NSH signals), `pinia.ts`, `nuxt.tsx` (router, head, plugins), `vueuse.ts`, `toast.tsx`, `flow.tsx`.
 - `ui/` is the Shad kit on NSH's own popups, dialogs and inputs, plus the HTML elements NSH has no tag for (tables, forms, SVG, Markdown).
 - `lib/page.ts` gives the native apps what the code expects of a browser's page: a document (linkedom, so DOMPurify still cleans Markdown and SVG), `localStorage`, cookies, media queries, global keys and file dialogs. `lib/scheme.ts` follows the system's light or dark mode.
+- NSH knows only part of Tailwind. `cx` in `lib/utils.ts` translates the rest while the app runs, with the lists in `lib/class-names.mjs`; `bun run dev` hides NSH's warnings for those. So a warning that still shows is a class without effect: add it to a list if it has an NSH equivalent, write the layout differently if not. `cx` only sees classes that go through it, so on NSH's own elements write `class={cx('tracking-wide')}`, not `class='tracking-wide'`.
+- `lib/theme-bridge.ts` hands a theme's colours, radius, fonts, letter spacing and shadows to NSH. A theme's font shows only where the device has it, as on the web.
 - Types and plain helpers are imported from `../frontend`, so they exist once.
 
 ## Limits

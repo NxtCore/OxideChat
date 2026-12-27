@@ -11,6 +11,7 @@ import {extname, join, normalize} from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
+import {isHandled} from '../lib/class-names.mjs';
 
 const here = join(fileURLToPath(import.meta.url), '../..');
 const icons = join(here, '../frontend/node_modules/@lobehub/icons-static-svg/icons');
@@ -104,7 +105,10 @@ function upgrade(req, socket, head) {
 
 function startNsh() {
 	const nsh = spawn('nsh', ['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], {cwd: here, stdio: ['inherit', 'inherit', 'pipe']});
-	createInterface({input: nsh.stderr}).on('line', line => console.error(line.replaceAll(dev.host, `127.0.0.1:${port}`)));
+	createInterface({input: nsh.stderr}).on('line', line => {
+		const unknown = /unknown class `(.*)`/.exec(line);
+		if (!unknown || !isHandled(unknown[1])) console.error(line.replaceAll(dev.host, `127.0.0.1:${port}`));
+	});
 	nsh.on('error', error => {
 		console.error(`nsh did not start: ${error.message}`);
 		process.exit(1);

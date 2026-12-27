@@ -103,38 +103,40 @@ export default function PagesChatsId(props: ComponentProps) {
 						</ShadBreadcrumb>
 					</If>
 					<If when={chatStore.activeChat?.is_temporary}>
-						<View
-							class='mx-auto flex w-[calc(100%-2rem)] max-w-3xl shrink-0 flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground max-md:mt-2'
-							testID='temporary-chat-banner'
-						>
-							<View class='shrink flex min-w-0 grow basis-64 items-center gap-2'>
-								<EyeOff class='h-4 w-4 shrink-0 text-primary' accessibilityElementsHidden />
-								<Text class='shrink min-w-auto'>{store.getTranslation('chat.temporary.banner', {time: temporaryTimeLeft.value})}</Text>
-							</View>
-							<View class='shrink min-w-auto ml-auto flex flex-wrap items-center justify-end gap-2'>
-								<ShadButton
-									class='h-7 text-xs'
-									size='sm'
-									variant='secondary'
-									testID='save-temporary-chat'
-									disabled={savingTemporary.value}
-									onClick={handleSaveTemporary}
-								>
-									<BookmarkCheck class='mr-1 h-3.5 w-3.5' accessibilityElementsHidden />
-									<Text class='shrink min-w-auto'>{store.getTranslation('chat.temporary.save')}</Text>
-								</ShadButton>
-								<ShadButton
-									class='h-7 text-xs text-destructive hover:bg-destructive/10'
-									size='sm'
-									variant='ghost'
-									testID='delete-temporary-chat'
-									onClick={() => {
-										showDeleteDialog.value = true;
-									}}
-								>
-									<Trash2 class='mr-1 h-3.5 w-3.5' accessibilityElementsHidden />
-									<Text class='shrink min-w-auto'>{store.getTranslation('chat.context_menu.delete')}</Text>
-								</ShadButton>
+						<View class='shrink-0 px-4 max-md:mt-2'>
+							<View
+								class='mx-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground'
+								testID='temporary-chat-banner'
+							>
+								<View class='shrink flex min-w-0 grow basis-64 items-center gap-2'>
+									<EyeOff class='h-4 w-4 shrink-0 text-primary' accessibilityElementsHidden />
+									<Text class='shrink min-w-auto'>{store.getTranslation('chat.temporary.banner', {time: temporaryTimeLeft.value})}</Text>
+								</View>
+								<View class='shrink min-w-auto ml-auto flex flex-wrap items-center justify-end gap-2'>
+									<ShadButton
+										class='h-7 text-xs'
+										size='sm'
+										variant='secondary'
+										testID='save-temporary-chat'
+										disabled={savingTemporary.value}
+										onClick={handleSaveTemporary}
+									>
+										<BookmarkCheck class='mr-1 h-3.5 w-3.5' accessibilityElementsHidden />
+										<Text class='shrink min-w-auto'>{store.getTranslation('chat.temporary.save')}</Text>
+									</ShadButton>
+									<ShadButton
+										class='h-7 text-xs text-destructive hover:bg-destructive/10'
+										size='sm'
+										variant='ghost'
+										testID='delete-temporary-chat'
+										onClick={() => {
+											showDeleteDialog.value = true;
+										}}
+									>
+										<Trash2 class='mr-1 h-3.5 w-3.5' accessibilityElementsHidden />
+										<Text class='shrink min-w-auto'>{store.getTranslation('chat.context_menu.delete')}</Text>
+									</ShadButton>
+								</View>
 							</View>
 						</View>
 					</If>

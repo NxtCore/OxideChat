@@ -7,7 +7,7 @@ import {labelText, nameControl, readLabel} from '../lib/labels';
 import {svgUrl, useIconClass} from '../lib/icon';
 import {css} from '../lib/vue';
 import theme from '../theme.json';
-import {cx} from '../lib/utils';
+import {cx, themed} from '../lib/utils';
 import {IconContext, PlainText, TriggerContext, useTrigger} from './trigger';
 
 export const noop = () => {};
@@ -593,7 +593,7 @@ export function HtmlImg(props: any): JSX.Element {
 	return (
 		<Image
 			src={source()}
-			class={cx('shrink border-border object-fill', props.class)}
+			class={cx('shrink max-w-full border-border object-fill', props.class)}
 			style={[size(), css(props.style)]}
 			testID={props.testID}
 			accessibilityLabel={props.alt || undefined}
@@ -661,7 +661,7 @@ function drawable(markup: string): string {
 		out = out.replace(
 			/<svg[^>]*>/,
 			start =>
-				`${start}<style>@font-face{font-family:Outfit;font-weight:100 900;src:url(data:font/woff2;base64,${font()})}text{font-family:Outfit,sans-serif;letter-spacing:.025em}</style>`
+				`${start}<style>@font-face{font-family:Outfit;font-weight:100 900;src:url(data:font/woff2;base64,${font()})}text{font-family:${svgText(themed().font ?? 'Outfit,sans-serif')};letter-spacing:${themed().tracking}em}</style>`
 		);
 	}
 	return out;

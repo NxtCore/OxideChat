@@ -360,7 +360,9 @@ export default function SettingsStackedAnalyticsChart(
 					/>
 					<If when={hoveredBar.value}>
 						<View
-							class='block pointer-events-none absolute z-20 w-64 rounded-lg border border-border bg-popover px-4 py-3 text-popover-foreground shadow-lg'
+							class={cx(
+								'block pointer-events-none absolute z-20 w-64 rounded-lg border border-border bg-popover px-4 py-3 text-popover-foreground shadow-lg'
+							)}
 							style={css({left: `${hoveredBar.value.x}px`, top: `${hoveredBar.value.y}px`})}
 						>
 							<Text class='mb-2.5 text-sm font-semibold text-muted-foreground' web={{element: 'p'}}>
