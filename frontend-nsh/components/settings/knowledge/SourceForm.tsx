@@ -1,4 +1,4 @@
-import {View, Text, Scroll} from 'nsh';
+import {View, Text} from 'nsh';
 import {useModel, each} from '../../../lib/vue';
 import {
 	ShadFormField,
@@ -12,6 +12,7 @@ import {
 	ShadButton,
 	ShadFormFieldDescription,
 } from '../../../ui';
+import {WideScroll} from '../../../ui/html';
 import {NuxtLink} from '../../../lib/nuxt';
 import {Info, X} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
@@ -325,14 +326,13 @@ export default function SettingsKnowledgeSourceForm(props: {readonly?: boolean} 
 							</If>
 							<Each of={each(info.value.sample)} key={(record, index) => index}>
 								{(record, index) => (
-									<Scroll
-										keyboardShouldPersistTaps='handled'
-										class='font-mono max-h-48 rounded-md border border-border bg-muted/40 text-xs whitespace-nowrap'
+									<WideScroll
+										class='font-mono whitespace-nowrap max-h-48 rounded-md border border-border bg-muted/40 text-xs'
 										contentClass='block p-3'
 										testID='knowledge-source-sample'
 									>
 										<Text>{JSON.stringify(record(), null, 2)}</Text>
-									</Scroll>
+									</WideScroll>
 								)}
 							</Each>
 						</View>

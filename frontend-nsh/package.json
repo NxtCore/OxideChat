@@ -3,14 +3,14 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "nsh package main.tsx --target web",
+		"build": "node scripts/nsh.mjs package main.tsx --target web",
 		"dev": "node scripts/serve.mjs --dev",
 		"keys": "node scripts/keys.mjs",
 		"interface": "node scripts/interface.mjs",
-		"app:android": "node scripts/shell-jar.mjs && nsh package shell.tsx --target android",
-		"app:linux": "nsh package shell.tsx --target linux",
-		"app:macos": "nsh package shell.tsx --target macos --sign -",
-		"app:windows": "nsh package shell.tsx --target windows"
+		"app:android": "node scripts/shell-jar.mjs && node scripts/nsh.mjs package shell.tsx --target android",
+		"app:linux": "node scripts/nsh.mjs package shell.tsx --target linux",
+		"app:macos": "node scripts/nsh.mjs package shell.tsx --target macos --sign -",
+		"app:windows": "node scripts/nsh.mjs package shell.tsx --target windows"
 	},
 	"dependencies": {
 		"@fontsource-variable/outfit": "^5.3.1",

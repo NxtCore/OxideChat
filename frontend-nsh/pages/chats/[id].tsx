@@ -97,7 +97,7 @@ export default function PagesChatsId(props: ComponentProps) {
 								</ShadBreadcrumbLink>
 								<ChevronRight class='h-3.5 w-3.5' accessibilityElementsHidden />
 								<ShadBreadcrumbLink class='truncate'>
-									<Text>{chatStore.activeChat?.title || chatStore.activeChat?.subagent?.agent}</Text>
+									<Text class='shrink truncate'>{chatStore.activeChat?.title || chatStore.activeChat?.subagent?.agent}</Text>
 								</ShadBreadcrumbLink>
 							</ShadBreadcrumbList>
 						</ShadBreadcrumb>

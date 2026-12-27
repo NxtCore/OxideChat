@@ -1,7 +1,7 @@
-import {View, Text, Scroll} from 'nsh';
+import {View, Text} from 'nsh';
 import {useModel, each, Dynamic} from '../../lib/vue';
 import {cx} from '../../lib/utils';
-import {HtmlDetails, HtmlSummary} from '../../ui/html';
+import {HtmlDetails, HtmlSummary, WideScroll} from '../../ui/html';
 import {ShadButton} from '../../ui';
 import {ref, computed, watch} from '../../lib/vue';
 import {Play, Loader2, CheckCircle, XCircle} from '../../lib/icons';
@@ -443,13 +443,9 @@ export default function SettingsToolTestDialog(
 								<HtmlSummary class='cursor-pointer text-muted-foreground hover:text-foreground'>
 									<Text>{store.getTranslation('settings.tool_test.view_output')}</Text>
 								</HtmlSummary>
-								<Scroll
-									keyboardShouldPersistTaps='handled'
-									class='font-mono h-[200px] mt-2 bg-muted rounded text-xs whitespace-nowrap'
-									contentClass='block p-2'
-								>
+								<WideScroll class='font-mono whitespace-nowrap h-[200px] mt-2 bg-muted rounded text-xs' contentClass='block p-2'>
 									<Text>{JSON.stringify(testResult.value.output, null, 2)}</Text>
-								</Scroll>
+								</WideScroll>
 							</HtmlDetails>
 						</If>
 					</View>

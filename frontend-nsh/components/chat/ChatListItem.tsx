@@ -92,7 +92,9 @@ export default function ChatListItem(
 				chat={props.chat}
 				triggerSlot={() => (
 					<ShadButton
-						class={cx('shrink-0 opacity-0 transition-opacity group-hover/chat-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100')}
+						class={cx(
+							'shrink-0 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/chat-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100'
+						)}
 						variant='ghost'
 						size='icon-xs'
 						accessibilityLabel={`Chat options for ${chatTitle.value}`}

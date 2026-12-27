@@ -403,7 +403,7 @@ export default function PagesDeveloperLogs(props: ComponentProps) {
 								</Each>
 							</ShadSelectContent>
 						</ShadSelect>
-						<Text class='text-xs text-muted-foreground'>{store.getTranslation('developer.logs.retention_hint')}</Text>
+						<Text class='max-w-full text-xs text-muted-foreground'>{store.getTranslation('developer.logs.retention_hint')}</Text>
 					</ShadFormField>
 					<ShadButton variant='outline' size='sm' onClick={reload}>
 						<RefreshCw class='h-3.5 w-3.5' accessibilityElementsHidden />

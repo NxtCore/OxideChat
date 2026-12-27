@@ -625,7 +625,7 @@ export default function ChatMessageItem(
 															}
 														>
 															<Markup
-																class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl'
+																class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
 																html={part().html}
 																onClick={handleContentClick}
 															/>
@@ -633,7 +633,7 @@ export default function ChatMessageItem(
 													}
 												>
 													<HtmlDiv
-														class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl'
+														class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
 														onClick={handleContentClick}
 													>
 														<Each of={each(part().blocks)} key={block => block.key}>
@@ -663,7 +663,7 @@ export default function ChatMessageItem(
 																}
 															>
 																<Markup
-																	class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl'
+																	class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
 																	html={seg().html}
 																	onClick={handleContentClick}
 																/>
@@ -671,7 +671,7 @@ export default function ChatMessageItem(
 														}
 													>
 														<HtmlDiv
-															class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl'
+															class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
 															onClick={handleContentClick}
 														>
 															<Each of={each(seg().blocks)} key={block => block.key}>
@@ -798,7 +798,7 @@ export default function ChatMessageItem(
 							</View>
 						</If>
 						<If when={!isEditing.value && !isStreaming.value && !chatStore.activeChat?.subagent}>
-							<View class='shrink absolute right-0 top-full z-10 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'>
+							<View class='shrink absolute right-0 top-full z-10 flex items-center gap-0.5 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-within:opacity-100'>
 								<If when={props.message.sibling_count > 1}>
 									<ShadButton
 										class='h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50'
@@ -929,14 +929,17 @@ export default function ChatMessageItem(
 													}
 												>
 													<Markup
-														class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl'
+														class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
 														html={renderedContent.value}
 														onClick={handleContentClick}
 													/>
 												</If>
 											}
 										>
-											<HtmlDiv class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl' onClick={handleContentClick}>
+											<HtmlDiv
+												class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
+												onClick={handleContentClick}
+											>
 												<Each of={each(renderedContentBlocks.value)} key={block => block.key}>
 													{block => <Markup html={block().html} />}
 												</Each>
@@ -965,7 +968,7 @@ export default function ChatMessageItem(
 															}
 														>
 															<Markup
-																class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl'
+																class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
 																html={seg().html}
 																onClick={handleContentClick}
 															/>
@@ -973,7 +976,7 @@ export default function ChatMessageItem(
 													}
 												>
 													<HtmlDiv
-														class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert max-w-3xl'
+														class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
 														onClick={handleContentClick}
 													>
 														<Each of={each(seg().blocks)} key={block => block.key}>
@@ -1097,7 +1100,7 @@ export default function ChatMessageItem(
 							class={cx(
 								props.message.stream_error || isLastAssistantMessage.value
 									? 'opacity-100'
-									: 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'
+									: 'opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-within:opacity-100'
 							)}
 							message={props.message}
 							modelName={modelDisplayName.value || undefined}

@@ -100,7 +100,7 @@ export default function SettingsAnalyticsOverviewTab(
 									{store.getTranslation(`settings.analytics.${kpi().label}`)}
 								</Text>
 								<Svg
-									class='h-8 w-16 shrink-0'
+									class='h-8 w-16 min-w-0 shrink'
 									accessibilityElementsHidden
 									markup={`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 24"><path d="${kpi().path}" fill="none" stroke-width="1.5"${svgClass('stroke-primary')}${svgClass(kpi().dim && 'opacity-60')} stroke-linecap="round" stroke-linejoin="round"></path></svg>`}
 								/>

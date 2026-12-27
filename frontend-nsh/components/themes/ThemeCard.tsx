@@ -63,7 +63,7 @@ export default function ThemesThemeCard(
 			</HtmlButton>
 			<If when={props.canDelete}>
 				<HtmlButton
-					class='absolute top-2 right-2 z-10 inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+					class='absolute top-2 right-2 z-10 inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 					type='button'
 					accessibilityLabel={`${store.getTranslation('common.delete')} ${props.theme.name}`}
 					onClick={() => {

@@ -186,7 +186,7 @@ export default function PagesSettingsProvidersIndex(props: ComponentProps) {
 														to={`/settings/providers/${provider().id}`}
 														onClick={() => {}}
 													>
-														<Text>{provider().name}</Text>
+														<Text class='shrink truncate'>{provider().name}</Text>
 													</NuxtLink>
 													<Text class='truncate font-mono text-xs text-muted-foreground' web={{element: 'p'}}>
 														{providerHost(provider().base_url)}

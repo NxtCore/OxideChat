@@ -72,7 +72,7 @@ export default function SettingsPresetsGeneralTab(
 						<Text class='shrink min-w-auto'>{t('slug')}</Text>
 					</ShadLabel>
 					<View class='flex items-center gap-2'>
-						<View class='min-w-auto flex flex-1 items-center rounded-md border border-input bg-background focus-within:ring-1 focus-within:ring-ring'>
+						<View class='min-w-0 flex flex-1 items-center rounded-md border border-input bg-background focus-within:ring-1 focus-within:ring-ring'>
 							<Text class='shrink min-w-auto pl-3 font-mono text-xs text-muted-foreground'>{PRESET_KEY_PREFIX}</Text>
 							<HtmlInput
 								class='h-9 min-w-0 flex-1 bg-transparent pr-3 font-mono text-xs outline-none'

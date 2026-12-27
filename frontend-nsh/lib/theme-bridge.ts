@@ -25,8 +25,11 @@ function sync() {
 			'radius-xl': `${radius + 4}px`,
 		});
 	}
-	// NSH names the bundled font after its file.
-	for (const name of ['font-sans', 'font-mono']) if (own[name]) vars[name] = own[name].replace(/^(['"]?)Outfit( Variable)?\1(?=,|$)/, 'Outfit Thin');
+	// NSH names the bundled font after its file. On Linux an emoji font in the list draws the digits, and NSH finds one for emoji without it.
+	for (const name of ['font-sans', 'font-mono']) {
+		const families = own[name]?.split(',').filter(family => !/emoji|symbol/i.test(family));
+		if (families?.length) vars[name] = families.join(',').replace(/^(['"]?)Outfit( Variable)?\1(?=,|$)/, 'Outfit Thin');
+	}
 	themed.set({
 		tracking: own['tracking-normal'] ? parseFloat(own['tracking-normal']) : 0.025,
 		shadows: Object.fromEntries(Object.entries(own).filter(([name]) => /^shadow(-(2xs|xs|sm|md|lg|xl|2xl))?$/.test(name))),

@@ -515,7 +515,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 							</ShadTabsList>
 							<ShadTabsContent class='mt-4 rounded-lg border border-border bg-card' value='members'>
 								<View class='flex items-center gap-2 border-b border-border p-3'>
-									<View class='min-w-auto block relative flex-1'>
+									<View class='min-w-0 block relative flex-1'>
 										<Search class='absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground' />
 										<ShadInput
 											class='pl-8 h-9'

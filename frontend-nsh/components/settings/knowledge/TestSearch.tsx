@@ -120,7 +120,7 @@ export default function SettingsKnowledgeTestSearch(props: {id: string; canSearc
 														pickUser(user());
 													}}
 												>
-													<Text>{user().label}</Text>
+													<Text class='shrink truncate'>{user().label}</Text>
 												</HtmlButton>
 											</View>
 										)}

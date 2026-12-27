@@ -363,7 +363,7 @@ export default function PagesSettingsAppearance(props: ComponentProps) {
 						</Text>
 					</View>
 					<View class='mb-8 flex items-center gap-3'>
-						<View class='min-w-auto block flex-1'>
+						<View class='min-w-0 block flex-1'>
 							<View class='block relative'>
 								<Search class='absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground' />
 								<ShadInput

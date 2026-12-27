@@ -158,7 +158,7 @@ export default function PagesSettingsModelsIndex(props: ComponentProps) {
 													</If>
 												</View>
 												<View class='block flex-1 min-w-0'>
-													<View class='flex items-center gap-2'>
+													<View class='flex flex-wrap items-center gap-x-2 gap-y-1'>
 														<Text class='shrink min-w-auto font-medium text-foreground'>{model().display_name}</Text>
 														<Text
 															class='shrink min-w-auto rounded-md border border-border px-1.5 py-0.5 text-xs text-muted-foreground'

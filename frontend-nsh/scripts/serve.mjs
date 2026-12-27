@@ -3,16 +3,14 @@
 // It answers only this computer; `--host=0.0.0.0` lets phones in the same network connect too.
 // `--dev` runs `nsh dev` on the next port and serves that instead, because it has neither the public files nor
 // an answer for a host name such as `oxidechat.local`.
-import {spawn} from 'node:child_process';
 import {createReadStream, existsSync, readFileSync, statSync} from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import {isIP} from 'node:net';
 import {extname, join, normalize} from 'node:path';
-import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {isHandled} from '../lib/class-names.mjs';
+import {startNsh} from './nsh.mjs';
 
 const here = join(fileURLToPath(import.meta.url), '../..');
 const icons = join(here, '../frontend/node_modules/@lobehub/icons-static-svg/icons');
@@ -104,16 +102,10 @@ function upgrade(req, socket, head) {
 	upstream.end();
 }
 
-function startNsh() {
-	const nsh = spawn('nsh', ['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], {cwd: here, stdio: ['inherit', 'inherit', 'pipe']});
-	createInterface({input: nsh.stderr}).on('line', line => {
-		const unknown = /unknown class `(.*)`/.exec(line);
-		if (!unknown || !isHandled(unknown[1])) console.error(line.replaceAll(dev.host, `127.0.0.1:${port}`));
-	});
-	nsh.on('error', error => {
-		console.error(`nsh did not start: ${error.message}`);
-		process.exit(1);
-	});
+function serveNsh() {
+	const nsh = startNsh(['dev', 'main.tsx', '--target', 'web', '--host', dev.hostname, '--port', dev.port], line =>
+		console.error(line.replaceAll(dev.host, `127.0.0.1:${port}`))
+	);
 	nsh.on('exit', code => process.exit(code ?? 1));
 	for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => nsh.kill(signal));
 }
@@ -130,6 +122,6 @@ for (const host of [options.host, '::1']) {
 	server.listen(port, host, () => {
 		if (host === '::1') return;
 		console.log(`http://127.0.0.1:${port} (API: ${api.origin})`);
-		if (dev) startNsh();
+		if (dev) serveNsh();
 	});
 }

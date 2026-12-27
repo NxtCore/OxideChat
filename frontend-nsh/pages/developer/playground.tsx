@@ -2,7 +2,7 @@ import {View, Text, Scroll} from 'nsh';
 import {unref, each, onKeys, allKeys} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
-import {HtmlButton} from '../../ui/html';
+import {HtmlButton, WideScroll} from '../../ui/html';
 import DeveloperModelCombobox from '../../components/developer/ModelCombobox';
 import {
 	ShadSkeleton,
@@ -369,16 +369,15 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 																		>
 																			<Copy class='h-4 w-4' />
 																		</ShadButton>
-																		<Scroll
-																			keyboardShouldPersistTaps='handled'
+																		<WideScroll
 																			class={cx(
-																				'font-mono max-h-[60dvh] text-xs leading-relaxed text-foreground whitespace-nowrap'
+																				'font-mono whitespace-nowrap max-h-[60dvh] text-xs leading-relaxed text-foreground'
 																			)}
 																			contentClass='block p-4 pr-12'
 																			testID={`playground-code-${language()}`}
 																		>
 																			<Text class='font-mono'>{snippets.value[language()]}</Text>
-																		</Scroll>
+																		</WideScroll>
 																	</View>
 																</ShadTabsContent>
 															)}
@@ -397,14 +396,13 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 																	<Text class='mb-1.5 text-xs font-medium text-muted-foreground' web={{element: 'p'}}>
 																		{store.getTranslation('developer.playground.request')}
 																	</Text>
-																	<Scroll
-																		keyboardShouldPersistTaps='handled'
-																		class='font-mono max-h-80 rounded-md bg-muted text-xs text-foreground whitespace-nowrap'
+																	<WideScroll
+																		class='font-mono whitespace-nowrap max-h-80 rounded-md bg-muted text-xs text-foreground'
 																		contentClass='block p-3'
 																		testID='playground-request'
 																	>
 																		<Text>{JSON.stringify(unref(chat).lastRequest.value, null, 2)}</Text>
-																	</Scroll>
+																	</WideScroll>
 																</View>
 																<If when={unref(chat).lastHeaders.value.length}>
 																	<View class='block'>

@@ -1,6 +1,6 @@
 // The shadcn components of frontend/components/ui, with the same classes, over nsh/base.
 import {cleanup, computed as memo, context, effect, safeArea, Scroll, signal, Text, untracked, View, windowSize} from 'nsh';
-import {barsPadding} from '../lib/screen';
+import {barsPadding, bottomInset, screenHeight} from '../lib/screen';
 import type {JSX, Signal} from 'nsh';
 import {Dialog, Input, Menu, MenuItem, MenuSeparator, Popover, Sheet, Slider, Submenu, Switch, Tooltip, Checkbox} from 'nsh/base';
 import {document, registerInput, window} from '../lib/browser';
@@ -911,7 +911,9 @@ function DialogCloseButton(props: {close: () => void; inSheet?: boolean}): JSX.E
 export function ShadDialogContent(props: Props): JSX.Element {
 	const dialog = DialogContext();
 	const classes = () => raw('m-auto border-border bg-background grid w-full gap-4 rounded-lg border p-6 shadow-lg sm:max-w-lg', props.class);
-	const scrolls = untracked(() => /overflow-(y-)?auto/.test(classes()));
+	// A dialog with a height of its own scrolls a part of its content. Any other may be higher than a phone, or than what the keyboard leaves.
+	const scrolls = untracked(() => /overflow-(y-)?auto/.test(classes()) || !/(^|\s)(max-h-|h-|overflow-hidden)/.test(classes()));
+	const percent = () => Number(/(?:^|\s)(?:max-)?h-\[(\d+)d?vh\]/.exec(classes())?.[1] ?? 100);
 	const guarded = (name: string) => {
 		let open = false;
 		props[name]?.({preventDefault: () => (open = true), stopPropagation() {}, target: {}, detail: {originalEvent: {target: {}}}});
@@ -930,7 +932,11 @@ export function ShadDialogContent(props: Props): JSX.Element {
 			}}
 			backdropClass='bg-black/80'
 			class={cn(scrolls ? scrollClasses(classes())[0] : classes(), 'relative shrink')}
-			style={{width: windowSize().width - 32, maxHeight: (windowSize().height * Number(/max-h-\[(\d+)d?vh\]/.exec(classes())?.[1] ?? 100)) / 100}}
+			style={{
+				width: windowSize().width - 32,
+				maxHeight: Math.min((screenHeight() * percent()) / 100, screenHeight() - 32),
+				translate: [0, (safeArea().top - bottomInset()) / 2],
+			}}
 			testID={props.testID}
 		>
 			<If when={dialog?.open()}>

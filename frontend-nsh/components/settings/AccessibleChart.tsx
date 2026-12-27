@@ -1,7 +1,8 @@
-import {View, Text, Scroll} from 'nsh';
+import {View, Text} from 'nsh';
 import {unref, renderSlot, each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {ShadButton, ShadTable, ShadTableCaption, ShadTableHeader, ShadTableRow, ShadTableHead, ShadTableBody, ShadTableCell} from '../../ui';
+import {WideScroll} from '../../ui/html';
 import {BarChart3, Table2} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import {ref, useId, computed} from '../../lib/vue';
@@ -66,7 +67,7 @@ export default function SettingsAccessibleChart(
 			<If
 				when={!showTable.value}
 				else={
-					<Scroll keyboardShouldPersistTaps='handled' class='border-border max-h-64 rounded-md border' contentClass='block'>
+					<WideScroll class='border-border max-h-64 rounded-md border' contentClass='block'>
 						<If
 							when={props.rows.length}
 							else={
@@ -107,7 +108,7 @@ export default function SettingsAccessibleChart(
 								</ShadTableBody>
 							</ShadTable>
 						</If>
-					</Scroll>
+					</WideScroll>
 				}
 			>
 				<View class='block'>

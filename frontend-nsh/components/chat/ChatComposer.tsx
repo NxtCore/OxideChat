@@ -434,7 +434,7 @@ export default function ChatComposer(props: ComponentProps) {
 										<HtmlImg class='h-full w-full object-cover' src={img().previewUrl} alt='Attached image' />
 										<HtmlButton
 											class={cx(
-												'absolute top-0.5 right-0.5 flex min-h-6 min-w-6 size-6 items-center justify-center rounded-full bg-background/80 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-ring-visible'
+												'absolute top-0.5 right-0.5 flex min-h-6 min-w-6 size-6 items-center justify-center rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 focus-ring-visible'
 											)}
 											type='button'
 											accessibilityLabel={store.getTranslation('chat.composer.remove_attachment', {name: img().file?.name ?? ''})}

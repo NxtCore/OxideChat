@@ -1,7 +1,7 @@
-import {View, Text, Scroll} from 'nsh';
+import {View, Text} from 'nsh';
 import {useEmit, useModel, each, css, unref} from '../../lib/vue';
 import {cx} from '../../lib/utils';
-import {HtmlLabel, HtmlInput, HtmlDiv} from '../../ui/html';
+import {HtmlLabel, HtmlInput, HtmlDiv, WideScroll} from '../../ui/html';
 import {ShadTabs, ShadTabsList, ShadTabsTrigger, ShadTabsContent, ShadInput, ShadButton} from '../../ui';
 import {useClipboard} from '../../lib/vueuse';
 import {Check, Copy, Loader2} from '../../lib/icons';
@@ -156,14 +156,13 @@ export default function ImagesImageSvgPanel(props: {markup: string; saving: bool
 					</If>
 					<Text class='shrink min-w-auto'>{store.getTranslation(unref(copied) ? 'images.svg.copied' : 'images.svg.copy')}</Text>
 				</ShadButton>
-				<Scroll
-					keyboardShouldPersistTaps='handled'
-					class='font-mono min-h-0 flex-1 rounded-lg border border-border bg-background text-xs leading-relaxed whitespace-nowrap'
+				<WideScroll
+					class='font-mono whitespace-nowrap min-h-0 flex-1 rounded-lg border border-border bg-background text-xs leading-relaxed'
 					contentClass='block p-3'
 					testID='svg-code'
 				>
 					<Text class='font-mono'>{code.value}</Text>
-				</Scroll>
+				</WideScroll>
 			</ShadTabsContent>
 			<If when={hasSvgEdits(edits.value)}>
 				<View class='flex shrink-0 gap-2 border-t border-border p-4' testID='svg-save-bar'>

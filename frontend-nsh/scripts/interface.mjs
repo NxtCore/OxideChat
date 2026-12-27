@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {startNsh} from './nsh.mjs';
 
 const out = process.argv[2] ?? '../frontend/public/app';
 const key = process.env.NSH_RELEASE_KEY_FILE ?? 'keys/release.secret';
@@ -11,7 +12,10 @@ const file = join(out, 'interface.nshpkg');
 
 mkdirSync(out, {recursive: true});
 // The same build for every version, or the apps would refuse the older interface of a server that is rolled back.
-execFileSync('nsh', ['publish', 'main.tsx', '--key', key, '--cert', cert, '--build', '2', '--source-map', 'none', '-o', file], {stdio: 'inherit'});
+const code = await new Promise(done =>
+	startNsh(['publish', 'main.tsx', '--key', key, '--cert', cert, '--build', '2', '--source-map', 'none', '-o', file]).on('close', done)
+);
+if (code) process.exit(code);
 const interfaceFile = {
 	version: JSON.parse(readFileSync('nsh.json', 'utf8')).version,
 	runtime: execFileSync('nsh', ['--version'], {encoding: 'utf8'}).split(' ')[1],

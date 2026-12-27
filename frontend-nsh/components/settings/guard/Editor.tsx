@@ -265,7 +265,7 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 
 	return (
 		<View class='shrink min-w-auto fixed inset-0 z-40 flex flex-col bg-background' style={barsPadding()} testID='guard-designer'>
-			<View class='flex h-14 shrink-0 items-center gap-2 border-b border-border px-3' web={{element: 'header'}}>
+			<View class='flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2' web={{element: 'header'}}>
 				<ShadButton
 					class='shrink-0'
 					variant='ghost'
@@ -279,7 +279,7 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 					<ArrowLeft class='h-4 w-4' />
 				</ShadButton>
 				<ShadInput
-					class='h-9 max-w-sm font-medium'
+					class='h-9 min-w-40 max-w-sm flex-1 font-medium'
 					modelValue={form.name}
 					onUpdateModelValue={($value: any) => {
 						form.name = $value;

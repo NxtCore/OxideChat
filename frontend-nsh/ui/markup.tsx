@@ -5,7 +5,7 @@ import type {JSX} from 'nsh';
 import {window} from '../lib/browser';
 import {cx, raw} from '../lib/utils';
 import {css} from '../lib/vue';
-import {domEvent, HtmlImg, HtmlTable, HtmlTbody, HtmlTd, HtmlTh, HtmlThead, HtmlTr, Svg} from './html';
+import {domEvent, HtmlImg, HtmlTable, HtmlTbody, HtmlTd, HtmlTh, HtmlThead, HtmlTr, Svg, WideScroll} from './html';
 
 type El = any;
 /** Measures of one prose size, in em of the element they belong to: font size, line height, top and bottom margin. */
@@ -297,7 +297,7 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 	if (element === 'PRE') {
 		const inWrapper = !!node.closest('.code-block-wrapper');
 		return (
-			<View class={inWrapper ? 'p-4' : 'rounded-md bg-popover px-4 py-3'} style={space}>
+			<Scroll horizontal class={inWrapper ? '' : 'rounded-md bg-popover'} contentClass={inWrapper ? 'p-4' : 'px-4 py-3'} style={space}>
 				<Text
 					selectable
 					class={cx(
@@ -308,7 +308,7 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 				>
 					{spans(kids(node), draw, true)}
 				</Text>
-			</View>
+			</Scroll>
 		);
 	}
 	if (/^H[1-6]$/.test(element)) {
@@ -378,10 +378,14 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 			</HtmlTr>
 		);
 		return (
-			<HtmlTable class='w-full' style={space}>
-				<HtmlThead>{rows.filter(tr => tr.closest('thead')).map(tr => row(tr, true, false))}</HtmlThead>
-				<HtmlTbody>{rows.filter(tr => !tr.closest('thead')).map((tr, index, all) => row(tr, false, index === all.length - 1))}</HtmlTbody>
-			</HtmlTable>
+			<View style={space}>
+				<WideScroll>
+					<HtmlTable class='w-full'>
+						<HtmlThead>{rows.filter(tr => tr.closest('thead')).map(tr => row(tr, true, false))}</HtmlThead>
+						<HtmlTbody>{rows.filter(tr => !tr.closest('thead')).map((tr, index, all) => row(tr, false, index === all.length - 1))}</HtmlTbody>
+					</HtmlTable>
+				</WideScroll>
+			</View>
 		);
 	}
 	if (/(^|\s)overflow-x-auto/.test(own)) {
