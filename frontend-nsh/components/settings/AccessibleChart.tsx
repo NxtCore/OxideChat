@@ -66,7 +66,7 @@ export default function SettingsAccessibleChart(
 			<If
 				when={!showTable.value}
 				else={
-					<Scroll class='border-border max-h-64 rounded-md border' contentClass='block'>
+					<Scroll keyboardShouldPersistTaps='handled' class='border-border max-h-64 rounded-md border' contentClass='block'>
 						<If
 							when={props.rows.length}
 							else={

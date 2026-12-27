@@ -4,7 +4,7 @@ import {cx} from '../../lib/utils';
 import {WideScroll, HtmlImg, HtmlForm, HtmlButton} from '../../ui/html';
 import {ShadButton, ShadDropdownMenu, ShadDropdownMenuTrigger, ShadDropdownMenuContent, ShadDropdownMenuItem, ShadSkeleton, ShadInput} from '../../ui';
 import {NuxtLink} from '../../lib/nuxt';
-import {onKeyStroke, useObjectUrl} from '../../lib/vueuse';
+import {onKeyStroke, useMediaQuery, useObjectUrl} from '../../lib/vueuse';
 import {AlertTriangle, ArrowLeft, BoxSelect, Download, Layers, Loader2, Maximize2, PenTool, Scissors, Sparkles} from '../../lib/icons';
 import {toast} from '../../lib/toast';
 import ImageCanvas from '../../components/images/ImageCanvas';
@@ -213,8 +213,23 @@ export default function PagesImagesId(props: ComponentProps) {
 		}
 	}
 
+	const narrow = useMediaQuery('(width < 40rem)');
+	const areaButton = () => (
+		<ShadButton
+			type='button'
+			variant={selecting.value ? 'secondary' : 'ghost'}
+			size='sm'
+			testID='image-select-area'
+			onClick={toggleArea}
+			accessibilityState={{pressed: selecting.value}}
+		>
+			<BoxSelect />
+			<Text class='shrink min-w-auto'>{store.getTranslation(selecting.value ? 'images.select_area_cancel' : 'images.select_area')}</Text>
+		</ShadButton>
+	);
+
 	return (
-		<Scroll class='shrink min-w-auto h-full' contentClass='flex flex-col lg:h-full'>
+		<Scroll keyboardShouldPersistTaps='handled' class='shrink min-w-auto h-full' contentClass='flex flex-col lg:h-full'>
 			<View class='flex shrink-0 items-center gap-2 border-b border-border px-3 py-2' web={{element: 'header'}}>
 				<ShadButton asChild variant='ghost' size='sm'>
 					<NuxtLink to='/images' testID='image-back'>
@@ -351,23 +366,9 @@ export default function PagesImagesId(props: ComponentProps) {
 									<If when={changeModel.value}>
 										<HtmlForm class='shrink-0 px-4 pb-4' onSubmit={change}>
 											<View class='flex items-center gap-1 rounded-2xl border border-border bg-card p-2 max-sm:flex-wrap focus-within:border-ring/60'>
-												<If when={areaModel.value}>
-													<ShadButton
-														type='button'
-														variant={selecting.value ? 'secondary' : 'ghost'}
-														size='sm'
-														testID='image-select-area'
-														onClick={toggleArea}
-														accessibilityState={{pressed: selecting.value}}
-													>
-														<BoxSelect />
-														<Text class='shrink min-w-auto'>
-															{store.getTranslation(selecting.value ? 'images.select_area_cancel' : 'images.select_area')}
-														</Text>
-													</ShadButton>
-												</If>
+												<If when={areaModel.value && !narrow.value}>{areaButton()}</If>
 												<ShadInput
-													class='h-8 min-w-0 flex-1 max-sm:order-first max-sm:basis-full border-none bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent'
+													class='h-8 min-w-0 flex-1 max-sm:basis-full border-none bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent'
 													modelValue={prompt.value}
 													onUpdateModelValue={($value: any) => {
 														prompt.value = $value;
@@ -379,6 +380,7 @@ export default function PagesImagesId(props: ComponentProps) {
 														!selecting.value ? 'images.change_placeholder' : area.value ? 'images.change_area' : 'images.draw_area'
 													)}
 												/>
+												<If when={areaModel.value && narrow.value}>{areaButton()}</If>
 												<ImageModelSelect
 													selected={selecting.value ? areaModel.value : changeModel.value}
 													action={selecting.value ? 'area' : 'change'}

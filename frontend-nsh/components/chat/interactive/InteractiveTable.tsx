@@ -285,7 +285,7 @@ export default function ChatInteractiveTable(
 								<Text>{props.caption || store.getTranslation('chat.interactive_ui.table_title')}</Text>
 							</ShadDialogTitle>
 						</ShadDialogHeader>
-						<Scroll class='min-h-0 flex-1' contentClass='block'>
+						<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 flex-1' contentClass='block'>
 							<InteractiveTable
 								columns={props.columns}
 								rows={props.rows}

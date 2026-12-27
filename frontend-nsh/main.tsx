@@ -1,11 +1,13 @@
 import './node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2';
-import {mount, Scroll} from 'nsh';
+import {mount, safeArea, Scroll, View} from 'nsh';
 import App from './app';
 import {startHead, startRouter} from './lib/nuxt';
 import {createStores} from './lib/pinia';
 import fetchPlugin from './plugins/fetch';
 import themePlugin from './plugins/theme.client';
+import {bottomInset} from './lib/screen';
 import {startTheme} from './lib/theme-bridge';
+import {native, usePage} from './lib/browser';
 import './stores/budgetStore';
 import './stores/chatStore';
 import './stores/developerStore';
@@ -25,6 +27,8 @@ import './stores/providerBillingStore';
 import './stores/theme';
 import './stores/workspaceStore';
 
+if (native) usePage(await (await import('./lib/page')).openPage());
+
 createStores();
 fetchPlugin();
 themePlugin();
@@ -33,7 +37,9 @@ startHead();
 startRouter();
 
 mount(() => (
-	<Scroll class='size-full bg-background' contentClass='min-h-full text-base text-foreground tracking-normal'>
-		<App />
-	</Scroll>
+	<View class='size-full bg-background' style={{paddingTop: safeArea().top, paddingBottom: bottomInset()}}>
+		<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass='min-h-full text-base text-foreground tracking-normal'>
+			<App />
+		</Scroll>
+	</View>
 ));

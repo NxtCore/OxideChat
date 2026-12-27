@@ -32,7 +32,7 @@ import {computed, onMounted, onUnmounted, reactive, ref, watch} from '../../lib/
 import {Bot, Link2, Loader2, Network, Plus, Search, Trash2, Users} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import {useIconsStore} from '../../stores/icons';
-import {sanitizeSvg} from '../../../frontend/utils/sanitizeSvg';
+import {sanitizeSvg} from '../../utils/sanitizeSvg';
 import DefaultModelPicker from '../../components/settings/DefaultModelPicker';
 import ProviderAllowlistEditor from '../../components/settings/ProviderAllowlistEditor';
 import type {TeamProviderRouting} from '../../../frontend/types/generated/TeamProviderRouting';
@@ -531,7 +531,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 										{store.getTranslation('settings.teams.selected_count', {count: form.member_ids.length})}
 									</Text>
 								</View>
-								<Scroll class='max-h-80' contentClass='block p-2'>
+								<Scroll keyboardShouldPersistTaps='handled' class='max-h-80' contentClass='block p-2'>
 									<If when={filteredUsers.value.length === 0}>
 										<Text class='py-8 text-center text-sm text-muted-foreground' web={{element: 'p'}}>
 											{store.getTranslation('settings.teams.no_members')}
@@ -638,7 +638,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 											>
 												{store.getTranslation('settings.teams.providers')}
 											</Text>
-											<Scroll class='max-h-72' contentClass='block space-y-1'>
+											<Scroll keyboardShouldPersistTaps='handled' class='max-h-72' contentClass='block space-y-1'>
 												<Each of={each(providers.value)} key={provider => provider.id}>
 													{provider => (
 														<HtmlLabel class='flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent/40'>
@@ -654,6 +654,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 											</Scroll>
 										</View>
 										<Scroll
+											keyboardShouldPersistTaps='handled'
 											class='shrink max-h-72'
 											contentClass='block p-3'
 											ref={(el: any) => {

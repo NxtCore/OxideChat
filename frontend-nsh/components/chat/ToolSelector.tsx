@@ -286,7 +286,7 @@ export default function ChatToolSelector(
 				<If
 					when={showAccounts.value}
 					else={
-						<Scroll class='max-h-[var(--reka-popover-content-available-height)]' contentClass='flex flex-col'>
+						<Scroll keyboardShouldPersistTaps='handled' class='max-h-[var(--reka-popover-content-available-height)]' contentClass='flex flex-col'>
 							<View class='shrink block border-b border-border p-2'>
 								<View class='flex items-center justify-between px-1 pb-1.5'>
 									<Text class='shrink min-w-auto font-semibold text-foreground'>{store.getTranslation('chat.tool_selector.title')}</Text>
@@ -327,7 +327,7 @@ export default function ChatToolSelector(
 									</Text>
 								</If>
 							</View>
-							<Scroll class='shrink max-h-72' contentClass='block p-1'>
+							<Scroll keyboardShouldPersistTaps='handled' class='shrink max-h-72' contentClass='block p-1'>
 								<If
 									when={groupedHeads.value.length > 0}
 									else={
@@ -606,7 +606,7 @@ export default function ChatToolSelector(
 							</View>
 							<Text class='shrink min-w-auto pr-1 text-xs tabular-nums text-muted-foreground'>{accountCount.value}</Text>
 						</View>
-						<Scroll class={cx('shrink max-h-80 overscroll-contain')} contentClass='block px-1'>
+						<Scroll keyboardShouldPersistTaps='handled' class={cx('shrink max-h-80 overscroll-contain')} contentClass='block px-1'>
 							<Each of={each(accountGroups.value)} key={group => group.server.id}>
 								{group => (
 									<View class='border-b border-border last:border-b-0 block py-1.5' web={{element: 'section'}}>

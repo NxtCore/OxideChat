@@ -113,7 +113,7 @@ export default function ChatChatParameters(props: ComponentProps) {
 
 	return (
 		<View class='shrink min-w-auto flex min-h-0 flex-1 flex-col' testID='sampling-panel'>
-			<Scroll class='min-h-0 flex-1 overscroll-contain' contentClass='block space-y-4 p-4'>
+			<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 flex-1 overscroll-contain' contentClass='block space-y-4 p-4'>
 				<View class='block space-y-2'>
 					<ShadLabel for='chat-system-prompt'>
 						<Text class='shrink min-w-auto'>{store.getTranslation('chat.composer.system_prompt')}</Text>

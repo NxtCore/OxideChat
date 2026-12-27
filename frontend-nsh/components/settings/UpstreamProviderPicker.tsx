@@ -97,7 +97,7 @@ export default function SettingsUpstreamProviderPicker(
 							{store.getTranslation('settings.provider_allowlist.selected', {count: props.modelValue?.length ?? 0})}
 						</Text>
 					</View>
-					<Scroll class='max-h-72' contentClass='block p-1' testID={`${props.testId}-list`}>
+					<Scroll keyboardShouldPersistTaps='handled' class='max-h-72' contentClass='block p-1' testID={`${props.testId}-list`}>
 						<Each of={each(visibleOptions.value)} key={option => option.slug}>
 							{option => (
 								<HtmlLabel

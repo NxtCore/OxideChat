@@ -37,7 +37,7 @@ import {isPresetKey, presetAsModel, providerModelId, splitPresetKey} from '../..
 import {useIconsStore} from '../../stores/icons';
 import {useMainStore} from '../../stores';
 import {useMarkdown, createStreamingBlockCache, type RenderedMarkdownBlock, type StreamingBlockCache} from '../../composables/useMarkdown';
-import {sanitizeSvg} from '../../../frontend/utils/sanitizeSvg';
+import {sanitizeSvg} from '../../utils/sanitizeSvg';
 import {useChatStyle} from '../../composables/useChatStyle';
 import {computed, ref, onUnmounted, watch, nextTick} from '../../lib/vue';
 import {useChatStream} from '../../composables/useChatStream';
@@ -1130,6 +1130,7 @@ export default function ChatMessageItem(
 								</ShadDialogTitle>
 							</ShadDialogHeader>
 							<Scroll
+								keyboardShouldPersistTaps='handled'
 								class={cx('font-mono max-h-[50vh] whitespace-pre-wrap break-words rounded-md bg-muted text-sm')}
 								contentClass='block p-3'
 								testID='interactive-preview'

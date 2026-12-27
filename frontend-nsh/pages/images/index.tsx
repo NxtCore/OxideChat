@@ -56,7 +56,7 @@ export default function PagesImagesIndex(props: ComponentProps) {
 	onMounted(() => allowed && load(images.loaded ? images.refresh : images.loadMore));
 
 	return (
-		<Scroll class='shrink min-w-auto h-full' contentClass='block'>
+		<Scroll keyboardShouldPersistTaps='handled' class='shrink min-w-auto h-full' contentClass='block'>
 			<View class='block mx-auto max-w-6xl px-4 py-6 lg:px-8'>
 				<Text class='mb-4 text-xl font-semibold text-foreground' role='header' accessibilityLevel={1}>
 					{store.getTranslation('images.title')}

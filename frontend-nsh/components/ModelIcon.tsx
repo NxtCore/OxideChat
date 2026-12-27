@@ -3,7 +3,7 @@ import {withDefaults} from '../lib/vue';
 import {cx} from '../lib/utils';
 import {HtmlImg, Markup} from '../ui/html';
 import {Bot} from '../lib/icons';
-import {sanitizeSvg} from '../../frontend/utils/sanitizeSvg';
+import {sanitizeSvg} from '../utils/sanitizeSvg';
 import {useIconsStore} from '../stores/icons';
 import {computed} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';

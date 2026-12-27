@@ -106,6 +106,7 @@ export default function DeveloperModelCombobox(props: {models: string[]; modelVa
 					/>
 				</View>
 				<Scroll
+					keyboardShouldPersistTaps='handled'
 					class='max-h-60'
 					contentClass='block p-1'
 					ref={(el: any) => {

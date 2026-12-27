@@ -6,6 +6,7 @@ import {useMainStore} from '../stores';
 import {useLiveAnnouncer} from '../composables/useLiveAnnouncer';
 import {computed, watch} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
+import {screenHeight} from '../lib/screen';
 
 export default function BootScreen(props: ComponentProps) {
 	const store = useMainStore();
@@ -50,7 +51,12 @@ export default function BootScreen(props: ComponentProps) {
 	);
 
 	return (
-		<View class={cx('shrink min-w-auto flex h-screen flex-col items-center justify-center gap-4')} role='status' accessibilityLiveRegion='polite'>
+		<View
+			style={{height: screenHeight()}}
+			class={cx('shrink min-w-auto flex h-screen flex-col items-center justify-center gap-4')}
+			role='status'
+			accessibilityLiveRegion='polite'
+		>
 			<Svg
 				class='animate-spin text-primary'
 				accessibilityElementsHidden

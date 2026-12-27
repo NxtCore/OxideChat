@@ -125,7 +125,7 @@ export default function ChatList(props: ComponentProps) {
 					</ShadSidebarMenuButton>
 				</If>
 			</View>
-			<Scroll class={iconic('flex-1 group-data-[collapsible=icon]:hidden')} contentClass='block space-y-1 px-2'>
+			<Scroll keyboardShouldPersistTaps='handled' class={iconic('flex-1 group-data-[collapsible=icon]:hidden')} contentClass='block space-y-1 px-2'>
 				<If
 					when={chatStore.chatsLoading}
 					else={

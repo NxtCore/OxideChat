@@ -202,7 +202,7 @@ export default function SettingsAnalyticsDashboard(
 										}}
 										placeholder={store.getTranslation('settings.admin_users.search')}
 									/>
-									<Scroll class='max-h-52' contentClass='block space-y-0.5'>
+									<Scroll keyboardShouldPersistTaps='handled' class='max-h-52' contentClass='block space-y-0.5'>
 										<HtmlButton
 											class={cx(
 												'w-full flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent text-left',

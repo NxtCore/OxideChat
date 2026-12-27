@@ -10,7 +10,7 @@ import {useMainStore} from '../../stores';
 import {useChatStore} from '../../stores/chatStore';
 import {useModelStore} from '../../stores/modelStore';
 import {useIconsStore} from '../../stores/icons';
-import {sanitizeSvg} from '../../../frontend/utils/sanitizeSvg';
+import {sanitizeSvg} from '../../utils/sanitizeSvg';
 import {DEFAULT_STARTER_KEYS} from '../../../frontend/utils/starters';
 import {ADMIN_PROVIDERS_EDIT} from '../../../frontend/types/generated/permissions';
 import {useMarkdown} from '../../composables/useMarkdown';
@@ -90,6 +90,7 @@ export default function ChatEmptyState(props: ComponentProps) {
 
 	return (
 		<Scroll
+			keyboardShouldPersistTaps='handled'
 			class={cx('shrink min-w-auto min-h-0 flex-1 [&>*]:shrink-0', props.class)}
 			contentClass='flex grow flex-col items-center justify-center px-4 py-8 sm:px-8'
 		>

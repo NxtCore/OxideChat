@@ -1,3 +1,4 @@
+import {native} from '../lib/browser';
 import {ref} from '../lib/vue';
 import type {HighlighterCore, LanguageInput} from 'shiki/core';
 
@@ -72,7 +73,7 @@ export function ensureShikiCore(): Promise<HighlighterCore> {
 			const hl = await createHighlighterCore({
 				themes: [darkTheme.default, lightTheme.default],
 				langs: [],
-				engine: createJavaScriptRegexEngine(),
+				engine: createJavaScriptRegexEngine(native ? {target: 'ES2018'} : undefined),
 			});
 			coreInstance = hl;
 			isShikiCoreReady.value = true;

@@ -1,4 +1,5 @@
 import {windowSize} from 'nsh';
+import {screenHeight} from './screen';
 import {twMerge} from 'tailwind-merge';
 
 type ClassValue = string | number | null | false | undefined | ClassValue[] | Record<string, any>;
@@ -22,7 +23,8 @@ const BREAKPOINTS = [1536, 1280, 1024, 768, 640];
 
 /** A length of the page's viewport or root font in px: `90dvh`, `calc(100vw-1rem)`. */
 function length(value: string): number | null {
-	const {width, height} = windowSize();
+	const {width} = windowSize();
+	const height = screenHeight();
 	const units: Record<string, number> = {vh: height / 100, dvh: height / 100, svh: height / 100, vw: width / 100, dvw: width / 100, rem: 16, px: 1};
 	let total = 0;
 	for (const [all, sign, number, unit] of value.replace(/^calc\(|\)$|_/g, '').matchAll(/([+-]?)([\d.]+)([a-z%]*)/g)) {
@@ -44,7 +46,7 @@ function translate(name: string): string {
 	}
 	// NSH's own `min-h-screen` is not replaced by `lg:min-h-0`, a length is.
 	const named = /^(.*?(?:min-|max-)?h-)(?:screen|dvh|svh)$/.exec(name);
-	if (named) return `${named[1]}[${windowSize().height}px]`;
+	if (named) return `${named[1]}[${screenHeight()}px]`;
 	if (name === 'container') return `w-full max-w-[${BREAKPOINTS.find(at => windowSize().width >= at) ?? windowSize().width}px]`;
 	let result = seen.get(name);
 	if (result === undefined) {

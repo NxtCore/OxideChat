@@ -326,6 +326,7 @@ export default function SettingsKnowledgeSourceForm(props: {readonly?: boolean} 
 							<Each of={each(info.value.sample)} key={(record, index) => index}>
 								{(record, index) => (
 									<Scroll
+										keyboardShouldPersistTaps='handled'
 										class='font-mono max-h-48 rounded-md border border-border bg-muted/40 text-xs whitespace-nowrap'
 										contentClass='block p-3'
 										testID='knowledge-source-sample'

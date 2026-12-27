@@ -16,6 +16,7 @@ import {useBootAuth} from '../composables/useBootAuth';
 import {useChatShortcuts} from '../composables/useChatShortcuts';
 import {watch, onMounted} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
+import {screenHeight} from '../lib/screen';
 
 export default function LayoutsDefault(props: ComponentProps) {
 	const store = useMainStore();
@@ -58,7 +59,7 @@ export default function LayoutsDefault(props: ComponentProps) {
 					<If
 						when={!store.auth.isAuthenticated}
 						else={
-							<ShadSidebarProvider class={cx('flex h-screen overflow-hidden w-full')}>
+							<ShadSidebarProvider style={{height: screenHeight()}} class={cx('flex h-screen overflow-hidden w-full')}>
 								<AppSidebar
 									onOpenSearch={() => {
 										searchOpen.value = true;

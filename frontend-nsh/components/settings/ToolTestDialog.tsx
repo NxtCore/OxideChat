@@ -443,7 +443,11 @@ export default function SettingsToolTestDialog(
 								<HtmlSummary class='cursor-pointer text-muted-foreground hover:text-foreground'>
 									<Text>{store.getTranslation('settings.tool_test.view_output')}</Text>
 								</HtmlSummary>
-								<Scroll class='font-mono h-[200px] mt-2 bg-muted rounded text-xs whitespace-nowrap' contentClass='block p-2'>
+								<Scroll
+									keyboardShouldPersistTaps='handled'
+									class='font-mono h-[200px] mt-2 bg-muted rounded text-xs whitespace-nowrap'
+									contentClass='block p-2'
+								>
 									<Text>{JSON.stringify(testResult.value.output, null, 2)}</Text>
 								</Scroll>
 							</HtmlDetails>

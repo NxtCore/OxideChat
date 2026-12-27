@@ -103,7 +103,7 @@ export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessRe
 							<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
 								{t('providers_hint')}
 							</Text>
-							<Scroll class='max-h-56 rounded-md border border-border' contentClass='block p-1'>
+							<Scroll keyboardShouldPersistTaps='handled' class='max-h-56 rounded-md border border-border' contentClass='block p-1'>
 								<Each of={each(props.data.providers)} key={provider => provider.id}>
 									{provider => (
 										<HtmlLabel
@@ -145,7 +145,7 @@ export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessRe
 											onKeydown={onKeys('enter.prevent', addSlug)}
 										/>
 									</View>
-									<Scroll class='max-h-56' contentClass='block p-1'>
+									<Scroll keyboardShouldPersistTaps='handled' class='max-h-56' contentClass='block p-1'>
 										<Each of={each(upstreamOptions.value)} key={option => option}>
 											{option => (
 												<HtmlLabel class='flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent'>
@@ -183,7 +183,7 @@ export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessRe
 										testID='knowledge-models-search'
 									/>
 								</View>
-								<Scroll class='max-h-72' contentClass='block p-1'>
+								<Scroll keyboardShouldPersistTaps='handled' class='max-h-72' contentClass='block p-1'>
 									<Each of={each(visibleModels.value)} key={model => model.id}>
 										{model => (
 											<HtmlLabel

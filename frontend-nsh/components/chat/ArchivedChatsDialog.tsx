@@ -101,7 +101,7 @@ export default function ChatArchivedChatsDialog(props: {open: boolean} & Compone
 									<If
 										when={chatStore.archivedChatItems.length === 0 && !chatStore.archivedHasMore && !chatStore.archivedLoadFailed}
 										else={
-											<Scroll class={cx('max-h-[50vh]')} contentClass='block space-y-2 pr-1'>
+											<Scroll keyboardShouldPersistTaps='handled' class={cx('max-h-[50vh]')} contentClass='block space-y-2 pr-1'>
 												<Each of={each(chatStore.archivedChatItems)} key={chat => chat.id}>
 													{chat => (
 														<View class='flex items-center gap-2 rounded-md border border-border p-2.5' testID='archived-chat-row'>

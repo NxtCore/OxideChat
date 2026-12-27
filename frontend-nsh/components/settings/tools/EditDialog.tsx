@@ -268,7 +268,7 @@ export default function SettingsToolsEditDialog(
 							</TabsTrigger>
 						</If>
 					</TabsList>
-					<Scroll class={cx('mt-4 max-h-[50vh]')} contentClass='block pr-1'>
+					<Scroll keyboardShouldPersistTaps='handled' class={cx('mt-4 max-h-[50vh]')} contentClass='block pr-1'>
 						<TabsContent class='space-y-4 mt-0' value='general'>
 							<View class='block space-y-2'>
 								<Label for='tool-name'>

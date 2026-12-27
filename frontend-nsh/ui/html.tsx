@@ -2,7 +2,7 @@
 import {computed as memo, context, cleanup, effect, Image, Scroll, signal, Text, token, untracked, View, WebView} from 'nsh';
 import type {Accessor, JSX, Signal} from 'nsh';
 import {Checkbox, Input, Link} from 'nsh/base';
-import {document, registerInput, window} from '../lib/browser';
+import {document, native, registerInput, window} from '../lib/browser';
 import {labelText, nameControl, readLabel} from '../lib/labels';
 import {svgUrl, useIconClass} from '../lib/icon';
 import {css} from '../lib/vue';
@@ -109,7 +109,7 @@ export function hostProps(props: any): any {
 		},
 		get onPressDown() {
 			const down = on('onPointerdown') ?? on('onMousedown');
-			if (!down || !props.onPointerup) return down;
+			if (!down || !props.onPointerup || native) return down;
 			// The page hears the release wherever it happens, as an element with pointer capture does.
 			return (event: any) => {
 				const ends = ['pointerup', 'pointercancel'];
@@ -120,6 +120,9 @@ export function hostProps(props: any): any {
 				ends.forEach(name => window.addEventListener(name, end, true));
 				down(event);
 			};
+		},
+		get onPressUp() {
+			return native ? on('onPointerup') : undefined;
 		},
 		get onContextMenu() {
 			return on('onContextmenu') ?? on('onContextMenu');
@@ -545,13 +548,38 @@ export function HtmlSelect(props: any): JSX.Element {
 export const HtmlOption = (props: any): JSX.Element => <Text>{props.children}</Text>;
 export const HtmlDatalist = (): JSX.Element => null;
 
+/** A native image loads without the session's cookie, so the app gets the server's own files itself. */
+function withSession(address: Accessor<string | undefined>): Accessor<string | undefined> {
+	const url = signal<string | undefined>(undefined);
+	const ours = (src?: string) => !!src?.startsWith(`${window.location.origin}/api/`);
+	effect(() => {
+		const src = address();
+		if (!ours(src)) return;
+		let gone = false;
+		let made: string | undefined;
+		fetch(src!)
+			.then(response => (response.ok ? response.blob() : Promise.reject(new Error(`HTTP ${response.status}`))))
+			.then(blob => {
+				if (!gone) url.set((made = URL.createObjectURL(blob)));
+			})
+			.catch(error => console.warn(`image ${src} failed:`, error));
+		cleanup(() => {
+			gone = true;
+			url.set(undefined);
+			if (made) URL.revokeObjectURL(made);
+		});
+	});
+	return () => (ours(address()) ? url() : address());
+}
+
 export function HtmlImg(props: any): JSX.Element {
 	if (PlainText()) return null;
 	const natural = signal<{width: number; height: number} | null>(null);
-	const source = () => {
+	const address = memo(() => {
 		const src = props.src;
 		return !src || /^(data|blob|https?):/.test(src) ? src : new URL(src, window.location.origin).href;
-	};
+	});
+	const source = native ? withSession(address) : address;
 	// An <img> without a size takes its picture's; NSH's has none until it loads.
 	const size = () => {
 		const own = cx(props.class);
@@ -851,7 +879,7 @@ export function WideScroll(props: any): JSX.Element {
 	);
 	return (
 		<If when={vertical()} else={wide()}>
-			<Scroll class={cx(props.class)} testID={props.testID}>
+			<Scroll keyboardShouldPersistTaps='handled' class={cx(props.class)} testID={props.testID}>
 				{wide()}
 			</Scroll>
 		</If>

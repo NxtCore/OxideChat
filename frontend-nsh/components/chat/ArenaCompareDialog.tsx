@@ -49,7 +49,11 @@ export default function ChatArenaCompareDialog(props: {open: boolean; roundId: s
 					<If
 						when={!round.value}
 						else={
-							<Scroll class={cx('shrink max-h-[70vh]', round.value.candidates.length % 2 ? 'md:grid-cols-3' : 'md:grid-cols-2')} contentClass='grid gap-3'>
+							<Scroll
+								keyboardShouldPersistTaps='handled'
+								class={cx('shrink max-h-[70vh]', round.value.candidates.length % 2 ? 'md:grid-cols-3' : 'md:grid-cols-2')}
+								contentClass='grid gap-3'
+							>
 								<Each of={each(round.value.candidates)} key={candidate => candidate.message_id}>
 									{candidate => (
 										<View

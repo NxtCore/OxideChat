@@ -110,7 +110,7 @@ export default function WorkspaceManagerDialog(props: {open: boolean} & Componen
 						<If
 							when={workspaceStore.workspaces.length === 0}
 							else={
-								<Scroll class={cx('max-h-[40vh]')} contentClass='block space-y-2 pr-1'>
+								<Scroll keyboardShouldPersistTaps='handled' class={cx('max-h-[40vh]')} contentClass='block space-y-2 pr-1'>
 									<Each of={each(workspaceStore.workspaces)} key={ws => ws.id}>
 										{ws => (
 											<View class='block rounded-md border border-border p-2'>

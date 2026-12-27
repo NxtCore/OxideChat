@@ -13,6 +13,7 @@ import {useRouter, useRoute} from '../../lib/nuxt';
 import {ref, watchEffect, nextTick} from '../../lib/vue';
 import {withRedirect, safeRedirect} from '../../../frontend/utils/redirect';
 import type {ComponentProps} from '../../lib/vue';
+import {screenHeight} from '../../lib/screen';
 
 export const meta: any = {
 	titleKey: 'auth.register.title',
@@ -73,7 +74,7 @@ export default function PagesAuthRegister(props: ComponentProps) {
 	}
 
 	return (
-		<View class={cx('shrink min-w-auto flex min-h-screen items-center justify-center bg-background p-4')}>
+		<View style={{minHeight: screenHeight()}} class={cx('shrink min-w-auto flex min-h-screen items-center justify-center bg-background p-4')}>
 			<View class='shrink flex w-full max-w-md flex-col gap-6'>
 				<ShadCard>
 					<ShadCardHeader class='text-center'>

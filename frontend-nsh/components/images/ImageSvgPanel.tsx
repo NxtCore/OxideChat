@@ -157,6 +157,7 @@ export default function ImagesImageSvgPanel(props: {markup: string; saving: bool
 					<Text class='shrink min-w-auto'>{store.getTranslation(unref(copied) ? 'images.svg.copied' : 'images.svg.copy')}</Text>
 				</ShadButton>
 				<Scroll
+					keyboardShouldPersistTaps='handled'
 					class='font-mono min-h-0 flex-1 rounded-lg border border-border bg-background text-xs leading-relaxed whitespace-nowrap'
 					contentClass='block p-3'
 					testID='svg-code'

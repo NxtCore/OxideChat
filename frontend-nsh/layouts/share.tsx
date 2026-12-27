@@ -13,6 +13,7 @@ import {useBootAuth} from '../composables/useBootAuth';
 import {onMounted} from '../lib/vue';
 import {withRedirect} from '../../frontend/utils/redirect';
 import type {ComponentProps} from '../lib/vue';
+import {screenHeight} from '../lib/screen';
 
 export default function LayoutsShare(props: ComponentProps) {
 	const store = useMainStore();
@@ -35,7 +36,7 @@ export default function LayoutsShare(props: ComponentProps) {
 			<If
 				when={store.bootState !== 'online' || store.auth.loading || !store.i18nReady}
 				else={
-					<View class={cx('flex min-h-screen flex-col bg-background text-foreground')}>
+					<View style={{minHeight: screenHeight()}} class={cx('flex min-h-screen flex-col bg-background text-foreground')}>
 						<View class='shrink block sticky top-0 z-20 border-b border-border bg-background/95 backdrop-blur' web={{element: 'header'}}>
 							<View class='mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 px-4'>
 								<View class='shrink flex min-w-0 items-center gap-2.5'>

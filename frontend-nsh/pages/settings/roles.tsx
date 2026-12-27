@@ -246,7 +246,7 @@ export default function PagesSettingsRoles(props: ComponentProps) {
 							disabled={editorReadonly.value || !!editing.value?.is_builtin}
 						/>
 					</View>
-					<Scroll class='min-h-0 flex-1' contentClass='block space-y-4 pr-1'>
+					<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 flex-1' contentClass='block space-y-4 pr-1'>
 						<ShadLabel>
 							<Text class='shrink min-w-auto'>{t('permissions')}</Text>
 						</ShadLabel>

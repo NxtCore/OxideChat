@@ -8,13 +8,14 @@
 	},
 	"dependencies": {
 		"@fontsource-variable/outfit": "^5.3.1",
+		"@shikijs/langs": "^4.8.2",
+		"@shikijs/themes": "^4.8.2",
 		"dayjs": "~1.11.23",
 		"dompurify": "^3.5.2",
+		"linkedom": "0.18.15",
 		"marked": "^18.4.4",
 		"remend": "^1.5.3",
 		"shiki": "^4.8.2",
-		"@shikijs/langs": "^4.8.2",
-		"@shikijs/themes": "^4.8.2",
 		"tailwind-merge": "~3.7.3"
 	}
 }

@@ -3,6 +3,17 @@
 	"id": "dev.oxidechat.nsh",
 	"version": "0.1.0",
 	"build": 1,
+	"schemes": ["oxidechat"],
+	"window": {"title": "OxideChat", "defaultSize": {"width": 1320, "height": 860}, "minSize": {"width": 390, "height": 560}},
+	"icon": {
+		"linux": "icons/icon.svg",
+		"macos": "icons/icon.svg",
+		"windows": "icons/icon.svg",
+		"android": {"foreground": "icons/android-foreground.png", "background": "#121212"}
+	},
+	"android": {
+		"launchScreen": {"background": {"light": "#fcfcfc", "dark": "#121212"}}
+	},
 	"theme": "./theme.json",
 	"tailwind": {
 		"shadow": {

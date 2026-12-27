@@ -102,7 +102,7 @@ export default function SettingsKnowledgeAccessLabels(props: {id: string; canMan
 				</If>
 				<View class='grid gap-4 md:grid-cols-[minmax(0,16rem)_1fr]'>
 					<View class='shrink block space-y-2'>
-						<Scroll class='max-h-96' contentClass='block space-y-1' web={{element: 'ul'}}>
+						<Scroll keyboardShouldPersistTaps='handled' class='max-h-96' contentClass='block space-y-1' web={{element: 'ul'}}>
 							<Each of={each(labels.value.labels)} key={label => label.label}>
 								{label => (
 									<View class='block' web={{element: 'li'}}>

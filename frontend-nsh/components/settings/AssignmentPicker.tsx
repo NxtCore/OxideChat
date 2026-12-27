@@ -298,6 +298,7 @@ export default function SettingsAssignmentPicker(
 									</If>
 								</View>
 								<Scroll
+									keyboardShouldPersistTaps='handled'
 									class={cx('max-h-64 overscroll-contain', {'min-h-28': props.context})}
 									contentClass='block p-1'
 									ref={(el: any) => {
@@ -423,7 +424,7 @@ export default function SettingsAssignmentPicker(
 					<If
 						when={!props.modelValue.length}
 						else={
-							<Scroll class='max-h-[28rem] rounded-lg border border-border' contentClass='block'>
+							<Scroll keyboardShouldPersistTaps='handled' class='max-h-[28rem] rounded-lg border border-border' contentClass='block'>
 								<Each of={each(assignedGroups.value)} key={group => group.kind}>
 									{group => (
 										<View class='block' web={{element: 'section'}}>

@@ -1,4 +1,4 @@
-import {requestAnimationFrame, cancelAnimationFrame} from '../../lib/browser';
+import {requestAnimationFrame, cancelAnimationFrame, native} from '../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {expose, each} from '../../lib/vue';
 import {dom} from '../../lib/dom';
@@ -126,11 +126,13 @@ export default function ChatMessageList(
 	return (
 		<>
 			<Scroll
+				keyboardShouldPersistTaps='handled'
 				class={cx('shrink min-w-auto flex-1', props.class)}
 				contentClass='block p-4'
 				ref={(el: any) => {
 					containerRef.value = dom(el);
 				}}
+				onScroll={native ? event => containerRef.value?.scrolled(event) : undefined}
 				role='log'
 				accessibilityLiveRegion='polite'
 				accessibilityLabel='Chat messages'

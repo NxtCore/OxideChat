@@ -97,11 +97,15 @@ export default function ChatComposerNotices(props: {local: ComposerNotice[]} & C
 
 	return (
 		<If when={visible.value.length}>
-			<Scroll class={cx('shrink min-w-auto max-h-[min(30dvh,16rem)] rounded-t-2xl', props.class)} contentClass='block'>
+			<Scroll keyboardShouldPersistTaps='handled' class={cx('shrink min-w-auto max-h-[min(30dvh,16rem)] rounded-t-2xl', props.class)} contentClass='block'>
 				<Each of={each(shown.value)} key={(notice, index) => notice.id}>
 					{(notice, index) => (
 						<View
-							class={cx('border-border flex items-center gap-2 border-b py-2 pr-3 pl-4 text-xs', LEVEL_CLASS[notice().level])}
+							class={cx(
+								'border-border flex items-center gap-2 border-b py-2 pr-3 pl-4 text-xs',
+								LEVEL_CLASS[notice().level],
+								index() === 0 && 'rounded-t-[15px]'
+							)}
 							testID={notice().testid ?? 'composer-notice'}
 							role={notice().level === 'critical' ? 'alert' : 'status'}
 						>

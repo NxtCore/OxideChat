@@ -64,7 +64,7 @@ export default function SidebarBudgetMeter(props: ComponentProps) {
 							<ArrowUpRight class='h-3 w-3' accessibilityElementsHidden />
 						</NuxtLink>
 					</View>
-					<Scroll class='max-h-64' contentClass='block space-y-2.5' web={{element: 'ul'}}>
+					<Scroll keyboardShouldPersistTaps='handled' class='max-h-64' contentClass='block space-y-2.5' web={{element: 'ul'}}>
 						<Each of={each(budgets.value)} key={item => item.assignment_id}>
 							{item => (
 								<View class='block space-y-1.5 rounded-lg border border-border bg-card/60 p-2.5' testID='budget-popover-item' web={{element: 'li'}}>

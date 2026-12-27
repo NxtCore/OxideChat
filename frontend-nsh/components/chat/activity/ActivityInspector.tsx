@@ -116,7 +116,7 @@ export default function ChatActivityInspector(props: ActivityProps & ComponentPr
 							<X class='h-4 w-4' accessibilityElementsHidden />
 						</ShadButton>
 					</View>
-					<Scroll class='flex-1' contentClass='block px-5 py-5' testID='reasoning-content'>
+					<Scroll keyboardShouldPersistTaps='handled' class='flex-1' contentClass='block px-5 py-5' testID='reasoning-content'>
 						<View class='block space-y-5' web={{element: 'ol'}}>
 							<Each of={each(props.steps)} key={step => step.key}>
 								{step => (

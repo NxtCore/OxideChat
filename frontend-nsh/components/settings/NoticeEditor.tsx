@@ -143,7 +143,7 @@ export default function SettingsNoticeEditor(props: {row: AdminNotice | null} & 
 					</ShadDialogDescription>
 				</ShadDialogHeader>
 				<HtmlForm class='flex min-h-0 min-w-0 flex-col gap-4' onSubmit={save}>
-					<Scroll class='shrink -mx-1' contentClass='block space-y-4 p-1'>
+					<Scroll keyboardShouldPersistTaps='handled' class='shrink -mx-1' contentClass='block space-y-4 p-1'>
 						<View class='grid gap-3 sm:grid-cols-[1fr_9rem]'>
 							<View class='shrink block space-y-1.5'>
 								<ShadLabel for='notice-title'>

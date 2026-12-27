@@ -68,7 +68,7 @@ export default function ChatKnowledgeSelector(
 						/>
 					</View>
 				</If>
-				<Scroll class='max-h-60 overscroll-contain' contentClass='block'>
+				<Scroll keyboardShouldPersistTaps='handled' class='max-h-60 overscroll-contain' contentClass='block'>
 					<Each of={each(visible.value)} key={entry => entry.base.id}>
 						{entry => (
 							<HtmlLabel

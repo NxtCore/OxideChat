@@ -8,7 +8,7 @@ import {NuxtLink} from '../../../lib/nuxt';
 import {Bot, ChevronRight} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {useIconsStore} from '../../../stores/icons';
-import {sanitizeSvg} from '../../../../frontend/utils/sanitizeSvg';
+import {sanitizeSvg} from '../../../utils/sanitizeSvg';
 import {useNuxtApp} from '../../../lib/nuxt';
 import type {ModelListAdmin} from '../../../../frontend/types/chat';
 import {MODEL_TYPES} from '../../../../frontend/types/generated/protocols';

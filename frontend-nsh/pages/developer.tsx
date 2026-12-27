@@ -1,4 +1,4 @@
-import {View, Text, Scroll} from 'nsh';
+import {View, Text, Scroll, windowSize} from 'nsh';
 import {each, Dynamic} from '../lib/vue';
 import {cx} from '../lib/utils';
 import AreaHeader from '../components/AreaHeader';
@@ -11,6 +11,7 @@ import {useMainStore} from '../stores';
 import {useRoute, useRouter} from '../lib/nuxt';
 import {computed, onMounted} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
+import {screenHeight} from '../lib/screen';
 
 export const meta: any = {
 	layout: 'developer',
@@ -62,6 +63,7 @@ export default function PagesDeveloper(props: ComponentProps) {
 
 	return (
 		<View
+			style={windowSize().width < 1024 ? {minHeight: screenHeight()} : undefined}
 			class={cx(
 				'shrink min-w-auto block min-h-screen bg-background text-foreground selection:bg-primary/20 font-sans lg:flex lg:h-[calc(100dvh-3rem)] lg:min-h-0 lg:flex-col'
 			)}
@@ -74,7 +76,7 @@ export default function PagesDeveloper(props: ComponentProps) {
 					onBack={goBack}
 				/>
 				<View class='shrink grid w-full grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-4 lg:grid-rows-[minmax(0,1fr)] lg:gap-8'>
-					<Scroll class='w-full shrink-0 lg:w-64' contentClass='block lg:pr-2' web={{element: 'aside'}}>
+					<Scroll keyboardShouldPersistTaps='handled' class='w-full shrink-0 lg:w-64' contentClass='block lg:pr-2' web={{element: 'aside'}}>
 						<ShadSelect modelValue={activeTab.value} onUpdateModelValue={navigate}>
 							<ShadSelectTrigger class='w-full lg:hidden' testID='developer-nav-mobile' accessibilityLabel={store.getTranslation('developer.title')}>
 								<ShadSelectValue />
@@ -111,6 +113,7 @@ export default function PagesDeveloper(props: ComponentProps) {
 						<OpenSourceLinks class='mt-8 hidden px-3 lg:block' />
 					</Scroll>
 					<Scroll
+						keyboardShouldPersistTaps='handled'
 						class={cx("shrink min-w-0 lg:col-span-3 [&:has([data-testid='settings-save-bar'])]:scroll-pad-save-bar")}
 						contentClass='block lg:pr-2'
 						web={{element: 'main'}}

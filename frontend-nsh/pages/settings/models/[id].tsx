@@ -12,7 +12,7 @@ import {ShadButton, ShadTabs, ShadTabsList, ShadTabsTrigger} from '../../../ui';
 import {ArrowLeft, Bot} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {useIconsStore} from '../../../stores/icons';
-import {sanitizeSvg} from '../../../../frontend/utils/sanitizeSvg';
+import {sanitizeSvg} from '../../../utils/sanitizeSvg';
 import {ADMIN_TEAMS_VIEW} from '../../../../frontend/types/generated/permissions';
 import type {ModelPricing} from '../../../../frontend/types/generated/ModelPricing';
 import {useRoute, useRouter} from '../../../lib/nuxt';

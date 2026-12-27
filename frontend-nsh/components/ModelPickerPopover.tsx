@@ -101,6 +101,7 @@ export default function ModelPickerPopover(
 						</View>
 					</View>
 					<Scroll
+						keyboardShouldPersistTaps='handled'
 						class='flex-1'
 						contentClass='block'
 						ref={(el: any) => {

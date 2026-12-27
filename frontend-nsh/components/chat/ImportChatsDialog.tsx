@@ -204,7 +204,12 @@ export default function ChatImportChatsDialog(props: {open: boolean} & Component
 									</Text>
 								</If>
 								<If when={result.value.warnings.length > 0}>
-									<Scroll class={cx('max-h-28 list-disc text-xs text-muted-foreground')} contentClass='block space-y-0.5 pl-5' web={{element: 'ul'}}>
+									<Scroll
+										keyboardShouldPersistTaps='handled'
+										class={cx('max-h-28 list-disc text-xs text-muted-foreground')}
+										contentClass='block space-y-0.5 pl-5'
+										web={{element: 'ul'}}
+									>
 										<Each of={each(result.value.warnings)} key={(warning, idx) => idx}>
 											{(warning, idx) => <Text web={{element: 'li'}}>{warningText(warning())}</Text>}
 										</Each>

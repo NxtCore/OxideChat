@@ -1,5 +1,6 @@
 // The shadcn components of frontend/components/ui, with the same classes, over nsh/base.
-import {cleanup, computed as memo, context, effect, Scroll, signal, Text, untracked, View, windowSize} from 'nsh';
+import {cleanup, computed as memo, context, effect, safeArea, Scroll, signal, Text, untracked, View, windowSize} from 'nsh';
+import {bottomInset} from '../lib/screen';
 import type {JSX, Signal} from 'nsh';
 import {Dialog, Input, Menu, MenuItem, MenuSeparator, Popover, Sheet, Slider, Submenu, Switch, Tooltip, Checkbox} from 'nsh/base';
 import {document, registerInput, window} from '../lib/browser';
@@ -575,7 +576,7 @@ function PopupBody(props: Props): JSX.Element {
 			body
 		);
 	return (
-		<Scroll class='shrink' contentClass={cn(scrollClasses(props.class)[1])} testID={props.testID}>
+		<Scroll keyboardShouldPersistTaps='handled' class='shrink' contentClass={cn(scrollClasses(props.class)[1])} testID={props.testID}>
 			{body}
 		</Scroll>
 	);
@@ -885,9 +886,10 @@ const opener = (popup: () => Popup | null, open: boolean) =>
 export const ShadDialogTrigger = opener(() => DialogContext(), true);
 export const ShadDialogClose = opener(() => DialogContext(), false);
 
-function DialogCloseButton(props: {close: () => void}): JSX.Element {
+function DialogCloseButton(props: {close: () => void; inSheet?: boolean}): JSX.Element {
 	return (
 		<View
+			style={props.inSheet ? {marginTop: safeArea().top} : undefined}
 			class='absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring'
 			role='button'
 			focusable
@@ -927,7 +929,7 @@ export function ShadDialogContent(props: Props): JSX.Element {
 			<If when={dialog?.open()}>
 				<TriggerContext.Provider value={null}>
 					<If when={scrolls} else={<>{props.children}</>}>
-						<Scroll class='shrink' contentClass={cn('w-full', scrollClasses(classes())[1])}>
+						<Scroll keyboardShouldPersistTaps='handled' class='shrink' contentClass={cn('w-full', scrollClasses(classes())[1])}>
 							{props.children}
 						</Scroll>
 					</If>
@@ -951,6 +953,9 @@ export const ShadSheetClose = ShadDialogClose;
 export const ShadSheetHeader = box('flex flex-col gap-1.5 p-4');
 export const ShadSheetTitle = box('block text-foreground font-semibold');
 export const ShadSheetDescription = box('block text-muted-foreground text-sm');
+/** Room for the system's bars, which a sheet at the edge of the screen reaches under. */
+const barsPadding = () => ({paddingTop: safeArea().top, paddingBottom: bottomInset()});
+
 export function ShadSheetContent(props: Props): JSX.Element {
 	const dialog = DialogContext();
 	return (
@@ -961,13 +966,14 @@ export function ShadSheetContent(props: Props): JSX.Element {
 			onOpenChange={({open}) => dialog?.set(open)}
 			backdropClass='bg-black/80'
 			popupClass={cn('border-border bg-background flex h-full w-3/4 flex-col gap-4 border-l shadow-lg sm:max-w-sm', props.class)}
+			popupStyle={barsPadding()}
 		>
 			<TriggerContext.Provider value={null}>
 				<View class='flex min-h-0 flex-1 flex-col' testID={props.testID}>
 					{props.children}
 				</View>
 			</TriggerContext.Provider>
-			<DialogCloseButton close={() => dialog?.set(false)} />
+			<DialogCloseButton inSheet close={() => dialog?.set(false)} />
 		</Sheet>
 	);
 }
@@ -1142,7 +1148,7 @@ export function ShadSidebarProvider(props: Props): JSX.Element {
 	window.addEventListener('keydown', onKey);
 	cleanup(() => window.removeEventListener('keydown', onKey));
 	return (
-		<View class={cn('border-border flex w-full', props.class)}>
+		<View class={cn('border-border flex w-full', props.class)} style={props.style}>
 			<SidebarContext.Provider
 				value={{
 					open,
@@ -1188,6 +1194,7 @@ export function ShadSidebar(props: Props): JSX.Element {
 				onOpenChange={({open}) => sidebar.openMobile.set(open)}
 				backdropClass='bg-black/80'
 				popupClass='border-border bg-sidebar text-sidebar-foreground flex h-full w-[18rem] flex-col border-r shadow-lg'
+				popupStyle={barsPadding()}
 			>
 				{props.children}
 			</Sheet>

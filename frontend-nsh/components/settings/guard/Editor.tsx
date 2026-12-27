@@ -406,7 +406,11 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 													<X class='h-4 w-4' />
 												</ShadButton>
 											</View>
-											<Scroll class={cx('shrink min-h-0', unref(settingsForm).isDirty && 'scroll-pad-save-bar')} contentClass='block'>
+											<Scroll
+												keyboardShouldPersistTaps='handled'
+												class={cx('shrink min-h-0', unref(settingsForm).isDirty && 'scroll-pad-save-bar')}
+												contentClass='block'
+											>
 												<View class='block min-w-0 space-y-5 p-4' disabled={!canEdit.value}>
 													<If
 														when={selected.value === 'source'}
@@ -855,6 +859,7 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 									</If>
 									<If when={canTest.value && testOpen.value}>
 										<Scroll
+											keyboardShouldPersistTaps='handled'
 											class='absolute right-3 top-3 z-10 max-h-[calc(100%-1.5rem)] w-[23rem] max-w-[calc(100%-1.5rem)] rounded-xl border border-border bg-card shadow-xl'
 											contentClass='block p-4'
 											testID='guard-test-window'
@@ -884,7 +889,11 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 									</If>
 								</View>
 								<If when={currentTab.value === 'events'}>
-									<Scroll class={cx('min-h-0 flex-1', unref(settingsForm).isDirty && 'scroll-pad-save-bar')} contentClass='block p-4'>
+									<Scroll
+										keyboardShouldPersistTaps='handled'
+										class={cx('min-h-0 flex-1', unref(settingsForm).isDirty && 'scroll-pad-save-bar')}
+										contentClass='block p-4'
+									>
 										<SettingsGuardEventsTable ruleId={unref(ruleId)} />
 									</Scroll>
 								</If>

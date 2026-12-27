@@ -440,6 +440,7 @@ export default function SettingsKnowledgeDocuments(props: {id: string; canEdit: 
 								}
 							>
 								<Scroll
+									keyboardShouldPersistTaps='handled'
 									class={cx('font-mono max-h-[60vh] whitespace-pre-wrap break-words rounded-lg border border-border bg-muted text-xs text-foreground')}
 									contentClass='block p-3'
 									testID='knowledge-document-text'

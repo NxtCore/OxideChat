@@ -564,6 +564,7 @@ export default function ChatModelSelector(
 						</ShadDialogDescription>
 					</ShadDialogHeader>
 					<Scroll
+						keyboardShouldPersistTaps='handled'
 						class={cx('font-mono max-h-[60vh] whitespace-pre-wrap rounded-lg bg-muted text-xs text-foreground')}
 						contentClass='block p-3'
 						testID='preset-instructions'

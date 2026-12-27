@@ -63,6 +63,7 @@ export default function ChatActivityDetail(props: {step: ActivityStep} & Compone
 													else={
 														<If when={output.value}>
 															<Scroll
+																keyboardShouldPersistTaps='handled'
 																class={cx(
 																	'font-mono max-h-56 rounded-lg bg-muted/60 text-xs leading-relaxed text-foreground/90 whitespace-pre-wrap break-words'
 																)}
@@ -137,6 +138,7 @@ export default function ChatActivityDetail(props: {step: ActivityStep} & Compone
 							else={
 								<If when={props.step.agent.result}>
 									<Scroll
+										keyboardShouldPersistTaps='handled'
 										class={cx('max-h-56 whitespace-pre-line break-words text-foreground')}
 										contentClass='block'
 										testID='subagent-card-result'

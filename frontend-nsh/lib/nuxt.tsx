@@ -2,7 +2,8 @@ import {Clipboard, Text, UrlScheme, computed as memo, context, effect, cleanup, 
 import type {JSX} from 'nsh';
 import {Link} from 'nsh/base';
 import {routes} from '../routes';
-import {document, window} from './browser';
+import {BackHandler} from 'nsh/mobile';
+import {document, native, window} from './browser';
 import {toast} from './toast';
 import {computed, reactive, ref, shallowRef, toValue, type Ref} from './vue';
 import {cx} from './utils';
@@ -25,7 +26,7 @@ interface Matched {
 	meta: Record<string, any>;
 }
 
-const origin = () => new URL(UrlScheme.url() ?? 'http://localhost/').origin;
+const origin = () => (native ? window.location.origin : new URL(UrlScheme.url() ?? 'http://localhost/').origin);
 
 const pages = routes.map(route => {
 	const names: string[] = [];
@@ -61,6 +62,8 @@ function resolve(to: RouteLocationRaw): {location: Location; pages: typeof pages
 
 const route: Location = reactive({path: '', fullPath: '', query: {}, hash: '', params: {}, meta: {}, name: ''});
 const matched = signal<Matched[]>([]);
+/** The pages behind the one shown, where no browser keeps them. */
+const visited: string[] = [];
 const guards = new Set<(to: Location, from: Location) => any>();
 let navigation = 0;
 
@@ -71,7 +74,7 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 	if (!samePage) {
 		for (const guard of [...guards]) {
 			if ((await guard(next.location, route)) === false) {
-				if (history === 'none') UrlScheme.setUrl(origin() + route.fullPath, {history: 'push'});
+				if (history === 'none' && !native) UrlScheme.setUrl(origin() + route.fullPath, {history: 'push'});
 				return;
 			}
 		}
@@ -80,7 +83,10 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 	if (id !== navigation) return;
 	next.location.meta = Object.assign({}, ...modules.map(module => module.meta));
 	if (next.location.meta.redirect) return go(next.location.meta.redirect, 'replace');
-	if (history !== 'none' && route.fullPath !== next.location.fullPath) UrlScheme.setUrl(origin() + next.location.fullPath, {history});
+	if (history !== 'none' && route.fullPath !== next.location.fullPath) {
+		if (!native) UrlScheme.setUrl(origin() + next.location.fullPath, {history});
+		else if (history === 'push') visited.push(route.fullPath);
+	}
 	Object.assign(route, next.location);
 	matched.set(
 		modules.map((module, i) => ({
@@ -95,17 +101,30 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 
 UrlScheme.on('change', ({url}) => void go(url, 'none'));
 
+function goBack(): boolean {
+	const to = visited.pop();
+	if (to) void go(to, 'none');
+	return !!to;
+}
+if (native) BackHandler.on('press', goBack);
+
+/** `oxidechat:///settings/users` opens a page of the app, as its address does on the web. */
+UrlScheme.on('open', ({url}) => {
+	const {pathname, search, hash} = new URL(url);
+	if (pathname.startsWith('/') && !pathname.startsWith('//')) void go(pathname + search + hash, 'push');
+});
+
 const router = {
 	push: (to: RouteLocationRaw) => go(to, 'push'),
 	replace: (to: RouteLocationRaw) => go(to, 'replace'),
-	back: () => window.history.back(),
+	back: () => (native ? goBack() : window.history.back()),
 	resolve: (to: RouteLocationRaw) => ({...resolve(to).location, href: resolve(to).location.fullPath}),
 	get currentRoute() {
 		return {value: route};
 	},
 };
 
-export const startRouter = () => go(UrlScheme.url() ?? '/', 'replace');
+export const startRouter = () => go(native ? '/' : (UrlScheme.url() ?? '/'), 'replace');
 export const useRoute = (): any => route;
 export const useRouter = (): any => router;
 

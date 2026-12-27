@@ -253,7 +253,7 @@ export default function ChatSearchModal(props: {open: boolean} & ComponentProps)
 							<Text class='shrink min-w-auto'>{store.getTranslation('chat.search.include_archived')}</Text>
 						</ShadButton>
 					</View>
-					<Scroll class={cx('max-h-[55vh]')} contentClass='block p-2' testID='chat-search-results'>
+					<Scroll keyboardShouldPersistTaps='handled' class={cx('max-h-[55vh]')} contentClass='block p-2' testID='chat-search-results'>
 						<If
 							when={errorMessage.value && results.value.length === 0}
 							else={
@@ -322,7 +322,7 @@ export default function ChatSearchModal(props: {open: boolean} & ComponentProps)
 																		<If when={item().highlights.snippet}>
 																			<Text class='shrink line-clamp-2 pl-6 text-xs text-muted-foreground' web={{element: 'p'}}>
 																				<Each
-																					of={each(splitHighlightSegments(item().highlights.snippet))}
+																					of={each(splitHighlightSegments(item().highlights.snippet.replace(/\s+/g, ' ')))}
 																					key={(seg, segIdx) => segIdx}
 																				>
 																					{(seg, segIdx) => (

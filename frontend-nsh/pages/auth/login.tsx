@@ -12,6 +12,7 @@ import {ref, nextTick} from '../../lib/vue';
 import {safeRedirect, withRedirect} from '../../../frontend/utils/redirect';
 import {isServerUnreachable} from '../../../frontend/utils/error';
 import type {ComponentProps} from '../../lib/vue';
+import {screenHeight} from '../../lib/screen';
 
 export const meta: any = {
 	titleKey: 'auth.login.title',
@@ -51,7 +52,7 @@ export default function PagesAuthLogin(props: ComponentProps) {
 	}
 
 	return (
-		<View class={cx('shrink min-w-auto bg-muted flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10')}>
+		<View style={{minHeight: screenHeight()}} class={cx('shrink min-w-auto bg-muted flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10')}>
 			<View class='shrink flex w-full max-w-md flex-col gap-6'>
 				<ShadCard>
 					<ShadCardHeader class='text-center'>

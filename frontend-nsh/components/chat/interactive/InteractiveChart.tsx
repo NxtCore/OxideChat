@@ -770,7 +770,7 @@ export default function ChatInteractiveChart(
 														: ''
 												}${chartType.value === 'donut' ? `<g${svgClass('pointer-events-none')}><text x="${radialCenter.value}" y="${radialCenter.value - 3}" text-anchor="middle"${svgClass('fill-foreground text-base font-semibold tabular-nums')}>${svgText(formatVal(sliceTotal.value))}</text><text x="${radialCenter.value}" y="${radialCenter.value + 14}" text-anchor="middle"${svgClass('fill-muted-foreground text-[11px]')}>${svgText(store.getTranslation('chat.interactive_ui.total'))}</text></g>` : ''}</svg>`}
 											/>
-											<Scroll class='shrink max-h-[220px] min-w-0' contentClass='flex flex-col gap-1.5'>
+											<Scroll keyboardShouldPersistTaps='handled' class='shrink max-h-[220px] min-w-0' contentClass='flex flex-col gap-1.5'>
 												<Each of={each(allSlices.value)} key={slice => slice.idx}>
 													{slice => (
 														<HtmlButton

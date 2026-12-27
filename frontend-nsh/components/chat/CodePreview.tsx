@@ -107,7 +107,7 @@ export default function ChatCodePreview(
 							sandbox='allow-scripts'
 						/>
 					</View>
-					<Scroll class='h-full bg-muted/30' contentClass='block p-4' classList={{hidden: !(activeTab.value === 'code')}}>
+					<Scroll keyboardShouldPersistTaps='handled' class='h-full bg-muted/30' contentClass='block p-4' classList={{hidden: !(activeTab.value === 'code')}}>
 						<View class='block rounded-lg border border-border bg-card overflow-hidden'>
 							<View class='flex items-center justify-between px-4 py-2 bg-muted border-b border-border'>
 								<Text class='shrink min-w-auto text-xs font-mono text-muted-foreground uppercase'>{props.language}</Text>
@@ -120,7 +120,7 @@ export default function ChatCodePreview(
 									</Text>
 								</ShadButton>
 							</View>
-							<Scroll class='font-mono whitespace-nowrap' contentClass='block p-4'>
+							<Scroll keyboardShouldPersistTaps='handled' class='font-mono whitespace-nowrap' contentClass='block p-4'>
 								<Text class='min-h-6 pt-0.5'>
 									<Text class='font-mono text-sm leading-relaxed'>{props.code}</Text>
 								</Text>

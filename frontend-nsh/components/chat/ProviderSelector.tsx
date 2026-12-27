@@ -7,7 +7,7 @@ import {useModelStore} from '../../stores/modelStore';
 import {usePreferencesStore} from '../../stores/preferencesStore';
 import {useMainStore} from '../../stores';
 import {useIconsStore} from '../../stores/icons';
-import {sanitizeSvg} from '../../../frontend/utils/sanitizeSvg';
+import {sanitizeSvg} from '../../utils/sanitizeSvg';
 import {cn} from '../../lib/utils';
 import {ShadPopover as Popover, ShadPopoverContent as PopoverContent, ShadPopoverTrigger as PopoverTrigger} from '../../ui';
 import {ShadTooltip as Tooltip, ShadTooltipContent as TooltipContent, ShadTooltipTrigger as TooltipTrigger} from '../../ui';
@@ -287,7 +287,11 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 									</View>
 								</View>
 							</View>
-							<Scroll class='min-h-0 flex-1 overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]' contentClass='block'>
+							<Scroll
+								keyboardShouldPersistTaps='handled'
+								class='min-h-0 flex-1 overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]'
+								contentClass='block'
+							>
 								<If
 									when={loading.value}
 									else={
@@ -485,7 +489,11 @@ export default function ChatProviderSelector(props: {class?: string} & Component
 								</If>
 							</Scroll>
 						</View>
-						<Scroll class='shrink min-h-0 min-w-0 overscroll-contain max-sm:max-h-[42%] sm:flex-1' contentClass='flex flex-col'>
+						<Scroll
+							keyboardShouldPersistTaps='handled'
+							class='shrink min-h-0 min-w-0 overscroll-contain max-sm:max-h-[42%] sm:flex-1'
+							contentClass='flex flex-col'
+						>
 							<If
 								when={detailOpt.value === null}
 								else={

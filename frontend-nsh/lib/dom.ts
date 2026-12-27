@@ -1,10 +1,63 @@
 // The page element an NSH view is drawn as, for ported code that scrolls, measures or observes one.
-// shortcut: reads NSH's private ids and works on the web only, use `measure`, `reveal` and `onLayout` for native targets.
-import {requestAnimationFrame, window} from './browser';
+// shortcut: reads NSH's private ids on the web, and natively answers with what `measure` last gave, use NSH's own events once the web app is gone.
+import {native, requestAnimationFrame, window} from './browser';
 
 const SKIP = '__v_skip';
 const NODE = '__nsh_node';
 const found = new WeakMap<object, any>();
+const WATCH_MS = 250;
+
+/** The element of a native view: the box and the scroll position it last had. */
+class NativeElement {
+	isConnected = true;
+	clientWidth = 0;
+	clientHeight = 0;
+	scrollTop = 0;
+	scrollHeight = 1e7;
+	style = {};
+	private rect = {left: 0, top: 0, width: 0, height: 0};
+	private listeners = new Set<(event: any) => void>();
+
+	constructor(private node: any) {
+		this.measure();
+		setTimeout(() => this.measure(), WATCH_MS);
+	}
+
+	async measure() {
+		const at = await this.node.measure().catch(() => null);
+		if (!at) return null;
+		const {width, height} = at.bounds.size;
+		this.clientWidth = width;
+		this.clientHeight = height;
+		this.rect = {left: at.pagePosition.x, top: at.pagePosition.y, width, height};
+		return this.rect;
+	}
+
+	getBoundingClientRect() {
+		this.measure();
+		const {left, top, width, height} = this.rect;
+		return {...this.rect, x: left, y: top, right: left + width, bottom: top + height};
+	}
+
+	scrolled(event: any) {
+		this.scrollTop = event.offset.y;
+		this.scrollHeight = event.contentSize.height;
+		this.clientHeight = event.size.height;
+		this.listeners.forEach(listener => listener({target: this}));
+	}
+
+	addEventListener(type: string, listener: (event: any) => void) {
+		if (type === 'scroll') this.listeners.add(listener);
+	}
+
+	removeEventListener(_: string, listener: (event: any) => void) {
+		this.listeners.delete(listener);
+	}
+
+	contains = () => false;
+	querySelector = () => null;
+	querySelectorAll = () => [];
+}
 
 function idOf(node: any): number | undefined {
 	const get = WeakMap.prototype.get;
@@ -27,6 +80,11 @@ export function elementOf(ref: any): any {
 	if (!node?.measure) return null;
 	const known = found.get(node);
 	if (known?.isConnected) return known;
+	if (native) {
+		const element = new NativeElement(node);
+		found.set(node, element);
+		return element;
+	}
 	const id = idOf(node);
 	if (id === undefined) return null;
 	const walker = window.document.createTreeWalker(window.document.body, 1);
@@ -74,6 +132,68 @@ export function dom(node: any): any {
 	});
 }
 
+/** Calls `changed` with the box of a native view whenever it is another one. */
+// shortcut: asks four times a second, use `onLayout` where a page watches many views.
+function watchBox(target: any, others: any[], changed: (boxes: any[]) => void) {
+	let before = '';
+	const look = async () => {
+		const boxes = await Promise.all([target, ...others].map(item => elementOf(item)?.measure()));
+		const now = JSON.stringify(boxes);
+		if (!boxes[0] || now === before) return;
+		before = now;
+		changed(boxes);
+	};
+	look();
+	return setInterval(look, WATCH_MS);
+}
+
+abstract class NativeObserving {
+	private watches = new Map<any, any>();
+	protected abstract watch(target: any): any;
+	observe(target: any) {
+		this.watches.set(target, this.watch(target));
+	}
+	unobserve(target: any) {
+		clearInterval(this.watches.get(target));
+		this.watches.delete(target);
+	}
+	disconnect() {
+		[...this.watches.keys()].forEach(target => this.unobserve(target));
+	}
+}
+
+class NativeResizeObserver extends NativeObserving {
+	constructor(private callback: (entries: any[]) => void) {
+		super();
+	}
+	protected watch(target: any) {
+		return watchBox(target, [], ([box]) => this.callback([{target, contentRect: box}]));
+	}
+}
+
+class NativeIntersectionObserver extends NativeObserving {
+	constructor(
+		private callback: (entries: any[]) => void,
+		private options?: any
+	) {
+		super();
+	}
+	protected watch(target: any) {
+		const {root, rootMargin} = this.options ?? {};
+		const margin = Math.max(
+			0,
+			...String(rootMargin ?? '0')
+				.split(/\s+/)
+				.map(parseFloat)
+		);
+		return watchBox(target, root ? [root] : [], ([box, frame]) => {
+			const top = (frame?.top ?? 0) - margin;
+			const bottom = (frame ? frame.top + frame.height : window.innerHeight) + margin;
+			this.callback([{target, isIntersecting: box.top <= bottom && box.top + box.height >= top}]);
+		});
+	}
+}
+
 abstract class Observing {
 	protected abstract observer: any;
 	observe(target: any) {
@@ -89,7 +209,7 @@ abstract class Observing {
 	}
 }
 
-export class ResizeObserver extends Observing {
+class PageResizeObserver extends Observing {
 	protected observer: any;
 	constructor(callback: (entries: any[]) => void) {
 		super();
@@ -97,10 +217,13 @@ export class ResizeObserver extends Observing {
 	}
 }
 
-export class IntersectionObserver extends Observing {
+class PageIntersectionObserver extends Observing {
 	protected observer: any;
 	constructor(callback: (entries: any[]) => void, options?: any) {
 		super();
 		this.observer = new window.IntersectionObserver(callback, options?.root ? {...options, root: elementOf(options.root)} : options);
 	}
 }
+
+export const ResizeObserver: any = native ? NativeResizeObserver : PageResizeObserver;
+export const IntersectionObserver: any = native ? NativeIntersectionObserver : PageIntersectionObserver;

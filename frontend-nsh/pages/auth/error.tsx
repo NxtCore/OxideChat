@@ -7,6 +7,7 @@ import {useRoute, navigateTo} from '../../lib/nuxt';
 import {computed} from '../../lib/vue';
 import {withRedirect} from '../../../frontend/utils/redirect';
 import type {ComponentProps} from '../../lib/vue';
+import {screenHeight} from '../../lib/screen';
 
 export const meta: any = {
 	titleKey: 'auth.errors.unknown_error_title',
@@ -51,7 +52,7 @@ export default function PagesAuthError(props: ComponentProps) {
 	});
 
 	return (
-		<View class={cx('shrink min-w-auto bg-muted flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10')}>
+		<View style={{minHeight: screenHeight()}} class={cx('shrink min-w-auto bg-muted flex min-h-svh flex-col items-center justify-center gap-6 p-6 md:p-10')}>
 			<View class='shrink flex w-full max-w-md flex-col gap-6'>
 				<ShadCard>
 					<ShadCardHeader class='text-center'>

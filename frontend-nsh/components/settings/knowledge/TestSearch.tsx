@@ -97,7 +97,7 @@ export default function SettingsKnowledgeTestSearch(props: {id: string; canSearc
 									placeholder={store.getTranslation('assignments.search')}
 									testID='knowledge-search-as-search'
 								/>
-								<Scroll class='max-h-64' contentClass='block' web={{element: 'ul'}}>
+								<Scroll keyboardShouldPersistTaps='handled' class='max-h-64' contentClass='block' web={{element: 'ul'}}>
 									<View class='block' web={{element: 'li'}}>
 										<HtmlButton
 											class='w-full rounded px-2 py-1.5 text-left text-sm hover:bg-muted'

@@ -170,8 +170,9 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 												</View>
 												<ShadTabsContent class='mt-0 flex flex-col' value='chat'>
 													<Scroll
+														keyboardShouldPersistTaps='handled'
 														class={cx('h-[50dvh]')}
-														contentClass='block space-y-4 p-4'
+														contentClass={cx('space-y-4 p-4', unref(chat).messages.value.length ? 'block' : 'grow')}
 														ref={(el: any) => {
 															scroller.value = dom(el);
 														}}
@@ -179,7 +180,7 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 													>
 														<If when={!unref(chat).messages.value.length}>
 															<View
-																class='flex h-full items-center justify-center px-6 text-center text-sm text-muted-foreground'
+																class='flex grow items-center justify-center px-6 text-center text-sm text-muted-foreground'
 																web={{element: 'p'}}
 															>
 																<Text class='shrink min-w-auto'>{store.getTranslation('developer.playground.empty')}</Text>
@@ -369,6 +370,7 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 																			<Copy class='h-4 w-4' />
 																		</ShadButton>
 																		<Scroll
+																			keyboardShouldPersistTaps='handled'
 																			class={cx(
 																				'font-mono max-h-[60dvh] text-xs leading-relaxed text-foreground whitespace-nowrap'
 																			)}
@@ -396,6 +398,7 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 																		{store.getTranslation('developer.playground.request')}
 																	</Text>
 																	<Scroll
+																		keyboardShouldPersistTaps='handled'
 																		class='font-mono max-h-80 rounded-md bg-muted text-xs text-foreground whitespace-nowrap'
 																		contentClass='block p-3'
 																		testID='playground-request'

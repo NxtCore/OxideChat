@@ -112,7 +112,7 @@ export default function SettingsProvidersVendorPicker(props: {setup: ProviderSet
 							onKeydown={onKeys('enter.prevent', pickTyped)}
 						/>
 					</View>
-					<Scroll class='max-h-72' contentClass='block p-1' role='listbox'>
+					<Scroll keyboardShouldPersistTaps='handled' class='max-h-72' contentClass='block p-1' role='listbox'>
 						<Text>
 							<If when={!query.value}>
 								<HtmlButton
