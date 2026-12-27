@@ -17,6 +17,7 @@ pub(super) struct RequestInputs<'a> {
 	pub chat_id: &'a Uuid,
 	pub req: &'a StreamRequest,
 	pub chat_sampling: &'a ChatSampling,
+	pub chat_prompt: Option<&'a str>,
 	pub model: &'a Model,
 	pub preset: Option<&'a Preset>,
 	pub system_config: Option<&'a ModelConfig>,
@@ -328,6 +329,9 @@ fn apply_resolved_tools_and_system_prompt(inputs: &RequestInputs<'_>, ir: &mut C
 		.filter(|prompt| !prompt.trim().is_empty())
 		.map(|prompt| interpolate_system_prompt(prompt, inputs.user, &model_name, &model_id))
 		.collect();
+	if let Some(prompt) = inputs.chat_prompt {
+		system_segments.push(prompt.to_owned());
+	}
 	system_segments.extend(tool_system_prompts);
 	if inputs.interactive_ui {
 		system_segments.push(crate::types::INTERACTIVE_UI_PROMPT.to_string());

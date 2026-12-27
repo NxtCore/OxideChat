@@ -25,23 +25,29 @@
 				<ChevronDown class="h-3 w-3 text-muted-foreground" aria-hidden="true" />
 			</button>
 		</PopoverTrigger>
-		<PopoverContent class="w-[560px] max-w-[calc(100vw-1rem)] p-0 overflow-hidden" align="start" :side-offset="8">
-			<div class="flex h-[380px]">
-				<div class="w-[240px] max-w-[50%] flex flex-col border-r border-border shrink-0">
-					<div class="relative border-b border-border focus-ring-within">
-						<Search class="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" aria-hidden="true" />
+		<PopoverContent
+			data-testid="provider-picker"
+			class="w-[560px] max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl p-0"
+			align="end"
+			:side-offset="8"
+			:collision-padding="8"
+		>
+			<div class="flex h-[min(460px,var(--reka-popover-content-available-height))] flex-col sm:h-[min(380px,var(--reka-popover-content-available-height))] sm:flex-row">
+				<div class="flex min-h-0 flex-1 flex-col border-b sm:w-60 sm:flex-none sm:border-r sm:border-b-0">
+					<div class="group relative h-12 shrink-0 border-b p-2">
+						<Search class="pointer-events-none absolute top-1/2 left-4 size-3.5 -translate-y-1/2 text-muted-foreground group-focus-within:text-primary" aria-hidden="true" />
 						<input
 							v-model="searchQuery"
 							type="text"
 							:aria-label="store.getTranslation('chat.provider_selector.search_placeholder')"
 							:placeholder="store.getTranslation('chat.provider_selector.search_placeholder')"
-							class="w-full pl-9 pr-11 py-2.5 text-sm bg-transparent outline-none placeholder:text-muted-foreground"
+							class="h-8 w-full rounded-md bg-muted/60 pr-9 pl-8 text-sm outline-none placeholder:text-muted-foreground focus-visible:inset-ring focus-visible:inset-ring-primary/50"
 						/>
-						<div class="absolute right-2 top-1/2 -translate-y-1/2">
+						<div class="absolute right-3 top-1/2 flex -translate-y-1/2">
 							<div class="relative">
 								<button
 									type="button"
-									aria-label="Sort providers"
+									:aria-label="store.getTranslation('chat.provider_selector.sort_label')"
 									:aria-expanded="showSortMenu"
 									class="inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 									:class="sortBy !== 'recommend' ? 'text-primary' : ''"
@@ -68,7 +74,7 @@
 						</div>
 					</div>
 
-					<div class="flex-1 overflow-y-auto">
+					<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
 						<div v-if="loading" class="flex items-center justify-center py-8 text-muted-foreground">
 							<Loader2 class="h-5 w-5 animate-spin" aria-hidden="true" />
 						</div>
@@ -79,7 +85,7 @@
 							>
 								<button
 									type="button"
-									class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+									class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
 									@mouseenter="hoveredOpt = null; isHoveringAuto = true"
 									@mouseleave="isHoveringAuto = false"
 									@focus="hoveredOpt = null; isHoveringAuto = true"
@@ -91,7 +97,7 @@
 									</div>
 									<div class="flex-1 min-w-0">
 										<div class="text-sm font-medium">{{ store.getTranslation('chat.provider_selector.automatic') }}</div>
-										<div class="text-xs text-muted-foreground truncate">{{ store.getTranslation('chat.provider_selector.automatic_hint') }}</div>
+										<div class="text-xs text-muted-foreground">{{ store.getTranslation('chat.provider_selector.automatic_hint') }}</div>
 									</div>
 									<Check v-if="!modelStore.selectedProviderSlug" class="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
 								</button>
@@ -129,7 +135,7 @@
 									<button
 										type="button"
 										:disabled="rowDisabled(opt)"
-										class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+										class="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
 										@mouseenter="hoveredOpt = opt; isHoveringAuto = false"
 										@mouseleave="hoveredOpt = null"
 										@focus="hoveredOpt = opt; isHoveringAuto = false"
@@ -182,16 +188,16 @@
 				</div>
 
 				<!-- Right: details panel -->
-				<div class="flex-1 flex flex-col overflow-hidden">
+				<div class="flex min-h-0 min-w-0 flex-col overflow-y-auto overscroll-contain max-sm:max-h-[42%] sm:flex-1">
 					<template v-if="detailOpt === null">
 						<!-- Automatic header -->
-						<div class="flex items-center gap-2 px-4 pt-4 pb-3 border-b border-border/50">
+						<div class="flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12">
 							<Sparkles class="h-4 w-4 text-muted-foreground shrink-0" />
 							<span class="font-semibold text-sm">{{ store.getTranslation('chat.provider_selector.automatic') }}</span>
 						</div>
-						<div class="flex-1 overflow-y-auto px-4 py-3 space-y-2.5">
+						<div class="space-y-1.5 px-4 py-2 text-xs sm:space-y-2.5 sm:py-3">
 							<template v-if="autoDetails">
-								<div class="flex items-center justify-between">
+								<div class="flex items-center justify-between gap-2">
 									<div class="flex items-center gap-1.5 text-muted-foreground">
 										<Tag class="h-3 w-3" />
 										<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_price') }}</span>
@@ -201,14 +207,14 @@
 										<span class="text-[10px] text-muted-foreground ml-1">{{ store.getTranslation('chat.provider_selector.price_io_label') }}</span>
 									</div>
 								</div>
-								<div class="flex items-center justify-between">
+								<div class="flex items-center justify-between gap-2">
 									<div class="flex items-center gap-1.5 text-muted-foreground">
 										<Cpu class="h-3 w-3" />
 										<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_context') }}</span>
 									</div>
 									<span class="text-xs font-medium tabular-nums">{{ formatContextFull(autoDetails.context_length) }} {{ store.getTranslation('chat.provider_selector.context_tokens') }}</span>
 								</div>
-								<div class="flex items-center justify-between">
+								<div class="flex items-center justify-between gap-2">
 									<div class="flex items-center gap-1.5 text-muted-foreground">
 										<Clock class="h-3 w-3" />
 										<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_latency') }}</span>
@@ -218,7 +224,7 @@
 										<span class="text-[10px] text-muted-foreground ml-1">{{ store.getTranslation('chat.provider_selector.latency_estimated') }}</span>
 									</div>
 								</div>
-								<div class="flex items-center justify-between">
+								<div class="flex items-center justify-between gap-2">
 									<div class="flex items-center gap-1.5 text-muted-foreground">
 										<Gauge class="h-3 w-3" />
 										<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_throughput') }}</span>
@@ -231,7 +237,7 @@
 
 					<template v-else>
 						<!-- Provider header -->
-						<div class="flex items-center gap-2 px-4 pt-4 pb-3 border-b border-border/50">
+						<div class="flex h-10 shrink-0 items-center gap-2 border-b px-4 sm:h-12">
 							<div class="h-4 w-4 flex items-center justify-center shrink-0 overflow-hidden">
 								<div
 									v-if="getProviderIconData(detailOpt.provider_name, detailOpt.provider_slug)?.type === 'svg'"
@@ -248,8 +254,8 @@
 							</div>
 							<span class="font-semibold text-sm truncate">{{ detailOpt.provider_name || detailOpt.provider_slug }}</span>
 						</div>
-						<div class="flex-1 overflow-y-auto px-4 py-3 space-y-2.5">
-							<div class="flex items-center justify-between">
+						<div class="space-y-1.5 px-4 py-2 text-xs sm:space-y-2.5 sm:py-3">
+							<div class="flex items-center justify-between gap-2">
 								<div class="flex items-center gap-1.5 text-muted-foreground">
 									<Tag class="h-3 w-3" />
 									<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_price') }}</span>
@@ -259,14 +265,14 @@
 									<span class="text-[10px] text-muted-foreground ml-1">{{ store.getTranslation('chat.provider_selector.price_io_label') }}</span>
 								</div>
 							</div>
-							<div class="flex items-center justify-between">
+							<div class="flex items-center justify-between gap-2">
 								<div class="flex items-center gap-1.5 text-muted-foreground">
 									<Cpu class="h-3 w-3" />
 									<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_context') }}</span>
 								</div>
 								<span class="text-xs font-medium tabular-nums">{{ formatContextFull(detailOpt.context_length) }} {{ store.getTranslation('chat.provider_selector.context_tokens') }}</span>
 							</div>
-							<div class="flex items-center justify-between">
+							<div class="flex items-center justify-between gap-2">
 								<div class="flex items-center gap-1.5 text-muted-foreground">
 									<Clock class="h-3 w-3" />
 									<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_latency') }}</span>
@@ -276,14 +282,14 @@
 									<span class="text-[10px] text-muted-foreground ml-1">{{ store.getTranslation('chat.provider_selector.latency_estimated') }}</span>
 								</div>
 							</div>
-							<div class="flex items-center justify-between">
+							<div class="flex items-center justify-between gap-2">
 								<div class="flex items-center gap-1.5 text-muted-foreground">
 									<Gauge class="h-3 w-3" />
 									<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_throughput') }}</span>
 								</div>
 								<span class="text-xs font-medium tabular-nums">{{ formatThroughput(detailOpt.throughput) }}</span>
 							</div>
-							<div class="flex items-center justify-between">
+							<div class="flex items-center justify-between gap-2">
 								<div class="flex items-center gap-1.5 text-muted-foreground">
 									<Activity class="h-3 w-3" />
 									<span class="text-xs">{{ store.getTranslation('chat.provider_selector.col_uptime') }}</span>
