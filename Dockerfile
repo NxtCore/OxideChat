@@ -33,6 +33,12 @@ RUN --mount=type=secret,id=nsh_release_key \
         bun scripts/interface.mjs /interface; \
     fi
 
+# A step of its own: signing gives each build another checksum, and the apps would load an unchanged interface again.
+ARG APP_VERSION=""
+RUN if [ -n "$APP_VERSION" ] && [ -f /interface/interface.json ]; then \
+        sed -i "s/\"version\":\"[^\"]*\"/\"version\":\"$APP_VERSION\"/" /interface/interface.json; \
+    fi
+
 # -----------------------------------------------------------------------------
 
 FROM frontend-source AS frontend-builder

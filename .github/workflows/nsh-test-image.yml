@@ -35,6 +35,15 @@ jobs:
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  # The version counts the commits since the last release tag.
+                  fetch-depth: 0
+
+            - name: Read the version
+              id: version
+              run: |
+                  version=$(git describe --tags --match 'v*')
+                  echo "version=${version#v}" >> "$GITHUB_OUTPUT"
 
             - name: Check the interface key
               if: vars.NSH_RELEASE_CERT == ''
@@ -87,8 +96,11 @@ jobs:
                   tags: |
                       ghcr.io/nxtcore/oxidechat:nsh
                       ghcr.io/nxtcore/oxidechat:nsh-${{ github.sha }}
+                      ghcr.io/nxtcore/oxidechat:nsh-${{ steps.version.outputs.version }}
                   # The certificate has several lines, so Docker reads it from the environment.
-                  build-args: NSH_RELEASE_CERT
+                  build-args: |
+                      NSH_RELEASE_CERT
+                      APP_VERSION=${{ steps.version.outputs.version }}
                   secret-envs: nsh_release_key=NSH_RELEASE_KEY
                   cache-from: type=gha,scope=nsh
                   cache-to: type=gha,mode=max,scope=nsh

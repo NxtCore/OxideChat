@@ -79,7 +79,7 @@ The release workflow does not pass them yet. An image that someone builds with o
 
 ### A test server
 
-Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. Releases do not use these tags. In the browser the image shows the Nuxt frontend; the apps get the interface from this directory.
+Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. No release tag is needed: the version comes from the last one and counts the commits since, such as `0.8.1-54-g9093e37`. It is also a tag of the image (`:nsh-0.8.1-54-g9093e37`) and stands in `/app/interface.json`. Other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`. Releases do not use these tags. In the browser the image shows the Nuxt frontend; the apps get the interface from this directory.
 
 For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image has no interface:
 
