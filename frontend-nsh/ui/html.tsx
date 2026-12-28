@@ -739,6 +739,7 @@ function shapes(markup: string): Shape[] {
 
 /** Finds the shape under the pointer of a drawn svg and calls its listeners. */
 function pointing(props: any, markup: () => string) {
+	const touch = window.matchMedia('(pointer: coarse)').matches;
 	let drawn: number[] = [];
 	const ids = () => [...markup().matchAll(/data-on="(\d+)"/g)].map(match => Number(match[1]));
 	const forget = (gone: number[]) => gone.forEach(id => listening.delete(id));
@@ -765,12 +766,15 @@ function pointing(props: any, markup: () => string) {
 			props.onLayout?.(event);
 		},
 		onMouseMove: (event: any) => {
+			if (touch) return;
 			props.onMouseMove?.(domEvent(event));
 			at(event)?.on.mousemove?.(domEvent(event));
 		},
 		onPress: (event: any) => {
 			props.onClick?.(domEvent(event));
-			at(event)?.on.click?.(domEvent(event));
+			const on = at(event)?.on;
+			if (on) (on.click ?? on.mousemove)?.(domEvent(event));
+			else props.onMouseLeave?.(event);
 		},
 	};
 }

@@ -2,8 +2,8 @@ import {View, Text} from 'nsh';
 import {each, css} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
-import {Svg, svgOn, HtmlButton, svgClass, svgText} from '../../ui/html';
-import SettingsAccessibleChart from './AccessibleChart';
+import {Svg, HtmlButton, svgClass, svgText} from '../../ui/html';
+import SettingsAccessibleChart, {chartPoint, ChartDetails} from './AccessibleChart';
 import {useElementSize} from '../../lib/vueuse';
 import {computed, ref} from '../../lib/vue';
 import {formatTokens, ANALYTICS_COLORS} from '../../utils/analytics';
@@ -60,6 +60,7 @@ export default function SettingsTokenAreaChart(
 		if (next.has(key)) next.delete(key);
 		else if (next.size < 2) next.add(key);
 		disabledKeys.value = next;
+		hovered.value = null;
 	}
 
 	const seriesKeys = computed(() =>
@@ -183,6 +184,7 @@ export default function SettingsTokenAreaChart(
 					}}
 				>
 					<Svg
+						testID='token-chart'
 						class='h-[200px] w-full overflow-visible'
 						role='group'
 						onMouseLeave={() => {
@@ -221,23 +223,16 @@ export default function SettingsTokenAreaChart(
 						}<g>${each(hoverSlots.value)
 							.map(
 								(slot: any, idx: number) =>
-									`<rect x="${slot.x}" y="${padding.top}" width="${slot.width}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${slot.ariaLabel}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${svgOn(
-										{
-											mousemove: ($event: any) => {
-												onHover($event, idx);
-											},
-										}
+									`<rect x="${slot.x}" y="${padding.top}" width="${slot.width}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${slot.ariaLabel}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
+										hovered.value?.day === slot.day,
+										event => onHover(event, idx),
+										() => (hovered.value = null)
 									)}></rect>${slot.showLabel ? `<text x="${slot.cx}" y="${chartHeight - 6}" text-anchor="middle"${svgClass('fill-muted-foreground text-[11px] font-medium')}>${svgText(slot.label)}</text>` : ''}`
 							)
 							.join('')}</g></svg>`}
 					/>
 					<If when={hovered.value}>
-						<View
-							class={cx(
-								'block pointer-events-none absolute z-20 w-52 rounded-lg border border-border bg-popover px-3 py-2.5 text-popover-foreground shadow-lg'
-							)}
-							style={css({left: `${hovered.value.tx}px`, top: `${hovered.value.ty}px`})}
-						>
+						<ChartDetails class='w-52 px-3 py-2.5' x={hovered.value.tx} y={hovered.value.ty}>
 							<Text class='mb-1.5 text-xs font-semibold text-muted-foreground' web={{element: 'p'}}>
 								{hovered.value.day}
 							</Text>
@@ -258,7 +253,7 @@ export default function SettingsTokenAreaChart(
 									)}
 								</Each>
 							</View>
-						</View>
+						</ChartDetails>
 					</If>
 					<View class='mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1'>
 						<Each of={each(seriesKeys.value)} key={item => item.key}>

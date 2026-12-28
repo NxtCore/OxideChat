@@ -2,8 +2,8 @@ import {View, Text} from 'nsh';
 import {each, unref, Dynamic, css} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
-import {HtmlButton, Svg, svgOn, svgClass, svgText} from '../../ui/html';
-import SettingsAccessibleChart from './AccessibleChart';
+import {HtmlButton, Svg, svgClass, svgText} from '../../ui/html';
+import SettingsAccessibleChart, {chartPoint, ChartDetails} from './AccessibleChart';
 import {useElementSize, useLocalStorage} from '../../lib/vueuse';
 import {ChartColumn, ChartLine} from '../../lib/icons';
 import {useMainStore} from '../../stores';
@@ -297,6 +297,7 @@ export default function SettingsStackedAnalyticsChart(
 						</View>
 					</If>
 					<Svg
+						testID='stacked-chart'
 						class='h-[280px] w-full overflow-visible'
 						role='group'
 						onMouseLeave={() => {
@@ -348,23 +349,16 @@ export default function SettingsStackedAnalyticsChart(
 										)
 										.join(
 											''
-										)}<rect x="${bar.slotX}" y="${chartPadding.value.top}" width="${bar.slotWidth}" height="${plotHeight.value}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${bar.ariaLabel}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${svgOn(
-										{
-											mousemove: ($event: any) => {
-												setHoveredBar($event, bar);
-											},
-										}
+										)}<rect x="${bar.slotX}" y="${chartPadding.value.top}" width="${bar.slotWidth}" height="${plotHeight.value}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${bar.ariaLabel}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
+										hoveredBar.value?.day === bar.day,
+										event => setHoveredBar(event, bar),
+										() => (hoveredBar.value = null)
 									)}></rect>${bar.showLabel ? `<text x="${bar.x + bar.width / 2}" y="${chartHeight - 12}" text-anchor="middle"${svgClass('fill-muted-foreground text-[12px] font-medium')}>${svgText(formatDay(bar.day))}</text>` : ''}`
 							)
 							.join('')}</g></svg>`}
 					/>
 					<If when={hoveredBar.value}>
-						<View
-							class={cx(
-								'block pointer-events-none absolute z-20 w-64 rounded-lg border border-border bg-popover px-4 py-3 text-popover-foreground shadow-lg'
-							)}
-							style={css({left: `${hoveredBar.value.x}px`, top: `${hoveredBar.value.y}px`})}
-						>
+						<ChartDetails class='w-64 px-4 py-3' x={hoveredBar.value.x} y={hoveredBar.value.y}>
 							<Text class='mb-2.5 text-sm font-semibold text-muted-foreground' web={{element: 'p'}}>
 								{formatDay(hoveredBar.value.day, true)}
 							</Text>
@@ -389,7 +383,7 @@ export default function SettingsStackedAnalyticsChart(
 								<Text class='shrink min-w-auto font-medium text-foreground'>{store.getTranslation('settings.analytics.total')}</Text>
 								<Text class='shrink min-w-auto font-bold tabular-nums'>{props.formatValue(hoveredBar.value.total)}</Text>
 							</View>
-						</View>
+						</ChartDetails>
 					</If>
 					<View class='mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-2'>
 						<Each of={each(legendItems.value)} key={item => item.key}>

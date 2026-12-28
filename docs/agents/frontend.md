@@ -1,5 +1,8 @@
 # Frontend: settings, developer area, themes and pickers
 
+- NSH analytics charts use the same SVG hit regions for pointer hover and touch. On touchscreens a tap shows the breakdown below the plot so it cannot cover the next target. Tapping the same point again clears it. Native events carry coordinates but have no browser `MouseEvent` constructor.
+- The NSH usage filter keeps one full month visible. Below 32rem the calendar replaces the preset list because shrinking the popover alone clips the last weekdays.
+
 - `hashChunksWithCssPlugin` (`frontend/nuxt.config.ts`) puts the CSS into every script's file name: lazy chunks name the stylesheets they preload, Vite does not hash those names, and `/_nuxt` files are cached as immutable, so a CSS-only change would otherwise load the old stylesheet over the new one
 - `#main-content` is focusable only as the target of the skip link and has no outline (`tailwind.css`), since a click on empty space also focuses it and the next key press would outline the whole page
 - `frontend/plugins/csp.server.ts` assigns a per-request nonce to inline scripts through Unhead before serialization. `frontend/server/plugins/csp.ts` uses that nonce for the CSP header. Keep rendered HTML out of nonce assignment.

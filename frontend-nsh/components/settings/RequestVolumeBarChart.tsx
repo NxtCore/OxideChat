@@ -1,9 +1,8 @@
 import {View, Text} from 'nsh';
-import {cx} from '../../lib/utils';
-import {each, css} from '../../lib/vue';
+import {each} from '../../lib/vue';
 import {dom} from '../../lib/dom';
-import {Svg, svgOn, svgClass, svgText} from '../../ui/html';
-import SettingsAccessibleChart from './AccessibleChart';
+import {Svg, svgClass, svgText} from '../../ui/html';
+import SettingsAccessibleChart, {chartPoint, ChartDetails} from './AccessibleChart';
 import {useElementSize} from '../../lib/vueuse';
 import {computed, ref} from '../../lib/vue';
 import {formatNumber} from '../../utils/analytics';
@@ -111,6 +110,7 @@ export default function SettingsRequestVolumeBarChart(
 					}}
 				>
 					<Svg
+						testID='request-chart'
 						class='h-[200px] w-full overflow-visible'
 						role='group'
 						onMouseLeave={() => {
@@ -131,30 +131,23 @@ export default function SettingsRequestVolumeBarChart(
 							.join('')}</g><g>${each(bars.value)
 							.map(
 								(bar: any, idx: number) =>
-									`<path d="${bar.path}" fill="var(--chart-1)"${svgClass('transition-opacity')}${svgClass(hovered.value && hovered.value.idx !== idx ? 'opacity-35' : 'opacity-100')}></path><rect x="${bar.slotX}" y="${padding.top}" width="${bar.slotWidth}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${`${bar.label}: ${formatNumber(bar.requests)}`}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${svgOn(
-										{
-											mousemove: ($event: any) => {
-												onHover($event, idx);
-											},
-										}
+									`<path d="${bar.path}" fill="var(--chart-1)"${svgClass('transition-opacity')}${svgClass(hovered.value && hovered.value.idx !== idx ? 'opacity-35' : 'opacity-100')}></path><rect x="${bar.slotX}" y="${padding.top}" width="${bar.slotWidth}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${`${bar.label}: ${formatNumber(bar.requests)}`}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
+										hovered.value?.idx === idx,
+										event => onHover(event, idx),
+										() => (hovered.value = null)
 									)}></rect><text x="${bar.cx}" y="${chartHeight - 6}" text-anchor="middle"${svgClass('fill-muted-foreground text-[11px] font-medium')}>${svgText(bar.shortLabel)}</text>`
 							)
 							.join('')}</g></svg>`}
 					/>
 					<If when={hovered.value}>
-						<View
-							class={cx(
-								'block pointer-events-none absolute z-20 w-48 rounded-lg border border-border bg-popover px-3 py-2 text-popover-foreground shadow-lg'
-							)}
-							style={css({left: `${hovered.value.tx}px`, top: `${hovered.value.ty}px`})}
-						>
+						<ChartDetails class='w-48 px-3 py-2' x={hovered.value.tx} y={hovered.value.ty}>
 							<Text class='truncate text-xs font-semibold text-muted-foreground' web={{element: 'p'}}>
 								{hovered.value.label}
 							</Text>
 							<Text class='mt-0.5 text-sm font-bold tabular-nums text-foreground whitespace-nowrap' web={{element: 'p'}}>
 								{formatNumber(hovered.value.requests)}
 							</Text>
-						</View>
+						</ChartDetails>
 					</If>
 				</View>
 			)}

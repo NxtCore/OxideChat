@@ -1,8 +1,8 @@
-import {navigator} from '../../lib/browser';
+import {navigator, window} from '../../lib/browser';
 import {View, Text} from 'nsh';
 import {useEmit} from '../../lib/vue';
 import {cx} from '../../lib/utils';
-import {ShadButton, ShadTooltip, ShadTooltipTrigger, ShadTooltipContent} from '../../ui';
+import {ShadButton, ShadDialog, ShadDialogTrigger, ShadDialogContent, ShadTooltip, ShadTooltipTrigger, ShadTooltipContent} from '../../ui';
 import {Copy, Check, RefreshCw, Info, ChevronLeft, ChevronRight, GitBranch, Swords} from '../../lib/icons';
 import ArenaCompareDialog from './ArenaCompareDialog';
 import type {ChatMessage} from '../../../frontend/types/chat';
@@ -29,6 +29,10 @@ export default function ChatMessageActions(
 
 	const chatStore = useChatStore();
 	const {retryTurn} = useChatStream();
+	const touch = window.matchMedia('(pointer: coarse)').matches;
+	const Details = touch ? ShadDialog : ShadTooltip;
+	const DetailsTrigger = touch ? ShadDialogTrigger : ShadTooltipTrigger;
+	const DetailsContent = touch ? ShadDialogContent : ShadTooltipContent;
 	const copied = ref(false);
 	const compareOpen = ref(false);
 	const isPersisted = computed(() => isPersistedMessageId(props.message.id));
@@ -209,8 +213,8 @@ export default function ChatMessageActions(
 					</ShadTooltipContent>
 				</ShadTooltip>
 			</If>
-			<ShadTooltip>
-				<ShadTooltipTrigger asChild>
+			<Details>
+				<DetailsTrigger asChild>
 					<ShadButton
 						class='h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50'
 						type='button'
@@ -221,9 +225,9 @@ export default function ChatMessageActions(
 					>
 						<Info class='h-3.5 w-3.5' accessibilityElementsHidden />
 					</ShadButton>
-				</ShadTooltipTrigger>
-				<ShadTooltipContent
-					class='border-border w-64 border bg-popover p-4 text-popover-foreground shadow-md text-wrap'
+				</DetailsTrigger>
+				<DetailsContent
+					class={touch ? 'max-w-sm p-4' : 'border-border w-64 border bg-popover p-4 text-popover-foreground shadow-md text-wrap'}
 					side='top'
 					align='start'
 					sideOffset={8}
@@ -231,13 +235,13 @@ export default function ChatMessageActions(
 					testID='message-details'
 				>
 					<View class='block space-y-3'>
-						<Text class='font-medium text-foreground text-sm' role='header' accessibilityLevel={4}>
+						<Text class={cx('font-medium text-foreground text-sm', touch && 'pr-6')} role='header' accessibilityLevel={4}>
 							{store.getTranslation('chat.message_actions.details')}
 						</Text>
 						<If when={props.modelName}>
-							<View class='flex justify-between text-xs'>
-								<Text class='shrink min-w-auto text-muted-foreground'>{store.getTranslation('chat.message_actions.model')}</Text>
-								<Text class='shrink min-w-auto text-foreground font-medium'>{props.modelName}</Text>
+							<View class='flex justify-between gap-2 text-xs'>
+								<Text class='shrink-0 text-muted-foreground'>{store.getTranslation('chat.message_actions.model')}</Text>
+								<Text class={cx('min-w-0 shrink text-right text-foreground font-medium wrap-anywhere')}>{props.modelName}</Text>
 							</View>
 						</If>
 						<If when={props.message.reasoning_details?.effort}>
@@ -356,8 +360,8 @@ export default function ChatMessageActions(
 							<Text class='shrink min-w-auto text-foreground'>{formatTime(props.message.created_at)}</Text>
 						</View>
 					</View>
-				</ShadTooltipContent>
-			</ShadTooltip>
+				</DetailsContent>
+			</Details>
 			<If when={props.message.arena_round_id}>
 				<ArenaCompareDialog
 					open={compareOpen.value}

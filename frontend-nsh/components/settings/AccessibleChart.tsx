@@ -2,7 +2,9 @@ import {View, Text} from 'nsh';
 import {unref, renderSlot, each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {ShadButton, ShadTable, ShadTableCaption, ShadTableHeader, ShadTableRow, ShadTableHead, ShadTableBody, ShadTableCell} from '../../ui';
-import {WideScroll} from '../../ui/html';
+import {svgOn, WideScroll} from '../../ui/html';
+import {window} from '../../lib/browser';
+import type {JSX} from 'nsh';
 import {BarChart3, Table2} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import {ref, useId, computed} from '../../lib/vue';
@@ -12,6 +14,27 @@ export interface AccessibleChartColumn {
 	key: string;
 	label: string;
 	align?: 'left' | 'right';
+}
+
+export function chartPoint(selected: boolean, show: (event: MouseEvent) => void, clear: () => void) {
+	return svgOn({mousemove: show, click: selected ? clear : show});
+}
+
+export function ChartDetails(props: {x: number; y: number; class: string; children: JSX.Element}) {
+	const touch = window.matchMedia('(pointer: coarse)').matches;
+	return (
+		<View
+			testID='chart-details'
+			class={cx(
+				'block rounded-lg border border-border bg-popover text-popover-foreground',
+				touch ? 'mt-2 w-full px-3 py-2' : 'pointer-events-none absolute z-20 shadow-lg',
+				!touch && props.class
+			)}
+			style={touch ? undefined : {left: props.x, top: props.y}}
+		>
+			{props.children}
+		</View>
+	);
 }
 
 export default function SettingsAccessibleChart(

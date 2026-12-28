@@ -1,9 +1,8 @@
 import {View, Text} from 'nsh';
-import {cx} from '../../lib/utils';
 import {css, each} from '../../lib/vue';
 import {dom} from '../../lib/dom';
-import {Svg, svgOn, svgClass, svgText} from '../../ui/html';
-import SettingsAccessibleChart from './AccessibleChart';
+import {Svg, svgClass, svgText} from '../../ui/html';
+import SettingsAccessibleChart, {chartPoint, ChartDetails} from './AccessibleChart';
 import {useElementSize} from '../../lib/vueuse';
 import {computed, ref} from '../../lib/vue';
 import {niceTicks} from '../../../frontend/utils/chartScale';
@@ -72,11 +71,8 @@ export default function SettingsHorizontalAnalyticsChart(
 
 	const xTicks = computed(() => xTickValues.value.map(value => ({value, x: chartPadding.value.left + (value / maxValue.value) * plotWidth.value})));
 
-	function setHoveredRow(event: MouseEvent | FocusEvent, row: ChartRow) {
-		if (!(event instanceof MouseEvent) || !chartRef.value) {
-			hoveredRow.value = {...row, x: 16, y: 16};
-			return;
-		}
+	function setHoveredRow(event: MouseEvent, row: ChartRow) {
+		if (!chartRef.value) return;
 		const bounds = chartRef.value.getBoundingClientRect();
 		const tooltipWidth = 250;
 		const x = Math.min(event.clientX - bounds.left + 14, Math.max(14, bounds.width - tooltipWidth));
@@ -103,6 +99,7 @@ export default function SettingsHorizontalAnalyticsChart(
 					}}
 				>
 					<Svg
+						testID='horizontal-chart'
 						class='w-full overflow-visible'
 						role='group'
 						onMouseLeave={() => {
@@ -124,23 +121,16 @@ export default function SettingsHorizontalAnalyticsChart(
 							.join('')}</g><g>${each(chartRows.value)
 							.map(
 								(row: any) =>
-									`<text x="${chartPadding.value.left - 12}" y="${row.y + row.height / 2 + 4}" text-anchor="end"${svgClass('fill-muted-foreground text-[12px] font-medium')}>${svgText(trimLabel(row.label))}</text><rect x="${chartPadding.value.left}" y="${row.y}" width="${row.width}" height="${row.height}" fill="${color.value}" rx="4" tabindex="0" role="graphics-symbol" aria-label="${`${row.label}: ${formatValue(row.value)}`}"${svgClass('cursor-pointer transition-opacity focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${svgClass(hoveredRow.value && hoveredRow.value.label !== row.label ? 'opacity-55' : 'opacity-100')}${svgOn(
-										{
-											mousemove: ($event: any) => {
-												setHoveredRow($event, row);
-											},
-										}
+									`<text x="${chartPadding.value.left - 12}" y="${row.y + row.height / 2 + 4}" text-anchor="end"${svgClass('fill-muted-foreground text-[12px] font-medium')}>${svgText(trimLabel(row.label))}</text><rect x="${chartPadding.value.left}" y="${row.y}" width="${row.width}" height="${row.height}" fill="${color.value}" rx="4" tabindex="0" role="graphics-symbol" aria-label="${`${row.label}: ${formatValue(row.value)}`}"${svgClass('cursor-pointer transition-opacity focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${svgClass(hoveredRow.value && hoveredRow.value.label !== row.label ? 'opacity-55' : 'opacity-100')}></rect><rect x="0" y="${row.y}" width="${chartWidth.value}" height="${row.height}" fill="transparent"${chartPoint(
+										hoveredRow.value?.label === row.label,
+										event => setHoveredRow(event, row),
+										() => (hoveredRow.value = null)
 									)}></rect>`
 							)
 							.join('')}</g></svg>`}
 					/>
 					<If when={hoveredRow.value}>
-						<View
-							class={cx(
-								'block pointer-events-none absolute z-20 min-w-56 rounded-lg border border-border bg-popover px-4 py-3 text-popover-foreground shadow-lg'
-							)}
-							style={css({left: `${hoveredRow.value.x}px`, top: `${hoveredRow.value.y}px`})}
-						>
+						<ChartDetails class='min-w-56 px-4 py-3' x={hoveredRow.value.x} y={hoveredRow.value.y}>
 							<Text class='mb-2 truncate text-sm font-semibold text-muted-foreground' web={{element: 'p'}}>
 								{hoveredRow.value.label}
 							</Text>
@@ -151,7 +141,7 @@ export default function SettingsHorizontalAnalyticsChart(
 								</View>
 								<Text class='shrink min-w-auto font-bold'>{formatValue(hoveredRow.value.value)}</Text>
 							</View>
-						</View>
+						</ChartDetails>
 					</If>
 				</View>
 			)}

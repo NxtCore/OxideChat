@@ -21,7 +21,7 @@ async function chatWithReply(page: Page, t: (key: string) => string, displayName
 	await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 	const reply = assistantMessages(page).first();
 	await expect(reply.getByTestId('message-action-copy')).toBeAttached();
-	await reply.hover();
+	if (!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches))) await reply.hover();
 	return reply;
 }
 
@@ -72,6 +72,33 @@ test.describe('message actions', () => {
 		await expect(details.getByTestId('message-details-ttft')).toContainText(t('chat.message_actions.time_to_first_token'));
 		await expect(details.getByTestId('message-details-speed')).toContainText(/\d/);
 		await expect(details.getByTestId('message-details-finish')).toContainText(t('chat.message_actions.finish_reasons.stop'));
+	});
+});
+
+test.describe('touchscreen message actions', () => {
+	test.use({hasTouch: true, viewport: {width: 360, height: 780}});
+	test('a tap opens generation details on a phone', async ({page, t, seed}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'The NSH port is required.');
+		const reply = await chatWithReply(page, t, seed.model.displayName);
+		await reply.getByTestId('message-action-info').tap();
+		const details = page.getByTestId('message-details');
+		await expect(details).toContainText(t('chat.message_actions.total_cost'));
+		await expect(details).toContainText(t('chat.message_actions.input_tokens'));
+		await page.keyboard.press('Escape');
+		await expect(details).toBeHidden();
+	});
+
+	test('a tap on usage shows the breakdown and a second tap closes it', async ({page, t, seed}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'The NSH port is required.');
+		await chatWithReply(page, t, seed.model.displayName);
+		await page.goto('/settings/usage');
+		const chart = page.getByTestId('request-chart');
+		await chart.tap();
+		const details = page.getByTestId('chart-details');
+		await expect(details).toBeVisible();
+		await expect(details).toContainText(/\d/);
+		await chart.tap();
+		await expect(details).toBeHidden();
 	});
 });
 
