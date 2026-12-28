@@ -1,8 +1,32 @@
-import {Keyboard, keyboardFrame, platform, safeArea, windowSize} from 'nsh';
+import {cleanup, Keyboard, keyboardFrame, platform, safeArea, windowSize} from 'nsh';
 import {window} from './browser';
 
+type Field = {blur: () => void};
+let focusedField: Field | undefined;
+
+const usesMobileKeyboard = () => !platform.desktop || (platform.os === 'web' && window.matchMedia('(pointer: coarse)').matches);
+
+export function trackMobileField(field: Field) {
+	if (!usesMobileKeyboard()) return;
+	cleanup(() => {
+		if (focusedField === field) dismissMobileKeyboard();
+	});
+	return {
+		onFocus() {
+			focusedField = field;
+		},
+		onBlur() {
+			if (focusedField === field) focusedField = undefined;
+		},
+	};
+}
+
 export function dismissMobileKeyboard() {
-	if (!platform.desktop || (platform.os === 'web' && window.matchMedia('(pointer: coarse)').matches)) Keyboard.dismiss();
+	const field = focusedField;
+	focusedField = undefined;
+	if (!usesMobileKeyboard()) return;
+	field?.blur();
+	Keyboard.dismiss();
 }
 
 /** What the system's bars and the keyboard leave of the bottom of the window. */

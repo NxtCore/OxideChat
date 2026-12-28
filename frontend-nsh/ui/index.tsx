@@ -218,7 +218,8 @@ const field = (multiline: boolean, base: string) =>
 		const first = FirstField();
 		if (first && !first.taken) {
 			first.taken = true;
-			setTimeout(() => target.focus());
+			const timer = setTimeout(() => target.focus());
+			cleanup(() => clearTimeout(timer));
 		}
 		const invalid = () => props['aria-invalid'] ?? props.accessibilityState?.invalid ?? own?.invalid();
 		return <Input {...host} class={cn(base, RING, invalidClass(invalid()), props.class)} accessibilityState={{invalid: !!invalid()}} />;

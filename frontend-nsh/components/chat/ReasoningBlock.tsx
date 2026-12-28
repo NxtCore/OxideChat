@@ -1,7 +1,8 @@
 import {View, Text} from 'nsh';
-import {useEmit, useModel, each} from '../../lib/vue';
+import {useEmit, useModel} from '../../lib/vue';
 import {cx} from '../../lib/utils';
-import {HtmlButton, HtmlDiv, Markup} from '../../ui/html';
+import {HtmlButton} from '../../ui/html';
+import ActivityProse from './activity/ActivityProse';
 import {ChevronRight} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import type {RenderedMarkdownBlock} from '../../composables/useMarkdown';
@@ -29,30 +30,8 @@ export default function ChatReasoningBlock(props: {html?: string; blocks?: Rende
 				<ChevronRight class={cx('h-3.5 w-3.5 transition-transform duration-200', open.value ? 'rotate-90' : '')} accessibilityElementsHidden />
 			</HtmlButton>
 			<If when={open.value}>
-				<View class='shrink block activity-thought' testID='reasoning-content'>
-					<If
-						when={props.blocks && props.blocks.length > 0}
-						else={
-							<Markup
-								class='prose prose-sm dark:prose-invert chat-prose max-w-none'
-								html={props.html}
-								onClick={($event: any) => {
-									emit('code-click', $event);
-								}}
-							/>
-						}
-					>
-						<HtmlDiv
-							class='prose prose-sm dark:prose-invert chat-prose max-w-none'
-							onClick={($event: any) => {
-								emit('code-click', $event);
-							}}
-						>
-							<Each of={each(props.blocks)} key={block => block.key}>
-								{block => <Markup html={block().html} />}
-							</Each>
-						</HtmlDiv>
-					</If>
+				<View class='shrink block' testID='reasoning-content'>
+					<ActivityProse thought html={props.html} blocks={props.blocks} onClick={event => emit('code-click', event)} />
 				</View>
 			</If>
 		</View>

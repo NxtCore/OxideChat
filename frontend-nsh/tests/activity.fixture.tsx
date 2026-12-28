@@ -32,7 +32,11 @@ function afterTool() {
 }
 
 mount(() => (
-	<View class='p-4'>
+	<View class='p-4 text-base text-foreground'>
+		<Text class='text-muted-foreground'>Muted</Text>
+		<Text onPress={() => (message.reasoning_content += '\n\nSecond thought')} testID='paragraph'>
+			Paragraph
+		</Text>
 		<Text onPress={() => (message.reasoning_content += ' more')} testID='more'>
 			More
 		</Text>

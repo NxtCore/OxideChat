@@ -36,3 +36,22 @@ test('the arrow is centered on the same row as the title and elapsed time', asyn
 	expect(labels.length).toBe(3);
 	for (const node of labels) expect(Math.abs(node.frame.y + node.frame.height / 2 - row.y - row.height / 2)).toBeLessThan(1.1);
 });
+
+test('live and saved thoughts use small muted text with paragraph spacing', async () => {
+	const app = await open('./activity.fixture.tsx', {platform: 'android'});
+	await app.press('id:paragraph');
+	await app.waitFor('text:Second thought');
+	function checkThought() {
+		const thought = app.spanStyle('text:Second thought');
+		expect(thought.fontSize).toBe(14);
+		expect(thought.lineHeight).toBeCloseTo(22.4, 1);
+		expect(thought.color).toBe(app.spanStyle('text:Muted').color);
+		const first = app.layout('text:First thought')!;
+		expect(app.layout('text:Second thought')!.y - first.y - first.height).toBeGreaterThan(5);
+	}
+	checkThought();
+	await app.press('id:answer');
+	await app.press('id:finish');
+	await app.press('id:reasoning-toggle');
+	checkThought();
+});

@@ -3,6 +3,7 @@ import {computed as memo, context, cleanup, effect, Image, Scroll, signal, Text,
 import type {Accessor, JSX, Signal} from 'nsh';
 import {Checkbox, Input, Link} from 'nsh/base';
 import {document, native, registerInput, window} from '../lib/browser';
+import {dismissMobileKeyboard, trackMobileField} from '../lib/screen';
 import {labelText, nameControl, readLabel} from '../lib/labels';
 import {svgUrl, useIconClass} from '../lib/icon';
 import {attributes, fileInput, realPage} from '../lib/page-parts';
@@ -178,7 +179,10 @@ const FormContext = context<{submit: () => void; run: () => void} | null>(null);
 export const useForm = () => FormContext();
 
 export function HtmlForm(props: any): JSX.Element {
-	const submit = () => props.onSubmit?.({preventDefault: noop, stopPropagation: noop, target: {}});
+	const submit = () => {
+		dismissMobileKeyboard();
+		props.onSubmit?.({preventDefault: noop, stopPropagation: noop, target: {}});
+	};
 	return (
 		<View
 			{...hostProps(props)}
@@ -342,6 +346,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 	if (label) label.control ??= target;
 	const id = untracked(() => props.id);
 	if (id) cleanup(registerInput(id, target));
+	const focus = trackMobileField(target);
 	const handler = () => props.onKeydown;
 	const form = multiline ? null : FormContext();
 	const takesEnter = () => !!handler() && (handler().takes ? handler().takes('Enter') : true);
@@ -411,7 +416,8 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 				handler()?.(domEvent({key: 'Enter'}, target));
 				if (!multiline) {
 					props.onChange?.(domEvent({}, target));
-					form?.submit();
+					if (form) form.submit();
+					else if (!takesEnter()) dismissMobileKeyboard();
 				}
 			},
 			onKeyDown: (event: any) => {
@@ -420,8 +426,12 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 				handler()?.(domEvent(event, target));
 			},
 			onKeyUp: (event: any) => props.onKeyup?.(domEvent(event, target)),
-			onFocus: () => props.onFocus?.(domEvent({}, target)),
+			onFocus: () => {
+				focus?.onFocus();
+				props.onFocus?.(domEvent({}, target));
+			},
 			onBlur: () => {
+				focus?.onBlur();
 				props.onChange?.(domEvent({}, target));
 				props.onBlur?.(domEvent({}, target));
 			},

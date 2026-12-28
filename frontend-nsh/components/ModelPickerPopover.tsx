@@ -46,10 +46,8 @@ export default function ModelPickerPopover(
 	const activeRow = ref<string | null>(null);
 	const setActiveRow = (row: string) => (activeRow.value = row);
 	watch(open, value => {
-		if (!value) {
-			dismissMobileKeyboard();
-			activeRow.value = null;
-		} else if (props.showBudget && budgetStore.myStatus?.blocked_model_ids.length) budgetStore.fetchMyBudget().catch(() => {});
+		if (!value) activeRow.value = null;
+		else if (props.showBudget && budgetStore.myStatus?.blocked_model_ids.length) budgetStore.fetchMyBudget().catch(() => {});
 	});
 
 	const tabClass = (filter: string) => (props.picker.selectedFilter === filter ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:bg-accent');
@@ -176,6 +174,7 @@ export default function ModelPickerPopover(
 													)}
 													type='button'
 													onClick={() => {
+														if (!isBlocked(model())) dismissMobileKeyboard();
 														emit('select', model());
 													}}
 													accessibilityState={{disabled: isBlocked(model()) || undefined}}

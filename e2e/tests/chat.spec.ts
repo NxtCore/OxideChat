@@ -53,6 +53,7 @@ test.describe('web chat', () => {
 		const toggle = page.getByTestId('reasoning-toggle');
 		const trace = page.getByTestId('activity-prose');
 		await expect(trace).toContainText('Step 1.');
+		await expect(trace.locator('p').first()).toHaveCSS('font-size', '14px');
 		await toggle.click();
 		await expect(trace).toBeHidden();
 		await toggle.click();
@@ -61,6 +62,7 @@ test.describe('web chat', () => {
 		await expect(trace).toBeHidden();
 		await toggle.click();
 		await expect(trace).toContainText('Step 12.');
+		await expect(trace.locator('p').first()).toHaveCSS('font-size', '14px');
 	});
 
 	test('a reply with reasoning but no tools opens again after a reload', async ({page, t, seed}) => {

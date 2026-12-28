@@ -48,6 +48,14 @@ test('submitting a message dismisses the keyboard', async () => {
 	expect(app.texts()).toContain('dismissed 1');
 });
 
+test('submitting a form dismisses the keyboard without unmounting the field', async () => {
+	const app = await mobile();
+	await app.type('id:form-input', 'abc');
+	await app.submit('id:form-input');
+	expect(app.texts()).toContain('submitted abc');
+	expect(app.texts()).toContain('dismissed 1');
+});
+
 test('a desktop send leaves keyboard focus alone', async () => {
 	const app = await open('./mobile.fixture.tsx', {platform: 'windows', width: 1280, height: 800});
 	const input = 'label:chat.composer.placeholder_model';
@@ -58,6 +66,18 @@ test('a desktop send leaves keyboard focus alone', async () => {
 	expect(app.layout('id:chat-list-refresh')).toBe(null);
 });
 
+test('submitting a model search hides the keyboard and leaves results selectable', async () => {
+	const app = await mobile();
+	await app.press('id:model-selector');
+	const input = 'label:chat.model_selector.search_models';
+	await app.type(input, 'Pro');
+	await app.submit(input);
+	await app.waitFor('id:picker-model');
+	expect(app.texts()).toContain('dismissed 1');
+	await app.press('text:mock');
+	await app.waitUntil(() => !app.layout('id:picker-model'));
+});
+
 test('selecting a search result dismisses the model picker keyboard', async () => {
 	const app = await mobile();
 	await app.press('id:model-selector');
@@ -65,5 +85,41 @@ test('selecting a search result dismisses the model picker keyboard', async () =
 	await app.waitFor('id:picker-model');
 	await app.press('text:mock');
 	await app.waitUntil(() => !app.layout('id:picker-model'));
+	expect(app.texts()).toContain('dismissed 1');
+});
+
+test('the mobile settings model picker dismisses its keyboard inside the sheet', async () => {
+	const app = await mobile();
+	await app.press('id:composer-settings');
+	await app.press('text:subagents.model.auto');
+	await app.type('label:chat.model_selector.search_models', 'Pro');
+	await app.waitFor('id:picker-model');
+	await app.press('text:mock');
+	await app.waitUntil(() => !app.layout('id:picker-model'));
+	expect(app.texts()).toContain('dismissed 1');
+	expect(app.texts()).not.toContain('subagents.model.auto');
+	await app.back();
+	await app.waitUntil(() => !app.layout('id:composer-settings-panel'));
+	expect(app.texts()).toContain('dismissed 1');
+});
+
+test('closing a sheet dismisses its text field', async () => {
+	const app = await mobile();
+	await app.press('id:composer-settings');
+	await app.type('id:chat-system-prompt', 'abc');
+	await app.back();
+	await app.waitUntil(() => !app.layout('id:composer-settings-panel'));
+	expect(app.texts()).toContain('dismissed 1');
+});
+
+test('opening a chat from sidebar search dismisses the search keyboard', async () => {
+	const app = await mobile();
+	await app.press('id:drawer');
+	await app.press('id:sidebar-search-trigger');
+	await app.type('id:chat-search-input', 'Orig');
+	await app.waitFor('id:chat-search-result-item');
+	await app.press('id:chat-search-result-item');
+	await app.waitUntil(() => app.texts().includes('/chats/abc'));
+	await app.waitUntil(() => !app.layout('id:chat-search-modal'));
 	expect(app.texts()).toContain('dismissed 1');
 });

@@ -1,11 +1,12 @@
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, each} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
-import {HtmlDiv, Markup, HtmlButton, HtmlImg} from '../../../ui/html';
+import {HtmlButton, HtmlImg} from '../../../ui/html';
 import {NuxtLink} from '../../../lib/nuxt';
 import {useMainStore} from '../../../stores';
 import {useChatStore} from '../../../stores/chatStore';
 import {knowledgeSources, parseJson, toolImage, type ActivityStep} from '../../../utils/chatActivity';
+import ActivityProse from './ActivityProse';
 import SourceLink from './SourceLink';
 import {computed} from '../../../lib/vue';
 import type {ComponentProps} from '../../../lib/vue';
@@ -187,22 +188,7 @@ export default function ChatActivityDetail(props: {step: ActivityStep} & Compone
 				</If>
 			}
 		>
-			<HtmlDiv
-				class={cx(
-					'shrink min-w-auto prose prose-sm max-w-none dark:prose-invert chat-prose [&>div:first-child>:first-child]:mt-0! [&>div:last-child>:last-child]:mb-0!',
-					props.step.kind === 'thought' ? 'activity-thought' : ''
-				)}
-				testID='activity-prose'
-				onClick={($event: any) => {
-					emit('content-click', $event);
-				}}
-			>
-				<If when={props.step.blocks} else={<Markup html={props.step.html} />}>
-					<Each of={each(props.step.blocks)} key={block => block.key}>
-						{block => <Markup html={block().html} />}
-					</Each>
-				</If>
-			</HtmlDiv>
+			<ActivityProse thought={props.step.kind === 'thought'} html={props.step.html} blocks={props.step.blocks} onClick={event => emit('content-click', event)} />
 		</If>
 	);
 }
