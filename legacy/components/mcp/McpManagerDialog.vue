@@ -258,9 +258,8 @@ async function checkHealth(server: McpServer) {
 async function remove(server: McpServer) {
 	try {
 		await deleteMcpServer(props.admin, server.id);
-		if (editingId.value === server.id) await load();
-		resetForm();
-		if (hasAccounts.value && accounts.servers.some(server => server.id === saved.id)) tab.value = 'accounts';
+		await load();
+		if (editingId.value === server.id) resetForm();
 		emit('changed');
 	} catch (e) {
 		notifyError(e, 'mcp.delete_failed');

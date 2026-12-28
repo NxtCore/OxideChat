@@ -17,17 +17,10 @@
 </template>
 
 <script setup lang="ts">
-import {useHead} from 'nuxt/app';
 import {useMainStore} from '@/stores';
 import 'vue-sonner/style.css';
 
 const store = useMainStore();
-
-useHead({
-	bodyAttrs: {
-		class: 'dark',
-	},
-});
 
 const route = useRoute();
 const {checkAuth} = useBootAuth();

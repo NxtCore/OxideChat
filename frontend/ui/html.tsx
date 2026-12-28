@@ -586,10 +586,20 @@ export function HtmlSelect(props: any): JSX.Element {
 export const HtmlOption = (props: any): JSX.Element => <Text>{props.children}</Text>;
 export const HtmlDatalist = (): JSX.Element => null;
 
-/** A native image loads without the session's cookie, so the app gets the server's own files itself. */
+/** On native the interface has no network of its own: the host fetches same-origin http(s) images. Data and blob URLs load directly. */
+export function imageNeedsFetch(src: string | undefined, origin: string): boolean {
+	if (!src || /^(data|blob):/.test(src)) return false;
+	try {
+		return new URL(src).origin === origin;
+	} catch {
+		return false;
+	}
+}
+
+/** A native image loads through the host's fetch, which attaches the session's cookie; the interface itself has no network access. */
 function withSession(address: Accessor<string | undefined>): Accessor<string | undefined> {
 	const url = signal<string | undefined>(undefined);
-	const ours = (src?: string) => !!src?.startsWith(`${window.location.origin}/api/`);
+	const ours = (src?: string) => imageNeedsFetch(src, window.location.origin);
 	effect(() => {
 		const src = address();
 		if (!ours(src)) return;

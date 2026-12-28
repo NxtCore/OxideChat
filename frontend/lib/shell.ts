@@ -2,25 +2,26 @@
 // matches it as a signed package in `/app/`, and NSH runs the package it finds in `updates/` at its next
 // start. All interfaces carry the same build number, so NSH also accepts an older one: a server that is
 // rolled back brings its old interface back.
-import {effect, host, lifecycle, platform, Storage} from 'nsh';
+import {effect, host, lifecycle, nativeModule, platform} from 'nsh';
 import {Application} from 'nsh/desktop';
 import {shellInfo} from 'nsh/updater';
-import {createHash} from 'crypto';
-import {mkdir, readFile, rename, unlink, writeFile} from 'fs/promises';
-import {newerThan, serverAddress} from './server-address';
-import {exceedsSize, FollowState, Generation, isInterface, stageOperations} from './shell-core';
+import {serverAddress} from './server-address';
+import {
+	CommitQueue,
+	FollowState,
+	Generation,
+	isConnection,
+	isFailure,
+	isInterface,
+	type Connection,
+	type Failure,
+	type FollowOffer,
+	type Interface,
+	type Updates,
+	type Verification,
+} from './shell-core';
 
-interface Interface {
-	version: string;
-	runtime: string;
-	sha256: string;
-}
-interface Connection {
-	server: string;
-	sha256: string;
-	servers: string[];
-}
-export type Failure = 'invalid' | 'unreachable' | 'unsupported' | 'outdated' | 'damaged';
+export type {Connection, Failure, Interface, Updates, Verification} from './shell-core';
 
 export class ShellError extends Error {
 	constructor(readonly reason: Failure) {
@@ -28,195 +29,184 @@ export class ShellError extends Error {
 	}
 }
 
-const KEY = 'shell';
-const TIMEOUT_MS = 10_000;
-const BODY_TIMEOUT_MS = 30_000;
-const MAX_MANIFEST_BYTES = 64 * 1024;
-const MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
 const CHECK_EVERY_MS = 10 * 60_000;
-
 const generation = new Generation();
+const commits = new CommitQueue();
+let mock: Updates | null = null;
 
-export async function connection(): Promise<Connection | null> {
-	const saved = await Storage.getItem(KEY);
-	return saved ? JSON.parse(saved) : null;
+export function setUpdatesMock(updates: Updates | null): void {
+	mock = updates;
 }
 
-async function fetchBounded(url: string, server: string, max: number, timeoutMs: number): Promise<Uint8Array> {
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), timeoutMs);
+const developmentUpdates: Updates = {
+	connection: () => 'null',
+	check: async () => JSON.stringify({error: 'unsupported'}),
+	install: async () => 'stale',
+	disconnect: () => 'ok',
+	verify: () => 'empty',
+};
+
+function updates(): Updates {
+	if (mock) return mock;
 	try {
-		const response = await fetch(url, {
-			signal: controller.signal,
-			cache: 'no-store',
-			redirect: 'error',
-			credentials: 'omit',
-		});
-		if (response.url && new URL(response.url).origin !== server) throw new ShellError('unreachable');
-		if (!response.ok) throw new ShellError('unreachable');
-		const announced = Number(response.headers.get('content-length'));
-		if (exceedsSize(announced, max)) throw new ShellError('damaged');
-		const reader = response.body?.getReader();
-		if (!reader) throw new ShellError('unreachable');
-		const chunks: Uint8Array[] = [];
-		let total = 0;
-		while (true) {
-			const {done, value} = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > max) {
-				await reader.cancel();
-				throw new ShellError('damaged');
-			}
-			chunks.push(value);
-		}
-		const result = new Uint8Array(total);
-		let offset = 0;
-		for (const chunk of chunks) {
-			result.set(chunk, offset);
-			offset += chunk.byteLength;
-		}
-		return result;
+		return nativeModule<{Updates: Updates}>('oxide-host').Updates;
 	} catch (error) {
-		if (error instanceof ShellError) throw error;
-		throw new ShellError('unreachable');
-	} finally {
-		clearTimeout(timer);
+		if (shellInfo().packages || !(error instanceof ReferenceError)) throw error;
+		return developmentUpdates;
 	}
 }
 
-async function latest(server: string): Promise<Interface> {
-	const body = await fetchBounded(`${server}/app/interface.json`, server, MAX_MANIFEST_BYTES, TIMEOUT_MS);
-	let found: unknown;
+function parse(value: string): unknown {
 	try {
-		found = JSON.parse(new TextDecoder().decode(body));
+		return JSON.parse(value);
 	} catch {
 		throw new ShellError('unsupported');
 	}
+}
+
+export function connection(): Connection | null {
+	const saved = parse(updates().connection());
+	if (saved === null) return null;
+	if (!isConnection(saved)) throw new ShellError('unsupported');
+	return saved;
+}
+
+async function latest(server: string): Promise<Interface> {
+	const found = parse(await updates().check(server));
+	if (typeof found === 'object' && found !== null && 'error' in found) {
+		const reason = (found as {error?: unknown}).error;
+		if (isFailure(reason)) throw new ShellError(reason);
+		throw new ShellError('unsupported');
+	}
 	if (!isInterface(found)) throw new ShellError('unsupported');
-	if (newerThan(found.runtime, shellInfo().nshVersion)) throw new ShellError('outdated');
 	return found;
 }
 
-async function download(server: string, sha256: string): Promise<Uint8Array> {
-	const code = await fetchBounded(`${server}/app/interface.nshpkg`, server, MAX_PACKAGE_BYTES, BODY_TIMEOUT_MS);
-	if (createHash('sha256').update(code).digest('hex') !== sha256) throw new ShellError('damaged');
-	return code;
-}
-
-async function stage(code?: Uint8Array) {
-	const updates = `${process.dataDir}/updates`;
-	await mkdir(updates, {recursive: true});
-	for (const op of stageOperations(updates, code)) {
-		if (op.kind === 'write') await writeFile(op.path, op.data!);
-		else if (op.kind === 'rename') await rename(op.path, op.to!);
-		else
-			await unlink(op.path).catch(error => {
-				if (error.code !== 'ENOENT') throw error;
-			});
-	}
-}
-
-async function run(server: string, {sha256}: Interface, stale?: () => boolean) {
-	const myGeneration = generation.current();
-	const code = await download(server, sha256);
-	if (stale?.() || generation.stale(myGeneration)) return;
+export async function reload(): Promise<void> {
 	if (platform.desktop) {
-		await stage(code);
-		if (stale?.() || generation.stale(myGeneration)) return;
-		const servers = [server, ...((await connection())?.servers ?? []).filter(other => other !== server)];
-		await Storage.setItem(KEY, JSON.stringify({server, sha256, servers}));
 		Application.restart();
-	} else {
-		const previous = await connection();
-		const servers = [server, ...(previous?.servers ?? []).filter(other => other !== server)];
-		await Storage.setItem(KEY, JSON.stringify({server, sha256, servers}));
-		try {
-			await host.call('shell.run', Buffer.from(code).toString('base64'));
-		} catch (error) {
-			if (!generation.stale(myGeneration)) {
-				if (previous) await Storage.setItem(KEY, JSON.stringify(previous));
-				else await Storage.removeItem(KEY);
+		return;
+	}
+	await host.call('shell.run');
+}
+
+async function run(server: string, {sha256}: Interface, stale: () => boolean): Promise<'ok' | 'stale'> {
+	try {
+		if (stale()) return 'stale';
+		return await commits.add(async () => {
+			if (stale()) return 'stale';
+			const result = await updates().install(server, sha256);
+			if (result === 'stale') return 'stale';
+			if (result !== 'ok') {
+				if (isFailure(result)) throw new ShellError(result);
+				throw new ShellError('unsupported');
 			}
-			throw error;
-		}
+			if (stale()) return 'stale';
+			await reload();
+			return 'ok';
+		});
+	} catch (error) {
+		if (stale()) return 'stale';
+		throw error;
 	}
 }
 
-export async function connect(address: string) {
+export async function connect(address: string): Promise<void> {
 	generation.bump();
 	const attempt = generation.current();
+	const stale = () => generation.stale(attempt);
 	const server = serverAddress(address);
 	if (!server) throw new ShellError('invalid');
-	const found = await latest(server);
-	if (!generation.stale(attempt)) await run(server, found);
+	try {
+		const found = await latest(server);
+		if (!stale()) await run(server, found, stale);
+	} catch (error) {
+		if (!stale()) throw error;
+	}
 }
 
-/** Back to the connect screen. The empty hash tells it that the user asked for it, not an interface that failed. */
-export async function disconnect() {
+export async function disconnect(): Promise<void> {
 	generation.bump();
-	if (platform.desktop) {
-		await stage();
-		const saved = await connection();
-		if (saved) await Storage.setItem(KEY, JSON.stringify({...saved, sha256: ''}));
-		Application.restart();
-	} else {
-		const saved = await connection();
-		if (saved) await Storage.setItem(KEY, JSON.stringify({...saved, sha256: ''}));
-		await host.call('shell.run', null);
-	}
+	await commits.add(async () => {
+		const result = updates().disconnect();
+		if (result === 'failed') throw new ShellError('failed');
+		if (result !== 'ok') throw new ShellError('unsupported');
+		await reload();
+	});
 }
 
-export async function verifyActive(): Promise<void> {
-	if (!platform.desktop) return;
-	const saved = await connection();
-	if (!saved?.sha256) return;
-	const updates = `${process.dataDir}/updates`;
-	for (const name of ['trying.nshpkg', 'current.nshpkg']) {
-		try {
-			const data = await readFile(`${updates}/${name}`);
-			if (createHash('sha256').update(data).digest('hex') === saved.sha256) return;
-		} catch {}
-	}
-	await Storage.setItem(KEY, JSON.stringify({...saved, sha256: ''}));
+export function verifyActive(): Verification {
+	const result = updates().verify();
+	if (result === 'ok' || result === 'failed' || result === 'empty' || result === 'restored') return result;
+	throw new ShellError('unsupported');
 }
 
 /** Follows the server to another version: at once when the app starts, later when the user agrees to `ask`. */
-export function followServer({server, sha256}: Connection, ask: (accept: () => void) => void, onError?: (error: ShellError) => void) {
+export function followServer(
+	{server, sha256, failed}: Connection,
+	ask: (accept: () => void) => void | (() => void),
+	onError?: (error: ShellError) => void,
+	askOnStart = false
+) {
 	const myGeneration = generation.current();
 	const state = new FollowState(sha256);
-	let checked = 0;
+	let checked: number | null = null;
+	let checking = false;
+	let dismiss: (() => void) | undefined;
 	const stale = () => generation.stale(myGeneration);
-	const accept = () => {
-		if (stale()) return;
-		latest(server)
-			.then(found => {
-				if (stale()) return;
-				return run(server, found, stale);
+	const clearOffer = () => {
+		const current = dismiss;
+		dismiss = undefined;
+		current?.();
+	};
+	const acceptOffer = (found: Interface, offer: FollowOffer) => {
+		if (stale() || !state.accept(offer)) return;
+		clearOffer();
+		const offerStale = () => stale() || !state.valid(offer);
+		run(server, found, offerStale)
+			.then(result => {
+				if (result === 'ok') state.complete(offer);
+				else if (!offerStale()) state.fail(offer);
 			})
 			.catch(error => {
-				if (stale()) return;
-				state.fail();
+				if (offerStale()) return;
+				state.fail(offer);
 				if (error instanceof ShellError) onError?.(error);
 				else console.warn('The new interface did not load:', error);
 			});
 	};
 	const check = () => {
-		if (stale()) return;
-		const starting = !checked;
-		if (Date.now() - checked < CHECK_EVERY_MS) return;
+		if (stale() || checking) return;
+		const lastChecked = checked;
+		const starting = lastChecked === null;
+		if (lastChecked !== null && Date.now() - lastChecked < CHECK_EVERY_MS) return;
 		checked = Date.now();
+		checking = true;
 		latest(server)
 			.then(found => {
 				if (stale()) return;
-				if (!state.offer(found.sha256)) return;
-				if (starting) return void accept();
-				ask(accept);
+				if (found.sha256 === state.current) {
+					state.offer(found.sha256);
+					clearOffer();
+					return;
+				}
+				const offer = state.offer(found.sha256);
+				if (!offer) return;
+				clearOffer();
+				const accept = () => acceptOffer(found, offer);
+				if (starting && !askOnStart && found.sha256 !== failed) return void accept();
+				const nextDismiss = ask(accept);
+				if (offer.accepted) {
+					if (typeof nextDismiss === 'function') nextDismiss();
+				} else if (typeof nextDismiss === 'function') dismiss = nextDismiss;
 			})
 			.catch(error => {
 				if (stale()) return;
 				if (error instanceof ShellError) onError?.(error);
 				else console.warn('No check for a new interface:', error);
+			})
+			.finally(() => {
+				checking = false;
 			});
 	};
 	check();

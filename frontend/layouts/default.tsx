@@ -8,7 +8,6 @@ import ChatShortcutsHelpDialog from '../components/chat/ShortcutsHelpDialog';
 import ChatSearchModal from '../components/chat/ChatSearchModal';
 import {ShadSidebarProvider, ShadSidebarInset, ShadSidebarTrigger, ShadToaster} from '../ui';
 import {teleported} from '../lib/teleport';
-import {useHead} from '../lib/nuxt';
 import {useMainStore} from '../stores';
 import {useChatStore} from '../stores/chatStore';
 import {useRoute} from '../lib/nuxt';
@@ -20,12 +19,6 @@ import {screenHeight} from '../lib/screen';
 
 export default function LayoutsDefault(props: ComponentProps) {
 	const store = useMainStore();
-
-	useHead({
-		bodyAttrs: {
-			class: 'dark',
-		},
-	});
 
 	const chatStore = useChatStore();
 	const route = useRoute();

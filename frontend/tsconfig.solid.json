@@ -1,0 +1,17 @@
+{
+	"extends": "./web/tsconfig.json",
+	"compilerOptions": {
+		"incremental": false,
+		"paths": {
+			"nsh": ["./web/nsh.tsx"],
+			"nsh/base": ["./web/base.tsx"],
+			"nsh/*": ["./web/native.ts"],
+			"crypto": ["./web/native.ts"],
+			"fs/promises": ["./web/native.ts"],
+			"web-runtime": ["./web/runtime.ts"]
+		}
+	},
+	"files": ["./web/main.ts"],
+	"include": [],
+	"exclude": []
+}

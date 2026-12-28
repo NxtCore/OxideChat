@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {test as base, expect, type APIRequestContext, type Page} from '@playwright/test';
 import {AUTH_FILES} from './constants';
+import {installAppRuntime} from './runtime';
 
 export type Seed = {
 	adminId: string;
@@ -20,6 +21,7 @@ type Fixtures = {
 	api: Api;
 	seed: Seed;
 	allowErrors: (...patterns: RegExp[]) => void;
+	appRuntime: boolean;
 };
 
 type WorkerFixtures = {translations: Record<string, Record<string, unknown>>};
@@ -133,6 +135,13 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 	seed: async ({}, use) => {
 		await use(JSON.parse(readFileSync(AUTH_FILES.seed, 'utf8')) as Seed);
 	},
+	appRuntime: [
+		async ({page}, use) => {
+			await installAppRuntime(page);
+			await use(true);
+		},
+		{auto: true},
+	],
 	allowErrors: [
 		async ({page}, use, testInfo) => {
 			const allowed: RegExp[] = [];

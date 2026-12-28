@@ -135,7 +135,7 @@ export const useModelStore = defineStore('model', {
 			const epoch = expectedEpoch ?? ++composerSyncEpoch;
 			const prefs = useMainStore().preferences;
 			const key = prefs?.effective_default_model_key;
-			if (this.models.length === 0) {
+			if (this.models.length === 0 && !this.modelsLoaded) {
 				await this.fetchModels({skipDefaultReset: true});
 			}
 			const model = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
@@ -161,10 +161,11 @@ export const useModelStore = defineStore('model', {
 					missingModelKeys.clear();
 					this.stale = false;
 				} catch (e) {
+					if (myEpoch !== sessionEpoch()) return;
 					this.modelsLoadFailed = true;
 					console.error('Failed to fetch models:', e);
 				} finally {
-					this.modelsLoading = false;
+					if (myEpoch === sessionEpoch()) this.modelsLoading = false;
 				}
 			});
 
@@ -177,7 +178,10 @@ export const useModelStore = defineStore('model', {
 		ensureModel(modelKey: string): Promise<void> {
 			if (isPresetKey(modelKey) || missingModelKeys.has(modelKey) || this.models.some(m => m.model_id === modelKey)) return Promise.resolve();
 			return inflight(`model:${modelKey}`, async () => {
-				if (!(await this.findModelByKey(modelKey))) missingModelKeys.add(modelKey);
+				const myEpoch = sessionEpoch();
+				const found = await this.findModelByKey(modelKey);
+				if (myEpoch !== sessionEpoch()) return;
+				if (!found) missingModelKeys.add(modelKey);
 			});
 		},
 
@@ -186,7 +190,7 @@ export const useModelStore = defineStore('model', {
 			let model = this.models.find(m => m.model_id === modelKey) ?? null;
 			if (model) return model;
 
-			if (this.models.length === 0) {
+			if (this.models.length === 0 && !this.modelsLoaded) {
 				await this.fetchModels({skipDefaultReset: true});
 				model = this.models.find(m => m.model_id === modelKey) ?? null;
 				if (model) return model;
@@ -264,20 +268,23 @@ export const useModelStore = defineStore('model', {
 			const modelId = baseModelId(model);
 			if (this.providerOptionsModelId === modelId && this.providerOptions.length > 0) return Promise.resolve();
 			return inflight(`provider-options:${modelId}`, async () => {
+				const myEpoch = sessionEpoch();
 				this.providerOptionsLoading = true;
 				this.providerOptionsUnavailable = false;
 				try {
 					const res = await modelProviderOptions<ProviderOptionsResponse>(modelId);
+					if (myEpoch !== sessionEpoch()) return;
 					this.providerOptions = res.options ?? [];
 					this.providerOptionsUnavailable = res.availability_state === 'USER_UNAVAILABLE';
 					this.providerOptionsModelId = modelId;
 					const picked = this.selectedProviderSlug;
 					if (picked && this.providerOptions.length > 0 && !this.providerOptions.some(o => o.provider_slug === picked)) this.setProviderSelection(null);
 				} catch (error) {
+					if (myEpoch !== sessionEpoch()) return;
 					console.error('Failed to load provider options:', error);
 					this.providerOptions = [];
 				} finally {
-					this.providerOptionsLoading = false;
+					if (myEpoch === sessionEpoch()) this.providerOptionsLoading = false;
 				}
 			});
 		},

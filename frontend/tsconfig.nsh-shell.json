@@ -1,0 +1,15 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"incremental": false
+	},
+	"files": [
+		"./.nsh/types/nsh/globals.d.ts",
+		"./.nsh/types/nsh/assets.d.ts",
+		"./.nsh/types/nsh/tokens.d.ts",
+		"./.nsh/types/nsh/translations.d.ts",
+		"./shell.tsx"
+	],
+	"include": [],
+	"exclude": []
+}

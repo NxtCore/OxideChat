@@ -1,20 +1,23 @@
-import {window, document} from '../lib/browser';
+import {window, document, native} from '../lib/browser';
 import {useState, useRouter} from '../lib/nuxt';
 import {useEventListener} from '../lib/vueuse';
 import {useMainStore} from '../stores';
 import {useChatStore} from '../stores/chatStore';
+import {hasOpenLayer} from '../ui';
+import {teleported} from '../lib/teleport';
 
 const COMPOSER_TEXTAREA_ID = 'chat-composer-textarea';
 
 function isEditableTarget(target: EventTarget | null): boolean {
+	if (native) return false;
 	if (!(target instanceof window.HTMLElement)) return false;
 	const tag = target.tagName;
 	return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable || !!target.closest('[contenteditable="true"]');
 }
 
-function hasOpenLayer(): boolean {
-	if (typeof document === 'undefined') return false;
-	return !!document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]');
+function focusInInspector(): boolean {
+	if (native) return !!teleported('chat-inspector');
+	return !!document.getElementById('chat-inspector')?.contains(document.activeElement);
 }
 
 export function useChatShortcuts() {
@@ -53,7 +56,7 @@ export function useChatShortcuts() {
 					helpOpen.value = false;
 					return;
 				}
-				if (layerOpen || document.getElementById('chat-inspector')?.contains(document.activeElement)) return;
+				if (layerOpen || focusInInspector()) return;
 				const composerTextarea = document.getElementById(COMPOSER_TEXTAREA_ID);
 				if (isEditableTarget(event.target) && event.target !== composerTextarea) return;
 				if (chatStore.canStop) {

@@ -43,7 +43,7 @@ export default function PagesAuthLogin(props: ComponentProps) {
 			router.push(safeRedirect(route.query.redirect));
 		} catch (e: any) {
 			if (isServerUnreachable(e)) {
-				formError.value = 'Server is starting up, please wait…';
+				formError.value = store.getTranslation('auth.errors.internal_error');
 			} else {
 				formError.value = e.message || store.getTranslation('auth.errors.invalid_email_or_password');
 			}

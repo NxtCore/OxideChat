@@ -1,0 +1,120 @@
+import type {Page, Request} from '@playwright/test';
+import {test, expect} from './support/fixtures';
+import {uniqueName} from './support/gateway';
+
+function isChatLoad(request: Request, id: string): boolean {
+	return request.method() === 'GET' && new URL(request.url()).pathname === `/api/v1/chats/${id}`;
+}
+
+function sidebarChat(page: Page, title: string) {
+	return page.getByTestId('sidebar-chat').filter({hasText: title});
+}
+
+function activeChatId(page: Page) {
+	return page.evaluate(() => window.__oxideApp.$pinia.state.value.chat?.activeChat?.id as string | undefined);
+}
+
+test.describe('chat navigation', () => {
+	test('a slower previous chat cannot replace the latest selection', async ({page, api}) => {
+		const slow = await api.post('/api/v1/chats', {title: uniqueName('NavigationSlow')});
+		const latest = await api.post('/api/v1/chats', {title: uniqueName('NavigationLatest')});
+		const pattern = `**/api/v1/chats/${slow.id}`;
+		let release!: () => void;
+		const released = new Promise<void>(resolve => (release = resolve));
+		let markHeld!: () => void;
+		const held = new Promise<void>(resolve => (markHeld = resolve));
+
+		try {
+			await page.goto('/');
+			await expect(page.getByTestId('model-selector')).toBeVisible();
+			await page.route(pattern, async route => {
+				const response = await route.fetch();
+				markHeld();
+				await released;
+				await route.fulfill({response});
+			});
+
+			const slowRequestPromise = page.waitForRequest(request => isChatLoad(request, slow.id));
+			await sidebarChat(page, slow.title).click();
+			const slowRequest = await slowRequestPromise;
+			await held;
+
+			const latestRequestPromise = page.waitForRequest(request => isChatLoad(request, latest.id));
+			await sidebarChat(page, latest.title).click();
+			const latestRequest = await latestRequestPromise;
+			const latestResponse = await latestRequest.response();
+			expect(latestResponse?.ok()).toBe(true);
+			await latestResponse?.finished();
+			await expect(page).toHaveURL(new RegExp(`/chats/${latest.id}$`));
+			await expect.poll(() => activeChatId(page)).toBe(latest.id);
+			await expect(page.getByTestId('chat-composer')).toBeVisible();
+
+			release();
+			const slowResponse = await slowRequest.response();
+			await slowResponse?.finished();
+			expect(slowResponse?.ok()).toBe(true);
+			await expect.poll(() => activeChatId(page)).toBe(latest.id);
+			await expect(page).toHaveURL(new RegExp(`/chats/${latest.id}$`));
+		} finally {
+			release();
+			await page.unroute(pattern).catch(() => {});
+			await api.delete(`/api/v1/chats/${slow.id}`).catch(() => {});
+			await api.delete(`/api/v1/chats/${latest.id}`).catch(() => {});
+		}
+	});
+
+	test('light theme persists through client-side navigation', async ({page, t}) => {
+		await page.emulateMedia({colorScheme: 'light'});
+		await page.goto('/');
+		await expect(page.getByTestId('model-selector')).toBeVisible();
+		await expect(page.locator('body')).toHaveAttribute('data-theme', 'light');
+
+		await page.evaluate(() => window.__oxideApp.$router.push('/settings/profile'));
+		await expect(page).toHaveURL(/\/settings\/profile$/);
+		await expect(page.getByRole('heading', {name: t('settings.profile.title')})).toBeVisible();
+		await expect(page.locator('body')).toHaveAttribute('data-theme', 'light');
+		await expect(page.locator('body')).not.toHaveClass(/\bdark\b/);
+	});
+
+	test('a non-404 chat loading failure can be retried', async ({page, api, t, allowErrors}) => {
+		const chat = await api.post('/api/v1/chats', {title: uniqueName('NavigationRetry')});
+		allowErrors(/Failed to fetch chat/, new RegExp(`^500 https?://[^/]+/api/v1/chats/${chat.id}$`));
+		const pattern = `**/api/v1/chats/${chat.id}`;
+		let failLoad = true;
+
+		try {
+			await page.route(pattern, async route => {
+				if (failLoad) return route.fulfill({status: 500, json: {}});
+				return route.continue();
+			});
+
+			const initialRequestPromise = page.waitForRequest(request => isChatLoad(request, chat.id));
+			await page.goto(`/chats/${chat.id}`);
+			const initialRequest = await initialRequestPromise;
+			const initialResponse = await initialRequest.response();
+			expect(initialResponse?.status()).toBe(500);
+			await initialResponse?.finished();
+
+			const error = page.getByTestId('chat-load-error');
+			await expect(error).toBeVisible();
+			await expect(error).toContainText(t('chat.errors.network_failed'));
+			await expect(page.getByTestId('chat-load-retry')).toBeVisible();
+			await expect(page).toHaveURL(new RegExp(`/chats/${chat.id}$`));
+
+			failLoad = false;
+			const retryRequestPromise = page.waitForRequest(request => isChatLoad(request, chat.id));
+			await page.getByTestId('chat-load-retry').click();
+			const retryRequest = await retryRequestPromise;
+			const retryResponse = await retryRequest.response();
+			expect(retryResponse?.ok()).toBe(true);
+			await retryResponse?.finished();
+			await expect(error).toHaveCount(0);
+			await expect(page.getByTestId('chat-composer')).toBeVisible();
+			await expect.poll(() => activeChatId(page)).toBe(chat.id);
+		} finally {
+			failLoad = false;
+			await page.unroute(pattern).catch(() => {});
+			await api.delete(`/api/v1/chats/${chat.id}`).catch(() => {});
+		}
+	});
+});

@@ -2,12 +2,14 @@ import {defineStore} from 'pinia';
 import localizedFormat from 'dayjs/plugin/localizedFormat';
 import dayjs from 'dayjs';
 import 'dayjs/locale/de';
+import {clearNuxtState} from 'nuxt/app';
 import type {Base, Role, UserPreferences, UserResponse as User} from '~/types/chat';
 import type {AuthResponse} from '~/types/generated/AuthResponse';
 import {useThemeStore, clearThemeStoreCaches} from './theme';
 import {clearChatStoreCaches} from './chatStore';
 import {clearModelStoreCaches} from './modelStore';
 import {clearBudgetStoreCaches} from './budgetStore';
+import {clearCodeHighlightCache} from '~/composables/useMarkdown';
 import {sessionEpoch} from '~/utils/inflight';
 import type {RoleResponse} from '~/types/generated/RoleResponse';
 
@@ -289,6 +291,7 @@ export const useMainStore = defineStore('main', {
 		},
 		async register(email: string, username: string, password: string) {
 			const {$customFetch} = useNuxtApp();
+			const chatStore = useChatStore();
 			const response = await $customFetch<AuthResponse>('/api/v1/auth/register', {
 				method: 'POST',
 				body: {email, username, password},
@@ -297,6 +300,7 @@ export const useMainStore = defineStore('main', {
 				this.setUser(response.user);
 				this.applyUserAccess(response);
 				await this.applyLanguage();
+				await chatStore.init();
 			}
 			return response;
 		},
@@ -336,6 +340,8 @@ export const useMainStore = defineStore('main', {
 			clearModelStoreCaches();
 			clearBudgetStoreCaches();
 			clearThemeStoreCaches();
+			clearCodeHighlightCache();
+			clearNuxtState('upstream-gateways');
 			inflightI18n.clear();
 			useDeveloperStore().$reset();
 			useGatewayModelsStore().$reset();

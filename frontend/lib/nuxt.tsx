@@ -110,9 +110,12 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 UrlScheme.on('change', ({url}) => void go(url, 'none'));
 
 function goBack(): boolean {
-	const to = visited.pop();
-	if (to) void go(to, 'none');
-	return !!to;
+	const to = visited[visited.length - 1];
+	if (!to) return false;
+	void go(to, 'none').then(() => {
+		if (route.fullPath === to) visited.pop();
+	});
+	return true;
 }
 if (native) BackHandler.on('press', goBack);
 
@@ -346,13 +349,6 @@ export function startHead() {
 	effect(() => {
 		const lang = toValue(heads.value.findLast(head => head.htmlAttrs?.lang)?.htmlAttrs.lang);
 		if (lang) document.documentElement.setAttribute('lang', String(lang));
-	});
-	// As unhead does, the classes of the shown layouts are put back whenever a head entry is
-	// evaluated again, also when its title stays the same, and after the theme set its own.
-	effect(() => {
-		heads.value.forEach(head => [head.title, head.link, head.htmlAttrs?.lang, () => head.titleTemplate?.('')].forEach(toValue));
-		const classes = heads.value.flatMap(head => (head.bodyAttrs?.class ? String(toValue(head.bodyAttrs.class)).split(' ') : []));
-		queueMicrotask(() => document.body.classList.add(...classes));
 	});
 	effect(() => {
 		const icon = heads.value.flatMap(head => toValue(head.link) ?? []).findLast((link: any) => link.rel === 'icon');

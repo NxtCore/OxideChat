@@ -32,13 +32,17 @@ import './stores/theme';
 import './stores/workspaceStore';
 
 if (native) {
-	await verifyActive();
-	const connected = await connection();
-	if (connected) {
+	const verification = verifyActive();
+	const connected = connection();
+	if (connected?.sha256) {
 		followServer(
 			connected,
-			accept => toast.info(shellText('updated'), {duration: Infinity, action: {label: shellText('reload'), onClick: accept}}),
-			error => toast.error(shellText(error.reason))
+			accept => {
+				const notice = toast.info(shellText('updated'), {duration: Infinity, action: {label: shellText('reload'), onClick: accept}});
+				return () => toast.dismiss(notice);
+			},
+			error => toast.error(shellText(error.reason)),
+			verification === 'failed'
 		);
 	}
 	usePage(await (await import('./lib/page')).openPage());

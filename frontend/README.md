@@ -1,10 +1,10 @@
 # OxideChat on NSH (proof of concept)
 
-This directory contains the [NSH](https://nsh.dev) 0.11.1 apps and the SolidJS web build. The Nuxt application in `../legacy` still supplies shared types, utilities, CSS, public assets and provider icons. The release image serves Nuxt and can carry a signed interface for installed apps. The NSH test image serves SolidJS in the browser.
+This directory contains the [NSH](https://nsh.dev) 0.11.1 apps and the SolidJS web build. The Nuxt application in `../legacy` still supplies shared types, utilities, CSS, public assets and provider icons. The release image serves Nuxt and can carry a signed interface for installed apps. The NSH test image serves SolidJS in the browser. One server delivers one frontend: the interface a server ships is the only frontend its apps run, and servers on other versions bring their own.
 
 ## Run it
 
-Needs the NSH CLI, Node, and the web app's dependencies (`bun install` in `../legacy`, for its provider icons).
+Needs the NSH CLI, Bun, and the web app's dependencies (`bun install` in `../legacy`, for its provider icons). All dev and interface build commands run through Bun; the NSH CLI is still required for packaging, signing and the native targets.
 
 ```bash
 bun install
@@ -42,16 +42,14 @@ bun run web --port=5174 --host=0.0.0.0
 
 ## The apps
 
-An installed app is only a connect screen (`shell.tsx`). The user enters the address of a server, the app downloads the interface that this server ships, and runs it. So one app from a store works with servers of any version, and a server that is rolled back brings its old interface back.
+The installed app contains a connect screen (`shell.tsx`) and a Rust host. The server supplies the signed frontend. A server update or rollback can change the frontend without an app store update as long as the installed host supports its runtime and features.
 
-`lib/shell.ts` holds the logic:
+- The host fetches `/app/interface.json` and `/app/interface.nshpkg` from the selected origin. It checks the download against the manifest and verifies the signature, app ID, build and runtime requirements before staging it.
+- At startup the app checks for a different interface and applies it automatically unless it failed a previous trial. While running, the app checks every ten minutes and asks before switching.
+- All compatible interfaces use build 2. NSH would discard a different package at the same build if the current one stayed in place. The host keeps the verified previous package in a private fallback file during the trial. If launch fails, the connect screen restores a valid fallback for that server once. Without one it offers to reconnect.
+- Use "Change server" in the user menu or on the login page to switch servers. The host keeps the connection record in `host/connection.json` under the app data directory. It clears the session and active packages on disconnect.
 
-- `<server>/app/interface.json` names the version, the NSH version it needs and the checksum; `<server>/app/interface.nshpkg` is the signed interface (about 1.9 MB). NSH runs only a package signed with your key.
-- When the app starts, it compares the checksum and changes to the server's interface at once. While it runs, it asks every 10 minutes and shows a notice.
-- An interface that fails in its first seconds is dropped, and the connect screen says so.
-- Each server has its own sign-in and settings. "Change server" is in the user menu and on the login page.
-
-These must stay as they are once an app is in a store, because it cannot be changed for people who do not update: the two paths, the root key, and the storage key `shell` with its `server`, `sha256` and `servers`. The build number of every interface stays 2, or NSH refuses the rollback.
+Keep the two server paths, signing root and native module API compatible with installed apps. The minimum interface build is set by `DEFAULT_MINIMUM_BUILD` in `host/src/updates/policy.rs`.
 
 ### Signing keys, once
 
@@ -114,6 +112,8 @@ Results are in `.nsh/out/`. Rebuild the app for changes to NSH, native permissio
 | Windows | `bun run app:windows` | Windows; Inno Setup for an installer |
 | macOS | `bun run app:macos` | A Mac with macOS 14 or newer; signed for this Mac only |
 
+The Rust host in `host/` compiles into every installed app, so all native packaging (`app:android`, `app:linux`, `app:macos`, `app:windows`) needs a Rust toolchain. Only Android additionally needs the Android SDK, the NDK 29.0.14206865 (the tested version) and the Rust targets `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android`. These are packaging-time requirements only: the server image and the browser build do not need them. Android packaging explicitly retains the `INTERNET` permission.
+
 Raise the NSH version in `scripts/install-nsh.sh` only after the apps with that version are out: an older app tells its user to update.
 
 To work on the interface itself without the connect screen, set `url` in `server.json` and run `nsh run main.tsx --target linux`.
@@ -130,16 +130,21 @@ For per-instance branding, the recommended extension is an opt-in shortcut for e
 
 See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remaining trust boundaries and release gates.
 
-- **Native sessions live in memory.** Opening the app removes cookie records saved by earlier versions. Logout clears the cookie jar. Sign in again after each restart, including after an interface update.
+- **Native sessions live in memory.** Opening the app removes cookie records saved by earlier versions. Logout clears the cookie jar. Applying an interface update reloads the UI: on desktop this is a full process restart (`Application.restart()`) and the in-memory session is cleared, so sign in again; on mobile `shell.run` reloads the interface bundle inside the existing process. A runtime restart always requires a fresh sign-in.
 - **Account changes clear private data.** Logout and account changes clear cached user data, workspace selection and chat drafts. Draft keys include the user ID.
 - **Previews and images.** Solid renders code previews in an iframe with `sandbox="allow-scripts"` and an opaque origin. NSH targets show source code only. Native images accept image data, blob URLs and HTTP(S) sources on the selected server origin.
 - **Local MCP requests** accept HTTP(S) URLs on `localhost`, `127.0.0.1`, `*.localhost` and `*.local`. They omit cookies and refuse redirects.
-- **Updates** omit cookies, reject redirects, enforce the server origin and limit downloads to 64 KiB for the manifest and 50 MiB for the package. The package checksum must match the manifest. Desktop startup checks the saved checksum against the installed packages.
+- **Updates** omit cookies, reject redirects, enforce the server origin and limit downloads to 64 KiB for the manifest and 50 MiB for the package. The package checksum must match the manifest. Startup verification (`verifyActive()`) checks the saved connection against the installed packages on every native launch.
 - **Signing files stay outside the repository.** Use a fresh directory for key generation. For signing, supply the existing release key and certificate through the paths listed above.
 - **CI tests Nuxt and Solid.** Solid uses the stand-in provider. Build test apps with a separate test root that trusts the test certificate. A production root must never certify a test signing key.
+- **CI type checks have two levels.** `bun run check:entries` type-checks each entry source (`main.tsx`, `shell.tsx`, `web/main.ts`) and fails on its diagnostics. `bun run check:entries:report` walks the full imported graph and prints diagnostics as an advisory report; `bun run check:entries --strict` makes the full graph blocking. The advisory report is uploaded as a CI artifact.
+- **Not yet verified:** production readiness, full account isolation across servers, real Windows and macOS, remote revocation of signed interfaces, and OS credential storage. The host enforces origin scoping for storage and transport, but these controls have not been validated on all platforms.
 
 ## How it is built
 
+- `host/` is the Rust host that compiles into the installed app. `host/src/updates.rs` owns package staging, activation, rollback, the connection record and the fallback package; `host/src/updates/policy.rs` validates manifests, origins and digests and compiles the host policy from `nsh.json` with a hardcoded minimum build of 2 (`DEFAULT_MINIMUM_BUILD`, not parsed from `nsh.json`); `host/src/updates/net.rs` downloads the manifest and package with bounded sizes, timeouts and no redirects; `host/src/updates/store.rs` handles atomic writes, snapshot restore and the fallback package file; `host/src/storage.rs` provides origin-scoped persistent storage; `host/src/transport.rs` mediates all HTTP requests with per-origin cookie jars, epoch checks and header sanitizing. Package verification uses signed package trust (root keys from `nsh.json`'s `updater.packages.roots` in a `TrustStore`), not a signed policy; there is no automatic revocation feed.
+- `lib/shell-core.ts` defines the shared types and validators for the updater protocol. `lib/shell.ts` is the TS face of the host's `Updates` module, with a development fallback when the native module is absent. `lib/host-storage.ts` wraps the host's `ScopedStorage` as a `SyncStorage`. `lib/host-transport.ts` wraps the host's `Transport` as a `fetch` replacement, with a mock for tests.
+- Both the shipped shell and the signed UI are locked down during staging; the dev `nsh.json` is unchanged. Both use `scripts/interface-config.mjs` to strip network hosts, filesystem access and webview hosts. `scripts/package-native.mjs` retains Android’s `INTERNET` permission for Rust. `scripts/staging.mjs` stages the entry file; `scripts/interface.mjs` publishes with `--build 2` so a rolled-back server can serve its older interface. Packages from before the host mediated transport and storage (direct-access packages) are not supported.
 - `scripts/sfc-to-nsh.mjs` drafted `pages/`, `components/`, `layouts/`, `stores/` and `composables/` from the Vue files. The drafts were then fixed by hand and formatted, so running it again with `--force` loses work.
 - `lib/` stands in for what the Vue code imports: `vue.ts` (refs, reactive, computed and watch over NSH signals), `pinia.ts`, `nuxt.tsx` (router, head, plugins), `vueuse.ts`, `toast.tsx`, `flow.tsx`.
 - `ui/` is the Shad kit on NSH's own popups, dialogs and inputs, plus the HTML elements NSH has no tag for (tables, forms, SVG, Markdown).
@@ -169,10 +174,10 @@ The SolidJS build:
 
 Native apps only:
 
-- Signed interfaces share app storage. Server prefixes separate ordinary settings but cannot isolate downloaded code. Only sign interfaces you trust.
+- The host scopes persistent storage by server origin, but not by user account within a server. Signed interfaces still share the app's downloaded code. Only sign interfaces you trust.
 - The app needs a server at the root of an address, not in a folder. It defaults to `https` for every non-loopback address (including private LAN addresses); explicit `http` is accepted but warns. Only loopback (`localhost`, `127.x`, `::1`) defaults to `http`.
 - A server on an old version also brings the old bugs of its interface.
-- A phone cannot save a file the app made (CSV and JSON exports, chat exports, images). It needs `nsh-extra`'s `Share` module, and with it the Android NDK for each build.
+- A phone cannot save a file the app made (CSV and JSON exports, chat exports, images). It needs `nsh-extra`'s `Share` module.
 - Sign-in with a provider opens the browser, and the session does not come back to the app.
 - A few words in highlighted HTML code get another colour.
 - The request logs and the model list take about a second of CPU time to open on a desktop, other pages 0.1 to 0.3 seconds. On a phone they will feel slow.

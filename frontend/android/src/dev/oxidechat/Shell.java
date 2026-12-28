@@ -7,17 +7,12 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
-import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import com.longbridge.nsh.NshView;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 
 /**
- * Gives `lib/shell.ts` what NSH offers it on the desktop only: writing the interface to run next, and starting it.
+ * Reloads the interface selected by the native updater.
  * Android creates a provider with the app's process, before its activity.
  */
 public final class Shell extends ContentProvider implements Application.ActivityLifecycleCallbacks {
@@ -31,30 +26,18 @@ public final class Shell extends ContentProvider implements Application.Activity
     public void onActivityStarted(Activity activity) {
         NshView view = find(activity.getWindow().getDecorView());
         if (view == null) return;
-        File updates = new File(activity.getFilesDir(), "nsh/" + activity.getPackageName() + "/updates");
-        view.handle("shell.run", (code, reply) -> {
-            try {
-                place(updates, (String) code);
-                reply.resolve(null);
-                view.post(() -> view.loadAssetBundle("nsh"));
-            } catch (IOException | IllegalArgumentException error) {
-                reply.reject(error.toString());
+        view.handle("shell.run", (ignored, reply) -> {
+            if (!view.post(() -> {
+                try {
+                    if (view.loadAssetBundle("nsh")) reply.resolve(null);
+                    else reply.reject("NSH refused the interface bundle");
+                } catch (RuntimeException error) {
+                    reply.reject(error.toString());
+                }
+            })) {
+                reply.reject("NSH view is not attached");
             }
         });
-    }
-
-    private static void place(File updates, String code) throws IOException {
-        if (code == null) {
-            for (String name : new String[] {"next.nshpkg", "next.part", "trying.nshpkg", "current.nshpkg"}) {
-                Files.deleteIfExists(new File(updates, name).toPath());
-            }
-            return;
-        }
-        updates.mkdirs();
-        File part = new File(updates, "next.part");
-        Files.write(part.toPath(), Base64.decode(code, Base64.DEFAULT));
-        Files.move(part.toPath(), new File(updates, "next.nshpkg").toPath(),
-                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static NshView find(View view) {

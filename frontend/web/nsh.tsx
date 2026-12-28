@@ -140,6 +140,9 @@ const shell = {};
 export {shell as host};
 export const lifecycle = {on: () => {}};
 export const Storage = localStorage;
+export function nativeModule<T>(_: string): T {
+	throw new Error('Only in the native apps');
+}
 export const Picker = {};
 export const keymap = () => () => {};
 export const openUrl = (url: string) => void open(url);

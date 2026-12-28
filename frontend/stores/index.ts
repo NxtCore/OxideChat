@@ -1,6 +1,7 @@
 import {navigator, clearSessionCredentials} from '../lib/browser';
 import {fileUrl} from '../composables/api/files';
-import {useNuxtApp} from '../lib/nuxt';
+import {useNuxtApp, clearNuxtState} from '../lib/nuxt';
+import {clearCodeHighlightCache} from '../composables/useMarkdown';
 import {isServerUnreachable} from '../../legacy/utils/error';
 import {checkHealth} from '../composables/api/app';
 import {useChatStore, clearChatStoreCaches} from './chatStore';
@@ -309,6 +310,7 @@ export const useMainStore = defineStore('main', {
 		},
 		async register(email: string, username: string, password: string) {
 			const {$customFetch} = useNuxtApp();
+			const chatStore = useChatStore();
 			const response = await $customFetch<AuthResponse>('/api/v1/auth/register', {
 				method: 'POST',
 				body: {email, username, password},
@@ -317,6 +319,7 @@ export const useMainStore = defineStore('main', {
 				this.setUser(response.user);
 				this.applyUserAccess(response);
 				await this.applyLanguage();
+				await chatStore.init();
 			}
 			return response;
 		},
@@ -357,6 +360,8 @@ export const useMainStore = defineStore('main', {
 			clearModelStoreCaches();
 			clearBudgetStoreCaches();
 			clearThemeStoreCaches();
+			clearCodeHighlightCache();
+			clearNuxtState('upstream-gateways');
 			inflightI18n.clear();
 			useDeveloperStore().$reset();
 			useGatewayModelsStore().$reset();

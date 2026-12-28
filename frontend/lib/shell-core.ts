@@ -1,36 +1,51 @@
-export interface StageOperation {
-	kind: 'write' | 'rename' | 'delete';
-	path: string;
-	to?: string;
-	data?: Uint8Array;
+export interface Interface {
+	version: string;
+	runtime: string;
+	sha256: string;
 }
 
-export function stageOperations(updates: string, code?: Uint8Array): StageOperation[] {
-	if (!code) {
-		return [
-			{kind: 'delete', path: `${updates}/next.nshpkg`},
-			{kind: 'delete', path: `${updates}/next.part`},
-			{kind: 'delete', path: `${updates}/trying.nshpkg`},
-			{kind: 'delete', path: `${updates}/current.nshpkg`},
-		];
-	}
-	return [
-		{kind: 'write', path: `${updates}/next.part`, data: code},
-		{kind: 'rename', path: `${updates}/next.part`, to: `${updates}/next.nshpkg`},
-	];
+export interface Connection {
+	server: string;
+	sha256: string;
+	servers: string[];
+	failed?: string;
 }
 
-export function exceedsSize(size: number, max: number): boolean {
-	return size > max;
+export interface Updates {
+	connection(): string;
+	check(server: string): Promise<string>;
+	install(server: string, sha256: string): Promise<string>;
+	disconnect(): string;
+	verify(): string;
 }
 
-export function isInterface(value: unknown): value is {version: string; runtime: string; sha256: string} {
+export type Verification = 'ok' | 'failed' | 'empty' | 'restored';
+export type Failure = 'invalid' | 'unreachable' | 'damaged' | 'unsupported' | 'outdated' | 'failed';
+
+const failures = new Set<string>(['invalid', 'unreachable', 'damaged', 'unsupported', 'outdated', 'failed']);
+
+export function isFailure(value: unknown): value is Failure {
+	return typeof value === 'string' && failures.has(value);
+}
+
+export function isInterface(value: unknown): value is Interface {
 	if (typeof value !== 'object' || value === null) return false;
 	const v = value as Record<string, unknown>;
 	return (
 		typeof v.version === 'string' && v.version.trim().length > 0 &&
 		typeof v.runtime === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v.runtime) &&
 		typeof v.sha256 === 'string' && /^[a-f0-9]{64}$/.test(v.sha256)
+	);
+}
+
+export function isConnection(value: unknown): value is Connection {
+	if (typeof value !== 'object' || value === null) return false;
+	const v = value as Record<string, unknown>;
+	return (
+		typeof v.server === 'string' && v.server.length > 0 &&
+		typeof v.sha256 === 'string' && /^(?:[a-f0-9]{64})?$/.test(v.sha256) &&
+		Array.isArray(v.servers) && v.servers.every(server => typeof server === 'string') &&
+		(v.failed === undefined || typeof v.failed === 'string' && /^[a-f0-9]{64}$/.test(v.failed))
 	);
 }
 
@@ -47,20 +62,67 @@ export class Generation {
 	}
 }
 
+export class CommitQueue {
+	private tail: Promise<void> = Promise.resolve();
+
+	add<T>(operation: () => Promise<T>): Promise<T> {
+		const result = this.tail.then(
+			() => operation(),
+			() => operation()
+		);
+		this.tail = result.then(
+			() => undefined,
+			() => undefined
+		);
+		return result;
+	}
+}
+
+export interface FollowOffer {
+	readonly sha256: string;
+	accepted: boolean;
+}
+
 export class FollowState {
 	private known: string;
-	constructor(private readonly original: string) {
+	private pending: FollowOffer | null = null;
+
+	constructor(original: string) {
 		this.known = original;
 	}
+
 	get current(): string {
 		return this.known;
 	}
-	offer(sha256: string): boolean {
-		if (sha256 === this.known) return false;
-		this.known = sha256;
+
+	offer(sha256: string): FollowOffer | null {
+		if (sha256 === this.known) {
+			this.pending = null;
+			return null;
+		}
+		if (this.pending?.sha256 === sha256) return null;
+		const offer = {sha256, accepted: false};
+		this.pending = offer;
+		return offer;
+	}
+
+	accept(offer: FollowOffer): boolean {
+		if (this.pending !== offer || offer.accepted) return false;
+		offer.accepted = true;
 		return true;
 	}
-	fail(): void {
-		this.known = this.original;
+
+	valid(offer: FollowOffer): boolean {
+		return this.pending === offer;
+	}
+
+	fail(offer: FollowOffer): void {
+		if (this.pending === offer) this.pending = null;
+	}
+
+	complete(offer: FollowOffer): void {
+		if (!offer.accepted) return;
+		this.known = offer.sha256;
+		if (this.pending === offer) this.pending = null;
 	}
 }

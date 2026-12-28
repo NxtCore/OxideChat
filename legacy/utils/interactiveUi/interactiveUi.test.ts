@@ -12,6 +12,7 @@ import {
 	splitInteractiveSegments,
 	buildUiPrompt,
 	quizQuestion,
+	slugifyFilename,
 	UI_COMPONENTS,
 	uiPacks,
 } from './index';
@@ -227,6 +228,13 @@ describe('chartScale and csv helpers', () => {
 
 	test('buildCsv defuses spreadsheet formulas', () => {
 		expect(buildCsv(['A'], [['=HYPERLINK("x")'], ['+1'], ['-2'], ['@SUM(A1)'], ['ok']])).toBe('A\r\n"\'=HYPERLINK(""x"")"\r\n\'+1\r\n\'-2\r\n\'@SUM(A1)\r\nok');
+	});
+
+	test('slugifyFilename creates safe download names', () => {
+		expect(slugifyFilename('My Chart (final) v2', 'chart')).toBe('my-chart-final-v2');
+		expect(slugifyFilename('!!!', 'data')).toBe('data');
+		expect(slugifyFilename('', 'fallback')).toBe('fallback');
+		expect(slugifyFilename('a'.repeat(100), 'x')).toHaveLength(64);
 	});
 
 	test('quizQuestion resolves answers against the options and drops unresolved ones', () => {

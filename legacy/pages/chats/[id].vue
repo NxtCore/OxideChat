@@ -1,6 +1,10 @@
 <template>
 	<div class="flex h-full">
-		<div class="relative flex min-w-0 flex-1 flex-col">
+		<div v-if="chatStore.chatLoadFailed" class="m-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center justify-center gap-3 px-4 py-8" data-testid="chat-load-error" role="alert">
+			<span class="text-sm text-destructive">{{ store.getTranslation('chat.errors.network_failed') }}</span>
+			<ShadButton size="sm" variant="outline" data-testid="chat-load-retry" @click="retryLoad">{{ store.getTranslation('chat.stream_error.retry') }}</ShadButton>
+		</div>
+		<div v-if="chatReady" class="relative flex min-w-0 flex-1 flex-col">
 			<h1 class="sr-only">{{ chatTitle }}</h1>
 			<ChatHeader />
 			<ShadBreadcrumb v-if="chatStore.parentChat" class="mx-auto w-full max-w-[50rem] px-4 pt-3" data-testid="subagent-breadcrumb" :aria-label="store.getTranslation('subagents.breadcrumb')">
@@ -39,6 +43,7 @@
 			<ChatComposer class="px-4 pb-2" @send="handleSendMessage" />
 		</div>
 		<aside
+			v-if="chatReady"
 			id="chat-inspector"
 			data-testid="chat-inspector"
 			class="flex w-full shrink-0 flex-col bg-background max-lg:fixed max-lg:inset-0 max-lg:z-40 empty:hidden lg:w-[400px] lg:border-l lg:border-border/40"
@@ -51,7 +56,6 @@
 import {ArrowLeft, BookmarkCheck, ChevronRight, EyeOff, Trash2} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
-import {useWorkspaceStore} from '~/stores/workspaceStore';
 import ChatDeleteDialog from '~/components/chat/ChatDeleteDialog.vue';
 import MessageList from '~/components/chat/MessageList.vue';
 import ChatComposer from '~/components/chat/ChatComposer.vue';
@@ -61,9 +65,7 @@ import {useNow} from '@vueuse/core';
 
 const store = useMainStore();
 const chatStore = useChatStore();
-const workspaceStore = useWorkspaceStore();
 const {sendAndStream} = useChatStream();
-const router = useRouter();
 const route = useRoute();
 const savingTemporary = ref(false);
 const showDeleteDialog = ref(false);
@@ -89,24 +91,35 @@ useHead({
 	title: () => chatTitle.value,
 });
 
-async function handleSendMessage(content: string, parts?: any[]) {
-	let chatId = chatStore.activeChat?.id;
-	const isNew = !chatId;
-	if (!chatId) {
-		const chat = await chatStore.createChat({
-			workspace_id: workspaceStore.activeWorkspaceId || undefined,
-		});
-		if (!chat) return;
-		chatId = chat.id;
-	}
-	const refused = await sendAndStream(chatId, content, parts);
-	if (isNew && refused && (await chatStore.discardIfEmpty(chatId))) {
-		await router.push('/');
-		chatStore.stageDraft(content, parts);
-	}
+const loaded = ref(false);
+const chatReady = computed(() => loaded.value && !chatStore.chatLoadFailed && !chatStore.messagesLoading && chatStore.activeChat?.id === String(route.params.id));
+let loadSequence = 0;
+
+async function loadChat(id: string) {
+	const sequence = ++loadSequence;
+	loaded.value = false;
+	await chatStore.fetchChat(id);
+	if (sequence === loadSequence && String(route.params.id) === id) loaded.value = true;
 }
 
-if (!chatStore.activeChat || chatStore.activeChat.id !== route.params.id) {
-	await chatStore.fetchChat(route.params.id as string);
+function retryLoad() {
+	return loadChat(String(route.params.id));
+}
+
+watch(
+	() => route.params.id,
+	id => {
+		if (id) void loadChat(String(id));
+	}
+);
+if (chatStore.activeChat?.id === String(route.params.id) && !chatStore.chatLoadFailed && !chatStore.messagesLoading) {
+	loaded.value = true;
+} else {
+	await loadChat(String(route.params.id));
+}
+
+async function handleSendMessage(content: string, parts?: any[]) {
+	if (!chatReady.value) return;
+	await sendAndStream(String(route.params.id), content, parts);
 }
 </script>

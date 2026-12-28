@@ -1,8 +1,21 @@
 const pending = new Map<string, Promise<void>>();
+const sessionAborts = new Set<AbortController>();
 let epoch = 0;
 
 export function sessionEpoch(): number {
 	return epoch;
+}
+
+/**
+ * An AbortController that clearInflight() aborts, so a raw request bound to the session stops
+ * when the session resets. The controller leaves the registry once aborted, so callers abort it
+ * when their request settles.
+ */
+export function sessionAbortController(): AbortController {
+	const controller = new AbortController();
+	sessionAborts.add(controller);
+	controller.signal.addEventListener('abort', () => sessionAborts.delete(controller), {once: true});
+	return controller;
 }
 
 export class StaleResponseError extends Error {
@@ -52,4 +65,6 @@ export function inflight(key: string, load: () => Promise<unknown>): Promise<voi
 export function clearInflight() {
 	epoch++;
 	pending.clear();
+	for (const controller of sessionAborts) controller.abort();
+	sessionAborts.clear();
 }

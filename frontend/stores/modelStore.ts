@@ -138,7 +138,7 @@ export const useModelStore = defineStore('model', {
 			const epoch = expectedEpoch ?? ++composerSyncEpoch;
 			const prefs = useMainStore().preferences;
 			const key = prefs?.effective_default_model_key;
-			if (this.models.length === 0) {
+			if (this.models.length === 0 && !this.modelsLoaded) {
 				await this.fetchModels({skipDefaultReset: true});
 			}
 			const model = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
@@ -164,10 +164,11 @@ export const useModelStore = defineStore('model', {
 					missingModelKeys.clear();
 					this.stale = false;
 				} catch (e) {
+					if (myEpoch !== sessionEpoch()) return;
 					this.modelsLoadFailed = true;
 					console.error('Failed to fetch models:', e);
 				} finally {
-					this.modelsLoading = false;
+					if (myEpoch === sessionEpoch()) this.modelsLoading = false;
 				}
 			});
 
@@ -192,7 +193,7 @@ export const useModelStore = defineStore('model', {
 			let model = this.models.find(m => m.model_id === modelKey) ?? null;
 			if (model) return model;
 
-			if (this.models.length === 0) {
+			if (this.models.length === 0 && !this.modelsLoaded) {
 				await this.fetchModels({skipDefaultReset: true});
 				model = this.models.find(m => m.model_id === modelKey) ?? null;
 				if (model) return model;
@@ -282,10 +283,11 @@ export const useModelStore = defineStore('model', {
 					const picked = this.selectedProviderSlug;
 					if (picked && this.providerOptions.length > 0 && !this.providerOptions.some(o => o.provider_slug === picked)) this.setProviderSelection(null);
 				} catch (error) {
+					if (myEpoch !== sessionEpoch()) return;
 					console.error('Failed to load provider options:', error);
 					this.providerOptions = [];
 				} finally {
-					this.providerOptionsLoading = false;
+					if (myEpoch === sessionEpoch()) this.providerOptionsLoading = false;
 				}
 			});
 		},

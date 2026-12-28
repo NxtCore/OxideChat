@@ -34,19 +34,12 @@
 </template>
 
 <script setup lang="ts">
-import {useHead} from 'nuxt/app';
 import {useMainStore} from '@/stores';
 import 'vue-sonner/style.css';
 
 const store = useMainStore();
 const route = useRoute();
 const {checkAuth} = useBootAuth();
-
-useHead({
-	bodyAttrs: {
-		class: 'dark',
-	},
-});
 
 onMounted(async () => {
 	await checkAuth();

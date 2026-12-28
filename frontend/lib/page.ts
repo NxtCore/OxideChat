@@ -2,6 +2,7 @@
 // cookies, media queries, global keys and the address of the server.
 import {effect, keymap, OffscreenCanvas, openUrl, Path2D, Picker, platform, locale, reduceMotion, Storage, untracked, windowSize, Clipboard} from 'nsh';
 import {FileDialog, isAvailable, windows} from 'nsh/desktop';
+import {shellInfo} from 'nsh/updater';
 import {writeFile} from 'fs/promises';
 import DOMPurify from 'dompurify';
 import fallback from '../server.json';
@@ -9,6 +10,8 @@ import {cookieJar, matchesMedia, openDocument} from './native-dom';
 import {systemScheme} from './scheme';
 import {connection} from './shell';
 import {registerCredentialClear} from './browser';
+import {createHostTransport} from './host-transport';
+import {openHostStorage, prefixStorage, type SyncStorage} from './host-storage';
 
 const host: any = globalThis;
 const KEYS = ['mod+k', 'mod+/', 'mod+b', 'mod+s', 'mod+shift+o', 'escape'];
@@ -34,7 +37,7 @@ function matchMedia(query: string) {
 }
 
 /** `localStorage` in memory, written through to NSH's storage, apart for every server. */
-async function openStorage(server: string) {
+async function openStorage(server: string): Promise<SyncStorage> {
 	const prefix = `${server}|`;
 	const values = new Map<string, string>();
 	for (const key of await Storage.keys()) if (key.startsWith(prefix)) values.set(key.slice(prefix.length), (await Storage.getItem(key)) ?? '');
@@ -70,11 +73,18 @@ async function pick(input: any) {
 export async function openPage(): Promise<any> {
 	const dom = openDocument();
 	const {document} = dom;
-	const server = {url: (await connection())?.server ?? fallback.url};
+	const installed = shellInfo().packages;
+	const connected = await connection();
+	const server = {url: connected?.server ?? fallback.url};
 	for (const key of await Storage.keys()) if (key.endsWith('|cookies')) await Storage.removeItem(key);
-	const storage = await openStorage(server.url);
-	const jar = cookieJar(server.url, storage);
-	registerCredentialClear(() => jar.clear());
+	const storage = installed ? prefixStorage(server.url, openHostStorage()) : await openStorage(server.url);
+	const jar = cookieJar(server.url, installed ? undefined : storage);
+	const base = host.fetch;
+	const transport = installed ? createHostTransport(server.url, base) : null;
+	registerCredentialClear(() => {
+		jar.clear();
+		transport?.clear();
+	});
 	const page: any = new EventTarget();
 
 	const createElement = document.createElement.bind(document);
@@ -91,24 +101,27 @@ export async function openPage(): Promise<any> {
 		set: (line: string) => jar.setDocumentCookie(line, server.url),
 	});
 
-	const base = host.fetch;
-	host.fetch = async (input: any, init: any = {}) => {
-		const url = new URL(String(input?.url ?? input), server.url).href;
-		if (!url.startsWith(`${server.url}/`)) return base(input, init);
-		const omit = init.credentials === 'omit' || input?.credentials === 'omit';
-		const headers = new Headers(init.headers ?? input?.headers);
-		if (omit) headers.delete('cookie');
-		else {
-			const cookieHeader = jar.header(url);
-			if (cookieHeader) headers.set('cookie', cookieHeader);
-			else headers.delete('cookie');
-		}
-		const requestGeneration = jar.generation;
-		const response = await base(input?.url ? input : url, {...init, headers, redirect: 'error'});
-		if (!omit && jar.generation === requestGeneration) jar.take(response.headers.getSetCookie(), url);
-		return response;
-	};
-	host.localStorage ??= storage;
+	if (transport) {
+		host.fetch = transport.fetch;
+	} else {
+		host.fetch = async (input: any, init: any = {}) => {
+			const url = new URL(String(input?.url ?? input), server.url).href;
+			if (!url.startsWith(`${server.url}/`)) return base(input, init);
+			const omit = init.credentials === 'omit' || input?.credentials === 'omit';
+			const headers = new Headers(init.headers ?? input?.headers);
+			if (omit) headers.delete('cookie');
+			else {
+				const cookieHeader = jar.header(url);
+				if (cookieHeader) headers.set('cookie', cookieHeader);
+				else headers.delete('cookie');
+			}
+			const requestGeneration = jar.generation;
+			const response = await base(input?.url ? input : url, {...init, headers, redirect: 'error'});
+			if (!omit && jar.generation === requestGeneration) jar.take(response.headers.getSetCookie(), url);
+			return response;
+		};
+	}
+	host.localStorage = storage;
 	host.structuredClone ??= (value: any) => JSON.parse(JSON.stringify(value));
 	host.NodeFilter ??= dom.NodeFilter;
 

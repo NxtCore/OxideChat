@@ -1,5 +1,5 @@
 import {attributes} from '../../../lib/page-parts';
-import {document} from '../../../lib/browser';
+import {document, native} from '../../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, each, unref} from '../../../lib/vue';
 import {dom} from '../../../lib/dom';
@@ -40,7 +40,8 @@ export default function ChatActivityInspector(props: ActivityProps & ComponentPr
 	}
 
 	onKeyStroke('Escape', () => {
-		if (isInspected.value && document.getElementById('chat-inspector')?.contains(document.activeElement)) close();
+		if (!isInspected.value) return;
+		if (native || document.getElementById('chat-inspector')?.contains(document.activeElement)) close();
 	});
 
 	const stack = computed(() => {

@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'bun:test';
-import {clearInflight, guardFetch, sessionEpoch, StaleResponseError} from './inflight';
+import {clearInflight, guardFetch, sessionAbortController, sessionEpoch, StaleResponseError} from './inflight';
 
 describe('guardFetch', () => {
 	it('passes through resolved responses in the same session', async () => {
@@ -87,5 +87,41 @@ describe('guardFetch', () => {
 		const before = sessionEpoch();
 		clearInflight();
 		expect(sessionEpoch()).toBe(before + 1);
+	});
+});
+
+describe('sessionAbortController', () => {
+	it('aborts a pending controller when the session resets', () => {
+		const controller = sessionAbortController();
+		expect(controller.signal.aborted).toBe(false);
+		clearInflight();
+		expect(controller.signal.aborted).toBe(true);
+	});
+
+	it('rejects a pending raw request bound to the session on reset', async () => {
+		const controller = sessionAbortController();
+		const request = new Promise((_, reject) => {
+			controller.signal.addEventListener('abort', () => reject(new Error('Aborted')), {once: true});
+		});
+		clearInflight();
+		await expect(request).rejects.toThrow('Aborted');
+	});
+
+	it('leaves a controller the caller already aborted out of the next reset', () => {
+		const controller = sessionAbortController();
+		let abortEvents = 0;
+		controller.signal.addEventListener('abort', () => abortEvents++);
+		controller.abort();
+		expect(abortEvents).toBe(1);
+		clearInflight();
+		expect(abortEvents).toBe(1);
+		expect(controller.signal.aborted).toBe(true);
+	});
+
+	it('does not abort controllers created after the reset', () => {
+		clearInflight();
+		const controller = sessionAbortController();
+		expect(controller.signal.aborted).toBe(false);
+		controller.abort();
 	});
 });

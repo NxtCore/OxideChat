@@ -32,7 +32,7 @@ const providerIcons: Plugin = {
 	configResolved: config => void (outDir = resolve(config.root, config.build.outDir)),
 	configureServer: server =>
 		void server.middlewares.use((request, _response, next) => {
-			const name = /^\/icons\/providers\/([a-z0-9]+\.svg)$/i.exec(request.url ?? '')?.[1];
+			const name = /^\/icons\/providers\/([a-z0-9]+\.svg)(?:\?.*)?$/i.exec(request.url ?? '')?.[1];
 			if (name) request.url = `/@fs/${resolve(ICONS, name).replaceAll('\\', '/')}?import=false`;
 			next();
 		}),

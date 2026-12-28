@@ -9,12 +9,14 @@
 		"web:build": "vite build --config web/vite.config.ts",
 		"web:preview": "vite preview --config web/vite.config.ts",
 		"web:check": "tsc -p web/tsconfig.json && bun test --conditions browser web/",
+		"check:entries": "bun scripts/check-entries.mjs",
+		"check:entries:report": "bun scripts/check-entries.mjs --report",
 		"keys": "node scripts/keys.mjs",
 		"interface": "node scripts/interface.mjs",
-		"app:android": "node scripts/shell-jar.mjs && node scripts/nsh.mjs package shell.tsx --target android",
-		"app:linux": "node scripts/nsh.mjs package shell.tsx --target linux",
-		"app:macos": "node scripts/nsh.mjs package shell.tsx --target macos --sign -",
-		"app:windows": "node scripts/nsh.mjs package shell.tsx --target windows"
+		"app:android": "node scripts/shell-jar.mjs && node scripts/package-native.mjs package shell.tsx --target android",
+		"app:linux": "node scripts/package-native.mjs package shell.tsx --target linux",
+		"app:macos": "node scripts/package-native.mjs package shell.tsx --target macos --sign -",
+		"app:windows": "node scripts/package-native.mjs package shell.tsx --target windows"
 	},
 	"dependencies": {
 		"@fontsource-variable/outfit": "^5.3.1",

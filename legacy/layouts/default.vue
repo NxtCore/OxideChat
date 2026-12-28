@@ -34,18 +34,11 @@
 </template>
 
 <script setup lang="ts">
-import {useHead} from 'nuxt/app';
 import {useMainStore} from '@/stores';
 import {useChatStore} from '@/stores/chatStore';
 import 'vue-sonner/style.css';
 
 const store = useMainStore();
-
-useHead({
-	bodyAttrs: {
-		class: 'dark',
-	},
-});
 
 const chatStore = useChatStore();
 const route = useRoute();

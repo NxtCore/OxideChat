@@ -1,5 +1,5 @@
 import {useChatStore} from '~/stores/chatStore';
-import {sessionEpoch} from '~/utils/inflight';
+import {sessionAbortController, sessionEpoch} from '~/utils/inflight';
 import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 import {useMainStore} from '~/stores';
@@ -371,28 +371,35 @@ export function useChatStream() {
 	async function submitClientToolCall(data: any, chatId: string, msg: ChatMessage | undefined): Promise<void> {
 		const apiBase = useRuntimeConfig().public.apiBase || '';
 		const myEpoch = sessionEpoch();
-		let result: any;
-		let hasError = false;
+		const abort = sessionAbortController();
 		try {
-			result = await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args);
-		} catch (e: any) {
-			result = {error: e?.message ?? 'Client MCP tool failed'};
-			hasError = true;
+			let result: any;
+			let hasError = false;
+			try {
+				result = await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args);
+			} catch (e: any) {
+				result = {error: e?.message ?? 'Client MCP tool failed'};
+				hasError = true;
+			}
+			if (myEpoch !== sessionEpoch()) return;
+			try {
+				await fetch(`${apiBase}/api/v1/chats/${chatId}/stream/tool-result`, {
+					method: 'POST',
+					headers: {'Content-Type': 'application/json'},
+					credentials: 'include',
+					body: JSON.stringify({call_id: data.id, result}),
+					signal: abort.signal,
+				});
+			} catch (e) {
+				if (myEpoch !== sessionEpoch()) return;
+				console.error('Failed to submit client tool result:', e);
+			}
+			if (myEpoch !== sessionEpoch()) return;
+			const toolCall = msg?.tool_calls?.find(tc => tc.tool_call_id === data.id);
+			if (toolCall && !hasError) toolCall.output = JSON.stringify(result);
+		} finally {
+			abort.abort();
 		}
-		if (myEpoch !== sessionEpoch()) return;
-		try {
-			await fetch(`${apiBase}/api/v1/chats/${chatId}/stream/tool-result`, {
-				method: 'POST',
-				headers: {'Content-Type': 'application/json'},
-				credentials: 'include',
-				body: JSON.stringify({call_id: data.id, result}),
-			});
-		} catch (e) {
-			console.error('Failed to submit client tool result:', e);
-		}
-		if (myEpoch !== sessionEpoch()) return;
-		const toolCall = msg?.tool_calls?.find(tc => tc.tool_call_id === data.id);
-		if (toolCall && !hasError) toolCall.output = JSON.stringify(result);
 	}
 
 	function restoreUnsavedDraft({chatId, userMessage, assistantMessage}: ActiveChatStream, content: string, parts?: any[]): boolean {
@@ -440,6 +447,7 @@ export function useChatStream() {
 			return false;
 		}
 		const myEpoch = sessionEpoch();
+		const abort = sessionAbortController();
 
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
 		const streamingMessageId = makePlaceholderId('streaming');
@@ -490,6 +498,7 @@ export function useChatStream() {
 				headers: {'Content-Type': 'application/json'},
 				credentials: 'include',
 				body: JSON.stringify(body),
+				signal: abort.signal,
 			});
 
 			if (!response.ok) {
@@ -540,10 +549,13 @@ export function useChatStream() {
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
 			return await endUnfinished(streamEntry, content, parts);
 		} catch (e) {
+			if (myEpoch !== sessionEpoch()) return false;
 			console.error('Failed to stream:', e);
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
 			markFailed(streamEntry.assistantMessage, 'network_error', useMainStore().getTranslation('chat.errors.network_failed'));
 			return endUnfinished(streamEntry, content, parts);
+		} finally {
+			abort.abort();
 		}
 	}
 

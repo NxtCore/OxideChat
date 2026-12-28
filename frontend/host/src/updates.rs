@@ -1,0 +1,562 @@
+use std::{
+	path::{Path, PathBuf},
+	sync::atomic::{AtomicU64, Ordering},
+};
+
+use nsh_core::element::{System, module};
+use tokio::sync::Semaphore;
+
+mod net;
+mod policy;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use policy::{Connection, Failure, HostPolicy, Result, SavedServer};
+use store::PackageFile;
+
+const NSH_CONFIG: &str = include_str!("../../nsh.json");
+
+static GENERATION: Generation = Generation(AtomicU64::new(0));
+static COMMIT: Semaphore = Semaphore::const_new(1);
+
+struct Generation(AtomicU64);
+
+struct Installation<'a> {
+	server: &'a str,
+	sha256: &'a str,
+	identity: &'a str,
+	build: u64,
+	bytes: &'a [u8],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunningApp {
+	InstalledShell,
+	Downloaded,
+}
+
+impl RunningApp {
+	fn current(sys: &System) -> Option<Self> {
+		let host = sys.updater.as_ref()?;
+		if !host.runs_packages() {
+			return None;
+		}
+		Some(if host.running_package().is_some() {
+			Self::Downloaded
+		} else {
+			Self::InstalledShell
+		})
+	}
+
+	fn is_installed_shell(&self) -> bool {
+		matches!(self, Self::InstalledShell)
+	}
+
+	fn is_downloaded(&self) -> bool {
+		matches!(self, Self::Downloaded)
+	}
+}
+
+struct CallContext {
+	data_dir: PathBuf,
+	running: Option<RunningApp>,
+}
+
+impl CallContext {
+	fn capture(sys: &System) -> Result<Self> {
+		let data_dir = system_data_dir(sys)?;
+		let running = RunningApp::current(sys).ok_or(Failure::Unsupported)?;
+		Ok(Self {
+			data_dir,
+			running: Some(running),
+		})
+	}
+}
+
+fn system_data_dir(sys: &System) -> Result<PathBuf> {
+	sys.data_dir.clone().ok_or(Failure::Unsupported)
+}
+
+fn engine_data_dir() -> Result<PathBuf> {
+	nsh_core::data_dir().ok_or(Failure::Unsupported)
+}
+
+impl Generation {
+	fn next(&self) -> u64 {
+		self.0.fetch_add(1, Ordering::AcqRel).wrapping_add(1)
+	}
+
+	fn stale(&self, attempt: u64) -> bool {
+		self.0.load(Ordering::Acquire) != attempt
+	}
+}
+
+#[module]
+pub struct Updates;
+
+#[module]
+impl Updates {
+	pub fn connection(sys: System) -> String {
+		let Ok(data_dir) = system_data_dir(&sys) else {
+			return "null".to_owned();
+		};
+		match store::read_connection(&data_dir) {
+			Ok(Some(connection)) => policy::connection_json(&connection),
+			_ => "null".to_owned(),
+		}
+	}
+
+	pub async fn check(server: String, sys: System) -> String {
+		let context = match CallContext::capture(&sys) {
+			Ok(context) => context,
+			Err(error) => return policy::error_json(error),
+		};
+		if let Err(error) = authorize(&context, &server, None) {
+			return policy::error_json(error);
+		}
+		match net::manifest(&server, None).await {
+			Ok(manifest) => policy::json(&manifest),
+			Err(error) => policy::error_json(error),
+		}
+	}
+
+	pub async fn install(server: String, sha256: String, sys: System) -> String {
+		let result = match CallContext::capture(&sys) {
+			Ok(context) => install_inner(&context, server, sha256).await,
+			Err(error) => Err(error),
+		};
+		match result {
+			Ok(()) => "ok".to_owned(),
+			Err(error) => error.code().to_owned(),
+		}
+	}
+
+	pub fn disconnect(sys: System) -> String {
+		let _attempt = GENERATION.next();
+		let _ = super::transport::Transport::clear();
+		let Ok(data_dir) = system_data_dir(&sys) else {
+			return "failed".to_owned();
+		};
+		let Ok(_permit) = COMMIT.try_acquire() else {
+			return "failed".to_owned();
+		};
+		match disconnect_commit(&data_dir) {
+			Ok(()) => "ok".to_owned(),
+			Err(_) => "failed".to_owned(),
+		}
+	}
+
+	pub fn verify(sys: System) -> String {
+		let context = match CallContext::capture(&sys) {
+			Ok(context) => context,
+			Err(_) => return "failed".to_owned(),
+		};
+		let Ok(policy) = policy::compiled_policy() else {
+			return "failed".to_owned();
+		};
+		let Ok(_permit) = COMMIT.try_acquire() else {
+			return "failed".to_owned();
+		};
+		match verify_commit(&context.data_dir, policy, context.running.as_ref()) {
+			Ok(status) => status.to_owned(),
+			Err(_) => "failed".to_owned(),
+		}
+	}
+}
+
+pub(crate) fn active_origin() -> Option<String> {
+	let data_dir = engine_data_dir().ok()?;
+	let connection = store::read_connection(&data_dir).ok()??;
+	connection.active().then_some(connection.server)
+}
+
+fn is_stale(attempt: u64) -> bool {
+	GENERATION.stale(attempt)
+}
+
+async fn install_inner(context: &CallContext, server: String, sha256: String) -> Result<()> {
+	if policy::canonical_origin(&server).as_deref() != Some(server.as_str()) || !policy::valid_digest(&sha256) {
+		return Err(Failure::Invalid);
+	}
+	let attempt = GENERATION.next();
+	authorize(context, &server, Some(&sha256))?;
+	if is_stale(attempt) {
+		return Err(Failure::Stale);
+	}
+	let policy = policy::compiled_policy()?;
+	let manifest = net::manifest(&server, Some(attempt)).await?;
+	if manifest.sha256 != sha256 {
+		return Err(Failure::Stale);
+	}
+	let bytes = net::package(&server, &sha256, Some(attempt)).await?;
+	if is_stale(attempt) {
+		return Err(Failure::Stale);
+	}
+	let _permit = COMMIT.acquire().await.map_err(|_| Failure::Stale)?;
+	if is_stale(attempt) {
+		return Err(Failure::Stale);
+	}
+	let package = store::verify_package(policy, &context.data_dir, &bytes)?;
+	let installation = Installation {
+		server: &server,
+		sha256: &sha256,
+		identity: &package.sha256,
+		build: package.app.build,
+		bytes: &bytes,
+	};
+	commit_install(context, policy, &installation, || is_stale(attempt))
+}
+
+fn authorize(context: &CallContext, server: &str, digest: Option<&str>) -> Result<Option<Connection>> {
+	if policy::canonical_origin(server).as_deref() != Some(server) {
+		return Err(Failure::Invalid);
+	}
+	if digest.is_some_and(|value| !policy::valid_digest(value)) {
+		return Err(Failure::Invalid);
+	}
+	let Some(running) = context.running else {
+		return Err(Failure::Unsupported);
+	};
+	let connection = store::read_connection(&context.data_dir)?;
+	if let Some(saved) = &connection
+		&& saved.active()
+	{
+		if saved.server != server {
+			return Err(Failure::Invalid);
+		}
+		return Ok(connection);
+	}
+	if !running.is_installed_shell() {
+		return Err(Failure::Invalid);
+	}
+	Ok(connection)
+}
+
+struct KnownPackage {
+	identity: String,
+	build: u64,
+	bytes: Vec<u8>,
+}
+
+struct KnownGood {
+	rollback: Option<SavedServer>,
+	current: Option<KnownPackage>,
+	fallback: Option<KnownPackage>,
+}
+
+#[derive(Clone, Copy)]
+enum CommitAction {
+	CurrentUnchanged,
+	BackupCurrent,
+	KeepCurrent,
+	RestoreFallback,
+	StageNext,
+}
+
+fn commit_install(context: &CallContext, policy: &HostPolicy, installation: &Installation<'_>, stale: impl Fn() -> bool) -> Result<()> {
+	if stale() {
+		return Err(Failure::Stale);
+	}
+	let data_dir = context.data_dir.as_path();
+	let snapshot = store::Snapshot::capture(data_dir)?;
+	authorize(context, installation.server, Some(installation.sha256))?;
+	let known = known_good(data_dir, policy, snapshot.connection.as_ref())?;
+	let next = next_connection(snapshot.connection.as_ref(), known.rollback.as_ref(), installation);
+	let result = commit_package(data_dir, installation, &next, &known, stale);
+	if result.is_err() {
+		let _ = store::restore_snapshot(data_dir, &snapshot);
+	}
+	result
+}
+
+fn known_good(data_dir: &Path, policy: &HostPolicy, saved: Option<&Connection>) -> Result<KnownGood> {
+	if let Some(bytes) = store::read_package(data_dir, PackageFile::Current)? {
+		let package = store::verify_package(policy, data_dir, &bytes)?;
+		let build = package.app.build;
+		let identity = package.sha256;
+		let rollback = rollback_for(saved, &identity, build).ok_or(Failure::Damaged)?;
+		return Ok(KnownGood {
+			rollback: Some(rollback),
+			current: Some(KnownPackage { identity, build, bytes }),
+			fallback: None,
+		});
+	}
+	if let Some(bytes) = store::read_fallback(data_dir)? {
+		let package = store::verify_package(policy, data_dir, &bytes)?;
+		let build = package.app.build;
+		let identity = package.sha256;
+		let rollback = fallback_rollback(saved, &identity, build).ok_or(Failure::Damaged)?;
+		return Ok(KnownGood {
+			rollback: Some(rollback),
+			current: None,
+			fallback: Some(KnownPackage { identity, build, bytes }),
+		});
+	}
+	Ok(KnownGood {
+		rollback: None,
+		current: None,
+		fallback: None,
+	})
+}
+
+fn rollback_for(saved: Option<&Connection>, identity: &str, build: u64) -> Option<SavedServer> {
+	let saved = saved.filter(|saved| saved.active())?;
+	if saved.identity == identity && saved.build == build {
+		return Some(saved.saved());
+	}
+	fallback_rollback(Some(saved), identity, build)
+}
+
+fn fallback_rollback(saved: Option<&Connection>, identity: &str, build: u64) -> Option<SavedServer> {
+	let saved = saved.filter(|saved| saved.active())?;
+	let previous = saved.previous.as_ref()?;
+	if previous.server == saved.server && previous.identity == identity && previous.build == build {
+		Some((**previous).clone())
+	} else {
+		None
+	}
+}
+
+fn next_connection(previous: Option<&Connection>, rollback: Option<&SavedServer>, installation: &Installation<'_>) -> Connection {
+	let mut servers = Vec::with_capacity(policy::MAX_SERVERS);
+	servers.push(installation.server.to_owned());
+	if let Some(previous) = previous {
+		for other in &previous.servers {
+			if other != installation.server && !servers.contains(other) && servers.len() < policy::MAX_SERVERS {
+				servers.push(other.clone());
+			}
+		}
+	}
+	let previous = rollback
+		.filter(|saved| saved.server == installation.server && saved.identity != installation.identity)
+		.cloned()
+		.map(Box::new);
+	Connection {
+		server: installation.server.to_owned(),
+		sha256: installation.sha256.to_owned(),
+		servers,
+		identity: installation.identity.to_owned(),
+		build: installation.build,
+		previous,
+		failed: None,
+	}
+}
+
+fn commit_package(data_dir: &Path, installation: &Installation<'_>, next: &Connection, known: &KnownGood, stale: impl Fn() -> bool) -> Result<()> {
+	commit_stale(&stale)?;
+	store::remove_package(data_dir, PackageFile::Next)?;
+	commit_stale(&stale)?;
+	match commit_action(installation, known) {
+		CommitAction::CurrentUnchanged => {
+			store::remove_package(data_dir, PackageFile::Trying)?;
+			commit_stale(&stale)?;
+			store::write_connection(data_dir, Some(next))?;
+			commit_stale(&stale)?;
+			store::clear_fallback(data_dir)?;
+		}
+		CommitAction::BackupCurrent => {
+			let current = known.current.as_ref().ok_or(Failure::Damaged)?;
+			store::write_fallback(data_dir, &current.bytes)?;
+			commit_stale(&stale)?;
+			store::write_connection(data_dir, Some(next))?;
+			commit_stale(&stale)?;
+			store::remove_package(data_dir, PackageFile::Current)?;
+			commit_stale(&stale)?;
+			store::stage_package(data_dir, installation.bytes)?;
+		}
+		CommitAction::KeepCurrent => {
+			store::write_connection(data_dir, Some(next))?;
+			commit_stale(&stale)?;
+			store::clear_fallback(data_dir)?;
+			commit_stale(&stale)?;
+			store::stage_package(data_dir, installation.bytes)?;
+		}
+		CommitAction::RestoreFallback => {
+			let fallback = known.fallback.as_ref().ok_or(Failure::Damaged)?;
+			store::remove_package(data_dir, PackageFile::Trying)?;
+			commit_stale(&stale)?;
+			store::restore_current(data_dir, &fallback.bytes)?;
+			commit_stale(&stale)?;
+			store::write_connection(data_dir, Some(next))?;
+			commit_stale(&stale)?;
+			store::clear_fallback(data_dir)?;
+		}
+		CommitAction::StageNext => {
+			store::write_connection(data_dir, Some(next))?;
+			commit_stale(&stale)?;
+			store::stage_package(data_dir, installation.bytes)?;
+		}
+	}
+	commit_stale(&stale)
+}
+
+fn commit_action(installation: &Installation<'_>, known: &KnownGood) -> CommitAction {
+	if let Some(current) = &known.current {
+		if current.identity == installation.identity {
+			return CommitAction::CurrentUnchanged;
+		}
+		if current.build == installation.build {
+			return CommitAction::BackupCurrent;
+		}
+		return CommitAction::KeepCurrent;
+	}
+	if known.fallback.as_ref().is_some_and(|fallback| fallback.identity == installation.identity) {
+		return CommitAction::RestoreFallback;
+	}
+	CommitAction::StageNext
+}
+
+fn commit_stale(stale: &impl Fn() -> bool) -> Result<()> {
+	if stale() { Err(Failure::Stale) } else { Ok(()) }
+}
+
+fn disconnect_commit(data_dir: &Path) -> Result<()> {
+	let connection = store::read_connection(data_dir).ok().flatten().map(|mut saved| {
+		saved.sha256.clear();
+		saved.identity.clear();
+		saved.build = 0;
+		saved.previous = None;
+		saved.failed = None;
+		saved
+	});
+	let record = store::write_connection(data_dir, connection.as_ref());
+	let packages = store::clear_package_state(data_dir);
+	record.and(packages)
+}
+
+fn verify_commit(data_dir: &Path, policy: &HostPolicy, running: Option<&RunningApp>) -> Result<&'static str> {
+	let Some(saved) = store::read_connection(data_dir)? else {
+		return Ok("empty");
+	};
+	if !saved.active() {
+		return Ok("empty");
+	}
+	let trying = match store::verified_package_state(policy, data_dir, PackageFile::Trying) {
+		Ok(package) => package,
+		Err(_) => return reject_package(data_dir, &saved),
+	};
+	let current = match store::verified_package_state(policy, data_dir, PackageFile::Current) {
+		Ok(package) => package,
+		Err(_) => return reject_package(data_dir, &saved),
+	};
+	let previous = saved.previous.as_ref().filter(|previous| previous.server == saved.server);
+	let trying_saved = package_matches(&trying, &saved.identity, saved.build);
+	let current_saved = package_matches(&current, &saved.identity, saved.build);
+	let trying_previous = previous.is_some_and(|previous| package_matches(&trying, &previous.identity, previous.build));
+	let current_previous = previous.is_some_and(|previous| package_matches(&current, &previous.identity, previous.build));
+	if (trying.is_some() && !trying_saved && !trying_previous) || (current.is_some() && !current_saved && !current_previous) {
+		return reject_package(data_dir, &saved);
+	}
+	if trying_saved || current_saved {
+		return saved_package_status(data_dir, &saved, current_saved);
+	}
+	if current_previous {
+		return restore_previous(data_dir, &saved);
+	}
+	if trying_previous {
+		return Ok("failed");
+	}
+	if trying.is_none()
+		&& current.is_none()
+		&& let Some(status) = restore_missing(data_dir, policy, &saved, running)?
+	{
+		return Ok(status);
+	}
+	deactivate(data_dir, &saved)?;
+	store::clear_package_state(data_dir)?;
+	Ok("empty")
+}
+
+fn saved_package_status(data_dir: &Path, saved: &Connection, current_saved: bool) -> Result<&'static str> {
+	if current_saved {
+		if saved.previous.is_some() {
+			let mut healthy = saved.clone();
+			healthy.previous = None;
+			store::write_connection(data_dir, Some(&healthy))?;
+		}
+		store::clear_fallback(data_dir)?;
+	}
+	Ok(if saved.failed.is_some() { "failed" } else { "ok" })
+}
+
+fn restore_previous(data_dir: &Path, saved: &Connection) -> Result<&'static str> {
+	let Some(previous) = saved.previous.clone() else {
+		return reject_package(data_dir, saved);
+	};
+	let mut restored = Connection::from_saved(*previous);
+	restored.servers = recent_servers(&saved.servers, &restored.servers);
+	restored.failed = Some(saved.sha256.clone());
+	store::remove_package(data_dir, PackageFile::Next)?;
+	store::write_connection(data_dir, Some(&restored))?;
+	store::clear_fallback(data_dir)?;
+	Ok("failed")
+}
+
+fn restore_missing(data_dir: &Path, policy: &HostPolicy, saved: &Connection, running: Option<&RunningApp>) -> Result<Option<&'static str>> {
+	let shell = running.is_some_and(|running| running.is_installed_shell());
+	let downloaded = running.is_some_and(|running| running.is_downloaded());
+	if !shell && !downloaded {
+		return Ok(None);
+	}
+	match store::read_fallback(data_dir) {
+		Ok(Some(bytes)) if shell => restore_fallback(data_dir, policy, saved, &bytes).map(Some),
+		Ok(Some(_)) => Ok(Some("failed")),
+		Ok(None) => Ok(None),
+		Err(_) => reject_package(data_dir, saved).map(Some),
+	}
+}
+
+fn package_matches(package: &Option<store::PackageState>, identity: &str, build: u64) -> bool {
+	package.as_ref().is_some_and(|package| package.identity == identity && package.build == build)
+}
+
+fn restore_fallback(data_dir: &Path, policy: &HostPolicy, saved: &Connection, bytes: &[u8]) -> Result<&'static str> {
+	let package = match store::verify_package(policy, data_dir, bytes) {
+		Ok(package) => package,
+		Err(_) => return reject_package(data_dir, saved),
+	};
+	let build = package.app.build;
+	let identity = package.sha256;
+	let previous = saved
+		.previous
+		.as_ref()
+		.filter(|previous| previous.server == saved.server && previous.identity.as_str() == identity.as_str() && previous.build == build);
+	let Some(previous) = previous else {
+		return reject_package(data_dir, saved);
+	};
+	let mut restored = Connection::from_saved((**previous).clone());
+	restored.servers = recent_servers(&saved.servers, &restored.servers);
+	restored.failed = Some(saved.sha256.clone());
+	store::remove_package(data_dir, PackageFile::Next)?;
+	store::restore_current(data_dir, bytes)?;
+	store::write_connection(data_dir, Some(&restored))?;
+	store::clear_fallback(data_dir)?;
+	Ok("restored")
+}
+
+fn deactivate(data_dir: &Path, saved: &Connection) -> Result<()> {
+	let mut disconnected = saved.clone();
+	disconnected.sha256.clear();
+	disconnected.identity.clear();
+	disconnected.build = 0;
+	disconnected.previous = None;
+	disconnected.failed = saved.failed.clone().or_else(|| saved.active().then_some(saved.sha256.clone()));
+	store::write_connection(data_dir, Some(&disconnected))
+}
+
+fn reject_package(data_dir: &Path, saved: &Connection) -> Result<&'static str> {
+	deactivate(data_dir, saved)?;
+	store::clear_package_state(data_dir)?;
+	Ok("failed")
+}
+
+fn recent_servers(first: &[String], second: &[String]) -> Vec<String> {
+	let mut servers = Vec::with_capacity(policy::MAX_SERVERS);
+	for server in first.iter().chain(second) {
+		if !servers.contains(server) && servers.len() < policy::MAX_SERVERS {
+			servers.push(server.clone());
+		}
+	}
+	servers
+}

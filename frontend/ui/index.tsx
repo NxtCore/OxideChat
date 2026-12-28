@@ -448,6 +448,11 @@ interface Popup {
 	content: Signal<Props | null>;
 	disabled: () => boolean;
 }
+
+const openLayers = signal(0);
+/** Whether any dialog, sheet, popover, menu or select is open, without querying the DOM. */
+export const hasOpenLayer = () => openLayers() > 0;
+
 function usePopup(props: Props): Popup {
 	const local = signal(untracked(() => props.defaultOpen ?? false));
 	const open: any = memo(() => props.open ?? local());
@@ -455,6 +460,11 @@ function usePopup(props: Props): Popup {
 		local.set(value);
 		props.onUpdateOpen?.(value);
 	};
+	effect(() => {
+		if (!open()) return;
+		openLayers.update(n => n + 1);
+		cleanup(() => openLayers.update(n => n - 1));
+	});
 	return {open, set, content: signal<Props | null>(null), disabled: () => !!props.disabled};
 }
 const register = (popup: Popup | null, props: Props) => {
@@ -900,13 +910,14 @@ export const ShadDialogTrigger = opener(() => DialogContext(), true);
 export const ShadDialogClose = opener(() => DialogContext(), false);
 
 function DialogCloseButton(props: {close: () => void; inSheet?: boolean}): JSX.Element {
+	const store = useMainStore();
 	return (
 		<View
 			style={props.inSheet ? {marginTop: safeArea().top} : undefined}
 			class='absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring'
 			role='button'
 			focusable
-			accessibilityLabel='Close'
+			accessibilityLabel={store.getTranslation('common.close')}
 			onPress={props.close}
 		>
 			<X class='size-4' />
@@ -1223,9 +1234,10 @@ export const ShadSidebarInset = box('bg-background relative flex w-full flex-1 f
 export const ShadSidebarContent = box('flex min-h-0 flex-1 flex-col gap-2 overflow-hidden');
 export function ShadSidebarTrigger(props: Props): JSX.Element {
 	const sidebar = useSidebar();
+	const store = useMainStore();
 	return (
 		<ShadButton
-			accessibilityLabel='Toggle Sidebar'
+			accessibilityLabel={store.getTranslation('chat.shortcuts.toggle_sidebar')}
 			data-sidebar='trigger'
 			{...props}
 			variant='ghost'

@@ -1,0 +1,395 @@
+import {beforeEach, describe, expect, it, mock} from 'bun:test';
+import {createPinia, setActivePinia} from 'pinia';
+import {clearInflight} from './inflight';
+import {clearChatDraft} from './chatDraft';
+
+mock.module('nuxt/app', () => ({clearNuxtState: () => {}}));
+mock.module('~/composables/useMarkdown', () => ({clearCodeHighlightCache: () => {}}));
+
+const {clearChatStoreCaches, useChatStore} = await import('../stores/chatStore');
+const {useKnowledgeStore} = await import('../stores/knowledgeStore');
+const {useMcpConnectionStore} = await import('../stores/mcpConnectionStore');
+const {useModelStore} = await import('../stores/modelStore');
+const {useMainStore} = await import('../stores/index');
+
+interface Deferred<T> {
+	promise: Promise<T>;
+	resolve: (value: T) => void;
+	reject: (error: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+	let resolve!: (value: T) => void;
+	let reject!: (error: unknown) => void;
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return {promise, resolve, reject};
+}
+
+function makeModel(key: string) {
+	return {id: key, model_id: key, display_name: key, capabilities: [], preset: null, level: null} as any;
+}
+
+function makeResponse(id: string, content = id, modelKey: string | null = null) {
+	return {
+		chat: {id, title: id, sampling: {}, is_temporary: false},
+		messages: [
+			{
+				id: `message-${id}-${content}`,
+				chat_id: id,
+				role: 'assistant',
+				content,
+				model_key: modelKey,
+				request_settings: {enabled_tools: [`tool-${content}`]},
+				usage_details: {input_tokens: 1, output_tokens: 2},
+			},
+		],
+		knowledge_base_ids: [`knowledge-${id}`],
+		excluded_mcp_connection_ids: [`mcp-${id}`],
+	} as any;
+}
+
+const route = {path: '/'};
+const router = {
+	currentRoute: {value: route},
+	push: mock(async (to: string) => {
+		route.path = to;
+	}),
+	replace: mock(async (to: string) => {
+		route.path = to;
+	}),
+};
+let fetchImpl: (path: string, options?: any) => Promise<any>;
+
+beforeEach(() => {
+	setActivePinia(createPinia());
+	clearInflight();
+	clearChatStoreCaches();
+	route.path = '/';
+	router.push.mockClear();
+	router.replace.mockClear();
+	fetchImpl = async () => {
+		throw new Error('unexpected fetch');
+	};
+	(globalThis as any).useRouter = () => router;
+	(globalThis as any).clearChatDraft = clearChatDraft;
+	(globalThis as any).useNuxtApp = () => ({ $customFetch: (path: string, options?: any) => fetchImpl(path, options)});
+	const main = useMainStore();
+	main.auth.user = {id: 'user-a'} as any;
+	main.preferences = null;
+	main.getTranslation = (key: string) => key;
+	main.toast = mock(() => {});
+	const model = useModelStore();
+	model.models = [makeModel('default')];
+	model.selectedModel = makeModel('default');
+	model.findModelByKey = async (key: string) => makeModel(key);
+});
+
+describe('chat request identity', () => {
+	it('keeps B active when A responds and hydrates late', async () => {
+		const store = useChatStore();
+		const model = useModelStore();
+		const aResponse = deferred<any>();
+		const bResponse = deferred<any>();
+		const aModel = deferred<any>();
+		const aHydrating = deferred<void>();
+		fetchImpl = path => (path.endsWith('/a') ? aResponse.promise : bResponse.promise);
+		model.findModelByKey = key => {
+			if (key === 'model-a') {
+				aHydrating.resolve();
+				return aModel.promise;
+			}
+			return Promise.resolve(makeModel(key));
+		};
+
+		route.path = '/chats/a';
+		const aLoad = store.fetchChat('a');
+		aResponse.resolve(makeResponse('a', 'from-a', 'model-a'));
+		await aHydrating.promise;
+
+		route.path = '/chats/b';
+		const bLoad = store.fetchChat('b');
+		bResponse.resolve(makeResponse('b', 'from-b', 'model-b'));
+		await bLoad;
+		aModel.resolve(makeModel('model-a'));
+		await aLoad;
+
+		expect(store.activeChat?.id).toBe('b');
+		expect(store.messages[0]?.content).toBe('from-b');
+		expect(model.selectedModel?.model_id).toBe('model-b');
+		expect(model.enabledTools).toEqual(['tool-from-b']);
+		expect(useKnowledgeStore().selected).toEqual(['knowledge-b']);
+		expect(useMcpConnectionStore().excluded).toEqual(['mcp-b']);
+		expect(store.messagesLoading).toBe(false);
+	});
+
+	it('does not let stale hydration repopulate composer state after a newer failure', async () => {
+		const store = useChatStore();
+		const model = useModelStore();
+		const aResponse = deferred<any>();
+		const aModel = deferred<any>();
+		const aHydrating = deferred<void>();
+		fetchImpl = path => (path.endsWith('/a') ? aResponse.promise : Promise.reject(Object.assign(new Error('B failed'), {statusCode: 500})));
+		model.findModelByKey = key => {
+			if (key === 'model-a') {
+				aHydrating.resolve();
+				return aModel.promise;
+			}
+			return Promise.resolve(makeModel(key));
+		};
+
+		route.path = '/chats/a';
+		const aLoad = store.fetchChat('a');
+		aResponse.resolve(makeResponse('a', 'from-a', 'model-a'));
+		await aHydrating.promise;
+		route.path = '/chats/b';
+		await store.fetchChat('b');
+		aModel.resolve(makeModel('model-a'));
+		await aLoad;
+
+		expect(store.activeChat).toBeNull();
+		expect(store.chatLoadFailed).toBe(true);
+		expect(model.selectedModel?.model_id).toBe('default');
+		expect(model.enabledTools).toEqual([]);
+	});
+
+	it('cancels orphaned composer hydration after navigation', async () => {
+		const store = useChatStore();
+		const model = useModelStore();
+		const response = deferred<any>();
+		const pendingModel = deferred<any>();
+		const hydrating = deferred<void>();
+		fetchImpl = () => response.promise;
+		model.findModelByKey = key => {
+			if (key === 'model-a') {
+				hydrating.resolve();
+				return pendingModel.promise;
+			}
+			return Promise.resolve(makeModel(key));
+		};
+		route.path = '/chats/a';
+		const load = store.fetchChat('a');
+		response.resolve(makeResponse('a', 'from-a', 'model-a'));
+		await hydrating.promise;
+
+		route.path = '/settings';
+		pendingModel.resolve(makeModel('model-a'));
+		await load;
+
+		expect(model.selectedModel?.model_id).toBe('default');
+		expect(model.enabledTools).toEqual([]);
+	});
+
+	it('ignores an older silent refresh after a newer load of the same chat', async () => {
+		const store = useChatStore();
+		const first = deferred<any>();
+		const second = deferred<any>();
+		const responses = [first, second];
+		fetchImpl = () => responses.shift()!.promise;
+		route.path = '/chats/a';
+		store.activeChat = {id: 'a', sampling: {}} as any;
+
+		const firstLoad = store.fetchChat('a', {silent: true});
+		const secondLoad = store.fetchChat('a', {silent: true});
+		second.resolve(makeResponse('a', 'new'));
+		await secondLoad;
+		first.resolve(makeResponse('a', 'old'));
+		await firstLoad;
+
+		expect(store.activeChat?.id).toBe('a');
+		expect(store.messages[0]?.content).toBe('new');
+		expect(useModelStore().enabledTools).toEqual(['tool-new']);
+	});
+
+	it('lets a silent refresh supersede an initial load of the same chat', async () => {
+		const store = useChatStore();
+		const initial = deferred<any>();
+		const refresh = deferred<any>();
+		const responses = [initial, refresh];
+		fetchImpl = () => responses.shift()!.promise;
+		route.path = '/chats/a';
+
+		const initialLoad = store.fetchChat('a');
+		const refreshLoad = store.fetchChat('a', {silent: true});
+		refresh.resolve(makeResponse('a', 'refreshed'));
+		await refreshLoad;
+		initial.resolve(makeResponse('a', 'initial'));
+		await initialLoad;
+
+		expect(store.activeChat?.id).toBe('a');
+		expect(store.messages[0]?.content).toBe('refreshed');
+	});
+
+	it('does not commit a response after navigation away', async () => {
+		const store = useChatStore();
+		const response = deferred<any>();
+		fetchImpl = () => response.promise;
+		route.path = '/chats/a';
+		const load = store.fetchChat('a');
+		route.path = '/';
+		response.resolve(makeResponse('a'));
+		await load;
+
+		expect(store.activeChat).toBeNull();
+		expect(store.messages).toEqual([]);
+		expect(store.chatLoadFailed).toBe(false);
+		expect(router.replace).not.toHaveBeenCalled();
+	});
+
+	it('does not revive a silent refresh after the active chat is cleared', async () => {
+		const store = useChatStore();
+		const response = deferred<any>();
+		fetchImpl = () => response.promise;
+		route.path = '/chats/a';
+		store.activeChat = {id: 'a', sampling: {}} as any;
+		const load = store.fetchChat('a', {silent: true});
+		await store.setActiveChat(null);
+		response.resolve(makeResponse('a', 'stale'));
+		await load;
+
+		expect(store.activeChat).toBeNull();
+		expect(store.messages).toEqual([]);
+	});
+
+	it('clears a failed route load and allows a localized retry to recover', async () => {
+		const store = useChatStore();
+		let fail = true;
+		fetchImpl = async () => {
+			if (fail) throw Object.assign(new Error('unavailable'), {statusCode: 500});
+			return makeResponse('a', 'recovered');
+		};
+		route.path = '/chats/a';
+
+		expect(await store.fetchChat('a')).toBeNull();
+		expect(store.activeChat).toBeNull();
+		expect(store.messages).toEqual([]);
+		expect(store.chatLoadFailed).toBe(true);
+
+		fail = false;
+		await store.fetchChat('a');
+		expect(store.activeChat?.id).toBe('a');
+		expect(store.messages[0]?.content).toBe('recovered');
+		expect(store.chatLoadFailed).toBe(false);
+		expect(router.replace).not.toHaveBeenCalled();
+	});
+
+	it('preserves the 404 leave behavior', async () => {
+		const store = useChatStore();
+		fetchImpl = async () => {
+			throw Object.assign(new Error('missing'), {statusCode: 404});
+		};
+		route.path = '/chats/a';
+
+		expect(await store.fetchChat('a')).toBeNull();
+		expect(router.replace).toHaveBeenCalledWith('/');
+		expect(store.activeChat).toBeNull();
+		expect(store.chatLoadFailed).toBe(false);
+	});
+});
+
+describe('create navigation recovery', () => {
+	it('allows silent recovery after create navigation commits', async () => {
+		const store = useChatStore();
+		const navigation = deferred<void>();
+		const pushStarted = deferred<void>();
+		const recovered = deferred<any>();
+		router.push.mockImplementationOnce(async (to: string) => {
+			pushStarted.resolve();
+			await navigation.promise;
+			route.path = to;
+		});
+		fetchImpl = (path, options) => {
+			if (options?.method === 'POST') {
+				return Promise.resolve({id: 'created', title: 'Created', sampling: {}, is_temporary: false});
+			}
+			return recovered.promise;
+		};
+
+		const creating = store.createChat();
+		await pushStarted.promise;
+		const recovery = creating.then(chat => {
+			store.arenaRound = {id: 'stale-round'} as any;
+			return store.fetchChat(chat!.id, {silent: true});
+		});
+		await new Promise(resolve => setTimeout(resolve, 0));
+		navigation.resolve();
+		recovered.resolve(makeResponse('created', 'recovered', 'model-created'));
+
+		expect(await recovery).not.toBeNull();
+		expect(route.path).toBe('/chats/created');
+		expect(store.activeChat?.id).toBe('created');
+		expect(store.messages[0]?.content).toBe('recovered');
+		expect(store.arenaRound).toBeNull();
+		expect(useModelStore().selectedModel?.model_id).toBe('model-created');
+		expect(useModelStore().enabledTools).toEqual(['tool-recovered']);
+	});
+});
+
+describe('session reset recovery', () => {
+	it('does not apply a stale create rejection to the new account state', async () => {
+		const store = useChatStore();
+		const creation = deferred<any>();
+		fetchImpl = () => creation.promise;
+		const pending = store.createChat();
+
+		clearInflight();
+		clearChatStoreCaches();
+		store.$reset();
+		store.activeChat = {id: 'current-account-chat'} as any;
+		store.pendingBranchContent = 'current-account-draft';
+		creation.reject(new Error('late failure'));
+
+		expect(await pending).toBeNull();
+		expect(store.activeChat?.id).toBe('current-account-chat');
+		expect(store.pendingBranchContent).toBe('current-account-draft');
+		expect(router.push).not.toHaveBeenCalled();
+	});
+
+	it('keeps draft settings available after a current create failure', async () => {
+		const store = useChatStore();
+		store.draftTemporary = true;
+		store.draftSampling = {temperature: 0.4};
+		fetchImpl = async () => {
+			throw new Error('create failed');
+		};
+
+		expect(await store.createChat()).toBeNull();
+		expect(store.draftTemporary).toBe(true);
+		expect(store.draftSampling).toEqual({temperature: 0.4});
+		expect(store.activeChat).toBeNull();
+	});
+
+	it('does not let a stale discard clear the new active chat', async () => {
+		const store = useChatStore();
+		const deletion = deferred<any>();
+		fetchImpl = () => deletion.promise;
+		store.activeChat = {id: 'a', sampling: {temperature: 0.2}} as any;
+		const pending = store.discardIfEmpty('a');
+
+		clearInflight();
+		clearChatStoreCaches();
+		store.$reset();
+		store.activeChat = {id: 'b', sampling: {}} as any;
+		deletion.resolve({});
+
+		expect(await pending).toBe(false);
+		expect(store.activeChat?.id).toBe('b');
+	});
+
+	it('still discards an empty chat after a real refusal', async () => {
+		const store = useChatStore();
+		fetchImpl = async () => ({});
+		store.activeChat = {id: 'a', sampling: {temperature: 0.2}} as any;
+		const model = useModelStore();
+		model.selectedModel = makeModel('chosen');
+		model.enabledTools = ['chosen-tool'];
+
+		expect(await store.discardIfEmpty('a')).toBe(true);
+		expect(store.activeChat).toBeNull();
+		expect(store.draftSampling).toEqual({temperature: 0.2});
+		expect(model.selectedModel?.model_id).toBe('chosen');
+		expect(model.enabledTools).toEqual(['chosen-tool']);
+	});
+});

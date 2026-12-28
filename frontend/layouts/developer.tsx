@@ -4,7 +4,6 @@ import {renderSlot} from '../lib/vue';
 import SkipLink from '../components/SkipLink';
 import BootScreen from '../components/BootScreen';
 import {ShadToaster} from '../ui';
-import {useHead} from '../lib/nuxt';
 import {useMainStore} from '../stores';
 import {useRoute} from '../lib/nuxt';
 import {useBootAuth} from '../composables/useBootAuth';
@@ -13,12 +12,6 @@ import type {ComponentProps} from '../lib/vue';
 
 export default function LayoutsDeveloper(props: ComponentProps) {
 	const store = useMainStore();
-
-	useHead({
-		bodyAttrs: {
-			class: 'dark',
-		},
-	});
 
 	const route = useRoute();
 	const {checkAuth} = useBootAuth();

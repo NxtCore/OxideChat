@@ -50,7 +50,7 @@ test.describe('authentication', () => {
 		};
 		const cachedUserData = () =>
 			page.evaluate(() => {
-				const state = ((document.querySelector('#__nuxt') as any)?.__vue_app__.config.globalProperties ?? (document.querySelector('#app') as any).app).$pinia.state.value;
+				const state = window.__oxideApp.$pinia.state.value;
 				const draftKeys = Object.keys(localStorage).filter(key => key.startsWith('oxide-chat-draft:'));
 				return {
 					notices: state.notices.notices,
@@ -71,7 +71,7 @@ test.describe('authentication', () => {
 			});
 		const seedMemberData = () =>
 			page.evaluate(() => {
-				const state = ((document.querySelector('#__nuxt') as any)?.__vue_app__.config.globalProperties ?? (document.querySelector('#app') as any).app).$pinia.state.value;
+				const state = window.__oxideApp.$pinia.state.value;
 				if (!state.preset) state.preset = {presets: [], loaded: false, stale: false, draft: null, scopes: null};
 				if (!state.mcpConnections) state.mcpConnections = {servers: [], connections: [], loaded: false, stale: false, excluded: []};
 				state.preset.presets = [{id: 'member-preset', key: 'presets/member-private', slug: 'member-private', name: 'Member Private Preset'}];
@@ -136,6 +136,8 @@ test.describe('authentication', () => {
 		await page.locator('#confirmPassword').fill('Reg1ster-Passw0rd!');
 		await page.getByRole('button', {name: t('auth.register.submit')}).click();
 		await expect(page).not.toHaveURL(/\/auth\//);
+		await expect(page.locator('#chat-composer-textarea')).toBeVisible();
+		await expect(page.getByTestId('model-selector')).toBeVisible();
 	});
 
 	test('mismatched passwords are rejected before submitting', async ({page, t}) => {

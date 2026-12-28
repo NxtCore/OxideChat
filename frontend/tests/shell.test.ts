@@ -1,39 +1,6 @@
 import {expect, test} from 'nsh/test';
-import {exceedsSize, FollowState, Generation, isInterface, stageOperations} from '../lib/shell-core';
-
-test('staging a package writes a partial file and renames it, touching no known-good package', () => {
-	const code = new Uint8Array([1, 2, 3]);
-	const ops = stageOperations('/data/updates', code);
-	expect(ops).toEqual([
-		{kind: 'write', path: '/data/updates/next.part', data: code},
-		{kind: 'rename', path: '/data/updates/next.part', to: '/data/updates/next.nshpkg'},
-	]);
-	for (const op of ops) {
-		expect(op.path).not.toContain('current.nshpkg');
-		expect(op.path).not.toContain('trying.nshpkg');
-		expect(op.to ?? '').not.toContain('current.nshpkg');
-		expect(op.to ?? '').not.toContain('trying.nshpkg');
-	}
-});
-
-test('an intentional disconnect clears every package so the shell is shown', () => {
-	const ops = stageOperations('/data/updates');
-	expect(ops).toEqual([
-		{kind: 'delete', path: '/data/updates/next.nshpkg'},
-		{kind: 'delete', path: '/data/updates/next.part'},
-		{kind: 'delete', path: '/data/updates/trying.nshpkg'},
-		{kind: 'delete', path: '/data/updates/current.nshpkg'},
-	]);
-});
-
-test('a size over the bound is refused; a missing or invalid size is not', () => {
-	const max = 50 * 1024 * 1024;
-	expect(exceedsSize(max + 1, max)).toBe(true);
-	expect(exceedsSize(max, max)).toBe(false);
-	expect(exceedsSize(0, max)).toBe(false);
-	expect(exceedsSize(NaN, max)).toBe(false);
-	expect(exceedsSize(Infinity, max)).toBe(true);
-});
+import {FollowState, Generation, isConnection, isFailure, isInterface} from '../lib/shell-core';
+import {activeConnection, activeHash} from './shell-mock';
 
 test('a follow started before a connect or disconnect stands down', () => {
 	const generation = new Generation();
@@ -49,24 +16,50 @@ test('a follow started before a connect or disconnect stands down', () => {
 test('a failed update is offered again at the next check', () => {
 	const state = new FollowState('aaa');
 	expect(state.current).toBe('aaa');
-	expect(state.offer('aaa')).toBe(false);
-	expect(state.offer('bbb')).toBe(true);
-	expect(state.current).toBe('bbb');
-	expect(state.offer('bbb')).toBe(false);
-	state.fail();
+	expect(state.offer('aaa')).toBeNull();
+	const offer = state.offer('bbb')!;
+	expect(offer.sha256).toBe('bbb');
 	expect(state.current).toBe('aaa');
-	expect(state.offer('bbb')).toBe(true);
+	expect(state.offer('bbb')).toBeNull();
+	expect(state.accept(offer)).toBe(true);
+	expect(state.accept(offer)).toBe(false);
+	state.fail(offer);
+	expect(state.current).toBe('aaa');
+	expect(state.valid(offer)).toBe(false);
+	expect(state.offer('bbb')).not.toBeNull();
 });
 
-test('a new version replaces the seen one; after a failure the original is current again', () => {
+test('an A-B-A sequence invalidates the stale B offer without offering the active A', () => {
 	const state = new FollowState('aaa');
-	state.offer('bbb');
-	expect(state.offer('ccc')).toBe(true);
-	expect(state.current).toBe('ccc');
-	state.fail();
+	const offer = state.offer('bbb')!;
+	expect(state.offer('aaa')).toBeNull();
+	expect(state.valid(offer)).toBe(false);
+	expect(state.accept(offer)).toBe(false);
 	expect(state.current).toBe('aaa');
-	expect(state.offer('aaa')).toBe(false);
-	expect(state.offer('ccc')).toBe(true);
+	expect(state.offer('aaa')).toBeNull();
+});
+
+test('a stale failure cannot clear a newer offer and completion changes the active hash', () => {
+	const state = new FollowState('aaa');
+	const stale = state.offer('bbb')!;
+	const current = state.offer('ccc')!;
+	state.fail(stale);
+	expect(state.valid(current)).toBe(true);
+	expect(state.accept(current)).toBe(true);
+	state.complete(current);
+	expect(state.current).toBe('ccc');
+	expect(state.valid(current)).toBe(false);
+	expect(state.offer('ccc')).toBeNull();
+});
+
+test('an accepted package that finishes after a newer offer remains the recorded active package', () => {
+	const state = new FollowState('aaa');
+	const offer = state.offer('bbb')!;
+	expect(state.accept(offer)).toBe(true);
+	expect(state.offer('aaa')).toBeNull();
+	state.complete(offer);
+	expect(state.current).toBe('bbb');
+	expect(state.offer('aaa')).not.toBeNull();
 });
 
 test('manifest schema checks accept only well-formed interfaces', () => {
@@ -78,4 +71,23 @@ test('manifest schema checks accept only well-formed interfaces', () => {
 	expect(isInterface(null)).toBe(false);
 	expect(isInterface('string')).toBe(false);
 	expect(isInterface(42)).toBe(false);
+});
+
+test('connection schema checks preserve the native record and optional failed hash', () => {
+	expect(isConnection(activeConnection)).toBe(true);
+	expect(isConnection({...activeConnection, failed: activeHash})).toBe(true);
+	expect(isConnection({...activeConnection, sha256: ''})).toBe(true);
+	expect(isConnection({...activeConnection, sha256: 'oldhash'})).toBe(false);
+	expect(isConnection({...activeConnection, servers: 'none'})).toBe(false);
+	expect(isConnection({...activeConnection, failed: 'bad'})).toBe(false);
+	expect(isConnection(null)).toBe(false);
+});
+
+test('native failure codes are distinguished from malformed host responses', () => {
+	for (const code of ['invalid', 'unreachable', 'damaged', 'unsupported', 'outdated', 'failed']) {
+		expect(isFailure(code)).toBe(true);
+	}
+	expect(isFailure('stale')).toBe(false);
+	expect(isFailure('unknown')).toBe(false);
+	expect(isFailure(null)).toBe(false);
 });

@@ -2,7 +2,7 @@ import './node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-norma
 import {mount, Scroll, signal, Text, View} from 'nsh';
 import * as base from 'nsh/base';
 import {isPlainHttp, serverAddress} from './lib/server-address';
-import {connect, connection, ShellError} from './lib/shell';
+import {connect, connection, reload, ShellError, verifyActive} from './lib/shell';
 import {shellText} from './lib/shell-text';
 import {barsPadding, screenHeight} from './lib/screen';
 import {Loader2} from './lib/icons';
@@ -14,10 +14,20 @@ const BUTTON =
 // `nsh package` leaves out the parts of NSH this screen does not use, but a server's interface may need any of them.
 if (!Object.keys(base).length) throw new Error('nsh/base is missing');
 
-const saved = await connection();
+const saved = connection();
 const address = signal(saved?.server ?? '');
 const busy = signal(false);
 const failure = signal(saved?.sha256 ? shellText('refused') : '');
+
+if (saved?.sha256 && verifyActive() === 'restored') {
+	failure.set('');
+	try {
+		await reload();
+	} catch (error) {
+		if (!(error instanceof ShellError)) console.error(error);
+		failure.set(shellText('failed'));
+	}
+}
 
 async function open(server: string) {
 	if (busy()) return;
@@ -29,6 +39,7 @@ async function open(server: string) {
 	} catch (error) {
 		if (!(error instanceof ShellError)) console.error(error);
 		failure.set(shellText(error instanceof ShellError ? error.reason : 'failed'));
+	} finally {
 		busy.set(false);
 	}
 }

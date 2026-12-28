@@ -2,6 +2,7 @@ import {window, document} from '../../lib/browser';
 import {View} from 'nsh';
 import {useMainStore} from '../../stores';
 import {useChatStore} from '../../stores/chatStore';
+import {sessionEpoch} from '../../../legacy/utils/inflight';
 import {useWorkspaceStore} from '../../stores/workspaceStore';
 import ChatEmptyState from './ChatEmptyState';
 import ChatHeader from './ChatHeader';
@@ -18,6 +19,7 @@ export default function ChatView(props: ComponentProps) {
 	const nuxtApp = useNuxtApp();
 
 	async function handleSendMessage(content: string, parts?: any[]) {
+		const myEpoch = sessionEpoch();
 		let chatId = '';
 		let stream: Promise<boolean> | undefined;
 		const temporary = chatStore.draftTemporary;
@@ -27,6 +29,7 @@ export default function ChatView(props: ComponentProps) {
 			const chat = await chatStore.createChat({
 				workspace_id: workspaceStore.activeWorkspaceId || undefined,
 			});
+			if (myEpoch !== sessionEpoch()) return;
 			if (!chat) {
 				chatStore.stageDraft(content, parts);
 				store.toast(store.getTranslation('chat.errors.create_failed'), {type: 'error'});
@@ -35,17 +38,20 @@ export default function ChatView(props: ComponentProps) {
 			chatId = chat.id;
 			stream = sendAndStream(chatId, content, parts);
 			await shown;
+			if (myEpoch !== sessionEpoch()) return;
 		};
 		const animated = 'startViewTransition' in document && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 		await (animated ? (document as any).startViewTransition(start).updateCallbackDone : start());
-		if (!stream) return;
+		if (myEpoch !== sessionEpoch() || !stream) return;
 
 		const refused = await stream;
-		if (refused && (await chatStore.discardIfEmpty(chatId))) {
-			await router.push('/');
-			chatStore.draftTemporary = temporary;
-			chatStore.stageDraft(content, parts);
-		}
+		if (myEpoch !== sessionEpoch() || !refused) return;
+		const discarded = await chatStore.discardIfEmpty(chatId);
+		if (myEpoch !== sessionEpoch() || !discarded) return;
+		await router.push('/');
+		if (myEpoch !== sessionEpoch()) return;
+		chatStore.draftTemporary = temporary;
+		chatStore.stageDraft(content, parts);
 	}
 
 	return (

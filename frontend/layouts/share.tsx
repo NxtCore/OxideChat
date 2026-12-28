@@ -6,7 +6,6 @@ import SkipLink from '../components/SkipLink';
 import BootScreen from '../components/BootScreen';
 import {ShadButton, ShadToaster} from '../ui';
 import {NuxtLink} from '../lib/nuxt';
-import {useHead} from '../lib/nuxt';
 import {useMainStore} from '../stores';
 import {useRoute} from '../lib/nuxt';
 import {useBootAuth} from '../composables/useBootAuth';
@@ -19,12 +18,6 @@ export default function LayoutsShare(props: ComponentProps) {
 	const store = useMainStore();
 	const route = useRoute();
 	const {checkAuth} = useBootAuth();
-
-	useHead({
-		bodyAttrs: {
-			class: 'dark',
-		},
-	});
 
 	onMounted(async () => {
 		await checkAuth();

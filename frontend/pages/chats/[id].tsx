@@ -6,7 +6,6 @@ import {ShadBreadcrumb, ShadBreadcrumbList, ShadBreadcrumbLink, ShadButton} from
 import {ArrowLeft, BookmarkCheck, ChevronRight, EyeOff, Trash2} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import {useChatStore} from '../../stores/chatStore';
-import {useWorkspaceStore} from '../../stores/workspaceStore';
 import ChatDeleteDialog from '../../components/chat/ChatDeleteDialog';
 import MessageList from '../../components/chat/MessageList';
 import ChatComposer from '../../components/chat/ChatComposer';
@@ -14,17 +13,15 @@ import ChatHeader from '../../components/chat/ChatHeader';
 import {useRoute} from '../../lib/nuxt';
 import {useNow} from '../../lib/vueuse';
 import {useChatStream} from '../../composables/useChatStream';
-import {useRouter, useHead} from '../../lib/nuxt';
-import {ref, computed} from '../../lib/vue';
+import {useHead} from '../../lib/nuxt';
+import {ref, computed, watch} from '../../lib/vue';
 import {formatTimeUntil} from '../../../legacy/utils/duration';
 import type {ComponentProps} from '../../lib/vue';
 
 export default function PagesChatsId(props: ComponentProps) {
 	const store = useMainStore();
 	const chatStore = useChatStore();
-	const workspaceStore = useWorkspaceStore();
 	const {sendAndStream} = useChatStream();
-	const router = useRouter();
 	const route = useRoute();
 	const savingTemporary = ref(false);
 	const showDeleteDialog = ref(false);
@@ -52,28 +49,47 @@ export default function PagesChatsId(props: ComponentProps) {
 		title: () => chatTitle.value,
 	});
 
-	async function handleSendMessage(content: string, parts?: any[]) {
-		let chatId = chatStore.activeChat?.id;
-		const isNew = !chatId;
-		if (!chatId) {
-			const chat = await chatStore.createChat({
-				workspace_id: workspaceStore.activeWorkspaceId || undefined,
-			});
-			if (!chat) return;
-			chatId = chat.id;
-		}
-		const refused = await sendAndStream(chatId, content, parts);
-		if (isNew && refused && (await chatStore.discardIfEmpty(chatId))) {
-			await router.push('/');
-			chatStore.stageDraft(content, parts);
-		}
+	const loaded = ref(chatStore.activeChat?.id === String(route.params.id) && !chatStore.chatLoadFailed && !chatStore.messagesLoading);
+	const chatReady = computed(
+		() => loaded.value && !chatStore.chatLoadFailed && !chatStore.messagesLoading && chatStore.activeChat?.id === String(route.params.id)
+	);
+	let loadSequence = 0;
+
+	async function loadChat(id: string) {
+		const sequence = ++loadSequence;
+		loaded.value = false;
+		await chatStore.fetchChat(id);
+		if (sequence === loadSequence && String(route.params.id) === id) loaded.value = true;
 	}
 
-	const loaded = ref(chatStore.activeChat?.id === route.params.id);
-	if (!loaded.value) chatStore.fetchChat(route.params.id as string).finally(() => (loaded.value = true));
+	function retryLoad() {
+		return loadChat(String(route.params.id));
+	}
+
+	watch(
+		() => route.params.id,
+		id => {
+			if (id) void loadChat(String(id));
+		}
+	);
+	if (!loaded.value) void loadChat(String(route.params.id));
+
+	async function handleSendMessage(content: string, parts?: any[]) {
+		if (!chatReady.value) return;
+		await sendAndStream(String(route.params.id), content, parts);
+	}
 
 	return (
-		<If when={loaded.value}>
+		<>
+			<If when={chatStore.chatLoadFailed}>
+				<View class='m-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center justify-center gap-3 px-4 py-8' testID='chat-load-error' role='alert'>
+					<Text class='shrink min-w-auto text-sm text-destructive'>{store.getTranslation('chat.errors.network_failed')}</Text>
+					<ShadButton size='sm' variant='outline' testID='chat-load-retry' onClick={retryLoad}>
+						<Text class='shrink min-w-auto'>{store.getTranslation('chat.stream_error.retry')}</Text>
+					</ShadButton>
+				</View>
+			</If>
+		<If when={chatReady.value}>
 			<View class='shrink min-w-auto flex h-full'>
 				<View class='relative flex min-w-0 flex-1 flex-col'>
 					<Text class={cx('shrink sr-only')} role='header' accessibilityLevel={1}>
@@ -166,5 +182,6 @@ export default function PagesChatsId(props: ComponentProps) {
 				</If>
 			</View>
 		</If>
+		</>
 	);
 }
