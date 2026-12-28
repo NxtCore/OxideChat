@@ -129,6 +129,7 @@ function spans(nodes: El[], draw: Draw, keep = false): JSX.Element[] {
 				);
 			case 'IMG':
 				return <HtmlImg src={node.getAttribute('src')} alt={node.getAttribute('alt') ?? ''} class={cx('max-w-full', own)} />;
+			case 'SVG':
 			case 'svg':
 				return <Svg markup={node.outerHTML} class={own} />;
 			case 'BUTTON':

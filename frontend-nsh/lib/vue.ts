@@ -562,10 +562,11 @@ export function Dynamic(props: any): JSX.Element {
 		ownKeys: target => Reflect.ownKeys(target).filter(key => key !== 'is'),
 		getOwnPropertyDescriptor: (target, key) => ({enumerable: true, configurable: true, get: () => target[key]}),
 	});
-	return () => {
-		const target = props.is;
+	const component = memo(() => props.is);
+	return memo(() => {
+		const target = component();
 		if (!target) return null;
 		const Tag: any = typeof target === 'function' ? target : tagFor(target);
 		return untracked(() => Tag(rest));
-	};
+	});
 }

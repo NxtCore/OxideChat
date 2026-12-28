@@ -37,6 +37,7 @@ interface ChatState {
 	chats: Chat[];
 	activeChat: Chat | null;
 	chatsLoading: boolean;
+	chatsRefreshing: boolean;
 	chatCursor: ChatListCursor | null;
 	chatListSequence: number;
 	hasMoreChats: boolean;
@@ -88,6 +89,7 @@ export const useChatStore = defineStore('chat', {
 		chats: [],
 		activeChat: null,
 		chatsLoading: false,
+		chatsRefreshing: false,
 		chatCursor: null,
 		chatListSequence: 0,
 		hasMoreChats: false,
@@ -213,21 +215,28 @@ export const useChatStore = defineStore('chat', {
 			delete this.completedUnreadChatIds[chatId];
 		},
 
-		async fetchChats(params?: ChatListParams & {append?: boolean}) {
-			const append = Boolean(params?.append);
+		async refreshChats() {
+			if (this.chatsLoading || this.chatsLoadingMore) return;
+			await this.fetchChats({workspace_id: useWorkspaceStore().activeWorkspaceId || undefined, refresh: true});
+		},
+
+		async fetchChats(params?: ChatListParams & {append?: boolean; refresh?: boolean}) {
+			const {append = false, refresh = false, ...filters} = params ?? {};
 			const sequence = ++this.chatListSequence;
 			if (append) {
 				this.chatsLoadingMore = true;
 			} else {
 				this.chatsLoading = true;
+				this.chatsRefreshing = refresh;
 				this.chatsLoadingMore = false;
-				this.chatCursor = null;
-				this.hasMoreChats = false;
+				if (!refresh) {
+					this.chatCursor = null;
+					this.hasMoreChats = false;
+				}
 			}
 			try {
 				const {$customFetch} = useNuxtApp();
-				const {append: _, ...filters} = params ?? {};
-				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {...filters, ...cursorQuery(this.chatCursor)}});
+				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {...filters, ...cursorQuery(append ? this.chatCursor : null)}});
 				if (sequence !== this.chatListSequence) return;
 				if (append) {
 					appendUnique(this.chats, pageData.items, chat => chat.id);
@@ -239,9 +248,9 @@ export const useChatStore = defineStore('chat', {
 			} catch (e) {
 				if (sequence !== this.chatListSequence) return;
 				console.error('Failed to fetch chats:', e);
-				if (append) {
+				if (append || refresh) {
 					const store = useMainStore();
-					store.toast(store.getTranslation('chat.list.load_more_failed'), {type: 'error'});
+					store.toast(store.getTranslation(append ? 'chat.list.load_more_failed' : 'chat.errors.network_failed'), {type: 'error'});
 				}
 			} finally {
 				if (sequence === this.chatListSequence) {
@@ -249,6 +258,7 @@ export const useChatStore = defineStore('chat', {
 						this.chatsLoadingMore = false;
 					} else {
 						this.chatsLoading = false;
+						this.chatsRefreshing = false;
 					}
 				}
 			}

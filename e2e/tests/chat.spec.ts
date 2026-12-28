@@ -45,6 +45,24 @@ test.describe('web chat', () => {
 		await expect(assistantMessages(page).first()).toContainText(reply);
 	});
 
+	test('a live thought stays readable across chunks and folds when the answer starts', async ({page, t, seed}) => {
+		test.skip(!LLM.isMock || process.env.E2E_WEB !== 'solid', 'The NSH port and the local stand-in are required.');
+		await page.goto('/');
+		await pickModel(page, t, seed.model.displayName);
+		await send(page, 'THINK_IN_STEPS and answer.');
+		const toggle = page.getByTestId('reasoning-toggle');
+		const trace = page.getByTestId('activity-prose');
+		await expect(trace).toContainText('Step 1.');
+		await toggle.click();
+		await expect(trace).toBeHidden();
+		await toggle.click();
+		await expect(trace).toContainText('Step 8.');
+		await expectReplyCount(page, 1);
+		await expect(trace).toBeHidden();
+		await toggle.click();
+		await expect(trace).toContainText('Step 12.');
+	});
+
 	test('a reply with reasoning but no tools opens again after a reload', async ({page, t, seed}) => {
 		test.skip(!LLM.isMock, 'only the local stand-in reasons on cue');
 		await page.goto('/');

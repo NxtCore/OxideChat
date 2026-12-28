@@ -1,4 +1,4 @@
-import {View, Text, Scroll} from 'nsh';
+import {View, Text, Scroll, platform} from 'nsh';
 import {useEmit, unref, each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {ShadSidebarMenuButton, ShadButton, iconic} from '../../ui';
@@ -125,9 +125,16 @@ export default function ChatList(props: ComponentProps) {
 					</ShadSidebarMenuButton>
 				</If>
 			</View>
-			<Scroll keyboardShouldPersistTaps='handled' class={iconic('flex-1 group-data-[collapsible=icon]:hidden')} contentClass='block space-y-1 px-2'>
+			<Scroll
+				keyboardShouldPersistTaps='handled'
+				class={iconic('flex-1 group-data-[collapsible=icon]:hidden')}
+				contentClass='block space-y-1 px-2'
+				testID='chat-list-scroll'
+				refreshing={chatStore.chatsRefreshing}
+				onRefresh={platform.desktop ? undefined : () => chatStore.refreshChats()}
+			>
 				<If
-					when={chatStore.chatsLoading}
+					when={chatStore.chatsLoading && !chatStore.chatsRefreshing}
 					else={
 						<>
 							<If when={chatStore.pinnedChats.length > 0}>
@@ -175,7 +182,7 @@ export default function ChatList(props: ComponentProps) {
 										variant='ghost'
 										size='sm'
 										testID='chat-list-load-more'
-										disabled={chatStore.chatsLoadingMore}
+										disabled={chatStore.chatsLoadingMore || chatStore.chatsLoading}
 										onClick={loadMore}
 									>
 										<If when={chatStore.chatsLoadingMore}>

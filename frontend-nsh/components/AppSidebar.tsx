@@ -7,6 +7,7 @@ import SidebarBudgetMeter from './SidebarBudgetMeter';
 import WorkspaceManagerDialog from './workspace/WorkspaceManagerDialog';
 import {
 	ShadSidebar,
+	ShadButton,
 	ShadSidebarHeader,
 	ShadSidebarTrigger,
 	ShadSidebarContent,
@@ -25,16 +26,17 @@ import {
 	ShadDropdownMenuItem,
 	iconic,
 } from '../ui';
-import {Archive, BookOpen, ChevronUp, Code2, LogOut, Server, Settings, Settings2, Layers, Upload} from '../lib/icons';
+import {Archive, BookOpen, ChevronUp, Code2, LogOut, RefreshCw, Server, Settings, Settings2, Layers, Upload} from '../lib/icons';
 import ArchivedChatsDialog from './chat/ArchivedChatsDialog';
 import ImportChatsDialog from './chat/ImportChatsDialog';
 import {docsUrl} from '../../frontend/utils/links';
 import {useMainStore} from '../stores';
 import {useWorkspaceStore} from '../stores/workspaceStore';
+import {useChatStore} from '../stores/chatStore';
 import {useBudgetStore} from '../stores/budgetStore';
 import {useSidebar} from '../ui';
 import {useRouter, useRoute} from '../lib/nuxt';
-import {ref, computed, onMounted} from '../lib/vue';
+import {ref, computed, onMounted, watch} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
 import {native} from '../lib/browser';
 import {disconnect} from '../lib/shell';
@@ -44,11 +46,14 @@ export default function AppSidebar(props: ComponentProps) {
 	const emit = useEmit(props);
 
 	const store = useMainStore();
-	const {isMobile, open} = useSidebar();
+	const {isMobile, open, setOpenMobile} = useSidebar();
+	const chatStore = useChatStore();
 	const workspaceStore = useWorkspaceStore();
 	const budgetStore = useBudgetStore();
 	const router = useRouter();
 	const route = useRoute();
+
+	watch(() => route.path, () => setOpenMobile(false));
 
 	const showWorkspaceManager = ref(false);
 	const showArchivedChats = ref(false);
@@ -89,6 +94,18 @@ export default function AppSidebar(props: ComponentProps) {
 						>
 							{store.appName}
 						</Text>
+						<If when={unref(isMobile)}>
+							<ShadButton
+								variant='ghost'
+								size='icon'
+								testID='chat-list-refresh'
+								accessibilityLabel={store.getTranslation('common.refresh')}
+								disabled={chatStore.chatsLoading || chatStore.chatsLoadingMore}
+								onClick={() => chatStore.refreshChats()}
+							>
+								<RefreshCw class={cx('size-4', chatStore.chatsRefreshing && 'animate-spin')} />
+							</ShadButton>
+						</If>
 						<If when={!unref(isMobile)}>
 							<ShadSidebarTrigger
 								class='mx-auto text-muted-foreground'

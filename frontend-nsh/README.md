@@ -38,7 +38,7 @@ bun run web --port=5174 --host=0.0.0.0
 
 `API` works as above. `bun run web:build` writes `.output/web`, static files that nginx serves in the Docker image by the rules of `web/nginx.conf`; `bun run web:preview` serves them for a look, on `PORT`. `bun run web:check` checks the types of `web/` and runs its tests.
 
-`nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts tests/ticks.test.ts tests/server-address.test.ts tests/pointer.test.ts` runs the self-checks.
+`nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts tests/ticks.test.ts tests/server-address.test.ts tests/pointer.test.ts tests/activity.test.ts tests/mobile.test.ts` runs the self-checks.
 
 ## The apps
 

@@ -30,6 +30,26 @@ async function switchWorkspace(page: any, workspaceId: string) {
 }
 
 test.describe('chat history', () => {
+	test('the mobile drawer refreshes chats from another device and closes on selection', async ({page, api}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'The refresh control belongs to the NSH port.');
+		await page.setViewportSize({width: 390, height: 844});
+		await page.goto('/');
+		await page.locator('[data-sidebar="trigger"]:visible').click();
+		const refresh = page.getByTestId('chat-list-refresh');
+		await expect(refresh).toBeEnabled();
+		const title = uniqueName('OtherDevice');
+		const chat = await api.post('/api/v1/chats', {title});
+		try {
+			await expect(sidebarChat(page, title)).toHaveCount(0);
+			await refresh.click();
+			await sidebarChat(page, title).click();
+			await expect(page).toHaveURL(new RegExp(`/chats/${chat.id}$`));
+			await expect(refresh).toBeHidden();
+		} finally {
+			await api.delete(`/api/v1/chats/${chat.id}`);
+		}
+	});
+
 	test('archives a chat from the context menu, unarchives it, and deletes an archived chat permanently', async ({page, t, api}) => {
 		const titleA = uniqueName('ArchiveRestore');
 		const titleB = uniqueName('ArchiveDelete');

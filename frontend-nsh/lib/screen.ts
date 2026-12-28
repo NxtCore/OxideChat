@@ -1,4 +1,9 @@
-import {keyboardFrame, safeArea, windowSize} from 'nsh';
+import {Keyboard, keyboardFrame, platform, safeArea, windowSize} from 'nsh';
+import {window} from './browser';
+
+export function dismissMobileKeyboard() {
+	if (!platform.desktop || (platform.os === 'web' && window.matchMedia('(pointer: coarse)').matches)) Keyboard.dismiss();
+}
 
 /** What the system's bars and the keyboard leave of the bottom of the window. */
 export const bottomInset = () => Math.max(safeArea().bottom, keyboardFrame().height);

@@ -8,7 +8,7 @@ import {isSoleThought, stepTestId, type ActivityProps} from '../../../utils/chat
 import ActivityDetail from './ActivityDetail';
 import ActivityStepIcon from './ActivityStepIcon';
 import ActivityToggle from './ActivityToggle';
-import {ref, computed} from '../../../lib/vue';
+import {ref, computed, watch} from '../../../lib/vue';
 import {useExpandedSteps} from '../../../composables/useExpandedSteps';
 import type {ComponentProps} from '../../../lib/vue';
 
@@ -21,7 +21,23 @@ export default function ChatActivityLog(props: ActivityProps & ComponentProps) {
 	const {expanded, toggle} = useExpandedSteps();
 
 	const soleThought = computed(() => isSoleThought(props.steps));
-	const rows = computed(() => (open.value ? props.steps : props.live ? props.steps.slice(-LIVE_ROWS) : []));
+	watch(
+		() => props.live && soleThought.value,
+		thinking => (open.value = thinking),
+		{immediate: true}
+	);
+	watch(
+		() => {
+			const last = props.steps.at(-1);
+			return !soleThought.value && last?.kind === 'thought' && last.state === 'running' ? last.key : null;
+		},
+		(current, previous) => {
+			if (previous) expanded.value.delete(previous);
+			if (current) expanded.value.add(current);
+		},
+		{immediate: true}
+	);
+	const rows = computed(() => (open.value ? props.steps : props.live && !soleThought.value ? props.steps.slice(-LIVE_ROWS) : []));
 	const hidden = computed(() => props.steps.length - rows.value.length);
 
 	return (

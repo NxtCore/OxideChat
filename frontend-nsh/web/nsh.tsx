@@ -112,6 +112,12 @@ export const token = (name: string) => getComputedStyle(document.body).getProper
 // The browser keeps the page clear of notches and the keyboard.
 export const safeArea = () => ({top: 0, bottom: 0, left: 0, right: 0});
 export const keyboardFrame = () => ({height: 0});
+export const Keyboard = {
+	dismiss() {
+		const field = document.activeElement;
+		if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.blur();
+	},
+};
 
 export const platform = {os: 'web', name: 'web', desktop: true};
 export const locale = () => navigator.language;

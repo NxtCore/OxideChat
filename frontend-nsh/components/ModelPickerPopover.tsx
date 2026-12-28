@@ -1,6 +1,7 @@
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, useModel, renderSlot, each} from '../lib/vue';
 import {dom, IntersectionObserver} from '../lib/dom';
+import {dismissMobileKeyboard} from '../lib/screen';
 import {cx} from '../lib/utils';
 import {HtmlDiv, HtmlButton, WideScroll} from '../ui/html';
 import {ShadInput, ShadButton} from '../ui';
@@ -45,8 +46,10 @@ export default function ModelPickerPopover(
 	const activeRow = ref<string | null>(null);
 	const setActiveRow = (row: string) => (activeRow.value = row);
 	watch(open, value => {
-		if (!value) activeRow.value = null;
-		else if (props.showBudget && budgetStore.myStatus?.blocked_model_ids.length) budgetStore.fetchMyBudget().catch(() => {});
+		if (!value) {
+			dismissMobileKeyboard();
+			activeRow.value = null;
+		} else if (props.showBudget && budgetStore.myStatus?.blocked_model_ids.length) budgetStore.fetchMyBudget().catch(() => {});
 	});
 
 	const tabClass = (filter: string) => (props.picker.selectedFilter === filter ? 'bg-primary/20 text-primary' : 'text-muted-foreground hover:bg-accent');

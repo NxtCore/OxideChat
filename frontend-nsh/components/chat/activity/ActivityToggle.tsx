@@ -30,18 +30,16 @@ export default function ChatActivityToggle(
 			}}
 			accessibilityState={{expanded: props.open}}
 		>
-			<Text>
-				<Text class={cx(props.live ? 'activity-shimmer' : '')}>{props.title}</Text>
-				<If when={props.live && props.elapsed}>
-					<Text class='tabular-nums opacity-70'>{props.elapsed}</Text>
-				</If>
-				<If when={props.failed}>
-					<Text class='text-destructive'>{store.getTranslation('chat.activity.failed', {count: String(props.failed)})}</Text>
-				</If>
-				<If when={props.steps.length}>
-					<ChevronRight class={cx('h-3.5 w-3.5 shrink-0 transition-transform duration-200', props.open ? 'rotate-90' : '')} accessibilityElementsHidden />
-				</If>
-			</Text>
+			<Text class={cx('shrink truncate', props.live ? 'activity-shimmer' : '')}>{props.title}</Text>
+			<If when={props.live && props.elapsed}>
+				<Text class='shrink-0 tabular-nums opacity-70'>{props.elapsed}</Text>
+			</If>
+			<If when={props.failed}>
+				<Text class='shrink-0 text-destructive'>{store.getTranslation('chat.activity.failed', {count: String(props.failed)})}</Text>
+			</If>
+			<If when={props.steps.length}>
+				<ChevronRight class={cx('h-3.5 w-3.5 shrink-0 transition-transform duration-200', props.open ? 'rotate-90' : '')} accessibilityElementsHidden />
+			</If>
 			{renderSlot(props.children)}
 		</HtmlButton>
 	);

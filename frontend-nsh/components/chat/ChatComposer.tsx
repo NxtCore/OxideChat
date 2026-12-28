@@ -2,6 +2,7 @@ import {window} from '../../lib/browser';
 import {View, Text, signal} from 'nsh';
 import {useEmit, each, onKeys} from '../../lib/vue';
 import {dom} from '../../lib/dom';
+import {dismissMobileKeyboard} from '../../lib/screen';
 import {cx} from '../../lib/utils';
 import {HtmlDiv, HtmlImg, HtmlButton, HtmlInput} from '../../ui/html';
 import {ShadTextarea, ShadButton} from '../../ui';
@@ -258,6 +259,7 @@ export default function ChatComposer(props: ComponentProps) {
 
 	async function sendMessage() {
 		if (!canSend.value) return;
+		dismissMobileKeyboard();
 
 		const parts: any[] = [];
 		if (message.value.trim()) {
