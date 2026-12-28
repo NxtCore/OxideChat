@@ -1,9 +1,12 @@
-import {useMainStore} from '~/stores';
-import {useChatStore} from '~/stores/chatStore';
-import {useModelStore} from '~/stores/modelStore';
-import {usePresetStore} from '~/stores/presetStore';
-import {SETTINGS_PRESETS_EDIT} from '~/types/generated/permissions';
-import type {PresetSampling} from '~/types/presets';
+import {useRoute, useRouter} from '../lib/nuxt';
+import {computed} from '../lib/vue';
+import {MIN_PRESET_LEVELS, baseModelId, levelToRequest} from '../../legacy/utils/presets';
+import {useMainStore} from '../stores';
+import {useChatStore} from '../stores/chatStore';
+import {useModelStore} from '../stores/modelStore';
+import {usePresetStore} from '../stores/presetStore';
+import {SETTINGS_PRESETS_EDIT} from '../../legacy/types/generated/permissions';
+import type {PresetSampling} from '../../legacy/types/presets';
 
 const SAMPLING_KEYS = ['temperature', 'top_p', 'max_tokens', 'frequency_penalty', 'presence_penalty', 'seed'] as const;
 
@@ -44,7 +47,8 @@ export function usePresetActions() {
 			base_model: model?.level?.model ?? preset?.base_model ?? model ?? null,
 			system_prompt: preset?.system_prompt ?? null,
 			sampling,
-			reasoning: levels.length > 0 ? {...preset!.reasoning} : {effort: modelStore.reasoningEffort ?? undefined, budget_tokens: modelStore.reasoningBudget ?? undefined},
+			reasoning:
+				levels.length > 0 ? {...preset!.reasoning} : {effort: modelStore.reasoningEffort ?? undefined, budget_tokens: modelStore.reasoningBudget ?? undefined},
 			levels: levels.map(levelToRequest),
 			default_level: levels.find(level => level.key === model?.level?.key)?.key ?? levels.find(level => level.key === preset?.default_level)?.key ?? null,
 			level_models: levels.map(level => level.model),

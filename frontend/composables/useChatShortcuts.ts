@@ -1,11 +1,13 @@
-import {useEventListener} from '@vueuse/core';
-import {useMainStore} from '~/stores';
-import {useChatStore} from '~/stores/chatStore';
+import {window, document} from '../lib/browser';
+import {useState, useRouter} from '../lib/nuxt';
+import {useEventListener} from '../lib/vueuse';
+import {useMainStore} from '../stores';
+import {useChatStore} from '../stores/chatStore';
 
 const COMPOSER_TEXTAREA_ID = 'chat-composer-textarea';
 
 function isEditableTarget(target: EventTarget | null): boolean {
-	if (!(target instanceof HTMLElement)) return false;
+	if (!(target instanceof window.HTMLElement)) return false;
 	const tag = target.tagName;
 	return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable || !!target.closest('[contenteditable="true"]');
 }
@@ -86,7 +88,7 @@ export function useChatShortcuts() {
 				helpOpen.value = !helpOpen.value;
 			}
 		},
-		{capture: true},
+		{capture: true}
 	);
 
 	return {helpOpen, searchOpen};

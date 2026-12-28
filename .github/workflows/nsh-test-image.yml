@@ -47,7 +47,7 @@ jobs:
 
             - name: Check the interface key
               if: vars.NSH_RELEASE_CERT == ''
-              run: echo "::warning::The variable NSH_RELEASE_CERT is not set, so the apps cannot connect to this image. See frontend-nsh/README.md."
+              run: echo "::warning::The variable NSH_RELEASE_CERT is not set, so the apps cannot connect to this image. See frontend/README.md."
 
             - name: Install Rust
               uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master

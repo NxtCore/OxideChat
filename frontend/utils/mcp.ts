@@ -1,4 +1,4 @@
-import {useMainStore} from '~/stores';
+import {useMainStore} from '../stores';
 
 /** The OAuth part of an MCP server form; the secret is "***" while a stored one is kept. */
 export type McpOAuthForm = {enabled: boolean; clientId: string; clientSecret: string; scopes: string};

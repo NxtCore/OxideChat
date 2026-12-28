@@ -1,3 +1,4 @@
+import {window, document} from '../lib/browser';
 /**
  * Markdown rendering composable.
  *
@@ -10,8 +11,8 @@
 import DOMPurify from 'dompurify';
 import {Marked, type Token, type TokensList} from 'marked';
 import remend from 'remend';
-import {useMainStore} from '~/stores';
-import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLanguage} from '~/utils/shikiLoader';
+import {useMainStore} from '../stores';
+import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLanguage} from '../utils/shikiLoader';
 
 // Inline styles the syntax highlighter and the streaming animation write: colours, font variants and animation delays only, nothing that moves or resizes an element.
 const SAFE_STYLE = /^(?:\s*(?:color|background-color|font-style|font-weight|text-decoration|animation-delay|--shiki-[\w-]+)\s*:\s*[#\w\s(),.%-]+;?)*\s*$/i;

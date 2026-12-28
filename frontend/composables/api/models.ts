@@ -1,4 +1,5 @@
-import type {ModelListAdmin, PaginatedResponse} from '~/types/chat';
+import {useNuxtApp} from '../../lib/nuxt';
+import type {ModelListAdmin, PaginatedResponse} from '../../../legacy/types/chat';
 
 export const modelsPath = '/api/v1/models';
 export const adminModelsPath = '/api/v1/admin/models';

@@ -1,4 +1,5 @@
-import {onScopeDispose, readonly, ref, toValue, watch, type MaybeRefOrGetter, type Ref} from 'vue';
+import {window} from '../lib/browser';
+import {onScopeDispose, readonly, ref, toValue, watch, type MaybeRefOrGetter, type Ref} from '../lib/vue';
 
 const sharedNowMs = ref(Date.now());
 let activeSubscribers = 0;

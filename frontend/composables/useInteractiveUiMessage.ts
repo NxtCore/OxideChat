@@ -1,10 +1,13 @@
-import {collectInitialState, isSafeStateKey, sanitizeStateValue, type UiNode} from '~/utils/interactiveUi';
-import {formatValue, type Translate} from '~/utils/interactiveUi/values';
-import type {InteractiveActionEvent} from '~/composables/useInteractiveUiHost';
-import type {ChatMessage} from '~/types/chat';
-import {isPersistedMessageId} from '~/utils/chatStream';
-import {useMainStore} from '~/stores';
-import {useChatStore} from '~/stores/chatStore';
+import {useChatStream} from './useChatStream';
+import {useNuxtApp} from '../lib/nuxt';
+import {ref, shallowRef, watch, onBeforeUnmount} from '../lib/vue';
+import {collectInitialState, isSafeStateKey, sanitizeStateValue, type UiNode} from '../../legacy/utils/interactiveUi';
+import {formatValue, type Translate} from '../../legacy/utils/interactiveUi/values';
+import type {InteractiveActionEvent} from './useInteractiveUiHost';
+import type {ChatMessage} from '../../legacy/types/chat';
+import {isPersistedMessageId} from '../../legacy/utils/chatStream';
+import {useMainStore} from '../stores';
+import {useChatStore} from '../stores/chatStore';
 
 const MAX_UI_STATE_BYTES = 32 * 1024;
 
@@ -67,7 +70,9 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 
 	function changedState(snapshot: Record<string, unknown>) {
 		const defaults = initialState.value;
-		return Object.fromEntries(Object.entries(snapshot).filter(([key, val]) => !Object.hasOwn(defaults, key) || JSON.stringify(val) !== JSON.stringify(defaults[key])));
+		return Object.fromEntries(
+			Object.entries(snapshot).filter(([key, val]) => !Object.hasOwn(defaults, key) || JSON.stringify(val) !== JSON.stringify(defaults[key]))
+		);
 	}
 
 	async function persistNow() {

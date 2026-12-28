@@ -1,6 +1,8 @@
-import {defineStore} from 'pinia';
-import type {McpConnectionResponse} from '~/types/generated/McpConnectionResponse';
-import type {McpOAuthServerSummary} from '~/types/generated/McpOAuthServerSummary';
+import {inflight} from '../../legacy/utils/inflight';
+import {mcpConnections} from '../composables/api/mcp';
+import {defineStore} from '../lib/pinia';
+import type {McpConnectionResponse} from '../../legacy/types/generated/McpConnectionResponse';
+import type {McpOAuthServerSummary} from '../../legacy/types/generated/McpOAuthServerSummary';
 
 export const useMcpConnectionStore = defineStore('mcpConnections', {
 	state: () => ({

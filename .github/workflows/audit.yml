@@ -8,6 +8,7 @@ on:
         paths:
             - Cargo.lock
             - frontend/bun.lock
+            - legacy/bun.lock
             - e2e/bun.lock
             - .github/workflows/audit.yml
     workflow_dispatch:
@@ -44,6 +45,10 @@ jobs:
 
             - name: Audit frontend
               run: bun audit --cwd=frontend --audit-level=high
+
+            - name: Audit legacy Nuxt
+              if: ${{ !cancelled() }}
+              run: bun audit --cwd=legacy --audit-level=high
 
             - name: Audit e2e
               if: ${{ !cancelled() }}

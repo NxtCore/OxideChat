@@ -1,0 +1,64 @@
+{
+	"name": "OxideChat",
+	"id": "dev.oxidechat.nsh",
+	"version": "0.1.0",
+	"build": 1,
+	"schemes": ["oxidechat"],
+	"window": {"title": "OxideChat", "defaultSize": {"width": 1320, "height": 860}, "minSize": {"width": 390, "height": 560}},
+	"icon": {
+		"linux": "icons/icon.svg",
+		"macos": "icons/icon.svg",
+		"windows": "icons/icon.svg",
+		"android": "icons/icon.svg"
+	},
+	"android": {
+		"launchScreen": {"background": {"light": "#fcfcfc", "dark": "#121212"}},
+		"usesCleartextTraffic": true,
+		"allowBackup": false,
+		"libraries": [".nsh/shell.jar"],
+		"application": ["<provider android:name=\"dev.oxidechat.Shell\" android:authorities=\"${applicationId}.shell\" android:exported=\"false\"/>"]
+	},
+	"theme": "./theme.json",
+	"tailwind": {
+		"shadow": {
+			"2xs": "0px 1px 3px 0px rgba(0, 0, 0, 0.09)",
+			"xs": "0px 1px 3px 0px rgba(0, 0, 0, 0.09)",
+			"sm": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 1px 2px -1px rgba(0, 0, 0, 0.17)",
+			"md": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 2px 4px -1px rgba(0, 0, 0, 0.17)",
+			"lg": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 4px 6px -1px rgba(0, 0, 0, 0.17)",
+			"xl": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 8px 10px -1px rgba(0, 0, 0, 0.17)",
+			"2xl": "0px 1px 3px 0px rgba(0, 0, 0, 0.43)",
+			"DEFAULT": "0px 1px 3px 0px rgba(0, 0, 0, 0.17), 0px 1px 2px -1px rgba(0, 0, 0, 0.17)"
+		},
+		"tracking": {
+			"tighter": -0.025,
+			"tight": 0,
+			"normal": 0.025,
+			"wide": 0.05,
+			"wider": 0.075,
+			"widest": 0.125
+		}
+	},
+	"web": {
+		"base": "/"
+	},
+	"capabilities": {
+		"network": {"hosts": ["*"]},
+		"webview": {"hosts": ["*"]},
+		"fs": {"read": ["${dataDir}", "${cacheDir}"], "write": ["/"]},
+		"host": ["shell.*"],
+		"windows": {"kinds": ["normal", "dialog", "panel", "popup"]},
+		"openUrl": true,
+		"application": true,
+		"audio": true,
+		"clipboard": true,
+		"mediaSession": true,
+		"notifications": true,
+		"picker": true,
+		"share": true,
+		"speech": true,
+		"statusBar": true
+	},
+	"features": ["crypto", "editor", "emoji-picker", "highlight", "math", "media", "net", "plot", "rich-editor", "shader", "sound", "updater", "webp", "websocket", "webview", "zlib"],
+	"updater": {"source": "runtime", "publicKey": "gkOLgbbkJTEkqkcLXd9UzjTEUC0f3hUyoiG7+xBeS8Q=", "packages": {"roots": ["gkOLgbbkJTEkqkcLXd9UzjTEUC0f3hUyoiG7+xBeS8Q="]}}
+}

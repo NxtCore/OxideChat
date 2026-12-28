@@ -1,4 +1,6 @@
-import {useBudgetStore} from '~/stores/budgetStore';
+import {ref, computed} from '../lib/vue';
+import {useRuntimeConfig} from '../lib/nuxt';
+import {useBudgetStore} from '../stores/budgetStore';
 
 export interface PlaygroundMetrics {
 	requestId: string | null;
@@ -91,7 +93,11 @@ export function usePlaygroundChat(settings: PlaygroundSettings, failureText: (co
 
 	async function run(keyId: string) {
 		const body = requestBody.value;
-		messages.value.push({role: 'assistant', content: '', metrics: {requestId: null, ttftMs: null, totalMs: null, inputTokens: null, outputTokens: null, finishReason: null, stopped: false}});
+		messages.value.push({
+			role: 'assistant',
+			content: '',
+			metrics: {requestId: null, ttftMs: null, totalMs: null, inputTokens: null, outputTokens: null, finishReason: null, stopped: false},
+		});
 		const reply = messages.value[messages.value.length - 1];
 		const metrics = reply.metrics as PlaygroundMetrics;
 		const startedAt = performance.now();
@@ -114,7 +120,10 @@ export function usePlaygroundChat(settings: PlaygroundSettings, failureText: (co
 			if (!response.ok) {
 				const failure = await response.json().catch(() => null);
 				const refusal = failure?.errors?.[0];
-				reply.error = refusal?.code === 'not_authenticated' ? failureText(refusal.code) : (refusal?.message ?? failure?.error?.message ?? failure?.message ?? `HTTP ${response.status}`);
+				reply.error =
+					refusal?.code === 'not_authenticated'
+						? failureText(refusal.code)
+						: (refusal?.message ?? failure?.error?.message ?? failure?.message ?? `HTTP ${response.status}`);
 			} else if (body.stream) {
 				await readStream(response, chunk => applyChunk(reply, startedAt, chunk));
 			} else {

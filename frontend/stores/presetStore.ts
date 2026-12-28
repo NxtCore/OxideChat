@@ -1,7 +1,10 @@
-import {defineStore} from 'pinia';
+import {inflight} from '../../legacy/utils/inflight';
+import {useNuxtApp} from '../lib/nuxt';
+import {presetsPath, splitPresetKey, presetAsModel} from '../../legacy/utils/presets';
+import {defineStore} from '../lib/pinia';
 import {useModelStore} from './modelStore';
 import {useBudgetStore} from './budgetStore';
-import type {ComposerModel, PresetDraft, PresetResponse, PresetScopesResponse, PresetSlugAvailability, SavePresetRequest} from '~/types/presets';
+import type {ComposerModel, PresetDraft, PresetResponse, PresetScopesResponse, PresetSlugAvailability, SavePresetRequest} from '../../legacy/types/presets';
 
 export const usePresetStore = defineStore('preset', {
 	state: () => ({

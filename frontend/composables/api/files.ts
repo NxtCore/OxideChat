@@ -1,4 +1,6 @@
-import type {StoredFile} from '~/types/generated/StoredFile';
+import {useNuxtApp} from '../../lib/nuxt';
+import {useMainStore} from '../../stores';
+import type {StoredFile} from '../../../legacy/types/generated/StoredFile';
 
 export type FilePurpose = 'image' | 'icon' | 'chat_attachment';
 

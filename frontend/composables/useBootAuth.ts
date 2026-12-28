@@ -1,4 +1,8 @@
-import {useMainStore} from '~/stores';
+import {navigator} from '../lib/browser';
+import {useRouter, useRoute} from '../lib/nuxt';
+import {isServerUnreachable} from '../../legacy/utils/error';
+import {safeRedirect} from '../../legacy/utils/redirect';
+import {useMainStore} from '../stores';
 
 let inflightBase: Promise<void> | null = null;
 let inflightMe: Promise<void> | null = null;
@@ -64,11 +68,7 @@ export function useBootAuth() {
 			// Ensure the resolved user/instance language bundle is loaded and matches the catalog version.
 			const resolvedLocale = store.base?.language ?? initialLocale;
 			const expectedVersion = store.base?.i18n_version ?? '';
-			if (
-				resolvedLocale !== initialLocale ||
-				!store.i18n[resolvedLocale] ||
-				(expectedVersion && store.i18nVersions[resolvedLocale] !== expectedVersion)
-			) {
+			if (resolvedLocale !== initialLocale || !store.i18n[resolvedLocale] || (expectedVersion && store.i18nVersions[resolvedLocale] !== expectedVersion)) {
 				await store.ensureI18n(resolvedLocale);
 			}
 

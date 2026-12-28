@@ -1,8 +1,8 @@
-import type {Component} from 'vue';
-import type {RenderedMarkdownBlock} from '~/composables/useMarkdown';
-import type {ChatMessageToolCall, ModelList, SubagentStatus} from '~/types/chat';
+import type {Component} from '../lib/vue';
+import type {RenderedMarkdownBlock} from '../composables/useMarkdown';
+import type {ChatMessageToolCall, ModelList, SubagentStatus} from '../../legacy/types/chat';
 import {fileUrl} from '../composables/api/files';
-import {formatElapsed} from './subagents';
+import {formatElapsed} from '../../legacy/utils/subagents';
 
 export type ActivityState = 'running' | 'done' | 'failed' | 'stopped';
 
@@ -69,7 +69,10 @@ export function toolTarget(args: unknown): string {
 }
 
 export function thoughtExcerpt(text: string): string {
-	const plain = text.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim();
+	const plain = text
+		.replace(/[*_`#>]+/g, '')
+		.replace(/\s+/g, ' ')
+		.trim();
 	return plain.match(/^.{12,}?[.!?](?=\s|$)/)?.[0] ?? plain;
 }
 

@@ -1,14 +1,16 @@
-import {useChatStore} from '~/stores/chatStore';
-import {useModelStore} from '~/stores/modelStore';
-import {usePreferencesStore} from '~/stores/preferencesStore';
-import {useMainStore} from '~/stores';
-import {useBudgetStore} from '~/stores/budgetStore';
-import {useKnowledgeStore} from '~/stores/knowledgeStore';
-import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
-import {baseModelId} from '~/utils/presets';
-import {localMcpRequest} from '~/utils/localMcp';
-import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
-import type {ActiveChatStream, Chat, ChatMessage} from '~/types/chat';
+import {arenaMessage, arenaLabel} from '../../legacy/utils/arena';
+import {useRuntimeConfig} from '../lib/nuxt';
+import {useChatStore} from '../stores/chatStore';
+import {useModelStore} from '../stores/modelStore';
+import {usePreferencesStore} from '../stores/preferencesStore';
+import {useMainStore} from '../stores';
+import {useBudgetStore} from '../stores/budgetStore';
+import {useKnowledgeStore} from '../stores/knowledgeStore';
+import {useMcpConnectionStore} from '../stores/mcpConnectionStore';
+import {baseModelId} from '../../legacy/utils/presets';
+import {localMcpRequest} from '../../legacy/utils/localMcp';
+import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '../../legacy/utils/chatStream';
+import type {ActiveChatStream, Chat, ChatMessage} from '../../legacy/types/chat';
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
 	const server = preferencesStore.userMcpServers.find(s => s.id === serverId);
@@ -363,8 +365,16 @@ export function useChatStream() {
 			case 'title':
 				return;
 		}
-		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push({...newMessage(modelStore, agentId, placeholderId, 'assistant', ''), created_at: new Date(live?.startedAt ?? Date.now()).toISOString()});
-		return applyEvent(event, agentId, chatStore.messages.find(m => m.id === placeholderId));
+		if (!chatStore.messages.some(m => m.id === placeholderId))
+			chatStore.messages.push({
+				...newMessage(modelStore, agentId, placeholderId, 'assistant', ''),
+				created_at: new Date(live?.startedAt ?? Date.now()).toISOString(),
+			});
+		return applyEvent(
+			event,
+			agentId,
+			chatStore.messages.find(m => m.id === placeholderId)
+		);
 	}
 
 	async function submitClientToolCall(data: any, chatId: string, msg: ChatMessage | undefined): Promise<void> {
@@ -439,7 +449,10 @@ export function useChatStream() {
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
 		const streamingMessageId = makePlaceholderId('streaming');
 		const userMessage = userMessageId ? newMessage(modelStore, chatId, userMessageId, 'user', content, parts) : null;
-		const assistantMessage: ChatMessage = {...newMessage(modelStore, chatId, streamingMessageId, 'assistant', ''), regenerate_from_message_id: regenerateFromMessageId};
+		const assistantMessage: ChatMessage = {
+			...newMessage(modelStore, chatId, streamingMessageId, 'assistant', ''),
+			regenerate_from_message_id: regenerateFromMessageId,
+		};
 
 		const streamEntry = chatStore.registerStream({
 			chatId,
@@ -474,7 +487,8 @@ export function useChatStream() {
 				body.provider_routing_mode = modelStore.providerRoutingMode;
 			}
 
-			if (useMainStore().base?.rag?.enabled) body.knowledge_base_ids = useKnowledgeStore().selectedFor(modelStore.selectedModel ? baseModelId(modelStore.selectedModel) : null);
+			if (useMainStore().base?.rag?.enabled)
+				body.knowledge_base_ids = useKnowledgeStore().selectedFor(modelStore.selectedModel ? baseModelId(modelStore.selectedModel) : null);
 
 			body.excluded_mcp_connection_ids = useMcpConnectionStore().excluded;
 

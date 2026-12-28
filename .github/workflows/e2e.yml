@@ -82,8 +82,8 @@ jobs:
             - name: Install Bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-            - name: Install frontend dependencies
-              working-directory: frontend
+            - name: Install Nuxt dependencies
+              working-directory: legacy
               run: bun install --frozen-lockfile
 
             - name: Install e2e dependencies

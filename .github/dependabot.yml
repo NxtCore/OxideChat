@@ -8,7 +8,7 @@ updates:
           cargo:
               patterns: ['*']
     - package-ecosystem: bun
-      directories: [/frontend, /e2e]
+      directories: [/frontend, /legacy, /e2e]
       schedule:
           interval: weekly
       groups:

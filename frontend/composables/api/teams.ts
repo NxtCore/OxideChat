@@ -1,4 +1,5 @@
-import type {PaginatedResponse, TeamDetailed, TeamList} from '~/types/chat';
+import {useNuxtApp} from '../../lib/nuxt';
+import type {PaginatedResponse, TeamDetailed, TeamList} from '../../../legacy/types/chat';
 
 const teamUrl = (id: string, part = '') => `/api/v1/admin/teams/${id}${part}`;
 

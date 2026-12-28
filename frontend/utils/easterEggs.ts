@@ -1,6 +1,6 @@
-import type {EasterEgg} from '~/types/generated/EasterEgg';
-import type {ComposerModel} from '~/types/presets';
-import {isArena, providerModelId} from '~/utils/presets';
+import type {EasterEgg} from '../../legacy/types/generated/EasterEgg';
+import type {ComposerModel} from '../../legacy/types/presets';
+import {isArena, providerModelId} from '../../legacy/utils/presets';
 
 export const CHONKS: EasterEgg[] = ['le_chonk', 'nano', 'flash'];
 

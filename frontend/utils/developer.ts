@@ -1,5 +1,6 @@
-import type {DeveloperKey, DeveloperRequestLog, KeyStatus} from '~/types/developer';
-import type {Protocol} from '~/types/generated/Protocol';
+import {window, document} from '../lib/browser';
+import type {DeveloperKey, DeveloperRequestLog, KeyStatus} from '../../legacy/types/developer';
+import type {Protocol} from '../../legacy/types/generated/Protocol';
 
 export function keyStatus(key: DeveloperKey): KeyStatus {
 	if (key.revoked_at) return 'revoked';

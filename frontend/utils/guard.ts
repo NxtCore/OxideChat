@@ -1,10 +1,12 @@
-import {useMainStore} from '~/stores';
-import type {GuardRuleInput} from '~/types/generated/GuardRuleInput';
-import type {GuardRule} from '~/types/generated/GuardRule';
-import type {GuardSource} from '~/types/generated/GuardSource';
-import type {FlowGraph} from '~/types/generated/FlowGraph';
-import type {FlowNode} from '~/types/generated/FlowNode';
-import type {FlowOutcome} from '~/types/generated/FlowOutcome';
+import {errorMessage} from './format';
+import {flowNext} from '../../legacy/utils/flow';
+import {useMainStore} from '../stores';
+import type {GuardRuleInput} from '../../legacy/types/generated/GuardRuleInput';
+import type {GuardRule} from '../../legacy/types/generated/GuardRule';
+import type {GuardSource} from '../../legacy/types/generated/GuardSource';
+import type {FlowGraph} from '../../legacy/types/generated/FlowGraph';
+import type {FlowNode} from '../../legacy/types/generated/FlowNode';
+import type {FlowOutcome} from '../../legacy/types/generated/FlowOutcome';
 
 export const GUARD_TEMPLATES = ['credentials', 'internal', 'dangerous', 'personal_data'] as const;
 export type GuardTemplate = (typeof GUARD_TEMPLATES)[number];

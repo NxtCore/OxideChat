@@ -1,11 +1,27 @@
-import {defineStore} from 'pinia';
+import {navigator} from '../lib/browser';
+import {fileUrl} from '../composables/api/files';
+import {useNuxtApp} from '../lib/nuxt';
+import {isServerUnreachable} from '../../legacy/utils/error';
+import {checkHealth} from '../composables/api/app';
+import {useChatStore} from './chatStore';
+import {clearInflight} from '../../legacy/utils/inflight';
+import {clearAllChatDrafts} from '../../legacy/utils/chatDraft';
+import {useDeveloperStore} from './developerStore';
+import {useGatewayModelsStore} from './gatewayModelsStore';
+import {usePreferencesStore} from './preferencesStore';
+import {useBudgetStore} from './budgetStore';
+import {useModelStore} from './modelStore';
+import {useKnowledgeStore} from './knowledgeStore';
+import {useImageStore} from './imageStore';
+import {useNoticeStore} from './noticeStore';
+import {defineStore} from '../lib/pinia';
 import localizedFormat from 'dayjs/plugin/localizedFormat';
 import dayjs from 'dayjs';
 import 'dayjs/locale/de';
-import type {Base, Role, UserPreferences, UserResponse as User} from '~/types/chat';
-import type {AuthResponse} from '~/types/generated/AuthResponse';
+import type {Base, Role, UserPreferences, UserResponse as User} from '../../legacy/types/chat';
+import type {AuthResponse} from '../../legacy/types/generated/AuthResponse';
 import {useThemeStore} from './theme';
-import type {RoleResponse} from '~/types/generated/RoleResponse';
+import type {RoleResponse} from '../../legacy/types/generated/RoleResponse';
 
 dayjs.extend(localizedFormat);
 
@@ -165,7 +181,9 @@ export const useMainStore = defineStore('main', {
 		},
 		formatDate(timestamp: string, format = 'L') {
 			if (!timestamp) return '';
-			return dayjs(timestamp).locale(this.base?.language ?? 'en').format(format);
+			return dayjs(timestamp)
+				.locale(this.base?.language ?? 'en')
+				.format(format);
 		},
 		async getBaseData() {
 			this.bootState = 'booting';

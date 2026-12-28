@@ -21,9 +21,9 @@ Before you change code in an area, read its topic file: it holds the behaviour, 
 | Presets, levels, arenas (`src/types/presets/`, `chat/runner/arena.rs`) | `docs/agents/presets.md` |
 | Anything assigned to users, teams, roles or keys (`src/types/assignments/`, `src/types/assignments.rs`) | `docs/agents/assignments.md` |
 | Teams, roles, permissions, users, sessions, sign-in providers, SCIM, outbound requests (`src/types/teams/`, `src/types/roles/`, `src/types/user/`, `src/types/oauth/`, `src/types/scim/`, `src/utils/outbound.rs`) | `docs/agents/users-access.md` |
-| Settings or Developer pages, themes, CSP, model pickers, forms (`frontend/`) | `docs/agents/frontend.md` |
-| Composer, message rendering, interactive UI, easter eggs (`frontend/components/chat/`, `frontend/utils/interactiveUi/`) | `docs/agents/frontend-chat.md` |
-| Images page, image runs, SVG cleaning and editing (`src/types/images/`, `frontend/pages/images/`, `frontend/components/images/`, `frontend/utils/svgEdit.ts`) | `docs/agents/images.md` |
+| Settings or Developer pages, themes, CSP, model pickers, forms (`frontend/`, `legacy/`) | `docs/agents/frontend.md` |
+| Composer, message rendering, interactive UI, easter eggs (`components/chat/` and `utils/interactiveUi/` in either frontend) | `docs/agents/frontend-chat.md` |
+| Images page, image runs, SVG cleaning and editing (`src/types/images/`, `pages/images/` and `components/images/` in either frontend, `legacy/utils/svgEdit.ts`) | `docs/agents/images.md` |
 | Docker image, `nginx.conf`, `serve_http`, sqlx version, gateway benchmark (`bench/`), boat dev sandboxes (`scripts/boat/`) | `docs/agents/operations.md` |
 
 Topic files name each other's entries without a path; find one with `grep -rn "<name>" docs/agents`.
@@ -135,15 +135,16 @@ Topic files name each other's entries without a path; find one with `grep -rn "<
 - Clean up test data or use transactions that rollback
 - Test error cases, not just happy paths
 - Use `Result<(), Error>` return type in tests for cleaner error propagation
-- Frontend DTO types and permission names are generated into `frontend/types/generated/` (committed, CI-checked): derive `#[cfg_attr(test, derive(ts_rs::TS))]` on the Rust type, add it to `src/tests/bindings.rs`, and regenerate with `cargo test generate_frontend_types`
+- Frontend DTO types and permission names are generated into `legacy/types/generated/` (committed, CI-checked): derive `#[cfg_attr(test, derive(ts_rs::TS))]` on the Rust type, add it to `src/tests/bindings.rs`, and regenerate with `cargo test generate_frontend_types`
 - UI end-to-end tests live in `e2e/` (Playwright, run with Bun) against the real backend, an isolated `oxidechat_e2e` database and a real LLM provider with a cheap model (configured in `e2e/.env`; without a key it falls back to a local stand-in); see `e2e/README.md`
 - New UI features get an e2e spec; locate elements through the `t()` fixture (translations) or `data-testid`, never hardcoded English text
 
 ## Frontend
 
+- `frontend/` contains NSH and SolidJS. `legacy/` contains Nuxt and the types, helpers, CSS and assets shared by both builds.
 - Use Tailwind classes for styling
 - Use `useMainStore()` for global state management
-- Shared data (chat models, tools and MCP servers, the user's budget, developer teams and keys) is loaded once and served from its store; remounts and navigation must not refetch it. A successful write through `$customFetch` marks the affected cache stale (`STALE_AFTER_WRITE` in `frontend/plugins/fetch.ts`), and the next consumer reloads it; `ensure*` loaders go through `inflight` (`frontend/utils/inflight.ts`) so callers in the same tick share one request; `/users/@me` already carries preferences including `effective_default_model_key`. `e2e/tests/request-audit.spec.ts` fails on duplicate or needless refetches
+- Shared data (chat models, tools and MCP servers, the user's budget, developer teams and keys) is loaded once and served from its store; remounts and navigation must not refetch it. A successful write through `$customFetch` marks the affected cache stale (`STALE_AFTER_WRITE` in `frontend/plugins/fetch.ts`), and the next consumer reloads it; `ensure*` loaders go through `inflight` (`legacy/utils/inflight.ts`) so callers in the same tick share one request; `/users/@me` already carries preferences including `effective_default_model_key`. `e2e/tests/request-audit.spec.ts` fails on duplicate or needless refetches
 - Use Shadcn UI for components (shad-vue)
 - All ShadCN components are prefixed with `Shad`, e.g., `ShadButton` or `ShadSelect`, they are auto injected
 - Use the store.getTranslation() function for translations, always use them, no static strings

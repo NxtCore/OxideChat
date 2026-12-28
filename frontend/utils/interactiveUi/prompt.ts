@@ -1,5 +1,5 @@
 import {UI_COMPONENTS} from './components';
-import type {UiGroup} from './define';
+import type {UiGroup} from '../../../legacy/utils/interactiveUi/define';
 
 const GROUP_LABELS: Record<UiGroup, string> = {
 	layout: 'Layout and text',

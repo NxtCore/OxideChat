@@ -1,5 +1,5 @@
 import type {Browser, Page} from '@playwright/test';
-import {formatHours, formatTimeUntil} from '../../frontend/utils/duration';
+import {formatHours, formatTimeUntil} from '../../legacy/utils/duration';
 import {pickModel} from './support/chat';
 import {collectBrowserErrors, expect, test, untranslatedKeys, type Api} from './support/fixtures';
 import {LLM, MEMBER} from './support/constants';

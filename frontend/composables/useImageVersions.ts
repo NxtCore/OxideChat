@@ -1,6 +1,10 @@
-import {useIntervalFn} from '@vueuse/core';
-import type {Ref} from 'vue';
-import type {ImageRun, ImageVersion} from '~/types/images';
+import {useImageStore} from '../stores/imageStore';
+import {useRouter} from '../lib/nuxt';
+import {ref, computed, watch} from '../lib/vue';
+import {imageVersions} from './api/images';
+import {useIntervalFn} from '../lib/vueuse';
+import type {Ref} from '../lib/vue';
+import type {ImageRun, ImageVersion} from '../../legacy/types/images';
 
 const POLL_MS = 2000;
 

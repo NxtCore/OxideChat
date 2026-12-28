@@ -1,4 +1,4 @@
-import type {ThemeCssVars, FetchedTheme} from '~/types/chat';
+import type {ThemeCssVars, FetchedTheme} from '../../legacy/types/chat';
 
 export const THEME_URLS = [
 	'https://tweakcn.com/themes/cmk8z9ndk000204jw8g884fcy',

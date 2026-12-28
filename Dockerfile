@@ -3,17 +3,17 @@ ARG WEB=nuxt
 
 FROM oven/bun:1-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS frontend-source
 
-WORKDIR /frontend
+WORKDIR /legacy
 
-COPY frontend/package.json frontend/bun.lock ./
+COPY legacy/package.json legacy/bun.lock ./
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile
 
-COPY frontend/ ./
+COPY legacy/ ./
 
 # -----------------------------------------------------------------------------
 
-# The interface the installed apps download from this server, see frontend-nsh/README.md.
+# The interface the installed apps download from this server, see frontend/README.md.
 # Without NSH_RELEASE_CERT it stays empty: the image works as before, and the apps cannot connect to it.
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS interface-builder
 
@@ -21,10 +21,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=frontend-source /usr/local/bin/bun /usr/local/bin/bun
-COPY --from=frontend-source /frontend /src/frontend
-COPY frontend-nsh/ /src/frontend-nsh/
+COPY --from=frontend-source /legacy /src/legacy
+COPY frontend/ /src/frontend/
 
-WORKDIR /src/frontend-nsh
+WORKDIR /src/frontend
 # Docker does not rebuild a step when only a secret changes, so the certificate, which is public, is an argument.
 ARG NSH_RELEASE_CERT=""
 RUN --mount=type=secret,id=nsh_release_key \
@@ -54,10 +54,10 @@ RUN bun run build && cp nginx.conf .output/
 FROM frontend-source AS frontend-solid
 
 COPY --from=interface-builder /interface/ ./public/app/
-COPY frontend-nsh/ /frontend-nsh/
+COPY frontend/ /frontend/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
-    cd /frontend-nsh && bun install --frozen-lockfile && bun run web:build && \
-    cp web/nginx.conf .output/ && mv .output /frontend/
+    cd /frontend && bun install --frozen-lockfile && bun run web:build && \
+    cp web/nginx.conf .output/ && mv .output /legacy/
 
 # -----------------------------------------------------------------------------
 
@@ -130,7 +130,7 @@ WORKDIR /app
 
 COPY --chown=app:app nginx.conf /etc/nginx/nginx.conf
 COPY --from=rust-builder --chown=app:app /app/oxidechat ./oxidechat
-COPY --from=frontend-builder --chown=app:app /frontend/.output ./.output
+COPY --from=frontend-builder --chown=app:app /legacy/.output ./.output
 COPY --chown=app:app migrations/ ./migrations/
 
 RUN printf '%s\n' \

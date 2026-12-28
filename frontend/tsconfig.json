@@ -1,8 +1,5 @@
 {
-	// https://nuxt.com/docs/guide/concepts/typescript
-	"extends": "./.nuxt/tsconfig.json",
-	"compilerOptions": {
-		"skipLibCheck": true,
-	},
-	"exclude": ["node_modules", "dist", "build", ".next", "coverage"],
+	"extends": "./.nsh/tsconfig.json",
+	"compilerOptions": {"strict": true, "noImplicitAny": false},
+	"exclude": ["node_modules", ".nsh", "web"]
 }

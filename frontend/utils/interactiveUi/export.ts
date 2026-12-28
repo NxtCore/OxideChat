@@ -1,4 +1,5 @@
-import {buildCsv} from './values';
+import {window, document} from '../../lib/browser';
+import {buildCsv} from '../../../legacy/utils/interactiveUi/values';
 
 export function slugifyFilename(name: string, fallback: string): string {
 	const slug = name

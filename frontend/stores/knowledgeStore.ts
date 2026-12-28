@@ -1,5 +1,7 @@
-import {defineStore} from 'pinia';
-import type {KnowledgeBaseResponse} from '~/types/generated/KnowledgeBaseResponse';
+import {inflight} from '../../legacy/utils/inflight';
+import {knowledgeBases} from '../composables/api/rag';
+import {defineStore} from '../lib/pinia';
+import type {KnowledgeBaseResponse} from '../../legacy/types/generated/KnowledgeBaseResponse';
 
 export const useKnowledgeStore = defineStore('knowledge', {
 	state: () => ({

@@ -1,9 +1,13 @@
-import {defineStore} from 'pinia';
-import {useMainStore} from './index';
-import {baseModelId} from '~/utils/presets';
-import {budgetUsagePercent, decidingBlockingBudget} from '~/utils/budgets';
-import type {ModelList, PaginatedResponse} from '~/types/chat';
-import type {ComposerModel} from '~/types/presets';
+import {window} from '../lib/browser';
+import {useNuxtApp} from '../lib/nuxt';
+import {nextBudgetReset} from '../../legacy/utils/budgets';
+import {inflight} from '../../legacy/utils/inflight';
+import {defineStore} from '../lib/pinia';
+import {useMainStore} from './';
+import {baseModelId} from '../../legacy/utils/presets';
+import {budgetUsagePercent, decidingBlockingBudget} from '../../legacy/utils/budgets';
+import type {ModelList, PaginatedResponse} from '../../legacy/types/chat';
+import type {ComposerModel} from '../../legacy/types/presets';
 import type {
 	AnalyticsDayModelRow,
 	AnalyticsRow,
@@ -15,7 +19,7 @@ import type {
 	TeamBudgetOverview,
 	UserBudgetOverview,
 	UserBudgetStatus,
-} from '~/types/budgets';
+} from '../../legacy/types/budgets';
 
 const PINNED_BUDGET_KEY = 'oxide-budget-pinned';
 const RESET_CHECK_MS = 60_000;
@@ -105,11 +109,13 @@ export const useBudgetStore = defineStore('budget', {
 			if (!state.myStatus?.budgets.length) return 0;
 			return Math.max(...state.myStatus.budgets.map(budget => budgetUsagePercent(budget.spent, budget.amount)));
 		},
-		isModelBlocked: state => (model: ComposerModel | ModelList | null | undefined): boolean => {
-			if (!model) return false;
-			if (state.myStatus) return state.myStatus.blocked_model_ids.includes(baseModelId(model));
-			return model.budget_blocked;
-		},
+		isModelBlocked:
+			state =>
+			(model: ComposerModel | ModelList | null | undefined): boolean => {
+				if (!model) return false;
+				if (state.myStatus) return state.myStatus.blocked_model_ids.includes(baseModelId(model));
+				return model.budget_blocked;
+			},
 		blockedReasonText(): string {
 			const store = useMainStore();
 			const deciding = decidingBlockingBudget(this.myStatus?.budgets ?? []);
@@ -132,7 +138,7 @@ export const useBudgetStore = defineStore('budget', {
 			return this.myStatus;
 		},
 		watchNextReset() {
-			if (!import.meta.client) return;
+			if (!true) return;
 			const status = this.myStatus;
 			const next = nextBudgetReset(status?.budgets ?? []);
 			if (next === null) return;
@@ -143,7 +149,7 @@ export const useBudgetStore = defineStore('budget', {
 					if (Date.now() < next) this.watchNextReset();
 					else this.fetchMyBudget().catch(() => this.watchNextReset());
 				},
-				wait > 0 ? Math.min(wait, RESET_CHECK_MS) : RESET_CHECK_MS,
+				wait > 0 ? Math.min(wait, RESET_CHECK_MS) : RESET_CHECK_MS
 			);
 		},
 		async ensureMyBudget() {

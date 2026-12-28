@@ -1,9 +1,9 @@
-import type {ChatMessage} from '../../types/chat';
-import type {InteractiveUiSettings} from '../../types/generated/InteractiveUiSettings';
+import type {ChatMessage} from '../../../legacy/types/chat';
+import type {InteractiveUiSettings} from '../../../legacy/types/generated/InteractiveUiSettings';
 import {collectInitialState, resolveProps, splitInteractiveSegments, type UiElementNode, type UiNode} from './parser';
-import {evaluateExpression} from './sandbox';
+import {evaluateExpression} from '../../../legacy/utils/interactiveUi/sandbox';
 import {uiComponent} from './schema';
-import {formatValue, type Translate} from './values';
+import {formatValue, type Translate} from '../../../legacy/utils/interactiveUi/values';
 
 type Format = (value: unknown) => string;
 

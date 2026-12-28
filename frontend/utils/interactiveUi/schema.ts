@@ -1,9 +1,9 @@
 import {UI_COMPONENTS} from './components';
-import type {UiComponentDef} from './define';
-import {isSafeStateKey} from './sandbox';
+import type {UiComponentDef} from '../../../legacy/utils/interactiveUi/define';
+import {isSafeStateKey} from '../../../legacy/utils/interactiveUi/sandbox';
 
-export * from './values';
-export type {MarkdownContext, UiComponentDef, UiGroup} from './define';
+export * from '../../../legacy/utils/interactiveUi/values';
+export type {MarkdownContext, UiComponentDef, UiGroup} from '../../../legacy/utils/interactiveUi/define';
 export {UI_COMPONENTS};
 
 export type InteractiveComponentName = string;

@@ -1,7 +1,17 @@
-import {defineStore} from 'pinia';
-import type {ThemeCssVars, FetchedTheme} from '~/types/chat';
-import {applyThemeToElement, applyAccentToElement, clearAccentFromElement, clearThemeFromElement, getSystemTheme, type ThemeMode, type ThemePreference, type ThemeState} from '~/lib/apply-theme';
-import {fetchThemeFromUrl, hasThemeVars, isSameTheme, THEME_URLS} from '~/lib/theme-utils';
+import {window, document} from '../lib/browser';
+import {defineStore} from '../lib/pinia';
+import type {ThemeCssVars, FetchedTheme} from '../../legacy/types/chat';
+import {
+	applyThemeToElement,
+	applyAccentToElement,
+	clearAccentFromElement,
+	clearThemeFromElement,
+	getSystemTheme,
+	type ThemeMode,
+	type ThemePreference,
+	type ThemeState,
+} from '../lib/apply-theme';
+import {fetchThemeFromUrl, hasThemeVars, isSameTheme, THEME_URLS} from '../lib/theme-utils';
 
 const THEME_STORE_KEY = 'oxide-theme-store';
 const themeCache = new Map<string, FetchedTheme>();
@@ -203,9 +213,7 @@ export const useThemeStore = defineStore('theme', {
 			try {
 				const results = await Promise.all(urls.map(fetchThemeCached));
 				const byUrl = new Map(results.map(theme => [theme.url, theme]));
-				this.fetchedThemes = this.allThemeUrls
-					.map(url => themeCache.get(url) ?? byUrl.get(url))
-					.filter((theme): theme is FetchedTheme => theme !== undefined);
+				this.fetchedThemes = this.allThemeUrls.map(url => themeCache.get(url) ?? byUrl.get(url)).filter((theme): theme is FetchedTheme => theme !== undefined);
 			} catch (e) {
 				console.error('Failed to fetch themes:', e);
 			} finally {

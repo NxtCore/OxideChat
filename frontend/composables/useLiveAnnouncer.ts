@@ -1,4 +1,4 @@
-import {ref} from 'vue';
+import {ref} from '../lib/vue';
 
 const politeMessage = ref('');
 const assertiveMessage = ref('');

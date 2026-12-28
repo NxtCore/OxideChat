@@ -1,4 +1,8 @@
-import {defineStore} from 'pinia';
+import {keyStatus} from '../utils/developer';
+import {useNuxtApp} from '../lib/nuxt';
+import {errorMessage} from '../utils/format';
+import {inflight} from '../../legacy/utils/inflight';
+import {defineStore} from '../lib/pinia';
 import type {
 	CreateKeyPayload,
 	DeveloperKey,
@@ -14,8 +18,8 @@ import type {
 	DeveloperTeamKeys,
 	RequestLogFilters,
 	SetKeyBudgetPayload,
-} from '~/types/developer';
-import type {PaginatedResponse} from '~/types/chat';
+} from '../../legacy/types/developer';
+import type {PaginatedResponse} from '../../legacy/types/chat';
 
 export const useDeveloperStore = defineStore('developer', {
 	state: () => ({
@@ -33,7 +37,10 @@ export const useDeveloperStore = defineStore('developer', {
 		activeKeys(state): DeveloperKey[] {
 			return state.keys.filter(key => keyStatus(key) === 'active');
 		},
-		teamById: state => (id: string): DeveloperTeam | undefined => state.teams.find(team => team.id === id),
+		teamById:
+			state =>
+			(id: string): DeveloperTeam | undefined =>
+				state.teams.find(team => team.id === id),
 	},
 	actions: {
 		async load() {

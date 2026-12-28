@@ -1,8 +1,10 @@
-import type {Ref} from 'vue';
-import type {AssignmentContext} from '~/types/generated/AssignmentContext';
-import type {ProviderTab} from '~/types/generated/ProviderTab';
-import type {AssignmentKind, AssignmentTarget} from '~/types/assignments';
-import type {AssignmentOptionsPage} from '~/types/generated/AssignmentOptionsPage';
+import {useNuxtApp} from '../lib/nuxt';
+import {shallowRef, ref, watch} from '../lib/vue';
+import type {Ref} from '../lib/vue';
+import type {AssignmentContext} from '../../legacy/types/generated/AssignmentContext';
+import type {ProviderTab} from '../../legacy/types/generated/ProviderTab';
+import type {AssignmentKind, AssignmentTarget} from '../../legacy/types/assignments';
+import type {AssignmentOptionsPage} from '../../legacy/types/generated/AssignmentOptionsPage';
 
 type Search = {context: AssignmentContext; kind: AssignmentKind | null; q: string; provider_id?: string};
 
@@ -26,7 +28,15 @@ export function usePagedAssignmentOptions(search: Ref<Search | null>) {
 		try {
 			const {context, kind, q, provider_id} = current;
 			const result = await $customFetch<AssignmentOptionsPage>('/api/v1/assignments/options', {
-				query: {context, kind: kind ?? undefined, q, provider_id, page: page + 1, size: 50, include_provider_filters: kind === 'model' && providers.value === null ? true : undefined},
+				query: {
+					context,
+					kind: kind ?? undefined,
+					q,
+					provider_id,
+					page: page + 1,
+					size: 50,
+					include_provider_filters: kind === 'model' && providers.value === null ? true : undefined,
+				},
 			});
 			if (current !== search.value) return;
 			kinds.value = result.kinds;
@@ -42,30 +52,34 @@ export function usePagedAssignmentOptions(search: Ref<Search | null>) {
 		}
 	}
 
-	watch(search, (current, previous, onCleanup) => {
-		page = 0;
-		if (current && activeContext !== current.context) {
-			activeContext = current.context;
-			kinds.value = [];
-			providers.value = null;
-		}
-		items.value = [];
-		total.value = 0;
-		failed.value = false;
-		loading.value = false;
-		hasMore.value = !!current && (current.kind !== 'everyone' || !kinds.value.length);
-		if (!current || !hasMore.value) return;
-		if (previous && previous.q !== current.q) {
-			loading.value = true;
-			const timer = setTimeout(() => {
-				loading.value = false;
+	watch(
+		search,
+		(current, previous, onCleanup) => {
+			page = 0;
+			if (current && activeContext !== current.context) {
+				activeContext = current.context;
+				kinds.value = [];
+				providers.value = null;
+			}
+			items.value = [];
+			total.value = 0;
+			failed.value = false;
+			loading.value = false;
+			hasMore.value = !!current && (current.kind !== 'everyone' || !kinds.value.length);
+			if (!current || !hasMore.value) return;
+			if (previous && previous.q !== current.q) {
+				loading.value = true;
+				const timer = setTimeout(() => {
+					loading.value = false;
+					loadMore();
+				}, 200);
+				onCleanup(() => clearTimeout(timer));
+			} else {
 				loadMore();
-			}, 200);
-			onCleanup(() => clearTimeout(timer));
-		} else {
-			loadMore();
-		}
-	}, {immediate: true});
+			}
+		},
+		{immediate: true}
+	);
 
 	return {items, kinds, providers, total, loading, failed, hasMore, loadMore};
 }

@@ -1,7 +1,9 @@
-import {defineStore} from 'pinia';
-import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
-import type {GatewayAliasesResponse} from '~/types/generated/GatewayAliasesResponse';
-import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
+import {inflight} from '../../legacy/utils/inflight';
+import {listGatewayModels, listModelAliases} from '../composables/api/gatewayModels';
+import {defineStore} from '../lib/pinia';
+import type {AdminGatewayModelResponse} from '../../legacy/types/generated/AdminGatewayModelResponse';
+import type {GatewayAliasesResponse} from '../../legacy/types/generated/GatewayAliasesResponse';
+import type {ModelAliasResponse} from '../../legacy/types/generated/ModelAliasResponse';
 
 export const useGatewayModelsStore = defineStore('gatewayModels', {
 	state: () => ({

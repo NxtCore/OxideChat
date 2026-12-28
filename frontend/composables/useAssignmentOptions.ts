@@ -1,6 +1,9 @@
-import {useMainStore} from '~/stores';
-import type {AssignmentOption} from '~/types/assignments';
-import {ADMIN_TEAMS_VIEW, ADMIN_USERS_VIEW} from '~/types/generated/permissions';
+import {ref, computed} from '../lib/vue';
+import {adminUsers} from './api/users';
+import {adminTeams} from './api/teams';
+import {useMainStore} from '../stores';
+import type {AssignmentOption} from '../../legacy/types/assignments';
+import {ADMIN_TEAMS_VIEW, ADMIN_USERS_VIEW} from '../../legacy/types/generated/permissions';
 
 export function useAssignmentOptions() {
 	const store = useMainStore();

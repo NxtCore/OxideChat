@@ -1,7 +1,10 @@
-import {defineStore} from 'pinia';
-import {useMainStore} from './index';
-import type {McpServer, UserPreferences, UpdatePreferencesRequest, StreamingAnimation} from '~/types/chat';
-import type {Tool} from '~/types/tools';
+import {inflight} from '../../legacy/utils/inflight';
+import {userTools} from '../composables/api/tools';
+import {useNuxtApp} from '../lib/nuxt';
+import {defineStore} from '../lib/pinia';
+import {useMainStore} from './';
+import type {McpServer, UserPreferences, UpdatePreferencesRequest, StreamingAnimation} from '../../legacy/types/chat';
+import type {Tool} from '../../legacy/types/tools';
 
 export const usePreferencesStore = defineStore('preferences', {
 	state: () => ({

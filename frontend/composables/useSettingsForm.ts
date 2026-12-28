@@ -1,5 +1,9 @@
-import {onBeforeRouteLeave} from 'vue-router';
-import {useMainStore} from '~/stores';
+import {window} from '../lib/browser';
+import {ref, shallowReactive, computed, onScopeDispose, provide, onMounted, onBeforeUnmount, reactive} from '../lib/vue';
+import {errorMessage} from '../utils/format';
+import type {InjectionKey} from '../lib/vue';
+import {onBeforeRouteLeave} from '../lib/nuxt';
+import {useMainStore} from '../stores';
 
 export interface SettingsFormOptions<T> {
 	value: () => T;

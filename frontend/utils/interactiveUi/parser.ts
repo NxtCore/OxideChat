@@ -1,4 +1,4 @@
-import {evaluateExpression, isSafeStateKey, sanitizeStateValue} from './sandbox';
+import {evaluateExpression, isSafeStateKey, sanitizeStateValue} from '../../../legacy/utils/interactiveUi/sandbox';
 import {isAllowedProp, isKnownComponent, VOID_COMPONENTS, type InteractiveComponentName} from './schema';
 
 export type PropValue = {kind: 'literal'; value: string | boolean} | {kind: 'expr'; source: string};
@@ -23,9 +23,7 @@ export interface UiExprNode {
 
 export type UiNode = UiElementNode | UiTextNode | UiExprNode;
 
-export type ContentSegment =
-	| {type: 'markdown'; content: string; index: number}
-	| {type: 'ui'; source: string; nodes: UiNode[]; complete: boolean; index: number};
+export type ContentSegment = {type: 'markdown'; content: string; index: number} | {type: 'ui'; source: string; nodes: UiNode[]; complete: boolean; index: number};
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
 

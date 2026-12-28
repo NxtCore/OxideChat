@@ -3,7 +3,7 @@ import {test, expect} from './support/fixtures';
 import {createKeyViaApi, uniqueName, waitForLog} from './support/gateway';
 import {LLM, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 import {openProviderPage, routeCheckbox, saveProviderPage} from './support/providers';
-import {KIND_CHAT_PROTOCOL} from '../../frontend/types/generated/protocols';
+import {KIND_CHAT_PROTOCOL} from '../../legacy/types/generated/protocols';
 
 const own = KIND_CHAT_PROTOCOL[LLM.kind]!;
 const extra = own === 'messages' ? 'chat' : 'messages';

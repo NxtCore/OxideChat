@@ -1,8 +1,9 @@
-import {useMainStore} from '~/stores';
-import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
-import type {GatewayAliasesResponse} from '~/types/generated/GatewayAliasesResponse';
-import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
-import type {SaveGatewayModelRequest} from '~/types/generated/SaveGatewayModelRequest';
+import {useNuxtApp} from '../../lib/nuxt';
+import {useMainStore} from '../../stores';
+import type {AdminGatewayModelResponse} from '../../../legacy/types/generated/AdminGatewayModelResponse';
+import type {GatewayAliasesResponse} from '../../../legacy/types/generated/GatewayAliasesResponse';
+import type {ModelAliasResponse} from '../../../legacy/types/generated/ModelAliasResponse';
+import type {SaveGatewayModelRequest} from '../../../legacy/types/generated/SaveGatewayModelRequest';
 
 export const gatewayModelsPath = '/api/v1/admin/gateway-models';
 

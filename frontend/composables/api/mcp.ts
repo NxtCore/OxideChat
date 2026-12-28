@@ -1,7 +1,8 @@
-import type {McpConnectionsResponse} from '~/types/generated/McpConnectionsResponse';
-import type {RenameMcpConnectionRequest} from '~/types/generated/RenameMcpConnectionRequest';
-import type {StartMcpConnectionRequest} from '~/types/generated/StartMcpConnectionRequest';
-import type {StartMcpConnectionResponse} from '~/types/generated/StartMcpConnectionResponse';
+import {useNuxtApp} from '../../lib/nuxt';
+import type {McpConnectionsResponse} from '../../../legacy/types/generated/McpConnectionsResponse';
+import type {RenameMcpConnectionRequest} from '../../../legacy/types/generated/RenameMcpConnectionRequest';
+import type {StartMcpConnectionRequest} from '../../../legacy/types/generated/StartMcpConnectionRequest';
+import type {StartMcpConnectionResponse} from '../../../legacy/types/generated/StartMcpConnectionResponse';
 
 const mcpUrl = (admin: boolean, id = '', part = '') => `/api/v1/${admin ? 'admin/' : ''}mcp-servers${id ? '/' + id : ''}${part}`;
 
@@ -9,8 +10,7 @@ export const mcpServers = (admin: boolean) => useNuxtApp().$customFetch(mcpUrl(a
 
 export const mcpServer = (id: string) => useNuxtApp().$customFetch(mcpUrl(true, id));
 
-export const saveMcpServer = (admin: boolean, id: string | undefined, body: object) =>
-	useNuxtApp().$customFetch(mcpUrl(admin, id), {method: id ? 'PUT' : 'POST', body});
+export const saveMcpServer = (admin: boolean, id: string | undefined, body: object) => useNuxtApp().$customFetch(mcpUrl(admin, id), {method: id ? 'PUT' : 'POST', body});
 
 export const deleteMcpServer = (admin: boolean, id: string) => useNuxtApp().$customFetch(mcpUrl(admin, id), {method: 'DELETE'});
 
@@ -18,15 +18,13 @@ export const discoverMcpServer = (admin: boolean, id: string) => useNuxtApp().$c
 
 export const checkMcpHealth = (id: string) => useNuxtApp().$customFetch(mcpUrl(true, id, '/health-check'), {method: 'POST'});
 
-export const syncMcpTools =(admin: boolean, id: string, tools: unknown) =>
-	useNuxtApp().$customFetch(mcpUrl(admin, id, '/sync-tools'), {method: 'POST', body: {tools}});
+export const syncMcpTools = (admin: boolean, id: string, tools: unknown) => useNuxtApp().$customFetch(mcpUrl(admin, id, '/sync-tools'), {method: 'POST', body: {tools}});
 
 export const mcpConnections = (): Promise<McpConnectionsResponse> => useNuxtApp().$customFetch('/api/v1/mcp-connections');
 
 export const startMcpConnection = (serverId: string, body: StartMcpConnectionRequest): Promise<StartMcpConnectionResponse> =>
 	useNuxtApp().$customFetch(`/api/v1/mcp-servers/${serverId}/connections`, {method: 'POST', body});
 
-export const renameMcpConnection = (id: string, body: RenameMcpConnectionRequest) =>
-	useNuxtApp().$customFetch(`/api/v1/mcp-connections/${id}`, {method: 'PATCH', body});
+export const renameMcpConnection = (id: string, body: RenameMcpConnectionRequest) => useNuxtApp().$customFetch(`/api/v1/mcp-connections/${id}`, {method: 'PATCH', body});
 
 export const deleteMcpConnection = (id: string) => useNuxtApp().$customFetch(`/api/v1/mcp-connections/${id}`, {method: 'DELETE'});

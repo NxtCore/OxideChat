@@ -1,7 +1,8 @@
-import type {EasterEgg} from '~/types/generated/EasterEgg';
-import {useMainStore} from '~/stores';
-import {usePreferencesStore} from '~/stores/preferencesStore';
-import {CHONKS} from '~/utils/easterEggs';
+import {computed} from '../lib/vue';
+import type {EasterEgg} from '../../legacy/types/generated/EasterEgg';
+import {useMainStore} from '../stores';
+import {usePreferencesStore} from '../stores/preferencesStore';
+import {CHONKS} from '../utils/easterEggs';
 
 const queued = new Set<EasterEgg>();
 const sending = new Set<EasterEgg>();

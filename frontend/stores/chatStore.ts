@@ -1,17 +1,35 @@
-import {defineStore} from 'pinia';
-import {useMainStore} from './index';
+import {useNuxtApp, useRouter} from '../lib/nuxt';
+import {arenaRoundState} from '../../legacy/utils/arena';
+import {clearChatDraft} from '../../legacy/utils/chatDraft';
+import {defineStore} from '../lib/pinia';
+import {useMainStore} from './';
 import {useWorkspaceStore} from './workspaceStore';
 import {useModelStore} from './modelStore';
 import {usePresetStore} from './presetStore';
 import {usePreferencesStore} from './preferencesStore';
 import {useKnowledgeStore} from './knowledgeStore';
 import {useMcpConnectionStore} from './mcpConnectionStore';
-import {isPresetKey} from '~/utils/presets';
-import type {ArenaRoundResponse} from '~/types/presets';
-import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
-import type {ActiveChatStream, ArenaRoundState, Chat, ChatSampling, ChatMessage, ChatWithMessages, CreateChatRequest, UpdateChatRequest, ChatListParams, PaginatedResponse, ParentChat, SubagentLive, SubagentStatus, SubagentSummary} from '~/types/chat';
-import {mergeActiveStreamMessages} from '~/utils/chatStream';
-import {appendUnique, chatBelongsToShownList, cursorFromPage, cursorQuery, insertChatSorted, type ChatListCursor} from '~/utils/chatList';
+import {isPresetKey} from '../../legacy/utils/presets';
+import type {ArenaRoundResponse} from '../../legacy/types/presets';
+import type {DeletedChatsResponse} from '../../legacy/types/generated/DeletedChatsResponse';
+import type {
+	ActiveChatStream,
+	ArenaRoundState,
+	Chat,
+	ChatSampling,
+	ChatMessage,
+	ChatWithMessages,
+	CreateChatRequest,
+	UpdateChatRequest,
+	ChatListParams,
+	PaginatedResponse,
+	ParentChat,
+	SubagentLive,
+	SubagentStatus,
+	SubagentSummary,
+} from '../../legacy/types/chat';
+import {mergeActiveStreamMessages} from '../../legacy/utils/chatStream';
+import {appendUnique, chatBelongsToShownList, cursorFromPage, cursorQuery, insertChatSorted, type ChatListCursor} from '../../legacy/utils/chatList';
 
 const inflightChatFetches = new Map<string, Promise<ChatWithMessages | null>>();
 
@@ -19,6 +37,7 @@ interface ChatState {
 	chats: Chat[];
 	activeChat: Chat | null;
 	chatsLoading: boolean;
+	chatsRefreshing: boolean;
 	chatCursor: ChatListCursor | null;
 	chatListSequence: number;
 	hasMoreChats: boolean;
@@ -70,6 +89,7 @@ export const useChatStore = defineStore('chat', {
 		chats: [],
 		activeChat: null,
 		chatsLoading: false,
+		chatsRefreshing: false,
 		chatCursor: null,
 		chatListSequence: 0,
 		hasMoreChats: false,
@@ -195,21 +215,28 @@ export const useChatStore = defineStore('chat', {
 			delete this.completedUnreadChatIds[chatId];
 		},
 
-		async fetchChats(params?: ChatListParams & {append?: boolean}) {
-			const append = Boolean(params?.append);
+		async refreshChats() {
+			if (this.chatsLoading || this.chatsLoadingMore) return;
+			await this.fetchChats({workspace_id: useWorkspaceStore().activeWorkspaceId || undefined, refresh: true});
+		},
+
+		async fetchChats(params?: ChatListParams & {append?: boolean; refresh?: boolean}) {
+			const {append = false, refresh = false, ...filters} = params ?? {};
 			const sequence = ++this.chatListSequence;
 			if (append) {
 				this.chatsLoadingMore = true;
 			} else {
 				this.chatsLoading = true;
+				this.chatsRefreshing = refresh;
 				this.chatsLoadingMore = false;
-				this.chatCursor = null;
-				this.hasMoreChats = false;
+				if (!refresh) {
+					this.chatCursor = null;
+					this.hasMoreChats = false;
+				}
 			}
 			try {
 				const {$customFetch} = useNuxtApp();
-				const {append: _, ...filters} = params ?? {};
-				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {...filters, ...cursorQuery(this.chatCursor)}});
+				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {...filters, ...cursorQuery(append ? this.chatCursor : null)}});
 				if (sequence !== this.chatListSequence) return;
 				if (append) {
 					appendUnique(this.chats, pageData.items, chat => chat.id);
@@ -221,9 +248,9 @@ export const useChatStore = defineStore('chat', {
 			} catch (e) {
 				if (sequence !== this.chatListSequence) return;
 				console.error('Failed to fetch chats:', e);
-				if (append) {
+				if (append || refresh) {
 					const store = useMainStore();
-					store.toast(store.getTranslation('chat.list.load_more_failed'), {type: 'error'});
+					store.toast(store.getTranslation(append ? 'chat.list.load_more_failed' : 'chat.errors.network_failed'), {type: 'error'});
 				}
 			} finally {
 				if (sequence === this.chatListSequence) {
@@ -231,6 +258,7 @@ export const useChatStore = defineStore('chat', {
 						this.chatsLoadingMore = false;
 					} else {
 						this.chatsLoading = false;
+						this.chatsRefreshing = false;
 					}
 				}
 			}
@@ -258,7 +286,9 @@ export const useChatStore = defineStore('chat', {
 			}
 			try {
 				const {$customFetch} = useNuxtApp();
-				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {archived_only: true, size: 20, ...cursorQuery(this.archivedCursor)}});
+				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {
+					query: {archived_only: true, size: 20, ...cursorQuery(this.archivedCursor)},
+				});
 				if (sequence !== this.archivedListSequence) return;
 				if (append) {
 					appendUnique(this.archivedChatItems, pageData.items, chat => chat.id);
@@ -327,7 +357,7 @@ export const useChatStore = defineStore('chat', {
 			}
 		},
 
-		async fetchChat(id: string, opts: { silent?: boolean } = {}): Promise<ChatWithMessages | null> {
+		async fetchChat(id: string, opts: {silent?: boolean} = {}): Promise<ChatWithMessages | null> {
 			if (!opts.silent) {
 				const existing = inflightChatFetches.get(id);
 				if (existing) return existing;
@@ -342,49 +372,49 @@ export const useChatStore = defineStore('chat', {
 			return task;
 		},
 
-		async _fetchChatImpl(id: string, opts: { silent?: boolean } = {}): Promise<ChatWithMessages | null> {
+		async _fetchChatImpl(id: string, opts: {silent?: boolean} = {}): Promise<ChatWithMessages | null> {
 			if (!opts.silent) this.messagesLoading = true;
 			const router = useRouter();
 			try {
-			const {$customFetch} = useNuxtApp();
-			const streamBefore = this.activeStreams[id];
-			let data = await $customFetch(`/api/v1/chats/${id}`);
-			if (streamBefore && this.activeStreams[id] !== streamBefore) data = await $customFetch(`/api/v1/chats/${id}`);
-			const chatWithMessages = data as ChatWithMessages;
+				const {$customFetch} = useNuxtApp();
+				const streamBefore = this.activeStreams[id];
+				let data = await $customFetch(`/api/v1/chats/${id}`);
+				if (streamBefore && this.activeStreams[id] !== streamBefore) data = await $customFetch(`/api/v1/chats/${id}`);
+				const chatWithMessages = data as ChatWithMessages;
 
-			const existingById = new Map(this.messages.map(m => [m.id, m]));
-			const reconciled: ChatMessage[] = [];
+				const existingById = new Map(this.messages.map(m => [m.id, m]));
+				const reconciled: ChatMessage[] = [];
 
-			for (const rawMsg of chatWithMessages.messages as any[]) {
-				rawMsg.chat_id = chatWithMessages.chat.id;
-				const toolCallsRecord: Record<string, any> = {};
-				if (rawMsg.tool_calls && Array.isArray(rawMsg.tool_calls)) {
-					for (const tc of rawMsg.tool_calls) {
-						toolCallsRecord[tc.tool_call_id] = {
-							name: tc.tool_name || '',
-							args: typeof tc.input_args === 'string' ? tc.input_args : JSON.stringify(tc.input_args),
-							output: tc.output,
-							error: tc.error,
-							isExecuting: false,
-						};
+				for (const rawMsg of chatWithMessages.messages as any[]) {
+					rawMsg.chat_id = chatWithMessages.chat.id;
+					const toolCallsRecord: Record<string, any> = {};
+					if (rawMsg.tool_calls && Array.isArray(rawMsg.tool_calls)) {
+						for (const tc of rawMsg.tool_calls) {
+							toolCallsRecord[tc.tool_call_id] = {
+								name: tc.tool_name || '',
+								args: typeof tc.input_args === 'string' ? tc.input_args : JSON.stringify(tc.input_args),
+								output: tc.output,
+								error: tc.error,
+								isExecuting: false,
+							};
+						}
+					}
+
+					const existing = existingById.get(rawMsg.id) as any;
+					if (existing) {
+						const existingClientId = existing.client_id ?? rawMsg.id;
+						Object.assign(existing, rawMsg);
+						existing.client_id = existingClientId;
+						if (Object.keys(toolCallsRecord).length) existing.toolCalls = toolCallsRecord;
+						reconciled.push(existing);
+					} else {
+						const newMsg: any = {...rawMsg, client_id: rawMsg.id};
+						if (Object.keys(toolCallsRecord).length) newMsg.toolCalls = toolCallsRecord;
+						reconciled.push(newMsg);
 					}
 				}
 
-				const existing = existingById.get(rawMsg.id) as any;
-				if (existing) {
-					const existingClientId = existing.client_id ?? rawMsg.id;
-					Object.assign(existing, rawMsg);
-					existing.client_id = existingClientId;
-					if (Object.keys(toolCallsRecord).length) existing.toolCalls = toolCallsRecord;
-					reconciled.push(existing);
-				} else {
-					const newMsg: any = {...rawMsg, client_id: rawMsg.id};
-					if (Object.keys(toolCallsRecord).length) newMsg.toolCalls = toolCallsRecord;
-					reconciled.push(newMsg);
-				}
-			}
-
-			const activeStream = this.activeStreams[id] ?? this.failedStreams[id];
+				const activeStream = this.activeStreams[id] ?? this.failedStreams[id];
 				delete this.completedUnreadChatIds[id];
 				this.messages = mergeActiveStreamMessages(reconciled, activeStream);
 				this.activeChat = chatWithMessages.chat;
@@ -429,7 +459,10 @@ export const useChatStore = defineStore('chat', {
 			const round = this.arenaRound;
 			if (!round) return null;
 			const {$customFetch} = useNuxtApp();
-			const revealed = await $customFetch<ArenaRoundResponse>(`/api/v1/chats/${chatId}/arena-rounds/${round.id}/pick`, {method: 'POST', body: {message_id: messageId}});
+			const revealed = await $customFetch<ArenaRoundResponse>(`/api/v1/chats/${chatId}/arena-rounds/${round.id}/pick`, {
+				method: 'POST',
+				body: {message_id: messageId},
+			});
 			this.arenaRound = arenaRoundState(revealed);
 			await this.fetchChat(chatId, {silent: true});
 			return revealed;

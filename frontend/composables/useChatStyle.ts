@@ -1,5 +1,7 @@
-import {useMainStore} from '~/stores';
-import type {ChatStyle} from '~/types/generated/ChatStyle';
+import {computed} from '../lib/vue';
+import {useState} from '../lib/nuxt';
+import {useMainStore} from '../stores';
+import type {ChatStyle} from '../../legacy/types/generated/ChatStyle';
 
 export const CHAT_STYLES: ChatStyle[] = ['log', 'thread', 'inspector'];
 

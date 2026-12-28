@@ -1,9 +1,13 @@
-import {defineStore} from 'pinia';
-import {useMainStore} from './index';
+import {inflight} from '../../legacy/utils/inflight';
+import {useNuxtApp} from '../lib/nuxt';
+import {isPresetKey, splitPresetKey, presetLevelLabel, baseModelId, presetAsModel} from '../../legacy/utils/presets';
+import {modelProviderOptions} from '../composables/api/models';
+import {defineStore} from '../lib/pinia';
+import {useMainStore} from './';
 import {useBudgetStore} from './budgetStore';
 import {useImageStore} from './imageStore';
-import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, ProviderOptionsResponse} from '~/types/chat';
-import type {ComposerModel, PresetResponse} from '~/types/presets';
+import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, ProviderOptionsResponse} from '../../legacy/types/chat';
+import type {ComposerModel, PresetResponse} from '../../legacy/types/presets';
 import {usePresetStore} from './presetStore';
 
 let composerSyncEpoch = 0;

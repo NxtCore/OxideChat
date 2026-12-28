@@ -1,0 +1,67 @@
+import {defineStore} from 'pinia';
+import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
+import type {GatewayAliasesResponse} from '~/types/generated/GatewayAliasesResponse';
+import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
+
+export const useGatewayModelsStore = defineStore('gatewayModels', {
+	state: () => ({
+		models: [] as AdminGatewayModelResponse[],
+		loaded: false,
+		stale: false,
+		modelAliases: [] as ModelAliasResponse[],
+		aliasesLoaded: false,
+		aliasesStale: false,
+	}),
+
+	actions: {
+		async ensureModels() {
+			if (this.loaded && !this.stale) return;
+			await inflight('gateway-models', async () => {
+				this.stale = false;
+				try {
+					this.models = await listGatewayModels();
+					this.loaded = true;
+				} catch (e) {
+					this.stale = true;
+					throw e;
+				}
+			});
+		},
+
+		async ensureModelAliases() {
+			if (this.aliasesLoaded && !this.aliasesStale) return;
+			await inflight('gateway-model-aliases', async () => {
+				this.aliasesStale = false;
+				try {
+					this.modelAliases = await listModelAliases();
+					this.aliasesLoaded = true;
+				} catch (e) {
+					this.aliasesStale = true;
+					throw e;
+				}
+			});
+		},
+
+		applyAliases(aliases: GatewayAliasesResponse) {
+			this.models = aliases.gateway_models;
+			this.modelAliases = aliases.model_aliases;
+			this.loaded = true;
+			this.stale = false;
+			this.aliasesLoaded = true;
+			this.aliasesStale = false;
+		},
+
+		upsertModel(model: AdminGatewayModelResponse) {
+			const index = this.models.findIndex(existing => existing.id === model.id);
+			if (index >= 0) {
+				this.models[index] = model;
+			} else if (this.loaded) {
+				this.models = [...this.models, model].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+			}
+		},
+
+		removeModel(id: string) {
+			this.models = this.models.filter(model => model.id !== id);
+		},
+	},
+});

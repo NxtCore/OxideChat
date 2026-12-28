@@ -1,3 +1,4 @@
+import {ref} from '../lib/vue';
 export function useExpandedSteps() {
 	const expanded = ref(new Set<string>());
 

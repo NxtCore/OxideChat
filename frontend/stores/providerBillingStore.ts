@@ -1,6 +1,8 @@
-import {defineStore} from 'pinia';
-import type {AsyncState} from '~/composables/useAsyncAction';
-import type {ProviderBillingOverview, UpdateProviderBillingPayload} from '~/types/providers';
+import {useNuxtApp} from '../lib/nuxt';
+import {trackAsync} from '../composables/useAsyncAction';
+import {defineStore} from '../lib/pinia';
+import type {AsyncState} from '../composables/useAsyncAction';
+import type {ProviderBillingOverview, UpdateProviderBillingPayload} from '../../legacy/types/providers';
 
 export const useProviderBillingStore = defineStore('providerBilling', {
 	state: () => ({
@@ -23,14 +25,18 @@ export const useProviderBillingStore = defineStore('providerBilling', {
 			return this.run(providerId, () => useNuxtApp().$customFetch<ProviderBillingOverview>(`/api/v1/admin/providers/${providerId}/billing`));
 		},
 		async updateProviderBilling(providerId: string, payload: UpdateProviderBillingPayload) {
-			return this.run(providerId, () => useNuxtApp().$customFetch<ProviderBillingOverview>(`/api/v1/admin/providers/${providerId}/billing`, {method: 'PUT', body: payload}));
+			return this.run(providerId, () =>
+				useNuxtApp().$customFetch<ProviderBillingOverview>(`/api/v1/admin/providers/${providerId}/billing`, {method: 'PUT', body: payload})
+			);
 		},
 		async removeProviderBilling(providerId: string) {
 			await this.run(providerId, () => useNuxtApp().$customFetch(`/api/v1/admin/providers/${providerId}/billing`, {method: 'DELETE'}), false);
 			delete this.overviews[providerId];
 		},
 		async refreshProviderBilling(providerId: string) {
-			return this.run(providerId, () => useNuxtApp().$customFetch<ProviderBillingOverview>(`/api/v1/admin/providers/${providerId}/billing/refresh`, {method: 'POST'}));
+			return this.run(providerId, () =>
+				useNuxtApp().$customFetch<ProviderBillingOverview>(`/api/v1/admin/providers/${providerId}/billing/refresh`, {method: 'POST'})
+			);
 		},
 		async run(providerId: string, action: () => Promise<any>, storeResult = true) {
 			this.states[providerId] ??= {loading: false, error: null};

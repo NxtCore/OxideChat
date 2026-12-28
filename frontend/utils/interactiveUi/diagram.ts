@@ -1,4 +1,4 @@
-import {asEnum, asString} from './values';
+import {asEnum, asString} from '../../../legacy/utils/interactiveUi/values';
 
 export interface DiagramNodeLayout {
 	id: string;
@@ -141,9 +141,7 @@ export function layoutDiagram(rawNodes: unknown, rawEdges: unknown, gapX = 270, 
 	for (const layerNum of sortedLayerNums) {
 		const list = byLayer.get(layerNum)!;
 		const weighted = list.map((node, idx) => {
-			const parentXs = (incoming.get(node.id) ?? [])
-				.filter(pid => (layers.get(pid) ?? 0) < layerNum && positions.has(pid))
-				.map(pid => positions.get(pid)!.x);
+			const parentXs = (incoming.get(node.id) ?? []).filter(pid => (layers.get(pid) ?? 0) < layerNum && positions.has(pid)).map(pid => positions.get(pid)!.x);
 			const avg = parentXs.length > 0 ? parentXs.reduce((sum, x) => sum + x, 0) / parentXs.length : Number.POSITIVE_INFINITY;
 			return {node, idx, avg};
 		});

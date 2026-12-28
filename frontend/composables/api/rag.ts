@@ -1,19 +1,21 @@
-import {useMainStore} from '~/stores';
-import type {AccessLabelsResponse} from '~/types/generated/AccessLabelsResponse';
-import type {ConnectionTestResponse} from '~/types/generated/ConnectionTestResponse';
-import type {EmbeddingSettings} from '~/types/generated/EmbeddingSettings';
-import type {InspectRequest} from '~/types/generated/InspectRequest';
-import type {InspectResponse} from '~/types/generated/InspectResponse';
-import type {KnowledgeBaseResponse} from '~/types/generated/KnowledgeBaseResponse';
-import type {KnowledgeScopesResponse} from '~/types/generated/KnowledgeScopesResponse';
-import type {KnowledgeSearchResponse} from '~/types/generated/KnowledgeSearchResponse';
-import type {ModelAccessResponse} from '~/types/generated/ModelAccessResponse';
-import type {ModelTargets} from '~/types/generated/ModelTargets';
-import type {RagDocumentResponse} from '~/types/generated/RagDocumentResponse';
-import type {RagDocumentTextResponse} from '~/types/generated/RagDocumentTextResponse';
-import type {RagSetupResponse} from '~/types/generated/RagSetupResponse';
-import type {ReindexEstimateResponse} from '~/types/generated/ReindexEstimateResponse';
-import type {SaveKnowledgeBaseRequest} from '~/types/generated/SaveKnowledgeBaseRequest';
+import {useNuxtApp} from '../../lib/nuxt';
+import {errorMessage} from '../../utils/format';
+import {useMainStore} from '../../stores';
+import type {AccessLabelsResponse} from '../../../legacy/types/generated/AccessLabelsResponse';
+import type {ConnectionTestResponse} from '../../../legacy/types/generated/ConnectionTestResponse';
+import type {EmbeddingSettings} from '../../../legacy/types/generated/EmbeddingSettings';
+import type {InspectRequest} from '../../../legacy/types/generated/InspectRequest';
+import type {InspectResponse} from '../../../legacy/types/generated/InspectResponse';
+import type {KnowledgeBaseResponse} from '../../../legacy/types/generated/KnowledgeBaseResponse';
+import type {KnowledgeScopesResponse} from '../../../legacy/types/generated/KnowledgeScopesResponse';
+import type {KnowledgeSearchResponse} from '../../../legacy/types/generated/KnowledgeSearchResponse';
+import type {ModelAccessResponse} from '../../../legacy/types/generated/ModelAccessResponse';
+import type {ModelTargets} from '../../../legacy/types/generated/ModelTargets';
+import type {RagDocumentResponse} from '../../../legacy/types/generated/RagDocumentResponse';
+import type {RagDocumentTextResponse} from '../../../legacy/types/generated/RagDocumentTextResponse';
+import type {RagSetupResponse} from '../../../legacy/types/generated/RagSetupResponse';
+import type {ReindexEstimateResponse} from '../../../legacy/types/generated/ReindexEstimateResponse';
+import type {SaveKnowledgeBaseRequest} from '../../../legacy/types/generated/SaveKnowledgeBaseRequest';
 
 const base = '/api/v1/admin/rag';
 
@@ -56,7 +58,8 @@ export const getKnowledgeBase = (id: string) => useNuxtApp().$customFetch<Knowle
 
 export const createKnowledgeBase = (body: SaveKnowledgeBaseRequest) => useNuxtApp().$customFetch<KnowledgeBaseResponse>(knowledgeBase, {method: 'POST', body});
 
-export const updateKnowledgeBase = (id: string, body: SaveKnowledgeBaseRequest) => useNuxtApp().$customFetch<KnowledgeBaseResponse>(`${knowledgeBase}/${id}`, {method: 'PUT', body});
+export const updateKnowledgeBase = (id: string, body: SaveKnowledgeBaseRequest) =>
+	useNuxtApp().$customFetch<KnowledgeBaseResponse>(`${knowledgeBase}/${id}`, {method: 'PUT', body});
 
 export const deleteKnowledgeBase = (id: string) => useNuxtApp().$customFetch(`${knowledgeBase}/${id}`, {method: 'DELETE'});
 
@@ -74,7 +77,8 @@ export const knowledgeModelAccess = (id: string) => useNuxtApp().$customFetch<Mo
 export const saveKnowledgeModelAccess = (id: string, body: ModelTargets) =>
 	useNuxtApp().$customFetch<ModelAccessResponse>(`${knowledgeBase}/${id}/model-access`, {method: 'PUT', body});
 
-export const inspectCollection = (connectionId: string, body: InspectRequest) => useNuxtApp().$customFetch<InspectResponse>(`${base}/connections/${connectionId}/inspect`, {method: 'POST', body});
+export const inspectCollection = (connectionId: string, body: InspectRequest) =>
+	useNuxtApp().$customFetch<InspectResponse>(`${base}/connections/${connectionId}/inspect`, {method: 'POST', body});
 
 export const knowledgeDocuments = (id: string) => useNuxtApp().$customFetch<RagDocumentResponse[]>(`${knowledgeBase}/${id}/documents`);
 
@@ -87,7 +91,8 @@ export const uploadKnowledgeDocument = (id: string, file: File) =>
 
 export const deleteKnowledgeDocument = (id: string, docId: string) => useNuxtApp().$customFetch(`${knowledgeBase}/${id}/documents/${docId}`, {method: 'DELETE'});
 
-export const retryKnowledgeDocument = (id: string, docId: string) => useNuxtApp().$customFetch<RagDocumentResponse>(`${knowledgeBase}/${id}/documents/${docId}/retry`, {method: 'POST'});
+export const retryKnowledgeDocument = (id: string, docId: string) =>
+	useNuxtApp().$customFetch<RagDocumentResponse>(`${knowledgeBase}/${id}/documents/${docId}/retry`, {method: 'POST'});
 
 export const knowledgeDocumentText = (id: string, docId: string) => useNuxtApp().$customFetch<RagDocumentTextResponse>(`${knowledgeBase}/${id}/documents/${docId}/text`);
 

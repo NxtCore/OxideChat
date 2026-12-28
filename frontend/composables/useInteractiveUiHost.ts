@@ -1,5 +1,7 @@
-import type {InjectionKey, Ref} from 'vue';
-import {asBoolean, asNumber, asString, isSafeStateKey, resolveProps, type UiElementNode} from '~/utils/interactiveUi';
+import {context} from 'nsh';
+import {ref, computed} from '../lib/vue';
+import type {Ref} from '../lib/vue';
+import {asBoolean, asNumber, asString, isSafeStateKey, resolveProps, type UiElementNode} from '../../legacy/utils/interactiveUi';
 
 export interface InteractiveActionEvent {
 	action: string;
@@ -17,14 +19,10 @@ export interface InteractiveUiHost {
 	action(event: InteractiveActionEvent): void;
 }
 
-const HOST: InjectionKey<InteractiveUiHost> = Symbol('interactive-ui-host');
-
-export function provideInteractiveUiHost(host: InteractiveUiHost) {
-	provide(HOST, host);
-}
+export const InteractiveHost = context<InteractiveUiHost | null>(null);
 
 export function useInteractiveUiHost(): InteractiveUiHost {
-	return inject(HOST, () => ({state: ref({}), initialState: ref({}), disabled: ref(true), updateState: () => {}, action: () => {}}), true);
+	return InteractiveHost() ?? {state: ref({}), initialState: ref({}), disabled: ref(true), updateState: () => {}, action: () => {}};
 }
 
 /** Resolved props and the bound state value of one component, for the views in `components/chat/interactive/ui/`. */

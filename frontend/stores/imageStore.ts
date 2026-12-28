@@ -1,7 +1,11 @@
-import {defineStore} from 'pinia';
-import {IMAGE_RUNS_PAGE_SIZE} from '~/composables/api/images';
-import {useBudgetStore} from '~/stores/budgetStore';
-import type {ImageAction, ImageModel, ImageOutput, ImageRun, ImageRunRequest} from '~/types/images';
+import {inflight} from '../../legacy/utils/inflight';
+import {imageModels, imageRuns, startImageRun, imageRun, deleteImageRun} from '../composables/api/images';
+import {withNewestRuns} from '../../legacy/utils/imageRuns';
+import {useMainStore} from './';
+import {defineStore} from '../lib/pinia';
+import {IMAGE_RUNS_PAGE_SIZE} from '../composables/api/images';
+import {useBudgetStore} from './budgetStore';
+import type {ImageAction, ImageModel, ImageOutput, ImageRun, ImageRunRequest} from '../../legacy/types/images';
 
 export const useImageStore = defineStore('images', {
 	state: () => ({
@@ -15,15 +19,17 @@ export const useImageStore = defineStore('images', {
 	getters: {
 		running: state => state.runs.some(run => run.status === 'running'),
 		/** The models that can do `action` with `references` pictures. A chat model needs none to change an SVG or draw it again: it has the code or the prompt. The few models made for SVGs come first, since they would drown among the chat models. */
-		modelsFor: state => (action: ImageAction, output: ImageOutput, references = 0): ImageModel[] =>
-			state.models
-				.filter(
-					({image}) =>
-						image.actions.includes(action) &&
-						image.outputs.includes(output) &&
-						(image.max_references >= references || (image.writes_code && action !== 'vectorize'))
-				)
-				.sort((a, b) => Number(a.image.writes_code) - Number(b.image.writes_code)),
+		modelsFor:
+			state =>
+			(action: ImageAction, output: ImageOutput, references = 0): ImageModel[] =>
+				state.models
+					.filter(
+						({image}) =>
+							image.actions.includes(action) &&
+							image.outputs.includes(output) &&
+							(image.max_references >= references || (image.writes_code && action !== 'vectorize'))
+					)
+					.sort((a, b) => Number(a.image.writes_code) - Number(b.image.writes_code)),
 	},
 	actions: {
 		ensureModels(): Promise<void> {

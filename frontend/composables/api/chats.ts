@@ -1,6 +1,7 @@
-import {useMainStore} from '~/stores';
-import type {ChatSearchResult, ImportChatsResponse, PaginatedResponse} from '~/types/chat';
-import {errorMessage} from '~/utils/format';
+import {useNuxtApp} from '../../lib/nuxt';
+import {useMainStore} from '../../stores';
+import type {ChatSearchResult, ImportChatsResponse, PaginatedResponse} from '../../../legacy/types/chat';
+import {errorMessage} from '../../utils/format';
 
 export interface ChatSearchQuery {
 	q: string;

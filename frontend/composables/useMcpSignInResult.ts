@@ -1,6 +1,8 @@
-import {useMainStore} from '~/stores';
-import {usePreferencesStore} from '~/stores/preferencesStore';
-import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
+import {useRoute, useRouter} from '../lib/nuxt';
+import {onMounted} from '../lib/vue';
+import {useMainStore} from '../stores';
+import {usePreferencesStore} from '../stores/preferencesStore';
+import {useMcpConnectionStore} from '../stores/mcpConnectionStore';
 
 /** Reports the MCP sign-in the server sent the user back from (`mcp_connected` or `mcp_error`), reopens the MCP dialog and clears the query. */
 export function useMcpSignInResult() {

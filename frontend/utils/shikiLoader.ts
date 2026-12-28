@@ -1,4 +1,6 @@
-import {ref} from 'vue';
+import {native, requestAnimationFrame} from '../lib/browser';
+import {inTicks} from '../lib/ticks';
+import {ref} from '../lib/vue';
 import type {HighlighterCore, LanguageInput} from 'shiki/core';
 
 const LANG_ALIASES: Record<string, string> = {
@@ -49,6 +51,9 @@ const pendingLangs = new Map<string, Promise<void>>();
 export const highlightRevision = ref(0);
 export const isShikiCoreReady = ref(false);
 
+/** The regular expressions of a grammar take a native app's JavaScript engine up to a tenth of a second per block. */
+const highlightInTicks = inTicks<string | null>(() => (highlightRevision.value += 1));
+
 export function normalizeShikiLanguage(lang?: string): string {
 	const raw = (lang || '').trim().toLowerCase();
 	if (!raw) return 'text';
@@ -72,7 +77,7 @@ export function ensureShikiCore(): Promise<HighlighterCore> {
 			const hl = await createHighlighterCore({
 				themes: [darkTheme.default, lightTheme.default],
 				langs: [],
-				engine: createJavaScriptRegexEngine(),
+				engine: createJavaScriptRegexEngine(native ? {target: 'ES2018'} : undefined),
 			});
 			coreInstance = hl;
 			isShikiCoreReady.value = true;
@@ -86,6 +91,10 @@ export function ensureShikiCore(): Promise<HighlighterCore> {
 	return corePromise;
 }
 
+// A native app has the grammars at hand and would load them all before it paints the plain code.
+const nextFrame = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 5)));
+let turn = Promise.resolve();
+
 export function ensureShikiLanguage(rawLang: string): Promise<void> {
 	const lang = normalizeShikiLanguage(rawLang);
 	const loader = LANG_LOADERS[lang];
@@ -95,6 +104,7 @@ export function ensureShikiLanguage(rawLang: string): Promise<void> {
 	if (existing) return existing;
 
 	const task = (async () => {
+		if (native) await (turn = turn.then(nextFrame));
 		const [hl, grammarMod] = await Promise.all([ensureShikiCore(), loader()]);
 		if (!loadedLangs.has(lang)) {
 			await hl.loadLanguage(grammarMod.default);
@@ -126,9 +136,12 @@ export function highlightCodeSync(code: string, rawLang: string, theme: 'github-
 		return null;
 	}
 
-	try {
-		return coreInstance.codeToHtml(code, {lang, theme});
-	} catch {
-		return null;
-	}
+	const highlight = () => {
+		try {
+			return coreInstance!.codeToHtml(code, {lang, theme});
+		} catch {
+			return null;
+		}
+	};
+	return native ? (highlightInTicks(`${theme} ${lang} ${code}`, highlight) ?? null) : highlight();
 }

@@ -1,4 +1,5 @@
-import type { ThemeCssVars } from '~/types/chat';
+import {window} from './browser';
+import type {ThemeCssVars} from '../../legacy/types/chat';
 
 export type ThemeMode = 'dark' | 'light';
 export type ThemePreference = ThemeMode | 'system';
@@ -36,17 +37,17 @@ export function applyThemeToElement(themeState: ThemeState, element: HTMLElement
 
 export function clearThemeFromElement(element: HTMLElement) {
 	if (!element) return;
-	
+
 	const style = element.style;
 	const propsToRemove: string[] = [];
-	
+
 	for (let i = 0; i < style.length; i++) {
 		const prop = style[i];
 		if (prop.startsWith('--')) {
 			propsToRemove.push(prop);
 		}
 	}
-	
+
 	propsToRemove.forEach(prop => style.removeProperty(prop));
 }
 
@@ -65,7 +66,13 @@ function parseColorRgb(color: string): [number, number, number] | null {
 	const trimmed = color.trim();
 	if (trimmed.startsWith('#')) {
 		const normalized = trimmed.slice(1);
-		const full = normalized.length === 3 ? normalized.split('').map(c => c + c).join('') : normalized;
+		const full =
+			normalized.length === 3
+				? normalized
+						.split('')
+						.map(c => c + c)
+						.join('')
+				: normalized;
 		if (full.length !== 6) return null;
 		const r = parseInt(full.slice(0, 2), 16);
 		const g = parseInt(full.slice(2, 4), 16);
@@ -108,7 +115,11 @@ function toHex([r, g, b]: [number, number, number]): string {
 	return (
 		'#' +
 		[r, g, b]
-			.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'))
+			.map(v =>
+				Math.max(0, Math.min(255, Math.round(v)))
+					.toString(16)
+					.padStart(2, '0')
+			)
 			.join('')
 	);
 }

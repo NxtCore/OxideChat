@@ -75,13 +75,13 @@ jobs:
               run: cargo test
 
             - name: Generated frontend types are current
-              run: git diff --exit-code frontend/types/generated
+              run: git diff --exit-code legacy/types/generated
 
             - name: Install Bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-            - name: Frontend unit tests and generated prompt
-              working-directory: frontend
+            - name: Shared frontend unit tests and generated prompt
+              working-directory: legacy
               run: |
                   bun install --frozen-lockfile --ignore-scripts
                   bun test utils

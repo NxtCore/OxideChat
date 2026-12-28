@@ -80,7 +80,7 @@ Write the description as plain prose for humans. Do not paste the full diff summ
 ## Before you open the PR
 
 - `cargo fmt` and `cargo clippy --all-targets -- -D warnings` pass.
-- `cargo test` passes, and `cargo test generate_frontend_types` leaves no diff in `frontend/types/generated/`.
+- `cargo test` passes, and `cargo test generate_frontend_types` leaves no diff in `legacy/types/generated/`.
 - New UI features have an e2e spec in `e2e/` (see [e2e/README.md](e2e/README.md)).
 - New user-facing strings go through i18n, not hardcoded text.
 - New modules or patterns are described in the topic file under [docs/agents](docs/agents) that [AGENTS.md](AGENTS.md) lists for their area.

@@ -9,7 +9,7 @@ real LLM provider with a cheap model.
 | ---- | ------- | ------ |
 | 3100 | Proxy that routes `/api`, `/openai`, `/anthropic` and `/health` like nginx does in production | `scripts/proxy.mjs` |
 | 3101 | Backend binary (`target/debug/OxideChat`) | `scripts/start-backend.mjs` |
-| 3102 | Nuxt production build | `scripts/start-frontend.mjs` |
+| 3102 | Nuxt or SolidJS production build | `scripts/start-frontend.mjs` |
 | 3103 | Local stand-in provider for deterministic tests and runs without a key | `scripts/mock-llm.mjs` |
 | 3104 | Local stand-in sign-in provider (OIDC discovery, authorize, token, userinfo) | `scripts/mock-idp.mjs` |
 
@@ -62,6 +62,7 @@ and deleting it in admin settings all apply to the very next request.
 Requirements: Docker, Bun, Rust.
 
 ```bash
+(cd legacy && bun install)
 cd e2e
 bun install
 bunx playwright install chromium firefox webkit
@@ -73,8 +74,8 @@ bunx playwright test
 Use PowerShell for `bun run db:start` on Windows, because Git Bash rewrites the `--tmpfs` path.
 
 - `images.spec.ts` also runs in Firefox and WebKit, because browsers differ in how they draw an SVG into a PNG; every other spec runs in Chromium only. `--project=chromium` leaves the other two out.
-- `E2E_SKIP_BUILD=1` reuses the existing `frontend/.output` build, which saves about 3 minutes per run.
-- `E2E_WEB=solid` tests the SolidJS build of `frontend-nsh` instead of the Nuxt app.
+- `E2E_SKIP_BUILD=1` reuses the selected app's existing `.output` build.
+- `E2E_WEB=solid` tests the SolidJS build in `frontend/`. Run `bun install` in both `legacy/` and `frontend/` for this option. Nuxt in `legacy/` remains the default.
 - `bunx playwright test --ui` opens the interactive runner.
 - `bunx playwright show-report` opens the HTML report with traces, screenshots and videos of failures.
 

@@ -1,3 +1,4 @@
+import {useNuxtApp} from '../../lib/nuxt';
 export const adminTools = () => useNuxtApp().$customFetch('/api/v1/admin/tools');
 
 export const userTools = () => useNuxtApp().$customFetch('/api/v1/tools');

@@ -61,7 +61,7 @@ step "Backend"
 cargo build
 
 step "Frontend"
-(cd frontend && bun install --frozen-lockfile)
+(cd legacy && bun install --frozen-lockfile)
 
 step "Services"
 unit() {
@@ -86,7 +86,7 @@ unit() {
 	UNIT
 }
 unit backend "$root" "$(command -v cargo) run" ExecStartPre=/usr/local/bin/oxidechat-start-db
-unit frontend "$root/frontend" "$(command -v bun) run dev --host 127.0.0.1 --port 5174" ""
+unit frontend "$root/legacy" "$(command -v bun) run dev --host 127.0.0.1 --port 5174" ""
 sudo cp "$here/Caddyfile" /etc/caddy/Caddyfile
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet oxidechat-backend oxidechat-frontend caddy

@@ -1,4 +1,5 @@
-import {fileErrorReason, fileUrl, postFile} from '~/composables/api/files';
+import {ref} from '../lib/vue';
+import {fileErrorReason, fileUrl, postFile} from './api/files';
 
 export const IMAGE_UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 

@@ -1,5 +1,6 @@
-import type {ChatMessage, ChatWithMessages} from '~/types/chat';
-import {slugifyPart} from './presets';
+import {document} from '../lib/browser';
+import type {ChatMessage, ChatWithMessages} from '../../legacy/types/chat';
+import {slugifyPart} from '../../legacy/utils/presets';
 
 export type AssistantContentFormatter = (message: ChatMessage) => string;
 
@@ -23,11 +24,7 @@ function attachmentLines(message: ChatMessage): string[] {
 /**
  * Formats a chat and its messages as an OxideChat JSON export string.
  */
-export function formatChatAsJson(
-	data: ChatWithMessages,
-	formatAssistantContent?: AssistantContentFormatter,
-	exportedAt: string = new Date().toISOString()
-): string {
+export function formatChatAsJson(data: ChatWithMessages, formatAssistantContent?: AssistantContentFormatter, exportedAt: string = new Date().toISOString()): string {
 	const payload = {
 		chat: data.chat,
 		messages: data.messages.map(message =>

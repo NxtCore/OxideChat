@@ -23,4 +23,4 @@ node_modules/
 .codegraph
 CLAUDE.local.md
 
-frontend/public/app/
+legacy/public/app/

@@ -1,5 +1,0 @@
-{
-	"extends": "./.nsh/tsconfig.json",
-	"compilerOptions": {"strict": true, "noImplicitAny": false},
-	"exclude": ["node_modules", ".nsh", "web"]
-}
