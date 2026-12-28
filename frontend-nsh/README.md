@@ -1,6 +1,6 @@
 # OxideChat on NSH (proof of concept)
 
-The Nuxt frontend in `../frontend`, ported to [NSH](https://nsh.dev) 0.11.1. It talks to the same backend and is meant to look and behave the same. Nothing in `../frontend` or the backend changed. The Docker image carries this port only as the interface for the apps, and only when it is built with a signing key.
+The Nuxt frontend in `../frontend`, ported to [NSH](https://nsh.dev) 0.11.1. It talks to the same backend and is meant to look and behave the same. Nothing in `../frontend` or the backend changed. The Docker image of a release shows Nuxt and carries this port only as the interface for the apps, when it is built with a signing key. The test image shows it in the browser too.
 
 ## Run it
 
@@ -30,13 +30,13 @@ API=http://127.0.0.1:3000 PORT=3200 node scripts/serve.mjs
 
 ### In the browser, with SolidJS
 
-The same pages also build without NSH, as a normal web page with real elements, Tailwind 4 and no WebAssembly. This is meant to replace both Nuxt and NSH's web target; until it does, the Docker image still shows Nuxt.
+The same pages also build without NSH, as a normal web page with real elements, Tailwind 4 and no WebAssembly. This is meant to replace both Nuxt and NSH's web target. The Docker image shows it when it is built with `--build-arg WEB=solid`, as the test image is; releases still show Nuxt.
 
 ```bash
 bun run web --port=5174 --host=0.0.0.0
 ```
 
-`API` works as above. `bun run web:build` writes `.output/web`, static files that nginx can serve with every unknown path answered by `index.html`; `bun run web:preview` serves them for a look, on `PORT`. `bun run web:check` checks the types of `web/` and runs its tests.
+`API` works as above. `bun run web:build` writes `.output/web`, static files that nginx serves in the Docker image by the rules of `web/nginx.conf`; `bun run web:preview` serves them for a look, on `PORT`. `bun run web:check` checks the types of `web/` and runs its tests.
 
 `nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts tests/ticks.test.ts tests/server-address.test.ts` runs the self-checks.
 
@@ -79,7 +79,7 @@ The release workflow does not pass them yet. An image that someone builds with o
 
 ### A test server
 
-Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. No release tag is needed: the version comes from the last one and counts the commits since, such as `0.8.1-54-g9093e37`. It is also a tag of the image (`:nsh-0.8.1-54-g9093e37`) and stands in `/app/interface.json`. Other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`. Releases do not use these tags. In the browser the image shows the Nuxt frontend; the apps get the interface from this directory.
+Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. No release tag is needed: the version comes from the last one and counts the commits since, such as `0.8.1-54-g9093e37`. It is also a tag of the image (`:nsh-0.8.1-54-g9093e37`) and stands in `/app/interface.json`. Other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`. Releases do not use these tags. The browser and the apps both get the frontend of this directory, the browser the SolidJS build.
 
 For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image has no interface:
 
@@ -124,8 +124,8 @@ To work on the interface itself without the connect screen, set `url` in `server
 - `lib/page.ts` gives the native apps what the code expects of a browser's page: a document (linkedom, so DOMPurify still cleans Markdown and SVG), `localStorage`, cookies, media queries, global keys and file dialogs. `lib/scheme.ts` follows the system's light or dark mode.
 - NSH knows only part of Tailwind. `cx` in `lib/utils.ts` translates the rest while the app runs, with the lists in `lib/class-names.mjs`; the commands in `package.json` hide NSH's warnings for those. So a warning that still shows is a class without effect: add it to a list if it has an NSH equivalent, write the layout differently if not. `cx` only sees classes that go through it, so on NSH's own elements write `class={cx('tracking-wide')}`, not `class='tracking-wide'`.
 - `lib/theme-bridge.ts` hands a theme's colours, radius, fonts, letter spacing and shadows to NSH. A theme's font shows only where the device has it, as on the web.
-- `web/` is the platform for the browser. `web/vite.config.ts` compiles the same files with SolidJS 1.9, whose reactivity NSH follows, and points `nsh` and `nsh/*` there: `nsh.tsx`, `base.tsx` and `popups.tsx` draw NSH's components with DOM elements (popups with the browser's `popover` and `<dialog>`), `reactivity.tsx` has its signals. The four files in `web/replaced/` stand in for shared ones that work around NSH. A component or prop of NSH that a page starts to use needs its web side there.
-- What only a real page has goes through `lib/page-parts.ts`: `{...attributes({'data-status': …})}` for `data-*`, `aria-*`, `id` and `tabindex`, and `realPage` for a branch. NSH ignores both. Leave out an attribute that the Vue page has and the specs in `../e2e` no longer find the element.
+- `web/` is the platform for the browser. `web/vite.config.ts` compiles the same files with SolidJS 1.9, whose reactivity NSH follows, and points `nsh` and `nsh/*` there: `nsh.tsx`, `base.tsx` and `popups.tsx` draw NSH's components with DOM elements (popups with the browser's `popover` and `<dialog>`), `drag.ts` drags rows, `reactivity.tsx` has its signals. The four files in `web/replaced/` stand in for shared ones that work around NSH. A component or prop of NSH that a page starts to use needs its web side there.
+- What only a real page has goes through `lib/page-parts.ts`: `{...attributes({'data-status': …})}` for `data-*`, `aria-*`, `id` and `tabindex`, and `realPage` for a branch: tables and labels are the browser's own elements there. NSH ignores both. Leave out an attribute that the Vue page has and the specs in `../e2e` no longer find the element.
 - Types and plain helpers are imported from `../frontend`, so they exist once.
 
 ## Limits
@@ -139,13 +139,10 @@ NSH's web target only, not the SolidJS build:
 Everywhere:
 
 - Chart marks cannot be reached with the keyboard: SVG is drawn as an image.
-- On a phone, a gateway model's rows hide the model name where the web page grows wider than the screen.
 - Text is cut off about one character earlier, and rows with inline badges can be up to 3 px off. The header of the request log is one line instead of two, so its rows sit 16 px higher.
 
 The SolidJS build:
 
-- Only the specs of the chat were run against it. The other pages were compared by screenshot.
-- Tables are grids with table roles, as in NSH, not `<table>` elements.
 - It draws in the browser only, so the page is empty until the script has run.
 
 Native apps only:

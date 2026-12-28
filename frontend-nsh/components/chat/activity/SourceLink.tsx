@@ -5,6 +5,8 @@ export default function ChatActivitySourceLink(props: {url: string | null} & Com
 	return (
 		<Dynamic
 			class={props.class}
+			testID={props.testID}
+			accessibilityHint={props.accessibilityHint}
 			is={props.url ? 'a' : 'span'}
 			href={props.url || undefined}
 			target={props.url ? '_blank' : undefined}

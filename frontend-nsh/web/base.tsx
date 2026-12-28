@@ -78,8 +78,8 @@ export function Link(props: Props): JSX.Element {
 		href => (link.href = href)
 	);
 	bind(
-		() => !!props.current,
-		current => (current ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current'))
+		() => props.attributes?.()['aria-current'] ?? (props.current ? 'page' : undefined),
+		current => (current ? link.setAttribute('aria-current', current) : link.removeAttribute('aria-current'))
 	);
 	link.addEventListener('click', event => {
 		if (event.ctrlKey || event.metaKey || event.shiftKey) return;

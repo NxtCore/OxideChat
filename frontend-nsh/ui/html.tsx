@@ -237,10 +237,12 @@ export function HtmlA(props: any): JSX.Element {
 	}
 	return (
 		<Link
+			{...attributes(props)}
 			href={props.href}
 			class={cx('shrink min-w-auto border-border', props.class, trigger?.class?.())}
 			style={props.style}
 			testID={props.testID}
+			accessibilityHint={props.accessibilityHint}
 			accessibilityLabel={props.accessibilityLabel}
 			tooltip={trigger?.tooltip?.() ?? props.tooltip}
 			onOpen={() => {
@@ -275,6 +277,12 @@ export function HtmlLabel(props: any): JSX.Element {
 		if (control?.toggle) control.toggle();
 		else control?.focus?.();
 	};
+	if (realPage)
+		return (
+			<View {...hostProps(props)} class={cx('shrink min-w-auto border-border', props.class)} web={{element: 'label'}}>
+				<LabelContext.Provider value={label}>{props.children}</LabelContext.Provider>
+			</View>
+		);
 	return (
 		<View
 			{...host}
@@ -583,7 +591,7 @@ export function HtmlImg(props: any): JSX.Element {
 	const natural = signal<{width: number; height: number} | null>(null);
 	const address = memo(() => {
 		const src = props.src;
-		return !src || /^(data|blob|https?):/.test(src) ? src : new URL(src, window.location.origin).href;
+		return realPage || !src || /^(data|blob|https?):/.test(src) ? src : new URL(src, window.location.origin).href;
 	});
 	const source = native ? withSession(address) : address;
 	// An <img> without a size takes its picture's; NSH's has none until it loads.
@@ -827,6 +835,22 @@ export function HtmlSummary(props: any): JSX.Element {
 		</View>
 	);
 }
+/** A part of a table as the browser's own element, which lays out the columns itself. */
+const realPart = (element: any) =>
+	function RealPart(props: any): JSX.Element {
+		return (
+			<View
+				{...hostProps(props)}
+				class={cx('border-border', props.class)}
+				style={css(props.style)}
+				onPress={props.onClick ? (event: any) => props.onClick(domEvent(event)) : undefined}
+				web={{element}}
+			>
+				{props.children}
+			</View>
+		);
+	};
+
 // Tables. Every cell is an item of one grid, which gives the columns their common width; a row
 // draws its background and borders on its cells.
 interface Column {
@@ -868,6 +892,18 @@ export function WideScroll(props: any): JSX.Element {
 	const outer = RoomContext();
 	const room = () => Math.min(width(), outer?.() || Infinity);
 	const vertical = () => /max-h-|(^|\s)h-|flex-1/.test(cx(props.class));
+	if (realPage)
+		return (
+			<View
+				class={cx('block shrink overflow-auto', props.class)}
+				testID={props.testID}
+				ref={props.ref}
+				role={props.role}
+				accessibilityLabel={props.accessibilityLabel}
+			>
+				<View class={cx('w-min min-w-full', props.contentClass)}>{props.children}</View>
+			</View>
+		);
 	const wide = () => (
 		<Scroll
 			horizontal
@@ -892,7 +928,7 @@ export function WideScroll(props: any): JSX.Element {
 	);
 }
 
-export function HtmlTable(props: any): JSX.Element {
+function GridTable(props: any): JSX.Element {
 	const phase = signal<'max' | 'min' | null>('max');
 	const columns = signal<Column[]>([]);
 	const count = signal(1);
@@ -968,16 +1004,24 @@ export function HtmlTable(props: any): JSX.Element {
 	);
 }
 
-const section = (kind: Section['kind']) =>
-	function HtmlSection(props: any): JSX.Element {
-		return <SectionContext.Provider value={{kind, class: () => cx(props.class), rows: signal<symbol[]>([])}}>{props.children}</SectionContext.Provider>;
+export const HtmlTable = realPage ? realPart('table') : GridTable;
+
+const section = (kind: Section['kind']) => {
+	const Part = realPage ? realPart(`t${kind}`) : null;
+	return function HtmlSection(props: any): JSX.Element {
+		return (
+			<SectionContext.Provider value={{kind, class: () => cx(props.class), rows: signal<symbol[]>([])}}>
+				{Part ? <Part {...props} /> : props.children}
+			</SectionContext.Provider>
+		);
 	};
+};
 export const useSection = () => SectionContext();
 export const HtmlThead = section('head');
 export const HtmlTbody = section('body');
 export const HtmlTfoot = section('foot');
 
-export function HtmlTr(props: any): JSX.Element {
+function GridRow(props: any): JSX.Element {
 	const id = Symbol('row');
 	const own = SectionContext();
 	const table = TableContext();
@@ -994,20 +1038,11 @@ export function HtmlTr(props: any): JSX.Element {
 		section: own,
 		first: () => own?.rows()[0] === id,
 		last: () => own?.rows().at(-1) === id,
-		testID: realPage ? undefined : props.testID,
+		testID: props.testID,
 	};
-	return (
-		<RowContext.Provider value={row}>
-			{realPage ? (
-				<View {...hostProps(props)} role='row' style={{display: 'contents'} as any}>
-					{props.children}
-				</View>
-			) : (
-				props.children
-			)}
-		</RowContext.Provider>
-	);
+	return <RowContext.Provider value={row}>{props.children}</RowContext.Provider>;
 }
+export const HtmlTr = realPage ? realPart('tr') : GridRow;
 
 const BOX = /^(?:dark:)?(bg-|border|opacity-|transition|text-|font-|uppercase|tracking-|align-|cursor-|divide-|leading-)/;
 
@@ -1089,20 +1124,22 @@ const cell = (heading: boolean) =>
 			</View>
 		);
 	};
-export const HtmlTh = cell(true);
-export const HtmlTd = cell(false);
+export const HtmlTh = realPage ? realPart('th') : cell(true);
+export const HtmlTd = realPage ? realPart('td') : cell(false);
 /** Wrapping items in a cell. NSH counts them as one line in a table's narrowest layout, so they are stacked while that is measured. */
 export function WrapRow(props: any): JSX.Element {
 	const table = TableContext();
 	return <View class={cx('flex flex-wrap', props.class, table?.measuring() === 'min' ? 'flex-col' : '')}>{props.children}</View>;
 }
-export function HtmlCaption(props: any): JSX.Element {
+function GridCaption(props: any): JSX.Element {
 	return (
 		<View class={cx('text-center', props.class)} style={{gridColumn: '1 / -1'}}>
 			{props.children}
 		</View>
 	);
 }
+
+export const HtmlCaption = realPage ? realPart('caption') : GridCaption;
 
 const TAGS: Record<string, any> = {button: HtmlButton, a: HtmlA, img: HtmlImg, input: HtmlInput, form: HtmlForm, label: HtmlLabel};
 

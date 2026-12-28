@@ -12,7 +12,7 @@ export default function SettingsProvidersModels(props: {setup: ProviderSetup} & 
 	const t = (key: string) => store.getTranslation(`settings.providers.${key}`);
 
 	return (
-		<SettingsProvidersSection title={t('setup.models_title')} description={t('setup.models_description')}>
+		<SettingsProvidersSection classList={props.classList} title={t('setup.models_title')} description={t('setup.models_description')}>
 			<View class='grid gap-3 sm:grid-cols-2' role='radiogroup'>
 				<SettingsProvidersChoice
 					selected={!props.setup.form.fixedModels}

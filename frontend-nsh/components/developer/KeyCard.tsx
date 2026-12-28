@@ -52,8 +52,8 @@ export default function DeveloperKeyCard(
 								{' · '}
 								{store.getTranslation('developer.keys.expires', {date: formatDateTime(props.apiKey.expires_at)})}
 							</If>
+							<If when={props.timestampsExtraSlot}> {renderSlot(props.timestampsExtraSlot)}</If>
 						</Text>
-						{renderSlot(props.timestampsExtraSlot)}
 					</View>
 					{renderSlot(props.hintsSlot)}
 				</View>

@@ -11,6 +11,7 @@ import {CHAT_PROTOCOLS, UPSTREAM_PATHS} from '../../../../frontend/types/generat
 import type {Protocol} from '../../../../frontend/types/generated/Protocol';
 import {ref, computed} from '../../../lib/vue';
 import type {ComponentProps} from '../../../lib/vue';
+import {attributes} from '../../../lib/page-parts';
 
 export default function SettingsProvidersEndpoints(props: {setup: ProviderSetup} & ComponentProps) {
 	const store = useMainStore();
@@ -21,9 +22,9 @@ export default function SettingsProvidersEndpoints(props: {setup: ProviderSetup}
 	const extraPaths = computed(() => (props.setup.editableEndpoint ? Object.keys(props.setup.form.paths).filter(path => !KNOWN_PATHS.has(path)) : []));
 
 	const rowAttrs = (protocol: Protocol) => ({
-		class: 'flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 sm:flex-nowrap',
-		'data-testid': `provider-protocol-${protocol}`,
-		'data-disabled': props.setup.locked(protocol) ? '' : undefined,
+		class: 'border-b border-border last:border-b-0 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-2.5 sm:flex-nowrap',
+		testID: `provider-protocol-${protocol}`,
+		...attributes({'data-disabled': props.setup.locked(protocol) ? '' : undefined}),
 	});
 
 	return (
@@ -61,10 +62,10 @@ export default function SettingsProvidersEndpoints(props: {setup: ProviderSetup}
 						<View class='block -mx-5 border-y border-border'>
 							<Each of={each(CHAT_PROTOCOLS)} key={protocol => protocol}>
 								{protocol => (
-									<View class='border-b border-border last:border-b-0 block' {...rowAttrs(protocol())}>
+									<View {...rowAttrs(protocol())}>
 										<SettingsProvidersRouteCheck setup={props.setup} protocol={protocol()} />
 										<SettingsProvidersRoutePath setup={props.setup} protocol={protocol()} edit={editPaths.value} />
-										<Text>
+										<>
 											<If
 												when={protocol() === props.setup.mainProtocol}
 												else={
@@ -93,7 +94,7 @@ export default function SettingsProvidersEndpoints(props: {setup: ProviderSetup}
 													{t('setup.chat_default')}
 												</Text>
 											</If>
-										</Text>
+										</>
 									</View>
 								)}
 							</Each>
@@ -112,7 +113,7 @@ export default function SettingsProvidersEndpoints(props: {setup: ProviderSetup}
 									<View class='block '>
 										<Each of={each(group().protocols)} key={protocol => protocol}>
 											{protocol => (
-												<View class='border-b border-border last:border-b-0 block' {...rowAttrs(protocol())}>
+												<View {...rowAttrs(protocol())}>
 													<SettingsProvidersRouteCheck setup={props.setup} protocol={protocol()} />
 													<SettingsProvidersRoutePath setup={props.setup} protocol={protocol()} edit={editPaths.value} />
 												</View>

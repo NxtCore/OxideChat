@@ -20,7 +20,7 @@ test.describe('authentication', () => {
 		await page.getByLabel(t('auth.login.email')).fill(MEMBER.email);
 		await page.getByLabel(t('auth.login.password')).fill('wrong-password-123!');
 		await page.getByRole('button', {name: t('auth.login.submit')}).click();
-		await expect(page.locator('[data-sonner-toast]').first()).toBeVisible();
+		await expect(page.getByRole('alert')).toBeVisible();
 		await expect(page).toHaveURL(/\/auth\/login/);
 	});
 
@@ -50,7 +50,7 @@ test.describe('authentication', () => {
 		};
 		const cachedUserData = () =>
 			page.evaluate(() => {
-				const state = (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$pinia.state.value;
+				const state = ((document.querySelector('#__nuxt') as any)?.__vue_app__.config.globalProperties ?? (document.querySelector('#app') as any).app).$pinia.state.value;
 				return {notices: state.notices.notices, loadedAt: state.notices.loadedAt, budget: state.budget.myStatus, tools: state.preferences.userTools.length, mcpServers: state.preferences.userMcpServers.length, models: state.model.models.length, keys: state.developer.keys.length};
 			});
 

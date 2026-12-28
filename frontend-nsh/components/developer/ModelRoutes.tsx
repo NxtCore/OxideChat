@@ -52,6 +52,7 @@ export default function DeveloperModelRoutes(props: {routes: RouteResponse[]} & 
 								<HtmlDiv
 									class={cx('inline-flex items-center rounded-full px-1.5 py-0.5', group().class)}
 									accessibilityLabel={[group().title, ...group().lines].join('. ')}
+									tabindex='0'
 									testID={`model-routes-${group().id}`}
 								>
 									<Dynamic class='h-3.5 w-3.5' is={group().icon} />

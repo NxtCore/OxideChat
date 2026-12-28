@@ -120,7 +120,7 @@ export default function ChatCodePreview(
 									</Text>
 								</ShadButton>
 							</View>
-							<WideScroll class='font-mono whitespace-nowrap' contentClass='block p-4'>
+							<WideScroll class='font-mono whitespace-pre' contentClass='block p-4'>
 								<Text class='min-h-6 pt-0.5'>
 									<Text class='font-mono text-sm leading-relaxed'>{props.code}</Text>
 								</Text>

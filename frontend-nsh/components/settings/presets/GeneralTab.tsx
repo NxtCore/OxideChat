@@ -157,7 +157,7 @@ export default function SettingsPresetsGeneralTab(
 								<Copy class='h-3.5 w-3.5' />
 							</ShadButton>
 							<WideScroll
-								class='font-mono text-xs leading-relaxed text-foreground whitespace-nowrap'
+								class='font-mono text-xs leading-relaxed text-foreground whitespace-pre'
 								contentClass='block p-3 pr-10'
 								testID='preset-api-snippet'
 							>

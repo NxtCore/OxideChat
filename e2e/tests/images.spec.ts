@@ -305,7 +305,7 @@ test.describe('Images page', () => {
 		await api.delete(`/api/v1/image-runs/${items[0]!.id}`);
 		await expect(run).toHaveCount(0);
 
-		const open = (path: string) => page.evaluate(target => (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$router.push(target), path);
+		const open = (path: string) => page.evaluate(target => ((document.querySelector('#__nuxt') as any)?.__vue_app__.config.globalProperties ?? (document.querySelector('#app') as any).app).$router.push(target), path);
 		await open('/settings/providers');
 		await page.getByTestId(`provider-enabled-${providerId}`).click();
 		await expect(page.getByTestId(`provider-enabled-${providerId}`)).not.toBeChecked();

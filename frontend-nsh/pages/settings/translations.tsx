@@ -1,4 +1,5 @@
 import {cx} from '../../lib/utils';
+import {attributes} from '../../lib/page-parts';
 import {View, Text} from 'nsh';
 import {each} from '../../lib/vue';
 import {HtmlLabel, HtmlButton} from '../../ui/html';
@@ -172,14 +173,16 @@ export default function PagesSettingsTranslations(props: ComponentProps) {
 											}}
 										>
 											<View class='flex items-center gap-2'>
-												<Text class='shrink font-mono truncate text-xs text-muted-foreground'>{row().key_path}</Text>
+												<Text class='shrink font-mono truncate text-xs text-muted-foreground' {...attributes({'data-allow-key': ''})}>
+													{row().key_path}
+												</Text>
 												<If when={row().is_override}>
 													<ShadBadge class='shrink-0 text-xs' variant='secondary'>
 														<Text class='shrink min-w-auto'>{store.getTranslation('settings.translations.edited')}</Text>
 													</ShadBadge>
 												</If>
 											</View>
-											<Text class='mt-1 text-sm text-foreground' web={{element: 'p'}}>
+											<Text class='mt-1 text-sm text-foreground' {...attributes({'data-allow-key': ''})} web={{element: 'p'}}>
 												{row().value}
 											</Text>
 										</HtmlButton>
@@ -219,7 +222,7 @@ export default function PagesSettingsTranslations(props: ComponentProps) {
 						<ShadDialogTitle>
 							<Text>{store.getTranslation('settings.translations.edit')}</Text>
 						</ShadDialogTitle>
-						<ShadDialogDescription class={cx('break-all')} data-allow-key>
+						<ShadDialogDescription class={cx('break-all')} data-allow-key=''>
 							<Text>{editing.value?.key_path}</Text>
 						</ShadDialogDescription>
 					</ShadDialogHeader>
@@ -232,7 +235,7 @@ export default function PagesSettingsTranslations(props: ComponentProps) {
 							rows='4'
 							testID='translation-value'
 						/>
-						<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+						<Text class='text-xs text-muted-foreground' {...attributes({'data-allow-key': ''})} web={{element: 'p'}}>
 							{store.getTranslation('settings.translations.placeholders_hint')}
 						</Text>
 					</View>

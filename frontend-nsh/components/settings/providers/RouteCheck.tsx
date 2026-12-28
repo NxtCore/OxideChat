@@ -18,7 +18,7 @@ export default function SettingsProvidersRouteCheck(props: {setup: ProviderSetup
 	});
 
 	return (
-		<Text>
+		<>
 			<ShadCheckbox
 				id={`provider-route-${props.protocol}`}
 				modelValue={served.value}
@@ -31,6 +31,6 @@ export default function SettingsProvidersRouteCheck(props: {setup: ProviderSetup
 					<Text class='block text-xs text-muted-foreground'>{store.getTranslation(note.value)}</Text>
 				</If>
 			</HtmlLabel>
-		</Text>
+		</>
 	);
 }

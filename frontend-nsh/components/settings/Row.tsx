@@ -12,7 +12,7 @@ export default function SettingsRow(props: {label: string; hint?: string; warnin
 			)}
 			testID={props.testID}
 		>
-			<View class='block min-w-0'>
+			<View class='shrink block min-w-0'>
 				<Text class='text-sm font-medium text-foreground' web={{element: 'p'}}>
 					{props.label}
 				</Text>

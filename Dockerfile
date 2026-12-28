@@ -1,3 +1,6 @@
+# The web app in the image: `nuxt`, or `solid` for the pages of the NSH apps built with SolidJS.
+ARG WEB=nuxt
+
 FROM oven/bun:1-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS frontend-source
 
 WORKDIR /frontend
@@ -41,10 +44,24 @@ RUN if [ -n "$APP_VERSION" ] && [ -f /interface/interface.json ]; then \
 
 # -----------------------------------------------------------------------------
 
-FROM frontend-source AS frontend-builder
+FROM frontend-source AS frontend-nuxt
 
 COPY --from=interface-builder /interface/ ./public/app/
-RUN bun run build
+RUN bun run build && cp nginx.conf .output/
+
+# -----------------------------------------------------------------------------
+
+FROM frontend-source AS frontend-solid
+
+COPY --from=interface-builder /interface/ ./public/app/
+COPY frontend-nsh/ /frontend-nsh/
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    cd /frontend-nsh && bun install --frozen-lockfile && bun run web:build && \
+    cp web/nginx.conf .output/ && mv .output /frontend/
+
+# -----------------------------------------------------------------------------
+
+FROM frontend-${WEB} AS frontend-builder
 
 # -----------------------------------------------------------------------------
 
@@ -133,9 +150,11 @@ RUN printf '%s\n' \
     'TRUSTED_PROXIES= HOST=127.0.0.1 PORT=3001 TRUST_PROXY=true ./oxidechat &' \
     'API_PID=$!' \
     '' \
-    '# Start Nuxt SSR server in background' \
-    'cd /app/.output && NITRO_HOST=127.0.0.1 NITRO_PORT=3000 NUXT_BASE_URL=http://127.0.0.1:3001 bun server/index.mjs &' \
-    'NUXT_PID=$!' \
+    '# Start Nuxt SSR server in background; nginx serves the files of the SolidJS app itself' \
+    'if [ -d /app/.output/server ]; then' \
+    '  (cd /app/.output && NITRO_HOST=127.0.0.1 NITRO_PORT=3000 NUXT_BASE_URL=http://127.0.0.1:3001 exec bun server/index.mjs) &' \
+    '  NUXT_PID=$!' \
+    'fi' \
     '' \
     '# Start nginx in foreground' \
     'nginx -g "daemon off;" &' \

@@ -72,7 +72,9 @@ export default function SettingsUsersRolesTab(props: {overview: UserOverviewResp
 											>
 												<View class='block min-w-0 flex-1 basis-56'>
 													<Text class='block text-sm text-foreground'>{store.getTranslation(`roles.permission.${permission().name}`)}</Text>
-													<Text class='block font-mono text-xs text-muted-foreground'>{permission().name}</Text>
+													<Text class='block font-mono text-xs text-muted-foreground' {...attributes({'data-allow-key': ''})}>
+														{permission().name}
+													</Text>
 												</View>
 												<View class='shrink min-w-auto flex flex-wrap gap-1.5'>
 													<Each of={each(permission().sources)} key={source => source.role}>
@@ -84,7 +86,9 @@ export default function SettingsUsersRolesTab(props: {overview: UserOverviewResp
 																<Shield class='h-3 w-3' />
 																<Text class='shrink min-w-auto text-foreground'>{source().role}</Text>
 																<If when={source().through !== permission().name}>
-																	<Text class='shrink min-w-auto'>{t('via', {permission: source().through})}</Text>
+																	<Text class='shrink min-w-auto' {...attributes({'data-allow-key': ''})}>
+																		{t('via', {permission: source().through})}
+																	</Text>
 																</If>
 															</View>
 														)}

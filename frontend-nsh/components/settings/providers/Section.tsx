@@ -4,7 +4,12 @@ import type {ComponentProps} from '../../../lib/vue';
 
 export default function SettingsProvidersSection(props: {title?: string; description?: string} & ComponentProps) {
 	return (
-		<View class='shrink min-w-auto block space-y-4 rounded-lg border border-border bg-card p-5' testID={props.testID} web={{element: 'section'}}>
+		<View
+			class='shrink min-w-auto block space-y-4 rounded-lg border border-border bg-card p-5'
+			testID={props.testID}
+			classList={props.classList}
+			web={{element: 'section'}}
+		>
 			<If when={props.title || props.actionsSlot}>
 				<View class='flex items-start justify-between gap-3'>
 					<View class='shrink min-w-auto block'>

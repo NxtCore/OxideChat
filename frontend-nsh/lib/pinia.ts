@@ -8,6 +8,7 @@ interface Options {
 }
 
 const factories: (() => any)[] = [];
+export const stores: Record<string, any> = {};
 
 // Stores own computed values and watchers, which NSH ends with the component that creates them:
 // main.tsx makes every store before it mounts so that no component does.
@@ -31,6 +32,7 @@ export function defineStore(id: string, definition: any, _options?: any): any {
 		store = typeof definition === 'function' ? reactive((definition as Setup)()) : fromOptions(definition);
 		const raw: any = toRaw(store);
 		raw.$id = id;
+		stores[id] = store;
 		raw.$patch = (patch: any) => (typeof patch === 'function' ? patch(store) : Object.assign(store, patch));
 		return store;
 	};

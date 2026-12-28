@@ -443,7 +443,7 @@ export default function SettingsToolTestDialog(
 								<HtmlSummary class='cursor-pointer text-muted-foreground hover:text-foreground'>
 									<Text>{store.getTranslation('settings.tool_test.view_output')}</Text>
 								</HtmlSummary>
-								<WideScroll class='font-mono whitespace-nowrap h-[200px] mt-2 bg-muted rounded text-xs' contentClass='block p-2'>
+								<WideScroll class='font-mono whitespace-pre h-[200px] mt-2 bg-muted rounded text-xs' contentClass='block p-2'>
 									<Text>{JSON.stringify(testResult.value.output, null, 2)}</Text>
 								</WideScroll>
 							</HtmlDetails>

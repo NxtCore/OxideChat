@@ -152,7 +152,7 @@ export function VueFlow(props: any): JSX.Element {
 	};
 	return (
 		<View
-			class='size-full overflow-hidden relative'
+			class='size-full overflow-hidden relative select-none'
 			onLayout={event => canvas.set(event.bounds.size)}
 			onMouseMove={pan}
 			onMouseLeave={() => (last = null)}
@@ -163,7 +163,11 @@ export function VueFlow(props: any): JSX.Element {
 			</If>
 			<View class='absolute left-0 top-0' style={{transform: [{translateX: view().x}, {translateY: view().y}, {scale: view().zoom}], transformOrigin: 'top left'}}>
 				<If when={props.nodes?.length}>
-					<Image class='absolute' src={lines().url} style={{left: lines().left, top: lines().top, width: lines().width, height: lines().height}} />
+					<Image
+						class='absolute'
+						src={lines().url}
+						style={{left: lines().left, top: lines().top, width: lines().width, height: lines().height, maxWidth: lines().width}}
+					/>
 				</If>
 				<Each of={props.nodes ?? []} key={(node: Node) => node.id}>
 					{(node: any) => (

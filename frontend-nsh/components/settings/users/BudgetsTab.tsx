@@ -21,6 +21,7 @@ export default function SettingsUsersBudgetsTab(props: {budgets: EffectiveBudget
 
 	return (
 		<SettingsUsersSection
+			classList={props.classList}
 			title={t('budgets_title')}
 			description={t('budgets_description')}
 			to='/settings/budgets'

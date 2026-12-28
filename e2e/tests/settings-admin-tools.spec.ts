@@ -21,7 +21,7 @@ test.describe('admin configuration', () => {
 		}
 	});
 
-	test('a custom instance name and icon show up everywhere and the icon is public', async ({page, api, browser, baseURL}) => {
+	test('a custom instance name and icon show up everywhere and the icon is public', async ({page, t, api, browser, baseURL}) => {
 		await page.goto('/settings/admin-config');
 		await page.getByTestId('config-instance-name').fill('Acme Chat');
 		await page.getByTestId('config-instance-icon-input').setInputFiles({name: 'icon.png', mimeType: 'image/png', buffer: ONE_PIXEL_PNG});
@@ -33,7 +33,7 @@ test.describe('admin configuration', () => {
 			const base = await api.get('/api/v1/base');
 			expect(base.instance.name).toBe('Acme Chat');
 			expect(base.instance.icon_id).toBeTruthy();
-			await expect(page).toHaveTitle('Acme Chat - Settings');
+			await expect(page).toHaveTitle(`${t('settings.tabs.admin_config')} - Acme Chat`);
 
 			await page.goto('/');
 			await expect(page.getByTestId('app-name')).toHaveText('Acme Chat');

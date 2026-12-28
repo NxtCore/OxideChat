@@ -133,7 +133,7 @@ export default function SettingsProviderModelsEditor(props: ComponentProps) {
 												{code => (
 													<ShadDropdownMenuCheckboxItem
 														modelValue={model()[group().field].includes(code())}
-														onSelect={() => {}}
+														onSelect={event => event.preventDefault()}
 														onUpdateModelValue={checked => toggle(model(), group().field, code(), checked === true)}
 													>
 														<Text class='shrink min-w-auto font-mono text-xs'>{code()}</Text>

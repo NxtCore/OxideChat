@@ -3,11 +3,11 @@ import {host} from '../host';
 
 export const realPage = true;
 
-const OWN = /^(data-|aria-)|^(id|tabindex|type|name|min|max|step|rows|spellcheck|inputmode)$/;
+const OWN = /^(data-|aria-)|^(id|tabindex|type|name|min|max|step|rows|spellcheck|inputmode|for|colspan|scope)$/;
 
 /** The attributes a page's own scripts, styles and tests look for. */
 export const attributes = (props: any): any => ({
-	attributes: () => Object.fromEntries(Object.keys(props).flatMap(name => (OWN.test(name) ? [[name, props[name]]] : []))),
+	attributes: () => ({...props.attributes?.(), ...Object.fromEntries(Object.keys(props).flatMap(name => (OWN.test(name) ? [[name, props[name]]] : [])))}),
 });
 
 export function fileInput(props: any): any {

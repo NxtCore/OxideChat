@@ -360,7 +360,7 @@ export default function PagesDeveloperGatewayModelsId(props: ComponentProps) {
 														</HtmlButton>
 													</View>
 												</If>
-												<View class='flex items-center gap-2 rounded-lg border border-border bg-card p-3' testID='gateway-model-target'>
+												<View class='flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3' testID='gateway-model-target'>
 													<DragHandle
 														class={cx('shrink min-w-auto block drag-handle cursor-grab touch-none text-muted-foreground')}
 														accessibilityHint={t('drag')}
@@ -372,7 +372,7 @@ export default function PagesDeveloperGatewayModelsId(props: ComponentProps) {
 													<View class='flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary'>
 														<Text class='shrink min-w-auto'>{tierOf(slot.index) + 1}</Text>
 													</View>
-													<View class='block min-w-0 flex-1'>
+													<View class='block min-w-0 flex-1 basis-40'>
 														<Text class='truncate text-sm font-medium text-foreground' web={{element: 'p'}}>
 															{slot.item.display_name}
 														</Text>

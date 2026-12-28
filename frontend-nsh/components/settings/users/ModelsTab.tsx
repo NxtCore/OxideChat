@@ -28,6 +28,7 @@ export default function SettingsUsersModelsTab(props: {access: UserModelAccessRe
 
 	return (
 		<SettingsUsersSection
+			classList={props.classList}
 			title={t('models_title')}
 			description={t('models_description', {usable: props.access.usable, total: props.access.total})}
 			to='/settings/teams'

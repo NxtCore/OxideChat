@@ -18,6 +18,7 @@ export default function SettingsUsersKeysTab(props: {keys: AdminKey[]} & Compone
 
 	return (
 		<SettingsUsersSection
+			classList={props.classList}
 			title={t('keys_title')}
 			description={t('keys_description')}
 			to='/developer/gateway-admin'

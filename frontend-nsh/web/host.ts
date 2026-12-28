@@ -13,7 +13,11 @@ function toCss(style: any): Record<string, string> {
 	for (const [name, value] of Object.entries(Object.assign({}, ...[style].flat(Infinity).filter(Boolean)))) {
 		if (value === null || value === undefined) continue;
 		const property = kebab(name);
-		if (Array.isArray(value)) out[property] = value.map(part => `${part}px`).join(' ');
+		if (property === 'transform' && Array.isArray(value))
+			out[property] = value
+				.flatMap(part => Object.entries(part).map(([move, by]) => `${move}(${typeof by === 'number' && move.startsWith('translate') ? `${by}px` : by})`))
+				.join(' ');
+		else if (Array.isArray(value)) out[property] = value.map(part => `${part}px`).join(' ');
 		else out[property] = typeof value === 'number' && !UNITLESS.test(property) ? `${value}px` : String(value);
 	}
 	return out;
@@ -81,7 +85,11 @@ export const nshEvent = (event: any) => ({
 	key: event.key,
 	modifiers: {control: event.ctrlKey, shift: event.shiftKey, alt: event.altKey, platform: event.metaKey},
 	isComposing: event.isComposing,
-	position: {x: event.offsetX, y: event.offsetY},
+	get position() {
+		const {left, top} = event.currentTarget.getBoundingClientRect();
+		return {x: event.clientX - left, y: event.clientY - top};
+	},
+	pressedButton: event.buttons ? 'left' : null,
 	pagePosition: {x: event.clientX, y: event.clientY},
 	clickCount: event.detail,
 	pointerId: event.pointerId,
@@ -109,6 +117,12 @@ function listen(element: HTMLElement, props: any) {
 		element.addEventListener(type, event => {
 			if (type === 'contextmenu' && props[name]) event.preventDefault();
 			props[name]?.(nshEvent(event));
+		});
+	}
+	if (props.onWheel) {
+		element.addEventListener('wheel', event => {
+			event.preventDefault();
+			props.onWheel?.(Object.assign(nshEvent(event), {delta: {x: event.deltaX, y: event.deltaY}}));
 		});
 	}
 	if (props.onFileDrop) {

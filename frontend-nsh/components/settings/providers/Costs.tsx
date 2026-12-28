@@ -13,7 +13,7 @@ export default function SettingsProvidersCosts(props: {setup: ProviderSetup} & C
 
 	return (
 		<>
-			<SettingsProvidersSection title={t('setup.costs_title')} description={t('reported_cost_hint')}>
+			<SettingsProvidersSection classList={props.classList} title={t('setup.costs_title')} description={t('reported_cost_hint')}>
 				<View class='grid gap-3 sm:grid-cols-2' role='radiogroup'>
 					<Each of={each(REPORTED_COST_UNITS)} key={unit => unit}>
 						{unit => (

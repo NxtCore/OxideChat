@@ -327,7 +327,7 @@ export default function SettingsKnowledgeSourceForm(props: {readonly?: boolean} 
 							<Each of={each(info.value.sample)} key={(record, index) => index}>
 								{(record, index) => (
 									<WideScroll
-										class='font-mono whitespace-nowrap max-h-48 rounded-md border border-border bg-muted/40 text-xs'
+										class='font-mono whitespace-pre max-h-48 rounded-md border border-border bg-muted/40 text-xs'
 										contentClass='block p-3'
 										testID='knowledge-source-sample'
 									>

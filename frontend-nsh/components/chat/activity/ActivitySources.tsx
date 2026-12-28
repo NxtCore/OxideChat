@@ -42,7 +42,7 @@ export default function ChatActivitySources(props: {tools: ChatMessageToolCall[]
 											{']'}
 										</Text>
 										<Text>
-											{source().title}
+											{` ${source().title}`}
 											{source().section ? ` › ${source().section}` : ''}
 											{source().page ? ` (${store.getTranslation('knowledge.search.page', {page: String(source().page)})})` : ''}
 										</Text>

@@ -46,7 +46,13 @@ export default function SettingsUsersTeamsTab(props: {overview: UserOverviewResp
 	);
 
 	return (
-		<SettingsUsersSection title={t('teams_title')} to={canViewTeams.value ? '/settings/teams' : undefined} linkLabel={t('manage_teams')} testId='user-teams-section'>
+		<SettingsUsersSection
+			classList={props.classList}
+			title={t('teams_title')}
+			to={canViewTeams.value ? '/settings/teams' : undefined}
+			linkLabel={t('manage_teams')}
+			testId='user-teams-section'
+		>
 			<SettingsAssignmentPicker
 				modelValue={props.targets}
 				options={options.value}

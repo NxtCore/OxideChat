@@ -122,7 +122,7 @@ test.describe('provider routing', () => {
 		const visitor = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}});
 		const page = await visitor.newPage();
 		const selectorEnabled = () =>
-			page.evaluate(() => (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$pinia.state.value.main.base?.chat_provider_selector?.enabled ?? null);
+			page.evaluate(() => ((document.querySelector('#__nuxt') as any)?.__vue_app__.config.globalProperties ?? (document.querySelector('#app') as any).app).$pinia.state.value.main.base?.chat_provider_selector?.enabled ?? null);
 		try {
 			await api.patch('/api/v1/admin/config', {provider_routing: {...before, selector_enabled: false}});
 			await api.put(`/api/v1/admin/teams/${team.id}`, {

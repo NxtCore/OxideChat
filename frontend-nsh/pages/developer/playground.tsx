@@ -370,9 +370,7 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 																			<Copy class='h-4 w-4' />
 																		</ShadButton>
 																		<WideScroll
-																			class={cx(
-																				'font-mono whitespace-nowrap max-h-[60dvh] text-xs leading-relaxed text-foreground'
-																			)}
+																			class={cx('font-mono whitespace-pre max-h-[60dvh] text-xs leading-relaxed text-foreground')}
 																			contentClass='block p-4 pr-12'
 																			testID={`playground-code-${language()}`}
 																		>
@@ -397,7 +395,7 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 																		{store.getTranslation('developer.playground.request')}
 																	</Text>
 																	<WideScroll
-																		class='font-mono whitespace-nowrap max-h-80 rounded-md bg-muted text-xs text-foreground'
+																		class='font-mono whitespace-pre max-h-80 rounded-md bg-muted text-xs text-foreground'
 																		contentClass='block p-3'
 																		testID='playground-request'
 																	>

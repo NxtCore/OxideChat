@@ -22,6 +22,7 @@ export default function SettingsUsersPresetsTab(props: {presets: AdminPresetResp
 
 	return (
 		<SettingsUsersSection
+			classList={props.classList}
 			title={t('presets_title')}
 			description={t('presets_description')}
 			to='/settings/presets?tab=all'

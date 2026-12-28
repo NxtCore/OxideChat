@@ -300,9 +300,9 @@ test.describe('failed chat turns', () => {
 	});
 
 	test('an arena round whose connection drops shows the error and unlocks the chat', async ({page, api, t}) => {
-		const {providerId, model} = await createSyncedProvider(api, uniqueName('arena-drop'));
+		const {providerId} = await createSyncedProvider(api, uniqueName('arena-drop'));
 		const models: {id: string; model_id: string}[] = await api.get(`/api/v1/admin/providers/${providerId}/models`);
-		const slow = models.find(candidate => candidate.model_id.endsWith('mock-slow'))!;
+		const [slow, failing] = ['mock-slow', 'mock-error'].map(name => models.find(candidate => candidate.model_id.endsWith(name))!);
 		const slug = uniqueName('arena-drop').toLowerCase().replace(/[^a-z0-9]+/g, '-');
 		const arena = await api.post('/api/v1/presets', {
 			scope: 'installation',
@@ -310,7 +310,7 @@ test.describe('failed chat turns', () => {
 			slug,
 			name: slug,
 			base_model_id: slow.id,
-			levels: [slow.id, model.id].map((model_id, index) => ({key: `m${index + 1}`, model_id})),
+			levels: [slow.id, failing.id].map((model_id, index) => ({key: `m${index + 1}`, model_id})),
 		});
 		try {
 			await page.goto('/');

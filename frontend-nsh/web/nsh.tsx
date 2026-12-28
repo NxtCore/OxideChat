@@ -2,6 +2,7 @@
 import {insert, Portal, render} from 'solid-js/web';
 import type {JSX} from 'solid-js';
 import {twMerge} from 'tailwind-merge';
+import {dragSource, dropZone} from './drag';
 import {elementFor, host, bindStyle} from './host';
 import {bind, signal, untracked} from './reactivity';
 
@@ -11,6 +12,8 @@ type Props = Record<string, any>;
 
 export function View(props: Props): JSX.Element {
 	const element = host(elementFor(props, 'div'), props, 'view');
+	if ('dragValue' in props) dragSource(element, props);
+	if ('canDrop' in props) dropZone(element, props);
 	insert(element, () => props.children);
 	return element;
 }

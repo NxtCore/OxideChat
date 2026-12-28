@@ -50,9 +50,11 @@ test.describe('temporary chats', () => {
 		expect(await listed()).toBe(false);
 		await page.setViewportSize({width: 320, height: 690});
 		const notice = page.getByTestId('temporary-chat-banner');
-		const text = await notice.getByText(t('chat.temporary.banner', {time: inHours(24)})).boundingBox();
-		const save = await page.getByTestId('save-temporary-chat').boundingBox();
-		expect(save!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+		await expect(async () => {
+			const text = await notice.getByText(t('chat.temporary.banner', {time: inHours(24)})).boundingBox();
+			const save = await page.getByTestId('save-temporary-chat').boundingBox();
+			expect(save!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+		}).toPass();
 		await expect(page.getByTestId('delete-temporary-chat')).toBeInViewport({ratio: 1});
 		await page.getByTestId('save-temporary-chat').click();
 		await expect(page.getByText(t('chat.temporary.saved'))).toBeVisible();

@@ -106,7 +106,7 @@ if [[ $PROFILE == production ]]; then
 
 	# The image's own nginx.conf, unchanged but for file paths, trusting the TLS proxy in front like TRUSTED_PROXIES=127.0.0.1.
 	echo "set_real_ip_from 127.0.0.1;" >"$OUT/nginx/real_ip.conf"
-	sed -e "s|pid /tmp/nginx.pid;|pid $OUT/nginx/app.pid;|" -e "s|/tmp/nginx/real_ip|$OUT/nginx/real_ip|" \
+	sed -e "s|pid /tmp/nginx.pid;|pid $OUT/nginx/app.pid;|" -e "s|/tmp/nginx/real_ip|$OUT/nginx/real_ip|" -e "s|/app/.output/nginx.conf|$PWD/frontend/nginx.conf|" \
 		-e "s|^http {|http {\n    client_body_temp_path $OUT/nginx/body;\n    proxy_temp_path $OUT/nginx/proxy;|" nginx.conf >"$OUT/nginx/app.conf"
 	sed "s|@OUT@|$OUT|g" bench/nginx-edge.conf >"$OUT/nginx/edge.conf"
 	nginx -c "$OUT/nginx/app.conf" -e stderr -g "daemon off; user $(id -un) $(id -gn);" >"$OUT/nginx-access.log" 2>"$OUT/nginx.log" & PIDS+=($!)

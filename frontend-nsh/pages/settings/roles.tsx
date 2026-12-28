@@ -274,7 +274,9 @@ export default function PagesSettingsRoles(props: ComponentProps) {
 												/>
 												<View class='shrink block min-w-0'>
 													<Text class='block text-sm text-foreground'>{store.getTranslation(`roles.permission.${permission()}`)}</Text>
-													<Text class='block font-mono text-xs text-muted-foreground'>{permission()}</Text>
+													<Text class='block font-mono text-xs text-muted-foreground' {...attributes({'data-allow-key': ''})}>
+														{permission()}
+													</Text>
 												</View>
 											</HtmlLabel>
 										)}

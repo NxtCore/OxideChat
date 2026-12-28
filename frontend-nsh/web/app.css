@@ -3,6 +3,8 @@
 @source '../';
 @source not '../.nsh';
 @source not '../scripts';
+/* What a browser does by itself, and what would win over a `min-w-0` beside it. */
+@source not inline('min-w-auto');
 
 /* NSH's names for the states of a control. */
 @custom-variant checked (&:is(:checked, [aria-checked='true']));
@@ -20,17 +22,30 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
-		flex-shrink: 0;
-		min-width: 0;
 		text-align: inherit;
 	}
-	.view:is(.flex, .inline-flex):not(.flex-col, .flex-col-reverse) {
+	.view:is(.flex, .inline-flex, [class*=':flex '], [class$=':flex'], [class*=':inline-flex '], [class$=':inline-flex']):not(.flex-col, .flex-col-reverse) {
 		flex-direction: row;
 	}
 	.text {
-		flex-shrink: 0;
-		min-width: 0;
 		text-align: inherit;
+	}
+	/* A table lays itself out. */
+	:is(table, caption, thead, tbody, tfoot, tr, th, td).view {
+		display: revert;
+		text-align: revert;
+	}
+	[data-drop] {
+		outline: 2px solid var(--ring);
+		border-radius: var(--radius);
+	}
+	.text > .view {
+		display: inline-flex;
+	}
+	/* NSH stacks the texts of a view; only texts inside a text share a line. */
+	.view.block > .text,
+	:is(th, td).view > .text:not(:only-child) {
+		display: block;
 	}
 	.scroll-y {
 		overflow: hidden auto;
@@ -98,6 +113,11 @@
 }
 
 @layer utilities {
+	/* In NSH this pair gives a small text the line of the text around it, as a browser does by itself. */
+	.view > .text.min-h-6.pt-0\.5 {
+		min-height: 0;
+		padding-top: 0;
+	}
 	.popup-menu {
 		max-height: var(--popup-room);
 		overflow-y: auto;

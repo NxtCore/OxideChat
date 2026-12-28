@@ -17,7 +17,7 @@ export default function SettingsUsersSection(
 	});
 
 	return (
-		<View class='shrink min-w-auto block space-y-3' testID={props.testId} web={{element: 'section'}}>
+		<View class='shrink min-w-auto block space-y-3' testID={props.testId} classList={props.classList} web={{element: 'section'}}>
 			<View class='flex flex-wrap items-start justify-between gap-x-6 gap-y-1'>
 				<View class='block min-w-0 flex-1 basis-64'>
 					<Text class='text-base font-semibold text-foreground' role='header' accessibilityLevel={3}>

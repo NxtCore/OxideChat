@@ -99,6 +99,7 @@ jobs:
                       ghcr.io/nxtcore/oxidechat:nsh-${{ steps.version.outputs.version }}
                   # The certificate has several lines, so Docker reads it from the environment.
                   build-args: |
+                      WEB=solid
                       NSH_RELEASE_CERT
                       APP_VERSION=${{ steps.version.outputs.version }}
                   secret-envs: nsh_release_key=NSH_RELEASE_KEY

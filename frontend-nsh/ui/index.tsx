@@ -7,7 +7,7 @@ import {document, registerInput, window} from '../lib/browser';
 import {nameControl} from '../lib/labels';
 import {Check, ChevronDown, ChevronLeft, ChevronRight, Circle, PanelLeft, X} from '../lib/icons';
 import {NuxtLink} from '../lib/nuxt';
-import {realPage} from '../lib/page-parts';
+import {attributes, realPage} from '../lib/page-parts';
 import {renderSlot, useId, useModel} from '../lib/vue';
 import {useMediaQuery} from '../lib/vueuse';
 import {cn, raw} from '../lib/utils';
@@ -402,6 +402,7 @@ export function ShadTableRow(props: Props): JSX.Element {
 	const head = useSection()?.kind === 'head';
 	return (
 		<HtmlTr
+			{...attributes(props)}
 			testID={props.testID}
 			onClick={props.onClick}
 			class={cn('hover:bg-muted/50 border-b border-border transition-colors', head ? '' : 'last:border-0', props.class)}
