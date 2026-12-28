@@ -8,6 +8,12 @@ const themeCache = new Map<string, FetchedTheme>();
 const inflightThemeFetches = new Map<string, Promise<FetchedTheme>>();
 let activeFetchAllCount = 0;
 
+export function clearThemeStoreCaches() {
+	themeCache.clear();
+	inflightThemeFetches.clear();
+	activeFetchAllCount = 0;
+}
+
 function fetchThemeCached(url: string): Promise<FetchedTheme> {
 	const cached = themeCache.get(url);
 	if (cached) return Promise.resolve(cached);

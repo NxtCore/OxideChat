@@ -142,5 +142,9 @@ export const useWorkspaceStore = defineStore('workspace', {
 				persistActiveWorkspaceId(null);
 			}
 		},
+
+		clearPersisted() {
+			persistActiveWorkspaceId(null);
+		},
 	},
 });

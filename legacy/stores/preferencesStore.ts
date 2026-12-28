@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {sessionEpoch} from '~/utils/inflight';
 import {useMainStore} from './index';
 import type {McpServer, UserPreferences, UpdatePreferencesRequest, StreamingAnimation} from '~/types/chat';
 import type {Tool} from '~/types/tools';
@@ -16,8 +17,10 @@ export const usePreferencesStore = defineStore('preferences', {
 		async ensureTools() {
 			if (this.toolsLoaded && !this.toolsStale) return;
 			await inflight('tools', async () => {
+				const myEpoch = sessionEpoch();
 				try {
 					const [tools] = await Promise.all([userTools(), this.fetchUserMcpServers()]);
+					if (myEpoch !== sessionEpoch()) return;
 					this.userTools = Array.isArray(tools) ? (tools as Tool[]) : [];
 					this.toolsLoaded = true;
 					this.toolsStale = false;

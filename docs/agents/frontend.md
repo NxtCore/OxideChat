@@ -1,6 +1,6 @@
 # Frontend: settings, developer area, themes and pickers
 
-- Both web builds use the utilities, generated types, CSS and public assets in `legacy/`. Install the dependencies there before building `frontend/` because it also reads the provider icons from that installation. The installed shell gets its launcher icon from `frontend/nsh.json` at packaging time, before any server is selected.
+- Both web builds use the utilities, generated types, CSS and public assets in `legacy/`. Install the dependencies there before building `frontend/` because it also reads the provider icons from that installation. The installed shell gets its launcher icon from `frontend/nsh.json` at packaging time, before any server is selected. See the security section in `frontend/README.md` for current restrictions and `docs/nsh-architecture-plan.md` for the migration plan.
 
 - NSH analytics charts use the same SVG hit regions for pointer hover and touch. On touchscreens a tap shows the breakdown below the plot so it cannot cover the next target. Tapping the same point again clears it. Native events carry coordinates but have no browser `MouseEvent` constructor.
 - The NSH usage filter keeps one full month visible. Below 32rem the calendar replaces the preset list because shrinking the popover alone clips the last weekdays.

@@ -46,8 +46,8 @@ jobs:
                   echo "version=${version#v}" >> "$GITHUB_OUTPUT"
 
             - name: Check the interface key
-              if: vars.NSH_RELEASE_CERT == ''
-              run: echo "::warning::The variable NSH_RELEASE_CERT is not set, so the apps cannot connect to this image. See frontend/README.md."
+              if: vars.NSH_TEST_RELEASE_CERT == ''
+              run: echo "::warning::The variable NSH_TEST_RELEASE_CERT is not set, so the apps cannot connect to this image. See frontend/README.md."
 
             - name: Install Rust
               uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -88,8 +88,8 @@ jobs:
             - name: Build and push
               uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               env:
-                  NSH_RELEASE_CERT: ${{ vars.NSH_RELEASE_CERT }}
-                  NSH_RELEASE_KEY: ${{ secrets.NSH_RELEASE_KEY }}
+                  NSH_RELEASE_CERT: ${{ vars.NSH_TEST_RELEASE_CERT }}
+                  NSH_RELEASE_KEY: ${{ secrets.NSH_TEST_RELEASE_KEY }}
               with:
                   context: .
                   push: true

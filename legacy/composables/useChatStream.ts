@@ -1,4 +1,5 @@
 import {useChatStore} from '~/stores/chatStore';
+import {sessionEpoch} from '~/utils/inflight';
 import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
 import {useMainStore} from '~/stores';
@@ -369,6 +370,7 @@ export function useChatStream() {
 
 	async function submitClientToolCall(data: any, chatId: string, msg: ChatMessage | undefined): Promise<void> {
 		const apiBase = useRuntimeConfig().public.apiBase || '';
+		const myEpoch = sessionEpoch();
 		let result: any;
 		let hasError = false;
 		try {
@@ -377,6 +379,7 @@ export function useChatStream() {
 			result = {error: e?.message ?? 'Client MCP tool failed'};
 			hasError = true;
 		}
+		if (myEpoch !== sessionEpoch()) return;
 		try {
 			await fetch(`${apiBase}/api/v1/chats/${chatId}/stream/tool-result`, {
 				method: 'POST',
@@ -387,6 +390,7 @@ export function useChatStream() {
 		} catch (e) {
 			console.error('Failed to submit client tool result:', e);
 		}
+		if (myEpoch !== sessionEpoch()) return;
 		const toolCall = msg?.tool_calls?.find(tc => tc.tool_call_id === data.id);
 		if (toolCall && !hasError) toolCall.output = JSON.stringify(result);
 	}
@@ -435,6 +439,7 @@ export function useChatStream() {
 			console.error('No model selected');
 			return false;
 		}
+		const myEpoch = sessionEpoch();
 
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
 		const streamingMessageId = makePlaceholderId('streaming');
@@ -489,6 +494,7 @@ export function useChatStream() {
 
 			if (!response.ok) {
 				const bodyText = await response.text().catch(() => '');
+				if (myEpoch !== sessionEpoch()) return false;
 				const message = extractStreamErrorMessage(bodyText) ?? useMainStore().getTranslation('chat.errors.request_failed');
 				console.error('Stream HTTP error:', response.status, message);
 				markFailed(streamEntry.assistantMessage, `http_${response.status}`, message);
@@ -502,6 +508,10 @@ export function useChatStream() {
 			let buffer = '';
 
 			while (true) {
+				if (myEpoch !== sessionEpoch()) {
+					await reader.cancel().catch(() => {});
+					return false;
+				}
 				const {done, value} = await reader.read();
 				if (done) break;
 
@@ -513,6 +523,10 @@ export function useChatStream() {
 					if (!line.startsWith('data: ')) continue;
 					const jsonStr = line.slice(6).trim();
 					if (!jsonStr) continue;
+					if (myEpoch !== sessionEpoch()) {
+						await reader.cancel().catch(() => {});
+						return false;
+					}
 
 					try {
 						const maybePromise = applyEvent(JSON.parse(jsonStr), chatId, streamEntry.assistantMessage, streamEntry);
@@ -522,6 +536,7 @@ export function useChatStream() {
 					}
 				}
 			}
+			if (myEpoch !== sessionEpoch()) return false;
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
 			return await endUnfinished(streamEntry, content, parts);
 		} catch (e) {

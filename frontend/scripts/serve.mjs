@@ -37,6 +37,9 @@ const TYPES = {
 
 const isFile = path => existsSync(path) && statSync(path).isFile();
 
+const SENSITIVE = /(?:^|[/\\])(?:\.env(?:\.|$)|keys[/\\]|[^/\\]+\.(?:secret|key|pem|crt)$|nsh\.json$)/i;
+const isSensitive = path => SENSITIVE.test(path);
+
 function forward(req, target, headers) {
 	const {request} = target.protocol === 'https:' ? https : http;
 	return request({host: target.hostname, port: target.port, method: req.method, path: req.url, headers: {...req.headers, ...headers}});
@@ -45,9 +48,7 @@ function forward(req, target, headers) {
 function proxy(req, res, target, headers) {
 	const upstream = forward(req, target, headers);
 	upstream.on('response', reply => {
-		// This page is plain http, where a browser may not keep a cookie marked Secure.
-		const cookies = reply.headers['set-cookie']?.map(cookie => cookie.replace(/;\s*secure(?=;|$)/i, ''));
-		res.writeHead(reply.statusCode ?? 502, {...reply.headers, ...(cookies && {'set-cookie': cookies})});
+		res.writeHead(reply.statusCode ?? 502, reply.headers);
 		reply.pipe(res);
 	});
 	upstream.on('error', error => {
@@ -70,9 +71,10 @@ function answer(req, res) {
 	const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
 		.replace(/^(\.\.[/\\])+/, '')
 		.replaceAll('\\', '/');
+	if (isSensitive(path)) return res.writeHead(403).end();
 	if (/^\/(api|openai|anthropic)\/|^\/health$/.test(path)) return proxy(req, res, api, {host: api.host, 'x-forwarded-for': req.socket.remoteAddress ?? ''});
 	const file = path.startsWith('/icons/providers/') ? join(icons, path.slice('/icons/providers/'.length)) : roots.map(root => join(root, path)).find(isFile);
-	if (file && isFile(file)) {
+	if (file && isFile(file) && !isSensitive(file)) {
 		const hashed = /\.[0-9a-f]{10}\./.test(file);
 		res.writeHead(200, {
 			'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
@@ -124,6 +126,7 @@ for (const host of [options.host, '::1']) {
 		console.log(`http://${open} (API: ${api.origin})`);
 		const network = host === '0.0.0.0' ? Object.values(networkInterfaces()).flat() : [];
 		for (const {address, family, internal} of network) if (family === 'IPv4' && !internal) console.log(`On the network: http://${address}:${port}`);
+		if (host === '0.0.0.0') console.error('Warning: serving plain HTTP on all interfaces. Session cookies marked Secure will be dropped by browsers. Use a reverse proxy with TLS for non-loopback access.');
 		if (dev) serveNsh();
 	});
 }

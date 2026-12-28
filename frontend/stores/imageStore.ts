@@ -1,4 +1,4 @@
-import {inflight} from '../../legacy/utils/inflight';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {imageModels, imageRuns, startImageRun, imageRun, deleteImageRun} from '../composables/api/images';
 import {withNewestRuns} from '../../legacy/utils/imageRuns';
 import {useMainStore} from './';
@@ -35,7 +35,10 @@ export const useImageStore = defineStore('images', {
 		ensureModels(): Promise<void> {
 			if (this.modelsLoaded) return Promise.resolve();
 			return inflight('image-models', async () => {
-				this.models = await imageModels();
+				const myEpoch = sessionEpoch();
+				const models = await imageModels();
+				if (myEpoch !== sessionEpoch()) return;
+				this.models = models;
 				this.modelsLoaded = true;
 			});
 		},

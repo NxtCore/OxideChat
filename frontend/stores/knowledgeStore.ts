@@ -1,4 +1,4 @@
-import {inflight} from '../../legacy/utils/inflight';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {knowledgeBases} from '../composables/api/rag';
 import {defineStore} from '../lib/pinia';
 import type {KnowledgeBaseResponse} from '../../legacy/types/generated/KnowledgeBaseResponse';
@@ -20,8 +20,11 @@ export const useKnowledgeStore = defineStore('knowledge', {
 		async ensure() {
 			if (this.loaded && !this.stale) return;
 			await inflight('knowledge-bases', async () => {
+				const myEpoch = sessionEpoch();
 				try {
-					this.bases = await knowledgeBases();
+					const bases = await knowledgeBases();
+					if (myEpoch !== sessionEpoch()) return;
+					this.bases = bases;
 					this.loaded = true;
 					this.stale = false;
 				} catch (e) {

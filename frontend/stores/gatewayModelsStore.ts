@@ -1,4 +1,4 @@
-import {inflight} from '../../legacy/utils/inflight';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {listGatewayModels, listModelAliases} from '../composables/api/gatewayModels';
 import {defineStore} from '../lib/pinia';
 import type {AdminGatewayModelResponse} from '../../legacy/types/generated/AdminGatewayModelResponse';
@@ -19,9 +19,12 @@ export const useGatewayModelsStore = defineStore('gatewayModels', {
 		async ensureModels() {
 			if (this.loaded && !this.stale) return;
 			await inflight('gateway-models', async () => {
+				const myEpoch = sessionEpoch();
 				this.stale = false;
 				try {
-					this.models = await listGatewayModels();
+					const models = await listGatewayModels();
+					if (myEpoch !== sessionEpoch()) return;
+					this.models = models;
 					this.loaded = true;
 				} catch (e) {
 					this.stale = true;
@@ -33,9 +36,12 @@ export const useGatewayModelsStore = defineStore('gatewayModels', {
 		async ensureModelAliases() {
 			if (this.aliasesLoaded && !this.aliasesStale) return;
 			await inflight('gateway-model-aliases', async () => {
+				const myEpoch = sessionEpoch();
 				this.aliasesStale = false;
 				try {
-					this.modelAliases = await listModelAliases();
+					const aliases = await listModelAliases();
+					if (myEpoch !== sessionEpoch()) return;
+					this.modelAliases = aliases;
 					this.aliasesLoaded = true;
 				} catch (e) {
 					this.aliasesStale = true;

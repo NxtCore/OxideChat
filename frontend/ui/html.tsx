@@ -3,6 +3,7 @@ import {computed as memo, context, cleanup, effect, Image, Scroll, signal, Text,
 import type {Accessor, JSX, Signal} from 'nsh';
 import {Checkbox, Input, Link} from 'nsh/base';
 import {document, native, registerInput, window} from '../lib/browser';
+import {imageSrcAllowed} from '../lib/image-src';
 import {dismissMobileKeyboard, trackMobileField} from '../lib/screen';
 import {labelText, nameControl, readLabel} from '../lib/labels';
 import {svgUrl, useIconClass} from '../lib/icon';
@@ -13,6 +14,10 @@ import {cx, themed} from '../lib/utils';
 import {IconContext, PlainText, TriggerContext, useTrigger} from './trigger';
 
 export const noop = () => {};
+
+export function canRenderSandboxedHtml(): boolean {
+	return realPage;
+}
 
 /** An event as the ported handlers read one. */
 export function domEvent(source: any = {}, target: any = {}) {
@@ -610,7 +615,14 @@ export function HtmlImg(props: any): JSX.Element {
 	const natural = signal<{width: number; height: number} | null>(null);
 	const address = memo(() => {
 		const src = props.src;
-		return realPage || !src || /^(data|blob|https?):/.test(src) ? src : new URL(src, window.location.origin).href;
+		if (!src) return src;
+		if (!imageSrcAllowed(src, window.location.origin, native)) return undefined;
+		if (realPage) return src;
+		try {
+			return /^(data|blob|https?):/.test(src) ? src : new URL(src, window.location.origin).href;
+		} catch {
+			return undefined;
+		}
 	});
 	const source = native ? withSession(address) : address;
 	// An <img> without a size takes its picture's; NSH's has none until it loads.
@@ -809,6 +821,7 @@ export function Svg(props: any): JSX.Element {
 }
 
 export function HtmlIframe(props: any): JSX.Element {
+	if (!canRenderSandboxedHtml()) return <View class={props.class} />;
 	return (
 		<WebView
 			html={props.srcdoc}

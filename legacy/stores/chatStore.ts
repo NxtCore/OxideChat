@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {sessionEpoch} from '~/utils/inflight';
 import {useMainStore} from './index';
 import {useWorkspaceStore} from './workspaceStore';
 import {useModelStore} from './modelStore';
@@ -14,6 +15,10 @@ import {mergeActiveStreamMessages} from '~/utils/chatStream';
 import {appendUnique, chatBelongsToShownList, cursorFromPage, cursorQuery, insertChatSorted, type ChatListCursor} from '~/utils/chatList';
 
 const inflightChatFetches = new Map<string, Promise<ChatWithMessages | null>>();
+
+export function clearChatStoreCaches() {
+	inflightChatFetches.clear();
+}
 
 interface ChatState {
 	chats: Chat[];
@@ -343,13 +348,16 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		async _fetchChatImpl(id: string, opts: { silent?: boolean } = {}): Promise<ChatWithMessages | null> {
+			const myEpoch = sessionEpoch();
 			if (!opts.silent) this.messagesLoading = true;
 			const router = useRouter();
 			try {
 			const {$customFetch} = useNuxtApp();
 			const streamBefore = this.activeStreams[id];
 			let data = await $customFetch(`/api/v1/chats/${id}`);
+			if (myEpoch !== sessionEpoch()) return null;
 			if (streamBefore && this.activeStreams[id] !== streamBefore) data = await $customFetch(`/api/v1/chats/${id}`);
+			if (myEpoch !== sessionEpoch()) return null;
 			const chatWithMessages = data as ChatWithMessages;
 
 			const existingById = new Map(this.messages.map(m => [m.id, m]));
@@ -385,6 +393,7 @@ export const useChatStore = defineStore('chat', {
 			}
 
 			const activeStream = this.activeStreams[id] ?? this.failedStreams[id];
+			if (myEpoch !== sessionEpoch()) return null;
 				delete this.completedUnreadChatIds[id];
 				this.messages = mergeActiveStreamMessages(reconciled, activeStream);
 				this.activeChat = chatWithMessages.chat;
@@ -395,6 +404,7 @@ export const useChatStore = defineStore('chat', {
 				useMcpConnectionStore().excluded = chatWithMessages.excluded_mcp_connection_ids ?? [];
 				const modelStore = useModelStore();
 				await modelStore.hydrateComposerFromMessages(this.messages);
+				if (myEpoch !== sessionEpoch()) return null;
 				if (activeStream?.contextTokens != null) {
 					modelStore.setContextTokens(activeStream.contextTokens);
 				} else {

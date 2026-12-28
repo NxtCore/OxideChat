@@ -1,4 +1,4 @@
-import {inflight} from '../../legacy/utils/inflight';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {useNuxtApp} from '../lib/nuxt';
 import {isPresetKey, splitPresetKey, presetLevelLabel, baseModelId, presetAsModel} from '../../legacy/utils/presets';
 import {modelProviderOptions} from '../composables/api/models';
@@ -12,6 +12,11 @@ import {usePresetStore} from './presetStore';
 
 let composerSyncEpoch = 0;
 const missingModelKeys = new Set<string>();
+
+export function clearModelStoreCaches() {
+	composerSyncEpoch++;
+	missingModelKeys.clear();
+}
 
 export const useModelStore = defineStore('model', {
 	state: () => ({
@@ -147,11 +152,13 @@ export const useModelStore = defineStore('model', {
 
 		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
 			await inflight('models', async () => {
+				const myEpoch = sessionEpoch();
 				this.modelsLoading = true;
 				this.modelsLoadFailed = false;
 				try {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
+					if (myEpoch !== sessionEpoch()) return;
 					this.models = models.items;
 					this.modelsLoaded = true;
 					missingModelKeys.clear();
@@ -173,7 +180,10 @@ export const useModelStore = defineStore('model', {
 		ensureModel(modelKey: string): Promise<void> {
 			if (isPresetKey(modelKey) || missingModelKeys.has(modelKey) || this.models.some(m => m.model_id === modelKey)) return Promise.resolve();
 			return inflight(`model:${modelKey}`, async () => {
-				if (!(await this.findModelByKey(modelKey))) missingModelKeys.add(modelKey);
+				const myEpoch = sessionEpoch();
+				const found = await this.findModelByKey(modelKey);
+				if (myEpoch !== sessionEpoch()) return;
+				if (!found) missingModelKeys.add(modelKey);
 			});
 		},
 
@@ -260,10 +270,12 @@ export const useModelStore = defineStore('model', {
 			const modelId = baseModelId(model);
 			if (this.providerOptionsModelId === modelId && this.providerOptions.length > 0) return Promise.resolve();
 			return inflight(`provider-options:${modelId}`, async () => {
+				const myEpoch = sessionEpoch();
 				this.providerOptionsLoading = true;
 				this.providerOptionsUnavailable = false;
 				try {
 					const res = await modelProviderOptions<ProviderOptionsResponse>(modelId);
+					if (myEpoch !== sessionEpoch()) return;
 					this.providerOptions = res.options ?? [];
 					this.providerOptionsUnavailable = res.availability_state === 'USER_UNAVAILABLE';
 					this.providerOptionsModelId = modelId;

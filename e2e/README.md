@@ -86,9 +86,10 @@ For a pull request targeting `master`, add the `run-e2e` label to run Playwright
 PR is ready for review. Each new push runs it again while the label remains and the PR
 is out of draft. Remove the label to skip future PR runs.
 
-`.github/workflows/e2e.yml` reads the `E2E_LLM_API_KEY` repository secret, plus the optional
-`E2E_LLM_KIND`, `E2E_LLM_BASE_URL` and `E2E_LLM_MODEL` repository variables. Without the secret it uses
-the stand-in provider.
+`.github/workflows/e2e.yml` runs separate Nuxt and Solid jobs. Each uses an isolated database.
+Nuxt uses the optional `E2E_LLM_API_KEY` secret and the `E2E_LLM_KIND`, `E2E_LLM_BASE_URL` and
+`E2E_LLM_MODEL` variables. Without a key, it falls back to the stand-in provider. Solid always
+uses the stand-in provider and receives no live provider key.
 
 ## Built-in checks
 

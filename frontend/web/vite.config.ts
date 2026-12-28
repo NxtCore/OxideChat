@@ -42,12 +42,6 @@ const providerIcons: Plugin = {
 const api: ProxyOptions = {
 	target: process.env.API ?? 'http://127.0.0.1:3000',
 	changeOrigin: true,
-	configure: proxy =>
-		void proxy.on('proxyRes', reply => {
-			// This page is plain http, where a browser may not keep a cookie marked Secure.
-			const cookies = reply.headers['set-cookie'];
-			if (cookies) reply.headers['set-cookie'] = cookies.map(cookie => cookie.replace(/;\s*secure(?=;|$)/i, ''));
-		}),
 };
 const proxy = Object.fromEntries(['/api', '/openai', '/anthropic', '/health'].map(path => [path, api]));
 const port = Number(process.env.PORT ?? 5174);
@@ -55,8 +49,31 @@ const port = Number(process.env.PORT ?? 5174);
 export default defineConfig({
 	root: import.meta.dirname,
 	publicDir: at('../../legacy/public'),
+	define: {'import.meta.env.E2E_WEB': JSON.stringify(process.env.E2E_WEB ?? '')},
 	build: {target: 'es2024', outDir: at('../.output/web'), emptyOutDir: true},
-	server: {port, strictPort: true, allowedHosts: ['.local'], proxy, fs: {allow: [at('../..')]}},
+	server: {
+		port,
+		strictPort: true,
+		allowedHosts: ['.local'],
+		proxy,
+		fs: {
+			allow: [at('..'), at('../../legacy')],
+			deny: [
+				'**/.git/**',
+				'**/.svn/**',
+				'**/.hg/**',
+				'**/CVS/**',
+				'**/.DS_Store',
+				'**/.npmrc',
+				'**/.yarnrc.yml',
+				'**/.env',
+				'**/.env.*',
+				'**/*.{crt,pem,key,p12,pfx,cer,der,secret}',
+				'**/keys/**',
+				'**/nsh.json',
+			],
+		},
+	},
 	preview: {host: process.env.HOST, port, strictPort: true, allowedHosts: ['.local'], proxy},
 	plugins: [replaceFiles, providerIcons, tailwind(), solid({solid: {moduleName: 'web-runtime', builtIns: ['If', 'Each']} as any})],
 	resolve: {

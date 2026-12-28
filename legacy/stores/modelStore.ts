@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {sessionEpoch} from '~/utils/inflight';
 import {useMainStore} from './index';
 import {useBudgetStore} from './budgetStore';
 import {useImageStore} from './imageStore';
@@ -8,6 +9,11 @@ import {usePresetStore} from './presetStore';
 
 let composerSyncEpoch = 0;
 const missingModelKeys = new Set<string>();
+
+export function clearModelStoreCaches() {
+	composerSyncEpoch++;
+	missingModelKeys.clear();
+}
 
 export const useModelStore = defineStore('model', {
 	state: () => ({
@@ -143,11 +149,13 @@ export const useModelStore = defineStore('model', {
 
 		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
 			await inflight('models', async () => {
+				const myEpoch = sessionEpoch();
 				this.modelsLoading = true;
 				this.modelsLoadFailed = false;
 				try {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
+					if (myEpoch !== sessionEpoch()) return;
 					this.models = models.items;
 					this.modelsLoaded = true;
 					missingModelKeys.clear();

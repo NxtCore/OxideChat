@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {sessionEpoch} from '~/utils/inflight';
 import type {
 	CreateKeyPayload,
 	DeveloperKey,
@@ -37,6 +38,7 @@ export const useDeveloperStore = defineStore('developer', {
 	},
 	actions: {
 		async load() {
+			const myEpoch = sessionEpoch();
 			const {$customFetch} = useNuxtApp();
 			this.loading = true;
 			this.error = null;
@@ -46,6 +48,7 @@ export const useDeveloperStore = defineStore('developer', {
 					$customFetch<DeveloperKey[]>('/api/v1/developer/keys'),
 					$customFetch<DeveloperTeamKeys>('/api/v1/developer/team-keys'),
 				]);
+				if (myEpoch !== sessionEpoch()) return;
 				this.teams = teams ?? [];
 				this.keys = keys ?? [];
 				this.managedTeams = teamKeys?.teams ?? [];
@@ -65,10 +68,13 @@ export const useDeveloperStore = defineStore('developer', {
 			if (!this.modelsLoaded) await inflight('developer-models', () => this.loadModels());
 		},
 		async loadModels() {
+			const myEpoch = sessionEpoch();
 			const {$customFetch} = useNuxtApp();
 			this.error = null;
 			try {
-				this.models = (await $customFetch<DeveloperModel[]>('/api/v1/developer/models')) ?? [];
+				const models = (await $customFetch<DeveloperModel[]>('/api/v1/developer/models')) ?? [];
+				if (myEpoch !== sessionEpoch()) return;
+				this.models = models;
 				this.modelsLoaded = true;
 			} catch (e: any) {
 				this.error = errorMessage(e, '');

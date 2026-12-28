@@ -16,7 +16,7 @@ With hot reload:
 bun run dev --port=5174
 ```
 
-It answers to `localhost`, IP addresses and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). That can also be the `https` address of the proxy; Node must trust its certificate (`NODE_EXTRA_CA_CERTS`). NSH itself runs on the next port, here 5175, which has no API and no icons. For a phone in the same network, add `--host=0.0.0.0` and enter this computer's address with port 5174 in the app.
+It answers to `localhost`, IP addresses and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). That can also be the `https` address of the proxy; Node must trust its certificate (`NODE_EXTRA_CA_CERTS`). NSH itself runs on the next port, here 5175, which has no API and no icons. For a phone in the same network, add `--host=0.0.0.0` and enter this computer's address with port 5174 in the app. The dev server blocks `.env` files, `keys/` directories, `*.secret`/`*.key`/`*.pem`/`*.crt` files and `nsh.json` from being served, and no longer strips the `Secure` attribute from proxied cookies: serve over HTTPS (or loopback HTTP) so session cookies survive. Binding to `0.0.0.0` prints a warning, because plain HTTP on a network interface lets browsers drop `Secure` cookies.
 
 The packaged web app:
 
@@ -56,35 +56,37 @@ These must stay as they are once an app is in a store, because it cannot be chan
 ### Signing keys, once
 
 ```bash
-bun run keys
+NSH_KEYS_DIR="$HOME/.oxidechat-signing" bun run keys
 ```
 
-This writes `keys/` (not in git) and the public root key into `nsh.json`, which you commit. Keep `keys/root.secret` offline: whoever has it can ship code to every app. Losing it means a new app for everyone. The release key signs the interfaces.
+The directory must be outside the repository (the script refuses in-repo paths, empty paths, and directories that already hold signing files). It writes `root.*` and `release.*` there and the public root key into `nsh.json`, which you commit. Keep `root.secret` offline: whoever has it can ship code to every app. Losing it means a new app for everyone. The release key signs the interfaces. To rotate, use a new empty directory and rebuild every app.
 
 ### The interface
 
 For a server that runs from this checkout, before `bun run dev` or `bun run build` in `../legacy`, which serves it from `public/app/`:
 
 ```bash
-bun run interface
+NSH_RELEASE_KEY_FILE="$HOME/.oxidechat-signing/release.secret" NSH_RELEASE_CERT_FILE="$HOME/.oxidechat-signing/release.cert" bun run interface
 ```
+
+Both variables must name files outside the repository; the script refuses in-repo or missing paths.
 
 For the Docker image, from the root of the repository. Without the two arguments the image is built as before, and the apps cannot connect to it:
 
 ```bash
-docker build --secret id=nsh_release_key,src=frontend/keys/release.secret --build-arg NSH_RELEASE_CERT="$(cat frontend/keys/release.cert)" -t oxidechat .
+docker build --secret id=nsh_release_key,src="$HOME/.oxidechat-signing/release.secret" --build-arg NSH_RELEASE_CERT="$(cat "$HOME/.oxidechat-signing/release.cert")" -t oxidechat .
 ```
 
-The release workflow does not pass them yet. An image that someone builds with other keys does not work with your apps.
+The release workflow does not pass them yet. An image that someone builds with other keys does not work with your apps. The signing step runs with `--network=none`: NSH is downloaded in a separate earlier step only when a certificate is given, and nothing is fetched during signing.
 
 ### A test server
 
 Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. No release tag is needed: the version comes from the last one and counts the commits since, such as `0.8.1-54-g9093e37`. It is also a tag of the image (`:nsh-0.8.1-54-g9093e37`) and stands in `/app/interface.json`. Other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`. Releases do not use these tags. The browser and the apps both get the frontend of this directory, the browser the SolidJS build.
 
-For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image has no interface:
+For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image has no interface. Use dedicated test credentials, separate from any production signing keys:
 
-- the secret `NSH_RELEASE_KEY` with the content of `keys/release.secret` (never `root.secret`)
-- the variable `NSH_RELEASE_CERT` with the content of `keys/release.cert`
+- the secret `NSH_TEST_RELEASE_KEY` with the content of a test `release.secret` (never `root.secret`)
+- the variable `NSH_TEST_RELEASE_CERT` with the content of the matching test `release.cert`
 
 On the server, use a directory of its own, so that the test gets its own database and volumes. Put `docker-compose.yml` and a `.env` there as the main README describes, with `OXIDECHAT_VERSION=nsh`. If port 8080 is taken, add a `docker-compose.override.yml`:
 
@@ -124,6 +126,18 @@ Android and Windows use the same transparent SVG. Android draws [adaptive icon l
 
 For per-instance branding, the recommended extension is an opt-in shortcut for each saved server. The shortcut would use a local copy of the icon and open that specific server. Android supports [user-approved pinned shortcuts](https://developer.android.com/develop/ui/compose/system/shortcuts/creating-shortcuts) with [bitmap icons](https://developer.android.com/reference/android/content/pm/ShortcutInfo.Builder#setIcon(android.graphics.drawable.Icon)). Windows supports [custom shortcut icons](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishelllinkw-seticonlocation) and Linux supports an [icon path in a desktop entry](https://specifications.freedesktop.org/desktop-entry/latest-single/). macOS can [change the Dock icon while running](https://developer.apple.com/documentation/appkit/nsapplication/applicationiconimage). iOS [alternate icons](https://developer.apple.com/documentation/xcode/configuring-your-app-to-use-alternate-app-icons) must ship with the app.
 
+## Security
+
+See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remaining trust boundaries and release gates.
+
+- **Native sessions live in memory.** Opening the app removes cookie records saved by earlier versions. Logout clears the cookie jar. Sign in again after each restart, including after an interface update.
+- **Account changes clear private data.** Logout and account changes clear cached user data, workspace selection and chat drafts. Draft keys include the user ID.
+- **Previews and images.** Solid renders code previews in an iframe with `sandbox="allow-scripts"` and an opaque origin. NSH targets show source code only. Native images accept image data, blob URLs and HTTP(S) sources on the selected server origin.
+- **Local MCP requests** accept HTTP(S) URLs on `localhost`, `127.0.0.1`, `*.localhost` and `*.local`. They omit cookies and refuse redirects.
+- **Updates** omit cookies, reject redirects, enforce the server origin and limit downloads to 64 KiB for the manifest and 50 MiB for the package. The package checksum must match the manifest. Desktop startup checks the saved checksum against the installed packages.
+- **Signing files stay outside the repository.** Use a fresh directory for key generation. For signing, supply the existing release key and certificate through the paths listed above.
+- **CI tests Nuxt and Solid.** Solid uses the stand-in provider. Build test apps with a separate test root that trusts the test certificate. A production root must never certify a test signing key.
+
 ## How it is built
 
 - `scripts/sfc-to-nsh.mjs` drafted `pages/`, `components/`, `layouts/`, `stores/` and `composables/` from the Vue files. The drafts were then fixed by hand and formatted, so running it again with `--force` loses work.
@@ -155,9 +169,8 @@ The SolidJS build:
 
 Native apps only:
 
-- The session cookie is kept unencrypted in the app's own directory. Move it to the system's key store before a release.
-- The servers one app knows share its storage. A signed interface could read the session of another server, so sign only your own.
-- The app needs a server at the root of an address, not in a folder. It allows plain `http` and warns about it.
+- Signed interfaces share app storage. Server prefixes separate ordinary settings but cannot isolate downloaded code. Only sign interfaces you trust.
+- The app needs a server at the root of an address, not in a folder. It defaults to `https` for every non-loopback address (including private LAN addresses); explicit `http` is accepted but warns. Only loopback (`localhost`, `127.x`, `::1`) defaults to `http`.
 - A server on an old version also brings the old bugs of its interface.
 - A phone cannot save a file the app made (CSV and JSON exports, chat exports, images). It needs `nsh-extra`'s `Share` module, and with it the Android NDK for each build.
 - Sign-in with a provider opens the browser, and the session does not come back to the app.

@@ -87,31 +87,110 @@ export function matchesMedia(query: string, on: {width: number; scheme: string; 
 
 const COOKIES = 'cookies';
 
-/** The server's cookies, which the native network stacks do not keep. */
-// shortcut: one jar for one server, kept unencrypted in the app's own directory, move it to the system's key store before a release.
-export function cookieJar(storage: {getItem: (key: string) => string | null; setItem: (key: string, value: string) => void}, now = Date.now) {
-	const jar: Record<string, {value: string; expires?: number}> = JSON.parse(storage.getItem(COOKIES) ?? '{}');
+interface CookieEntry {
+	value: string;
+	expires?: number;
+	httpOnly: boolean;
+	secure: boolean;
+	path: string;
+}
+
+interface CookieStorage {
+	getItem: (key: string) => string | null;
+	removeItem: (key: string) => void;
+}
+
+export function cookieJar(origin: string, storage?: CookieStorage, now = Date.now) {
+	if (storage) {
+		try {
+			storage.removeItem(COOKIES);
+		} catch {}
+	}
+	const jar = new Map<string, CookieEntry>();
+	const originUrl = new URL(origin);
+	let generation = 0;
+
+	function matches(entry: CookieEntry, url: URL): boolean {
+		if (entry.expires !== undefined && entry.expires <= now()) return false;
+		if (url.origin !== originUrl.origin) return false;
+		if (entry.secure && url.protocol !== 'https:' && url.protocol !== 'wss:') return false;
+		const requestPath = url.pathname;
+		const cookiePath = entry.path;
+		if (!requestPath.startsWith(cookiePath)) return false;
+		if (cookiePath !== '/' && !cookiePath.endsWith('/') && requestPath.length > cookiePath.length && requestPath[cookiePath.length] !== '/') return false;
+		return true;
+	}
+
+	function parse(line: string, url: URL, allowHttpOnly: boolean): {name: string; entry: CookieEntry} | null {
+		const [pair, ...attributes] = line.split(';').map(part => part.trim());
+		const at = pair.indexOf('=');
+		if (at < 1) return null;
+		const name = pair.slice(0, at);
+		const attribute = (attrName: string) => attributes.find(item => item.toLowerCase().startsWith(`${attrName}=`))?.slice(attrName.length + 1);
+		const hasAttr = (attrName: string) => attributes.some(item => item.toLowerCase() === attrName || item.toLowerCase().startsWith(`${attrName}=`));
+		const httpOnly = hasAttr('httponly');
+		if (httpOnly && !allowHttpOnly) return null;
+		const domain = attribute('domain');
+		if (domain && originUrl.hostname !== domain.replace(/^\./, '').toLowerCase()) return null;
+		const age = attribute('max-age');
+		const date = attribute('expires');
+		const expires = age !== undefined ? now() + Number(age) * 1000 : date ? Date.parse(date) : undefined;
+		return {
+			name,
+			entry: {
+				value: pair.slice(at + 1),
+				expires,
+				httpOnly,
+				secure: hasAttr('secure'),
+				path: attribute('path') ?? '/',
+			},
+		};
+	}
+
 	return {
-		header() {
-			return Object.entries(jar)
-				.filter(([, cookie]) => !cookie.expires || cookie.expires > now())
-				.map(([name, cookie]) => `${name}=${cookie.value}`)
+		get generation() {
+			return generation;
+		},
+		header(url: string): string {
+			const target = new URL(url, origin);
+			return [...jar.entries()]
+				.filter(([, entry]) => matches(entry, target))
+				.map(([name, entry]) => `${name}=${entry.value}`)
 				.join('; ');
 		},
-		take(lines: string[]) {
-			if (!lines.length) return;
+		documentCookie(url: string): string {
+			const target = new URL(url, origin);
+			return [...jar.entries()]
+				.filter(([, entry]) => !entry.httpOnly && matches(entry, target))
+				.map(([name, entry]) => `${name}=${entry.value}`)
+				.join('; ');
+		},
+		take(lines: string[], url: string) {
+			const target = new URL(url, origin);
+			if (target.origin !== originUrl.origin) return;
 			for (const line of lines) {
-				const [pair, ...attributes] = line.split(';').map(part => part.trim());
-				const at = pair.indexOf('=');
-				if (at < 1) continue;
-				const attribute = (name: string) => attributes.find(item => item.toLowerCase().startsWith(`${name}=`))?.slice(name.length + 1);
-				const age = attribute('max-age');
-				const date = attribute('expires');
-				const expires = age !== undefined ? now() + Number(age) * 1000 : date ? Date.parse(date) : undefined;
-				if (expires !== undefined && expires <= now()) delete jar[pair.slice(0, at)];
-				else jar[pair.slice(0, at)] = {value: pair.slice(at + 1), expires};
+				const parsed = parse(line, target, true);
+				if (!parsed) continue;
+				if (parsed.entry.secure && target.protocol === 'http:') continue;
+				if (parsed.entry.expires !== undefined && parsed.entry.expires <= now()) jar.delete(parsed.name);
+				else jar.set(parsed.name, parsed.entry);
 			}
-			storage.setItem(COOKIES, JSON.stringify(jar));
+		},
+		setDocumentCookie(line: string, url: string) {
+			const target = new URL(url, origin);
+			if (target.origin !== originUrl.origin) return;
+			const at = line.indexOf('=');
+			if (at < 1) return;
+			const name = line.slice(0, at).split(';')[0].trim();
+			if (jar.get(name)?.httpOnly) return;
+			const parsed = parse(line, target, false);
+			if (!parsed) return;
+			if (parsed.entry.expires !== undefined && parsed.entry.expires <= now()) jar.delete(parsed.name);
+			else jar.set(parsed.name, parsed.entry);
+		},
+		clear() {
+			generation++;
+			jar.clear();
 		},
 	};
 }

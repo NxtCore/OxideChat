@@ -1,3 +1,4 @@
+import {guardFetch} from '~/utils/inflight';
 import {useMainStore} from '~/stores';
 import {useModelStore} from '~/stores/modelStore';
 import {usePreferencesStore} from '~/stores/preferencesStore';
@@ -39,7 +40,7 @@ export default defineNuxtPlugin(() => {
     const config = useRuntimeConfig();
     const cookie = import.meta.server ? useRequestHeaders(['cookie']).cookie : undefined;
 
-    const customFetch = $fetch.create({
+    const rawFetch = $fetch.create({
         baseURL: import.meta.server ? config.baseURL : config.public.baseURL,
         credentials: 'include',
         headers: {
@@ -65,6 +66,8 @@ export default defineNuxtPlugin(() => {
             }
         },
     });
+
+    const customFetch = import.meta.client ? guardFetch(rawFetch) : rawFetch;
 
     return {
         provide: {

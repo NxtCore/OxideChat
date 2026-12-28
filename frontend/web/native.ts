@@ -5,6 +5,6 @@ export const FileDialog = {};
 export const isAvailable = () => false;
 export const shellInfo = () => null;
 export const windows = {};
-export const [createHash, mkdir, rename, unlink, writeFile] = Array(5).fill(() => {
+export const [createHash, mkdir, readFile, rename, unlink, writeFile] = Array(6).fill(() => {
 	throw new Error('Only in the native apps');
 });

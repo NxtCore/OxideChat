@@ -4,7 +4,11 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/de';
 import type {Base, Role, UserPreferences, UserResponse as User} from '~/types/chat';
 import type {AuthResponse} from '~/types/generated/AuthResponse';
-import {useThemeStore} from './theme';
+import {useThemeStore, clearThemeStoreCaches} from './theme';
+import {clearChatStoreCaches} from './chatStore';
+import {clearModelStoreCaches} from './modelStore';
+import {clearBudgetStoreCaches} from './budgetStore';
+import {sessionEpoch} from '~/utils/inflight';
 import type {RoleResponse} from '~/types/generated/RoleResponse';
 
 dayjs.extend(localizedFormat);
@@ -237,15 +241,18 @@ export const useMainStore = defineStore('main', {
 			_retryNow = true;
 		},
 		async getMe() {
+			const myEpoch = sessionEpoch();
 			this.auth.loading = true;
 			try {
 				const {$customFetch} = useNuxtApp();
 				const user = await $customFetch<User>('/api/v1/users/@me');
+				if (myEpoch !== sessionEpoch()) return;
 				if (user) {
 					this.setUser(user);
 					await this.applyLanguage();
 				}
 			} catch (e: any) {
+				if (myEpoch !== sessionEpoch()) return;
 				if (isServerUnreachable(e)) {
 					// Propagate so checkAuth keeps the boot screen rather than redirecting to login
 					throw e;
@@ -325,8 +332,14 @@ export const useMainStore = defineStore('main', {
 		resetUserData() {
 			clearInflight();
 			clearAllChatDrafts();
+			clearChatStoreCaches();
+			clearModelStoreCaches();
+			clearBudgetStoreCaches();
+			clearThemeStoreCaches();
+			inflightI18n.clear();
 			useDeveloperStore().$reset();
 			useGatewayModelsStore().$reset();
+			useGatewayAdminStore().$reset();
 			usePreferencesStore().$reset();
 			useBudgetStore().$reset();
 			useChatStore().$reset();
@@ -334,6 +347,12 @@ export const useMainStore = defineStore('main', {
 			useKnowledgeStore().$reset();
 			useImageStore().$reset();
 			useNoticeStore().reset();
+			usePresetStore().$reset();
+			useWorkspaceStore().$reset();
+			useWorkspaceStore().clearPersisted();
+			useGuardStore().$reset();
+			useMcpConnectionStore().$reset();
+			useProviderBillingStore().$reset();
 		},
 		async applyLanguage() {
 			if (!this.base) return;

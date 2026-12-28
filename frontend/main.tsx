@@ -8,7 +8,7 @@ import themePlugin from './plugins/theme.client';
 import {barsPadding} from './lib/screen';
 import {startTheme} from './lib/theme-bridge';
 import {native, usePage} from './lib/browser';
-import {connection, followServer} from './lib/shell';
+import {connection, followServer, verifyActive} from './lib/shell';
 import {shellText} from './lib/shell-text';
 import {cx} from './lib/utils';
 import {toast} from './lib/toast';
@@ -32,9 +32,14 @@ import './stores/theme';
 import './stores/workspaceStore';
 
 if (native) {
+	await verifyActive();
 	const connected = await connection();
 	if (connected) {
-		followServer(connected, accept => toast.info(shellText('updated'), {duration: Infinity, action: {label: shellText('reload'), onClick: accept}}));
+		followServer(
+			connected,
+			accept => toast.info(shellText('updated'), {duration: Infinity, action: {label: shellText('reload'), onClick: accept}}),
+			error => toast.error(shellText(error.reason))
+		);
 	}
 	usePage(await (await import('./lib/page')).openPage());
 }

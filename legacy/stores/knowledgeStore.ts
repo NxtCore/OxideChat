@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {sessionEpoch} from '~/utils/inflight';
 import type {KnowledgeBaseResponse} from '~/types/generated/KnowledgeBaseResponse';
 
 export const useKnowledgeStore = defineStore('knowledge', {
@@ -18,8 +19,11 @@ export const useKnowledgeStore = defineStore('knowledge', {
 		async ensure() {
 			if (this.loaded && !this.stale) return;
 			await inflight('knowledge-bases', async () => {
+				const myEpoch = sessionEpoch();
 				try {
-					this.bases = await knowledgeBases();
+					const bases = await knowledgeBases();
+					if (myEpoch !== sessionEpoch()) return;
+					this.bases = bases;
 					this.loaded = true;
 					this.stale = false;
 				} catch (e) {

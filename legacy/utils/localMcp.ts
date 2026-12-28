@@ -45,13 +45,21 @@ async function readResponse(res: Response, expectedId: number): Promise<any> {
 
 export async function localMcpRequest(config: LocalMcpConfig, method: string, params?: object): Promise<any> {
 	if (!config.url) throw new Error('MCP server has no URL configured');
+	if (!isLocalMcpUrl(config.url)) throw new Error('MCP server URL is not a local address');
 	const headers: Record<string, string> = {
 		'Content-Type': 'application/json',
 		Accept: 'application/json, text/event-stream',
 		'MCP-Protocol-Version': PROTOCOL_VERSION,
 		...(config.headers ?? {}),
 	};
-	const post = (body: object) => fetch(config.url!, {method: 'POST', headers, body: JSON.stringify({jsonrpc: '2.0', ...body})});
+	const post = (body: object) =>
+		fetch(config.url!, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify({jsonrpc: '2.0', ...body}),
+			redirect: 'error',
+			credentials: 'omit',
+		});
 
 	const init = await post({id: 1, method: 'initialize', params: {protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: {name: 'OxideChat', version: '0.1.0'}}});
 	const sessionId = init.headers.get('mcp-session-id');

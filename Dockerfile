@@ -25,15 +25,17 @@ COPY --from=frontend-source /legacy /src/legacy
 COPY frontend/ /src/frontend/
 
 WORKDIR /src/frontend
-# Docker does not rebuild a step when only a secret changes, so the certificate, which is public, is an argument.
+
 ARG NSH_RELEASE_CERT=""
-RUN --mount=type=secret,id=nsh_release_key \
+RUN if [ -n "$NSH_RELEASE_CERT" ]; then sh scripts/install-nsh.sh /opt && bun install --frozen-lockfile; fi
+
+RUN --network=none --mount=type=secret,id=nsh_release_key \
     mkdir -p /interface && if [ -n "$NSH_RELEASE_CERT" ]; then \
-        sh scripts/install-nsh.sh /opt && bun install --frozen-lockfile && \
         printf '%s\n' "$NSH_RELEASE_CERT" > /tmp/release.cert && \
         PATH="/opt/nsh/bin:$PATH" \
         NSH_RELEASE_KEY_FILE=/run/secrets/nsh_release_key NSH_RELEASE_CERT_FILE=/tmp/release.cert \
-        bun scripts/interface.mjs /interface; \
+        bun scripts/interface.mjs /interface && \
+        rm -f /tmp/release.cert; \
     fi
 
 # A step of its own: signing gives each build another checksum, and the apps would load an unchanged interface again.

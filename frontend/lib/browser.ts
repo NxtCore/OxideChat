@@ -8,6 +8,16 @@ let page: any = (globalThis as any).window?.parent ?? globalThis;
 
 export const native = platform.os !== 'web';
 
+let credentialClear: (() => void) | null = null;
+
+export function registerCredentialClear(clear: () => void) {
+	credentialClear = clear;
+}
+
+export function clearSessionCredentials() {
+	credentialClear?.();
+}
+
 const inputs = new Map<string, {focus: () => void}>();
 
 export function registerInput(id: string, node: {focus: () => void}) {

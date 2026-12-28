@@ -1,7 +1,7 @@
 import {window, navigator} from '../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {useEmit} from '../../lib/vue';
-import {HtmlIframe, WideScroll} from '../../ui/html';
+import {canRenderSandboxedHtml, HtmlIframe, WideScroll} from '../../ui/html';
 import {
 	ShadDialog,
 	ShadDialogContent,
@@ -31,7 +31,8 @@ export default function ChatCodePreview(
 
 	const emit = useEmit(props);
 
-	const activeTab = ref<'preview' | 'code'>('preview');
+	const sandboxed = canRenderSandboxedHtml();
+	const activeTab = ref<'preview' | 'code'>(sandboxed ? 'preview' : 'code');
 	const copied = ref(false);
 
 	const previewHtml = computed(() => {
@@ -53,6 +54,7 @@ export default function ChatCodePreview(
 	}
 
 	function openInNewTab() {
+		if (!sandboxed) return;
 		const blob = new Blob([wrapPreviewInSandbox(previewHtml.value)], {type: 'text/html'});
 		const url = URL.createObjectURL(blob);
 		const win = window.open(url, '_blank', 'noopener');
@@ -79,9 +81,11 @@ export default function ChatCodePreview(
 								}}
 							>
 								<ShadTabsList class='h-8'>
-									<ShadTabsTrigger class='h-7 px-3 text-xs' value='preview'>
-										<Text class='shrink min-w-auto'>{store.getTranslation('chat.code_preview.preview')}</Text>
-									</ShadTabsTrigger>
+									<If when={sandboxed}>
+										<ShadTabsTrigger class='h-7 px-3 text-xs' value='preview'>
+											<Text class='shrink min-w-auto'>{store.getTranslation('chat.code_preview.preview')}</Text>
+										</ShadTabsTrigger>
+									</If>
 									<ShadTabsTrigger class='h-7 px-3 text-xs' value='code'>
 										<Text class='shrink min-w-auto'>{store.getTranslation('chat.code_preview.code')}</Text>
 									</ShadTabsTrigger>
@@ -96,17 +100,16 @@ export default function ChatCodePreview(
 					</View>
 				</ShadDialogHeader>
 				<View class='block flex-1 min-h-0 overflow-hidden'>
-					<View class='block h-full bg-white' classList={{hidden: !(activeTab.value === 'preview')}}>
-						<HtmlIframe
-							class='border-border w-full h-full border-0'
-							ref={(el: any) => {
-								/* ref previewFrame */
-							}}
-							accessibilityHint={`${store.getTranslation('chat.code_preview.title')} ${props.language.toUpperCase()}`}
-							srcdoc={previewHtml.value}
-							sandbox='allow-scripts'
-						/>
-					</View>
+					<If when={sandboxed}>
+						<View class='block h-full bg-white' classList={{hidden: !(activeTab.value === 'preview')}}>
+							<HtmlIframe
+								class='border-border w-full h-full border-0'
+								accessibilityHint={`${store.getTranslation('chat.code_preview.title')} ${props.language.toUpperCase()}`}
+								srcdoc={previewHtml.value}
+								sandbox='allow-scripts'
+							/>
+						</View>
+					</If>
 					<Scroll keyboardShouldPersistTaps='handled' class='h-full bg-muted/30' contentClass='block p-4' classList={{hidden: !(activeTab.value === 'code')}}>
 						<View class='block rounded-lg border border-border bg-card overflow-hidden'>
 							<View class='flex items-center justify-between px-4 py-2 bg-muted border-b border-border'>
@@ -136,9 +139,11 @@ export default function ChatCodePreview(
 							</Text>
 						</View>
 						<View class='shrink min-w-auto flex gap-2'>
-							<ShadButton variant='outline' size='sm' onClick={openInNewTab}>
-								<Text class='shrink min-w-auto'>{store.getTranslation('chat.code_preview.open_in_tab')}</Text>
-							</ShadButton>
+							<If when={sandboxed}>
+								<ShadButton variant='outline' size='sm' onClick={openInNewTab}>
+									<Text class='shrink min-w-auto'>{store.getTranslation('chat.code_preview.open_in_tab')}</Text>
+								</ShadButton>
+							</If>
 							<ShadDialogClose asChild>
 								<ShadButton size='sm'>
 									<Text class='shrink min-w-auto'>{store.getTranslation('chat.code_preview.close')}</Text>

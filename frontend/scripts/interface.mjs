@@ -4,11 +4,12 @@ import {createHash} from 'node:crypto';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {startNsh} from './nsh.mjs';
+import {validateExternalFile} from './external-path.mjs';
 
 // Absolute, because Bun on Windows fails to make a folder that exists when its path starts with `..`.
 const out = resolve(process.argv[2] ?? '../legacy/public/app');
-const key = process.env.NSH_RELEASE_KEY_FILE ?? 'keys/release.secret';
-const cert = process.env.NSH_RELEASE_CERT_FILE ?? 'keys/release.cert';
+const key = validateExternalFile(process.env.NSH_RELEASE_KEY_FILE, 'NSH_RELEASE_KEY_FILE');
+const cert = validateExternalFile(process.env.NSH_RELEASE_CERT_FILE, 'NSH_RELEASE_CERT_FILE');
 const file = join(out, 'interface.nshpkg');
 
 mkdirSync(out, {recursive: true});

@@ -8,6 +8,7 @@ import fallback from '../server.json';
 import {cookieJar, matchesMedia, openDocument} from './native-dom';
 import {systemScheme} from './scheme';
 import {connection} from './shell';
+import {registerCredentialClear} from './browser';
 
 const host: any = globalThis;
 const KEYS = ['mod+k', 'mod+/', 'mod+b', 'mod+s', 'mod+shift+o', 'escape'];
@@ -47,6 +48,7 @@ async function openStorage(server: string) {
 			values.delete(key);
 			Storage.removeItem(prefix + key);
 		},
+		keys: () => [...values.keys()],
 	};
 }
 
@@ -69,8 +71,10 @@ export async function openPage(): Promise<any> {
 	const dom = openDocument();
 	const {document} = dom;
 	const server = {url: (await connection())?.server ?? fallback.url};
+	for (const key of await Storage.keys()) if (key.endsWith('|cookies')) await Storage.removeItem(key);
 	const storage = await openStorage(server.url);
-	const jar = cookieJar(storage);
+	const jar = cookieJar(server.url, storage);
+	registerCredentialClear(() => jar.clear());
 	const page: any = new EventTarget();
 
 	const createElement = document.createElement.bind(document);
@@ -82,16 +86,26 @@ export async function openPage(): Promise<any> {
 		return element;
 	};
 	if (isAvailable) Object.defineProperty(document, 'title', {set: title => untracked(windows)[0]?.set({title})});
-	Object.defineProperty(document, 'cookie', {get: () => jar.header(), set: line => jar.take([line])});
+	Object.defineProperty(document, 'cookie', {
+		get: () => jar.documentCookie(server.url),
+		set: (line: string) => jar.setDocumentCookie(line, server.url),
+	});
 
 	const base = host.fetch;
 	host.fetch = async (input: any, init: any = {}) => {
 		const url = new URL(String(input?.url ?? input), server.url).href;
 		if (!url.startsWith(`${server.url}/`)) return base(input, init);
+		const omit = init.credentials === 'omit' || input?.credentials === 'omit';
 		const headers = new Headers(init.headers ?? input?.headers);
-		if (jar.header()) headers.set('cookie', jar.header());
-		const response = await base(input?.url ? input : url, {...init, headers});
-		jar.take(response.headers.getSetCookie());
+		if (omit) headers.delete('cookie');
+		else {
+			const cookieHeader = jar.header(url);
+			if (cookieHeader) headers.set('cookie', cookieHeader);
+			else headers.delete('cookie');
+		}
+		const requestGeneration = jar.generation;
+		const response = await base(input?.url ? input : url, {...init, headers, redirect: 'error'});
+		if (!omit && jar.generation === requestGeneration) jar.take(response.headers.getSetCookie(), url);
 		return response;
 	};
 	host.localStorage ??= storage;

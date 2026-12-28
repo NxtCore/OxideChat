@@ -1,7 +1,7 @@
 import {window} from '../lib/browser';
 import {useNuxtApp} from '../lib/nuxt';
 import {nextBudgetReset} from '../../legacy/utils/budgets';
-import {inflight} from '../../legacy/utils/inflight';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {defineStore} from '../lib/pinia';
 import {useMainStore} from './';
 import {baseModelId} from '../../legacy/utils/presets';
@@ -24,6 +24,10 @@ import type {
 const PINNED_BUDGET_KEY = 'oxide-budget-pinned';
 const RESET_CHECK_MS = 60_000;
 let userOverviewRequestSeq = 0;
+
+export function clearBudgetStoreCaches() {
+	userOverviewRequestSeq++;
+}
 
 function loadBudgetPinned(): boolean {
 	if (typeof window === 'undefined') return false;
@@ -131,8 +135,11 @@ export const useBudgetStore = defineStore('budget', {
 			} catch {}
 		},
 		async fetchMyBudget() {
+			const myEpoch = sessionEpoch();
 			const {$customFetch} = useNuxtApp();
-			this.myStatus = await $customFetch<UserBudgetStatus>('/api/v1/me/budget');
+			const status = await $customFetch<UserBudgetStatus>('/api/v1/me/budget');
+			if (myEpoch !== sessionEpoch()) return this.myStatus;
+			this.myStatus = status;
 			this.myStatusStale = false;
 			this.watchNextReset();
 			return this.myStatus;

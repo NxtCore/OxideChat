@@ -14,6 +14,7 @@ import com.longbridge.nsh.NshView;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 
 /**
  * Gives `lib/shell.ts` what NSH offers it on the desktop only: writing the interface to run next, and starting it.
@@ -43,12 +44,17 @@ public final class Shell extends ContentProvider implements Application.Activity
     }
 
     private static void place(File updates, String code) throws IOException {
-        for (String name : new String[] {"next", "trying", "current"}) {
-            Files.deleteIfExists(new File(updates, name + ".nshpkg").toPath());
+        if (code == null) {
+            for (String name : new String[] {"next.nshpkg", "next.part", "trying.nshpkg", "current.nshpkg"}) {
+                Files.deleteIfExists(new File(updates, name).toPath());
+            }
+            return;
         }
-        if (code == null) return;
         updates.mkdirs();
-        Files.write(new File(updates, "next.nshpkg").toPath(), Base64.decode(code, Base64.DEFAULT));
+        File part = new File(updates, "next.part");
+        Files.write(part.toPath(), Base64.decode(code, Base64.DEFAULT));
+        Files.move(part.toPath(), new File(updates, "next.nshpkg").toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static NshView find(View view) {

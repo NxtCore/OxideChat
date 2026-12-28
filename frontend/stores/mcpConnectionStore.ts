@@ -1,4 +1,4 @@
-import {inflight} from '../../legacy/utils/inflight';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {mcpConnections} from '../composables/api/mcp';
 import {defineStore} from '../lib/pinia';
 import type {McpConnectionResponse} from '../../legacy/types/generated/McpConnectionResponse';
@@ -18,8 +18,10 @@ export const useMcpConnectionStore = defineStore('mcpConnections', {
 		async ensure(refreshStatus = false) {
 			if (this.loaded && !this.stale && !(refreshStatus && this.connections.length)) return;
 			await inflight('mcp-connections', async () => {
+				const myEpoch = sessionEpoch();
 				try {
 					const result = await mcpConnections();
+					if (myEpoch !== sessionEpoch()) return;
 					this.servers = result.servers;
 					this.connections = result.connections;
 					this.loaded = true;

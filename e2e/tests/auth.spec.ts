@@ -51,7 +51,38 @@ test.describe('authentication', () => {
 		const cachedUserData = () =>
 			page.evaluate(() => {
 				const state = ((document.querySelector('#__nuxt') as any)?.__vue_app__.config.globalProperties ?? (document.querySelector('#app') as any).app).$pinia.state.value;
-				return {notices: state.notices.notices, loadedAt: state.notices.loadedAt, budget: state.budget.myStatus, tools: state.preferences.userTools.length, mcpServers: state.preferences.userMcpServers.length, models: state.model.models.length, keys: state.developer.keys.length};
+				const draftKeys = Object.keys(localStorage).filter(key => key.startsWith('oxide-chat-draft:'));
+				return {
+					notices: state.notices.notices,
+					loadedAt: state.notices.loadedAt,
+					budget: state.budget.myStatus,
+					tools: state.preferences.userTools.length,
+					mcpServers: state.preferences.userMcpServers.length,
+					models: state.model.models.length,
+					keys: state.developer?.keys.length ?? 0,
+					presets: state.preset?.presets?.length ?? 0,
+					presetScopes: state.preset?.scopes ?? null,
+					presetDraft: state.preset?.draft ?? null,
+					mcpAccounts: state.mcpConnections?.servers?.length ?? 0,
+					mcpConnections: state.mcpConnections?.connections?.length ?? 0,
+					mcpExcluded: state.mcpConnections?.excluded?.length ?? 0,
+					chatDrafts: draftKeys.length,
+				};
+			});
+		const seedMemberData = () =>
+			page.evaluate(() => {
+				const state = ((document.querySelector('#__nuxt') as any)?.__vue_app__.config.globalProperties ?? (document.querySelector('#app') as any).app).$pinia.state.value;
+				if (!state.preset) state.preset = {presets: [], loaded: false, stale: false, draft: null, scopes: null};
+				if (!state.mcpConnections) state.mcpConnections = {servers: [], connections: [], loaded: false, stale: false, excluded: []};
+				state.preset.presets = [{id: 'member-preset', key: 'presets/member-private', slug: 'member-private', name: 'Member Private Preset'}];
+				state.preset.loaded = true;
+				state.preset.scopes = {personal: true, teams: [], installation: false};
+				state.preset.draft = {slug: '', name: 'Member Draft Preset'};
+				state.mcpConnections.servers = [{id: 'member-server', name: 'Member MCP', shared: false}];
+				state.mcpConnections.connections = [{id: 'member-conn', server_id: 'member-server', server_name: 'Member MCP', label: 'Private Account', account: 'member@e2e.test', expires_at: null, can_refresh: false, needs_reconnect: false, created_at: new Date().toISOString()}];
+				state.mcpConnections.loaded = true;
+				state.mcpConnections.excluded = ['member-conn'];
+				localStorage.setItem('oxide-chat-draft:member-user-id:new', 'Member private draft text');
 			});
 
 		await page.goto('/auth/login');
@@ -59,10 +90,36 @@ test.describe('authentication', () => {
 		await page.route('**/api/v1/notices', route => route.fulfill({json: [memberNotice]}), {times: 1});
 		await login(MEMBER);
 		await expect(page.getByTestId('composer-notice')).toContainText(memberNotice.title);
+
+		await seedMemberData();
+		const beforeLogout = await cachedUserData();
+		expect(beforeLogout.presets).toBe(1);
+		expect(beforeLogout.presetScopes).not.toBeNull();
+		expect(beforeLogout.presetDraft).not.toBeNull();
+		expect(beforeLogout.mcpAccounts).toBe(1);
+		expect(beforeLogout.mcpConnections).toBe(1);
+		expect(beforeLogout.mcpExcluded).toBe(1);
+		expect(beforeLogout.chatDrafts).toBe(1);
+
 		await page.getByText(MEMBER.username).first().click();
 		await page.getByText(t('sidebar.logout')).click();
 		await expect(page).toHaveURL(/\/auth\/login/);
-		expect(await cachedUserData()).toEqual({notices: [], loadedAt: 0, budget: null, tools: 0, mcpServers: 0, models: 0, keys: 0});
+		expect(await cachedUserData()).toEqual({
+			notices: [],
+			loadedAt: 0,
+			budget: null,
+			tools: 0,
+			mcpServers: 0,
+			models: 0,
+			keys: 0,
+			presets: 0,
+			presetScopes: null,
+			presetDraft: null,
+			mcpAccounts: 0,
+			mcpConnections: 0,
+			mcpExcluded: 0,
+			chatDrafts: 0,
+		});
 
 		const refreshed = page.waitForResponse(r => r.url().endsWith('/api/v1/notices'));
 		await login(ADMIN);

@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {sessionEpoch} from '~/utils/inflight';
 import {useModelStore} from './modelStore';
 import {useBudgetStore} from './budgetStore';
 import type {ComposerModel, PresetDraft, PresetResponse, PresetScopesResponse, PresetSlugAvailability, SavePresetRequest} from '~/types/presets';
@@ -21,9 +22,12 @@ export const usePresetStore = defineStore('preset', {
 		async ensurePresets() {
 			if (this.loaded && !this.stale) return;
 			await inflight('presets', async () => {
+				const myEpoch = sessionEpoch();
 				try {
 					const {$customFetch} = useNuxtApp();
-					this.presets = await $customFetch<PresetResponse[]>(presetsPath);
+					const presets = await $customFetch<PresetResponse[]>(presetsPath);
+					if (myEpoch !== sessionEpoch()) return;
+					this.presets = presets;
 					this.loaded = true;
 					this.stale = false;
 					useModelStore().refreshSelectedPreset(this.presets);
@@ -36,9 +40,12 @@ export const usePresetStore = defineStore('preset', {
 		async ensureScopes() {
 			if (this.scopes) return;
 			await inflight('preset-scopes', async () => {
+				const myEpoch = sessionEpoch();
 				try {
 					const {$customFetch} = useNuxtApp();
-					this.scopes = await $customFetch<PresetScopesResponse>(`${presetsPath}/scopes`);
+					const scopes = await $customFetch<PresetScopesResponse>(`${presetsPath}/scopes`);
+					if (myEpoch !== sessionEpoch()) return;
+					this.scopes = scopes;
 				} catch (e) {
 					console.error('Failed to load preset scopes:', e);
 				}

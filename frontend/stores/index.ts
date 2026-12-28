@@ -1,26 +1,32 @@
-import {navigator} from '../lib/browser';
+import {navigator, clearSessionCredentials} from '../lib/browser';
 import {fileUrl} from '../composables/api/files';
 import {useNuxtApp} from '../lib/nuxt';
 import {isServerUnreachable} from '../../legacy/utils/error';
 import {checkHealth} from '../composables/api/app';
-import {useChatStore} from './chatStore';
-import {clearInflight} from '../../legacy/utils/inflight';
+import {useChatStore, clearChatStoreCaches} from './chatStore';
+import {clearInflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {clearAllChatDrafts} from '../../legacy/utils/chatDraft';
 import {useDeveloperStore} from './developerStore';
 import {useGatewayModelsStore} from './gatewayModelsStore';
+import {useGatewayAdminStore} from './gatewayAdminStore';
 import {usePreferencesStore} from './preferencesStore';
-import {useBudgetStore} from './budgetStore';
-import {useModelStore} from './modelStore';
+import {useBudgetStore, clearBudgetStoreCaches} from './budgetStore';
+import {useModelStore, clearModelStoreCaches} from './modelStore';
 import {useKnowledgeStore} from './knowledgeStore';
 import {useImageStore} from './imageStore';
 import {useNoticeStore} from './noticeStore';
+import {usePresetStore} from './presetStore';
+import {useWorkspaceStore} from './workspaceStore';
+import {useGuardStore} from './guardStore';
+import {useMcpConnectionStore} from './mcpConnectionStore';
+import {useProviderBillingStore} from './providerBillingStore';
 import {defineStore} from '../lib/pinia';
 import localizedFormat from 'dayjs/plugin/localizedFormat';
 import dayjs from 'dayjs';
 import 'dayjs/locale/de';
 import type {Base, Role, UserPreferences, UserResponse as User} from '../../legacy/types/chat';
 import type {AuthResponse} from '../../legacy/types/generated/AuthResponse';
-import {useThemeStore} from './theme';
+import {useThemeStore, clearThemeStoreCaches} from './theme';
 import type {RoleResponse} from '../../legacy/types/generated/RoleResponse';
 
 dayjs.extend(localizedFormat);
@@ -255,15 +261,18 @@ export const useMainStore = defineStore('main', {
 			_retryNow = true;
 		},
 		async getMe() {
+			const myEpoch = sessionEpoch();
 			this.auth.loading = true;
 			try {
 				const {$customFetch} = useNuxtApp();
 				const user = await $customFetch<User>('/api/v1/users/@me');
+				if (myEpoch !== sessionEpoch()) return;
 				if (user) {
 					this.setUser(user);
 					await this.applyLanguage();
 				}
 			} catch (e: any) {
+				if (myEpoch !== sessionEpoch()) return;
 				if (isServerUnreachable(e)) {
 					// Propagate so checkAuth keeps the boot screen rather than redirecting to login
 					throw e;
@@ -333,6 +342,7 @@ export const useMainStore = defineStore('main', {
 			} catch (e: any) {
 				console.error('Logout error:', e.toString());
 			} finally {
+				clearSessionCredentials();
 				this.auth.user = null;
 				this.auth.isAuthenticated = false;
 				this.preferences = null;
@@ -343,8 +353,14 @@ export const useMainStore = defineStore('main', {
 		resetUserData() {
 			clearInflight();
 			clearAllChatDrafts();
+			clearChatStoreCaches();
+			clearModelStoreCaches();
+			clearBudgetStoreCaches();
+			clearThemeStoreCaches();
+			inflightI18n.clear();
 			useDeveloperStore().$reset();
 			useGatewayModelsStore().$reset();
+			useGatewayAdminStore().$reset();
 			usePreferencesStore().$reset();
 			useBudgetStore().$reset();
 			useChatStore().$reset();
@@ -352,6 +368,12 @@ export const useMainStore = defineStore('main', {
 			useKnowledgeStore().$reset();
 			useImageStore().$reset();
 			useNoticeStore().reset();
+			usePresetStore().$reset();
+			useWorkspaceStore().$reset();
+			useWorkspaceStore().clearPersisted();
+			useGuardStore().$reset();
+			useMcpConnectionStore().$reset();
+			useProviderBillingStore().$reset();
 		},
 		async applyLanguage() {
 			if (!this.base) return;

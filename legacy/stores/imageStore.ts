@@ -1,4 +1,5 @@
 import {defineStore} from 'pinia';
+import {sessionEpoch} from '~/utils/inflight';
 import {IMAGE_RUNS_PAGE_SIZE} from '~/composables/api/images';
 import {useBudgetStore} from '~/stores/budgetStore';
 import type {ImageAction, ImageModel, ImageOutput, ImageRun, ImageRunRequest} from '~/types/images';
@@ -29,7 +30,10 @@ export const useImageStore = defineStore('images', {
 		ensureModels(): Promise<void> {
 			if (this.modelsLoaded) return Promise.resolve();
 			return inflight('image-models', async () => {
-				this.models = await imageModels();
+				const myEpoch = sessionEpoch();
+				const models = await imageModels();
+				if (myEpoch !== sessionEpoch()) return;
+				this.models = models;
 				this.modelsLoaded = true;
 			});
 		},

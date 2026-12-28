@@ -1,4 +1,4 @@
-import {inflight} from '../../legacy/utils/inflight';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {userTools} from '../composables/api/tools';
 import {useNuxtApp} from '../lib/nuxt';
 import {defineStore} from '../lib/pinia';
@@ -19,8 +19,10 @@ export const usePreferencesStore = defineStore('preferences', {
 		async ensureTools() {
 			if (this.toolsLoaded && !this.toolsStale) return;
 			await inflight('tools', async () => {
+				const myEpoch = sessionEpoch();
 				try {
 					const [tools] = await Promise.all([userTools(), this.fetchUserMcpServers()]);
+					if (myEpoch !== sessionEpoch()) return;
 					this.userTools = Array.isArray(tools) ? (tools as Tool[]) : [];
 					this.toolsLoaded = true;
 					this.toolsStale = false;
