@@ -42,9 +42,9 @@ export default function ChatPresetLevelSelector(props: ComponentProps) {
 		return level && isUsable(level) ? level.key : null;
 	});
 
-	function position(index: number): string {
-		const steps = Math.max(levels.value.length - 1, 1);
-		return `calc(${THUMB / 2}px + (100% - ${THUMB}px) * ${index / steps})`;
+	/** The percentage of the way at which a level is. */
+	function position(index: number): number {
+		return (index / Math.max(levels.value.length - 1, 1)) * 100;
 	}
 
 	function levelLabel(level: PresetLevelResponse) {
@@ -167,47 +167,50 @@ export default function ChatPresetLevelSelector(props: ComponentProps) {
 						}}
 						onKeydown={onKeydown}
 					>
-						<View
-							class='block absolute inset-y-0 left-0 rounded-full bg-foreground'
-							style={css({width: `calc(${position(currentIndex.value)} + ${THUMB / 2}px)`})}
-						/>
-						<Each of={each(levels.value)} key={(level, index) => `dot-${level.key}`}>
-							{(level, index) => (
-								<View
-									class={cx('block pointer-events-none absolute top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full', [
-										index() <= currentIndex.value ? 'bg-background/60' : 'bg-muted-foreground/60',
-										isUsable(level()) ? '' : 'opacity-30',
-									])}
-									style={css({left: position(index())})}
-								/>
-							)}
-						</Each>
-						<Each of={each(levels.value)} key={(level, index) => level.key}>
-							{(level, index) => (
-								<HtmlButton
-									class={cx(
-										'absolute top-0 h-8 w-8 -translate-x-1/2 rounded-full transition-[left] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-										level().key === current.value.key ? 'border border-border bg-background shadow-md' : ''
-									)}
-									type='button'
-									role='radio'
-									testID='composer-level-option'
-									data-level={level().key}
-									accessibilityLabel={levelLabel(level())}
-									tabindex={level().key === current.value.key ? 0 : -1}
-									accessibilityHint={problem(level()) ?? levelLabel(level())}
-									onPointerdown={onPointerDown}
-									onPointerup={() => {
-										dragging.value = false;
-									}}
-									onClick={() => {
-										select(level().key);
-									}}
-									accessibilityState={{checked: level().key === current.value.key, disabled: !isUsable(level())}}
-									style={css({left: position(index())})}
-								/>
-							)}
-						</Each>
+						{/* As wide as the way of the thumb's middle, so that a position is a percentage: NSH has no `calc` of points and percent. */}
+						<View class='block absolute inset-y-0 left-4 right-4'>
+							<View
+								class='block absolute inset-y-0 -left-4 -mr-4 rounded-full bg-foreground'
+								style={css({right: `${100 - position(currentIndex.value)}%`})}
+							/>
+							<Each of={each(levels.value)} key={(level, index) => `dot-${level.key}`}>
+								{(level, index) => (
+									<View
+										class={cx('block pointer-events-none absolute top-1/2 h-1 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full', [
+											index() <= currentIndex.value ? 'bg-background/60' : 'bg-muted-foreground/60',
+											isUsable(level()) ? '' : 'opacity-30',
+										])}
+										style={css({left: `${position(index())}%`})}
+									/>
+								)}
+							</Each>
+							<Each of={each(levels.value)} key={(level, index) => level.key}>
+								{(level, index) => (
+									<HtmlButton
+										class={cx(
+											'absolute top-0 h-8 w-8 -translate-x-1/2 rounded-full transition-[left] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+											level().key === current.value.key ? 'border border-border bg-background shadow-md' : ''
+										)}
+										type='button'
+										role='radio'
+										testID='composer-level-option'
+										data-level={level().key}
+										accessibilityLabel={levelLabel(level())}
+										tabindex={level().key === current.value.key ? 0 : -1}
+										accessibilityHint={problem(level()) ?? levelLabel(level())}
+										onPointerdown={onPointerDown}
+										onPointerup={() => {
+											dragging.value = false;
+										}}
+										onClick={() => {
+											select(level().key);
+										}}
+										accessibilityState={{checked: level().key === current.value.key, disabled: !isUsable(level())}}
+										style={css({left: `${position(index())}%`})}
+									/>
+								)}
+							</Each>
+						</View>
 					</HtmlDiv>
 					<If when={current.value.hint}>
 						<Text class='mt-2.5 text-center text-xs text-muted-foreground' testID='composer-level-hint' web={{element: 'p'}}>

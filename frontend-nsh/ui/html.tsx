@@ -67,6 +67,8 @@ const filesOf = (event: any) => ({
 	getData: () => event.text ?? event.links?.[0] ?? '',
 });
 
+const touchPoint = (event: any) => ({clientX: event.pageX, clientY: event.pageY});
+
 /** The handlers and accessibility props of an element, from their DOM names. */
 export function hostProps(props: any): any {
 	const trigger = useTrigger();
@@ -124,8 +126,15 @@ export function hostProps(props: any): any {
 				down(event);
 			};
 		},
-		get onPressUp() {
-			return native ? on('onPointerup') : undefined;
+		// A finger moves no mouse, and a press ends once the finger leaves the view.
+		get onTouchMove() {
+			return native ? on('onPointermove', touchPoint) : undefined;
+		},
+		get onTouchEnd() {
+			return native ? on('onPointerup', touchPoint) : undefined;
+		},
+		get onTouchCancel() {
+			return native ? (on('onPointercancel', touchPoint) ?? on('onPointerup', touchPoint)) : undefined;
 		},
 		get onContextMenu() {
 			return on('onContextmenu') ?? on('onContextMenu');

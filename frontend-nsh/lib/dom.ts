@@ -111,6 +111,8 @@ const rows = (element: any): any[] => {
 /** An NSH ref that also answers as the element: `scrollTop`, `getBoundingClientRect()`, `querySelector()`. */
 export function dom(node: any): any {
 	if (!node?.measure || node[NODE]) return node;
+	// Measured from now on, so that the first tap already finds its box.
+	if (native) elementOf(node);
 	return new Proxy(node, {
 		get(target, key) {
 			if (key === SKIP) return true;

@@ -25,7 +25,7 @@ export default function ImagesImageCanvas(props: {result: ImageResult; urls: str
 
 	function begin(event: PointerEvent) {
 		if (!props.selecting) return;
-		frame.value!.setPointerCapture(event.pointerId);
+		frame.value!.setPointerCapture?.(event.pointerId);
 		from.value = pointOf(event);
 		area.value = null;
 	}
