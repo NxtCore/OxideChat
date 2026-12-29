@@ -226,5 +226,40 @@ mod storage {
 			assert!(refused.is_err());
 			Ok(())
 		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn usage_named_before_a_background_response_ends_is_not_recorded(pool: PgPool) -> TestResult {
+			use crate::utils::omniference_cost::OxideCostQueue;
+			use omniference::middleware::{MiddlewareChain, cost::CostMiddleware};
+			crate::config::Config::init(&pool).await?;
+			crate::i18n::I18n::init(&pool).await;
+			let user = create_user(&pool).await?;
+			let (key_id, _) = create_key_in_new_team(&pool, user, json!(["inference:write"])).await?;
+			let (provider_id, model_id) = create_provider_model(&pool, "Keeper", "m").await?;
+			let queue = OxideCostQueue::spawn(job_state(pool.clone()));
+			let cost = std::sync::Arc::new(CostMiddleware::with_sink(std::sync::Arc::default(), queue.clone()));
+			let named = StreamEvent::Cost { cost: omniference::stream::CostDetails { total: 0.5, prompt: None, completion: None, reasoning: None } };
+			for (status, taken) in [("queued", 9), ("queued", 2), ("completed", 9), ("completed", 2)] {
+				let mut model = model_ref();
+				model.provider.endpoint.kind = ProviderKind::OpenAI;
+				model.provider.catalog_provider_slug = None;
+				let metadata = [("oxide_user_id", user), ("oxide_api_key_id", key_id), ("oxide_provider_id", provider_id), ("oxide_model_id", model_id)];
+				let request = ChatRequestIR {
+					model,
+					openai_responses_request: Some(Box::new(json!({"input": "hi", "background": true}))),
+					metadata: metadata.into_iter().map(|(name, id)| (name.to_owned(), id.to_string())).collect(),
+					..ChatRequestIR::default()
+				};
+				let response = StreamEvent::OpenAIResponsesResponse { response: json!({"id": format!("resp_{status}_{taken}"), "status": status}) };
+				let events = vec![named.clone(), StreamEvent::Tokens { input: 0, output: 0 }, response, StreamEvent::Done];
+				let chain = MiddlewareChain::new(cost.clone(), std::sync::Arc::new(Answers(events)));
+				let stream = StoredResponsesMiddleware::new(job_state(pool.clone())).handle(request, CancellationToken::new(), &chain).await?;
+				stream.take(taken).count().await;
+			}
+			queue.shutdown().await;
+			let recorded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM usage_events").fetch_one(&pool).await?;
+			assert_eq!(recorded, 2, "only the completed responses are recorded, also when the client leaves early");
+			Ok(())
+		}
 	}
 }

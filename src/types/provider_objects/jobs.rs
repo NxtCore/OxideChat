@@ -5,7 +5,7 @@ use super::{ObjectKind, ProviderObject};
 use crate::ai;
 use crate::types::guard::budget_subject;
 use crate::types::{
-	BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetRequest, GATEWAY_MODEL_METADATA_KEY, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
+	BACKGROUND_METADATA_KEY, BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetRequest, GATEWAY_MODEL_METADATA_KEY, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
 	REQUEST_ID_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY,
 	STREAMING_METADATA_KEY, subject_of,
 };
@@ -92,6 +92,41 @@ impl Drop for Watched {
 	fn drop(&mut self) {
 		WATCHED.rcu(|jobs| jobs.iter().filter(|key| **key != self.0).cloned().collect::<HashSet<_>>());
 	}
+}
+
+/// The background responses being relayed that have no final status yet, by the ID [`Unfinished`] gave them.
+static UNFINISHED: LazyLock<ArcSwap<HashSet<Uuid>>> = LazyLock::new(ArcSwap::default);
+
+/// Keeps the cost queue from recording a background response while it lives: usage and cost named before a final status
+/// are placeholders.
+pub(super) struct Unfinished(Uuid);
+
+impl Unfinished {
+	/// Marks the request, whose metadata reaches the cost queue.
+	pub(super) fn start(metadata: &mut BTreeMap<String, String>) -> Self {
+		let id = Uuid::new_v4();
+		metadata.insert(BACKGROUND_METADATA_KEY.to_owned(), id.to_string());
+		UNFINISHED.rcu(|ids| ids.iter().copied().chain([id]).collect::<HashSet<_>>());
+		Self(id)
+	}
+
+	/// Whether `metadata` is that of a background response without a final status.
+	pub(super) fn marks(metadata: &BTreeMap<String, String>) -> bool {
+		let id = metadata.get(BACKGROUND_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok());
+		id.is_some_and(|id| UNFINISHED.load().contains(&id))
+	}
+}
+
+impl Drop for Unfinished {
+	fn drop(&mut self) {
+		UNFINISHED.rcu(|ids| ids.iter().filter(|id| **id != self.0).copied().collect::<HashSet<_>>());
+	}
+}
+
+/// Whether the usage a request reports is a placeholder, because its background response has not finished.
+#[must_use]
+pub fn is_placeholder(metadata: &BTreeMap<String, String>) -> bool {
+	Unfinished::marks(metadata)
 }
 
 /// Waits for the objects still being stored, lets no further job be recorded and waits for those being recorded, before
