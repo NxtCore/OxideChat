@@ -33,7 +33,9 @@ pub fn billed_video((job, created): (&ProviderJob, &VideoJob), finished: &Value,
 	let rates = pricing.map(|pricing| pricing.resolve(0, SystemTime::now(), tier.as_deref()).optional);
 	let costs = created.provider_cost.is_some_and(|cost| cost > 0.0) || openrouter;
 	let in_tokens = rates.as_ref().is_some_and(|rates| rates.per_video_second.is_none() && rates.video_rates.is_empty() && rates.per_request.is_none());
+	let completed = finished["status"] == "completed";
 	if in_tokens
+		&& completed
 		&& !costs
 		&& let Some(mut finished) = with_token_usage(&finished)
 	{

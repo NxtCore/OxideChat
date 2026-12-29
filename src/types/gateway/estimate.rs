@@ -316,6 +316,10 @@ pub fn ambiguous_video_field(fields: &Map<String, Value>) -> Option<&'static str
 	if fields.get("generate_audio").is_some_and(|audio| !audio.is_null() && audio_flag(audio).is_none()) {
 		return Some("generate_audio");
 	}
+	// It is stored with the job, and the database takes no NUL.
+	if let Some(name) = SCALARS.into_iter().find(|name| fields.get(*name).and_then(Value::as_str).is_some_and(|text| text.contains(char::is_control))) {
+		return Some(name);
+	}
 	let given = |name: &str| fields.get(name).filter(|value| !value.is_null() && value.as_str().is_none_or(|text| !text.trim().is_empty()));
 	let length = ["seconds", "duration"].into_iter().find(|name| given(name).is_some_and(|value| count_value(value).is_none()));
 	let picture = ["resolution", "size"].into_iter().find(|name| given(name).is_some_and(|value| !value.is_string()));
@@ -401,8 +405,17 @@ pub(crate) fn audio_flag(value: &Value) -> Option<bool> {
 	}
 }
 
-/// Rewrites `generate_audio` to the one spelling the finished video is priced by: a boolean, or its text in a form.
-pub fn read_audio_flag(fields: &mut Map<String, Value>, form: bool) {
+/// Rewrites what the finished video is priced by as Omniference reads it: `generate_audio` as a boolean, or its text in a
+/// form, and the others without blanks around them or left out.
+pub fn tidy_video_fields(fields: &mut Map<String, Value>, form: bool) {
+	for name in ["seconds", "duration", "resolution", "size", "service_tier"] {
+		let Some(text) = fields.get(name).and_then(Value::as_str).map(|text| text.trim().to_owned()) else { continue };
+		if text.is_empty() {
+			fields.remove(name);
+		} else {
+			fields.insert(name.to_owned(), Value::String(text));
+		}
+	}
 	if let Some(audio) = fields.get_mut("generate_audio")
 		&& let Some(flag) = audio_flag(audio)
 	{

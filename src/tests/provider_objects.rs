@@ -326,6 +326,8 @@ mod videos {
 			let (video, _) = billed(tokens.clone(), json!({"service_tier": "priority"}), json!({"id": "v", "status": "completed", "usage": usage}))?;
 			assert_eq!((&video["usage"]["output_tokens"], &video["service_tier"]), (&json!(9), &json!("priority")));
 		}
+		let (failed, _) = billed(tokens.clone(), json!({}), json!({"id": "v", "status": "failed", "usage": {"output_tokens": 9}}))?;
+		assert_eq!(failed["usage"], Value::Null, "a failed video is free");
 		let (requested, cost) = billed(tokens, json!({}), json!({"id": "v", "status": "completed"}))?;
 		assert_eq!((requested["seconds"].clone(), cost), (json!(8), None));
 		Ok(())

@@ -3,7 +3,7 @@
 
 use super::media::{admit, run_with_fallback};
 use super::stored::unknown_object;
-use crate::types::gateway::estimate::{ambiguous_video_field, read_audio_flag, uncounted_video_field};
+use crate::types::gateway::estimate::{ambiguous_video_field, tidy_video_fields, uncounted_video_field};
 use crate::types::models::ModelPricing;
 use crate::types::{
 	GatewayAuthContext, GatewayRequestScope, GatewayRoute, JobState, MayHaveStarted, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
@@ -36,7 +36,7 @@ pub async fn run_video(state: &Arc<JobState>, mut scope: GatewayRequestScope<'_>
 		let message = translation("gateway.errors.video_uncounted").replace("{field}", &field);
 		return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body");
 	}
-	read_audio_flag(&mut fields, form.is_some());
+	tidy_video_fields(&mut fields, form.is_some());
 	let earlier = match find_earlier(state, scope.context, fields.get("previous_job_id")).await {
 		Ok(earlier) => earlier,
 		Err(refusal) => return *refusal,
@@ -177,7 +177,7 @@ async fn job_of(state: &JobState, request: &VideoRequestIR, estimate: TokenEstim
 	};
 	Ok(ProviderJob {
 		model: request.model.model_id.clone(),
-		metadata: request.metadata.clone(),
+		metadata: ProviderJob::kept_metadata(&request.metadata),
 		estimated_cost,
 		created: None,
 		relayed: false,
