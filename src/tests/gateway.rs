@@ -675,6 +675,7 @@ mod estimate {
 		assert!(embeddings.input > 0);
 		assert_eq!((embeddings.output, embeddings.units), (0, one_request));
 		let rerank = estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": ["a", "b"]}));
+		assert_eq!(estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": vec!["a"; 101]})).units.searches, 2);
 		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request });
 		let document = serde_json::json!({"type": "document_url", "document_url": "data:application/pdf;base64,JVBERi0xLjQK"});
 		let ocr = estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document, "pages": [0, 2, 4]}));

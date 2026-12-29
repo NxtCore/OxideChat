@@ -29,6 +29,8 @@ const TRANSCRIPT_TOKENS_PER_SECOND: u64 = 8;
 const SPEECH_TOKENS_PER_CHARACTER: u64 = 2;
 /// Input tokens reserved for every image uploaded to an image edit.
 const IMAGE_INPUT_TOKENS: u64 = 6_000;
+/// Documents one billed search covers.
+const DOCUMENTS_PER_SEARCH: usize = 100;
 /// Output tokens reserved for every generated image.
 const IMAGE_OUTPUT_TOKENS: u64 = 8_000;
 
@@ -223,7 +225,7 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
 		MediaKind::Embeddings | MediaKind::Decision => {}
-		MediaKind::Rerank => units.searches = 1,
+		MediaKind::Rerank => units.searches = fields.get("documents").and_then(Value::as_array).map_or(1, |documents| u32::try_from(documents.len().div_ceil(DOCUMENTS_PER_SEARCH)).unwrap_or(u32::MAX).max(1)),
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
 		MediaKind::Image { images } => {
