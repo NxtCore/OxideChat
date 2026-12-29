@@ -1074,6 +1074,15 @@ mod models {
 		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
 		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Azure"]);
 		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, &models[0].1).await?, Some(own));
+		assert_eq!(models[0].1, "openai/omni-moderation-latest", "a gateway model of that ID wins");
+		create_provider_model(&pool, "Aggregator", "aggregator/openai/omni-moderation-latest").await?;
+		create_provider_model(&pool, "Bare", "omni-moderation-latest").await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENAI', base_url = CASE WHEN name = 'OpenAI' THEN 'https://api.openai.com' ELSE base_url END").execute(&pool).await?;
+		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
+		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Aggregator", "Azure", "Bare"]);
+		for (_, model) in &models {
+			assert!(GatewayProviderModel::resolve_accessible(&pool, &context, model).await?.is_some(), "{model}");
+		}
 		Ok(())
 	}
 
