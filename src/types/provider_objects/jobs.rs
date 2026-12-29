@@ -435,7 +435,12 @@ async fn token_video(state: &JobState, provider: &ProviderConfig, job: &Provider
 	if finished["status"] != "completed" || costs || provider.endpoint.kind == omniference::types::ProviderKind::OpenRouter {
 		return None;
 	}
-	let finished = with_token_usage(finished)?;
+	let mut finished = with_token_usage(finished)?;
+	if finished["service_tier"].is_null()
+		&& let Some(tier) = job.created.as_ref().and_then(|created| [created.raw.get("service_tier"), created.requested.get("service_tier")].into_iter().flatten().find(|tier| tier.is_string()))
+	{
+		finished["service_tier"] = tier.clone();
+	}
 	let model_id = job.metadata.get("oxide_model_id").and_then(|value| Uuid::parse_str(value).ok())?;
 	let in_tokens = ModelPricing::prices_videos_in_tokens(&state.db, &model_id).await;
 	in_tokens.inspect_err(|error| tracing::error!(%error, "failed to read how a video is priced")).ok()?.then_some(finished)

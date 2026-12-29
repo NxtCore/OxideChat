@@ -18,7 +18,7 @@ use omniference::adapters::InferenceError;
 use omniference::skins::common::SkinInputError;
 use omniference::skins::{OpenAIVideosSkin, SkinContext, SkinRequestMetadata};
 use omniference::types::{ImageInput, ModelOperation, VideoInput, VideoJob, VideoRequestIR};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use std::sync::Arc;
@@ -117,8 +117,8 @@ async fn find_earlier(state: &JobState, context: &GatewayAuthContext, earlier: O
 async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoRequestIR, estimate: TokenEstimate, client_left: oneshot::Receiver<()>) -> Response {
 	let provider_name = request.model.provider.name.clone();
 	let ids = (metadata_uuid(&request, PROVIDER_ID_METADATA_KEY), metadata_uuid(&request, "oxide_api_key_id"));
-	let mut job = match job_of(state, &request, estimate).await {
-		Ok(job) => job,
+	let (mut job, assumed) = match job_of(state, &request, estimate).await {
+		Ok(priced) => priced,
 		Err(refusal) => return *refusal,
 	};
 	let (created, held) = created_or_held(context.video(request), job.hold(state), client_left).await;
@@ -139,6 +139,7 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 	};
 	let object_id = created.id.clone();
 	keep_billed_fields(&mut created);
+	fill_unnamed(&mut created, &assumed);
 	job.created = Some(created);
 	let held = match held {
 		Some(held) => held,
@@ -152,7 +153,7 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 		job: Some(Json(job)),
 		created_at: Utc::now(),
 	};
-	let _ = object.keep(Arc::clone(state), api_key_id, Some(held)).await;
+	let _ = object.keep(Arc::clone(state), api_key_id, Some(held), true).await;
 	response
 }
 
@@ -167,21 +168,27 @@ pub(crate) async fn created_or_held<T, H>(created: impl Future<Output = T>, hold
 	(created.await, Some(held))
 }
 
-async fn job_of(state: &JobState, request: &VideoRequestIR, estimate: TokenEstimate) -> Result<ProviderJob, Box<Response>> {
-	let estimated_cost = match metadata_uuid(request, "oxide_model_id") {
-		Some(model_id) => ModelPricing::charged_estimate(&state.db, &model_id, estimate).await.map_err(|error| {
+async fn job_of(state: &JobState, request: &VideoRequestIR, estimate: TokenEstimate) -> Result<(ProviderJob, Assumed), Box<Response>> {
+	let seconds = estimate.units.video.as_ref().map_or(0, |video| video.seconds);
+	let (estimated_cost, listed) = match metadata_uuid(request, "oxide_model_id") {
+		Some(model_id) => ModelPricing::video_estimate(&state.db, &model_id, estimate).await.map_err(|error| {
 			tracing::error!(%error, "failed to price a video job");
 			Box::new(error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.model_resolve"), "server_error", "internal_error"))
-		})?.unwrap_or_default(),
-		None => Decimal::ZERO,
+		})?,
+		None => (Decimal::ZERO, true),
 	};
-	Ok(ProviderJob {
+	let assumed = Assumed {
+		seconds,
+		cost: estimated_cost.to_f64().filter(|_| !listed),
+	};
+	let job = ProviderJob {
 		model: request.model.model_id.clone(),
 		metadata: request.metadata.clone(),
 		estimated_cost,
 		created: None,
 		relayed: false,
-	})
+	};
+	Ok((job, assumed))
 }
 
 fn metadata_uuid(request: &VideoRequestIR, key: &str) -> Option<Uuid> {
@@ -195,6 +202,23 @@ pub(crate) fn may_have_started(error: &InferenceError) -> bool {
 		InferenceError::Provider { http_status, .. } => matches!(http_status, Some(408 | 500 | 502 | 504 | 520..=524)),
 		InferenceError::Upstream(_) | InferenceError::Timeout | InferenceError::Cancelled | InferenceError::Internal(_) => true,
 		InferenceError::InvalidRequest(_) | InferenceError::Forbidden { .. } => false,
+	}
+}
+
+/// What a video is billed by when neither the request, the provider nor the price list says: what was reserved for it.
+pub(crate) struct Assumed {
+	pub seconds: u32,
+	/// Set when the price list has rates, but none for this video.
+	pub cost: Option<f64>,
+}
+
+pub(crate) fn fill_unnamed(created: &mut VideoJob, assumed: &Assumed) {
+	let length = |value: &Value| value.as_f64().or_else(|| value.as_str()?.trim().parse().ok()).is_some_and(|seconds| seconds > 0.0);
+	if !["seconds", "duration"].iter().any(|name| created.requested.get(*name).is_some_and(length)) {
+		created.requested.insert("seconds".to_owned(), Value::from(assumed.seconds));
+	}
+	if created.provider_cost.is_none_or(|cost| cost <= 0.0) {
+		created.provider_cost = assumed.cost;
 	}
 }
 

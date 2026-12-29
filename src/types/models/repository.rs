@@ -1144,6 +1144,20 @@ impl ModelPricing {
 		Ok(Some(effective.and_then(|pricing| pricing.pricing).map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens))))
 	}
 
+	/// [`Self::charged_estimate`] of a video, zero for a free model, and whether the price list has a rate for that video;
+	/// a list without any rate for videos leaves none out.
+	///
+	/// # Errors
+	/// Returns an error when pricing cannot be loaded.
+	pub async fn video_estimate(pool: &sqlx::PgPool, model_id: &Uuid, tokens: crate::types::TokenEstimate) -> Result<(Decimal, bool), sqlx::Error> {
+		let Some(pricing) = Self::effective(pool, model_id).await?.and_then(|effective| effective.pricing) else {
+			return Ok((Decimal::ZERO, true));
+		};
+		let rates = pricing.resolve(0, SystemTime::now(), tokens.service_tier.as_deref()).optional;
+		let listed = rates.video_rates.is_empty() || tokens.units.video.as_ref().is_none_or(|video| video.usage(&rates).is_some());
+		Ok((Self::price(&pricing, &tokens), listed))
+	}
+
 	/// Whether the model's videos are priced by the tokens they report, for want of a rate per second or request.
 	///
 	/// # Errors
