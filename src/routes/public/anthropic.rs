@@ -88,7 +88,13 @@ pub async fn count_tokens(
 	headers: HeaderMap,
 	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
 ) -> Response {
-	let read = |body, model| AnthropicMessagesSkin::external_to_ir(body, model).ok();
+	// A tool the skin does not know would make it give up on the messages too.
+	let read = |mut body: Value, model| {
+		if let Some(fields) = body.as_object_mut() {
+			fields.retain(|name, _| !name.starts_with("tool"));
+		}
+		AnthropicMessagesSkin::external_to_ir(body, model).ok()
+	};
 	let handler = |ctx, metadata, body| AnthropicMessagesSkin::handle_count_tokens(ctx, metadata, headers, body);
 	run_count(&state, (&context, log), GatewayRoute::COUNT_TOKENS, body, (read, handler)).await
 }

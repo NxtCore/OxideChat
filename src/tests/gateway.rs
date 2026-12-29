@@ -679,6 +679,7 @@ mod estimate {
 		assert!(embeddings.input > 0);
 		assert_eq!((embeddings.output, embeddings.units), (0, one_request.clone()));
 		let rerank = estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": ["a", "b"]}));
+		assert_eq!(estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": vec!["a"; 101]})).units.searches, 2);
 		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request.clone() });
 		let document = serde_json::json!({"type": "document_url", "document_url": "data:application/pdf;base64,JVBERi0xLjQK"});
 		let ocr = estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document, "pages": [0, 2, 4]}));
@@ -739,7 +740,7 @@ mod estimate {
 	#[test]
 	fn completions_reserve_every_choice_of_every_prompt() {
 		let policy = GatewayRatePolicy::default();
-		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, MediaKind::Completion, &mut fields(body), &mut None).tokens();
+		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &fields(body), &mut None).tokens();
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": 2, "best_of": 3, "max_tokens": 10})).output, 60);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": "2", "best_of": 3.0, "max_tokens": "10"})).output, 60);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
@@ -751,19 +752,24 @@ mod estimate {
 	}
 
 	#[test]
-	fn completions_without_a_maximum_only_get_one_under_token_rules() {
+	fn a_completion_without_a_maximum_reserves_the_models_and_is_sent_as_it_is() {
 		let capped = GatewayInference { max_output_tokens: Some(64), ..no_model() };
-		let open = || fields(serde_json::json!({"model": "m", "prompt": "a"}));
-		let mut unbounded = open();
-		assert_eq!(capped.completion_estimate(&GatewayRatePolicy::default(), MediaKind::Completion, &mut unbounded, &mut None).tokens().output, 64);
-		assert!(!unbounded.contains_key("max_tokens"), "the provider decides unless token rules reserve the maximum");
 		let mut limited = GatewayRatePolicy::default();
 		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
-		assert!(capped.completion_estimate(&limited, MediaKind::Completion, &mut unbounded, &mut None).limiter_tokens().is_ok());
-		assert_eq!(unbounded["max_tokens"], 16);
-		let mut fim = open();
-		assert!(capped.completion_estimate(&limited, MediaKind::Fim, &mut fim, &mut None).limiter_tokens().is_ok());
-		assert_eq!(fim["max_tokens"], 64);
+		let output = |body: serde_json::Value| capped.completion_estimate(&limited, &fields(body), &mut None).tokens().output;
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a"})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": -1})), 64);
+	}
+
+	#[test]
+	fn completion_prompts_a_rule_cannot_read_are_told_apart() {
+		use crate::types::PromptFields;
+		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| prompt.messages.is_some());
+		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
+		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
+			assert!(!readable(body.clone()), "{body}");
+		}
 	}
 
 	#[tokio::test]
