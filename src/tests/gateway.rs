@@ -746,7 +746,7 @@ mod estimate {
 		let policy = GatewayRatePolicy::default();
 		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &fields(body), &mut None).tokens();
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": 2, "best_of": 3, "max_tokens": 10})).output, 60);
-		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": "2", "best_of": 3.0, "max_tokens": "10"})).output, 60);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": "2", "best_of": 3.0, "max_tokens": 10.0})).output, 60);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", 2, 3], "max_tokens": 10})).output, 10);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt_embeds": ["x", "y"], "max_tokens": 10})).output, 20);
@@ -771,6 +771,7 @@ mod estimate {
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_length": 500})), 500);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_length": 1})), 64, "a server may not know the name");
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "MAX_TOKENS": 1})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": "1"})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0, "n_predict": 1})), 64);
 
 		let mut unknown = no_model();
