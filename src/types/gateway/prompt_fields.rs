@@ -113,7 +113,7 @@ fn completion_messages(fields: &Map<String, Value>) -> (Vec<Message>, bool) {
 		Value::Array(prompts) => prompts.iter().all(Value::is_string),
 		prompt => prompt.is_string(),
 	};
-	let unreadable = fields.keys().any(|name| respells(name, &PROMPTS))
+	let unreadable = fields.keys().any(|name| respells(name, &PROMPTS) || respells(name, &UNREADABLE))
 		|| UNREADABLE.iter().any(|name| given(name).is_some())
 		|| !given("prompt").is_some_and(is_text)
 		|| given("suffix").is_some_and(|suffix| !suffix.is_string());

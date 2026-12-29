@@ -64,10 +64,14 @@ impl MediaFallback {
 	}
 
 	/// Leaves out `model_id`, which may not take the request, without a cooldown: its provider did not fail. `response`
-	/// is the answer when no other target takes it.
-	pub fn refuse(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) {
+	/// is the answer when no other target takes it or failed; returns whether it is so far.
+	pub fn refuse(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) -> bool {
 		self.walk.failed(model_id, FailureAction::Skip);
-		self.last = Some((response, inference.served()));
+		let answers = self.last.is_none();
+		if answers {
+			self.last = Some((response, inference.served()));
+		}
+		answers
 	}
 
 	/// Finishes the walk, updating `inference` to the answering target or returning `503 gateway_model_unavailable`
