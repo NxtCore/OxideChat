@@ -117,18 +117,14 @@ async fn build_engine(
 }
 
 /// Loads every manual model price into the engine's catalog, so Omniference prices requests with it. Prices resolve
-/// against the configs this engine registered, with the vendor it resolved from each host, since the global engine is
-/// still the previous one.
+/// against the configs this engine registered, with the vendor it resolved from each host, and the models it
+/// discovered, since the global engine is still the previous one, or none at the start.
 async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
 	let catalog = engine.service().catalog();
-	match ModelPricing::engine_overrides(pool, &catalog, &registered_in(engine).await).await {
+	match ModelPricing::engine_overrides(pool, &catalog, Some(engine)).await {
 		Ok(overrides) => catalog.replace_pricing_overrides(overrides).await,
 		Err(error) => tracing::error!("Failed to load manual model prices: {error}"),
 	}
-}
-
-async fn registered_in(engine: &OmniferenceEngine) -> std::collections::HashMap<String, ProviderConfig> {
-	engine.service().provider_manager().read().await.list_providers().into_iter().map(|provider| (provider.name.clone(), provider.clone())).collect()
 }
 
 /// The running engine's model catalog, or the built-in models.dev snapshot before the engine starts.

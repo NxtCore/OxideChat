@@ -4,16 +4,18 @@ import type {PriceServiceTier} from '~/types/generated/PriceServiceTier';
 import type {PriceSheet} from '~/types/generated/PriceSheet';
 import type {PriceSummary} from '~/types/generated/PriceSummary';
 import type {PriceTier} from '~/types/generated/PriceTier';
+import type {PriceVideoRate} from '~/types/generated/PriceVideoRate';
 import type {PriceWeekday} from '~/types/generated/PriceWeekday';
 import type {PriceWindow} from '~/types/generated/PriceWindow';
 
-export const RATE_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning', 'input_audio', 'output_audio', 'per_audio_second', 'per_character', 'per_request', 'per_search', 'per_page'] as const;
+export const RATE_FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'reasoning', 'input_audio', 'output_audio', 'per_audio_second', 'per_character', 'per_request', 'per_search', 'per_page', 'per_video_second'] as const;
 export type RateField = (typeof RATE_FIELDS)[number];
 export const WEEKDAYS: PriceWeekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
 type Translate = (key: string, args?: Record<string, string | number>) => string;
 
-export type RateDraft = Record<RateField, string>;
+/** `video_rates` has no field in the editor and is kept as it was. */
+export type RateDraft = Record<RateField, string> & {video_rates?: PriceVideoRate[]};
 export type TierDraft = {min_context_tokens: string; rates: RateDraft};
 export type ServiceTierDraft = {name: string; rates: RateDraft; tiers: PriceTier[]};
 export type WindowDraft = {days: PriceWeekday[]; start: string; end: string; timezone: string; from: string; until: string; factor: string | null; modalities?: string[]; rates: RateDraft};
@@ -82,7 +84,9 @@ export function describeSummary(summary: PriceSummary, t: Translate): string[] {
 }
 
 function rateDraft(rates?: PriceRates | null): RateDraft {
-	return Object.fromEntries(RATE_FIELDS.map(field => [field, rates?.[field] != null ? String(rates[field]) : ''])) as RateDraft;
+	const draft = Object.fromEntries(RATE_FIELDS.map(field => [field, rates?.[field] != null ? String(rates[field]) : ''])) as RateDraft;
+	if (rates?.video_rates?.length) draft.video_rates = rates.video_rates;
+	return draft;
 }
 
 export function emptyRateDraft(): RateDraft {
@@ -125,6 +129,7 @@ function ratesFromDraft(draft: RateDraft): PriceRates {
 		const rate = parseRate(draft[field]);
 		if (rate !== undefined) rates[field] = rate;
 	}
+	if (draft.video_rates) rates.video_rates = draft.video_rates;
 	return rates;
 }
 

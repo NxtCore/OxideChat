@@ -44,7 +44,7 @@ test.describe('OpenAI gateway: non-chat models', () => {
 			const auth = {authorization: `Bearer ${key.token}`};
 			const listed = await page.request.get('/openai/v1/models', {headers: auth});
 			expect((await listed.json()).data.map((model: {id: string}) => model.id)).toEqual(expect.arrayContaining(Object.values(ids)));
-			const badType = await page.request.get('/openai/v1/models?type=video', {headers: auth});
+			const badType = await page.request.get('/openai/v1/models?type=hologram', {headers: auth});
 			expect(badType.status()).toBe(400);
 			expect((await badType.json()).error.code).toBe('invalid_type');
 

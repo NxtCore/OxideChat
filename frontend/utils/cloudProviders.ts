@@ -172,6 +172,6 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 ];
 
 /** Capabilities and modalities offered for fixed models; Omniference reads the same codes. */
-export const FIXED_MODEL_CAPABILITIES = ['TOOLS', 'REASONING', 'EMBEDDINGS', 'RERANK', 'IMAGE_GENERATION', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'DECISION'];
+export const FIXED_MODEL_CAPABILITIES = ['TOOLS', 'REASONING', 'EMBEDDINGS', 'RERANK', 'IMAGE_GENERATION', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'MODERATION', 'VIDEO_GENERATION', 'DECISION'];
 export const FIXED_MODEL_INPUTS = ['TEXT', 'IMAGE', 'FILE', 'AUDIO', 'VIDEO'];
 export const FIXED_MODEL_OUTPUTS = ['TEXT', 'IMAGE', 'AUDIO', 'EMBEDDINGS'];
