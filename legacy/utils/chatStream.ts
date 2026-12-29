@@ -1,4 +1,52 @@
 import type {ActiveChatStream, ChatMessage} from '~/types/chat';
+import type {ComposerModel} from '~/types/presets';
+import {sessionEpoch} from './inflight';
+
+export interface TurnSettings {
+	selectedModel: ComposerModel | null;
+	reasoningEffort: string | null;
+	reasoningBudget: number | null;
+	enabledTools: string[];
+	selectedProviderSlug: string | null;
+	providerRoutingMode: 'prefer' | 'lock';
+}
+
+interface TurnInput {
+	content: string;
+	parts?: any[];
+	skipUserMessage: boolean;
+	regenerateFromMessageId?: string;
+	knowledgeBaseIds?: string[];
+	excluded: string[];
+}
+
+export function captureChatTurn(modelStore: TurnSettings, {content, parts, skipUserMessage, regenerateFromMessageId, knowledgeBaseIds, excluded}: TurnInput) {
+	const myEpoch = sessionEpoch();
+	const model = modelStore.selectedModel;
+	const settings: TurnSettings = {
+		selectedModel: model,
+		reasoningEffort: modelStore.reasoningEffort,
+		reasoningBudget: modelStore.reasoningBudget,
+		selectedProviderSlug: modelStore.selectedProviderSlug,
+		providerRoutingMode: modelStore.providerRoutingMode,
+		enabledTools: [...modelStore.enabledTools],
+	};
+	const body = {
+		content,
+		model_key: model?.model_id,
+		reasoning_effort: settings.reasoningEffort || undefined,
+		reasoning_budget_tokens: settings.reasoningBudget || undefined,
+		tools_enabled: settings.enabledTools.length ? settings.enabledTools : undefined,
+		skip_user_message: skipUserMessage,
+		regenerate_from_message_id: regenerateFromMessageId,
+		provider_slug: settings.selectedProviderSlug || undefined,
+		provider_routing_mode: settings.selectedProviderSlug ? settings.providerRoutingMode : undefined,
+		knowledge_base_ids: knowledgeBaseIds,
+		excluded_mcp_connection_ids: [...excluded],
+		parts: parts?.length ? parts : undefined,
+	};
+	return {myEpoch, settings, body};
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

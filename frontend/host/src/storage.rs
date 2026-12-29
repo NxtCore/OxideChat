@@ -154,6 +154,13 @@ fn read_snapshot(active_origin: Option<&str>, directory: &Path) -> Result<String
 fn write_snapshot(active_origin: Option<&str>, directory: &Path, serialized: &str) -> Result<String> {
 	let origin = active_origin.ok_or(StorageError::NoOrigin)?;
 	let incoming = decode(serialized.as_bytes())?;
+	std::fs::create_dir_all(directory)?;
+	let lock_path = directory.join("oxide-host-storage.lock");
+	if std::fs::symlink_metadata(&lock_path).is_ok_and(|metadata| !metadata.is_file()) {
+		return Err(StorageError::Invalid);
+	}
+	let lock = std::fs::File::options().create(true).truncate(false).write(true).open(lock_path)?;
+	lock.lock()?;
 	let current = read_file(directory, origin)?;
 	if current.revision != incoming.revision {
 		return Err(StorageError::Stale);
@@ -198,6 +205,31 @@ mod tests {
 			snapshot_path(directory.path(), "https://one.example"),
 			snapshot_path(directory.path(), "https://two.example")
 		);
+	}
+
+	#[test]
+	fn concurrent_writers_cannot_commit_the_same_revision() -> Result<()> {
+		let directory = tempdir()?;
+		let origin = Some("https://one.example");
+		let path = directory.path();
+		let empty = read_snapshot(origin, path)?;
+		let initial = write_snapshot(origin, path, &with_values(&empty, &[("draft", "private")]))?;
+		let purge = with_values(&initial, &[]);
+		let edit = with_values(&initial, &[("draft", "private"), ("mode", "dark")]);
+		let ready = std::sync::Barrier::new(2);
+		let write = |data: &str| {
+			ready.wait();
+			write_snapshot(origin, path, data)
+		};
+		let (first, second) = std::thread::scope(|scope| {
+			let other = scope.spawn(|| write(&edit));
+			(write(&purge), other.join().unwrap())
+		});
+		match (first, second) {
+			(Ok(saved), Err(StorageError::Stale)) | (Err(StorageError::Stale), Ok(saved)) => assert_eq!(read_snapshot(origin, path)?, saved),
+			_ => panic!("exactly one writer must commit"),
+		}
+		Ok(())
 	}
 
 	#[test]

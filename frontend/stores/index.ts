@@ -1,3 +1,4 @@
+import {waitForBootRetry, retryBoot} from '../../legacy/utils/bootRetry';
 import {clearPendingHighlights} from '../utils/shikiLoader';
 import {native, navigator, clearSessionCredentials, flushSessionStorage} from '../lib/browser';
 import {fileUrl} from '../composables/api/files';
@@ -7,6 +8,7 @@ import {isServerUnreachable} from '../../legacy/utils/error';
 import {checkHealth} from '../composables/api/app';
 import {useChatStore, clearChatStoreCaches} from './chatStore';
 import {clearInflight, sessionEpoch} from '../../legacy/utils/inflight';
+import {queueLogout} from '../lib/shell';
 import {clearImageCache} from '../lib/image-cache';
 import {clearAllChatDrafts} from '../../legacy/utils/chatDraft';
 import {useDeveloperStore} from './developerStore';
@@ -34,8 +36,6 @@ import type {RoleResponse} from '../../legacy/types/generated/RoleResponse';
 
 dayjs.extend(localizedFormat);
 
-// Module-level signal for the retry loop — set by retryBoot(), read by _pollUntilHealthy()
-let _retryNow = false;
 const inflightI18n = new Map<string, Promise<void>>();
 
 type BootState = 'idle' | 'booting' | 'server-starting' | 'online';
@@ -243,19 +243,8 @@ export const useMainStore = defineStore('main', {
 			let delay = 1000;
 			const maxDelay = 10000;
 			while (true) {
-				// Wait with early-exit: check _retryNow every 100ms
-				const deadline = Date.now() + delay;
-				while (Date.now() < deadline) {
-					if (_retryNow) {
-						_retryNow = false;
-						break;
-					}
-					await new Promise<void>(r => setTimeout(r, Math.min(100, deadline - Date.now())));
-				}
-				_retryNow = false;
-				this.retryCount++;
+				await waitForBootRetry(this, delay);
 				try {
-					const {$customFetch} = useNuxtApp();
 					await checkHealth();
 					return; // Server is healthy
 				} catch {
@@ -263,9 +252,7 @@ export const useMainStore = defineStore('main', {
 				}
 			}
 		},
-		retryBoot() {
-			_retryNow = true;
-		},
+		retryBoot,
 		async getMe() {
 			const myEpoch = sessionEpoch();
 			this.auth.loading = true;
@@ -343,8 +330,12 @@ export const useMainStore = defineStore('main', {
 			}
 			return response;
 		},
-		async logout() {
-			if (native) clearInflight();
+		logout() {
+			if (!native) return this.endSession();
+			clearInflight();
+			return queueLogout(() => this.endSession());
+		},
+		async endSession() {
 			const controller = new AbortController();
 			const timeout = setTimeout(() => controller.abort(), native ? 5000 : 30000);
 			try {

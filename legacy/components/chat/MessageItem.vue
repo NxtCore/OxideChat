@@ -389,7 +389,8 @@ import ChatActivity from './activity/ChatActivity.vue';
 import ActivitySources from './activity/ActivitySources.vue';
 import {groupTurn, indexToolCalls, type RawStep} from '~/utils/chatActivity';
 import InteractiveUiRenderer from './interactive/InteractiveUiRenderer.vue';
-import {canRenderInteractiveUi, hasInteractiveUi, splitInteractiveSegments, type UiNode} from '~/utils/interactiveUi';
+import {createSegmentRenderer, type RenderedSegment} from '~/utils/interactiveUi/renderSegments';
+import {canRenderInteractiveUi, hasInteractiveUi, type UiNode} from '~/utils/interactiveUi';
 import type {ChatMessage, ChatMessageContentPart, ModelList} from '~/types/chat';
 import type {ComposerModel} from '~/types/presets';
 import {useChatStore} from '~/stores/chatStore';
@@ -558,35 +559,16 @@ const providerIcon = computed(() => {
 	return iconStore.getProviderIcon(model.value.provider.name, providerModelId(model.value));
 });
 
-type RenderedInteractiveSegment =
-	| {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]}
-	| {key: string; type: 'ui'; nodes: UiNode[]};
+type RenderedInteractiveSegment = RenderedSegment<RenderedMarkdownBlock>;
 
 const interactiveEnabled = computed(() => !props.blind && !chatStore.activeChat?.subagent && canRenderInteractiveUi(props.message, store.base?.interactive_ui));
 const hasInteractiveContent = computed(() => !isUser.value && interactiveEnabled.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || ''));
 
-function buildRenderedSegments(text: string, streaming: boolean, cachePrefix: string): RenderedInteractiveSegment[] {
-	const segments = splitInteractiveSegments(text, streaming);
-	return segments.map(seg => {
-		if (seg.type === 'ui') {
-			return {key: `${cachePrefix}-ui-${seg.index}`, type: 'ui' as const, nodes: seg.nodes};
-		}
-		if (streaming) {
-			const cacheKey = `${cachePrefix}-md-${seg.index}`;
-			const cache = getBlockCache(cacheKey);
-			return {
-				key: cacheKey,
-				type: 'markdown' as const,
-				blocks: renderStreamingBlocks(seg.content, cache, (html, blockIdx) => stream.decorate(`${cacheKey}:${blockIdx}`, html)),
-			};
-		}
-		return {
-			key: `${cachePrefix}-md-${seg.index}`,
-			type: 'markdown' as const,
-			html: renderComplete(seg.content),
-		};
-	});
-}
+const buildRenderedSegments = createSegmentRenderer<RenderedMarkdownBlock>(
+	renderComplete,
+	(text, key) => renderStreamingBlocks(text, getBlockCache(key), (html, index) => stream.decorate(`${key}:${index}`, html)),
+	() => highlightRevision.value
+);
 
 const renderedInteractiveSegments = computed<RenderedInteractiveSegment[]>(() => {
 	if (!hasInteractiveContent.value) return [];
@@ -665,7 +647,7 @@ const toolCalls = computed(() => {
 const indexedCalls = computed(() => indexToolCalls(props.message.content_parts ?? [], toolCalls.value));
 
 const orderedParts = computed(() => {
-	if (!Array.isArray(props.message.content_parts)) return [];
+	if (!hasInterleavedParts.value || !Array.isArray(props.message.content_parts)) return [];
 	const parts = props.message.content_parts.filter(part => part.type !== 'tool_result' && part.type !== 'file');
 	const streaming = isStreaming.value;
 	if (streaming) void streamFrameTick.value;
@@ -687,16 +669,17 @@ const orderedParts = computed(() => {
 				url: fileUrl(part.image_id),
 			};
 		}
+		const live = streaming && index === parts.length - 1;
 		if (part.type === 'reasoning') {
-			if (streaming) {
+			if (live) {
 				return {type: 'reasoning' as const, text: part.text, html: '', blocks: renderPartStreamingBlocks(index, part.text, false)};
 			}
 			return {type: 'reasoning' as const, text: part.text, html: renderPartComplete(index, part.text), blocks: undefined};
 		}
 		if (interactiveEnabled.value && hasInteractiveUi(part.text)) {
-			return {type: 'text' as const, text: part.text, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, streaming, `part-${index}`)};
+			return {type: 'text' as const, text: part.text, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, live, `part-${index}`)};
 		}
-		if (streaming) {
+		if (live) {
 			return {type: 'text' as const, text: part.text, html: '', blocks: renderPartStreamingBlocks(index, part.text, true), segments: undefined};
 		}
 		return {type: 'text' as const, text: part.text, html: renderPartComplete(index, part.text), blocks: undefined, segments: undefined};

@@ -83,3 +83,23 @@ test('a model lookup stops after an account switch during the initial page load'
 	await app.press('id:lookup');
 	await app.waitFor('text:["/api/v1/models?size=100"]');
 });
+
+test('an update waits for ordinary sign-out to clear credentials and drafts', async () => {
+	const app = await fixture();
+	await app.press('id:install');
+	await app.press('id:logout');
+	await app.waitFor('text:waiting');
+	await app.press('id:finish-install');
+	await app.clock!.fastForward(100);
+	expect(app.host.calls()).toEqual([]);
+	await app.clock!.fastForward(5000);
+	await app.waitFor('text:cleared');
+	expect(app.texts('id:flushed')).toEqual(['purged']);
+	expect(app.host.calls()).toHaveLength(1);
+});
+
+test('a provider refresh does not join the request for the invalidated cache', async () => {
+	const app = await fixture();
+	await app.press('id:options');
+	await app.waitFor('text:after');
+});

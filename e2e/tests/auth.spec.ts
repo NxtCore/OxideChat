@@ -8,6 +8,19 @@ test('a signed-in visit to login opens a usable chat', async ({page}) => {
 	await expect(page.getByTestId('model-selector')).toBeVisible();
 });
 
+test('a failed account lookup offers retry and recovers without a reload', async ({page, allowErrors}) => {
+	allowErrors(/503 .*users\/@me/);
+	let offline = true;
+	await page.route('**/api/v1/users/@me', route => offline ? route.fulfill({status: 503, json: {}}) : route.continue());
+	await page.goto('/');
+	const retry = page.getByTestId('boot-retry');
+	await expect(retry).toBeVisible();
+	offline = false;
+	await retry.click();
+	await expect(page.getByTestId('model-selector')).toBeVisible();
+	await expect(retry).toBeHidden();
+});
+
 test.describe('authentication', () => {
 	test.use({storageState: {cookies: [], origins: []}});
 

@@ -140,6 +140,10 @@ export async function connect(address: string): Promise<void> {
 	}
 }
 
+export function queueLogout<T>(logout: () => Promise<T>): Promise<T> {
+	return commits.add(logout);
+}
+
 let pauseChecks: (() => () => void) | undefined;
 
 export function pauseUpdates() {

@@ -73,6 +73,7 @@ export default function BootScreen(props: ComponentProps) {
 				</Text>
 				<HtmlButton
 					class='shrink mt-1 rounded-md border border-border px-3 py-1.5 text-xs text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+					testID='boot-retry'
 					type='button'
 					onClick={() => {
 						store.retryBoot();

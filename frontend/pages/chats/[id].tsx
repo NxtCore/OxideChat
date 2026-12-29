@@ -72,7 +72,7 @@ export default function PagesChatsId(props: ComponentProps) {
 			if (id) void loadChat(String(id));
 		}
 	);
-	if (!loaded.value) void loadChat(String(route.params.id));
+	if (!loaded.value && chatStore.failedChatId !== String(route.params.id)) void loadChat(String(route.params.id));
 
 	async function handleSendMessage(content: string, parts?: any[]) {
 		if (!chatReady.value) return;

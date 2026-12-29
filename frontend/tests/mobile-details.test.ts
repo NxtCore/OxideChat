@@ -75,3 +75,13 @@ for (const name of ['Token', 'Stacked', 'Horizontal']) {
 		expect(app.layout('id:chart-details')).toBe(null);
 	});
 }
+
+test('the usage table uses localized controls and column headings', async () => {
+	const app = await mobile();
+	await app.press('text:Chart');
+	await app.waitFor('id:request-chart');
+	await app.press('text:Als Tabelle anzeigen');
+	expect(app.texts()).toContain('Zeitraum');
+	expect(app.texts()).toContain('Anfragen');
+	expect(app.texts()).toContain('Als Diagramm anzeigen');
+});

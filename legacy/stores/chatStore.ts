@@ -72,7 +72,7 @@ interface ChatState {
 
 	messages: ChatMessage[];
 	messagesLoading: boolean;
-	chatLoadFailed: boolean;
+	failedChatId: string | null;
 
 	/** In-flight streams keyed by chat ID so multiple chats can stream concurrently in this tab. */
 	activeStreams: Record<string, ActiveChatStream>;
@@ -127,7 +127,7 @@ export const useChatStore = defineStore('chat', {
 
 		messages: [],
 		messagesLoading: false,
-		chatLoadFailed: false,
+		failedChatId: null,
 
 		activeStreams: {},
 		failedStreams: {},
@@ -147,6 +147,10 @@ export const useChatStore = defineStore('chat', {
 	}),
 
 	getters: {
+		chatLoadFailed(): boolean {
+			return this.failedChatId !== null;
+		},
+
 		subagentsById(): Map<string, SubagentSummary> {
 			return new Map(this.subagents.map(agent => [agent.id, agent]));
 		},
@@ -362,29 +366,32 @@ export const useChatStore = defineStore('chat', {
 			}
 		},
 
-		async createChat(data?: CreateChatRequest): Promise<Chat | null> {
+		async createChat(data?: CreateChatRequest, stillHere: () => boolean = () => true): Promise<Chat | null> {
+			const sampling = {...this.draftSampling};
+			const temporary = this.draftTemporary;
 			const myEpoch = sessionEpoch();
 			try {
 				const router = useRouter();
 				const {$customFetch} = useNuxtApp();
 				const chat = await $customFetch('/api/v1/chats', {
 					method: 'POST',
-					body: {...data, is_temporary: this.draftTemporary},
+					body: {...data, is_temporary: temporary},
 				});
 				if (myEpoch !== sessionEpoch()) return null;
 				let newChat = chat as Chat;
-				if (Object.keys(this.draftSampling).length > 0) {
-					newChat = await $customFetch<Chat>(`/api/v1/chats/${newChat.id}/sampling`, {method: 'PUT', body: this.draftSampling});
+				if (Object.keys(sampling).length > 0) {
+					newChat = await $customFetch<Chat>(`/api/v1/chats/${newChat.id}/sampling`, {method: 'PUT', body: sampling});
 					if (myEpoch !== sessionEpoch()) return null;
-					this.draftSampling = {};
 				}
-				if (myEpoch !== sessionEpoch()) return null;
+				if (!stillHere() || router.currentRoute.value.path !== '/' || this.activeChat) {
+					if (!newChat.is_temporary) this.syncChatInList(newChat);
+					return newChat;
+				}
+				this.draftSampling = {};
 				activeChatFetch = null;
 				this.messagesLoading = false;
-				this.chatLoadFailed = false;
-				if (!newChat.is_temporary) {
-					this.chats.unshift(newChat);
-				}
+				this.failedChatId = null;
+				if (!newChat.is_temporary) this.chats.unshift(newChat);
 				this.draftTemporary = false;
 				this.activeChat = newChat;
 				this.messages = [];
@@ -429,7 +436,7 @@ export const useChatStore = defineStore('chat', {
 			const identity: ChatFetchIdentity = {id, sequence: ++chatFetchSequence, epoch: sessionEpoch(), router};
 			const visible = routeMatches && (!opts.silent || this.activeChat?.id === id || activeChatFetch?.id === id);
 			if (visible || (!opts.silent && !activeChatFetch)) activeChatFetch = identity;
-			if (!opts.silent && routeMatches) this.chatLoadFailed = false;
+			if (!opts.silent && routeMatches) this.failedChatId = null;
 			const task = this._fetchChatImpl(id, opts, identity);
 			if (!opts.silent) {
 				inflightChatFetches.set(id, {identity, task});
@@ -445,15 +452,15 @@ export const useChatStore = defineStore('chat', {
 			if (!identity) activeChatFetch = request;
 			if (!opts.silent && chatFetchIsCurrent(request)) {
 				this.messagesLoading = true;
-				this.chatLoadFailed = false;
+				this.failedChatId = null;
 			}
 			try {
 				const {$customFetch} = useNuxtApp();
 				const streamBefore = this.activeStreams[id];
-				let data = await $customFetch(`/api/v1/chats/${id}`);
+				let data = await $customFetch(`/api/v1/chats/${id}`, {retry: 0});
 				if (!chatFetchIsCurrent(request)) return null;
 				if (streamBefore && this.activeStreams[id] !== streamBefore) {
-					data = await $customFetch(`/api/v1/chats/${id}`);
+					data = await $customFetch(`/api/v1/chats/${id}`, {retry: 0});
 					if (!chatFetchIsCurrent(request)) return null;
 				}
 				const chatWithMessages = data as ChatWithMessages;
@@ -495,7 +502,7 @@ export const useChatStore = defineStore('chat', {
 				delete this.completedUnreadChatIds[id];
 				this.messages = mergeActiveStreamMessages(reconciled, activeStream);
 				this.activeChat = chatWithMessages.chat;
-				this.chatLoadFailed = false;
+				this.failedChatId = null;
 				this.arenaRound = activeStream?.arenaRound ?? (chatWithMessages.pending_arena_round ? arenaRoundState(chatWithMessages.pending_arena_round) : null);
 				this.subagents = chatWithMessages.subagents ?? [];
 				this.parentChat = chatWithMessages.parent ?? null;
@@ -522,7 +529,7 @@ export const useChatStore = defineStore('chat', {
 					return null;
 				}
 				if (!opts.silent) {
-					this.chatLoadFailed = true;
+					this.failedChatId = id;
 					this.clearActiveChatState(true);
 					activeChatFetch = null;
 				}
@@ -644,8 +651,8 @@ export const useChatStore = defineStore('chat', {
 			}
 		},
 
-		stageDraft(content: string, parts?: any[]) {
-			this.pendingBranchChatId = this.activeChat?.id ?? null;
+		stageDraft(content: string, parts?: any[], chatId?: string | null) {
+			this.pendingBranchChatId = chatId === undefined ? this.activeChat?.id ?? null : chatId;
 			this.pendingBranchContent = content || null;
 			this.pendingBranchParts = parts && parts.length > 0 ? parts : null;
 		},
@@ -701,7 +708,7 @@ export const useChatStore = defineStore('chat', {
 				this.fetchChat(chat.id);
 				return;
 			}
-			this.chatLoadFailed = false;
+			this.failedChatId = null;
 			this.clearActiveChatState();
 			if (this.initialized) {
 				await useModelStore().resetComposerToDefaults();

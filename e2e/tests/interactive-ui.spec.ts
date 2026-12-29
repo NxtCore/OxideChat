@@ -1,5 +1,5 @@
 import {test, expect} from './support/fixtures';
-import {LLM} from './support/constants';
+import {LLM, ADMIN, MEMBER} from './support/constants';
 
 test.describe('interactive UI answers', () => {
 	test('admin configures central scope, streams interactive components, persists state across reload, blocks unknown tags, and sends actions back to model', async ({page, api, seed, t, tDe, allowErrors}) => {
@@ -188,4 +188,51 @@ test.describe('interactive UI answers', () => {
 			await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: false}});
 		}
 	});
+});
+
+test('a queued card edit cannot retry under a later account', async ({browser, api, baseURL, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	const context = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}});
+	const release = Promise.withResolvers<void>();
+	try {
+		await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: true}});
+		const login = await context.request.post('/api/v1/auth/login', {data: {email: ADMIN.email, password: ADMIN.password}});
+		expect(login.ok()).toBe(true);
+		const page = await context.newPage();
+		await page.goto('/');
+		await page.getByTestId('model-selector').click();
+		await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.displayName);
+		await page.getByTestId('picker-model').filter({hasText: seed.model.publicId}).first().click();
+		const composer = page.locator('textarea').first();
+		await composer.fill('INTERACTIVE_DEMO');
+		await composer.press('Enter');
+		const checkbox = page.getByTestId('interactive-checkbox-includeTax').first();
+		await expect(checkbox).toBeVisible();
+		await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+		let saves = 0;
+		await page.route('**/ui-state', async route => {
+			saves++;
+			await release.promise;
+			await route.fulfill({status: 200, json: {}});
+		});
+		await checkbox.click();
+		await expect.poll(() => saves).toBe(1);
+		await checkbox.click();
+		await page.getByTestId('user-menu-trigger').click();
+		await page.getByText(t('sidebar.logout')).click();
+		await expect(page).toHaveURL(/\/auth\/login/);
+		await page.getByLabel(t('auth.login.email')).fill(MEMBER.email);
+		await page.getByLabel(t('auth.login.password')).fill(MEMBER.password);
+		await page.getByRole('button', {name: t('auth.login.submit')}).click();
+		await expect(page.getByTestId('model-selector')).toBeVisible();
+		const completed = page.waitForResponse('**/ui-state');
+		release.resolve();
+		await (await completed).finished();
+		await page.waitForLoadState('networkidle');
+		expect(saves).toBe(1);
+	} finally {
+		release.resolve();
+		await context.close();
+		await api.patch('/api/v1/admin/config', {interactive_ui: {all_models: false}});
+	}
 });

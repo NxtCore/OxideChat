@@ -97,6 +97,7 @@ type HoveredRow = ChartRow & {
 	y: number;
 };
 
+import {useMainStore} from '@/stores';
 import {useElementSize} from '@vueuse/core';
 
 const props = defineProps<{
@@ -107,9 +108,10 @@ const props = defineProps<{
 	title?: string;
 }>();
 
+const store = useMainStore();
 const chartTitle = computed(() => props.title || props.valueLabel);
 const tableColumns = computed(() => [
-	{key: 'label', label: 'Item', align: 'left' as const},
+	{key: 'label', label: store.getTranslation('settings.analytics.item'), align: 'left' as const},
 	{key: 'value', label: props.valueLabel, align: 'right' as const},
 ]);
 const tableRows = computed(() => props.rows.map(row => ({label: row.label, value: props.formatValue(row.value)})));

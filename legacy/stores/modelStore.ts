@@ -30,6 +30,7 @@ export const useModelStore = defineStore('model', {
 		enabledTools: [] as string[],
 		selectedProviderSlug: null as string | null,
 		providerRoutingMode: 'prefer' as 'prefer' | 'lock',
+		providerOptionsRevision: 0,
 		providerOptionsByModel: new Map<string, ProviderOptionsResponse | null>(),
 	}),
 
@@ -175,7 +176,10 @@ export const useModelStore = defineStore('model', {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
 					if (myEpoch !== sessionEpoch()) return;
-					if (this.stale) this.providerOptionsByModel = new Map();
+					if (this.stale) {
+						this.providerOptionsRevision++;
+						this.providerOptionsByModel = new Map();
+					}
 					this.models = models.items;
 					this.modelsLoaded = true;
 					missingModelKeys.clear();
@@ -289,7 +293,7 @@ export const useModelStore = defineStore('model', {
 			const modelId = this.providerOptionsModelId;
 			const cache = this.providerOptionsByModel;
 			if (!modelId || cache.get(modelId)) return Promise.resolve();
-			return inflight(`provider-options:${modelId}`, async () => {
+			return inflight(`provider-options:${this.providerOptionsRevision}:${modelId}`, async () => {
 				const epoch = sessionEpoch();
 				cache.set(modelId, null);
 				try {

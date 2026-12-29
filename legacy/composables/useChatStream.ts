@@ -8,7 +8,7 @@ import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {baseModelId} from '~/utils/presets';
 import {localMcpRequest} from '~/utils/localMcp';
-import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
+import {captureChatTurn, type TurnSettings, buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
 import type {ActiveChatStream, Chat, ChatMessage} from '~/types/chat';
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any, signal: AbortSignal): Promise<any> {
@@ -24,7 +24,7 @@ async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferenc
 	return {result: text};
 }
 
-function newMessage(modelStore: ReturnType<typeof useModelStore>, chatId: string, id: string, role: 'user' | 'assistant', content: string, parts?: any[]): ChatMessage {
+function newMessage(modelStore: TurnSettings, chatId: string, id: string, role: 'user' | 'assistant', content: string, parts?: any[]): ChatMessage {
 	const modelKey = modelStore.selectedModel?.model_id ?? '';
 	return {
 		id,
@@ -441,19 +441,36 @@ export function useChatStream() {
 	}
 
 	/** Streams a turn; resolves to true when the server refused it before saving the user message. */
-	async function sendAndStream(chatId: string, content: string, parts?: any[], skipUserMessage: boolean = false, regenerateFromMessageId?: string): Promise<boolean> {
+	function sendAndStream(chatId: string, content: string, parts?: any[], skipUserMessage = false, regenerateFromMessageId?: string): Promise<boolean> {
+		return streamTurn(chatId, captureTurn(content, parts, skipUserMessage, regenerateFromMessageId));
+	}
+
+	function prepareTurn(content: string, parts?: any[]) {
+		const turn = captureTurn(content, parts);
+		return (chatId: string) => streamTurn(chatId, turn);
+	}
+
+	function captureTurn(content: string, parts?: any[], skipUserMessage = false, regenerateFromMessageId?: string) {
 		const model = modelStore.selectedModel;
-		if (!model) {
-			console.error('No model selected');
-			return false;
-		}
-		const myEpoch = sessionEpoch();
+		return captureChatTurn(modelStore, {
+			content,
+			parts,
+			skipUserMessage,
+			regenerateFromMessageId,
+			knowledgeBaseIds: useMainStore().base?.rag?.enabled ? useKnowledgeStore().selectedFor(model ? baseModelId(model) : null) : undefined,
+			excluded: useMcpConnectionStore().excluded,
+		});
+	}
+
+	async function streamTurn(chatId: string, {myEpoch, settings, body}: ReturnType<typeof captureTurn>): Promise<boolean> {
+		if (myEpoch !== sessionEpoch() || !settings.selectedModel) return false;
+		const {content, parts, skip_user_message: skipUserMessage, regenerate_from_message_id: regenerateFromMessageId} = body;
 		const abort = sessionAbortController();
 
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
 		const streamingMessageId = makePlaceholderId('streaming');
-		const userMessage = userMessageId ? newMessage(modelStore, chatId, userMessageId, 'user', content, parts) : null;
-		const assistantMessage: ChatMessage = {...newMessage(modelStore, chatId, streamingMessageId, 'assistant', ''), regenerate_from_message_id: regenerateFromMessageId};
+		const userMessage = userMessageId ? newMessage(settings, chatId, userMessageId, 'user', content, parts) : null;
+		const assistantMessage: ChatMessage = {...newMessage(settings, chatId, streamingMessageId, 'assistant', ''), regenerate_from_message_id: regenerateFromMessageId};
 
 		const streamEntry = chatStore.registerStream({
 			chatId,
@@ -472,27 +489,6 @@ export function useChatStream() {
 
 		try {
 			const baseUrl = useRuntimeConfig().public.apiBase || '';
-
-			const body: any = {
-				content,
-				model_key: model.model_id,
-				reasoning_effort: modelStore.reasoningEffort || undefined,
-				reasoning_budget_tokens: modelStore.reasoningBudget || undefined,
-				tools_enabled: modelStore.enabledTools.length > 0 ? modelStore.enabledTools : undefined,
-				skip_user_message: skipUserMessage,
-				regenerate_from_message_id: regenerateFromMessageId,
-			};
-
-			if (modelStore.selectedProviderSlug) {
-				body.provider_slug = modelStore.selectedProviderSlug;
-				body.provider_routing_mode = modelStore.providerRoutingMode;
-			}
-
-			if (useMainStore().base?.rag?.enabled) body.knowledge_base_ids = useKnowledgeStore().selectedFor(modelStore.selectedModel ? baseModelId(modelStore.selectedModel) : null);
-
-			body.excluded_mcp_connection_ids = useMcpConnectionStore().excluded;
-
-			if (parts && parts.length > 0) body.parts = parts;
 
 			const response = await fetch(`${baseUrl}/api/v1/chats/${chatId}/stream`, {
 				method: 'POST',
@@ -572,5 +568,5 @@ export function useChatStream() {
 		if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
 	}
 
-	return {sendAndStream, retryTurn};
+	return {sendAndStream, prepareTurn, retryTurn};
 }

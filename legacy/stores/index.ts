@@ -1,3 +1,4 @@
+import {waitForBootRetry, retryBoot} from '~/utils/bootRetry';
 import {defineStore} from 'pinia';
 import localizedFormat from 'dayjs/plugin/localizedFormat';
 import dayjs from 'dayjs';
@@ -15,8 +16,6 @@ import type {RoleResponse} from '~/types/generated/RoleResponse';
 
 dayjs.extend(localizedFormat);
 
-// Module-level signal for the retry loop — set by retryBoot(), read by _pollUntilHealthy()
-let _retryNow = false;
 const inflightI18n = new Map<string, Promise<void>>();
 
 type BootState = 'idle' | 'booting' | 'server-starting' | 'online';
@@ -222,19 +221,8 @@ export const useMainStore = defineStore('main', {
 			let delay = 1000;
 			const maxDelay = 10000;
 			while (true) {
-				// Wait with early-exit: check _retryNow every 100ms
-				const deadline = Date.now() + delay;
-				while (Date.now() < deadline) {
-					if (_retryNow) {
-						_retryNow = false;
-						break;
-					}
-					await new Promise<void>(r => setTimeout(r, Math.min(100, deadline - Date.now())));
-				}
-				_retryNow = false;
-				this.retryCount++;
+				await waitForBootRetry(this, delay);
 				try {
-					const {$customFetch} = useNuxtApp();
 					await checkHealth();
 					return; // Server is healthy
 				} catch {
@@ -242,9 +230,7 @@ export const useMainStore = defineStore('main', {
 				}
 			}
 		},
-		retryBoot() {
-			_retryNow = true;
-		},
+		retryBoot,
 		async getMe() {
 			const myEpoch = sessionEpoch();
 			this.auth.loading = true;

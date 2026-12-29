@@ -80,10 +80,12 @@ test.describe('chat navigation', () => {
 		const chat = await api.post('/api/v1/chats', {title: uniqueName('NavigationRetry')});
 		allowErrors(/Failed to fetch chat/, new RegExp(`^500 https?://[^/]+/api/v1/chats/${chat.id}$`));
 		const pattern = `**/api/v1/chats/${chat.id}`;
+		let loads = 0;
 		let failLoad = true;
 
 		try {
 			await page.route(pattern, async route => {
+				loads++;
 				if (failLoad) return route.fulfill({status: 500, json: {}});
 				return route.continue();
 			});
@@ -101,6 +103,7 @@ test.describe('chat navigation', () => {
 			await expect(page.getByTestId('chat-load-retry')).toBeVisible();
 			await expect(page).toHaveURL(new RegExp(`/chats/${chat.id}$`));
 
+			expect(loads).toBe(1);
 			failLoad = false;
 			const retryRequestPromise = page.waitForRequest(request => isChatLoad(request, chat.id));
 			await page.getByTestId('chat-load-retry').click();
@@ -118,3 +121,62 @@ test.describe('chat navigation', () => {
 		}
 	});
 });
+
+for (const failed of [false, true]) {
+	test(`a delayed new chat ${failed ? 'failure' : 'success'} respects a newer selection`, async ({page, api, seed, t, allowErrors}) => {
+		const destination = await api.post('/api/v1/chats', {title: uniqueName('Destination')});
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let createdId: string | undefined;
+		try {
+			await page.emulateMedia({reducedMotion: 'reduce'});
+			await page.goto('/');
+			await page.getByTestId('model-selector').click();
+			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.displayName);
+			await page.getByTestId('picker-model').filter({hasText: seed.model.publicId}).first().click();
+			if (failed) allowErrors(/Failed to create chat/, /503 .*api\/v1\/chats$/);
+			await page.route('**/api/v1/chats', async route => {
+				if (route.request().method() !== 'POST') return route.continue();
+				const response = failed ? null : await route.fetch();
+				if (response) createdId = (await response.json()).id;
+				held.resolve();
+				await release.promise;
+				return response ? route.fulfill({response}) : route.fulfill({status: 503, json: {}});
+			});
+			const composer = page.locator('textarea').first();
+			await composer.fill('Draft for new conversation');
+			await composer.press('Enter');
+			await held.promise;
+			await sidebarChat(page, destination.title).click();
+			await expect.poll(() => activeChatId(page)).toBe(destination.id);
+			await composer.fill('Destination draft');
+			await page.evaluate(() => {
+				const model = window.__oxideApp.$pinia.state.value.model;
+				model.enabledTools = ['destination-only'];
+				model.selectedModel = {...model.selectedModel, model_id: 'destination-model'};
+			});
+			const stream = failed ? null : page.waitForResponse(`**/api/v1/chats/${createdId}/stream`);
+			release.resolve();
+			if (stream) {
+				const response = await stream;
+				expect(response.ok()).toBe(true);
+				await response.finished();
+				const body = response.request().postDataJSON();
+				expect(body.model_key).toBe(seed.model.publicId);
+				expect(body.tools_enabled ?? []).not.toContain('destination-only');
+			} else {
+				await expect(page.getByText(t('chat.errors.create_failed')).first()).toBeVisible();
+			}
+			await expect(page).toHaveURL(new RegExp(`/chats/${destination.id}$`));
+			await expect(composer).toHaveValue('Destination draft');
+			if (failed) {
+				await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+				await expect(composer).toHaveValue('Draft for new conversation');
+			}
+		} finally {
+			release.resolve();
+			await api.delete(`/api/v1/chats/${destination.id}`).catch(() => {});
+			if (createdId) await api.delete(`/api/v1/chats/${createdId}`).catch(() => {});
+		}
+	});
+}

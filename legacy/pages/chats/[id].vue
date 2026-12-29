@@ -114,7 +114,7 @@ watch(
 );
 if (chatStore.activeChat?.id === String(route.params.id) && !chatStore.chatLoadFailed && !chatStore.messagesLoading) {
 	loaded.value = true;
-} else {
+} else if (chatStore.failedChatId !== String(route.params.id)) {
 	await loadChat(String(route.params.id));
 }
 

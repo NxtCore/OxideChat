@@ -71,12 +71,7 @@ export default function SettingsAccessibleChart(
 	const titleId = useId();
 	const summaryId = useId();
 
-	const toggleLabel = computed(() => {
-		const key = showTable.value ? 'analytics.view_as_chart' : 'analytics.view_as_table';
-		const translated = store.getTranslation(key);
-		if (translated !== key) return translated;
-		return showTable.value ? 'View as chart' : 'View as table';
-	});
+	const toggleLabel = computed(() => store.getTranslation(showTable.value ? 'settings.analytics.view_as_chart' : 'settings.analytics.view_as_table'));
 
 	return (
 		<View class='shrink min-w-auto block space-y-2'>
@@ -115,7 +110,7 @@ export default function SettingsAccessibleChart(
 							when={props.rows.length}
 							else={
 								<Text class='p-4 text-center text-sm text-muted-foreground' web={{element: 'p'}}>
-									{props.emptyText || 'No data'}
+									{props.emptyText || store.getTranslation('settings.analytics.no_data')}
 								</Text>
 							}
 						>

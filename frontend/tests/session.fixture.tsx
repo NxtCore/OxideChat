@@ -58,6 +58,28 @@ useNuxtApp().$customFetch = (_url, options) => new Promise((_resolve, reject) =>
 	options?.signal?.addEventListener('abort', () => reject(new Error('timeout')));
 });
 
+async function refreshProviderOptions() {
+	const models = useModelStore();
+	const model = {id: 'first', model_id: 'first'};
+	models.selectedModel = model;
+	let calls = 0;
+	let release!: () => void;
+	const wait = new Promise<void>(resolve => (release = resolve));
+	useNuxtApp().$customFetch = async path => {
+		if (!path.includes('provider-options')) return {items: [model]};
+		const provider_name = ++calls === 1 ? 'before' : 'after';
+		await wait;
+		return {options: [{provider_name}]};
+	};
+	const old = models.loadProviderOptions();
+	models.stale = true;
+	await models.fetchModels({skipDefaultReset: true});
+	const fresh = models.loadProviderOptions();
+	release();
+	await Promise.all([old, fresh]);
+	status.set(models.providerOptions[0]?.provider_name ?? 'missing');
+}
+
 async function lookup() {
 	const paths: string[] = [];
 	let release!: () => void;
@@ -93,11 +115,13 @@ mount(() => (
 		<Text testID="body" onPress={() => void boot(true)}>Body</Text>
 		<Text testID="chat" onPress={() => void boot(true, '/api/v1/chats/abc')}>Chat</Text>
 		<Text testID="install" onPress={() => void connect('https://new.example.com')}>Install</Text>
+		<Text testID="finish-install" onPress={update.releaseInstall}>Finish install</Text>
 		<Text testID="switch" onPress={() => {
 			store.auth.isAuthenticated = true;
 			void changeServer();
 			update.releaseInstall();
 		}}>Switch</Text>
+		<Text testID="options" onPress={() => void refreshProviderOptions()}>Refresh</Text>
 		<Text testID="lookup" onPress={() => void lookup()}>Lookup</Text>
 		<Text testID="storage" onPress={() => (writable = !writable)}>Toggle storage</Text>
 		<BootScreen />

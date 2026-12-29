@@ -1,3 +1,4 @@
+import {resolveAccount} from '~/utils/bootRetry';
 import {useMainStore} from '~/stores';
 
 let inflightBase: Promise<void> | null = null;
@@ -32,21 +33,11 @@ export function useBootAuth() {
 				tasks.push(inflightBase);
 			}
 
-			let meFailedUnreachable = false;
 			if (!store.auth.user && !store.auth.isAuthenticated) {
 				if (!inflightMe) {
-					inflightMe = store
-						.getMe()
-						.catch(err => {
-							if (isServerUnreachable(err)) {
-								meFailedUnreachable = true;
-								return;
-							}
-							throw err;
-						})
-						.finally(() => {
-							inflightMe = null;
-						});
+					inflightMe = resolveAccount(store, inflightBase).finally(() => {
+						inflightMe = null;
+					});
 				}
 				tasks.push(inflightMe);
 			}
@@ -55,11 +46,6 @@ export function useBootAuth() {
 			tasks.push(store.ensureI18n(initialLocale));
 
 			await Promise.all(tasks);
-
-			// If getMe hit a transient startup failure while getBaseData recovered, retry getMe now that the server is online.
-			if (meFailedUnreachable && store.bootState === 'online' && !store.auth.user && !store.auth.isAuthenticated) {
-				await store.getMe();
-			}
 
 			// Ensure the resolved user/instance language bundle is loaded and matches the catalog version.
 			const resolvedLocale = store.base?.language ?? initialLocale;

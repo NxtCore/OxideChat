@@ -29,7 +29,8 @@ import ChatActivity from './activity/ChatActivity';
 import ActivitySources from './activity/ActivitySources';
 import {groupTurn, indexToolCalls, type RawStep} from '../../utils/chatActivity';
 import InteractiveUiRenderer from './interactive/InteractiveUiRenderer';
-import {canRenderInteractiveUi, hasInteractiveUi, splitInteractiveSegments, type UiNode} from '../../../legacy/utils/interactiveUi';
+import {createSegmentRenderer, type RenderedSegment} from '../../../legacy/utils/interactiveUi/renderSegments';
+import {canRenderInteractiveUi, hasInteractiveUi, type UiNode} from '../../../legacy/utils/interactiveUi';
 import type {ChatMessage, ChatMessageContentPart, ModelList} from '../../../legacy/types/chat';
 import type {ComposerModel} from '../../../legacy/types/presets';
 import {useChatStore} from '../../stores/chatStore';
@@ -51,7 +52,7 @@ import {useInteractiveUiMessage} from '../../composables/useInteractiveUiMessage
 import type {ComponentProps} from '../../lib/vue';
 
 
-type RenderedInteractiveSegment = {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]} | {key: string; type: 'ui'; nodes: UiNode[]};
+type RenderedInteractiveSegment = RenderedSegment<RenderedMarkdownBlock>;
 
 export default function ChatMessageItem(
 	props: {
@@ -217,28 +218,11 @@ export default function ChatMessageItem(
 
 	const partHtmlCache = new Map<string | number, {text: string; highlightRev: number; html: string}>();
 
-	function buildRenderedSegments(text: string, streaming: boolean, cachePrefix: string): RenderedInteractiveSegment[] {
-		const segments = splitInteractiveSegments(text, streaming);
-		return segments.map(seg => {
-			if (seg.type === 'ui') {
-				return {key: `${cachePrefix}-ui-${seg.index}`, type: 'ui' as const, nodes: seg.nodes};
-			}
-			if (streaming) {
-				const cacheKey = `${cachePrefix}-md-${seg.index}`;
-				const cache = getBlockCache(cacheKey);
-				return {
-					key: cacheKey,
-					type: 'markdown' as const,
-					blocks: renderStreamingBlocks(seg.content, cache, (html, blockIdx) => stream.decorate(`${cacheKey}:${blockIdx}`, html)),
-				};
-			}
-			return {
-				key: `${cachePrefix}-md-${seg.index}`,
-				type: 'markdown' as const,
-				html: renderPartComplete(`${cachePrefix}-md-${seg.index}`, seg.content),
-			};
-		});
-	}
+	const buildRenderedSegments = createSegmentRenderer<RenderedMarkdownBlock>(
+		renderComplete,
+		(text, key) => renderStreamingBlocks(text, getBlockCache(key), (html, index) => stream.decorate(`${key}:${index}`, html)),
+		() => highlightRevision.value
+	);
 
 	const renderedInteractiveSegments = computed<RenderedInteractiveSegment[]>(() => {
 		if (!hasInteractiveContent.value) return [];
@@ -415,6 +399,43 @@ export default function ChatMessageItem(
 		() => allMessageUiNodes.value,
 		() => isStreaming.value,
 		() => interactiveEnabled.value
+	);
+
+	const renderSegment = (seg: () => any) => (
+		<If
+			when={seg().type === 'markdown' && seg().blocks}
+			else={
+				<If
+					when={seg().type === 'markdown'}
+					else={
+						<InteractiveUiRenderer
+							nodes={seg().nodes}
+							path={seg().key}
+							state={unref(interactiveUi).state.value}
+							initialState={unref(interactiveUi).initialState.value}
+							disabled={props.blind || chatStore.isStreaming}
+							onUpdateState={unref(interactiveUi).applyPatch}
+							onAction={unref(interactiveUi).reviewAction}
+						/>
+					}
+				>
+					<Markup
+						class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
+						html={seg().html}
+						onClick={handleContentClick}
+					/>
+				</If>
+			}
+		>
+			<HtmlDiv
+				class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
+				onClick={handleContentClick}
+			>
+				<Each of={each(seg().blocks)} key={block => block.key}>
+					{block => <Markup html={block().html} />}
+				</Each>
+			</HtmlDiv>
+		</If>
 	);
 
 	const renderedReasoning = computed(() => {
@@ -607,42 +628,7 @@ export default function ChatMessageItem(
 											}
 										>
 											<Each of={each(part().segments)} key={seg => seg.key}>
-												{seg => (
-													<If
-														when={seg().type === 'markdown' && seg().blocks}
-														else={
-															<If
-																when={seg().type === 'markdown'}
-																else={
-																	<InteractiveUiRenderer
-																		nodes={seg().nodes}
-																		path={seg().key}
-																		state={unref(interactiveUi).state.value}
-																		initialState={unref(interactiveUi).initialState.value}
-																		disabled={props.blind || chatStore.isStreaming}
-																		onUpdateState={unref(interactiveUi).applyPatch}
-																		onAction={unref(interactiveUi).reviewAction}
-																	/>
-																}
-															>
-																<Markup
-																	class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
-																	html={seg().html}
-																	onClick={handleContentClick}
-																/>
-															</If>
-														}
-													>
-														<HtmlDiv
-															class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
-															onClick={handleContentClick}
-														>
-															<Each of={each(seg().blocks)} key={block => block.key}>
-																{block => <Markup html={block().html} />}
-															</Each>
-														</HtmlDiv>
-													</If>
-												)}
+												{renderSegment}
 											</Each>
 										</If>
 									}
@@ -879,42 +865,7 @@ export default function ChatMessageItem(
 								>
 									<View class='shrink flex w-full max-w-3xl flex-col gap-2'>
 										<Each of={each(renderedInteractiveSegments.value)} key={seg => seg.key}>
-											{seg => (
-												<If
-													when={seg().type === 'markdown' && seg().blocks}
-													else={
-														<If
-															when={seg().type === 'markdown'}
-															else={
-																<InteractiveUiRenderer
-																	nodes={seg().nodes}
-																	path={seg().key}
-																	state={unref(interactiveUi).state.value}
-																	initialState={unref(interactiveUi).initialState.value}
-																	disabled={props.blind || chatStore.isStreaming}
-																	onUpdateState={unref(interactiveUi).applyPatch}
-																	onAction={unref(interactiveUi).reviewAction}
-																/>
-															}
-														>
-															<Markup
-																class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
-																html={seg().html}
-																onClick={handleContentClick}
-															/>
-														</If>
-													}
-												>
-													<HtmlDiv
-														class='shrink prose prose-sm md:prose-base chat-prose dark:prose-invert w-full max-w-3xl'
-														onClick={handleContentClick}
-													>
-														<Each of={each(seg().blocks)} key={block => block.key}>
-															{block => <Markup html={block().html} />}
-														</Each>
-													</HtmlDiv>
-												</If>
-											)}
+											{renderSegment}
 										</Each>
 									</View>
 								</If>

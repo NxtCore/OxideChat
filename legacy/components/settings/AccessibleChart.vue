@@ -20,12 +20,7 @@ const showTable = ref(false);
 const titleId = useId();
 const summaryId = useId();
 
-const toggleLabel = computed(() => {
-	const key = showTable.value ? 'analytics.view_as_chart' : 'analytics.view_as_table';
-	const translated = store.getTranslation(key);
-	if (translated !== key) return translated;
-	return showTable.value ? 'View as chart' : 'View as table';
-});
+const toggleLabel = computed(() => store.getTranslation(showTable.value ? 'settings.analytics.view_as_chart' : 'settings.analytics.view_as_table'));
 </script>
 
 <template>
@@ -79,7 +74,7 @@ const toggleLabel = computed(() => {
 					</ShadTableRow>
 				</ShadTableBody>
 			</ShadTable>
-			<p v-else class="p-4 text-center text-sm text-muted-foreground">{{ emptyText || 'No data' }}</p>
+			<p v-else class="p-4 text-center text-sm text-muted-foreground">{{ emptyText || store.getTranslation('settings.analytics.no_data') }}</p>
 		</div>
 	</figure>
 </template>

@@ -78,6 +78,7 @@
 </template>
 
 <script setup lang="ts">
+import {useMainStore} from '@/stores';
 import {useElementSize} from '@vueuse/core';
 
 export interface RequestVolumeRow {
@@ -90,11 +91,12 @@ const props = defineProps<{
 	title?: string;
 }>();
 
-const chartTitle = computed(() => props.title || 'Request volume');
-const tableColumns = [
-	{key: 'label', label: 'Period', align: 'left' as const},
-	{key: 'requests', label: 'Requests', align: 'right' as const},
-];
+const store = useMainStore();
+const chartTitle = computed(() => props.title || store.getTranslation('settings.analytics.chart_requests'));
+const tableColumns = computed(() => [
+	{key: 'label', label: store.getTranslation('settings.analytics.period'), align: 'left' as const},
+	{key: 'requests', label: store.getTranslation('settings.analytics.requests'), align: 'right' as const},
+]);
 const tableRows = computed(() => props.data.map(row => ({label: row.label, requests: formatNumber(row.requests)})));
 
 const chartRef = ref<HTMLElement | null>(null);

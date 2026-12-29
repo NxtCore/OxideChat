@@ -1,3 +1,4 @@
+import {useMainStore} from '../../stores';
 import {View, Text} from 'nsh';
 import {each, css} from '../../lib/vue';
 import {dom} from '../../lib/dom';
@@ -24,12 +25,13 @@ export default function SettingsTokenAreaChart(
 		title?: string;
 	} & ComponentProps
 ) {
-	const chartTitle = computed(() => props.title || 'Token usage over time');
+	const store = useMainStore();
+	const chartTitle = computed(() => props.title || store.getTranslation('settings.analytics.chart_tokens'));
 	const tableColumns = computed(() => [
-		{key: 'day', label: 'Date', align: 'left' as const},
-		{key: 'input', label: props.categories.input?.name ?? 'Input', align: 'right' as const},
-		{key: 'output', label: props.categories.output?.name ?? 'Output', align: 'right' as const},
-		{key: 'reasoning', label: props.categories.reasoning?.name ?? 'Reasoning', align: 'right' as const},
+		{key: 'day', label: store.getTranslation('settings.analytics.date'), align: 'left' as const},
+		{key: 'input', label: props.categories.input?.name ?? store.getTranslation('settings.analytics.input'), align: 'right' as const},
+		{key: 'output', label: props.categories.output?.name ?? store.getTranslation('settings.analytics.output'), align: 'right' as const},
+		{key: 'reasoning', label: props.categories.reasoning?.name ?? store.getTranslation('settings.analytics.reasoning'), align: 'right' as const},
 	]);
 	const tableRows = computed(() =>
 		props.data.map(row => ({

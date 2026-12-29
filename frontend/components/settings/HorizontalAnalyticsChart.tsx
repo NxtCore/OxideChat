@@ -1,3 +1,4 @@
+import {useMainStore} from '../../stores';
 import {View, Text} from 'nsh';
 import {css, each} from '../../lib/vue';
 import {dom} from '../../lib/dom';
@@ -33,9 +34,10 @@ export default function SettingsHorizontalAnalyticsChart(
 		title?: string;
 	} & ComponentProps
 ) {
+	const store = useMainStore();
 	const chartTitle = computed(() => props.title || props.valueLabel);
 	const tableColumns = computed(() => [
-		{key: 'label', label: 'Item', align: 'left' as const},
+		{key: 'label', label: store.getTranslation('settings.analytics.item'), align: 'left' as const},
 		{key: 'value', label: props.valueLabel, align: 'right' as const},
 	]);
 	const tableRows = computed(() => props.rows.map(row => ({label: row.label, value: props.formatValue(row.value)})));

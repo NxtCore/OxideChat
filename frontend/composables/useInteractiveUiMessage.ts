@@ -1,3 +1,4 @@
+import {sessionEpoch} from '../../legacy/utils/inflight';
 import {useChatStream} from './useChatStream';
 import {useNuxtApp} from '../lib/nuxt';
 import {ref, shallowRef, watch, onBeforeUnmount} from '../lib/vue';
@@ -28,6 +29,7 @@ function formatInteractiveAction(event: InteractiveActionEvent, t: Translate): s
 }
 
 export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNodes: () => UiNode[], getIsStreaming: () => boolean, isEnabled: () => boolean) {
+	const session = sessionEpoch();
 	const chatStore = useChatStore();
 	const {sendAndStream} = useChatStream();
 	const {$customFetch} = useNuxtApp();
@@ -80,14 +82,14 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 			clearTimeout(saveTimer);
 			saveTimer = null;
 		}
-		if (saving || !dirty || getIsStreaming() || !isEnabled()) return;
+		if (session !== sessionEpoch() || saving || !dirty || getIsStreaming() || !isEnabled()) return;
 		const {id, chat_id: chatId} = getMessage();
 		if (!chatId || !isPersistedMessageId(id)) return;
 
 		saving = true;
 		saveFailed.value = false;
 		try {
-			while (dirty) {
+			while (dirty && session === sessionEpoch()) {
 				dirty = false;
 				const snapshot = state.value;
 				getMessage().ui_state = snapshot;
@@ -97,6 +99,7 @@ export function useInteractiveUiMessage(getMessage: () => ChatMessage, getUiNode
 						body: {ui_state: changedState(snapshot)},
 					});
 				} catch {
+					if (session !== sessionEpoch()) return;
 					if (dirty) continue;
 					dirty = true;
 					saveFailed.value = true;

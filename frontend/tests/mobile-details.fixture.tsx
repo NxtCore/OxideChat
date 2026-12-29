@@ -20,6 +20,10 @@ store.auth.user = {username: 'Ada', email: 'ada@example.org', id: '550e8400-e29b
 store.i18n.en = {
 	settings: {
 		analytics: {
+			view_as_table: 'Als Tabelle anzeigen',
+			view_as_chart: 'Als Diagramm anzeigen',
+			period: 'Zeitraum',
+			requests: 'Anfragen',
 			preset_last_7d: 'Week',
 			preset_last_30d: '30 days',
 			preset_last_90d: '90 days',

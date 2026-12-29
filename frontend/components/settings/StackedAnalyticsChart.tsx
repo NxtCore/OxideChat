@@ -49,10 +49,10 @@ export default function SettingsStackedAnalyticsChart(
 ) {
 	const store = useMainStore();
 
-	const chartTitle = computed(() => props.title || 'Analytics breakdown');
+	const chartTitle = computed(() => props.title || store.getTranslation('settings.analytics.chart_breakdown'));
 	const LINE_DASHES = [undefined, '6 3', '2 3', '8 3 2 3', '4 4'];
 	const tableColumns = computed(() => [
-		{key: 'day', label: 'Period', align: 'left' as const},
+		{key: 'day', label: store.getTranslation('settings.analytics.period'), align: 'left' as const},
 		...categoryKeys.value.map(key => ({
 			key,
 			label: props.categories[key]?.name ?? key,

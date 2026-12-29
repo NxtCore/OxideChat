@@ -1,3 +1,4 @@
+import {onUnmounted} from '../../lib/vue';
 import {window, document} from '../../lib/browser';
 import {View} from 'nsh';
 import {useMainStore} from '../../stores';
@@ -14,7 +15,11 @@ export default function ChatView(props: ComponentProps) {
 	const store = useMainStore();
 	const chatStore = useChatStore();
 	const workspaceStore = useWorkspaceStore();
-	const {sendAndStream} = useChatStream();
+	let mounted = true;
+	onUnmounted(() => {
+		mounted = false;
+	});
+	const {prepareTurn} = useChatStream();
 	const router = useRouter();
 	const nuxtApp = useNuxtApp();
 
@@ -23,21 +28,23 @@ export default function ChatView(props: ComponentProps) {
 		let chatId = '';
 		let stream: Promise<boolean> | undefined;
 		const temporary = chatStore.draftTemporary;
+		const send = prepareTurn(content, parts);
+		const workspace = workspaceStore.activeWorkspaceId;
+		const stillHere = () => mounted && workspace === workspaceStore.activeWorkspaceId;
 
 		const start = async () => {
+			if (myEpoch !== sessionEpoch() || !stillHere()) return;
 			const shown = new Promise(resolve => nuxtApp.hooks.hookOnce('page:finish', resolve));
-			const chat = await chatStore.createChat({
-				workspace_id: workspaceStore.activeWorkspaceId || undefined,
-			});
+			const chat = await chatStore.createChat({workspace_id: workspace || undefined}, stillHere);
 			if (myEpoch !== sessionEpoch()) return;
 			if (!chat) {
-				chatStore.stageDraft(content, parts);
+				chatStore.stageDraft(content, parts, null);
 				store.toast(store.getTranslation('chat.errors.create_failed'), {type: 'error'});
 				return;
 			}
 			chatId = chat.id;
-			stream = sendAndStream(chatId, content, parts);
-			await shown;
+			stream = send(chatId);
+			if (chatStore.activeChat?.id === chatId) await shown;
 			if (myEpoch !== sessionEpoch()) return;
 		};
 		const animated = 'startViewTransition' in document && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -49,9 +56,9 @@ export default function ChatView(props: ComponentProps) {
 		const discarded = await chatStore.discardIfEmpty(chatId);
 		if (myEpoch !== sessionEpoch() || !discarded) return;
 		await router.push('/');
-		if (myEpoch !== sessionEpoch()) return;
+		if (myEpoch !== sessionEpoch() || router.currentRoute.value.path !== '/' || chatStore.activeChat) return;
 		chatStore.draftTemporary = temporary;
-		chatStore.stageDraft(content, parts);
+		chatStore.stageDraft(content, parts, null);
 	}
 
 	return (

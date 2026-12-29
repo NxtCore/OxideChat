@@ -1,3 +1,4 @@
+import {useMainStore} from '../../stores';
 import {View, Text} from 'nsh';
 import {each} from '../../lib/vue';
 import {dom} from '../../lib/dom';
@@ -20,11 +21,12 @@ export default function SettingsRequestVolumeBarChart(
 		title?: string;
 	} & ComponentProps
 ) {
-	const chartTitle = computed(() => props.title || 'Request volume');
-	const tableColumns = [
-		{key: 'label', label: 'Period', align: 'left' as const},
-		{key: 'requests', label: 'Requests', align: 'right' as const},
-	];
+	const store = useMainStore();
+	const chartTitle = computed(() => props.title || store.getTranslation('settings.analytics.chart_requests'));
+	const tableColumns = computed(() => [
+		{key: 'label', label: store.getTranslation('settings.analytics.period'), align: 'left' as const},
+		{key: 'requests', label: store.getTranslation('settings.analytics.requests'), align: 'right' as const},
+	]);
 	const tableRows = computed(() => props.data.map(row => ({label: row.label, requests: formatNumber(row.requests)})));
 
 	const chartRef = ref<HTMLElement | null>(null);
@@ -101,7 +103,7 @@ export default function SettingsRequestVolumeBarChart(
 	}
 
 	return (
-		<SettingsAccessibleChart title={chartTitle.value} columns={tableColumns} rows={tableRows.value}>
+		<SettingsAccessibleChart title={chartTitle.value} columns={tableColumns.value} rows={tableRows.value}>
 			{(slot: any) => (
 				<View
 					class='block relative'
