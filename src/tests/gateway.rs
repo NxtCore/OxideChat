@@ -707,17 +707,43 @@ mod estimate {
 	#[test]
 	fn completions_reserve_every_choice_of_every_prompt() {
 		let policy = GatewayRatePolicy::default();
-		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &mut fields(body), &mut None).tokens();
+		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, MediaKind::Completion, &mut fields(body), &mut None).tokens();
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": 2, "best_of": 3, "max_tokens": 10})).output, 60);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": "2", "best_of": 3.0, "max_tokens": "10"})).output, 60);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
-		let mut unbounded = fields(serde_json::json!({"model": "m", "prompt": "a"}));
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", 2, 3], "max_tokens": 10})).output, 10);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt_embeds": ["x", "y"], "max_tokens": 10})).output, 20);
+		let tiered = completion(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 10, "service_tier": "flex"}));
+		assert_eq!(tiered, tiered.clone().on_tier(Some("flex".to_owned())));
+		assert_eq!(tiered.units.requests, 1);
+	}
+
+	#[test]
+	fn completions_without_a_maximum_only_get_one_under_token_rules() {
 		let capped = GatewayInference { max_output_tokens: Some(64), ..no_model() };
-		assert_eq!(capped.completion_estimate(&policy, &mut unbounded, &mut None).tokens().output, 64);
-		assert!(!unbounded.contains_key("max_tokens"), "the model decides unless token rules reserve the maximum");
+		let open = || fields(serde_json::json!({"model": "m", "prompt": "a"}));
+		let mut unbounded = open();
+		assert_eq!(capped.completion_estimate(&GatewayRatePolicy::default(), MediaKind::Completion, &mut unbounded, &mut None).tokens().output, 64);
+		assert!(!unbounded.contains_key("max_tokens"), "the provider decides unless token rules reserve the maximum");
 		let mut limited = GatewayRatePolicy::default();
 		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
-		assert!(capped.completion_estimate(&limited, &mut unbounded, &mut None).limiter_tokens().is_ok());
-		assert_eq!(unbounded["max_tokens"], 64);
+		assert!(capped.completion_estimate(&limited, MediaKind::Completion, &mut unbounded, &mut None).limiter_tokens().is_ok());
+		assert_eq!(unbounded["max_tokens"], 16);
+		let mut fim = open();
+		assert!(capped.completion_estimate(&limited, MediaKind::Fim, &mut fim, &mut None).limiter_tokens().is_ok());
+		assert_eq!(fim["max_tokens"], 64);
+	}
+
+	#[tokio::test]
+	async fn only_a_refusal_of_the_engine_itself_leaves_the_walk_going() {
+		use crate::routes::gateway::media::own_refusal;
+		use ::axum::http::StatusCode;
+		use omniference::adapters::{AdapterError, InferenceError};
+		use omniference::skins::{OpenAIErrorHandler, SkinErrorHandler};
+		let local = OpenAIErrorHandler.handle_inference_error(&InferenceError::from(AdapterError::Invalid("ignores `suffix`".to_owned())));
+		assert!(own_refusal(local).await.is_err_and(|response| response.status() == StatusCode::BAD_REQUEST));
+		let upstream = crate::types::error_response(StatusCode::BAD_REQUEST, "no", "invalid_request_error", "invalid_request");
+		assert!(own_refusal(upstream).await.is_ok());
 	}
 
 	fn speech_input_tokens() -> u64 {

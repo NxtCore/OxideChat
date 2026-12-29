@@ -12,7 +12,8 @@ pub type RoutingField = (&'static str, Value);
 
 /// What the guard and the provider allowlist read from an image or text completion request, which skips the engine's middlewares.
 pub struct PromptFields {
-	messages: Vec<Message>,
+	/// `None` when the provider may read a prompt from the request that a rule cannot.
+	messages: Option<Vec<Message>>,
 	fields: Map<String, Value>,
 }
 
@@ -21,8 +22,8 @@ impl PromptFields {
 	#[must_use]
 	pub fn of(kind: MediaKind, fields: &Map<String, Value>) -> Option<Self> {
 		let messages = match kind {
-			MediaKind::Image { .. } => fields.get("prompt").and_then(Value::as_str).and_then(prompt_message).into_iter().collect(),
-			MediaKind::Completion => completion_messages(fields),
+			MediaKind::Image { .. } => fields.get("prompt").and_then(Value::as_str).and_then(prompt_message).map_or_else(|| Some(Vec::new()), |message| Some(vec![message])),
+			MediaKind::Completion | MediaKind::Fim => completion_messages(fields),
 			_ => return None,
 		};
 		Some(Self {
@@ -39,9 +40,10 @@ impl PromptFields {
 	/// Returns the refusal to answer with.
 	pub async fn check(&self, run: &GatewayRun<'_>, inference: &GatewayInference) -> Result<(), AdapterError> {
 		let SkinRequestMetadata(metadata) = request_metadata(run, inference);
-		match crate::ai::guard() {
-			Some(guard) => guard.check_messages(&self.messages, &metadata).await,
-			None => Ok(()),
+		match (crate::ai::guard(), &self.messages) {
+			(Some(guard), Some(messages)) => guard.check_messages(messages, &metadata).await,
+			(Some(guard), None) => guard.refuse_unreadable(&metadata).await,
+			(None, _) => Ok(()),
 		}
 	}
 
@@ -56,23 +58,26 @@ impl PromptFields {
 		if inference.model_id != *admitted
 			&& let Some(guard) = crate::ai::guard()
 		{
-			guard.check_prompt_target(&self.messages, &metadata).await?;
+			match &self.messages {
+				Some(messages) => guard.check_prompt_target(messages, &metadata).await?,
+				None => guard.refuse_unreadable(&metadata).await?,
+			}
 		}
 		image_routing_field(&state.db, &inference.provider_kind, &metadata, &self.fields).await
 	}
 }
 
-/// The prompts and the suffix as user messages. Prompts of token IDs are passed on as the numbers they are, which a rule
-/// cannot read but its model still sees.
-fn completion_messages(fields: &Map<String, Value>) -> Vec<Message> {
-	let prompts = match fields.get("prompt") {
-		Some(Value::Array(prompts)) if prompts.iter().all(Value::is_string) => prompts.iter().collect(),
+/// The prompts and the suffix as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or
+/// is sent in a chat's `messages`, which some servers take on this route too.
+fn completion_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
+	let given = |name: &str| fields.get(name).filter(|value| !value.is_null());
+	if given("prompt_embeds").is_some() || given("messages").is_some() {
+		return None;
+	}
+	let prompts = match given("prompt") {
+		Some(Value::Array(prompts)) => prompts.iter().collect(),
 		prompt => prompt.into_iter().collect::<Vec<_>>(),
 	};
-	prompts
-		.into_iter()
-		.chain(fields.get("suffix"))
-		.filter(|text| !text.is_null())
-		.filter_map(|text| text.as_str().map_or_else(|| prompt_message(&text.to_string()), prompt_message))
-		.collect()
+	let texts: Option<Vec<&str>> = prompts.into_iter().chain(given("suffix")).map(Value::as_str).collect();
+	Some(texts?.into_iter().filter_map(prompt_message).collect())
 }

@@ -168,7 +168,7 @@ pub async fn fim_completions(
 ) -> Response {
 	let route = GatewayRoute::FIM;
 	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
-	run_json(&state, scope, (route, MediaKind::Completion), body, OpenAICompletionsSkin::handle_fim).await
+	run_json(&state, scope, (route, MediaKind::Fim), body, OpenAICompletionsSkin::handle_fim).await
 }
 
 fn is_streaming(body: &Map<String, Value>) -> bool {
