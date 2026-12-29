@@ -19,6 +19,8 @@ const EXTERNAL_INPUT_KEYS: [&str; 8] = [
 	"prompt",
 ];
 
+/// Bytes of text per token, for requests whose estimate stands because no reply corrects it.
+const BYTES_PER_TOKEN: u64 = 4;
 /// Audio bytes per second assumed for uploads, a low speech bitrate so the duration is not underestimated.
 const AUDIO_BYTES_PER_SECOND: u64 = 2_000;
 /// Audio input tokens per second of speech for models priced in audio tokens.
@@ -122,7 +124,7 @@ impl GatewayInference {
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
 			MediaKind::Ocr => Ok(0),
-			MediaKind::Moderation => Ok(TokenEstimate::input_for_bytes(stats.bytes.saturating_sub(uploaded_image_bytes(fields)))),
+			MediaKind::Moderation => Ok(stats.bytes.saturating_sub(uploaded_image_bytes(fields)).div_ceil(BYTES_PER_TOKEN)),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));

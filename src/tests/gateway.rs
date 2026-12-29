@@ -222,6 +222,7 @@ mod limiter {
 		drop(admission);
 		queue.terminal_usage(CostFinalization::Done, &metadata, &UsageBreakdown::default());
 		assert_rejected(state.gateway_limiter.admit(request).await, GatewayLimitDimension::Tokens);
+		assert_eq!(state.gateway_limiter.state_counts().await?.reservations, 0);
 		queue.shutdown().await;
 		Ok(())
 	}
@@ -732,7 +733,7 @@ mod estimate {
 		use crate::types::gateway::estimate::inspect_map;
 		let body = fields(serde_json::json!({"model": "m", "input": "hello"}));
 		let estimate = no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens();
-		assert_eq!((estimate.input, estimate.output), (TokenEstimate::input_for_bytes(inspect_map(&body).bytes), 0));
+		assert_eq!((estimate.input, estimate.output), (inspect_map(&body).bytes.div_ceil(4), 0));
 		assert_eq!(estimate.units, UnitEstimate { requests: 1, ..UnitEstimate::default() });
 
 		let image = |url: String| fields(serde_json::json!({"input": [{"type": "image_url", "image_url": {"url": url}}]}));
