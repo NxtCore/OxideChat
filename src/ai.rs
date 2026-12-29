@@ -208,6 +208,12 @@ pub async fn discovered_model(engine: &OmniferenceEngine, provider: &str, model_
 	engine.get_model(&qualified_model_id(provider, model_id)).await
 }
 
+/// The model the provider named in discovery as the one behind `model_id`, such as the one a Cortecs alias resolves to.
+pub async fn source_model(provider: &str, model_id: &str) -> Option<String> {
+	let engine = OF_ENGINE.get()?.load_full();
+	discovered_model(&engine, provider, model_id).await?.source_model
+}
+
 /// The ID the engine lists the provider's model under (`provider/model`), from its bare or qualified ID.
 #[must_use]
 pub fn qualified_model_id(provider: &str, model_id: &str) -> String {

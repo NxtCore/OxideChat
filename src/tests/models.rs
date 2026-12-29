@@ -1106,6 +1106,10 @@ mod price_sheets {
 		let video: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "seconds": 8, "per_second": 0.6}]})).expect("sheet");
 		assert!(video.rates.charges_per_unit());
 		assert_eq!(video.to_engine().map(|pricing| pricing.optional.video_rates.len()), Some(1));
+		let flat: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "per_video_second": 0.4})).expect("sheet");
+		assert_eq!(video.over(Some(&flat)).rates.video_rates, video.rates.video_rates, "a manual list replaces the catalog's");
+		assert_eq!(flat.over(Some(&video)).rates.video_rates, Vec::new(), "a manual rate counts for every video");
+		assert_eq!(PriceSheet::default().over(Some(&video)).rates.video_rates, video.rates.video_rates);
 		assert_eq!(video.to_engine().and_then(|pricing| pricing.optional.video_rates[0].seconds), Some(8.0));
 		Ok(())
 	}

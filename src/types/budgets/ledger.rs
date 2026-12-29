@@ -148,6 +148,12 @@ impl TokenEstimate {
 	}
 
 	#[must_use]
+	/// This estimate of outputs of one token each, for outputs of `tokens`.
+	pub fn with_output_of(self, tokens: u64) -> Self {
+		Self { output: self.output.saturating_mul(tokens), ..self }
+	}
+
+	#[must_use]
 	/// Conservative input tokens for a request body of the given size.
 	pub fn input_for_bytes(bytes: u64) -> u64 {
 		bytes.saturating_mul(2).saturating_add(1024)

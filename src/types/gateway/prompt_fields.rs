@@ -1,3 +1,4 @@
+use super::estimate::folded_name;
 use super::{GatewayInference, GatewayRun, MediaKind, request_metadata};
 use crate::types::guard::prompt_message;
 use crate::types::{JobState, image_routing_field};
@@ -84,7 +85,7 @@ fn video_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
 /// server reads.
 fn completion_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
 	const PROMPTS: [&str; 4] = ["prompt", "suffix", "prompt_embeds", "messages"];
-	if fields.keys().any(|name| PROMPTS.iter().any(|known| name != known && name.eq_ignore_ascii_case(known))) || !fields.contains_key("prompt") {
+	if fields.keys().any(|name| PROMPTS.iter().any(|known| name != known && folded_name(name) == *known)) || !fields.contains_key("prompt") {
 		return None;
 	}
 	let given = |name: &str| fields.get(name).filter(|value| !value.is_null());

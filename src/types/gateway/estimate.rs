@@ -138,20 +138,32 @@ impl GatewayInference {
 	}
 
 	/// Bounds a text completion: every choice of every prompt may reach the output maximum. Without one the model's is
-	/// reserved but not sent, since servers stop much earlier by default and each has a default of its own.
-	pub fn completion_estimate(&self, policy: &GatewayRatePolicy, request: &Map<String, Value>, cached: &mut Option<PayloadStats>) -> GatewayEstimate {
+	/// reserved but not sent, since servers stop much earlier by default and each has a default of its own;
+	/// [`Self::uncapped`] then lets a fallback target reserve its own maximum.
+	pub fn completion_estimate(&mut self, policy: &GatewayRatePolicy, request: &Map<String, Value>, cached: &mut Option<PayloadStats>) -> GatewayEstimate {
 		let stats = *cached.get_or_insert_with(|| inspect_map(request));
-		let model_max = self.max_output_tokens.map(u64::from);
-		let output = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict"]) {
-			Some(Ok(asked)) => Some(asked),
-			_ => model_max,
+		let mut one_token = media_tokens(MediaKind::Completion, request, TokenEstimate::input_for_bytes(stats.bytes));
+		one_token.output = completion_choices(request);
+		one_token.service_tier = request.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+		// Some servers read 0 as no limit.
+		let asked = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict"]) {
+			Some(Ok(asked)) if asked > 0 => Some(asked),
+			_ => None,
 		};
-		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| {
-			let mut tokens = media_tokens(MediaKind::Completion, request, TokenEstimate::input_for_bytes(stats.bytes));
-			tokens.output = output.saturating_mul(completion_choices(request));
-			tokens.on_tier(request.get("service_tier").and_then(Value::as_str).map(str::to_owned))
-		});
+		let output = asked.or(self.max_output_tokens.map(u64::from));
+		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| one_token.clone().with_output_of(output));
+		self.uncapped = asked.is_none().then_some(one_token);
 		GatewayEstimate { result, limited: policy.has_token_rules() }
+	}
+
+	/// The estimate for a fallback target with `max_output_tokens`: the admitted one, unless that was bounded by the
+	/// model instead of the request.
+	#[must_use]
+	pub fn estimate_for(&self, max_output_tokens: Option<u32>) -> TokenEstimate {
+		match (&self.uncapped, max_output_tokens) {
+			(Some(one_token), Some(output)) => one_token.clone().with_output_of(u64::from(output)),
+			_ => self.estimate.clone(),
+		}
 	}
 
 	/// Bounds a Chat Completions request; the output maximum is applied only when token rules reserve it,
@@ -335,11 +347,21 @@ fn whole_count(value: f64) -> Option<u64> {
 	(value.is_finite() && value >= 0.0).then(|| value.ceil() as u64)
 }
 
-/// The largest of the counts servers know under different names; an error when one is given that is no count, such as
-/// llama.cpp's `-1` for no limit.
+/// A field name as a lenient server matches it: Go's JSON reader folds case, also for the two letters outside ASCII.
+pub(super) fn folded_name(name: &str) -> String {
+	let fold = |letter: char| match letter {
+		'\u{17f}' => 's',
+		'\u{212a}' => 'k',
+		letter => letter.to_ascii_lowercase(),
+	};
+	name.chars().map(fold).collect()
+}
+
+/// The largest of the counts servers know under different names, in any spelling; an error when one is given that is no
+/// count, such as llama.cpp's `-1` for no limit.
 fn largest(fields: &Map<String, Value>, names: &[&str]) -> Option<Result<u64, ()>> {
-	let given = names.iter().filter_map(|name| fields.get(*name)).filter(|value| !value.is_null());
-	given.map(|value| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
+	let given = fields.iter().filter(|(name, value)| !value.is_null() && names.contains(&folded_name(name).as_str()));
+	given.map(|(_, value)| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
 }
 
 /// How many completions a request generates: every choice, or candidate of `best_of`, of every prompt.
@@ -350,7 +372,7 @@ fn completion_choices(fields: &Map<String, Value>) -> u64 {
 		Some(_) => 1,
 	};
 	let prompts = entries("prompt").saturating_add(entries("prompt_embeds")).max(1);
-	let choices = ["n", "best_of", "n_cmpl"].iter().filter_map(|name| count_value(fields.get(*name)?)).max();
+	let choices = ["n", "best_of", "n_cmpl"].iter().filter_map(|name| largest(fields, &[name])?.ok()).max();
 	choices.unwrap_or(1).max(1).saturating_mul(prompts)
 }
 

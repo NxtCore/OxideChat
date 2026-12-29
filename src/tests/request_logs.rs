@@ -1177,6 +1177,7 @@ mod unlogged_failures {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		})
 	}
 
