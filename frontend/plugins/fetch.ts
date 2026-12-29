@@ -18,9 +18,9 @@ export default defineNuxtPlugin(() => {
 	const rawFetch = $fetch.create({baseURL: useRuntimeConfig().public.baseURL, credentials: 'include'});
 	const hooks = fetchHooks({
 		notices: () => (useNoticeStore().loadedAt = 0),
-		models: () => (useModelStore().stale = true),
+		models: () => useModelStore().invalidateModels(),
 		images: () => (useImageStore().modelsLoaded = false),
-		preferences: () => (usePreferencesStore().toolsStale = true),
+		preferences: () => usePreferencesStore().invalidateTools(),
 		mcp: () => (useMcpConnectionStore().stale = true),
 		budgets: () => (useBudgetStore().myStatusStale = true),
 		developer: () => useDeveloperStore().$patch({loaded: false, modelsLoaded: false}),

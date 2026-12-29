@@ -1,7 +1,8 @@
 import {beforeEach, describe, expect, it, mock} from 'bun:test';
 import {createPinia, setActivePinia} from 'pinia';
-import {clearInflight} from './inflight';
+import {clearInflight, inflight} from './inflight';
 import {clearChatDraft} from './chatDraft';
+import {baseModelId} from './presets';
 
 mock.module('nuxt/app', () => ({clearNuxtState: () => {}}));
 
@@ -64,6 +65,8 @@ let fetchImpl: (path: string, options?: any) => Promise<any>;
 
 beforeEach(() => {
 	setActivePinia(createPinia());
+	(globalThis as any).inflight = inflight;
+	(globalThis as any).baseModelId = baseModelId;
 	clearInflight();
 	clearChatStoreCaches();
 	route.path = '/';
@@ -443,4 +446,86 @@ describe('expired chat draft recovery', () => {
 			}
 		});
 	}
+});
+
+describe('session scoped requests', () => {
+	it('discards queued discoveries and allows the next account to save independently', async () => {
+		const {createDiscoveryQueue} = await import('./easterEggs');
+		const first = deferred<boolean>();
+		const batches: string[][] = [];
+		const discover = createDiscoveryQueue(() => true, batch => {
+			batches.push(batch);
+			return batches.length === 1 ? first.promise : Promise.resolve(true);
+		});
+		const old = discover('nano');
+		await discover('flash');
+		clearInflight();
+		await discover('nano');
+		first.resolve(false);
+		await old;
+		expect(batches).toEqual([['nano'], ['nano']]);
+		await discover('flash');
+		expect(batches.at(-1)).toEqual(['flash']);
+	});
+
+	it('retries a failed MCP load and reuses the successful list', async () => {
+		const {usePreferencesStore} = await import('../stores/preferencesStore');
+		const preferences = usePreferencesStore();
+		const globals = globalThis as any;
+		const original = globals.userTools;
+		globals.userTools = async () => [];
+		let loads = 0;
+		fetchImpl = async () => {
+			if (++loads === 1) throw new Error('unavailable');
+			return [{id: 'server'}];
+		};
+		try {
+			await preferences.ensureTools();
+			expect(preferences.toolsLoaded).toBe(false);
+			await preferences.ensureTools();
+			await preferences.ensureTools();
+			expect(loads).toBe(2);
+			expect(preferences.userMcpServers[0]?.id).toBe('server');
+		} finally {
+			globals.userTools = original;
+		}
+	});
+
+	it('shares empty provider results and invalidates before the model refresh finishes', async () => {
+		const models = useModelStore();
+		const globals = globalThis as any;
+		const original = globals.modelProviderOptions;
+		const old = deferred<any>();
+		let loads = 0;
+		globals.modelProviderOptions = () => ++loads === 1 ? old.promise : Promise.resolve({options: []});
+		try {
+			const first = models.providerOptionsFor('default');
+			models.invalidateModels();
+			await Promise.all([models.providerOptionsFor('default'), models.loadProviderOptions()]);
+			old.resolve({options: [{provider_slug: 'old'}]});
+			expect(await first).toBeUndefined();
+			expect((await models.providerOptionsFor('default'))?.options).toEqual([]);
+			expect(loads).toBe(2);
+		} finally {
+			globals.modelProviderOptions = original;
+		}
+	});
+
+	it('leaves the next account’s guard and billing flags alone after a late failure', async () => {
+		const {useGuardStore} = await import('../stores/guardStore');
+		const {useProviderBillingStore} = await import('../stores/providerBillingStore');
+		const guard = useGuardStore();
+		const billing = useProviderBillingStore();
+		const failure = deferred<any>();
+		fetchImpl = () => failure.promise;
+		const old = Promise.allSettled([guard.ensureRules(), billing.fetchBillingOverviews()]);
+		clearInflight();
+		guard.$reset();
+		billing.$reset();
+		billing.listLoading = true;
+		failure.reject(new Error('previous account'));
+		await old;
+		expect(guard.stale).toBe(false);
+		expect(billing.listLoading).toBe(true);
+	});
 });

@@ -235,6 +235,13 @@ Native apps only:
 
 ## How close it is
 
+The new chat screen in Chromium at 1152×720 uses the same local test account and provider in both builds.
+
+| Theme | Nuxt | SolidJS |
+| --- | --- | --- |
+| Light | [Nuxt screenshot](../docs/nsh/nuxt-light.png) | [SolidJS screenshot](../docs/nsh/solid-light.png) |
+| Dark | [Nuxt screenshot](../docs/nsh/nuxt-dark.png) | [SolidJS screenshot](../docs/nsh/solid-dark.png) |
+
 Share of pixels that differ visibly from the web app, over 50 pages with the same data:
 
 | Screen | Mean | Pages under 1% | Largest |

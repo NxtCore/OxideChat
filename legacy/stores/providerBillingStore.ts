@@ -1,3 +1,4 @@
+import {sessionEpoch} from '~/utils/inflight';
 import {defineStore} from 'pinia';
 import type {AsyncState} from '~/composables/useAsyncAction';
 import type {ProviderBillingOverview, UpdateProviderBillingPayload} from '~/types/providers';
@@ -11,12 +12,13 @@ export const useProviderBillingStore = defineStore('providerBilling', {
 	actions: {
 		async fetchBillingOverviews() {
 			const {$customFetch} = useNuxtApp();
+			const epoch = sessionEpoch();
 			this.listLoading = true;
 			try {
 				const rows = await $customFetch<ProviderBillingOverview[]>('/api/v1/admin/providers/billing');
-				this.overviews = Object.fromEntries((rows ?? []).map(row => [row.provider_id, row]));
+				if (epoch === sessionEpoch()) this.overviews = Object.fromEntries((rows ?? []).map(row => [row.provider_id, row]));
 			} finally {
-				this.listLoading = false;
+				if (epoch === sessionEpoch()) this.listLoading = false;
 			}
 		},
 		async fetchProviderBilling(providerId: string) {
@@ -26,16 +28,18 @@ export const useProviderBillingStore = defineStore('providerBilling', {
 			return this.run(providerId, () => useNuxtApp().$customFetch<ProviderBillingOverview>(`/api/v1/admin/providers/${providerId}/billing`, {method: 'PUT', body: payload}));
 		},
 		async removeProviderBilling(providerId: string) {
+			const epoch = sessionEpoch();
 			await this.run(providerId, () => useNuxtApp().$customFetch(`/api/v1/admin/providers/${providerId}/billing`, {method: 'DELETE'}), false);
-			delete this.overviews[providerId];
+			if (epoch === sessionEpoch()) delete this.overviews[providerId];
 		},
 		async refreshProviderBilling(providerId: string) {
 			return this.run(providerId, () => useNuxtApp().$customFetch<ProviderBillingOverview>(`/api/v1/admin/providers/${providerId}/billing/refresh`, {method: 'POST'}));
 		},
 		async run(providerId: string, action: () => Promise<any>, storeResult = true) {
+			const epoch = sessionEpoch();
 			this.states[providerId] ??= {loading: false, error: null};
 			const result = await trackAsync(this.states[providerId], action);
-			if (storeResult && result) this.overviews[providerId] = result;
+			if (epoch === sessionEpoch() && storeResult && result) this.overviews[providerId] = result;
 			return result;
 		},
 	},

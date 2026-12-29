@@ -1,5 +1,5 @@
-import {sessionAbortController} from '~/utils/inflight';
-import type {ThemeCssVars, FetchedTheme} from '~/types/chat';
+import {sessionAbortController} from '../utils/inflight';
+import type {ThemeCssVars, FetchedTheme} from '../types/chat';
 
 export const THEME_URLS = [
 	'https://tweakcn.com/themes/cmk8z9ndk000204jw8g884fcy',
@@ -39,14 +39,14 @@ export function convertToThemeCssVars(externalTheme: any): ThemeCssVars {
 			dark: externalTheme.cssVars.dark || {},
 		};
 	}
-	throw new Error('Unsupported theme format');
+	throw new Error('settings.appearance.theme_load_failed');
 }
 
-export function getThemeName(themeData: any, url: string): string {
+export function getThemeName(themeData: any): string {
 	if (themeData.name) {
 		return themeData.name.replace(/[-_]/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
 	}
-	return 'Custom Theme';
+	return '';
 }
 
 export async function fetchThemeFromUrl(url: string): Promise<FetchedTheme> {
@@ -63,20 +63,19 @@ export async function fetchThemeFromUrl(url: string): Promise<FetchedTheme> {
 		}
 		const themeData = await response.json();
 		const cssVars = convertToThemeCssVars(themeData);
-		const themeName = getThemeName(themeData, url);
+		const themeName = getThemeName(themeData);
 		return {
 			name: themeName,
 			preset: {cssVars},
 			url,
 			type: THEME_URLS.includes(url) ? 'built-in' : 'custom',
 		};
-	} catch (err) {
-		const errorMessage = err instanceof Error ? err.message : 'Failed to fetch theme';
+	} catch {
 		return {
-			name: getThemeName({}, url),
+			name: '',
 			preset: {cssVars: {theme: {}, light: {}, dark: {}}},
 			url,
-			error: errorMessage,
+			error: 'settings.appearance.theme_load_failed',
 			type: THEME_URLS.includes(url) ? 'built-in' : 'custom',
 		};
 	} finally {
@@ -90,16 +89,10 @@ export function extractThemeColors(cssVars: ThemeCssVars, mode: 'light' | 'dark'
 	const colorKeys = ['primary', 'accent', 'secondary', 'background', 'muted', 'destructive', 'border', 'card', 'popover'];
 	const currentVars = {...cssVars.theme, ...modeVars};
 
-	colorKeys.forEach(key => {
+	for (const key of colorKeys) {
 		const colorValue = currentVars[key];
-		if (colorValue && colors.length < 5) {
-			if (colorValue.includes('hsl') || colorValue.includes('oklch')) {
-				colors.push(colorValue);
-			} else {
-				colors.push(colorValue);
-			}
-		}
-	});
-
-	return colors.slice(0, 5);
+		if (colorValue) colors.push(colorValue);
+		if (colors.length === 5) break;
+	}
+	return colors;
 }

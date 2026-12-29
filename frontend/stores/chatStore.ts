@@ -807,6 +807,10 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		async branchFromMessage(chatId: string, messageId: string): Promise<Chat | null> {
+			const epoch = sessionEpoch();
+			const workspace = useWorkspaceStore();
+			const workspaceId = workspace.activeWorkspaceId;
+			const sequence = chatFetchSequence;
 			try {
 				const router = useRouter();
 				const {$customFetch} = useNuxtApp();
@@ -816,7 +820,9 @@ export const useChatStore = defineStore('chat', {
 				});
 				const branchResult = response as {chat: Chat; prefill_content?: string; prefill_parts?: any[]};
 				const newChat = branchResult.chat;
-				if (!newChat.is_temporary) this.chats.unshift(newChat);
+				if (epoch !== sessionEpoch()) return null;
+				if (!newChat.is_temporary) this.syncChatInList(newChat);
+				if (workspace.activeWorkspaceId !== workspaceId || sequence !== chatFetchSequence || this.activeChat?.id !== chatId || !chatRouteMatches(chatId, router)) return newChat;
 
 				if (branchResult.prefill_content || branchResult.prefill_parts) {
 					this.pendingBranchChatId = newChat.id;
@@ -827,7 +833,7 @@ export const useChatStore = defineStore('chat', {
 				router.push(`/chats/${newChat.id}`);
 				return newChat;
 			} catch (e) {
-				console.error('Failed to branch from message:', e);
+				if (epoch === sessionEpoch()) console.error('Failed to branch from message:', e);
 				return null;
 			}
 		},

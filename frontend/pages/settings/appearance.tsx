@@ -56,12 +56,12 @@ export default function PagesSettingsAppearance(props: ComponentProps) {
 
 	const filteredBuiltInThemes = computed(() => {
 		if (!searchQuery.value) return themeStore.builtInThemes;
-		return themeStore.builtInThemes.filter(t => t.name.toLowerCase().includes(searchQuery.value.toLowerCase()));
+		return themeStore.builtInThemes.filter(t => (t.name || mainStore.getTranslation('settings.appearance.custom_theme')).toLowerCase().includes(searchQuery.value.toLowerCase()));
 	});
 
 	const filteredCustomThemes = computed(() => {
 		if (!searchQuery.value) return themeStore.customThemes;
-		return themeStore.customThemes.filter(t => t.name.toLowerCase().includes(searchQuery.value.toLowerCase()));
+		return themeStore.customThemes.filter(t => (t.name || mainStore.getTranslation('settings.appearance.custom_theme')).toLowerCase().includes(searchQuery.value.toLowerCase()));
 	});
 
 	const settingsForm = useSettingsForm<ThemeSnapshot & ChatDisplay & {language: Language | null}>({

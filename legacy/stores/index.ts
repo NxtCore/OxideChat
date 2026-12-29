@@ -1,4 +1,4 @@
-import {waitForBootRetry, retryBoot} from '~/utils/bootRetry';
+import {resolveLocale, waitForBootRetry, retryBoot} from '~/utils/bootRetry';
 import {defineStore} from 'pinia';
 import localizedFormat from 'dayjs/plugin/localizedFormat';
 import dayjs from 'dayjs';
@@ -359,6 +359,7 @@ export const useMainStore = defineStore('main', {
 			if (epoch !== sessionEpoch()) return;
 			if (this.base) {
 				this.base.language = nextLanguage;
+				if (!this.i18nReady && this.bootState === 'online') void resolveLocale(this, nextLanguage);
 			}
 		},
 		/** Copies text and confirms it with a toast; `false` when the browser refuses. */

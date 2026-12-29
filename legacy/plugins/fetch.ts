@@ -24,9 +24,9 @@ export default defineNuxtPlugin(() => {
 	if (import.meta.server) return {provide: {customFetch: rawFetch}};
 	const hooks = fetchHooks({
 		notices: () => (useNoticeStore().loadedAt = 0),
-		models: () => (useModelStore().stale = true),
+		models: () => useModelStore().invalidateModels(),
 		images: () => (useImageStore().modelsLoaded = false),
-		preferences: () => (usePreferencesStore().toolsStale = true),
+		preferences: () => usePreferencesStore().invalidateTools(),
 		mcp: () => (useMcpConnectionStore().stale = true),
 		budgets: () => (useBudgetStore().myStatusStale = true),
 		developer: () => useDeveloperStore().$patch({loaded: false, modelsLoaded: false}),

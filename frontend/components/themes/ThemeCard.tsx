@@ -21,6 +21,7 @@ export default function ThemesThemeCard(
 
 	const emit = useEmit(props);
 
+	const name = computed(() => props.theme.name || store.getTranslation('settings.appearance.custom_theme'));
 	const colors = computed(() => {
 		if (props.theme.error) return [];
 		return extractThemeColors(props.theme.preset.cssVars, props.mode);
@@ -43,7 +44,7 @@ export default function ThemesThemeCard(
 				accessibilityState={{pressed: props.isSelected}}
 			>
 				<View class='mb-2 flex items-center justify-between pr-7'>
-					<Text class='shrink truncate text-sm font-medium'>{props.theme.name}</Text>
+					<Text class='shrink truncate text-sm font-medium'>{name.value}</Text>
 					<If when={props.theme.error}>
 						<AlertCircle class='h-4 w-4 text-destructive' accessibilityElementsHidden />
 					</If>
@@ -58,14 +59,14 @@ export default function ThemesThemeCard(
 						</View>
 					}
 				>
-					<Text class='truncate text-xs text-destructive'>{props.theme.error}</Text>
+					<Text class='truncate text-xs text-destructive'>{store.getTranslation('settings.appearance.theme_load_failed')}</Text>
 				</If>
 			</HtmlButton>
 			<If when={props.canDelete}>
 				<HtmlButton
 					class='absolute top-2 right-2 z-10 inline-flex size-6 min-h-6 min-w-6 items-center justify-center rounded opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 					type='button'
-					accessibilityLabel={`${store.getTranslation('common.delete')} ${props.theme.name}`}
+					accessibilityLabel={`${store.getTranslation('common.delete')} ${name.value}`}
 					onClick={() => {
 						emit('delete');
 					}}

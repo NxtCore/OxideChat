@@ -23,7 +23,6 @@ import {useEasterEggs} from '../../composables/useEasterEggs';
 import {computed, ref, reactive, watch} from '../../lib/vue';
 import {usePresetActions} from '../../composables/usePresetActions';
 import {isArena, isPresetBudgetBlocked, hasLevels, presetLevelLabel, presetAsModel, presetScopeLabel} from '../../../legacy/utils/presets';
-import {modelProviderOptions} from '../../composables/api/models';
 import {chonkOf} from '../../utils/easterEggs';
 import type {ComponentProps} from '../../lib/vue';
 
@@ -196,19 +195,10 @@ export default function ChatModelSelector(
 		} else {
 			const currentProviderSlug = store.preferences?.default_provider_slug ?? null;
 			if (currentProviderSlug) {
-				let available = false;
-				let checkedAvailability = false;
-				try {
-					const res = await modelProviderOptions<{options?: {provider_slug: string | null}[]}>(model.id);
-					available = (res.options ?? []).some(o => (o.provider_slug ?? '') === currentProviderSlug);
-					checkedAvailability = true;
-				} catch (e) {
-					if (epoch !== sessionEpoch()) return;
-					console.error('Failed to check provider availability for default model:', e);
-				}
-				if (checkedAvailability && !available) {
-					update.default_provider_slug = null;
-				}
+				const cache = modelStore.providerOptionsByModel;
+				const res = await modelStore.providerOptionsFor(model.id);
+				if (epoch !== sessionEpoch() || cache !== modelStore.providerOptionsByModel) return;
+				if (res && !res.options.some(o => o.provider_slug === currentProviderSlug)) update.default_provider_slug = null;
 			}
 		}
 

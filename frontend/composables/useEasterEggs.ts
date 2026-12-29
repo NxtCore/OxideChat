@@ -2,28 +2,12 @@ import {computed} from '../lib/vue';
 import type {EasterEgg} from '../../legacy/types/generated/EasterEgg';
 import {useMainStore} from '../stores';
 import {usePreferencesStore} from '../stores/preferencesStore';
-import {CHONKS} from '../utils/easterEggs';
+import {CHONKS, createDiscoveryQueue} from '../utils/easterEggs';
 
-const queued = new Set<EasterEgg>();
-const sending = new Set<EasterEgg>();
-let flushing: Promise<void> | null = null;
-
-async function flush() {
-	while (queued.size > 0) {
-		if (!useMainStore().preferences?.easter_eggs.enabled) {
-			queued.clear();
-			return;
-		}
-		const batch = [...queued];
-		queued.clear();
-		batch.forEach(egg => sending.add(egg));
-		try {
-			await usePreferencesStore().updatePreferences({easter_eggs: {found: batch}});
-		} finally {
-			batch.forEach(egg => sending.delete(egg));
-		}
-	}
-}
+const discover = createDiscoveryQueue(
+	() => Boolean(useMainStore().preferences?.easter_eggs.enabled),
+	found => usePreferencesStore().updatePreferences({easter_eggs: {found}})
+);
 
 export function useEasterEggs() {
 	const store = useMainStore();
@@ -33,13 +17,7 @@ export function useEasterEggs() {
 	const familyComplete = computed(() => foundChonks.value.length === CHONKS.length);
 
 	function meet(egg: EasterEgg) {
-		if (!enabled.value || found.value.includes(egg) || queued.has(egg) || sending.has(egg)) return;
-		queued.add(egg);
-		if (!flushing) {
-			flushing = flush().finally(() => {
-				flushing = null;
-			});
-		}
+		if (enabled.value && !found.value.includes(egg)) void discover(egg);
 	}
 
 	return {enabled, found, foundChonks, familyComplete, meet};

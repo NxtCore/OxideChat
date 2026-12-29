@@ -34,8 +34,8 @@ async function handleImport() {
 		mainStore.toast(mainStore.getTranslation('settings.theme_imported'), {type: 'success'});
 		emit('update:open', false);
 		themeUrl.value = '';
-	} catch (e: any) {
-		error.value = e.message || mainStore.getTranslation('error_messages.theme_import_failed');
+	} catch {
+		error.value = mainStore.getTranslation('error_messages.theme_import_failed');
 		mainStore.toast(error.value, {type: 'error'});
 	} finally {
 		isLoading.value = false;

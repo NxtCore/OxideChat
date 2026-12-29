@@ -1,4 +1,5 @@
 import {nativeModule} from 'nsh';
+import {THEME_STORE_KEY} from '../../legacy/utils/themeStorage';
 import {ACTIVE_WORKSPACE_KEY, DRAFT_PREFIX} from '../../legacy/utils/chatDraft';
 
 export interface SyncStorage {
@@ -39,11 +40,20 @@ function parseSnapshot(serialized: string): Snapshot {
 
 const PURGE_MARKER = 'oxide-session-purge:';
 
+function deviceTheme(value: string) {
+	try {
+		const {modePreference, currentMode} = JSON.parse(value);
+		return JSON.stringify({modePreference, currentMode});
+	} catch {
+		return '{}';
+	}
+}
+
 function privatePrefix(key: string) {
 	const separator = key.indexOf('|');
 	if (separator < 0) return;
 	const name = key.slice(separator + 1);
-	if (name === ACTIVE_WORKSPACE_KEY || name.startsWith(DRAFT_PREFIX)) return key.slice(0, separator + 1);
+	if (name === THEME_STORE_KEY || name === ACTIVE_WORKSPACE_KEY || name.startsWith(DRAFT_PREFIX)) return key.slice(0, separator + 1);
 }
 
 const COMMIT_AFTER_MS = 300;
@@ -63,6 +73,9 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 		if (!purgePrefix) return;
 		map.set(PURGE_MARKER + purgePrefix, revision);
 		map.delete(purgePrefix + ACTIVE_WORKSPACE_KEY);
+		const themeKey = purgePrefix + THEME_STORE_KEY;
+		const theme = map.get(themeKey);
+		if (theme !== undefined) map.set(themeKey, deviceTheme(theme));
 		const drafts = purgePrefix + DRAFT_PREFIX;
 		for (const key of map.keys()) if (key.startsWith(drafts)) map.delete(key);
 	}

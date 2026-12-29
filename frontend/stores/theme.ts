@@ -13,8 +13,7 @@ import {
 	type ThemeState,
 } from '../lib/apply-theme';
 import {fetchThemeFromUrl, hasThemeVars, isSameTheme, THEME_URLS} from '../lib/theme-utils';
-
-const THEME_STORE_KEY = 'oxide-theme-store';
+import {THEME_STORE_KEY} from '../../legacy/utils/themeStorage';
 const themeCache = new Map<string, FetchedTheme>();
 const inflightThemeFetches = new Map<string, Promise<FetchedTheme>>();
 let activeFetchAllCount = 0;

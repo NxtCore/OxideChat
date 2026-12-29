@@ -165,7 +165,7 @@ export function useChatStream() {
 					else chatStore.markChatCompletedUnread(chatId, 'replied');
 				}
 				if (chatStore.activeChat?.id === chatId) {
-					if (chatStore.activeChat.is_temporary || !liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id)) {
+					if (!liveMsg?.regenerate_from_message_id && (chatStore.activeChat.is_temporary || !liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id))) {
 						chatStore.fetchChat(chatId, {silent: true});
 					}
 				}

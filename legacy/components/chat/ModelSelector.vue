@@ -417,19 +417,10 @@ async function toggleDefault(model: ModelList) {
 	} else {
 		const currentProviderSlug = store.preferences?.default_provider_slug ?? null;
 		if (currentProviderSlug) {
-			let available = false;
-			let checkedAvailability = false;
-			try {
-				const res = await modelProviderOptions<{options?: {provider_slug: string | null}[]}>(model.id);
-				available = (res.options ?? []).some(o => (o.provider_slug ?? '') === currentProviderSlug);
-				checkedAvailability = true;
-			} catch (e) {
-				if (epoch !== sessionEpoch()) return;
-				console.error('Failed to check provider availability for default model:', e);
-			}
-			if (checkedAvailability && !available) {
-				update.default_provider_slug = null;
-			}
+			const cache = modelStore.providerOptionsByModel;
+			const res = await modelStore.providerOptionsFor(model.id);
+			if (epoch !== sessionEpoch() || cache !== modelStore.providerOptionsByModel) return;
+			if (res && !res.options.some(o => o.provider_slug === currentProviderSlug)) update.default_provider_slug = null;
 		}
 	}
 

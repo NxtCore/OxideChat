@@ -13,7 +13,7 @@ export function useMcpSignInResult() {
 		if (connected) store.toast(store.getTranslation('mcp.accounts.connected'), {type: 'success'});
 		else store.toast(store.getTranslation(`mcp.error.${String(error)}`), {type: 'error'});
 		useMcpConnectionStore().stale = true;
-		usePreferencesStore().toolsStale = true;
+		usePreferencesStore().invalidateTools();
 		usePreferencesStore().mcpManagerOpen = true;
 		router.replace({query: rest});
 	});

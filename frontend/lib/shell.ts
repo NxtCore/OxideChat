@@ -1,7 +1,3 @@
-// The installed app holds only the connect screen (`shell.tsx`). Every server ships the interface that
-// matches it as a signed package in `/app/`, and NSH runs the package it finds in `updates/` at its next
-// start. All interfaces carry the same build number, so NSH also accepts an older one: a server that is
-// rolled back brings its old interface back.
 import {effect, host, lifecycle, nativeModule, platform, signal} from 'nsh';
 import {Application} from 'nsh/desktop';
 import {shellInfo} from 'nsh/updater';
@@ -47,7 +43,7 @@ const developmentUpdates: Updates = {
 	verify: () => 'empty',
 };
 
-function updates(): Updates {
+function nativeUpdates(): Updates {
 	if (mock) return mock;
 	try {
 		return nativeModule<{Updates: Updates}>('oxide-host').Updates;
@@ -66,14 +62,14 @@ function parse(value: string): unknown {
 }
 
 export function connection(): Connection | null {
-	const saved = parse(updates().connection());
+	const saved = parse(nativeUpdates().connection());
 	if (saved === null) return null;
 	if (!isConnection(saved)) throw new ShellError('unsupported');
 	return saved;
 }
 
 async function latest(server: string): Promise<Interface> {
-	const found = parse(await updates().check(server));
+	const found = parse(await nativeUpdates().check(server));
 	if (typeof found === 'object' && found !== null && 'error' in found) {
 		const reason = (found as {error?: unknown}).error;
 		if (isFailure(reason)) throw new ShellError(reason);
@@ -81,6 +77,23 @@ async function latest(server: string): Promise<Interface> {
 	}
 	if (!isInterface(found)) throw new ShellError('unsupported');
 	return found;
+}
+
+async function installInterface(server: string, sha256: string): Promise<'ok' | 'stale'> {
+	const result = await nativeUpdates().install(server, sha256);
+	if (result === 'ok' || result === 'stale') return result;
+	throw new ShellError(isFailure(result) ? result : 'unsupported');
+}
+
+function disconnectHost(): void {
+	const result = nativeUpdates().disconnect();
+	if (result !== 'ok') throw new ShellError(isFailure(result) ? result : 'unsupported');
+}
+
+export function verifyActive(): Verification {
+	const result = nativeUpdates().verify();
+	if (result === 'ok' || result === 'failed' || result === 'empty' || result === 'restored') return result;
+	throw new ShellError('unsupported');
 }
 
 const beforeLeaving = new Set<() => boolean>();
@@ -115,12 +128,7 @@ async function restart() {
 async function run(server: string, {sha256}: Interface, stale: () => boolean): Promise<'ok' | 'stale' | 'superseded'> {
 	try {
 		if (stale()) return 'stale';
-		const result = await updates().install(server, sha256);
-		if (result === 'stale') return 'stale';
-		if (result !== 'ok') {
-			if (isFailure(result)) throw new ShellError(result);
-			throw new ShellError('unsupported');
-		}
+		if (await installInterface(server, sha256) === 'stale') return 'stale';
 		return await commits.add(async () => {
 			if (stale()) return 'superseded';
 			await reload();
@@ -162,17 +170,9 @@ export async function disconnect(): Promise<void> {
 	generation.bump();
 	await commits.add(async () => {
 		leave();
-		const result = updates().disconnect();
-		if (result === 'failed') throw new ShellError('failed');
-		if (result !== 'ok') throw new ShellError('unsupported');
+		disconnectHost();
 		await restart();
 	});
-}
-
-export function verifyActive(): Verification {
-	const result = updates().verify();
-	if (result === 'ok' || result === 'failed' || result === 'empty' || result === 'restored') return result;
-	throw new ShellError('unsupported');
 }
 
 export async function prepareInterface(): Promise<boolean> {

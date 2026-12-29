@@ -1,4 +1,3 @@
-// Shown before a server, and with it the translations, is known.
 import {locale} from 'nsh';
 
 const en = {
@@ -12,6 +11,7 @@ const en = {
 	change: 'Change server',
 	updated: 'The server has a new version.',
 	reload: 'Reload',
+	page_failed: 'This page could not load. Check your connection and try again.',
 	reopen: 'Close OxideChat in the app switcher, then open it again to continue.',
 	invalid: 'This is not a valid address.',
 	unreachable: 'The server does not answer. Check the address and your connection.',
@@ -37,6 +37,7 @@ const de: typeof en = {
 	change: 'Server wechseln',
 	updated: 'Der Server hat eine neue Version.',
 	reload: 'Neu laden',
+	page_failed: 'Diese Seite konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.',
 	reopen: 'Schließe OxideChat im App-Umschalter und öffne die App erneut, um fortzufahren.',
 	invalid: 'Das ist keine gültige Adresse.',
 	unreachable: 'Der Server antwortet nicht. Prüfe die Adresse und deine Verbindung.',

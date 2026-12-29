@@ -180,3 +180,38 @@ for (const failed of [false, true]) {
 		}
 	});
 }
+
+test.describe('Solid page downloads', () => {
+	test.skip(process.env.E2E_WEB !== 'solid', 'The Solid router loads these modules.');
+
+	test('the first page offers a reload after a missing module', async ({page}) => {
+		await page.route('**/assets/appearance-*.js', route => route.fulfill({status: 404}), {times: 1});
+		await page.goto('/settings/appearance');
+		await page.getByTestId('page-reload').click();
+		await expect(page.getByTestId('appearance-language')).toBeVisible();
+	});
+
+	test('a missing module for a previous navigation cannot reload the current page', async ({page, t}) => {
+		await page.goto('/');
+		await expect(page.getByTestId('model-selector')).toBeVisible();
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		await page.route('**/assets/appearance-*.js', async route => {
+			held.resolve();
+			await release.promise;
+			await route.fulfill({status: 404});
+		}, {times: 1});
+
+		const pending = page.evaluate(() => window.__oxideApp.$router.push('/settings/appearance'));
+		try {
+			await held.promise;
+			await page.evaluate(() => window.__oxideApp.$router.push('/settings/profile'));
+			await expect(page.getByRole('heading', {name: t('settings.profile.title')})).toBeVisible();
+		} finally {
+			release.resolve();
+		}
+		await pending;
+		await page.waitForLoadState('networkidle');
+		await expect(page).toHaveURL(/\/settings\/profile$/);
+	});
+});

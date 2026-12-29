@@ -27,7 +27,7 @@ export const useGuardStore = defineStore('guard', {
 					this.loaded = true;
 					this.loadedAt = Date.now();
 				} catch (e) {
-					this.stale = true;
+					if (myEpoch === sessionEpoch()) this.stale = true;
 					throw e;
 				}
 			});

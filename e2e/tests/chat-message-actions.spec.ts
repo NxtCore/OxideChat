@@ -241,3 +241,55 @@ test.describe('editing across sessions', () => {
 		expect(streams).toBe(0);
 	});
 });
+
+test('a late branch response preserves a newer chat selection', async ({page, t, api, seed}) => {
+	const next = await api.post('/api/v1/chats', {title: 'Branch destination'});
+	const reply = await chatWithReply(page, t, seed.model.displayName);
+	const held = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const pattern = '**/messages/*/branch';
+	await page.route(pattern, async route => {
+		const response = await route.fetch();
+		held.resolve();
+		await release.promise;
+		await route.fulfill({response});
+	});
+	await reply.getByTestId('message-action-branch').click();
+	await held.promise;
+	const response = page.waitForResponse(pattern);
+	const active = () => page.evaluate(() => window.__oxideApp.$pinia.state.value.chat?.activeChat?.id);
+	try {
+		await page.getByTestId('sidebar-chat').filter({hasText: next.title}).first().click();
+		await expect.poll(active).toBe(next.id);
+	} finally {
+		release.resolve();
+	}
+	await (await response).finished();
+	await page.waitForLoadState('networkidle');
+	expect(await active()).toBe(next.id);
+});
+
+test('missing historical models are looked up only once across chat switches', async ({page, t, api, seed}) => {
+	const next = await api.post('/api/v1/chats', {title: 'Model lookup destination'});
+	await chatWithReply(page, t, seed.model.displayName);
+	const source = new URL(page.url()).pathname;
+	const missing = 'missing/model-historical';
+	await page.route('**/api/v1' + source, async route => {
+		const response = await route.fetch();
+		const json = await response.json();
+		const message = json.messages.findLast((item: {role: string}) => item.role === 'assistant');
+		Object.assign(message, {model_key: missing, model_id: '00000000-0000-0000-0000-000000000001', routed_model: null});
+		await route.fulfill({response, json});
+	});
+	let lookups = 0;
+	page.on('request', request => {
+		const url = new URL(request.url());
+		if (url.pathname === '/api/v1/models' && url.searchParams.get('query') === missing) lookups++;
+	});
+	for (const path of ['/chats/' + next.id, source, '/chats/' + next.id, source]) {
+		await page.evaluate(target => window.__oxideApp.$router.push(target), path);
+		await expect.poll(() => page.evaluate(() => window.__oxideApp.$pinia.state.value.chat?.activeChat?.id)).toBe(path.split('/').pop());
+		await page.waitForLoadState('networkidle');
+	}
+	expect(lookups).toBe(1);
+});

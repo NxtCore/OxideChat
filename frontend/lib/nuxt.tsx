@@ -70,12 +70,13 @@ const shownLayout = signal<{name: string; layout: any}[]>([]);
 const visited: string[] = [];
 const guards = new Set<(to: Location, from: Location) => any>();
 let navigation = 0;
+export const routeLoadFailed = signal(false);
 
 /** The layout a page probably has, so that it loads next to the page and not after it. */
 const expectedLayout = (path: string) => ['developer', 'settings', 'share'].find(name => path.startsWith(`/${name}`)) ?? 'default';
 
 /** The page's modules and its layout. After an update of the server an open tab asks for files that are gone: the browser then loads the page anew. */
-async function load({location, pages}: ReturnType<typeof resolve>) {
+async function load({location, pages}: ReturnType<typeof resolve>, id: number) {
 	try {
 		void layouts[expectedLayout(location.path)]().catch(() => {});
 		const modules: any[] = await Promise.all(pages.map(page => page.load()));
@@ -83,7 +84,12 @@ async function load({location, pages}: ReturnType<typeof resolve>) {
 		const name = String(location.meta.layout ?? 'default');
 		return {modules, name, layout: (await layouts[name]?.())?.default};
 	} catch (error) {
-		if (native || !route.path) throw error;
+		if (id !== navigation) return null;
+		if (native) throw error;
+		if (!route.path) {
+			routeLoadFailed.set(true);
+			return null;
+		}
 		console.error('The page did not load:', error);
 		window.location.assign(location.fullPath);
 		return null;
@@ -102,7 +108,7 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 			}
 		}
 	}
-	const loaded = await load(next);
+	const loaded = await load(next, id);
 	if (!loaded || id !== navigation) return;
 	const {modules, name, layout} = loaded;
 	if (next.location.meta.redirect) return go(next.location.meta.redirect, 'replace');
@@ -111,18 +117,19 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 		else if (history === 'push') visited.push(route.fullPath);
 	}
 	batch(() => {
-		// The layout first: its old page goes with it, instead of building the new one once more.
+		routeLoadFailed.set(false);
 		if (layout && untracked(shownLayout)[0]?.name !== name) shownLayout.set([{name, layout}]);
 		Object.assign(route, next.location);
 		matched.set(
 			modules.map((module, i) => ({
-				key: module.meta?.key ?? (i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file),
+				key: typeof module.meta?.key === 'function'
+					? module.meta.key(next.location)
+					: module.meta?.key ?? (i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file),
 				component: module.default,
 				meta: module.meta ?? {},
 			}))
 		);
 	});
-	// Not at the next frame: a view transition holds frames back until this hook has run.
 	setTimeout(() => callHook('page:finish'));
 }
 
@@ -148,7 +155,10 @@ const router = {
 	push: (to: RouteLocationRaw) => go(to, 'push'),
 	replace: (to: RouteLocationRaw) => go(to, 'replace'),
 	back: () => (native ? goBack() : window.history.back()),
-	resolve: (to: RouteLocationRaw) => ({...resolve(to).location, href: resolve(to).location.fullPath}),
+	resolve(to: RouteLocationRaw) {
+		const {location} = resolve(to);
+		return {...location, href: location.fullPath};
+	},
 	get currentRoute() {
 		return {value: route};
 	},
@@ -249,7 +259,6 @@ export function NuxtLink(props: any): JSX.Element {
 	);
 }
 
-// ofetch, as far as the app uses it.
 export class FetchError extends Error {
 	status?: number;
 	statusCode?: number;

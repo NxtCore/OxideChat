@@ -34,6 +34,7 @@ RUN if [ -n "$NSH_RELEASE_CERT" ]; then bun install --frozen-lockfile; fi
 # Only what the interface is built from: another input would sign it anew, and every app would load it again.
 COPY legacy/types/ /src/legacy/types/
 COPY legacy/utils/ /src/legacy/utils/
+COPY legacy/lib/theme-utils.ts /src/legacy/lib/
 COPY frontend/app.tsx frontend/main.tsx frontend/nsh.json frontend/routes.ts frontend/server.json frontend/theme.json frontend/tsconfig.json ./
 COPY frontend/components/ components/
 COPY frontend/composables/ composables/

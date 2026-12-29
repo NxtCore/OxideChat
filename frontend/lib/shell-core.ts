@@ -14,9 +14,9 @@ export interface Connection {
 export interface Updates {
 	connection(): string;
 	check(server: string): Promise<string>;
-	install(server: string, sha256: string): Promise<string>;
-	disconnect(): string;
-	verify(): string;
+	install(server: string, sha256: string): Promise<unknown>;
+	disconnect(): unknown;
+	verify(): unknown;
 }
 
 export type Verification = 'ok' | 'failed' | 'empty' | 'restored';

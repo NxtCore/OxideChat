@@ -366,7 +366,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 								<Each of={each(availableThemes.value)} key={theme => theme.url}>
 									{theme => (
 										<ShadSelectItem value={theme().url}>
-											<Text>{theme().name}</Text>
+											<Text>{theme().name || store.getTranslation('settings.appearance.custom_theme')}</Text>
 										</ShadSelectItem>
 									)}
 								</Each>

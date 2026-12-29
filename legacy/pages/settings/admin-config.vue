@@ -45,7 +45,7 @@
 						<ShadSelectContent>
 							<ShadSelectItem :value="NO_THEME">{{ store.getTranslation('settings.admin_config.default_theme_none') }}</ShadSelectItem>
 							<ShadSelectItem v-if="selectedTheme === CUSTOM_THEME" :value="CUSTOM_THEME">{{ store.getTranslation('settings.admin_config.default_theme_custom') }}</ShadSelectItem>
-							<ShadSelectItem v-for="theme in availableThemes" :key="theme.url" :value="theme.url">{{ theme.name }}</ShadSelectItem>
+							<ShadSelectItem v-for="theme in availableThemes" :key="theme.url" :value="theme.url">{{ theme.name || store.getTranslation('settings.appearance.custom_theme') }}</ShadSelectItem>
 						</ShadSelectContent>
 					</ShadSelect>
 				</SettingsRow>

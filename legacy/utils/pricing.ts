@@ -84,7 +84,7 @@ export function describeSummary(summary: PriceSummary, t: Translate): string[] {
 }
 
 function rateDraft(rates?: PriceRates | null): RateDraft {
-	const draft = Object.fromEntries(RATE_FIELDS.map(field => [field, rates?.[field] != null ? String(rates[field]) : ''])) as RateDraft;
+	const draft: RateDraft = Object.fromEntries(RATE_FIELDS.map(field => [field, rates?.[field] != null ? String(rates[field]) : ''])) as Record<RateField, string>;
 	if (rates?.video_rates?.length) draft.video_rates = rates.video_rates;
 	return draft;
 }

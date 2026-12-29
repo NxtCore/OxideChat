@@ -27,7 +27,7 @@ export const useGatewayModelsStore = defineStore('gatewayModels', {
 					this.models = models;
 					this.loaded = true;
 				} catch (e) {
-					this.stale = true;
+					if (myEpoch === sessionEpoch()) this.stale = true;
 					throw e;
 				}
 			});
@@ -44,7 +44,7 @@ export const useGatewayModelsStore = defineStore('gatewayModels', {
 					this.modelAliases = aliases;
 					this.aliasesLoaded = true;
 				} catch (e) {
-					this.aliasesStale = true;
+					if (myEpoch === sessionEpoch()) this.aliasesStale = true;
 					throw e;
 				}
 			});

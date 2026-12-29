@@ -74,8 +74,7 @@ async function refreshProviderOptions() {
 		return {options: [{provider_name}]};
 	};
 	const old = models.loadProviderOptions();
-	models.stale = true;
-	await models.fetchModels({skipDefaultReset: true});
+	models.invalidateModels();
 	const fresh = models.loadProviderOptions();
 	release();
 	await Promise.all([old, fresh]);

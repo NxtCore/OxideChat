@@ -1,3 +1,4 @@
+import {sessionEpoch} from './inflight';
 import type {EasterEgg} from '~/types/generated/EasterEgg';
 import type {ComposerModel} from '~/types/presets';
 import {isArena, providerModelId} from './presets';
@@ -88,4 +89,28 @@ export function chonkOf(model: ComposerModel | null | undefined): EasterEgg | nu
 	if (!model || isArena(model.preset)) return null;
 	const id = providerModelId(model).toLowerCase();
 	return CHONK_IDS.find(([pattern]) => pattern.test(id))?.[1] ?? null;
+}
+
+export function createDiscoveryQueue(enabled: () => boolean, save: (batch: EasterEgg[]) => Promise<boolean>) {
+	let current = {epoch: sessionEpoch(), queued: new Set<EasterEgg>(), sending: new Set<EasterEgg>()};
+
+	return async (egg: EasterEgg) => {
+		const epoch = sessionEpoch();
+		if (current.epoch !== epoch) current = {epoch, queued: new Set(), sending: new Set()};
+		const {queued, sending} = current;
+		if (sending.has(egg) || !enabled()) return;
+		queued.add(egg);
+		if (sending.size) return;
+		while (queued.size && epoch === sessionEpoch() && enabled()) {
+			const batch = [...queued];
+			queued.clear();
+			batch.forEach(item => sending.add(item));
+			try {
+				await save(batch);
+			} finally {
+				sending.clear();
+			}
+		}
+		queued.clear();
+	};
 }

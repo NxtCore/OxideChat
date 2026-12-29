@@ -220,3 +220,26 @@ test.describe('shared chats', () => {
 		}
 	});
 });
+
+test('regenerating a temporary answer refreshes the conversation once', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'Uses the local provider.');
+	await page.goto('/');
+	await pickModel(page, t, seed.model.displayName);
+	await page.getByTestId('temporary-chat-toggle').click();
+	await composer(page).fill('Keep this reply temporary');
+	await composer(page).press('Enter');
+	const answer = page.locator('[data-testid="message"][data-role="assistant"]').first();
+	await expect(answer).toContainText('Mock reply');
+	await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+	await page.waitForLoadState('networkidle');
+	const path = '/api/v1' + new URL(page.url()).pathname;
+	let loads = 0;
+	page.on('request', request => {
+		if (request.method() === 'GET' && new URL(request.url()).pathname === path) loads++;
+	});
+	await answer.hover();
+	await answer.getByTestId('message-action-regenerate').click();
+	await expect(answer.getByText('2/2')).toBeAttached();
+	await page.waitForLoadState('networkidle');
+	expect(loads).toBe(1);
+});

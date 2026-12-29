@@ -226,3 +226,35 @@ test('retrying a failed purge preserves edits made after another instance comple
 	expect(late.flush()).toBe(true);
 	expect(prefixStorage(server, createHostStorage(fake.native)).getItem(draft)).toBe('new');
 });
+
+test('a late native theme write cannot restore account fields after sign-out', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const key = 'oxide-theme-store';
+	const mode = {modePreference: 'system', currentMode: 'dark'};
+	const privateTheme = {cssVars: {light: {primary: 'red'}}, selectedThemeUrl: 'https://example.com/private'};
+	fake.snapshot().values[server + '|' + key] = JSON.stringify({...mode, ...privateTheme});
+	const current = createHostStorage(fake.native);
+	const late = createHostStorage(fake.native);
+	prefixStorage(server, late).setItem(key, JSON.stringify({...mode, ...privateTheme, currentMode: 'light'}));
+	expect(current.purgeSession(server)).toBe(true);
+	expect(late.flush()).toBe(true);
+	const saved = prefixStorage(server, createHostStorage(fake.native));
+	expect(JSON.parse(saved.getItem(key)!)).toEqual(mode);
+	expect(fake.writes.length).toBe(1);
+});
+
+test('a pending theme write leaves a newer account theme intact', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const key = 'oxide-theme-store';
+	const current = createHostStorage(fake.native);
+	const late = createHostStorage(fake.native);
+	prefixStorage(server, late).setItem(key, JSON.stringify({selectedThemeUrl: 'old'}));
+	expect(current.purgeSession(server)).toBe(true);
+	const next = JSON.stringify({modePreference: 'light', selectedThemeUrl: 'new'});
+	prefixStorage(server, current).setItem(key, next);
+	expect(current.flush()).toBe(true);
+	expect(late.flush()).toBe(true);
+	expect(prefixStorage(server, late).getItem(key)).toBe(next);
+});

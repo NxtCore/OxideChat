@@ -1,4 +1,4 @@
-import {waitForBootRetry, retryBoot} from '../../legacy/utils/bootRetry';
+import {resolveLocale, waitForBootRetry, retryBoot} from '../../legacy/utils/bootRetry';
 import {clearPendingHighlights} from '../utils/shikiLoader';
 import {native, navigator, clearSessionCredentials, flushSessionStorage} from '../lib/browser';
 import {fileUrl} from '../composables/api/files';
@@ -396,6 +396,7 @@ export const useMainStore = defineStore('main', {
 			if (epoch !== sessionEpoch()) return;
 			if (this.base && nextLanguage === (this.preferences?.language ?? this.base.default_language)) {
 				this.base.language = nextLanguage;
+				if (!this.i18nReady && this.bootState === 'online') void resolveLocale(this, nextLanguage);
 			}
 		},
 		/** Copies text and confirms it with a toast; `false` when the browser refuses. */
