@@ -76,7 +76,7 @@ impl StoredResponsesMiddleware {
 
 	async fn job(&self, request: &ChatRequestIR, model_id: Uuid) -> ProviderJob {
 		let pool = &self.state.db;
-		let estimated_cost = match Model::find_by_id(pool, &model_id).await {
+		let estimated_cost = match Model::find_with_limits(pool, &model_id).await {
 			Ok(Some(model)) => ModelPricing::charged_estimate(pool, &model_id, job_estimate(request, &model)).await.ok().flatten(),
 			_ => None,
 		};

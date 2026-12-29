@@ -226,8 +226,8 @@ function typeLabel(type: string): string {
 
 const hasRoutes = computed(() => developer.models.some(model => model.routes.length > 0));
 
-/** Every protocol a gateway route takes; `rerank_v2` is only how `/rerank` is sent to a provider. */
-const nativeProtocols = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS].filter(protocol => protocol !== 'rerank_v2');
+/** Every protocol a model is called with; `rerank_v2` is only how `/rerank` is sent to a provider, and stored objects belong to a provider. */
+const nativeProtocols = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS].filter(protocol => !['rerank_v2', 'stored_responses', 'conversations'].includes(protocol));
 
 const providers = computed(() => [...new Set(developer.models.flatMap(providersOf))].sort((a, b) => a.localeCompare(b)));
 

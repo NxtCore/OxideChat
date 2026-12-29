@@ -402,6 +402,9 @@ pub enum GatewayModelAccessError {
 	/// No target of the gateway model has a provider with the requested route.
 	#[error("gateway_route_unserved")]
 	Unserved,
+	/// Another provider than the model's keeps the response, conversation or video the request continues.
+	#[error("gateway_object_elsewhere")]
+	Elsewhere,
 	/// A blocking budget has reached its configured amount.
 	#[error("gateway_budget_exceeded")]
 	BudgetExceeded,

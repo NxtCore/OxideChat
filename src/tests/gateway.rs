@@ -1555,6 +1555,23 @@ mod http {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_conversation_is_not_continued_by_a_model_of_another_provider(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Everything", true).await?;
+		let (key_id, token) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		create_provider_model(&pool, "Other", "n").await?;
+		ProviderObject::insert(&pool, (ObjectKind::Conversation, "conv_1"), &provider_id, &key_id, None).await?;
+		let (router, _) = router(pool.clone()).await?;
+		let body = json!({"model": "other/n", "input": "hi", "conversation": "conv_1"});
+		for path in ["/openai/v1/responses", "/openai/v1/responses/input_tokens"] {
+			let response = post(&router, path, &token, json_request(&body)).await?;
+			assert_eq!(assert_error(response, 400).await?["error"]["code"], "object_at_other_provider", "{path}");
+		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn a_rejected_key_is_logged_under_the_route_it_called(pool: PgPool) -> TestResult {
 		let user_id = create_user(&pool).await?;
 		let (_, token) = create_key_in_new_team(&pool, user_id, json!(["inference:read"])).await?;
