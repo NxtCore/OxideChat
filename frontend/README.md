@@ -38,7 +38,15 @@ bun run web --port=5174 --host=0.0.0.0
 
 `API` works as above. `bun run web:build` writes `.output/web`, static files that nginx serves in the Docker image by the rules of `web/nginx.conf`; `bun run web:preview` serves them for a look, on `PORT`. `bun run web:check` checks the types of `web/` and runs its tests.
 
-`nsh package` does not type-check these files. `nsh test tests/vue.test.ts tests/native-dom.test.ts tests/ticks.test.ts tests/server-address.test.ts tests/pointer.test.ts tests/activity.test.ts tests/mobile.test.ts` runs the self-checks.
+`nsh package` does not type-check these files; `bun run check:entries` does. The self-checks run as in CI:
+
+```bash
+nsh test $(grep -l "from 'nsh/test'" $(git ls-files 'tests/*.test.ts'))
+```
+
+```bash
+bun test $(grep -l "from 'bun:test'" $(git ls-files 'tests/*.test.ts'))
+```
 
 ## The apps
 
@@ -46,7 +54,7 @@ The installed app contains a connect screen (`shell.tsx`) and a Rust host. The s
 
 - The host fetches `/app/interface.json` and `/app/interface.nshpkg` from the selected origin. It checks the download against the manifest and verifies the signature, app ID, build and runtime requirements before staging it.
 - At startup the app checks for a different interface and applies it automatically unless it failed a previous trial. While running, the app checks every ten minutes and asks before switching.
-- All compatible interfaces use build 2. NSH would discard a different package at the same build if the current one stayed in place. The host keeps the verified previous package in a private fallback file during the trial. If launch fails, the connect screen restores a valid fallback for that server once. Without one it offers to reconnect.
+- All compatible interfaces use build 3. NSH would discard a different package at the same build if the current one stayed in place. The host keeps the verified previous package in a private fallback file during the trial. If launch fails, the connect screen restores a valid fallback for that server once. Without one it offers to reconnect.
 - Use "Change server" in the user menu or on the login page to switch servers. The host keeps the connection record in `host/connection.json` under the app data directory. It clears the session and active packages on disconnect.
 
 Keep the two server paths, signing root and native module API compatible with installed apps. The minimum interface build is set by `DEFAULT_MINIMUM_BUILD` in `host/src/updates/policy.rs`.
@@ -69,19 +77,21 @@ NSH_RELEASE_KEY_FILE="$HOME/.oxidechat-signing/release.secret" NSH_RELEASE_CERT_
 
 Both variables must name files outside the repository; the script refuses in-repo or missing paths.
 
-For the Docker image, from the root of the repository. Without the two arguments the image is built as before, and the apps cannot connect to it:
+For the Docker image, from the root of the repository. Without the two arguments the image has no interface, and the apps cannot connect to it:
 
 ```bash
 docker build --secret id=nsh_release_key,src="$HOME/.oxidechat-signing/release.secret" --build-arg NSH_RELEASE_CERT="$(cat "$HOME/.oxidechat-signing/release.cert")" -t oxidechat .
 ```
 
-The release workflow does not pass them yet. An image that someone builds with other keys does not work with your apps. The signing step runs with `--network=none`: NSH is downloaded in a separate earlier step only when a certificate is given, and nothing is fetched during signing.
+An image that someone builds with other keys does not work with your apps. The signing step runs with `--network=none`: NSH is downloaded in a separate earlier step only when a certificate is given, and nothing is fetched during signing.
+
+Releases (`.github/workflows/docker-build.yml`) sign the interface once, check it against the root in `nsh.json` and put the same file into the images of all platforms. They read the variable `NSH_RELEASE_CERT` and the secret `NSH_RELEASE_KEY`. Keep both in the GitHub environment `release` and restrict it to `v*` tags, so that no other workflow or branch can read the key. With neither set, a release has no interface; with only one, it fails.
 
 ### A test server
 
 Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. No release tag is needed: the version comes from the last one and counts the commits since, such as `0.8.1-54-g9093e37`. It is also a tag of the image (`:nsh-0.8.1-54-g9093e37`) and stands in `/app/interface.json`. Other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`. Releases do not use these tags. The browser and the apps both get the frontend of this directory, the browser the SolidJS build.
 
-For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image has no interface. Use dedicated test credentials, separate from any production signing keys:
+For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image is still published for browsers, but it has no interface and the workflow fails. Use dedicated test credentials, separate from any production signing keys:
 
 - the secret `NSH_TEST_RELEASE_KEY` with the content of a test `release.secret` (never `root.secret`)
 - the variable `NSH_TEST_RELEASE_CERT` with the content of the matching test `release.cert`
@@ -131,10 +141,11 @@ For per-instance branding, the recommended extension is an opt-in shortcut for e
 See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remaining trust boundaries and release gates.
 
 - **Native sessions live in memory.** Opening the app removes cookie records saved by earlier versions. Logout clears the cookie jar. Applying an interface update reloads the UI: on desktop this is a full process restart (`Application.restart()`) and the in-memory session is cleared, so sign in again; on mobile `shell.run` reloads the interface bundle inside the existing process. A runtime restart always requires a fresh sign-in.
-- **Account changes clear private data.** Logout and account changes clear cached user data, workspace selection and chat drafts. Draft keys include the user ID.
+- **Logout clears private data.** Logout, "Change server" and signing in as somebody else without a restart clear cached user data, workspace selection and chat drafts. After a restart or an expired session a user's drafts stay on the device, unencrypted, and come back when that user signs in again; other users do not see them, because their keys include the user ID.
 - **Previews and images.** Solid renders code previews in an iframe with `sandbox="allow-scripts"` and an opaque origin. NSH targets show source code only. Native images accept image data, blob URLs and HTTP(S) sources on the selected server origin.
-- **Local MCP requests** accept HTTP(S) URLs on `localhost`, `127.0.0.1`, `*.localhost` and `*.local`. They omit cookies and refuse redirects.
-- **Updates** omit cookies, reject redirects, enforce the server origin and limit downloads to 64 KiB for the manifest and 50 MiB for the package. The package checksum must match the manifest. Startup verification (`verifyActive()`) checks the saved connection against the installed packages on every native launch.
+- **Local MCP requests** accept HTTP(S) URLs on `localhost`, `127.0.0.1`, `*.localhost` and `*.local`. They omit cookies and refuse redirects. The server chooses the address, the tool and its arguments, and a native app has no CORS that lets a local service refuse. So the user allows each local origin once per server and device (`lib/local-access.ts`), and the host drops headers such as `Origin` that would let a server pose as a local page.
+- **Links** open outside the app only with `https`, `http`, `mailto` or `tel` (`openUrl` in `nsh.json`).
+- **Updates** omit cookies, reject redirects, enforce the server origin and limit downloads to 64 KiB for the manifest and 50 MiB for the package. A download may take up to 15 minutes, but not stall for 30 seconds. The package checksum must match the manifest. Startup verification (`verifyActive()`) checks the saved connection against the installed packages on every native launch.
 - **Signing files stay outside the repository.** Use a fresh directory for key generation. For signing, supply the existing release key and certificate through the paths listed above.
 - **CI tests Nuxt and Solid.** Solid uses the stand-in provider. Build test apps with a separate test root that trusts the test certificate. A production root must never certify a test signing key.
 - **CI type checks have two levels.** `bun run check:entries` type-checks each entry source (`main.tsx`, `shell.tsx`, `web/main.ts`) and fails on its diagnostics. `bun run check:entries:report` walks the full imported graph and prints diagnostics as an advisory report; `bun run check:entries --strict` makes the full graph blocking. The advisory report is uploaded as a CI artifact.
@@ -142,10 +153,9 @@ See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remain
 
 ## How it is built
 
-- `host/` is the Rust host that compiles into the installed app. `host/src/updates.rs` owns package staging, activation, rollback, the connection record and the fallback package; `host/src/updates/policy.rs` validates manifests, origins and digests and compiles the host policy from `nsh.json` with a hardcoded minimum build of 2 (`DEFAULT_MINIMUM_BUILD`, not parsed from `nsh.json`); `host/src/updates/net.rs` downloads the manifest and package with bounded sizes, timeouts and no redirects; `host/src/updates/store.rs` handles atomic writes, snapshot restore and the fallback package file; `host/src/storage.rs` provides origin-scoped persistent storage; `host/src/transport.rs` mediates all HTTP requests with per-origin cookie jars, epoch checks and header sanitizing. Package verification uses signed package trust (root keys from `nsh.json`'s `updater.packages.roots` in a `TrustStore`), not a signed policy; there is no automatic revocation feed.
+- `host/` is the Rust host that compiles into the installed app. `host/src/updates.rs` owns package staging, activation, rollback, the connection record and the fallback package; `host/src/updates/policy.rs` validates manifests, origins and digests and compiles the host policy from `nsh.json` with a hardcoded minimum build of 3 (`DEFAULT_MINIMUM_BUILD`, not parsed from `nsh.json`); `host/src/updates/net.rs` downloads the manifest and package with bounded sizes, a limit on how long a download may stall and no redirects; `host/src/updates/store.rs` keeps the packages, snapshots and the fallback package file; `host/src/files.rs` holds the bounded reads and atomic writes; `host/src/storage.rs` provides origin-scoped persistent storage; `host/src/transport.rs` mediates all HTTP requests with per-origin cookie jars, epoch checks and header sanitizing. Package verification uses signed package trust (root keys from `nsh.json`'s `updater.packages.roots` in a `TrustStore`), not a signed policy; there is no automatic revocation feed.
 - `lib/shell-core.ts` defines the shared types and validators for the updater protocol. `lib/shell.ts` is the TS face of the host's `Updates` module, with a development fallback when the native module is absent. `lib/host-storage.ts` wraps the host's `ScopedStorage` as a `SyncStorage`. `lib/host-transport.ts` wraps the host's `Transport` as a `fetch` replacement, with a mock for tests.
-- Both the shipped shell and the signed UI are locked down during staging; the dev `nsh.json` is unchanged. Both use `scripts/interface-config.mjs` to strip network hosts, filesystem access and webview hosts. `scripts/package-native.mjs` retains Android’s `INTERNET` permission for Rust. `scripts/staging.mjs` stages the entry file; `scripts/interface.mjs` publishes with `--build 2` so a rolled-back server can serve its older interface. Packages from before the host mediated transport and storage (direct-access packages) are not supported.
-- `scripts/sfc-to-nsh.mjs` drafted `pages/`, `components/`, `layouts/`, `stores/` and `composables/` from the Vue files. The drafts were then fixed by hand and formatted, so running it again with `--force` loses work.
+- Both the shipped shell and the signed UI are locked down during staging; the dev `nsh.json` is unchanged. Both use `scripts/interface-config.mjs` to strip network hosts, filesystem access and webview hosts. `scripts/package-native.mjs` retains Android’s `INTERNET` permission for Rust. `scripts/staging.mjs` stages the entry file; `scripts/interface.mjs` publishes with `--build 3` so a rolled-back server can serve its older interface. Packages from before the host mediated transport and storage (direct-access packages) are not supported.
 - `lib/` stands in for what the Vue code imports: `vue.ts` (refs, reactive, computed and watch over NSH signals), `pinia.ts`, `nuxt.tsx` (router, head, plugins), `vueuse.ts`, `toast.tsx`, `flow.tsx`.
 - `ui/` is the Shad kit on NSH's own popups, dialogs and inputs, plus the HTML elements NSH has no tag for (tables, forms, SVG, Markdown).
 - `lib/page.ts` gives the native apps what the code expects of a browser's page: a document (linkedom, so DOMPurify still cleans Markdown and SVG), `localStorage`, cookies, media queries, global keys and file dialogs. `lib/scheme.ts` follows the system's light or dark mode.
@@ -153,7 +163,7 @@ See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remain
 - `lib/theme-bridge.ts` hands a theme's colours, radius, fonts, letter spacing and shadows to NSH. A theme's font shows only where the device has it, as on the web.
 - `web/` is the platform for the browser. `web/vite.config.ts` compiles the same files with SolidJS 1.9, whose reactivity NSH follows, and points `nsh` and `nsh/*` there: `nsh.tsx`, `base.tsx` and `popups.tsx` draw NSH's components with DOM elements (popups with the browser's `popover` and `<dialog>`), `drag.ts` drags rows, `reactivity.tsx` has its signals. The four files in `web/replaced/` stand in for shared ones that work around NSH. A component or prop of NSH that a page starts to use needs its web side there.
 - What only a real page has goes through `lib/page-parts.ts`: `{...attributes({'data-status': …})}` for `data-*`, `aria-*`, `id` and `tabindex`, and `realPage` for a branch: tables and labels are the browser's own elements there. NSH ignores both. Leave out an attribute that the Vue page has and the specs in `../e2e` no longer find the element.
-- Types and plain helpers are imported from `../legacy`, so they exist once.
+- Types and plain helpers are imported from `../legacy`, so they exist once. Helpers that need a store or the page (`utils/format.ts`, `utils/guard.ts`, `utils/analytics.ts` and others) have their own copy here: change both.
 
 ## Limits
 
@@ -181,7 +191,7 @@ Native apps only:
 - Sign-in with a provider opens the browser, and the session does not come back to the app.
 - A few words in highlighted HTML code get another colour.
 - The request logs and the model list take about a second of CPU time to open on a desktop, other pages 0.1 to 0.3 seconds. On a phone they will feel slow.
-- Code in a chat is shown plain first and gets its colours a moment later.
+- Code in a chat is shown plain first and gets its colours a moment later, in a reply that still streams when the block ends: highlighting a growing block takes longer than a frame.
 - On Windows, only the connect screen, the download and the restart were tested, in Wine 12. The interface itself crashed there inside Wine's own text library, so it needs a real Windows.
 - macOS is untested. There is no iOS app: it needs its own small host, like `android/`, and Apple may refuse downloaded interfaces.
 
