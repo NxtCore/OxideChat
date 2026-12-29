@@ -327,7 +327,7 @@ pub(super) fn holds_json(text: &str) -> bool {
 }
 
 /// A field that asks for more video than [`video_estimate`] counts: a length in frames, a size in pixels, several videos,
-/// or any of the counted ones inside of a server's own options.
+/// any of the counted ones inside of a server's own options, or JSON text only another reader may understand.
 #[must_use]
 pub fn uncounted_video_field(fields: &Map<String, Value>) -> Option<String> {
 	fields.iter().find_map(|(name, value)| uncounted(name, value, false))
@@ -335,7 +335,7 @@ pub fn uncounted_video_field(fields: &Map<String, Value>) -> Option<String> {
 
 fn uncounted(name: &str, value: &Value, nested: bool) -> Option<String> {
 	const SIZES: [&str; 9] = ["numframes", "frames", "framecount", "width", "height", "durationseconds", "durationsecs", "videolength", "videoduration"];
-	const COUNTS: [&str; 7] = ["n", "samplecount", "numsamples", "numoutputs", "numvideos", "numberofvideos", "numberresults"];
+	const COUNTS: [&str; 11] = ["batchsize", "numoutputsperprompt", "numvideosperprompt", "numimagesperprompt", "n", "samplecount", "numsamples", "numoutputs", "numvideos", "numberofvideos", "numberresults"];
 	const COUNTED: [&str; 5] = ["seconds", "duration", "resolution", "size", "generateaudio"];
 	if value.is_null() {
 		return None;
@@ -347,8 +347,12 @@ fn uncounted(name: &str, value: &Value, nested: bool) -> Option<String> {
 	}
 	match value {
 		Value::Object(fields) => fields.iter().find_map(|(name, value)| uncounted(name, value, true)),
-		Value::Array(items) => items.iter().find_map(|item| uncounted("", item, nested)),
-		Value::String(text) if holds_json(text) => serde_json::from_str(text).ok().and_then(|value| uncounted("", &value, true)),
+		Value::Array(items) => items.iter().find_map(|item| uncounted(name, item, nested)),
+		// A prompt written as JSON is still only text to the model.
+		Value::String(text) if holds_json(text) && !["prompt", "negativeprompt"].contains(&plain) => match serde_json::from_str(text) {
+			Ok(value) => uncounted(name, &value, true),
+			Err(_) => Some(name.to_owned()),
+		},
 		_ => None,
 	}
 }

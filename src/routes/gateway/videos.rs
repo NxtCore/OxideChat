@@ -18,9 +18,11 @@ use omniference::adapters::InferenceError;
 use omniference::skins::common::SkinInputError;
 use omniference::skins::{OpenAIVideosSkin, SkinContext, SkinRequestMetadata};
 use omniference::types::{ImageInput, ModelOperation, VideoInput, VideoJob, VideoRequestIR};
+use rust_decimal::Decimal;
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use std::sync::Arc;
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 /// Starts a video job and watches it until its usage is recorded. `form` holds the uploaded image of a form (`Some(None)`
@@ -74,9 +76,10 @@ pub async fn run_video(state: &Arc<JobState>, mut scope: GatewayRequestScope<'_>
 			}
 			request.metadata = metadata.map(|Extension(metadata)| metadata.0).unwrap_or_default();
 			// A client that leaves must not lose a job the provider already bills.
+			let (_waiting, client_left) = oneshot::channel();
 			let started = {
 				let context = context.clone();
-				spawn_store(async move { start(&state, &context, request, estimate).await })
+				spawn_store(async move { start(&state, &context, request, estimate, client_left).await })
 			};
 			started.await.unwrap_or_else(|error| {
 				tracing::error!(%error, "starting a video job panicked");
@@ -108,9 +111,14 @@ async fn find_earlier(state: &JobState, context: &GatewayAuthContext, earlier: O
 	}
 }
 
-async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoRequestIR, estimate: TokenEstimate) -> Response {
-	let (provider_name, model, metadata) = (request.model.provider.name.clone(), request.model.model_id.clone(), request.metadata.clone());
-	let mut created = match context.video(request).await {
+/// Starts the job. `client_left` resolves when the request is dropped, and its budget reservation with it: the job then
+/// takes its own hold at once instead of when the provider has answered.
+async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoRequestIR, estimate: TokenEstimate, client_left: oneshot::Receiver<()>) -> Response {
+	let provider_name = request.model.provider.name.clone();
+	let ids = (metadata_uuid(&request, PROVIDER_ID_METADATA_KEY), metadata_uuid(&request, "oxide_api_key_id"));
+	let mut job = job_of(state, &request, estimate).await;
+	let (created, held) = created_or_held(context.video(request), job.hold(state), client_left).await;
+	let mut created = match created {
 		Ok(created) => created,
 		Err(error) => {
 			let mut response = context.handle_inference_error(&error);
@@ -121,22 +129,17 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 		}
 	};
 	let response = axum::Json(created.raw.clone()).into_response();
-	let uuid = |key: &str| metadata.get(key).and_then(|value| Uuid::parse_str(value).ok());
-	let ids = (uuid(PROVIDER_ID_METADATA_KEY), uuid("oxide_api_key_id"), uuid("oxide_model_id"));
-	let (Some(provider_id), Some(api_key_id), Some(model_id)) = ids else {
-		tracing::error!(object_id = %created.id, "a video job names no provider, key or model");
+	let (Some(provider_id), Some(api_key_id)) = ids else {
+		tracing::error!(object_id = %created.id, "a video job names no provider or key");
 		return response;
 	};
 	let object_id = created.id.clone();
 	keep_billed_fields(&mut created);
-	let job = ProviderJob {
-		model,
-		metadata,
-		estimated_cost: ModelPricing::charged_estimate(&state.db, &model_id, estimate).await.ok().flatten().unwrap_or_default(),
-		created: Some(created),
-		relayed: false,
+	job.created = Some(created);
+	let held = match held {
+		Some(held) => held,
+		None => job.hold(state).await,
 	};
-	let held = job.hold(state).await;
 	let object = ProviderObject {
 		kind: ObjectKind::Video,
 		object_id,
@@ -147,6 +150,35 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 	};
 	let _ = object.keep(Arc::clone(state), api_key_id, Some(held)).await;
 	response
+}
+
+/// Awaits the job, and the hold as well once the client has left.
+pub(crate) async fn created_or_held<T, H>(created: impl Future<Output = T>, hold: impl Future<Output = H>, client_left: oneshot::Receiver<()>) -> (T, Option<H>) {
+	let mut created = std::pin::pin!(created);
+	tokio::select! {
+		created = &mut created => return (created, None),
+		_ = client_left => {}
+	}
+	let held = hold.await;
+	(created.await, Some(held))
+}
+
+async fn job_of(state: &JobState, request: &VideoRequestIR, estimate: TokenEstimate) -> ProviderJob {
+	let estimated_cost = match metadata_uuid(request, "oxide_model_id") {
+		Some(model_id) => ModelPricing::charged_estimate(&state.db, &model_id, estimate).await.ok().flatten().unwrap_or_default(),
+		None => Decimal::ZERO,
+	};
+	ProviderJob {
+		model: request.model.model_id.clone(),
+		metadata: request.metadata.clone(),
+		estimated_cost,
+		created: None,
+		relayed: false,
+	}
+}
+
+fn metadata_uuid(request: &VideoRequestIR, key: &str) -> Option<Uuid> {
+	request.metadata.get(key).and_then(|value| Uuid::parse_str(value).ok())
 }
 
 /// Whether the provider may have started the job although it failed to say so. Only its own refusal says that it has not:

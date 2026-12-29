@@ -830,10 +830,26 @@ mod estimate {
 			("n", serde_json::json!({"n": 10})),
 			("durationSeconds", serde_json::json!({"provider": {"options": {"google-vertex": {"parameters": {"durationSeconds": 8}}}}})),
 			("duration", serde_json::json!({"extra_params": r#"{"duration": 60}"#})),
+			("extra_params", serde_json::json!({"extra_params": r#"{"num_frames": 2400, "x": NaN}"#})),
+			("num_outputs_per_prompt", serde_json::json!({"num_outputs_per_prompt": 10})),
 		] {
 			assert_eq!(uncounted(body).as_deref(), Some(field));
 		}
+		assert_eq!(uncounted(serde_json::json!({"prompt": r#"{"scene": "a gear", "duration": "8s"}"#, "negative_prompt": "[blurry"})), None);
 		assert_eq!(uncounted(serde_json::json!({"n": 1, "seconds": 8, "size": "720p", "fps": 24, "width": null, "provider": {"only": ["x"]}})), None);
+	}
+
+	#[tokio::test]
+	async fn a_video_whose_client_left_is_held_before_the_provider_answers() {
+		use crate::routes::gateway::videos::created_or_held;
+		use tokio::sync::oneshot;
+		let (waiting, client_left) = oneshot::channel();
+		assert_eq!(created_or_held(async { 1 }, async { 2 }, client_left).await, (1, None));
+		drop(waiting);
+		let (waiting, client_left) = oneshot::channel();
+		let (held, is_held) = oneshot::channel();
+		drop(waiting);
+		assert_eq!(created_or_held(is_held, async { held.send(3) }, client_left).await, (Ok(3), Some(Ok(()))));
 	}
 
 	#[test]
