@@ -56,7 +56,7 @@ jobs:
 
             - name: Install SQLx CLI
               if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
-              run: cargo install sqlx-cli --version 0.9.1 --no-default-features --features postgres --locked
+              run: cargo install sqlx-cli --version 0.9.1 --force --no-default-features --features postgres --locked
 
             - name: Run migrations
               run: cargo sqlx migrate run
