@@ -24,6 +24,8 @@ use super::{
 };
 use crate::transport::Transport;
 
+const APP_ID: &str = "app.nxtcore.oxidechat";
+
 fn digest(byte: u8) -> String {
 	sha256_hex(&[byte; 32])
 }
@@ -105,7 +107,7 @@ fn package_bytes(data_dir: &Path, file: PackageFile) -> Option<Vec<u8>> {
 }
 
 fn test_policy(root: &SecretKey, minimum_build: u64) -> HostPolicy {
-	HostPolicy::new("dev.oxidechat.nsh".to_owned(), 1, minimum_build, vec![root.public()], &["crypto".to_owned()])
+	HostPolicy::new(APP_ID.to_owned(), 1, minimum_build, vec![root.public()], &["crypto".to_owned()])
 }
 
 fn signed_package(root: &SecretKey, release: &SecretKey, app_id: &str, build_number: u64, source: &str) -> Vec<u8> {
@@ -333,12 +335,12 @@ fn build_floor_is_configurable_and_allows_equal_builds() {
 		version: "0.1.0".to_owned(),
 		build,
 	};
-	assert_eq!(policy.check_app(&app("dev.oxidechat.nsh", 2)), Ok(()));
-	assert_eq!(policy.check_app(&app("dev.oxidechat.nsh", 1)), Err(Failure::Outdated));
+	assert_eq!(policy.check_app(&app(APP_ID, 2)), Ok(()));
+	assert_eq!(policy.check_app(&app(APP_ID, 1)), Err(Failure::Outdated));
 	assert_eq!(policy.check_app(&app("other.app", 2)), Err(Failure::Unsupported));
-	assert_eq!(test_policy(&root, 3).check_app(&app("dev.oxidechat.nsh", 2)), Err(Failure::Outdated));
-	let shipped = HostPolicy::new("dev.oxidechat.nsh".to_owned(), 2, 2, vec![root.public()], &[]);
-	assert_eq!(shipped.check_app(&app("dev.oxidechat.nsh", 2)), Ok(()));
+	assert_eq!(test_policy(&root, 3).check_app(&app(APP_ID, 2)), Err(Failure::Outdated));
+	let shipped = HostPolicy::new(APP_ID.to_owned(), 2, 2, vec![root.public()], &[]);
+	assert_eq!(shipped.check_app(&app(APP_ID, 2)), Ok(()));
 }
 
 #[test]
@@ -420,8 +422,8 @@ fn verify_matches_raw_identity_and_allows_explicit_retry() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let old = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"old".repeat(1024));
-	let new = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"new".repeat(1024));
+	let old = signed_package(&root, &release, APP_ID, 2, &"old".repeat(1024));
+	let new = signed_package(&root, &release, APP_ID, 2, &"new".repeat(1024));
 	let old_raw = nsh_package::decompress(&old).unwrap();
 	let new_raw = nsh_package::decompress(&new).unwrap();
 	assert_ne!(old, old_raw);
@@ -479,8 +481,8 @@ fn verify_preserves_rollback_until_trial_is_healthy() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let old = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"old".repeat(1024));
-	let new = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"new".repeat(1024));
+	let old = signed_package(&root, &release, APP_ID, 2, &"old".repeat(1024));
+	let new = signed_package(&root, &release, APP_ID, 2, &"new".repeat(1024));
 	let old_raw = nsh_package::decompress(&old).unwrap();
 	let new_raw = nsh_package::decompress(&new).unwrap();
 	let old_connection = package_connection(server, &old);
@@ -531,7 +533,7 @@ fn verify_rejects_cross_origin_rollback() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let old = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"old".repeat(1024));
+	let old = signed_package(&root, &release, APP_ID, 2, &"old".repeat(1024));
 	let old_raw = nsh_package::decompress(&old).unwrap();
 	let old_connection = package_connection("https://old.example.com", &old);
 	let failed = digest(20);
@@ -557,7 +559,7 @@ fn verify_rejects_unexpected_signed_package() {
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
 	store::write_connection(data_dir, Some(&saved(server, &digest(21)))).unwrap();
-	let unexpected = signed_package(&root, &release, "dev.oxidechat.nsh", 2, "unexpected");
+	let unexpected = signed_package(&root, &release, APP_ID, 2, "unexpected");
 	put_package(data_dir, PackageFile::Current, &unexpected);
 
 	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Rejected));
@@ -656,8 +658,8 @@ fn equal_build_backup_avoids_launcher_duplicate_and_success_clears_it() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let a = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"a".repeat(1024));
-	let b = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"b".repeat(1024));
+	let a = signed_package(&root, &release, APP_ID, 2, &"a".repeat(1024));
+	let b = signed_package(&root, &release, APP_ID, 2, &"b".repeat(1024));
 	let a_connection = package_connection(server, &a);
 	let b_connection = package_connection(server, &b);
 	store::write_connection(data_dir, Some(&a_connection)).unwrap();
@@ -698,8 +700,8 @@ fn pending_equal_build_verify_preserves_fallback_for_shell() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let a = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"a".repeat(1024));
-	let b = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"b".repeat(1024));
+	let a = signed_package(&root, &release, APP_ID, 2, &"a".repeat(1024));
+	let b = signed_package(&root, &release, APP_ID, 2, &"b".repeat(1024));
 	let a_connection = package_connection(server, &a);
 	let b_connection = package_connection(server, &b);
 	store::write_connection(data_dir, Some(&a_connection)).unwrap();
@@ -745,8 +747,8 @@ fn failed_equal_build_trial_restores_a_exactly_once() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let a = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"a".repeat(1024));
-	let b = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"b".repeat(1024));
+	let a = signed_package(&root, &release, APP_ID, 2, &"a".repeat(1024));
+	let b = signed_package(&root, &release, APP_ID, 2, &"b".repeat(1024));
 	let a_connection = package_connection(server, &a);
 	let b_connection = package_connection(server, &b);
 	store::write_connection(data_dir, Some(&a_connection)).unwrap();
@@ -785,8 +787,8 @@ fn explicit_a_rollback_consumes_fallback() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let a = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"a".repeat(1024));
-	let b = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"b".repeat(1024));
+	let a = signed_package(&root, &release, APP_ID, 2, &"a".repeat(1024));
+	let b = signed_package(&root, &release, APP_ID, 2, &"b".repeat(1024));
 	let a_connection = package_connection(server, &a);
 	let b_connection = package_connection(server, &b);
 	store::write_connection(data_dir, Some(&a_connection)).unwrap();
@@ -819,9 +821,9 @@ fn update_during_trial_keeps_original_fallback() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let a = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"a".repeat(1024));
-	let b = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"b".repeat(1024));
-	let c = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"c".repeat(1024));
+	let a = signed_package(&root, &release, APP_ID, 2, &"a".repeat(1024));
+	let b = signed_package(&root, &release, APP_ID, 2, &"b".repeat(1024));
+	let c = signed_package(&root, &release, APP_ID, 2, &"c".repeat(1024));
 	let a_connection = package_connection(server, &a);
 	let b_connection = package_connection(server, &b);
 	let c_connection = package_connection(server, &c);
@@ -888,8 +890,8 @@ fn crash_after_record_before_current_remove_restores_record_without_restart_stat
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let a = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"a".repeat(1024));
-	let b = signed_package(&root, &release, "dev.oxidechat.nsh", 2, &"b".repeat(1024));
+	let a = signed_package(&root, &release, APP_ID, 2, &"a".repeat(1024));
+	let b = signed_package(&root, &release, APP_ID, 2, &"b".repeat(1024));
 	let a_connection = package_connection(server, &a);
 	let b_connection = package_connection(server, &b);
 	let mut connection = b_connection.clone();
@@ -935,8 +937,8 @@ fn stock_verification_accepts_equal_builds_and_enforces_revocation() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let first = signed_package(&root, &release, "dev.oxidechat.nsh", 2, "first");
-	let second = signed_package(&root, &release, "dev.oxidechat.nsh", 2, "second");
+	let first = signed_package(&root, &release, APP_ID, 2, "first");
+	let second = signed_package(&root, &release, APP_ID, 2, "second");
 	assert_eq!(store::verify_package(&policy, data_dir, &first).unwrap().app.build, 2);
 	assert_eq!(store::verify_package(&policy, data_dir, &second).unwrap().app.build, 2);
 
@@ -954,14 +956,14 @@ fn stock_verification_rejects_tampering_wrong_app_and_old_build() {
 	let root = SecretKey::generate().unwrap();
 	let release = SecretKey::generate().unwrap();
 	let policy = test_policy(&root, 2);
-	let package = signed_package(&root, &release, "dev.oxidechat.nsh", 2, "source");
+	let package = signed_package(&root, &release, APP_ID, 2, "source");
 	let mut tampered = package.clone();
 	let last = tampered.len() - 1;
 	tampered[last] ^= 1;
 	assert_eq!(store::verify_package(&policy, data_dir, &tampered).unwrap_err(), Failure::Damaged);
 	let wrong = signed_package(&root, &release, "other.app", 2, "source");
 	assert_eq!(store::verify_package(&policy, data_dir, &wrong).unwrap_err(), Failure::Unsupported);
-	let old = signed_package(&root, &release, "dev.oxidechat.nsh", 1, "source");
+	let old = signed_package(&root, &release, APP_ID, 1, "source");
 	assert_eq!(store::verify_package(&policy, data_dir, &old).unwrap_err(), Failure::Outdated);
 }
 
@@ -1025,7 +1027,7 @@ async fn http_package_hash_mismatch_is_damaged() {
 #[test]
 fn compiled_roots_are_public_keys() {
 	let policy = super::policy::compiled_policy().unwrap();
-	assert_eq!(policy.app_id, "dev.oxidechat.nsh");
+	assert_eq!(policy.app_id, APP_ID);
 	assert!(policy.minimum_build >= 3);
 	assert!(!policy.roots.is_empty());
 	assert!(policy.roots.iter().all(|root: &PublicKey| root.to_base64().len() == 44));

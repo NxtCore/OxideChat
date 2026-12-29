@@ -1,4 +1,4 @@
-package dev.oxidechat;
+package app.nxtcore.oxidechat;
 
 import android.app.Activity;
 import android.app.Application;

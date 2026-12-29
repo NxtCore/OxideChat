@@ -63,7 +63,7 @@ Preserve backend ownership of `BudgetLedger`, `src/utils/outbound.rs`, shared as
 
 **Depends** — Stage 1 capability inventory.
 
-**Files** — add `packages/host/` and `frontend/desktop/`. Update `frontend/lib/shell-core.ts`, `frontend/lib/shell.ts`, `frontend/shell.tsx`, `frontend/android/src/dev/oxidechat/Shell.java`, `frontend/scripts/interface.mjs`, `frontend/scripts/keys.mjs`, `frontend/scripts/external-path.mjs`, `frontend/nsh.json`, `Dockerfile`, and signing workflows.
+**Files** — add `packages/host/` and `frontend/desktop/`. Update `frontend/lib/shell-core.ts`, `frontend/lib/shell.ts`, `frontend/shell.tsx`, `frontend/android/src/app/nxtcore/oxidechat/Shell.java`, `frontend/scripts/interface.mjs`, `frontend/scripts/keys.mjs`, `frontend/scripts/external-path.mjs`, `frontend/nsh.json`, `Dockerfile`, and signing workflows.
 
 **Tasks** — move pure updater decisions into `packages/host/`. Implement the signed policy, rollback floor, revocation, scoped credentials, and health-checked activation from the target architecture. Preserve bounded downloads, stale-generation checks, external signing paths, offline signing, memory-only sessions, and Android failure recovery.
 

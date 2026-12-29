@@ -62,7 +62,7 @@ Keep the two server paths, signing root and native module API compatible with in
 ### Signing keys, once
 
 ```bash
-NSH_KEYS_DIR="$HOME/.oxidechat-signing" bun run keys
+NSH_KEYS_DIR="$HOME/.oxidechat-signing/nsh" bun run keys
 ```
 
 The directory must be outside the repository (the script refuses in-repo paths, empty paths, and directories that already hold signing files). It writes `root.*` and `release.*` there and the public root key into `nsh.json`, which you commit. Keep `root.secret` offline: whoever has it can ship code to every app. Losing it means a new app for everyone. The release key signs the interfaces. To rotate, use a new empty directory and rebuild every app.
@@ -72,7 +72,7 @@ The directory must be outside the repository (the script refuses in-repo paths, 
 For a server that runs from this checkout, before `bun run dev` or `bun run build` in `../legacy`, which serves it from `public/app/`:
 
 ```bash
-NSH_RELEASE_KEY_FILE="$HOME/.oxidechat-signing/release.secret" NSH_RELEASE_CERT_FILE="$HOME/.oxidechat-signing/release.cert" bun run interface
+NSH_RELEASE_KEY_FILE="$HOME/.oxidechat-signing/nsh/release.secret" NSH_RELEASE_CERT_FILE="$HOME/.oxidechat-signing/nsh/release.cert" bun run interface
 ```
 
 Both variables must name files outside the repository; the script refuses in-repo or missing paths.
@@ -80,7 +80,7 @@ Both variables must name files outside the repository; the script refuses in-rep
 For the Docker image, from the root of the repository. Without the two arguments the image has no interface, and the apps cannot connect to it:
 
 ```bash
-docker build --secret id=nsh_release_key,src="$HOME/.oxidechat-signing/release.secret" --build-arg NSH_RELEASE_CERT="$(cat "$HOME/.oxidechat-signing/release.cert")" -t oxidechat .
+docker build --secret id=nsh_release_key,src="$HOME/.oxidechat-signing/nsh/release.secret" --build-arg NSH_RELEASE_CERT="$(cat "$HOME/.oxidechat-signing/nsh/release.cert")" -t oxidechat .
 ```
 
 An image that someone builds with other keys does not work with your apps. The signing step runs with `--network=none`: NSH is downloaded in a separate earlier step only when a certificate is given, and nothing is fetched during signing.
@@ -143,7 +143,7 @@ The Android workflow builds APK and AAB files on native packaging PRs, manual ru
 
 Use separate PKCS12 keystores encoded as single-line Base64, with the same password for each key and its own keystore. Certificate fingerprints are lowercase SHA-256 hex of the DER certificate without separators. Back up the signing material offline. Keep the APK key for the life of the app. To let Play and direct installs update each other, supply the existing APK signing key when enrolling in [Play App Signing](https://developer.android.com/studio/publish/app-signing) and register the separate upload certificate. The NSH server interface has its own signing root.
 
-Choose the permanent app ID before distributing. Changing it also requires a matching NSH release certificate. The tag without `v` sets the Android version name. Increase `build` in `nsh.json` before each new native upload to Play. This is both the Android version code and the shipped NSH build. Coordinate any increase with the server interface build, which must stay higher. A server-only change needs no new Play upload.
+The Android application ID and iOS bundle ID are both `app.nxtcore.oxidechat`. The NSH host and server certificate must use this same ID. The tag without `v` sets the Android version name. Increase `build` in `nsh.json` before each new native upload to Play. This is both the Android version code and the shipped NSH build. Coordinate any increase with the server interface build, which must stay higher. A server-only change needs no new Play upload.
 
 ### iOS devices and simulators
 
@@ -156,7 +156,7 @@ bun run app:ios:simulator --run
 
 On an Intel Mac use `x86_64-apple-ios` for the simulator. The iOS workflow packages the simulator and unsigned device builds with Xcode 27 and checks that the simulator process stays running after launch. It runs on pull requests to `master` that change the native shell, host or packaging inputs, on pushes of `v*` tags and on manual dispatch. Only the device job on a pushed release tag uses Blacksmith. All other jobs use GitHub’s standard `xcode-27` runner. The `OxideChat-simulator` artifact contains the simulator app.
 
-An unsigned device build cannot be installed. For a registered device, use a signing identity in your Mac’s keychain and a matching provisioning profile for `dev.oxidechat.nsh`. Keep the profile outside the checkout. For example, with `IOS_SIGN_IDENTITY` and `IOS_PROFILE` set locally, run
+An unsigned device build cannot be installed. For a registered device, use a signing identity in your Mac’s keychain and a matching provisioning profile for `app.nxtcore.oxidechat`. Keep the profile outside the checkout. For example, with `IOS_SIGN_IDENTITY` and `IOS_PROFILE` set locally, run
 
 ```bash
 bun run app:ios --sign "$IOS_SIGN_IDENTITY" --profile "$IOS_PROFILE"

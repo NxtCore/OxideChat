@@ -17,6 +17,6 @@ mkdirSync(classes, {recursive: true});
 run(
 	'javac',
 	...['--release', '11', '-implicit:none', '-classpath', join(platforms, platform, 'android.jar')],
-	...['-sourcepath', 'android/stub', '-d', classes, 'android/src/dev/oxidechat/Shell.java']
+	...['-sourcepath', 'android/stub', '-d', classes, 'android/src/app/nxtcore/oxidechat/Shell.java']
 );
 run('jar', 'cf', '.nsh/shell.jar', '-C', classes, '.');

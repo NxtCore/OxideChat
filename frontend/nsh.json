@@ -1,6 +1,6 @@
 {
 	"name": "OxideChat",
-	"id": "dev.oxidechat.nsh",
+	"id": "app.nxtcore.oxidechat",
 	"version": "0.1.0",
 	"build": 1,
 	"schemes": ["oxidechat"],
@@ -24,7 +24,7 @@
 		"usesCleartextTraffic": true,
 		"allowBackup": false,
 		"libraries": [".nsh/shell.jar"],
-		"application": ["<provider android:name=\"dev.oxidechat.Shell\" android:authorities=\"${applicationId}.shell\" android:exported=\"false\"/>"]
+		"application": ["<provider android:name=\"app.nxtcore.oxidechat.Shell\" android:authorities=\"${applicationId}.shell\" android:exported=\"false\"/>"]
 	},
 	"theme": "./theme.json",
 	"tailwind": {

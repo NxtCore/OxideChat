@@ -47,7 +47,7 @@ function hasAnyEntry(dir, names) {
 }
 
 export function validateExternalKeysDir(raw) {
-	if (!raw || !raw.trim()) throw new Error('Set NSH_KEYS_DIR or pass a directory outside the repository, e.g. "$HOME/.oxidechat-signing"');
+	if (!raw || !raw.trim()) throw new Error('Set NSH_KEYS_DIR or pass a directory outside the repository, e.g. "$HOME/.oxidechat-signing/nsh"');
 	const dir = resolve(raw.trim());
 	if (isInsideRepo(dir)) throw new Error(`Keys directory must be outside the repository: ${dir}`);
 	const existing = hasAnyEntry(dir, ['root.secret', 'root.pub', 'release.secret', 'release.pub', 'release.cert']);
