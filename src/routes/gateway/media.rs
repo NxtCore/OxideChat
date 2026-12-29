@@ -7,6 +7,7 @@ use crate::types::{
 	admit_inference, error_response, reject_model_access, translation,
 };
 use crate::utils::gateway_limits;
+use axum::body::{Body, to_bytes};
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -17,6 +18,9 @@ use omniference::skins::{OpenAIImagesSkin, SkinContext, SkinRequestMetadata};
 use omniference::types::{ImageOperation, ModelOperation};
 use serde_json::{Map, Value};
 use std::future::Future;
+
+/// Most bytes read of a refusal; Omniference caps upstream error bodies well below it.
+const MAX_ERROR_BYTES: usize = 1024 * 1024;
 
 /// Runs a JSON non-chat request through its Omniference skin handler.
 pub async fn run_json<F, Fut>(state: &JobState, scope: GatewayRequestScope<'_>, (route, kind): (GatewayRoute, MediaKind), mut body: Map<String, Value>, handler: F) -> Response
@@ -166,7 +170,7 @@ where
 			None => None,
 		};
 		let payload = build(inference.engine_model_id.clone(), routing).await;
-		Ok::<Response, Box<Response>>(send_skin(inference, &run, payload, &handler).await.0)
+		own_refusal(send_skin(inference, &run, payload, &handler).await.0).await
 	};
 	let Some(mut fallback) = MediaFallback::start(&inference) else {
 		let (answer, enforced) = with_guard_action(attempt(&inference, body)).await;
@@ -196,6 +200,23 @@ where
 	gateway_limits::complete(state, admission, response)
 }
 
+/// Tells a refusal of Omniference itself, whose target cannot honour the request although another may, from an answer:
+/// its 400 has a type and code no upstream error is given.
+///
+/// # Errors
+///
+/// Returns such a refusal.
+pub(crate) async fn own_refusal(response: Response) -> Result<Response, Box<Response>> {
+	if response.status() != StatusCode::BAD_REQUEST {
+		return Ok(response);
+	}
+	let (parts, body) = response.into_parts();
+	let bytes = to_bytes(body, MAX_ERROR_BYTES).await.unwrap_or_default();
+	let own = serde_json::from_slice::<Value>(&bytes).is_ok_and(|body| body["error"]["code"] == "invalid_request" && body["error"]["type"] == "inference_error");
+	let response = Response::from_parts(parts, Body::from(bytes));
+	if own { Err(Box::new(response)) } else { Ok(response) }
+}
+
 async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kind): (GatewayRoute, MediaKind), fields: &mut Map<String, Value>) -> Result<AdmittedInference<'a>, Box<Response>> {
 	let Some(requested) = fields.get("model").and_then(Value::as_str).map(str::to_owned) else {
 		return Err(Box::new(error_response(
@@ -208,7 +229,7 @@ async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kin
 	let context = scope.context;
 	let mut cached_stats = None;
 	let estimate = |inference: &mut GatewayInference| match kind {
-		MediaKind::Completion => inference.completion_estimate(&context.policy, fields, &mut cached_stats),
+		MediaKind::Completion | MediaKind::Fim => inference.completion_estimate(&context.policy, kind, fields, &mut cached_stats),
 		_ => inference.media_estimate(&context.policy, kind, fields, &mut cached_stats),
 	};
 	admit_inference(state, scope, route, &requested, estimate).await
