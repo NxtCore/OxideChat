@@ -1104,6 +1104,7 @@ mod opening_errors {
 	}
 }
 
+#[cfg(test)]
 mod authentication {
 	use super::support::*;
 	use crate::types::*;

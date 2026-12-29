@@ -73,19 +73,20 @@ static STORES: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
 /// Cancelled at shutdown, when objects that could not be stored are tried again at once.
 static CLOSING: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::new);
 
-type JobKey = (ObjectKind, String, Uuid);
+pub(crate) type JobKey = (ObjectKind, String, Uuid);
 
 /// The jobs this process watches or still streams, so that [`resume_jobs`] takes up only those nobody here does.
 static WATCHED: LazyLock<ArcSwap<HashSet<JobKey>>> = LazyLock::new(ArcSwap::default);
 
 /// Keeps a job in [`WATCHED`] while it lives.
-pub(super) struct Watched(JobKey);
+pub(crate) struct Watched(JobKey);
 
 impl Watched {
 	/// `None` when the job is watched already.
-	pub(super) fn start(key: JobKey) -> Option<Self> {
+	pub(crate) fn start(key: JobKey) -> Option<Self> {
 		let before = WATCHED.rcu(|jobs| jobs.iter().cloned().chain([key.clone()]).collect::<HashSet<_>>());
-		(!before.contains(&key)).then_some(Self(key))
+		// Not `then_some`: a guard made for nothing would end the other one's watch when dropped.
+		(!before.contains(&key)).then(|| Self(key))
 	}
 }
 
@@ -217,8 +218,9 @@ pub enum JobProgress {
 impl ProviderObject {
 	/// Stores the object for the key and starts to watch its job, in a task that outlives the request and tries again
 	/// when the database fails. The answer comes after the first attempt. `held` is what [`ProviderJob::hold`] reserved
-	/// before the request's own reservation ended; without it that is made up for at once.
-	pub fn keep(self, state: Arc<JobState>, api_key_id: Uuid, held: Option<BudgetAdmission>) -> oneshot::Receiver<()> {
+	/// before the request's own reservation ended; without it that is made up for at once. `new` is whether the provider
+	/// just made it, see [`Self::claim`].
+	pub fn keep(self, state: Arc<JobState>, api_key_id: Uuid, held: Option<BudgetAdmission>, new: bool) -> oneshot::Receiver<()> {
 		let (first_attempt, attempted) = oneshot::channel();
 		STORES.spawn(async move {
 			let held = match (held, &self.job) {
@@ -228,7 +230,7 @@ impl ProviderObject {
 			let mut first_attempt = Some(first_attempt);
 			let mut waits = STORE_RETRIES.into_iter();
 			loop {
-				let stored = self.store(&state.db, &api_key_id).await;
+				let stored = self.store(&state.db, &api_key_id, new).await;
 				drop(first_attempt.take());
 				if stored {
 					break;
@@ -252,7 +254,7 @@ impl ProviderObject {
 			loop {
 				match self.take_job(&state.db).await {
 					Ok(Some(_)) => return,
-					Ok(None) => return drop(Self { job: None, ..self }.keep(state, api_key_id, None)),
+					Ok(None) => return drop(Self { job: None, ..self }.keep(state, api_key_id, None, false)),
 					Err(error) => tracing::error!(%error, object_id = %self.object_id, "failed to close a background response"),
 				}
 				if !wait_to_retry(&mut waits).await {
@@ -280,22 +282,16 @@ impl ProviderObject {
 
 	/// Stores a new object once, also when the client leaves meanwhile.
 	pub async fn store_once(self, state: Arc<JobState>, api_key_id: Uuid) {
-		let stored = STORES.spawn(async move {
-			if self.store(&state.db, &api_key_id).await
-				&& let Err(error) = self.reopen(&state.db).await
-			{
-				tracing::error!(%error, object_id = %self.object_id, "failed to open a provider job again");
-			}
-		});
+		let stored = STORES.spawn(async move { self.store(&state.db, &api_key_id, true).await });
 		if let Err(error) = stored.await {
 			tracing::error!(%error, "storing a provider object panicked");
 		}
 	}
 
-	async fn store(&self, pool: &PgPool, api_key_id: &Uuid) -> bool {
+	async fn store(&self, pool: &PgPool, api_key_id: &Uuid, new: bool) -> bool {
 		let job = self.job.as_ref().map(|Json(job)| job);
-		Self::insert(pool, (self.kind, &self.object_id), &self.provider_id, api_key_id, job)
-			.await
+		let stored = if new { self.claim(pool, api_key_id).await } else { Self::insert(pool, (self.kind, &self.object_id), &self.provider_id, api_key_id, job).await };
+		stored
 			.inspect_err(|error| tracing::error!(%error, object_id = %self.object_id, "failed to store a provider object"))
 			.is_ok()
 	}

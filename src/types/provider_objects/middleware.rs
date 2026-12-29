@@ -195,7 +195,7 @@ impl PendingResponse {
 			self.watched = Watched::start(object.key());
 			object.store_once(Arc::clone(&self.state), self.api_key_id).await;
 		} else {
-			self.stored = Some(object.keep(Arc::clone(&self.state), self.api_key_id, None));
+			self.stored = Some(object.keep(Arc::clone(&self.state), self.api_key_id, None, true));
 		}
 	}
 
@@ -221,7 +221,7 @@ impl Drop for PendingResponse {
 				object.close(state, self.api_key_id);
 			}
 		} else if let Some(object) = self.object(Some(ProviderJob { relayed: false, ..job })) {
-			drop(object.keep(state, self.api_key_id, held));
+			drop(object.keep(state, self.api_key_id, held, false));
 		}
 	}
 }

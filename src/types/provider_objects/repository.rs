@@ -38,21 +38,24 @@ impl ProviderObject {
 		Ok(())
 	}
 
-	/// Opens the object's job again when an earlier object had the same ID and is done: some servers let the client choose
-	/// it, and the new job would never be billed.
+	/// Remembers an object the provider just made. A server that gave its ID out before has replaced the earlier one, so
+	/// the row goes to the key that made this one, with its job.
 	///
 	/// # Errors
 	///
-	/// Returns an error when the row cannot be updated.
-	pub async fn reopen(&self, pool: &PgPool) -> Result<(), sqlx::Error> {
-		let Some(job) = &self.job else { return Ok(()) };
-		sqlx::query("UPDATE gateway_provider_objects SET job = $4, created_at = NOW() WHERE kind = $1 AND object_id = $2 AND provider_id = $3 AND job IS NULL")
-			.bind(self.kind)
-			.bind(&self.object_id)
-			.bind(self.provider_id)
-			.bind(job)
-			.execute(pool)
-			.await?;
+	/// Returns an error when the row cannot be stored.
+	pub async fn claim(&self, pool: &PgPool, api_key_id: &Uuid) -> Result<(), sqlx::Error> {
+		sqlx::query(
+			"INSERT INTO gateway_provider_objects (kind, object_id, provider_id, api_key_id, job) VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (kind, object_id, provider_id) DO UPDATE SET api_key_id = EXCLUDED.api_key_id, job = EXCLUDED.job, created_at = NOW()",
+		)
+		.bind(self.kind)
+		.bind(&self.object_id)
+		.bind(self.provider_id)
+		.bind(api_key_id)
+		.bind(&self.job)
+		.execute(pool)
+		.await?;
 		Ok(())
 	}
 
@@ -62,7 +65,7 @@ impl ProviderObject {
 	///
 	/// Returns an error when the database cannot be read.
 	pub async fn find_for_key(pool: &PgPool, context: &GatewayAuthContext, kind: ObjectKind, object_id: &str) -> Result<Option<Self>, sqlx::Error> {
-		sqlx::query_as(concat!(object_select!(), " WHERE o.kind = $4 AND o.object_id = $5 AND ", owned_by_key!()))
+		sqlx::query_as(concat!(object_select!(), " WHERE o.kind = $4 AND o.object_id = $5 AND ", owned_by_key!(), " ORDER BY o.created_at DESC LIMIT 1"))
 			.bind(context.key_id)
 			.bind(context.user_id)
 			.bind(context.team_id)
@@ -78,7 +81,7 @@ impl ProviderObject {
 	///
 	/// Returns an error when the database cannot be read.
 	pub async fn keeper(pool: &PgPool, context: &GatewayAuthContext, kind: ObjectKind, object_id: &str) -> Result<ObjectKeeper, sqlx::Error> {
-		let rows: Vec<(Option<Uuid>, bool)> = sqlx::query_as(concat!("SELECT o.provider_id, ", owned_by_key!(), " FROM gateway_provider_objects o WHERE o.kind = $4 AND o.object_id = $5"))
+		let rows: Vec<(Option<Uuid>, bool)> = sqlx::query_as(concat!("SELECT o.provider_id, ", owned_by_key!(), " FROM gateway_provider_objects o WHERE o.kind = $4 AND o.object_id = $5 ORDER BY o.created_at DESC"))
 			.bind(context.key_id)
 			.bind(context.user_id)
 			.bind(context.team_id)

@@ -69,6 +69,8 @@ pub async fn responses(
 
 async fn answer_responses(state: Arc<JobState>, context: GatewayAuthContext, mut log: RequestLogContext, mut request: OpenAIResponsesRequestPayload) -> Response {
 	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
+	// vLLM takes the response's ID from it, which would replace a response someone else has there.
+	request.extra.remove("request_id");
 	let conversation = request.conversation.as_ref().and_then(|conversation| serde_json::to_value(conversation).ok());
 	let continued = continued_objects(request.previous_response_id.as_deref(), conversation.as_ref());
 	let keeper = match keeper_of(&state, &context, &continued).await {
