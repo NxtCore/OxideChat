@@ -7,4 +7,8 @@ export type PriceVideoRate = {
 /**
  * `720p`, `1080p` or `4k`.
  */
-resolution?: string, audio?: boolean, per_second: number, };
+resolution?: string, audio?: boolean, 
+/**
+ * The length of the video, to the nearest second.
+ */
+seconds?: number, per_second: number, };

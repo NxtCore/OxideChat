@@ -62,7 +62,7 @@ pub struct PriceRates {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(optional))]
 	pub per_video_second: Option<f64>,
-	/// Catalog rates that replace `per_video_second` for some resolutions, or with or without sound.
+	/// Catalog rates that replace `per_video_second` for some resolutions or lengths, or with or without sound.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	#[cfg_attr(test, ts(as = "Option<Vec<PriceVideoRate>>", optional))]
 	pub video_rates: Vec<PriceVideoRate>,
@@ -79,6 +79,10 @@ pub struct PriceVideoRate {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(optional))]
 	pub audio: Option<bool>,
+	/// The length of the video, to the nearest second.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[cfg_attr(test, ts(optional))]
+	pub seconds: Option<f64>,
 	pub per_second: f64,
 }
 
