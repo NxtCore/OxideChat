@@ -803,7 +803,7 @@ mod catalog_pricing {
 		assert_eq!((engine_price.input, engine_price.output), (42.0, 84.0));
 		assert!(engine_price.tiers.is_empty());
 		assert_eq!(catalog().effective_pricing(&other_provider, "gpt-5.1").await, Some(reference));
-		let overrides = ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?;
+		let overrides = ModelPricing::engine_overrides(&pool, &catalog(), None).await?;
 		assert_eq!(overrides.len(), 1);
 		assert_eq!((overrides[0].0.as_str(), overrides[0].1.as_str()), (priced.provider_name.as_str(), "gpt-5.1"));
 		sqlx::query("UPDATE models SET is_enabled = false WHERE id = $1").bind(priced.model_id).execute(&pool).await?;
@@ -816,7 +816,7 @@ mod catalog_pricing {
 
 		ModelPricing::delete_override(&pool, &priced.model_id, &actor).await?;
 		assert_eq!(catalog().pricing_override(&priced_provider, "gpt-5.1").await, None);
-		assert!(ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?.is_empty());
+		assert!(ModelPricing::engine_overrides(&pool, &catalog(), None).await?.is_empty());
 		assert_eq!(audit_events(&pool, &priced.model_id).await?, vec!["model_pricing_updated", "model_pricing_deleted"]);
 		Ok(())
 	}
@@ -917,7 +917,7 @@ mod catalog_pricing {
 		assert_eq!(refused(ModelPricing::save_override(&pool, &known.model_id, negative, &actor).await), Some("invalid_rate"));
 		assert_eq!(refused(ModelPricing::save_override(&pool, &known.model_id, overlapping, &actor).await), Some("overlapping_windows"));
 		assert_eq!(refused(ModelPricing::save_override(&pool, &known.model_id, zero_tier, &actor).await), Some("zero_threshold"));
-		assert!(ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?.is_empty());
+		assert!(ModelPricing::engine_overrides(&pool, &catalog(), None).await?.is_empty());
 		assert!(audit_events(&pool, &known.model_id).await?.is_empty());
 		Ok(())
 	}
