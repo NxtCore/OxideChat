@@ -94,7 +94,11 @@ pub async fn input_tokens(
 	Extension(log): Extension<RequestLogContext>,
 	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
 ) -> Response {
-	let read = |mut body, model: ModelRef| {
+	// A tool the skin does not know would make it give up on the input too.
+	let read = |mut body: Value, model: ModelRef| {
+		if let Some(fields) = body.as_object_mut() {
+			fields.retain(|name, _| !name.starts_with("tool"));
+		}
 		OpenAIResponsesSkin::prepare_for_provider(&mut body, &model.provider.endpoint);
 		OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok()
 	};
