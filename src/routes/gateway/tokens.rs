@@ -110,21 +110,17 @@ async fn resolve_known(state: &JobState, scope: &GatewayRequestScope<'_>, reques
 }
 
 /// The guard rules' refusal of a prompt that does not pass the middleware chain. `messages` is only awaited when rules
-/// may apply; a prompt they cannot read is refused, since the provider may read it.
+/// may apply; a prompt they cannot read is refused by an enforced rule, since the provider may read it.
 pub(crate) async fn guard_refusal(metadata: &SkinRequestMetadata, messages: impl Future<Output = Option<Vec<Message>>>) -> Option<Response> {
 	let guard = ai::guard()?;
 	if !guard.has_gateway_rules(&metadata.0) {
 		return None;
 	}
-	let Some(messages) = messages.await.filter(|messages| !messages.is_empty()) else {
-		return Some(error_response(
-			StatusCode::BAD_REQUEST,
-			translation("gateway.errors.guard_unreadable"),
-			"invalid_request_error",
-			"guard_unreadable_prompt",
-		));
-	};
-	let refusal = guard.check_messages(&messages, &metadata.0).await.err()?;
+	let refusal = match messages.await {
+		Some(messages) if !messages.is_empty() => guard.check_messages(&messages, &metadata.0).await,
+		_ => guard.refuse_unreadable(&metadata.0).await,
+	}
+	.err()?;
 	let mut response = OpenAIErrorHandler.handle_inference_error(&InferenceError::from(refusal));
 	response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(GUARD_BLOCKED));
 	Some(response)
