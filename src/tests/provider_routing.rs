@@ -407,6 +407,22 @@ mod tests {
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
+		async fn requests_that_cannot_carry_an_allowlist_are_refused_under_one(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
+			use crate::types::provider_routing::refuse_restricted_upstream;
+			Config::init(&pool).await?;
+			crate::i18n::I18n::init(&pool).await;
+			let limited = create_team(&pool, "Routing limited", (None, Some(&["azure"]))).await?;
+			let open = create_team(&pool, "Routing open", (None, None)).await?;
+			let metadata = |team: Uuid| std::collections::BTreeMap::from([("oxide_team_id".to_string(), team.to_string())]);
+
+			let refusal = refuse_restricted_upstream(&pool, &ProviderKind::Openrouter, &metadata(limited.id)).await;
+			assert!(matches!(refusal, Err(omniference::adapters::AdapterError::Forbidden { code, .. }) if code == "provider_not_allowed"));
+			assert!(refuse_restricted_upstream(&pool, &ProviderKind::Openai, &metadata(limited.id)).await.is_ok());
+			assert!(refuse_restricted_upstream(&pool, &ProviderKind::Openrouter, &metadata(open.id)).await.is_ok());
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
 		async fn the_middleware_leaves_direct_providers_alone(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
 			Config::init(&pool).await?;
 			let user = insert_user(&pool, "routing_direct").await?;
