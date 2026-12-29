@@ -202,10 +202,9 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
 		HeaderName::from_static("referrer-policy"),
 		HeaderValue::from_static("strict-origin-when-cross-origin"),
 	);
-	headers.insert(
-		HeaderName::from_static("content-security-policy"),
-		HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
-	);
+	headers
+		.entry(header::CONTENT_SECURITY_POLICY)
+		.or_insert(HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"));
 	response
 }
 

@@ -130,6 +130,7 @@ async fn serve() {
 		running_turns: crate::types::RunningTurns::default(),
 	});
 	ai::init(&app_state).await;
+	types::ImageRun::fail_interrupted(&app_state.db, &i18n::I18n::get().translate("images.error.interrupted", &None)).await;
 
 	tokio::spawn(jobs::start_job_scheduler(app_state.clone()));
 

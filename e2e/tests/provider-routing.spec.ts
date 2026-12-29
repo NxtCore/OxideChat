@@ -11,6 +11,9 @@ test.describe('provider routing', () => {
 			await api.patch('/api/v1/admin/config', {provider_routing: {...before, allowed_providers: {}}});
 			const previous = await syncedAt();
 			await page.goto('/settings/admin-config?tab=providers');
+			const section = page.getByTestId('config-allowed-providers-gateway-openrouter');
+			await expect(section).toBeVisible();
+			if ((await section.getAttribute('aria-expanded')) === 'false') await section.click();
 			await expect(page.getByTestId('config-allowed-providers-openrouter-synced')).toBeVisible();
 			await page.getByTestId('config-allowed-providers-openrouter-sync').click();
 			await expect.poll(syncedAt).not.toBe(previous);

@@ -10,7 +10,7 @@ real LLM provider with a cheap model.
 | 3100 | Proxy that routes `/api`, `/openai`, `/anthropic` and `/health` like nginx does in production | `scripts/proxy.mjs` |
 | 3101 | Backend binary (`target/debug/OxideChat`) | `scripts/start-backend.mjs` |
 | 3102 | Nuxt production build | `scripts/start-frontend.mjs` |
-| 3103 | Local stand-in provider, used only when no API key is configured | `scripts/mock-llm.mjs` |
+| 3103 | Local stand-in provider for deterministic tests and runs without a key | `scripts/mock-llm.mjs` |
 | 3104 | Local stand-in sign-in provider (OIDC discovery, authorize, token, userinfo) | `scripts/mock-idp.mjs` |
 
 Every run drops and recreates the `oxidechat_e2e` database, so the first test walks through the real
@@ -38,6 +38,10 @@ provider to check that every non-chat gateway route is billed and logged like ch
 serves a small read-only Qdrant collection for `knowledge.spec.ts`, and its chat model calls the
 `knowledge_search` tool once whenever a request offers it.
 
+The Images specs use only local models, including for SVG chat and guard decisions. When a real
+provider is configured, the fixture disables it for each Images test and restores it afterwards.
+Run these tests with the default single worker, since provider settings are shared.
+
 ## How dynamic costs are checked
 
 Token counts and prices are not hardcoded. Each test reads the usage the provider returned, then checks:
@@ -60,7 +64,7 @@ Requirements: Docker, Bun, Rust.
 ```bash
 cd e2e
 bun install
-bunx playwright install chromium
+bunx playwright install chromium firefox webkit
 bun run db:start
 cargo build
 bunx playwright test
@@ -68,6 +72,7 @@ bunx playwright test
 
 Use PowerShell for `bun run db:start` on Windows, because Git Bash rewrites the `--tmpfs` path.
 
+- `images.spec.ts` also runs in Firefox and WebKit, because browsers differ in how they draw an SVG into a PNG; every other spec runs in Chromium only. `--project=chromium` leaves the other two out.
 - `E2E_SKIP_BUILD=1` reuses the existing `frontend/.output` build, which saves about 3 minutes per run.
 - `bunx playwright test --ui` opens the interactive runner.
 - `bunx playwright show-report` opens the HTML report with traces, screenshots and videos of failures.

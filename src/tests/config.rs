@@ -91,22 +91,35 @@ mod tests {
 	}
 
 	#[sqlx::test]
-	async fn default_starters_persist_clear_and_reload(pool: sqlx::PgPool) -> Result<(), sqlx::Error> {
+	async fn default_starters_persist_clear_and_reload(pool: sqlx::PgPool) -> crate::tests::support::TestResult {
 		crate::config::Config::init(&pool).await?;
+		let admin = crate::tests::support::create_user(&pool).await?;
 		let config = crate::config::Config::get();
 		assert_eq!(config.default_starters(), Some(vec![]));
 
 		let set_req: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"default_starters":["Prompt A","Prompt B"]}"#).unwrap();
-		config.apply_update(&pool, &set_req).await?;
+		config.apply_update(&pool, &admin, &set_req).await?;
 		assert_eq!(config.default_starters(), Some(vec!["Prompt A".to_string(), "Prompt B".to_string()]));
 
 		let disable_req: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"default_starters":[]}"#).unwrap();
-		config.apply_update(&pool, &disable_req).await?;
+		config.apply_update(&pool, &admin, &disable_req).await?;
 		assert_eq!(config.default_starters(), Some(vec![]));
 
 		let restore_req: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"default_starters":null}"#).unwrap();
-		config.apply_update(&pool, &restore_req).await?;
+		config.apply_update(&pool, &admin, &restore_req).await?;
 		assert_eq!(config.default_starters(), None);
+
+		assert!(config.images().enabled, "the Images page is on until an admin turns it off");
+		let images: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"images":{"enabled":false}}"#)?;
+		config.apply_update(&pool, &admin, &images).await?;
+		assert!(!config.images().enabled);
+		let audited: Vec<serde_json::Value> = sqlx::query_scalar("SELECT metadata FROM audit_logs WHERE event = 'config_updated' AND actor_id = $1 ORDER BY xmin::text::bigint")
+			.bind(admin)
+			.fetch_all(&pool)
+			.await?;
+		assert_eq!(audited.len(), 4);
+		assert_eq!(audited[1]["before"], serde_json::json!({"default_starters": "[\"Prompt A\",\"Prompt B\"]"}), "only what changed");
+		assert_eq!(audited[3]["after"], serde_json::json!({"images_enabled": "false"}));
 		Ok(())
 	}
 

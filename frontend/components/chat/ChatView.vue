@@ -1,6 +1,7 @@
 <template>
 	<div class="flex h-full flex-col">
-		<ChatEmptyState v-model:temporary="chatStore.draftTemporary" @send="handleSendMessage" />
+		<ChatHeader new-chat />
+		<ChatEmptyState @send="handleSendMessage" />
 	</div>
 </template>
 
@@ -9,6 +10,7 @@ import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useWorkspaceStore} from '~/stores/workspaceStore';
 import ChatEmptyState from './ChatEmptyState.vue';
+import ChatHeader from './ChatHeader.vue';
 
 const store = useMainStore();
 const chatStore = useChatStore();

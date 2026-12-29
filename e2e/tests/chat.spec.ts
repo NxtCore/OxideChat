@@ -205,8 +205,19 @@ test.describe('chat navigation', () => {
 
 	test('the sidebar or its toggle is available at every width', async ({page, t}) => {
 		const newChat = page.getByRole('button', {name: t('chat.list.new_chat')}).first();
-		const toggle = page.locator('[data-sidebar="trigger"]');
+		const toggle = page.locator('[data-sidebar="trigger"]:visible');
 		await page.goto('/');
+		await toggle.click();
+		await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		await expect(page.getByTestId('app-name')).toBeHidden();
+		await expect(newChat).toBeInViewport({ratio: 1});
+		await page.getByTestId('sidebar-search-trigger').click();
+		await expect(page.getByTestId('chat-search-modal')).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(page.getByTestId('chat-search-modal')).toBeHidden();
+		await page.keyboard.press('ControlOrMeta+b');
+		await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		await expect(page.getByTestId('app-name')).toBeVisible();
 		for (const width of [1280, 1000, 900, 768]) {
 			await page.setViewportSize({width, height: 800});
 			await expect(newChat).toBeVisible();

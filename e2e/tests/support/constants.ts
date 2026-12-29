@@ -11,9 +11,11 @@ export const MEDIA_USAGE = {embeddingTokens: 7, rerankTokens: 11, searchUnits: 1
 
 const realKey = process.env.E2E_LLM_API_KEY || '';
 
+export const MOCK_LLM = {kind: 'OPENAI_COMPAT', baseUrl: MOCK_LLM_URL, apiKey: MOCK_LLM_KEY, model: 'mock-chat', isMock: true};
+
 export const LLM = realKey
 	? {kind: process.env.E2E_LLM_KIND || 'OPENROUTER', baseUrl: process.env.E2E_LLM_BASE_URL || 'https://openrouter.ai/api', apiKey: realKey, model: process.env.E2E_LLM_MODEL || 'openai/gpt-4o-mini', isMock: false}
-	: {kind: 'OPENAI_COMPAT', baseUrl: MOCK_LLM_URL, apiKey: MOCK_LLM_KEY, model: 'mock-chat', isMock: true};
+	: MOCK_LLM;
 
 export const ADMIN = {email: 'admin@e2e.test', username: 'e2eadmin', password: 'E2e-Admin-Passw0rd!'};
 

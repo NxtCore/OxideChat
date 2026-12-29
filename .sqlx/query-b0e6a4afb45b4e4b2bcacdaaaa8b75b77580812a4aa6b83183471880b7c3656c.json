@@ -1,0 +1,172 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tINSERT INTO usage_events (\n\t\t\t\tuser_id, team_id, api_key_id, model_id, provider_id, request_type,\n\t\t\t\tinput_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id, image_run_id\n\t\t\t)\n\t\t\tVALUES (\n\t\t\t\t(SELECT id FROM users WHERE id = $1),\n\t\t\t\t(SELECT id FROM teams WHERE id = $2),\n\t\t\t\t(SELECT id FROM gateway_api_keys WHERE id = $3),\n\t\t\t\t(SELECT id FROM models WHERE id = $4),\n\t\t\t\t(SELECT id FROM providers WHERE id = $5),\n\t\t\t\t$6, $7, $8, $9, $10,\n\t\t\t\t(SELECT id FROM model_presets WHERE id = $11),\n\t\t\t\t$12, $13\n\t\t\t)\n\t\t\tRETURNING id, user_id, team_id, api_key_id, model_id, provider_id, request_type,\n\t\t\t          input_tokens, output_tokens, reasoning_tokens, cost_total, created_at\n\t\t\t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "team_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "api_key_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "api_key_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "model_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "model_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "provider_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "provider_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "request_type",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "request_type"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "input_tokens",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "input_tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "output_tokens",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "output_tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "reasoning_tokens",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "reasoning_tokens"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "cost_total",
+        "type_info": "Numeric",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "cost_total"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "usage_events",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Varchar",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Numeric",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b0e6a4afb45b4e4b2bcacdaaaa8b75b77580812a4aa6b83183471880b7c3656c"
+}
