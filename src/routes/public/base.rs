@@ -101,6 +101,9 @@ pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestConte
 		None => EffectiveProviderRouting::installation().selector_enabled,
 	};
 
+	let config = crate::config::Config::get();
+	let images = config.images_status(&state.db, user.as_ref().map(|user| &user.id)).await.map_err(AppError::database)?;
+
 	let roles = match user {
 		Some(_) => Role::list_all(&state.db).await.unwrap_or_else(|e| {
 			tracing::warn!(error = %e, "failed to list roles");
@@ -109,7 +112,6 @@ pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestConte
 		None => vec![],
 	};
 
-	let config = crate::config::Config::get();
 	json_ok(BaseResponse {
 		i18n_version: I18n::get().version(),
 		language: crate::i18n::Language::current().as_str().to_string(),
@@ -135,6 +137,7 @@ pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestConte
 		attachments: config.attachments(),
 		temporary_chats: config.temporary_chats(),
 		interactive_ui: config.interactive_ui(),
+		images,
 		default_starters: config.default_starters(),
 		rag: RagStatus {
 			enabled: RagConfig::enabled(&state.db).await.map_err(AppError::database)?,

@@ -1,12 +1,12 @@
 <template>
-	<div class="flex flex-1 flex-col items-center justify-center p-8">
+	<div class="flex min-h-0 flex-1 flex-col items-center justify-center-safe overflow-y-auto px-4 py-8 sm:px-8 [&>*]:shrink-0">
 		<template v-if="preset">
 			<div class="mb-6 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl bg-primary/10" data-testid="preset-empty-state">
 				<img v-if="preset.icon" :src="preset.icon" alt="" class="h-full w-full object-cover" />
 				<Swords v-else-if="isArena(preset)" class="h-8 w-8 text-primary" />
 				<Wand2 v-else class="h-8 w-8 text-primary" />
 			</div>
-			<h1 class="text-2xl font-semibold text-foreground">{{ preset.name }}</h1>
+			<h1 class="text-center text-2xl font-semibold wrap-anywhere text-foreground">{{ preset.name }}</h1>
 			<ShadSeparator class="my-6 max-w-2xl" />
 			<div v-if="preset.description" :class="descriptionClass" data-testid="chat-description" v-html="renderComplete(preset.description)" />
 			<p v-else class="mb-8 max-w-2xl text-center text-muted-foreground">
@@ -20,7 +20,7 @@
 				<img v-else-if="providerIcon?.type === 'png'" :src="providerIcon.icon" alt="" class="h-full w-full object-contain p-3" />
 				<Bot v-else class="h-8 w-8 text-muted-foreground" />
 			</div>
-			<h1 class="text-2xl font-semibold text-foreground" :class="{'mb-8': !modelDescription}" data-testid="model-empty-state-name">{{ modelName }}</h1>
+			<h1 class="text-center text-2xl font-semibold wrap-anywhere text-foreground" :class="{'mb-8': !modelDescription}" data-testid="model-empty-state-name">{{ modelName }}</h1>
 			<template v-if="modelDescription">
 				<ShadSeparator class="my-6 max-w-2xl" />
 				<div :class="descriptionClass" data-testid="chat-description" v-html="renderComplete(modelDescription)" />
@@ -55,25 +55,8 @@
 			</template>
 		</template>
 		<div class="mb-4 w-full max-w-2xl">
-			<div class="mb-2 flex items-center justify-end gap-2">
-				<button
-					type="button"
-					data-testid="temporary-chat-toggle"
-					:aria-pressed="temporary"
-					class="inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors"
-					:class="
-						temporary
-							? 'border-primary/40 bg-primary/15 text-primary'
-							: 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground'
-					"
-					@click="temporary = !temporary"
-				>
-					<EyeOff class="h-3.5 w-3.5" />
-					<span>{{ store.getTranslation('chat.temporary.toggle') }}</span>
-				</button>
-			</div>
 			<ChatComposer @send="onSend" />
-			<p v-if="temporary" class="mt-2 text-center text-xs text-muted-foreground" data-testid="temporary-chat-hint">
+			<p v-if="chatStore.draftTemporary" class="mt-2 text-center text-xs text-muted-foreground" data-testid="temporary-chat-hint">
 				{{ store.getTranslation('chat.temporary.active_hint', {time: formatHours(store.base?.temporary_chats.retention_hours ?? 24, store.base?.language)}) }}
 			</p>
 		</div>
@@ -93,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import {Bot, EyeOff, Plus, Swords, Wand2} from 'lucide-vue-next';
+import {Bot, Plus, Swords, Wand2} from 'lucide-vue-next';
 import ChatComposer from './ChatComposer.vue';
 
 import {useMainStore} from '~/stores';
@@ -103,8 +86,6 @@ import {useIconsStore} from '~/stores/icons';
 import {sanitizeSvg} from '~/utils/sanitizeSvg';
 import {DEFAULT_STARTER_KEYS} from '~/utils/starters';
 import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
-
-const temporary = defineModel<boolean>('temporary', {default: false});
 
 const emit = defineEmits<{
 	send: [content: string, parts?: any[]];

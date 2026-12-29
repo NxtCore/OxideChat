@@ -1,0 +1,53 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tSELECT kind AS \"kind!\", id AS \"id!\", label AS \"label!\" FROM assignment_candidates\n\t\t\tWHERE (kind = 'team' AND id = ANY($1)) OR (kind = 'user' AND id = ANY($2))\n\t\t\tORDER BY kind, lower(label), id\n\t\t\t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_candidates",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "assignment_candidates",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "label!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "assignment_candidates",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "040d8532a14ff1f6ff44c86817a805092127d43a74738780a1687658d4f7f86d"
+}

@@ -72,7 +72,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 		require_knowledge_access(db, &user.id, &chat.id, &model.id, None).await?;
 		let level_preset = preset.clone().at_level(Some(&level.key)).ok_or_else(|| unavailable("presets.errors.level_not_found"))?;
 		let config = ModelConfig::find_system_by_stable_key(db, &model.model_id).await.ok().flatten();
-		let bytes = prompt_size((&model, config.as_ref(), false), (history_bytes, attached, req), Some(&level_preset))?;
+		let bytes = prompt_size((&model, config.as_ref(), false), (history_bytes, attached, req), Some(&level_preset), None)?;
 		let budget = admit(state, user.id, &model, bytes).await?;
 		levels.push((model, level_preset, config, budget));
 	}
@@ -104,6 +104,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 			chat_id: &chat.id,
 			req: &arena_req,
 			chat_sampling: &chat.sampling,
+			chat_prompt: None,
 			model: &model,
 			preset: Some(&level_preset),
 			system_config: config.as_ref(),

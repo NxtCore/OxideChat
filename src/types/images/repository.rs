@@ -1,5 +1,5 @@
 use super::rows::IdImageRow;
-use crate::types::files::{IMAGE_UPLOAD_SOURCE, IMAGEGEN_SOURCE};
+use crate::types::files::{IMAGE_RUN_SOURCE, IMAGE_UPLOAD_SOURCE, IMAGEGEN_SOURCE};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -132,29 +132,37 @@ impl ImageContent {
 			.collect())
 	}
 
-	/// Deletes uploaded and generated images older than a day that no message shows any more, and returns the paths of
+	/// Deletes uploaded and generated images older than a day that no message or run shows any more, and returns the paths of
 	/// those kept as files.
 	///
 	/// # Errors
 	///
 	/// Returns a database error when the delete fails.
 	pub async fn delete_unreferenced(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
-		let paths: Vec<Option<String>> = sqlx::query_scalar(
+		Self::delete_unused(&mut *pool.acquire().await?, None, &[]).await
+	}
+
+	pub(super) async fn delete_unused(connection: &mut sqlx::PgConnection, user: Option<&Uuid>, files: &[Uuid]) -> Result<Vec<String>, sqlx::Error> {
+		let paths = sqlx::query_scalar!(
 			r#"
 			DELETE FROM files f
 			WHERE f.kind = 'image'
-			  AND f.source = ANY($1)
-			  AND f.created_at < NOW() - INTERVAL '1 day'
+			  AND CASE WHEN $1::uuid IS NULL THEN f.source = ANY($3) AND f.created_at < NOW() - INTERVAL '1 day'
+			           ELSE f.user_id = $1 AND f.id = ANY($2) END
 			  AND NOT EXISTS (
 			      SELECT 1 FROM messages m
 			      WHERE m.content_parts @> jsonb_build_array(jsonb_build_object('type', 'image', 'image_id', f.id::text))
 			  )
 			  AND NOT EXISTS (SELECT 1 FROM tool_executions t WHERE t.output ? 'image_id' AND t.output->>'image_id' = f.id::text)
+			  AND NOT EXISTS (SELECT 1 FROM image_results r WHERE r.file_id = f.id)
+			  AND NOT EXISTS (SELECT 1 FROM (SELECT UNNEST(layer_ids) AS id FROM image_results) layer WHERE layer.id = f.id)
 			RETURNING f.file_path
 			"#,
+			user,
+			files,
+			&[IMAGE_UPLOAD_SOURCE, IMAGEGEN_SOURCE, IMAGE_RUN_SOURCE] as &[&str]
 		)
-		.bind([IMAGE_UPLOAD_SOURCE, IMAGEGEN_SOURCE])
-		.fetch_all(pool)
+		.fetch_all(connection)
 		.await?;
 		Ok(paths.into_iter().flatten().collect())
 	}

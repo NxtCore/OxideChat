@@ -37,6 +37,13 @@ mod sampling {
 	}
 
 	#[test]
+	fn chat_prompt_accepts_unicode_and_rejects_oversized_or_invalid_text() {
+		assert!(sampling(json!({"system_prompt": "ü".repeat(50_000)})).is_valid());
+		assert!(!sampling(json!({"system_prompt": "x".repeat(50_001)})).is_valid());
+		assert!(!sampling(json!({"system_prompt": "x\0y"})).is_valid());
+	}
+
+	#[test]
 	fn reserved_or_malformed_custom_keys_are_rejected() {
 		for key in ["model", "Model", "messages", "stream", "tools", "allowed_providers", "Provider_Order", "", "has space", "quote\"key"] {
 			let value = sampling(json!({"custom": {key: 1}}));
@@ -115,7 +122,7 @@ mod storage {
 		let other = Chat::create(&pool, &user_id, None, Some("Other")).await?;
 		assert_eq!(chat.sampling.0, ChatSampling::default());
 
-		let sampling: ChatSampling = serde_json::from_value(json!({"temperature": 0.4, "custom": {"min_p": 0.1}}))?;
+		let sampling: ChatSampling = serde_json::from_value(json!({"system_prompt": "Keep it short.", "temperature": 0.4, "custom": {"min_p": 0.1}}))?;
 		let saved = Chat::set_sampling(&pool, &chat.id, &user_id, &sampling).await?.ok_or("chat missing")?;
 		assert_eq!(saved.sampling.0, sampling);
 		assert_eq!(saved.updated_at, chat.updated_at);

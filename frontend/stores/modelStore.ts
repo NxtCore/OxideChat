@@ -1,6 +1,7 @@
 import {defineStore} from 'pinia';
 import {useMainStore} from './index';
 import {useBudgetStore} from './budgetStore';
+import {useImageStore} from './imageStore';
 import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, ProviderOptionsResponse} from '~/types/chat';
 import type {ComposerModel, PresetResponse} from '~/types/presets';
 import {usePresetStore} from './presetStore';
@@ -353,11 +354,13 @@ export const useModelStore = defineStore('model', {
 			this.setSelectedModel(model);
 		},
 
+		/** Marks a model in every list that shows it: the composer and the Images page load their own. */
 		async toggleFavoriteModel(modelDbId: string): Promise<boolean> {
-			const model = this.models.find(m => m.id === modelDbId);
-			const isFavorite = !(model?.is_favorite ?? false);
+			const copies = [...this.models, ...useImageStore().models].filter(m => m.id === modelDbId);
+			const isFavorite = !(copies[0]?.is_favorite ?? false);
+			const show = (value: boolean) => copies.forEach(copy => (copy.is_favorite = value));
 
-			if (model) model.is_favorite = isFavorite;
+			show(isFavorite);
 
 			try {
 				const {$customFetch} = useNuxtApp();
@@ -367,7 +370,7 @@ export const useModelStore = defineStore('model', {
 				});
 				return true;
 			} catch (e) {
-				if (model) model.is_favorite = !isFavorite;
+				show(!isFavorite);
 				console.error('Failed to toggle model favorite:', e);
 				return false;
 			}
