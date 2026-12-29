@@ -192,6 +192,7 @@ impl UsageEvent {
 		let mut cost_totals = Vec::with_capacity(len);
 		let mut preset_ids = Vec::with_capacity(len);
 		let mut guard_event_ids = Vec::with_capacity(len);
+		let mut image_run_ids = Vec::with_capacity(len);
 		for record in records {
 			user_ids.push(record.user_id.copied());
 			team_ids.push(record.team_id);
@@ -205,12 +206,13 @@ impl UsageEvent {
 			cost_totals.push(record.cost_total);
 			preset_ids.push(record.preset_id);
 			guard_event_ids.push(record.guard_event_id);
+			image_run_ids.push(record.image_run_id);
 		}
 		let sql = if check_exists {
 			r#"
 			INSERT INTO usage_events (
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id, image_run_id
 			)
 			SELECT
 				(SELECT u.id FROM users u WHERE u.id = r.user_id),
@@ -220,31 +222,31 @@ impl UsageEvent {
 				(SELECT p.id FROM providers p WHERE p.id = r.provider_id),
 				r.request_type, r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total,
 				(SELECT mp.id FROM model_presets mp WHERE mp.id = r.preset_id),
-				r.guard_event_id
+				r.guard_event_id, r.image_run_id
 			FROM UNNEST(
 				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::text[],
-				$7::int4[], $8::int4[], $9::int4[], $10::numeric[], $11::uuid[], $12::uuid[]
+				$7::int4[], $8::int4[], $9::int4[], $10::numeric[], $11::uuid[], $12::uuid[], $13::uuid[]
 			) AS r(
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id, image_run_id
 			)
 			"#
 		} else {
 			r#"
 			INSERT INTO usage_events (
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id, image_run_id
 			)
 			SELECT
 				r.user_id, r.team_id, r.api_key_id, r.model_id, r.provider_id,
 				r.request_type, r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cost_total,
-				r.preset_id, r.guard_event_id
+				r.preset_id, r.guard_event_id, r.image_run_id
 			FROM UNNEST(
 				$1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::text[],
-				$7::int4[], $8::int4[], $9::int4[], $10::numeric[], $11::uuid[], $12::uuid[]
+				$7::int4[], $8::int4[], $9::int4[], $10::numeric[], $11::uuid[], $12::uuid[], $13::uuid[]
 			) AS r(
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id, image_run_id
 			)
 			"#
 		};
@@ -261,6 +263,7 @@ impl UsageEvent {
 			.bind(&cost_totals)
 			.bind(&preset_ids)
 			.bind(&guard_event_ids)
+			.bind(&image_run_ids)
 			.execute(executor)
 			.await?;
 		Ok(())
@@ -275,7 +278,7 @@ impl UsageEvent {
 			r#"
 			INSERT INTO usage_events (
 				user_id, team_id, api_key_id, model_id, provider_id, request_type,
-				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id
+				input_tokens, output_tokens, reasoning_tokens, cost_total, preset_id, guard_event_id, image_run_id
 			)
 			VALUES (
 				(SELECT id FROM users WHERE id = $1),
@@ -285,7 +288,7 @@ impl UsageEvent {
 				(SELECT id FROM providers WHERE id = $5),
 				$6, $7, $8, $9, $10,
 				(SELECT id FROM model_presets WHERE id = $11),
-				$12
+				$12, $13
 			)
 			RETURNING id, user_id, team_id, api_key_id, model_id, provider_id, request_type,
 			          input_tokens, output_tokens, reasoning_tokens, cost_total, created_at
@@ -301,7 +304,8 @@ impl UsageEvent {
 			params.reasoning_tokens,
 			params.cost_total,
 			params.preset_id,
-			params.guard_event_id
+			params.guard_event_id,
+			params.image_run_id
 		)
 		.fetch_one(executor)
 		.await

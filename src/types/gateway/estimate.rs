@@ -205,10 +205,11 @@ fn tier_name(tier: &impl serde::Serialize) -> Option<String> {
 	serde_json::to_value(tier).ok()?.as_str().map(str::to_owned)
 }
 
-/// Bounds one image the web chat image tool generates from a prompt and its input images.
+/// Bounds one request of the web chat image tool or the Images page for `count` images from a prompt and its input images.
 #[must_use]
-pub fn image_tool_estimate(prompt_bytes: u64, input_images: u64) -> TokenEstimate {
-	media_tokens(MediaKind::Image { images: input_images }, &Map::new(), TokenEstimate::input_for_bytes(prompt_bytes))
+pub fn image_estimate(prompt_bytes: u64, input_images: u64, count: u32) -> TokenEstimate {
+	let fields = Map::from_iter([("n".to_owned(), Value::from(count))]);
+	media_tokens(MediaKind::Image { images: input_images }, &fields, TokenEstimate::input_for_bytes(prompt_bytes))
 }
 
 /// Bounds one knowledge embedding or rerank request over `bytes` of text, counting the request and, for a rerank, the search.
