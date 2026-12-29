@@ -246,6 +246,7 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
 		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion | MediaKind::Moderation => {}
+		MediaKind::Rerank => units.searches = fields.get("documents").and_then(Value::as_array).map_or(1, |documents| u32::try_from(documents.len().div_ceil(DOCUMENTS_PER_SEARCH)).unwrap_or(u32::MAX).max(1)),
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
 		MediaKind::Image { images } => {
