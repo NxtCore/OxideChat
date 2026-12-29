@@ -141,9 +141,10 @@ impl GatewayInference {
 		let largest = given.iter().copied().flatten().max().filter(|largest| *largest > 0);
 		// Every server knows `max_tokens`, though some read 0 as no limit; the other names only raise what is reserved,
 		// since a server that ignores them generates more. One that is no count may mean no limit, as llama.cpp's `-1`.
-		let limits = request.get("max_tokens").and_then(count_value).is_some_and(|limit| limit > 0) && given.iter().all(Option::is_some);
-		let asked = largest.filter(|_| limits);
-		let output = asked.or(largest.max(self.max_output_tokens.map(u64::from)));
+		let limited = request.get("max_tokens").and_then(count_value).is_some_and(|limit| limit > 0);
+		let asked = largest.filter(|_| limited && given.iter().all(Option::is_some));
+		let bound = self.max_output_tokens.map(u64::from).or(largest.filter(|_| limited));
+		let output = asked.or(bound.map(|bound| bound.max(largest.unwrap_or(0))));
 		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| one_token.clone().with_output_of(output));
 		self.uncapped = asked.is_none().then(|| (one_token, largest.unwrap_or(0)));
 		GatewayEstimate { result, limited: policy.has_token_rules() }
