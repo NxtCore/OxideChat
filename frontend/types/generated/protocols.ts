@@ -41,7 +41,7 @@ export const KIND_OWN_API: Record<string, Protocol[]> = {
 	OPENAI_COMPAT: [],
 	OPENROUTER: ['images', 'image_edits', 'videos'],
 	ANTHROPIC: [],
-	GOOGLE: ['embeddings', 'images', 'image_edits', 'videos'],
+	GOOGLE: ['embeddings', 'images', 'image_edits'],
 	CUSTOM: [],
 	CORTECS: [],
 	MISTRAL: [],
