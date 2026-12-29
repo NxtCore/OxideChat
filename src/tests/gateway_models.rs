@@ -840,7 +840,7 @@ mod routing {
 		let run = GatewayRun { scope, reservation_id: admission.reservation.id };
 		let admitted = AdmittedInference { inference, run, admission };
 		let fields = json!({"prompt": "a barn", "provider": {"only": ["elsewhere"]}});
-		let image = ImageFields::of(MediaKind::Image { images: 0 }, fields.as_object().ok_or("no fields")?);
+		let image = PromptFields::of(MediaKind::Image { images: 0 }, fields.as_object().ok_or("no fields")?);
 		let response = run_with_fallback(&state, admitted, image, |_, _| std::future::ready(()), handler).await;
 		let attempts: Vec<Uuid> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
 		assert_eq!((response.status().as_u16(), attempts), (200, vec![second]));

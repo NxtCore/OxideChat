@@ -88,6 +88,8 @@ impl GatewayRoute {
 	pub const EMBEDDINGS: Self = Self::inference("/embeddings", "gateway.embeddings");
 	pub const RERANK: Self = Self::inference("/rerank", "gateway.rerank");
 	pub const OCR: Self = Self::inference("/ocr", "gateway.ocr");
+	pub const FIM: Self = Self::inference("/fim/completions", "gateway.fim");
+	pub const COMPLETIONS: Self = Self::inference("/completions", "gateway.completions");
 	pub const DECISIONS: Self = Self::inference("/decisions", "gateway.decisions");
 	pub const SYSTEMONE: Self = Self::inference("/systemone", "gateway.systemone");
 	pub const IMAGE_GENERATIONS: Self = Self::inference("/images/generations", "gateway.image_generations");
@@ -100,13 +102,16 @@ impl GatewayRoute {
 	pub const COUNT_TOKENS: Self = Self::utility("/messages/count_tokens", "gateway.count_tokens");
 	/// Routes a key with inference permission calls that run no inference, so they are free and not logged.
 	pub const UTILITY: [Self; 2] = [Self::INPUT_TOKENS, Self::COUNT_TOKENS];
-	/// Every inference route, used to name the route of a request rejected before its handler ran.
-	pub const INFERENCE: [Self; 13] = [
+	/// Every inference route, used to name the route of a request rejected before its handler ran; a path that ends
+	/// with another one comes first.
+	pub const INFERENCE: [Self; 15] = [
 		Self::CHAT,
 		Self::RESPONSES,
 		Self::EMBEDDINGS,
 		Self::RERANK,
 		Self::OCR,
+		Self::FIM,
+		Self::COMPLETIONS,
 		Self::DECISIONS,
 		Self::SYSTEMONE,
 		Self::IMAGE_GENERATIONS,

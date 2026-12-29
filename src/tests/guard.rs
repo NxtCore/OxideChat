@@ -918,10 +918,11 @@ mod tests {
 
 			let metadata = [("oxide_user_id", user.to_string()), ("oxide_request_type", "image".to_string())].map(|(key, value)| (key.to_string(), value)).into();
 			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			let guard_message: Vec<_> = crate::types::guard::prompt_message("my password is hunter2").into_iter().collect();
 			let image = guard.check_image_prompt("my password is hunter2", &metadata).await;
 			assert!(matches!(image, Err(omniference::adapters::AdapterError::Forbidden { ref code, .. }) if code == "guard_blocked"), "{image:?}");
 			assert!(guard.check_image_prompt(" ", &metadata).await.is_ok(), "actions without a prompt have nothing to check");
-			assert!(guard.check_image_target("my password is hunter2", &metadata).await.is_ok(), "a fallback target is checked by its own rules only");
+			assert!(guard.check_prompt_target(&guard_message, &metadata).await.is_ok(), "a fallback target is checked by its own rules only");
 
 			assert!(send(&pool, user, "title", "my password is hunter2").await.is_ok());
 			assert!(send(&pool, user, "rag_ocr", "my password is hunter2").await.is_ok(), "document reading is no prompt");

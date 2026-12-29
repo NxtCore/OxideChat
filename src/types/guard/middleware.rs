@@ -159,16 +159,13 @@ impl GuardMiddleware {
 		})
 	}
 
-	/// [`Self::check_target`] for the prompt of an image request.
+	/// [`Self::check_target`] for a request outside the middleware chain.
 	///
 	/// # Errors
 	///
 	/// Returns the refusal to answer with when no other target takes the request.
-	pub async fn check_image_target(&self, prompt: &str, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
-		let Some(message) = prompt_message(prompt) else {
-			return Ok(());
-		};
-		self.check_target(&[message], metadata).await.inspect_err(|_| record_guard_action(crate::types::GUARD_BLOCKED))
+	pub async fn check_prompt_target(&self, messages: &[Message], metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+		self.check_target(messages, metadata).await.inspect_err(|_| record_guard_action(crate::types::GUARD_BLOCKED))
 	}
 
 	/// A web chat's pin as a reroute; nothing for other requests.
@@ -329,8 +326,9 @@ impl GuardMiddleware {
 	}
 }
 
-/// An image prompt as the user message the rules read; `None` when there is nothing to check.
-fn prompt_message(prompt: &str) -> Option<Message> {
+/// A prompt as the user message the rules read; `None` when there is nothing to check.
+#[must_use]
+pub fn prompt_message(prompt: &str) -> Option<Message> {
 	(!prompt.trim().is_empty()).then(|| Message {
 		role: Role::User,
 		parts: vec![ContentPart::Text(prompt.to_owned())],

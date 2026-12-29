@@ -603,6 +603,7 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		};
 		let mut limited = GatewayRatePolicy::default();
 		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
@@ -634,6 +635,7 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		};
 		let mut unknown_text = fields(serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}));
 		let mut unknown_external = fields(serde_json::json!({"previous_response_id": "opaque-history", "max_tokens": 100}));
@@ -646,9 +648,8 @@ mod estimate {
 		value.as_object().cloned().unwrap_or_default()
 	}
 
-	#[test]
-	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
-		let inference = GatewayInference {
+	fn no_model() -> GatewayInference {
+		GatewayInference {
 			model_id: Uuid::nil(),
 			provider_id: Uuid::nil(),
 			provider_kind: crate::types::providers::ProviderKind::Openai,
@@ -663,7 +664,13 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
-		};
+			uncapped: None,
+		}
+	}
+
+	#[test]
+	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
+		let inference = no_model();
 		let policy = GatewayRatePolicy::default();
 		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate(&policy, kind, &fields(body), &mut None).tokens();
 		let one_request = UnitEstimate {
@@ -699,6 +706,86 @@ mod estimate {
 		assert!(inference.media_estimate(&limited, MediaKind::Decision, &decision_with_image, &mut None).limiter_tokens().is_err());
 		assert_eq!(inference.media_estimate(&limited, MediaKind::Speech, &fields(serde_json::json!({"model": "m", "input": "hi"})), &mut None).limiter_tokens()?, speech_input_tokens());
 		Ok(())
+	}
+
+	#[test]
+	fn completions_reserve_every_choice_of_every_prompt() {
+		let policy = GatewayRatePolicy::default();
+		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &fields(body), &mut None).tokens();
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": 2, "best_of": 3, "max_tokens": 10})).output, 60);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": "2", "best_of": 3.0, "max_tokens": 10.0})).output, 60);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", 2, 3], "max_tokens": 10})).output, 10);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt_embeds": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "Prompt": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": "a", "n": 100, "N": "x", "max_tokens": 10})).output, 1000);
+		let tiered = completion(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 10, "service_tier": "flex"}));
+		assert_eq!(tiered, tiered.clone().on_tier(Some("flex".to_owned())));
+		assert_eq!(tiered.units.requests, 1);
+	}
+
+	#[test]
+	fn a_completion_without_a_maximum_reserves_the_models_and_is_sent_as_it_is() {
+		let mut capped = GatewayInference { max_output_tokens: Some(64), ..no_model() };
+		let mut limited = GatewayRatePolicy::default();
+		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
+		let mut output = |body: serde_json::Value| capped.completion_estimate(&limited, &fields(body), &mut None).tokens().output;
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a"})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": -1})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_token\u{17f}": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_length": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_length": 1})), 64, "a server may not know the name");
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "MAX_TOKENS": 1})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": "1"})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0, "n_predict": 1})), 64);
+	}
+
+	#[test]
+	fn a_fallback_target_reserves_what_a_completion_may_reach_there() {
+		let mut limited = GatewayRatePolicy::default();
+		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
+		let mut unknown = no_model();
+		let body = fields(serde_json::json!({"model": "m", "prompt": ["a", "b"]}));
+		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
+		let fallback = unknown.estimate_for(Some(100));
+		assert_eq!(fallback.output, 200);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "n_predict": 5000}));
+		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
+		assert_eq!(unknown.estimate_for(Some(64)).output, 5000);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 100_000, "n_predict": -1}));
+		assert_eq!(unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens().output, 100_000);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "max_length": 1}));
+		assert!(unknown.completion_estimate(&limited, &body, &mut None).limiter_tokens().is_err(), "nothing bounds it");
+		assert!(fallback.input > 0);
+	}
+
+	#[test]
+	fn completion_prompts_a_rule_cannot_read_are_told_apart() {
+		use crate::types::PromptFields;
+		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| !prompt.unreadable);
+		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
+		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({"prompt": "a", "input_ids": [1]}), serde_json::json!({"prompt": "a", "Input_IDs": [1]}), serde_json::json!({})] {
+			assert!(!readable(body.clone()), "{body}");
+		}
+		let body = serde_json::json!({"model": "m", "prompt": "a", "stop": "b", "temperature": 1, "memory": "c", "extra": {"system": ["d"]}});
+		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).map(|prompt| prompt.messages.len());
+		assert_eq!(texts, Some(3), "text in a field of the server's own is checked, settings are not");
+		let mixed = PromptFields::of(MediaKind::Completion, &fields(serde_json::json!({"prompt": ["a", [1]], "messages": []}))).map(|prompt| (prompt.messages.len(), prompt.unreadable));
+		assert_eq!(mixed, Some((1, true)), "what can be read is checked next to what cannot");
+	}
+
+	#[tokio::test]
+	async fn only_a_refusal_of_the_engine_itself_leaves_the_walk_going() {
+		use crate::routes::gateway::media::own_refusal;
+		use ::axum::http::StatusCode;
+		use omniference::adapters::{AdapterError, InferenceError};
+		use omniference::skins::{OpenAIErrorHandler, SkinErrorHandler};
+		let local = OpenAIErrorHandler.handle_inference_error(&InferenceError::from(AdapterError::Invalid("ignores `suffix`".to_owned())));
+		assert!(own_refusal(local).await.is_err_and(|response| response.status() == StatusCode::BAD_REQUEST));
+		let upstream = crate::types::error_response(StatusCode::BAD_REQUEST, "no", "invalid_request_error", "invalid_request");
+		assert!(own_refusal(upstream).await.is_ok());
 	}
 
 	fn speech_input_tokens() -> u64 {
@@ -1265,6 +1352,8 @@ mod http {
 			("/openai/v1/embeddings", json_request(&json!({"model": "absent/model", "input": "hello"}))),
 			("/openai/v1/rerank", json_request(&json!({"model": "absent/model", "query": "q", "documents": ["a"]}))),
 			("/openai/v1/ocr", json_request(&json!({"model": "absent/model", "document": {"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"}}))),
+			("/openai/v1/completions", json_request(&json!({"model": "absent/model", "prompt": "def add("}))),
+			("/openai/v1/fim/completions", json_request(&json!({"model": "absent/model", "prompt": "def add(", "suffix": "return a + b"}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1280,8 +1369,10 @@ mod http {
 		assert_eq!(
 			types,
 			[
+				"gateway.completions Some(404) absent/model",
 				"gateway.decisions Some(404) absent/model",
 				"gateway.embeddings Some(404) absent/model",
+				"gateway.fim Some(404) absent/model",
 				"gateway.image_generations Some(404) absent/model",
 				"gateway.ocr Some(404) absent/model",
 				"gateway.rerank Some(404) absent/model",

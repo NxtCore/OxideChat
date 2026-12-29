@@ -43,6 +43,8 @@ pub enum MediaKind {
 	Rerank,
 	/// `/ocr`, billed per page; the document is not text input.
 	Ocr,
+	/// `/completions` and `/fim/completions`, bounded by [`GatewayInference::completion_estimate`].
+	Completion,
 	/// `/decisions`, whose input may carry images.
 	Decision,
 	/// `/images/generations` and `/images/edits`, with the number of uploaded images.
@@ -124,6 +126,38 @@ impl GatewayInference {
 		GatewayEstimate {
 			result,
 			limited: policy.has_token_rules(),
+		}
+	}
+
+	/// Bounds a text completion: every choice of every prompt may reach the output maximum. Without one the model's is
+	/// reserved but not sent, since servers stop much earlier by default and each has a default of its own;
+	/// [`Self::uncapped`] then lets a fallback target reserve its own maximum.
+	pub fn completion_estimate(&mut self, policy: &GatewayRatePolicy, request: &Map<String, Value>, cached: &mut Option<PayloadStats>) -> GatewayEstimate {
+		let stats = *cached.get_or_insert_with(|| inspect_map(request));
+		let mut one_token = media_tokens(MediaKind::Completion, request, TokenEstimate::input_for_bytes(stats.bytes));
+		one_token.output = completion_choices(request);
+		one_token.service_tier = request.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+		let given: Vec<Option<u64>> = spellings(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]).map(count_value).collect();
+		let largest = given.iter().copied().flatten().max().filter(|largest| *largest > 0);
+		// Every server knows `max_tokens`, though some read 0 as no limit; the other names only raise what is reserved,
+		// since a server that ignores them generates more. One that is no count may mean no limit, as llama.cpp's `-1`.
+		// Some servers skip a limit given as text.
+		let limited = request.get("max_tokens").filter(|limit| limit.is_number()).and_then(count_value).is_some_and(|limit| limit > 0);
+		let asked = largest.filter(|_| limited && given.iter().all(Option::is_some));
+		let bound = self.max_output_tokens.map(u64::from).or(largest.filter(|_| limited));
+		let output = asked.or(bound.map(|bound| bound.max(largest.unwrap_or(0))));
+		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| one_token.clone().with_output_of(output));
+		self.uncapped = asked.is_none().then(|| (one_token, largest.unwrap_or(0)));
+		GatewayEstimate { result, limited: policy.has_token_rules() }
+	}
+
+	/// The estimate for a fallback target with `max_output_tokens`: the admitted one, unless that was bounded by the
+	/// model instead of the request.
+	#[must_use]
+	pub fn estimate_for(&self, max_output_tokens: Option<u32>) -> TokenEstimate {
+		match (&self.uncapped, max_output_tokens) {
+			(Some((one_token, requested)), Some(output)) => one_token.clone().with_output_of(u64::from(output).max(*requested)),
+			_ => self.estimate.clone(),
 		}
 	}
 
@@ -224,7 +258,7 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut units = UnitEstimate { requests: 1, ..UnitEstimate::default() };
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
-		MediaKind::Embeddings | MediaKind::Decision => {}
+		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion => {}
 		MediaKind::Rerank => units.searches = fields.get("documents").and_then(Value::as_array).map_or(1, |documents| u32::try_from(documents.len().div_ceil(DOCUMENTS_PER_SEARCH)).unwrap_or(u32::MAX).max(1)),
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
@@ -251,12 +285,52 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 }
 
 fn image_count(fields: &Map<String, Value>) -> u64 {
-	let count = match fields.get("n") {
-		Some(Value::Number(number)) => number.as_u64(),
-		Some(Value::String(text)) => text.trim().parse().ok(),
+	fields.get("n").and_then(count_value).unwrap_or(1).max(1)
+}
+
+/// A count as a provider reads it: a number, which some clients send as a float, or its text.
+fn count_value(value: &Value) -> Option<u64> {
+	match value {
+		Value::Number(number) => number.as_u64().or_else(|| number.as_f64().and_then(whole_count)),
+		Value::String(text) => text.trim().parse().ok().or_else(|| text.trim().parse().ok().and_then(whole_count)),
 		_ => None,
+	}
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn whole_count(value: f64) -> Option<u64> {
+	(value.is_finite() && value >= 0.0).then(|| value.ceil() as u64)
+}
+
+/// A field name as a lenient server matches it: Go's JSON reader folds case, also for the two letters outside ASCII.
+fn folded_name(name: &str) -> String {
+	let fold = |letter: char| match letter {
+		'\u{17f}' => 's',
+		'\u{212a}' => 'k',
+		letter => letter.to_ascii_lowercase(),
 	};
-	count.unwrap_or(1).max(1)
+	name.chars().map(fold).collect()
+}
+
+/// Whether only a lenient server takes `name` for one of `known`.
+pub(crate) fn respells(name: &str, known: &[&str]) -> bool {
+	!known.contains(&name) && known.contains(&folded_name(name).as_str())
+}
+
+/// The values given under any spelling of `names`.
+fn spellings<'a>(fields: &'a Map<String, Value>, names: &'a [&str]) -> impl Iterator<Item = &'a Value> {
+	fields.iter().filter(|(name, value)| !value.is_null() && names.contains(&folded_name(name).as_str())).map(|(_, value)| value)
+}
+
+/// How many completions a request generates: every choice, or candidate of `best_of`, of every prompt.
+fn completion_choices(fields: &Map<String, Value>) -> u64 {
+	let entries = |value: &Value| match value {
+		Value::Array(entries) if !entries.iter().any(Value::is_number) => entries.len() as u64,
+		_ => 1,
+	};
+	let prompts = spellings(fields, &["prompt", "prompt_embeds"]).map(entries).fold(0, u64::saturating_add).max(1);
+	let choices = spellings(fields, &["n", "best_of", "n_cmpl"]).filter_map(count_value).max();
+	choices.unwrap_or(1).max(1).saturating_mul(prompts)
 }
 
 #[inline]

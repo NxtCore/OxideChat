@@ -1,12 +1,14 @@
-//! Non-chat gateway inference: embeddings, rerank, decisions, images and audio.
+//! Non-chat gateway inference: embeddings, rerank, decisions, images, audio and text completions.
 
 use super::{finish_skin, send_skin};
+use crate::types::gateway::estimate::respells;
 use crate::types::guard::with_guard_action;
 use crate::types::{
-	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, ImageFields, JobState, MediaFallback, MediaKind, RoutingField,
+	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaFallback, MediaKind, PromptFields, RoutingField,
 	admit_inference, error_response, reject_model_access, translation,
 };
 use crate::utils::gateway_limits;
+use axum::body::{Body, to_bytes};
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -18,17 +20,25 @@ use omniference::types::{ImageOperation, ModelOperation};
 use serde_json::{Map, Value};
 use std::future::Future;
 
+/// Most bytes read of a refusal; Omniference caps upstream error bodies well below it.
+const MAX_ERROR_BYTES: usize = 1024 * 1024;
+
 /// Runs a JSON non-chat request through its Omniference skin handler.
 pub async fn run_json<F, Fut>(state: &JobState, scope: GatewayRequestScope<'_>, (route, kind): (GatewayRoute, MediaKind), mut body: Map<String, Value>, handler: F) -> Response
 where
 	F: Fn(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, SkinAwareJson<Map<String, Value>>) -> Fut + Send + Sync,
 	Fut: Future<Output = Response> + Send,
 {
+	// A lenient server would let them override the model that was admitted and the usage a stream is asked for.
+	body.retain(|name, _| !respells(name, &["model", "stream", "stream_options"]));
+	if let Some(Value::Object(options)) = body.get_mut("stream_options") {
+		options.retain(|name, _| !respells(name, &["include_usage"]));
+	}
 	let admitted = match admit(state, scope, (route, kind), &mut body).await {
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
-	let image = ImageFields::of(kind, &body);
+	let prompt = PromptFields::of(kind, &body);
 	let body = move |model: String, routing: Option<RoutingField>| {
 		body.insert("model".to_owned(), Value::String(model));
 		if let Some((name, value)) = routing {
@@ -36,7 +46,7 @@ where
 		}
 		std::future::ready(SkinAwareJson(body))
 	};
-	run_with_fallback(state, admitted, image, body, handler).await
+	run_with_fallback(state, admitted, prompt, body, handler).await
 }
 
 pub(crate) async fn run_image_edit(state: &JobState, scope: GatewayRequestScope<'_>, form: GatewayForm) -> Response {
@@ -56,7 +66,7 @@ pub(crate) async fn run_image_edit(state: &JobState, scope: GatewayRequestScope<
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
-	let image = ImageFields::of(kind, &fields);
+	let prompt = PromptFields::of(kind, &fields);
 	let body = move |model: String, routing: Option<RoutingField>| {
 		fields.insert("model".to_owned(), Value::String(model.clone()));
 		if let Some((name, value)) = routing {
@@ -64,7 +74,7 @@ pub(crate) async fn run_image_edit(state: &JobState, scope: GatewayRequestScope<
 		}
 		std::future::ready((model, fields, form))
 	};
-	run_with_fallback(state, admitted, image, body, send_image_edit).await
+	run_with_fallback(state, admitted, prompt, body, send_image_edit).await
 }
 
 async fn send_image_edit(
@@ -136,11 +146,11 @@ fn refused(error: AdapterError) -> Response {
 }
 
 /// Runs a non-chat request through [`MediaFallback`] and finalizes its skin response and rate-limit reservation. The
-/// guard's refusal of an image prompt is final; a target that may not take the request is only left out.
+/// guard's refusal of a prompt is final; a target that may not take the request is only left out.
 pub(crate) async fn run_with_fallback<B, BFut, F, Fut, Build>(
 	state: &JobState,
 	admitted: AdmittedInference<'_>,
-	image: Option<ImageFields>,
+	prompt: Option<PromptFields>,
 	body: Build,
 	handler: F,
 ) -> Response
@@ -152,8 +162,8 @@ where
 	Fut: Future<Output = Response> + Send,
 {
 	let AdmittedInference { mut inference, run, admission } = admitted;
-	if let Some(image) = &image {
-		let (checked, enforced) = with_guard_action(image.check(&run, &inference)).await;
+	if let Some(prompt) = &prompt {
+		let (checked, enforced) = with_guard_action(prompt.check(&run, &inference)).await;
 		if let Err(error) = checked {
 			let response = finish_skin(inference, &run, refused(error), enforced).await;
 			return gateway_limits::complete(state, admission, response);
@@ -161,12 +171,12 @@ where
 	}
 	let admitted = inference.model_id;
 	let attempt = async |inference: &GatewayInference, build: Build| {
-		let routing = match &image {
-			Some(image) => image.admit(state, &run, inference, &admitted).await.map_err(|error| Box::new(refused(error)))?,
+		let routing = match &prompt {
+			Some(prompt) => prompt.admit(state, &run, inference, &admitted).await.map_err(|error| Box::new(refused(error)))?,
 			None => None,
 		};
 		let payload = build(inference.engine_model_id.clone(), routing).await;
-		Ok::<Response, Box<Response>>(send_skin(inference, &run, payload, &handler).await.0)
+		own_refusal(send_skin(inference, &run, payload, &handler).await.0).await
 	};
 	let Some(mut fallback) = MediaFallback::start(&inference) else {
 		let (answer, enforced) = with_guard_action(attempt(&inference, body)).await;
@@ -176,14 +186,18 @@ where
 	let mut enforced = None;
 	while let Some(model_id) = fallback.next_target(state, &run, &mut inference).await {
 		let (answer, action) = with_guard_action(attempt(&inference, body.clone())).await;
-		enforced = action;
 		match answer {
 			Ok(response) => {
+				enforced = action;
 				if fallback.record(model_id, &inference, response) {
 					break;
 				}
 			}
-			Err(refusal) => fallback.refuse(model_id, &inference, *refusal),
+			Err(refusal) => {
+				if fallback.refuse(model_id, &inference, *refusal) {
+					enforced = action;
+				}
+			}
 		}
 	}
 	let response = match fallback.finish(&mut inference) {
@@ -194,6 +208,23 @@ where
 		}
 	};
 	gateway_limits::complete(state, admission, response)
+}
+
+/// Tells a refusal of Omniference itself, whose target cannot honour the request although another may, from an answer:
+/// its 400 has a type and code no upstream error is given.
+///
+/// # Errors
+///
+/// Returns such a refusal.
+pub(crate) async fn own_refusal(response: Response) -> Result<Response, Box<Response>> {
+	if response.status() != StatusCode::BAD_REQUEST {
+		return Ok(response);
+	}
+	let (parts, body) = response.into_parts();
+	let bytes = to_bytes(body, MAX_ERROR_BYTES).await.unwrap_or_default();
+	let own = serde_json::from_slice::<Value>(&bytes).is_ok_and(|body| body["error"]["code"] == "invalid_request" && body["error"]["type"] == "inference_error");
+	let response = Response::from_parts(parts, Body::from(bytes));
+	if own { Err(Box::new(response)) } else { Ok(response) }
 }
 
 async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kind): (GatewayRoute, MediaKind), fields: &mut Map<String, Value>) -> Result<AdmittedInference<'a>, Box<Response>> {
@@ -207,6 +238,9 @@ async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kin
 	};
 	let context = scope.context;
 	let mut cached_stats = None;
-	let estimate = |inference: &mut GatewayInference| inference.media_estimate(&context.policy, kind, fields, &mut cached_stats);
+	let estimate = |inference: &mut GatewayInference| match kind {
+		MediaKind::Completion => inference.completion_estimate(&context.policy, fields, &mut cached_stats),
+		_ => inference.media_estimate(&context.policy, kind, fields, &mut cached_stats),
+	};
 	admit_inference(state, scope, route, &requested, estimate).await
 }
