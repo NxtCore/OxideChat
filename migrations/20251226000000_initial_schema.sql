@@ -228,11 +228,18 @@ CREATE TABLE IF NOT EXISTS usage (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Whether a model makes videos and does not chat: one that also writes text and has tools or reasoning (Gemini Omni) is a chat model.
+CREATE OR REPLACE FUNCTION model_only_makes_videos(caps JSONB, outputs JSONB) RETURNS BOOLEAN
+LANGUAGE SQL IMMUTABLE AS $$
+    SELECT caps ? 'VIDEO_GENERATION' AND NOT (outputs ? 'TEXT' AND caps ?| ARRAY['TOOLS', 'REASONING'])
+$$;
+
 -- Whether a model answers chat requests, from its capabilities and output modalities (the admin's or the model's own):
--- not embeddings, reranking, speech, OCR, System One, moderation or videos, not an image generator (image output counts even with tools or reasoning) and not decisions only.
+-- not embeddings, reranking, speech, OCR, System One, moderation or videos alone, not an image generator (image output counts even with tools or reasoning) and not decisions only.
 CREATE OR REPLACE FUNCTION model_serves_chat(caps JSONB, outputs JSONB) RETURNS BOOLEAN
 LANGUAGE SQL IMMUTABLE AS $$
-    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE', 'MODERATION', 'VIDEO_GENERATION']
+    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE', 'MODERATION']
+        AND NOT model_only_makes_videos(caps, outputs)
         AND NOT outputs ? 'EMBEDDINGS'
         AND NOT ((caps ? 'IMAGE_GENERATION' OR outputs ? 'IMAGE') AND NOT caps ? 'DECISION' AND NOT (outputs ? 'TEXT' AND NOT outputs ? 'IMAGE' AND caps ?| ARRAY['TOOLS', 'REASONING']))
         AND NOT (caps ? 'DECISION' AND NOT caps ?| ARRAY['TOOLS', 'REASONING'])
@@ -6106,7 +6113,9 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'pricing.rate.per_search', 'Per search'),
     ('de', 'pricing.rate.per_search', 'Pro Suche'),
     ('en', 'pricing.rate.per_page', 'Per page'),
+    ('en', 'pricing.rate.per_video_second', 'Per second of video'),
     ('de', 'pricing.rate.per_page', 'Pro Seite'),
+    ('de', 'pricing.rate.per_video_second', 'Pro Videosekunde'),
     ('en', 'pricing.context_tiers', 'Context tiers'),
     ('de', 'pricing.context_tiers', 'Kontextstufen'),
     ('en', 'pricing.context_tiers_desc', 'Rates for long prompts, from a number of input tokens on.'),
