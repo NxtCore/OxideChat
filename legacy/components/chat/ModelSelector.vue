@@ -239,6 +239,7 @@ import {Star, Bookmark, BookmarkPlus, ChevronDown, Wrench, Sparkles, Eye, Pencil
 import ModelIcon from '~/components/ModelIcon.vue';
 import ChonkCat from './ChonkCat.vue';
 import ModelPickerPopover from '~/components/ModelPickerPopover.vue';
+import {sessionEpoch} from '~/utils/inflight';
 import type {ModelList, UpdatePreferencesRequest} from '~/types/chat';
 import type {PresetResponse} from '~/types/presets';
 import {usePresetStore} from '~/stores/presetStore';
@@ -406,6 +407,7 @@ function isDefaultModel(model: ModelList): boolean {
 }
 
 async function toggleDefault(model: ModelList) {
+	const epoch = sessionEpoch();
 	const wasDefault = isDefaultModel(model);
 	const newKey = wasDefault ? null : model.model_id;
 	const update: UpdatePreferencesRequest = {default_model_key: newKey};
@@ -422,6 +424,7 @@ async function toggleDefault(model: ModelList) {
 				available = (res.options ?? []).some(o => (o.provider_slug ?? '') === currentProviderSlug);
 				checkedAvailability = true;
 			} catch (e) {
+				if (epoch !== sessionEpoch()) return;
 				console.error('Failed to check provider availability for default model:', e);
 			}
 			if (checkedAvailability && !available) {
@@ -430,7 +433,7 @@ async function toggleDefault(model: ModelList) {
 		}
 	}
 
-	await preferencesStore.updatePreferences(update);
+	if (epoch === sessionEpoch()) await preferencesStore.updatePreferences(update);
 }
 
 </script>

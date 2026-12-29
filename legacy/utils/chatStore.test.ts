@@ -87,6 +87,28 @@ beforeEach(() => {
 });
 
 describe('chat request identity', () => {
+	it('discards an arena pick after navigation without reloading the previous chat', async () => {
+		const store = useChatStore();
+		route.path = '/chats/a';
+		store.activeChat = makeResponse('a').chat;
+		const round = {user_message_id: null, candidates: [], decided: false, stream_responses: false, show_reasoning: false};
+		store.arenaRound = {...round, id: 'round-a'};
+		const pending = deferred<any>();
+		const paths: string[] = [];
+		fetchImpl = path => {
+			paths.push(path);
+			return pending.promise;
+		};
+		const pick = store.pickArenaAnswer('a', 'winner');
+		route.path = '/chats/b';
+		store.activeChat = makeResponse('b').chat;
+		store.arenaRound = {...round, id: 'round-b'};
+		pending.resolve({id: 'round-a', candidates: [], winner_message_id: 'winner'});
+		expect(await pick).toBeNull();
+		expect(store.arenaRound?.id).toBe('round-b');
+		expect(paths).toEqual(['/api/v1/chats/a/arena-rounds/round-a/pick']);
+	});
+
 	it('keeps B active when A responds and hydrates late', async () => {
 		const store = useChatStore();
 		const model = useModelStore();

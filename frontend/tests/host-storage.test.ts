@@ -151,8 +151,10 @@ test('session reset purges drafts and workspace added by a concurrent writer eve
 	second.setItem('https://two.example|' + draft, 'elsewhere');
 	expect(second.flush()).toBe(true);
 	expect(first.purgeSession(server)).toBe(true);
-	expect(prefixStorage(server, first).keys()).toEqual(['appearance']);
-	expect(fake.snapshot().values).toEqual({[server + '|appearance']: 'dark', ['https://two.example|' + draft]: 'elsewhere'});
+	const saved = prefixStorage(server, createHostStorage(fake.native));
+	expect(saved.keys()).toEqual(['appearance']);
+	expect(saved.getItem('appearance')).toBe('dark');
+	expect(fake.snapshot().values['https://two.example|' + draft]).toBe('elsewhere');
 });
 
 test('a failed purge retries against newer keys without deleting the next session’s changes', () => {
@@ -168,5 +170,59 @@ test('a failed purge retries against newer keys without deleting the next sessio
 	const draft = chatDraftKey('next', null);
 	prefixStorage(server, first).setItem(draft, 'new');
 	expect(first.flush()).toBe(true);
-	expect(fake.snapshot().values).toEqual({[server + '|' + draft]: 'new'});
+	const saved = prefixStorage(server, createHostStorage(fake.native));
+	expect(saved.keys()).toEqual([draft]);
+	expect(saved.getItem(draft)).toBe('new');
+});
+
+test('a late writer cannot restore private data after another instance signed out', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const first = createHostStorage(fake.native);
+	const late = createHostStorage(fake.native);
+	const old = prefixStorage(server, late);
+	const draft = chatDraftKey('previous', null);
+	old.setItem(draft, 'private');
+	old.setItem('oxide-active-workspace', 'private');
+	old.setItem('appearance', 'dark');
+	late.setItem('https://two.example|' + draft, 'elsewhere');
+	expect(first.purgeSession(server)).toBe(true);
+	expect(late.flush()).toBe(true);
+	const saved = createHostStorage(fake.native);
+	expect(prefixStorage(server, saved).keys()).toEqual(['appearance']);
+	expect(prefixStorage(server, saved).getItem('appearance')).toBe('dark');
+	expect(saved.getItem('https://two.example|' + draft)).toBe('elsewhere');
+	expect(old.getItem(draft)).toBeNull();
+});
+
+test('a stale draft deletion cannot erase a new session’s draft or trigger another write', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const draft = chatDraftKey('same-user', null);
+	fake.snapshot().values[server + '|' + draft] = 'old';
+	const late = createHostStorage(fake.native);
+	prefixStorage(server, late).removeItem(draft);
+	const current = createHostStorage(fake.native);
+	expect(current.purgeSession(server)).toBe(true);
+	prefixStorage(server, current).setItem(draft, 'new');
+	expect(current.flush()).toBe(true);
+	expect(late.flush()).toBe(true);
+	expect(fake.writes.length).toBe(2);
+	expect(prefixStorage(server, late).getItem(draft)).toBe('new');
+});
+
+test('retrying a failed purge preserves edits made after another instance completed the purge', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const late = createHostStorage(fake.native);
+	fake.failWrites();
+	expect(late.purgeSession(server)).toBe(false);
+	fake.failWrites(false);
+	const current = createHostStorage(fake.native);
+	expect(current.purgeSession(server)).toBe(true);
+	const draft = chatDraftKey('next', null);
+	prefixStorage(server, current).setItem(draft, 'new');
+	expect(current.flush()).toBe(true);
+	expect(late.flush()).toBe(true);
+	expect(prefixStorage(server, createHostStorage(fake.native)).getItem(draft)).toBe('new');
 });

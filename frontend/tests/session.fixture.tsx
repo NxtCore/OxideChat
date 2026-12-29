@@ -7,8 +7,8 @@ import {$fetch, useNuxtApp} from '../lib/nuxt';
 import {useModelStore} from '../stores/modelStore';
 import {useMainStore} from '../stores';
 import {changeServer} from '../lib/change-server';
-import {connect, followServer, setUpdatesMock} from '../lib/shell';
-import {activeConnection, activeInterface, createUpdatesMock} from './shell-mock';
+import {connect, followServer, onLeave, setUpdatesMock} from '../lib/shell';
+import {activeConnection, activeInterface, createUpdatesMock, newInterface} from './shell-mock';
 import {saveChatDraft, loadChatDraft} from '../../legacy/utils/chatDraft';
 
 usePage(await openPage());
@@ -23,12 +23,14 @@ const update = createUpdatesMock({
 	},
 });
 setUpdatesMock(update.updates);
-followServer(activeConnection, () => {});
+const failed = signal(false);
+followServer(activeConnection, accept => accept(), () => failed.set(true));
 const store = useMainStore();
 const status = signal('idle');
 const credentials = signal('present');
 const flushed = signal('pending');
 let writable = true;
+onLeave(() => writable);
 registerStorageFlush(() => {
 	flushed.set(loadChatDraft('user', null) || localStorage.getItem('oxide-active-workspace') || 'purged');
 	return writable;
@@ -114,6 +116,7 @@ mount(() => (
 		<Text testID="boot" onPress={() => void boot()}>Boot</Text>
 		<Text testID="body" onPress={() => void boot(true)}>Body</Text>
 		<Text testID="chat" onPress={() => void boot(true, '/api/v1/chats/abc')}>Chat</Text>
+		<Text testID="offer" onPress={() => update.setManifest(newInterface)}>{failed() ? 'failed' : 'offer'}</Text>
 		<Text testID="install" onPress={() => void connect('https://new.example.com')}>Install</Text>
 		<Text testID="finish-install" onPress={update.releaseInstall}>Finish install</Text>
 		<Text testID="switch" onPress={() => {

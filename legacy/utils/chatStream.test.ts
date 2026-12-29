@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test';
 import type {ActiveChatStream, ChatMessage} from '../types/chat';
-import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, mergeActiveStreamMessages, toFailedMessageId} from './chatStream';
+import {newMessage, buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, mergeActiveStreamMessages, toFailedMessageId} from './chatStream';
 
 function makeMessage(overrides: Partial<ChatMessage> & {id: string; role: 'user' | 'assistant'}): ChatMessage {
 	return {
@@ -21,6 +21,29 @@ function makeMessage(overrides: Partial<ChatMessage> & {id: string; role: 'user'
 		...overrides,
 	};
 }
+
+test('local messages keep the selected tools and initialize parts for their role', () => {
+	const settings = {
+		selectedModel: null,
+		reasoningEffort: null,
+		reasoningBudget: null,
+		enabledTools: ['search'],
+		selectedProviderSlug: 'provider',
+		providerRoutingMode: 'lock' as const,
+	};
+	const parts = [{type: 'text', text: 'hello'}];
+	const user = newMessage(settings, 'chat', 'user-id', {role: 'user', content: 'hello', parts});
+	const assistant = newMessage(settings, 'chat', 'assistant-id', {role: 'assistant', content: ''});
+	settings.enabledTools.length = 0;
+	expect(user.content_parts).toEqual(parts);
+	expect(assistant.content_parts).toEqual([]);
+	expect(assistant.ui_state).toEqual({});
+	for (const message of [user, assistant]) {
+		expect(message.chat_id).toBe('chat');
+		expect(message.client_id).toBe(message.id);
+		expect(message.request_settings).toMatchObject({enabled_tools: ['search'], provider_slug: 'provider', provider_routing_mode: 'lock'});
+	}
+});
 
 describe('isPersistedMessageId', () => {
 	test('accepts standard UUIDs', () => {

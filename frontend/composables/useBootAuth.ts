@@ -1,4 +1,4 @@
-import {resolveAccount} from '../../legacy/utils/bootRetry';
+import {resolveAccount, resolveLocale} from '../../legacy/utils/bootRetry';
 import {navigator} from '../lib/browser';
 import {useRouter, useRoute} from '../lib/nuxt';
 import {isServerUnreachable} from '../../legacy/utils/error';
@@ -55,7 +55,7 @@ export function useBootAuth() {
 			const resolvedLocale = store.base?.language ?? initialLocale;
 			const expectedVersion = store.base?.i18n_version ?? '';
 			if (resolvedLocale !== initialLocale || !store.i18n[resolvedLocale] || (expectedVersion && store.i18nVersions[resolvedLocale] !== expectedVersion)) {
-				await store.ensureI18n(resolvedLocale);
+				await resolveLocale(store, resolvedLocale);
 			}
 
 			if (store.base?.needs_setup) {

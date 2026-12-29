@@ -20,6 +20,35 @@ interface TurnInput {
 	excluded: string[];
 }
 
+export function newMessage(modelStore: TurnSettings, chatId: string, id: string, {role, content, parts}: Pick<TurnInput, 'content' | 'parts'> & {role: 'user' | 'assistant'}): ChatMessage {
+	const modelKey = modelStore.selectedModel?.model_id ?? '';
+	return {
+		id,
+		chat_id: chatId,
+		client_id: id,
+		role,
+		content,
+		reasoning_content: null,
+		model_id: modelKey,
+		model_key: modelKey,
+		cost_details: {input: null, output: null, reasoning: null, total: null},
+		usage_details: {input_tokens: null, output_tokens: null, reasoning_tokens: null, latency_ms: null, reasoning_latency_ms: null},
+		reasoning_details: {effort: modelStore.reasoningEffort, budget_tokens: modelStore.reasoningBudget},
+		request_settings: {
+			model_key: modelKey,
+			provider_slug: modelStore.selectedProviderSlug,
+			provider_routing_mode: modelStore.providerRoutingMode,
+			enabled_tools: [...modelStore.enabledTools],
+		},
+		tool_calls: [],
+		...(role === 'assistant' ? {content_parts: [], ui_state: {}} : parts && parts.length > 0 ? {content_parts: parts} : {}),
+		created_at: new Date().toISOString(),
+		parent_id: null,
+		fork_index: 1,
+		sibling_count: 1,
+	};
+}
+
 export function captureChatTurn(modelStore: TurnSettings, {content, parts, skipUserMessage, regenerateFromMessageId, knowledgeBaseIds, excluded}: TurnInput) {
 	const myEpoch = sessionEpoch();
 	const model = modelStore.selectedModel;

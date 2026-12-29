@@ -103,3 +103,21 @@ test('a provider refresh does not join the request for the invalidated cache', a
 	await app.press('id:options');
 	await app.waitFor('text:after');
 });
+
+test('automatic updates retry after sign-out cleanup reaches storage', async () => {
+	const app = await fixture();
+	await app.press('id:storage');
+	await app.press('id:offer');
+	await app.clock!.fastForward(600_000);
+	await app.press('id:logout');
+	await app.waitFor('text:waiting');
+	await app.press('id:finish-install');
+	await app.clock!.fastForward(5000);
+	await app.waitFor('text:cleared');
+	await app.waitFor('text:failed');
+	expect(app.texts('id:flushed')).toEqual(['purged']);
+	expect(app.host.calls()).toEqual([]);
+	await app.press('id:storage');
+	await app.clock!.fastForward(600_000);
+	await app.waitUntil(() => app.host.calls().length === 1);
+});

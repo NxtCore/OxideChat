@@ -1,5 +1,5 @@
 import {isServerUnreachable} from './error';
-import {sessionEpoch} from './inflight';
+import {inflight, sessionEpoch} from './inflight';
 
 interface BootStore {
 	bootState: 'idle' | 'booting' | 'server-starting' | 'online';
@@ -45,4 +45,25 @@ export async function resolveAccount(store: BootStore, base: Promise<void> | nul
 			delay = Math.min(delay * 2, 10000);
 		}
 	}
+}
+
+interface LocaleStore extends BootStore {
+	i18nReady: boolean;
+	ensureI18n(language: string): Promise<void>;
+}
+
+export function resolveLocale(store: LocaleStore, language: string) {
+	return inflight(`boot-locale:${language}`, async () => {
+		const session = sessionEpoch();
+		let delay = 1000;
+		await store.ensureI18n(language);
+		while (session === sessionEpoch() && !store.i18nReady) {
+			store.bootState = 'server-starting';
+			await waitForBootRetry(store, delay);
+			if (session !== sessionEpoch()) return;
+			await store.ensureI18n(language);
+			delay = Math.min(delay * 2, 10000);
+		}
+		if (session === sessionEpoch() && store.bootState === 'server-starting') store.bootState = 'online';
+	});
 }

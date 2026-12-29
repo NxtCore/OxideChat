@@ -8,7 +8,7 @@ import {useKnowledgeStore} from '~/stores/knowledgeStore';
 import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
 import {baseModelId} from '~/utils/presets';
 import {localMcpRequest} from '~/utils/localMcp';
-import {captureChatTurn, type TurnSettings, buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
+import {captureChatTurn, newMessage, buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
 import type {ActiveChatStream, Chat, ChatMessage} from '~/types/chat';
 
 async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any, signal: AbortSignal): Promise<any> {
@@ -22,35 +22,6 @@ async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferenc
 		.join('\n');
 	if (result?.isError) throw new Error(text || 'MCP tool error');
 	return {result: text};
-}
-
-function newMessage(modelStore: TurnSettings, chatId: string, id: string, role: 'user' | 'assistant', content: string, parts?: any[]): ChatMessage {
-	const modelKey = modelStore.selectedModel?.model_id ?? '';
-	return {
-		id,
-		chat_id: chatId,
-		client_id: id,
-		role,
-		content,
-		reasoning_content: null,
-		model_id: modelKey,
-		model_key: modelKey,
-		cost_details: {input: null, output: null, reasoning: null, total: null},
-		usage_details: {input_tokens: null, output_tokens: null, reasoning_tokens: null, latency_ms: null, reasoning_latency_ms: null},
-		reasoning_details: {effort: modelStore.reasoningEffort, budget_tokens: modelStore.reasoningBudget},
-		request_settings: {
-			model_key: modelKey,
-			provider_slug: modelStore.selectedProviderSlug,
-			provider_routing_mode: modelStore.providerRoutingMode,
-			enabled_tools: [...modelStore.enabledTools],
-		},
-		tool_calls: [],
-		...(role === 'assistant' ? {content_parts: [], ui_state: {}} : parts && parts.length > 0 ? {content_parts: parts} : {}),
-		created_at: new Date().toISOString(),
-		parent_id: null,
-		fork_index: 1,
-		sibling_count: 1,
-	};
 }
 
 function makePlaceholderId(prefix: string): string {
@@ -364,7 +335,7 @@ export function useChatStream() {
 			case 'title':
 				return;
 		}
-		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push({...newMessage(modelStore, agentId, placeholderId, 'assistant', ''), created_at: new Date(live?.startedAt ?? Date.now()).toISOString()});
+		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push({...newMessage(modelStore, agentId, placeholderId, {role: 'assistant', content: ''}), created_at: new Date(live?.startedAt ?? Date.now()).toISOString()});
 		return applyEvent(event, agentId, chatStore.messages.find(m => m.id === placeholderId));
 	}
 
@@ -469,8 +440,8 @@ export function useChatStream() {
 
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
 		const streamingMessageId = makePlaceholderId('streaming');
-		const userMessage = userMessageId ? newMessage(settings, chatId, userMessageId, 'user', content, parts) : null;
-		const assistantMessage: ChatMessage = {...newMessage(settings, chatId, streamingMessageId, 'assistant', ''), regenerate_from_message_id: regenerateFromMessageId};
+		const userMessage = userMessageId ? newMessage(settings, chatId, userMessageId, {role: 'user', content, parts}) : null;
+		const assistantMessage: ChatMessage = {...newMessage(settings, chatId, streamingMessageId, {role: 'assistant', content: ''}), regenerate_from_message_id: regenerateFromMessageId};
 
 		const streamEntry = chatStore.registerStream({
 			chatId,

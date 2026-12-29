@@ -21,8 +21,65 @@ test('a failed account lookup offers retry and recovers without a reload', async
 	await expect(retry).toBeHidden();
 });
 
+test('a translation outage offers retry and recovers automatically with a healthy account and base', async ({page, allowErrors}) => {
+	allowErrors(/503 .*i18n/, /Failed to fetch i18n bundle/);
+	let offline = true;
+	await page.route('**/api/v1/i18n/**', route => offline ? route.fulfill({status: 503, json: {}}) : route.continue());
+	await page.goto('/');
+	const retry = page.getByTestId('boot-retry');
+	await expect(retry).toBeVisible();
+	offline = false;
+	await expect(page.getByTestId('model-selector')).toBeVisible();
+	await expect(retry).toBeHidden();
+});
+
 test.describe('authentication', () => {
 	test.use({storageState: {cookies: [], origins: []}});
+
+	test('a delayed provider lookup cannot set another account’s default model', async ({page, api, seed, t}) => {
+		await api.post('/api/v1/auth/login', {email: ADMIN.email, password: ADMIN.password});
+		const preferences = '/api/v1/users/@me/preferences';
+		const {default_model_key, default_provider_slug} = (await api.get('/api/v1/users/@me')).preferences;
+		await api.patch(preferences, {default_model_key: null, default_provider_slug: 'existing'});
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		try {
+			await page.goto('/');
+			await page.getByTestId('model-selector').click();
+			const row = page.getByTestId('picker-model').filter({hasText: seed.model.publicId}).first();
+			await row.hover();
+			await page.route('**/api/v1/models/*/provider-options', async route => {
+				const response = await route.fetch();
+				held.resolve();
+				await release.promise;
+				await route.fulfill({response});
+			});
+			await row.getByRole('button', {name: t('chat.model_selector.toggle_default')}).click();
+			await held.promise;
+		} finally {
+			await api.patch(preferences, {default_model_key, default_provider_slug});
+		}
+		await page.keyboard.press('Escape');
+		await page.getByTestId('user-menu-trigger').click();
+		await page.getByText(t('sidebar.logout')).click();
+		await expect(page).toHaveURL(/\/auth\/login/);
+		await page.getByLabel(t('auth.login.email')).fill(MEMBER.email);
+		await page.getByLabel(t('auth.login.password')).fill(MEMBER.password);
+		await page.getByRole('button', {name: t('auth.login.submit')}).click();
+		await expect(page.getByTestId('model-selector')).toBeVisible();
+
+		const before = (await api.get('/api/v1/users/@me')).preferences;
+		const writes: string[] = [];
+		page.on('request', request => {
+			if (request.method() === 'PATCH' && request.url().endsWith(preferences)) writes.push(request.url());
+		});
+		const response = page.waitForResponse('**/api/v1/models/*/provider-options');
+		release.resolve();
+		await (await response).finished();
+		await page.waitForLoadState('networkidle');
+		expect(writes).toEqual([]);
+		expect((await api.get('/api/v1/users/@me')).preferences.default_model_key).toBe(before.default_model_key);
+	});
 
 	test('signed-out visitors are sent to the login page', async ({page}) => {
 		await page.goto('/settings/profile');

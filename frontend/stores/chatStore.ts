@@ -589,15 +589,24 @@ export const useChatStore = defineStore('chat', {
 		/** Picks the winning answer of the pending arena round, then reloads the chat, which continues with the winner. */
 		async pickArenaAnswer(chatId: string, messageId: string): Promise<ArenaRoundResponse | null> {
 			const round = this.arenaRound;
-			if (!round) return null;
+			const router = useRouter();
+			const epoch = sessionEpoch();
+			const currentChat = () => epoch === sessionEpoch() && this.activeChat?.id === chatId && chatRouteMatches(chatId, router);
+			if (!round || !currentChat()) return null;
 			const {$customFetch} = useNuxtApp();
-			const revealed = await $customFetch<ArenaRoundResponse>(`/api/v1/chats/${chatId}/arena-rounds/${round.id}/pick`, {
-				method: 'POST',
-				body: {message_id: messageId},
-			});
-			this.arenaRound = arenaRoundState(revealed);
-			await this.fetchChat(chatId, {silent: true});
-			return revealed;
+			try {
+				const revealed = await $customFetch<ArenaRoundResponse>(`/api/v1/chats/${chatId}/arena-rounds/${round.id}/pick`, {
+					method: 'POST',
+					body: {message_id: messageId},
+				});
+				if (!currentChat() || this.arenaRound?.id !== round.id) return null;
+				this.arenaRound = arenaRoundState(revealed);
+				await this.fetchChat(chatId, {silent: true});
+				return currentChat() ? revealed : null;
+			} catch (error) {
+				if (!currentChat() || this.arenaRound?.id !== round.id) return null;
+				throw error;
+			}
 		},
 
 		async fetchArenaRound(chatId: string, roundId: string): Promise<ArenaRoundResponse> {

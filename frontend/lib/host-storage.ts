@@ -37,6 +37,15 @@ function parseSnapshot(serialized: string): Snapshot {
 	return snapshot;
 }
 
+const PURGE_MARKER = 'oxide-session-purge:';
+
+function privatePrefix(key: string) {
+	const separator = key.indexOf('|');
+	if (separator < 0) return;
+	const name = key.slice(separator + 1);
+	if (name === ACTIVE_WORKSPACE_KEY || name.startsWith(DRAFT_PREFIX)) return key.slice(0, separator + 1);
+}
+
 const COMMIT_AFTER_MS = 300;
 const MAX_COMMIT_DELAY_MS = 1500;
 
@@ -50,8 +59,9 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 	let firstChange = 0;
 	let purgePrefix: string | undefined;
 
-	function purge(map: Map<string, string>) {
+	function purge(map: Map<string, string>, revision: string) {
 		if (!purgePrefix) return;
+		map.set(PURGE_MARKER + purgePrefix, revision);
 		map.delete(purgePrefix + ACTIVE_WORKSPACE_KEY);
 		const drafts = purgePrefix + DRAFT_PREFIX;
 		for (const key of map.keys()) if (key.startsWith(drafts)) map.delete(key);
@@ -68,15 +78,22 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 			const latest = parseSnapshot(native.read());
 			if (latest.revision === snapshot.revision || !stillConnected()) throw error;
 			const merged = new Map(Object.entries(latest.values));
-			purge(merged);
+			const purgedSinceRead = (prefix: string) => latest.values[PURGE_MARKER + prefix] !== snapshot.values[PURGE_MARKER + prefix];
+			if (purgePrefix && purgedSinceRead(purgePrefix)) purgePrefix = undefined;
+			purge(merged, latest.revision);
 			for (const key of pending) {
+				const prefix = privatePrefix(key);
+				if (prefix && purgedSinceRead(prefix)) {
+					pending.delete(key);
+					continue;
+				}
 				const value = values.get(key);
 				if (value === undefined) merged.delete(key);
 				else merged.set(key, value);
 			}
 			values = merged;
 			snapshot = latest;
-			return commit();
+			return pending.size || purgePrefix ? commit() : latest;
 		}
 	}
 
@@ -116,7 +133,7 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 		keys: () => [...values.keys()],
 		purgeSession(server) {
 			purgePrefix = server + '|';
-			purge(values);
+			purge(values, snapshot.revision);
 			return flush();
 		},
 		flush,

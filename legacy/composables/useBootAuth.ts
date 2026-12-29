@@ -1,4 +1,4 @@
-import {resolveAccount} from '~/utils/bootRetry';
+import {resolveAccount, resolveLocale} from '~/utils/bootRetry';
 import {useMainStore} from '~/stores';
 
 let inflightBase: Promise<void> | null = null;
@@ -55,7 +55,7 @@ export function useBootAuth() {
 				!store.i18n[resolvedLocale] ||
 				(expectedVersion && store.i18nVersions[resolvedLocale] !== expectedVersion)
 			) {
-				await store.ensureI18n(resolvedLocale);
+				await resolveLocale(store, resolvedLocale);
 			}
 
 			if (store.base?.needs_setup) {

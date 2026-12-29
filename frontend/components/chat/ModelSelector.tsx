@@ -7,6 +7,7 @@ import {Star, Bookmark, BookmarkPlus, ChevronDown, Wrench, Sparkles, Eye, Pencil
 import ModelIcon from '../ModelIcon';
 import ChonkCat from './ChonkCat';
 import ModelPickerPopover from '../ModelPickerPopover';
+import {sessionEpoch} from '../../../legacy/utils/inflight';
 import type {ModelList, UpdatePreferencesRequest} from '../../../legacy/types/chat';
 import type {PresetResponse} from '../../../legacy/types/presets';
 import {usePresetStore} from '../../stores/presetStore';
@@ -185,6 +186,7 @@ export default function ChatModelSelector(
 	}
 
 	async function toggleDefault(model: ModelList) {
+		const epoch = sessionEpoch();
 		const wasDefault = isDefaultModel(model);
 		const newKey = wasDefault ? null : model.model_id;
 		const update: UpdatePreferencesRequest = {default_model_key: newKey};
@@ -201,6 +203,7 @@ export default function ChatModelSelector(
 					available = (res.options ?? []).some(o => (o.provider_slug ?? '') === currentProviderSlug);
 					checkedAvailability = true;
 				} catch (e) {
+					if (epoch !== sessionEpoch()) return;
 					console.error('Failed to check provider availability for default model:', e);
 				}
 				if (checkedAvailability && !available) {
@@ -209,7 +212,7 @@ export default function ChatModelSelector(
 			}
 		}
 
-		await preferencesStore.updatePreferences(update);
+		if (epoch === sessionEpoch()) await preferencesStore.updatePreferences(update);
 	}
 
 	return (

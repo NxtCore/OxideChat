@@ -83,17 +83,23 @@ async function latest(server: string): Promise<Interface> {
 	return found;
 }
 
-const beforeLeaving = new Set<() => void>();
+const beforeLeaving = new Set<() => boolean>();
 
 /** Runs `save` before this interface ends: at a restart, and while it still belongs to its server. */
-export function onLeave(save: () => void): void {
+export function onLeave(save: () => boolean): void {
 	beforeLeaving.add(save);
 }
 
-const leave = () => beforeLeaving.forEach(save => save());
+function leave() {
+	for (const save of beforeLeaving) if (!save()) throw new ShellError('failed');
+}
 
 export async function reload(): Promise<void> {
 	leave();
+	await restart();
+}
+
+async function restart() {
 	if (platform.desktop) {
 		Application.restart();
 		return;
@@ -159,7 +165,7 @@ export async function disconnect(): Promise<void> {
 		const result = updates().disconnect();
 		if (result === 'failed') throw new ShellError('failed');
 		if (result !== 'ok') throw new ShellError('unsupported');
-		await reload();
+		await restart();
 	});
 }
 
