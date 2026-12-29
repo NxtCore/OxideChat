@@ -8,6 +8,7 @@ use crate::types::{
 };
 use crate::utils::auth::hash_api_secret;
 use chrono::Utc;
+use omniference::skins::DEFAULT_MODERATION_MODEL;
 use omniference::types::providers::OpenAIModel;
 use sqlx::{PgPool, types::Json};
 use std::collections::HashSet;
@@ -546,6 +547,30 @@ impl GatewayProviderModel {
 		.fetch_all(pool)
 		.await?;
 		Ok(if matches.len() == 1 { matches.pop() } else { None })
+	}
+
+	/// The provider and model a moderation request without a model may run on, `OpenAI` itself first: models with the ID
+	/// of `OpenAI`'s default the key may use, also under a publisher prefix, or none when a gateway model or alias has
+	/// that name and resolves by it.
+	///
+	/// # Errors
+	///
+	/// Returns the database error.
+	pub async fn default_moderations(pool: &PgPool, context: &GatewayAuthContext) -> Result<Vec<(String, String)>, sqlx::Error> {
+		if GatewayModel::find_name(pool, DEFAULT_MODERATION_MODEL).await?.is_some() {
+			return Ok(Vec::new());
+		}
+		sqlx::query_as(concat!(
+			"SELECT p.name, CASE WHEN m.model_id = $3 THEN p.name || '/' || m.model_id ELSE m.model_id END FROM models m JOIN providers p ON p.id = m.provider_id
+			 WHERE (m.model_id = $3 OR m.model_id LIKE '%/' || $3) AND ",
+			accessible_to_key!(),
+			" ORDER BY p.base_url ~* '^https://([a-z0-9-]+\\.)*openai\\.com(:[0-9]+)?(/|$)' DESC, p.kind = 'OPENAI' DESC, p.name"
+		))
+		.bind(context.user_id)
+		.bind(context.team_id)
+		.bind(DEFAULT_MODERATION_MODEL)
+		.fetch_all(pool)
+		.await
 	}
 
 	/// Resolves one accessible model into the bounds gateway inference needs.

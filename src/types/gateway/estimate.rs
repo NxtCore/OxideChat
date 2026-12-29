@@ -19,6 +19,8 @@ const EXTERNAL_INPUT_KEYS: [&str; 8] = [
 	"prompt",
 ];
 
+/// Bytes of text per token, for requests whose estimate stands because no reply corrects it.
+const BYTES_PER_TOKEN: u64 = 4;
 /// Audio bytes per second assumed for uploads, a low speech bitrate so the duration is not underestimated.
 const AUDIO_BYTES_PER_SECOND: u64 = 2_000;
 /// Audio input tokens per second of speech for models priced in audio tokens.
@@ -45,6 +47,8 @@ pub enum MediaKind {
 	Ocr,
 	/// `/completions` and `/fim/completions`, bounded by [`GatewayInference::completion_estimate`].
 	Completion,
+	/// `/moderations` and `/chat/moderations`: free at most providers, whose models skip the budget, else text input.
+	Moderation,
 	/// `/decisions`, whose input may carry images.
 	Decision,
 	/// `/images/generations` and `/images/edits`, with the number of uploaded images.
@@ -120,6 +124,7 @@ impl GatewayInference {
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
 			MediaKind::Ocr => Ok(0),
+			MediaKind::Moderation => Ok(stats.bytes.saturating_sub(uploaded_image_bytes(fields)).div_ceil(BYTES_PER_TOKEN)),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -258,7 +263,7 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut units = UnitEstimate { requests: 1, ..UnitEstimate::default() };
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
-		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion => {}
+		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion | MediaKind::Moderation => {}
 		MediaKind::Rerank => units.searches = fields.get("documents").and_then(Value::as_array).map_or(1, |documents| u32::try_from(documents.len().div_ceil(DOCUMENTS_PER_SEARCH)).unwrap_or(u32::MAX).max(1)),
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
@@ -282,6 +287,22 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	}
 	estimate.units = units;
 	estimate
+}
+
+/// Bytes of the `data:` URLs in `image_url` parts, which are pictures and not text input.
+fn uploaded_image_bytes(fields: &Map<String, Value>) -> u64 {
+	fn data_url(value: &Value) -> u64 {
+		let url = value.as_str().or_else(|| value["url"].as_str());
+		url.filter(|url| url.starts_with("data:")).map_or(0, json_str_len)
+	}
+	fn nested(value: &Value) -> u64 {
+		match value {
+			Value::Array(items) => items.iter().map(nested).sum(),
+			Value::Object(fields) => uploaded_image_bytes(fields),
+			_ => 0,
+		}
+	}
+	fields.iter().map(|(name, value)| if name == "image_url" { data_url(value) } else { nested(value) }).sum()
 }
 
 fn image_count(fields: &Map<String, Value>) -> u64 {

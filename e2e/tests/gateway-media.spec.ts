@@ -12,6 +12,7 @@ const PRICES = {
 	'mock-tts': {input: 0, output: 0, per_character: 0.000015},
 	'mock-ocr': {input: 0, output: 0, per_page: 0.001},
 	'mock-code': {input: 2, output: 6},
+	'mock-moderation': {input: 0, output: 0},
 } as const;
 
 type MediaModel = keyof typeof PRICES;
@@ -27,7 +28,7 @@ function file(name: string, mimeType: string, size: number) {
 
 test.describe('OpenAI gateway: non-chat models', () => {
 	test('every non-chat route is admitted, billed and logged like chat', async ({page, t, api, seed}) => {
-		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions', 'embeddings', 'rerank', 'ocr', 'completions', 'fim', 'images', 'image_edits', 'transcriptions', 'translations', 'speech']});
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Media'), base_url: `${MOCK_LLM_URL}/media`, api_key: MOCK_LLM_KEY, protocols: ['decisions', 'embeddings', 'rerank', 'ocr', 'completions', 'fim', 'moderations', 'chat_moderations', 'images', 'image_edits', 'transcriptions', 'translations', 'speech']});
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('media-key'));
 		try {
 			const sync = await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
@@ -40,6 +41,7 @@ test.describe('OpenAI gateway: non-chat models', () => {
 				await api.put(`/api/v1/admin/models/${model!.id}/pricing`, {pricing: {...price, tiers: []}});
 				ids[native] = model!.model_id;
 				if (native === 'mock-embed') await api.patch(`/api/v1/admin/models/${model!.id}`, {output_modalities: ['EMBEDDINGS']});
+				if (native === 'mock-moderation') await api.patch(`/api/v1/admin/models/${model!.id}`, {capabilities: ['MODERATION']});
 				if (native === 'mock-image') await api.patch(`/api/v1/admin/models/${model!.id}`, {output_modalities: ['IMAGE']});
 			}
 
@@ -91,6 +93,20 @@ test.describe('OpenAI gateway: non-chat models', () => {
 					send: () => call(page.request, '/fim/completions', {data: {model: ids['mock-code'], prompt: 'def add(', suffix: 'return a + b'}}),
 					cost: COMPLETION_COST,
 					check: async response => expect((await response.json()).choices[0].message.content).toContain('return a + b'),
+				},
+				{
+					path: '/moderations',
+					type: 'gateway.moderations',
+					send: () => call(page.request, '/moderations', {data: {model: ids['mock-moderation'], input: ['hello', 'BLOCKME']}}),
+					cost: 0,
+					check: async response => expect((await response.json()).results.map((result: {flagged: boolean}) => result.flagged)).toEqual([false, true]),
+				},
+				{
+					path: '/chat/moderations',
+					type: 'gateway.chat_moderations',
+					send: () => call(page.request, '/chat/moderations', {data: {model: ids['mock-moderation'], input: [{role: 'user', content: 'BLOCKME'}]}}),
+					cost: 0,
+					check: async response => expect((await response.json()).results[0].flagged).toBe(true),
 				},
 				{
 					path: '/decisions',
@@ -150,6 +166,7 @@ test.describe('OpenAI gateway: non-chat models', () => {
 			await expect(page.getByTestId('gateway-route-embeddings')).toContainText(t('developer.model_type.embedding'));
 			await expect(page.getByTestId('gateway-route-audio-speech')).toContainText(t('developer.model_type.speech'));
 			await expect(page.getByTestId('gateway-route-ocr')).toContainText(t('developer.model_type.ocr'));
+			await expect(page.getByTestId('gateway-route-moderations')).toContainText(t('developer.model_type.moderation'));
 			await expect(page.getByTestId('gateway-route-fim-completions')).toContainText(t('developer.model_type.chat'));
 
 			await page.goto('/developer/models');

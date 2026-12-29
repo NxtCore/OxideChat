@@ -2,16 +2,16 @@ use crate::routes::gateway::media::{run_form, run_image_edit, run_json};
 use crate::routes::gateway::tokens::run_count;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
-	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
+	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelAccessError, GatewayModelsQuery, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
 };
-use crate::types::{admit_inference, cache_key_hash, error_response, translation};
+use crate::types::{admit_inference, cache_key_hash, error_response, reject_model_access, translation};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
-use omniference::skins::{OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
-use omniference::types::ModelRef;
+use omniference::skins::{DEFAULT_MODERATION_MODEL, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIModerationsSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
+use omniference::types::{ModelRef, Protocol};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -173,6 +173,38 @@ pub async fn fim_completions(
 	let route = GatewayRoute::FIM;
 	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
 	run_json(&state, scope, (route, MediaKind::Completion), body, OpenAICompletionsSkin::handle_fim).await
+}
+
+/// Runs an authorized moderation request; one that names no model gets `OpenAI`'s default, from whichever provider the
+/// key may use it.
+pub async fn moderations(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(mut body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::MODERATIONS;
+	let scope = media_scope(&state, &context, log, route, false);
+	if body.get("model").is_none_or(Value::is_null) {
+		let model = match GatewayProviderModel::default_moderations(&state.db, &context).await {
+			Ok(models) => crate::ai::first_serving(models, Protocol::Moderations).await,
+			Err(error) => return reject_model_access(&scope, None, GatewayModelAccessError::Database(error), DEFAULT_MODERATION_MODEL).await,
+		};
+		body.insert("model".to_owned(), model.unwrap_or_else(|| DEFAULT_MODERATION_MODEL.to_owned()).into());
+	}
+	run_json(&state, scope, (route, MediaKind::Moderation), body, OpenAIModerationsSkin::handle_moderations).await
+}
+
+/// Runs an authorized moderation of a conversation (Mistral shape).
+pub async fn chat_moderations(
+	State(state): State<Arc<JobState>>,
+	Extension(context): Extension<GatewayAuthContext>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
+) -> Response {
+	let route = GatewayRoute::CHAT_MODERATIONS;
+	let scope = media_scope(&state, &context, log, route, false);
+	run_json(&state, scope, (route, MediaKind::Moderation), body, OpenAIModerationsSkin::handle_chat_moderations).await
 }
 
 fn is_streaming(body: &Map<String, Value>) -> bool {

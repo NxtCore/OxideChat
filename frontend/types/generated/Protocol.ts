@@ -5,4 +5,4 @@
  * whose gateway requests are then forwarded unchanged, a decision protocol (`decisions`, `systemone`), or one of the
  * other routes (`embeddings`, `rerank`, ...) in their usual shape, which the provider then answers.
  */
-export type Protocol = "chat" | "responses" | "messages" | "decisions" | "systemone" | "embeddings" | "rerank" | "images" | "image_edits" | "transcriptions" | "translations" | "speech" | "ocr" | "completions" | "fim";
+export type Protocol = "chat" | "responses" | "messages" | "decisions" | "systemone" | "embeddings" | "rerank" | "images" | "image_edits" | "transcriptions" | "translations" | "speech" | "ocr" | "completions" | "fim" | "moderations" | "chat_moderations";

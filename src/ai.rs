@@ -177,6 +177,17 @@ pub async fn registered_provider(name: &str) -> Option<ProviderConfig> {
 	manager.get_provider(name).cloned()
 }
 
+/// The model of the first of `models`, each a provider and its model, the engine knows and its provider serves `protocol` for, else the first,
+/// whose refusal then says why.
+pub async fn first_serving(models: Vec<(String, String)>, protocol: omniference::types::Protocol) -> Option<String> {
+	for (provider, model) in &models {
+		if registered_provider(provider).await.is_some_and(|provider| provider.route(protocol).is_some()) && knows_model(model).await {
+			return Some(model.clone());
+		}
+	}
+	models.into_iter().next().map(|(_, model)| model)
+}
+
 /// The request target the running engine resolves `model_key` (`provider/model`) to; a fixed model listed under an
 /// alias is sent as its upstream ID.
 pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelRef> {

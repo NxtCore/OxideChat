@@ -208,6 +208,26 @@ mod limiter {
 	}
 
 	#[tokio::test(start_paused = true)]
+	async fn a_moderation_without_usage_keeps_its_estimate() -> TestResult {
+		let state = detached_job_state();
+		let queue = OxideCostQueue::spawn(Arc::clone(&state));
+		let mut request = request();
+		request.tokens = 90;
+		Arc::make_mut(&mut request.policy).team_rules.push(rule(10, GatewayRuleMetric::Tokens, 100, 60));
+		let admission = state.gateway_limiter.admit(request.clone()).await?;
+		let metadata = BTreeMap::from([
+			("oxide_reservation_id".to_string(), admission.reservation.id.to_string()),
+			("oxide_request_type".to_string(), "gateway.moderations".to_string()),
+		]);
+		drop(admission);
+		queue.terminal_usage(CostFinalization::Done, &metadata, &UsageBreakdown::default());
+		assert_rejected(state.gateway_limiter.admit(request).await, GatewayLimitDimension::Tokens);
+		assert_eq!(state.gateway_limiter.state_counts().await?.reservations, 0);
+		queue.shutdown().await;
+		Ok(())
+	}
+
+	#[tokio::test(start_paused = true)]
 	async fn team_and_key_request_rules_are_atomic() -> TestResult {
 		let limiter = GatewayLimiter::spawn();
 		let mut request = request();
@@ -709,6 +729,19 @@ mod estimate {
 	}
 
 	#[test]
+	fn moderation_reserves_one_request_and_its_text() {
+		use crate::types::gateway::estimate::inspect_map;
+		let body = fields(serde_json::json!({"model": "m", "input": "hello"}));
+		let estimate = no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens();
+		assert_eq!((estimate.input, estimate.output), (inspect_map(&body).bytes.div_ceil(4), 0));
+		assert_eq!(estimate.units, UnitEstimate { requests: 1, ..UnitEstimate::default() });
+
+		let image = |url: String| fields(serde_json::json!({"input": [{"type": "image_url", "image_url": {"url": url}}]}));
+		let input = |body| no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens().input;
+		assert_eq!(input(image(format!("data:image/png;base64,{}", "A".repeat(100_000)))), input(image("data:".to_owned())));
+	}
+
+	#[test]
 	fn completions_reserve_every_choice_of_every_prompt() {
 		let policy = GatewayRatePolicy::default();
 		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &fields(body), &mut None).tokens();
@@ -1084,6 +1117,38 @@ mod models {
 		Ok(())
 	}
 
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_moderation_without_a_model_runs_on_the_default_of_a_usable_provider(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Moderation Team", true).await?;
+		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
+		let context = GatewayCredential::authenticate(&pool, &token).await?;
+		assert!(GatewayProviderModel::default_moderations(&pool, &context).await?.is_empty());
+		let (compatible, _) = create_provider_model(&pool, "Azure", "azure/omni-moderation-latest").await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENAI_COMPAT' WHERE id = $1").bind(compatible).execute(&pool).await?;
+		let (_, own) = create_provider_model(&pool, "OpenAI", "openai/omni-moderation-latest").await?;
+		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
+		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Azure"]);
+		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, &models[0].1).await?, Some(own));
+		assert_eq!(models[0].1, "openai/omni-moderation-latest", "a gateway model of that ID wins");
+		create_provider_model(&pool, "Aggregator", "aggregator/openai/omni-moderation-latest").await?;
+		create_provider_model(&pool, "Bare", "omni-moderation-latest").await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENAI', base_url = CASE name WHEN 'OpenAI' THEN 'https://eu.api.openai.com/v1' WHEN 'Aggregator' THEN 'https://api.openai.com.example.net' ELSE base_url END").execute(&pool).await?;
+		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
+		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Aggregator", "Azure", "Bare"]);
+		for (_, model) in &models {
+			assert!(GatewayProviderModel::resolve_accessible(&pool, &context, model).await?.is_some(), "{model}");
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn free_standing_model_types_come_from_their_capability() {
+		for (capability, output, expected) in [("MODERATION", "TEXT", "moderation"), ("OCR", "TEXT", "ocr")] {
+			assert_eq!(model_type(&[capability.to_owned()], &[output.to_owned()]), expected);
+		}
+	}
+
 	#[test]
 	fn listed_models_carry_their_omniference_type() {
 		let codes = |codes: &[&str]| codes.iter().map(ToString::to_string).collect::<Vec<String>>();
@@ -1354,6 +1419,8 @@ mod http {
 			("/openai/v1/ocr", json_request(&json!({"model": "absent/model", "document": {"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"}}))),
 			("/openai/v1/completions", json_request(&json!({"model": "absent/model", "prompt": "def add("}))),
 			("/openai/v1/fim/completions", json_request(&json!({"model": "absent/model", "prompt": "def add(", "suffix": "return a + b"}))),
+			("/openai/v1/moderations", json_request(&json!({"input": "hello"}))),
+			("/openai/v1/chat/moderations", json_request(&json!({"model": "absent/model", "input": [{"role": "user", "content": "hello"}]}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1369,11 +1436,13 @@ mod http {
 		assert_eq!(
 			types,
 			[
+				"gateway.chat_moderations Some(404) absent/model",
 				"gateway.completions Some(404) absent/model",
 				"gateway.decisions Some(404) absent/model",
 				"gateway.embeddings Some(404) absent/model",
 				"gateway.fim Some(404) absent/model",
 				"gateway.image_generations Some(404) absent/model",
+				"gateway.moderations Some(404) omni-moderation-latest",
 				"gateway.ocr Some(404) absent/model",
 				"gateway.rerank Some(404) absent/model",
 				"gateway.speech Some(404) absent/model",

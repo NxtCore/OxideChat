@@ -80,6 +80,8 @@ pub trait GatewayLimitBackend: Send + Sync {
 	async fn admit(&self, request: GatewayAdmissionRequest) -> Result<GatewayAdmission, GatewayLimitError>;
 	/// Applies the first final usage report for a reservation without blocking.
 	fn reconcile(&self, reservation: Uuid, actual_tokens: u64);
+	/// Lets the reserved tokens stand, when no usage will be reported.
+	fn keep(&self, reservation: Uuid);
 }
 
 impl GatewayLimiter {
@@ -130,6 +132,15 @@ impl GatewayLimiter {
 		response.await.map_err(|_| GatewayLimitError::Unavailable)
 	}
 
+	fn finish(&self, reservation: Uuid, actual_tokens: Option<u64>) {
+		if reservation.is_nil() {
+			return;
+		}
+		if self.control.send(Control::Reconcile(reservation, actual_tokens)).is_err() {
+			tracing::error!(%reservation, "gateway limiter stopped before usage reconciliation");
+		}
+	}
+
 	fn bypass(error: TrySendError<Admission>, limited: bool) -> Result<GatewayAdmission, GatewayLimitError> {
 		match (error, limited) {
 			(TrySendError::Full(_), true) => Err(GatewayLimitError::Overloaded),
@@ -168,12 +179,11 @@ impl GatewayLimitBackend for GatewayLimiter {
 	}
 
 	fn reconcile(&self, reservation: Uuid, actual_tokens: u64) {
-		if reservation.is_nil() {
-			return;
-		}
-		if self.control.send(Control::Reconcile(reservation, actual_tokens)).is_err() {
-			tracing::error!(%reservation, "gateway limiter stopped before usage reconciliation");
-		}
+		self.finish(reservation, Some(actual_tokens));
+	}
+
+	fn keep(&self, reservation: Uuid) {
+		self.finish(reservation, None);
 	}
 }
 
@@ -186,7 +196,7 @@ struct Admission {
 #[derive(Debug)]
 enum Control {
 	Release(Uuid),
-	Reconcile(Uuid, u64),
+	Reconcile(Uuid, Option<u64>),
 	#[cfg(test)]
 	Inspect(oneshot::Sender<GatewayStateCounts>),
 }
@@ -331,7 +341,7 @@ impl Owner {
 		}
 		let result = self.admit(&message.request, message.reservation);
 		if let Err(Ok(admission)) = message.reply.send(result) {
-			self.reconcile(admission.reservation.id, 0);
+			self.reconcile(admission.reservation.id, Some(0));
 		}
 	}
 
@@ -495,9 +505,9 @@ impl Owner {
 		self.settle(id);
 	}
 
-	fn reconcile(&mut self, id: Uuid, actual: u64) {
+	fn reconcile(&mut self, id: Uuid, actual: Option<u64>) {
 		if let Some(record) = self.reservations.get_mut(&id).filter(|record| !record.reconciled) {
-			let adjustment = (i128::from(record.estimated) - i128::from(actual)) * SCALE;
+			let adjustment = (i128::from(record.estimated) - i128::from(actual.unwrap_or(record.estimated))) * SCALE;
 			for key in &record.buckets {
 				if let Some(bucket) = self.buckets.get_mut(key) {
 					bucket.refill(Instant::now());
