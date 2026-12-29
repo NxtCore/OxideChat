@@ -19,6 +19,8 @@ const EXTERNAL_INPUT_KEYS: [&str; 8] = [
 	"prompt",
 ];
 
+/// Bytes of text per token, for requests whose estimate stands because no reply corrects it.
+const BYTES_PER_TOKEN: u64 = 4;
 /// Audio bytes per second assumed for uploads, a low speech bitrate so the duration is not underestimated.
 const AUDIO_BYTES_PER_SECOND: u64 = 2_000;
 /// Audio input tokens per second of speech for models priced in audio tokens.
@@ -122,7 +124,7 @@ impl GatewayInference {
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
 			MediaKind::Ocr => Ok(0),
-			MediaKind::Moderation => Ok(TokenEstimate::input_for_bytes(stats.bytes.saturating_sub(uploaded_image_bytes(fields)))),
+			MediaKind::Moderation => Ok(stats.bytes.saturating_sub(uploaded_image_bytes(fields)).div_ceil(BYTES_PER_TOKEN)),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -319,13 +321,18 @@ fn whole_count(value: f64) -> Option<u64> {
 }
 
 /// A field name as a lenient server matches it: Go's JSON reader folds case, also for the two letters outside ASCII.
-pub(super) fn folded_name(name: &str) -> String {
+fn folded_name(name: &str) -> String {
 	let fold = |letter: char| match letter {
 		'\u{17f}' => 's',
 		'\u{212a}' => 'k',
 		letter => letter.to_ascii_lowercase(),
 	};
 	name.chars().map(fold).collect()
+}
+
+/// Whether only a lenient server takes `name` for one of `known`.
+pub(crate) fn respells(name: &str, known: &[&str]) -> bool {
+	!known.contains(&name) && known.contains(&folded_name(name).as_str())
 }
 
 /// The largest of the counts servers know under different names, in any spelling; an error when one is given that is no

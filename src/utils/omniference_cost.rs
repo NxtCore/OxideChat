@@ -388,7 +388,9 @@ impl CostSink for OxideCostQueue {
 			let tokens = u64::from(usage.input_tokens) + u64::from(usage.output_tokens.max(usage.reasoning_tokens));
 			// Moderation replies name no usage, so their estimate stands.
 			let moderation = metadata.get("oxide_request_type").is_some_and(|kind| [GatewayRoute::MODERATIONS, GatewayRoute::CHAT_MODERATIONS].iter().any(|route| route.usage_type == kind));
-			if tokens > 0 || !moderation {
+			if moderation && tokens == 0 {
+				self.limiter.keep(id);
+			} else {
 				self.limiter.reconcile(id, tokens);
 			}
 		}
