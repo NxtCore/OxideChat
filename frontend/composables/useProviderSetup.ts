@@ -19,7 +19,7 @@ export const ROUTE_GROUPS = [
 	{label: 'settings.providers.protocols_group_decisions', protocols: DECISION_PROTOCOLS},
 ];
 const ALL_PROTOCOLS = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS];
-/** What a model of a Veo provider is unless the admin says otherwise; the catalog may not know it yet. */
+/** What a Veo model is unless the admin says otherwise; the catalog may not know it yet. */
 const VIDEO_MODEL = {capabilities: ['VIDEO_GENERATION'], output_modalities: ['VIDEO']};
 const EMPTY_MODEL: FixedModel = {id: '', alias: '', capabilities: [], input_modalities: [], output_modalities: []};
 
@@ -284,8 +284,9 @@ export function useProviderSetup() {
 
 	function fixedModels(): FixedModel[] | null | undefined {
 		if (!form.fixedModels) return null;
-		const veo = kind.value === 'GOOGLE' && form.paths[UPSTREAM_PATHS.videos]?.trim();
-		const models = form.models.map(model => ({...model, ...(veo && !model.capabilities.length && VIDEO_MODEL), id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
+		const videos = kind.value === 'GOOGLE' && form.paths[UPSTREAM_PATHS.videos]?.trim();
+		const isVeo = (model: FixedModel) => videos && model.id.trim().toLowerCase().startsWith('veo') && !model.capabilities.length && !model.output_modalities.length;
+		const models = form.models.map(model => ({...model, ...(isVeo(model) && VIDEO_MODEL), id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
 		const names = models.map(model => (model.alias ?? model.id).toLowerCase());
 		if (!models.length || models.some(model => !model.id) || new Set(models.map(model => model.id)).size !== models.length || new Set(names).size !== names.length) return undefined;
 		return models;

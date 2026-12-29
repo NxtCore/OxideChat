@@ -108,15 +108,16 @@ pub struct VideoEstimate {
 
 impl VideoEstimate {
 	#[must_use]
-	/// What the video is priced by at `rates`; `None` when they have no rate for it.
+	/// What the video is priced by at `rates`; `None` when they have no rate for one of its resolutions, which may be the
+	/// one the server reads.
 	pub fn usage(&self, rates: &omniference::catalog::OptionalRates) -> Option<omniference::catalog::VideoUsage> {
 		let usages = self.resolutions.iter().map(|resolution| omniference::catalog::VideoUsage {
 			seconds: f64::from(self.seconds),
 			resolution: Some(resolution.clone()),
 			audio: Some(self.audio),
 		});
-		let priced = usages.filter_map(|usage| Some((rates.video_second(&usage)?, usage)));
-		priced.max_by(|(a, _), (b, _)| a.total_cmp(b)).map(|(_, usage)| usage)
+		let priced: Vec<_> = usages.map(|usage| Some((rates.video_second(&usage)?, usage))).collect::<Option<_>>()?;
+		priced.into_iter().max_by(|(a, _), (b, _)| a.total_cmp(b)).map(|(_, usage)| usage)
 	}
 }
 

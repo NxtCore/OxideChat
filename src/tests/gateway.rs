@@ -819,6 +819,8 @@ mod estimate {
 		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "duration": "60s"}))), Some("duration"));
 		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"resolution": 2160}))), Some("resolution"));
 		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "Duration": 60}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"generate_audio": "maybe"}))), Some("generate_audio"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"generate_audio": " N"}))), None);
 		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"Previous_Job_Id": "video_1"}))), Some("previous_job_id"));
 		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": "", "size": null, "n": 1}))), None);
 	}
@@ -838,15 +840,29 @@ mod estimate {
 			("extra_params[num_frames]", serde_json::json!({"extra_params[num_frames]": "2400"})),
 			("seconds[]", serde_json::json!({"seconds[]": "60"})),
 			("previous_job_id", serde_json::json!({"extra_body": {"previous_job_id": "video_1"}})),
+			("previousJobId", serde_json::json!({"previousJobId": "video_1"})),
 		] {
 			assert_eq!(uncounted(body).as_deref(), Some(field));
 		}
 		assert_eq!(uncounted(serde_json::json!({"prompt": r#"{"scene": "a gear", "duration": "8s"}"#, "negative_prompt": "[blurry"})), None);
 		assert_eq!(uncounted(serde_json::json!({"input_reference[image_url]": "https://example.com/cat.png"})), None);
 		let mut spelled = fields(serde_json::json!({"generate_audio": "False"}));
-		crate::types::gateway::estimate::read_audio_flag(&mut spelled);
+		crate::types::gateway::estimate::read_audio_flag(&mut spelled, false);
 		assert_eq!(spelled["generate_audio"], false);
+		crate::types::gateway::estimate::read_audio_flag(&mut spelled, true);
+		assert_eq!(spelled["generate_audio"], "false");
 		assert_eq!(uncounted(serde_json::json!({"n": 1, "seconds": 8, "size": "720p", "fps": 24, "width": null, "provider": {"only": ["x"]}})), None);
+	}
+
+	#[test]
+	fn a_video_priced_in_tokens_is_read_under_every_name_of_theirs() {
+		use crate::types::provider_objects::with_token_usage;
+		for usage in [serde_json::json!({"output_tokens": 9}), serde_json::json!({"completion_tokens": 9, "total_tokens": 9}), serde_json::json!({"prompt_tokens": 1, "total_tokens": 10})] {
+			let read = with_token_usage(&serde_json::json!({"status": "completed", "usage": usage}));
+			assert_eq!(read.map(|video| video["usage"]["output_tokens"].clone()), Some(serde_json::json!(9)));
+		}
+		assert_eq!(with_token_usage(&serde_json::json!({"status": "completed", "usage": {"duration_seconds": 8}})), None);
+		assert_eq!(with_token_usage(&serde_json::json!({"status": "completed"})), None);
 	}
 
 	#[tokio::test]

@@ -1144,6 +1144,18 @@ impl ModelPricing {
 		Ok(Some(effective.and_then(|pricing| pricing.pricing).map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens))))
 	}
 
+	/// Whether the model's videos are priced by the tokens they report, for want of a rate per second or request.
+	///
+	/// # Errors
+	/// Returns an error when pricing cannot be loaded.
+	pub async fn prices_videos_in_tokens(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+		let pricing = Self::effective(pool, model_id).await?.and_then(|effective| effective.pricing);
+		Ok(pricing.is_some_and(|pricing| {
+			let rates = &pricing.optional;
+			rates.per_video_second.is_none() && rates.video_rates.is_empty() && rates.per_request.is_none()
+		}))
+	}
+
 	fn free(&self) -> bool {
 		self.pricing.is_some() && !self.charges()
 	}

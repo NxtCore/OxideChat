@@ -4,6 +4,7 @@
 use super::{ObjectKind, ProviderObject};
 use crate::ai;
 use crate::types::guard::budget_subject;
+use crate::types::models::ModelPricing;
 use crate::types::{
 	BACKGROUND_METADATA_KEY, BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetRequest, GATEWAY_MODEL_METADATA_KEY, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
 	REQUEST_ID_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY,
@@ -377,7 +378,7 @@ impl ProviderObject {
 			Some(id) => job.metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), id.to_string()),
 			None => job.metadata.remove(BUDGET_RESERVATION_METADATA_KEY),
 		};
-		if !Self::record(&provider, &job, &finished).await {
+		if !Self::record(state, &provider, &job, &finished).await {
 			self.log_unrecorded(state, &provider_name, (&job, &finished)).await;
 		}
 		Ok(JobProgress::Finished)
@@ -408,17 +409,52 @@ impl ProviderObject {
 		serde_json::from_slice(&body).map_err(|error| InferenceError::Upstream(error.to_string()))
 	}
 
-	async fn record(provider: &ProviderConfig, job: &ProviderJob, finished: &Value) -> bool {
+	async fn record(state: &JobState, provider: &ProviderConfig, job: &ProviderJob, finished: &Value) -> bool {
 		// Omniference takes a listed model's public name first, which may be another one's upstream ID.
 		let listed = provider.endpoint.options.models.iter().flatten().find(|model| model.id == job.model);
 		let model = listed.map_or(&job.model, |model| model.alias.as_ref().unwrap_or(&model.id));
 		let engine = ai::get();
 		let (service, started_at, metadata) = (engine.service(), job.started_at().into(), job.metadata.clone());
 		match &job.created {
-			Some(created) => service.record_video(provider, model, (created, finished), started_at, metadata).await,
+			Some(created) => match token_video(state, provider, job, finished).await {
+				Some(finished) => service.record_response(provider, model, &finished, started_at, metadata).await,
+				None => {
+					let mut finished = finished.clone();
+					// It was read by this ID; a proxy may name the job otherwise in its replies.
+					if let Some(id) = finished.get_mut("id") {
+						*id = Value::String(created.id.clone());
+					}
+					service.record_video(provider, model, (created, &finished), started_at, metadata).await
+				}
+			},
 			None => service.record_response(provider, model, finished, started_at, metadata).await,
 		}
 	}
+}
+
+/// A completed video to be recorded by its tokens, with their counts named as in a response: its model has no other rate,
+/// and the provider names no cost.
+async fn token_video(state: &JobState, provider: &ProviderConfig, job: &ProviderJob, finished: &Value) -> Option<Value> {
+	let costs = job.created.as_ref().is_some_and(|created| created.provider_cost.is_some_and(|cost| cost > 0.0));
+	if finished["status"] != "completed" || costs || provider.endpoint.kind == omniference::types::ProviderKind::OpenRouter {
+		return None;
+	}
+	let finished = with_token_usage(finished)?;
+	let model_id = job.metadata.get("oxide_model_id").and_then(|value| Uuid::parse_str(value).ok())?;
+	let in_tokens = ModelPricing::prices_videos_in_tokens(&state.db, &model_id).await;
+	in_tokens.inspect_err(|error| tracing::error!(%error, "failed to read how a video is priced")).ok()?.then_some(finished)
+}
+
+/// The job with its token counts under the names a response has; `None` when it reports none.
+pub(crate) fn with_token_usage(finished: &Value) -> Option<Value> {
+	let count = |names: [&str; 2]| names.into_iter().find_map(|name| finished["usage"][name].as_u64());
+	let input = count(["input_tokens", "prompt_tokens"]).unwrap_or(0);
+	let total = || finished["usage"]["total_tokens"].as_u64().map(|total| total.saturating_sub(input));
+	let output = count(["output_tokens", "completion_tokens"]).or_else(total)?;
+	let mut finished = finished.clone();
+	finished["usage"]["input_tokens"] = Value::from(input);
+	finished["usage"]["output_tokens"] = Value::from(output);
+	Some(finished)
 }
 
 /// Whether the provider is done with the response or video. One with a status nobody knows is taken to be running, since

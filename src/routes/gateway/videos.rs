@@ -36,9 +36,7 @@ pub async fn run_video(state: &Arc<JobState>, mut scope: GatewayRequestScope<'_>
 		let message = translation("gateway.errors.video_uncounted").replace("{field}", &field);
 		return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body");
 	}
-	if form.is_none() {
-		read_audio_flag(&mut fields);
-	}
+	read_audio_flag(&mut fields, form.is_some());
 	let earlier = match find_earlier(state, scope.context, fields.get("previous_job_id")).await {
 		Ok(earlier) => earlier,
 		Err(refusal) => return *refusal,
@@ -119,7 +117,10 @@ async fn find_earlier(state: &JobState, context: &GatewayAuthContext, earlier: O
 async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoRequestIR, estimate: TokenEstimate, client_left: oneshot::Receiver<()>) -> Response {
 	let provider_name = request.model.provider.name.clone();
 	let ids = (metadata_uuid(&request, PROVIDER_ID_METADATA_KEY), metadata_uuid(&request, "oxide_api_key_id"));
-	let mut job = job_of(state, &request, estimate).await;
+	let mut job = match job_of(state, &request, estimate).await {
+		Ok(job) => job,
+		Err(refusal) => return *refusal,
+	};
 	let (created, held) = created_or_held(context.video(request), job.hold(state), client_left).await;
 	let mut created = match created {
 		Ok(created) => created,
@@ -166,18 +167,21 @@ pub(crate) async fn created_or_held<T, H>(created: impl Future<Output = T>, hold
 	(created.await, Some(held))
 }
 
-async fn job_of(state: &JobState, request: &VideoRequestIR, estimate: TokenEstimate) -> ProviderJob {
+async fn job_of(state: &JobState, request: &VideoRequestIR, estimate: TokenEstimate) -> Result<ProviderJob, Box<Response>> {
 	let estimated_cost = match metadata_uuid(request, "oxide_model_id") {
-		Some(model_id) => ModelPricing::charged_estimate(&state.db, &model_id, estimate).await.ok().flatten().unwrap_or_default(),
+		Some(model_id) => ModelPricing::charged_estimate(&state.db, &model_id, estimate).await.map_err(|error| {
+			tracing::error!(%error, "failed to price a video job");
+			Box::new(error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.model_resolve"), "server_error", "internal_error"))
+		})?.unwrap_or_default(),
 		None => Decimal::ZERO,
 	};
-	ProviderJob {
+	Ok(ProviderJob {
 		model: request.model.model_id.clone(),
 		metadata: request.metadata.clone(),
 		estimated_cost,
 		created: None,
 		relayed: false,
-	}
+	})
 }
 
 fn metadata_uuid(request: &VideoRequestIR, key: &str) -> Option<Uuid> {

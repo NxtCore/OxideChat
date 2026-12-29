@@ -311,6 +311,9 @@ pub fn ambiguous_video_field(fields: &Map<String, Value>) -> Option<&'static str
 	if let Some(name) = fields.keys().find_map(|given| known().find(|name| given != name && folded_name(given) == *name)) {
 		return Some(name);
 	}
+	if fields.get("generate_audio").is_some_and(|audio| !audio.is_null() && audio_flag(audio).is_none()) {
+		return Some("generate_audio");
+	}
 	let given = |name: &str| fields.get(name).filter(|value| !value.is_null() && value.as_str().is_none_or(|text| !text.trim().is_empty()));
 	let length = ["seconds", "duration"].into_iter().find(|name| given(name).is_some_and(|value| count_value(value).is_none()));
 	let picture = ["resolution", "size"].into_iter().find(|name| given(name).is_some_and(|value| !value.is_string()));
@@ -348,7 +351,8 @@ fn uncounted(name: &str, value: &Value, nested: bool) -> Option<String> {
 	}
 	let plain: String = folded_name(name).chars().filter(char::is_ascii_alphanumeric).collect();
 	let plain = plain.as_str();
-	if SIZES.contains(&plain) || (nested && COUNTED.contains(&plain)) || (COUNTS.contains(&plain) && count_value(value) != Some(1)) {
+	let counted = nested || !["seconds", "duration", "resolution", "size", "generate_audio", "service_tier", "previous_job_id"].contains(&name);
+	if SIZES.contains(&plain) || (counted && COUNTED.contains(&plain)) || (COUNTS.contains(&plain) && count_value(value) != Some(1)) {
 		return Some(name.to_owned());
 	}
 	match value {
@@ -372,7 +376,7 @@ fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
 	if resolutions.is_empty() {
 		resolutions.push("720p".to_owned());
 	}
-	let silent = fields.get("generate_audio").is_some_and(is_off);
+	let silent = fields.get("generate_audio").and_then(audio_flag) == Some(false);
 	VideoEstimate {
 		seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
 		resolutions,
@@ -380,18 +384,27 @@ fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
 	}
 }
 
-fn is_off(value: &Value) -> bool {
-	match value {
-		Value::String(text) => ["false", "0", "no", "off"].contains(&text.to_ascii_lowercase().as_str()),
-		value => value == false,
+/// A boolean in every way Python servers read one; `None` for anything else.
+fn audio_flag(value: &Value) -> Option<bool> {
+	let text = match value {
+		Value::Bool(flag) => return Some(*flag),
+		Value::Number(number) => number.to_string(),
+		Value::String(text) => text.trim().to_ascii_lowercase(),
+		_ => return None,
+	};
+	match text.as_str() {
+		"true" | "1" | "yes" | "on" | "t" | "y" => Some(true),
+		"false" | "0" | "no" | "off" | "f" | "n" => Some(false),
+		_ => None,
 	}
 }
 
-/// Turns a JSON body's `generate_audio` given as text into the boolean it stands for, which is all the finished video is
-/// priced by; Omniference does so for forms.
-pub fn read_audio_flag(fields: &mut Map<String, Value>) {
-	if let Some(audio) = fields.get_mut("generate_audio").filter(|audio| audio.is_string()) {
-		*audio = Value::Bool(!is_off(audio));
+/// Rewrites `generate_audio` to the one spelling the finished video is priced by: a boolean, or its text in a form.
+pub fn read_audio_flag(fields: &mut Map<String, Value>, form: bool) {
+	if let Some(audio) = fields.get_mut("generate_audio")
+		&& let Some(flag) = audio_flag(audio)
+	{
+		*audio = if form { Value::String(flag.to_string()) } else { Value::Bool(flag) };
 	}
 }
 
