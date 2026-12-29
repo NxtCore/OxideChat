@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
@@ -36,6 +37,9 @@ const LOST_AFTER_SECONDS: i64 = 120;
 const RELAY_GRACE: Duration = Duration::from_secs(30);
 /// Waits before an object that could not be stored is stored again.
 const STORE_RETRIES: [Duration; 4] = [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(30), Duration::from_secs(120)];
+/// How often and in which steps a deletion waits for a stream to close its job.
+const CLOSE_CHECKS: u32 = 10;
+const CLOSE_CHECK: Duration = Duration::from_millis(200);
 /// How long a shutdown waits for objects that are being stored.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A job that has not finished by then is given up, unrecorded.
@@ -74,6 +78,21 @@ pub async fn close_job_records() {
 	}
 	RECORDS.close();
 	RECORDS.wait().await;
+}
+
+/// Runs what starts a job and stores it to its end, which a shutdown waits for.
+pub fn spawn_store<T: Send + 'static>(start: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
+	STORES.spawn(start)
+}
+
+/// Waits before the next of [`STORE_RETRIES`], at a shutdown not at all; `false` when there is none left.
+async fn wait_to_retry(waits: &mut impl Iterator<Item = Duration>) -> bool {
+	let Some(wait) = waits.next() else { return false };
+	tokio::select! {
+		() = tokio::time::sleep(wait) => {}
+		() = CLOSING.cancelled() => {}
+	}
+	true
 }
 
 impl ProviderJob {
@@ -147,13 +166,9 @@ impl ProviderObject {
 				if stored {
 					break;
 				}
-				let Some(wait) = waits.next() else {
+				if !wait_to_retry(&mut waits).await {
 					tracing::error!(object_id = %self.object_id, provider = %self.provider_name, "gave up on storing a provider object; a job's usage is not recorded");
 					return;
-				};
-				tokio::select! {
-					() = tokio::time::sleep(wait) => {}
-					() = CLOSING.cancelled() => {}
 				}
 			}
 			if self.job.is_some() {
@@ -161,6 +176,39 @@ impl ProviderObject {
 			}
 		});
 		attempted
+	}
+
+	/// Closes the job of a response whose usage the reply recorded; when it could not be stored, its owner is stored now.
+	pub fn close(self, state: Arc<JobState>, api_key_id: Uuid) {
+		STORES.spawn(async move {
+			let mut waits = STORE_RETRIES.into_iter();
+			loop {
+				match self.take_job(&state.db).await {
+					Ok(Some(_)) => return,
+					Ok(None) => return drop(Self { job: None, ..self }.keep(state, api_key_id)),
+					Err(error) => tracing::error!(%error, object_id = %self.object_id, "failed to close a background response"),
+				}
+				if !wait_to_retry(&mut waits).await {
+					return;
+				}
+			}
+		});
+	}
+
+	/// Whether the job has ended, with its usage recorded, before its object is deleted. A stream that just ended closes
+	/// its job a moment after the client saw the end.
+	pub async fn ends(self, state: Arc<JobState>) -> bool {
+		if self.job.as_ref().is_some_and(|job| job.relayed) {
+			for _ in 0..CLOSE_CHECKS {
+				tokio::time::sleep(CLOSE_CHECK).await;
+				if matches!(self.is_open(&state.db).await, Ok(false)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		let settled = spawn_store(async move { self.settle(&state, None).await }).await;
+		matches!(settled, Ok(Ok(JobProgress::Finished)))
 	}
 
 	/// Stores the object once, also when the client leaves meanwhile.
@@ -216,6 +264,7 @@ impl ProviderObject {
 	/// Returns an error when the provider cannot be asked or the job cannot be taken; it is then still open.
 	pub async fn settle(&self, state: &JobState, reservation: Option<Uuid>) -> anyhow::Result<JobProgress> {
 		let Some(provider_name) = self.current_provider_name(&state.db).await? else {
+			tracing::error!(object_id = %self.object_id, provider = %self.provider_name, "the provider of a job was deleted; its usage is not recorded");
 			return Ok(JobProgress::Finished);
 		};
 		let finished = match self.read(&provider_name).await {

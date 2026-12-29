@@ -8,7 +8,7 @@ use crate::types::gateway_models::pin_key;
 use crate::types::guard::GUARD_HEADER;
 use crate::types::provider_routing::refuse_restricted_upstream;
 use crate::types::{
-	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState,
+	GUARD_BLOCKED, GatewayAuthContext, GatewayInference, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, ResponsesScope, GatewayRoute, GatewayRun, JobState,
 	RequestLogContext, cache_key_hash, error_response, model_access_error_response, request_metadata, translation,
 };
 use crate::utils::gateway_limits;
@@ -21,6 +21,7 @@ use omniference::skins::{OpenAIErrorHandler, SkinContext, SkinErrorHandler, Skin
 use omniference::types::{ChatRequestIR, Message, ModelRef};
 use serde_json::{Map, Value};
 use std::future::Future;
+use uuid::Uuid;
 
 /// The chat request a body stands for, which the guard and the pin read; `None` when it cannot be read.
 type ReadRequest = fn(Value, ModelRef) -> Option<ChatRequestIR>;
@@ -31,7 +32,7 @@ type ReadRequest = fn(Value, ModelRef) -> Option<ChatRequestIR>;
 /// another target's count would be a different number.
 pub async fn run_count<F, Fut>(
 	state: &JobState,
-	(context, log): (&GatewayAuthContext, RequestLogContext),
+	(context, log, keeper): (&GatewayAuthContext, RequestLogContext, Option<Uuid>),
 	route: GatewayRoute,
 	mut body: Map<String, Value>,
 	(read, handler): (ReadRequest, F),
@@ -50,6 +51,7 @@ where
 			log,
 			usage_type: route.usage_type,
 			streaming: false,
+			responses: ResponsesScope { keeper, background: false },
 		};
 		let inference = match resolve(state, &scope, route, (&requested, &body), read).await {
 			Ok(inference) => inference,
@@ -103,6 +105,9 @@ async fn resolve(
 /// Resolves the model, passing over the targets of a gateway model the engine does not know.
 async fn resolve_known(state: &JobState, scope: &GatewayRequestScope<'_>, requested: &str, key: Option<MessageHash>) -> Result<GatewayInference, GatewayModelAccessError> {
 	let mut inference = GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, key.as_ref()).await?;
+	if let Some(provider) = scope.responses.keeper {
+		GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await?;
+	}
 	while inference.gateway.is_some() && !ai::knows_model(&inference.engine_model_id).await {
 		if !GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference).await? {
 			return Err(GatewayModelAccessError::NotFound);

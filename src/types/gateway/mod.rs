@@ -323,6 +323,16 @@ pub struct GatewayRequestScope<'a> {
 	pub log: RequestLogContext,
 	pub usage_type: &'static str,
 	pub streaming: bool,
+	pub responses: ResponsesScope,
+}
+
+/// What a Responses request needs of the target it runs on.
+#[derive(Clone, Copy, Default)]
+pub struct ResponsesScope {
+	/// The provider that keeps the response or conversation it continues.
+	pub keeper: Option<Uuid>,
+	/// Whether it asks to run on in the background.
+	pub background: bool,
 }
 
 impl GatewayRequestScope<'_> {

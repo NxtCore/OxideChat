@@ -2,7 +2,7 @@
 mod storage {
 	use crate::tests::gateway::support::{TestResult, create_key, create_key_in_new_team, create_provider_model, create_team, create_user};
 	use crate::tests::support::insert_user;
-	use crate::types::{GatewayApiKey, GatewayAuthContext, GatewayCredential, ObjectKind, ProviderJob, ProviderObject, is_finished};
+	use crate::types::{GatewayApiKey, GatewayAuthContext, GatewayCredential, ObjectKeeper, ObjectKind, ProviderJob, ProviderObject, is_finished};
 	use sqlx::PgPool;
 	use uuid::Uuid;
 
@@ -37,9 +37,10 @@ mod storage {
 			let context = context(&pool, token).await?;
 			let found = ProviderObject::find_for_key(&pool, &context, ObjectKind::Response, "resp_1").await?;
 			assert_eq!(found.map(|object| object.provider_name), allowed.then(|| "Keeper".to_owned()));
-			assert_eq!(ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Response, "resp_1").await?, !allowed);
+			let keeper = if allowed { ObjectKeeper::Own(Some(provider_id)) } else { ObjectKeeper::SomeoneElses };
+			assert_eq!(ProviderObject::keeper(&pool, &context, ObjectKind::Response, "resp_1").await?, keeper);
 			assert!(ProviderObject::find_for_key(&pool, &context, ObjectKind::Conversation, "resp_1").await?.is_none());
-			assert!(!ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Response, "resp_unknown").await?);
+			assert_eq!(ProviderObject::keeper(&pool, &context, ObjectKind::Response, "resp_unknown").await?, ObjectKeeper::Unknown);
 		}
 		Ok(())
 	}
@@ -81,7 +82,9 @@ mod storage {
 		ProviderObject::insert(&pool, (ObjectKind::Conversation, "conv_1"), &provider_id, &deleted, None).await?;
 		sqlx::query("DELETE FROM gateway_api_keys WHERE id = $1").bind(deleted).execute(&pool).await?;
 		let context = context(&pool, &other).await?;
-		assert!(ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Conversation, "conv_1").await?);
+		assert_eq!(ProviderObject::keeper(&pool, &context, ObjectKind::Conversation, "conv_1").await?, ObjectKeeper::SomeoneElses);
+		sqlx::query("DELETE FROM providers WHERE id = $1").bind(provider_id).execute(&pool).await?;
+		assert_eq!(ProviderObject::keeper(&pool, &context, ObjectKind::Conversation, "conv_1").await?, ObjectKeeper::SomeoneElses);
 		Ok(())
 	}
 
@@ -195,9 +198,16 @@ mod storage {
 			let failed = json!({"type": "response.failed", "response": {"id": "resp_stream_failed", "status": "failed"}});
 			let event = StreamEvent::OpenAIResponsesEvent { event: Some("response.failed".to_owned()), data: failed };
 			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), event).await?;
-			let rows: Vec<(String, bool)> = sqlx::query_as("SELECT object_id, job IS NOT NULL FROM gateway_provider_objects ORDER BY object_id").fetch_all(&pool).await?;
-			let expected = [("resp_fast", false), ("resp_plain", false), ("resp_queued", true), ("resp_stream_failed", true)];
-			assert_eq!(rows, expected.map(|(id, open)| (id.to_owned(), open)));
+			let expected = [("resp_fast", false), ("resp_plain", false), ("resp_queued", true), ("resp_stream_failed", true)].map(|(id, open)| (id.to_owned(), open));
+			let mut rows: Vec<(String, bool)> = Vec::new();
+			for _ in 0..50 {
+				rows = sqlx::query_as("SELECT object_id, job IS NOT NULL FROM gateway_provider_objects ORDER BY object_id").fetch_all(&pool).await?;
+				if rows == expected {
+					break;
+				}
+				tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+			}
+			assert_eq!(rows, expected);
 
 			let queued = StreamEvent::OpenAIResponsesResponse { response: json!({"id": "resp_unpolled", "status": "queued"}) };
 			let refused = relay(&pool, ids, (ProviderKind::OpenAICompat, json!({"input": "hi", "background": true})), queued).await;

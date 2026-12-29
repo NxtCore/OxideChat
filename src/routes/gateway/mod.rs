@@ -73,6 +73,7 @@ pub async fn execute_chat_completion(
 		log,
 		usage_type: GatewayRoute::CHAT.usage_type,
 		streaming: request.stream.unwrap_or(false),
+		responses: Default::default(),
 	};
 	let requested = request.model.clone();
 	let mut cached_stats = None;

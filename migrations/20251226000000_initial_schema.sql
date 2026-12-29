@@ -8030,15 +8030,15 @@ CREATE TABLE IF NOT EXISTS gateway_route_pins (
 CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
 
 -- Stored responses and conversations: which provider keeps them and which key made them, since the provider only sees
--- its own API key. A row outlives its key, so that an object nobody may use anymore does not count as unknown. `job` holds what is needed to record a background response once it finished (`ProviderJob`), NULL afterwards.
+-- its own API key. A row outlives its key and its provider, so that an object nobody may use anymore does not count as unknown. `job` holds what is needed to record a background response once it finished (`ProviderJob`), NULL afterwards.
 CREATE TABLE IF NOT EXISTS gateway_provider_objects (
     kind TEXT NOT NULL CHECK (kind IN ('response', 'conversation')),
     object_id TEXT NOT NULL,
-    provider_id UUID NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    provider_id UUID REFERENCES providers(id) ON DELETE SET NULL,
     api_key_id UUID REFERENCES gateway_api_keys(id) ON DELETE SET NULL,
     job JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (kind, object_id, provider_id)
+    UNIQUE (kind, object_id, provider_id)
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_key ON gateway_provider_objects (api_key_id);
 CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_provider ON gateway_provider_objects (provider_id);

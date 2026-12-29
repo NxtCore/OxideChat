@@ -1195,7 +1195,7 @@ mod unlogged_failures {
 	async fn budget_unavailable_is_logged_as_budget(pool: PgPool) -> TestResult {
 		let (user_id, context) = context(&pool).await?;
 		let log = RequestLogContext::start();
-		let scope = GatewayRequestScope { db: &pool, context: &context, log, usage_type: "gateway.chat", streaming: false };
+		let scope = GatewayRequestScope { db: &pool, context: &context, log, usage_type: "gateway.chat", streaming: false, responses: Default::default() };
 		let response = reject_model_access(&scope, None, GatewayModelAccessError::BudgetUnavailable, "provider/model").await;
 		assert_eq!(response.status().as_u16(), 503);
 		let row = only_row(&pool, user_id).await?;
@@ -1209,7 +1209,7 @@ mod unlogged_failures {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn database_errors_are_logged_as_internal(pool: PgPool) -> TestResult {
 		let (user_id, context) = context(&pool).await?;
-		let scope = GatewayRequestScope { db: &pool, context: &context, log: RequestLogContext::start(), usage_type: "gateway.responses", streaming: true };
+		let scope = GatewayRequestScope { db: &pool, context: &context, log: RequestLogContext::start(), usage_type: "gateway.responses", streaming: true, responses: Default::default() };
 		let response = reject_model_access(&scope, None, GatewayModelAccessError::Database(sqlx::Error::PoolTimedOut), "provider/model").await;
 		assert_eq!(response.status().as_u16(), 500);
 		let row = only_row(&pool, user_id).await?;
@@ -1224,7 +1224,7 @@ mod unlogged_failures {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn limiter_overload_is_logged_as_rate_limit(pool: PgPool) -> TestResult {
 		let (user_id, context) = context(&pool).await?;
-		let scope = GatewayRequestScope { db: &pool, context: &context, log: RequestLogContext::start(), usage_type: "gateway.chat", streaming: false };
+		let scope = GatewayRequestScope { db: &pool, context: &context, log: RequestLogContext::start(), usage_type: "gateway.chat", streaming: false, responses: Default::default() };
 		let inference = inference(&pool).await?;
 		let response = reject_limited(&scope, &inference, GatewayLimitError::Overloaded).await;
 		assert_eq!(response.status().as_u16(), 503);
@@ -1239,7 +1239,7 @@ mod unlogged_failures {
 	#[sqlx::test(migrations = "./migrations")]
 	async fn limiter_unavailable_is_logged_as_internal(pool: PgPool) -> TestResult {
 		let (user_id, context) = context(&pool).await?;
-		let scope = GatewayRequestScope { db: &pool, context: &context, log: RequestLogContext::start(), usage_type: "gateway.chat", streaming: false };
+		let scope = GatewayRequestScope { db: &pool, context: &context, log: RequestLogContext::start(), usage_type: "gateway.chat", streaming: false, responses: Default::default() };
 		let inference = inference(&pool).await?;
 		let response = reject_limited(&scope, &inference, GatewayLimitError::Unavailable).await;
 		assert_eq!(response.status().as_u16(), 503);
