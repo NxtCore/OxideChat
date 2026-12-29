@@ -21,7 +21,7 @@ macro_rules! owned_by_key {
 }
 
 impl ProviderObject {
-	/// Remembers that `provider_id` keeps the object `object_id` for `api_key_id`.
+	/// Remembers that `provider_id` keeps the object `object_id` for `api_key_id`; one that is known already stays as it is.
 	///
 	/// # Errors
 	///
@@ -33,6 +33,24 @@ impl ProviderObject {
 			.bind(provider_id)
 			.bind(api_key_id)
 			.bind(job.map(Json))
+			.execute(pool)
+			.await?;
+		Ok(())
+	}
+
+	/// Opens the object's job again when an earlier object had the same ID and is done: some servers let the client choose
+	/// it, and the new job would never be billed.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the row cannot be updated.
+	pub async fn reopen(&self, pool: &PgPool) -> Result<(), sqlx::Error> {
+		let Some(job) = &self.job else { return Ok(()) };
+		sqlx::query("UPDATE gateway_provider_objects SET job = $4, created_at = NOW() WHERE kind = $1 AND object_id = $2 AND provider_id = $3 AND job IS NULL")
+			.bind(self.kind)
+			.bind(&self.object_id)
+			.bind(self.provider_id)
+			.bind(job)
 			.execute(pool)
 			.await?;
 		Ok(())
