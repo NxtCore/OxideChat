@@ -12,7 +12,7 @@ export function maskedKey(key: DeveloperKey): string {
 	return `${key.key_prefix}…${key.last_four}`;
 }
 
-/** Every gateway base URL and the routes under it, with the model type each serves; a `/models` route lists them all. */
+/** Every gateway base URL and the routes under it, with the model type each serves, or a label for routes that run no model. */
 export const GATEWAY_ENDPOINTS = [
 	{
 		id: 'openai',
@@ -22,6 +22,7 @@ export const GATEWAY_ENDPOINTS = [
 		routes: [
 			{method: 'POST', path: '/chat/completions', type: 'chat', protocol: 'chat'},
 			{method: 'POST', path: '/responses', type: 'chat', protocol: 'responses'},
+			{method: 'POST', path: '/responses/input_tokens', type: null, label: 'developer.endpoints.count_tokens'},
 			{method: 'POST', path: '/embeddings', type: 'embedding', protocol: 'embeddings'},
 			{method: 'POST', path: '/rerank', type: 'reranking', protocol: 'rerank'},
 			{method: 'POST', path: '/ocr', type: 'ocr', protocol: 'ocr'},
@@ -32,7 +33,7 @@ export const GATEWAY_ENDPOINTS = [
 			{method: 'POST', path: '/audio/transcriptions', type: 'transcription', protocol: 'transcriptions'},
 			{method: 'POST', path: '/audio/translations', type: 'transcription', protocol: 'translations'},
 			{method: 'POST', path: '/audio/speech', type: 'speech', protocol: 'speech'},
-			{method: 'GET', path: '/models', type: null},
+			{method: 'GET', path: '/models', type: null, label: 'developer.endpoints.models'},
 		],
 	},
 	{
@@ -42,7 +43,8 @@ export const GATEWAY_ENDPOINTS = [
 		hint: 'developer.endpoints.anthropic_hint',
 		routes: [
 			{method: 'POST', path: '/messages', type: 'chat', protocol: 'messages'},
-			{method: 'GET', path: '/models', type: null},
+			{method: 'POST', path: '/messages/count_tokens', type: null, label: 'developer.endpoints.count_tokens'},
+			{method: 'GET', path: '/models', type: null, label: 'developer.endpoints.models'},
 		],
 	},
 ] as const;

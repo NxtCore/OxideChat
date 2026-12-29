@@ -2,7 +2,7 @@ import {test, expect} from './support/fixtures';
 import {expectedCost, formatMoney} from './support/cost';
 import {chatCompletion, createKeyInUi, createKeyViaApi, keyIdByName, uniqueName, waitForLog} from './support/gateway';
 import {createSyncedProvider} from './support/providers';
-import {LLM} from './support/constants';
+import {LLM, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 
 const PROMPT = 'Reply with the single word: pong';
 
@@ -21,6 +21,47 @@ function lastUsageChunk(sse: string) {
 		.map(line => JSON.parse(line.slice(6)));
 	return chunks.reverse().find(chunk => chunk.usage);
 }
+
+test.describe('gateway: token counting', () => {
+	test('both APIs count with the provider\'s counter, without a log row or a cost', async ({page, t, api, seed}) => {
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI', name: uniqueName('Counting'), base_url: `${MOCK_LLM_URL}/counting`, api_key: MOCK_LLM_KEY});
+		const uncounted = await api.post('/api/v1/admin/providers', {kind: 'OPENAI_COMPAT', name: uniqueName('Uncounted'), base_url: `${MOCK_LLM_URL}/counting`, api_key: MOCK_LLM_KEY});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('counting-key'));
+		try {
+			const modelOf = async (id: string): Promise<string> => {
+				expect((await api.post(`/api/v1/admin/providers/${id}/sync`)).success).toBe(true);
+				return (await api.get(`/api/v1/admin/providers/${id}/models`))[0].model_id;
+			};
+			const [model, plain] = [await modelOf(provider.id), await modelOf(uncounted.id)];
+			const post = (path: string, data: unknown) => page.request.post(path, {headers: {authorization: `Bearer ${key.token}`}, data, failOnStatusCode: false});
+
+			const responses = await post('/openai/v1/responses/input_tokens', {model, input: 'How long is this?', instructions: 'Be brief.'});
+			expect(responses.status(), await responses.text()).toBe(200);
+			expect(await responses.json()).toEqual({object: 'response.input_tokens', input_tokens: 3});
+			expect(responses.headers()['x-oxide-model']).toBe(model);
+
+			const messages = {messages: [{role: 'user', content: 'How long is this?'}]};
+			const anthropic = await post('/anthropic/v1/messages/count_tokens', {model, ...messages});
+			expect(anthropic.status(), await anthropic.text()).toBe(200);
+			expect((await anthropic.json()).input_tokens).toBeGreaterThan(0);
+
+			const refused = await post('/anthropic/v1/messages/count_tokens', {model: plain, ...messages});
+			expect(refused.status()).toBe(400);
+			expect((await refused.json()).error.type).toBe('invalid_request_error');
+
+			const logs = await api.get(`/api/v1/developer/request-logs?api_key_id=${key.id}`);
+			expect(logs.items).toEqual([]);
+
+			await page.goto('/developer/endpoints');
+			await expect(page.getByTestId('gateway-route-responses-input_tokens')).toContainText(t('developer.endpoints.count_tokens'));
+			await expect(page.getByTestId('gateway-route-anthropic-messages-count_tokens')).toContainText(t('developer.endpoints.count_tokens'));
+		} finally {
+			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
+			await api.delete(`/api/v1/admin/providers/${provider.id}`);
+			await api.delete(`/api/v1/admin/providers/${uncounted.id}`);
+		}
+	});
+});
 
 test.describe('OpenAI gateway: usage, cost and logs', () => {
 	test('a request with a UI-created key is logged with the provider-reported tokens and matching cost', async ({page, t, api, seed}) => {

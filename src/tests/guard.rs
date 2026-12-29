@@ -852,6 +852,25 @@ mod tests {
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
+		async fn only_an_enforced_rule_refuses_a_prompt_it_cannot_read(pool: PgPool) -> TestResult {
+			crate::i18n::I18n::init(&pool).await;
+			let admin = create_user(&pool).await?;
+			let user = create_user(&pool).await?;
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			let metadata = std::collections::BTreeMap::from([("oxide_user_id".to_string(), user.to_string())]);
+			assert!(guard.refuse_unreadable(&metadata).await.is_ok(), "no rule applies");
+			let monitor = rule(&pool, admin, GuardMode::Monitor, Uuid::new_v4()).await?;
+			monitor.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			assert!(guard.refuse_unreadable(&metadata).await.is_ok(), "a monitoring rule never refuses");
+			let enforced = rule(&pool, admin, GuardMode::Enforce, Uuid::new_v4()).await?;
+			enforced.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			assert!(guard.refuse_unreadable(&metadata).await.is_err());
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
 		async fn a_disabled_rule_saves_without_a_usable_check_model(pool: PgPool) -> TestResult {
 			let missing_model = Uuid::new_v4();
 			let enabled = input(missing_model, GuardMode::Enforce, block());

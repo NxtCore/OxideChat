@@ -37,6 +37,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 	let openai_write_router = Router::new()
 		.route("/chat/completions", post(public::openai::chat_completions))
 		.route("/responses", post(public::openai::responses))
+		.route("/responses/input_tokens", post(public::openai::input_tokens))
 		.route("/embeddings", post(public::openai::embeddings))
 		.route("/rerank", post(public::openai::rerank))
 		.route("/decisions", post(public::openai::decisions))
@@ -56,6 +57,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.merge(
 			Router::new()
 				.route("/messages", post(public::anthropic::messages))
+				.route("/messages/count_tokens", post(public::anthropic::count_tokens))
 				.layer(DefaultBodyLimit::max(GATEWAY_MESSAGES_LIMIT_BYTES))
 				.route_layer(from_fn_with_state(state.clone(), crate::routes::gateway::authenticate_write)),
 		)
