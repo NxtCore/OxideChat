@@ -117,18 +117,14 @@ async fn build_engine(
 }
 
 /// Loads every manual model price into the engine's catalog, so Omniference prices requests with it. Prices resolve
-/// against the configs this engine registered, with the vendor it resolved from each host, since the global engine is
-/// still the previous one.
+/// against the configs this engine registered, with the vendor it resolved from each host, and the models it
+/// discovered, since the global engine is still the previous one, or none at the start.
 async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
 	let catalog = engine.service().catalog();
-	match ModelPricing::engine_overrides(pool, &catalog, &registered_in(engine).await).await {
+	match ModelPricing::engine_overrides(pool, &catalog, Some(engine)).await {
 		Ok(overrides) => catalog.replace_pricing_overrides(overrides).await,
 		Err(error) => tracing::error!("Failed to load manual model prices: {error}"),
 	}
-}
-
-async fn registered_in(engine: &OmniferenceEngine) -> std::collections::HashMap<String, ProviderConfig> {
-	engine.service().provider_manager().read().await.list_providers().into_iter().map(|provider| (provider.name.clone(), provider.clone())).collect()
 }
 
 /// The running engine's model catalog, or the built-in models.dev snapshot before the engine starts.
@@ -192,12 +188,6 @@ pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelR
 /// Looks up the provider's model by its bare or qualified ID.
 pub async fn discovered_model(engine: &OmniferenceEngine, provider: &str, model_id: &str) -> Option<omniference::types::DiscoveredModel> {
 	engine.get_model(&qualified_model_id(provider, model_id)).await
-}
-
-/// The model the provider named in discovery as the one behind `model_id`, such as the one a Cortecs alias resolves to.
-pub async fn source_model(provider: &str, model_id: &str) -> Option<String> {
-	let engine = OF_ENGINE.get()?.load_full();
-	discovered_model(&engine, provider, model_id).await?.source_model
 }
 
 /// The ID the engine lists the provider's model under (`provider/model`), from its bare or qualified ID.
