@@ -5,6 +5,4 @@ keys/
 target/
 
 *.mobileprovision
-*.p12
 *.pfx
-*.secret

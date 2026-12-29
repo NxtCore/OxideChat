@@ -46,6 +46,8 @@ frontend/.env*
 *.env
 **/*.mobileprovision
 **/*.p12
+**/*.jks
+**/*.keystore
 **/*.pfx
 **/*.secret
 

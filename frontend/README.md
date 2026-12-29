@@ -132,6 +132,19 @@ Raise the NSH version in `scripts/install-nsh.sh` only after the apps with that 
 
 To work on the interface itself without the connect screen, set `url` in `server.json` and run `nsh run main.tsx --target linux`.
 
+### Android signing
+
+The Android workflow builds APK and AAB files on native packaging PRs, manual runs and `v*` release tags. PRs and manual runs produce only `android-debug`. On a tag push, a separate job in the protected `release` environment signs the files, verifies both certificates and saves `OxideChat-Android` for 14 days. The artifact contains `OxideChat.apk` for direct installation, `OxideChat.aab` for Play Console and `SHA256SUMS`. Publishing to a store or GitHub Releases is a separate step.
+
+| Purpose | GitHub environment secrets | Environment variables |
+| --- | --- | --- |
+| Direct APK signing | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` | `ANDROID_KEY_ALIAS`, `ANDROID_CERT_SHA256` |
+| Play bundle upload | `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD` | `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_CERT_SHA256` |
+
+Use separate PKCS12 keystores encoded as single-line Base64, with the same password for each key and its own keystore. Certificate fingerprints are lowercase SHA-256 hex of the DER certificate without separators. Back up the signing material offline. Keep the APK key for the life of the app. To let Play and direct installs update each other, supply the existing APK signing key when enrolling in [Play App Signing](https://developer.android.com/studio/publish/app-signing) and register the separate upload certificate. The NSH server interface has its own signing root.
+
+Choose the permanent app ID before distributing. Changing it also requires a matching NSH release certificate. The tag without `v` sets the Android version name. Increase `build` in `nsh.json` before each new native upload to Play. This is both the Android version code and the shipped NSH build. Coordinate any increase with the server interface build, which must stay higher. A server-only change needs no new Play upload.
+
 ### iOS devices and simulators
 
 On Apple silicon, install the iOS SDK and a simulator in Xcode. From this directory run

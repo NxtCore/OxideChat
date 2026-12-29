@@ -38,7 +38,7 @@ const TYPES = {
 
 const isFile = path => existsSync(path) && statSync(path).isFile();
 
-const SENSITIVE = /(?:^|[/\\])(?:\.env(?:\.|$)|keys[/\\]|[^/\\]+\.(?:secret|key|pem|crt|p12|pfx|mobileprovision)$|nsh\.json$)/i;
+const SENSITIVE = /(?:^|[/\\])(?:\.env(?:\.|$)|keys[/\\]|[^/\\]+\.(?:secret|key|pem|crt|p12|pfx|jks|keystore|mobileprovision)$|nsh\.json$)/i;
 const isSensitive = path => SENSITIVE.test(path);
 
 function forward(req, target, headers) {

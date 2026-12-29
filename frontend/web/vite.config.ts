@@ -71,7 +71,7 @@ export default defineConfig({
 				'**/.yarnrc.yml',
 				'**/.env',
 				'**/.env.*',
-				'**/*.{crt,pem,key,p12,pfx,mobileprovision,cer,der,secret}',
+				'**/*.{crt,pem,key,p12,pfx,jks,keystore,mobileprovision,cer,der,secret}',
 				'**/keys/**',
 				'**/nsh.json',
 			],

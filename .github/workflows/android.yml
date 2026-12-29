@@ -1,0 +1,121 @@
+name: Android
+
+on:
+    workflow_dispatch:
+    push:
+        tags: ['v*']
+    pull_request:
+        branches: [master]
+        paths:
+            - 'frontend/android/**'
+            - 'frontend/host/**'
+            - 'frontend/icons/icon.svg'
+            - 'frontend/lib/shell*.ts'
+            - 'frontend/nsh.json'
+            - 'frontend/package.json'
+            - 'frontend/bun.lock'
+            - 'frontend/scripts/install-nsh.sh'
+            - 'frontend/scripts/interface-config.mjs'
+            - 'frontend/scripts/nsh.mjs'
+            - 'frontend/scripts/package-native.mjs'
+            - 'frontend/scripts/shell-jar.mjs'
+            - 'frontend/scripts/staging.mjs'
+            - 'frontend/shell.tsx'
+            - 'frontend/theme.json'
+            - 'scripts/sign-android.sh'
+            - '.github/workflows/android.yml'
+
+permissions:
+    contents: read
+
+concurrency:
+    group: android-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    BUILD_TOOLS: 36.0.0
+    NDK_VERSION: 29.0.14206865
+
+jobs:
+    package:
+        runs-on: ${{ github.event_name == 'push' && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+        timeout-minutes: 90
+        defaults:
+            run:
+                working-directory: frontend
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+              with:
+                  toolchain: stable
+                  targets: aarch64-linux-android,armv7-linux-androideabi
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+            - name: Install Android tools and pinned NSH
+              run: |
+                  sdkmanager "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+                  echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+                  echo "$ANDROID_HOME/build-tools/$BUILD_TOOLS" >> "$GITHUB_PATH"
+                  sh scripts/install-nsh.sh "$RUNNER_TEMP"
+                  echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+                  bun install --frozen-lockfile --ignore-scripts
+            - name: Package the APK and Play bundle with the Rust host
+              run: |
+                  version=$(jq -er .version nsh.json)
+                  if [[ "$GITHUB_REF_TYPE" == tag ]]; then version=${GITHUB_REF_NAME#v}; fi
+                  out="$RUNNER_TEMP/packages"
+                  for format in apk aab; do
+                      bun run app:android --format "$format" --app-version "$version" --out "$out"
+                  done
+                  apksigner verify "$out/OxideChat.apk"
+                  aapt2 dump badging "$out/OxideChat.apk" > "$RUNNER_TEMP/badging"
+                  grep -F "package: name='$(jq -er .id nsh.json)'" "$RUNNER_TEMP/badging"
+                  grep -F "android.permission.INTERNET" "$RUNNER_TEMP/badging"
+                  unzip -tq "$out/OxideChat.aab"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: android-debug
+                  path: |
+                      ${{ runner.temp }}/packages/OxideChat.apk
+                      ${{ runner.temp }}/packages/OxideChat.aab
+                  if-no-files-found: error
+                  retention-days: 1
+
+    sign:
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        needs: package
+        environment: release
+        runs-on: blacksmith-2vcpu-ubuntu-2404
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  sparse-checkout: scripts/sign-android.sh
+                  sparse-checkout-cone-mode: false
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: android-debug
+                  path: packages
+            - name: Install Android signing tools
+              run: |
+                  sdkmanager "build-tools;$BUILD_TOOLS"
+                  echo "$ANDROID_HOME/build-tools/$BUILD_TOOLS" >> "$GITHUB_PATH"
+            - name: Sign and verify both certificates
+              env:
+                  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+                  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+                  ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+                  ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+                  ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+                  ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+                  ANDROID_UPLOAD_KEY_ALIAS: ${{ vars.ANDROID_UPLOAD_KEY_ALIAS }}
+                  ANDROID_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
+              run: scripts/sign-android.sh packages signed
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: OxideChat-Android
+                  path: signed/
+                  if-no-files-found: error
+                  retention-days: 14
