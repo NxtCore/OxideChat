@@ -23,7 +23,7 @@ impl PromptFields {
 	pub fn of(kind: MediaKind, fields: &Map<String, Value>) -> Option<Self> {
 		let messages = match kind {
 			MediaKind::Image { .. } => Some(text_messages(fields, &["prompt"])),
-			MediaKind::Video => Some(text_messages(fields, &["prompt", "negative_prompt"])),
+			MediaKind::Video => video_messages(fields),
 			MediaKind::Completion => completion_messages(fields),
 			_ => return None,
 		};
@@ -70,6 +70,13 @@ impl PromptFields {
 
 fn text_messages(fields: &Map<String, Value>, names: &[&str]) -> Vec<Message> {
 	names.iter().filter_map(|name| fields.get(*name)?.as_str().and_then(prompt_message)).collect()
+}
+
+/// The prompt and the negative prompt; `None` when one is not text, such as a form field given twice.
+fn video_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
+	const PROMPTS: [&str; 2] = ["prompt", "negative_prompt"];
+	let readable = PROMPTS.iter().filter_map(|name| fields.get(*name)).all(|value| value.is_null() || value.is_string());
+	readable.then(|| text_messages(fields, &PROMPTS))
 }
 
 /// The prompts and the suffix as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or

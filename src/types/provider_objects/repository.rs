@@ -13,10 +13,10 @@ macro_rules! object_select {
 	};
 }
 
-/// The object was made with the calling key ($1), or with another key of the same user ($2) in the same team ($3).
+/// The object was made with the calling key ($1), one it was rotated from or to, or with another key of the same user ($2) in the same team ($3).
 macro_rules! owned_by_key {
 	() => {
-		"EXISTS (SELECT 1 FROM gateway_api_keys k WHERE k.id = o.api_key_id AND (k.id = $1 OR (k.user_id = $2 AND k.team_id = $3)))"
+		"EXISTS (SELECT 1 FROM gateway_api_keys k WHERE k.id = o.api_key_id AND (k.family_id = (SELECT family_id FROM gateway_api_keys WHERE id = $1) OR (k.user_id = $2 AND k.team_id = $3)))"
 	};
 }
 

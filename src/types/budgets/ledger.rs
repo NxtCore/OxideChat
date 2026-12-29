@@ -101,20 +101,22 @@ pub struct UnitEstimate {
 /// The video a request asks for.
 pub struct VideoEstimate {
 	pub seconds: u32,
-	/// Its name or `WIDTHxHEIGHT`, as the client gave it; the price list knows every spelling.
-	pub resolution: String,
+	/// Names or `WIDTHxHEIGHT`, as the client gave them; the price list knows every spelling, and the dearest one counts.
+	pub resolutions: Vec<String>,
 	pub audio: bool,
 }
 
 impl VideoEstimate {
 	#[must_use]
-	/// What the video is priced by.
-	pub fn usage(self) -> omniference::catalog::VideoUsage {
-		omniference::catalog::VideoUsage {
+	/// What the video is priced by at `rates`; `None` when they have no rate for it.
+	pub fn usage(&self, rates: &omniference::catalog::OptionalRates) -> Option<omniference::catalog::VideoUsage> {
+		let usages = self.resolutions.iter().map(|resolution| omniference::catalog::VideoUsage {
 			seconds: f64::from(self.seconds),
-			resolution: Some(self.resolution),
+			resolution: Some(resolution.clone()),
 			audio: Some(self.audio),
-		}
+		});
+		let priced = usages.filter_map(|usage| Some((rates.video_second(&usage)?, usage)));
+		priced.max_by(|(a, _), (b, _)| a.total_cmp(b)).map(|(_, usage)| usage)
 	}
 }
 

@@ -2,7 +2,7 @@
 mod storage {
 	use crate::tests::gateway::support::{TestResult, create_key, create_key_in_new_team, create_provider_model, create_team, create_user};
 	use crate::tests::support::insert_user;
-	use crate::types::{GatewayAuthContext, GatewayCredential, ObjectKind, ProviderJob, ProviderObject};
+	use crate::types::{GatewayApiKey, GatewayAuthContext, GatewayCredential, ObjectKind, ProviderJob, ProviderObject, is_finished};
 	use sqlx::PgPool;
 	use uuid::Uuid;
 
@@ -43,6 +43,33 @@ mod storage {
 			assert!(!ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Response, "resp_unknown").await?);
 		}
 		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_rotated_key_keeps_its_objects_without_a_user(pool: PgPool) -> TestResult {
+		let user = create_user(&pool).await?;
+		let team = create_team(&pool, user, "Service", true).await?;
+		let scopes = || serde_json::json!(["inference:write"]);
+		let (key_id, old) = create_key(&pool, user, team, scopes()).await?;
+		let (other_id, other) = create_key(&pool, user, team, scopes()).await?;
+		let (_, _, new) = GatewayApiKey::rotate(&pool, &user, &key_id, Some(3600)).await?;
+		sqlx::query("UPDATE gateway_api_keys SET user_id = NULL").execute(&pool).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		ProviderObject::insert(&pool, (ObjectKind::Conversation, "conv_1"), &provider_id, &key_id, None).await?;
+		for (token, allowed) in [(&old, true), (&new, true), (&other, false)] {
+			let context = context(&pool, token).await?;
+			assert_eq!(ProviderObject::find_for_key(&pool, &context, ObjectKind::Conversation, "conv_1").await?.is_some(), allowed);
+		}
+		assert_ne!(key_id, other_id);
+		Ok(())
+	}
+
+	#[test]
+	fn only_known_endings_finish_a_job() {
+		for (status, finished) in [("completed", true), ("failed", true), ("incomplete", true), ("cancelled", true), ("queued", false), ("paused", false)] {
+			assert_eq!(is_finished(ObjectKind::Response, &serde_json::json!({"status": status})), finished, "{status}");
+		}
+		assert!(!is_finished(ObjectKind::Response, &serde_json::json!({})));
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
@@ -122,19 +149,23 @@ mod storage {
 		use serde_json::{Value, json};
 		use tokio_util::sync::CancellationToken;
 
-		struct Answers(Value);
+		struct Answers(StreamEvent);
 
 		#[async_trait]
 		impl RequestHandler for Answers {
 			async fn handle(&self, _request: ChatRequestIR, _cancel: CancellationToken) -> anyhow::Result<ChatStream> {
-				let events = [StreamEvent::OpenAIResponsesResponse { response: self.0.clone() }, StreamEvent::Done];
+				let events = [self.0.clone(), StreamEvent::Done];
 				Ok(Box::new(futures_util::stream::iter(events)))
 			}
 		}
 
 		async fn send(pool: &PgPool, (key_id, provider_id, model_id): (Uuid, Uuid, Uuid), body: Value, answer: Value) -> TestResult {
+			relay(pool, (key_id, provider_id, model_id), (ProviderKind::OpenAI, body), StreamEvent::OpenAIResponsesResponse { response: answer }).await
+		}
+
+		async fn relay(pool: &PgPool, (key_id, provider_id, model_id): (Uuid, Uuid, Uuid), (kind, body): (ProviderKind, Value), answer: StreamEvent) -> TestResult {
 			let mut model = model_ref();
-			model.provider.endpoint.kind = ProviderKind::OpenAI;
+			model.provider.endpoint.kind = kind;
 			model.provider.catalog_provider_slug = None;
 			let metadata = [("oxide_api_key_id", key_id), ("oxide_provider_id", provider_id), ("oxide_model_id", model_id)];
 			let request = ChatRequestIR {
@@ -150,6 +181,7 @@ mod storage {
 
 		#[sqlx::test(migrations = "./migrations")]
 		async fn stored_responses_are_remembered_and_background_ones_stay_open(pool: PgPool) -> TestResult {
+			crate::i18n::I18n::init(&pool).await;
 			let user = create_user(&pool).await?;
 			let (key_id, _) = create_key_in_new_team(&pool, user, json!(["inference:write"])).await?;
 			let (provider_id, model_id) = create_provider_model(&pool, "Keeper", "m").await?;
@@ -160,15 +192,16 @@ mod storage {
 			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_queued", "status": "queued"})).await?;
 			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_fast", "status": "completed"})).await?;
 
-			let mut rows: Vec<(String, bool)> = Vec::new();
-			for _ in 0..50 {
-				rows = sqlx::query_as("SELECT object_id, job IS NOT NULL FROM gateway_provider_objects ORDER BY object_id").fetch_all(&pool).await?;
-				if rows.len() == 3 {
-					break;
-				}
-				tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-			}
-			assert_eq!(rows, [("resp_fast".to_owned(), false), ("resp_plain".to_owned(), false), ("resp_queued".to_owned(), true)]);
+			let failed = json!({"type": "response.failed", "response": {"id": "resp_stream_failed", "status": "failed"}});
+			let event = StreamEvent::OpenAIResponsesEvent { event: Some("response.failed".to_owned()), data: failed };
+			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), event).await?;
+			let rows: Vec<(String, bool)> = sqlx::query_as("SELECT object_id, job IS NOT NULL FROM gateway_provider_objects ORDER BY object_id").fetch_all(&pool).await?;
+			let expected = [("resp_fast", false), ("resp_plain", false), ("resp_queued", true), ("resp_stream_failed", true)];
+			assert_eq!(rows, expected.map(|(id, open)| (id.to_owned(), open)));
+
+			let queued = StreamEvent::OpenAIResponsesResponse { response: json!({"id": "resp_unpolled", "status": "queued"}) };
+			let refused = relay(&pool, ids, (ProviderKind::OpenAICompat, json!({"input": "hi", "background": true})), queued).await;
+			assert!(refused.is_err());
 			Ok(())
 		}
 	}

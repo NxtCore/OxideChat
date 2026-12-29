@@ -439,6 +439,11 @@ impl GatewayApiKey {
 		.bind(replacement.id)
 		.execute(&mut *tx)
 		.await?;
+		sqlx::query("UPDATE gateway_api_keys SET family_id = (SELECT family_id FROM gateway_api_keys WHERE id = $1) WHERE id = $2")
+			.bind(key_id)
+			.bind(replacement.id)
+			.execute(&mut *tx)
+			.await?;
 		sqlx::query(
 			"INSERT INTO budget_assignments (budget_id, api_key_id) SELECT budget_id, $2 FROM budget_assignments WHERE api_key_id = $1",
 		)

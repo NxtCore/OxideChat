@@ -2,11 +2,11 @@
 //! finished the job, so it becomes a [`ProviderJob`] instead of being recorded with the response.
 
 use super::media::{admit, run_with_fallback};
-use super::stored::foreign_object;
+use super::stored::unknown_object;
 use crate::types::models::ModelPricing;
 use crate::types::{
-	GatewayRequestScope, GatewayRoute, JobState, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
-	TokenEstimate, error_response, translation,
+	GatewayAuthContext, GatewayRequestScope, GatewayRoute, JobState, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
+	TokenEstimate, error_response, spawn_store, translation,
 };
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
@@ -18,18 +18,13 @@ use omniference::types::{ImageInput, ModelOperation, VideoInput, VideoJob, Video
 use serde_json::{Map, Value};
 use sqlx::types::Json;
 use std::sync::Arc;
-use std::time::Duration;
 use uuid::Uuid;
-
-/// Waits before a video job that could not be stored is stored again.
-const STORE_RETRIES: [Duration; 4] = [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(30), Duration::from_secs(120)];
 
 /// Starts a video job and watches it until its usage is recorded. `form` holds the uploaded image of a form (`Some(None)`
 /// without one) and is `None` for a JSON body.
 pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, mut fields: Map<String, Value>, form: Option<Option<ImageInput>>) -> Response {
-	let earlier = fields.get("previous_job_id").and_then(Value::as_str).map(|id| (ObjectKind::Video, id.to_owned()));
-	if let Some(refusal) = foreign_object(state, scope.context, earlier.as_slice()).await {
-		return refusal;
+	if let Err(refusal) = check_earlier(state, scope.context, fields.get("previous_job_id")).await {
+		return *refusal;
 	}
 	let admitted = match admit(state, scope, (GatewayRoute::VIDEOS, MediaKind::Video), &mut fields).await {
 		Ok(admitted) => admitted,
@@ -64,7 +59,7 @@ pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, mu
 			// A client that leaves must not lose a job the provider already bills.
 			let started = {
 				let context = context.clone();
-				tokio::spawn(async move { start(&state, &context, request, estimate).await })
+				spawn_store(async move { start(&state, &context, request, estimate).await })
 			};
 			started.await.unwrap_or_else(|error| {
 				tracing::error!(%error, "starting a video job panicked");
@@ -73,6 +68,26 @@ pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, mu
 		}
 	};
 	run_with_fallback(state, admitted, prompt, payload, handler).await
+}
+
+/// Refuses to continue a video that is not the key's own; every key shares the provider's API key, so the provider would.
+async fn check_earlier(state: &JobState, context: &GatewayAuthContext, earlier: Option<&Value>) -> Result<(), Box<Response>> {
+	let id = match earlier {
+		None | Some(Value::Null) => return Ok(()),
+		Some(Value::String(id)) => id,
+		Some(_) => {
+			let message = translation("gateway.errors.video_previous");
+			return Err(Box::new(error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body")));
+		}
+	};
+	match ProviderObject::find_for_key(&state.db, context, ObjectKind::Video, id).await {
+		Ok(Some(_)) => Ok(()),
+		Ok(None) => Err(Box::new(unknown_object(id))),
+		Err(error) => {
+			tracing::error!(%error, "failed to look up the video a request continues");
+			Err(Box::new(error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.stored_lookup"), "server_error", "internal_error")))
+		}
+	}
 }
 
 async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoRequestIR, estimate: TokenEstimate) -> Response {
@@ -97,7 +112,15 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 		created: Some(created),
 		relayed: false,
 	};
-	remember(state, (object_id, provider_id, provider_name), &api_key_id, job).await;
+	let object = ProviderObject {
+		kind: ObjectKind::Video,
+		object_id,
+		provider_id,
+		provider_name,
+		job: Some(Json(job)),
+		created_at: Utc::now(),
+	};
+	let _ = object.keep(Arc::clone(state), api_key_id).await;
 	response
 }
 
@@ -107,39 +130,4 @@ pub(crate) fn keep_billed_fields(created: &mut VideoJob) {
 	if let Some(job) = created.raw.as_object_mut() {
 		job.retain(|name, _| BILLED.contains(&name.as_str()));
 	}
-}
-
-/// Stores the job, so its owner can read it, and starts to watch it once it is stored: a job without a row is not billed.
-async fn remember(state: &Arc<JobState>, (object_id, provider_id, provider_name): (String, Uuid, String), api_key_id: &Uuid, job: ProviderJob) {
-	let object = ProviderObject {
-		kind: ObjectKind::Video,
-		object_id,
-		provider_id,
-		provider_name,
-		job: Some(Json(job)),
-		created_at: Utc::now(),
-	};
-	let (state, api_key_id) = (Arc::clone(state), *api_key_id);
-	if store(&state, &object, &api_key_id).await {
-		object.watch(state);
-		return;
-	}
-	tokio::spawn(async move {
-		for wait in STORE_RETRIES {
-			tokio::time::sleep(wait).await;
-			if store(&state, &object, &api_key_id).await {
-				object.watch(state);
-				return;
-			}
-		}
-		tracing::error!(object_id = %object.object_id, provider = %object.provider_name, "gave up on storing a video job; its usage is not recorded");
-	});
-}
-
-async fn store(state: &JobState, object: &ProviderObject, api_key_id: &Uuid) -> bool {
-	let job = object.job.as_ref().map(|Json(job)| job);
-	ProviderObject::insert(&state.db, (object.kind, &object.object_id), &object.provider_id, api_key_id, job)
-		.await
-		.inspect_err(|error| tracing::error!(%error, object_id = %object.object_id, "failed to remember a video job"))
-		.is_ok()
 }

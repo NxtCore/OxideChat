@@ -1,4 +1,3 @@
-use crate::types::VideoEstimate;
 use super::SubagentModel;
 use super::rows::{ModelAccessRow, ModelDetailedRow, ModelListAdminRow, ModelListPublicRow, ModelPricingRow};
 use super::{PricedModel, Model, ModelDetailed, ModelListAdmin, ModelListParams, ModelListPublic, ModelPricing, ModelSyncInput, ModelSyncSummary, ModelViewer, PriceRange, PricedSheet, PriceSheet, PriceSheetError};
@@ -1144,7 +1143,7 @@ impl ModelPricing {
 			requests: units.requests,
 			searches: clamp(priced(rates.optional.per_search, u64::from(units.searches))),
 			pages: clamp(priced(rates.optional.per_page, u64::from(units.pages))),
-			video: units.video.clone().map(VideoEstimate::usage).filter(|video| rates.optional.video_second(video).is_some()),
+			video: units.video.as_ref().and_then(|video| video.usage(&rates.optional)),
 			..Default::default()
 		};
 		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)

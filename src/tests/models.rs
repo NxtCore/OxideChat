@@ -1084,7 +1084,10 @@ mod price_sheets {
 			"input": 0, "output": 0, "per_video_second": 0.4, "video_rates": [{"resolution": "4k", "per_second": 0.6}, {"audio": false, "per_second": 0.2}]
 		})).expect("sheet");
 		assert!(video.rates.charges_per_unit());
-		let rate = |sheet: &PriceSheet, height: u32, audio| sheet.to_engine().and_then(|pricing| pricing.optional.video_second(&crate::types::VideoEstimate { seconds: 1, resolution: format!("{height}p"), audio }.usage()));
+		let rate = |sheet: &PriceSheet, height: u32, audio| {
+			let video = crate::types::VideoEstimate { seconds: 1, resolutions: vec!["1p".to_owned(), format!("{height}p")], audio };
+			sheet.to_engine().and_then(|pricing| pricing.optional.video_second(&video.usage(&pricing.optional)?))
+		};
 		assert_eq!((rate(&video, 720, true), rate(&video, 2160, true), rate(&video, 720, false)), (Some(0.4), Some(0.6), Some(0.2)));
 		let manual: PriceSheet = serde_json::from_value(serde_json::json!({"per_video_second": 0.1})).expect("sheet");
 		assert_eq!(rate(&manual.over(Some(&video)), 2160, true), Some(0.1), "a manual rate replaces the catalog's exceptions");

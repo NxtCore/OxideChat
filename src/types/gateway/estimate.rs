@@ -127,6 +127,7 @@ impl GatewayInference {
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
 			MediaKind::Ocr | MediaKind::Video => Ok(0),
+			MediaKind::Moderation => Ok(TokenEstimate::input_for_bytes(stats.bytes.saturating_sub(uploaded_image_bytes(fields)))),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -252,7 +253,10 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	match kind {
 		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion | MediaKind::Moderation => {}
 		MediaKind::Rerank => units.searches = fields.get("documents").and_then(Value::as_array).map_or(1, |documents| u32::try_from(documents.len().div_ceil(DOCUMENTS_PER_SEARCH)).unwrap_or(u32::MAX).max(1)),
-		MediaKind::Video => units.video = Some(video_estimate(fields)),
+		MediaKind::Video => {
+			units.video = Some(video_estimate(fields));
+			estimate.service_tier = fields.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+		}
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
 		MediaKind::Image { images } => {
@@ -277,20 +281,40 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	estimate
 }
 
-/// Seconds, resolution and sound as every provider names them, else what most models default to; when a request leaves
-/// sound open it is taken to have it, which costs more.
+/// Seconds, resolution and sound as every provider names them, else what most models default to. A server may read
+/// either name, so the longer length and every resolution count; sound left open is taken to be on, which costs more.
 fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
-	let seconds = ["seconds", "duration"].iter().find_map(|name| fields.get(*name).and_then(count_value)).unwrap_or(DEFAULT_VIDEO_SECONDS);
-	let resolution = ["resolution", "size"].iter().find_map(|name| fields.get(*name)?.as_str().map(str::trim).filter(|text| !text.is_empty()));
+	let given = |names: [&'static str; 2]| names.into_iter().filter_map(|name| fields.get(name));
+	let seconds = given(["seconds", "duration"]).filter_map(count_value).max().filter(|seconds| *seconds > 0).unwrap_or(DEFAULT_VIDEO_SECONDS);
+	let mut resolutions: Vec<String> = given(["resolution", "size"]).filter_map(Value::as_str).map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned).collect();
+	if resolutions.is_empty() {
+		resolutions.push("720p".to_owned());
+	}
 	let silent = fields.get("generate_audio").is_some_and(|value| match value {
 		Value::String(text) => ["false", "0", "no", "off"].contains(&text.to_ascii_lowercase().as_str()),
 		value => value == false,
 	});
 	VideoEstimate {
 		seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
-		resolution: resolution.unwrap_or("720p").to_owned(),
+		resolutions,
 		audio: !silent,
 	}
+}
+
+/// Bytes of the `data:` URLs in `image_url` parts, which are pictures and not text input.
+fn uploaded_image_bytes(fields: &Map<String, Value>) -> u64 {
+	fn data_url(value: &Value) -> u64 {
+		let url = value.as_str().or_else(|| value["url"].as_str());
+		url.filter(|url| url.starts_with("data:")).map_or(0, json_str_len)
+	}
+	fn nested(value: &Value) -> u64 {
+		match value {
+			Value::Array(items) => items.iter().map(nested).sum(),
+			Value::Object(fields) => uploaded_image_bytes(fields),
+			_ => 0,
+		}
+	}
+	fields.iter().map(|(name, value)| if name == "image_url" { data_url(value) } else { nested(value) }).sum()
 }
 
 fn image_count(fields: &Map<String, Value>) -> u64 {
