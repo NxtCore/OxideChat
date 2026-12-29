@@ -564,7 +564,7 @@ impl GatewayProviderModel {
 			"SELECT p.name, CASE WHEN m.model_id = $3 THEN p.name || '/' || m.model_id ELSE m.model_id END FROM models m JOIN providers p ON p.id = m.provider_id
 			 WHERE (m.model_id = $3 OR m.model_id LIKE '%/' || $3) AND ",
 			accessible_to_key!(),
-			" ORDER BY p.base_url LIKE 'https://api.openai.com%' DESC, p.kind = 'OPENAI' DESC, p.name"
+			" ORDER BY p.base_url ~* '^https://([a-z0-9-]+\\.)*openai\\.com(:[0-9]+)?(/|$)' DESC, p.kind = 'OPENAI' DESC, p.name"
 		))
 		.bind(context.user_id)
 		.bind(context.team_id)

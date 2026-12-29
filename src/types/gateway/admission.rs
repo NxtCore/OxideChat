@@ -123,7 +123,7 @@ pub(crate) async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, infere
 /// Answers a model, budget or policy storage refusal and logs it for the key's owner.
 pub async fn reject_model_access(scope: &GatewayRequestScope<'_>, inference: Option<&GatewayInference>, error: GatewayModelAccessError, requested_id: &str) -> Response {
 	let category = match &error {
-		GatewayModelAccessError::NotFound => RequestLogErrorCategory::ModelAccess,
+		GatewayModelAccessError::NotFound | GatewayModelAccessError::Unserved => RequestLogErrorCategory::ModelAccess,
 		GatewayModelAccessError::BudgetExceeded | GatewayModelAccessError::BudgetUnavailable => RequestLogErrorCategory::Budget,
 		GatewayModelAccessError::Database(_) => RequestLogErrorCategory::Internal,
 	};
@@ -183,7 +183,9 @@ pub async fn admit_inference<'a>(
 	}
 	let mut refused = None;
 	let estimate = loop {
-		if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
+		if inference.gateway.is_some() && !crate::types::serves_route(&inference, route.usage_type).await {
+			refused = refused.or(Some(GatewayModelAccessError::Unserved));
+		} else if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
 			let estimate = estimate(&mut inference);
 			match GatewayProviderModel::reserve_budget_cached(state, scope.context, &mut inference, estimate.tokens()).await {
 				Ok(()) => break estimate,
@@ -297,6 +299,12 @@ pub fn model_access_error_response(error: GatewayModelAccessError, requested_id:
 			translation("gateway.errors.budget_unavailable"),
 			"server_error",
 			"gateway_budget_unavailable",
+		),
+		GatewayModelAccessError::Unserved => error_response(
+			StatusCode::SERVICE_UNAVAILABLE,
+			translation("gateway.errors.gateway_model_unavailable"),
+			"server_error",
+			"gateway_model_unavailable",
 		),
 		GatewayModelAccessError::Database(error) => {
 			tracing::error!(%error, model_id = requested_id, "failed to evaluate gateway model and budget policy");

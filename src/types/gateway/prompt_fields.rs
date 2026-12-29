@@ -68,7 +68,12 @@ impl PromptFields {
 	}
 }
 
-/// The prompts and the suffix as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or
+/// Fields of a text completion that hold settings or uploads. Text in any other field may reach the model, such as
+/// `KoboldCpp`'s `memory`.
+const COMPLETION_OPTIONS: [&str; 12] =
+	["model", "prompt", "stop", "user", "service_tier", "provider", "allowed_providers", "safety_identifier", "prompt_cache_key", "metadata", "images", "audio"];
+
+/// The prompts, the suffix and every text a server may know under a name of its own as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or
 /// is sent in a chat's `messages`, which some servers take on this route too, or under a name whose case only a lenient
 /// server reads.
 fn completion_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
@@ -77,13 +82,23 @@ fn completion_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
 		return None;
 	}
 	let given = |name: &str| fields.get(name).filter(|value| !value.is_null());
-	if given("prompt_embeds").is_some() || given("messages").is_some() {
+	if given("suffix").is_some_and(|suffix| !suffix.is_string()) || given("prompt_embeds").is_some() || given("messages").is_some() {
 		return None;
 	}
 	let prompts = match given("prompt") {
 		Some(Value::Array(prompts)) => prompts.iter().collect(),
 		prompt => prompt.into_iter().collect::<Vec<_>>(),
 	};
-	let texts: Option<Vec<&str>> = prompts.into_iter().chain(given("suffix")).map(Value::as_str).collect();
-	Some(texts?.into_iter().filter_map(prompt_message).collect())
+	let mut texts = prompts.into_iter().map(Value::as_str).collect::<Option<Vec<_>>>()?;
+	fields.iter().filter(|(name, _)| !COMPLETION_OPTIONS.contains(&name.as_str())).for_each(|(_, value)| collect_texts(value, &mut texts));
+	Some(texts.into_iter().filter_map(prompt_message).collect())
+}
+
+fn collect_texts<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
+	match value {
+		Value::String(text) => texts.push(text),
+		Value::Array(items) => items.iter().for_each(|item| collect_texts(item, texts)),
+		Value::Object(fields) => fields.values().for_each(|value| collect_texts(value, texts)),
+		_ => {}
+	}
 }
