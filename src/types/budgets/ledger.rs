@@ -1,4 +1,5 @@
 use super::Budget;
+use crate::types::BUDGET_RESERVATION_METADATA_KEY;
 use crate::types::models::ModelPricing;
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -174,6 +175,14 @@ pub struct BudgetRequest {
 pub struct BudgetAdmission {
 	pub reservation: Option<BudgetReservation>,
 	pub warn: bool,
+}
+
+impl BudgetAdmission {
+	/// The metadata entry that ties a request's usage to this reservation; `None` when nothing was reserved.
+	#[must_use]
+	pub fn metadata(&self) -> Option<(String, String)> {
+		self.reservation.as_ref().map(|reservation| (BUDGET_RESERVATION_METADATA_KEY.to_string(), reservation.id.to_string()))
+	}
 }
 
 /// Failures produced while admitting a request against budgets.

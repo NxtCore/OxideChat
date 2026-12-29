@@ -12,7 +12,7 @@ use crate::types::{
 use axum::http::Method;
 use chrono::{DateTime, Utc};
 use omniference::adapters::InferenceError;
-use omniference::types::StoredCall;
+use omniference::types::{StoredCall, VideoJob};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -36,8 +36,8 @@ pub struct ProviderJob {
 	/// Held on the key's budgets while the job runs.
 	pub estimated_cost: Decimal,
 	/// A video job as it was started; the finished one may not repeat its length or resolution.
-	#[serde(default, skip_serializing_if = "Value::is_null")]
-	pub created: Value,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub created: Option<VideoJob>,
 }
 
 impl ProviderJob {
@@ -168,9 +168,9 @@ impl ProviderObject {
 		};
 		let engine = ai::get();
 		let (service, started_at, metadata) = (engine.service(), job.started_at().into(), job.metadata.clone());
-		match self.kind {
-			ObjectKind::Video => service.record_video(&provider, &job.model, (&job.created, finished), started_at, metadata).await,
-			_ => service.record_response(&provider, &job.model, finished, started_at, metadata).await,
+		match &job.created {
+			Some(created) => service.record_video(&provider, &job.model, (created, finished), started_at, metadata).await,
+			None => service.record_response(&provider, &job.model, finished, started_at, metadata).await,
 		}
 	}
 }

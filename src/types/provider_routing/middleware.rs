@@ -8,6 +8,8 @@ use async_trait::async_trait;
 use omniference::adapters::AdapterError;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::types::{ChatRequestIR, ProviderRouting};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -41,11 +43,7 @@ impl ProviderRoutingMiddleware {
 		let Some(kind) = kind.filter(ProviderKind::routes_upstream) else {
 			return Ok(current);
 		};
-		let policy = match (metadata_uuid(&request.metadata, "oxide_team_id"), metadata_uuid(&request.metadata, "oxide_user_id")) {
-			(Some(team_id), _) => EffectiveProviderRouting::for_team(pool, &team_id).await?,
-			(None, Some(user_id)) => EffectiveProviderRouting::for_user(pool, &user_id).await?,
-			(None, None) => EffectiveProviderRouting::installation(),
-		};
+		let policy = policy_for(pool, &request.metadata).await?;
 		policy.restrict(&kind, current).map_err(|error| not_allowed(&error).into())
 	}
 
@@ -117,6 +115,79 @@ impl Middleware for ProviderRoutingMiddleware {
 		next.handle(request, cancel).await
 	}
 }
+
+/// The routing policy of a request's subject: its key's team, else its user's teams, else the installation.
+async fn policy_for(pool: &PgPool, metadata: &BTreeMap<String, String>) -> Result<EffectiveProviderRouting, sqlx::Error> {
+	match (metadata_uuid(metadata, "oxide_team_id"), metadata_uuid(metadata, "oxide_user_id")) {
+		(Some(team_id), _) => EffectiveProviderRouting::for_team(pool, &team_id).await,
+		(None, Some(user_id)) => EffectiveProviderRouting::for_user(pool, &user_id).await,
+		(None, None) => Ok(EffectiveProviderRouting::installation()),
+	}
+}
+
+pub(crate) async fn image_routing_request(pool: &PgPool, kind: &ProviderKind, metadata: &BTreeMap<String, String>) -> Result<Option<Map<String, Value>>, AdapterError> {
+	let field = image_routing_field(pool, kind, metadata, &Map::new()).await?;
+	Ok(field.map(|(name, value)| Map::from_iter([(name.to_owned(), value)])))
+}
+
+/// The field an image request to a provider of `kind` must carry so it only reaches the upstream providers its subject
+/// may use, by name; `None` when no allowlist applies. Image requests do not pass the middleware. `fields` are the
+/// client's own, whose choice is kept as far as it is allowed: `OpenRouter`'s `provider` object (its JSON text in a
+/// multipart form), or Cortecs' `allowed_providers`.
+///
+/// # Errors
+///
+/// Returns the refusal to answer with, or an internal error when the policy cannot be loaded.
+pub async fn image_routing_field(
+	pool: &PgPool,
+	kind: &ProviderKind,
+	metadata: &BTreeMap<String, String>,
+	fields: &Map<String, Value>,
+) -> Result<Option<(&'static str, Value)>, AdapterError> {
+	if !kind.routes_upstream() {
+		return Ok(None);
+	}
+	let policy = policy_for(pool, metadata).await.map_err(|error| {
+		tracing::error!(%error, "failed to load the provider allowlist of an image request");
+		AdapterError::Internal("provider allowlist unavailable".to_string())
+	})?;
+	if !policy.is_restricted(kind) {
+		return Ok(None);
+	}
+	let restrict = |requested| Ok::<_, AdapterError>(policy.restrict(kind, requested).map_err(|error| not_allowed(&error))?.unwrap_or_default());
+	match kind {
+		ProviderKind::Openrouter => {
+			let mut field = match fields.get("provider") {
+				Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+				Some(Value::Object(field)) => field.clone(),
+				_ => Map::new(),
+			};
+			let routing = restrict(serde_json::from_value(Value::Object(field.clone())).ok())?;
+			field.retain(|key, _| !["order", "only"].iter().any(|name| key.eq_ignore_ascii_case(name)));
+			field.insert("only".to_string(), json!(routing.only));
+			if let Some(order) = routing.order {
+				field.insert("order".to_string(), json!(order));
+			}
+			Ok(Some(("provider", Value::Object(field))))
+		}
+		ProviderKind::Cortecs => {
+			let only = match fields.get(CORTECS_ALLOWED_PROVIDERS) {
+				Some(Value::Array(slugs)) => slugs.iter().filter_map(|slug| slug.as_str().map(str::to_owned)).collect(),
+				Some(Value::String(slug)) => vec![slug.clone()],
+				_ => Vec::new(),
+			};
+			let routing = restrict((!only.is_empty()).then(|| ProviderRouting {
+				only: Some(only),
+				..ProviderRouting::default()
+			}))?;
+			Ok(Some((CORTECS_ALLOWED_PROVIDERS, json!(routing.only))))
+		}
+		_ => Err(not_allowed(&ProviderRoutingError::NoneAllowed)),
+	}
+}
+
+/// Cortecs' list of the upstream providers a request may reach.
+const CORTECS_ALLOWED_PROVIDERS: &str = "allowed_providers";
 
 fn metadata_uuid(metadata: &BTreeMap<String, String>, key: &str) -> Option<Uuid> {
 	metadata.get(key).and_then(|value| Uuid::parse_str(value).ok())

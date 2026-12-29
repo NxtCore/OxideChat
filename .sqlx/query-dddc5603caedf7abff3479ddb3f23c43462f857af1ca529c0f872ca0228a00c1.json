@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE image_runs SET status = 'failed', error = $1, preview = NULL WHERE status = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "dddc5603caedf7abff3479ddb3f23c43462f857af1ca529c0f872ca0228a00c1"
+}

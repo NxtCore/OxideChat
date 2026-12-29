@@ -339,6 +339,7 @@ mod repository {
 			output_modalities: serde_json::json!(["text"]),
 			context_length: None,
 			max_tokens: None,
+			image_support: None,
 		});
 		Model::sync_provider_models(&pool, &provider_id, &discovered).await?;
 		assert!(Model::find_by_model_id(&pool, "presets/x").await?.is_none());

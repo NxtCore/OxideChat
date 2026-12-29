@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tSELECT DISTINCT file.id AS \"id!\"\n\t\t\tFROM image_results i\n\t\t\tJOIN image_runs r ON r.id = i.run_id\n\t\t\tCROSS JOIN LATERAL UNNEST(i.layer_ids || i.file_id) AS file(id)\n\t\t\tWHERE r.id = $1 OR r.root_id = ANY($2)\n\t\t\t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "84908d9b82c6978c15a8416f5f995babafdaf3d700b1f9f01d1eed1c38af7a9c"
+}

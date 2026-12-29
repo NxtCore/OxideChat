@@ -1,7 +1,7 @@
-use crate::routes::gateway::media::{run_completion, run_form, run_json};
+use crate::routes::gateway::media::{run_form, run_image_edit, run_json};
 use crate::routes::gateway::stored::{foreign_object, run_stored, unknown_object};
 use crate::routes::gateway::tokens::run_count;
-use crate::routes::gateway::videos::{VideoBody, run_video};
+use crate::routes::gateway::videos::run_video;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelsQuery, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
@@ -19,7 +19,6 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 const AUDIO_FILES: [&str; 1] = ["file"];
-const IMAGE_FILES: [&str; 3] = ["image", "image[]", "mask"];
 
 /// Returns an OpenAI-compatible not-found response.
 pub async fn not_found() -> Response {
@@ -113,18 +112,19 @@ pub async fn input_tokens(
 /// Starts an authorized video job, from JSON or a form.
 pub async fn videos(State(state): State<Arc<JobState>>, Extension(context): Extension<GatewayAuthContext>, Extension(log): Extension<RequestLogContext>, request: Request) -> Response {
 	let is_form = request.headers().get(CONTENT_TYPE).is_some_and(|value| value.as_bytes().starts_with(b"multipart/form-data"));
-	let body = if is_form {
-		match GatewayForm::read(request).await {
-			Ok(form) => VideoBody::Form(form),
+	let (fields, image) = if is_form {
+		match GatewayForm::read(request).await.map(|form| form.video_inputs()) {
+			Ok(Some((fields, image))) => (fields, Some(image)),
+			Ok(None) => return error_response(StatusCode::BAD_REQUEST, translation("gateway.errors.video_file"), "invalid_request_error", "invalid_request_body"),
 			Err(error) => return invalid_form(error),
 		}
 	} else {
 		match SkinAwareJson::<Map<String, Value>>::from_request(request, &()).await {
-			Ok(SkinAwareJson(body)) => VideoBody::Json(body),
+			Ok(SkinAwareJson(body)) => (body, None),
 			Err(rejection) => return rejection.into_response(),
 		}
 	};
-	run_video(&state, media_scope(&state, &context, log, GatewayRoute::VIDEOS, false), body).await
+	run_video(&state, media_scope(&state, &context, log, GatewayRoute::VIDEOS, false), fields, image).await
 }
 
 /// Runs an authorized call on a stored response (read, delete, cancel, input items), the Conversations API or a video job.
@@ -196,7 +196,7 @@ pub async fn completions(
 ) -> Response {
 	let route = GatewayRoute::COMPLETIONS;
 	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
-	run_completion(&state, scope, route, body, OpenAICompletionsSkin::handle_completions).await
+	run_json(&state, scope, (route, MediaKind::Completion), body, OpenAICompletionsSkin::handle_completions).await
 }
 
 /// Runs an authorized fill-in-the-middle request (Mistral shape).
@@ -208,7 +208,7 @@ pub async fn fim_completions(
 ) -> Response {
 	let route = GatewayRoute::FIM;
 	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
-	run_completion(&state, scope, route, body, OpenAICompletionsSkin::handle_fim).await
+	run_json(&state, scope, (route, MediaKind::Completion), body, OpenAICompletionsSkin::handle_fim).await
 }
 
 /// Runs an authorized moderation request; one that names no model gets `OpenAI`'s default, as from `OpenAI` itself.
@@ -298,9 +298,8 @@ pub async fn image_edits(State(state): State<Arc<JobState>>, Extension(context):
 		Ok(form) => form,
 		Err(error) => return invalid_form(error),
 	};
-	let (images, _) = form.files(&IMAGE_FILES);
 	let scope = media_scope(&state, &context, log, route, false);
-	run_form(&state, scope, (route, MediaKind::Image { images }), (form, &IMAGE_FILES), OpenAIImagesSkin::handle_edits).await
+	run_image_edit(&state, scope, form).await
 }
 
 /// Runs an authorized OpenAI-compatible multipart transcription request.

@@ -86,7 +86,7 @@ pub(crate) async fn guard_refusal(metadata: &SkinRequestMetadata, messages: impl
 	if !guard.has_gateway_rules(&metadata.0) {
 		return None;
 	}
-	let refusal = guard.check_messages(&metadata.0, messages.await?).await.err()?;
+	let refusal = guard.check_messages(&messages.await?, &metadata.0).await.err()?;
 	let mut response = OpenAIErrorHandler.handle_inference_error(&InferenceError::from(refusal));
 	response.headers_mut().insert(GUARD_HEADER, HeaderValue::from_static(GUARD_BLOCKED));
 	Some(response)

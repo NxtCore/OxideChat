@@ -9,7 +9,6 @@ use futures_util::StreamExt;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::StreamEvent;
 use omniference::types::{ChatRequestIR, Protocol};
-use serde_json::Value;
 use sqlx::types::Json;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -61,7 +60,7 @@ impl StoredResponsesMiddleware {
 			model: request.model.model_id.clone(),
 			metadata: request.metadata.clone(),
 			estimated_cost: estimated_cost.unwrap_or_default(),
-			created: Value::Null,
+			created: None,
 		}
 	}
 }

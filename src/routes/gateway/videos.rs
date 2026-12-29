@@ -2,105 +2,106 @@
 //! finished the job, so it becomes a [`ProviderJob`] instead of being recorded with the response.
 
 use super::media::{admit, run_with_fallback};
-use crate::ai;
 use crate::types::models::ModelPricing;
 use crate::types::{
-	GatewayForm, GatewayRequestScope, GatewayRoute, JobState, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, ProviderJob, ProviderObject, TokenEstimate,
+	GatewayRequestScope, GatewayRoute, JobState, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
+	TokenEstimate, error_response, translation,
 };
-use axum::body::{Body, to_bytes};
-use axum::extract::{Extension, Request, State};
-use axum::http::{HeaderValue, header::CONTENT_TYPE};
-use axum::response::Response;
+use axum::extract::{Extension, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use chrono::Utc;
+use omniference::skins::common::SkinInputError;
 use omniference::skins::{OpenAIVideosSkin, SkinContext, SkinRequestMetadata};
+use omniference::types::{ImageInput, ModelOperation, VideoInput, VideoRequestIR};
 use serde_json::{Map, Value};
 use sqlx::types::Json;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// Parts of a video form that are uploads.
-pub const VIDEO_FILES: [&str; 1] = ["input_reference"];
-const JOB_BODY_LIMIT: usize = 1024 * 1024;
-
-/// What the client sent.
-pub enum VideoBody {
-	Json(Map<String, Value>),
-	Form(GatewayForm),
-}
-
-impl VideoBody {
-	fn fields(&self) -> Map<String, Value> {
-		match self {
-			Self::Json(body) => body.clone(),
-			Self::Form(form) => form.fields(&VIDEO_FILES),
-		}
-	}
-
-	fn request(&self, model: &str) -> Request {
-		let body = match self {
-			Self::Form(form) => return form.encode(Some(model)),
-			Self::Json(body) => body,
-		};
-		let mut body = body.clone();
-		body.insert("model".to_owned(), Value::String(model.to_owned()));
-		let mut request = Request::new(Body::from(Value::Object(body).to_string()));
-		request.headers_mut().insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-		request
-	}
-}
-
-/// Starts a video job and watches it until its usage is recorded.
-pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, body: VideoBody) -> Response {
-	let mut fields = body.fields();
+/// Starts a video job and watches it until its usage is recorded. `form` holds the uploaded image of a form (`Some(None)`
+/// without one) and is `None` for a JSON body.
+pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, mut fields: Map<String, Value>, form: Option<Option<ImageInput>>) -> Response {
 	let admitted = match admit(state, scope, (GatewayRoute::VIDEOS, MediaKind::Video), &mut fields).await {
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
 	let estimate = admitted.inference.estimate.clone();
-	let (body, estimate) = (&body, &estimate);
-	let payload = |model: String| async move { (body.request(&model), model) };
-	let handler = |context: State<SkinContext>, metadata: Option<Extension<SkinRequestMetadata>>, (request, model): (Request, String)| async move {
-		let job_metadata = metadata.as_ref().map(|Extension(metadata)| metadata.0.clone()).unwrap_or_default();
-		let response = OpenAIVideosSkin::handle_create(context, metadata, request).await;
-		if !response.status().is_success() {
-			return response;
+	let prompt = PromptFields::of(MediaKind::Video, &fields);
+	let payload = move |model: String, routing: Option<RoutingField>| {
+		fields.insert("model".to_owned(), Value::String(model.clone()));
+		if let Some((name, value)) = routing {
+			fields.insert(name.to_owned(), value);
 		}
-		remember(state, response, (model, job_metadata, estimate.clone())).await
+		std::future::ready((model, fields, form))
 	};
-	run_with_fallback(state, admitted, payload, handler).await
+	let handler = |State(context): State<SkinContext>, metadata: Option<Extension<SkinRequestMetadata>>, (model, fields, form): (String, _, _)| {
+		let (state, estimate) = (Arc::clone(state), estimate.clone());
+		async move {
+			let model = match context.resolve_model_for(&model, ModelOperation::VideoGeneration).await {
+				Ok(model) => model,
+				Err(response) => return response,
+			};
+			let mut request = match OpenAIVideosSkin::external_to_ir(fields, form, model) {
+				Ok(request) => request,
+				Err(SkinInputError::Json(error)) => return context.handle_json_error(error),
+				Err(SkinInputError::Invalid(message)) => return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body"),
+			};
+			// Vertex would read it with this server's Google access, not the client's.
+			if matches!(&request.input, Some(VideoInput::Url(url)) if url.starts_with("gs://")) {
+				return error_response(StatusCode::BAD_REQUEST, translation("gateway.errors.video_bucket"), "invalid_request_error", "invalid_request_body");
+			}
+			request.metadata = metadata.map(|Extension(metadata)| metadata.0).unwrap_or_default();
+			// A client that leaves must not lose a job the provider already bills.
+			let started = {
+				let context = context.clone();
+				tokio::spawn(async move { start(&state, &context, request, estimate).await })
+			};
+			started.await.unwrap_or_else(|error| {
+				tracing::error!(%error, "starting a video job panicked");
+				error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.request_conversion"), "server_error", "internal_error")
+			})
+		}
+	};
+	run_with_fallback(state, admitted, prompt, payload, handler).await
 }
 
-/// Stores the job the response names, so its owner can read it, and starts to watch it.
-async fn remember(state: &Arc<JobState>, response: Response, (model, metadata, estimate): (String, BTreeMap<String, String>, TokenEstimate)) -> Response {
-	let (parts, body) = response.into_parts();
-	let bytes = to_bytes(body, JOB_BODY_LIMIT).await.unwrap_or_default();
-	let created: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoRequestIR, estimate: TokenEstimate) -> Response {
+	let (provider_name, model, metadata) = (request.model.provider.name.clone(), request.model.model_id.clone(), request.metadata.clone());
+	let created = match context.video(request).await {
+		Ok(created) => created,
+		Err(error) => return context.handle_inference_error(&error),
+	};
+	let response = axum::Json(created.raw.clone()).into_response();
 	let uuid = |key: &str| metadata.get(key).and_then(|value| Uuid::parse_str(value).ok());
-	let ids = (created["id"].as_str(), uuid(PROVIDER_ID_METADATA_KEY), uuid("oxide_api_key_id"), uuid("oxide_model_id"));
-	if let (Some(object_id), Some(provider_id), Some(api_key_id), Some(model_id)) = ids
-		&& let Some(target) = ai::resolve_model(&model).await
-	{
-		let estimated_cost = ModelPricing::charged_estimate(&state.db, &model_id, estimate).await.ok().flatten().unwrap_or_default();
-		let object_id = object_id.to_owned();
-		let job = ProviderJob {
-			model: target.model_id,
-			metadata,
-			estimated_cost,
-			created,
-		};
-		if let Err(error) = ProviderObject::insert(&state.db, (ObjectKind::Video, &object_id), &provider_id, &api_key_id, Some(&job)).await {
-			tracing::error!(%error, %object_id, "failed to remember a video job");
-		}
-		let object = ProviderObject {
-			kind: ObjectKind::Video,
-			object_id,
-			provider_id,
-			provider_name: target.provider.name,
-			job: Some(Json(job)),
-			created_at: Utc::now(),
-		};
-		object.watch(Arc::clone(state));
+	let ids = (uuid(PROVIDER_ID_METADATA_KEY), uuid("oxide_api_key_id"), uuid("oxide_model_id"));
+	let (Some(provider_id), Some(api_key_id), Some(model_id)) = ids else {
+		tracing::error!(object_id = %created.id, "a video job names no provider, key or model");
+		return response;
+	};
+	let object_id = created.id.clone();
+	let job = ProviderJob {
+		model,
+		metadata,
+		estimated_cost: ModelPricing::charged_estimate(&state.db, &model_id, estimate).await.ok().flatten().unwrap_or_default(),
+		created: Some(created),
+	};
+	remember(state, (object_id, provider_id, provider_name), &api_key_id, job).await;
+	response
+}
+
+/// Stores the job, so its owner can read it, and starts to watch it.
+async fn remember(state: &Arc<JobState>, (object_id, provider_id, provider_name): (String, Uuid, String), api_key_id: &Uuid, job: ProviderJob) {
+	if let Err(error) = ProviderObject::insert(&state.db, (ObjectKind::Video, &object_id), &provider_id, api_key_id, Some(&job)).await {
+		tracing::error!(%error, %object_id, "failed to remember a video job");
 	}
-	Response::from_parts(parts, Body::from(bytes))
+	let object = ProviderObject {
+		kind: ObjectKind::Video,
+		object_id,
+		provider_id,
+		provider_name,
+		job: Some(Json(job)),
+		created_at: Utc::now(),
+	};
+	object.watch(Arc::clone(state));
 }

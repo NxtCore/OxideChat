@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tSELECT COALESCE(r.root_id, i.id) AS \"root_id!\", i.file_id, i.kind AS \"kind: ImageOutput\"\n\t\t\tFROM image_results i\n\t\t\tJOIN image_runs r ON r.id = i.run_id\n\t\t\tWHERE i.id = $1 AND r.user_id = $2\n\t\t\t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "root_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "file_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "image_results",
+            "name": "file_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind: ImageOutput",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_results",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "4146349ea3eafd4007abe656173656f96773b7105f80a91ac7780fc04548a41a"
+}

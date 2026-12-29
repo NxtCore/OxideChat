@@ -1,6 +1,7 @@
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Multipart, Request, multipart::MultipartRejection};
 use axum::http::{Extensions, HeaderValue, StatusCode, header::CONTENT_TYPE};
+use omniference::types::ImageInput;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -12,6 +13,14 @@ struct FormPart {
 	file_name: Option<String>,
 	content_type: Option<String>,
 	bytes: Bytes,
+}
+
+impl FormPart {
+	/// The image type the client declared, else the one its bytes show; some clients name neither type nor file.
+	fn image_type(&self) -> Option<&str> {
+		let declared = self.content_type.as_deref().filter(|media_type| media_type.starts_with("image/"));
+		declared.or_else(|| infer::get(&self.bytes).map(|kind| kind.mime_type()).filter(|media_type| media_type.starts_with("image/")))
+	}
 }
 
 /// A multipart gateway request read into memory, so its `model` can be resolved and rewritten
@@ -86,18 +95,40 @@ impl GatewayForm {
 	#[must_use]
 	/// Every part not named in `files`, as text, with a repeated name as an array.
 	pub fn fields(&self, files: &[&str]) -> Map<String, Value> {
-		let mut fields = Map::new();
-		for part in self.parts.iter().filter(|part| !files.contains(&part.name.as_str())) {
-			let text = Value::String(String::from_utf8_lossy(&part.bytes).into_owned());
-			match fields.get_mut(&part.name) {
-				Some(Value::Array(items)) => items.push(text),
-				Some(existing) => *existing = Value::Array(vec![existing.take(), text]),
-				None => {
-					fields.insert(part.name.clone(), text);
-				}
+		text_fields(self.parts.iter().filter(|part| !files.contains(&part.name.as_str())))
+	}
+
+	/// The text fields of a video form and its `input_reference` when that is an upload; `None` when the form holds any
+	/// other file, or one that is no image.
+	#[must_use]
+	pub fn video_inputs(&self) -> Option<(Map<String, Value>, Option<ImageInput>)> {
+		let (files, texts): (Vec<_>, Vec<_>) = self.parts.iter().partition(|part| part.file_name.is_some() || (part.name == "input_reference" && part.image_type().is_some()));
+		let image = match files.as_slice() {
+			[] => None,
+			[file] if file.name == "input_reference" => Some(ImageInput {
+				bytes: file.bytes.to_vec(),
+				media_type: file.image_type()?.to_owned(),
+			}),
+			_ => return None,
+		};
+		Some((text_fields(texts.into_iter()), image))
+	}
+
+	pub(crate) fn image_inputs(&self) -> (Vec<ImageInput>, Option<ImageInput>) {
+		let mut images = Vec::new();
+		let mut mask = None;
+		for part in &self.parts {
+			let input = || ImageInput {
+				bytes: part.bytes.to_vec(),
+				media_type: part.content_type.as_deref().unwrap_or("image/png").to_owned(),
+			};
+			match part.name.as_str() {
+				"image" | "image[]" => images.push(input()),
+				"mask" => mask = Some(input()),
+				_ => {}
 			}
 		}
-		fields
+		(images, mask)
 	}
 
 	#[must_use]
@@ -116,30 +147,24 @@ impl GatewayForm {
 	/// Returns the rejection the multipart extractor reports.
 	#[cfg(test)]
 	pub async fn multipart(&self) -> Result<Multipart, MultipartRejection> {
-		self.encode_multipart(None).await
+		self.encode_multipart(&[]).await
 	}
 
-	/// Like [`Self::multipart`], replacing the `model` field with `model` without cloning the uploaded file parts.
+	/// Like [`Self::multipart`], replacing the named text fields without cloning the uploaded file parts.
 	///
 	/// # Errors
 	/// Returns the rejection the multipart extractor reports.
-	pub async fn multipart_with_model(&self, model: &str) -> Result<Multipart, MultipartRejection> {
-		self.encode_multipart(Some(model)).await
+	pub async fn multipart_with(&self, fields: &[(&str, &str)]) -> Result<Multipart, MultipartRejection> {
+		self.encode_multipart(fields).await
 	}
 
-	async fn encode_multipart(&self, model_override: Option<&str>) -> Result<Multipart, MultipartRejection> {
-		Multipart::from_request(self.encode(model_override), &()).await
-	}
-
-	/// The form as a multipart request, with `model_override` in place of its `model` field.
-	#[must_use]
-	pub fn encode(&self, model_override: Option<&str>) -> Request {
+	async fn encode_multipart(&self, overrides: &[(&str, &str)]) -> Result<Multipart, MultipartRejection> {
 		let boundary = format!("oxide-{}", Uuid::new_v4().simple());
-		let extra = model_override.map_or(0, |model| model.len() + 128);
+		let extra = overrides.iter().map(|(_, value)| value.len() + 128).sum::<usize>();
 		let size = self.parts.iter().map(|part| part.bytes.len() + 256).sum::<usize>() + extra + 64;
 		let mut body = Vec::with_capacity(size);
 		for part in &self.parts {
-			if model_override.is_some() && part.name == "model" {
+			if overrides.iter().any(|(name, _)| part.name == *name) {
 				continue;
 			}
 			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"", quoted(&part.name)).as_bytes());
@@ -154,8 +179,8 @@ impl GatewayForm {
 			body.extend_from_slice(&part.bytes);
 			body.extend_from_slice(b"\r\n");
 		}
-		if let Some(model) = model_override {
-			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n").as_bytes());
+		for (name, value) in overrides {
+			body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
 		}
 		body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 		let mut request = Request::new(Body::from(body));
@@ -163,8 +188,23 @@ impl GatewayForm {
 		if let Ok(value) = HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")) {
 			request.headers_mut().insert(CONTENT_TYPE, value);
 		}
-		request
+		Multipart::from_request(request, &()).await
 	}
+}
+
+fn text_fields<'a>(parts: impl Iterator<Item = &'a FormPart>) -> Map<String, Value> {
+	let mut fields = Map::new();
+	for part in parts {
+		let text = Value::String(String::from_utf8_lossy(&part.bytes).into_owned());
+		match fields.get_mut(&part.name) {
+			Some(Value::Array(items)) => items.push(text),
+			Some(existing) => *existing = Value::Array(vec![existing.take(), text]),
+			None => {
+				fields.insert(part.name.clone(), text);
+			}
+		}
+	}
+	fields
 }
 
 fn quoted(value: &str) -> String {

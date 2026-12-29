@@ -1,6 +1,7 @@
+use crate::config::Config;
 use crate::logging::{AuditLog, EntityType, LogEvent};
 use crate::types::providers::ProviderKind;
-use crate::types::{AppError, AuthResponse, ChatProviderSelectorResponse, EffectiveProviderRouting, JobState, LoginRequest, RegisterRequest, SetupRequest, User, is_unique_violation};
+use crate::types::{AppError, AuthResponse, ChatProviderSelectorResponse, EffectiveProviderRouting, JobState, LoginRequest, RegisterRequest, SetupRequest, User, is_unique_violation, json_ok};
 use crate::utils::auth::{SESSION_COOKIE_NAME, create_session, hash_password_async, validate_email, validate_password, validate_username, verify_login_password_async};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
@@ -43,21 +44,21 @@ async fn finish_signup(state: &JobState, cookies: &Cookies, user: &User) -> Resu
 	Ok(())
 }
 
-async fn chat_provider_selector(state: &JobState, user_id: &Uuid) -> Result<ChatProviderSelectorResponse, AppError> {
-	let enabled = EffectiveProviderRouting::for_user(&state.db, user_id).await.map_err(AppError::database)?.selector_enabled;
-	Ok(ChatProviderSelectorResponse {
-		enabled,
-		provider_kinds: ProviderKind::UPSTREAM_ROUTING.to_vec(),
+/// The signed-in user with what they may use, so the app need not load `/base` again.
+async fn signed_in(state: &JobState, user: &User) -> Result<AuthResponse, AppError> {
+	let routing = EffectiveProviderRouting::for_user(&state.db, &user.id).await.map_err(AppError::database)?;
+	Ok(AuthResponse {
+		user: user.to_response(&state.db).await?,
+		chat_provider_selector: ChatProviderSelectorResponse {
+			enabled: routing.selector_enabled,
+			provider_kinds: ProviderKind::UPSTREAM_ROUTING.to_vec(),
+		},
+		images: Config::get().images_status(&state.db, Some(&user.id)).await.map_err(AppError::database)?,
 	})
 }
 
-fn created(user_response: crate::types::UserResponse, chat_provider_selector: ChatProviderSelectorResponse) -> Response {
-	ResponseBuilder::new(ResponseBody::Json(AuthResponse {
-		user: user_response,
-		chat_provider_selector,
-	}))
-	.status(StatusCode::CREATED)
-	.build()
+async fn created(state: &JobState, user: &User) -> Result<Response, AppError> {
+	Ok(ResponseBuilder::new(ResponseBody::Json(signed_in(state, user).await?)).status(StatusCode::CREATED).build())
 }
 
 /// POST /api/v1/auth/setup
@@ -78,8 +79,7 @@ pub async fn setup(State(state): State<Arc<JobState>>, cookies: Cookies, Json(pa
 
 	AuditLog::log(&state.db, LogEvent::AdminSetup, Some(user.id), Some(EntityType::User), Some(user.id));
 
-	let selector = chat_provider_selector(&state, &user.id).await?;
-	Ok(created(user.to_response(&state.db).await?, selector))
+	created(&state, &user).await
 }
 
 /// POST /api/v1/auth/register
@@ -87,7 +87,7 @@ pub async fn register(State(state): State<Arc<JobState>>, cookies: Cookies, Json
 	if !User::any_exist(&state.db).await.map_err(AppError::database)? {
 		return Err(ErrorCode::SetupRequired.into());
 	}
-	if !crate::config::Config::get().registration().enabled {
+	if !Config::get().registration().enabled {
 		return Err(ErrorCode::RegistrationDisabled.into());
 	}
 
@@ -103,8 +103,7 @@ pub async fn register(State(state): State<Arc<JobState>>, cookies: Cookies, Json
 
 	AuditLog::log(&state.db, LogEvent::UserRegistered, Some(user.id), Some(EntityType::User), Some(user.id));
 
-	let selector = chat_provider_selector(&state, &user.id).await?;
-	Ok(created(user.to_response(&state.db).await?, selector))
+	created(&state, &user).await
 }
 
 /// POST /api/v1/auth/login
@@ -140,12 +139,7 @@ pub async fn login(
 
 	AuditLog::log(&state.db, LogEvent::UserLogin, Some(user.id), Some(EntityType::Session), None);
 
-	let selector = chat_provider_selector(&state, &user.id).await?;
-	Ok(ResponseBuilder::new(ResponseBody::Json(AuthResponse {
-		user: user.to_response(&state.db).await?,
-		chat_provider_selector: selector,
-	}))
-	.build())
+	json_ok(signed_in(&state, &user).await?)
 }
 
 /// POST /api/v1/auth/logout
