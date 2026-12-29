@@ -60,11 +60,6 @@ export function Input(props: Props): JSX.Element {
 	field.addEventListener('focus', () => props.onFocus?.());
 	field.addEventListener('blur', () => props.onBlur?.());
 	field.addEventListener('select', () => props.onSelectionChange?.({start: field.selectionStart, end: field.selectionEnd}));
-	field.addEventListener('paste', (event: any) => {
-		const files = [...event.clipboardData.files];
-		if (files.length) event.preventDefault();
-		props.onPaste?.({files, text: event.clipboardData.getData('text')});
-	});
 	if (untracked(() => props.autoFocus)) setTimeout(() => field.focus());
 	return field;
 }

@@ -76,7 +76,7 @@ Use PowerShell for `bun run db:start` on Windows, because Git Bash rewrites the 
 
 - `images.spec.ts` also runs in Firefox and WebKit, because browsers differ in how they draw an SVG into a PNG; every other spec runs in Chromium only. `--project=chromium` leaves the other two out.
 - `E2E_SKIP_BUILD=1` reuses the selected app's existing `.output` build.
-- Playwright defaults to the SolidJS build in `frontend/`. Set `E2E_WEB=nuxt` to test the legacy app.
+- Playwright defaults to the SolidJS build in `frontend/`. Set `E2E_WEB=nuxt` to test the legacy app. It is frozen, so a spec for something only `frontend/` has skips it with `test.skip(process.env.E2E_WEB !== 'solid', …)`.
 - `bunx playwright test --ui` opens the interactive runner.
 - `bunx playwright show-report` opens the HTML report with traces, screenshots and videos of failures.
 

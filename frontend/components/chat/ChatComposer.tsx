@@ -290,7 +290,7 @@ export default function ChatComposer(props: ComponentProps) {
 			return file ? [file] : [];
 		});
 		if (!images.length) return;
-		event.preventDefault();
+		if (!event.clipboardData?.getData('text')) event.preventDefault();
 		await attachFiles(images);
 	}
 
@@ -413,7 +413,11 @@ export default function ChatComposer(props: ComponentProps) {
 							<Each of={each(attachedImages.value)} key={(img, idx) => img.id}>
 								{(img, idx) => (
 									<View class='shrink block group relative h-14 w-14 overflow-hidden rounded-lg border border-border' testID='attached-image'>
-										<HtmlImg class='h-full w-full object-cover' src={previews.get(img().id) ?? fileUrl(img().id, apiBase)} alt='Attached image' />
+										<HtmlImg
+											class='h-full w-full object-cover'
+											src={previews.get(img().id) ?? fileUrl(img().id, apiBase)}
+											alt={img().name ?? store.getTranslation('chat.message_item.attached_image')}
+										/>
 										<HtmlButton
 											class={cx(
 												'absolute top-0.5 right-0.5 flex min-h-6 min-w-6 size-6 items-center justify-center rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 focus-ring-visible'

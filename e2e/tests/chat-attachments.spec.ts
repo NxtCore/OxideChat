@@ -1,6 +1,7 @@
 import {fileURLToPath} from 'node:url';
 import type {Page} from '@playwright/test';
 import {test, expect} from './support/fixtures';
+import {pasteImage} from './support/clipboard';
 import {LLM} from './support/constants';
 import {createSyncedProvider, ensurePricing} from './support/providers';
 
@@ -43,6 +44,26 @@ test.describe('chat file attachments', () => {
 
 		await page.reload();
 		await expect(userMessages(page).getByTestId('message-attachment')).toHaveText('notes.md');
+	});
+
+	test('a pasted image is attached and text beside it is still pasted', async ({page, t, api}) => {
+		const {providerId, model} = await createSyncedProvider(api, `Vision ${Date.now()}`);
+		try {
+			await ensurePricing(api, model.id);
+			const displayName = `vision-${Date.now()}`;
+			await api.patch(`/api/v1/admin/models/${model.id}`, {display_name: displayName, input_modalities: ['TEXT', 'IMAGE']});
+			await page.goto('/');
+			await pickModel(page, t, displayName);
+			const composer = page.locator('#chat-composer-textarea');
+			expect(await pasteImage(composer)).toBe(true);
+			await expect(page.getByTestId('attached-image')).toHaveCount(1);
+			if (process.env.E2E_WEB === 'solid') {
+				expect(await pasteImage(composer, 'A1\tB1')).toBe(false);
+				await expect(page.getByTestId('attached-image')).toHaveCount(2);
+			}
+		} finally {
+			await api.delete(`/api/v1/admin/providers/${providerId}`);
+		}
 	});
 
 	test('a PDF is read in the extraction process', async ({page, t, seed}) => {

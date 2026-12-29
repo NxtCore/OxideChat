@@ -556,7 +556,7 @@ export default function ChatMessageItem(
 						when={providerIcon.value?.type === 'svg'}
 						else={
 							<If when={providerIcon.value?.type === 'png'} else={<Bot class='h-4 w-4 text-muted-foreground' />}>
-								<HtmlImg class='shrink h-full w-full object-contain p-1.5' src={providerIcon.value.icon} alt='Provider icon' />
+								<HtmlImg class='shrink h-full w-full object-contain p-1.5' src={providerIcon.value.icon} alt='' />
 							</If>
 						}
 					>
@@ -666,7 +666,7 @@ export default function ChatMessageItem(
 									}}
 								>
 									<Text>
-										<HtmlImg class='max-h-64 object-contain' src={img().url} alt={`Attached image ${img().image_id}`} />
+										<HtmlImg class='max-h-64 object-contain' src={img().url} alt={store.getTranslation('chat.message_item.attached_image')} />
 									</Text>
 								</HtmlButton>
 							)}

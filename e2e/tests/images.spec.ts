@@ -1,4 +1,4 @@
-import type {Page} from '@playwright/test';
+import type {Page, Request} from '@playwright/test';
 import {test as base, expect, saveSettings, type Api} from './support/fixtures';
 import {ADMIN, AUTH_FILES, LLM, MOCK_LLM, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 import {createKeyViaApi, uniqueName} from './support/gateway';
@@ -149,6 +149,29 @@ test.describe('Images page', () => {
 		await run.getByRole('button', {name: t('images.delete')}).click();
 		await page.getByRole('dialog').getByRole('button', {name: t('images.delete')}).click();
 		await expect(run).toHaveCount(0);
+	});
+
+	test('Enter in the model search does not start a run', async ({page}) => {
+		const isStart = (request: Request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/image-runs';
+		let starts = 0;
+		page.on('request', request => {
+			if (isStart(request)) starts++;
+		});
+		await page.goto('/images');
+		await pickModel(page, 'Studio Paint');
+		await page.getByTestId('image-prompt').fill('A quiet harbour');
+		await expect(page.getByTestId('image-generate')).toBeEnabled();
+		await page.getByTestId('image-model').click();
+		const search = page.getByRole('dialog').getByRole('textbox');
+		await search.fill('Studio');
+		await search.press('Enter');
+		await expect(search).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(search).toHaveCount(0);
+		const started = page.waitForResponse(response => isStart(response.request()));
+		await page.getByTestId('image-generate').click();
+		expect((await started).ok()).toBe(true);
+		expect(starts).toBe(1);
 	});
 
 	test('a picture becomes an SVG, and a refused prompt says why', async ({page, t, api}) => {

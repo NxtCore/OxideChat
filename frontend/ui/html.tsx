@@ -66,12 +66,17 @@ const KEY_NAMES: Record<string, string> = {
 	end: 'End',
 };
 
-const filesOf = (event: any) => ({
-	files: (event.files ?? []).map((item: any) => item.file ?? item).filter(Boolean),
-	types: ['Files'],
-	items: [],
-	getData: () => event.text ?? event.links?.[0] ?? '',
-});
+const filesOf = (event: any) => {
+	const files: File[] = (event.files ?? []).map((item: any) => item.file ?? item).filter(Boolean);
+	return {
+		files,
+		types: ['Files'],
+		items: files.map(file => ({kind: 'file', type: file.type, getAsFile: () => file})),
+		getData: () => event.text ?? event.links?.[0] ?? '',
+	};
+};
+
+export const pasteEvent = (event: any, target?: any) => ({...domEvent({}, target), clipboardData: filesOf(event), preventDefault: event.preventDefault ?? noop});
 
 const touchPoint = (event: any) => ({clientX: event.pageX, clientY: event.pageY});
 
@@ -164,6 +169,9 @@ export function hostProps(props: any): any {
 		get onFileDrop() {
 			return on('onDrop', event => ({dataTransfer: filesOf(event)}));
 		},
+		get onPaste() {
+			return realPage && props.onPaste ? (event: any) => props.onPaste(pasteEvent(event)) : undefined;
+		},
 		get onLayout() {
 			return props.onLayout;
 		},
@@ -180,12 +188,32 @@ export function Inside(props: {children?: any; muted?: boolean; size?: string; p
 	);
 }
 
-const FormContext = context<{submit: () => void; run: () => void} | null>(null);
+interface Form {
+	submit: () => void;
+	disabledButtons: Set<() => boolean>;
+	fieldChecks: Set<() => boolean>;
+}
+const FormContext = context<Form | null>(null);
 
-export const useForm = () => FormContext();
+export const OutsideForm = (props: {children?: any}): JSX.Element => <FormContext.Provider value={null}>{props.children}</FormContext.Provider>;
+
+function register(checks: Set<() => boolean>, check: () => boolean) {
+	checks.add(check);
+	cleanup(() => checks.delete(check));
+}
+
+export function useForm(props: any): Form | null {
+	const form = FormContext();
+	if (form && untracked(() => props.type) === 'submit') register(form.disabledButtons, () => !!props.disabled);
+	return form;
+}
 
 export function HtmlForm(props: any): JSX.Element {
+	const disabledButtons = new Set<() => boolean>();
+	const fieldChecks = new Set<() => boolean>();
 	const submit = () => {
+		if (disabledButtons.size && [...disabledButtons].every(disabled => disabled())) return;
+		if (![...fieldChecks].every(valid => valid())) return;
 		dismissMobileKeyboard();
 		props.onSubmit?.({preventDefault: noop, stopPropagation: noop, target: {}});
 	};
@@ -194,7 +222,7 @@ export function HtmlForm(props: any): JSX.Element {
 			{...hostProps(props)}
 			class={cx('shrink min-w-auto border-border', /(^|\s)(flex|grid|block|hidden)(\s|$)/.test(cx(props.class)) ? '' : 'block', props.class)}
 		>
-			<FormContext.Provider value={{submit, run: submit}}>{props.children}</FormContext.Provider>
+			<FormContext.Provider value={{submit, disabledButtons, fieldChecks}}>{props.children}</FormContext.Provider>
 		</View>
 	);
 }
@@ -214,7 +242,7 @@ export function HtmlDiv(props: any): JSX.Element {
 
 export function HtmlButton(props: any): JSX.Element {
 	const trigger = useTrigger();
-	const form = FormContext();
+	const form = useForm(props);
 	const press = (event: any) => {
 		props.onClick?.(domEvent(event));
 		trigger?.press?.();
@@ -354,7 +382,14 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 	if (id) cleanup(registerInput(id, target));
 	const focus = trackField(target);
 	const handler = () => props.onKeydown;
-	const form = multiline ? null : FormContext();
+	const form = FormContext();
+	const valid = () => {
+		if (node?.reportValidity) return node.reportValidity();
+		if (props.required === undefined || props.required === false || props.disabled || text()) return true;
+		node?.focus();
+		return false;
+	};
+	if (form) register(form.fieldChecks, valid);
 	const takesEnter = () => !!handler() && (handler().takes ? handler().takes('Enter') : true);
 	return {
 		target,
@@ -445,7 +480,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 				target.selectionStart = start;
 				target.selectionEnd = end;
 			},
-			onPaste: (event: any) => props.onPaste?.({...domEvent({}, target), clipboardData: filesOf(event)}),
+			onPaste: (event: any) => props.onPaste?.(pasteEvent(event, target)),
 		},
 	};
 }

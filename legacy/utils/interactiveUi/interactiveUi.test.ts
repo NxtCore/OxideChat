@@ -181,7 +181,7 @@ describe('interactiveUiToMarkdown', () => {
 
 describe('component registry', () => {
 	test('every component the model can write has a view, except the ones a parent draws', () => {
-		const views = new Set(readdirSync(new URL('../../components/chat/interactive/ui/', import.meta.url)).map(file => file.replace(/\.vue$/, '')));
+		const views = new Set(readdirSync(new URL('../../../frontend/components/chat/interactive/ui/', import.meta.url)).map(file => file.replace(/\.tsx$/, '')));
 		const drawnByParent = new Set(['State', 'Tab', 'Step']);
 		for (const def of UI_COMPONENTS) {
 			expect(views.has(def.name) || drawnByParent.has(def.name)).toBe(true);

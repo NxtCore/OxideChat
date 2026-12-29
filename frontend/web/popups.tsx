@@ -199,7 +199,7 @@ function DialogElement(props: {dialog: Props; sheet: boolean}): JSX.Element {
 	if (sheet) element.dataset.side = dialog.side;
 	const dismiss = (allowed: boolean) => (allowed ? dialog.onOpenChange?.({open: false}) : dialog.onCancel?.());
 	insert(element, () => (
-		<View class={sheet ? dialog.popupClass : dialog.class} style={sheet ? dialog.popupStyle : dialog.style} testID={dialog.testID}>
+		<View class={sheet ? dialog.popupClass : dialog.class} style={sheet ? dialog.popupStyle : dialog.style} testID={dialog.testID} onPaste={dialog.onPaste}>
 			{dialog.children}
 		</View>
 	));

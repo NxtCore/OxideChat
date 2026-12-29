@@ -248,6 +248,37 @@ test.describe('authentication', () => {
 		await expect(page.getByText(memberNotice.title)).toHaveCount(0);
 	});
 
+	test('Enter does not send a login the form refuses or is already sending', async ({page, t}) => {
+		let logins = 0;
+		const release = Promise.withResolvers<void>();
+		await page.route('**/api/v1/auth/login', async route => {
+			logins++;
+			await release.promise;
+			await route.continue();
+		});
+		await page.goto('/auth/login');
+		const email = page.getByLabel(t('auth.login.email'));
+		const password = page.locator('#password');
+		await email.fill('not-an-email');
+		await email.press('Enter');
+		await password.fill(ADMIN.password);
+		await password.press('Enter');
+		await expect(email).toBeFocused();
+		await email.fill(ADMIN.email);
+		await password.fill('');
+		await password.press('Enter');
+		await page.getByRole('button', {name: t('auth.login.submit'), exact: true}).click();
+		expect(logins).toBe(0);
+
+		await password.fill(ADMIN.password);
+		await password.press('Enter');
+		await expect.poll(() => logins).toBe(1);
+		await password.press('Enter');
+		release.resolve();
+		await expect(page).toHaveURL('/');
+		expect(logins).toBe(1);
+	});
+
 	test('a visitor can register a new account', async ({page, t}) => {
 		const username = uniqueName('reg').replace(/-/g, '');
 		await page.goto('/auth/register');

@@ -98,7 +98,7 @@ export default function ChatListItem(
 						)}
 						variant='ghost'
 						size='icon-xs'
-						accessibilityLabel={`Chat options for ${chatTitle.value}`}
+						accessibilityLabel={store.getTranslation('chat.list.options_for', {title: chatTitle.value})}
 					>
 						<MoreHorizontal class='h-3.5 w-3.5' accessibilityElementsHidden />
 					</ShadButton>

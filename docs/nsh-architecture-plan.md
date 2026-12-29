@@ -2,7 +2,7 @@
 
 ## Starting point
 
-- `frontend/` contains the NSH apps and Solid web build. `legacy/` contains Nuxt plus shared types, helpers, CSS, and assets. Docker, including release and test images, defaults to `WEB=solid`. The legacy build remains available through `WEB=nuxt`. One server delivers one frontend: the interface a server ships is the only frontend its apps run.
+- `frontend/` contains the NSH apps and Solid web build. `legacy/` contains Nuxt plus shared types, helpers, CSS, and assets. Docker, including release images, defaults to `WEB=solid`. The legacy build remains available through `WEB=nuxt`, but the Nuxt app is frozen: features and fixes only go to `frontend/`. One server delivers one frontend: the interface a server ships is the only frontend its apps run.
 - All dev and interface build commands run through Bun; the NSH CLI is still required for packaging, signing and native targets. All native packaging needs a Rust toolchain (the host crate compiles into every app). iOS requires Xcode and the Rust target for the device or simulator. Android additionally needs the Android SDK, the NDK 29.0.14206865 (tested) and the Rust targets `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android`. Android packaging explicitly retains the `INTERNET` permission.
 - `.github/workflows/e2e.yml` runs a dual `nuxt`/`solid` matrix against the real backend. The Nuxt leg can use a configured provider key. The Solid leg receives no provider key and uses the local stand-in. `.github/workflows/tests.yml` runs Rust checks including the standalone host crate (`cargo test --locked --manifest-path frontend/host/Cargo.toml`), generated-type checks, `bun test utils` in `legacy/`, all `frontend/tests/*.test.ts` importing `bun:test`, all `frontend/tests/*.test.ts` importing `nsh/test` via `nsh test`, the frontend entry type checks (`bun run check:entries`, blocking) and the advisory full-graph report (`bun run check:entries:report`, uploaded as an artifact).
 - The Rust host in `frontend/host/src/` (standalone crate `oxide-host` with its own workspace and lockfile) compiles into the installed app. `updates.rs` owns package staging, activation, rollback, the connection record and the fallback package; `updates/policy.rs` validates manifests, origins and digests and compiles the host policy from `nsh.json` with a hardcoded minimum build of 3 (`DEFAULT_MINIMUM_BUILD`, not parsed from `nsh.json`); `updates/net.rs` downloads the manifest and package with bounded sizes (64 KiB manifest, 50 MiB package), a limit on how long a download may stall and no redirects; `updates/store.rs` keeps the packages, snapshots and the fallback package file; `files.rs` holds the bounded reads and atomic writes that updates and storage share; `storage.rs` provides origin-scoped persistent storage with revision-checked writes; `transport.rs` mediates all HTTP requests with per-origin cookie jars, epoch checks, header sanitizing and redirect refusal. Package verification uses signed package trust (root keys from `nsh.json`'s `updater.packages.roots` in a `TrustStore`), not a signed policy; there is no automatic revocation feed.
@@ -51,7 +51,7 @@ Preserve backend ownership of `BudgetLedger`, `src/utils/outbound.rs`, shared as
 
 **Depends** — none.
 
-**Files** — add `frontend/tsconfig.entries.json`, `frontend/tsconfig.nsh.json`, and `frontend/scripts/check-entries.mjs`. Update `frontend/web/tsconfig.json`, `legacy/tsconfig.json`, `.github/workflows/tests.yml`, and `.github/workflows/e2e.yml`.
+**Files** — `frontend/tsconfig.nsh-main.json`, `frontend/tsconfig.nsh-shell.json`, `frontend/tsconfig.solid.json` and `frontend/scripts/check-entries.mjs` exist. Update `frontend/web/tsconfig.json`, `legacy/tsconfig.json`, `.github/workflows/tests.yml`, and `.github/workflows/e2e.yml`.
 
 **Tasks** — include `frontend/main.tsx`, `frontend/shell.tsx`, `frontend/web/main.ts`, every page, store, composable, and imported `legacy/` file. Record the baseline of 1,423 diagnostics in 180 files and classify DOM, NSH, Vue, missing-import, and duplication diagnostics. Inventory packaged capabilities and require the dual e2e matrix. Keep untrusted runs on the stand-in provider and run live-provider parity checks in a protected release job with a dedicated low-budget key.
 
@@ -69,7 +69,7 @@ Preserve backend ownership of `BudgetLedger`, `src/utils/outbound.rs`, shared as
 
 **Gate and tests** — run shared fixtures for wrong keys, lower sequences, below-floor packages, revocation, incompatible runtimes, redirects, oversized and truncated downloads, mid-write interruption, stale generations, boot failure, and offline policy. Verify cross-account and cross-origin credential refusal, package-manifest grants, old-package compatibility, and memory-only cookie tests on Android and desktop.
 
-**Rollback** — verify in shadow mode before enforcement on a new host channel. Retain the previous signed host and eligible interface. Use the existing paths, root key, `shell` record, and build number 2. Require fresh sign-in after memory-only session migration. Revoke a faulty package through signed policy.
+**Rollback** — verify in shadow mode before enforcement on a new host channel. Retain the previous signed host and eligible interface. Use the existing paths, root key, `shell` record, and build number 3. Require fresh sign-in after memory-only session migration. Revoke a faulty package through signed policy.
 
 ### 3. Extract the shared domain
 
@@ -111,7 +111,7 @@ Preserve backend ownership of `BudgetLedger`, `src/utils/outbound.rs`, shared as
 
 **Depends** — Stages 2 through 5.
 
-**Files** — update `.github/workflows/tests.yml`, `.github/workflows/e2e.yml`, `.github/workflows/nsh-test-image.yml`, `.github/workflows/docker-build.yml`, `e2e/playwright.config.ts`, `e2e/scripts/start-frontend.mjs`, `Dockerfile`, `frontend/README.md`, and relevant `docs/agents/` files. Add `frontend/parity-baseline.json` with fixtures, viewports, metrics, thresholds, and exceptions.
+**Files** — update `.github/workflows/tests.yml`, `.github/workflows/e2e.yml`, `.github/workflows/docker-build.yml`, `e2e/playwright.config.ts`, `e2e/scripts/start-frontend.mjs`, `Dockerfile`, `frontend/README.md`, and relevant `docs/agents/` files. Add `frontend/parity-baseline.json` with fixtures, viewports, metrics, thresholds, and exceptions.
 
 **Tasks** — require the release matrix below on the exact release commit. The default is already SolidJS. Keep the signing job and the checks against each served package. Remove compatibility files after import-graph approval and a successful rollback drill.
 

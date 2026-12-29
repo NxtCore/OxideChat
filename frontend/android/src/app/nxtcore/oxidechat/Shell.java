@@ -11,10 +11,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import com.longbridge.nsh.NshView;
 
-/**
- * Reloads the interface selected by the native updater.
- * Android creates a provider with the app's process, before its activity.
- */
 public final class Shell extends ContentProvider implements Application.ActivityLifecycleCallbacks {
     @Override
     public boolean onCreate() {

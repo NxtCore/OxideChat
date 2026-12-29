@@ -1,7 +1,6 @@
 import {test, expect} from './support/fixtures';
-import {AUTH_FILES} from './support/constants';
-
-const ONE_PIXEL_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+import {pasteImage} from './support/clipboard';
+import {AUTH_FILES, ONE_PIXEL_PNG} from './support/constants';
 
 const SWITCHABLE_THEME = {theme: {}, light: {background: 'rgb(250, 250, 250)'}, dark: {background: 'rgb(10, 10, 10)'}};
 
@@ -18,6 +17,24 @@ test.describe('admin configuration', () => {
 			await expect(page.getByRole('link', {name: 'Konfiguration'})).toBeVisible();
 		} finally {
 			await api.patch('/api/v1/admin/config', {language: 'en'});
+		}
+	});
+
+	test('an image pasted on the icon button or in its dialog becomes the icon', async ({page}) => {
+		await page.goto('/settings/admin-config');
+		const button = page.getByTestId('config-instance-icon');
+		const preview = page.getByTestId('config-instance-icon-preview');
+		await expect(button).toBeVisible();
+		await expect(preview).toHaveCount(0);
+		expect(await pasteImage(button)).toBe(true);
+		await expect(preview).toBeVisible();
+
+		if (process.env.E2E_WEB === 'solid') {
+			await page.reload();
+			await expect(preview).toHaveCount(0);
+			await button.click();
+			expect(await pasteImage(page.getByTestId('config-instance-icon-dropzone'))).toBe(true);
+			await expect(preview).toBeVisible();
 		}
 	});
 

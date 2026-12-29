@@ -1,6 +1,5 @@
 package com.longbridge.nsh;
 
-/** What `Shell` calls of NSH's own class, for the compiler only. */
 public class NshView extends android.widget.FrameLayout {
     public interface HostHandler {
         void handle(Object data, NshHostReply reply);

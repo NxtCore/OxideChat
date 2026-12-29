@@ -231,7 +231,7 @@ export default function PagesSettingsModelsId(props: ComponentProps) {
 									when={providerIcon.value?.type === 'svg'}
 									else={
 										<If when={providerIcon.value?.type === 'png'} else={<Bot class='h-5 w-5 text-muted-foreground' />}>
-											<HtmlImg class='shrink h-5 w-5' src={providerIcon.value.icon} alt='Provider icon' />
+											<HtmlImg class='shrink h-5 w-5' src={providerIcon.value.icon} alt='' />
 										</If>
 									}
 								>
@@ -242,7 +242,7 @@ export default function PagesSettingsModelsId(props: ComponentProps) {
 								</If>
 							}
 						>
-							<HtmlImg class='shrink h-full w-full object-cover' src={model.value.icon} alt='Model icon' />
+							<HtmlImg class='shrink h-full w-full object-cover' src={model.value.icon} alt='' />
 						</If>
 					</View>
 				</>

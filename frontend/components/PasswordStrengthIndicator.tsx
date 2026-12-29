@@ -26,32 +26,32 @@ export default function PasswordStrengthIndicator(__props: Props & ComponentProp
 	const requirements = computed(() => [
 		{
 			key: 'length',
-			label: store.getTranslation('auth.password.min_length', {min: MIN_LENGTH.toString()}) || `At least ${MIN_LENGTH} characters`,
+			label: store.getTranslation('auth.password.min_length', {min: MIN_LENGTH.toString()}),
 			met: props.password.length >= MIN_LENGTH,
 		},
 		{
 			key: 'maxLength',
-			label: store.getTranslation('auth.password.max_length', {max: MAX_LENGTH.toString()}) || `Maximum ${MAX_LENGTH} characters`,
+			label: store.getTranslation('auth.password.max_length', {max: MAX_LENGTH.toString()}),
 			met: props.password.length > 0 && props.password.length <= MAX_LENGTH,
 		},
 		{
 			key: 'uppercase',
-			label: store.getTranslation('auth.password.uppercase') || 'One uppercase letter',
+			label: store.getTranslation('auth.password.uppercase'),
 			met: /[A-Z]/.test(props.password),
 		},
 		{
 			key: 'lowercase',
-			label: store.getTranslation('auth.password.lowercase') || 'One lowercase letter',
+			label: store.getTranslation('auth.password.lowercase'),
 			met: /[a-z]/.test(props.password),
 		},
 		{
 			key: 'digit',
-			label: store.getTranslation('auth.password.digit') || 'One number',
+			label: store.getTranslation('auth.password.digit'),
 			met: /\d/.test(props.password),
 		},
 		{
 			key: 'special',
-			label: store.getTranslation('auth.password.special') || 'One special character',
+			label: store.getTranslation('auth.password.special'),
 			met: /[^a-zA-Z0-9]/.test(props.password),
 		},
 	]);
@@ -120,8 +120,12 @@ export default function PasswordStrengthIndicator(__props: Props & ComponentProp
 				<ShadProgressBar
 					class='h-2 flex-1'
 					value={strengthPercentage.value}
-					label='Password strength'
-					valueText={`${strengthLevel.value} (${metCount.value} of ${totalRequirements.value} requirements met)`}
+					label={store.getTranslation('auth.password.strength_label')}
+					valueText={store.getTranslation('auth.password.strength_value', {
+						level: store.getTranslation(`auth.password.strength_${strengthLevel.value}`),
+						met: metCount.value,
+						total: totalRequirements.value,
+					})}
 					barClass={strengthBarClass.value}
 				/>
 			</View>
@@ -136,7 +140,7 @@ export default function PasswordStrengthIndicator(__props: Props & ComponentProp
 									accessibilityElementsHidden
 								/>
 								<View class='shrink min-w-auto block'>
-									<Text class={cx('sr-only')}>{req().met ? 'Met: ' : 'Not met: '}</Text>
+									<Text class={cx('sr-only')}>{store.getTranslation(req().met ? 'auth.password.met' : 'auth.password.not_met')}: </Text>
 									<Text>{req().label}</Text>
 								</View>
 							</View>

@@ -41,7 +41,7 @@ export default function SettingsToolsEditDialog(
 	const isBuiltinTool = computed(() => toolForm.source_kind === 'BUILTIN');
 
 	const sourceKinds = [
-		{value: 'BUILTIN', label: 'Builtin', icon: Sparkles, disabled: false},
+		{value: 'BUILTIN', label: store.getTranslation('settings.tools.source_builtin'), icon: Sparkles, disabled: false},
 		{value: 'HTTP', label: 'HTTP', icon: Globe, disabled: false},
 		{value: 'WASM', label: 'WASM', icon: Code, disabled: true},
 		{value: 'MCP', label: 'MCP', icon: Server, disabled: false},

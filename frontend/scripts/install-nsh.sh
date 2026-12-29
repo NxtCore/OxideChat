@@ -1,5 +1,4 @@
 #!/bin/sh
-# Puts the pinned NSH into <directory>/nsh. The apps in use must have this version or a newer one: raise it only after they do.
 set -eu
 version=v0.11.1
 case "$(uname -s)-$(uname -m)" in

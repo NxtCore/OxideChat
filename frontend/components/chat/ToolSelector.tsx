@@ -124,7 +124,12 @@ export default function ChatToolSelector(
 	const allToolIds = computed(() => availableTools.value.map(t => t.id));
 
 	const sourceMeta: Record<string, {label: string; icon: any}> = {
-		BUILTIN: {label: 'Builtin', icon: Sparkles},
+		BUILTIN: {
+			get label() {
+				return store.getTranslation('settings.tools.source_builtin');
+			},
+			icon: Sparkles,
+		},
 		HTTP: {label: 'HTTP', icon: Globe},
 		MCP: {label: 'MCP', icon: Server},
 		WASM: {label: 'WASM', icon: Code},

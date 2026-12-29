@@ -96,6 +96,12 @@ export const nshEvent = (event: any) => ({
 	button: ['left', 'middle', 'right'][event.button],
 });
 
+const pasted = (event: any) => ({
+	files: [...event.clipboardData.files],
+	text: event.clipboardData.getData('text'),
+	preventDefault: () => event.preventDefault(),
+});
+
 const EVENTS: Record<string, string> = {
 	onMouseEnter: 'mouseenter',
 	onMouseLeave: 'mouseleave',
@@ -119,6 +125,7 @@ function listen(element: HTMLElement, props: any) {
 			props[name]?.(nshEvent(event));
 		});
 	}
+	if (props.onPaste) element.addEventListener('paste', event => props.onPaste?.(pasted(event)));
 	if (props.onWheel) {
 		element.addEventListener('wheel', event => {
 			event.preventDefault();

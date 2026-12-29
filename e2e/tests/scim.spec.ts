@@ -35,6 +35,8 @@ test('an identity provider provisions, signs in and disables a user through SCIM
 	try {
 		await page.goto('/settings/scim');
 		await expect(page.getByTestId('scim-base-url')).toContainText('/api/v1/scim/v2');
+		await page.getByTestId('scim-token-name').press('Enter');
+		await expect(page.getByTestId('scim-token-create')).toBeDisabled();
 		await page.getByTestId('scim-token-name').fill('Entra');
 		await page.getByTestId('scim-token-create').click();
 		const token = (await page.getByTestId('scim-token-secret').textContent())!.trim();

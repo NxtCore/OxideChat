@@ -26,6 +26,8 @@ import {
 	HtmlThead,
 	HtmlTr,
 	Inside,
+	OutsideForm,
+	pasteEvent,
 	useForm,
 	controlName,
 	useLabel,
@@ -89,7 +91,7 @@ export function ShadButton(props: Props): JSX.Element {
 		);
 	}
 	const trigger = useTrigger();
-	const form = useForm();
+	const form = useForm(props);
 	const press = (event: any) => {
 		props.onClick?.(domEvent(event));
 		trigger?.press?.();
@@ -564,9 +566,11 @@ export function ShadPopoverTrigger(props: Props): JSX.Element {
 		>
 			<FirstField.Provider value={{taken: false}}>
 				<RoomContext.Provider value={() => room()}>
-					<PopupBody class={classes()} testID={content()?.testID}>
-						{content()?.children}
-					</PopupBody>
+					<OutsideForm>
+						<PopupBody class={classes()} testID={content()?.testID}>
+							{content()?.children}
+						</PopupBody>
+					</OutsideForm>
 				</RoomContext.Provider>
 			</FirstField.Provider>
 		</Popover>
@@ -914,15 +918,18 @@ export function ShadDialogContent(props: Props): JSX.Element {
 				translate: [0, (safeArea().top - bottomInset()) / 2],
 			}}
 			testID={props.testID}
+			{...(realPage && untracked(() => props.onPaste) ? {onPaste: (event: any) => props.onPaste(pasteEvent(event))} : {})}
 		>
 			<If when={dialog?.open()}>
-				<TriggerContext.Provider value={null}>
-					<If when={scrolls} else={<>{props.children}</>}>
-						<Scroll keyboardShouldPersistTaps='handled' class='shrink' contentClass={cn('w-full', scrollClasses(classes())[1])}>
-							{props.children}
-						</Scroll>
-					</If>
-				</TriggerContext.Provider>
+				<OutsideForm>
+					<TriggerContext.Provider value={null}>
+						<If when={scrolls} else={<>{props.children}</>}>
+							<Scroll keyboardShouldPersistTaps='handled' class='shrink' contentClass={cn('w-full', scrollClasses(classes())[1])}>
+								{props.children}
+							</Scroll>
+						</If>
+					</TriggerContext.Provider>
+				</OutsideForm>
 				<If when={!props.hideClose}>
 					<DialogCloseButton close={close} />
 				</If>
@@ -953,11 +960,13 @@ export function ShadSheetContent(props: Props): JSX.Element {
 			popupClass={cn('border-border bg-background flex h-full w-3/4 flex-col gap-4 border-l shadow-lg sm:max-w-sm', props.class)}
 			popupStyle={barsPadding()}
 		>
-			<TriggerContext.Provider value={null}>
-				<View class='flex min-h-0 flex-1 flex-col' testID={props.testID}>
-					{props.children}
-				</View>
-			</TriggerContext.Provider>
+			<OutsideForm>
+				<TriggerContext.Provider value={null}>
+					<View class='flex min-h-0 flex-1 flex-col' testID={props.testID}>
+						{props.children}
+					</View>
+				</TriggerContext.Provider>
+			</OutsideForm>
 			<DialogCloseButton inSheet close={() => dialog?.set(false)} />
 		</Sheet>
 	);

@@ -4,6 +4,8 @@ export const MOCK_IDP_URL = `http://127.0.0.1:${process.env.MOCK_IDP_PORT ?? 310
 
 export const MOCK_LLM_KEY = 'mock-key';
 
+export const ONE_PIXEL_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
 export const MOCK_PRICING = {input: 10, output: 20};
 
 /** Usage the stand-in reports for its non-chat models, served under `${MOCK_LLM_URL}/media`. */

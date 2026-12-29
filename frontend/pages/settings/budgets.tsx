@@ -544,7 +544,9 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 																				class='h-8 w-8'
 																				variant='ghost'
 																				size='icon'
-																				accessibilityLabel={`Toggle budget details for ${row().user_label}`}
+																				accessibilityLabel={store.getTranslation('settings.budgets.toggle_details', {
+																					user: row().user_label,
+																				})}
 																				onClick={() => {
 																					toggleUser(row().user_id);
 																				}}

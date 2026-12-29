@@ -43,7 +43,7 @@ export default function PagesChatsId(props: ComponentProps) {
 		chatStore.activeChat?.expires_at ? formatTimeUntil(chatStore.activeChat.expires_at, now.value.getTime(), store.base?.language) : ''
 	);
 
-	const chatTitle = computed(() => chatStore.activeChat?.title || store.getTranslation('chat.list.new_chat') || 'Chat');
+	const chatTitle = computed(() => chatStore.activeChat?.title || store.getTranslation('chat.list.new_chat'));
 
 	useHead({
 		title: () => chatTitle.value,

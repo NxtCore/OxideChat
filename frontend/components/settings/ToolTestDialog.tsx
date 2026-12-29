@@ -201,7 +201,7 @@ export default function SettingsToolTestDialog(
 		} catch (e: any) {
 			testResult.value = {
 				success: false,
-				error: e.message || 'Test request failed',
+				error: e.message || store.getTranslation('settings.tool_test.request_failed'),
 				execution_ms: 0,
 			};
 		} finally {
@@ -381,7 +381,11 @@ export default function SettingsToolTestDialog(
 														}}
 													/>
 													<Label class='text-sm' for={`input-${prop().name}`}>
-														<Text>{formInputs.value[prop().name] ? 'True' : 'False'}</Text>
+														<Text>
+															{store.getTranslation(
+																formInputs.value[prop().name] ? 'settings.tool_test.value_true' : 'settings.tool_test.value_false'
+															)}
+														</Text>
 													</Label>
 												</View>
 											</If>

@@ -47,7 +47,6 @@ export function Scroll(props: Props): JSX.Element {
 	return outer;
 }
 
-/** A picture, or with `tint-current` its shape in the color of the text around it. */
 export function Image(props: Props): JSX.Element {
 	const source = () => (typeof props.src === 'string' ? props.src : props.src?.url);
 	if (untracked(() => /tint-current/.test(props.class ?? ''))) {
@@ -84,7 +83,6 @@ export function WebView(props: Props): JSX.Element {
 	return frame;
 }
 
-/** Lies above the page and lets presses through beside its content. */
 export function Overlay(props: Props): JSX.Element {
 	const layer = document.createElement('div');
 	layer.popover = 'manual';
@@ -131,7 +129,6 @@ export const UrlScheme = {
 	},
 };
 
-/** The stylesheet plays the `chonk-*` classes, so a motion only says when it is over. */
 export const createMotion = () => ({play: ({duration}: {duration: number}) => new Promise<void>(done => setTimeout(done, duration)), stop: () => {}});
 
 const shell = {};

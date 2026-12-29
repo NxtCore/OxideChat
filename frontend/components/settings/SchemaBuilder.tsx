@@ -184,11 +184,11 @@ export default function SettingsSchemaBuilder(
 				<TabsList class='grid w-full grid-cols-2'>
 					<TabsTrigger value='visual'>
 						<Settings2 class='h-4 w-4 mr-2' />
-						<Text>Visual</Text>
+						<Text>{store.getTranslation('settings.schema_builder.visual')}</Text>
 					</TabsTrigger>
 					<TabsTrigger value='code'>
 						<Code class='h-4 w-4 mr-2' />
-						<Text>Code</Text>
+						<Text>{store.getTranslation('settings.schema_builder.code')}</Text>
 					</TabsTrigger>
 				</TabsList>
 				<TabsContent class='space-y-3 pt-2' value='visual'>

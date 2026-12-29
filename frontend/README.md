@@ -1,6 +1,6 @@
 # OxideChat on NSH and SolidJS
 
-This directory contains the [NSH](https://nsh.dev) 0.11.1 apps and the SolidJS web build. The Nuxt application in `../legacy` still supplies shared types, utilities, CSS, public assets and provider icons. Release and test images serve the SolidJS build by default. Tagged releases carry a signed interface for installed apps. One server delivers one frontend: the interface a server ships is the only frontend its apps run, and servers on other versions bring their own.
+This directory contains the [NSH](https://nsh.dev) 0.11.1 apps and the SolidJS web build. The Nuxt application in `../legacy` is frozen and only kept as a fallback build, but the types, utilities, CSS, public assets and provider icons there are still used here. Images serve the SolidJS build by default. Tagged releases carry a signed interface for installed apps. One server delivers one frontend: the interface a server ships is the only frontend its apps run, and servers on other versions bring their own.
 
 ## Run it
 
@@ -85,33 +85,9 @@ docker build --secret id=nsh_release_key,src="$HOME/.oxidechat-signing/nsh/relea
 
 An image that someone builds with other keys does not work with your apps. The signing step runs with `--network=none`: NSH is downloaded in a separate earlier step only when a certificate is given, and nothing is fetched during signing.
 
-Releases (`.github/workflows/docker-build.yml`) sign the interface once, check it against the root in `nsh.json` and put the same file into the images of all platforms. They read the variable `NSH_RELEASE_CERT` and the secret `NSH_RELEASE_KEY`. Keep both in the GitHub environment `release` and restrict it to `v*` tags, so that no other workflow or branch can read the key. Remove repository-wide copies after provisioning the environment from your signing files. A tag build fails if either credential is missing. A manual run on a branch skips signing and offers a choice of browser build.
+Releases (`.github/workflows/docker-build.yml`) sign the interface once, check it against the root in `nsh.json` and put the same file into the images of all platforms. They read the variable `NSH_RELEASE_CERT` and the secret `NSH_RELEASE_KEY`. Keep both in the GitHub environment `release` and restrict it to `v*` tags, so that no other workflow or branch can read the key. Remove repository-wide copies after provisioning the environment from your signing files. A tag build fails if either credential is missing. A manual run on a branch skips signing and offers a choice of browser build. `/app/interface.json` carries the release version; other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`.
 
-Before tagging a digest, both workflows run `scripts/smoke-image.sh` against an isolated PostgreSQL container. It checks startup, HTTP health, CSP, browser content, the two interface paths and clean shutdown. For releases it compares both served files with the verified signing artifact. To repeat the checks locally from the repository root, run `scripts/smoke-image.sh IMAGE solid` for a browser-only image or `scripts/smoke-image.sh IMAGE solid VERSION` for a signed image. Use the manifest version for `VERSION`.
-
-### A test server
-
-Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. No release tag is needed: the version comes from the last one and counts the commits since, such as `0.8.1-54-g9093e37`. It is also a tag of the image (`:nsh-0.8.1-54-g9093e37`) and stands in `/app/interface.json`. Other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`. Releases do not use these tags. The browser and the apps both get the frontend of this directory, the browser the SolidJS build.
-
-For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. If either is missing the workflow warns and tests a browser-only image. Installed apps cannot use it. Use dedicated test credentials, separate from any production signing keys:
-
-- the secret `NSH_TEST_RELEASE_KEY` with the content of a test `release.secret` (never `root.secret`)
-- the variable `NSH_TEST_RELEASE_CERT` with the content of the matching test `release.cert`
-
-On the server, use a directory of its own, so that the test gets its own database and volumes. Put `docker-compose.yml` and a `.env` there as the main README describes, with `OXIDECHAT_VERSION=nsh`. If port 8080 is taken, add a `docker-compose.override.yml`:
-
-```yaml
-services:
-  oxidechat:
-    ports: !override
-      - "127.0.0.1:8081:8080"
-```
-
-To update it:
-
-```bash
-docker compose pull && docker compose up -d
-```
+Before tagging a digest, the workflow runs `scripts/smoke-image.sh` against an isolated PostgreSQL container. It checks startup, HTTP health, CSP, browser content, the two interface paths and clean shutdown. For releases it compares both served files with the verified signing artifact. To repeat the checks locally from the repository root, run `scripts/smoke-image.sh IMAGE solid` for a browser-only image or `scripts/smoke-image.sh IMAGE solid VERSION` for a signed image. Use the manifest version for `VERSION`.
 
 ### Building the apps
 
@@ -199,9 +175,9 @@ See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remain
 - `lib/page.ts` gives the native apps what the code expects of a browser's page: a document (linkedom, so DOMPurify still cleans Markdown and SVG), `localStorage`, cookies, media queries, global keys and file dialogs. `lib/scheme.ts` follows the system's light or dark mode.
 - NSH knows only part of Tailwind. `cx` in `lib/utils.ts` translates the rest while the app runs, with the lists in `lib/class-names.mjs`; the commands in `package.json` hide NSH's warnings for those. So a warning that still shows is a class without effect: add it to a list if it has an NSH equivalent, write the layout differently if not. `cx` only sees classes that go through it, so on NSH's own elements write `class={cx('tracking-wide')}`, not `class='tracking-wide'`.
 - `lib/theme-bridge.ts` hands a theme's colours, radius, fonts, letter spacing and shadows to NSH. A theme's font shows only where the device has it, as on the web.
-- `web/` is the platform for the browser. `web/vite.config.ts` compiles the same files with SolidJS 1.9, whose reactivity NSH follows, and points `nsh` and `nsh/*` there: `nsh.tsx`, `base.tsx` and `popups.tsx` draw NSH's components with DOM elements (popups with the browser's `popover` and `<dialog>`), `drag.ts` drags rows, `reactivity.tsx` has its signals. The four files in `web/replaced/` stand in for shared ones that work around NSH. A component or prop of NSH that a page starts to use needs its web side there.
+- `web/` is the platform for the browser. `web/vite.config.ts` compiles the same files with SolidJS 1.9, whose reactivity NSH follows, and points `nsh` and `nsh/*` there: `nsh.tsx`, `base.tsx` and `popups.tsx` draw NSH's components with DOM elements (popups with the browser's `popover` and `<dialog>`), `drag.ts` drags rows, `reactivity.tsx` has its signals. The files in `web/replaced/` stand in for shared ones that work around NSH. A component or prop of NSH that a page starts to use needs its web side there.
 - What only a real page has goes through `lib/page-parts.ts`: `{...attributes({'data-status': …})}` for `data-*`, `aria-*`, `id` and `tabindex`, and `realPage` for a branch: tables and labels are the browser's own elements there. NSH ignores both. Leave out an attribute that the Vue page has and the specs in `../e2e` no longer find the element.
-- Types and plain helpers are imported from `../legacy`, so they exist once. Helpers that need a store or the page (`utils/format.ts`, `utils/guard.ts`, `utils/analytics.ts` and others) have their own copy here: change both.
+- Types and plain helpers are imported from `../legacy`, so they exist once and changes there reach this app. Stores, composables and helpers that need a store or the page (`utils/format.ts`, `utils/guard.ts`, `utils/analytics.ts` and others) have their own version here: change only that one, the Nuxt copy is frozen.
 
 ## Limits
 

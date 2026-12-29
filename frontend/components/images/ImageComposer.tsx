@@ -102,7 +102,7 @@ export default function ImagesImageComposer(props: ComponentProps) {
 	function paste(event: ClipboardEvent) {
 		const files = [...(event.clipboardData?.files ?? [])];
 		if (!files.length) return;
-		event.preventDefault();
+		if (!event.clipboardData?.getData('text')) event.preventDefault();
 		addFiles(files);
 	}
 
