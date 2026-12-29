@@ -736,6 +736,9 @@ mod estimate {
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_token\u{17f}": 500})), 500);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_length": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_length": 1})), 64, "a server may not know the name");
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "MAX_TOKENS": 1})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0, "n_predict": 1})), 64);
 
 		let mut unknown = no_model();
 		let body = fields(serde_json::json!({"model": "m", "prompt": ["a", "b"]}));
