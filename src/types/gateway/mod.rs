@@ -388,6 +388,9 @@ pub enum GatewayModelAccessError {
 	/// No unique accessible provider model matched the requested identifier.
 	#[error("gateway_model_not_found")]
 	NotFound,
+	/// No target of the gateway model has a provider with the requested route.
+	#[error("gateway_route_unserved")]
+	Unserved,
 	/// A blocking budget has reached its configured amount.
 	#[error("gateway_budget_exceeded")]
 	BudgetExceeded,

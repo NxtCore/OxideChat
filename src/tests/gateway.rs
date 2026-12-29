@@ -717,6 +717,8 @@ mod estimate {
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", 2, 3], "max_tokens": 10})).output, 10);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt_embeds": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "Prompt": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": "a", "n": 100, "N": "x", "max_tokens": 10})).output, 1000);
 		let tiered = completion(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 10, "service_tier": "flex"}));
 		assert_eq!(tiered, tiered.clone().on_tier(Some("flex".to_owned())));
 		assert_eq!(tiered.units.requests, 1);
@@ -733,6 +735,7 @@ mod estimate {
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": -1})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_token\u{17f}": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_length": 500})), 500);
 
 		let mut unknown = no_model();
 		let body = fields(serde_json::json!({"model": "m", "prompt": ["a", "b"]}));
@@ -750,6 +753,9 @@ mod estimate {
 		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
 			assert!(!readable(body.clone()), "{body}");
 		}
+		let body = serde_json::json!({"model": "m", "prompt": "a", "stop": "b", "temperature": 1, "memory": "c", "extra": {"system": ["d"]}});
+		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).and_then(|prompt| prompt.messages).map(|messages| messages.len());
+		assert_eq!(texts, Some(3), "text in a field of the server's own is checked, settings are not");
 	}
 
 	#[tokio::test]
