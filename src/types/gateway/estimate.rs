@@ -29,8 +29,8 @@ const TRANSCRIPT_TOKENS_PER_SECOND: u64 = 8;
 const SPEECH_TOKENS_PER_CHARACTER: u64 = 2;
 /// Input tokens reserved for every image uploaded to an image edit.
 const IMAGE_INPUT_TOKENS: u64 = 6_000;
-/// The output `OpenAI` and vLLM give a `/completions` request that names no maximum.
-const COMPLETION_OUTPUT_TOKENS: u64 = 16;
+/// Documents one billed search covers.
+const DOCUMENTS_PER_SEARCH: usize = 100;
 /// Output tokens reserved for every generated image.
 const IMAGE_OUTPUT_TOKENS: u64 = 8_000;
 
@@ -43,10 +43,8 @@ pub enum MediaKind {
 	Rerank,
 	/// `/ocr`, billed per page; the document is not text input.
 	Ocr,
-	/// `/completions`, bounded by [`GatewayInference::completion_estimate`].
+	/// `/completions` and `/fim/completions`, bounded by [`GatewayInference::completion_estimate`].
 	Completion,
-	/// `/fim/completions`, bounded like `/completions`.
-	Fim,
 	/// `/decisions`, whose input may carry images.
 	Decision,
 	/// `/images/generations` and `/images/edits`, with the number of uploaded images.
@@ -131,31 +129,21 @@ impl GatewayInference {
 		}
 	}
 
-	/// Bounds a text completion: every choice of every prompt may reach the output maximum, which is applied only when
-	/// token rules reserve it. A `/completions` request without one then gets the route's usual default, since the
-	/// model's maximum would make short completions long.
-	pub fn completion_estimate(
-		&self,
-		policy: &GatewayRatePolicy,
-		kind: MediaKind,
-		request: &mut Map<String, Value>,
-		cached: &mut Option<PayloadStats>,
-	) -> GatewayEstimate {
-		let limited = policy.has_token_rules();
-		let model_max = self.max_output_tokens.map(u64::from);
-		let default = if matches!(kind, MediaKind::Completion) { Some(COMPLETION_OUTPUT_TOKENS) } else { model_max };
-		if limited && request.get("max_tokens").is_none_or(Value::is_null) && let Some(max) = default {
-			request.insert("max_tokens".to_owned(), Value::from(max));
-			*cached = None;
-		}
+	/// Bounds a text completion: every choice of every prompt may reach the output maximum. Without one the model's is
+	/// reserved but not sent, since servers stop much earlier by default and each has a default of its own.
+	pub fn completion_estimate(&self, policy: &GatewayRatePolicy, request: &Map<String, Value>, cached: &mut Option<PayloadStats>) -> GatewayEstimate {
 		let stats = *cached.get_or_insert_with(|| inspect_map(request));
-		let output = request.get("max_tokens").and_then(count_value).or(model_max).ok_or(GatewayLimitError::Misconfigured);
-		let result = output.map(|output| {
-			let mut tokens = media_tokens(kind, request, TokenEstimate::input_for_bytes(stats.bytes));
+		let model_max = self.max_output_tokens.map(u64::from);
+		let output = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict"]) {
+			Some(Ok(asked)) => Some(asked),
+			_ => model_max,
+		};
+		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| {
+			let mut tokens = media_tokens(MediaKind::Completion, request, TokenEstimate::input_for_bytes(stats.bytes));
 			tokens.output = output.saturating_mul(completion_choices(request));
 			tokens.on_tier(request.get("service_tier").and_then(Value::as_str).map(str::to_owned))
 		});
-		GatewayEstimate { result, limited }
+		GatewayEstimate { result, limited: policy.has_token_rules() }
 	}
 
 	/// Bounds a Chat Completions request; the output maximum is applied only when token rules reserve it,
@@ -255,8 +243,10 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut units = UnitEstimate { requests: 1, ..UnitEstimate::default() };
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
-		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion | MediaKind::Fim => {}
+		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion => {}
 		MediaKind::Rerank => units.searches = 1,
+		MediaKind::Embeddings | MediaKind::Decision => {}
+		MediaKind::Rerank => units.searches = fields.get("documents").and_then(Value::as_array).map_or(1, |documents| u32::try_from(documents.len().div_ceil(DOCUMENTS_PER_SEARCH)).unwrap_or(u32::MAX).max(1)),
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
 		MediaKind::Image { images } => {
@@ -299,6 +289,13 @@ fn whole_count(value: f64) -> Option<u64> {
 	(value.is_finite() && value >= 0.0).then(|| value.ceil() as u64)
 }
 
+/// The largest of the counts servers know under different names; an error when one is given that is no count, such as
+/// llama.cpp's `-1` for no limit.
+fn largest(fields: &Map<String, Value>, names: &[&str]) -> Option<Result<u64, ()>> {
+	let given = names.iter().filter_map(|name| fields.get(*name)).filter(|value| !value.is_null());
+	given.map(|value| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
+}
+
 /// How many completions a request generates: every choice, or candidate of `best_of`, of every prompt.
 fn completion_choices(fields: &Map<String, Value>) -> u64 {
 	let entries = |name: &str| match fields.get(name) {
@@ -306,9 +303,9 @@ fn completion_choices(fields: &Map<String, Value>) -> u64 {
 		Some(Value::Array(entries)) if !entries.iter().any(Value::is_number) => entries.len() as u64,
 		Some(_) => 1,
 	};
-	let count = |name: &str| fields.get(name).and_then(count_value).unwrap_or(1);
 	let prompts = entries("prompt").saturating_add(entries("prompt_embeds")).max(1);
-	count("n").max(count("best_of")).max(1).saturating_mul(prompts)
+	let choices = ["n", "best_of", "n_cmpl"].iter().filter_map(|name| count_value(fields.get(*name)?)).max();
+	choices.unwrap_or(1).max(1).saturating_mul(prompts)
 }
 
 #[inline]
