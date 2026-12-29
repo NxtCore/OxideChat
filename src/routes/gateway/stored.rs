@@ -55,7 +55,8 @@ async fn call_object(state: &Arc<JobState>, context: &GatewayAuthContext, object
 	let Some(object) = ProviderObject::find_for_key(&state.db, context, ObjectKind::of(&call), object_id).await? else {
 		return Ok(unknown_object(object_id));
 	};
-	if call.body.is_some() && !GatewayProviderModel::providers_for_context(&state.db, context).await?.iter().any(|(id, _)| *id == object.provider_id) {
+	let cancels = call.path.get(1).is_some_and(|part| part == "cancel");
+	if call.body.is_some() && !cancels && !GatewayProviderModel::providers_for_context(&state.db, context).await?.iter().any(|(id, _)| *id == object.provider_id) {
 		let message = translation("gateway.errors.stored_provider_forbidden").replace("{id}", object_id);
 		return Ok(error_response(StatusCode::FORBIDDEN, message, "permission_error", "provider_not_allowed"));
 	}
@@ -171,8 +172,9 @@ pub async fn keeper_of(state: &JobState, context: &GatewayAuthContext, objects: 
 	for (kind, id) in objects {
 		match ProviderObject::keeper(&state.db, context, *kind, id).await {
 			Ok(ObjectKeeper::Unknown) => {}
-			Ok(ObjectKeeper::Own(provider_id)) => keeper = provider_id.or(keeper),
-			Ok(ObjectKeeper::SomeoneElses) => return Err(Box::new(unknown_object(id))),
+			Ok(ObjectKeeper::Own(Some(provider_id))) => keeper = Some(provider_id),
+			// Nobody has it anymore once its provider was deleted, and another one may answer without the earlier turns.
+			Ok(ObjectKeeper::SomeoneElses | ObjectKeeper::Own(None)) => return Err(Box::new(unknown_object(id))),
 			Err(error) => {
 				tracing::error!(%error, "failed to look up the response a request continues");
 				return Err(Box::new(error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.stored_lookup"), "server_error", "internal_error")));

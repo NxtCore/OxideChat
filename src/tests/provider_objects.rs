@@ -96,6 +96,10 @@ mod storage {
 		ProviderObject::insert(&pool, (ObjectKind::Response, "resp_job"), &provider_id, &key_id, Some(&job())).await?;
 		let [open] = <[ProviderObject; 1]>::try_from(ProviderObject::unfinished(&pool).await?).map_err(|_| "one job")?;
 		assert!(open.job.as_ref().is_some_and(|job| job.relayed));
+		assert!(open.take_job(&pool).await?.is_some());
+		assert!(!open.is_open(&pool).await?);
+		open.reopen(&pool).await?;
+		assert!(open.is_open(&pool).await?, "a new job under an ID used before is billed as well");
 		open.end_relay(&pool).await?;
 		sqlx::query("UPDATE providers SET name = 'Renamed' WHERE id = $1").bind(provider_id).execute(&pool).await?;
 		assert_eq!(open.current_provider_name(&pool).await?.as_deref(), Some("Renamed"));

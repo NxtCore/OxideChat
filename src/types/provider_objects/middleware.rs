@@ -55,7 +55,10 @@ impl StoredResponsesMiddleware {
 			return Ok(None);
 		}
 		let job = match uuid("oxide_model_id") {
-			Some(model_id) if background => Some(self.job(request, model_id).await),
+			Some(model_id) if background => Some(self.job(request, model_id).await.map_err(|error| {
+				tracing::error!(%error, "failed to price a background response");
+				AdapterError::Internal(I18n::get().translate("gateway.errors.model_resolve", &None))
+			})?),
 			_ => None,
 		};
 		Ok(Some(PendingResponse {
@@ -74,18 +77,18 @@ impl StoredResponsesMiddleware {
 		}))
 	}
 
-	async fn job(&self, request: &ChatRequestIR, model_id: Uuid) -> ProviderJob {
+	async fn job(&self, request: &ChatRequestIR, model_id: Uuid) -> Result<ProviderJob, sqlx::Error> {
 		let pool = &self.state.db;
-		let estimated_cost = match Model::find_with_limits(pool, &model_id).await {
-			Ok(Some(model)) => ModelPricing::charged_estimate(pool, &model_id, job_estimate(request, &model)).await.ok().flatten(),
-			_ => None,
+		let estimated_cost = match Model::find_with_limits(pool, &model_id).await? {
+			Some(model) => ModelPricing::charged_estimate(pool, &model_id, job_estimate(request, &model)).await?,
+			None => None,
 		};
-		ProviderJob {
+		Ok(ProviderJob {
 			model: request.model.model_id.clone(),
 			metadata: request.metadata.clone(),
 			estimated_cost: estimated_cost.unwrap_or_default(),
 			relayed: true,
-		}
+		})
 	}
 }
 

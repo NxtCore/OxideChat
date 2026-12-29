@@ -274,9 +274,15 @@ impl ProviderObject {
 		matches!(settled, Ok(Ok(JobProgress::Finished)))
 	}
 
-	/// Stores the object once, also when the client leaves meanwhile.
+	/// Stores a new object once, also when the client leaves meanwhile.
 	pub async fn store_once(self, state: Arc<JobState>, api_key_id: Uuid) {
-		let stored = STORES.spawn(async move { self.store(&state.db, &api_key_id).await });
+		let stored = STORES.spawn(async move {
+			if self.store(&state.db, &api_key_id).await
+				&& let Err(error) = self.reopen(&state.db).await
+			{
+				tracing::error!(%error, object_id = %self.object_id, "failed to open a provider job again");
+			}
+		});
 		if let Err(error) = stored.await {
 			tracing::error!(%error, "storing a provider object panicked");
 		}
