@@ -32,6 +32,8 @@ frontend/.nsh/
 frontend/.output/
 frontend/keys/
 frontend/target/
+frontend/host/target/
+frontend/test-results/
 frontend/.env*
 
 # Local environment files

@@ -72,11 +72,11 @@ jobs:
                   path: |
                       ~/.cargo/bin/sqlx
                       ~/.cargo/bin/cargo-sqlx
-                  key: sqlx-cli-${{ runner.os }}-postgres-v1
+                  key: sqlx-cli-${{ runner.os }}-0.9.1-postgres
 
             - name: Install SQLx CLI
               if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
-              run: cargo install sqlx-cli --no-default-features --features postgres --locked
+              run: cargo install sqlx-cli --version 0.9.1 --no-default-features --features postgres --locked
 
             - name: Run migrations
               run: sqlx migrate run

@@ -5,6 +5,10 @@ on:
         tags: ['v*']
     workflow_dispatch:
 
+concurrency:
+    group: release-${{ github.ref }}
+    cancel-in-progress: false
+
 permissions:
     contents: read
 
@@ -12,6 +16,7 @@ jobs:
     sqlx:
         name: SQLx Build
         runs-on: blacksmith-2vcpu-ubuntu-2404
+        timeout-minutes: 30
         services:
             postgres:
                 image: postgres:16
@@ -47,11 +52,11 @@ jobs:
                   path: |
                       ~/.cargo/bin/sqlx
                       ~/.cargo/bin/cargo-sqlx
-                  key: sqlx-cli-${{ runner.os }}-postgres-v1
+                  key: sqlx-cli-${{ runner.os }}-0.9.1-postgres
 
             - name: Install SQLx CLI
               if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
-              run: cargo install sqlx-cli --no-default-features --features postgres --locked
+              run: cargo install sqlx-cli --version 0.9.1 --no-default-features --features postgres --locked
 
             - name: Run migrations
               run: cargo sqlx migrate run
@@ -70,6 +75,7 @@ jobs:
     init:
         name: Init Build Metadata
         runs-on: blacksmith-2vcpu-ubuntu-2404
+        timeout-minutes: 5
         outputs:
             image_name: ${{ steps.vars.outputs.image_name }}
             tag: ${{ steps.vars.outputs.tag }}
@@ -100,9 +106,82 @@ jobs:
                   echo "📦 Image: $IMAGE_NAME"
                   echo "🏷️  Tag: $TAG"
 
+    # The interface the installed apps download. It is signed once, so that every platform's image carries the same one,
+    # and only this job sees the key.
+    interface:
+        name: Sign the interface for the apps
+        needs: init
+        runs-on: blacksmith-2vcpu-ubuntu-2404
+        timeout-minutes: 15
+        environment: release
+        outputs:
+            signed: ${{ steps.credentials.outputs.signed }}
+        env:
+            NSH_RELEASE_CERT: ${{ vars.NSH_RELEASE_CERT }}
+            APP_VERSION: ${{ needs.init.outputs.tag }}
+        steps:
+            - name: Check the signing credentials
+              id: credentials
+              env:
+                  HAS_KEY: ${{ secrets.NSH_RELEASE_KEY != '' }}
+              run: |
+                  if [ -n "$NSH_RELEASE_CERT" ] && [ "$HAS_KEY" = true ]; then
+                      echo "signed=true" >> "$GITHUB_OUTPUT"
+                  elif [ -z "$NSH_RELEASE_CERT" ] && [ "$HAS_KEY" = false ]; then
+                      echo "signed=false" >> "$GITHUB_OUTPUT"
+                      echo "::warning::NSH_RELEASE_CERT and NSH_RELEASE_KEY are not set: the apps cannot connect to this image. See frontend/README.md."
+                  else
+                      echo "::error::Only one of NSH_RELEASE_CERT (variable) and NSH_RELEASE_KEY (secret) is set."
+                      exit 1
+                  fi
+
+            - name: Checkout
+              if: steps.credentials.outputs.signed == 'true'
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Set up Docker Buildx
+              if: steps.credentials.outputs.signed == 'true'
+              uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+            - name: Build and sign
+              if: steps.credentials.outputs.signed == 'true'
+              uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+              env:
+                  NSH_RELEASE_KEY: ${{ secrets.NSH_RELEASE_KEY }}
+              with:
+                  context: .
+                  target: interface
+                  outputs: type=local,dest=interface
+                  provenance: false
+                  # The certificate has several lines, so Docker reads it from the environment.
+                  build-args: |
+                      NSH_RELEASE_CERT
+                      APP_VERSION
+                  secret-envs: nsh_release_key=NSH_RELEASE_KEY
+                  cache-from: type=gha,scope=interface
+                  cache-to: type=gha,mode=max,scope=interface
+
+            - name: Verify it as the released apps will
+              if: steps.credentials.outputs.signed == 'true'
+              run: |
+                  sh frontend/scripts/install-nsh.sh "$RUNNER_TEMP"
+                  jq -r '.updater.packages.roots[]' frontend/nsh.json > "$RUNNER_TEMP/root.pub"
+                  "$RUNNER_TEMP/nsh/bin/nsh" verify --root "$RUNNER_TEMP/root.pub" interface/interface.nshpkg
+                  echo "$(jq -r .sha256 interface/interface.json)  interface/interface.nshpkg" | sha256sum -c -
+                  jq -e --arg version "$APP_VERSION" '.version == $version' interface/interface.json
+
+            - name: Upload
+              if: steps.credentials.outputs.signed == 'true'
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: interface
+                  path: interface/
+                  if-no-files-found: error
+
     build:
-        needs: [init, sqlx]
+        needs: [init, sqlx, interface]
         runs-on: ${{ matrix.runner }}
+        timeout-minutes: 60
         strategy:
             fail-fast: false
             matrix:
@@ -128,6 +207,17 @@ jobs:
                   name: sqlx-metadata
                   path: .sqlx/
 
+            - name: Download the signed interface
+              if: needs.interface.outputs.signed == 'true'
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: interface
+                  path: interface/
+
+            - name: Without credentials the image has no interface
+              if: needs.interface.outputs.signed != 'true'
+              run: mkdir -p interface
+
             - name: Set up Docker Buildx
               uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -144,6 +234,7 @@ jobs:
               uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               with:
                   context: .
+                  build-contexts: interface=./interface
                   platforms: ${{ matrix.platform }}
                   push: ${{ github.event_name != 'pull_request' }}
                   cache-from: type=gha,scope=${{ matrix.suffix }}
@@ -174,6 +265,7 @@ jobs:
     docker:
         needs: [init, build]
         runs-on: blacksmith-2vcpu-ubuntu-2404
+        timeout-minutes: 15
         if: github.event_name != 'pull_request'
 
         permissions:
@@ -216,7 +308,7 @@ jobs:
                   IMAGE_NAME: ${{ needs.init.outputs.image_name }}
                   TAG: ${{ needs.init.outputs.tag }}
               run: |
-                  docker buildx imagetools inspect $IMAGE_NAME:$TAG
+                  docker buildx imagetools inspect "$IMAGE_NAME:$TAG"
 
             - name: Check provenance and SBOM on every platform
               env:

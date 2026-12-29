@@ -1,0 +1,3 @@
+[advisories]
+# As in the root deny.toml: an unmaintained crate has no upgrade to make the job green.
+unmaintained = "none"

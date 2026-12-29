@@ -17,6 +17,7 @@ jobs:
     test:
         name: Clippy and Tests
         runs-on: ubuntu-24.04
+        timeout-minutes: 45
         services:
             postgres:
                 image: pgvector/pgvector:pg17
@@ -59,11 +60,11 @@ jobs:
                   path: |
                       ~/.cargo/bin/sqlx
                       ~/.cargo/bin/cargo-sqlx
-                  key: sqlx-cli-${{ runner.os }}-postgres-v1
+                  key: sqlx-cli-${{ runner.os }}-0.9.1-postgres
 
             - name: Install SQLx CLI
               if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
-              run: cargo install sqlx-cli --no-default-features --features postgres --locked
+              run: cargo install sqlx-cli --version 0.9.1 --no-default-features --features postgres --locked
 
             - name: Run migrations
               run: sqlx migrate run
@@ -74,11 +75,44 @@ jobs:
             - name: Test
               run: cargo test
 
-            - name: Host crate tests
-              run: cargo test --locked --manifest-path frontend/host/Cargo.toml
-
             - name: Generated frontend types are current
               run: git diff --exit-code legacy/types/generated
+
+    host:
+        name: App host
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        defaults:
+            run:
+                working-directory: frontend/host
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install Rust
+              uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+              with:
+                  toolchain: stable
+                  components: clippy
+
+            - name: Cache cargo
+              uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+              with:
+                  workspaces: frontend/host
+
+            - name: Clippy
+              run: cargo clippy --locked --all-targets -- -D warnings
+
+            - name: Test
+              run: cargo test --locked
+
+    frontend:
+        name: Frontend
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
             - name: Install Bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -87,7 +121,7 @@ jobs:
               working-directory: legacy
               run: |
                   bun install --frozen-lockfile --ignore-scripts
-                  bun test utils
+                  bun test --tsconfig-override=./tsconfig.test.json utils
 
             - name: Install frontend dependencies
               working-directory: frontend
@@ -125,4 +159,4 @@ jobs:
 
             - name: Solid web checks
               working-directory: frontend
-              run: bun run web:check
+              run: bun run web:check && bun run web:build

@@ -7,6 +7,9 @@ on:
         branches: [master]
         paths:
             - Cargo.lock
+            - deny.toml
+            - frontend/host/Cargo.lock
+            - frontend/host/deny.toml
             - frontend/bun.lock
             - legacy/bun.lock
             - e2e/bun.lock
@@ -22,8 +25,17 @@ permissions:
 
 jobs:
     cargo:
-        name: Rust advisories
+        name: Rust advisories (${{ matrix.crate }})
         runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - crate: server
+                      manifest: Cargo.toml
+                    - crate: app host
+                      manifest: frontend/host/Cargo.toml
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,10 +44,12 @@ jobs:
               uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
               with:
                   command: check advisories
+                  manifest-path: ${{ matrix.manifest }}
 
     bun:
         name: Frontend advisories
         runs-on: ubuntu-24.04
+        timeout-minutes: 10
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

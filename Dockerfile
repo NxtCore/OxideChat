@@ -1,7 +1,9 @@
 # The web app in the image: `nuxt`, or `solid` for the pages of the NSH apps built with SolidJS.
 ARG WEB=nuxt
 
-FROM oven/bun:1-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS frontend-source
+FROM oven/bun:1-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
+
+FROM bun AS frontend-source
 
 WORKDIR /legacy
 
@@ -20,14 +22,31 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=frontend-source /usr/local/bin/bun /usr/local/bin/bun
-COPY --from=frontend-source /legacy /src/legacy
-COPY frontend/ /src/frontend/
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /src/frontend
 
 ARG NSH_RELEASE_CERT=""
-RUN if [ -n "$NSH_RELEASE_CERT" ]; then sh scripts/install-nsh.sh /opt && bun install --frozen-lockfile; fi
+COPY frontend/scripts/install-nsh.sh scripts/
+RUN if [ -n "$NSH_RELEASE_CERT" ]; then sh scripts/install-nsh.sh /opt; fi
+COPY frontend/package.json frontend/bun.lock ./
+RUN if [ -n "$NSH_RELEASE_CERT" ]; then bun install --frozen-lockfile; fi
+
+# Only what the interface is built from: another input would sign it anew, and every app would load it again.
+COPY legacy/types/ /src/legacy/types/
+COPY legacy/utils/ /src/legacy/utils/
+COPY frontend/app.tsx frontend/main.tsx frontend/nsh.json frontend/routes.ts frontend/server.json frontend/theme.json frontend/tsconfig.json ./
+COPY frontend/components/ components/
+COPY frontend/composables/ composables/
+COPY frontend/icons/ icons/
+COPY frontend/layouts/ layouts/
+COPY frontend/lib/ lib/
+COPY frontend/pages/ pages/
+COPY frontend/plugins/ plugins/
+COPY frontend/scripts/ scripts/
+COPY frontend/stores/ stores/
+COPY frontend/ui/ ui/
+COPY frontend/utils/ utils/
 
 RUN --network=none --mount=type=secret,id=nsh_release_key \
     mkdir -p /interface && if [ -n "$NSH_RELEASE_CERT" ]; then \
@@ -46,16 +65,24 @@ RUN if [ -n "$APP_VERSION" ] && [ -f /interface/interface.json ]; then \
 
 # -----------------------------------------------------------------------------
 
+# The release workflow signs the interface once and passes it in place of this stage (`--build-context interface=…`),
+# so that the images of all platforms carry the same one and their builds never see the key.
+FROM scratch AS interface
+
+COPY --from=interface-builder /interface/ /
+
+# -----------------------------------------------------------------------------
+
 FROM frontend-source AS frontend-nuxt
 
-COPY --from=interface-builder /interface/ ./public/app/
+COPY --from=interface / ./public/app/
 RUN bun run build && cp nginx.conf .output/
 
 # -----------------------------------------------------------------------------
 
 FROM frontend-source AS frontend-solid
 
-COPY --from=interface-builder /interface/ ./public/app/
+COPY --from=interface / ./public/app/
 COPY frontend/ /frontend/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     cd /frontend && bun install --frozen-lockfile && bun run web:build && \
