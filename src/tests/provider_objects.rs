@@ -181,6 +181,7 @@ mod storage {
 
 		#[sqlx::test(migrations = "./migrations")]
 		async fn stored_responses_are_remembered_and_background_ones_stay_open(pool: PgPool) -> TestResult {
+			crate::config::Config::init(&pool).await?;
 			crate::i18n::I18n::init(&pool).await;
 			let user = create_user(&pool).await?;
 			let (key_id, _) = create_key_in_new_team(&pool, user, json!(["inference:write"])).await?;
