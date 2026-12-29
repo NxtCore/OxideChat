@@ -3,7 +3,7 @@ use crate::types::{
 	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayAuthError, GatewayCredential, GatewayEstimate, GatewayInference,
 	GatewayLimitError, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState, PRESET_METADATA_KEY,
 	PROVIDER_ID_METADATA_KEY, PROVIDER_KIND_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext,
-	RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
+	RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, BACKGROUND_METADATA_KEY, TEAM_ID_HEADER,
 };
 use crate::utils::gateway_limits::{self, limit_error_response};
 use axum::extract::Request;
@@ -123,7 +123,7 @@ pub(crate) async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, infere
 /// Answers a model, budget or policy storage refusal and logs it for the key's owner.
 pub async fn reject_model_access(scope: &GatewayRequestScope<'_>, inference: Option<&GatewayInference>, error: GatewayModelAccessError, requested_id: &str) -> Response {
 	let category = match &error {
-		GatewayModelAccessError::NotFound => RequestLogErrorCategory::ModelAccess,
+		GatewayModelAccessError::NotFound | GatewayModelAccessError::Unserved | GatewayModelAccessError::Elsewhere => RequestLogErrorCategory::ModelAccess,
 		GatewayModelAccessError::BudgetExceeded | GatewayModelAccessError::BudgetUnavailable => RequestLogErrorCategory::Budget,
 		GatewayModelAccessError::Database(_) => RequestLogErrorCategory::Internal,
 	};
@@ -159,6 +159,15 @@ pub struct AdmittedInference<'a> {
 	pub admission: GatewayAdmission,
 }
 
+/// The requested model, of a gateway model only the targets at the provider that keeps what the request continues.
+async fn resolve_target(state: &JobState, scope: &GatewayRequestScope<'_>, requested: &str, pin_key: Option<&crate::types::conversation::MessageHash>) -> Result<GatewayInference, GatewayModelAccessError> {
+	let mut inference = GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, pin_key).await?;
+	if let Some(provider) = scope.responses.keeper {
+		GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await?;
+	}
+	Ok(inference)
+}
+
 /// Resolves the model, reserves budget and passes the rate limiter, in that order.
 ///
 /// Presets are chat models, so only routes that accept them resolve one.
@@ -174,7 +183,7 @@ pub async fn admit_inference<'a>(
 	mut estimate: impl FnMut(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
 	let pin_key = scope.log.cache_key.or(scope.log.session);
-	let mut inference = match GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, pin_key.as_ref()).await {
+	let mut inference = match resolve_target(state, &scope, requested, pin_key.as_ref()).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
@@ -183,7 +192,9 @@ pub async fn admit_inference<'a>(
 	}
 	let mut refused = None;
 	let estimate = loop {
-		if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
+		if inference.gateway.is_some() && !crate::types::serves_route(&inference, route.usage_type).await {
+			refused = refused.or(Some(GatewayModelAccessError::Unserved));
+		} else if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
 			let estimate = estimate(&mut inference);
 			match GatewayProviderModel::reserve_budget_cached(state, scope.context, &mut inference, estimate.tokens()).await {
 				Ok(()) => break estimate,
@@ -298,6 +309,18 @@ pub fn model_access_error_response(error: GatewayModelAccessError, requested_id:
 			"server_error",
 			"gateway_budget_unavailable",
 		),
+		GatewayModelAccessError::Elsewhere => error_response(
+			StatusCode::BAD_REQUEST,
+			translation("gateway.errors.stored_elsewhere"),
+			"invalid_request_error",
+			"object_at_other_provider",
+		),
+		GatewayModelAccessError::Unserved => error_response(
+			StatusCode::SERVICE_UNAVAILABLE,
+			translation("gateway.errors.gateway_model_unavailable"),
+			"server_error",
+			"gateway_model_unavailable",
+		),
 		GatewayModelAccessError::Database(error) => {
 			tracing::error!(%error, model_id = requested_id, "failed to evaluate gateway model and budget policy");
 			error_response(
@@ -349,6 +372,9 @@ pub(crate) fn request_metadata(run: &GatewayRun<'_>, inference: &GatewayInferenc
 	metadata.insert("oxide_team_id".to_string(), scope.context.team_id.to_string());
 	metadata.insert("oxide_request_type".to_string(), scope.usage_type.to_string());
 	metadata.insert(REQUEST_ID_METADATA_KEY.to_string(), scope.log.request_id.to_string());
+	if scope.responses.background {
+		metadata.insert(BACKGROUND_METADATA_KEY.to_string(), "true".to_string());
+	}
 	metadata.insert(STREAMING_METADATA_KEY.to_string(), scope.streaming.to_string());
 	metadata.insert(STARTED_AT_METADATA_KEY.to_string(), scope.log.started_at.timestamp_millis().to_string());
 	SkinRequestMetadata(metadata)

@@ -906,6 +906,7 @@ mod gateway {
 				log: RequestLogContext::start(),
 				usage_type: route.usage_type,
 				streaming: false,
+				responses: Default::default(),
 			};
 			let estimate = |inference: &mut GatewayInference| inference.media_estimate(&context.policy, MediaKind::Embeddings, &serde_json::Map::new(), &mut None);
 			match crate::types::admit_inference(&state, scope, route, "presets/member-own", estimate).await {

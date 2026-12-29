@@ -67,7 +67,7 @@ export default function DeveloperEndpoints(props: {routes?: boolean} & Component
 											</ShadBadge>
 											<Text class='min-w-auto font-mono shrink-0 text-foreground'>{route().path}</Text>
 											<Text class='shrink truncate text-muted-foreground'>
-												{store.getTranslation(route().type ? `developer.model_type.${route().type}` : 'developer.endpoints.models')}
+												{store.getTranslation(route().type ? `developer.model_type.${route().type}` : route().label)}
 											</Text>
 										</View>
 									)}

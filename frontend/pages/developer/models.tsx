@@ -65,7 +65,7 @@ export default function PagesDeveloperModels(props: ComponentProps) {
 
 	const hasRoutes = computed(() => developer.models.some(model => model.routes.length > 0));
 
-	const nativeProtocols = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS];
+	const nativeProtocols = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS].filter(protocol => !['rerank_v2', 'stored_responses', 'conversations'].includes(protocol));
 
 	const providers = computed(() => [...new Set(developer.models.flatMap(providersOf))].sort((a, b) => a.localeCompare(b)));
 

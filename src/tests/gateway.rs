@@ -208,6 +208,26 @@ mod limiter {
 	}
 
 	#[tokio::test(start_paused = true)]
+	async fn a_moderation_without_usage_keeps_its_estimate() -> TestResult {
+		let state = detached_job_state();
+		let queue = OxideCostQueue::spawn(Arc::clone(&state));
+		let mut request = request();
+		request.tokens = 90;
+		Arc::make_mut(&mut request.policy).team_rules.push(rule(10, GatewayRuleMetric::Tokens, 100, 60));
+		let admission = state.gateway_limiter.admit(request.clone()).await?;
+		let metadata = BTreeMap::from([
+			("oxide_reservation_id".to_string(), admission.reservation.id.to_string()),
+			("oxide_request_type".to_string(), "gateway.moderations".to_string()),
+		]);
+		drop(admission);
+		queue.terminal_usage(CostFinalization::Done, &metadata, &UsageBreakdown::default());
+		assert_rejected(state.gateway_limiter.admit(request).await, GatewayLimitDimension::Tokens);
+		assert_eq!(state.gateway_limiter.state_counts().await?.reservations, 0);
+		queue.shutdown().await;
+		Ok(())
+	}
+
+	#[tokio::test(start_paused = true)]
 	async fn team_and_key_request_rules_are_atomic() -> TestResult {
 		let limiter = GatewayLimiter::spawn();
 		let mut request = request();
@@ -603,6 +623,7 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		};
 		let mut limited = GatewayRatePolicy::default();
 		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
@@ -634,6 +655,7 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		};
 		let mut unknown_text = fields(serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}));
 		let mut unknown_external = fields(serde_json::json!({"previous_response_id": "opaque-history", "max_tokens": 100}));
@@ -646,9 +668,8 @@ mod estimate {
 		value.as_object().cloned().unwrap_or_default()
 	}
 
-	#[test]
-	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
-		let inference = GatewayInference {
+	fn no_model() -> GatewayInference {
+		GatewayInference {
 			model_id: Uuid::nil(),
 			provider_id: Uuid::nil(),
 			provider_kind: crate::types::providers::ProviderKind::Openai,
@@ -663,7 +684,13 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
-		};
+			uncapped: None,
+		}
+	}
+
+	#[test]
+	fn media_estimates_count_the_units_each_kind_is_billed_by() -> TestResult {
+		let inference = no_model();
 		let policy = GatewayRatePolicy::default();
 		let estimate = |kind: MediaKind, body: serde_json::Value| inference.media_estimate(&policy, kind, &fields(body), &mut None).tokens();
 		let one_request = UnitEstimate {
@@ -673,12 +700,13 @@ mod estimate {
 
 		let embeddings = estimate(MediaKind::Embeddings, serde_json::json!({"model": "m", "input": "hello"}));
 		assert!(embeddings.input > 0);
-		assert_eq!((embeddings.output, embeddings.units), (0, one_request));
+		assert_eq!((embeddings.output, embeddings.units), (0, one_request.clone()));
 		let rerank = estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": ["a", "b"]}));
-		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request });
+		assert_eq!(estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": vec!["a"; 101]})).units.searches, 2);
+		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request.clone() });
 		let document = serde_json::json!({"type": "document_url", "document_url": "data:application/pdf;base64,JVBERi0xLjQK"});
 		let ocr = estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document, "pages": [0, 2, 4]}));
-		assert_eq!((ocr.input, ocr.output, ocr.units), (0, 0, UnitEstimate { pages: 3, ..one_request }));
+		assert_eq!((ocr.input, ocr.output, ocr.units), (0, 0, UnitEstimate { pages: 3, ..one_request.clone() }));
 		assert_eq!(estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document})).units.pages, 1);
 
 		let image = estimate(MediaKind::Image { images: 1 }, serde_json::json!({"model": "m", "prompt": "a cat", "n": "2"}));
@@ -700,6 +728,218 @@ mod estimate {
 		Ok(())
 	}
 
+	#[test]
+	fn videos_reserve_the_seconds_they_ask_for() {
+		let estimate = |body| no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Video, &fields(body), &mut None).tokens();
+		let video = |body: serde_json::Value| estimate(body).units.video;
+		let expected = |seconds, resolution: &str, audio| Some(VideoEstimate { seconds, resolutions: resolution.split(' ').map(str::to_owned).collect(), audio });
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat", "seconds": "4", "size": "1080x1920", "generate_audio": "off"})), expected(4, "1080x1920", false));
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat", "duration": 3.5, "resolution": "4K"})), expected(4, "4K", true));
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat"})), expected(8, "720p", true));
+		let both = serde_json::json!({"model": "m", "seconds": 0, "duration": 60, "resolution": "480p", "size": "3840x2160", "service_tier": "priority"});
+		assert_eq!(video(both.clone()), expected(60, "480p 3840x2160", true));
+		assert_eq!(estimate(both).service_tier.as_deref(), Some("priority"));
+	}
+
+	#[test]
+	fn a_video_with_an_unknown_status_still_runs_and_its_prompt_is_not_stored() {
+		use crate::types::{ObjectKind, is_finished};
+		for (status, finished) in [("queued", false), ("processing", false), ("completed", true), ("expired", true)] {
+			assert_eq!(is_finished(ObjectKind::Video, &serde_json::json!({"status": status})), finished, "{status}");
+		}
+		assert!(is_finished(ObjectKind::Response, &serde_json::json!({"status": "incomplete"})));
+		let raw = serde_json::json!({"id": "video_1", "prompt": "a secret", "seconds": "4"});
+		let mut created = omniference::types::VideoJob { id: "video_1".to_owned(), raw, provider_cost: None, requested: serde_json::Map::new() };
+		crate::routes::gateway::videos::keep_billed_fields(&mut created);
+		assert_eq!(created.raw, serde_json::json!({"id": "video_1", "seconds": "4"}));
+	}
+
+	#[test]
+	fn moderation_reserves_one_request_and_its_text() {
+		use crate::types::gateway::estimate::inspect_map;
+		let body = fields(serde_json::json!({"model": "m", "input": "hello"}));
+		let estimate = no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens();
+		assert_eq!((estimate.input, estimate.output), (inspect_map(&body).bytes.div_ceil(4), 0));
+		assert_eq!(estimate.units, UnitEstimate { requests: 1, ..UnitEstimate::default() });
+
+		let image = |url: String| fields(serde_json::json!({"input": [{"type": "image_url", "image_url": {"url": url}}]}));
+		let input = |body| no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens().input;
+		assert_eq!(input(image(format!("data:image/png;base64,{}", "A".repeat(100_000)))), input(image("data:".to_owned())));
+	}
+
+	#[test]
+	fn completions_reserve_every_choice_of_every_prompt() {
+		let policy = GatewayRatePolicy::default();
+		let completion = |body: serde_json::Value| no_model().completion_estimate(&policy, &fields(body), &mut None).tokens();
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": 2, "best_of": 3, "max_tokens": 10})).output, 60);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", "b"], "n": "2", "best_of": 3.0, "max_tokens": 10.0})).output, 60);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", 2, 3], "max_tokens": 10})).output, 10);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt_embeds": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "Prompt": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": "a", "n": 100, "N": "x", "max_tokens": 10})).output, 1000);
+		let tiered = completion(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 10, "service_tier": "flex"}));
+		assert_eq!(tiered, tiered.clone().on_tier(Some("flex".to_owned())));
+		assert_eq!(tiered.units.requests, 1);
+	}
+
+	#[test]
+	fn a_completion_without_a_maximum_reserves_the_models_and_is_sent_as_it_is() {
+		let mut capped = GatewayInference { max_output_tokens: Some(64), ..no_model() };
+		let mut limited = GatewayRatePolicy::default();
+		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
+		let mut output = |body: serde_json::Value| capped.completion_estimate(&limited, &fields(body), &mut None).tokens().output;
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a"})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": -1})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_token\u{17f}": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_length": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_length": 1})), 64, "a server may not know the name");
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "MAX_TOKENS": 1})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": "1"})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0, "n_predict": 1})), 64);
+	}
+
+	#[test]
+	fn a_fallback_target_reserves_what_a_completion_may_reach_there() {
+		let mut limited = GatewayRatePolicy::default();
+		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
+		let mut unknown = no_model();
+		let body = fields(serde_json::json!({"model": "m", "prompt": ["a", "b"]}));
+		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
+		let fallback = unknown.estimate_for(Some(100));
+		assert_eq!(fallback.output, 200);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "n_predict": 5000}));
+		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
+		assert_eq!(unknown.estimate_for(Some(64)).output, 5000);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 100_000, "n_predict": -1}));
+		assert_eq!(unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens().output, 100_000);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "max_length": 1}));
+		assert!(unknown.completion_estimate(&limited, &body, &mut None).limiter_tokens().is_err(), "nothing bounds it");
+		assert!(fallback.input > 0);
+	}
+
+	#[test]
+	fn a_video_whose_length_can_be_read_in_two_ways_is_refused() {
+		use crate::types::gateway::estimate::ambiguous_video_field;
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": "4", "duration": 4, "size": "720p"}))), None);
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "duration": 4_000_000_000_u64}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"resolution": ["480p", "4k"]}))), Some("resolution"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "duration": "60s"}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"resolution": 2160}))), Some("resolution"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "Duration": 60}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"generate_audio": "maybe"}))), Some("generate_audio"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"service_tier": "flex\0"}))), Some("service_tier"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"generate_audio": " N"}))), None);
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"Previous_Job_Id": "video_1"}))), Some("previous_job_id"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": "", "size": null, "n": 1}))), None);
+	}
+
+	#[test]
+	fn a_video_that_costs_more_than_is_counted_is_refused() {
+		use crate::types::gateway::estimate::uncounted_video_field;
+		let uncounted = |body| uncounted_video_field(&fields(body));
+		for (field, body) in [
+			("num_frames", serde_json::json!({"num_frames": 2400})),
+			("width", serde_json::json!({"width": 3840})),
+			("n", serde_json::json!({"n": 10})),
+			("durationSeconds", serde_json::json!({"provider": {"options": {"google-vertex": {"parameters": {"durationSeconds": 8}}}}})),
+			("duration", serde_json::json!({"extra_params": r#"{"duration": 60}"#})),
+			("extra_params", serde_json::json!({"extra_params": r#"{"num_frames": 2400, "x": NaN}"#})),
+			("num_outputs_per_prompt", serde_json::json!({"num_outputs_per_prompt": 10})),
+			("extra_params[num_frames]", serde_json::json!({"extra_params[num_frames]": "2400"})),
+			("seconds[]", serde_json::json!({"seconds[]": "60"})),
+			("previous_job_id", serde_json::json!({"extra_body": {"previous_job_id": "video_1"}})),
+			("previousJobId", serde_json::json!({"previousJobId": "video_1"})),
+		] {
+			assert_eq!(uncounted(body).as_deref(), Some(field));
+		}
+		assert_eq!(uncounted(serde_json::json!({"prompt": r#"{"scene": "a gear", "duration": "8s"}"#, "negative_prompt": "[blurry"})), None);
+		assert_eq!(uncounted(serde_json::json!({"input_reference[image_url]": "https://example.com/cat.png"})), None);
+		let mut spelled = fields(serde_json::json!({"generate_audio": "False"}));
+		crate::types::gateway::estimate::tidy_video_fields(&mut spelled, false);
+		assert_eq!(spelled["generate_audio"], false);
+		crate::types::gateway::estimate::tidy_video_fields(&mut spelled, true);
+		assert_eq!(spelled["generate_audio"], "false");
+		let mut padded = fields(serde_json::json!({"resolution": " ", "size": " 1080p", "seconds": 4}));
+		crate::types::gateway::estimate::tidy_video_fields(&mut padded, false);
+		assert_eq!(serde_json::Value::Object(padded), serde_json::json!({"size": "1080p", "seconds": 4}));
+		assert_eq!(uncounted(serde_json::json!({"n": 1, "seconds": 8, "size": "720p", "fps": 24, "width": null, "provider": {"only": ["x"]}})), None);
+	}
+
+	#[tokio::test]
+	async fn a_video_whose_client_left_is_held_before_the_provider_answers() {
+		use crate::routes::gateway::videos::created_or_held;
+		use tokio::sync::oneshot;
+		let (waiting, client_left) = oneshot::channel();
+		assert_eq!(created_or_held(async { 1 }, async { 2 }, client_left).await, (1, None));
+		drop(waiting);
+		let (waiting, client_left) = oneshot::channel();
+		let (held, is_held) = oneshot::channel();
+		drop(waiting);
+		assert_eq!(created_or_held(is_held, async { held.send(3) }, client_left).await, (Ok(3), Some(Ok(()))));
+	}
+
+	#[test]
+	fn a_video_is_tried_again_only_when_no_job_can_have_started() {
+		use crate::routes::gateway::videos::may_have_started;
+		use omniference::adapters::{AdapterError, InferenceError};
+		let provider = |status| InferenceError::Provider { code: "x".to_owned(), message: String::new(), http_status: Some(status), error_type: None, param: None, hints: Box::default() };
+		for (error, started) in [
+			(InferenceError::from(AdapterError::Http("Failed to send request: closed".to_owned())), true),
+			(InferenceError::from(AdapterError::Http("Failed to parse response: eof".to_owned())), true),
+			(InferenceError::Timeout, true),
+			(provider(429), false),
+			(provider(503), false),
+			(provider(500), true),
+			(provider(504), true),
+		] {
+			assert_eq!(may_have_started(&error), started, "{error}");
+		}
+	}
+
+	#[test]
+	fn every_prompt_of_a_video_is_read() {
+		use crate::types::PromptFields;
+		let messages = |body: serde_json::Value| PromptFields::of(MediaKind::Video, &fields(body)).filter(|prompt| !prompt.unreadable).map(|prompt| prompt.messages.len());
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": "b"})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": null})), Some(1));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": ["b", "c"]})), Some(3));
+		let options = serde_json::json!({"options": {"google-vertex": {"parameters": {"negativePrompt": "b", "enhancePrompt": true}}}});
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.clone()})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.to_string()})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "extra_params": [r#"{"negative_prompt": "b"}"#, "[1]", "x"]})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "extra_params": r#"{"negative_prompt": "b", "x": NaN}"#})), None);
+	}
+
+	#[test]
+	fn completion_prompts_a_rule_cannot_read_are_told_apart() {
+		use crate::types::PromptFields;
+		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| !prompt.unreadable);
+		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
+		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({"prompt": "a", "input_ids": [1]}), serde_json::json!({"prompt": "a", "Input_IDs": [1]}), serde_json::json!({})] {
+			assert!(!readable(body.clone()), "{body}");
+		}
+		let body = serde_json::json!({"model": "m", "prompt": "a", "stop": "b", "temperature": 1, "memory": "c", "extra": {"system": ["d"]}});
+		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).map(|prompt| prompt.messages.len());
+		assert_eq!(texts, Some(3), "text in a field of the server's own is checked, settings are not");
+		let mixed = PromptFields::of(MediaKind::Completion, &fields(serde_json::json!({"prompt": ["a", [1]], "messages": []}))).map(|prompt| (prompt.messages.len(), prompt.unreadable));
+		assert_eq!(mixed, Some((1, true)), "what can be read is checked next to what cannot");
+	}
+
+	#[tokio::test]
+	async fn only_a_refusal_of_the_engine_itself_leaves_the_walk_going() {
+		use crate::routes::gateway::media::own_refusal;
+		use ::axum::http::StatusCode;
+		use omniference::adapters::{AdapterError, InferenceError};
+		use omniference::skins::{OpenAIErrorHandler, SkinErrorHandler};
+		let local = OpenAIErrorHandler.handle_inference_error(&InferenceError::from(AdapterError::Invalid("ignores `suffix`".to_owned())));
+		assert!(own_refusal(local).await.is_err_and(|response| response.status() == StatusCode::BAD_REQUEST));
+		let upstream = crate::types::error_response(StatusCode::BAD_REQUEST, "no", "invalid_request_error", "invalid_request");
+		assert!(own_refusal(upstream).await.is_ok());
+	}
+
 	fn speech_input_tokens() -> u64 {
 		let body = serde_json::to_vec(&serde_json::json!({"model": "m", "input": "hi"})).unwrap_or_default();
 		TokenEstimate::input_for_bytes(body.len() as u64)
@@ -714,6 +954,21 @@ mod estimate {
 		assert_eq!(GatewayRoute::for_path("/openai/v1/unknown").usage_type, GatewayRoute::CHAT.usage_type);
 		assert!(GatewayRoute::CHAT.accepts_presets() && GatewayRoute::RESPONSES.accepts_presets());
 		assert!(GatewayRoute::INFERENCE[2..].iter().all(|route| !route.accepts_presets()));
+		assert_eq!(GatewayRoute::for_path("/openai/v1/responses/input_tokens").usage_type, "gateway.input_tokens");
+		for (path, usage_type) in [
+			("/openai/v1/responses", "gateway.responses"),
+			("/openai/v1/responses/resp_1", "gateway.stored_responses"),
+			("/openai/v1/responses/resp_1/cancel", "gateway.stored_responses"),
+			("/openai/v1/conversations", "gateway.conversations"),
+			("/openai/v1/videos", "gateway.videos"),
+			("/openai/v1/videos/video_1/content", "gateway.video_jobs"),
+			("/openai/v1/conversations/conv_1/items", "gateway.conversations"),
+		] {
+			assert_eq!(GatewayRoute::for_path(path).usage_type, usage_type);
+		}
+		assert_eq!(GatewayRoute::for_path("/openai/v1/responses/input_tokens").class, GatewayRouteClass::Utility);
+		assert_eq!(GatewayRoute::for_path("/anthropic/v1/messages/count_tokens").class, GatewayRouteClass::Utility);
+		assert!(GatewayRoute::INPUT_TOKENS.accepts_presets() && !GatewayRoute::COUNT_TOKENS.accepts_presets());
 	}
 }
 
@@ -993,6 +1248,38 @@ mod models {
 		Ok(())
 	}
 
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_moderation_without_a_model_runs_on_the_default_of_a_usable_provider(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Moderation Team", true).await?;
+		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
+		let context = GatewayCredential::authenticate(&pool, &token).await?;
+		assert!(GatewayProviderModel::default_moderations(&pool, &context).await?.is_empty());
+		let (compatible, _) = create_provider_model(&pool, "Azure", "azure/omni-moderation-latest").await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENAI_COMPAT' WHERE id = $1").bind(compatible).execute(&pool).await?;
+		let (_, own) = create_provider_model(&pool, "OpenAI", "openai/omni-moderation-latest").await?;
+		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
+		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Azure"]);
+		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, &models[0].1).await?, Some(own));
+		assert_eq!(models[0].1, "openai/omni-moderation-latest", "a gateway model of that ID wins");
+		create_provider_model(&pool, "Aggregator", "aggregator/openai/omni-moderation-latest").await?;
+		create_provider_model(&pool, "Bare", "omni-moderation-latest").await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENAI', base_url = CASE name WHEN 'OpenAI' THEN 'https://eu.api.openai.com/v1' WHEN 'Aggregator' THEN 'https://api.openai.com.example.net' ELSE base_url END").execute(&pool).await?;
+		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
+		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Aggregator", "Azure", "Bare"]);
+		for (_, model) in &models {
+			assert!(GatewayProviderModel::resolve_accessible(&pool, &context, model).await?.is_some(), "{model}");
+		}
+		Ok(())
+	}
+
+	#[test]
+	fn free_standing_model_types_come_from_their_capability() {
+		for (capability, output, expected) in [("MODERATION", "TEXT", "moderation"), ("OCR", "TEXT", "ocr"), ("VIDEO_GENERATION", "VIDEO", "video")] {
+			assert_eq!(model_type(&[capability.to_owned()], &[output.to_owned()]), expected);
+		}
+	}
+
 	#[test]
 	fn listed_models_carry_their_omniference_type() {
 		let codes = |codes: &[&str]| codes.iter().map(ToString::to_string).collect::<Vec<String>>();
@@ -1239,7 +1526,7 @@ mod http {
 		assert_eq!(ids(json_body(chat).await?), ["\"typed/chatty\""]);
 		let all = send(&router, "GET", MODELS_PATH, Some(&token)).await?;
 		assert_eq!(ids(json_body(all).await?).len(), 2);
-		let unknown = send(&router, "GET", "/openai/v1/models?type=video", Some(&token)).await?;
+		let unknown = send(&router, "GET", "/openai/v1/models?type=hologram", Some(&token)).await?;
 		let unknown = assert_error(unknown, 400).await?;
 		assert_eq!(unknown["error"]["code"], "invalid_type");
 		Ok(())
@@ -1261,6 +1548,11 @@ mod http {
 			("/openai/v1/embeddings", json_request(&json!({"model": "absent/model", "input": "hello"}))),
 			("/openai/v1/rerank", json_request(&json!({"model": "absent/model", "query": "q", "documents": ["a"]}))),
 			("/openai/v1/ocr", json_request(&json!({"model": "absent/model", "document": {"type": "document_url", "document_url": "data:application/pdf;base64,JVBE"}}))),
+			("/openai/v1/completions", json_request(&json!({"model": "absent/model", "prompt": "def add("}))),
+			("/openai/v1/fim/completions", json_request(&json!({"model": "absent/model", "prompt": "def add(", "suffix": "return a + b"}))),
+			("/openai/v1/moderations", json_request(&json!({"input": "hello"}))),
+			("/openai/v1/chat/moderations", json_request(&json!({"model": "absent/model", "input": [{"role": "user", "content": "hello"}]}))),
+			("/openai/v1/videos", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1276,15 +1568,20 @@ mod http {
 		assert_eq!(
 			types,
 			[
+				"gateway.chat_moderations Some(404) absent/model",
+				"gateway.completions Some(404) absent/model",
 				"gateway.decisions Some(404) absent/model",
 				"gateway.embeddings Some(404) absent/model",
+				"gateway.fim Some(404) absent/model",
 				"gateway.image_generations Some(404) absent/model",
+				"gateway.moderations Some(404) omni-moderation-latest",
 				"gateway.ocr Some(404) absent/model",
 				"gateway.rerank Some(404) absent/model",
 				"gateway.speech Some(404) absent/model",
 				"gateway.systemone Some(404) absent/model",
 				"gateway.transcriptions Some(404) absent/model",
 				"gateway.translations Some(404) absent/model",
+				"gateway.videos Some(404) absent/model",
 			]
 		);
 		Ok(())
@@ -1331,6 +1628,81 @@ mod http {
 		assert_eq!((body["data"].as_array().map(Vec::len), &body["has_more"]), (Some(0), &json!(false)));
 		let logged: Vec<_> = logged(&pool).await?.into_iter().map(|(request_type, status, _)| (request_type, status)).collect();
 		assert_eq!(logged, [("gateway.messages".to_owned(), Some(403)), ("gateway.messages".to_owned(), Some(404))]);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn token_counting_checks_the_key_and_model_and_is_never_logged(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let (_, reader) = create_key_in_new_team(&pool, user_id, json!(["inference:read"])).await?;
+		let (_, writer) = create_key_in_new_team(&pool, user_id, json!(["inference:write"])).await?;
+		let (router, _) = router(pool.clone()).await?;
+		let (path, body) = ("/openai/v1/responses/input_tokens", json!({"model": "absent/model", "input": "hi"}));
+		let forbidden = post(&router, path, &reader, json_request(&body)).await?;
+		assert_error(forbidden, 403).await?;
+		let missing = post(&router, path, &writer, json_request(&json!({"input": "hi"}))).await?;
+		assert_eq!(assert_error(missing, 400).await?["error"]["code"], "missing_required_parameter");
+		let absent = post(&router, path, &writer, json_request(&body)).await?;
+		assert_eq!(assert_error(absent, 404).await?["error"]["code"], "model_not_found");
+
+		let (path, body) = ("/anthropic/v1/messages/count_tokens", json!({"model": "absent/model", "messages": [{"role": "user", "content": "hi"}]}));
+		let (status, answer) = anthropic(&router, "POST", path, Some(&writer), Some(&body)).await?;
+		assert_eq!((status, anthropic_error(&answer)), (404, "not_found_error"));
+		assert!(logged(&pool).await?.is_empty());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn stored_objects_of_others_do_not_exist_for_a_key(pool: PgPool) -> TestResult {
+		let owner = create_user(&pool).await?;
+		let other = insert_user(&pool, "other").await?;
+		let (key_id, _) = create_key_in_new_team(&pool, owner, json!(["inference:write"])).await?;
+		let (_, token) = create_key_in_new_team(&pool, other, json!(["inference:write"])).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		for (kind, id) in [(ObjectKind::Response, "resp_1"), (ObjectKind::Conversation, "conv_1"), (ObjectKind::Video, "video_1")] {
+			ProviderObject::insert(&pool, (kind, id), &provider_id, &key_id, None).await?;
+		}
+		let (router, _) = router(pool.clone()).await?;
+		for (method, path) in [
+			("GET", "/openai/v1/responses/resp_1"),
+			("DELETE", "/openai/v1/responses/resp_1"),
+			("POST", "/openai/v1/responses/resp_1/cancel"),
+			("GET", "/openai/v1/responses/resp_1/input_items"),
+			("GET", "/openai/v1/conversations/conv_1"),
+			("DELETE", "/openai/v1/conversations/conv_1/items/msg_1"),
+			("GET", "/openai/v1/responses/resp_unknown"),
+			("GET", "/openai/v1/videos/video_1"),
+			("GET", "/openai/v1/videos/video_1/content"),
+		] {
+			let response = send(&router, method, path, Some(&token)).await?;
+			assert_eq!(assert_error(response, 404).await?["error"]["code"], "not_found", "{method} {path}");
+		}
+		for body in [json!({"model": "keeper/m", "input": "hi", "previous_response_id": "resp_1"}), json!({"model": "keeper/m", "input": "hi", "conversation": "conv_1"})] {
+			let response = post(&router, "/openai/v1/responses", &token, json_request(&body)).await?;
+			assert_eq!(assert_error(response, 404).await?["error"]["code"], "not_found");
+		}
+		let created = post(&router, "/openai/v1/conversations", &token, json_request(&json!({}))).await?;
+		assert_eq!(assert_error(created, 400).await?["error"]["code"], "provider_required");
+		let broken = post(&router, "/openai/v1/conversations", &token, ("application/json", b"{".to_vec())).await?;
+		assert_eq!(assert_error(broken, 400).await?["error"]["code"], "invalid_request_body");
+		assert!(logged(&pool).await?.is_empty());
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_conversation_is_not_continued_by_a_model_of_another_provider(pool: PgPool) -> TestResult {
+		let user_id = create_user(&pool).await?;
+		let team_id = create_team(&pool, user_id, "Everything", true).await?;
+		let (key_id, token) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		create_provider_model(&pool, "Other", "n").await?;
+		ProviderObject::insert(&pool, (ObjectKind::Conversation, "conv_1"), &provider_id, &key_id, None).await?;
+		let (router, _) = router(pool.clone()).await?;
+		let body = json!({"model": "other/n", "input": "hi", "conversation": "conv_1"});
+		for path in ["/openai/v1/responses", "/openai/v1/responses/input_tokens"] {
+			let response = post(&router, path, &token, json_request(&body)).await?;
+			assert_eq!(assert_error(response, 400).await?["error"]["code"], "object_at_other_provider", "{path}");
+		}
 		Ok(())
 	}
 

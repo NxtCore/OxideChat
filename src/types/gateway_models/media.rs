@@ -10,6 +10,11 @@ use axum::response::Response;
 use omniference::types::Protocol;
 use uuid::Uuid;
 
+/// Marks the failure of an attempt whose provider may have started, and bill, a job nonetheless, as a response extension:
+/// it is the answer, since another attempt could start a second one.
+#[derive(Clone, Copy, Debug)]
+pub struct MayHaveStarted;
+
 /// Walks a non-chat gateway model's targets for `retries + 1` rounds, cooling down targets that fail (including a
 /// lone target, for other keys of the same gateway model), until one answers or the request itself is refused.
 pub struct MediaFallback {
@@ -52,16 +57,21 @@ impl MediaFallback {
 	/// Records the response from `model_id` and returns `true` when the walk should stop.
 	pub fn record(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) -> bool {
 		let status = response.status();
-		let done = status.is_success() || self.walk.failed(model_id, status_action(Some(status.as_u16()), ""));
+		let started = response.extensions().get::<MayHaveStarted>().is_some();
+		let done = status.is_success() || self.walk.failed(model_id, status_action(Some(status.as_u16()), "")) || started;
 		self.last = Some((response, inference.served()));
 		done
 	}
 
 	/// Leaves out `model_id`, which may not take the request, without a cooldown: its provider did not fail. `response`
-	/// is the answer when no other target takes it.
-	pub fn refuse(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) {
+	/// is the answer when no other target takes it or failed; returns whether it is so far.
+	pub fn refuse(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) -> bool {
 		self.walk.failed(model_id, FailureAction::Skip);
-		self.last = Some((response, inference.served()));
+		let answers = self.last.is_none();
+		if answers {
+			self.last = Some((response, inference.served()));
+		}
+		answers
 	}
 
 	/// Finishes the walk, updating `inference` to the answering target or returning `503 gateway_model_unavailable`
@@ -93,20 +103,19 @@ async fn ready(state: &JobState, run: &GatewayRun<'_>, inference: &mut GatewayIn
 	if !first {
 		GatewayProviderModel::switch_gateway_target(run.scope.db, &state.budget_ledger, run.scope.context, inference, model_id).await?;
 	}
-	Ok(serves(inference, run.scope.usage_type).await)
+	Ok(serves_route(inference, run.scope.usage_type).await)
 }
 
 /// Whether the provider of `inference`'s target serves the route at all: Omniference refuses one it does not with 400
 /// before sending anything, which must move on to the next target rather than answer.
-async fn serves(inference: &GatewayInference, usage_type: &str) -> bool {
+pub async fn serves_route(inference: &GatewayInference, usage_type: &str) -> bool {
 	let Some(route) = GatewayRoute::INFERENCE.into_iter().find(|route| route.usage_type == usage_type) else {
 		return true;
 	};
 	let Some(protocol) = Protocol::MEDIA.into_iter().find(|protocol| protocol.path().strip_prefix("/v1") == Some(route.path)) else {
 		return true;
 	};
-	crate::ai::get()
-		.get_provider(&inference.provider_name)
+	crate::ai::registered_provider(&inference.provider_name)
 		.await
 		.is_none_or(|provider| provider.route(protocol).is_some())
 }

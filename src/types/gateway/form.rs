@@ -15,6 +15,14 @@ struct FormPart {
 	bytes: Bytes,
 }
 
+impl FormPart {
+	/// The image type the client declared, else the one its bytes show; some clients name neither type nor file.
+	fn image_type(&self) -> Option<&str> {
+		let declared = self.content_type.as_deref().filter(|media_type| media_type.starts_with("image/"));
+		declared.or_else(|| infer::get(&self.bytes).map(|kind| kind.mime_type()).filter(|media_type| media_type.starts_with("image/")))
+	}
+}
+
 /// A multipart gateway request read into memory, so its `model` can be resolved and rewritten
 /// before Omniference's skin parses the form.
 #[derive(Clone)]
@@ -87,18 +95,23 @@ impl GatewayForm {
 	#[must_use]
 	/// Every part not named in `files`, as text, with a repeated name as an array.
 	pub fn fields(&self, files: &[&str]) -> Map<String, Value> {
-		let mut fields = Map::new();
-		for part in self.parts.iter().filter(|part| !files.contains(&part.name.as_str())) {
-			let text = Value::String(String::from_utf8_lossy(&part.bytes).into_owned());
-			match fields.get_mut(&part.name) {
-				Some(Value::Array(items)) => items.push(text),
-				Some(existing) => *existing = Value::Array(vec![existing.take(), text]),
-				None => {
-					fields.insert(part.name.clone(), text);
-				}
-			}
-		}
-		fields
+		text_fields(self.parts.iter().filter(|part| !files.contains(&part.name.as_str())))
+	}
+
+	/// The text fields of a video form and its `input_reference` when that is an upload; `None` when the form holds any
+	/// other file, or one that is no image.
+	#[must_use]
+	pub fn video_inputs(&self) -> Option<(Map<String, Value>, Option<ImageInput>)> {
+		let (files, texts): (Vec<_>, Vec<_>) = self.parts.iter().partition(|part| part.file_name.is_some() || (part.name == "input_reference" && part.image_type().is_some()));
+		let image = match files.as_slice() {
+			[] => None,
+			[file] if file.name == "input_reference" => Some(ImageInput {
+				bytes: file.bytes.to_vec(),
+				media_type: file.image_type()?.to_owned(),
+			}),
+			_ => return None,
+		};
+		Some((text_fields(texts.into_iter()), image))
 	}
 
 	pub(crate) fn image_inputs(&self) -> (Vec<ImageInput>, Option<ImageInput>) {
@@ -177,6 +190,21 @@ impl GatewayForm {
 		}
 		Multipart::from_request(request, &()).await
 	}
+}
+
+fn text_fields<'a>(parts: impl Iterator<Item = &'a FormPart>) -> Map<String, Value> {
+	let mut fields = Map::new();
+	for part in parts {
+		let text = Value::String(String::from_utf8_lossy(&part.bytes).into_owned());
+		match fields.get_mut(&part.name) {
+			Some(Value::Array(items)) => items.push(text),
+			Some(existing) => *existing = Value::Array(vec![existing.take(), text]),
+			None => {
+				fields.insert(part.name.clone(), text);
+			}
+		}
+	}
+	fields
 }
 
 fn quoted(value: &str) -> String {

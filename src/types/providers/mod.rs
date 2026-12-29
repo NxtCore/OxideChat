@@ -99,6 +99,14 @@ pub enum Protocol {
 	Translations,
 	Speech,
 	Ocr,
+	Completions,
+	Fim,
+	Moderations,
+	ChatModerations,
+	RerankV2,
+	StoredResponses,
+	Conversations,
+	Videos,
 }
 
 impl Protocol {
@@ -118,12 +126,21 @@ impl Protocol {
 			Self::Translations => OmniProtocol::Translations,
 			Self::Speech => OmniProtocol::Speech,
 			Self::Ocr => OmniProtocol::Ocr,
+			Self::Completions => OmniProtocol::Completions,
+			Self::Fim => OmniProtocol::Fim,
+			Self::Moderations => OmniProtocol::Moderations,
+			Self::ChatModerations => OmniProtocol::ChatModerations,
+			Self::RerankV2 => OmniProtocol::RerankV2,
+			Self::StoredResponses => OmniProtocol::StoredResponses,
+			Self::Conversations => OmniProtocol::Conversations,
+			Self::Videos => OmniProtocol::Videos,
 		}
 	}
 
 	#[must_use]
-	pub fn from_omni(protocol: OmniProtocol) -> Self {
-		match protocol {
+	/// `None` for a protocol Omniference has and this app does not offer yet.
+	pub fn from_omni(protocol: OmniProtocol) -> Option<Self> {
+		Some(match protocol {
 			OmniProtocol::Chat => Self::Chat,
 			OmniProtocol::Responses => Self::Responses,
 			OmniProtocol::Messages => Self::Messages,
@@ -137,7 +154,15 @@ impl Protocol {
 			OmniProtocol::Translations => Self::Translations,
 			OmniProtocol::Speech => Self::Speech,
 			OmniProtocol::Ocr => Self::Ocr,
-		}
+			OmniProtocol::Completions => Self::Completions,
+			OmniProtocol::Fim => Self::Fim,
+			OmniProtocol::Moderations => Self::Moderations,
+			OmniProtocol::ChatModerations => Self::ChatModerations,
+			OmniProtocol::RerankV2 => Self::RerankV2,
+			OmniProtocol::StoredResponses => Self::StoredResponses,
+			OmniProtocol::Conversations => Self::Conversations,
+			OmniProtocol::Videos => Self::Videos,
+		})
 	}
 
 	/// Whether a provider can speak this protocol as its main chat protocol (`providers.chat_protocol`).
@@ -169,17 +194,24 @@ impl RouteResponse {
 	/// What Omniference's router does with each protocol of a `model_type` model for a provider of `kind` (and `vendor`, else the kind's) that lists
 	/// `protocols` and speaks `chat_protocol` (the model's own, else the provider's) instead of its kind's; routes the provider does not serve are left out.
 	#[must_use]
-	pub fn all(kind: &ProviderKind, vendor: Option<&str>, protocols: &[Protocol], chat_protocol: Option<Protocol>, model_type: &str) -> Vec<Self> {
+	pub fn all(kind: &ProviderKind, vendor: Option<&str>, (protocols, paths): (&[Protocol], &ProviderPaths), chat_protocol: Option<Protocol>, model_type: &str) -> Vec<Self> {
 		let protocols: Vec<OmniProtocol> = protocols.iter().map(|protocol| protocol.to_omni()).collect();
 		let vendor = vendor.map(str::to_string).or_else(|| kind.catalog_slug());
 		let omni_kind = kind.to_omni_kind();
+		let inbounds = OmniProtocol::for_model_type(model_type);
+		// Like `ProviderConfig::route`: only Vertex serves Veo, and names the path of its models.
+		let veo = *kind == ProviderKind::Google && inbounds.contains(&OmniProtocol::Videos) && paths.contains_key(OmniProtocol::Videos.path()) && !protocols.contains(&OmniProtocol::Videos);
+		let veo = veo.then_some(omniference::router::Route { inbound: OmniProtocol::Videos, outbound: None, native: false });
 		let main = chat_protocol.filter(|protocol| protocol.is_chat()).map(Protocol::to_omni).or_else(|| omni_kind.chat_protocol());
-		omniference::router::Route::all_for(&omni_kind, vendor.as_deref(), &protocols, main, OmniProtocol::for_model_type(model_type))
+		omniference::router::Route::all_for(&omni_kind, vendor.as_deref(), &protocols, main, inbounds)
 			.into_iter()
-			.map(|route| Self {
-				inbound: Protocol::from_omni(route.inbound),
-				outbound: route.outbound.map(Protocol::from_omni),
-				native: route.native,
+			.chain(veo)
+			.filter_map(|route| {
+				Some(Self {
+					inbound: Protocol::from_omni(route.inbound)?,
+					outbound: route.outbound.and_then(Protocol::from_omni),
+					native: route.native,
+				})
 			})
 			.collect()
 	}

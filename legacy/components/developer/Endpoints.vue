@@ -13,7 +13,7 @@
 				<li v-for="route in endpoint.routes" :key="route.path" class="flex min-w-0 items-center gap-2 text-xs" :data-testid="`gateway-route-${endpoint.id === 'openai' ? '' : `${endpoint.id}-`}${route.path.slice(1).replaceAll('/', '-')}`">
 					<ShadBadge variant="outline" class="w-12 shrink-0 justify-center font-mono">{{ route.method }}</ShadBadge>
 					<code class="shrink-0 font-mono text-foreground">{{ route.path }}</code>
-					<span class="truncate text-muted-foreground">{{ store.getTranslation(route.type ? `developer.model_type.${route.type}` : 'developer.endpoints.models') }}</span>
+					<span class="truncate text-muted-foreground">{{ store.getTranslation(route.type ? `developer.model_type.${route.type}` : route.label) }}</span>
 				</li>
 			</ul>
 		</div>

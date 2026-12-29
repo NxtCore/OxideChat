@@ -852,6 +852,25 @@ mod tests {
 		}
 
 		#[sqlx::test(migrations = "./migrations")]
+		async fn only_an_enforced_rule_refuses_a_prompt_it_cannot_read(pool: PgPool) -> TestResult {
+			crate::i18n::I18n::init(&pool).await;
+			let admin = create_user(&pool).await?;
+			let user = create_user(&pool).await?;
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			let metadata = std::collections::BTreeMap::from([("oxide_user_id".to_string(), user.to_string())]);
+			assert!(guard.refuse_unreadable(&metadata).await.is_ok(), "no rule applies");
+			let monitor = rule(&pool, admin, GuardMode::Monitor, Uuid::new_v4()).await?;
+			monitor.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			assert!(guard.refuse_unreadable(&metadata).await.is_ok(), "a monitoring rule never refuses");
+			let enforced = rule(&pool, admin, GuardMode::Enforce, Uuid::new_v4()).await?;
+			enforced.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			assert!(guard.refuse_unreadable(&metadata).await.is_err());
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
 		async fn a_disabled_rule_saves_without_a_usable_check_model(pool: PgPool) -> TestResult {
 			let missing_model = Uuid::new_v4();
 			let enabled = input(missing_model, GuardMode::Enforce, block());
@@ -899,10 +918,11 @@ mod tests {
 
 			let metadata = [("oxide_user_id", user.to_string()), ("oxide_request_type", "image".to_string())].map(|(key, value)| (key.to_string(), value)).into();
 			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			let guard_message: Vec<_> = crate::types::guard::prompt_message("my password is hunter2").into_iter().collect();
 			let image = guard.check_image_prompt("my password is hunter2", &metadata).await;
 			assert!(matches!(image, Err(omniference::adapters::AdapterError::Forbidden { ref code, .. }) if code == "guard_blocked"), "{image:?}");
 			assert!(guard.check_image_prompt(" ", &metadata).await.is_ok(), "actions without a prompt have nothing to check");
-			assert!(guard.check_image_target("my password is hunter2", &metadata).await.is_ok(), "a fallback target is checked by its own rules only");
+			assert!(guard.check_prompt_target(&guard_message, &metadata).await.is_ok(), "a fallback target is checked by its own rules only");
 
 			assert!(send(&pool, user, "title", "my password is hunter2").await.is_ok());
 			assert!(send(&pool, user, "rag_ocr", "my password is hunter2").await.is_ok(), "document reading is no prompt");

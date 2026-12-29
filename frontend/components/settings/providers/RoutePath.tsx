@@ -12,15 +12,16 @@ export default function SettingsProvidersRoutePath(props: {setup: ProviderSetup;
 	const store = useMainStore();
 	const usual = computed(() => UPSTREAM_PATHS[props.protocol]);
 	const native = computed(() => props.setup.servedProtocols.includes(props.protocol));
+	const veo = computed(() => props.protocol === 'videos' && props.setup.form.kind === 'GOOGLE' && usual.value in props.setup.form.paths);
 	const base = computed(() => props.setup.baseUrl.replace(/\/+$/, ''));
 
 	return (
 		<View class='shrink min-w-auto flex min-w-0 flex-1 items-center gap-2'>
 			<If
-				when={props.setup.ownApi.includes(props.protocol)}
+				when={props.setup.ownApi.includes(props.protocol) && !veo.value}
 				else={
 					<If
-						when={props.edit && native.value}
+						when={props.edit && (native.value || veo.value) && props.protocol !== 'stored_responses'}
 						else={
 							<Text class={cx('shrink truncate font-mono text-xs', native.value ? 'text-foreground' : 'text-muted-foreground/60')}>
 								{props.setup.upstreamUrl(props.protocol)}

@@ -12,7 +12,7 @@ export function maskedKey(key: DeveloperKey): string {
 	return `${key.key_prefix}…${key.last_four}`;
 }
 
-/** Every gateway base URL and the routes under it, with the model type each serves; a `/models` route lists them all. */
+/** Every gateway base URL and the routes under it, with the model type each serves, or a label for routes that run no model. */
 export const GATEWAY_ENDPOINTS = [
 	{
 		id: 'openai',
@@ -22,17 +22,26 @@ export const GATEWAY_ENDPOINTS = [
 		routes: [
 			{method: 'POST', path: '/chat/completions', type: 'chat', protocol: 'chat'},
 			{method: 'POST', path: '/responses', type: 'chat', protocol: 'responses'},
+			{method: 'POST', path: '/responses/input_tokens', type: null, label: 'developer.endpoints.count_tokens'},
+			{method: 'GET', path: '/responses/{id}', type: null, label: 'developer.endpoints.stored_responses'},
+			{method: 'POST', path: '/conversations', type: null, label: 'developer.endpoints.conversations'},
+			{method: 'POST', path: '/completions', type: 'chat', protocol: 'completions'},
+			{method: 'POST', path: '/fim/completions', type: 'chat', protocol: 'fim'},
 			{method: 'POST', path: '/embeddings', type: 'embedding', protocol: 'embeddings'},
 			{method: 'POST', path: '/rerank', type: 'reranking', protocol: 'rerank'},
 			{method: 'POST', path: '/ocr', type: 'ocr', protocol: 'ocr'},
+			{method: 'POST', path: '/moderations', type: 'moderation', protocol: 'moderations'},
+			{method: 'POST', path: '/chat/moderations', type: 'moderation', protocol: 'chat_moderations'},
 			{method: 'POST', path: '/decisions', type: 'decision', protocol: 'decisions'},
 			{method: 'POST', path: '/systemone', type: 'systemone', protocol: 'systemone'},
 			{method: 'POST', path: '/images/generations', type: 'image', protocol: 'images'},
 			{method: 'POST', path: '/images/edits', type: 'image', protocol: 'image_edits'},
+			{method: 'POST', path: '/videos', type: 'video', protocol: 'videos'},
+			{method: 'GET', path: '/videos/{id}', type: null, label: 'developer.endpoints.video_jobs'},
 			{method: 'POST', path: '/audio/transcriptions', type: 'transcription', protocol: 'transcriptions'},
 			{method: 'POST', path: '/audio/translations', type: 'transcription', protocol: 'translations'},
 			{method: 'POST', path: '/audio/speech', type: 'speech', protocol: 'speech'},
-			{method: 'GET', path: '/models', type: null},
+			{method: 'GET', path: '/models', type: null, label: 'developer.endpoints.models'},
 		],
 	},
 	{
@@ -42,7 +51,8 @@ export const GATEWAY_ENDPOINTS = [
 		hint: 'developer.endpoints.anthropic_hint',
 		routes: [
 			{method: 'POST', path: '/messages', type: 'chat', protocol: 'messages'},
-			{method: 'GET', path: '/models', type: null},
+			{method: 'POST', path: '/messages/count_tokens', type: null, label: 'developer.endpoints.count_tokens'},
+			{method: 'GET', path: '/models', type: null, label: 'developer.endpoints.models'},
 		],
 	},
 ] as const;

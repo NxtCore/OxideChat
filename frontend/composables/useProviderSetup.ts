@@ -29,6 +29,8 @@ export const ROUTE_GROUPS = [
 	{label: 'settings.providers.protocols_group_decisions', protocols: DECISION_PROTOCOLS},
 ];
 const ALL_PROTOCOLS = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS];
+/** What a Veo model is unless the admin says otherwise; the catalog may not know it yet. */
+const VIDEO_MODEL = {capabilities: ['VIDEO_GENERATION'], output_modalities: ['VIDEO']};
 const EMPTY_MODEL: FixedModel = {id: '', alias: '', capabilities: [], input_modalities: [], output_modalities: []};
 
 /** The provider form, shared by the setup wizard and a saved provider's page. */
@@ -229,9 +231,24 @@ export function useProviderSetup() {
 		const own = kind.value ? (KIND_OWN_PROTOCOLS[kind.value] ?? []) : [];
 		return mainProtocol.value ? [...own.filter(protocol => !CHAT_PROTOCOLS.includes(protocol)), mainProtocol.value] : own;
 	});
-	const ownApi = computed(() => (kind.value ? (KIND_OWN_API[kind.value] ?? []) : []).filter(protocol => !form.protocols.includes(protocol)));
-	const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || form.protocols.includes(protocol)));
+	/** Cohere's v2 rerank would replace the working rerank of a kind that has its own, unless the provider was saved with it. */
+	const takesRerankV2 = computed(() => {
+		const own = kind.value ? [...(KIND_OWN_PROTOCOLS[kind.value] ?? []), ...(KIND_OWN_API[kind.value] ?? [])] : [];
+		const saved = existing.value?.kind === kind.value && existing.value?.protocols?.includes('rerank_v2');
+		return Boolean(saved) || !own.includes('rerank');
+	});
+	const listed = computed(() => form.protocols.filter(protocol => protocol !== 'rerank_v2' || takesRerankV2.value));
+	const ownApi = computed(() => {
+		const own = kind.value ? (KIND_OWN_API[kind.value] ?? []) : [];
+		const veo: Protocol[] = kind.value === 'GOOGLE' && form.paths[UPSTREAM_PATHS.videos]?.trim() ? ['videos'] : [];
+		return [...own, ...veo].filter(protocol => !listed.value.includes(protocol));
+	});
+	const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || listed.value.includes(protocol)));
 	const servedProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => nativeProtocols.value.includes(protocol) || ownApi.value.includes(protocol)));
+	function offered(protocol: Protocol): boolean {
+		return protocol !== 'rerank_v2' || takesRerankV2.value;
+	}
+
 	/** Only an OpenAI-compatible server may speak another chat protocol than its kind's. */
 	const defaultMovable = computed(() => kind.value === 'OPENAI_COMPAT');
 
@@ -267,8 +284,14 @@ export function useProviderSetup() {
 		);
 	}
 
+	/** Stored responses are read below the path of the Responses route, so they have none of their own. */
+	function upstreamPath(protocol: Protocol): string {
+		if (protocol === 'stored_responses') return `${upstreamPath('responses').replace(/\/+$/, '')}/{id}`;
+		return form.paths[UPSTREAM_PATHS[protocol]]?.trim() || UPSTREAM_PATHS[protocol];
+	}
+
 	function upstreamUrl(protocol: Protocol): string {
-		return `${baseUrl.value.replace(/\/+$/, '')}${form.paths[UPSTREAM_PATHS[protocol]]?.trim() || UPSTREAM_PATHS[protocol]}`;
+		return `${baseUrl.value.replace(/\/+$/, '')}${upstreamPath(protocol)}`;
 	}
 
 	const currencyOptions = computed(() => {
@@ -306,7 +329,9 @@ export function useProviderSetup() {
 
 	function fixedModels(): FixedModel[] | null | undefined {
 		if (!form.fixedModels) return null;
-		const models = form.models.map(model => ({...model, id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
+		const videos = kind.value === 'GOOGLE' && form.paths[UPSTREAM_PATHS.videos]?.trim();
+		const isVeo = (model: FixedModel) => videos && model.id.trim().toLowerCase().startsWith('veo') && !model.capabilities.length && !model.output_modalities.length;
+		const models = form.models.map(model => ({...model, ...(isVeo(model) && VIDEO_MODEL), id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
 		const names = models.map(model => (model.alias ?? model.id).toLowerCase());
 		if (!models.length || models.some(model => !model.id) || new Set(models.map(model => model.id)).size !== models.length || new Set(names).size !== names.length)
 			return undefined;
@@ -315,7 +340,7 @@ export function useProviderSetup() {
 
 	function settings(models: FixedModel[] | null) {
 		return {
-			protocols: form.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
+			protocols: listed.value.filter(protocol => !ownProtocols.value.includes(protocol)),
 			paths: customPaths(),
 			chat_protocol: form.chatProtocol && form.chatProtocol !== ownProtocol.value ? form.chatProtocol : null,
 			vendor: form.vendor.trim() || null,
@@ -455,6 +480,7 @@ export function useProviderSetup() {
 		startCustom,
 		load,
 		locked,
+		offered,
 		makeDefault,
 		toggleProtocol,
 		upstreamUrl,

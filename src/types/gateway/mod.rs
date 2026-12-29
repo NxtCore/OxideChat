@@ -7,12 +7,12 @@ mod body;
 pub mod cache;
 pub(crate) mod estimate;
 mod form;
-mod image_fields;
 mod keys;
 mod keys_repository;
 mod limiter;
 mod policy;
 mod preset;
+mod prompt_fields;
 mod repository;
 
 pub use admin::*;
@@ -21,11 +21,11 @@ pub(crate) use body::ReservedBody;
 pub use cache::{CachedCredential, GatewayCache};
 pub use estimate::{GatewayEstimate, MediaKind, image_estimate, knowledge_estimate};
 pub use form::{GatewayForm, GatewayFormError};
-pub use image_fields::{ImageFields, RoutingField};
 pub use keys::*;
 pub use limiter::*;
 pub use policy::*;
 pub use preset::GatewayPreset;
+pub use prompt_fields::{PromptFields, RoutingField};
 
 use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, RequestLogAbort, RequestLogContext, RequestLogOwner, RequestLogTrace, TokenEstimate};
 use axum::body::Body;
@@ -251,6 +251,9 @@ pub struct GatewayInference {
 	pub gateway: Option<crate::types::GatewayModelChoice>,
 	/// The admitted request's token estimate, which fallback attempts reserve again for their own model.
 	pub estimate: TokenEstimate,
+	/// The estimate for one output token per choice, when only the model bounds the output, and what the request asks for
+	/// under a name not every server knows.
+	pub uncapped: Option<(TokenEstimate, u64)>,
 }
 
 impl GatewayInference {
@@ -321,6 +324,16 @@ pub struct GatewayRequestScope<'a> {
 	pub log: RequestLogContext,
 	pub usage_type: &'static str,
 	pub streaming: bool,
+	pub responses: ResponsesScope,
+}
+
+/// What a Responses request needs of the target it runs on.
+#[derive(Clone, Copy, Default)]
+pub struct ResponsesScope {
+	/// The provider that keeps the response or conversation it continues.
+	pub keeper: Option<Uuid>,
+	/// Whether it asks to run on in the background.
+	pub background: bool,
 }
 
 impl GatewayRequestScope<'_> {
@@ -386,6 +399,12 @@ pub enum GatewayModelAccessError {
 	/// No unique accessible provider model matched the requested identifier.
 	#[error("gateway_model_not_found")]
 	NotFound,
+	/// No target of the gateway model has a provider with the requested route.
+	#[error("gateway_route_unserved")]
+	Unserved,
+	/// Another provider than the model's keeps the response, conversation or video the request continues.
+	#[error("gateway_object_elsewhere")]
+	Elsewhere,
 	/// A blocking budget has reached its configured amount.
 	#[error("gateway_budget_exceeded")]
 	BudgetExceeded,

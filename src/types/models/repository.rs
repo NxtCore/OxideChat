@@ -15,9 +15,13 @@ use rust_decimal::{Decimal, prelude::FromPrimitive};
 use serde_json::Value;
 use sqlx::types::Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use omniference::OmniferenceEngine;
 use omniference::catalog::Catalog;
 use serde::Deserialize;
 use uuid::Uuid;
+
+/// Output tokens of a second of 4K video, the most Gemini Omni bills, for video models without a rate per second.
+const VIDEO_TOKENS_PER_SECOND: u64 = 17_376;
 
 impl Model {
 	pub async fn list_image_providers_for_admin(pool: &sqlx::PgPool) -> Result<Vec<ProviderTab>, sqlx::Error> {
@@ -425,7 +429,8 @@ impl Model {
 					$6 = 'guard'
 					AND COALESCE(m.is_enabled, false)
 					AND COALESCE(p.is_enabled, false)
-					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR']
+					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'MODERATION']
+					AND NOT model_only_makes_videos(COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb))
 					AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS'
 					AND NOT ((COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'IMAGE_GENERATION' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE') AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'DECISION' AND NOT (COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'TEXT' AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE' AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['TOOLS', 'REASONING']))
 				)
@@ -438,7 +443,8 @@ impl Model {
 						OR (
 							EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.input_modalities, m.input_modalities, '[]'::jsonb)) AS input(value) WHERE LOWER(input.value) = 'image')
 							AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb)) AS output(value) WHERE LOWER(output.value) = 'text')
-							AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE']
+							AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE', 'MODERATION']
+							AND NOT model_only_makes_videos(COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb))
 						)
 					)
 				)
@@ -513,6 +519,18 @@ impl Model {
 		.await?;
 
 		Ok(row.map(ModelDetailed::from))
+	}
+
+	/// [`Self::find_by_id`] with the limits an admin set in place of the discovered ones, as gateway requests are admitted.
+	pub async fn find_with_limits(pool: &sqlx::PgPool, id: &Uuid) -> Result<Option<Model>, sqlx::Error> {
+		let Some(mut model) = Self::find_by_id(pool, id).await? else { return Ok(None) };
+		let limits: Option<(Option<i32>, Option<i32>)> =
+			sqlx::query_as("SELECT context_length, max_output_tokens FROM model_configs WHERE model_id = $1 AND owner_id IS NULL").bind(id).fetch_optional(pool).await?;
+		if let Some((context_length, max_tokens)) = limits {
+			model.context_length = context_length.or(model.context_length);
+			model.max_tokens = max_tokens.or(model.max_tokens);
+		}
+		Ok(Some(model))
 	}
 
 	pub async fn find_by_id(pool: &sqlx::PgPool, id: &Uuid) -> Result<Option<Model>, sqlx::Error> {
@@ -807,7 +825,16 @@ impl ModelPricing {
 
 	async fn catalog_price(catalog: &Catalog, model: &PricedModel<'_>) -> Option<omniference::catalog::ModelPricing> {
 		let provider = Self::priced_provider(model).await;
-		catalog.catalog_pricing(&provider, &Self::upstream_id(&provider, model.model_id)).await
+		Self::serving_price(catalog, crate::ai::try_get().as_deref(), &provider, &Self::upstream_id(&provider, model.model_id)).await
+	}
+
+	/// The catalog price `engine` bills with: the model's own, else that of the model its provider serves it from.
+	async fn serving_price(catalog: &Catalog, engine: Option<&OmniferenceEngine>, provider: &omniference::types::ProviderConfig, upstream_id: &str) -> Option<omniference::catalog::ModelPricing> {
+		if let Some(own) = catalog.catalog_pricing(provider, upstream_id).await {
+			return Some(own);
+		}
+		let source = crate::ai::discovered_model(engine?, &provider.name, upstream_id).await?.source_model?;
+		catalog.catalog_pricing(provider, &source).await
 	}
 
 	/// A stored override, or `None` when it is missing or unreadable.
@@ -832,11 +859,11 @@ impl ModelPricing {
 
 	async fn from_row(catalog: &Catalog, row: ModelPricingRow) -> Self {
 		let provider = Self::priced_provider(&row.priced()).await;
-		Self::from_priced_row(catalog, &provider, row).await
+		Self::from_priced_row(catalog, crate::ai::try_get().as_deref(), &provider, row).await
 	}
 
-	async fn from_priced_row(catalog: &Catalog, provider: &omniference::types::ProviderConfig, row: ModelPricingRow) -> Self {
-		let catalog_sheet = catalog.catalog_pricing(provider, &Self::upstream_id(provider, &row.provider_model_id)).await.map(|pricing| PriceSheet::from_engine(&pricing));
+	async fn from_priced_row(catalog: &Catalog, engine: Option<&OmniferenceEngine>, provider: &omniference::types::ProviderConfig, row: ModelPricingRow) -> Self {
+		let catalog_sheet = Self::serving_price(catalog, engine, provider, &Self::upstream_id(provider, &row.provider_model_id)).await.map(|pricing| PriceSheet::from_engine(&pricing));
 		let override_sheet = Self::override_sheet(row.override_pricing.as_ref());
 		let effective = Self::merge(override_sheet.as_ref(), catalog_sheet.as_ref());
 		let decimal = |value: Option<f64>| value.and_then(Decimal::from_f64);
@@ -885,7 +912,7 @@ impl ModelPricing {
 	}
 
 	/// Every manual price merged onto `catalog`, as `(provider name, model ID, pricing)`, the keys
-	/// Omniference prices requests by; `registered` holds the configs of the engine being built, by provider name.
+	/// Omniference prices requests by; `engine` is the one being built, whose providers and discovered models they resolve against.
 	/// Disabled models are left out, so a row a sync retired cannot price the alias that replaced it.
 	///
 	/// # Errors
@@ -893,7 +920,7 @@ impl ModelPricing {
 	pub async fn engine_overrides(
 		pool: &sqlx::PgPool,
 		catalog: &Catalog,
-		registered: &HashMap<String, omniference::types::ProviderConfig>,
+		engine: Option<&OmniferenceEngine>,
 	) -> Result<Vec<(String, String, omniference::catalog::ModelPricing)>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
@@ -907,16 +934,13 @@ impl ModelPricing {
 		.await?;
 		let mut overrides = Vec::with_capacity(rows.len());
 		for row in rows {
-			let fallback;
-			let provider = match registered.get(&row.provider_name) {
-				Some(provider) => provider,
-				None => {
-					fallback = row.priced().stored_provider();
-					&fallback
-				}
+			let registered = match engine {
+				Some(engine) => engine.get_provider(&row.provider_name).await,
+				None => None,
 			};
-			let (provider_name, upstream_id) = (row.provider_name.clone(), Self::upstream_id(provider, &row.provider_model_id));
-			if let Some(pricing) = Self::from_priced_row(catalog, provider, row).await.pricing {
+			let provider = registered.unwrap_or_else(|| row.priced().stored_provider());
+			let (provider_name, upstream_id) = (row.provider_name.clone(), Self::upstream_id(&provider, &row.provider_model_id));
+			if let Some(pricing) = Self::from_priced_row(catalog, engine, &provider, row).await.pricing {
 				overrides.push((provider_name, upstream_id, pricing));
 			}
 		}
@@ -957,7 +981,7 @@ impl ModelPricing {
 		let Some(first) = rows.first() else {
 			return Ok(());
 		};
-		let catalog = crate::ai::catalog();
+		let (catalog, engine) = (crate::ai::catalog(), crate::ai::try_get());
 		let provider = Self::priced_provider(&first.priced()).await;
 		let mut prices: HashMap<String, (u8, Option<omniference::catalog::ModelPricing>)> = HashMap::with_capacity(rows.len());
 		for row in rows {
@@ -967,7 +991,7 @@ impl ModelPricing {
 			if prices.get(&upstream_id).is_some_and(|(held, _)| *held >= rank) {
 				continue;
 			}
-			let pricing = if rank == 2 { Self::from_priced_row(&catalog, &provider, row).await.pricing } else { None };
+			let pricing = if rank == 2 { Self::from_priced_row(&catalog, engine.as_deref(), &provider, row).await.pricing } else { None };
 			prices.insert(upstream_id, (rank, pricing));
 		}
 		for (upstream_id, (_, pricing)) in prices {
@@ -1120,6 +1144,14 @@ impl ModelPricing {
 		Ok(Some(effective.and_then(|pricing| pricing.pricing).map_or(Decimal::ZERO, |pricing| Self::price(&pricing, &tokens))))
 	}
 
+	/// The effective prices as the engine reads them.
+	///
+	/// # Errors
+	/// Returns an error when pricing cannot be loaded.
+	pub async fn engine_pricing(pool: &sqlx::PgPool, model_id: &Uuid) -> Result<Option<omniference::catalog::ModelPricing>, sqlx::Error> {
+		Ok(Self::effective(pool, model_id).await?.and_then(|effective| effective.pricing))
+	}
+
 	fn free(&self) -> bool {
 		self.pricing.is_some() && !self.charges()
 	}
@@ -1129,11 +1161,17 @@ impl ModelPricing {
 		let now = SystemTime::now();
 		let tier = tokens.service_tier.as_deref();
 		let rates = pricing.resolve(clamp(tokens.input), now, tier);
-		let units = tokens.units;
+		let units = &tokens.units;
+		let video = units.video.as_ref().and_then(|video| video.usage(&rates.optional));
+		// A price list that leaves this resolution out may still bill it, so its dearest rate is reserved.
+		let unlisted = units.video.as_ref().filter(|_| video.is_none());
+		let dearest = rates.optional.video_rates.iter().map(|rate| rate.per_second).reduce(f64::max);
+		let video_cost = unlisted.zip(dearest).map_or(0.0, |(video, rate)| f64::from(video.seconds) * rate);
+		let video_tokens = unlisted.filter(|_| dearest.is_none()).map_or(0, |video| u64::from(video.seconds).saturating_mul(VIDEO_TOKENS_PER_SECOND));
 		let priced = |rate: Option<f64>, count: u64| if rate.is_some() { count } else { 0 };
 		let usage = omniference::catalog::UsageBreakdown {
 			input_tokens: clamp(tokens.input),
-			output_tokens: clamp(tokens.output),
+			output_tokens: clamp(tokens.output.saturating_add(video_tokens)),
 			input_audio_tokens: clamp(priced(rates.optional.input_audio, units.input_audio_tokens)),
 			output_audio_tokens: clamp(priced(rates.optional.output_audio, units.output_audio_tokens)),
 			input_audio_seconds: priced(rates.optional.per_audio_second, units.audio_seconds) as f64,
@@ -1141,11 +1179,12 @@ impl ModelPricing {
 			requests: units.requests,
 			searches: clamp(priced(rates.optional.per_search, u64::from(units.searches))),
 			pages: clamp(priced(rates.optional.per_page, u64::from(units.pages))),
+			video,
 			..Default::default()
 		};
 		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)
 			.ok()
-			.and_then(|cost| Decimal::from_f64(cost.total))
+			.and_then(|cost| Decimal::from_f64(cost.total + video_cost))
 			.unwrap_or(Decimal::ZERO)
 	}
 

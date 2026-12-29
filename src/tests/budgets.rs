@@ -293,6 +293,7 @@ mod scope {
 			log: RequestLogContext::start(),
 			usage_type: "gateway.chat",
 			streaming: false,
+			responses: Default::default(),
 		};
 		let quiet = authorize(&pool, &ledger, &context, tokens(1)).await?;
 		assert!(quiet.finish(Response::new(::axum::body::Body::empty()), &scope).headers().get(BUDGET_WARNING_HEADER).is_none());

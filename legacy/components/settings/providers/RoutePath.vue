@@ -1,7 +1,7 @@
 <template>
 	<div class="flex min-w-0 flex-1 items-center gap-2">
-		<template v-if="setup.ownApi.includes(protocol)" />
-		<template v-else-if="edit && native">
+		<template v-if="setup.ownApi.includes(protocol) && !veo" />
+		<template v-else-if="edit && (native || veo) && protocol !== 'stored_responses'">
 			<span class="hidden max-w-56 shrink truncate font-mono text-xs text-muted-foreground lg:inline">{{ base }}</span>
 			<ShadInput
 				:id="`provider-path-${protocol}`"
@@ -27,5 +27,7 @@ const props = defineProps<{setup: ProviderSetup; protocol: Protocol; edit: boole
 const store = useMainStore();
 const usual = computed(() => UPSTREAM_PATHS[props.protocol]);
 const native = computed(() => props.setup.servedProtocols.includes(props.protocol));
+/** Vertex serves Veo at a path that names the project and the location; it stays editable while it is emptied. */
+const veo = computed(() => props.protocol === 'videos' && props.setup.form.kind === 'GOOGLE' && usual.value in props.setup.form.paths);
 const base = computed(() => props.setup.baseUrl.replace(/\/+$/, ''));
 </script>

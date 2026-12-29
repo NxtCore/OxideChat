@@ -41,14 +41,14 @@ reqwest = { version = "0.13", default-features = false, features = [
     "stream",
 ] }
 tower-http = { version = "0.7", features = ["cors"] }
-omniference = { version = "0.18.0", features = ["google-auth"] }
+omniference = { version = "0.19.0", features = ["google-auth"] }
 aes-gcm = "0.11"
 rand = "0.10"
 rust_decimal = { version = "1.43.0", features = ["db-postgres", "serde"] }
 futures-util = "0.3.34"
 http-body = "1"
 async-stream = "0.3.6"
-tokio-util = "0.7.20"
+tokio-util = { version = "0.7.20", features = ["rt"] }
 extism = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

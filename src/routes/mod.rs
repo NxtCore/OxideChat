@@ -20,6 +20,20 @@ const GATEWAY_UPLOAD_LIMIT_BYTES: usize = 25 * 1024 * 1024;
 /// Largest Anthropic Messages body the gateway accepts, Anthropic's own limit; Claude Code histories outgrow the default.
 const GATEWAY_MESSAGES_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 
+/// Calls on objects a provider keeps, which run no inference.
+fn stored_router() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/responses/{id}", get(public::openai::stored).delete(public::openai::stored))
+		.route("/responses/{id}/cancel", post(public::openai::stored))
+		.route("/responses/{id}/input_items", get(public::openai::stored))
+		.route("/videos/{id}", get(public::openai::stored).delete(public::openai::stored))
+		.route("/videos/{id}/content", get(public::openai::stored))
+		.route("/conversations", post(public::openai::stored))
+		.route("/conversations/{id}", get(public::openai::stored).post(public::openai::stored).delete(public::openai::stored))
+		.route("/conversations/{id}/items", get(public::openai::stored).post(public::openai::stored))
+		.route("/conversations/{id}/items/{item}", get(public::openai::stored).delete(public::openai::stored))
+}
+
 /// Builds the complete API router backed by shared [`Arc<JobState>`] state.
 ///
 /// The returned router includes public, administrative, and OpenAI-compatible
@@ -31,12 +45,18 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 	let upload_router = Router::new()
 		.route("/images/edits", post(public::openai::image_edits))
 		.route("/ocr", post(public::openai::ocr))
+		.route("/moderations", post(public::openai::moderations))
+		.route("/videos", post(public::openai::videos))
 		.route("/audio/transcriptions", post(public::openai::transcriptions))
 		.route("/audio/translations", post(public::openai::translations))
 		.layer(DefaultBodyLimit::max(GATEWAY_UPLOAD_LIMIT_BYTES));
 	let openai_write_router = Router::new()
 		.route("/chat/completions", post(public::openai::chat_completions))
 		.route("/responses", post(public::openai::responses))
+		.route("/responses/input_tokens", post(public::openai::input_tokens))
+		.route("/completions", post(public::openai::completions))
+		.route("/fim/completions", post(public::openai::fim_completions))
+		.route("/chat/moderations", post(public::openai::chat_moderations))
 		.route("/embeddings", post(public::openai::embeddings))
 		.route("/rerank", post(public::openai::rerank))
 		.route("/decisions", post(public::openai::decisions))
@@ -44,6 +64,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.route("/images/generations", post(public::openai::image_generations))
 		.route("/audio/speech", post(public::openai::speech))
 		.merge(upload_router)
+		.merge(stored_router())
 		.route_layer(from_fn_with_state(state.clone(), crate::routes::gateway::authenticate_write));
 	let openai_router = openai_read_router
 		.merge(openai_write_router)
@@ -56,6 +77,7 @@ pub fn build_router(state: Arc<JobState>) -> Router {
 		.merge(
 			Router::new()
 				.route("/messages", post(public::anthropic::messages))
+				.route("/messages/count_tokens", post(public::anthropic::count_tokens))
 				.layer(DefaultBodyLimit::max(GATEWAY_MESSAGES_LIMIT_BYTES))
 				.route_layer(from_fn_with_state(state.clone(), crate::routes::gateway::authenticate_write)),
 		)

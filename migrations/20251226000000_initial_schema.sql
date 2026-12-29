@@ -228,11 +228,18 @@ CREATE TABLE IF NOT EXISTS usage (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Whether a model makes videos and does not chat: one that also writes text and has tools or reasoning (Gemini Omni) is a chat model.
+CREATE OR REPLACE FUNCTION model_only_makes_videos(caps JSONB, outputs JSONB) RETURNS BOOLEAN
+LANGUAGE SQL IMMUTABLE AS $$
+    SELECT caps ? 'VIDEO_GENERATION' AND NOT (outputs ? 'TEXT' AND caps ?| ARRAY['TOOLS', 'REASONING'])
+$$;
+
 -- Whether a model answers chat requests, from its capabilities and output modalities (the admin's or the model's own):
--- not embeddings, reranking, speech, OCR or System One, not an image generator (image output counts even with tools or reasoning) and not decisions only.
+-- not embeddings, reranking, speech, OCR, System One, moderation or videos alone, not an image generator (image output counts even with tools or reasoning) and not decisions only.
 CREATE OR REPLACE FUNCTION model_serves_chat(caps JSONB, outputs JSONB) RETURNS BOOLEAN
 LANGUAGE SQL IMMUTABLE AS $$
-    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE']
+    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE', 'MODERATION']
+        AND NOT model_only_makes_videos(caps, outputs)
         AND NOT outputs ? 'EMBEDDINGS'
         AND NOT ((caps ? 'IMAGE_GENERATION' OR outputs ? 'IMAGE') AND NOT caps ? 'DECISION' AND NOT (outputs ? 'TEXT' AND NOT outputs ? 'IMAGE' AND caps ?| ARRAY['TOOLS', 'REASONING']))
         AND NOT (caps ? 'DECISION' AND NOT caps ?| ARRAY['TOOLS', 'REASONING'])
@@ -844,6 +851,7 @@ CREATE TABLE IF NOT EXISTS gateway_api_keys (
     revoked_by UUID REFERENCES users(id) ON DELETE SET NULL,
     admin_disabled_at TIMESTAMPTZ,
     admin_disabled_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    family_id UUID NOT NULL DEFAULT gen_random_uuid(),  -- shared by a key and those it was rotated to, which keep its provider objects
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -1939,7 +1947,9 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.cloud.claude_workspace', 'Claude auf Google Cloud (von Anthropic betrieben)'),
     ('de', 'settings.providers.cloud.claude_workspace_hint', 'Anthropic führt die Inferenz für diesen Workspace aus, die Modelle werden abgefragt. Die Inferenz kann Google Cloud verlassen.'),
     ('de', 'settings.providers.cloud.vertex_gemini', 'Gemini auf Vertex AI'),
+    ('de', 'settings.providers.cloud.vertex_veo', 'Veo auf Vertex AI'),
     ('de', 'settings.providers.cloud.vertex_gemini_hint', 'Gemini über die Interactions API am globalen Endpunkt. Vorschau: noch nicht live geprüft. Die im Projekt verfügbaren Modell-IDs eintragen.'),
+    ('de', 'settings.providers.cloud.vertex_veo_hint', 'Googles Videomodelle, aufgerufen als Videoaufträge über POST /videos. Trage die genauen Modell-IDs ein, zum Beispiel veo-3.1-generate-001.'),
     ('de', 'settings.providers.cloud.vertex_open', 'Offene Modelle auf Vertex AI'),
     ('de', 'settings.providers.cloud.vertex_open_hint', 'Verwaltete offene Modelle wie GLM über Chat Completions. Die vollständige Modell-ID aus Model Garden kopieren, etwa zai-org/glm-5.2-maas.'),
     ('de', 'settings.providers.cloud.vertex_dedicated', 'Dediziertes Vertex-AI-Deployment'),
@@ -2045,6 +2055,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'settings.providers.cloud.vertex_claude_short', 'Claude von Google, mit Google-Anmeldedaten'),
     ('de', 'settings.providers.cloud.claude_workspace_short', 'Ein Claude-Workspace, betrieben von Anthropic'),
     ('de', 'settings.providers.cloud.vertex_gemini_short', 'Gemini am globalen Vertex-Endpunkt'),
+    ('de', 'settings.providers.cloud.vertex_veo_short', 'Videogenerierung mit Veo'),
     ('de', 'settings.providers.cloud.vertex_open_short', 'GLM, Llama und andere verwaltete offene Modelle'),
     ('de', 'settings.providers.cloud.vertex_dedicated_short', 'Ein eigener Model-Garden-Endpunkt'),
     ('de', 'chat.sampling.title', 'Sampling'),
@@ -3180,7 +3191,9 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.cloud.claude_workspace', 'Claude on Google Cloud (Anthropic-managed)'),
     ('en', 'settings.providers.cloud.claude_workspace_hint', 'Anthropic runs inference for this workspace, and its models are discovered. Inference can leave Google Cloud.'),
     ('en', 'settings.providers.cloud.vertex_gemini', 'Gemini on Vertex AI'),
+    ('en', 'settings.providers.cloud.vertex_veo', 'Veo on Vertex AI'),
     ('en', 'settings.providers.cloud.vertex_gemini_hint', 'Gemini through the Interactions API on the global endpoint. Preview: not yet validated live. Add the model IDs available in the project.'),
+    ('en', 'settings.providers.cloud.vertex_veo_hint', 'Google''s video models, called as video jobs through POST /videos. Add the exact model IDs, such as veo-3.1-generate-001.'),
     ('en', 'settings.providers.cloud.vertex_open', 'Open models on Vertex AI'),
     ('en', 'settings.providers.cloud.vertex_open_hint', 'Managed open models such as GLM through Chat Completions. Copy the full model ID from Model Garden, such as zai-org/glm-5.2-maas.'),
     ('en', 'settings.providers.cloud.vertex_dedicated', 'Dedicated Vertex AI deployment'),
@@ -3286,6 +3299,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'settings.providers.cloud.vertex_claude_short', 'Google-managed Claude, signed with Google credentials'),
     ('en', 'settings.providers.cloud.claude_workspace_short', 'A Claude workspace run by Anthropic'),
     ('en', 'settings.providers.cloud.vertex_gemini_short', 'Gemini on the global Vertex endpoint'),
+    ('en', 'settings.providers.cloud.vertex_veo_short', 'Video generation with Veo'),
     ('en', 'settings.providers.cloud.vertex_open_short', 'GLM, Llama and other managed open models'),
     ('en', 'settings.providers.cloud.vertex_dedicated_short', 'A Model Garden endpoint of your own'),
     ('en', 'chat.sampling.title', 'Sampling'),
@@ -4090,12 +4104,28 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'gateway.errors.auth_unavailable', 'Authentication service unavailable'),
     ('en', 'gateway.errors.insufficient_scope', 'API key is not permitted to use this endpoint'),
     ('en', 'gateway.errors.list_models', 'Failed to list models'),
+    ('en', 'gateway.errors.guard_unreadable', 'Guard rules apply to this request, but its prompt cannot be read, so it was not sent.'),
+    ('en', 'gateway.errors.provider_unrestrictable', 'Your key may only use certain upstream providers, and this kind of request cannot be limited to them.'),
     ('en', 'gateway.errors.model_missing', 'Missing required parameter: ''model''.'),
+    ('en', 'gateway.errors.stored_provider_forbidden', 'Your team can no longer use the provider that keeps ''{id}''. You can still read or delete it.'),
+    ('en', 'gateway.errors.background_unsupported', 'This provider cannot run responses in the background.'),
+    ('en', 'gateway.errors.stored_elsewhere', 'Another provider keeps what this request continues. Use a model of that provider.'),
+    ('en', 'gateway.errors.stored_not_found', 'No object found with ID ''{id}''.'),
+    ('en', 'gateway.errors.stored_running', 'This response is still running. Cancel it or wait until it finished before you delete it.'),
+    ('en', 'gateway.errors.stored_lookup', 'The stored object could not be looked up'),
+    ('en', 'gateway.errors.conversation_unsupported', 'No provider your key can use stores conversations'),
+    ('en', 'gateway.errors.conversation_provider', 'Several providers can store conversations. Name one in the {header} header: {providers}'),
+    ('en', 'gateway.errors.video_file', 'A video takes one file: an image as ''input_reference''.'),
+    ('en', 'gateway.errors.video_previous', '''previous_job_id'' must be the ID of one video.'),
+    ('en', 'gateway.errors.video_ambiguous', '''{field}'' must be given once, under exactly this name and with a value that can be read, and ''seconds'' and ''duration'' must agree.'),
+    ('en', 'gateway.errors.video_uncounted', '''{field}'' is not supported, because it changes what a video costs. Use ''seconds'' and ''size'' or ''resolution'', and one request per video.'),
+    ('en', 'gateway.errors.video_bucket', 'Images in Google Cloud Storage are not supported. Upload the image or send it as a data URL.'),
+    ('en', 'gateway.errors.invalid_json', 'The request body is not valid JSON'),
     ('en', 'gateway.errors.request_conversion', 'Failed to process request'),
     ('en', 'gateway.errors.budget_exceeded', 'Budget exceeded for this model'),
     ('en', 'gateway.errors.model_resolve', 'Failed to resolve model'),
     ('en', 'gateway.errors.gateway_model_unavailable', 'No model behind this gateway model can take the request right now'),
-    ('en', 'gateway.errors.invalid_type', 'Invalid model type. Use one of: chat, embedding, reranking, transcription, speech, image, decision, systemone.'),
+    ('en', 'gateway.errors.invalid_type', 'Invalid model type. Use one of: chat, embedding, reranking, transcription, speech, image, video, decision, systemone, ocr, moderation.'),
     ('de', 'gateway.errors.auth_missing', 'Bearer-Authentifizierung fehlt'),
     ('de', 'gateway.errors.auth_invalid', 'Ungültige Bearer-Authentifizierung'),
     ('de', 'gateway.errors.api_key_incorrect', 'Der angegebene API-Schlüssel ist ungültig'),
@@ -4103,12 +4133,28 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.auth_unavailable', 'Authentifizierungsdienst ist nicht verfügbar'),
     ('de', 'gateway.errors.insufficient_scope', 'Der API-Schlüssel ist für diesen Endpunkt nicht berechtigt'),
     ('de', 'gateway.errors.list_models', 'Modelle konnten nicht geladen werden'),
+    ('de', 'gateway.errors.guard_unreadable', 'Für diese Anfrage gelten Schutzregeln, aber ihr Prompt kann nicht gelesen werden. Sie wurde deshalb nicht gesendet.'),
+    ('de', 'gateway.errors.provider_unrestrictable', 'Dein Schlüssel darf nur bestimmte Upstream-Anbieter nutzen, und diese Art von Anfrage lässt sich nicht auf sie beschränken.'),
     ('de', 'gateway.errors.model_missing', 'Erforderlicher Parameter fehlt: ''model''.'),
+    ('de', 'gateway.errors.stored_provider_forbidden', 'Dein Team darf den Anbieter, bei dem ''{id}'' liegt, nicht mehr nutzen. Du kannst das Objekt noch lesen oder löschen.'),
+    ('de', 'gateway.errors.background_unsupported', 'Dieser Anbieter kann keine Antworten im Hintergrund ausführen.'),
+    ('de', 'gateway.errors.stored_elsewhere', 'Was diese Anfrage fortsetzt, liegt bei einem anderen Anbieter. Nutze ein Modell dieses Anbieters.'),
+    ('de', 'gateway.errors.stored_not_found', 'Kein Objekt mit der ID ''{id}'' gefunden.'),
+    ('de', 'gateway.errors.stored_running', 'Diese Antwort läuft noch. Brich sie ab oder warte, bis sie fertig ist, bevor du sie löschst.'),
+    ('de', 'gateway.errors.stored_lookup', 'Das gespeicherte Objekt konnte nicht nachgeschlagen werden'),
+    ('de', 'gateway.errors.conversation_unsupported', 'Kein Anbieter, den dein Schlüssel nutzen kann, speichert Unterhaltungen'),
+    ('de', 'gateway.errors.conversation_provider', 'Mehrere Anbieter können Unterhaltungen speichern. Nenne einen im Header {header}: {providers}'),
+    ('de', 'gateway.errors.video_file', 'Ein Video nimmt eine Datei an: ein Bild als ''input_reference''.'),
+    ('de', 'gateway.errors.video_previous', '''previous_job_id'' muss die ID eines Videos sein.'),
+    ('de', 'gateway.errors.video_ambiguous', '''{field}'' darf nur einmal, unter genau diesem Namen und mit einem lesbaren Wert angegeben sein, und ''seconds'' und ''duration'' müssen übereinstimmen.'),
+    ('de', 'gateway.errors.video_uncounted', '''{field}'' wird nicht unterstützt, weil es den Preis eines Videos ändert. Nutze ''seconds'' und ''size'' oder ''resolution'' und eine Anfrage pro Video.'),
+    ('de', 'gateway.errors.video_bucket', 'Bilder in Google Cloud Storage werden nicht unterstützt. Lade das Bild hoch oder sende es als Data-URL.'),
+    ('de', 'gateway.errors.invalid_json', 'Der Anfrageinhalt ist kein gültiges JSON'),
     ('de', 'gateway.errors.request_conversion', 'Anfrage konnte nicht verarbeitet werden'),
     ('de', 'gateway.errors.budget_exceeded', 'Budget für dieses Modell überschritten'),
     ('de', 'gateway.errors.model_resolve', 'Modell konnte nicht aufgelöst werden'),
     ('de', 'gateway.errors.gateway_model_unavailable', 'Kein Modell hinter diesem Gateway-Modell kann die Anfrage gerade annehmen'),
-    ('de', 'gateway.errors.invalid_type', 'Ungültiger Modelltyp. Erlaubt sind: chat, embedding, reranking, transcription, speech, image, decision, systemone.'),
+    ('de', 'gateway.errors.invalid_type', 'Ungültiger Modelltyp. Erlaubt sind: chat, embedding, reranking, transcription, speech, image, video, decision, systemone, ocr, moderation.'),
     ('en', 'gateway.errors.limit_requests', 'Request limit exceeded. Please retry later.'),
     ('en', 'gateway.errors.limit_tokens', 'Token limit exceeded. Reduce the requested tokens or retry later.'),
     ('en', 'gateway.errors.limit_concurrency', 'Concurrent request limit exceeded. Please retry later.'),
@@ -4463,6 +4509,11 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.logs.type.gateway.embeddings', 'Embeddings'),
     ('en', 'developer.logs.type.gateway.rerank', 'Rerank'),
     ('en', 'developer.logs.type.gateway.ocr', 'Document reading'),
+    ('en', 'developer.logs.type.gateway.completions', 'Text completion'),
+    ('en', 'developer.logs.type.gateway.fim', 'Fill in the middle'),
+    ('en', 'developer.logs.type.gateway.moderations', 'Moderation'),
+    ('en', 'developer.logs.type.gateway.chat_moderations', 'Conversation moderation'),
+    ('en', 'developer.logs.type.gateway.videos', 'Video generation'),
     ('en', 'developer.logs.type.gateway.decisions', 'Decisions'),
     ('en', 'developer.logs.type.gateway.systemone', 'System One'),
     ('en', 'developer.logs.type.gateway.image_generations', 'Image generation'),
@@ -4492,6 +4543,11 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.logs.type.gateway.embeddings', 'Embeddings'),
     ('de', 'developer.logs.type.gateway.rerank', 'Rerank'),
     ('de', 'developer.logs.type.gateway.ocr', 'Dokumente lesen'),
+    ('de', 'developer.logs.type.gateway.completions', 'Textvervollständigung'),
+    ('de', 'developer.logs.type.gateway.fim', 'Lückentext (FIM)'),
+    ('de', 'developer.logs.type.gateway.moderations', 'Moderation'),
+    ('de', 'developer.logs.type.gateway.chat_moderations', 'Moderation einer Unterhaltung'),
+    ('de', 'developer.logs.type.gateway.videos', 'Videogenerierung'),
     ('de', 'developer.logs.type.gateway.decisions', 'Entscheidungen'),
     ('de', 'developer.logs.type.gateway.systemone', 'System One'),
     ('de', 'developer.logs.type.gateway.image_generations', 'Bilderzeugung'),
@@ -4551,6 +4607,14 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.protocol.translations', 'Translations'),
     ('en', 'developer.protocol.speech', 'Text to speech'),
     ('en', 'developer.protocol.ocr', 'Document reading (OCR)'),
+    ('en', 'developer.protocol.completions', 'Text completions'),
+    ('en', 'developer.protocol.fim', 'Fill in the middle (Mistral)'),
+    ('en', 'developer.protocol.moderations', 'Moderation'),
+    ('en', 'developer.protocol.chat_moderations', 'Conversation moderation (Mistral)'),
+    ('en', 'developer.protocol.rerank_v2', 'Rerank (Cohere v2)'),
+    ('en', 'developer.protocol.stored_responses', 'Stored responses'),
+    ('en', 'developer.protocol.conversations', 'Conversations'),
+    ('en', 'developer.protocol.videos', 'Video generation'),
     ('en', 'developer.models.filter_reasoning', 'Reasoning'),
     ('en', 'developer.models.filter_vision', 'Vision'),
     ('en', 'developer.models.filter_image', 'Image output'),
@@ -4560,6 +4624,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.models.type', 'Type'),
     ('en', 'developer.models.all_types', 'All types'),
     ('en', 'developer.endpoints.models', 'Lists the models your key can call'),
+    ('en', 'developer.endpoints.count_tokens', 'Counts the input tokens of a request without running it'),
+    ('en', 'developer.endpoints.stored_responses', 'Read, delete or cancel a stored response'),
+    ('en', 'developer.endpoints.conversations', 'Create, read and change conversations and their items'),
+    ('en', 'developer.endpoints.video_jobs', 'Poll a video job; /content downloads the video, DELETE removes it'),
     ('en', 'developer.model_type.chat', 'Chat'),
     ('en', 'developer.model_type.embedding', 'Embeddings'),
     ('en', 'developer.model_type.reranking', 'Rerank'),
@@ -4568,6 +4636,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.model_type.transcription', 'Speech to text'),
     ('en', 'developer.model_type.speech', 'Text to speech'),
     ('en', 'developer.model_type.ocr', 'Document reading'),
+    ('en', 'developer.model_type.moderation', 'Moderation'),
+    ('en', 'developer.model_type.video', 'Videos'),
     ('en', 'developer.model_type.systemone', 'System One'),
     ('en', 'developer.playground.tab_chat', 'Conversation'),
     ('en', 'developer.playground.tab_code', 'Code'),
@@ -4641,6 +4711,14 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.protocol.translations', 'Übersetzung'),
     ('de', 'developer.protocol.speech', 'Text zu Sprache'),
     ('de', 'developer.protocol.ocr', 'Dokumente lesen (OCR)'),
+    ('de', 'developer.protocol.completions', 'Textvervollständigung'),
+    ('de', 'developer.protocol.fim', 'Lückentext (Mistral FIM)'),
+    ('de', 'developer.protocol.moderations', 'Moderation'),
+    ('de', 'developer.protocol.chat_moderations', 'Moderation einer Unterhaltung (Mistral)'),
+    ('de', 'developer.protocol.rerank_v2', 'Reranking (Cohere v2)'),
+    ('de', 'developer.protocol.stored_responses', 'Gespeicherte Antworten'),
+    ('de', 'developer.protocol.conversations', 'Unterhaltungen'),
+    ('de', 'developer.protocol.videos', 'Videogenerierung'),
     ('de', 'developer.models.filter_reasoning', 'Reasoning'),
     ('de', 'developer.models.filter_vision', 'Bildeingabe'),
     ('de', 'developer.models.filter_image', 'Bildausgabe'),
@@ -4650,6 +4728,10 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.models.type', 'Typ'),
     ('de', 'developer.models.all_types', 'Alle Typen'),
     ('de', 'developer.endpoints.models', 'Listet die Modelle, die dein Schlüssel aufrufen kann'),
+    ('de', 'developer.endpoints.count_tokens', 'Zählt die Eingabe-Tokens einer Anfrage, ohne sie auszuführen'),
+    ('de', 'developer.endpoints.stored_responses', 'Eine gespeicherte Antwort lesen, löschen oder abbrechen'),
+    ('de', 'developer.endpoints.conversations', 'Unterhaltungen und ihre Einträge anlegen, lesen und ändern'),
+    ('de', 'developer.endpoints.video_jobs', 'Einen Videoauftrag abfragen; /content lädt das Video herunter, DELETE löscht es'),
     ('de', 'developer.model_type.chat', 'Chat'),
     ('de', 'developer.model_type.embedding', 'Embeddings'),
     ('de', 'developer.model_type.reranking', 'Reranking'),
@@ -4658,6 +4740,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.model_type.transcription', 'Sprache zu Text'),
     ('de', 'developer.model_type.speech', 'Text zu Sprache'),
     ('de', 'developer.model_type.ocr', 'Dokumente lesen'),
+    ('de', 'developer.model_type.moderation', 'Moderation'),
+    ('de', 'developer.model_type.video', 'Videos'),
     ('de', 'developer.model_type.systemone', 'System One'),
     ('de', 'developer.playground.tab_chat', 'Unterhaltung'),
     ('de', 'developer.playground.tab_code', 'Code'),
@@ -6142,7 +6226,9 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'pricing.rate.per_search', 'Per search'),
     ('de', 'pricing.rate.per_search', 'Pro Suche'),
     ('en', 'pricing.rate.per_page', 'Per page'),
+    ('en', 'pricing.rate.per_video_second', 'Per second of video'),
     ('de', 'pricing.rate.per_page', 'Pro Seite'),
+    ('de', 'pricing.rate.per_video_second', 'Pro Videosekunde'),
     ('en', 'pricing.context_tiers', 'Context tiers'),
     ('de', 'pricing.context_tiers', 'Kontextstufen'),
     ('en', 'pricing.context_tiers_desc', 'Rates for long prompts, from a number of input tokens on.'),
@@ -8024,6 +8110,23 @@ CREATE TABLE IF NOT EXISTS gateway_route_pins (
     PRIMARY KEY (api_key_id, gateway_model_id, conversation)
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
+
+-- Stored responses, conversations and video jobs: which provider keeps them and which key made them, since the provider only sees
+-- its own API key. A row outlives its key and its provider, so that an object nobody may use anymore does not count as unknown. `job` holds what is
+-- needed to record a video or a background response once it finished (`ProviderJob`), NULL afterwards.
+CREATE TABLE IF NOT EXISTS gateway_provider_objects (
+    kind TEXT NOT NULL CHECK (kind IN ('response', 'conversation', 'video')),
+    object_id TEXT NOT NULL,
+    provider_id UUID REFERENCES providers(id) ON DELETE SET NULL,
+    api_key_id UUID REFERENCES gateway_api_keys(id) ON DELETE SET NULL,
+    job JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (kind, object_id, provider_id)
+);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_key ON gateway_provider_objects (api_key_id);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_provider ON gateway_provider_objects (provider_id);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_created ON gateway_provider_objects (kind, created_at);
+CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_open ON gateway_provider_objects (created_at) WHERE job IS NOT NULL;
 
 ALTER TABLE gateway_request_logs DROP CONSTRAINT IF EXISTS gateway_request_logs_gateway_model_id_fkey;
 ALTER TABLE gateway_request_logs ADD CONSTRAINT gateway_request_logs_gateway_model_id_fkey

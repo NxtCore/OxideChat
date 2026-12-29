@@ -226,6 +226,19 @@ mod tests {
 			let id = create_model(&pool, provider_id, model_id, name, true).await;
 			sqlx::query("UPDATE models SET capabilities = $2::jsonb WHERE id = $1").bind(id).bind(capabilities).execute(&pool).await.unwrap();
 		}
+		for (model_id, name, capabilities, outputs) in [
+			("omni", "Omni", r#"["VIDEO_GENERATION", "REASONING"]"#, r#"["TEXT", "VIDEO"]"#),
+			("veo", "Veo", r#"["VIDEO_GENERATION"]"#, r#"["VIDEO"]"#),
+		] {
+			let id = create_model(&pool, provider_id, model_id, name, true).await;
+			sqlx::query("UPDATE models SET capabilities = $2::jsonb, output_modalities = $3::jsonb WHERE id = $1")
+				.bind(id)
+				.bind(capabilities)
+				.bind(outputs)
+				.execute(&pool)
+				.await
+				.unwrap();
+		}
 		let banana = create_model(&pool, provider_id, "banana", "Banana", true).await;
 		sqlx::query(r#"UPDATE models SET capabilities = '["IMAGE_GENERATION", "REASONING", "TOOLS"]', output_modalities = '["TEXT", "IMAGE"]' WHERE id = $1"#)
 			.bind(banana)
@@ -238,8 +251,9 @@ mod tests {
 			let pool = &pool;
 			async move { Model::list_for_admin(pool, &paged(1, 10), &params).await.unwrap().items.into_iter().map(|m| m.display_name).collect::<Vec<_>>() }
 		};
-		assert_eq!(names("chat").await, ["Chat"]);
-		assert_eq!(names("guard").await, ["Chat", "Decision"]);	}
+		assert_eq!(names("chat").await, ["Chat", "Omni"]);
+		assert_eq!(names("guard").await, ["Chat", "Decision", "Omni"]);
+	}
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn pagination_uses_extra_row_for_has_more(pool: PgPool) {
@@ -789,7 +803,7 @@ mod catalog_pricing {
 		assert_eq!((engine_price.input, engine_price.output), (42.0, 84.0));
 		assert!(engine_price.tiers.is_empty());
 		assert_eq!(catalog().effective_pricing(&other_provider, "gpt-5.1").await, Some(reference));
-		let overrides = ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?;
+		let overrides = ModelPricing::engine_overrides(&pool, &catalog(), None).await?;
 		assert_eq!(overrides.len(), 1);
 		assert_eq!((overrides[0].0.as_str(), overrides[0].1.as_str()), (priced.provider_name.as_str(), "gpt-5.1"));
 		sqlx::query("UPDATE models SET is_enabled = false WHERE id = $1").bind(priced.model_id).execute(&pool).await?;
@@ -802,7 +816,7 @@ mod catalog_pricing {
 
 		ModelPricing::delete_override(&pool, &priced.model_id, &actor).await?;
 		assert_eq!(catalog().pricing_override(&priced_provider, "gpt-5.1").await, None);
-		assert!(ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?.is_empty());
+		assert!(ModelPricing::engine_overrides(&pool, &catalog(), None).await?.is_empty());
 		assert_eq!(audit_events(&pool, &priced.model_id).await?, vec!["model_pricing_updated", "model_pricing_deleted"]);
 		Ok(())
 	}
@@ -871,6 +885,18 @@ mod catalog_pricing {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_video_at_a_resolution_without_a_price_reserves_the_dearest(pool: PgPool) -> TestResult {
+		let served = serve(&pool, "in-house-video").await?;
+		let actor = create_user(&pool).await?;
+		let sheet: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "per_second": 0.6}]}))?;
+		ModelPricing::save_override(&pool, &served.model_id, sheet, &actor).await?;
+		let mut tokens = crate::types::TokenEstimate::text(0, 0);
+		tokens.units.video = Some(crate::types::VideoEstimate { seconds: 10, resolutions: vec!["720p".to_owned()], audio: true });
+		assert_eq!(ModelPricing::charged_estimate(&pool, &served.model_id, tokens).await?.map(|cost| cost.round_dp(6)), Decimal::from_f64(6.0));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn invalid_prices_are_refused_and_not_stored(pool: PgPool) -> TestResult {
 		let known = serve(&pool, "gpt-5.1").await?;
 		let unknown = serve(&pool, "in-house-model").await?;
@@ -903,7 +929,7 @@ mod catalog_pricing {
 		assert_eq!(refused(ModelPricing::save_override(&pool, &known.model_id, negative, &actor).await), Some("invalid_rate"));
 		assert_eq!(refused(ModelPricing::save_override(&pool, &known.model_id, overlapping, &actor).await), Some("overlapping_windows"));
 		assert_eq!(refused(ModelPricing::save_override(&pool, &known.model_id, zero_tier, &actor).await), Some("zero_threshold"));
-		assert!(ModelPricing::engine_overrides(&pool, &catalog(), &std::collections::HashMap::new()).await?.is_empty());
+		assert!(ModelPricing::engine_overrides(&pool, &catalog(), None).await?.is_empty());
 		assert!(audit_events(&pool, &known.model_id).await?.is_empty());
 		Ok(())
 	}
@@ -1078,6 +1104,34 @@ mod price_sheets {
 		assert!(merged.rates.charges_per_unit());
 		assert!(!rates(0.0, 0.0).charges_per_unit());
 		Ok(())
+	}
+
+	#[test]
+	fn a_video_is_priced_by_its_dearest_resolution_and_manual_rates_win() {
+		let video: PriceSheet = serde_json::from_value(serde_json::json!({
+			"input": 0, "output": 0, "per_video_second": 0.4, "video_rates": [{"resolution": "4k", "per_second": 0.6}, {"audio": false, "per_second": 0.2}]
+		})).expect("sheet");
+		assert!(video.rates.charges_per_unit());
+		let rate = |sheet: &PriceSheet, height: u32, audio| {
+			let video = crate::types::VideoEstimate { seconds: 1, resolutions: vec!["1p".to_owned(), format!("{height}p")], audio };
+			sheet.to_engine().and_then(|pricing| pricing.optional.video_second(&video.usage(&pricing.optional)?))
+		};
+		assert_eq!((rate(&video, 720, true), rate(&video, 2160, true), rate(&video, 720, false)), (Some(0.4), Some(0.6), Some(0.2)));
+		let manual: PriceSheet = serde_json::from_value(serde_json::json!({"per_video_second": 0.1})).expect("sheet");
+		assert_eq!(rate(&manual.over(Some(&video)), 2160, true), Some(0.1), "a manual rate replaces the catalog's exceptions");
+		assert_eq!(rate(&PriceSheet::default().over(Some(&video)), 2160, true), Some(0.6));
+	}
+
+	#[test]
+	fn manual_video_lists_replace_the_catalogs() {
+		let video: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "seconds": 8, "per_second": 0.6}]})).expect("sheet");
+		assert!(video.rates.charges_per_unit());
+		assert_eq!(video.to_engine().map(|pricing| pricing.optional.video_rates.len()), Some(1));
+		let flat: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "per_video_second": 0.4})).expect("sheet");
+		assert_eq!(video.over(Some(&flat)).rates.video_rates, video.rates.video_rates, "a manual list replaces the catalog's");
+		assert_eq!(flat.over(Some(&video)).rates.video_rates, Vec::new(), "a manual rate counts for every video");
+		assert_eq!(PriceSheet::default().over(Some(&video)).rates.video_rates, video.rates.video_rates);
+		assert_eq!(video.to_engine().and_then(|pricing| pricing.optional.video_rates[0].seconds), Some(8.0));
 	}
 
 	#[test]

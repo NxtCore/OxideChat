@@ -7,7 +7,7 @@ export const USAGE = {prompt_tokens: 1000, completion_tokens: 2000};
 export const REPORTED_COST = 86;
 
 const MODELS = ['mock-chat', 'mock-error', 'mock-slow'];
-const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr'];
+const MEDIA_MODELS = ['mock-embed', 'mock-rerank', 'mock-decide', 'mock-image', 'mock-whisper', 'mock-tts', 'mock-ocr', 'mock-code', 'mock-moderation'];
 const SYSTEM_ONE_MODELS = ['mock-jev'];
 // Under /chonk: the Mistral models of the Chonk easter egg, one per cat.
 const CHONK_MODELS = ['mistral-large-4', 'mistral-5-nano', 'mistral-5-flash'];
@@ -396,6 +396,37 @@ async function media(req, res, path) {
 				results: body.documents.map((_, index) => ({index, relevance_score: 1 / (index + 1)})),
 				usage: {total_tokens: MEDIA_USAGE.rerankTokens, search_units: MEDIA_USAGE.searchUnits},
 			});
+		case '/v1/completions': {
+			const base = {id: `cmpl-mock-${Date.now()}`, object: 'text_completion', created: Math.floor(Date.now() / 1000), model};
+			const usage = {prompt_tokens: MEDIA_USAGE.completionInput, completion_tokens: MEDIA_USAGE.completionOutput, total_tokens: MEDIA_USAGE.completionInput + MEDIA_USAGE.completionOutput};
+			const choice = {index: 0, text: `a, b): ${body.suffix ?? ''}`, logprobs: null, finish_reason: 'stop'};
+			if (!body.stream) return sendJson(res, 200, {...base, choices: [choice], usage});
+			res.writeHead(200, {'content-type': 'text/event-stream'});
+			res.write(`data: ${JSON.stringify({...base, choices: [choice]})}\n\n`);
+			if (body.stream_options?.include_usage) res.write(`data: ${JSON.stringify({...base, choices: [], usage})}\n\n`);
+			return res.end('data: [DONE]\n\n');
+		}
+		case '/v1/fim/completions':
+			return sendJson(res, 200, {
+				id: `fim-mock-${Date.now()}`,
+				object: 'chat.completion',
+				created: Math.floor(Date.now() / 1000),
+				model,
+				choices: [{index: 0, message: {role: 'assistant', content: `a, b): ${body.suffix}`}, finish_reason: 'stop'}],
+				usage: {prompt_tokens: MEDIA_USAGE.completionInput, completion_tokens: MEDIA_USAGE.completionOutput, total_tokens: MEDIA_USAGE.completionInput + MEDIA_USAGE.completionOutput},
+			});
+		case '/v1/moderations':
+		case '/v1/chat/moderations': {
+			const inputs = path === '/v1/moderations' && Array.isArray(body.input) ? body.input : [body.input];
+			const verdict = input => {
+				const flagged = JSON.stringify(input).includes('BLOCKME');
+				return {flagged, categories: {violence: flagged}, category_scores: {violence: flagged ? 0.95 : 0.01}};
+			};
+			return sendJson(res, 200, {id: `modr-mock-${Date.now()}`, model, results: inputs.map(verdict)});
+		}
+		case '/v2/rerank':
+			if (body.return_documents !== undefined || body.documents.some(document => typeof document !== 'string')) return sendJson(res, 400, {message: 'mock: v2 takes only text documents'});
+			return sendJson(res, 200, {results: body.documents.map((_, index) => ({index, relevance_score: 1 / (index + 1)})), meta: {billed_units: {search_units: MEDIA_USAGE.searchUnits}}});
 		case '/v1/ocr':
 			if (body.document?.type !== 'document_url') return sendJson(res, 400, {error: {message: "mock: expected a 'document_url' document", type: 'invalid_request_error'}});
 			return sendJson(res, 200, {
@@ -425,6 +456,64 @@ async function media(req, res, path) {
 		default:
 			return sendJson(res, 404, {error: {message: `mock: no media route for ${req.method} ${path}`}});
 	}
+}
+
+// A server with OpenAI's video API; a job completes with its second read, unless its prompt asks it to fail.
+const videoJobs = new Map();
+async function video(req, res, path) {
+	if (path === '/v1/models') return sendJson(res, 200, {object: 'list', data: [{id: 'mock-video', object: 'model', created: 0, owned_by: 'mock'}]});
+	if (req.method === 'POST' && path === '/v1/videos') {
+		const isForm = (req.headers['content-type'] ?? '').startsWith('multipart/form-data');
+		const form = isForm ? formFields(await readRaw(req)) : undefined;
+		const body = form ? Object.fromEntries(['model', 'prompt', 'seconds', 'size'].map(name => [name, form.text(name)])) : await readBody(req);
+		const job = {id: `video_mock_${Date.now()}`, object: 'video', model: body.model, status: 'queued', progress: 0, seconds: String(body.seconds ?? 4), size: body.size ?? '1280x720', error: null};
+		videoJobs.set(job.id, {job, reads: 0, fails: body.prompt.includes('FAIL')});
+		return sendJson(res, 200, job);
+	}
+	const [, , id, rest] = path.slice(1).split('/');
+	const kept = videoJobs.get(id);
+	if (!kept) return sendJson(res, 404, {error: {message: `mock: no video ${id}`, type: 'invalid_request_error'}});
+	if (req.method === 'DELETE') {
+		videoJobs.delete(id);
+		return sendJson(res, 200, {id, object: 'video.deleted', deleted: true});
+	}
+	if (rest === 'content') {
+		res.writeHead(200, {'content-type': 'video/mp4'});
+		return res.end(Buffer.from('mock video'));
+	}
+	kept.reads += 1;
+	if (kept.reads < 2) return sendJson(res, 200, {...kept.job, status: 'in_progress', progress: 50});
+	if (kept.fails) return sendJson(res, 200, {...kept.job, status: 'failed', error: {code: 'mock_failure', message: 'mock: the job failed'}});
+	return sendJson(res, 200, {...kept.job, status: 'completed', progress: 100});
+}
+
+// An OpenAI server that keeps responses and conversations; a background response finishes with its second read.
+const keptObjects = new Map();
+async function stored(req, res, path) {
+	if (path === '/v1/models') return sendJson(res, 200, {object: 'list', data: [{id: 'mock-stored', object: 'model', created: 0, owned_by: 'mock'}]});
+	const usage = {input_tokens: 100, input_tokens_details: {cached_tokens: 0}, output_tokens: 50, output_tokens_details: {reasoning_tokens: 0}, total_tokens: 150};
+	const output = [{type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{type: 'output_text', text: 'pong', annotations: []}]}];
+	if (req.method === 'POST' && path === '/v1/responses') {
+		const body = await readBody(req);
+		const response = {id: `resp_mock_${Date.now()}`, object: 'response', created_at: 0, model: body.model, status: 'completed', output, usage};
+		keptObjects.set(response.id, {value: response, reads: body.background ? 2 : 0});
+		return sendJson(res, 200, body.background ? {...response, status: 'queued', output: [], usage: null} : response);
+	}
+	if (req.method === 'POST' && path === '/v1/conversations') {
+		const conversation = {id: `conv_mock_${Date.now()}`, object: 'conversation', created_at: 0, metadata: (await readBody(req)).metadata ?? {}};
+		keptObjects.set(conversation.id, {value: conversation, reads: 0});
+		return sendJson(res, 200, conversation);
+	}
+	const [, , id, rest] = path.slice(1).split('/');
+	const kept = keptObjects.get(id);
+	if (!kept) return sendJson(res, 404, {error: {message: `mock: no object ${id}`, type: 'invalid_request_error'}});
+	if (req.method === 'DELETE') {
+		keptObjects.delete(id);
+		return sendJson(res, 200, {id, deleted: true});
+	}
+	if (rest === 'input_items') return sendJson(res, 200, {object: 'list', data: [{type: 'message', role: 'user'}], has_more: false});
+	kept.reads = Math.max(0, kept.reads - 1);
+	return sendJson(res, 200, kept.reads > 0 ? {...kept.value, status: 'in_progress', output: [], usage: null} : kept.value);
 }
 
 // A System One server: every question about a state that contains BLOCKME is answered with a match.
@@ -552,6 +641,13 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, 400, {detail: 'mock: invalid request body'});
 		}
 	}
+
+	if (url.pathname.startsWith('/video/')) return video(req, res, url.pathname.slice('/video'.length));
+	if (url.pathname.startsWith('/stored/')) return stored(req, res, url.pathname.slice('/stored'.length));
+
+	// An OpenAI server that only counts: every request has as many tokens as its body has fields.
+	if (url.pathname === '/counting/v1/models') return sendJson(res, 200, {object: 'list', data: [{id: 'mock-count', object: 'model', created: 0, owned_by: 'mock'}]});
+	if (url.pathname === '/counting/v1/responses/input_tokens') return sendJson(res, 200, {object: 'response.input_tokens', input_tokens: Object.keys(await readBody(req)).length});
 
 	// Lists the media models but fails every request, for gateway model fallback.
 	if (url.pathname.startsWith('/media-down/')) {

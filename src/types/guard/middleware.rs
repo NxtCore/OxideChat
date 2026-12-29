@@ -4,7 +4,7 @@ use crate::i18n::I18n;
 use crate::types::rag::KNOWLEDGE_CHAT_METADATA_KEY;
 use crate::types::route_pins::RoutePin;
 use super::{
-	GuardAction, GuardBilling, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
+	GuardAction, GuardBilling, GuardMode, GuardOnError, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
 	guard_prompt,
 };
 use super::classifier::budget_subject;
@@ -112,15 +112,25 @@ impl GuardMiddleware {
 	///
 	/// Returns the refusal to answer with, also when the check could not run.
 	pub async fn check_image_prompt(&self, prompt: &str, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
-		let Some(message) = prompt_message(prompt) else {
-			return Ok(());
-		};
-		let refusal = match self.check(&[message], metadata).await {
+		match prompt_message(prompt) {
+			Some(message) => self.check_messages(&[message], metadata).await,
+			None => Ok(()),
+		}
+	}
+
+	/// Checks messages that reach a provider without passing the middleware chain, such as a token count. A rule that
+	/// would block or reroute them refuses the request: a caller has no other model to send them to.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to answer with, also when the check could not run.
+	pub async fn check_messages(&self, messages: &[Message], metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+		let refusal = match self.check(messages, metadata).await {
 			Ok(Outcome::Pass) => return Ok(()),
 			Ok(Outcome::Block(error)) => error,
 			Ok(Outcome::Reroute { .. }) => blocked(I18n::get().translate("guard.reroute_unavailable", &None)),
 			Err(error) => {
-				tracing::error!(%error, "guard check of an image prompt failed");
+				tracing::error!(%error, "guard check of a request outside the middleware chain failed");
 				return Err(AdapterError::Internal("guard check failed".to_string()));
 			}
 		};
@@ -128,16 +138,34 @@ impl GuardMiddleware {
 		Err(refusal)
 	}
 
-	/// [`Self::check_target`] for the prompt of an image request.
+	/// Refuses a request whose prompt cannot be read, although its provider may read it, when an enforced rule does not
+	/// let through what it could not check.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to answer with, also when the rules could not be loaded.
+	pub async fn refuse_unreadable(&self, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+		let rules = self.gateway_rules(&subject_of(metadata)).await.map_err(|error| {
+			tracing::error!(%error, "failed to load the guard rules of an unreadable prompt");
+			AdapterError::Internal("guard check failed".to_string())
+		})?;
+		if !rules.iter().any(|rule| rule.mode == GuardMode::Enforce && rule.check().map_or(true, |check| check.on_error != GuardOnError::Allow)) {
+			return Ok(());
+		}
+		record_guard_action(crate::types::GUARD_BLOCKED);
+		Err(AdapterError::Forbidden {
+			code: "guard_unreadable_prompt".to_string(),
+			message: I18n::get().translate("gateway.errors.guard_unreadable", &None),
+		})
+	}
+
+	/// [`Self::check_target`] for a request outside the middleware chain.
 	///
 	/// # Errors
 	///
 	/// Returns the refusal to answer with when no other target takes the request.
-	pub async fn check_image_target(&self, prompt: &str, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
-		let Some(message) = prompt_message(prompt) else {
-			return Ok(());
-		};
-		self.check_target(&[message], metadata).await.inspect_err(|_| record_guard_action(crate::types::GUARD_BLOCKED))
+	pub async fn check_prompt_target(&self, messages: &[Message], metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+		self.check_target(messages, metadata).await.inspect_err(|_| record_guard_action(crate::types::GUARD_BLOCKED))
 	}
 
 	/// A web chat's pin as a reroute; nothing for other requests.
@@ -168,6 +196,12 @@ impl GuardMiddleware {
 				Err(unavailable())
 			}
 		}
+	}
+
+	/// Whether gateway rules may apply to the subject of `metadata`, so callers skip building messages when none do.
+	#[must_use]
+	pub fn has_gateway_rules(&self, metadata: &BTreeMap<String, String>) -> bool {
+		!self.state.gateway_cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, &subject_of(metadata))
 	}
 
 	async fn evaluate_target(&self, messages: &[Message], metadata: &BTreeMap<String, String>) -> anyhow::Result<Outcome> {
@@ -265,15 +299,22 @@ impl GuardMiddleware {
 		Ok(Some((rules, results)))
 	}
 
-	/// Every message the key's earlier requests did not already pass.
-	async fn check_gateway(&self, messages: &[Message], subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+	async fn gateway_rules(&self, subject: &GuardSubject) -> Result<Vec<GuardRule>, sqlx::Error> {
 		if self.state.gateway_cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, subject) {
-			return Ok(None);
+			return Ok(Vec::new());
 		}
 		let epoch = crate::types::gateway::cache::guards_epoch();
 		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::Gateway, GuardStage::Input).await?;
 		if rules.is_empty() {
 			self.state.gateway_cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, subject, epoch);
+		}
+		Ok(rules)
+	}
+
+	/// Every message the key's earlier requests did not already pass.
+	async fn check_gateway(&self, messages: &[Message], subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+		let rules = self.gateway_rules(subject).await?;
+		if rules.is_empty() {
 			return Ok(None);
 		}
 		let units = message_texts(messages);
@@ -285,8 +326,9 @@ impl GuardMiddleware {
 	}
 }
 
-/// An image prompt as the user message the rules read; `None` when there is nothing to check.
-fn prompt_message(prompt: &str) -> Option<Message> {
+/// A prompt as the user message the rules read; `None` when there is nothing to check.
+#[must_use]
+pub fn prompt_message(prompt: &str) -> Option<Message> {
 	(!prompt.trim().is_empty()).then(|| Message {
 		role: Role::User,
 		parts: vec![ContentPart::Text(prompt.to_owned())],

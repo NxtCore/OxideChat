@@ -111,7 +111,7 @@ export default function SettingsProvidersEndpoints(props: {setup: ProviderSetup}
 										{store.getTranslation(group().label)}
 									</Text>
 									<View class='block '>
-										<Each of={each(group().protocols)} key={protocol => protocol}>
+										<Each of={each(group().protocols.filter(props.setup.offered))} key={protocol => protocol}>
 											{protocol => (
 												<View {...rowAttrs(protocol())}>
 													<SettingsProvidersRouteCheck setup={props.setup} protocol={protocol()} />

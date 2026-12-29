@@ -55,6 +55,12 @@ fn load_env_and_init_logging() {
 	}
 }
 
+/// Closes image runs and goes on watching provider jobs that the last shutdown interrupted, before new ones can start.
+async fn recover_interrupted_work(state: &Arc<JobState>) {
+	types::ImageRun::fail_interrupted(&state.db, &i18n::I18n::get().translate("images.error.interrupted", &None)).await;
+	types::resume_jobs(state).await;
+}
+
 async fn serve() {
 	load_env_and_init_logging();
 
@@ -130,7 +136,7 @@ async fn serve() {
 		running_turns: crate::types::RunningTurns::default(),
 	});
 	ai::init(&app_state).await;
-	types::ImageRun::fail_interrupted(&app_state.db, &i18n::I18n::get().translate("images.error.interrupted", &None)).await;
+	recover_interrupted_work(&app_state).await;
 
 	tokio::spawn(jobs::start_job_scheduler(app_state.clone()));
 

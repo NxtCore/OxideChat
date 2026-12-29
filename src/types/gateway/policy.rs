@@ -74,11 +74,7 @@ pub struct GatewayRoute {
 }
 
 impl GatewayRoute {
-	pub const MODELS: Self = Self {
-		class: GatewayRouteClass::Utility,
-		path: "/models",
-		usage_type: "gateway.models",
-	};
+	pub const MODELS: Self = Self::utility("/models", "gateway.models");
 	pub const CHAT: Self = Self {
 		class: GatewayRouteClass::Inference,
 		path: "/chat/completions",
@@ -92,6 +88,11 @@ impl GatewayRoute {
 	pub const EMBEDDINGS: Self = Self::inference("/embeddings", "gateway.embeddings");
 	pub const RERANK: Self = Self::inference("/rerank", "gateway.rerank");
 	pub const OCR: Self = Self::inference("/ocr", "gateway.ocr");
+	pub const FIM: Self = Self::inference("/fim/completions", "gateway.fim");
+	pub const COMPLETIONS: Self = Self::inference("/completions", "gateway.completions");
+	pub const CHAT_MODERATIONS: Self = Self::inference("/chat/moderations", "gateway.chat_moderations");
+	pub const MODERATIONS: Self = Self::inference("/moderations", "gateway.moderations");
+	pub const VIDEOS: Self = Self::inference("/videos", "gateway.videos");
 	pub const DECISIONS: Self = Self::inference("/decisions", "gateway.decisions");
 	pub const SYSTEMONE: Self = Self::inference("/systemone", "gateway.systemone");
 	pub const IMAGE_GENERATIONS: Self = Self::inference("/images/generations", "gateway.image_generations");
@@ -100,13 +101,26 @@ impl GatewayRoute {
 	pub const TRANSLATIONS: Self = Self::inference("/audio/translations", "gateway.translations");
 	pub const SPEECH: Self = Self::inference("/audio/speech", "gateway.speech");
 	pub const MESSAGES: Self = Self::inference("/messages", "gateway.messages");
-	/// Every inference route, used to name the route of a request rejected before its handler ran.
-	pub const INFERENCE: [Self; 13] = [
+	pub const INPUT_TOKENS: Self = Self::utility("/responses/input_tokens", "gateway.input_tokens");
+	pub const COUNT_TOKENS: Self = Self::utility("/messages/count_tokens", "gateway.count_tokens");
+	/// Routes a key with inference permission calls that run no inference, so they are free and not logged.
+	pub const UTILITY: [Self; 2] = [Self::INPUT_TOKENS, Self::COUNT_TOKENS];
+	pub const STORED_RESPONSES: Self = Self::utility("/responses/{id}", "gateway.stored_responses");
+	pub const CONVERSATIONS: Self = Self::utility("/conversations", "gateway.conversations");
+	pub const VIDEO_JOBS: Self = Self::utility("/videos/{id}", "gateway.video_jobs");
+	/// Every inference route, used to name the route of a request rejected before its handler ran; a path that ends
+	/// with another one comes first.
+	pub const INFERENCE: [Self; 18] = [
 		Self::CHAT,
 		Self::RESPONSES,
 		Self::EMBEDDINGS,
 		Self::RERANK,
 		Self::OCR,
+		Self::FIM,
+		Self::COMPLETIONS,
+		Self::CHAT_MODERATIONS,
+		Self::MODERATIONS,
+		Self::VIDEOS,
 		Self::DECISIONS,
 		Self::SYSTEMONE,
 		Self::IMAGE_GENERATIONS,
@@ -125,16 +139,29 @@ impl GatewayRoute {
 		}
 	}
 
+	const fn utility(path: &'static str, usage_type: &'static str) -> Self {
+		Self {
+			class: GatewayRouteClass::Utility,
+			path,
+			usage_type,
+		}
+	}
+
 	#[must_use]
-	/// The inference route a request path ends with; chat when none matches.
+	/// The write route a request path ends with; chat when none matches.
 	pub fn for_path(path: &str) -> Self {
-		Self::INFERENCE.into_iter().find(|route| path.ends_with(route.path)).unwrap_or(Self::CHAT)
+		for (object, route) in [("/responses/", Self::STORED_RESPONSES), ("/conversations", Self::CONVERSATIONS), ("/videos/", Self::VIDEO_JOBS)] {
+			if path.contains(object) && !path.ends_with(Self::INPUT_TOKENS.path) {
+				return route;
+			}
+		}
+		Self::INFERENCE.into_iter().chain(Self::UTILITY).find(|route| path.ends_with(route.path)).unwrap_or(Self::CHAT)
 	}
 
 	#[must_use]
 	/// Whether presets, which are chat models, may be called on this route.
 	pub fn accepts_presets(self) -> bool {
-		self.path == Self::CHAT.path || self.path == Self::RESPONSES.path
+		[Self::CHAT.path, Self::RESPONSES.path, Self::INPUT_TOKENS.path].contains(&self.path)
 	}
 }
 

@@ -1,5 +1,5 @@
 use super::{GatewayInference, GatewayLimitError, GatewayRatePolicy};
-use crate::types::{TokenEstimate, UnitEstimate};
+use crate::types::{TokenEstimate, UnitEstimate, VideoEstimate};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde::ser::{
 	self, Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple, SerializeTupleStruct, SerializeTupleVariant, Serializer,
@@ -19,6 +19,8 @@ const EXTERNAL_INPUT_KEYS: [&str; 8] = [
 	"prompt",
 ];
 
+/// Bytes of text per token, for requests whose estimate stands because no reply corrects it.
+const BYTES_PER_TOKEN: u64 = 4;
 /// Audio bytes per second assumed for uploads, a low speech bitrate so the duration is not underestimated.
 const AUDIO_BYTES_PER_SECOND: u64 = 2_000;
 /// Audio input tokens per second of speech for models priced in audio tokens.
@@ -29,8 +31,15 @@ const TRANSCRIPT_TOKENS_PER_SECOND: u64 = 8;
 const SPEECH_TOKENS_PER_CHARACTER: u64 = 2;
 /// Input tokens reserved for every image uploaded to an image edit.
 const IMAGE_INPUT_TOKENS: u64 = 6_000;
+/// Documents one billed search covers.
+const DOCUMENTS_PER_SEARCH: usize = 100;
 /// Output tokens reserved for every generated image.
 const IMAGE_OUTPUT_TOKENS: u64 = 8_000;
+
+/// Seconds of a video whose request names no length.
+pub(crate) const DEFAULT_VIDEO_SECONDS: u64 = 8;
+/// The resolution of a video whose request names none.
+pub(crate) const DEFAULT_VIDEO_RESOLUTION: &str = "720p";
 
 #[derive(Clone, Copy, Debug)]
 /// What a non-chat request is, as far as estimating it needs; its text fields are passed alongside.
@@ -41,6 +50,12 @@ pub enum MediaKind {
 	Rerank,
 	/// `/ocr`, billed per page; the document is not text input.
 	Ocr,
+	/// `/completions` and `/fim/completions`, bounded by [`GatewayInference::completion_estimate`].
+	Completion,
+	/// `/videos`, billed per generated second.
+	Video,
+	/// `/moderations` and `/chat/moderations`: free at most providers, whose models skip the budget, else text input.
+	Moderation,
 	/// `/decisions`, whose input may carry images.
 	Decision,
 	/// `/images/generations` and `/images/edits`, with the number of uploaded images.
@@ -115,13 +130,46 @@ impl GatewayInference {
 		let stats = *cached.get_or_insert_with(|| inspect_map(fields));
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
-			MediaKind::Ocr => Ok(0),
+			MediaKind::Ocr | MediaKind::Video => Ok(0),
+			MediaKind::Moderation => Ok(stats.bytes.saturating_sub(uploaded_image_bytes(fields)).div_ceil(BYTES_PER_TOKEN)),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
 		GatewayEstimate {
 			result,
 			limited: policy.has_token_rules(),
+		}
+	}
+
+	/// Bounds a text completion: every choice of every prompt may reach the output maximum. Without one the model's is
+	/// reserved but not sent, since servers stop much earlier by default and each has a default of its own;
+	/// [`Self::uncapped`] then lets a fallback target reserve its own maximum.
+	pub fn completion_estimate(&mut self, policy: &GatewayRatePolicy, request: &Map<String, Value>, cached: &mut Option<PayloadStats>) -> GatewayEstimate {
+		let stats = *cached.get_or_insert_with(|| inspect_map(request));
+		let mut one_token = media_tokens(MediaKind::Completion, request, TokenEstimate::input_for_bytes(stats.bytes));
+		one_token.output = completion_choices(request);
+		one_token.service_tier = request.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+		let given: Vec<Option<u64>> = spellings(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]).map(count_value).collect();
+		let largest = given.iter().copied().flatten().max().filter(|largest| *largest > 0);
+		// Every server knows `max_tokens`, though some read 0 as no limit; the other names only raise what is reserved,
+		// since a server that ignores them generates more. One that is no count may mean no limit, as llama.cpp's `-1`.
+		// Some servers skip a limit given as text.
+		let limited = request.get("max_tokens").filter(|limit| limit.is_number()).and_then(count_value).is_some_and(|limit| limit > 0);
+		let asked = largest.filter(|_| limited && given.iter().all(Option::is_some));
+		let bound = self.max_output_tokens.map(u64::from).or(largest.filter(|_| limited));
+		let output = asked.or(bound.map(|bound| bound.max(largest.unwrap_or(0))));
+		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| one_token.clone().with_output_of(output));
+		self.uncapped = asked.is_none().then(|| (one_token, largest.unwrap_or(0)));
+		GatewayEstimate { result, limited: policy.has_token_rules() }
+	}
+
+	/// The estimate for a fallback target with `max_output_tokens`: the admitted one, unless that was bounded by the
+	/// model instead of the request.
+	#[must_use]
+	pub fn estimate_for(&self, max_output_tokens: Option<u32>) -> TokenEstimate {
+		match (&self.uncapped, max_output_tokens) {
+			(Some((one_token, requested)), Some(output)) => one_token.clone().with_output_of(u64::from(output).max(*requested)),
+			_ => self.estimate.clone(),
 		}
 	}
 
@@ -222,8 +270,12 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	let mut units = UnitEstimate { requests: 1, ..UnitEstimate::default() };
 	let mut estimate = TokenEstimate::text(input, 0);
 	match kind {
-		MediaKind::Embeddings | MediaKind::Decision => {}
-		MediaKind::Rerank => units.searches = 1,
+		MediaKind::Embeddings | MediaKind::Decision | MediaKind::Completion | MediaKind::Moderation => {}
+		MediaKind::Rerank => units.searches = fields.get("documents").and_then(Value::as_array).map_or(1, |documents| u32::try_from(documents.len().div_ceil(DOCUMENTS_PER_SEARCH)).unwrap_or(u32::MAX).max(1)),
+		MediaKind::Video => {
+			units.video = Some(video_estimate(fields));
+			estimate.service_tier = fields.get("service_tier").and_then(Value::as_str).map(str::to_owned);
+		}
 		// shortcut: without `pages` the page count is unknown before the reply, so one page is reserved and the budget settles to the billed pages.
 		MediaKind::Ocr => units.pages = fields.get("pages").and_then(Value::as_array).map_or(1, |pages| u32::try_from(pages.len()).unwrap_or(u32::MAX).max(1)),
 		MediaKind::Image { images } => {
@@ -248,13 +300,192 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	estimate
 }
 
-fn image_count(fields: &Map<String, Value>) -> u64 {
-	let count = match fields.get("n") {
-		Some(Value::Number(number)) => number.as_u64(),
-		Some(Value::String(text)) => text.trim().parse().ok(),
+/// The field of a video request servers may read in two ways: one given twice in a form or in a spelling only lenient
+/// servers know, a length or resolution that cannot be read here, or lengths that disagree. The video would be another
+/// one than its reservation.
+#[must_use]
+pub fn ambiguous_video_field(fields: &Map<String, Value>) -> Option<&'static str> {
+	const SCALARS: [&str; 7] = ["seconds", "duration", "resolution", "size", "generate_audio", "service_tier", "previous_job_id"];
+	if let Some(name) = SCALARS.into_iter().find(|name| fields.get(*name).is_some_and(|value| value.is_array() || value.is_object())) {
+		return Some(name);
+	}
+	let known = || SCALARS.into_iter().chain(["model", "prompt", "provider", "allowed_providers"]);
+	if let Some(name) = fields.keys().find_map(|given| known().find(|name| given != name && folded_name(given) == *name)) {
+		return Some(name);
+	}
+	if fields.get("generate_audio").is_some_and(|audio| !audio.is_null() && audio_flag(audio).is_none()) {
+		return Some("generate_audio");
+	}
+	// It is stored with the job, and the database takes no NUL.
+	if let Some(name) = SCALARS.into_iter().find(|name| fields.get(*name).and_then(Value::as_str).is_some_and(|text| text.contains(char::is_control))) {
+		return Some(name);
+	}
+	let given = |name: &str| fields.get(name).filter(|value| !value.is_null() && value.as_str().is_none_or(|text| !text.trim().is_empty()));
+	let length = ["seconds", "duration"].into_iter().find(|name| given(name).is_some_and(|value| count_value(value).is_none()));
+	let picture = ["resolution", "size"].into_iter().find(|name| given(name).is_some_and(|value| !value.is_string()));
+	if length.or(picture).is_some() {
+		return length.or(picture);
+	}
+	let seconds = |name: &str| fields.get(name).and_then(count_value).filter(|seconds| *seconds > 0);
+	matches!((seconds("seconds"), seconds("duration")), (Some(a), Some(b)) if a != b).then_some("duration")
+}
+
+/// Whether a text is JSON a form had to flatten.
+pub(super) fn holds_json(text: &str) -> bool {
+	text.trim_start().starts_with(['{', '['])
+}
+
+/// A field that asks for more video than [`video_estimate`] counts: a length in frames, a size in pixels, several videos,
+/// any of the counted ones inside of a server's own options, or JSON text only another reader may understand.
+#[must_use]
+pub fn uncounted_video_field(fields: &Map<String, Value>) -> Option<String> {
+	fields.iter().find_map(|(name, value)| {
+		// A form nests options as `extra_params[num_frames]`.
+		if name.contains('[') {
+			return name.split(['[', ']']).any(|part| uncounted(part, value, true).is_some()).then(|| name.clone());
+		}
+		uncounted(name, value, false)
+	})
+}
+
+fn uncounted(name: &str, value: &Value, nested: bool) -> Option<String> {
+	const SIZES: [&str; 9] = ["numframes", "frames", "framecount", "width", "height", "durationseconds", "durationsecs", "videolength", "videoduration"];
+	const COUNTS: [&str; 11] = ["batchsize", "numoutputsperprompt", "numvideosperprompt", "numimagesperprompt", "n", "samplecount", "numsamples", "numoutputs", "numvideos", "numberofvideos", "numberresults"];
+	const COUNTED: [&str; 7] = ["seconds", "duration", "resolution", "size", "generateaudio", "servicetier", "previousjobid"];
+	if value.is_null() {
+		return None;
+	}
+	let plain: String = folded_name(name).chars().filter(char::is_ascii_alphanumeric).collect();
+	let plain = plain.as_str();
+	let counted = nested || !["seconds", "duration", "resolution", "size", "generate_audio", "service_tier", "previous_job_id"].contains(&name);
+	if SIZES.contains(&plain) || (counted && COUNTED.contains(&plain)) || (COUNTS.contains(&plain) && count_value(value) != Some(1)) {
+		return Some(name.to_owned());
+	}
+	match value {
+		Value::Object(fields) => fields.iter().find_map(|(name, value)| uncounted(name, value, true)),
+		Value::Array(items) => items.iter().find_map(|item| uncounted(name, item, nested)),
+		// A prompt written as JSON is still only text to the model.
+		Value::String(text) if holds_json(text) && !["prompt", "negativeprompt"].contains(&plain) => match serde_json::from_str(text) {
+			Ok(value) => uncounted(name, &value, true),
+			Err(_) => Some(name.to_owned()),
+		},
 		_ => None,
+	}
+}
+
+/// Seconds, resolution and sound as every provider names them, else what most models default to. A server may read
+/// either name, so the longer length and every resolution count; sound left open is taken to be on, which costs more.
+fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
+	let given = |names: [&'static str; 2]| names.into_iter().filter_map(|name| fields.get(name));
+	let seconds = given(["seconds", "duration"]).filter_map(count_value).max().filter(|seconds| *seconds > 0).unwrap_or(DEFAULT_VIDEO_SECONDS);
+	let mut resolutions: Vec<String> = given(["resolution", "size"]).filter_map(Value::as_str).map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned).collect();
+	if resolutions.is_empty() {
+		resolutions.push(DEFAULT_VIDEO_RESOLUTION.to_owned());
+	}
+	let silent = fields.get("generate_audio").and_then(audio_flag) == Some(false);
+	VideoEstimate {
+		seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
+		resolutions,
+		audio: !silent,
+	}
+}
+
+/// A boolean in every way Python servers read one; `None` for anything else.
+pub(crate) fn audio_flag(value: &Value) -> Option<bool> {
+	let text = match value {
+		Value::Bool(flag) => return Some(*flag),
+		Value::Number(number) => number.to_string(),
+		Value::String(text) => text.trim().to_ascii_lowercase(),
+		_ => return None,
 	};
-	count.unwrap_or(1).max(1)
+	match text.as_str() {
+		"true" | "1" | "yes" | "on" | "t" | "y" => Some(true),
+		"false" | "0" | "no" | "off" | "f" | "n" => Some(false),
+		_ => None,
+	}
+}
+
+/// Rewrites what the finished video is priced by as Omniference reads it: `generate_audio` as a boolean, or its text in a
+/// form, and the others without blanks around them or left out.
+pub fn tidy_video_fields(fields: &mut Map<String, Value>, form: bool) {
+	for name in ["seconds", "duration", "resolution", "size", "service_tier"] {
+		let Some(text) = fields.get(name).and_then(Value::as_str).map(|text| text.trim().to_owned()) else { continue };
+		if text.is_empty() {
+			fields.remove(name);
+		} else {
+			fields.insert(name.to_owned(), Value::String(text));
+		}
+	}
+	if let Some(audio) = fields.get_mut("generate_audio")
+		&& let Some(flag) = audio_flag(audio)
+	{
+		*audio = if form { Value::String(flag.to_string()) } else { Value::Bool(flag) };
+	}
+}
+
+/// Bytes of the `data:` URLs in `image_url` parts, which are pictures and not text input.
+fn uploaded_image_bytes(fields: &Map<String, Value>) -> u64 {
+	fn data_url(value: &Value) -> u64 {
+		let url = value.as_str().or_else(|| value["url"].as_str());
+		url.filter(|url| url.starts_with("data:")).map_or(0, json_str_len)
+	}
+	fn nested(value: &Value) -> u64 {
+		match value {
+			Value::Array(items) => items.iter().map(nested).sum(),
+			Value::Object(fields) => uploaded_image_bytes(fields),
+			_ => 0,
+		}
+	}
+	fields.iter().map(|(name, value)| if name == "image_url" { data_url(value) } else { nested(value) }).sum()
+}
+
+fn image_count(fields: &Map<String, Value>) -> u64 {
+	fields.get("n").and_then(count_value).unwrap_or(1).max(1)
+}
+
+/// A count as a provider reads it: a number, which some clients send as a float, or its text.
+pub(crate) fn count_value(value: &Value) -> Option<u64> {
+	match value {
+		Value::Number(number) => number.as_u64().or_else(|| number.as_f64().and_then(whole_count)),
+		Value::String(text) => text.trim().parse().ok().or_else(|| text.trim().parse().ok().and_then(whole_count)),
+		_ => None,
+	}
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn whole_count(value: f64) -> Option<u64> {
+	(value.is_finite() && value >= 0.0).then(|| value.ceil() as u64)
+}
+
+/// A field name as a lenient server matches it: Go's JSON reader folds case, also for the two letters outside ASCII.
+fn folded_name(name: &str) -> String {
+	let fold = |letter: char| match letter {
+		'\u{17f}' => 's',
+		'\u{212a}' => 'k',
+		letter => letter.to_ascii_lowercase(),
+	};
+	name.chars().map(fold).collect()
+}
+
+/// Whether only a lenient server takes `name` for one of `known`.
+pub(crate) fn respells(name: &str, known: &[&str]) -> bool {
+	!known.contains(&name) && known.contains(&folded_name(name).as_str())
+}
+
+/// The values given under any spelling of `names`.
+fn spellings<'a>(fields: &'a Map<String, Value>, names: &'a [&str]) -> impl Iterator<Item = &'a Value> {
+	fields.iter().filter(|(name, value)| !value.is_null() && names.contains(&folded_name(name).as_str())).map(|(_, value)| value)
+}
+
+/// How many completions a request generates: every choice, or candidate of `best_of`, of every prompt.
+fn completion_choices(fields: &Map<String, Value>) -> u64 {
+	let entries = |value: &Value| match value {
+		Value::Array(entries) if !entries.iter().any(Value::is_number) => entries.len() as u64,
+		_ => 1,
+	};
+	let prompts = spellings(fields, &["prompt", "prompt_embeds"]).map(entries).fold(0, u64::saturating_add).max(1);
+	let choices = spellings(fields, &["n", "best_of", "n_cmpl"]).filter_map(count_value).max();
+	choices.unwrap_or(1).max(1).saturating_mul(prompts)
 }
 
 #[inline]

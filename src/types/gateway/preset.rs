@@ -3,6 +3,7 @@ use crate::types::{Preset, PresetReasoning, PresetSampling};
 use omniference::types::providers::openai::{
 	OpenAIChatRequest, OpenAIMessage, OpenAIMessageContent, OpenAIReasoningEffort, OpenAIResponsesRequestPayload, OpenAIStop, Reasoning,
 };
+use serde_json::{Map, Value};
 use uuid::Uuid;
 
 /// The parts of a preset the gateway applies to a request; tools only run in web chat.
@@ -40,7 +41,14 @@ fn system_message(prompt: &str) -> OpenAIMessage {
 }
 
 fn chat_effort(effort: Option<&str>) -> Option<OpenAIReasoningEffort> {
-	serde_json::from_value(serde_json::Value::String(effort?.to_string())).ok()
+	serde_json::from_value(Value::String(effort?.to_string())).ok()
+}
+
+fn joined_prompt(prompt: &str, own: Option<&str>) -> String {
+	match own.filter(|own| !own.trim().is_empty()) {
+		Some(own) => format!("{prompt}\n\n{own}"),
+		None => prompt.to_owned(),
+	}
 }
 
 impl GatewayInference {
@@ -73,14 +81,20 @@ impl GatewayInference {
 		}
 	}
 
+	/// Puts the preset's prompt before the client's instructions in a body that is only counted, where sampling and
+	/// reasoning settings change nothing.
+	pub fn apply_preset_prompt(&self, body: &mut Map<String, Value>) {
+		if let Some(prompt) = self.preset.as_ref().and_then(|preset| preset.system_prompt.as_deref()) {
+			let joined = joined_prompt(prompt, body.get("instructions").and_then(Value::as_str));
+			body.insert("instructions".to_owned(), Value::String(joined));
+		}
+	}
+
 	/// Puts the preset's prompt before the client's instructions and fills only the sampling and reasoning fields the client left empty.
 	pub fn apply_preset_to_responses(&self, request: &mut OpenAIResponsesRequestPayload) {
 		let Some(preset) = &self.preset else { return };
 		if let Some(prompt) = &preset.system_prompt {
-			request.instructions = Some(match request.instructions.take().filter(|own| !own.trim().is_empty()) {
-				Some(own) => format!("{prompt}\n\n{own}"),
-				None => prompt.clone(),
-			});
+			request.instructions = Some(joined_prompt(prompt, request.instructions.as_deref()));
 		}
 		let sampling = &preset.sampling;
 		request.temperature = request.temperature.or(sampling.temperature.map(f64::from));

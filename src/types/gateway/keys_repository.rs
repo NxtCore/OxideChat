@@ -439,6 +439,11 @@ impl GatewayApiKey {
 		.bind(replacement.id)
 		.execute(&mut *tx)
 		.await?;
+		sqlx::query("UPDATE gateway_api_keys SET family_id = (SELECT family_id FROM gateway_api_keys WHERE id = $1) WHERE id = $2")
+			.bind(key_id)
+			.bind(replacement.id)
+			.execute(&mut *tx)
+			.await?;
 		sqlx::query(
 			"INSERT INTO budget_assignments (budget_id, api_key_id) SELECT budget_id, $2 FROM budget_assignments WHERE api_key_id = $1",
 		)
@@ -675,6 +680,7 @@ impl GatewayModelResponse {
 				p.name AS provider,
 				p.kind AS provider_kind,
 				p.protocols AS provider_protocols,
+				p.paths AS provider_paths,
 				p.chat_protocol AS provider_chat_protocol,
 				p.vendor AS provider_vendor,
 				p.region AS provider_region,
@@ -706,8 +712,8 @@ impl GatewayModelResponse {
 		for model in &mut models {
 			model.id = public_model_id(&model.provider, &model.model_id);
 			model.model_type = super::model_type(&model.capabilities, &model.output_modalities);
-			let own_protocol = own_protocols.get(&crate::ai::qualified_model_id(&model.provider, &model.model_id)).copied().map(crate::types::providers::Protocol::from_omni);
-			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), &model.provider_protocols, own_protocol.or(model.provider_chat_protocol), model.model_type);
+			let own_protocol = own_protocols.get(&crate::ai::qualified_model_id(&model.provider, &model.model_id)).copied().and_then(crate::types::providers::Protocol::from_omni);
+			model.routes = crate::types::providers::RouteResponse::all(&model.provider_kind, model.provider_vendor.as_deref(), (&model.provider_protocols, &model.provider_paths), own_protocol.or(model.provider_chat_protocol), model.model_type);
 			let priced = crate::types::models::PricedModel {
 				provider_name: &model.provider,
 				provider_kind: &model.provider_kind,
@@ -750,6 +756,7 @@ impl GatewayModelResponse {
 					model_type: target.model_type,
 					provider_kind: target.provider_kind.clone(),
 					provider_protocols: Json(target.provider_protocols.0.clone()),
+					provider_paths: Json(target.provider_paths.0.clone()),
 					provider_chat_protocol: target.provider_chat_protocol,
 					provider_vendor: target.provider_vendor.clone(),
 					provider_region: target.provider_region.clone(),

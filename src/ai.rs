@@ -18,7 +18,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use crate::types::models::ModelPricing;
 use crate::types::providers::{FixedModel, Provider, ProviderConfigError, ProviderKind};
-use crate::types::{GatewayFallbackMiddleware, GuardMiddleware, JobState, ProviderRoutingMiddleware};
+use crate::types::{GatewayFallbackMiddleware, GuardMiddleware, JobState, ProviderRoutingMiddleware, StoredResponsesMiddleware};
 use crate::utils::encryption::decrypt_api_key;
 use crate::utils::omniference_cost::OxideCostQueue;
 
@@ -27,6 +27,7 @@ pub static OF_ENGINE: std::sync::OnceLock<ArcSwap<OmniferenceEngine>> = std::syn
 static OF_COST_QUEUE: std::sync::OnceLock<Arc<OxideCostQueue>> = std::sync::OnceLock::new();
 static OF_PROVIDER_ROUTING: std::sync::OnceLock<Arc<ProviderRoutingMiddleware>> = std::sync::OnceLock::new();
 static OF_GUARD: std::sync::OnceLock<Arc<GuardMiddleware>> = std::sync::OnceLock::new();
+static OF_STORED: std::sync::OnceLock<Arc<StoredResponsesMiddleware>> = std::sync::OnceLock::new();
 static OF_FALLBACK: std::sync::OnceLock<Arc<GatewayFallbackMiddleware>> = std::sync::OnceLock::new();
 static BUILT_IN_CATALOG: std::sync::OnceLock<Arc<Catalog>> = std::sync::OnceLock::new();
 static GOOGLE_AUTH: std::sync::OnceLock<GoogleAuth> = std::sync::OnceLock::new();
@@ -62,7 +63,8 @@ pub async fn init(state: &Arc<JobState>) {
 	let routing = Arc::clone(OF_PROVIDER_ROUTING.get_or_init(|| Arc::new(ProviderRoutingMiddleware::new(Arc::clone(state)))));
 	let guard = Arc::clone(OF_GUARD.get_or_init(|| Arc::new(GuardMiddleware::new(Arc::clone(state)))));
 	let fallback = Arc::clone(OF_FALLBACK.get_or_init(|| Arc::new(GatewayFallbackMiddleware::new(Arc::clone(state)))));
-	let (engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
+	let stored = Arc::clone(OF_STORED.get_or_init(|| Arc::new(StoredResponsesMiddleware::new(Arc::clone(state)))));
+	let (engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), (routing, stored)).await;
 
 	let _ = OF_ENGINE.set(ArcSwap::from_pointee(engine));
 	println!("[AI] Engine initialized with {} system providers", provider_count);
@@ -82,7 +84,7 @@ async fn build_engine(
 	pool: &PgPool,
 	cost_sink: Arc<OxideCostQueue>,
 	(guard, fallback): (Arc<GuardMiddleware>, Arc<GatewayFallbackMiddleware>),
-	routing: Arc<ProviderRoutingMiddleware>,
+	(routing, stored): (Arc<ProviderRoutingMiddleware>, Arc<StoredResponsesMiddleware>),
 ) -> (OmniferenceEngine, usize) {
 	let mut engine = OmniferenceEngine::with_cost_sink(cost_sink);
 	// The guard runs first, so a blocked prompt never reaches routing or a provider; fallback then tries a gateway
@@ -90,6 +92,7 @@ async fn build_engine(
 	engine.service().add_middleware(guard);
 	engine.service().add_middleware(fallback);
 	engine.service().add_middleware(routing);
+	engine.service().add_middleware(stored);
 	let providers = Provider::list_enabled_system(pool).await.unwrap_or_default();
 	let usd_per_unit = crate::types::exchange_rates::ExchangeRate::usd_per_unit_map(pool).await.unwrap_or_default();
 
@@ -117,18 +120,14 @@ async fn build_engine(
 }
 
 /// Loads every manual model price into the engine's catalog, so Omniference prices requests with it. Prices resolve
-/// against the configs this engine registered, with the vendor it resolved from each host, since the global engine is
-/// still the previous one.
+/// against the configs this engine registered, with the vendor it resolved from each host, and the models it
+/// discovered, since the global engine is still the previous one, or none at the start.
 async fn load_pricing_overrides(pool: &PgPool, engine: &OmniferenceEngine) {
 	let catalog = engine.service().catalog();
-	match ModelPricing::engine_overrides(pool, &catalog, &registered_in(engine).await).await {
+	match ModelPricing::engine_overrides(pool, &catalog, Some(engine)).await {
 		Ok(overrides) => catalog.replace_pricing_overrides(overrides).await,
 		Err(error) => tracing::error!("Failed to load manual model prices: {error}"),
 	}
-}
-
-async fn registered_in(engine: &OmniferenceEngine) -> std::collections::HashMap<String, ProviderConfig> {
-	engine.service().provider_manager().read().await.list_providers().into_iter().map(|provider| (provider.name.clone(), provider.clone())).collect()
 }
 
 /// The running engine's model catalog, or the built-in models.dev snapshot before the engine starts.
@@ -181,6 +180,17 @@ pub async fn registered_provider(name: &str) -> Option<ProviderConfig> {
 	manager.get_provider(name).cloned()
 }
 
+/// The model of the first of `models`, each a provider and its model, the engine knows and its provider serves `protocol` for, else the first,
+/// whose refusal then says why.
+pub async fn first_serving(models: Vec<(String, String)>, protocol: omniference::types::Protocol) -> Option<String> {
+	for (provider, model) in &models {
+		if registered_provider(provider).await.is_some_and(|provider| provider.route(protocol).is_some()) && knows_model(model).await {
+			return Some(model.clone());
+		}
+	}
+	models.into_iter().next().map(|(_, model)| model)
+}
+
 /// The request target the running engine resolves `model_key` (`provider/model`) to; a fixed model listed under an
 /// alias is sent as its upstream ID.
 pub async fn resolve_model(model_key: &str) -> Option<omniference::types::ModelRef> {
@@ -229,6 +239,7 @@ pub fn guard() -> Option<Arc<GuardMiddleware>> {
 
 /// Drains pending inference usage before application state is closed.
 pub async fn shutdown() {
+	crate::types::close_job_records().await;
 	if let Some(cost_queue) = OF_COST_QUEUE.get() {
 		cost_queue.shutdown().await;
 	}
@@ -239,17 +250,18 @@ pub async fn shutdown() {
 /// Call this after a provider is created, updated or deleted so the next request uses the
 /// stored configuration. Discovery runs before the swap, so in-flight requests are not blocked.
 pub async fn reload_providers(pool: &PgPool) {
-	let (Some(cost_sink), Some(guard), Some(fallback), Some(routing), Some(engine_arc)) = (
+	let (Some(cost_sink), Some(guard), Some(fallback), Some(routing), Some(stored), Some(engine_arc)) = (
 		OF_COST_QUEUE.get().map(Arc::clone),
 		OF_GUARD.get().map(Arc::clone),
 		OF_FALLBACK.get().map(Arc::clone),
 		OF_PROVIDER_ROUTING.get().map(Arc::clone),
+		OF_STORED.get().map(Arc::clone),
 		OF_ENGINE.get(),
 	) else {
 		tracing::error!("cannot reload providers before the AI engine is initialized");
 		return;
 	};
-	let (new_engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), routing).await;
+	let (new_engine, provider_count) = build_engine(pool, cost_sink, (guard, fallback), (routing, stored)).await;
 	engine_arc.store(Arc::new(new_engine));
 	load_pricing_overrides(pool, &engine_arc.load()).await;
 	crate::types::gateway::cache::invalidate_models();
