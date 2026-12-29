@@ -3,7 +3,7 @@ use super::{PresetMode, MAX_PRESET_LEVELS, MAX_PRESET_SLUG_LEN, MIN_PRESET_LEVEL
 const MAX_NAME_LEN: usize = 100;
 const MAX_DESCRIPTION_LEN: usize = 2_000;
 const MAX_ICON_LEN: usize = 500;
-const MAX_SYSTEM_PROMPT_LEN: usize = 50_000;
+pub(crate) const MAX_SYSTEM_PROMPT_LEN: usize = 50_000;
 const MAX_STOP_SEQUENCES: usize = 4;
 const MAX_TOOLS: usize = 64;
 const MAX_LEVEL_KEY_LEN: usize = 32;

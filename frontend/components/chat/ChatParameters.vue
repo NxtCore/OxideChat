@@ -1,20 +1,28 @@
 <template>
-	<ShadPopover v-model:open="open">
-		<ShadPopoverTrigger as-child>
-			<ShadButton
-				variant="ghost"
-				data-testid="sampling-selector"
-				:class="cn('h-8 w-auto gap-1.5 px-2', activeCount > 0 ? 'text-primary' : 'text-muted-foreground')"
-				:aria-label="t('title')"
-			>
-				<SlidersHorizontal class="h-4 w-4" />
-				<span v-if="activeCount > 0" class="text-xs font-medium tabular-nums" data-testid="sampling-active-count">{{ activeCount }}</span>
-				<span v-else class="text-xs">{{ store.getTranslation('chat.composer.default') }}</span>
-			</ShadButton>
-		</ShadPopoverTrigger>
-		<ShadPopoverContent class="w-96 max-w-[calc(100vw-1rem)] max-h-[70vh] overflow-y-auto space-y-4" align="start" data-testid="sampling-panel">
+	<div class="flex min-h-0 flex-1 flex-col" data-testid="sampling-panel">
+		<div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+			<div class="space-y-2">
+				<ShadLabel for="chat-system-prompt">{{ store.getTranslation('chat.composer.system_prompt') }}</ShadLabel>
+				<ShadTextarea
+					id="chat-system-prompt"
+					v-model="systemPrompt"
+					data-testid="chat-system-prompt"
+					class="min-h-28 max-h-56 resize-y"
+					:placeholder="store.getTranslation('chat.composer.system_prompt_placeholder')"
+					aria-describedby="chat-system-prompt-hint"
+					maxlength="50000"
+				/>
+				<p id="chat-system-prompt-hint" class="text-xs text-muted-foreground">{{ store.getTranslation('chat.composer.system_prompt_hint') }}</p>
+			</div>
+			<slot />
+			<ShadSeparator />
 			<div>
-				<h3 class="text-sm font-semibold text-foreground">{{ t('title') }}</h3>
+				<div class="flex items-center justify-between gap-2">
+					<h3 class="text-sm font-semibold text-foreground">{{ t('title') }}</h3>
+					<ShadButton variant="ghost" size="sm" class="text-xs text-muted-foreground" data-testid="sampling-reset" :disabled="saving" @click="resetSampling">
+						{{ presetDefaults ? store.getTranslation('presets.sampling.reset') : t('reset') }}
+					</ShadButton>
+				</div>
 				<p class="text-xs text-muted-foreground">{{ t('description') }}</p>
 				<p v-if="presetDefaults" class="mt-2 rounded-md bg-primary/10 px-2 py-1.5 text-xs text-primary" data-testid="sampling-preset-defaults">
 					{{ store.getTranslation('presets.sampling.defaults', {preset: presetName, values: presetDefaults}) }}
@@ -65,23 +73,21 @@
 					{{ t('add_custom') }}
 				</ShadButton>
 			</div>
-
-			<div class="flex justify-between gap-2 pt-1">
-				<ShadButton variant="ghost" size="sm" data-testid="sampling-reset" :disabled="saving" @click="reset">
-					{{ presetDefaults ? store.getTranslation('presets.sampling.reset') : t('reset') }}
-				</ShadButton>
-				<ShadButton size="sm" data-testid="sampling-save" :disabled="saving" @click="save">
-					<Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />
-					{{ t('save') }}
-				</ShadButton>
-			</div>
-		</ShadPopoverContent>
-	</ShadPopover>
+		</div>
+		<div class="flex shrink-0 justify-end gap-2 border-t p-4">
+			<ShadSheetClose as-child>
+				<ShadButton variant="ghost" size="sm" :disabled="saving">{{ store.getTranslation('common.cancel') }}</ShadButton>
+			</ShadSheetClose>
+			<ShadButton size="sm" data-testid="sampling-save" :disabled="saving" @click="save">
+				<Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />
+				{{ t('save') }}
+			</ShadButton>
+		</div>
+	</div>
 </template>
 
 <script setup lang="ts">
-import {Loader2, Plus, SlidersHorizontal, X} from 'lucide-vue-next';
-import {cn} from '~/lib/utils';
+import {Loader2, Plus, X} from 'lucide-vue-next';
 import {useMainStore} from '~/stores';
 import {useChatStore} from '~/stores/chatStore';
 import {useModelStore} from '~/stores/modelStore';
@@ -125,22 +131,19 @@ const sliders: SliderParam[] = [
 
 const numericKeys: NumericKey[] = ['temperature', 'top_p', 'max_tokens', 'frequency_penalty', 'presence_penalty', 'seed'];
 
-const open = ref(false);
+const emit = defineEmits<{saved: []}>();
+const current = chatStore.currentSampling;
+const systemPrompt = ref(current.system_prompt ?? '');
 const saving = ref(false);
 const form = reactive<Record<NumericKey, number | null>>({temperature: null, top_p: null, max_tokens: null, frequency_penalty: null, presence_penalty: null, seed: null});
-const customFields = ref<{key: string; value: string}[]>([]);
+const customFields = ref(Object.entries(current.custom ?? {}).map(([key, value]) => ({key, value: JSON.stringify(value)})));
 
-const current = computed<ChatSampling>(() => chatStore.currentSampling);
-const activeCount = computed(() => chatStore.samplingActiveCount);
+for (const key of numericKeys) form[key] = current[key] ?? null;
 
-function load() {
-	for (const key of numericKeys) form[key] = current.value[key] ?? null;
-	customFields.value = Object.entries(current.value.custom ?? {}).map(([key, value]) => ({key, value: JSON.stringify(value)}));
+function resetSampling() {
+	for (const key of numericKeys) form[key] = null;
+	customFields.value = [];
 }
-
-watch(open, isOpen => {
-	if (isOpen) load();
-});
 
 function toggle(key: NumericKey, def: number) {
 	form[key] = form[key] !== null ? null : def;
@@ -156,6 +159,7 @@ function parseValue(raw: string): unknown {
 
 function buildSampling(): ChatSampling {
 	const sampling: ChatSampling = {};
+	if (systemPrompt.value.trim()) sampling.system_prompt = systemPrompt.value.trim();
 	for (const key of numericKeys) {
 		const value = form[key];
 		if (typeof value === 'number' && Number.isFinite(value)) sampling[key] = value;
@@ -169,24 +173,16 @@ function buildSampling(): ChatSampling {
 	return sampling;
 }
 
-async function persist(sampling: ChatSampling) {
+async function save() {
 	saving.value = true;
 	try {
-		await chatStore.saveSampling(sampling);
-		open.value = false;
+		await chatStore.saveSampling(buildSampling());
+		emit('saved');
 		store.toast(t('saved'), {type: 'success'});
 	} catch (e: any) {
 		store.toast(e?.data?.errors?.[0]?.message || t('save_failed'), {type: 'error'});
 	} finally {
 		saving.value = false;
 	}
-}
-
-function save() {
-	return persist(buildSampling());
-}
-
-function reset() {
-	return persist({});
 }
 </script>

@@ -71,6 +71,7 @@ mod tests {
 					enabled: false,
 					provider_kinds: vec![],
 				},
+				images: crate::types::ImagesStatus { enabled: false, available: false },
 			};
 
 			let json = serde_json::to_string(&response).unwrap();

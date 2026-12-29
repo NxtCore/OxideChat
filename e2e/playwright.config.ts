@@ -31,6 +31,12 @@ export default defineConfig({
 			use: {...devices['Desktop Chrome'], storageState: '.auth/admin.json'},
 			dependencies: ['setup'],
 		},
+		...['firefox', 'webkit'].map(name => ({
+			name,
+			testMatch: /images\.spec\.ts/,
+			use: {...devices[name === 'firefox' ? 'Desktop Firefox' : 'Desktop Safari'], storageState: '.auth/admin.json'},
+			dependencies: ['setup'],
+		})),
 	],
 	webServer: [
 		{

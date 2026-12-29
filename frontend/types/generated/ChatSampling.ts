@@ -4,4 +4,4 @@
  * Sampling options saved on a chat. Unset fields fall back to the model's defaults, and
  * `custom` holds extra provider request fields for experienced users.
  */
-export type ChatSampling = { temperature?: number | null, top_p?: number | null, max_tokens?: number | null, frequency_penalty?: number | null, presence_penalty?: number | null, seed?: number | null, custom?: Record<string, unknown>, };
+export type ChatSampling = { system_prompt?: string | null, temperature?: number | null, top_p?: number | null, max_tokens?: number | null, frequency_penalty?: number | null, presence_penalty?: number | null, seed?: number | null, custom?: Record<string, unknown>, };

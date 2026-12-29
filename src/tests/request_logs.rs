@@ -1409,6 +1409,7 @@ mod usage_rows {
 			reasoning_tokens: 0,
 			cost_total: Decimal::new(cost, 0),
 			guard_event_id: None,
+			image_run_id: None,
 		};
 		UsageEvent::record(&pool, record(1)).await?;
 		UsageEvent::record_batch(&pool, &[record(2), record(3)]).await?;

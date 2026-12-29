@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tSELECT m.id, m.image_support AS \"support: Json<ImageSupport>\", serves.chat AS \"writes_code!\"\n\t\t\tFROM models m\n\t\t\tJOIN providers p ON p.id = m.provider_id\n\t\t\tLEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL\n\t\t\tCROSS JOIN LATERAL (\n\t\t\t\tSELECT COALESCE(c.output_modalities, m.output_modalities, '[]'::jsonb) AS outputs, COALESCE(c.capabilities, m.capabilities, '[]'::jsonb) AS capabilities\n\t\t\t) has\n\t\t\tCROSS JOIN LATERAL (\n\t\t\t\tSELECT model_serves_chat(has.capabilities, has.outputs) AS chat,\n\t\t\t\t       (m.image_support IS NOT NULL OR (c.output_modalities IS NOT NULL AND p.kind <> 'OPENROUTER'))\n\t\t\t\t           AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(has.outputs) AS modality(value) WHERE LOWER(modality.value) = 'image') AS image\n\t\t\t) serves\n\t\t\tWHERE m.is_enabled AND p.is_enabled AND p.owner_id IS NULL\n\t\t\t  AND ($1::uuid IS NULL OR m.id = $1)\n\t\t\t  AND (serves.chat OR serves.image)\n\t\t\t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "support: Json<ImageSupport>",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "models",
+            "name": "image_support"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "writes_code!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "1f50b5d35b0f3570de91a9c94ea1ff5ccf3324181757cb58b9a95baa65cd5a14"
+}

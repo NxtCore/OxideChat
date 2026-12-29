@@ -152,7 +152,7 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		samplingActiveCount(): number {
-			const {custom, ...values} = this.currentSampling;
+			const {custom, system_prompt, ...values} = this.currentSampling;
 			return Object.values(values).filter(value => value != null).length + Object.keys(custom ?? {}).length;
 		},
 
@@ -398,9 +398,8 @@ export const useChatStore = defineStore('chat', {
 				if (activeStream?.contextTokens != null) {
 					modelStore.setContextTokens(activeStream.contextTokens);
 				} else {
-					const lastAssistantMessage = this.messages.findLast(m => m.role === 'assistant');
-					if (lastAssistantMessage)
-						modelStore.setContextTokens((lastAssistantMessage.usage_details?.input_tokens || 0) + (lastAssistantMessage.usage_details?.output_tokens || 0));
+					const usage = this.messages.findLast(m => m.role === 'assistant')?.usage_details;
+					modelStore.setContextTokens((usage?.input_tokens ?? 0) + (usage?.output_tokens ?? 0));
 				}
 				return chatWithMessages;
 			} catch (e) {
@@ -528,6 +527,7 @@ export const useChatStore = defineStore('chat', {
 
 		async discardIfEmpty(id: string): Promise<boolean> {
 			if (this.activeChat?.id !== id || this.messages.length > 0) return false;
+			const sampling = this.activeChat.sampling;
 			try {
 				const {$customFetch} = useNuxtApp();
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
@@ -536,6 +536,7 @@ export const useChatStore = defineStore('chat', {
 				return false;
 			}
 			this.chats = this.chats.filter(c => c.id !== id);
+			this.draftSampling = sampling;
 			this.activeChat = null;
 			clearChatDraft(useMainStore().auth.user?.id ?? '', id);
 			return true;

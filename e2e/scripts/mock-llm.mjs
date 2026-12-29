@@ -104,11 +104,19 @@ const INTERACTIVE_WIDGETS_DEMO_REPLY = [
 	'</Card>',
 ].join('\n');
 
+const drawsSvg = body => systemPromptText(body).includes('You draw vector graphics');
+
 function replyFor(body) {
+	if (lastUserText(body) === 'CHECK_CHAT_PROMPT' && systemPromptText(body).includes('Answer with a silver birch.')) return 'A silver birch.';
 	// Guardrail checks ask for a JSON verdict; the marker BLOCKME makes the message match.
 	if (body.response_format?.type === 'json_schema') {
 		const matched = lastUserText(body).includes('BLOCKME');
 		return JSON.stringify({matched, category: null, confidence: 0.95, reason: matched ? 'The message contains the blocked marker.' : 'Nothing to flag.'});
+	}
+	// The Images page: the reply is wrapped as chat models like to, and a change adds to the code it was sent.
+	if (drawsSvg(body)) {
+		const sent = lastUserText(body).match(/<svg[\s\S]*<\/svg>/)?.[0];
+		return `Here it is:\n\`\`\`svg\n${(sent ?? STUDIO_SVG).replace('</svg>', `<g id="${sent ? 'added' : 'drawn'}"><path d="M0 0h4v4z"/></g></svg>`)}\n\`\`\``;
 	}
 	const last = (body.messages ?? []).at(-1);
 	const result = lastUserText(body).match(/<subagent_result[^>]*>\n([\s\S]*?)\n<\/subagent_result>/);
@@ -191,8 +199,8 @@ function formFields(raw) {
 	for (const match of raw.toString('latin1').matchAll(/name="([^"]+)"(?:; filename="[^"]*")?\r\n(?:Content-Type: [^\r]*\r\n)?\r\n/g)) {
 		fields[match[1]] = [...(fields[match[1]] ?? []), match.index];
 	}
-	const text = name => {
-		const at = fields[name]?.[0];
+	const text = (name, index = 0) => {
+		const at = fields[name]?.[index];
 		if (at === undefined) return undefined;
 		const rest = raw.toString('latin1').slice(at);
 		const start = rest.indexOf('\r\n\r\n') + 4;
@@ -207,6 +215,95 @@ function imageReply(count) {
 		data: Array.from({length: count}, () => ({b64_json: PNG})),
 		usage: {input_tokens: MEDIA_USAGE.imageInput, output_tokens: MEDIA_USAGE.imageOutput, total_tokens: MEDIA_USAGE.imageInput + MEDIA_USAGE.imageOutput},
 	};
+}
+
+// Under /studio: an OpenRouter-like router with a picture model and a vector model, for the Images page.
+const STUDIO_MODELS = [
+	{
+		id: 'studio/paint',
+		name: 'Studio Paint',
+		architecture: {input_modalities: ['text', 'image'], output_modalities: ['image']},
+		supported_parameters: {aspect_ratio: {type: 'enum', values: ['1:1', '16:9']}, n: {type: 'range', min: 1, max: 4}, input_references: {type: 'range', min: 0, max: 4}},
+	},
+	{
+		id: 'studio/vector',
+		name: 'Studio Vector',
+		architecture: {input_modalities: ['text', 'image'], output_modalities: ['image']},
+		supported_parameters: {aspect_ratio: {type: 'enum', values: ['1:1']}, output_format: {type: 'enum', values: ['svg']}, n: {type: 'range', min: 1, max: 1}, input_references: {type: 'range', min: 0, max: 1}},
+	},
+	{
+		id: 'recraft/remove-background',
+		name: 'Recraft Remove Background',
+		architecture: {input_modalities: ['image'], output_modalities: ['image']},
+		supported_parameters: {n: {type: 'range', min: 1, max: 1}, input_references: {type: 'range', min: 1, max: 1}},
+	},
+];
+// The script must never reach a user.
+const STUDIO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><script>alert(1)</script><g id="sky"><rect width="64" height="64" fill="#0ea5e9"/></g><g id="sun"><circle cx="32" cy="32" r="12" fill="#facc15"/></g><text x="4" y="60">Hello</text></svg>';
+
+async function studio(req, res, path) {
+	if (req.method === 'GET' && path.startsWith('/v1/models')) return sendJson(res, 200, {data: []});
+	if (req.method === 'GET' && path === '/v1/images/models') return sendJson(res, 200, {data: STUDIO_MODELS});
+	if (req.method !== 'POST' || path !== '/v1/images') return sendJson(res, 404, {error: {message: `mock: no studio route for ${req.method} ${path}`}});
+	const body = await readBody(req);
+	await new Promise(resolve => setTimeout(resolve, 700));
+	if (body.provider?.only && !body.provider.only.includes('studio')) return sendJson(res, 404, {error: {message: 'mock: no allowed providers are available', code: 404}});
+	if (body.prompt?.includes('REFUSEME')) return sendJson(res, 400, {error: {message: 'mock: this prompt was refused', code: 400}});
+	if (body.model === 'recraft/remove-background' && (body.prompt || body.background || body.input_references?.length !== 1)) return sendJson(res, 400, {error: {message: 'mock: it only takes one picture', code: 400}});
+	const vector = body.model === 'studio/vector';
+	if (vector && body.output_format !== 'svg') return sendJson(res, 400, {error: {message: 'mock: vector models return svg only', code: 400}});
+	if (vector && body.input_references?.some(reference => !reference.image_url.url.startsWith('data:image/png'))) return sendJson(res, 400, {error: {message: 'mock: references must be pictures', code: 400}});
+	const image = vector ? {b64_json: Buffer.from(STUDIO_SVG).toString('base64'), media_type: 'image/svg+xml'} : {b64_json: PNG, media_type: 'image/png'};
+	return sendJson(res, 200, {created: 0, data: Array.from({length: body.n ?? 1}, () => image), usage: {cost: 0.04 * (body.n ?? 1)}});
+}
+
+// Under /painters/<vendor>: the image APIs of other providers with a real model each, refusing what the real API does not take.
+const PAINTERS = {
+	openai: {models: ['gpt-image-2.6-flare'], refuses: ['aspect_ratio', 'resolution']},
+	cortecs: {models: ['gemini-3.1-flash-image'], refuses: ['aspect_ratio', 'resolution', 'quality', 'output_format', 'background', 'mask']},
+	google: {models: ['gemini-nano-banana-3']},
+};
+
+function painterModels(vendor, listsAll) {
+	if (vendor === 'google') return {models: PAINTERS.google.models.map(id => ({name: `models/${id}`, supportedGenerationMethods: ['generateContent']}))};
+	const listed = vendor === 'openai' || listsAll ? PAINTERS[vendor].models : [];
+	return {object: 'list', data: listed.map(id => ({id, object: 'model', tags: ['Image-Gen', 'Image-Edit'], providers: ['google'], input_modalities: ['text', 'image'], output_modalities: ['image']}))};
+}
+
+async function painters(req, res, url) {
+	const [, , vendor, ...rest] = url.pathname.split('/');
+	const path = `/${rest.join('/')}`;
+	const painter = PAINTERS[vendor];
+	const refuse = message => sendJson(res, 400, {error: {message: `mock ${vendor}: ${message}`, type: 'invalid_request_error'}});
+	if (req.method === 'GET' && path === '/v1/models') return sendJson(res, 200, painterModels(vendor, url.searchParams.get('tag') === 'all'));
+	const pause = new Promise(resolve => setTimeout(resolve, 700));
+	if (vendor === 'google') {
+		const body = await readBody(req);
+		await pause;
+		if (!path.endsWith('/interactions')) return refuse(`no route for ${path}`);
+		const svg = body.generation_config?.image_config?.task === 'svg_layering';
+		const image = svg ? {type: 'image', mime_type: 'image/svg+xml', data: Buffer.from(STUDIO_SVG).toString('base64')} : {type: 'image', mime_type: 'image/png', data: PNG};
+		return sendJson(res, 200, {status: 'completed', steps: [{type: 'model_output', content: [image]}], usage: {total_input_tokens: 10, total_output_tokens: 1120}});
+	}
+	const edits = path === '/v1/images/edits';
+	if (!edits && path !== '/v1/images/generations') return refuse(`no route for ${path}`);
+	const form = edits ? formFields(await readRaw(req)) : undefined;
+	const body = edits ? undefined : await readBody(req);
+	const value = name => (form ? form.text(name) : body[name]);
+	const refused = painter.refuses.find(name => (form ? form.count(name) : body[name] !== undefined));
+	if (refused) return refuse(`unknown field ${refused}`);
+	if (value('size') !== undefined && !/^\d+x\d+$/.test(value('size'))) return refuse('size must be pixels');
+	if (value('output_format') === 'svg') return refuse('svg.model is missing');
+	if (vendor === 'cortecs') {
+		if (edits ? form.count('image') !== 1 : body.response_format !== 'b64_json') return refuse(edits ? 'one image per edit' : 'links are not read');
+		const allowed = form ? Array.from({length: form.count('allowed_providers')}, (_, i) => form.text('allowed_providers', i)) : [body.allowed_providers ?? []].flat();
+		if (value('prompt') === 'Check both providers' && (allowed.length !== 2 || !allowed.includes('scaleway'))) return refuse('missing routing fields');
+		if (allowed.length && !allowed.includes('google')) return refuse('no allowed provider serves this model');
+	}
+	const reply = imageReply(Number(value('n') ?? 1));
+	await pause;
+	// Cortecs reports credits, millionths of a euro.
+	return sendJson(res, 200, vendor === 'cortecs' ? {...reply, usage: {cost: 40000}} : reply);
 }
 
 // A read-only Qdrant collection someone else's pipeline filled; vectors match mock-embed's size.
@@ -449,7 +546,7 @@ async function streamCompletion(req, res, body, model) {
 	}
 	if (lastUserText(body).includes('THINK_FIRST')) send(chunk({reasoning_content: 'Mock thought about the question.'}));
 	const words = replyFor(body).split(' ');
-	const delay = model === 'mock-slow' ? 400 : 5;
+	const delay = model === 'mock-slow' ? 400 : drawsSvg(body) ? 150 : 5;
 	for (const [index, word] of words.entries()) {
 		if (closed) return;
 		await sleep(delay);
@@ -498,7 +595,7 @@ const server = http.createServer(async (req, res) => {
 	if (url.pathname === '/local-mcp') return localMcp(req, res);
 	if (url.pathname.startsWith('/qdrant/')) return qdrant(req, res, url.pathname.slice('/qdrant'.length));
 
-	if (req.headers.authorization !== 'Bearer mock-key') {
+	if (req.headers.authorization !== 'Bearer mock-key' && req.headers['x-goog-api-key'] !== 'mock-key') {
 		return sendJson(res, 401, {error: {message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key'}});
 	}
 
@@ -525,6 +622,22 @@ const server = http.createServer(async (req, res) => {
 	if (url.pathname.startsWith('/media/')) {
 		try {
 			return await media(req, res, url.pathname.slice('/media'.length));
+		} catch {
+			return sendJson(res, 400, {error: {message: 'mock: invalid request body', type: 'invalid_request_error'}});
+		}
+	}
+
+	if (url.pathname.startsWith('/painters/')) {
+		try {
+			return await painters(req, res, url);
+		} catch {
+			return sendJson(res, 400, {error: {message: 'mock: invalid request body', type: 'invalid_request_error'}});
+		}
+	}
+
+	if (url.pathname.startsWith('/studio/')) {
+		try {
+			return await studio(req, res, url.pathname.slice('/studio'.length));
 		} catch {
 			return sendJson(res, 400, {error: {message: 'mock: invalid request body', type: 'invalid_request_error'}});
 		}
