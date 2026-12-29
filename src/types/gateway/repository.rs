@@ -74,6 +74,7 @@ impl From<ResolvedModel> for GatewayInference {
 			preset: None,
 			gateway: None,
 			estimate: TokenEstimate::default(),
+			uncapped: None,
 		}
 	}
 }
@@ -95,6 +96,7 @@ impl From<&ResolvedModel> for GatewayInference {
 			preset: None,
 			gateway: None,
 			estimate: TokenEstimate::default(),
+			uncapped: None,
 		}
 	}
 }
@@ -507,8 +509,10 @@ impl GatewayProviderModel {
 	pub async fn switch_gateway_target(pool: &PgPool, ledger: &BudgetLedger, context: &GatewayAuthContext, inference: &mut GatewayInference, model_id: &Uuid) -> Result<(), GatewayModelAccessError> {
 		let model = Self::resolve_model_by_id(pool, context, model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
 		inference.budget = BudgetAdmission::default();
-		inference.budget = ledger.reserve_for_model(pool, context.budget_subject(), model_id, inference.estimate.clone()).await?;
-		inference.target(GatewayInference::from(model));
+		let target = GatewayInference::from(model);
+		let estimate = inference.estimate_for(target.max_output_tokens);
+		inference.budget = ledger.reserve_for_model(pool, context.budget_subject(), model_id, estimate).await?;
+		inference.target(target);
 		Ok(())
 	}
 
