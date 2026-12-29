@@ -1091,9 +1091,10 @@ mod price_sheets {
 		assert_eq!(merged.rates.per_request, Some(0.02));
 		assert!(merged.rates.charges_per_unit());
 		assert!(!rates(0.0, 0.0).charges_per_unit());
-		let video: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "per_second": 0.6}]})).expect("sheet");
+		let video: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "seconds": 8, "per_second": 0.6}]})).expect("sheet");
 		assert!(video.rates.charges_per_unit());
 		assert_eq!(video.to_engine().map(|pricing| pricing.optional.video_rates.len()), Some(1));
+		assert_eq!(video.to_engine().and_then(|pricing| pricing.optional.video_rates[0].seconds), Some(8.0));
 		Ok(())
 	}
 
