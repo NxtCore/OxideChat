@@ -809,7 +809,16 @@ impl ModelPricing {
 
 	async fn catalog_price(catalog: &Catalog, model: &PricedModel<'_>) -> Option<omniference::catalog::ModelPricing> {
 		let provider = Self::priced_provider(model).await;
-		catalog.catalog_pricing(&provider, &Self::upstream_id(&provider, model.model_id)).await
+		Self::serving_price(catalog, &provider, &Self::upstream_id(&provider, model.model_id)).await
+	}
+
+	/// The catalog price the engine bills with: the model's own, else that of the model its provider serves it from.
+	async fn serving_price(catalog: &Catalog, provider: &omniference::types::ProviderConfig, upstream_id: &str) -> Option<omniference::catalog::ModelPricing> {
+		if let Some(own) = catalog.catalog_pricing(provider, upstream_id).await {
+			return Some(own);
+		}
+		let source = crate::ai::source_model(&provider.name, upstream_id).await?;
+		catalog.catalog_pricing(provider, &source).await
 	}
 
 	/// A stored override, or `None` when it is missing or unreadable.
@@ -838,7 +847,7 @@ impl ModelPricing {
 	}
 
 	async fn from_priced_row(catalog: &Catalog, provider: &omniference::types::ProviderConfig, row: ModelPricingRow) -> Self {
-		let catalog_sheet = catalog.catalog_pricing(provider, &Self::upstream_id(provider, &row.provider_model_id)).await.map(|pricing| PriceSheet::from_engine(&pricing));
+		let catalog_sheet = Self::serving_price(catalog, provider, &Self::upstream_id(provider, &row.provider_model_id)).await.map(|pricing| PriceSheet::from_engine(&pricing));
 		let override_sheet = Self::override_sheet(row.override_pricing.as_ref());
 		let effective = Self::merge(override_sheet.as_ref(), catalog_sheet.as_ref());
 		let decimal = |value: Option<f64>| value.and_then(Decimal::from_f64);
