@@ -186,6 +186,28 @@ pub async fn image_routing_field(
 	}
 }
 
+/// Refuses a request that cannot carry its subject's upstream provider allowlist, such as a token count.
+///
+/// # Errors
+///
+/// Returns the refusal when an allowlist applies to `kind`, or an internal error when the policy cannot be loaded.
+pub async fn refuse_restricted_upstream(pool: &PgPool, kind: &ProviderKind, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+	if !kind.routes_upstream() {
+		return Ok(());
+	}
+	let policy = policy_for(pool, metadata).await.map_err(|error| {
+		tracing::error!(%error, "failed to load the provider allowlist of a request outside the middleware");
+		AdapterError::Internal("provider allowlist unavailable".to_string())
+	})?;
+	if policy.is_restricted(kind) {
+		return Err(AdapterError::Forbidden {
+			code: "provider_not_allowed".to_string(),
+			message: I18n::get().translate("gateway.errors.provider_unrestrictable", &None),
+		});
+	}
+	Ok(())
+}
+
 /// Cortecs' list of the upstream providers a request may reach.
 const CORTECS_ALLOWED_PROVIDERS: &str = "allowed_providers";
 

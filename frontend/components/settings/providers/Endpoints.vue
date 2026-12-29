@@ -43,7 +43,7 @@
 			<div v-for="group in ROUTE_GROUPS" :key="group.label" class="-mx-5">
 				<p class="border-y border-border bg-muted/40 px-5 py-1.5 text-xs font-medium text-muted-foreground">{{ store.getTranslation(group.label) }}</p>
 				<div class="divide-y divide-border">
-					<div v-for="protocol in group.protocols" :key="protocol" v-bind="rowAttrs(protocol)">
+					<div v-for="protocol in group.protocols.filter(setup.offered)" :key="protocol" v-bind="rowAttrs(protocol)">
 						<SettingsProvidersRouteCheck :setup="setup" :protocol="protocol" />
 						<SettingsProvidersRoutePath :setup="setup" :protocol="protocol" :edit="editPaths" />
 					</div>
