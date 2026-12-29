@@ -330,13 +330,19 @@ pub(super) fn holds_json(text: &str) -> bool {
 /// any of the counted ones inside of a server's own options, or JSON text only another reader may understand.
 #[must_use]
 pub fn uncounted_video_field(fields: &Map<String, Value>) -> Option<String> {
-	fields.iter().find_map(|(name, value)| uncounted(name, value, false))
+	fields.iter().find_map(|(name, value)| {
+		// A form nests options as `extra_params[num_frames]`.
+		if name.contains('[') {
+			return name.split(['[', ']']).any(|part| uncounted(part, value, true).is_some()).then(|| name.clone());
+		}
+		uncounted(name, value, false)
+	})
 }
 
 fn uncounted(name: &str, value: &Value, nested: bool) -> Option<String> {
 	const SIZES: [&str; 9] = ["numframes", "frames", "framecount", "width", "height", "durationseconds", "durationsecs", "videolength", "videoduration"];
 	const COUNTS: [&str; 11] = ["batchsize", "numoutputsperprompt", "numvideosperprompt", "numimagesperprompt", "n", "samplecount", "numsamples", "numoutputs", "numvideos", "numberofvideos", "numberresults"];
-	const COUNTED: [&str; 5] = ["seconds", "duration", "resolution", "size", "generateaudio"];
+	const COUNTED: [&str; 7] = ["seconds", "duration", "resolution", "size", "generateaudio", "servicetier", "previousjobid"];
 	if value.is_null() {
 		return None;
 	}
@@ -366,14 +372,26 @@ fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
 	if resolutions.is_empty() {
 		resolutions.push("720p".to_owned());
 	}
-	let silent = fields.get("generate_audio").is_some_and(|value| match value {
-		Value::String(text) => ["false", "0", "no", "off"].contains(&text.to_ascii_lowercase().as_str()),
-		value => value == false,
-	});
+	let silent = fields.get("generate_audio").is_some_and(is_off);
 	VideoEstimate {
 		seconds: u32::try_from(seconds).unwrap_or(u32::MAX),
 		resolutions,
 		audio: !silent,
+	}
+}
+
+fn is_off(value: &Value) -> bool {
+	match value {
+		Value::String(text) => ["false", "0", "no", "off"].contains(&text.to_ascii_lowercase().as_str()),
+		value => value == false,
+	}
+}
+
+/// Turns a JSON body's `generate_audio` given as text into the boolean it stands for, which is all the finished video is
+/// priced by; Omniference does so for forms.
+pub fn read_audio_flag(fields: &mut Map<String, Value>) {
+	if let Some(audio) = fields.get_mut("generate_audio").filter(|audio| audio.is_string()) {
+		*audio = Value::Bool(!is_off(audio));
 	}
 }
 

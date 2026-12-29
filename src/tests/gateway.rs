@@ -835,10 +835,17 @@ mod estimate {
 			("duration", serde_json::json!({"extra_params": r#"{"duration": 60}"#})),
 			("extra_params", serde_json::json!({"extra_params": r#"{"num_frames": 2400, "x": NaN}"#})),
 			("num_outputs_per_prompt", serde_json::json!({"num_outputs_per_prompt": 10})),
+			("extra_params[num_frames]", serde_json::json!({"extra_params[num_frames]": "2400"})),
+			("seconds[]", serde_json::json!({"seconds[]": "60"})),
+			("previous_job_id", serde_json::json!({"extra_body": {"previous_job_id": "video_1"}})),
 		] {
 			assert_eq!(uncounted(body).as_deref(), Some(field));
 		}
 		assert_eq!(uncounted(serde_json::json!({"prompt": r#"{"scene": "a gear", "duration": "8s"}"#, "negative_prompt": "[blurry"})), None);
+		assert_eq!(uncounted(serde_json::json!({"input_reference[image_url]": "https://example.com/cat.png"})), None);
+		let mut spelled = fields(serde_json::json!({"generate_audio": "False"}));
+		crate::types::gateway::estimate::read_audio_flag(&mut spelled);
+		assert_eq!(spelled["generate_audio"], false);
 		assert_eq!(uncounted(serde_json::json!({"n": 1, "seconds": 8, "size": "720p", "fps": 24, "width": null, "provider": {"only": ["x"]}})), None);
 	}
 
@@ -866,6 +873,7 @@ mod estimate {
 			(InferenceError::Timeout, true),
 			(provider(429), false),
 			(provider(503), false),
+			(provider(500), true),
 			(provider(504), true),
 		] {
 			assert_eq!(may_have_started(&error), started, "{error}");

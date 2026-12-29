@@ -3,7 +3,7 @@
 
 use super::media::{admit, run_with_fallback};
 use super::stored::unknown_object;
-use crate::types::gateway::estimate::{ambiguous_video_field, uncounted_video_field};
+use crate::types::gateway::estimate::{ambiguous_video_field, read_audio_flag, uncounted_video_field};
 use crate::types::models::ModelPricing;
 use crate::types::{
 	GatewayAuthContext, GatewayRequestScope, GatewayRoute, JobState, MayHaveStarted, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
@@ -35,6 +35,9 @@ pub async fn run_video(state: &Arc<JobState>, mut scope: GatewayRequestScope<'_>
 	if let Some(field) = uncounted_video_field(&fields) {
 		let message = translation("gateway.errors.video_uncounted").replace("{field}", &field);
 		return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body");
+	}
+	if form.is_none() {
+		read_audio_flag(&mut fields);
 	}
 	let earlier = match find_earlier(state, scope.context, fields.get("previous_job_id")).await {
 		Ok(earlier) => earlier,
@@ -185,7 +188,7 @@ fn metadata_uuid(request: &VideoRequestIR, key: &str) -> Option<Uuid> {
 /// Omniference does not tell a connection that was never made from one that broke after the request was sent.
 pub(crate) fn may_have_started(error: &InferenceError) -> bool {
 	match error {
-		InferenceError::Provider { http_status, .. } => matches!(http_status, Some(408 | 502 | 504 | 520..=524)),
+		InferenceError::Provider { http_status, .. } => matches!(http_status, Some(408 | 500 | 502 | 504 | 520..=524)),
 		InferenceError::Upstream(_) | InferenceError::Timeout | InferenceError::Cancelled | InferenceError::Internal(_) => true,
 		InferenceError::InvalidRequest(_) | InferenceError::Forbidden { .. } => false,
 	}
