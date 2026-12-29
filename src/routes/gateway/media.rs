@@ -10,8 +10,9 @@ use crate::types::{
 use crate::utils::gateway_limits;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Extension, State, multipart::Multipart, multipart::MultipartRejection};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use omniference::adapters::AdapterError;
 use omniference::server::SkinAwareJson;
 use omniference::skins::common::SkinInputError;
@@ -176,7 +177,7 @@ where
 			None => None,
 		};
 		let payload = build(inference.engine_model_id.clone(), routing).await;
-		own_refusal(send_skin(inference, &run, payload, &handler).await.0).await
+		own_refusal(opening_error(send_skin(inference, &run, payload, &handler).await.0).await).await
 	};
 	let Some(mut fallback) = MediaFallback::start(&inference) else {
 		let (answer, enforced) = with_guard_action(attempt(&inference, body)).await;
@@ -208,6 +209,52 @@ where
 		}
 	};
 	gateway_limits::complete(state, admission, response)
+}
+
+/// A stream whose first event is an error as the error response it would have been without streaming, so that the attempt
+/// counts as failed; any other response unchanged.
+pub(crate) async fn opening_error(response: Response) -> Response {
+	let streams = response.headers().get(CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+	if !streams || !response.status().is_success() {
+		return response;
+	}
+	let (parts, body) = response.into_parts();
+	let mut rest = body.into_data_stream();
+	let (mut chunks, mut start) = (Vec::new(), Vec::new());
+	let mut first = None;
+	while first.is_none() && start.len() < MAX_ERROR_BYTES {
+		let Some(chunk) = rest.next().await else { break };
+		if let Ok(bytes) = &chunk {
+			start.extend_from_slice(bytes);
+			first = first_event(&start);
+		}
+		let broken = chunk.is_err();
+		chunks.push(chunk);
+		if broken {
+			break;
+		}
+	}
+	match first.flatten().filter(|event| !event["error"].is_null()) {
+		Some(event) => (error_status(&event["error"]), axum::Json(event)).into_response(),
+		None => Response::from_parts(parts, Body::from_stream(futures_util::stream::iter(chunks).chain(rest))),
+	}
+}
+
+/// The first complete `data` line of an event stream; `Some(None)` when it is no JSON.
+fn first_event(start: &[u8]) -> Option<Option<Value>> {
+	let complete = start.iter().rposition(|byte| *byte == b'\n')?;
+	let data = start[..complete].split(|byte| *byte == b'\n').find_map(|line| line.strip_prefix(b"data:"))?;
+	Some(serde_json::from_slice(data).ok())
+}
+
+/// The HTTP status an error in a stream names, else that of a failed upstream.
+fn error_status(error: &Value) -> StatusCode {
+	let number = |value: &Value| value.as_u64().or_else(|| value.as_str()?.parse().ok());
+	let named = ["code", "status"].into_iter().find_map(|name| number(&error[name]));
+	named
+		.and_then(|code| StatusCode::from_u16(u16::try_from(code).ok()?).ok())
+		.filter(|status| status.is_client_error() || status.is_server_error())
+		.unwrap_or(StatusCode::BAD_GATEWAY)
 }
 
 /// Tells a refusal of Omniference itself, whose target cannot honour the request although another may, from an answer:
