@@ -186,14 +186,18 @@ where
 	let mut enforced = None;
 	while let Some(model_id) = fallback.next_target(state, &run, &mut inference).await {
 		let (answer, action) = with_guard_action(attempt(&inference, body.clone())).await;
-		enforced = action;
 		match answer {
 			Ok(response) => {
+				enforced = action;
 				if fallback.record(model_id, &inference, response) {
 					break;
 				}
 			}
-			Err(refusal) => fallback.refuse(model_id, &inference, *refusal),
+			Err(refusal) => {
+				if fallback.refuse(model_id, &inference, *refusal) {
+					enforced = action;
+				}
+			}
 		}
 	}
 	let response = match fallback.finish(&mut inference) {

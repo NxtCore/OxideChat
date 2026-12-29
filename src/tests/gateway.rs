@@ -789,7 +789,7 @@ mod estimate {
 		use crate::types::PromptFields;
 		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| !prompt.unreadable);
 		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
-		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({"prompt": "a", "input_ids": [1]}), serde_json::json!({})] {
+		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({"prompt": "a", "input_ids": [1]}), serde_json::json!({"prompt": "a", "Input_IDs": [1]}), serde_json::json!({})] {
 			assert!(!readable(body.clone()), "{body}");
 		}
 		let body = serde_json::json!({"model": "m", "prompt": "a", "stop": "b", "temperature": 1, "memory": "c", "extra": {"system": ["d"]}});
