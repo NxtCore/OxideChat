@@ -120,8 +120,11 @@ import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 import type {ModelList} from '~/types/chat';
 
 const props = defineProps<{
-	/** The model list with its search, paging and filter: `reactive(useModelPicker(...))`, owned by the caller. */
-	picker: ModelPickerState;
+	/** The model list with its search, paging and filter, owned by the caller: `reactive(useModelPicker(...))`, or an object of the same shape over a list the page already holds. */
+	picker: Pick<
+		ModelPickerState,
+		'models' | 'providers' | 'loading' | 'loadingMore' | 'searchQuery' | 'selectedFilter' | 'canLoadMore' | 'onSearchInput' | 'selectFilter'
+	> & {loadMore: () => unknown};
 	/** Shown in place of the models, when the caller has nothing to list. */
 	empty?: string | null;
 	isSelected?: (model: ModelList) => boolean;

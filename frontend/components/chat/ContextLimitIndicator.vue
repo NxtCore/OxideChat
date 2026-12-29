@@ -1,82 +1,61 @@
 <template>
-	<ShadTooltip>
-		<ShadTooltipTrigger as-child>
-			<button
+	<ShadPopover v-if="limit || modelStore.contextTokens">
+		<ShadPopoverTrigger as-child>
+			<ShadButton
 				type="button"
+				variant="ghost"
+				size="sm"
+				class="h-8 gap-1.5 rounded-full px-2 text-xs tabular-nums text-muted-foreground has-[>svg]:px-2"
 				data-testid="context-indicator"
-				class="inline-flex h-8 items-center gap-1 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-				:aria-label="store.getTranslation('chat.context_indicator.percent_used', {percent: displayPercentage})"
+				:aria-label="label"
+				:title="label"
 			>
-				<svg class="h-5 w-5 -rotate-90" viewBox="0 0 36 36" aria-hidden="true">
-					<circle cx="18" cy="18" r="15.5" fill="none" stroke="currentColor" stroke-width="4" class="text-muted-foreground/20" />
-					<circle
-						cx="18"
-						cy="18"
-						r="15.5"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="4"
-						:stroke-dasharray="`${circumference} ${circumference}`"
-						:stroke-dashoffset="strokeOffset"
-						stroke-linecap="round"
-						class="transition-all duration-300"
-						:class="colorClass"
-					/>
+				<svg v-if="limit" class="size-4 -rotate-90" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+					<circle cx="10" cy="10" r="8" class="text-muted-foreground/30" />
+					<circle v-if="percent" cx="10" cy="10" r="8" pathLength="100" :stroke-dasharray="`${percent} 100`" stroke-linecap="round" class="motion-safe:transition-[stroke-dasharray]" :class="color" />
 				</svg>
-				<span v-if="showNumber" class="text-[10px] font-medium tabular-nums" :class="colorClass" data-testid="context-indicator-percent">{{ displayPercentage }}%</span>
-			</button>
-		</ShadTooltipTrigger>
-
-		<ShadTooltipContent side="bottom">
-			<div class="space-y-1 text-xs">
-				<p class="font-medium">{{ store.getTranslation('chat.context_indicator.usage') }}</p>
-				<p>{{ store.getTranslation('chat.context_indicator.percent_used', {percent: displayPercentage}) }}</p>
-				<p class="text-muted-foreground">{{ formatTokens(modelStore.contextTokens) }} / {{ formatTokens(contextLimit) }} {{ store.getTranslation('chat.context_indicator.tokens') }}</p>
-				<p v-if="isNearLimit" class="text-warning">{{ store.getTranslation('chat.context_indicator.approaching_limit') }}</p>
+				<Gauge v-else aria-hidden="true" />
+				<span v-if="limit" data-testid="context-indicator-percent" :class="nearLimit ? color : ''">{{ displayed }}%</span>
+			</ShadButton>
+		</ShadPopoverTrigger>
+		<ShadPopoverContent side="top" :collision-padding="8" :aria-label="title" class="w-64 max-w-[calc(100vw-1rem)] space-y-2.5 rounded-xl p-3 text-xs" data-testid="context-details">
+			<div class="flex items-center justify-between gap-2">
+				<span class="font-semibold">{{ title }}</span>
+				<span v-if="limit" class="font-medium tabular-nums" :class="color">{{ displayed }}%</span>
 			</div>
-		</ShadTooltipContent>
-	</ShadTooltip>
+			<div v-if="limit" class="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+				<div class="h-full rounded-full bg-current" :class="color" :style="{width: `${percent}%`}" />
+			</div>
+			<p class="tabular-nums text-muted-foreground">{{ tokens }}</p>
+			<p v-if="nearLimit" class="flex items-center gap-1.5 font-medium text-warning">
+				<TriangleAlert class="size-3.5 shrink-0" aria-hidden="true" />
+				{{ store.getTranslation('chat.context_indicator.approaching_limit') }}
+			</p>
+		</ShadPopoverContent>
+	</ShadPopover>
 </template>
 
 <script setup lang="ts">
+import {Gauge, TriangleAlert} from 'lucide-vue-next';
 import {useModelStore} from '~/stores/modelStore';
 import {useMainStore} from '~/stores';
 
 const modelStore = useModelStore();
 const store = useMainStore();
-const circumference = 2 * Math.PI * 15.5;
-
-const contextLimit = computed(() => {
-	return modelStore.selectedModel?.context_length || 128000;
+const title = computed(() => store.getTranslation('chat.context_indicator.usage'));
+const limit = computed(() => modelStore.selectedModel?.context_length);
+const percent = computed(() => modelStore.contextPercentage);
+const displayed = computed(() => percent.value > 0 && percent.value < 1 ? '<1' : Math.round(percent.value));
+const nearLimit = computed(() => percent.value >= 80);
+const color = computed(() => percent.value >= 90 ? 'text-destructive' : nearLimit.value ? 'text-warning' : 'text-primary');
+const tokens = computed(() => {
+	const language = store.base?.language;
+	const used = modelStore.contextTokens.toLocaleString(language);
+	const counts = limit.value ? `${used} / ${limit.value.toLocaleString(language)}` : used;
+	return `${counts} ${store.getTranslation('chat.context_indicator.tokens')}`;
 });
-
-const percentage = computed(() => {
-	return modelStore.contextPercentage;
+const label = computed(() => {
+	const usage = limit.value ? store.getTranslation('chat.context_indicator.percent_used', {percent: displayed.value}) : title.value;
+	return `${usage} · ${tokens.value}`;
 });
-
-const displayPercentage = computed(() => {
-	return Math.round(percentage.value);
-});
-
-const strokeOffset = computed(() => {
-	return circumference - (percentage.value / 100) * circumference;
-});
-
-const showNumber = computed(() => percentage.value >= 50);
-
-const isNearLimit = computed(() => {
-	return percentage.value > 80;
-});
-
-const colorClass = computed(() => {
-	if (percentage.value > 90) return 'text-destructive';
-	if (percentage.value > 75) return 'text-warning';
-	return 'text-primary';
-});
-
-function formatTokens(tokens: number): string {
-	if (tokens >= 1000000) return `${(tokens / 1000000).toFixed(1)}M`;
-	if (tokens >= 1000) return `${(tokens / 1000).toFixed(0)}K`;
-	return tokens.toString();
-}
 </script>

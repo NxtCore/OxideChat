@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n\t\t\tDELETE FROM files f\n\t\t\tWHERE f.kind = 'image'\n\t\t\t  AND CASE WHEN $1::uuid IS NULL THEN f.source = ANY($3) AND f.created_at < NOW() - INTERVAL '1 day'\n\t\t\t           ELSE f.user_id = $1 AND f.id = ANY($2) END\n\t\t\t  AND NOT EXISTS (\n\t\t\t      SELECT 1 FROM messages m\n\t\t\t      WHERE m.content_parts @> jsonb_build_array(jsonb_build_object('type', 'image', 'image_id', f.id::text))\n\t\t\t  )\n\t\t\t  AND NOT EXISTS (SELECT 1 FROM tool_executions t WHERE t.output ? 'image_id' AND t.output->>'image_id' = f.id::text)\n\t\t\t  AND NOT EXISTS (SELECT 1 FROM image_results r WHERE r.file_id = f.id)\n\t\t\t  AND NOT EXISTS (SELECT 1 FROM (SELECT UNNEST(layer_ids) AS id FROM image_results) layer WHERE layer.id = f.id)\n\t\t\tRETURNING f.file_path\n\t\t\t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "file_path",
+        "type_info": "Varchar",
+        "origin": {
+          "Table": {
+            "table": "files",
+            "name": "file_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "78f6086fe3c95d9be6908e0f98f0aae32c435886d23b77296ebd498ab5f87198"
+}
