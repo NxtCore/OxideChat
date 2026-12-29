@@ -73,8 +73,6 @@ export function useProviderSetup() {
 		value => {
 			if (value === 'BEDROCK') form.googleAuth = false;
 			else form.awsAuth = false;
-			const own = value && value !== existing.value?.kind && !hosted.value ? [...(KIND_OWN_PROTOCOLS[value] ?? []), ...(KIND_OWN_API[value] ?? [])] : [];
-			if (own.includes('rerank')) form.protocols = form.protocols.filter(protocol => protocol !== 'rerank_v2');
 		},
 	);
 	watch(
@@ -186,12 +184,18 @@ export function useProviderSetup() {
 		const own = kind.value ? (KIND_OWN_PROTOCOLS[kind.value] ?? []) : [];
 		return mainProtocol.value ? [...own.filter(protocol => !CHAT_PROTOCOLS.includes(protocol)), mainProtocol.value] : own;
 	});
-	const ownApi = computed(() => (kind.value ? (KIND_OWN_API[kind.value] ?? []) : []).filter(protocol => !form.protocols.includes(protocol)));
-	const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || form.protocols.includes(protocol)));
+	/** Cohere's v2 rerank would replace the working rerank of a kind that has its own, unless the provider was saved with it. */
+	const takesRerankV2 = computed(() => {
+		const own = kind.value ? [...(KIND_OWN_PROTOCOLS[kind.value] ?? []), ...(KIND_OWN_API[kind.value] ?? [])] : [];
+		const saved = existing.value?.kind === kind.value && existing.value?.protocols?.includes('rerank_v2');
+		return Boolean(saved) || !own.includes('rerank');
+	});
+	const listed = computed(() => form.protocols.filter(protocol => protocol !== 'rerank_v2' || takesRerankV2.value));
+	const ownApi = computed(() => (kind.value ? (KIND_OWN_API[kind.value] ?? []) : []).filter(protocol => !listed.value.includes(protocol)));
+	const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || listed.value.includes(protocol)));
 	const servedProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => nativeProtocols.value.includes(protocol) || ownApi.value.includes(protocol)));
-	/** Whether the route can be listed: Cohere's v2 rerank would replace the working rerank of a kind that has its own. */
 	function offered(protocol: Protocol): boolean {
-		return protocol !== 'rerank_v2' || form.protocols.includes(protocol) || ![...ownProtocols.value, ...ownApi.value].includes('rerank');
+		return protocol !== 'rerank_v2' || takesRerankV2.value;
 	}
 
 	/** Only an OpenAI-compatible server may speak another chat protocol than its kind's. */
@@ -276,7 +280,7 @@ export function useProviderSetup() {
 
 	function settings(models: FixedModel[] | null) {
 		return {
-			protocols: form.protocols.filter(protocol => !ownProtocols.value.includes(protocol)),
+			protocols: listed.value.filter(protocol => !ownProtocols.value.includes(protocol)),
 			paths: customPaths(),
 			chat_protocol: form.chatProtocol && form.chatProtocol !== ownProtocol.value ? form.chatProtocol : null,
 			vendor: form.vendor.trim() || null,
