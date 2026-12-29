@@ -16,6 +16,7 @@ mod storage {
 			metadata: Default::default(),
 			estimated_cost: rust_decimal::Decimal::ONE,
 			created: None,
+			relayed: true,
 		}
 	}
 
@@ -41,6 +42,35 @@ mod storage {
 			assert!(ProviderObject::find_for_key(&pool, &context, ObjectKind::Conversation, "resp_1").await?.is_none());
 			assert!(!ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Response, "resp_unknown").await?);
 		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn the_object_of_a_deleted_key_stays_someone_elses(pool: PgPool) -> TestResult {
+		let user = create_user(&pool).await?;
+		let scopes = || serde_json::json!(["inference:write"]);
+		let (deleted, _) = create_key_in_new_team(&pool, user, scopes()).await?;
+		let (_, other) = create_key_in_new_team(&pool, user, scopes()).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		ProviderObject::insert(&pool, (ObjectKind::Conversation, "conv_1"), &provider_id, &deleted, None).await?;
+		sqlx::query("DELETE FROM gateway_api_keys WHERE id = $1").bind(deleted).execute(&pool).await?;
+		let context = context(&pool, &other).await?;
+		assert!(ProviderObject::belongs_to_another(&pool, &context, ObjectKind::Conversation, "conv_1").await?);
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn a_job_follows_its_provider_and_the_end_of_its_stream(pool: PgPool) -> TestResult {
+		let user = create_user(&pool).await?;
+		let (key_id, _) = create_key_in_new_team(&pool, user, serde_json::json!(["inference:write"])).await?;
+		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
+		ProviderObject::insert(&pool, (ObjectKind::Response, "resp_job"), &provider_id, &key_id, Some(&job())).await?;
+		let [open] = <[ProviderObject; 1]>::try_from(ProviderObject::unfinished(&pool).await?).map_err(|_| "one job")?;
+		assert!(open.job.as_ref().is_some_and(|job| job.relayed));
+		open.end_relay(&pool).await?;
+		sqlx::query("UPDATE providers SET name = 'Renamed' WHERE id = $1").bind(provider_id).execute(&pool).await?;
+		assert_eq!(open.current_provider_name(&pool).await?.as_deref(), Some("Renamed"));
+		assert!(open.take_job(&pool).await?.is_some_and(|job| !job.relayed));
 		Ok(())
 	}
 

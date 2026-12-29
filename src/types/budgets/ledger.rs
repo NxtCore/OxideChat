@@ -83,7 +83,7 @@ pub struct TokenEstimate {
 	pub service_tier: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 /// Conservative non-text usage of a request, priced only by models that have a rate for it.
 pub struct UnitEstimate {
 	pub input_audio_tokens: u64,
@@ -97,12 +97,12 @@ pub struct UnitEstimate {
 	pub video: Option<VideoEstimate>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 /// The video a request asks for.
 pub struct VideoEstimate {
 	pub seconds: u32,
-	/// The short side in pixels.
-	pub height: u32,
+	/// Its name or `WIDTHxHEIGHT`, as the client gave it; the price list knows every spelling.
+	pub resolution: String,
 	pub audio: bool,
 }
 
@@ -112,7 +112,7 @@ impl VideoEstimate {
 	pub fn usage(self) -> omniference::catalog::VideoUsage {
 		omniference::catalog::VideoUsage {
 			seconds: f64::from(self.seconds),
-			resolution: Some(if self.height >= 2160 { "4k".to_owned() } else { format!("{}p", self.height) }),
+			resolution: Some(self.resolution),
 			audio: Some(self.audio),
 		}
 	}

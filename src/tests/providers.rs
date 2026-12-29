@@ -179,12 +179,12 @@ mod secret_redirect {
 
 #[cfg(test)]
 mod chat_protocol {
-	use crate::types::providers::{Protocol, ProviderKind, RouteResponse};
+	use crate::types::providers::{Protocol, ProviderKind, ProviderPaths, RouteResponse};
 
 	#[test]
 	fn a_chat_protocol_replaces_the_kinds_in_the_listed_routes() {
 		let route = |chat_protocol, inbound| {
-			RouteResponse::all(&ProviderKind::OpenaiCompat, None, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
+			RouteResponse::all(&ProviderKind::OpenaiCompat, None, (&[], &ProviderPaths::new()), chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
 		};
 		assert_eq!(route(None, Protocol::Chat), Some((Some(Protocol::Chat), true)));
 		assert_eq!(route(None, Protocol::Responses), Some((Some(Protocol::Chat), false)));
@@ -195,9 +195,17 @@ mod chat_protocol {
 	}
 
 	#[test]
+	fn a_google_provider_serves_videos_only_with_a_path_for_its_models() {
+		let routes = |paths: &ProviderPaths| RouteResponse::all(&ProviderKind::Google, None, (&[], paths), None, "video");
+		assert!(routes(&ProviderPaths::new()).is_empty());
+		let vertex = ProviderPaths::from([("/v1/videos".to_owned(), "/v1/projects/p/locations/l/publishers/google/models".to_owned())]);
+		assert_eq!(routes(&vertex), [RouteResponse { inbound: Protocol::Videos, outbound: None, native: false }]);
+	}
+
+	#[test]
 	fn a_bedrock_model_with_messages_serves_messages_natively() {
 		let route = |chat_protocol, inbound| {
-			RouteResponse::all(&ProviderKind::Bedrock, None, &[], chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
+			RouteResponse::all(&ProviderKind::Bedrock, None, (&[], &ProviderPaths::new()), chat_protocol, "chat").into_iter().find(|route| route.inbound == inbound).map(|route| (route.outbound, route.native))
 		};
 		assert_eq!(route(Some(Protocol::Messages), Protocol::Messages), Some((Some(Protocol::Messages), true)));
 		assert_eq!(route(Some(Protocol::Messages), Protocol::Chat), Some((Some(Protocol::Messages), false)));

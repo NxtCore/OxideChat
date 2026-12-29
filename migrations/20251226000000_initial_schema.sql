@@ -228,11 +228,18 @@ CREATE TABLE IF NOT EXISTS usage (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Whether a model makes videos and does not chat: one that also writes text and has tools or reasoning (Gemini Omni) is a chat model.
+CREATE OR REPLACE FUNCTION model_only_makes_videos(caps JSONB, outputs JSONB) RETURNS BOOLEAN
+LANGUAGE SQL IMMUTABLE AS $$
+    SELECT caps ? 'VIDEO_GENERATION' AND NOT (outputs ? 'TEXT' AND caps ?| ARRAY['TOOLS', 'REASONING'])
+$$;
+
 -- Whether a model answers chat requests, from its capabilities and output modalities (the admin's or the model's own):
--- not embeddings, reranking, speech, OCR, System One, moderation or videos, not an image generator (image output counts even with tools or reasoning) and not decisions only.
+-- not embeddings, reranking, speech, OCR, System One, moderation or videos alone, not an image generator (image output counts even with tools or reasoning) and not decisions only.
 CREATE OR REPLACE FUNCTION model_serves_chat(caps JSONB, outputs JSONB) RETURNS BOOLEAN
 LANGUAGE SQL IMMUTABLE AS $$
-    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE', 'MODERATION', 'VIDEO_GENERATION']
+    SELECT NOT caps ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'SYSTEM_ONE', 'MODERATION']
+        AND NOT model_only_makes_videos(caps, outputs)
         AND NOT outputs ? 'EMBEDDINGS'
         AND NOT ((caps ? 'IMAGE_GENERATION' OR outputs ? 'IMAGE') AND NOT caps ? 'DECISION' AND NOT (outputs ? 'TEXT' AND NOT outputs ? 'IMAGE' AND caps ?| ARRAY['TOOLS', 'REASONING']))
         AND NOT (caps ? 'DECISION' AND NOT caps ?| ARRAY['TOOLS', 'REASONING'])
@@ -4072,6 +4079,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'gateway.errors.auth_unavailable', 'Authentication service unavailable'),
     ('en', 'gateway.errors.insufficient_scope', 'API key is not permitted to use this endpoint'),
     ('en', 'gateway.errors.list_models', 'Failed to list models'),
+    ('en', 'gateway.errors.guard_unreadable', 'Guard rules apply to this request, but its prompt cannot be read, so it was not sent.'),
+    ('en', 'gateway.errors.provider_unrestrictable', 'Your key may only use certain upstream providers, and this kind of request cannot be limited to them.'),
     ('en', 'gateway.errors.model_missing', 'Missing required parameter: ''model''.'),
     ('en', 'gateway.errors.stored_not_found', 'No object found with ID ''{id}''.'),
     ('en', 'gateway.errors.stored_running', 'This response is still running. Cancel it or wait until it finished before you delete it.'),
@@ -4093,6 +4102,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.auth_unavailable', 'Authentifizierungsdienst ist nicht verfügbar'),
     ('de', 'gateway.errors.insufficient_scope', 'Der API-Schlüssel ist für diesen Endpunkt nicht berechtigt'),
     ('de', 'gateway.errors.list_models', 'Modelle konnten nicht geladen werden'),
+    ('de', 'gateway.errors.guard_unreadable', 'Für diese Anfrage gelten Schutzregeln, aber ihr Prompt kann nicht gelesen werden. Sie wurde deshalb nicht gesendet.'),
+    ('de', 'gateway.errors.provider_unrestrictable', 'Dein Schlüssel darf nur bestimmte Upstream-Anbieter nutzen, und diese Art von Anfrage lässt sich nicht auf sie beschränken.'),
     ('de', 'gateway.errors.model_missing', 'Erforderlicher Parameter fehlt: ''model''.'),
     ('de', 'gateway.errors.stored_not_found', 'Kein Objekt mit der ID ''{id}'' gefunden.'),
     ('de', 'gateway.errors.stored_running', 'Diese Antwort läuft noch. Brich sie ab oder warte, bis sie fertig ist, bevor du sie löschst.'),
@@ -4576,7 +4587,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'developer.models.type', 'Type'),
     ('en', 'developer.models.all_types', 'All types'),
     ('en', 'developer.endpoints.models', 'Lists the models your key can call'),
-    ('en', 'developer.endpoints.count_tokens', 'Counts the input tokens of a request, for free'),
+    ('en', 'developer.endpoints.count_tokens', 'Counts the input tokens of a request without running it'),
     ('en', 'developer.endpoints.stored_responses', 'Read, delete or cancel a stored response'),
     ('en', 'developer.endpoints.conversations', 'Create, read and change conversations and their items'),
     ('en', 'developer.endpoints.video_jobs', 'Poll a video job; /content downloads the video, DELETE removes it'),
@@ -4680,7 +4691,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'developer.models.type', 'Typ'),
     ('de', 'developer.models.all_types', 'Alle Typen'),
     ('de', 'developer.endpoints.models', 'Listet die Modelle, die dein Schlüssel aufrufen kann'),
-    ('de', 'developer.endpoints.count_tokens', 'Zählt kostenlos die Eingabe-Tokens einer Anfrage'),
+    ('de', 'developer.endpoints.count_tokens', 'Zählt die Eingabe-Tokens einer Anfrage, ohne sie auszuführen'),
     ('de', 'developer.endpoints.stored_responses', 'Eine gespeicherte Antwort lesen, löschen oder abbrechen'),
     ('de', 'developer.endpoints.conversations', 'Unterhaltungen und ihre Einträge anlegen, lesen und ändern'),
     ('de', 'developer.endpoints.video_jobs', 'Einen Videoauftrag abfragen; /content lädt das Video herunter, DELETE löscht es'),
@@ -8030,12 +8041,13 @@ CREATE TABLE IF NOT EXISTS gateway_route_pins (
 CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
 
 -- Stored responses, conversations and video jobs: which provider keeps them and which key made them, since the provider only sees
--- its own API key. `job` holds what is needed to record a video or a background response once it finished (`ProviderJob`), NULL afterwards.
+-- its own API key. A row outlives its key, so that an object nobody may use anymore does not count as unknown. `job` holds what is
+-- needed to record a video or a background response once it finished (`ProviderJob`), NULL afterwards.
 CREATE TABLE IF NOT EXISTS gateway_provider_objects (
     kind TEXT NOT NULL CHECK (kind IN ('response', 'conversation', 'video')),
     object_id TEXT NOT NULL,
     provider_id UUID NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
-    api_key_id UUID NOT NULL REFERENCES gateway_api_keys(id) ON DELETE CASCADE,
+    api_key_id UUID REFERENCES gateway_api_keys(id) ON DELETE SET NULL,
     job JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (kind, object_id, provider_id)

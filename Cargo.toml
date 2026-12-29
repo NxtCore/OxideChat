@@ -48,7 +48,7 @@ rust_decimal = { version = "1.43.0", features = ["db-postgres", "serde"] }
 futures-util = "0.3.34"
 http-body = "1"
 async-stream = "0.3.6"
-tokio-util = "0.7.20"
+tokio-util = { version = "0.7.20", features = ["rt"] }
 extism = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

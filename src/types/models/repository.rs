@@ -426,7 +426,8 @@ impl Model {
 					$6 = 'guard'
 					AND COALESCE(m.is_enabled, false)
 					AND COALESCE(p.is_enabled, false)
-					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'MODERATION', 'VIDEO_GENERATION']
+					AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'OCR', 'MODERATION']
+					AND NOT model_only_makes_videos(COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb))
 					AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'EMBEDDINGS'
 					AND NOT ((COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'IMAGE_GENERATION' OR COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE') AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ? 'DECISION' AND NOT (COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'TEXT' AND NOT COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb) ? 'IMAGE' AND COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['TOOLS', 'REASONING']))
 				)
@@ -439,7 +440,8 @@ impl Model {
 						OR (
 							EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.input_modalities, m.input_modalities, '[]'::jsonb)) AS input(value) WHERE LOWER(input.value) = 'image')
 							AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb)) AS output(value) WHERE LOWER(output.value) = 'text')
-							AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE', 'MODERATION', 'VIDEO_GENERATION']
+							AND NOT COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb) ?| ARRAY['EMBEDDINGS', 'RERANK', 'SPEECH_TO_TEXT', 'TEXT_TO_SPEECH', 'SYSTEM_ONE', 'MODERATION']
+							AND NOT model_only_makes_videos(COALESCE(sys_mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(sys_mc.output_modalities, m.output_modalities, '[]'::jsonb))
 						)
 					)
 				)

@@ -184,9 +184,18 @@ export function useProviderSetup() {
 		const own = kind.value ? (KIND_OWN_PROTOCOLS[kind.value] ?? []) : [];
 		return mainProtocol.value ? [...own.filter(protocol => !CHAT_PROTOCOLS.includes(protocol)), mainProtocol.value] : own;
 	});
-	const ownApi = computed(() => (kind.value ? (KIND_OWN_API[kind.value] ?? []) : []).filter(protocol => !form.protocols.includes(protocol)));
+	const ownApi = computed(() => {
+		const own = kind.value ? (KIND_OWN_API[kind.value] ?? []) : [];
+		const veo: Protocol[] = kind.value === 'GOOGLE' && form.paths[UPSTREAM_PATHS.videos]?.trim() ? ['videos'] : [];
+		return [...own, ...veo].filter(protocol => !form.protocols.includes(protocol));
+	});
 	const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || form.protocols.includes(protocol)));
 	const servedProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => nativeProtocols.value.includes(protocol) || ownApi.value.includes(protocol)));
+	/** Whether the route can be listed: Cohere's v2 rerank would replace the working rerank of a kind that has its own. */
+	function offered(protocol: Protocol): boolean {
+		return protocol !== 'rerank_v2' || form.protocols.includes(protocol) || ![...ownProtocols.value, ...ownApi.value].includes('rerank');
+	}
+
 	/** Only an OpenAI-compatible server may speak another chat protocol than its kind's. */
 	const defaultMovable = computed(() => kind.value === 'OPENAI_COMPAT');
 
@@ -222,8 +231,14 @@ export function useProviderSetup() {
 		);
 	}
 
+	/** Stored responses are read below the path of the Responses route, so they have none of their own. */
+	function upstreamPath(protocol: Protocol): string {
+		if (protocol === 'stored_responses') return `${upstreamPath('responses').replace(/\/+$/, '')}/{id}`;
+		return form.paths[UPSTREAM_PATHS[protocol]]?.trim() || UPSTREAM_PATHS[protocol];
+	}
+
 	function upstreamUrl(protocol: Protocol): string {
-		return `${baseUrl.value.replace(/\/+$/, '')}${form.paths[UPSTREAM_PATHS[protocol]]?.trim() || UPSTREAM_PATHS[protocol]}`;
+		return `${baseUrl.value.replace(/\/+$/, '')}${upstreamPath(protocol)}`;
 	}
 
 	const currencyOptions = computed(() => {
@@ -402,6 +417,7 @@ export function useProviderSetup() {
 		startCustom,
 		load,
 		locked,
+		offered,
 		makeDefault,
 		toggleProtocol,
 		upstreamUrl,

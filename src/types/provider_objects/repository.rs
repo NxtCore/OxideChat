@@ -80,6 +80,33 @@ impl ProviderObject {
 		sqlx::query_as(concat!(object_select!(), " WHERE o.job IS NOT NULL ORDER BY o.created_at")).fetch_all(pool).await
 	}
 
+	/// The name its provider has now: a job can outlive a rename. `None` when the provider was deleted.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the database cannot be read.
+	pub async fn current_provider_name(&self, pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+		sqlx::query_scalar("SELECT name FROM providers WHERE id = $1").bind(self.provider_id).fetch_optional(pool).await
+	}
+
+	/// Notes that no stream relays the job anymore, so whoever sees it finish records it.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the row cannot be updated.
+	pub async fn end_relay(&self, pool: &PgPool) -> Result<(), sqlx::Error> {
+		sqlx::query(
+			"UPDATE gateway_provider_objects SET job = jsonb_set(job, '{relayed}', 'false')
+			 WHERE kind = $1 AND object_id = $2 AND provider_id = $3 AND job IS NOT NULL",
+		)
+		.bind(self.kind)
+		.bind(&self.object_id)
+		.bind(self.provider_id)
+		.execute(pool)
+		.await?;
+		Ok(())
+	}
+
 	/// Takes the object's job, so that its usage is recorded only once whoever saw it finish; `None` when it was taken.
 	///
 	/// # Errors

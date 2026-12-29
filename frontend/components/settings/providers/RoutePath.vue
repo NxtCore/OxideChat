@@ -1,7 +1,7 @@
 <template>
 	<div class="flex min-w-0 flex-1 items-center gap-2">
 		<template v-if="setup.ownApi.includes(protocol)" />
-		<template v-else-if="edit && native">
+		<template v-else-if="edit && native && protocol !== 'stored_responses'">
 			<span class="hidden max-w-56 shrink truncate font-mono text-xs text-muted-foreground lg:inline">{{ base }}</span>
 			<ShadInput
 				:id="`provider-path-${protocol}`"

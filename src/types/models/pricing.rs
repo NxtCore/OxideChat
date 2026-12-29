@@ -297,6 +297,7 @@ impl PriceRates {
 		[self.per_audio_second, self.per_character, self.per_request, self.per_search, self.per_page, self.per_video_second]
 			.into_iter()
 			.flatten()
+			.chain(self.video_rates.iter().map(|rate| rate.per_second))
 			.any(|rate| rate > 0.0)
 	}
 }

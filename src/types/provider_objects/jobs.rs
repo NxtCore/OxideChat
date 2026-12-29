@@ -17,8 +17,9 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 const FIRST_POLL: Duration = Duration::from_secs(2);
@@ -38,6 +39,19 @@ pub struct ProviderJob {
 	/// A video job as it was started; the finished one may not repeat its length or resolution.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub created: Option<VideoJob>,
+	/// Set while a stream still relays the job and will record its usage, unless it breaks off.
+	#[serde(default)]
+	pub relayed: bool,
+}
+
+/// Held while a finished job is taken and its usage handed to the cost queue, which would be lost in between.
+static RECORDS: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
+
+/// Lets no further job be recorded and waits for those being recorded, before the cost queue closes. The others stay
+/// open for [`resume_jobs`].
+pub async fn close_job_records() {
+	RECORDS.close();
+	RECORDS.wait().await;
 }
 
 impl ProviderJob {
@@ -102,6 +116,9 @@ impl ProviderObject {
 	pub fn watch(self, state: Arc<JobState>) {
 		tokio::spawn(async move {
 			let Some(job) = &self.job else { return };
+			if let Err(error) = self.end_relay(&state.db).await {
+				tracing::error!(%error, object_id = %self.object_id, "failed to mark a provider job as no longer relayed");
+			}
 			let held = job.hold(&state).await;
 			let reservation = held.reservation.as_ref().map(|reservation| reservation.id);
 			let mut wait = FIRST_POLL;
@@ -130,13 +147,20 @@ impl ProviderObject {
 	///
 	/// Returns an error when the provider cannot be asked or the job cannot be taken; it is then still open.
 	pub async fn settle(&self, state: &JobState, reservation: Option<Uuid>) -> anyhow::Result<JobProgress> {
-		let finished = match self.read().await {
-			Ok(object) if !is_finished(&object) => return Ok(JobProgress::Running),
+		let Some(provider_name) = self.current_provider_name(&state.db).await? else {
+			return Ok(JobProgress::Finished);
+		};
+		let finished = match self.read(&provider_name).await {
+			Ok(object) if !is_finished(self.kind, &object) => return Ok(JobProgress::Running),
 			Ok(object) => object,
 			// The provider no longer has it, so nothing will ever say what it used.
 			Err(InferenceError::Provider { http_status: Some(404), .. }) => Value::Null,
 			Err(error) => return Err(error.into()),
 		};
+		let _recording = RECORDS.token();
+		if RECORDS.is_closed() {
+			return Ok(JobProgress::Running);
+		}
 		let Some(mut job) = self.take_job(&state.db).await? else {
 			return Ok(JobProgress::Finished);
 		};
@@ -144,13 +168,17 @@ impl ProviderObject {
 			Some(id) => job.metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), id.to_string()),
 			None => job.metadata.remove(BUDGET_RESERVATION_METADATA_KEY),
 		};
-		if !self.record(&job, &finished).await && finished["status"] != "completed" {
-			job.log_failure(state, &self.provider_name).await;
+		let recorded = Self::record(&provider_name, &job, &finished).await;
+		if !recorded && job.created.is_some() && finished["status"] == "completed" {
+			tracing::error!(object_id = %self.object_id, provider = %provider_name, "a finished video could not be recorded; its usage is not billed");
+		}
+		if !recorded && (job.created.is_some() || finished["status"] != "completed") {
+			job.log_failure(state, &provider_name).await;
 		}
 		Ok(JobProgress::Finished)
 	}
 
-	async fn read(&self) -> Result<Value, InferenceError> {
+	async fn read(&self, provider_name: &str) -> Result<Value, InferenceError> {
 		let call = StoredCall {
 			protocol: self.kind.protocol(),
 			method: Method::GET,
@@ -158,12 +186,12 @@ impl ProviderObject {
 			query: None,
 			body: None,
 		};
-		let body = ai::get().stored(&self.provider_name, call).await?.into_bytes().await?;
+		let body = ai::get().stored(provider_name, call).await?.into_bytes().await?;
 		serde_json::from_slice(&body).map_err(|error| InferenceError::Upstream(error.to_string()))
 	}
 
-	async fn record(&self, job: &ProviderJob, finished: &Value) -> bool {
-		let Some(provider) = ai::registered_provider(&self.provider_name).await else {
+	async fn record(provider_name: &str, job: &ProviderJob, finished: &Value) -> bool {
+		let Some(provider) = ai::registered_provider(provider_name).await else {
 			return false;
 		};
 		let engine = ai::get();
@@ -175,10 +203,15 @@ impl ProviderObject {
 	}
 }
 
-/// Whether the provider is done with the response or video.
+/// Whether the provider is done with the response or video. A video with a status nobody knows is taken to be running,
+/// since a job given up too early is never billed.
 #[must_use]
-pub fn is_finished(object: &Value) -> bool {
-	!matches!(object["status"].as_str(), Some("queued" | "in_progress"))
+pub fn is_finished(kind: ObjectKind, object: &Value) -> bool {
+	let status = object["status"].as_str();
+	match kind {
+		ObjectKind::Video => matches!(status, Some("completed" | "failed" | "cancelled" | "canceled" | "expired")),
+		_ => !matches!(status, Some("queued" | "in_progress")),
+	}
 }
 
 /// Goes on watching the jobs a restart interrupted.
