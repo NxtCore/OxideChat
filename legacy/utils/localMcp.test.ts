@@ -34,3 +34,22 @@ describe('localMcpRequest security boundary', () => {
 		await expect(localMcpRequest({url: 'http://user:pass@localhost/mcp'}, 'tools/list')).rejects.toThrow('not a local address');
 	});
 });
+
+test('ending a session during initialization prevents the local tool call', async () => {
+	const original = globalThis.fetch;
+	const methods: string[] = [];
+	const {clearInflight, sessionAbortController} = await import('./inflight');
+	const {signal} = sessionAbortController();
+	globalThis.fetch = (async (_url, init) => {
+		expect(init?.signal).toBe(signal);
+		methods.push(JSON.parse(String(init?.body)).method);
+		clearInflight();
+		return Response.json({id: 1, result: {}});
+	}) as typeof fetch;
+	try {
+		await expect(localMcpRequest({url: 'http://localhost/mcp'}, 'tools/call', {}, signal)).rejects.toMatchObject({name: 'AbortError'});
+		expect(methods).toEqual(['initialize']);
+	} finally {
+		globalThis.fetch = original;
+	}
+});

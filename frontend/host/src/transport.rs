@@ -1,5 +1,4 @@
 use std::{
-	collections::HashMap,
 	sync::{
 		Arc, LazyLock, OnceLock,
 		atomic::{AtomicU32, AtomicU64, Ordering},
@@ -166,7 +165,7 @@ struct CookieState {
 	jar: Arc<Jar>,
 }
 
-type Requests = HashMap<u32, RequestState>;
+type Requests = imbl::HashMap<u32, RequestState>;
 
 struct TransportState {
 	cookies: ArcSwapOption<CookieState>,
@@ -212,6 +211,9 @@ impl TransportState {
 	}
 
 	fn remove_request(&self, handle: u32) -> Option<RequestState> {
+		if !self.requests.load().contains_key(&handle) {
+			return None;
+		}
 		self.change_requests(|requests| requests.remove(&handle))
 	}
 
@@ -322,7 +324,12 @@ async fn serve_reads(state: Arc<TransportState>, handle: u32, mut body: Response
 	while let Ok(Some(command)) = tokio::time::timeout(IDLE_ACTOR_TIMEOUT, commands.recv()).await {
 		let result = body.read(&state, command.max_bytes).await;
 		let more = result.as_ref().is_ok_and(|read| !read.done);
-		if command.reply.send(result).is_err() || !more {
+		if !more {
+			state.remove_request(handle);
+			let _ = command.reply.send(result);
+			return;
+		}
+		if command.reply.send(result).is_err() {
 			break;
 		}
 	}
@@ -476,9 +483,6 @@ async fn do_read(state: &TransportState, handle: u32, max_bytes: u32) -> Result<
 	let (reply, answer) = oneshot::channel();
 	commands.send(ReadCommand { max_bytes, reply }).await.map_err(|_| TransportError::Closed)?;
 	let result = answer.await.map_err(|_| TransportError::Closed)??;
-	if result.done {
-		state.remove_request(handle);
-	}
 	serde_json::to_string(&result).map_err(|_| TransportError::Serialize)
 }
 

@@ -1,4 +1,4 @@
-import {View, effect, signal} from 'nsh';
+import {View, cleanup, effect, signal} from 'nsh';
 import {cx} from '../../lib/utils';
 import {useChonkMotion} from '../../lib/chonk';
 import {attributes} from '../../lib/page-parts';
@@ -53,7 +53,7 @@ export default function ChatChonkCat(
 	effect(() => {
 		if (!strideRuns.value) return;
 		const timer = setInterval(() => stride.update(on => !on), 110);
-		return () => clearInterval(timer);
+		cleanup(() => clearInterval(timer));
 	});
 	const drawn = () => (stride() && strideRuns.value) || runs.value;
 

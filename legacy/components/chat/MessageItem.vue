@@ -73,7 +73,7 @@
 					:key="img.image_id"
 					type="button"
 					class="rounded-lg overflow-hidden border border-border max-w-xs cursor-pointer hover:opacity-90 transition-opacity focus-ring-visible"
-					:aria-label="`Preview attached image ${img.image_id}`"
+					:aria-label="store.getTranslation('chat.message_item.preview_attachment', {id: img.image_id})"
 					@click="openImagePreview(img.url, `attached-${img.image_id}.png`)"
 				>
 					<img :src="img.url" class="max-h-64 object-contain" :alt="`Attached image ${img.image_id}`" />
@@ -131,7 +131,7 @@
 							variant="ghost"
 							size="icon"
 							class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
-							aria-label="Previous version"
+							:aria-label="store.getTranslation('chat.message_item.previous_version')"
 							:disabled="message.fork_index <= 1"
 							@click="handleForkNavigation('prev')"
 						>
@@ -145,7 +145,7 @@
 							variant="ghost"
 							size="icon"
 							class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
-							aria-label="Next version"
+							:aria-label="store.getTranslation('chat.message_item.next_version')"
 							:disabled="message.fork_index >= message.sibling_count"
 							@click="handleForkNavigation('next')"
 						>
@@ -570,11 +570,7 @@ const modelDisplayName = computed(() => {
 	return modelId;
 });
 
-const isLastAssistantMessage = computed(() => {
-	const messages = chatStore.messages;
-	const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
-	return lastAssistant?.id === props.message.id;
-});
+const isLastAssistantMessage = computed(() => chatStore.lastAssistantId === props.message.id);
 
 const providerIcon = computed(() => {
 	if (!model.value) return null;

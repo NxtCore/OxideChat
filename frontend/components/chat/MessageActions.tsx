@@ -1,9 +1,10 @@
+import VersionNavigation from './VersionNavigation';
 import {navigator, window} from '../../lib/browser';
 import {View, Text} from 'nsh';
 import {useEmit} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {ShadButton, ShadDialog, ShadDialogTrigger, ShadDialogContent, ShadTooltip, ShadTooltipTrigger, ShadTooltipContent} from '../../ui';
-import {Copy, Check, RefreshCw, Info, ChevronLeft, ChevronRight, GitBranch, Swords} from '../../lib/icons';
+import {Copy, Check, RefreshCw, Info, GitBranch, Swords} from '../../lib/icons';
 import ArenaCompareDialog from './ArenaCompareDialog';
 import type {ChatMessage} from '../../../legacy/types/chat';
 import {useChatStore} from '../../stores/chatStore';
@@ -85,40 +86,7 @@ export default function ChatMessageActions(
 
 	return (
 		<View class={cx('shrink min-w-auto message-actions flex items-center gap-0.5', props.class)}>
-			<If when={props.siblingCount > 1}>
-				<ShadButton
-					class='h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50'
-					type='button'
-					variant='ghost'
-					size='icon'
-					accessibilityLabel='Previous version'
-					disabled={props.currentIndex <= 1}
-					onClick={() => {
-						emit('navigate', 'prev');
-					}}
-				>
-					<ChevronLeft class='h-3.5 w-3.5' accessibilityElementsHidden />
-				</ShadButton>
-				<Text class='shrink min-w-10 text-center text-xs tabular-nums text-muted-foreground select-none'>
-					{props.currentIndex}
-					{'/'}
-					{props.siblingCount}
-				</Text>
-				<ShadButton
-					class='h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50'
-					type='button'
-					variant='ghost'
-					size='icon'
-					accessibilityLabel='Next version'
-					disabled={props.currentIndex >= props.siblingCount}
-					onClick={() => {
-						emit('navigate', 'next');
-					}}
-				>
-					<ChevronRight class='h-3.5 w-3.5' accessibilityElementsHidden />
-				</ShadButton>
-				<View class='shrink block w-px h-4 bg-border/50 mx-0.5' />
-			</If>
+			<VersionNavigation currentIndex={props.currentIndex} siblingCount={props.siblingCount} onNavigate={direction => emit('navigate', direction)} />
 			<ShadTooltip>
 				<ShadTooltipTrigger asChild>
 					<ShadButton

@@ -7,6 +7,8 @@ import {elementFor, host, bindStyle} from './host';
 import {bind, signal, untracked} from './reactivity';
 
 export {batch, cleanup, computed, context, effect, signal, untracked} from './reactivity';
+export type {JSX, Accessor} from 'solid-js';
+export type Signal<T> = ReturnType<typeof signal<T>>;
 
 type Props = Record<string, any>;
 

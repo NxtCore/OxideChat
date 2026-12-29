@@ -1,7 +1,7 @@
 <template>
-	<div ref="containerRef" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat messages" class="flex-1 overflow-y-auto p-4">
+	<div ref="containerRef" role="log" aria-live="polite" aria-relevant="additions" :aria-label="store.getTranslation('chat.message_list.messages')" class="flex-1 overflow-y-auto p-4">
 		<div v-if="loading" role="status" aria-busy="true" class="mx-auto max-w-3xl space-y-4">
-			<span class="sr-only">Loading messages</span>
+			<span class="sr-only">{{ store.getTranslation('chat.message_list.loading') }}</span>
 			<div v-for="i in 3" :key="i" class="flex gap-3" aria-hidden="true">
 				<div class="h-8 w-8 animate-pulse rounded-full bg-muted" />
 				<div class="flex-1 space-y-2">
@@ -21,7 +21,7 @@
 			<ShadButton
 				v-if="showScrollButton"
 				type="button"
-				aria-label="Scroll to bottom"
+				:aria-label="store.getTranslation('chat.message_list.bottom')"
 				class="absolute bottom-36 left-1/2 -translate-x-1/2 rounded-full bg-primary/25 text-primary backdrop-blur-sm hover:bg-background transition-colors"
 				@click="handleScrollButtonClick"
 			>
@@ -37,12 +37,14 @@ import MessageItem from './MessageItem.vue';
 import ArenaRound from './ArenaRound.vue';
 import type {ChatMessage} from '~/types/chat';
 import {useChatStore} from '~/stores/chatStore';
+import {useMainStore} from '~/stores';
 
 const props = defineProps<{
 	messages: ChatMessage[];
 	loading: boolean;
 }>();
 
+const store = useMainStore();
 const chatStore = useChatStore();
 const {announcePolite} = useLiveAnnouncer();
 const containerRef = ref<HTMLElement>();
@@ -54,9 +56,9 @@ watch(
 	([streaming, chatId], [wasStreaming, previousChatId]) => {
 		if (chatId !== previousChatId) return;
 		if (streaming && !wasStreaming) {
-			announcePolite('Assistant is generating a response');
+			announcePolite(store.getTranslation('chat.message_list.generating'));
 		} else if (!streaming && wasStreaming && !props.messages.at(-1)?.stream_error) {
-			announcePolite('Assistant response complete');
+			announcePolite(store.getTranslation('chat.message_list.complete'));
 		}
 	}
 );

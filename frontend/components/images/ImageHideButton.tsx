@@ -5,7 +5,7 @@ import {useMainStore} from '../../stores';
 import {computed} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
 
-export default function ImagesImageHideButton(props: {id: T; name: string} & ComponentProps) {
+export default function ImagesImageHideButton<T extends string | number>(props: {id: T; name: string} & ComponentProps) {
 	const hidden = useModel<T[]>(props, 'hidden', {required: true});
 
 	const store = useMainStore();

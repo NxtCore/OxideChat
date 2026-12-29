@@ -64,12 +64,11 @@ import {adminModelsPath} from '../../../composables/api/models';
 import type {GuardSensitivity} from '../../../utils/guard';
 import type {ComponentProps} from '../../../lib/vue';
 
-type TemplateChoice = (typeof TEMPLATE_CHOICES)[number];
-
 export default function SettingsGuardEditor(props: ComponentProps) {
 	const ACTIONS = ['block', 'reroute', 'log_only'] as const;
 	const MODES = ['monitor', 'enforce'] as const;
 	const TEMPLATE_CHOICES = [...GUARD_TEMPLATES, 'custom'] as const;
+	type TemplateChoice = (typeof TEMPLATE_CHOICES)[number];
 
 	const SENSITIVITY_LEVELS = Object.keys(GUARD_SENSITIVITY) as GuardSensitivity[];
 	const PANEL_TITLES: Record<GuardFlowStep, string> = {source: 'step_who', check: 'step_when', match: 'step_then', no_match: 'step_then', error: 'on_error'};

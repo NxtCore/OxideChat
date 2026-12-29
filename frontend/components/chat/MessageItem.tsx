@@ -1,3 +1,4 @@
+import VersionNavigation from './VersionNavigation';
 import {attributes} from '../../lib/page-parts';
 import {navigator, requestAnimationFrame, cancelAnimationFrame} from '../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
@@ -16,7 +17,7 @@ import {
 	ShadDialogTitle,
 	ShadDialogFooter,
 } from '../../ui';
-import {Bot, ChevronLeft, ChevronRight, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, AlertCircle, RotateCcw, X} from '../../lib/icons';
+import {Bot, Pencil, Copy, Check, GitBranch, FileText, ShieldX, Shuffle, AlertCircle, RotateCcw, X} from '../../lib/icons';
 import ModelIcon from '../ModelIcon';
 import {isPersistedMessageId} from '../../../legacy/utils/chatStream';
 import MessageActions from './MessageActions';
@@ -51,8 +52,6 @@ import type {ComponentProps} from '../../lib/vue';
 type AgentResultPart = Extract<ChatMessageContentPart, {type: 'agent_result'}>;
 
 type RenderedInteractiveSegment = {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]} | {key: string; type: 'ui'; nodes: UiNode[]};
-
-type OrderedPart = (typeof orderedParts.value)[number];
 
 export default function ChatMessageItem(
 	props: {
@@ -217,11 +216,7 @@ export default function ChatMessageItem(
 		return modelId;
 	});
 
-	const isLastAssistantMessage = computed(() => {
-		const messages = chatStore.messages;
-		const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
-		return lastAssistant?.id === props.message.id;
-	});
+	const isLastAssistantMessage = computed(() => chatStore.lastAssistantId === props.message.id);
 
 	const providerIcon = computed(() => {
 		if (!model.value) return null;
@@ -376,6 +371,7 @@ export default function ChatMessageItem(
 		});
 	});
 
+	type OrderedPart = (typeof orderedParts.value)[number];
 	function rawStep(part: OrderedPart, key: string): RawStep | [] {
 		if (part.type === 'reasoning') return {kind: 'thought', key, text: part.text, html: part.html, blocks: part.blocks};
 		if (part.type === 'text') return {kind: 'note', key, text: part.text, html: part.html, blocks: part.blocks};
@@ -712,7 +708,7 @@ export default function ChatMessageItem(
 										'shrink rounded-lg overflow-hidden border border-border max-w-xs cursor-pointer hover:opacity-90 transition-opacity focus-ring-visible'
 									)}
 									type='button'
-									accessibilityLabel={`Preview attached image ${img().image_id}`}
+									accessibilityLabel={store.getTranslation('chat.message_item.preview_attachment', {id: img().image_id})}
 									onClick={() => {
 										openImagePreview(img().url, `attached-${img().image_id}.png`);
 									}}
@@ -800,40 +796,7 @@ export default function ChatMessageItem(
 						</If>
 						<If when={!isEditing.value && !isStreaming.value && !chatStore.activeChat?.subagent}>
 							<View class='shrink absolute right-0 top-full z-10 flex items-center gap-0.5 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-within:opacity-100'>
-								<If when={props.message.sibling_count > 1}>
-									<ShadButton
-										class='h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50'
-										type='button'
-										variant='ghost'
-										size='icon'
-										accessibilityLabel='Previous version'
-										disabled={props.message.fork_index <= 1}
-										onClick={() => {
-											handleForkNavigation('prev');
-										}}
-									>
-										<ChevronLeft class='h-3.5 w-3.5' accessibilityElementsHidden />
-									</ShadButton>
-									<Text class='shrink min-w-10 text-center text-xs tabular-nums text-muted-foreground select-none'>
-										{props.message.fork_index}
-										{'/'}
-										{props.message.sibling_count}
-									</Text>
-									<ShadButton
-										class='h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50'
-										type='button'
-										variant='ghost'
-										size='icon'
-										accessibilityLabel='Next version'
-										disabled={props.message.fork_index >= props.message.sibling_count}
-										onClick={() => {
-											handleForkNavigation('next');
-										}}
-									>
-										<ChevronRight class='h-3.5 w-3.5' accessibilityElementsHidden />
-									</ShadButton>
-									<View class='shrink block w-px h-4 bg-border/50 mx-0.5' />
-								</If>
+								<VersionNavigation currentIndex={props.message.fork_index} siblingCount={props.message.sibling_count} onNavigate={handleForkNavigation} />
 								<If when={isPersisted.value}>
 									<ShadTooltip>
 										<ShadTooltipTrigger asChild>

@@ -339,18 +339,22 @@ export const useMainStore = defineStore('main', {
 			return response;
 		},
 		async logout() {
+			clearInflight();
+			const controller = new AbortController();
+			const timeout = setTimeout(() => controller.abort(), 5000);
 			try {
 				const {$customFetch} = useNuxtApp();
-				await $customFetch('/api/v1/auth/logout', {method: 'POST'});
+				await $customFetch('/api/v1/auth/logout', {method: 'POST', signal: controller.signal});
 			} catch (e: any) {
 				console.error('Logout error:', e.toString());
 			} finally {
+				clearTimeout(timeout);
 				clearSessionCredentials();
 				this.auth.user = null;
 				this.auth.isAuthenticated = false;
 				this.preferences = null;
 				this.resetUserData();
-				await this.applyLanguage();
+				void this.applyLanguage();
 			}
 		},
 		resetUserData() {
@@ -384,7 +388,7 @@ export const useMainStore = defineStore('main', {
 			if (!this.base) return;
 			const nextLanguage = this.preferences?.language ?? this.base.default_language;
 			await this.ensureI18n(nextLanguage);
-			if (this.base) {
+			if (this.base && nextLanguage === (this.preferences?.language ?? this.base.default_language)) {
 				this.base.language = nextLanguage;
 			}
 		},

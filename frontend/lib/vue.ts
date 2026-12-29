@@ -5,11 +5,14 @@ import {paint, tagFor} from '../ui/html';
 import type {JSX, Signal, Accessor} from 'nsh';
 
 export interface Ref<T = any> {
+	readonly __v_isRef: true;
 	value: T;
 }
 export type MaybeRef<T> = T | Ref<T>;
 export type MaybeRefOrGetter<T> = T | Ref<T> | (() => T);
-export type UnwrapNestedRefs<T> = T;
+export type UnwrapNestedRefs<T> = T extends Ref | readonly unknown[] | ((...args: any[]) => any)
+	? T
+	: {[K in keyof T]: T[K] extends Ref<infer V> ? V : T[K]};
 export type InjectionKey<T> = symbol & {__type?: T};
 export type Component = any;
 export type HTMLAttributes = {class?: any; [key: string]: any};
@@ -197,7 +200,8 @@ function unwrap(value: any) {
 	return isRef(value) ? value : reactive(value);
 }
 
-export function reactive<T>(value: T): T {
+export function reactive<T>(value: T): UnwrapNestedRefs<T>;
+export function reactive(value: any): any {
 	if (isRef(value)) return value;
 	const raw: any = toRaw(value);
 	if (raw !== value) return value;
@@ -211,7 +215,7 @@ export function reactive<T>(value: T): T {
 	return proxy;
 }
 
-export const shallowReactive = <T>(value: T): T => reactive(value);
+export const shallowReactive = reactive;
 export const readonly = <T>(value: T): T => value;
 
 export function isRef(value: any): value is Ref {
@@ -442,7 +446,7 @@ export function useEmit(props: any) {
 	return (event: string, ...args: any[]) => props[`on${pascal(event)}`]?.(...args);
 }
 
-export function useModel(props: any, name: string, options: {default?: any} = {}): Ref<any> {
+export function useModel<T = any>(props: any, name: string, options: {default?: T; required?: boolean} = {}): Ref<T> {
 	const local = ref(typeof options.default === 'function' ? options.default() : options.default);
 	const emit = useEmit(props);
 	return makeRef(

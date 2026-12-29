@@ -6,6 +6,7 @@ import {AlertDialog} from 'nsh/base';
 import {shellInfo} from 'nsh/updater';
 import {writeFile} from 'fs/promises';
 import DOMPurify from 'dompurify';
+import {DOMParser} from 'linkedom';
 import fallback from '../server.json';
 import {cookieJar, matchesMedia, openDocument} from './native-dom';
 import {systemScheme} from './scheme';
@@ -146,6 +147,12 @@ export async function openPage(): Promise<any> {
 	host.localStorage = storage;
 	host.structuredClone ??= (value: any) => JSON.parse(JSON.stringify(value));
 	host.NodeFilter ??= dom.NodeFilter;
+	host.DOMParser ??= DOMParser;
+	host.XMLSerializer ??= class {
+		serializeToString(node: {toString(): string}) {
+			return node.toString();
+		}
+	};
 
 	Object.assign(page, {
 		...dom,

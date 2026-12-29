@@ -23,7 +23,7 @@ function openDesktop(params: MockOptions, restarts: string[]) {
 	return open('./shell-host.fixture.tsx', {
 		platform: 'linux',
 		host: {params: params as any},
-		modules: {'nsh/desktop': {'Application.restart': () => restarts.push('restart')}},
+		modules: {'nsh/updater': {shellInfo: {nshVersion: '0.11.1', packages: true}}, 'nsh/desktop': {'Application.restart': () => restarts.push('restart')}},
 	});
 }
 
@@ -235,3 +235,29 @@ test('a successful desktop install restarts only after the native host answers',
 	expect(saved(app).sha256).toBe(newHash);
 	expect(app.host.calls()).toEqual([]);
 });
+
+test('a rollback during a slow installation restores the active interface before restarting', async () => {
+	const app = await openAndroid({connection: activeConnection, manifest: activeInterface, deferInstall: true});
+	await app.press('id:follow');
+	await app.press('id:manifest-new');
+	await app.clock!.fastForward(600_000);
+	await app.press('id:accept-first');
+	await app.waitUntil(() => log(app).includes(`install:${server}:${newHash}`));
+	await app.press('id:manifest-active');
+	await app.clock!.fastForward(600_000);
+	await app.press('id:finish-install');
+	await app.waitUntil(() => app.host.calls().length === 1);
+	expect(saved(app).sha256).toBe(activeHash);
+	expect(log(app)).toContain(`install:${server}:${activeHash}`);
+});
+
+for (const verifyResult of ['empty', 'failed'] as const) {
+	test(`an orphaned package returns to the installed shell after ${verifyResult} verification`, async () => {
+		const restarts: string[] = [];
+		const app = await openDesktop({connection: null, verifyResult}, restarts);
+		await app.press('id:verify-follow');
+		await app.waitFor('text:restarting');
+		expect(log(app)).toContain('disconnect:ok');
+		expect(restarts).toEqual(['restart']);
+	});
+}

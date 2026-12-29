@@ -77,7 +77,7 @@
 				<div class="flex items-center gap-2 overflow-x-auto border-t border-border p-2">
 					<button
 						type="button"
-						aria-label="All models"
+						:aria-label="store.getTranslation('chat.model_selector.all_models')"
 						:aria-pressed="picker.selectedFilter === 'all'"
 						class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						:class="tabClass('all')"

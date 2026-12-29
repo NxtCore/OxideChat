@@ -392,3 +392,33 @@ describe('session reset recovery', () => {
 		expect(model.enabledTools).toEqual(['chosen-tool']);
 	});
 });
+
+describe('expired chat draft recovery', () => {
+	for (const destination of ['new chat', 'another session', 'another chat']) {
+		it(`checks the destination after leaving an expired chat for ${destination}`, async () => {
+			const {useChatStream} = await import('../composables/useChatStream');
+			const store = useChatStore();
+			const original = globalThis.fetch;
+			const runtime = (globalThis as any).useRuntimeConfig;
+			(globalThis as any).useRuntimeConfig = () => ({public: {}});
+			globalThis.fetch = (async () => new Response('data: {"type":"error","code":"chat_not_found","message":"expired"}\n\n')) as typeof fetch;
+			route.path = '/chats/a';
+			store.activeChat = {...makeResponse('a').chat, is_temporary: true};
+			const parts = [{type: 'file', file_id: 'private'}];
+			router.replace.mockImplementationOnce(async () => {
+				route.path = destination === 'another chat' ? '/chats/b' : '/';
+				if (destination === 'another session') clearInflight();
+			});
+			try {
+				await useChatStream().sendAndStream('a', 'private', parts);
+				expect(router.replace).toHaveBeenCalledWith('/');
+				expect(store.draftTemporary).toBe(destination === 'new chat');
+				expect(store.pendingBranchContent).toBe(destination === 'new chat' ? 'private' : null);
+				expect(store.pendingBranchParts).toEqual(destination === 'new chat' ? parts : null);
+			} finally {
+				globalThis.fetch = original;
+				(globalThis as any).useRuntimeConfig = runtime;
+			}
+		});
+	}
+});

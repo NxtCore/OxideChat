@@ -197,19 +197,22 @@ async fn install_inner(context: &CallContext, server: String, sha256: String) ->
 		return Err(Failure::Stale);
 	}
 	let bytes = net::package(&server, &sha256, Some(attempt)).await?;
-	if is_stale(attempt) {
+	if is_stale(attempt) || net::manifest(&server, Some(attempt)).await?.sha256 != sha256 {
 		return Err(Failure::Stale);
 	}
 	let _permit = COMMIT.acquire().await.map_err(|_| Failure::Stale)?;
 	if is_stale(attempt) {
 		return Err(Failure::Stale);
 	}
-	let package = store::verify_package(policy, &context.data_dir, &bytes)?;
+	let (identity, build) = {
+		let package = store::verify_package(policy, &context.data_dir, &bytes)?;
+		(package.sha256, package.app.build)
+	};
 	let installation = Installation {
 		server: &server,
 		sha256: &sha256,
-		identity: &package.sha256,
-		build: package.app.build,
+		identity: &identity,
+		build,
 		bytes: &bytes,
 	};
 	commit_install(context, policy, &installation, || is_stale(attempt))
@@ -243,16 +246,16 @@ fn authorize(context: &CallContext, server: &str, digest: Option<&str>) -> Resul
 	Ok(connection)
 }
 
-struct KnownPackage {
+struct KnownPackage<'a> {
 	identity: String,
 	build: u64,
-	bytes: Vec<u8>,
+	bytes: &'a [u8],
 }
 
-struct KnownGood {
+struct KnownGood<'a> {
 	rollback: Option<SavedServer>,
-	current: Option<KnownPackage>,
-	fallback: Option<KnownPackage>,
+	current: Option<KnownPackage<'a>>,
+	fallback: Option<KnownPackage<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -271,7 +274,7 @@ fn commit_install(context: &CallContext, policy: &HostPolicy, installation: &Ins
 	let data_dir = context.data_dir.as_path();
 	let snapshot = store::Snapshot::capture(data_dir)?;
 	authorize(context, installation.server, Some(installation.sha256))?;
-	let known = known_good(data_dir, policy, snapshot.connection.as_ref())?;
+	let known = known_good(data_dir, policy, &snapshot)?;
 	let next = next_connection(snapshot.connection.as_ref(), known.rollback.as_ref(), installation);
 	let result = commit_package(data_dir, installation, &next, &known, stale);
 	if result.is_err() {
@@ -280,9 +283,10 @@ fn commit_install(context: &CallContext, policy: &HostPolicy, installation: &Ins
 	result
 }
 
-fn known_good(data_dir: &Path, policy: &HostPolicy, saved: Option<&Connection>) -> Result<KnownGood> {
-	if let Some(bytes) = store::read_package(data_dir, PackageFile::Current)? {
-		let package = store::verify_package(policy, data_dir, &bytes)?;
+fn known_good<'a>(data_dir: &Path, policy: &HostPolicy, snapshot: &'a store::Snapshot) -> Result<KnownGood<'a>> {
+	let saved = snapshot.connection.as_ref();
+	if let Some(bytes) = snapshot.current.as_deref() {
+		let package = store::verify_package(policy, data_dir, bytes)?;
 		let build = package.app.build;
 		let identity = package.sha256;
 		let rollback = rollback_for(saved, &identity, build).ok_or(Failure::Damaged)?;
@@ -292,8 +296,8 @@ fn known_good(data_dir: &Path, policy: &HostPolicy, saved: Option<&Connection>) 
 			fallback: None,
 		});
 	}
-	if let Some(bytes) = store::read_fallback(data_dir)? {
-		let package = store::verify_package(policy, data_dir, &bytes)?;
+	if let Some(bytes) = snapshot.fallback.as_deref() {
+		let package = store::verify_package(policy, data_dir, bytes)?;
 		let build = package.app.build;
 		let identity = package.sha256;
 		let rollback = fallback_rollback(saved, &identity, build).ok_or(Failure::Damaged)?;
@@ -346,7 +350,7 @@ fn next_connection(previous: Option<&Connection>, rollback: Option<&SavedServer>
 	}
 }
 
-fn commit_package(data_dir: &Path, installation: &Installation<'_>, next: &Connection, known: &KnownGood, stale: impl Fn() -> bool) -> Result<()> {
+fn commit_package(data_dir: &Path, installation: &Installation<'_>, next: &Connection, known: &KnownGood<'_>, stale: impl Fn() -> bool) -> Result<()> {
 	commit_stale(&stale)?;
 	store::remove_package(data_dir, PackageFile::Next)?;
 	commit_stale(&stale)?;
@@ -360,7 +364,7 @@ fn commit_package(data_dir: &Path, installation: &Installation<'_>, next: &Conne
 		}
 		CommitAction::BackupCurrent => {
 			let current = known.current.as_ref().ok_or(Failure::Damaged)?;
-			store::write_fallback(data_dir, &current.bytes)?;
+			store::write_fallback(data_dir, current.bytes)?;
 			commit_stale(&stale)?;
 			store::write_connection(data_dir, Some(next))?;
 			commit_stale(&stale)?;
@@ -379,7 +383,7 @@ fn commit_package(data_dir: &Path, installation: &Installation<'_>, next: &Conne
 			let fallback = known.fallback.as_ref().ok_or(Failure::Damaged)?;
 			store::remove_package(data_dir, PackageFile::Trying)?;
 			commit_stale(&stale)?;
-			store::restore_current(data_dir, &fallback.bytes)?;
+			store::restore_current(data_dir, fallback.bytes)?;
 			commit_stale(&stale)?;
 			store::write_connection(data_dir, Some(next))?;
 			commit_stale(&stale)?;
@@ -394,7 +398,7 @@ fn commit_package(data_dir: &Path, installation: &Installation<'_>, next: &Conne
 	commit_stale(&stale)
 }
 
-fn commit_action(installation: &Installation<'_>, known: &KnownGood) -> CommitAction {
+fn commit_action(installation: &Installation<'_>, known: &KnownGood<'_>) -> CommitAction {
 	if let Some(current) = &known.current {
 		if current.identity == installation.identity {
 			return CommitAction::CurrentUnchanged;

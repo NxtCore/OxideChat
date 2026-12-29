@@ -1,3 +1,5 @@
+import {sessionAbortController} from './inflight';
+
 const PROTOCOL_VERSION = '2025-06-18';
 
 export interface LocalMcpConfig {
@@ -43,7 +45,17 @@ async function readResponse(res: Response, expectedId: number): Promise<any> {
 	throw new Error('No matching JSON-RPC response found in SSE stream');
 }
 
-export async function localMcpRequest(config: LocalMcpConfig, method: string, params?: object): Promise<any> {
+export async function localMcpRequest(config: LocalMcpConfig, method: string, params?: object, signal?: AbortSignal): Promise<any> {
+	if (signal) return exchange(config, method, params, signal);
+	const controller = sessionAbortController();
+	try {
+		return await exchange(config, method, params, controller.signal);
+	} finally {
+		controller.abort();
+	}
+}
+
+async function exchange(config: LocalMcpConfig, method: string, params: object | undefined, signal: AbortSignal) {
 	if (!config.url) throw new Error('MCP server has no URL configured');
 	if (!isLocalMcpUrl(config.url)) throw new Error('MCP server URL is not a local address');
 	const headers: Record<string, string> = {
@@ -52,14 +64,17 @@ export async function localMcpRequest(config: LocalMcpConfig, method: string, pa
 		'MCP-Protocol-Version': PROTOCOL_VERSION,
 		...(config.headers ?? {}),
 	};
-	const post = (body: object) =>
-		fetch(config.url!, {
+	const post = async (body: object) => {
+		signal.throwIfAborted();
+		return fetch(config.url!, {
+			signal,
 			method: 'POST',
 			headers,
 			body: JSON.stringify({jsonrpc: '2.0', ...body}),
 			redirect: 'error',
 			credentials: 'omit',
 		});
+	};
 
 	const init = await post({id: 1, method: 'initialize', params: {protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: {name: 'OxideChat', version: '0.1.0'}}});
 	const sessionId = init.headers.get('mcp-session-id');

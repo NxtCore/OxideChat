@@ -102,3 +102,26 @@ test('an array finds an item that it holds as a proxy', () => {
 	expect(held.items.indexOf(item)).toBe(0);
 	expect(held.items.includes(toRaw(item))).toBe(false);
 });
+
+test('all message rows share the last assistant lookup', async () => {
+	const {useChatStore} = await import('../stores/chatStore');
+	const chat = useChatStore();
+	let reads = 0;
+	chat.messages = Array.from({length: 400}, (_, i) => ({
+		id: String(i),
+		get role() {
+			reads++;
+			return i === 398 ? 'assistant' : 'user';
+		},
+	})) as typeof chat.messages;
+	await tick();
+	reads = 0;
+	const rows = chat.messages.map(message => computed(() => chat.lastAssistantId === message.id));
+	expect(rows.filter(row => row.value)).toHaveLength(1);
+	expect(rows[398].value).toBe(true);
+	expect(reads).toBeLessThan(5);
+	chat.messages.pop();
+	chat.messages.pop();
+	await tick();
+	expect(rows[398].value).toBe(false);
+});

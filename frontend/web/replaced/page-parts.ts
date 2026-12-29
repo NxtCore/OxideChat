@@ -21,3 +21,5 @@ export function fileInput(props: any): any {
 	});
 	return host(input, new Proxy({...attributes(props)}, {get: (target, name) => (name === 'ref' ? undefined : (target[name] ?? props[name])), has: () => false}));
 }
+
+export const messageListRole = 'log';

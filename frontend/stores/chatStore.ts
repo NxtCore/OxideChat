@@ -167,6 +167,10 @@ export const useChatStore = defineStore('chat', {
 	}),
 
 	getters: {
+		lastAssistantId(): string | undefined {
+			return this.messages.findLast(message => message.role === 'assistant')?.id;
+		},
+
 		/** Whether a specific chat has an active stream running in this tab. */
 		isChatStreaming() {
 			return (chatId: string): boolean => Boolean(this.activeStreams[chatId]);
@@ -551,7 +555,9 @@ export const useChatStore = defineStore('chat', {
 			store.toast(store.getTranslation('chat.errors.chat_not_found'), {type: 'error'});
 			await this.setActiveChat(null);
 			if (myEpoch !== sessionEpoch()) return;
+			if (this.activeChat) return;
 			if (chatRouteMatches(id, router)) await router.replace('/');
+			return router.currentRoute.value.path === '/';
 		},
 
 		/** Picks the winning answer of the pending arena round, then reloads the chat, which continues with the winner. */

@@ -36,12 +36,11 @@ import {updateAdminUser, adminUserOverview, deleteAdminUser} from '../../../comp
 import {errorMessage} from '../../../utils/format';
 import type {ComponentProps} from '../../../lib/vue';
 
-type UserTab = (typeof TABS)[number];
-
 export const meta: any = {titleKey: 'settings.tabs.admin_users', titleFallback: 'User Details'};
 
 export default function PagesSettingsUsersId(props: ComponentProps) {
 	const TABS = ['profile', 'roles', 'teams', 'models', 'presets', 'budgets', 'keys'] as const;
+	type UserTab = (typeof TABS)[number];
 
 	const store = useMainStore();
 	const route = useRoute();

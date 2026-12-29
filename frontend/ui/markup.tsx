@@ -254,7 +254,7 @@ function blocks(parent: El, draw: Draw, size: number, text: any, textClass = '')
 		if (!nodes.some(node => node.nodeType === 1 || node.data.trim())) return;
 		const trimmed = nodes.slice();
 		out.push(
-			<Text selectable class={cx('shrink', draw.color, textClass)} style={[text, {marginTop: gap(0)}]}>
+			<Text class={cx('select-text shrink', draw.color, textClass)} style={[text, {marginTop: gap(0)}]}>
 				{spans(trim(trimmed), draw)}
 			</Text>
 		);
@@ -300,9 +300,8 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 		return (
 			<Scroll horizontal class={inWrapper ? '' : 'rounded-md bg-popover'} contentClass={inWrapper ? 'p-4' : 'px-4 py-3'} style={space}>
 				<Text
-					selectable
 					class={cx(
-						'font-mono whitespace-pre',
+						'select-text font-mono whitespace-pre',
 						inWrapper ? cx('text-sm text-popover-foreground', scale === null || size < 14 ? 'leading-[22.75px]' : 'leading-6') : 'text-popover-foreground'
 					)}
 					style={inWrapper ? undefined : text}
@@ -332,7 +331,7 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 					const task = item.querySelector(':scope > input, :scope > p > input');
 					const line = size * (scale?.blocks.LI[1] ?? 1.5);
 					return (
-						<View role='listitem' class='relative' style={{marginTop, paddingLeft: px(size * (scale?.item ?? 0.4))}}>
+						<View role='group' class='relative' style={{marginTop, paddingLeft: px(size * (scale?.item ?? 0.4))}}>
 							<If when={element === 'OL' || !task}>
 								<Text
 									class='absolute text-right text-muted-foreground'
@@ -370,7 +369,7 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 					};
 					return (
 						<Cell class={header ? 'align-bottom text-left' : 'align-baseline'} style={pad}>
-							<Text selectable class={cx('shrink', header ? `font-semibold ${STRONG}` : draw.color)} style={text}>
+							<Text class={cx('select-text shrink', header ? `font-semibold ${STRONG}` : draw.color)} style={text}>
 								{spans(trim(kids(cell)), draw)}
 							</Text>
 						</Cell>

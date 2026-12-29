@@ -10,6 +10,7 @@ const ICONS = at('../../legacy/node_modules/@lobehub/icons-static-svg/icons');
 
 /** Files that exist for NSH only, and what the browser has in their place. */
 const REPLACED = new Map([
+	[at('../lib/image-export.ts'), at('../lib/image-export.web.ts')],
 	[at('../lib/dom.ts'), at('replaced/dom.ts')],
 	[at('../lib/page.ts'), at('replaced/page.ts')],
 	[at('../lib/page-parts.ts'), at('replaced/page-parts.ts')],

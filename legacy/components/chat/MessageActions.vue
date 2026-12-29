@@ -7,7 +7,7 @@
 				variant="ghost"
 				size="icon"
 				class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
-				aria-label="Previous version"
+				:aria-label="store.getTranslation('chat.message_item.previous_version')"
 				:disabled="currentIndex <= 1"
 				@click="$emit('navigate', 'prev')"
 			>
@@ -19,7 +19,7 @@
 				variant="ghost"
 				size="icon"
 				class="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/50"
-				aria-label="Next version"
+				:aria-label="store.getTranslation('chat.message_item.next_version')"
 				:disabled="currentIndex >= siblingCount"
 				@click="$emit('navigate', 'next')"
 			>

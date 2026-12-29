@@ -173,7 +173,7 @@
 		<template #tabs="{tabClass}">
 						<button
 							type="button"
-							aria-label="Favorites"
+							:aria-label="store.getTranslation('chat.model_selector.favorites')"
 							:aria-pressed="picker.selectedFilter === 'favorites'"
 							class="shrink-0 w-10 h-10 flex items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							:class="tabClass('favorites')"

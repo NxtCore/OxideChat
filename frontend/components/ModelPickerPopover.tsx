@@ -247,7 +247,7 @@ export default function ModelPickerPopover(
 								tabClass('all')
 							)}
 							type='button'
-							accessibilityLabel='All models'
+							accessibilityLabel={store.getTranslation('chat.model_selector.all_models')}
 							onClick={() => {
 								props.picker.selectFilter('all');
 							}}

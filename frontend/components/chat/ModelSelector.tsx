@@ -495,7 +495,7 @@ export default function ChatModelSelector(
 								slot.tabClass('favorites')
 							)}
 							type='button'
-							accessibilityLabel='Favorites'
+							accessibilityLabel={store.getTranslation('chat.model_selector.favorites')}
 							onClick={() => {
 								picker.selectFilter('favorites');
 							}}

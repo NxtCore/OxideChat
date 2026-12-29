@@ -116,7 +116,7 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 		Object.assign(route, next.location);
 		matched.set(
 			modules.map((module, i) => ({
-				key: i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file,
+				key: module.meta?.key ?? (i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file),
 				component: module.default,
 				meta: module.meta ?? {},
 			}))
@@ -314,7 +314,9 @@ async function request(path: string, options: FetchOptions): Promise<any> {
 	});
 }
 
-export const $fetch: any = Object.assign((path: string, options: FetchOptions = {}) => request(path, options), {
+type Fetch = <T = any>(path: string, options?: FetchOptions) => Promise<T>;
+
+export const $fetch: Fetch & {create: (defaults: FetchOptions) => Fetch} = Object.assign((path: string, options: FetchOptions = {}) => request(path, options), {
 	create:
 		(defaults: FetchOptions) =>
 		(path: string, options: FetchOptions = {}) =>
@@ -331,7 +333,7 @@ function callHook(name: string) {
 	once.delete(name);
 	waiting.forEach(fn => fn());
 }
-export const useNuxtApp = (): any => nuxtApp;
+export const useNuxtApp = () => nuxtApp as typeof nuxtApp & {$customFetch: Fetch};
 export const defineNuxtPlugin = (setup: any) => () => {
 	const result = setup(nuxtApp);
 	for (const [name, value] of Object.entries(result?.provide ?? {})) nuxtApp[`$${name}`] = value;

@@ -5,7 +5,7 @@ import {cx} from '../../../lib/utils';
 import {HtmlButton, Svg, svgOn, svgClass, svgText} from '../../../ui/html';
 import {ShadButton, ShadDialog, ShadDialogContent, ShadDialogHeader, ShadDialogTitle} from '../../../ui';
 import {useElementSize} from '../../../lib/vueuse';
-import {type LucideIcon, AreaChart, BarChart3, Download, ImageDown, Layers, LineChart, Maximize2, PieChart, CircleDot} from '../../../lib/icons';
+import {AreaChart, BarChart3, Download, ImageDown, Layers, LineChart, Maximize2, PieChart, CircleDot} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {ChartCursor} from '../../settings/AccessibleChart';
 import {ANALYTICS_COLORS, formatNumber} from '../../../utils/analytics';
@@ -95,7 +95,7 @@ export default function ChatInteractiveChart(
 			];
 		}
 		if (baseType.value === 'horizontal') return [];
-		const items: {type: ChartType; icon: LucideIcon; label: string}[] = [
+		const items: {type: ChartType; icon: typeof AreaChart; label: string}[] = [
 			{type: 'bar' as const, icon: BarChart3, label: store.getTranslation('chat.interactive_ui.chart_bar')},
 			{type: 'line' as const, icon: LineChart, label: store.getTranslation('chat.interactive_ui.chart_line')},
 			{type: 'area' as const, icon: AreaChart, label: store.getTranslation('chat.interactive_ui.chart_area')},

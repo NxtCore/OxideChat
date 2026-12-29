@@ -8,7 +8,7 @@ import themePlugin from './plugins/theme.client';
 import {barsPadding} from './lib/screen';
 import {startTheme} from './lib/theme-bridge';
 import {native, usePage} from './lib/browser';
-import {connection, followServer, verifyActive} from './lib/shell';
+import {connection, followServer, prepareInterface} from './lib/shell';
 import {appText} from './lib/app-text';
 import {cx} from './lib/utils';
 import {toast} from './lib/toast';
@@ -31,33 +31,34 @@ import './stores/providerBillingStore';
 import './stores/theme';
 import './stores/workspaceStore';
 
-if (native) {
-	verifyActive();
-	const connected = connection();
-	if (connected?.sha256) {
-		followServer(
-			connected,
-			accept => {
-				const notice = toast.info(appText('updated'), {duration: Infinity, action: {label: appText('reload'), onClick: accept}});
-				return () => toast.dismiss(notice);
-			},
-			error => toast.error(appText(error.reason))
-		);
+if (!native || (await prepareInterface())) {
+	if (native) {
+		const connected = connection();
+		if (connected?.sha256) {
+			followServer(
+				connected,
+				accept => {
+					const notice = toast.info(appText('updated'), {duration: Infinity, action: {label: appText('reload'), onClick: accept}});
+					return () => toast.dismiss(notice);
+				},
+				error => toast.error(appText(error.reason))
+			);
+		}
+		usePage(await (await import('./lib/page')).openPage());
 	}
-	usePage(await (await import('./lib/page')).openPage());
+
+	createStores();
+	fetchPlugin();
+	themePlugin();
+	startTheme();
+	startHead();
+	startRouter();
+
+	mount(() => (
+		<View class='size-full bg-background' style={barsPadding()}>
+			<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass={cx('min-h-full text-base text-foreground tracking-normal')}>
+				<App />
+			</Scroll>
+		</View>
+	));
 }
-
-createStores();
-fetchPlugin();
-themePlugin();
-startTheme();
-startHead();
-startRouter();
-
-mount(() => (
-	<View class='size-full bg-background' style={barsPadding()}>
-		<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass={cx('min-h-full text-base text-foreground tracking-normal')}>
-			<App />
-		</Scroll>
-	</View>
-));

@@ -6,7 +6,7 @@ import {ShadButton} from '../../ui';
 import {Download} from '../../lib/icons';
 import ImageHideButton from './ImageHideButton';
 import type {ImageLayer} from '../../../legacy/types/images';
-import {saveAs} from '../../../legacy/utils/svgEdit';
+import {saveAs} from '../../lib/image-export';
 import {useMainStore} from '../../stores';
 import {computed} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';

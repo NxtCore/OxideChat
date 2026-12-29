@@ -1,0 +1,26 @@
+import {expect, open, test} from 'nsh/test';
+
+function fixture() {
+	return open('./session.fixture.tsx', {
+		platform: 'android',
+		clock: {time: 1_000_000},
+		modules: {'nsh/updater': {shellInfo: {nshVersion: '0.11.1', packages: false}}},
+		host: {handlers: {'shell.run': () => null}},
+	});
+}
+
+test('logout clears credentials and private data even when the server stalls', async () => {
+	const app = await fixture();
+	await app.press('id:logout');
+	await app.waitFor('text:waiting');
+	await app.clock!.fastForward(5000);
+	await app.waitFor('text:cleared');
+	expect(app.texts('id:status')).toEqual(['[false,"",null]']);
+});
+
+test('changing servers from the signed-out screen clears drafts and the workspace', async () => {
+	const app = await fixture();
+	await app.press('id:change');
+	await app.waitUntil(() => app.host.calls().length === 1);
+	expect(app.texts('id:status')).toEqual(['[false,"",null]']);
+});

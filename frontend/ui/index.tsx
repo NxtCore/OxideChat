@@ -427,19 +427,24 @@ const openLayers = signal(0);
 /** Whether any dialog, sheet, popover, menu or select is open, without querying the DOM. */
 export const hasOpenLayer = () => openLayers() > 0;
 
-function usePopup(props: Props): Popup {
+function useExpansion(props: Props): Popup {
 	const local = signal(untracked(() => props.defaultOpen ?? false));
 	const open: any = memo(() => props.open ?? local());
 	const set = (value: boolean) => {
 		local.set(value);
 		props.onUpdateOpen?.(value);
 	};
+	return {open, set, content: signal<Props | null>(null), disabled: () => !!props.disabled};
+}
+
+function usePopup(props: Props): Popup {
+	const popup = useExpansion(props);
 	effect(() => {
-		if (!open()) return;
+		if (!popup.open()) return;
 		openLayers.update(n => n + 1);
 		cleanup(() => openLayers.update(n => n - 1));
 	});
-	return {open, set, content: signal<Props | null>(null), disabled: () => !!props.disabled};
+	return popup;
 }
 const register = (popup: Popup | null, props: Props) => {
 	popup?.content.set(props);
@@ -1032,7 +1037,7 @@ export function ShadTabsContent(props: Props): JSX.Element {
 
 const CollapsibleContext = context<Popup | null>(null);
 export function ShadCollapsible(props: Props): JSX.Element {
-	const state = usePopup(props);
+	const state = useExpansion(props);
 	return (
 		<View class={cn('border-border', props.class)} testID={props.testID}>
 			<CollapsibleContext.Provider value={state}>

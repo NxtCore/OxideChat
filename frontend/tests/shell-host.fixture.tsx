@@ -1,5 +1,5 @@
 import {host, mount, signal, Text, View} from 'nsh';
-import {connect, connection, disconnect, followServer, setUpdatesMock, verifyActive} from '../lib/shell';
+import {connect, connection, disconnect, followServer, setUpdatesMock, prepareInterface} from '../lib/shell';
 import {activeConnection, activeInterface, createUpdatesMock, newInterface, type MockOptions} from './shell-mock';
 
 const status = signal('idle');
@@ -52,7 +52,10 @@ function doFollow() {
 async function doVerifyFollow() {
 	status.set('verifying');
 	try {
-		verifyActive();
+		if (!(await prepareInterface())) {
+			status.set('restarting');
+			return;
+		}
 		const saved = connection();
 		if (saved?.sha256) followServer(saved, ask, error => status.set(error.reason));
 		status.set('verified');

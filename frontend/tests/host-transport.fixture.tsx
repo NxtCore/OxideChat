@@ -20,7 +20,8 @@ setTransportMock(mock.transport);
 const asked = signal('');
 const transport = createHostTransport('https://chat.example.com', fallback, undefined, async url => {
 	asked.update(before => `${before}${url.origin} `);
-	return url.port === '3000';
+	if (url.port === '3001') transport.clear();
+	return url.port === '3000' || url.port === '3001';
 });
 const large = new Uint8Array(1_000_000).map((_, i) => i % 251);
 const bodyMatches = signal('');
@@ -144,6 +145,7 @@ mount(() => (
 		<Text testID="fetch-204" onPress={() => void doFetch('https://chat.example.com/api/v1/empty')}>
 			Fetch 204
 		</Text>
+		<Text testID="fetch-local-stale" onPress={() => void doFetch('http://localhost:3001/mcp')}>Reset during consent</Text>
 		<Text testID="fetch-local-allowed" onPress={() => void doFetch('http://localhost:3000/mcp')}>
 			Fetch allowed local
 		</Text>

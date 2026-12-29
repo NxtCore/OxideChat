@@ -147,3 +147,10 @@ test('status_text from Rust maps to statusText on the Response', async () => {
 	await app.waitFor('text:ok');
 	expect(app.texts('id:result')[0]).toBe('404:missing');
 });
+
+test('a session reset during the local permission prompt prevents dispatch', async () => {
+	const app = await openFixture();
+	await app.press('id:fetch-local-stale');
+	await app.waitFor('text:error');
+	expect(app.texts('id:result')[0]).toContain('session cleared');
+});

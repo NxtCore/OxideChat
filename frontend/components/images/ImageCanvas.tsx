@@ -59,7 +59,7 @@ export default function ImagesImageCanvas(props: {result: ImageResult; urls: str
 				}}
 				style={css({
 					aspectRatio: `${props.result.width}/${props.result.height}`,
-					width: `${Math.min(room.value.width - inset(), ((room.value.height - inset()) * props.result.width) / props.result.height)}px`,
+					width: `${Math.max(0, Math.min(room.value.width - inset(), ((room.value.height - inset()) * props.result.width) / props.result.height))}px`,
 				})}
 			>
 				<Each of={each(props.urls)} key={(url, index) => index}>

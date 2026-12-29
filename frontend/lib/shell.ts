@@ -100,7 +100,7 @@ export async function reload(): Promise<void> {
 	await host.call('shell.run');
 }
 
-async function run(server: string, {sha256}: Interface, stale: () => boolean): Promise<'ok' | 'stale'> {
+async function run(server: string, {sha256}: Interface, stale: () => boolean): Promise<'ok' | 'stale' | 'superseded'> {
 	try {
 		if (stale()) return 'stale';
 		return await commits.add(async () => {
@@ -111,7 +111,7 @@ async function run(server: string, {sha256}: Interface, stale: () => boolean): P
 				if (isFailure(result)) throw new ShellError(result);
 				throw new ShellError('unsupported');
 			}
-			if (stale()) return 'stale';
+			if (stale()) return 'superseded';
 			await reload();
 			return 'ok';
 		});
@@ -152,6 +152,18 @@ export function verifyActive(): Verification {
 	throw new ShellError('unsupported');
 }
 
+export async function prepareInterface(): Promise<boolean> {
+	const status = verifyActive();
+	if (!shellInfo().packages) return true;
+	if (status === 'restored') {
+		await reload();
+		return false;
+	}
+	if (connection()?.sha256) return true;
+	await disconnect();
+	return false;
+}
+
 /** Follows the server to another version: at once when the app starts, later when the user agrees to `ask`. */
 export function followServer(
 	{server, sha256, failed}: Connection,
@@ -162,6 +174,7 @@ export function followServer(
 	const state = new FollowState(sha256);
 	let checked: number | null = null;
 	let checking = false;
+	let latestSeen: Interface | undefined;
 	let dismiss: (() => void) | undefined;
 	const stale = () => generation.stale(myGeneration);
 	const clearOffer = () => {
@@ -175,7 +188,13 @@ export function followServer(
 		const offerStale = () => stale() || !state.valid(offer);
 		run(server, found, offerStale)
 			.then(result => {
-				if (result === 'ok') state.complete(offer);
+				if (result === 'superseded' && !stale()) {
+					state.complete(offer);
+					if (latestSeen?.sha256 === sha256) {
+						const restore = state.offer(sha256);
+						if (restore) acceptOffer(latestSeen, restore);
+					}
+				} else if (result === 'ok') state.complete(offer);
 				else if (!offerStale()) state.fail(offer);
 			})
 			.catch(error => {
@@ -195,6 +214,7 @@ export function followServer(
 		latest(server)
 			.then(found => {
 				if (stale()) return;
+				latestSeen = found;
 				if (found.sha256 === state.current) {
 					state.offer(found.sha256);
 					clearOffer();

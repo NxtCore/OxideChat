@@ -579,7 +579,7 @@ async function saveTeam() {
 }
 
 function isOwnTeam(team: TeamDetailed) {
-	return team.members.some(member => member.id === store.user?.id);
+	return team.members.some(member => member.id === store.auth.user?.id);
 }
 
 async function deleteSelected() {

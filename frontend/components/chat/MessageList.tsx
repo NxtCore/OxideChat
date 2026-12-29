@@ -1,7 +1,9 @@
+import {useMainStore} from '../../stores';
 import {requestAnimationFrame, cancelAnimationFrame, native} from '../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {expose, each} from '../../lib/vue';
 import {dom} from '../../lib/dom';
+import {messageListRole} from '../../lib/page-parts';
 import {cx} from '../../lib/utils';
 import {ShadButton} from '../../ui';
 import {ArrowDown} from '../../lib/icons';
@@ -20,17 +22,18 @@ export default function ChatMessageList(
 	} & ComponentProps
 ) {
 	const chatStore = useChatStore();
+	const store = useMainStore();
 	const {announcePolite} = useLiveAnnouncer();
-	const containerRef = ref<HTMLElement>();
+	const containerRef = ref<ReturnType<typeof dom>>();
 	const showScrollButton = ref(false);
 	const isAutoScrolling = ref(true);
 
 	watch([() => chatStore.isStreaming, () => chatStore.activeChat?.id], ([streaming, chatId], [wasStreaming, previousChatId]) => {
 		if (chatId !== previousChatId) return;
 		if (streaming && !wasStreaming) {
-			announcePolite('Assistant is generating a response');
+			announcePolite(store.getTranslation('chat.message_list.generating'));
 		} else if (!streaming && wasStreaming && !props.messages.at(-1)?.stream_error) {
-			announcePolite('Assistant response complete');
+			announcePolite(store.getTranslation('chat.message_list.complete'));
 		}
 	});
 
@@ -133,9 +136,9 @@ export default function ChatMessageList(
 					containerRef.value = dom(el);
 				}}
 				onScroll={native ? event => containerRef.value?.scrolled(event) : undefined}
-				role='log'
+				role={messageListRole}
 				accessibilityLiveRegion='polite'
-				accessibilityLabel='Chat messages'
+				accessibilityLabel={store.getTranslation('chat.message_list.messages')}
 			>
 				<If
 					when={props.loading}
@@ -150,13 +153,13 @@ export default function ChatMessageList(
 								{message => <MessageItem message={message()} />}
 							</Each>
 							<If when={chatStore.arenaRound}>
-								<ArenaRound round={chatStore.arenaRound} />
+								{round => <ArenaRound round={round()} />}
 							</If>
 						</View>
 					}
 				>
 					<View class='block mx-auto max-w-3xl space-y-4' role='status' accessibilityState={{busy: true}}>
-						<Text class={cx('sr-only')}>Loading messages</Text>
+						<Text class={cx('sr-only')}>{store.getTranslation('chat.message_list.loading')}</Text>
 						<Each of={each(3)} key={i => i}>
 							{i => (
 								<View class='flex gap-3' accessibilityElementsHidden>
@@ -175,7 +178,7 @@ export default function ChatMessageList(
 				<ShadButton
 					class='absolute bottom-36 left-1/2 -translate-x-1/2 rounded-full bg-primary/25 text-primary backdrop-blur-sm hover:bg-background transition-colors'
 					type='button'
-					accessibilityLabel='Scroll to bottom'
+					accessibilityLabel={store.getTranslation('chat.message_list.bottom')}
 					onClick={handleScrollButtonClick}
 				>
 					<ArrowDown class='h-4 w-4' accessibilityElementsHidden />

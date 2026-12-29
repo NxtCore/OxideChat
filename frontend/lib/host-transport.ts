@@ -197,11 +197,13 @@ export function createHostTransport(
 		} catch {
 			throw new Error('host-transport: invalid URL');
 		}
-		if (resolved.origin !== origin && isLocalUrl(resolved.href) && !(await allowLocal(resolved))) {
-			throw new Error('host-transport: local address not allowed');
-		}
-
 		const session = transport.epoch();
+		if (signal?.aborted) throw abortError();
+		if (resolved.origin !== origin && isLocalUrl(resolved.href)) {
+			if (!(await allowLocal(resolved))) throw new Error('host-transport: local address not allowed');
+			if (signal?.aborted) throw abortError();
+			if (transport.epoch() !== session) throw new Error('host-transport: session cleared');
+		}
 		const encoded = await encodeBody(body, method, headers);
 		if (encoded.contentType && !headers.has('Content-Type')) {
 			headers.set('Content-Type', encoded.contentType);

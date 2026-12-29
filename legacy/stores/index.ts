@@ -320,6 +320,7 @@ export const useMainStore = defineStore('main', {
 			return response;
 		},
 		async logout() {
+			clearInflight();
 			try {
 				const {$customFetch} = useNuxtApp();
 				await $customFetch('/api/v1/auth/logout', {method: 'POST'});

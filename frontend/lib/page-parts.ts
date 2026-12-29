@@ -7,3 +7,5 @@ export const attributes = (_props: any): any => ({});
 
 /** A file field of the page, or null where the system's file dialog is opened instead. */
 export const fileInput = (_props: any): any => null;
+
+export const messageListRole = 'list';

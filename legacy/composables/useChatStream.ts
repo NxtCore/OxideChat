@@ -11,11 +11,11 @@ import {localMcpRequest} from '~/utils/localMcp';
 import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
 import type {ActiveChatStream, Chat, ChatMessage} from '~/types/chat';
 
-async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
+async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any, signal: AbortSignal): Promise<any> {
 	const server = preferencesStore.userMcpServers.find(s => s.id === serverId);
 	if (!server) throw new Error(`MCP server ${serverId} not found in local server list`);
 
-	const result = await localMcpRequest(server.connection_config ?? {}, 'tools/call', {name: toolName, arguments: args});
+	const result = await localMcpRequest(server.connection_config ?? {}, 'tools/call', {name: toolName, arguments: args}, signal);
 	const text = (result?.content ?? [])
 		.filter((c: any) => c.type === 'text')
 		.map((c: any) => c.text)
@@ -376,7 +376,7 @@ export function useChatStream() {
 			let result: any;
 			let hasError = false;
 			try {
-				result = await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args);
+				result = await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args, abort.signal);
 			} catch (e: any) {
 				result = {error: e?.message ?? 'Client MCP tool failed'};
 				hasError = true;
@@ -412,8 +412,9 @@ export function useChatStream() {
 	/** Leaves the open chat when it is gone, such as an expired temporary one, and takes an unsent message along to a new chat of the same kind. */
 	async function leaveGoneChat({chatId, userMessage}: ActiveChatStream, content: string, parts?: any[]) {
 		const temporary = Boolean(chatStore.activeChat?.is_temporary);
-		await chatStore.leaveMissingChat(chatId);
-		if (!userMessage) return;
+		const epoch = sessionEpoch();
+		const left = await chatStore.leaveMissingChat(chatId);
+		if (!left || !userMessage || epoch !== sessionEpoch() || chatStore.activeChat) return;
 		chatStore.draftTemporary = temporary;
 		chatStore.stageDraft(content, parts);
 	}

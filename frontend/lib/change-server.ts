@@ -9,6 +9,7 @@ export async function changeServer(): Promise<void> {
 	const store = useMainStore();
 	const signedIn = store.auth.isAuthenticated;
 	if (signedIn) await store.logout();
+	else store.resetUserData();
 	try {
 		await disconnect();
 	} catch (error) {
