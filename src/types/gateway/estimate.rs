@@ -141,7 +141,7 @@ impl GatewayInference {
 		one_token.output = completion_choices(request);
 		one_token.service_tier = request.get("service_tier").and_then(Value::as_str).map(str::to_owned);
 		// Some servers read 0 as no limit.
-		let asked = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict"]) {
+		let asked = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]) {
 			Some(Ok(asked)) if asked > 0 => Some(asked),
 			_ => None,
 		};
@@ -331,19 +331,22 @@ pub(super) fn folded_name(name: &str) -> String {
 /// The largest of the counts servers know under different names, in any spelling; an error when one is given that is no
 /// count, such as llama.cpp's `-1` for no limit.
 fn largest(fields: &Map<String, Value>, names: &[&str]) -> Option<Result<u64, ()>> {
-	let given = fields.iter().filter(|(name, value)| !value.is_null() && names.contains(&folded_name(name).as_str()));
-	given.map(|(_, value)| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
+	spellings(fields, names).map(|value| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
+}
+
+/// The values given under any spelling of `names`.
+fn spellings<'a>(fields: &'a Map<String, Value>, names: &'a [&str]) -> impl Iterator<Item = &'a Value> {
+	fields.iter().filter(|(name, value)| !value.is_null() && names.contains(&folded_name(name).as_str())).map(|(_, value)| value)
 }
 
 /// How many completions a request generates: every choice, or candidate of `best_of`, of every prompt.
 fn completion_choices(fields: &Map<String, Value>) -> u64 {
-	let entries = |name: &str| match fields.get(name) {
-		None | Some(Value::Null) => 0,
-		Some(Value::Array(entries)) if !entries.iter().any(Value::is_number) => entries.len() as u64,
-		Some(_) => 1,
+	let entries = |value: &Value| match value {
+		Value::Array(entries) if !entries.iter().any(Value::is_number) => entries.len() as u64,
+		_ => 1,
 	};
-	let prompts = entries("prompt").saturating_add(entries("prompt_embeds")).max(1);
-	let choices = ["n", "best_of", "n_cmpl"].iter().filter_map(|name| largest(fields, &[name])?.ok()).max();
+	let prompts = spellings(fields, &["prompt", "prompt_embeds"]).map(entries).fold(0, u64::saturating_add).max(1);
+	let choices = spellings(fields, &["n", "best_of", "n_cmpl"]).filter_map(count_value).max();
 	choices.unwrap_or(1).max(1).saturating_mul(prompts)
 }
 
