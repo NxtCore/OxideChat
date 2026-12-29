@@ -159,6 +159,15 @@ pub struct AdmittedInference<'a> {
 	pub admission: GatewayAdmission,
 }
 
+/// The requested model, of a gateway model only the targets at the provider that keeps what the request continues.
+async fn resolve_target(state: &JobState, scope: &GatewayRequestScope<'_>, requested: &str, pin_key: Option<&crate::types::conversation::MessageHash>) -> Result<GatewayInference, GatewayModelAccessError> {
+	let mut inference = GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, pin_key).await?;
+	if let Some(provider) = scope.responses.keeper {
+		GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await?;
+	}
+	Ok(inference)
+}
+
 /// Resolves the model, reserves budget and passes the rate limiter, in that order.
 ///
 /// Presets are chat models, so only routes that accept them resolve one.
@@ -174,15 +183,10 @@ pub async fn admit_inference<'a>(
 	mut estimate: impl FnMut(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
 	let pin_key = scope.log.cache_key.or(scope.log.session);
-	let mut inference = match GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, pin_key.as_ref()).await {
+	let mut inference = match resolve_target(state, &scope, requested, pin_key.as_ref()).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
-	if let Some(provider) = scope.responses.keeper
-		&& let Err(error) = GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await
-	{
-		return Err(Box::new(reject_model_access(&scope, None, error.into(), requested).await));
-	}
 	if inference.preset.is_some() && !route.accepts_presets() {
 		return Err(Box::new(reject_model_access(&scope, None, GatewayModelAccessError::NotFound, requested).await));
 	}

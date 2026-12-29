@@ -151,21 +151,22 @@ mod storage {
 		use serde_json::{Value, json};
 		use tokio_util::sync::CancellationToken;
 
-		struct Answers(StreamEvent);
+		struct Answers(Vec<StreamEvent>);
 
 		#[async_trait]
 		impl RequestHandler for Answers {
 			async fn handle(&self, _request: ChatRequestIR, _cancel: CancellationToken) -> anyhow::Result<ChatStream> {
-				let events = [self.0.clone(), StreamEvent::Done];
-				Ok(Box::new(futures_util::stream::iter(events)))
+				Ok(Box::new(futures_util::stream::iter(self.0.clone())))
 			}
 		}
 
 		async fn send(pool: &PgPool, (key_id, provider_id, model_id): (Uuid, Uuid, Uuid), body: Value, answer: Value) -> TestResult {
-			relay(pool, (key_id, provider_id, model_id), (ProviderKind::OpenAI, body), StreamEvent::OpenAIResponsesResponse { response: answer }).await
+			let usage = answer["usage"].is_object().then_some(StreamEvent::Tokens { input: 1, output: 1 });
+			let events = [StreamEvent::OpenAIResponsesResponse { response: answer }].into_iter().chain(usage).chain([StreamEvent::Done]).collect();
+			relay(pool, (key_id, provider_id, model_id), (ProviderKind::OpenAI, body), events).await
 		}
 
-		async fn relay(pool: &PgPool, (key_id, provider_id, model_id): (Uuid, Uuid, Uuid), (kind, body): (ProviderKind, Value), answer: StreamEvent) -> TestResult {
+		async fn relay(pool: &PgPool, (key_id, provider_id, model_id): (Uuid, Uuid, Uuid), (kind, body): (ProviderKind, Value), events: Vec<StreamEvent>) -> TestResult {
 			let mut model = model_ref();
 			model.provider.endpoint.kind = kind;
 			model.provider.catalog_provider_slug = None;
@@ -176,8 +177,8 @@ mod storage {
 				metadata: metadata.into_iter().map(|(name, id)| (name.to_owned(), id.to_string())).collect(),
 				..ChatRequestIR::default()
 			};
-			let stream = StoredResponsesMiddleware::new(job_state(pool.clone())).handle(request, CancellationToken::new(), &Answers(answer)).await?;
-			assert_eq!(stream.count().await, 2);
+			let stream = StoredResponsesMiddleware::new(job_state(pool.clone())).handle(request, CancellationToken::new(), &Answers(events.clone())).await?;
+			assert_eq!(stream.count().await, events.len());
 			Ok(())
 		}
 
@@ -193,12 +194,17 @@ mod storage {
 			send(&pool, ids, json!({"input": "hi", "store": false}), json!({"id": "resp_unstored", "status": "completed"})).await?;
 			send(&pool, ids, json!({"input": "hi"}), json!({"id": "resp_plain", "status": "completed"})).await?;
 			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_queued", "status": "queued"})).await?;
-			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_fast", "status": "completed"})).await?;
+			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_fast", "status": "completed", "usage": {}})).await?;
+			send(&pool, ids, json!({"input": "hi", "background": true}), json!({"id": "resp_unread", "status": "completed"})).await?;
+			let completed = json!({"type": "response.completed", "response": {"id": "resp_late_error", "status": "completed"}});
+			let completed = StreamEvent::OpenAIResponsesEvent { event: Some("response.completed".to_owned()), data: completed };
+			let error = StreamEvent::Error { code: "server_error".to_owned(), message: "late".to_owned() };
+			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), vec![completed, StreamEvent::Tokens { input: 1, output: 1 }, error]).await?;
 
 			let failed = json!({"type": "response.failed", "response": {"id": "resp_stream_failed", "status": "failed"}});
 			let event = StreamEvent::OpenAIResponsesEvent { event: Some("response.failed".to_owned()), data: failed };
-			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), event).await?;
-			let expected = [("resp_fast", false), ("resp_plain", false), ("resp_queued", true), ("resp_stream_failed", true)].map(|(id, open)| (id.to_owned(), open));
+			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), vec![event, StreamEvent::Done]).await?;
+			let expected = [("resp_fast", false), ("resp_late_error", false), ("resp_plain", false), ("resp_queued", true), ("resp_stream_failed", true), ("resp_unread", true)].map(|(id, open)| (id.to_owned(), open));
 			let mut rows: Vec<(String, bool)> = Vec::new();
 			for _ in 0..50 {
 				rows = sqlx::query_as("SELECT object_id, job IS NOT NULL FROM gateway_provider_objects ORDER BY object_id").fetch_all(&pool).await?;
@@ -210,7 +216,7 @@ mod storage {
 			assert_eq!(rows, expected);
 
 			let queued = StreamEvent::OpenAIResponsesResponse { response: json!({"id": "resp_unpolled", "status": "queued"}) };
-			let refused = relay(&pool, ids, (ProviderKind::OpenAICompat, json!({"input": "hi", "background": true})), queued).await;
+			let refused = relay(&pool, ids, (ProviderKind::OpenAICompat, json!({"input": "hi", "background": true})), vec![queued]).await;
 			assert!(refused.is_err());
 			Ok(())
 		}

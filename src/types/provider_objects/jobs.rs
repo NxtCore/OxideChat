@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::PgPool;
 use sqlx::types::Json;
-use std::collections::BTreeMap;
+use arc_swap::ArcSwap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -68,6 +69,28 @@ static STORES: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
 /// Cancelled at shutdown, when objects that could not be stored are tried again at once.
 static CLOSING: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::new);
 
+type JobKey = (ObjectKind, String, Uuid);
+
+/// The jobs this process watches, so that [`resume_jobs`] takes up only those nobody here does.
+static WATCHED: LazyLock<ArcSwap<HashSet<JobKey>>> = LazyLock::new(ArcSwap::default);
+
+/// Keeps a job in [`WATCHED`] while it lives.
+struct Watched(JobKey);
+
+impl Watched {
+	/// `None` when the job is watched already.
+	fn start(key: JobKey) -> Option<Self> {
+		let before = WATCHED.rcu(|jobs| jobs.iter().cloned().chain([key.clone()]).collect::<HashSet<_>>());
+		(!before.contains(&key)).then_some(Self(key))
+	}
+}
+
+impl Drop for Watched {
+	fn drop(&mut self) {
+		WATCHED.rcu(|jobs| jobs.iter().filter(|key| **key != self.0).cloned().collect::<HashSet<_>>());
+	}
+}
+
 /// Waits for the objects still being stored, lets no further job be recorded and waits for those being recorded, before
 /// the cost queue closes. The others stay open for [`resume_jobs`].
 pub async fn close_job_records() {
@@ -102,7 +125,7 @@ impl ProviderJob {
 
 	/// Reserves the estimate, next to the reservation of the request that started the job while that still lives. The
 	/// job already runs, so a budget that has no room left only means that nothing is held.
-	async fn hold(&self, state: &JobState) -> BudgetAdmission {
+	pub async fn hold(&self, state: &JobState) -> BudgetAdmission {
 		let Some(subject) = budget_subject(&subject_of(&self.metadata)) else {
 			return BudgetAdmission::default();
 		};
@@ -154,10 +177,15 @@ pub enum JobProgress {
 
 impl ProviderObject {
 	/// Stores the object for the key and starts to watch its job, in a task that outlives the request and tries again
-	/// when the database fails. The answer comes after the first attempt.
-	pub fn keep(self, state: Arc<JobState>, api_key_id: Uuid) -> oneshot::Receiver<()> {
+	/// when the database fails. The answer comes after the first attempt. `held` is what [`ProviderJob::hold`] reserved
+	/// before the request's own reservation ended; without it that is made up for at once.
+	pub fn keep(self, state: Arc<JobState>, api_key_id: Uuid, held: Option<BudgetAdmission>) -> oneshot::Receiver<()> {
 		let (first_attempt, attempted) = oneshot::channel();
 		STORES.spawn(async move {
+			let held = match (held, &self.job) {
+				(None, Some(job)) => Some(job.hold(&state).await),
+				(held, _) => held,
+			};
 			let mut first_attempt = Some(first_attempt);
 			let mut waits = STORE_RETRIES.into_iter();
 			loop {
@@ -172,7 +200,7 @@ impl ProviderObject {
 				}
 			}
 			if self.job.is_some() {
-				self.watch(state);
+				self.watch(state, held);
 			}
 		});
 		attempted
@@ -185,7 +213,7 @@ impl ProviderObject {
 			loop {
 				match self.take_job(&state.db).await {
 					Ok(Some(_)) => return,
-					Ok(None) => return drop(Self { job: None, ..self }.keep(state, api_key_id)),
+					Ok(None) => return drop(Self { job: None, ..self }.keep(state, api_key_id, None)),
 					Err(error) => tracing::error!(%error, object_id = %self.object_id, "failed to close a background response"),
 				}
 				if !wait_to_retry(&mut waits).await {
@@ -227,19 +255,28 @@ impl ProviderObject {
 			.is_ok()
 	}
 
-	/// Polls the job in the background until it finished, holding its estimate on the key's budgets.
-	pub fn watch(self, state: Arc<JobState>) {
+	/// Polls the job in the background until it finished, holding its estimate on the key's budgets, unless this process
+	/// does so already.
+	pub fn watch(self, state: Arc<JobState>, held: Option<BudgetAdmission>) {
 		tokio::spawn(async move {
 			let Some(job) = &self.job else { return };
 			if !job.relayed
 				&& let Err(error) = self.end_relay(&state.db).await {
 				tracing::error!(%error, object_id = %self.object_id, "failed to mark a provider job as no longer relayed");
 			}
-			let held = job.hold(&state).await;
+			let Some(_watched) = Watched::start((self.kind, self.object_id.clone(), self.provider_id)) else { return };
+			let held = match held {
+				Some(held) => held,
+				None => job.hold(&state).await,
+			};
 			let reservation = held.reservation.as_ref().map(|reservation| reservation.id);
 			let mut wait = FIRST_POLL;
 			loop {
 				tokio::time::sleep(wait).await;
+				// A deletion or the stream may have recorded it meanwhile, and then nothing is left to hold.
+				if matches!(self.is_open(&state.db).await, Ok(false)) {
+					return;
+				}
 				match self.settle(&state, reservation).await {
 					Ok(JobProgress::Finished) => return,
 					Ok(JobProgress::Running) => {}
@@ -327,10 +364,11 @@ pub fn is_finished(_kind: ObjectKind, object: &Value) -> bool {
 	matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled"))
 }
 
-/// Goes on watching the jobs a restart interrupted.
+/// Watches the open jobs nobody in this process does: those a restart interrupted, and those another process left behind
+/// after this one had started, as at a deployment.
 pub async fn resume_jobs(state: &Arc<JobState>) {
 	match ProviderObject::unfinished(&state.db).await {
-		Ok(objects) => objects.into_iter().for_each(|object| object.watch(Arc::clone(state))),
+		Ok(objects) => objects.into_iter().for_each(|object| object.watch(Arc::clone(state), None)),
 		Err(error) => tracing::error!(%error, "failed to load unfinished provider jobs"),
 	}
 }
