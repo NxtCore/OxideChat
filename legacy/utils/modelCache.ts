@@ -95,8 +95,9 @@ export function createModelCache(api: ModelApi) {
 					const result = await api.models('/api/v1/models', {params: {query: modelKey, size: '10'}});
 					if (session !== sessionEpoch() || revision !== this.providerOptionsRevision) return;
 					const exact = result.items.find(m => m.model_id === modelKey);
-					if (!exact) missingModelKeys.add(modelKey);
-					else if (!this.models.some(m => m.id === exact.id)) this.models.push(exact);
+					if (exact) {
+						if (!this.models.some(m => m.id === exact.id)) this.models.push(exact);
+					} else if (!result.has_more) missingModelKeys.add(modelKey);
 				} catch (e) {
 					if (session === sessionEpoch()) console.error('Failed to fetch model for chat hydration:', e);
 				}

@@ -27,23 +27,11 @@ import {useMcpSignInResult} from '../../composables/useMcpSignInResult';
 import {useRoute, useRuntimeConfig} from '../../lib/nuxt';
 import {ref, computed, nextTick, onMounted, onUnmounted, watch} from '../../lib/vue';
 import {sessionAbortController} from '../../../legacy/utils/inflight';
-import {loadChatDraft, saveChatDraft, clearChatDraft} from '../../../legacy/utils/chatDraft';
+import {consumeReply, draftParts, editDraft, openDraft, prefillDraft, removeDraftAttachment, startDraftUpload, type DraftFile} from '../../../legacy/utils/composerDraft';
 import {fileUrl} from '../../composables/api/files';
 import {isPresetBudgetBlocked, isArena} from '../../../legacy/utils/presets';
 import {decidingBlockingBudget, mostUsedBudget, budgetUsagePercent} from '../../../legacy/utils/budgets';
 import type {ComponentProps} from '../../lib/vue';
-
-interface AttachedImage {
-	id: string;
-	previewUrl: string;
-	file?: File;
-}
-
-interface AttachedFile {
-	id: string;
-	filename: string;
-	token_count: number;
-}
 
 export default function ChatComposer(props: ComponentProps) {
 	const emit = useEmit(props);
@@ -55,60 +43,47 @@ export default function ChatComposer(props: ComponentProps) {
 	const store = useMainStore();
 	useMcpSignInResult();
 	const route = useRoute();
-	const message = ref('');
 	const textareaRef = ref<HTMLTextAreaElement | null>(null);
 	const budgetWarningDismissed = ref(false);
-	const draftChatId = ref<string | null | undefined>(null);
 	const myChatId = computed(() => (route.params.id as string | undefined) ?? null);
 	const userId = computed(() => store.auth.user?.id ?? '');
 
-	const attachedImages = ref<AttachedImage[]>([]);
+	const draft = computed(() => (myChatId.value ? chatStore.replyDraft : chatStore.newDraft));
+	const message = computed({
+		get: () => draft.value.text,
+		set: (text: string) => editDraft(draft.value, userId.value, text),
+	});
+	const apiBase = useRuntimeConfig().public.apiBase || '';
+	const previews = new Map<string, string>();
+	const attachedImages = computed(() => draft.value.images);
+	const attachedFiles = computed(() => draft.value.files);
 	const documentInputRef = ref<HTMLInputElement | null>(null);
-
-	const attachedFiles = ref<AttachedFile[]>([]);
 	const uploadingFiles = ref<{key: string; filename: string}[]>([]);
 	const isDragging = ref(false);
 	let dragDepth = 0;
 
-	function hydrateDraft(chatId: string | null | undefined) {
-		draftChatId.value = chatId;
-		message.value = loadChatDraft(userId.value, chatId);
-		restorePending();
-		nextTick(() => autoResize());
+	function releasePreviews() {
+		for (const url of previews.values()) URL.revokeObjectURL(url);
+		previews.clear();
 	}
 
 	function restorePending() {
 		if (!chatStore.pendingBranchContent && !chatStore.pendingBranchParts) return;
 		if (chatStore.pendingBranchChatId !== myChatId.value) return;
-		const pending = chatStore.pendingBranchContent;
-		if (pending && pending !== message.value.trim()) {
-			message.value = message.value.trim() ? `${pending}\n\n${message.value}` : pending;
-			nextTick(() => autoResize());
-		}
-		for (const part of chatStore.pendingBranchParts ?? []) {
-			if (part.type === 'image' && part.image_id && !attachedImages.value.some(img => img.id === part.image_id)) {
-				attachedImages.value.push({
-					id: part.image_id,
-					previewUrl: fileUrl(part.image_id, useRuntimeConfig().public.apiBase || ''),
-				});
-			}
-			if (part.type === 'file' && part.attachment_id && !attachedFiles.value.some(file => file.id === part.attachment_id)) {
-				attachedFiles.value.push({id: part.attachment_id, filename: part.filename, token_count: 0});
-			}
-		}
+		prefillDraft(draft.value, userId.value, chatStore.pendingBranchContent, chatStore.pendingBranchParts);
 		chatStore.clearPendingBranch();
+		nextTick(() => autoResize());
 	}
 
-	onMounted(() => hydrateDraft(chatStore.activeChat?.id));
+	watch(myChatId, chatId => {
+		openDraft(chatStore, userId.value, chatId, !!chatStore.activeChat?.is_temporary);
+		restorePending();
+	}, {immediate: true});
+	onMounted(() => nextTick(() => autoResize()));
 	watch(() => [chatStore.pendingBranchContent, chatStore.pendingBranchParts, chatStore.pendingBranchChatId], restorePending);
-	watch(
-		() => chatStore.activeChat?.id,
-		chatId => {
-			hydrateDraft(chatId);
-		}
-	);
-	watch(message, value => {
-		saveChatDraft(userId.value, draftChatId.value, value);
+	watch(() => draft.value.id, () => {
+		releasePreviews();
+		nextTick(() => autoResize());
 	});
 
 	const supportsImages = computed(() => {
@@ -262,29 +237,12 @@ export default function ChatComposer(props: ComponentProps) {
 		if (!canSend.value) return;
 		dismissMobileKeyboard();
 
-		const parts: any[] = [];
-		if (message.value.trim()) {
-			parts.push({type: 'text', text: message.value.trim()});
-		}
-
-		for (const img of attachedImages.value) {
-			parts.push({type: 'image', image_id: img.id});
-		}
-		for (const file of attachedFiles.value) {
-			parts.push({type: 'file', attachment_id: file.id, filename: file.filename});
-		}
-
-		const activeDraftChatId = chatStore.activeChat?.id;
-		const textToSend = message.value.trim();
-		clearChatDraft(userId.value, activeDraftChatId);
-		message.value = '';
-		for (const img of attachedImages.value) {
-			URL.revokeObjectURL(img.previewUrl);
-		}
-		attachedImages.value = [];
-		attachedFiles.value = [];
+		const current = draft.value;
+		const parts = current.chatId ? draftParts(current) : undefined;
+		const textToSend = current.text.trim();
+		if (current.chatId) consumeReply(chatStore, userId.value);
 		nextTick(() => autoResize());
-		emit('send', textToSend, parts.length > 0 ? parts : undefined);
+		emit('send', textToSend, parts);
 	}
 
 	function autoResize() {
@@ -303,7 +261,7 @@ export default function ChatComposer(props: ComponentProps) {
 		await attachFiles(files);
 	}
 
-	async function uploadFile(file: File, signal: AbortSignal): Promise<AttachedFile | null> {
+	async function uploadFile(file: File, signal: AbortSignal): Promise<DraftFile | null> {
 		if (file.size > FILE_MAX_BYTES) {
 			store.toast(store.getTranslation('files.error.too_large'), {type: 'error'});
 			return null;
@@ -367,10 +325,12 @@ export default function ChatComposer(props: ComponentProps) {
 	const uploads = new Set<AbortController>();
 	onUnmounted(() => {
 		for (const upload of uploads) upload.abort();
-		for (const image of attachedImages.value) URL.revokeObjectURL(image.previewUrl);
+		releasePreviews();
 	});
 
 	async function attachFiles(files: File[]) {
+		if (!files.length) return;
+		const ownsUpload = startDraftUpload(draft.value);
 		const controller = sessionAbortController();
 		const {signal} = controller;
 		uploads.add(controller);
@@ -379,11 +339,11 @@ export default function ChatComposer(props: ComponentProps) {
 			if (images.length > 0 && !supportsImages.value) store.toast(store.getTranslation('chat.composer.images_not_supported'), {type: 'error'});
 			const documents = files.filter(file => !file.type.startsWith('image/'));
 			const uploaded = await Promise.all(documents.map(file => uploadFile(file, signal)));
-			if (signal.aborted) return;
-			attachedFiles.value.push(...uploaded.filter((file): file is AttachedFile => file !== null));
+			if (signal.aborted || !ownsUpload(draft.value)) return;
+			draft.value.files.push(...uploaded.filter((file): file is DraftFile => file !== null));
 			for (const file of images) {
-				if (signal.aborted || !supportsImages.value) return;
-				await uploadImage(file, signal);
+				if (signal.aborted || !ownsUpload(draft.value) || !supportsImages.value) return;
+				await uploadImage(file, signal, ownsUpload);
 			}
 		} finally {
 			uploads.delete(controller);
@@ -391,23 +351,19 @@ export default function ChatComposer(props: ComponentProps) {
 		}
 	}
 
-	async function uploadImage(file: File, signal: AbortSignal) {
+	async function uploadImage(file: File, signal: AbortSignal, ownsUpload: ReturnType<typeof startDraftUpload>) {
 		if (file.size > FILE_MAX_BYTES) {
 			store.toast(store.getTranslation('files.error.too_large'), {type: 'error'});
 			return;
 		}
-		const previewUrl = URL.createObjectURL(file);
 		const pending = {key: crypto.randomUUID(), filename: file.name};
 		uploadingFiles.value.push(pending);
 		try {
 			const stored = await postFile(file, 'image', signal);
-			if (signal.aborted) {
-				URL.revokeObjectURL(previewUrl);
-				return;
-			}
-			attachedImages.value.push({id: stored.id, previewUrl, file});
+			if (signal.aborted || !ownsUpload(draft.value)) return;
+			previews.set(stored.id, URL.createObjectURL(file));
+			draft.value.images.push({id: stored.id, name: file.name});
 		} catch (error) {
-			URL.revokeObjectURL(previewUrl);
 			if (!signal.aborted) store.toast(fileErrorMessage(error), {type: 'error'});
 		} finally {
 			uploadingFiles.value = uploadingFiles.value.filter(item => item.key !== pending.key);
@@ -415,11 +371,16 @@ export default function ChatComposer(props: ComponentProps) {
 	}
 
 	function removeImage(index: number) {
-		const img = attachedImages.value[index];
-		if (img) {
-			URL.revokeObjectURL(img.previewUrl);
-		}
-		attachedImages.value.splice(index, 1);
+		const image = attachedImages.value[index];
+		if (!image) return;
+		const url = previews.get(image.id);
+		if (url) URL.revokeObjectURL(url);
+		previews.delete(image.id);
+		removeDraftAttachment(draft.value, 'images', index);
+	}
+
+	function removeFile(index: number) {
+		removeDraftAttachment(draft.value, 'files', index);
 	}
 
 	const width = signal(0);
@@ -452,13 +413,13 @@ export default function ChatComposer(props: ComponentProps) {
 							<Each of={each(attachedImages.value)} key={(img, idx) => img.id}>
 								{(img, idx) => (
 									<View class='shrink block group relative h-14 w-14 overflow-hidden rounded-lg border border-border' testID='attached-image'>
-										<HtmlImg class='h-full w-full object-cover' src={img().previewUrl} alt='Attached image' />
+										<HtmlImg class='h-full w-full object-cover' src={previews.get(img().id) ?? fileUrl(img().id, apiBase)} alt='Attached image' />
 										<HtmlButton
 											class={cx(
 												'absolute top-0.5 right-0.5 flex min-h-6 min-w-6 size-6 items-center justify-center rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 focus-ring-visible'
 											)}
 											type='button'
-											accessibilityLabel={store.getTranslation('chat.composer.remove_attachment', {name: img().file?.name ?? ''})}
+											accessibilityLabel={store.getTranslation('chat.composer.remove_attachment', {name: img().name ?? ''})}
 											onClick={() => {
 												removeImage(idx());
 											}}
@@ -486,7 +447,7 @@ export default function ChatComposer(props: ComponentProps) {
 											type='button'
 											accessibilityLabel={store.getTranslation('chat.composer.remove_attachment', {name: file().filename})}
 											onClick={() => {
-												attachedFiles.value.splice(idx(), 1);
+												removeFile(idx());
 											}}
 										>
 											<X class='h-3 w-3' accessibilityElementsHidden />

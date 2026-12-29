@@ -1,3 +1,4 @@
+import {draftVersion, emptyDraft, ownsDraft, setDraftSampling, toggleDraftPrivacy, type ComposerDraft, type DraftSettings} from '../../legacy/utils/composerDraft';
 import {useNuxtApp, useRouter} from '../lib/nuxt';
 import {arenaRoundState} from '../../legacy/utils/arena';
 import {clearChatDraft} from '../../legacy/utils/chatDraft';
@@ -20,7 +21,6 @@ import type {
 	ChatSampling,
 	ChatMessage,
 	ChatWithMessages,
-	CreateChatRequest,
 	UpdateChatRequest,
 	ChatListParams,
 	PaginatedResponse,
@@ -29,7 +29,7 @@ import type {
 	SubagentStatus,
 	SubagentSummary,
 } from '../../legacy/types/chat';
-import {mergeActiveStreamMessages} from '../../legacy/utils/chatStream';
+import {composerNeedsReset, mergeActiveStreamMessages} from '../../legacy/utils/chatStream';
 import {appendUnique, chatBelongsToShownList, cursorFromPage, cursorQuery, insertChatSorted, type ChatListCursor} from '../../legacy/utils/chatList';
 
 type ChatRouter = ReturnType<typeof useRouter>;
@@ -60,11 +60,6 @@ function chatFetchIsCurrent(identity: ChatFetchIdentity): boolean {
 	const active = activeChatFetch;
 	if (!active || active.sequence !== identity.sequence || active.id !== identity.id) return false;
 	return identity.epoch === sessionEpoch() && chatRouteMatches(identity.id, identity.router);
-}
-
-function composerNeedsReset(identity: ChatFetchIdentity, activeChatId: string | null | undefined): boolean {
-	const active = activeChatFetch;
-	return identity.epoch === sessionEpoch() && (!active || active.sequence === identity.sequence) && (activeChatId == null || activeChatId === identity.id);
 }
 
 export function clearChatStoreCaches() {
@@ -117,9 +112,8 @@ interface ChatState {
 	pendingBranchParts: any[] | null;
 	pendingBranchChatId: string | null;
 
-	draftSampling: ChatSampling;
-	/** Whether the next new chat is temporary. */
-	draftTemporary: boolean;
+	newDraft: ComposerDraft;
+	replyDraft: ComposerDraft;
 
 	initialized: boolean;
 }
@@ -143,8 +137,8 @@ export const useChatStore = defineStore('chat', {
 		archivedChatsLoadingMore: false,
 		archivedLoadFailed: false,
 
-		draftSampling: {},
-		draftTemporary: false,
+		newDraft: emptyDraft(),
+		replyDraft: emptyDraft(),
 
 		messages: [],
 		messagesLoading: false,
@@ -232,7 +226,7 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		currentSampling(): ChatSampling {
-			return this.activeChat?.sampling ?? this.draftSampling;
+			return this.activeChat?.sampling ?? this.newDraft.sampling;
 		},
 
 		samplingActiveCount(): number {
@@ -397,19 +391,15 @@ export const useChatStore = defineStore('chat', {
 			}
 		},
 
-		async createChat(data?: CreateChatRequest, stillHere: () => boolean = () => true): Promise<Chat | null> {
-			const sampling = this.draftSampling;
-			const temporary = this.draftTemporary;
-			this.draftSampling = {};
-			this.draftTemporary = false;
-			const nextDraft = this.draftSampling;
+		async createChat(draft: DraftSettings, workspaceId: string | null, stillHere: () => boolean): Promise<Chat | null> {
+			const {sampling, temporary} = draft;
 			const myEpoch = sessionEpoch();
 			try {
 				const router = useRouter();
 				const {$customFetch} = useNuxtApp();
 				const chat = await $customFetch('/api/v1/chats', {
 					method: 'POST',
-					body: {...data, is_temporary: temporary},
+					body: {workspace_id: workspaceId || undefined, is_temporary: temporary},
 				});
 				if (myEpoch !== sessionEpoch()) return null;
 				let newChat = chat as Chat;
@@ -425,6 +415,7 @@ export const useChatStore = defineStore('chat', {
 				this.messagesLoading = false;
 				this.failedChatId = null;
 				if (!newChat.is_temporary) this.chats.unshift(newChat);
+				this.replyDraft = {...emptyDraft(newChat.id), temporary};
 				this.activeChat = newChat;
 				this.messages = [];
 				this.arenaRound = null;
@@ -433,10 +424,6 @@ export const useChatStore = defineStore('chat', {
 				return newChat;
 			} catch (e) {
 				if (myEpoch !== sessionEpoch()) return null;
-				if (this.draftSampling === nextDraft && !this.draftTemporary) {
-					this.draftSampling = sampling;
-					this.draftTemporary = temporary;
-				}
 				console.error('Failed to create chat:', e);
 				return null;
 			}
@@ -548,7 +535,7 @@ export const useChatStore = defineStore('chat', {
 				const modelStore = useModelStore();
 				await modelStore.hydrateComposerFromMessages(this.messages);
 				if (!chatFetchIsCurrent(request)) {
-					if (composerNeedsReset(request, this.activeChat?.id)) void modelStore.resetComposerToDefaults();
+					if (composerNeedsReset(request, activeChatFetch, this.activeChat?.id)) void modelStore.resetComposerToDefaults();
 					return null;
 				}
 				if (activeStream?.contextTokens != null) {
@@ -621,9 +608,13 @@ export const useChatStore = defineStore('chat', {
 			return await $customFetch<ArenaRoundResponse>(`/api/v1/chats/${chatId}/arena-rounds/${roundId}`);
 		},
 
+		toggleTemporary() {
+			toggleDraftPrivacy(this.newDraft, useMainStore().auth.user?.id ?? '');
+		},
+
 		async saveSampling(sampling: ChatSampling): Promise<void> {
 			if (!this.activeChat) {
-				this.draftSampling = sampling;
+				setDraftSampling(this.newDraft, sampling);
 				return;
 			}
 			const id = this.activeChat.id;
@@ -710,8 +701,8 @@ export const useChatStore = defineStore('chat', {
 			if (this.activeChat?.id !== id || this.messages.length > 0) return false;
 			const myEpoch = sessionEpoch();
 			const loadSequence = activeChatFetch?.sequence ?? null;
+			const reply = draftVersion(this.replyDraft);
 			const userId = useMainStore().auth.user?.id ?? '';
-			const sampling = this.activeChat.sampling;
 			try {
 				const {$customFetch} = useNuxtApp();
 				await $customFetch(`/api/v1/chats/${id}`, {method: 'DELETE'});
@@ -719,11 +710,11 @@ export const useChatStore = defineStore('chat', {
 				if (myEpoch === sessionEpoch()) console.error('Failed to delete chat:', e);
 				return false;
 			}
-			if (myEpoch !== sessionEpoch() || (activeChatFetch?.sequence ?? null) !== loadSequence || this.activeChat?.id !== id || this.messages.length > 0) return false;
+			if (!ownsDraft(this.replyDraft, reply) || (activeChatFetch?.sequence ?? null) !== loadSequence || this.activeChat?.id !== id || this.messages.length > 0) return false;
 			this.invalidateChatLoad(id);
 			this.chats = this.chats.filter(c => c.id !== id);
-			this.draftSampling = sampling;
 			this.activeChat = null;
+			this.replyDraft = emptyDraft();
 			clearChatDraft(userId, id);
 			return true;
 		},

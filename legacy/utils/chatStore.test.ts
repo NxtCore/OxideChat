@@ -3,6 +3,7 @@ import {createPinia, setActivePinia} from 'pinia';
 import {clearInflight, inflight} from './inflight';
 import {clearChatDraft} from './chatDraft';
 import {baseModelId} from './presets';
+import {editDraft, emptyDraft, sendNewChat, startDraftUpload, takeNewDraft} from './composerDraft';
 
 mock.module('nuxt/app', () => ({clearNuxtState: () => {}}));
 
@@ -231,6 +232,50 @@ describe('chat request identity', () => {
 		expect(model.enabledTools).toEqual([]);
 	});
 
+	it('preserves a manual selection made during a default model lookup', async () => {
+		const model = useModelStore();
+		const slow = deferred<any>();
+		useMainStore().preferences = {effective_default_model_key: 'remote'} as any;
+		model.findModelByKey = () => slow.promise;
+		const loading = model.resetComposerToDefaults();
+		model.setSelectedModel(makeModel('manual'));
+		model.setProviderSelection('chosen', 'lock');
+		model.enabledTools = ['chosen-tool'];
+		slow.resolve(makeModel('remote'));
+		await loading;
+		expect(model.selectedModel?.model_id).toBe('manual');
+		expect(model.selectedProviderSlug).toBe('chosen');
+		expect(model.providerRoutingMode).toBe('lock');
+		expect(model.enabledTools).toEqual(['chosen-tool']);
+	});
+
+	it('does not reset New Chat after a stale historical model lookup finishes', async () => {
+		const store = useChatStore();
+		const model = useModelStore();
+		const lookup = deferred<any>();
+		const started = deferred<void>();
+		store.initialized = true;
+		model.findModelByKey = () => {
+			started.resolve();
+			return lookup.promise;
+		};
+		fetchImpl = async () => makeResponse('old', 'reply', 'delayed');
+		route.path = '/chats/old';
+		const previous = store.fetchChat('old');
+		await started.promise;
+		route.path = '/';
+		store.enterNewChat();
+		model.setSelectedModel(makeModel('fresh'));
+		model.setProviderSelection('chosen', 'lock');
+		model.enabledTools = ['tool'];
+		lookup.resolve(makeModel('delayed'));
+		await previous;
+		expect(model.selectedModel?.model_id).toBe('fresh');
+		expect(model.selectedProviderSlug).toBe('chosen');
+		expect(model.providerRoutingMode).toBe('lock');
+		expect(model.enabledTools).toEqual(['tool']);
+	});
+
 	it('cancels orphaned composer hydration after navigation', async () => {
 		const store = useChatStore();
 		const model = useModelStore();
@@ -365,30 +410,88 @@ describe('chat request identity', () => {
 	});
 });
 
+function submitNewDraft(store: ReturnType<typeof useChatStore>, mounted = true) {
+	return sendNewChat(store, {
+		userId: 'user-a',
+		workspace: () => null,
+		mounted: () => mounted,
+		prepare: () => async () => false,
+		showError: () => {},
+		goHome: async () => true,
+		transition: start => start(),
+	});
+}
+
 describe('create navigation recovery', () => {
 	for (const fails of [false, true]) {
 		it(`consumes private settings once and preserves newer edits on background ${fails ? 'failure' : 'success'}`, async () => {
 			const store = useChatStore();
-			store.draftSampling = {system_prompt: 'private'};
-			store.draftTemporary = true;
+			store.newDraft.sampling = {system_prompt: 'private'};
+			store.newDraft.temporary = true;
 			const pending = deferred<any>();
 			const bodies: unknown[] = [];
 			fetchImpl = async (path, options) => {
 				bodies.push(options.body);
 				return path.endsWith('/sampling') ? makeResponse('first').chat : pending.promise;
 			};
-			const creating = store.createChat(undefined, () => false);
-			expect(store.draftSampling).toEqual({});
-			expect(store.draftTemporary).toBe(false);
-			store.draftSampling = {system_prompt: 'new draft'};
+			const creating = submitNewDraft(store, false);
+			expect(store.newDraft.sampling).toEqual({});
+			expect(store.newDraft.temporary).toBe(false);
+			await store.saveSampling({system_prompt: 'new draft'});
 			if (fails) pending.reject(new Error('creation failed'));
 			else pending.resolve(makeResponse('first').chat);
 			await creating;
-			expect(store.draftSampling).toEqual({system_prompt: 'new draft'});
-			expect(store.draftTemporary).toBe(false);
+			expect(store.newDraft.sampling).toEqual({system_prompt: 'new draft'});
+			expect(store.newDraft.temporary).toBe(false);
 			expect(bodies).toEqual(fails ? [{is_temporary: true}] : [{is_temporary: true}, {system_prompt: 'private'}]);
 		});
 	}
+
+	for (const edit of ['text', 'attachment', 'toggle twice', 'sampling', 'edit then clear']) {
+		it(`leaves a newer draft alone after a failed private send and a subsequent ${edit} edit`, async () => {
+			const store = useChatStore();
+			const pending = deferred<any>();
+			fetchImpl = () => pending.promise;
+			store.newDraft.text = 'sensitive';
+			store.newDraft.temporary = true;
+			store.newDraft.sampling = {system_prompt: 'only for the first turn'};
+			const previous = store.newDraft.id;
+			const creating = submitNewDraft(store);
+			const next = store.newDraft;
+			expect(next.id).not.toBe(previous);
+			if (edit === 'text' || edit === 'edit then clear') editDraft(next, 'user-a', 'regular');
+			if (edit === 'edit then clear') editDraft(next, 'user-a', '');
+			if (edit === 'attachment') {
+				startDraftUpload(next);
+				next.images.push({id: 'new'});
+			}
+			if (edit === 'toggle twice') {
+				store.toggleTemporary();
+				store.toggleTemporary();
+			}
+			if (edit === 'sampling') await store.saveSampling({temperature: 0.5});
+			const expected = JSON.stringify(next);
+			pending.reject(new Error('late create error'));
+			await creating;
+			expect(JSON.stringify(store.newDraft)).toBe(expected);
+			expect(store.pendingBranchContent).toBeNull();
+		});
+	}
+
+	it('an older send cannot reclaim the composer after a newer send and retry', () => {
+		const store = useChatStore();
+		store.newDraft.text = 'one';
+		const first = takeNewDraft(store, 'user-a');
+		store.newDraft.text = 'two';
+		const second = takeNewDraft(store, 'user-a');
+		expect(first.restore()).toBe(false);
+		expect(second.restore()).toBe(true);
+		expect(second.restore()).toBe(false);
+		const retry = takeNewDraft(store, 'user-a');
+		expect(first.restore()).toBe(false);
+		expect(retry.restore()).toBe(true);
+		expect(store.newDraft.text).toBe('two');
+	});
 
 	it('allows silent recovery after create navigation commits', async () => {
 		const store = useChatStore();
@@ -407,7 +510,7 @@ describe('create navigation recovery', () => {
 			return recovered.promise;
 		};
 
-		const creating = store.createChat();
+		const creating = store.createChat(emptyDraft(), null, () => true);
 		await pushStarted.promise;
 		const recovery = creating.then(chat => {
 			store.arenaRound = {id: 'stale-round'} as any;
@@ -432,7 +535,8 @@ describe('session reset recovery', () => {
 		const store = useChatStore();
 		const creation = deferred<any>();
 		fetchImpl = () => creation.promise;
-		const pending = store.createChat();
+		store.newDraft.text = 'old draft';
+		const pending = submitNewDraft(store);
 
 		clearInflight();
 		clearChatStoreCaches();
@@ -441,7 +545,8 @@ describe('session reset recovery', () => {
 		store.pendingBranchContent = 'current-account-draft';
 		creation.reject(new Error('late failure'));
 
-		expect(await pending).toBeNull();
+		await pending;
+		expect(store.newDraft.text).toBe('');
 		expect(store.activeChat?.id).toBe('current-account-chat');
 		expect(store.pendingBranchContent).toBe('current-account-draft');
 		expect(router.push).not.toHaveBeenCalled();
@@ -449,15 +554,21 @@ describe('session reset recovery', () => {
 
 	it('keeps draft settings available after a current create failure', async () => {
 		const store = useChatStore();
-		store.draftTemporary = true;
-		store.draftSampling = {temperature: 0.4};
+		store.newDraft.temporary = true;
+		store.newDraft.sampling = {temperature: 0.4};
 		fetchImpl = async () => {
 			throw new Error('create failed');
 		};
 
-		expect(await store.createChat()).toBeNull();
-		expect(store.draftTemporary).toBe(true);
-		expect(store.draftSampling).toEqual({temperature: 0.4});
+		store.newDraft.text = 'retry';
+		store.newDraft.images.push({id: 'photo'});
+		store.newDraft.files.push({id: 'doc', filename: 'a.txt', token_count: 7});
+		await submitNewDraft(store);
+		expect(store.newDraft.text).toBe('retry');
+		expect(store.newDraft.images[0]?.id).toBe('photo');
+		expect(store.newDraft.files).toEqual([{id: 'doc', filename: 'a.txt', token_count: 7}]);
+		expect(store.newDraft.temporary).toBe(true);
+		expect(store.newDraft.sampling).toEqual({temperature: 0.4});
 		expect(store.activeChat).toBeNull();
 	});
 
@@ -488,7 +599,7 @@ describe('session reset recovery', () => {
 
 		expect(await store.discardIfEmpty('a')).toBe(true);
 		expect(store.activeChat).toBeNull();
-		expect(store.draftSampling).toEqual({temperature: 0.2});
+		expect(store.newDraft.sampling).toEqual({});
 		expect(model.selectedModel?.model_id).toBe('chosen');
 		expect(model.enabledTools).toEqual(['chosen-tool']);
 	});
@@ -505,7 +616,7 @@ describe('expired chat draft recovery', () => {
 			globalThis.fetch = (async () => new Response('data: {"type":"error","code":"chat_not_found","message":"expired"}\n\n')) as typeof fetch;
 			route.path = '/chats/a';
 			store.activeChat = {...makeResponse('a').chat, is_temporary: true};
-			const parts = [{type: 'file', file_id: 'private'}];
+			const parts = [{type: 'file', attachment_id: 'private', filename: 'private.txt'}];
 			router.replace.mockImplementationOnce(async () => {
 				route.path = destination === 'another chat' ? '/chats/b' : '/';
 				if (destination === 'another session') clearInflight();
@@ -513,9 +624,9 @@ describe('expired chat draft recovery', () => {
 			try {
 				await useChatStream().sendAndStream('a', 'private', parts);
 				expect(router.replace).toHaveBeenCalledWith('/');
-				expect(store.draftTemporary).toBe(destination === 'new chat');
-				expect(store.pendingBranchContent).toBe(destination === 'new chat' ? 'private' : null);
-				expect(store.pendingBranchParts).toEqual(destination === 'new chat' ? parts : null);
+				expect(store.newDraft.temporary).toBe(destination === 'new chat');
+				expect(store.newDraft.text).toBe(destination === 'new chat' ? 'private' : '');
+				expect(store.newDraft.files.map(file => file.id)).toEqual(destination === 'new chat' ? ['private'] : []);
 			} finally {
 				globalThis.fetch = original;
 				(globalThis as any).useRuntimeConfig = runtime;

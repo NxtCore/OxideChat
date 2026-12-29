@@ -1,4 +1,6 @@
 import {View, Text} from 'nsh';
+import {document} from '../../lib/browser';
+import {realPage} from '../../lib/page-parts';
 import {useEmit, each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {HtmlButton} from '../../ui/html';
@@ -60,7 +62,15 @@ export default function DeveloperCreateKeyDialog(props: {open: boolean; serviceA
 		form.scopes = checked ? [...form.scopes, scope] : form.scopes.filter(existing => existing !== scope);
 	}
 
+	function validateExpiry() {
+		if (!realPage) return;
+		const field = document.getElementById('key-expiry');
+		validExpiry.value = !!field?.validity.valid;
+		if (validExpiry.value && field) form.expires_at = field.value;
+	}
+
 	async function submit() {
+		validateExpiry();
 		if (!canSubmit.value) return;
 		saving.value = true;
 		try {
@@ -191,6 +201,9 @@ export default function DeveloperCreateKeyDialog(props: {open: boolean; serviceA
 							<ShadInput
 								id='key-expiry'
 								testID='key-expiry'
+								onInput={validateExpiry}
+								onBlur={validateExpiry}
+								onKeyup={validateExpiry}
 								aria-invalid={!validExpiry.value}
 								onValidityChange={(valid: boolean) => {
 									validExpiry.value = valid;

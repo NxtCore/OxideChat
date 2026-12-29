@@ -7,10 +7,10 @@
 				size="sm"
 				data-testid="temporary-chat-toggle"
 				class="rounded-full text-muted-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary"
-				:aria-pressed="chatStore.draftTemporary"
+				:aria-pressed="chatStore.newDraft.temporary"
 				:aria-label="store.getTranslation('chat.temporary.toggle')"
 				:title="store.getTranslation('chat.temporary.toggle')"
-				@click="chatStore.draftTemporary = !chatStore.draftTemporary"
+				@click="chatStore.toggleTemporary()"
 			>
 				<EyeOff aria-hidden="true" />
 				<span class="hidden text-xs sm:inline">{{ store.getTranslation('chat.temporary.toggle') }}</span>

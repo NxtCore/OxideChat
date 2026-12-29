@@ -27,7 +27,7 @@ export function usePresetActions() {
 	function saveAsPreset() {
 		const model = modelStore.selectedModel;
 		const preset = model?.preset ?? null;
-		const chatSampling = chatStore.activeChat?.sampling ?? chatStore.draftSampling;
+		const chatSampling = chatStore.activeChat?.sampling ?? chatStore.newDraft.sampling;
 		const usableLevels = preset?.levels.filter(level => !level.unavailable) ?? [];
 		const levels = usableLevels.length >= MIN_PRESET_LEVELS ? usableLevels : [];
 		const sampling: PresetSampling = {...(preset?.sampling ?? {})};

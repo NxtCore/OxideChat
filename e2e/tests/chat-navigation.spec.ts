@@ -221,7 +221,7 @@ for (const failed of [false, true]) {
 				expect(chat.sampling.system_prompt).toBe('Only for the first conversation');
 				const draft = await page.evaluate(() => {
 					const state = window.__oxideApp.$pinia.state.value.chat;
-					return {sampling: state.draftSampling, temporary: state.draftTemporary};
+					return {sampling: state.newDraft.sampling, temporary: state.newDraft.temporary};
 				});
 				expect(draft).toEqual({sampling: {}, temporary: false});
 			}
@@ -233,10 +233,63 @@ for (const failed of [false, true]) {
 	});
 }
 
+test('a late temporary chat failure cannot add its text or file to a newer regular send', async ({page, api, t, allowErrors}) => {
+	const destination = await api.post('/api/v1/chats', {title: uniqueName('Draft destination')});
+	const held = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const composer = page.getByTestId('chat-composer').locator('textarea');
+	let createdId: string | undefined;
+	try {
+		await page.emulateMedia({reducedMotion: 'reduce'});
+		await page.goto('/');
+		await page.getByTestId('temporary-chat-toggle').click();
+		await page.getByTestId('composer-file-input').setInputFiles({name: 'private.txt', mimeType: 'text/plain', buffer: Buffer.from('Temporary only')});
+		await expect(page.getByTestId('attached-file')).toHaveText('private.txt');
+		allowErrors(/Failed to create chat/, /503 .*api\/v1\/chats$/);
+		await page.route('**/api/v1/chats', async route => {
+			if (route.request().method() !== 'POST') return route.continue();
+			held.resolve();
+			await release.promise;
+			return route.fulfill({status: 503, json: {}});
+		}, {times: 1});
+		await composer.fill('Temporary only');
+		await composer.press('Enter');
+		await held.promise;
+		await sidebarChat(page, destination.title).click();
+		await expect.poll(() => activeChatId(page)).toBe(destination.id);
+		await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+		await expect(page).toHaveURL('/');
+		await page.getByTestId('composer-settings').click();
+		const panel = page.getByTestId('sampling-panel');
+		await panel.getByTestId('chat-system-prompt').fill('Reply in one word');
+		await panel.getByTestId('sampling-save').click();
+		await expect(panel).toBeHidden();
+		await composer.fill('Regular draft');
+		release.resolve();
+		await expect(page.getByText(t('chat.errors.create_failed')).first()).toBeVisible();
+		await expect(composer).toHaveValue('Regular draft');
+		await expect(page.getByTestId('attached-file')).toHaveCount(0);
+		const stream = page.waitForResponse('**/api/v1/chats/*/stream');
+		await composer.press('Enter');
+		const response = await stream;
+		createdId = new URL(response.url()).pathname.split('/').at(-2);
+		await response.finished();
+		const {chat, messages} = await api.get(`/api/v1/chats/${createdId}`);
+		expect(chat.is_temporary).toBe(false);
+		expect(chat.sampling.system_prompt).toBe('Reply in one word');
+		expect(messages.find((message: {role: string}) => message.role === 'user').content).toBe('Regular draft');
+	} finally {
+		release.resolve();
+		await api.delete(`/api/v1/chats/${destination.id}`).catch(() => {});
+		if (createdId) await api.delete(`/api/v1/chats/${createdId}`).catch(() => {});
+	}
+});
+
 test.describe('Solid page downloads', () => {
 	test.skip(process.env.E2E_WEB !== 'solid', 'The Solid router loads these modules.');
 
-	test('malformed public share parameters render the missing page', async ({page}) => {
+	test('malformed public share parameters render the missing page for a signed-out visitor', async ({page}) => {
+		await page.context().clearCookies();
 		const html = await (await page.request.get('/')).text();
 		await page.route('**/share/%FF', route => route.fulfill({body: html, contentType: 'text/html'}));
 		await page.goto('/share/%FF');

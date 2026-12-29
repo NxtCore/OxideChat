@@ -205,7 +205,7 @@ impl Model {
 				WHERE tm.user_id = $1
 				  AND (t.allow_all_models = true OR tma_model.id IS NOT NULL OR tma_provider.id IS NOT NULL)
 			)
-			ORDER BY m.display_name, p.name
+			ORDER BY (m.model_id = $8) DESC, m.display_name, p.name, m.id
 			LIMIT $2 OFFSET $3
 			"#,
 		)

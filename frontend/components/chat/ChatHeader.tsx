@@ -28,7 +28,7 @@ export default function ChatChatHeader(props: {newChat?: boolean} & ComponentPro
 							<ShadButton
 								class={cx(
 									'rounded-full',
-									chatStore.draftTemporary ? 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary' : 'text-muted-foreground'
+									chatStore.newDraft.temporary ? 'bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary' : 'text-muted-foreground'
 								)}
 								variant='ghost'
 								size='sm'
@@ -36,9 +36,9 @@ export default function ChatChatHeader(props: {newChat?: boolean} & ComponentPro
 								accessibilityLabel={store.getTranslation('chat.temporary.toggle')}
 								accessibilityHint={store.getTranslation('chat.temporary.toggle')}
 								onClick={() => {
-									chatStore.draftTemporary = !chatStore.draftTemporary;
+									chatStore.toggleTemporary();
 								}}
-								accessibilityState={{pressed: chatStore.draftTemporary}}
+								accessibilityState={{pressed: chatStore.newDraft.temporary}}
 							>
 								<EyeOff accessibilityElementsHidden />
 								<Text class='shrink min-w-auto hidden text-xs sm:inline'>{store.getTranslation('chat.temporary.toggle')}</Text>

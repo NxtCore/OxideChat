@@ -55,8 +55,8 @@
 			</template>
 		</template>
 		<div class="mb-4 w-full max-w-2xl">
-			<ChatComposer @send="onSend" />
-			<p v-if="chatStore.draftTemporary" class="mt-2 text-center text-xs text-muted-foreground" data-testid="temporary-chat-hint">
+			<ChatComposer @send="emit('send')" />
+			<p v-if="chatStore.newDraft.temporary" class="mt-2 text-center text-xs text-muted-foreground" data-testid="temporary-chat-hint">
 				{{ store.getTranslation('chat.temporary.active_hint', {time: formatHours(store.base?.temporary_chats.retention_hours ?? 24, store.base?.language)}) }}
 			</p>
 		</div>
@@ -67,7 +67,7 @@
 				:data-testid="preset ? 'preset-starter' : 'chat-starter'"
 				class="rounded-xl border border-border bg-card px-4 py-3 text-left text-sm text-foreground transition-colors hover:bg-accent disabled:opacity-50"
 				:disabled="chatStore.isStreaming"
-				@click="onSend(starter, [{type: 'text', text: starter}])"
+				@click="emit('send', starter)"
 			>
 				{{ starter }}
 			</button>
@@ -88,7 +88,7 @@ import {DEFAULT_STARTER_KEYS} from '~/utils/starters';
 import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
 
 const emit = defineEmits<{
-	send: [content: string, parts?: any[]];
+	send: [starter?: string];
 }>();
 
 const store = useMainStore();
@@ -150,9 +150,4 @@ const description = computed(() => {
 	];
 	return placeholders[Math.floor(Math.random() * placeholders.length)];
 });
-
-function onSend(content: string, parts?: any[]) {
-	if (!content && (!parts || parts.length === 0)) return;
-	emit('send', content, parts);
-}
 </script>

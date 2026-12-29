@@ -83,11 +83,6 @@ export default function ChatEmptyState(props: ComponentProps) {
 		return placeholders[Math.floor(Math.random() * placeholders.length)];
 	});
 
-	function onSend(content: string, parts?: any[]) {
-		if (!content && (!parts || parts.length === 0)) return;
-		emit('send', content, parts);
-	}
-
 	return (
 		<Scroll
 			keyboardShouldPersistTaps='handled'
@@ -231,8 +226,8 @@ export default function ChatEmptyState(props: ComponentProps) {
 				</If>
 			</If>
 			<View class='shrink block mb-4 w-full max-w-2xl'>
-				<ChatComposer onSend={onSend} />
-				<If when={chatStore.draftTemporary}>
+				<ChatComposer onSend={() => emit('send')} />
+				<If when={chatStore.newDraft.temporary}>
 					<Text class='mt-2 text-center text-xs text-muted-foreground' testID='temporary-chat-hint' web={{element: 'p'}}>
 						{store.getTranslation('chat.temporary.active_hint', {time: formatHours(store.base?.temporary_chats.retention_hours ?? 24, store.base?.language)})}
 					</Text>
@@ -247,7 +242,7 @@ export default function ChatEmptyState(props: ComponentProps) {
 								testID={preset.value ? 'preset-starter' : 'chat-starter'}
 								disabled={chatStore.isStreaming}
 								onClick={() => {
-									onSend(starter(), [{type: 'text', text: starter()}]);
+									emit('send', starter());
 								}}
 							>
 								<Text>{starter()}</Text>

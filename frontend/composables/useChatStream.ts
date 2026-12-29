@@ -1,3 +1,4 @@
+import {streamRecovery} from '../../legacy/utils/composerDraft';
 import {arenaMessage, arenaLabel} from '../../legacy/utils/arena';
 import {sessionAbortController, sessionEpoch} from '../../legacy/utils/inflight';
 import {useRuntimeConfig} from '../lib/nuxt';
@@ -384,25 +385,24 @@ export function useChatStream() {
 		}
 	}
 
-	function restoreUnsavedDraft({chatId, userMessage, assistantMessage}: ActiveChatStream, content: string, parts?: any[]): boolean {
+	function restoreUnsavedDraft({chatId, userMessage, assistantMessage}: ActiveChatStream, recovery: ReturnType<typeof streamRecovery>): boolean {
 		if (!userMessage || isPersistedMessageId(userMessage.id) || chatStore.activeChat?.id !== chatId) return false;
 		chatStore.messages = chatStore.messages.filter(m => m.id !== assistantMessage.id && m.id !== userMessage.id);
-		chatStore.stageDraft(content, parts);
+		recovery.refused();
 		return true;
 	}
 
 	/** Leaves the open chat when it is gone, such as an expired temporary one, and takes an unsent message along to a new chat of the same kind. */
-	async function leaveGoneChat({chatId, userMessage}: ActiveChatStream, content: string, parts?: any[]) {
+	async function leaveGoneChat({chatId, userMessage}: ActiveChatStream, recovery: ReturnType<typeof streamRecovery>) {
 		const temporary = Boolean(chatStore.activeChat?.is_temporary);
 		const epoch = sessionEpoch();
 		const left = await chatStore.leaveMissingChat(chatId);
 		if (!left || !userMessage || epoch !== sessionEpoch() || chatStore.activeChat) return;
-		chatStore.draftTemporary = temporary;
-		chatStore.stageDraft(content, parts);
+		recovery.expired(temporary);
 	}
 
 	/** Ends a stream that sent no `done`: an unsaved message returns to the composer, an arena round is loaded as the server saved it, any other failed turn is kept to be shown and retried. */
-	async function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): Promise<boolean> {
+	async function endUnfinished(streamEntry: ActiveChatStream, recovery: ReturnType<typeof streamRecovery>): Promise<boolean> {
 		chatStore.clearStream(streamEntry);
 		const error = streamEntry.assistantMessage.stream_error;
 		if (error?.code === 'budget_exceeded') {
@@ -411,10 +411,10 @@ export function useChatStream() {
 				.catch(() => {});
 		}
 		if (error?.code === 'chat_not_found' && chatStore.activeChat?.id === streamEntry.chatId) {
-			await leaveGoneChat(streamEntry, content, parts);
+			await leaveGoneChat(streamEntry, recovery);
 			return false;
 		}
-		const refused = restoreUnsavedDraft(streamEntry, content, parts);
+		const refused = restoreUnsavedDraft(streamEntry, recovery);
 		const openArena = Boolean(streamEntry.arenaRound) && chatStore.activeChat?.id === streamEntry.chatId;
 		if ((refused || openArena) && error) useMainStore().toast(error.message, {type: 'error'});
 		if (!refused && error) chatStore.keepFailedStream(streamEntry);
@@ -447,6 +447,7 @@ export function useChatStream() {
 	async function streamTurn(chatId: string, {myEpoch, settings, body}: ReturnType<typeof captureTurn>): Promise<boolean> {
 		if (myEpoch !== sessionEpoch() || !settings.selectedModel) return false;
 		const {content, parts, skip_user_message: skipUserMessage, regenerate_from_message_id: regenerateFromMessageId} = body;
+		const recovery = streamRecovery(chatStore, useMainStore().auth.user?.id ?? '', chatId, content, parts);
 		const abort = sessionAbortController();
 
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
@@ -489,7 +490,7 @@ export function useChatStream() {
 				const message = extractStreamErrorMessage(bodyText) ?? useMainStore().getTranslation('chat.errors.request_failed');
 				console.error('Stream HTTP error:', response.status, message);
 				markFailed(streamEntry.assistantMessage, `http_${response.status}`, message);
-				return await endUnfinished(streamEntry, content, parts);
+				return await endUnfinished(streamEntry, recovery);
 			}
 
 			const reader = response.body?.getReader();
@@ -529,13 +530,13 @@ export function useChatStream() {
 			}
 			if (myEpoch !== sessionEpoch()) return false;
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
-			return await endUnfinished(streamEntry, content, parts);
+			return await endUnfinished(streamEntry, recovery);
 		} catch (e) {
 			if (myEpoch !== sessionEpoch()) return false;
 			console.error('Failed to stream:', e);
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
 			markFailed(streamEntry.assistantMessage, 'network_error', useMainStore().getTranslation('chat.errors.network_failed'));
-			return endUnfinished(streamEntry, content, parts);
+			return endUnfinished(streamEntry, recovery);
 		} finally {
 			abort.abort();
 		}

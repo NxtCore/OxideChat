@@ -153,7 +153,7 @@ export const useModelStore = defineStore('model', {
 		clearComposer() {
 			composerSyncEpoch++;
 			this.presetFallbackNotice = null;
-			this.setSelectedModel(null);
+			this.applySelectedModel(null);
 			this.selectedProviderSlug = null;
 			this.providerRoutingMode = 'prefer';
 			this.enabledTools = [];
@@ -170,7 +170,7 @@ export const useModelStore = defineStore('model', {
 			const model: ComposerModel | null = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
 			if (epoch !== composerSyncEpoch) return;
 			this.presetFallbackNotice = null;
-			this.setSelectedModel(model);
+			this.applySelectedModel(model);
 			this.selectedProviderSlug = prefs?.default_provider_slug ?? null;
 			this.providerRoutingMode = 'prefer';
 			this.enabledTools = model?.preset ? [...model.preset.tool_ids] : prefs?.default_tools ? [...prefs.default_tools] : [];
@@ -208,7 +208,7 @@ export const useModelStore = defineStore('model', {
 					}
 				}
 				if (model && model.model_id !== this.selectedModel?.model_id) {
-					this.setSelectedModel(model);
+					this.applySelectedModel(model);
 				}
 			}
 			if (!this.selectedModel) {
@@ -229,6 +229,11 @@ export const useModelStore = defineStore('model', {
 		},
 
 		setSelectedModel(model: ComposerModel | null) {
+			composerSyncEpoch++;
+			this.applySelectedModel(model);
+		},
+
+		applySelectedModel(model: ComposerModel | null) {
 			const modelChanged = this.selectedModel?.id !== model?.id;
 			this.selectedModel = model;
 			if (modelChanged && model?.preset) this.enabledTools = [...model.preset.tool_ids];

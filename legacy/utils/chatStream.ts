@@ -2,6 +2,10 @@ import type {ActiveChatStream, ChatMessage} from '~/types/chat';
 import type {ComposerModel} from '~/types/presets';
 import {sessionEpoch} from './inflight';
 
+export function composerNeedsReset(request: {id: string; epoch: number}, active: object | null, chatId: string | null | undefined) {
+	return request.epoch === sessionEpoch() && active === request && chatId === request.id;
+}
+
 export interface TurnSettings {
 	selectedModel: ComposerModel | null;
 	reasoningEffort: string | null;

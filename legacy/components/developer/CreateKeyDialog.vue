@@ -48,8 +48,18 @@
 				<div class="grid gap-4 sm:grid-cols-2">
 					<div class="space-y-1.5">
 						<ShadLabel for="key-expiry">{{ store.getTranslation('developer.create.expiry') }}</ShadLabel>
-						<ShadInput id="key-expiry" v-model="form.expires_at" type="datetime-local" />
-						<p class="text-xs text-muted-foreground">{{ store.getTranslation('developer.create.expiry_hint') }}</p>
+						<ShadInput
+							id="key-expiry"
+							v-model="form.expires_at"
+							type="datetime-local"
+							:aria-invalid="!validExpiry"
+							@input="validateExpiry"
+							@blur="validateExpiry"
+							@keyup="validateExpiry"
+						/>
+						<p class="text-xs" :class="validExpiry ? 'text-muted-foreground' : 'text-destructive'">
+							{{ store.getTranslation(validExpiry ? 'developer.create.expiry_hint' : 'common.invalid_date') }}
+						</p>
 					</div>
 					<div class="space-y-1.5">
 						<ShadLabel for="key-concurrency">{{ store.getTranslation('developer.create.concurrency') }}</ShadLabel>
@@ -81,6 +91,7 @@ const emit = defineEmits<{'update:open': [value: boolean]; created: [key: Develo
 const store = useMainStore();
 const developer = useDeveloperStore();
 const saving = ref(false);
+const validExpiry = ref(true);
 
 const teams = computed<{id: string; name: string; models?: string[]}[]>(() => (props.serviceAccount ? developer.managedTeams : developer.teams));
 
@@ -99,17 +110,28 @@ const form = reactive(emptyForm());
 watch(
 	() => props.open,
 	(value) => {
-		if (value) Object.assign(form, emptyForm());
+		if (value) {
+			Object.assign(form, emptyForm());
+			validExpiry.value = true;
+		}
 	}
 );
 
-const canSubmit = computed(() => !saving.value && form.name.trim().length > 0 && form.team_id !== '' && form.scopes.length > 0);
+const canSubmit = computed(() => !saving.value && validExpiry.value && form.name.trim().length > 0 && form.team_id !== '' && form.scopes.length > 0);
 
 function toggleScope(scope: string, checked: boolean) {
 	form.scopes = checked ? [...form.scopes, scope] : form.scopes.filter(existing => existing !== scope);
 }
 
+function validateExpiry() {
+	const field = document.getElementById('key-expiry') as HTMLInputElement | null;
+	validExpiry.value = !!field?.validity.valid;
+	if (validExpiry.value && field) form.expires_at = field.value;
+}
+
 async function submit() {
+	validateExpiry();
+	if (!canSubmit.value) return;
 	saving.value = true;
 	try {
 		const concurrency = Number(form.max_concurrent_requests);

@@ -49,6 +49,8 @@
 		"@types/sortablejs": "^1.15.9"
 	},
 	"overrides": {
-		"tar": "^8.0.2"
+		"minimatch": "^11.0.10",
+		"postcss-selector-parser": "^6.1.6",
+		"tar": "^8.1.6"
 	}
 }

@@ -86,6 +86,7 @@ async function load({location, pages}: ReturnType<typeof resolve>, id: number) {
 		void layouts[expectedLayout(location.path)]().catch(() => {});
 		const modules: any[] = await Promise.all(pages.map(page => page.load()));
 		location.meta = Object.assign({}, ...modules.map(module => module.meta));
+		if (location.name === NOT_FOUND.file && location.path.startsWith('/share/')) location.meta.layout = 'share';
 		const name = String(location.meta.layout ?? 'default');
 		return {modules, name, layout: (await layouts[name]?.())?.default};
 	} catch (error) {
