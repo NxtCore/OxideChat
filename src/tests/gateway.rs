@@ -603,6 +603,7 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		};
 		let mut limited = GatewayRatePolicy::default();
 		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
@@ -634,6 +635,7 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		};
 		let mut unknown_text = fields(serde_json::json!({"messages": [{"role": "user", "content": "hello"}]}));
 		let mut unknown_external = fields(serde_json::json!({"previous_response_id": "opaque-history", "max_tokens": 100}));
@@ -662,6 +664,7 @@ mod estimate {
 			preset: None,
 			gateway: None,
 			estimate: crate::types::TokenEstimate::default(),
+			uncapped: None,
 		}
 	}
 
@@ -734,13 +737,22 @@ mod estimate {
 
 	#[test]
 	fn a_completion_without_a_maximum_reserves_the_models_and_is_sent_as_it_is() {
-		let capped = GatewayInference { max_output_tokens: Some(64), ..no_model() };
+		let mut capped = GatewayInference { max_output_tokens: Some(64), ..no_model() };
 		let mut limited = GatewayRatePolicy::default();
 		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
-		let output = |body: serde_json::Value| capped.completion_estimate(&limited, &fields(body), &mut None).tokens().output;
+		let mut output = |body: serde_json::Value| capped.completion_estimate(&limited, &fields(body), &mut None).tokens().output;
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a"})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": 500})), 500);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": -1})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0})), 64);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_token\u{17f}": 500})), 500);
+
+		let mut unknown = no_model();
+		let body = fields(serde_json::json!({"model": "m", "prompt": ["a", "b"]}));
+		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
+		let fallback = unknown.estimate_for(Some(100));
+		assert_eq!(fallback.output, 200);
+		assert!(fallback.input > 0);
 	}
 
 	#[test]
@@ -748,7 +760,7 @@ mod estimate {
 		use crate::types::PromptFields;
 		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| prompt.messages.is_some());
 		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
-		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
+		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
 			assert!(!readable(body.clone()), "{body}");
 		}
 	}
@@ -1074,6 +1086,15 @@ mod models {
 		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
 		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Azure"]);
 		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, &models[0].1).await?, Some(own));
+		assert_eq!(models[0].1, "openai/omni-moderation-latest", "a gateway model of that ID wins");
+		create_provider_model(&pool, "Aggregator", "aggregator/openai/omni-moderation-latest").await?;
+		create_provider_model(&pool, "Bare", "omni-moderation-latest").await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENAI', base_url = CASE WHEN name = 'OpenAI' THEN 'https://api.openai.com' ELSE base_url END").execute(&pool).await?;
+		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
+		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Aggregator", "Azure", "Bare"]);
+		for (_, model) in &models {
+			assert!(GatewayProviderModel::resolve_accessible(&pool, &context, model).await?.is_some(), "{model}");
+		}
 		Ok(())
 	}
 

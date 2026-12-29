@@ -74,6 +74,7 @@ impl From<ResolvedModel> for GatewayInference {
 			preset: None,
 			gateway: None,
 			estimate: TokenEstimate::default(),
+			uncapped: None,
 		}
 	}
 }
@@ -95,6 +96,7 @@ impl From<&ResolvedModel> for GatewayInference {
 			preset: None,
 			gateway: None,
 			estimate: TokenEstimate::default(),
+			uncapped: None,
 		}
 	}
 }
@@ -507,8 +509,10 @@ impl GatewayProviderModel {
 	pub async fn switch_gateway_target(pool: &PgPool, ledger: &BudgetLedger, context: &GatewayAuthContext, inference: &mut GatewayInference, model_id: &Uuid) -> Result<(), GatewayModelAccessError> {
 		let model = Self::resolve_model_by_id(pool, context, model_id).await?.ok_or(GatewayModelAccessError::NotFound)?;
 		inference.budget = BudgetAdmission::default();
-		inference.budget = ledger.reserve_for_model(pool, context.budget_subject(), model_id, inference.estimate.clone()).await?;
-		inference.target(GatewayInference::from(model));
+		let target = GatewayInference::from(model);
+		let estimate = inference.estimate_for(target.max_output_tokens);
+		inference.budget = ledger.reserve_for_model(pool, context.budget_subject(), model_id, estimate).await?;
+		inference.target(target);
 		Ok(())
 	}
 
@@ -545,8 +549,9 @@ impl GatewayProviderModel {
 		Ok(if matches.len() == 1 { matches.pop() } else { None })
 	}
 
-	/// The provider and model a moderation request without a model may run on, `OpenAI` first: models with the ID of
-	/// `OpenAI`'s default the key may use, or none when a gateway model or alias has that name and resolves by it.
+	/// The provider and model a moderation request without a model may run on, `OpenAI` itself first: models with the ID
+	/// of `OpenAI`'s default the key may use, also under a publisher prefix, or none when a gateway model or alias has
+	/// that name and resolves by it.
 	///
 	/// # Errors
 	///
@@ -556,10 +561,10 @@ impl GatewayProviderModel {
 			return Ok(Vec::new());
 		}
 		sqlx::query_as(concat!(
-			"SELECT p.name, p.name || '/' || m.model_id FROM models m JOIN providers p ON p.id = m.provider_id
-			 WHERE (m.model_id = $3 OR LOWER(m.model_id) = LOWER(p.name) || '/' || $3) AND ",
+			"SELECT p.name, CASE WHEN m.model_id = $3 THEN p.name || '/' || m.model_id ELSE m.model_id END FROM models m JOIN providers p ON p.id = m.provider_id
+			 WHERE (m.model_id = $3 OR m.model_id LIKE '%/' || $3) AND ",
 			accessible_to_key!(),
-			" ORDER BY p.kind = 'OPENAI' DESC, p.name"
+			" ORDER BY p.base_url LIKE 'https://api.openai.com%' DESC, p.kind = 'OPENAI' DESC, p.name"
 		))
 		.bind(context.user_id)
 		.bind(context.team_id)
