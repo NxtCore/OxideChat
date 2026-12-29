@@ -1,16 +1,17 @@
 use crate::routes::gateway::media::{run_form, run_image_edit, run_json};
 use crate::routes::gateway::stored::{keeper_of, run_stored};
 use crate::routes::gateway::tokens::run_count;
+use crate::routes::gateway::videos::run_video;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelAccessError, GatewayModelsQuery, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
 };
 use crate::types::{ResponsesScope, admit_inference, spawn_store, cache_key_hash, continued_objects, error_response, reject_model_access, translation};
 use crate::utils::gateway_limits;
-use axum::extract::{Extension, Query, Request, State};
+use axum::extract::{Extension, FromRequest, Query, Request, State};
 use axum::body::Bytes;
-use axum::http::{HeaderMap, Method, StatusCode, Uri};
-use axum::response::Response;
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header::CONTENT_TYPE};
+use axum::response::{IntoResponse, Response};
 use omniference::server::SkinAwareJson;
 use omniference::skins::{DEFAULT_MODERATION_MODEL, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIModerationsSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, OpenAIStoredSkin, Skin, SkinErrorHandler, SystemOneSkin};
 use omniference::types::{ModelRef, Protocol};
@@ -135,7 +136,25 @@ pub async fn input_tokens(
 	run_count(&state, (&context, log, keeper), GatewayRoute::INPUT_TOKENS, body, (read, OpenAIResponsesSkin::handle_input_tokens)).await
 }
 
-/// Runs an authorized call on a stored response (read, delete, cancel, input items) or the Conversations API.
+/// Starts an authorized video job, from JSON or a form.
+pub async fn videos(State(state): State<Arc<JobState>>, Extension(context): Extension<GatewayAuthContext>, Extension(log): Extension<RequestLogContext>, request: Request) -> Response {
+	let is_form = request.headers().get(CONTENT_TYPE).is_some_and(|value| value.as_bytes().starts_with(b"multipart/form-data"));
+	let (fields, image) = if is_form {
+		match GatewayForm::read(request).await.map(|form| form.video_inputs()) {
+			Ok(Some((fields, image))) => (fields, Some(image)),
+			Ok(None) => return error_response(StatusCode::BAD_REQUEST, translation("gateway.errors.video_file"), "invalid_request_error", "invalid_request_body"),
+			Err(error) => return invalid_form(error),
+		}
+	} else {
+		match SkinAwareJson::<Map<String, Value>>::from_request(request, &()).await {
+			Ok(SkinAwareJson(body)) => (body, None),
+			Err(rejection) => return rejection.into_response(),
+		}
+	};
+	run_video(&state, media_scope(&state, &context, log, GatewayRoute::VIDEOS, false), fields, image).await
+}
+
+/// Runs an authorized call on a stored response (read, delete, cancel, input items), the Conversations API or a video job.
 pub async fn stored(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<GatewayAuthContext>,

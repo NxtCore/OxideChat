@@ -1,4 +1,4 @@
-use super::estimate::respells;
+use super::estimate::{holds_json, respells};
 use super::{GatewayInference, GatewayRun, MediaKind, request_metadata};
 use crate::types::guard::prompt_message;
 use crate::types::{JobState, image_routing_field};
@@ -11,7 +11,7 @@ use uuid::Uuid;
 /// The request field that keeps a request to the allowed upstream providers, by name.
 pub type RoutingField = (&'static str, Value);
 
-/// What the guard and the provider allowlist read from an image or text completion request, which skips the engine's middlewares.
+/// What the guard and the provider allowlist read from an image, video or text completion request, which skips the engine's middlewares.
 pub struct PromptFields {
 	pub(crate) messages: Vec<Message>,
 	/// Whether the provider may read a prompt from the request that a rule cannot.
@@ -20,11 +20,12 @@ pub struct PromptFields {
 }
 
 impl PromptFields {
-	/// The fields of an image or text completion request; `None` for every other kind.
+	/// The fields of an image, video or text completion request; `None` for every other kind.
 	#[must_use]
 	pub fn of(kind: MediaKind, fields: &Map<String, Value>) -> Option<Self> {
 		let (messages, unreadable) = match kind {
 			MediaKind::Image { .. } => (fields.get("prompt").and_then(Value::as_str).and_then(prompt_message).into_iter().collect(), false),
+			MediaKind::Video => video_messages(fields),
 			MediaKind::Completion => completion_messages(fields),
 			_ => return None,
 		};
@@ -67,6 +68,32 @@ impl PromptFields {
 			guard.check_prompt_target(&self.messages, &metadata).await?;
 		}
 		image_routing_field(&state.db, &inference.provider_kind, &metadata, &self.fields).await
+	}
+}
+
+/// Every text under a name with `prompt` in it, also in the provider options `OpenRouter` hands on, in objects a form
+/// sends as JSON text and in fields it gives twice, and whether such a text cannot be read, which a lenient server may.
+fn video_messages(fields: &Map<String, Value>) -> (Vec<Message>, bool) {
+	let mut texts = Vec::new();
+	let readable = fields.iter().fold(true, |readable, (name, value)| prompt_texts(value, is_prompt(name), &mut texts) & readable);
+	(texts.iter().filter_map(|text| prompt_message(text)).collect(), !readable)
+}
+
+fn is_prompt(name: &str) -> bool {
+	name.to_ascii_lowercase().contains("prompt")
+}
+
+/// Collects the prompts in `value`; `false` when it holds JSON text that cannot be read.
+fn prompt_texts(value: &Value, prompt: bool, texts: &mut Vec<String>) -> bool {
+	match value {
+		Value::String(text) if prompt => {
+			texts.push(text.clone());
+			true
+		}
+		Value::String(text) if holds_json(text) => serde_json::from_str(text).is_ok_and(|value| prompt_texts(&value, false, texts)),
+		Value::Array(items) => items.iter().fold(true, |readable, item| prompt_texts(item, prompt, texts) & readable),
+		Value::Object(fields) => fields.iter().fold(true, |readable, (name, value)| prompt_texts(value, prompt || is_prompt(name), texts) & readable),
+		_ => true,
 	}
 }
 

@@ -25,6 +25,7 @@ pub mod anthropic;
 pub mod media;
 pub mod stored;
 pub mod tokens;
+pub mod videos;
 
 /// Lists the models visible to an authorized gateway API key, only those of `model_type` when set.
 pub async fn run_models(state: &JobState, context: &GatewayAuthContext, model_type: Option<&str>) -> Response {

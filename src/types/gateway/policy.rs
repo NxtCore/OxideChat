@@ -92,6 +92,7 @@ impl GatewayRoute {
 	pub const COMPLETIONS: Self = Self::inference("/completions", "gateway.completions");
 	pub const CHAT_MODERATIONS: Self = Self::inference("/chat/moderations", "gateway.chat_moderations");
 	pub const MODERATIONS: Self = Self::inference("/moderations", "gateway.moderations");
+	pub const VIDEOS: Self = Self::inference("/videos", "gateway.videos");
 	pub const DECISIONS: Self = Self::inference("/decisions", "gateway.decisions");
 	pub const SYSTEMONE: Self = Self::inference("/systemone", "gateway.systemone");
 	pub const IMAGE_GENERATIONS: Self = Self::inference("/images/generations", "gateway.image_generations");
@@ -106,9 +107,10 @@ impl GatewayRoute {
 	pub const UTILITY: [Self; 2] = [Self::INPUT_TOKENS, Self::COUNT_TOKENS];
 	pub const STORED_RESPONSES: Self = Self::utility("/responses/{id}", "gateway.stored_responses");
 	pub const CONVERSATIONS: Self = Self::utility("/conversations", "gateway.conversations");
+	pub const VIDEO_JOBS: Self = Self::utility("/videos/{id}", "gateway.video_jobs");
 	/// Every inference route, used to name the route of a request rejected before its handler ran; a path that ends
 	/// with another one comes first.
-	pub const INFERENCE: [Self; 17] = [
+	pub const INFERENCE: [Self; 18] = [
 		Self::CHAT,
 		Self::RESPONSES,
 		Self::EMBEDDINGS,
@@ -118,6 +120,7 @@ impl GatewayRoute {
 		Self::COMPLETIONS,
 		Self::CHAT_MODERATIONS,
 		Self::MODERATIONS,
+		Self::VIDEOS,
 		Self::DECISIONS,
 		Self::SYSTEMONE,
 		Self::IMAGE_GENERATIONS,
@@ -147,7 +150,7 @@ impl GatewayRoute {
 	#[must_use]
 	/// The write route a request path ends with; chat when none matches.
 	pub fn for_path(path: &str) -> Self {
-		for (object, route) in [("/responses/", Self::STORED_RESPONSES), ("/conversations", Self::CONVERSATIONS)] {
+		for (object, route) in [("/responses/", Self::STORED_RESPONSES), ("/conversations", Self::CONVERSATIONS), ("/videos/", Self::VIDEO_JOBS)] {
 			if path.contains(object) && !path.ends_with(Self::INPUT_TOKENS.path) {
 				return route;
 			}

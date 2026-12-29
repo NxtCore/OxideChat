@@ -83,7 +83,7 @@ pub struct TokenEstimate {
 	pub service_tier: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 /// Conservative non-text usage of a request, priced only by models that have a rate for it.
 pub struct UnitEstimate {
 	pub input_audio_tokens: u64,
@@ -94,6 +94,31 @@ pub struct UnitEstimate {
 	pub searches: u32,
 	/// Document pages read by OCR.
 	pub pages: u32,
+	pub video: Option<VideoEstimate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+/// The video a request asks for.
+pub struct VideoEstimate {
+	pub seconds: u32,
+	/// Names or `WIDTHxHEIGHT`, as the client gave them; the price list knows every spelling, and the dearest one counts.
+	pub resolutions: Vec<String>,
+	pub audio: bool,
+}
+
+impl VideoEstimate {
+	#[must_use]
+	/// What the video is priced by at `rates`; `None` when they have no rate for one of its resolutions, which may be the
+	/// one the server reads.
+	pub fn usage(&self, rates: &omniference::catalog::OptionalRates) -> Option<omniference::catalog::VideoUsage> {
+		let usages = self.resolutions.iter().map(|resolution| omniference::catalog::VideoUsage {
+			seconds: f64::from(self.seconds),
+			resolution: Some(resolution.clone()),
+			audio: Some(self.audio),
+		});
+		let priced: Vec<_> = usages.map(|usage| Some((rates.video_second(&usage)?, usage))).collect::<Option<_>>()?;
+		priced.into_iter().max_by(|(a, _), (b, _)| a.total_cmp(b)).map(|(_, usage)| usage)
+	}
 }
 
 impl TokenEstimate {
@@ -111,6 +136,7 @@ impl TokenEstimate {
 				requests: 0,
 				searches: 0,
 				pages: 0,
+				video: None,
 			},
 			service_tier: None,
 		}

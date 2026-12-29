@@ -1,9 +1,11 @@
 //! Jobs that finish after their request: the provider is polled until they do, and their usage is then recorded like
 //! that of any request, under the request ID the client got.
 
+use super::video::{BilledVideo, billed_video};
 use super::{ObjectKind, ProviderObject};
 use crate::ai;
 use crate::types::guard::budget_subject;
+use crate::types::models::ModelPricing;
 use crate::types::{
 	BACKGROUND_METADATA_KEY, BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetRequest, GATEWAY_MODEL_METADATA_KEY, JobState, PRESET_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY,
 	REQUEST_ID_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY,
@@ -12,7 +14,7 @@ use crate::types::{
 use axum::http::Method;
 use chrono::{DateTime, Utc};
 use omniference::adapters::InferenceError;
-use omniference::types::{ProviderConfig, StoredCall};
+use omniference::types::{ProviderConfig, ProviderKind, StoredCall, VideoJob};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -55,6 +57,9 @@ pub struct ProviderJob {
 	pub metadata: BTreeMap<String, String>,
 	/// Held on the key's budgets while the job runs.
 	pub estimated_cost: Decimal,
+	/// A video job as it was started; the finished one may not repeat its length or resolution.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub created: Option<VideoJob>,
 	/// Set while a stream still relays the job and will record its usage, unless it breaks off. A job loaded with it after
 	/// a restart may still be streamed by the process before.
 	#[serde(default)]
@@ -371,6 +376,8 @@ impl ProviderObject {
 		let Some(provider) = ai::registered_provider(&provider_name).await else {
 			anyhow::bail!("the provider is not registered");
 		};
+		// Read before the job is taken, so that an error leaves it open.
+		let pricing = self.video_pricing(&state.db).await?;
 		let Some(mut job) = self.take_job(&state.db).await? else {
 			return Ok(JobProgress::Finished);
 		};
@@ -378,10 +385,29 @@ impl ProviderObject {
 			Some(id) => job.metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), id.to_string()),
 			None => job.metadata.remove(BUDGET_RESERVATION_METADATA_KEY),
 		};
-		if !Self::record(&provider, &job, &finished).await && finished["status"] != "completed" {
-			job.log_failure(state, &provider_name).await;
+		if !Self::record(&provider, &job, &finished, pricing.as_ref()).await {
+			self.log_unrecorded(state, &provider_name, (&job, &finished)).await;
 		}
 		Ok(JobProgress::Finished)
+	}
+
+	async fn log_unrecorded(&self, state: &JobState, provider_name: &str, (job, finished): (&ProviderJob, &Value)) {
+		let (video, completed) = (job.created.is_some(), finished["status"] == "completed");
+		if video && completed {
+			tracing::error!(object_id = %self.object_id, provider = %provider_name, "a finished video could not be recorded; its usage is not billed");
+		}
+		if video || !completed {
+			job.log_failure(state, provider_name).await;
+		}
+	}
+
+	/// The prices a video job's model has, which decide how the video is billed.
+	async fn video_pricing(&self, pool: &PgPool) -> Result<Option<omniference::catalog::ModelPricing>, sqlx::Error> {
+		let job = self.job.as_ref().filter(|job| job.created.is_some());
+		match job.and_then(|job| Uuid::parse_str(job.metadata.get("oxide_model_id")?).ok()) {
+			Some(model_id) => ModelPricing::engine_pricing(pool, &model_id).await,
+			None => Ok(None),
+		}
 	}
 
 	async fn read(&self, provider_name: &str) -> Result<Value, InferenceError> {
@@ -399,22 +425,31 @@ impl ProviderObject {
 		serde_json::from_slice(&body).map_err(|error| InferenceError::Upstream(error.to_string()))
 	}
 
-	async fn record(provider: &ProviderConfig, job: &ProviderJob, finished: &Value) -> bool {
+	async fn record(provider: &ProviderConfig, job: &ProviderJob, finished: &Value, pricing: Option<&omniference::catalog::ModelPricing>) -> bool {
 		// Omniference takes a listed model's public name first, which may be another one's upstream ID.
 		let listed = provider.endpoint.options.models.iter().flatten().find(|model| model.id == job.model);
 		let model = listed.map_or(&job.model, |model| model.alias.as_ref().unwrap_or(&model.id));
-		ai::get()
-			.service()
-			.record_response(provider, model, finished, job.started_at().into(), job.metadata.clone())
-			.await
+		let engine = ai::get();
+		let (service, started_at, metadata) = (engine.service(), job.started_at().into(), job.metadata.clone());
+		match &job.created {
+			Some(created) => match billed_video((job, created), finished, pricing, provider.endpoint.kind == ProviderKind::OpenRouter) {
+				BilledVideo::Tokens(finished) => service.record_response(provider, model, &finished, started_at, metadata).await,
+				BilledVideo::Length(created, finished) => service.record_video(provider, model, (&created, &finished), started_at, metadata).await,
+			},
+			None => service.record_response(provider, model, finished, started_at, metadata).await,
+		}
 	}
 }
 
-/// Whether the provider is done with the response. One with a status nobody knows is taken to be running, since a job
-/// given up too early is never billed.
+/// Whether the provider is done with the response or video. One with a status nobody knows is taken to be running, since
+/// a job given up too early is never billed.
 #[must_use]
-pub fn is_finished(_kind: ObjectKind, object: &Value) -> bool {
-	matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled"))
+pub fn is_finished(kind: ObjectKind, object: &Value) -> bool {
+	let status = object["status"].as_str();
+	match kind {
+		ObjectKind::Video => matches!(status, Some("completed" | "failed" | "cancelled" | "canceled" | "expired")),
+		_ => matches!(status, Some("completed" | "failed" | "incomplete" | "cancelled")),
+	}
 }
 
 /// Watches the open jobs nobody in this process does: those a restart interrupted, and those another process left behind

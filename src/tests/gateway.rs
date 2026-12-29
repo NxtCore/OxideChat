@@ -700,13 +700,13 @@ mod estimate {
 
 		let embeddings = estimate(MediaKind::Embeddings, serde_json::json!({"model": "m", "input": "hello"}));
 		assert!(embeddings.input > 0);
-		assert_eq!((embeddings.output, embeddings.units), (0, one_request));
+		assert_eq!((embeddings.output, embeddings.units), (0, one_request.clone()));
 		let rerank = estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": ["a", "b"]}));
 		assert_eq!(estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": vec!["a"; 101]})).units.searches, 2);
-		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request });
+		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request.clone() });
 		let document = serde_json::json!({"type": "document_url", "document_url": "data:application/pdf;base64,JVBERi0xLjQK"});
 		let ocr = estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document, "pages": [0, 2, 4]}));
-		assert_eq!((ocr.input, ocr.output, ocr.units), (0, 0, UnitEstimate { pages: 3, ..one_request }));
+		assert_eq!((ocr.input, ocr.output, ocr.units), (0, 0, UnitEstimate { pages: 3, ..one_request.clone() }));
 		assert_eq!(estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document})).units.pages, 1);
 
 		let image = estimate(MediaKind::Image { images: 1 }, serde_json::json!({"model": "m", "prompt": "a cat", "n": "2"}));
@@ -726,6 +726,32 @@ mod estimate {
 		assert!(inference.media_estimate(&limited, MediaKind::Decision, &decision_with_image, &mut None).limiter_tokens().is_err());
 		assert_eq!(inference.media_estimate(&limited, MediaKind::Speech, &fields(serde_json::json!({"model": "m", "input": "hi"})), &mut None).limiter_tokens()?, speech_input_tokens());
 		Ok(())
+	}
+
+	#[test]
+	fn videos_reserve_the_seconds_they_ask_for() {
+		let estimate = |body| no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Video, &fields(body), &mut None).tokens();
+		let video = |body: serde_json::Value| estimate(body).units.video;
+		let expected = |seconds, resolution: &str, audio| Some(VideoEstimate { seconds, resolutions: resolution.split(' ').map(str::to_owned).collect(), audio });
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat", "seconds": "4", "size": "1080x1920", "generate_audio": "off"})), expected(4, "1080x1920", false));
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat", "duration": 3.5, "resolution": "4K"})), expected(4, "4K", true));
+		assert_eq!(video(serde_json::json!({"model": "m", "prompt": "a cat"})), expected(8, "720p", true));
+		let both = serde_json::json!({"model": "m", "seconds": 0, "duration": 60, "resolution": "480p", "size": "3840x2160", "service_tier": "priority"});
+		assert_eq!(video(both.clone()), expected(60, "480p 3840x2160", true));
+		assert_eq!(estimate(both).service_tier.as_deref(), Some("priority"));
+	}
+
+	#[test]
+	fn a_video_with_an_unknown_status_still_runs_and_its_prompt_is_not_stored() {
+		use crate::types::{ObjectKind, is_finished};
+		for (status, finished) in [("queued", false), ("processing", false), ("completed", true), ("expired", true)] {
+			assert_eq!(is_finished(ObjectKind::Video, &serde_json::json!({"status": status})), finished, "{status}");
+		}
+		assert!(is_finished(ObjectKind::Response, &serde_json::json!({"status": "incomplete"})));
+		let raw = serde_json::json!({"id": "video_1", "prompt": "a secret", "seconds": "4"});
+		let mut created = omniference::types::VideoJob { id: "video_1".to_owned(), raw, provider_cost: None, requested: serde_json::Map::new() };
+		crate::routes::gateway::videos::keep_billed_fields(&mut created);
+		assert_eq!(created.raw, serde_json::json!({"id": "video_1", "seconds": "4"}));
 	}
 
 	#[test]
@@ -795,6 +821,99 @@ mod estimate {
 	}
 
 	#[test]
+	fn a_video_whose_length_can_be_read_in_two_ways_is_refused() {
+		use crate::types::gateway::estimate::ambiguous_video_field;
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": "4", "duration": 4, "size": "720p"}))), None);
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "duration": 4_000_000_000_u64}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"resolution": ["480p", "4k"]}))), Some("resolution"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "duration": "60s"}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"resolution": 2160}))), Some("resolution"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "Duration": 60}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"generate_audio": "maybe"}))), Some("generate_audio"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"service_tier": "flex\0"}))), Some("service_tier"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"generate_audio": " N"}))), None);
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"Previous_Job_Id": "video_1"}))), Some("previous_job_id"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": "", "size": null, "n": 1}))), None);
+	}
+
+	#[test]
+	fn a_video_that_costs_more_than_is_counted_is_refused() {
+		use crate::types::gateway::estimate::uncounted_video_field;
+		let uncounted = |body| uncounted_video_field(&fields(body));
+		for (field, body) in [
+			("num_frames", serde_json::json!({"num_frames": 2400})),
+			("width", serde_json::json!({"width": 3840})),
+			("n", serde_json::json!({"n": 10})),
+			("durationSeconds", serde_json::json!({"provider": {"options": {"google-vertex": {"parameters": {"durationSeconds": 8}}}}})),
+			("duration", serde_json::json!({"extra_params": r#"{"duration": 60}"#})),
+			("extra_params", serde_json::json!({"extra_params": r#"{"num_frames": 2400, "x": NaN}"#})),
+			("num_outputs_per_prompt", serde_json::json!({"num_outputs_per_prompt": 10})),
+			("extra_params[num_frames]", serde_json::json!({"extra_params[num_frames]": "2400"})),
+			("seconds[]", serde_json::json!({"seconds[]": "60"})),
+			("previous_job_id", serde_json::json!({"extra_body": {"previous_job_id": "video_1"}})),
+			("previousJobId", serde_json::json!({"previousJobId": "video_1"})),
+		] {
+			assert_eq!(uncounted(body).as_deref(), Some(field));
+		}
+		assert_eq!(uncounted(serde_json::json!({"prompt": r#"{"scene": "a gear", "duration": "8s"}"#, "negative_prompt": "[blurry"})), None);
+		assert_eq!(uncounted(serde_json::json!({"input_reference[image_url]": "https://example.com/cat.png"})), None);
+		let mut spelled = fields(serde_json::json!({"generate_audio": "False"}));
+		crate::types::gateway::estimate::tidy_video_fields(&mut spelled, false);
+		assert_eq!(spelled["generate_audio"], false);
+		crate::types::gateway::estimate::tidy_video_fields(&mut spelled, true);
+		assert_eq!(spelled["generate_audio"], "false");
+		let mut padded = fields(serde_json::json!({"resolution": " ", "size": " 1080p", "seconds": 4}));
+		crate::types::gateway::estimate::tidy_video_fields(&mut padded, false);
+		assert_eq!(serde_json::Value::Object(padded), serde_json::json!({"size": "1080p", "seconds": 4}));
+		assert_eq!(uncounted(serde_json::json!({"n": 1, "seconds": 8, "size": "720p", "fps": 24, "width": null, "provider": {"only": ["x"]}})), None);
+	}
+
+	#[tokio::test]
+	async fn a_video_whose_client_left_is_held_before_the_provider_answers() {
+		use crate::routes::gateway::videos::created_or_held;
+		use tokio::sync::oneshot;
+		let (waiting, client_left) = oneshot::channel();
+		assert_eq!(created_or_held(async { 1 }, async { 2 }, client_left).await, (1, None));
+		drop(waiting);
+		let (waiting, client_left) = oneshot::channel();
+		let (held, is_held) = oneshot::channel();
+		drop(waiting);
+		assert_eq!(created_or_held(is_held, async { held.send(3) }, client_left).await, (Ok(3), Some(Ok(()))));
+	}
+
+	#[test]
+	fn a_video_is_tried_again_only_when_no_job_can_have_started() {
+		use crate::routes::gateway::videos::may_have_started;
+		use omniference::adapters::{AdapterError, InferenceError};
+		let provider = |status| InferenceError::Provider { code: "x".to_owned(), message: String::new(), http_status: Some(status), error_type: None, param: None, hints: Box::default() };
+		for (error, started) in [
+			(InferenceError::from(AdapterError::Http("Failed to send request: closed".to_owned())), true),
+			(InferenceError::from(AdapterError::Http("Failed to parse response: eof".to_owned())), true),
+			(InferenceError::Timeout, true),
+			(provider(429), false),
+			(provider(503), false),
+			(provider(500), true),
+			(provider(504), true),
+		] {
+			assert_eq!(may_have_started(&error), started, "{error}");
+		}
+	}
+
+	#[test]
+	fn every_prompt_of_a_video_is_read() {
+		use crate::types::PromptFields;
+		let messages = |body: serde_json::Value| PromptFields::of(MediaKind::Video, &fields(body)).filter(|prompt| !prompt.unreadable).map(|prompt| prompt.messages.len());
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": "b"})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": null})), Some(1));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": ["b", "c"]})), Some(3));
+		let options = serde_json::json!({"options": {"google-vertex": {"parameters": {"negativePrompt": "b", "enhancePrompt": true}}}});
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.clone()})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.to_string()})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "extra_params": [r#"{"negative_prompt": "b"}"#, "[1]", "x"]})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "extra_params": r#"{"negative_prompt": "b", "x": NaN}"#})), None);
+	}
+
+	#[test]
 	fn completion_prompts_a_rule_cannot_read_are_told_apart() {
 		use crate::types::PromptFields;
 		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| !prompt.unreadable);
@@ -841,6 +960,8 @@ mod estimate {
 			("/openai/v1/responses/resp_1", "gateway.stored_responses"),
 			("/openai/v1/responses/resp_1/cancel", "gateway.stored_responses"),
 			("/openai/v1/conversations", "gateway.conversations"),
+			("/openai/v1/videos", "gateway.videos"),
+			("/openai/v1/videos/video_1/content", "gateway.video_jobs"),
 			("/openai/v1/conversations/conv_1/items", "gateway.conversations"),
 		] {
 			assert_eq!(GatewayRoute::for_path(path).usage_type, usage_type);
@@ -1154,7 +1275,7 @@ mod models {
 
 	#[test]
 	fn free_standing_model_types_come_from_their_capability() {
-		for (capability, output, expected) in [("MODERATION", "TEXT", "moderation"), ("OCR", "TEXT", "ocr")] {
+		for (capability, output, expected) in [("MODERATION", "TEXT", "moderation"), ("OCR", "TEXT", "ocr"), ("VIDEO_GENERATION", "VIDEO", "video")] {
 			assert_eq!(model_type(&[capability.to_owned()], &[output.to_owned()]), expected);
 		}
 	}
@@ -1431,6 +1552,7 @@ mod http {
 			("/openai/v1/fim/completions", json_request(&json!({"model": "absent/model", "prompt": "def add(", "suffix": "return a + b"}))),
 			("/openai/v1/moderations", json_request(&json!({"input": "hello"}))),
 			("/openai/v1/chat/moderations", json_request(&json!({"model": "absent/model", "input": [{"role": "user", "content": "hello"}]}))),
+			("/openai/v1/videos", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
 			("/openai/v1/decisions", json_request(&json!({"model": "absent/model", "input": "hi", "questions": []}))),
 			("/openai/v1/systemone", json_request(&json!({"model": "absent/model", "state": "hi", "questions": {}}))),
 			("/openai/v1/images/generations", json_request(&json!({"model": "absent/model", "prompt": "a cat"}))),
@@ -1459,6 +1581,7 @@ mod http {
 				"gateway.systemone Some(404) absent/model",
 				"gateway.transcriptions Some(404) absent/model",
 				"gateway.translations Some(404) absent/model",
+				"gateway.videos Some(404) absent/model",
 			]
 		);
 		Ok(())
@@ -1536,7 +1659,7 @@ mod http {
 		let (key_id, _) = create_key_in_new_team(&pool, owner, json!(["inference:write"])).await?;
 		let (_, token) = create_key_in_new_team(&pool, other, json!(["inference:write"])).await?;
 		let (provider_id, _) = create_provider_model(&pool, "Keeper", "m").await?;
-		for (kind, id) in [(ObjectKind::Response, "resp_1"), (ObjectKind::Conversation, "conv_1")] {
+		for (kind, id) in [(ObjectKind::Response, "resp_1"), (ObjectKind::Conversation, "conv_1"), (ObjectKind::Video, "video_1")] {
 			ProviderObject::insert(&pool, (kind, id), &provider_id, &key_id, None).await?;
 		}
 		let (router, _) = router(pool.clone()).await?;
@@ -1548,6 +1671,8 @@ mod http {
 			("GET", "/openai/v1/conversations/conv_1"),
 			("DELETE", "/openai/v1/conversations/conv_1/items/msg_1"),
 			("GET", "/openai/v1/responses/resp_unknown"),
+			("GET", "/openai/v1/videos/video_1"),
+			("GET", "/openai/v1/videos/video_1/content"),
 		] {
 			let response = send(&router, method, path, Some(&token)).await?;
 			assert_eq!(assert_error(response, 404).await?["error"]["code"], "not_found", "{method} {path}");

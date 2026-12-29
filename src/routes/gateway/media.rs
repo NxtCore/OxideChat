@@ -227,7 +227,7 @@ pub(crate) async fn own_refusal(response: Response) -> Result<Response, Box<Resp
 	if own { Err(Box::new(response)) } else { Ok(response) }
 }
 
-async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kind): (GatewayRoute, MediaKind), fields: &mut Map<String, Value>) -> Result<AdmittedInference<'a>, Box<Response>> {
+pub(super) async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kind): (GatewayRoute, MediaKind), fields: &mut Map<String, Value>) -> Result<AdmittedInference<'a>, Box<Response>> {
 	let Some(requested) = fields.get("model").and_then(Value::as_str).map(str::to_owned) else {
 		return Err(Box::new(error_response(
 			StatusCode::BAD_REQUEST,

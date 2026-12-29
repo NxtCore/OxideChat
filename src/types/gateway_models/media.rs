@@ -10,6 +10,11 @@ use axum::response::Response;
 use omniference::types::Protocol;
 use uuid::Uuid;
 
+/// Marks the failure of an attempt whose provider may have started, and bill, a job nonetheless, as a response extension:
+/// it is the answer, since another attempt could start a second one.
+#[derive(Clone, Copy, Debug)]
+pub struct MayHaveStarted;
+
 /// Walks a non-chat gateway model's targets for `retries + 1` rounds, cooling down targets that fail (including a
 /// lone target, for other keys of the same gateway model), until one answers or the request itself is refused.
 pub struct MediaFallback {
@@ -52,7 +57,8 @@ impl MediaFallback {
 	/// Records the response from `model_id` and returns `true` when the walk should stop.
 	pub fn record(&mut self, model_id: Uuid, inference: &GatewayInference, response: Response) -> bool {
 		let status = response.status();
-		let done = status.is_success() || self.walk.failed(model_id, status_action(Some(status.as_u16()), ""));
+		let started = response.extensions().get::<MayHaveStarted>().is_some();
+		let done = status.is_success() || self.walk.failed(model_id, status_action(Some(status.as_u16()), "")) || started;
 		self.last = Some((response, inference.served()));
 		done
 	}

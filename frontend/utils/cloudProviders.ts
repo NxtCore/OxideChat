@@ -136,6 +136,22 @@ export const CLOUD_TEMPLATES: CloudTemplate[] = [
 			}),
 	},
 	{
+		key: 'vertex_veo',
+		icon: 'gemini',
+		name: 'Vertex Veo',
+		fields: [{key: 'project', placeholder: 'my-project'}, {key: 'location', initial: 'us-central1'}],
+		build: ({project, location}) => {
+			const loc = segment(location, 'us-central1');
+			return base('GOOGLE', `https://${vertexHost(loc)}`, {
+				paths: {'/v1/videos': `/v1/projects/${project.trim() || 'my-project'}/locations/${loc}/publishers/google/models`},
+				vendor: 'google-vertex',
+				googleAuth: true,
+				fixedModels: true,
+				region: vertexRegion(loc),
+			});
+		},
+	},
+	{
 		key: 'vertex_open',
 		icon: 'vertexai',
 		name: 'Vertex open models',

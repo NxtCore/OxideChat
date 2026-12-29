@@ -87,6 +87,7 @@ impl StoredResponsesMiddleware {
 			model: request.model.model_id.clone(),
 			metadata: ProviderJob::kept_metadata(&request.metadata),
 			estimated_cost: estimated_cost.unwrap_or_default(),
+			created: None,
 			relayed: true,
 		})
 	}

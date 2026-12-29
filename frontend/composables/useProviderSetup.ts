@@ -19,6 +19,8 @@ export const ROUTE_GROUPS = [
 	{label: 'settings.providers.protocols_group_decisions', protocols: DECISION_PROTOCOLS},
 ];
 const ALL_PROTOCOLS = [...CHAT_PROTOCOLS, ...DECISION_PROTOCOLS, ...MEDIA_PROTOCOLS];
+/** What a Veo model is unless the admin says otherwise; the catalog may not know it yet. */
+const VIDEO_MODEL = {capabilities: ['VIDEO_GENERATION'], output_modalities: ['VIDEO']};
 const EMPTY_MODEL: FixedModel = {id: '', alias: '', capabilities: [], input_modalities: [], output_modalities: []};
 
 /** The provider form, shared by the setup wizard and a saved provider's page. */
@@ -191,7 +193,11 @@ export function useProviderSetup() {
 		return Boolean(saved) || !own.includes('rerank');
 	});
 	const listed = computed(() => form.protocols.filter(protocol => protocol !== 'rerank_v2' || takesRerankV2.value));
-	const ownApi = computed(() => (kind.value ? (KIND_OWN_API[kind.value] ?? []) : []).filter(protocol => !listed.value.includes(protocol)));
+	const ownApi = computed(() => {
+		const own = kind.value ? (KIND_OWN_API[kind.value] ?? []) : [];
+		const veo: Protocol[] = kind.value === 'GOOGLE' && form.paths[UPSTREAM_PATHS.videos]?.trim() ? ['videos'] : [];
+		return [...own, ...veo].filter(protocol => !listed.value.includes(protocol));
+	});
 	const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || listed.value.includes(protocol)));
 	const servedProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => nativeProtocols.value.includes(protocol) || ownApi.value.includes(protocol)));
 	function offered(protocol: Protocol): boolean {
@@ -278,7 +284,9 @@ export function useProviderSetup() {
 
 	function fixedModels(): FixedModel[] | null | undefined {
 		if (!form.fixedModels) return null;
-		const models = form.models.map(model => ({...model, id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
+		const videos = kind.value === 'GOOGLE' && form.paths[UPSTREAM_PATHS.videos]?.trim();
+		const isVeo = (model: FixedModel) => videos && model.id.trim().toLowerCase().startsWith('veo') && !model.capabilities.length && !model.output_modalities.length;
+		const models = form.models.map(model => ({...model, ...(isVeo(model) && VIDEO_MODEL), id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
 		const names = models.map(model => (model.alias ?? model.id).toLowerCase());
 		if (!models.length || models.some(model => !model.id) || new Set(models.map(model => model.id)).size !== models.length || new Set(names).size !== names.length) return undefined;
 		return models;

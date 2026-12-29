@@ -15,6 +15,7 @@ mod storage {
 			model: "m".to_owned(),
 			metadata: Default::default(),
 			estimated_cost: rust_decimal::Decimal::ONE,
+			created: None,
 			relayed: true,
 		}
 	}
@@ -282,5 +283,53 @@ mod storage {
 			assert_eq!(recorded, 2, "only the completed responses are recorded, also when the client leaves early");
 			Ok(())
 		}
+	}
+}
+
+#[cfg(test)]
+mod videos {
+	use crate::types::provider_objects::{BilledVideo, billed_video};
+	use crate::types::ProviderJob;
+	use crate::types::models::PriceSheet;
+	use omniference::types::VideoJob;
+	use serde_json::{Value, json};
+
+	/// The requested fields and cost a video ends up with, or the tokens it is billed by.
+	fn billed(sheet: Value, requested: Value, finished: Value) -> Result<(Value, Option<f64>), Box<dyn std::error::Error>> {
+		let created = VideoJob { id: "v".to_owned(), raw: json!({"id": "v", "status": "queued"}), provider_cost: None, requested: requested.as_object().cloned().unwrap_or_default() };
+		let job = ProviderJob { model: "m".to_owned(), metadata: Default::default(), estimated_cost: 7.into(), created: None, relayed: false };
+		let pricing = serde_json::from_value::<PriceSheet>(sheet)?.to_engine();
+		Ok(match billed_video((&job, &created), &finished, pricing.as_ref(), false) {
+			BilledVideo::Tokens(video) => (video, None),
+			BilledVideo::Length(created, finished) => {
+				assert_eq!(finished["id"], "v");
+				(Value::Object(created.requested), created.provider_cost)
+			}
+		})
+	}
+
+	#[test]
+	fn a_video_is_billed_by_what_was_reserved_where_nobody_says_more() -> Result<(), Box<dyn std::error::Error>> {
+		let listed = json!({"input": 0, "output": 0, "video_rates": [{"resolution": "720p", "per_second": 0.1}, {"resolution": "1080p", "per_second": 0.2}]});
+		let assumed = json!({"seconds": 8, "resolution": "720p", "generate_audio": true});
+		assert_eq!(billed(listed.clone(), json!({}), json!({"id": "other", "status": "completed"}))?, (assumed, None));
+		let (requested, cost) = billed(listed.clone(), json!({"generate_audio": false}), json!({"id": "v", "size": "1920x1080", "seconds": "4"}))?;
+		assert_eq!((requested, cost), (json!({"generate_audio": false}), None), "the reply names a video the list knows");
+		assert_eq!(billed(listed, json!({"seconds": 4}), json!({"id": "v", "resolution": "4k"}))?.1, Some(7.0), "the list leaves it out");
+		Ok(())
+	}
+
+	#[test]
+	fn a_video_with_only_token_prices_is_billed_by_its_tokens() -> Result<(), Box<dyn std::error::Error>> {
+		let tokens = json!({"input": 1.0, "output": 2.0});
+		for usage in [json!({"output_tokens": 9}), json!({"completion_tokens": 9.0}), json!({"prompt_tokens": "1", "total_tokens": "10"})] {
+			let (video, _) = billed(tokens.clone(), json!({"service_tier": "priority"}), json!({"id": "v", "status": "completed", "usage": usage}))?;
+			assert_eq!((&video["usage"]["output_tokens"], &video["service_tier"]), (&json!(9), &json!("priority")));
+		}
+		let (failed, _) = billed(tokens.clone(), json!({}), json!({"id": "v", "status": "failed", "usage": {"output_tokens": 9}}))?;
+		assert_eq!(failed["usage"], Value::Null, "a failed video is free");
+		let (requested, cost) = billed(tokens, json!({}), json!({"id": "v", "status": "completed"}))?;
+		assert_eq!((requested["seconds"].clone(), cost), (json!(8), None));
+		Ok(())
 	}
 }
