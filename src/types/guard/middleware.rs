@@ -4,7 +4,7 @@ use crate::i18n::I18n;
 use crate::types::rag::KNOWLEDGE_CHAT_METADATA_KEY;
 use crate::types::route_pins::RoutePin;
 use super::{
-	GuardAction, GuardBilling, GuardMode, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
+	GuardAction, GuardBilling, GuardMode, GuardOnError, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
 	guard_prompt,
 };
 use super::classifier::budget_subject;
@@ -138,7 +138,8 @@ impl GuardMiddleware {
 		Err(refusal)
 	}
 
-	/// Refuses a request whose prompt cannot be read, although its provider may read it, when an enforced rule applies.
+	/// Refuses a request whose prompt cannot be read, although its provider may read it, when an enforced rule does not
+	/// let through what it could not check.
 	///
 	/// # Errors
 	///
@@ -148,7 +149,7 @@ impl GuardMiddleware {
 			tracing::error!(%error, "failed to load the guard rules of an unreadable prompt");
 			AdapterError::Internal("guard check failed".to_string())
 		})?;
-		if !rules.iter().any(|rule| rule.mode == GuardMode::Enforce) {
+		if !rules.iter().any(|rule| rule.mode == GuardMode::Enforce && rule.check().map_or(true, |check| check.on_error != GuardOnError::Allow)) {
 			return Ok(());
 		}
 		record_guard_action(crate::types::GUARD_BLOCKED);
