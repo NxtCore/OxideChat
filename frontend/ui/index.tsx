@@ -194,7 +194,17 @@ const FirstField = context<{taken: boolean} | null>(null);
 
 const field = (multiline: boolean, base: string) =>
 	function ShadField(props: Props): JSX.Element {
-		if (!realPage && /^date/.test(untracked(() => props.type) ?? '')) return <DateInput {...props} field={ShadInput} />;
+		if (!realPage && /^date/.test(untracked(() => props.type) ?? '')) {
+			const store = useMainStore();
+			return (
+				<DateInput
+					{...props}
+					field={ShadInput}
+					language={store.base?.language}
+					placeholder={store.getTranslation(props.type === 'datetime-local' ? 'common.datetime_format' : 'common.date_format')}
+				/>
+			);
+		}
 		const own = FieldContext();
 		const {host, target} = fieldProps(props, multiline, own?.id);
 		control(untracked(() => props.id) ?? own?.id, target);

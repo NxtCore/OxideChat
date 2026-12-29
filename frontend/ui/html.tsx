@@ -116,7 +116,10 @@ export function hostProps(props: any): any {
 			return on('onMouseleave') ?? on('onMouseLeave') ?? on('onPointerleave');
 		},
 		get onMouseMove() {
-			return on('onMousemove') ?? on('onMouseMove') ?? on('onPointermove');
+			return on('onMousemove') ?? on('onMouseMove') ?? (realPage ? undefined : on('onPointermove'));
+		},
+		get onPointerMove() {
+			return realPage ? on('onPointermove') : undefined;
 		},
 		get onPressDown() {
 			const down = on('onPointerdown') ?? on('onMousedown');
@@ -510,13 +513,13 @@ export function HtmlInput(props: any): JSX.Element {
 				accessibilityLabel={controlName(props, props.id, label)}
 				onChange={toggle}
 				class={cx(
-					'size-[13px] shrink-0 items-center justify-center border border-[#767676] bg-white checked:border-[#0075ff] checked:bg-[#0075ff]',
+					'size-[13px] shrink-0 items-center justify-center border border-input bg-background checked:border-primary checked:bg-primary',
 					type === 'radio' ? 'rounded-full' : 'rounded-[2.5px]',
 					props.class
 				)}
 				indicator={
 					<Image
-						class='size-[11px]'
+						class='size-[11px] tint-current text-primary-foreground'
 						src={svgUrl(
 							'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="white" stroke-width="2"><path d="m2.5 6.5 2.5 2.5 4.5-6"/></svg>'
 						)}
@@ -527,29 +530,37 @@ export function HtmlInput(props: any): JSX.Element {
 	}
 	if (!realPage && (type === 'date' || type === 'datetime-local')) return <DateInput {...props} />;
 	const {host} = fieldProps(props, false);
-	return <Input {...host} class={cx('border-border outline-none placeholder:text-[#757575]', props.class)} />;
+	return <Input {...host} class={cx('border-border outline-none placeholder:text-muted-foreground', props.class)} />;
 }
 
-/** <input type="date">: the browser's own field, typed as mm/dd/yyyy. */
-const DATE = /^(\d\d?)\/(\d\d?)\/(\d{4})(?:,? +(\d\d?):(\d\d)(?::(\d\d))? *([ap]m)?)?$/i;
+const DATE = /^(\d\d?)([./])(\d\d?)\2(\d{4})(?:,? +(\d\d?):(\d\d)(?::(\d\d))? *([ap]m)?)?$/i;
 const two = (value: string | number) => String(value).padStart(2, '0');
 
-/** What a date field shows for a stored `yyyy-mm-dd` or `yyyy-mm-ddThh:mm`. */
-export function shownDate(value: string): string {
+export function shownDate(value: string, language = 'en'): string {
 	const [, year, month, day, hour, minute, second] = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d))?)?/.exec(value) ?? [];
 	if (!year) return '';
-	const date = `${month}/${day}/${year}`;
-	return hour ? `${date}, ${two(Number(hour) % 12 || 12)}:${minute}${second ? `:${second}` : ''} ${Number(hour) < 12 ? 'AM' : 'PM'}` : date;
+	const german = language === 'de';
+	const date = german ? `${day}.${month}.${year}` : `${month}/${day}/${year}`;
+	if (!hour) return date;
+	const time = `${german ? hour : two(Number(hour) % 12 || 12)}:${minute}${second ? `:${second}` : ''}`;
+	return `${date}, ${time}${german ? '' : Number(hour) < 12 ? ' AM' : ' PM'}`;
 }
 
-/** The stored value of a typed date, or null while it is not one. */
-export function storedDate(text: string, withTime: boolean): string | null {
-	const [, month, day, year, hour, minute, second, half] = DATE.exec(text.trim()) ?? [];
-	if (!year || (withTime && !hour) || Number(month) > 12 || Number(day) > 31 || Number(hour ?? 0) > 23 || Number(minute ?? 0) > 59) return null;
+export function storedDate(text: string, withTime: boolean, language = 'en'): string | null {
+	const [, first, separator, last, year, hour, minute, second, half] = DATE.exec(text.trim()) ?? [];
+	const german = language === 'de';
+	if (!Number(year) || (!german && separator !== '/') || withTime !== !!hour) return null;
+	const [month, day] = german ? [last, first] : [first, last];
 	const date = `${year}-${two(month)}-${two(day)}`;
+	const calendar = new Date(date + 'T00:00:00Z');
+	if (calendar.getUTCFullYear() !== Number(year) || calendar.getUTCMonth() + 1 !== Number(month) || calendar.getUTCDate() !== Number(day)) return null;
 	if (!withTime) return date;
+	if (half && (Number(hour) < 1 || Number(hour) > 12)) return null;
 	const hours = half ? (Number(hour) % 12) + (/p/i.test(half) ? 12 : 0) : Number(hour);
-	return `${date}T${two(hours)}:${minute}${second ? `:${second}` : ''}`;
+	const value = `${date}T${two(hours)}:${minute}${second ? `:${second}` : ''}`;
+	const local = new Date(value);
+	if (local.getHours() !== hours || local.getMinutes() !== Number(minute) || local.getSeconds() !== Number(second ?? 0) || local.getDate() !== Number(day)) return null;
+	return value;
 }
 
 export function DateInput(props: any): JSX.Element {
@@ -559,14 +570,18 @@ export function DateInput(props: any): JSX.Element {
 	return (
 		<Field
 			{...props}
-			class={cx(props.class, 'placeholder:text-foreground')}
 			type='text'
-			placeholder={withTime ? `mm/dd/yyyy, --:--${props.step ? ':--' : ''} --` : 'mm/dd/yyyy'}
-			modelValue={typed() ?? shownDate(String(props.modelValue ?? ''))}
+			modelValue={typed() ?? shownDate(String(props.modelValue ?? ''), props.language)}
 			onUpdateModelValue={(text: string) => {
-				const value = text ? storedDate(text, withTime) : '';
-				typed.set(value ? null : text || null);
+				const value = text ? storedDate(text, withTime, props.language) : '';
+				typed.set(text || null);
+				props.onValidityChange?.(value !== null);
 				if (value !== null) props.onUpdateModelValue?.(value);
+			}}
+			onBlur={(event: any) => {
+				const text = typed();
+				if (text && storedDate(text, withTime, props.language)) typed.set(null);
+				props.onBlur?.(event);
 			}}
 		/>
 	);
@@ -640,6 +655,7 @@ export function HtmlImg(props: any): JSX.Element {
 	};
 	return (
 		<Image
+			{...attributes(props)}
 			src={source()}
 			class={cx('shrink max-w-full border-border object-fill', props.class)}
 			style={[size(), css(props.style)]}

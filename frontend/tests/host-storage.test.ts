@@ -258,3 +258,32 @@ test('a pending theme write leaves a newer account theme intact', () => {
 	expect(late.flush()).toBe(true);
 	expect(prefixStorage(server, late).getItem(key)).toBe(next);
 });
+
+test('signing out from a stale window preserves the latest device mode', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const key = 'oxide-theme-store';
+	const stale = createHostStorage(fake.native);
+	const current = createHostStorage(fake.native);
+	const mode = {modePreference: 'dark', currentMode: 'dark'};
+	prefixStorage(server, current).setItem(key, JSON.stringify({...mode, selectedThemeUrl: 'private'}));
+	expect(current.flush()).toBe(true);
+	prefixStorage(server, stale).setItem(key, JSON.stringify({modePreference: 'light', currentMode: 'light'}));
+	expect(stale.purgeSession(server)).toBe(true);
+	const saved = prefixStorage(server, createHostStorage(fake.native));
+	expect(JSON.parse(saved.getItem(key)!)).toEqual(mode);
+});
+
+test('an unrelated write during logout keeps the only device mode available', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const key = 'oxide-theme-store';
+	const first = createHostStorage(fake.native);
+	const other = createHostStorage(fake.native);
+	const mode = {modePreference: 'dark', currentMode: 'dark'};
+	prefixStorage(server, first).setItem(key, JSON.stringify({...mode, selectedThemeUrl: 'private'}));
+	other.setItem('appearance', 'compact');
+	expect(other.flush()).toBe(true);
+	expect(first.purgeSession(server)).toBe(true);
+	expect(JSON.parse(prefixStorage(server, first).getItem(key)!)).toEqual(mode);
+});

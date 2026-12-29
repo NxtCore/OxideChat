@@ -12,5 +12,5 @@ definePageMeta({
 
 const chatStore = useChatStore();
 
-if (chatStore.activeChat) chatStore.setActiveChat(null);
+chatStore.enterNewChat();
 </script>

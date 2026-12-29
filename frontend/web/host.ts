@@ -100,6 +100,7 @@ const EVENTS: Record<string, string> = {
 	onMouseEnter: 'mouseenter',
 	onMouseLeave: 'mouseleave',
 	onMouseMove: 'mousemove',
+	onPointerMove: 'pointermove',
 	onKeyDown: 'keydown',
 	onKeyUp: 'keyup',
 	onFocusIn: 'focusin',

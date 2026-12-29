@@ -46,19 +46,24 @@ function resolve(to: RouteLocationRaw): {location: Location; pages: typeof pages
 		for (const [key, value] of Object.entries(to.query ?? {})) if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
 		url.hash = to.hash ?? '';
 	}
-	const params: Record<string, string> = {};
 	const path = url.pathname;
 	const matches = pages.filter(page => page.pattern.test(path));
-	const leaf = matches.sort((a, b) => a.names.length - b.names.length)[0];
-	leaf?.pattern
-		.exec(path)
-		?.slice(1)
-		.forEach((value, i) => (params[leaf.names[i]] = decodeURIComponent(value)));
+	const match = matches.sort((a, b) => a.names.length - b.names.length)[0];
+	let params: Record<string, string> | undefined;
+	if (match) {
+		const values = match.pattern.exec(path)!;
+		try {
+			params = Object.fromEntries(match.names.map((name, i) => [name, decodeURIComponent(values[i + 1])]));
+		} catch (error) {
+			if (!(error instanceof URIError)) throw error;
+		}
+	}
+	const leaf = params && match;
 	const parents = leaf ? pages.filter(page => page !== leaf && page.file !== 'index' && leaf.file.startsWith(`${page.file}/`)) : [];
 	const query: Query = {};
 	for (const [key, value] of url.searchParams) query[key] = key in query ? [query[key], value].flat() : value;
 	return {
-		location: {path, fullPath: path + url.search + url.hash, query, hash: url.hash, params, meta: {}, name: (leaf ?? NOT_FOUND).file},
+		location: {path, fullPath: path + url.search + url.hash, query, hash: url.hash, params: params ?? {}, meta: {}, name: (leaf ?? NOT_FOUND).file},
 		pages: leaf ? [...parents, leaf] : [NOT_FOUND],
 	};
 }
@@ -96,13 +101,21 @@ async function load({location, pages}: ReturnType<typeof resolve>, id: number) {
 	}
 }
 
+function pageKey(key: Matched['meta']['key'], location: Location, file: string, leaf: boolean): string {
+	if (typeof key === 'function') return key(location);
+	return key ?? (leaf ? `${file}:${JSON.stringify(location.params)}` : file);
+}
+
 async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): Promise<void> {
 	const id = ++navigation;
 	const next = resolve(to);
-	const samePage = route.name === next.location.name && JSON.stringify(route.params) === JSON.stringify(next.location.params);
+	const current = untracked(matched).at(-1);
+	const samePage = current && route.name === next.location.name && current.key === pageKey(current.meta.key, next.location, next.location.name, true);
 	if (!samePage) {
 		for (const guard of [...guards]) {
-			if ((await guard(next.location, route)) === false) {
+			const allowed = await guard(next.location, route);
+			if (id !== navigation) return;
+			if (allowed === false) {
 				if (history === 'none' && !native) UrlScheme.setUrl(origin() + route.fullPath, {history: 'push'});
 				return;
 			}
@@ -122,9 +135,7 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 		Object.assign(route, next.location);
 		matched.set(
 			modules.map((module, i) => ({
-				key: typeof module.meta?.key === 'function'
-					? module.meta.key(next.location)
-					: module.meta?.key ?? (i === modules.length - 1 ? `${next.pages[i].file}:${JSON.stringify(next.location.params)}` : next.pages[i].file),
+				key: pageKey(module.meta?.key, next.location, next.pages[i].file, i === modules.length - 1),
 				component: module.default,
 				meta: module.meta ?? {},
 			}))

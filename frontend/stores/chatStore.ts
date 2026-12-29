@@ -48,6 +48,7 @@ interface InflightChatFetch {
 
 const inflightChatFetches = new Map<string, InflightChatFetch>();
 let chatFetchSequence = 0;
+let chatSelection = 0;
 let activeChatFetch: ChatFetchIdentity | null = null;
 
 function chatRouteMatches(id: string, router: ChatRouter): boolean {
@@ -397,8 +398,11 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		async createChat(data?: CreateChatRequest, stillHere: () => boolean = () => true): Promise<Chat | null> {
-			const sampling = {...this.draftSampling};
+			const sampling = this.draftSampling;
 			const temporary = this.draftTemporary;
+			this.draftSampling = {};
+			this.draftTemporary = false;
+			const nextDraft = this.draftSampling;
 			const myEpoch = sessionEpoch();
 			try {
 				const router = useRouter();
@@ -417,12 +421,10 @@ export const useChatStore = defineStore('chat', {
 					if (!newChat.is_temporary) this.syncChatInList(newChat);
 					return newChat;
 				}
-				this.draftSampling = {};
 				activeChatFetch = null;
 				this.messagesLoading = false;
 				this.failedChatId = null;
 				if (!newChat.is_temporary) this.chats.unshift(newChat);
-				this.draftTemporary = false;
 				this.activeChat = newChat;
 				this.messages = [];
 				this.arenaRound = null;
@@ -431,12 +433,17 @@ export const useChatStore = defineStore('chat', {
 				return newChat;
 			} catch (e) {
 				if (myEpoch !== sessionEpoch()) return null;
+				if (this.draftSampling === nextDraft && !this.draftTemporary) {
+					this.draftSampling = sampling;
+					this.draftTemporary = temporary;
+				}
 				console.error('Failed to create chat:', e);
 				return null;
 			}
 		},
 
-		clearActiveChatState(resetComposer = false) {
+		clearActiveChatState() {
+			chatSelection++;
 			activeChatFetch = null;
 			this.messages = [];
 			this.messagesLoading = false;
@@ -448,7 +455,7 @@ export const useChatStore = defineStore('chat', {
 			const modelStore = useModelStore();
 			modelStore.setContextTokens(0);
 			this.activeChat = null;
-			if (resetComposer) void modelStore.resetComposerToDefaults();
+			modelStore.clearComposer();
 		},
 
 		invalidateChatLoad(id?: string) {
@@ -462,7 +469,7 @@ export const useChatStore = defineStore('chat', {
 			const existing = inflightChatFetches.get(id);
 			if (!opts.silent && existing && chatFetchIsCurrent(existing.identity)) return existing.task;
 			const routeMatches = chatRouteMatches(id, router);
-			if (!opts.silent && routeMatches && this.activeChat?.id !== id) this.clearActiveChatState(true);
+			if (!opts.silent && routeMatches && this.activeChat?.id !== id) this.clearActiveChatState();
 			const identity: ChatFetchIdentity = {id, sequence: ++chatFetchSequence, epoch: sessionEpoch(), router};
 			const visible = routeMatches && (!opts.silent || this.activeChat?.id === id || activeChatFetch?.id === id);
 			if (visible || (!opts.silent && !activeChatFetch)) activeChatFetch = identity;
@@ -560,8 +567,8 @@ export const useChatStore = defineStore('chat', {
 				}
 				if (!opts.silent) {
 					this.failedChatId = id;
-					this.clearActiveChatState(true);
-					activeChatFetch = null;
+					this.clearActiveChatState();
+					void useModelStore().resetComposerToDefaults();
 				}
 				return null;
 			} finally {
@@ -744,6 +751,10 @@ export const useChatStore = defineStore('chat', {
 			}
 		},
 
+		enterNewChat() {
+			if (this.activeChat || activeChatFetch) void this.setActiveChat(null);
+		},
+
 		async setActiveChat(chat: Chat | null) {
 			const myEpoch = sessionEpoch();
 			if (chat) {
@@ -777,17 +788,22 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		async switchFork(chatId: string, messageId: string, forkIndex: number): Promise<boolean> {
+			const epoch = sessionEpoch();
+			const selection = chatSelection;
+			const router = useRouter();
+			const current = () => epoch === sessionEpoch() && selection === chatSelection && this.activeChat?.id === chatId && chatRouteMatches(chatId, router);
 			try {
 				const {$customFetch} = useNuxtApp();
-				const message = await $customFetch(`/api/v1/chats/${chatId}/messages/${messageId}/switch-fork`, {
+				await $customFetch(`/api/v1/chats/${chatId}/messages/${messageId}/switch-fork`, {
 					method: 'POST',
 					body: {fork_index: forkIndex},
 				});
+				if (!current()) return false;
 				this.forgetFailedStream(chatId);
-				await this.fetchChat(chatId, {silent: true});
-				return true;
+				const refreshed = await this.fetchChat(chatId, {silent: true});
+				return !!refreshed && current();
 			} catch (e) {
-				console.error('Failed to switch fork:', e);
+				if (current()) console.error('Failed to switch fork:', e);
 				return false;
 			}
 		},
@@ -810,7 +826,7 @@ export const useChatStore = defineStore('chat', {
 			const epoch = sessionEpoch();
 			const workspace = useWorkspaceStore();
 			const workspaceId = workspace.activeWorkspaceId;
-			const sequence = chatFetchSequence;
+			const selection = chatSelection;
 			try {
 				const router = useRouter();
 				const {$customFetch} = useNuxtApp();
@@ -822,7 +838,7 @@ export const useChatStore = defineStore('chat', {
 				const newChat = branchResult.chat;
 				if (epoch !== sessionEpoch()) return null;
 				if (!newChat.is_temporary) this.syncChatInList(newChat);
-				if (workspace.activeWorkspaceId !== workspaceId || sequence !== chatFetchSequence || this.activeChat?.id !== chatId || !chatRouteMatches(chatId, router)) return newChat;
+				if (workspace.activeWorkspaceId !== workspaceId || selection !== chatSelection || this.activeChat?.id !== chatId || !chatRouteMatches(chatId, router)) return newChat;
 
 				if (branchResult.prefill_content || branchResult.prefill_parts) {
 					this.pendingBranchChatId = newChat.id;

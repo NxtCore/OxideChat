@@ -28,6 +28,7 @@ export default function DeveloperCreateKeyDialog(props: {open: boolean; serviceA
 	const store = useMainStore();
 	const developer = useDeveloperStore();
 	const saving = ref(false);
+	const validExpiry = ref(true);
 
 	const teams = computed<{id: string; name: string; models?: string[]}[]>(() => (props.serviceAccount ? developer.managedTeams : developer.teams));
 
@@ -46,17 +47,21 @@ export default function DeveloperCreateKeyDialog(props: {open: boolean; serviceA
 	watch(
 		() => props.open,
 		value => {
-			if (value) Object.assign(form, emptyForm());
+			if (value) {
+				Object.assign(form, emptyForm());
+				validExpiry.value = true;
+			}
 		}
 	);
 
-	const canSubmit = computed(() => !saving.value && form.name.trim().length > 0 && form.team_id !== '' && form.scopes.length > 0);
+	const canSubmit = computed(() => !saving.value && validExpiry.value && form.name.trim().length > 0 && form.team_id !== '' && form.scopes.length > 0);
 
 	function toggleScope(scope: string, checked: boolean) {
 		form.scopes = checked ? [...form.scopes, scope] : form.scopes.filter(existing => existing !== scope);
 	}
 
 	async function submit() {
+		if (!canSubmit.value) return;
 		saving.value = true;
 		try {
 			const concurrency = Number(form.max_concurrent_requests);
@@ -100,6 +105,7 @@ export default function DeveloperCreateKeyDialog(props: {open: boolean; serviceA
 						</ShadLabel>
 						<ShadInput
 							id='key-name'
+							testID='key-name'
 							modelValue={form.name}
 							onUpdateModelValue={($value: any) => {
 								form.name = $value;
@@ -184,14 +190,19 @@ export default function DeveloperCreateKeyDialog(props: {open: boolean; serviceA
 							</ShadLabel>
 							<ShadInput
 								id='key-expiry'
+								testID='key-expiry'
+								aria-invalid={!validExpiry.value}
+								onValidityChange={(valid: boolean) => {
+									validExpiry.value = valid;
+								}}
 								modelValue={form.expires_at}
 								onUpdateModelValue={($value: any) => {
 									form.expires_at = $value;
 								}}
 								type='datetime-local'
 							/>
-							<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-								{store.getTranslation('developer.create.expiry_hint')}
+							<Text class={cx('text-xs', validExpiry.value ? 'text-muted-foreground' : 'text-destructive')} web={{element: 'p'}}>
+								{store.getTranslation(validExpiry.value ? 'developer.create.expiry_hint' : 'common.invalid_date')}
 							</Text>
 						</View>
 						<View class='shrink block space-y-1.5'>

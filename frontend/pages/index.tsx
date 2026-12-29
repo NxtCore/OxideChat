@@ -10,7 +10,7 @@ export const meta: any = {
 export default function PagesIndex(props: ComponentProps) {
 	const chatStore = useChatStore();
 
-	if (chatStore.activeChat) chatStore.setActiveChat(null);
+	chatStore.enterNewChat();
 
 	return <ChatView />;
 }

@@ -90,6 +90,58 @@ beforeEach(() => {
 });
 
 describe('chat request identity', () => {
+	it('ignores a late fork switch without refreshing the old chat or cancelling the current branch', async () => {
+		const store = useChatStore();
+		const fork = deferred<void>();
+		const branch = deferred<any>();
+		const loads: string[] = [];
+		fetchImpl = async path => {
+			if (path.endsWith('/switch-fork')) return fork.promise;
+			if (path.endsWith('/branch')) return branch.promise;
+			loads.push(path);
+			return makeResponse('b');
+		};
+		route.path = '/chats/a';
+		store.activeChat = makeResponse('a').chat;
+		const switching = store.switchFork('a', 'message-a', 1);
+		route.path = '/chats/b';
+		await store.fetchChat('b');
+		const branching = store.branchFromMessage('b', 'message-b');
+		fork.resolve();
+		expect(await switching).toBe(false);
+		expect(loads).toEqual(['/api/v1/chats/b']);
+		await store.fetchChat('b', {silent: true});
+		branch.resolve({chat: makeResponse('branch').chat, prefill_content: 'branch draft'});
+		await branching;
+		expect(route.path).toBe('/chats/branch');
+		expect(store.pendingBranchContent).toBe('branch draft');
+	});
+
+	it('an empty chat waits for the default model without retaining the old routing or tools', async () => {
+		const store = useChatStore();
+		const model = useModelStore();
+		model.selectedModel = makeModel('old');
+		model.selectedProviderSlug = 'private';
+		model.providerRoutingMode = 'lock';
+		model.enabledTools = ['old-tool'];
+		useMainStore().preferences = {effective_default_model_key: 'remote', default_tools: ['default-tool']} as any;
+		const pending = deferred<any>();
+		const lookup = mock(() => pending.promise);
+		model.findModelByKey = lookup;
+		fetchImpl = async () => ({...makeResponse('empty'), messages: []});
+		route.path = '/chats/empty';
+		const loading = store.fetchChat('empty');
+		expect(model.selectedModel).toBeNull();
+		expect(model.enabledTools).toEqual([]);
+		expect(model.selectedProviderSlug).toBeNull();
+		expect(model.providerRoutingMode).toBe('prefer');
+		pending.resolve(makeModel('remote'));
+		await loading;
+		expect(lookup).toHaveBeenCalledTimes(1);
+		expect(model.selectedModel?.model_id).toBe('remote');
+		expect(model.enabledTools).toEqual(['default-tool']);
+	});
+
 	it('discards an arena pick after navigation without reloading the previous chat', async () => {
 		const store = useChatStore();
 		route.path = '/chats/a';
@@ -314,6 +366,30 @@ describe('chat request identity', () => {
 });
 
 describe('create navigation recovery', () => {
+	for (const fails of [false, true]) {
+		it(`consumes private settings once and preserves newer edits on background ${fails ? 'failure' : 'success'}`, async () => {
+			const store = useChatStore();
+			store.draftSampling = {system_prompt: 'private'};
+			store.draftTemporary = true;
+			const pending = deferred<any>();
+			const bodies: unknown[] = [];
+			fetchImpl = async (path, options) => {
+				bodies.push(options.body);
+				return path.endsWith('/sampling') ? makeResponse('first').chat : pending.promise;
+			};
+			const creating = store.createChat(undefined, () => false);
+			expect(store.draftSampling).toEqual({});
+			expect(store.draftTemporary).toBe(false);
+			store.draftSampling = {system_prompt: 'new draft'};
+			if (fails) pending.reject(new Error('creation failed'));
+			else pending.resolve(makeResponse('first').chat);
+			await creating;
+			expect(store.draftSampling).toEqual({system_prompt: 'new draft'});
+			expect(store.draftTemporary).toBe(false);
+			expect(bodies).toEqual(fails ? [{is_temporary: true}] : [{is_temporary: true}, {system_prompt: 'private'}]);
+		});
+	}
+
 	it('allows silent recovery after create navigation commits', async () => {
 		const store = useChatStore();
 		const navigation = deferred<void>();

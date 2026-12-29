@@ -74,7 +74,7 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 		map.set(PURGE_MARKER + purgePrefix, revision);
 		map.delete(purgePrefix + ACTIVE_WORKSPACE_KEY);
 		const themeKey = purgePrefix + THEME_STORE_KEY;
-		const theme = map.get(themeKey);
+		const theme = map.get(themeKey) ?? values.get(themeKey);
 		if (theme !== undefined) map.set(themeKey, deviceTheme(theme));
 		const drafts = purgePrefix + DRAFT_PREFIX;
 		for (const key of map.keys()) if (key.startsWith(drafts)) map.delete(key);
@@ -147,6 +147,7 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 		purgeSession(server) {
 			purgePrefix = server + '|';
 			purge(values, snapshot.revision);
+			pending.delete(purgePrefix + THEME_STORE_KEY);
 			return flush();
 		},
 		flush,

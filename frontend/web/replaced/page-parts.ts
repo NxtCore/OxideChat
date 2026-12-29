@@ -3,7 +3,7 @@ import {bind} from '../reactivity';
 
 export const realPage = true;
 
-const OWN = /^(data-|aria-)|^(id|tabindex|type|name|min|max|step|rows|spellcheck|inputmode|for|colspan|scope)$/;
+const OWN = /^(data-|aria-)|^(id|draggable|tabindex|type|name|min|max|step|rows|spellcheck|inputmode|for|colspan|scope)$/;
 
 /** The attributes a page's own scripts, styles and tests look for. */
 export const attributes = (props: any): any => ({

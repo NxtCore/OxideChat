@@ -146,3 +146,11 @@ test('subagent cards share one run count and follow changes to the history', asy
 	await tick();
 	expect(chat.subagentModelId('a')).toBeNull();
 });
+
+test('local dates reject invalid calendar days and times', () => {
+	for (const date of ['02/29/2035', '00/05/2035', '05/00/2035', '04/31/2035', '12/31/0000']) expect(storedDate(date, false)).toBeNull();
+	for (const time of ['00:15 PM', '13:15 AM', '24:00', '11:60', '11:15:60']) expect(storedDate('12/31/2035, ' + time, true)).toBeNull();
+	expect(storedDate('29.02.2036, 21:05', true, 'de')).toBe('2036-02-29T21:05');
+	expect(storedDate('31/12/2035, 09:00', true, 'de')).toBe('2035-12-31T09:00');
+	expect(shownDate('2035-12-31T09:00', 'de')).toBe('31.12.2035, 09:00');
+});

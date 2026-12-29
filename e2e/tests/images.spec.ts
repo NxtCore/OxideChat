@@ -48,13 +48,29 @@ async function pickModel(page: Page, model: string) {
 	await page.getByTestId('picker-model').filter({hasText: model}).first().getByRole('button').first().click();
 }
 
-async function selectArea(page: Page) {
+async function selectArea(page: Page, touch: boolean) {
 	await page.getByTestId('image-select-area').click();
-	const box = (await page.getByTestId('image-canvas').boundingBox())!;
-	await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
-	await page.mouse.down();
-	await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6, {steps: 4});
-	await page.mouse.up();
+	const canvas = page.getByTestId('image-canvas');
+	await expect(canvas.locator('img').first()).toHaveJSProperty('draggable', false);
+	const box = (await canvas.boundingBox())!;
+	if (touch) {
+		const client = await page.context().newCDPSession(page);
+		const point = (fraction: number) => [{x: box.x + box.width * fraction, y: box.y + box.height * fraction}];
+		try {
+			await client.send('Emulation.setTouchEmulationEnabled', {enabled: true});
+			await client.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: point(0.2)});
+			for (const step of [0.3, 0.4, 0.5, 0.6]) await client.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: point(step)});
+			await client.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+		} finally {
+			await client.send('Emulation.setTouchEmulationEnabled', {enabled: false});
+			await client.detach();
+		}
+	} else {
+		await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+		await page.mouse.down();
+		await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6, {steps: 4});
+		await page.mouse.up();
+	}
 	await expect(page.getByTestId('image-area')).toBeVisible();
 }
 
@@ -156,7 +172,7 @@ test.describe('Images page', () => {
 		await expect(refused.getByRole('alert')).toContainText('this prompt was refused');
 	});
 
-	test('models of every provider are offered with what their APIs take', async ({page, t, api}) => {
+	test('models of every provider are offered with what their APIs take', async ({page, t, api, browserName}) => {
 		const painters = [
 			{vendor: 'openai', kind: 'OPENAI', model: 'gpt-image-2.6-flare', ratio: true, quality: true, reported_cost: undefined},
 			{vendor: 'cortecs', kind: 'CORTECS', model: 'gemini-3.1-flash-image', ratio: true, quality: false, reported_cost: {unit: 'credits', usd_per_credit: '0.000001', source: 'usage.cost'}},
@@ -187,7 +203,7 @@ test.describe('Images page', () => {
 				await page.getByTestId('image-change').fill('Paint it green');
 				await page.getByTestId('image-change-submit').click();
 				await expect(page.getByTestId('image-version')).toHaveCount(2);
-				await selectArea(page);
+				await selectArea(page, browserName === 'chromium' && vendor === 'google');
 				await page.getByTestId('image-change').fill('A red door');
 				await page.getByTestId('image-change-submit').click();
 				await expect(page.getByTestId('image-version')).toHaveCount(3);

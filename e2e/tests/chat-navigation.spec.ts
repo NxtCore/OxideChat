@@ -63,6 +63,40 @@ test.describe('chat navigation', () => {
 		}
 	});
 
+	test('back during a pending chat load restores the new chat model', async ({page, api}) => {
+		const slow = await api.post('/api/v1/chats', {title: uniqueName('Pending')});
+		const pattern = `**/api/v1/chats/${slow.id}`;
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const selected = () => page.evaluate(() => window.__oxideApp.$pinia.state.value.model.selectedModel?.model_id);
+		try {
+			await page.goto('/');
+			await expect(page.getByTestId('model-selector')).toBeVisible();
+			const initial = await selected();
+			expect(initial).toBeTruthy();
+			await page.route(pattern, async route => {
+				const response = await route.fetch();
+				held.resolve();
+				await release.promise;
+				await route.fulfill({response});
+			});
+			await sidebarChat(page, slow.title).click();
+			await held.promise;
+			await page.goBack();
+			await expect(page).toHaveURL('/');
+			await expect.poll(selected).toBe(initial);
+			const response = page.waitForResponse(pattern);
+			release.resolve();
+			await (await response).finished();
+			expect(await activeChatId(page)).toBeUndefined();
+			expect(await selected()).toBe(initial);
+		} finally {
+			release.resolve();
+			await page.unroute(pattern).catch(() => {});
+			await api.delete(`/api/v1/chats/${slow.id}`).catch(() => {});
+		}
+	});
+
 	test('light theme persists through client-side navigation', async ({page, t}) => {
 		await page.emulateMedia({colorScheme: 'light'});
 		await page.goto('/');
@@ -134,6 +168,14 @@ for (const failed of [false, true]) {
 			await page.getByTestId('model-selector').click();
 			await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(seed.model.displayName);
 			await page.getByTestId('picker-model').filter({hasText: seed.model.publicId}).first().click();
+			if (!failed) {
+				await page.getByTestId('temporary-chat-toggle').click();
+				await page.getByTestId('composer-settings').click();
+				const panel = page.getByTestId('sampling-panel');
+				await panel.getByTestId('chat-system-prompt').fill('Only for the first conversation');
+				await panel.getByTestId('sampling-save').click();
+				await expect(panel).toBeHidden();
+			}
 			if (failed) allowErrors(/Failed to create chat/, /503 .*api\/v1\/chats$/);
 			await page.route('**/api/v1/chats', async route => {
 				if (route.request().method() !== 'POST') return route.continue();
@@ -169,9 +211,19 @@ for (const failed of [false, true]) {
 			}
 			await expect(page).toHaveURL(new RegExp(`/chats/${destination.id}$`));
 			await expect(composer).toHaveValue('Destination draft');
+			await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+			await expect(page).toHaveURL('/');
 			if (failed) {
-				await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
 				await expect(composer).toHaveValue('Draft for new conversation');
+			} else {
+				const {chat} = await api.get(`/api/v1/chats/${createdId}`);
+				expect(chat.is_temporary).toBe(true);
+				expect(chat.sampling.system_prompt).toBe('Only for the first conversation');
+				const draft = await page.evaluate(() => {
+					const state = window.__oxideApp.$pinia.state.value.chat;
+					return {sampling: state.draftSampling, temporary: state.draftTemporary};
+				});
+				expect(draft).toEqual({sampling: {}, temporary: false});
 			}
 		} finally {
 			release.resolve();
@@ -183,6 +235,26 @@ for (const failed of [false, true]) {
 
 test.describe('Solid page downloads', () => {
 	test.skip(process.env.E2E_WEB !== 'solid', 'The Solid router loads these modules.');
+
+	test('malformed public share parameters render the missing page', async ({page}) => {
+		const html = await (await page.request.get('/')).text();
+		await page.route('**/share/%FF', route => route.fulfill({body: html, contentType: 'text/html'}));
+		await page.goto('/share/%FF');
+		await expect(page.getByTestId('page-not-found')).toBeVisible();
+	});
+
+	test('back across a fragment change guards a keyed editor', async ({page}) => {
+		await page.goto('/settings/guardrails/new');
+		const name = page.getByTestId('guard-rule-name');
+		await expect(name).toBeVisible();
+		await page.evaluate(() => window.__oxideApp.$router.push('/settings/guardrails/new#example'));
+		await name.fill('Unsaved rule');
+		await expect(page.getByTestId('settings-save-bar-save')).toBeVisible();
+		await page.goBack();
+		await page.getByTestId('settings-leave-keep').click();
+		await expect(page).toHaveURL(/guardrails\/new#example$/);
+		await expect(name).toHaveValue('Unsaved rule');
+	});
 
 	test('the first page offers a reload after a missing module', async ({page}) => {
 		await page.route('**/assets/appearance-*.js', route => route.fulfill({status: 404}), {times: 1});
