@@ -147,13 +147,11 @@ impl GatewayInference {
 		let mut one_token = media_tokens(MediaKind::Completion, request, TokenEstimate::input_for_bytes(stats.bytes));
 		one_token.output = completion_choices(request);
 		one_token.service_tier = request.get("service_tier").and_then(Value::as_str).map(str::to_owned);
-		let largest = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]) {
-			Some(Ok(largest)) if largest > 0 => Some(largest),
-			_ => None,
-		};
+		let given: Vec<Option<u64>> = spellings(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]).map(count_value).collect();
+		let largest = given.iter().copied().flatten().max().filter(|largest| *largest > 0);
 		// Every server knows `max_tokens`, though some read 0 as no limit; the other names only raise what is reserved,
-		// since a server that ignores them generates more.
-		let limits = request.get("max_tokens").and_then(count_value).is_some_and(|limit| limit > 0);
+		// since a server that ignores them generates more. One that is no count may mean no limit, as llama.cpp's `-1`.
+		let limits = request.get("max_tokens").and_then(count_value).is_some_and(|limit| limit > 0) && given.iter().all(Option::is_some);
 		let asked = largest.filter(|_| limits);
 		let output = asked.or(largest.max(self.max_output_tokens.map(u64::from)));
 		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| one_token.clone().with_output_of(output));
@@ -455,12 +453,6 @@ fn folded_name(name: &str) -> String {
 /// Whether only a lenient server takes `name` for one of `known`.
 pub(crate) fn respells(name: &str, known: &[&str]) -> bool {
 	!known.contains(&name) && known.contains(&folded_name(name).as_str())
-}
-
-/// The largest of the counts servers know under different names, in any spelling; an error when one is given that is no
-/// count, such as llama.cpp's `-1` for no limit.
-fn largest(fields: &Map<String, Value>, names: &[&str]) -> Option<Result<u64, ()>> {
-	spellings(fields, names).map(|value| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
 }
 
 /// The values given under any spelling of `names`.
