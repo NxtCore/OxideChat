@@ -1,4 +1,4 @@
-use super::jobs::Watched;
+use super::jobs::{Unfinished, Watched};
 use super::{ObjectKind, ProviderJob, ProviderObject, is_finished};
 use crate::types::chat::runner::prepare::output_estimate;
 use crate::i18n::I18n;
@@ -126,8 +126,8 @@ struct PendingResponse {
 	watched: Option<Watched>,
 	/// Whether the reply showed the response with a final status.
 	finished: bool,
-	/// Usage and cost named before that. They are placeholders of a response that only started, and would be recorded
-	/// next to what polling it finds.
+	/// Usage and cost named before that: placeholders of a response that only started, unless a final status follows.
+	/// [`Unfinished`] keeps the cost middleware, which is behind this one, from recording them.
 	withheld: Vec<StreamEvent>,
 	/// Whether the usage was handed on, which the cost middleware records however the reply ends.
 	recorded: bool,
@@ -212,7 +212,7 @@ impl Drop for PendingResponse {
 		let Some(job) = self.job.take() else { return };
 		let (state, held) = (Arc::clone(&self.state), self.held.take());
 		drop(self.watched.take());
-		if self.recorded {
+		if self.recorded || (self.finished && !self.withheld.is_empty()) {
 			if let Some(object) = self.object(None) {
 				object.close(state, self.api_key_id);
 			}
@@ -222,17 +222,35 @@ impl Drop for PendingResponse {
 	}
 }
 
+/// The reply and what keeps its placeholders unrecorded, which must outlive it: the cost middleware records when dropped.
+struct Relay {
+	stream: ChatStream,
+	unfinished: Option<Unfinished>,
+}
+
+impl Relay {
+	async fn next(&mut self, pending: &mut PendingResponse) -> Option<StreamEvent> {
+		let event = self.stream.next().await?;
+		pending.observe(&event).await;
+		if pending.finished {
+			self.unfinished = None;
+		}
+		Some(event)
+	}
+}
+
 #[async_trait]
 impl Middleware for StoredResponsesMiddleware {
-	async fn handle(&self, request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
+	async fn handle(&self, mut request: ChatRequestIR, cancel: CancellationToken, next: &dyn RequestHandler) -> anyhow::Result<ChatStream> {
 		let pending = self.pending(&request).await?;
-		let mut stream = next.handle(request, cancel).await?;
+		let unfinished = pending.as_ref().and_then(|pending| pending.job.as_ref()).map(|_| Unfinished::start(&mut request.metadata));
+		let stream = next.handle(request, cancel).await?;
 		let Some(mut pending) = pending else { return Ok(stream) };
+		let mut relay = Relay { stream, unfinished };
 		// The route goes on without the client until the provider named a background response, so it is not lost.
 		let mut early = Vec::new();
 		while pending.job.is_some() && pending.object_id.is_none() {
-			let Some(event) = stream.next().await else { break };
-			pending.observe(&event).await;
+			let Some(event) = relay.next(&mut pending).await else { break };
 			let failed = matches!(event, StreamEvent::Error { .. });
 			early.push(event);
 			if failed {
@@ -245,8 +263,7 @@ impl Middleware for StoredResponsesMiddleware {
 					yield event;
 				}
 			}
-			while let Some(event) = stream.next().await {
-				pending.observe(&event).await;
+			while let Some(event) = relay.next(&mut pending).await {
 				if pending.job.is_none() {
 					yield event;
 					continue;
