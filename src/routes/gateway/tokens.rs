@@ -56,6 +56,8 @@ where
 			Err(error) => return model_access_error_response(error, &requested),
 		};
 		inference.apply_preset_prompt(&mut body);
+		// It only names the pin; OpenAI's counter does not know it.
+		body.remove("prompt_cache_key");
 		body.insert("model".to_owned(), Value::String(inference.engine_model_id.clone()));
 		let body = Value::Object(body);
 		let run = GatewayRun { scope, reservation_id };
