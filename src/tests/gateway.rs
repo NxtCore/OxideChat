@@ -712,6 +712,10 @@ mod estimate {
 		let estimate = no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens();
 		assert_eq!((estimate.input, estimate.output), (TokenEstimate::input_for_bytes(inspect_map(&body).bytes), 0));
 		assert_eq!(estimate.units, UnitEstimate { requests: 1, ..UnitEstimate::default() });
+
+		let image = |url: String| fields(serde_json::json!({"input": [{"type": "image_url", "image_url": {"url": url}}]}));
+		let input = |body| no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens().input;
+		assert_eq!(input(image(format!("data:image/png;base64,{}", "A".repeat(100_000)))), input(image("data:".to_owned())));
 	}
 
 	#[test]
@@ -1073,12 +1077,13 @@ mod models {
 		let team_id = create_team(&pool, user_id, "Moderation Team", true).await?;
 		let (_, token) = create_key(&pool, user_id, team_id, json!(["inference:write"])).await?;
 		let context = GatewayCredential::authenticate(&pool, &token).await?;
-		assert_eq!(GatewayProviderModel::default_moderation(&pool, &context).await?, None);
+		assert!(GatewayProviderModel::default_moderations(&pool, &context).await?.is_empty());
 		let (compatible, _) = create_provider_model(&pool, "Azure", "azure/omni-moderation-latest").await?;
 		sqlx::query("UPDATE providers SET kind = 'OPENAI_COMPAT' WHERE id = $1").bind(compatible).execute(&pool).await?;
 		let (_, own) = create_provider_model(&pool, "OpenAI", "openai/omni-moderation-latest").await?;
-		let model = GatewayProviderModel::default_moderation(&pool, &context).await?.ok_or("no default")?;
-		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, &model).await?, Some(own));
+		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
+		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Azure"]);
+		assert_eq!(GatewayProviderModel::resolve_accessible(&pool, &context, &models[0].1).await?, Some(own));
 		Ok(())
 	}
 

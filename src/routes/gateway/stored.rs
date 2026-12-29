@@ -53,6 +53,10 @@ async fn call_object(state: &JobState, context: &GatewayAuthContext, object_id: 
 	let Some(object) = ProviderObject::find_for_key(&state.db, context, ObjectKind::of(&call), object_id).await? else {
 		return Ok(unknown_object(object_id));
 	};
+	if call.body.is_some() && !GatewayProviderModel::providers_for_context(&state.db, context).await?.iter().any(|(id, _)| *id == object.provider_id) {
+		let message = translation("gateway.errors.stored_provider_forbidden").replace("{id}", object_id);
+		return Ok(error_response(StatusCode::FORBIDDEN, message, "permission_error", "provider_not_allowed"));
+	}
 	let deletes = call.method == Method::DELETE && call.path.len() == 1;
 	// Once it is deleted, nobody can tell anymore what a job used.
 	if deletes
@@ -92,10 +96,27 @@ async fn create_conversation(state: &JobState, context: &GatewayAuthContext, hea
 		Ok(conversation) => conversation,
 		Err(error) => return Ok(OpenAIErrorHandler.handle_inference_error(&InferenceError::Upstream(error.to_string()))),
 	};
-	if let Some(id) = conversation["id"].as_str() {
-		ProviderObject::insert(&state.db, (ObjectKind::Conversation, id), provider_id, &context.key_id, None).await?;
+	if let Some(id) = conversation["id"].as_str()
+		&& let Err(error) = ProviderObject::insert(&state.db, (ObjectKind::Conversation, id), provider_id, &context.key_id, None).await
+	{
+		discard_conversation(provider, id).await;
+		return Err(error.into());
 	}
 	Ok(axum::Json(conversation).into_response())
+}
+
+/// Deletes a conversation that could not be stored, which nobody could reach anymore.
+async fn discard_conversation(provider: &str, id: &str) {
+	let call = StoredCall {
+		protocol: Protocol::Conversations,
+		method: Method::DELETE,
+		path: vec![id.to_owned()],
+		query: None,
+		body: None,
+	};
+	if let Err(error) = ai::get().stored(provider, call).await {
+		tracing::error!(%error, %provider, conversation = %id, "failed to delete a conversation that could not be stored");
+	}
 }
 
 /// Items put into a conversation reach a model with the next response that names it, whose own messages no longer show

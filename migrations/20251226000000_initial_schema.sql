@@ -851,6 +851,7 @@ CREATE TABLE IF NOT EXISTS gateway_api_keys (
     revoked_by UUID REFERENCES users(id) ON DELETE SET NULL,
     admin_disabled_at TIMESTAMPTZ,
     admin_disabled_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    family_id UUID NOT NULL DEFAULT gen_random_uuid(),  -- shared by a key and those it was rotated to, which keep its provider objects
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -4076,6 +4077,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'gateway.errors.guard_unreadable', 'Guard rules apply to this request, but its prompt cannot be read, so it was not sent.'),
     ('en', 'gateway.errors.provider_unrestrictable', 'Your key may only use certain upstream providers, and this kind of request cannot be limited to them.'),
     ('en', 'gateway.errors.model_missing', 'Missing required parameter: ''model''.'),
+    ('en', 'gateway.errors.stored_provider_forbidden', 'Your team can no longer use the provider that keeps ''{id}''. You can still read or delete it.'),
+    ('en', 'gateway.errors.background_unsupported', 'This provider cannot run responses in the background.'),
     ('en', 'gateway.errors.stored_not_found', 'No object found with ID ''{id}''.'),
     ('en', 'gateway.errors.stored_running', 'This response is still running. Cancel it or wait until it finished before you delete it.'),
     ('en', 'gateway.errors.stored_lookup', 'The stored object could not be looked up'),
@@ -4097,6 +4100,8 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.guard_unreadable', 'Für diese Anfrage gelten Schutzregeln, aber ihr Prompt kann nicht gelesen werden. Sie wurde deshalb nicht gesendet.'),
     ('de', 'gateway.errors.provider_unrestrictable', 'Dein Schlüssel darf nur bestimmte Upstream-Anbieter nutzen, und diese Art von Anfrage lässt sich nicht auf sie beschränken.'),
     ('de', 'gateway.errors.model_missing', 'Erforderlicher Parameter fehlt: ''model''.'),
+    ('de', 'gateway.errors.stored_provider_forbidden', 'Dein Team darf den Anbieter, bei dem ''{id}'' liegt, nicht mehr nutzen. Du kannst das Objekt noch lesen oder löschen.'),
+    ('de', 'gateway.errors.background_unsupported', 'Dieser Anbieter kann keine Antworten im Hintergrund ausführen.'),
     ('de', 'gateway.errors.stored_not_found', 'Kein Objekt mit der ID ''{id}'' gefunden.'),
     ('de', 'gateway.errors.stored_running', 'Diese Antwort läuft noch. Brich sie ab oder warte, bis sie fertig ist, bevor du sie löschst.'),
     ('de', 'gateway.errors.stored_lookup', 'Das gespeicherte Objekt konnte nicht nachgeschlagen werden'),

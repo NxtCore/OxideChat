@@ -122,6 +122,7 @@ impl GatewayInference {
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
 			MediaKind::Ocr => Ok(0),
+			MediaKind::Moderation => Ok(TokenEstimate::input_for_bytes(stats.bytes.saturating_sub(uploaded_image_bytes(fields)))),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -269,6 +270,22 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	}
 	estimate.units = units;
 	estimate
+}
+
+/// Bytes of the `data:` URLs in `image_url` parts, which are pictures and not text input.
+fn uploaded_image_bytes(fields: &Map<String, Value>) -> u64 {
+	fn data_url(value: &Value) -> u64 {
+		let url = value.as_str().or_else(|| value["url"].as_str());
+		url.filter(|url| url.starts_with("data:")).map_or(0, json_str_len)
+	}
+	fn nested(value: &Value) -> u64 {
+		match value {
+			Value::Array(items) => items.iter().map(nested).sum(),
+			Value::Object(fields) => uploaded_image_bytes(fields),
+			_ => 0,
+		}
+	}
+	fields.iter().map(|(name, value)| if name == "image_url" { data_url(value) } else { nested(value) }).sum()
 }
 
 fn image_count(fields: &Map<String, Value>) -> u64 {

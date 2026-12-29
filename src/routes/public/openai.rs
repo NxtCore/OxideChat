@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
 use omniference::skins::{DEFAULT_MODERATION_MODEL, OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIModerationsSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, OpenAIStoredSkin, Skin, SkinErrorHandler, SystemOneSkin};
-use omniference::types::ModelRef;
+use omniference::types::{ModelRef, Protocol};
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -205,8 +205,8 @@ pub async fn moderations(
 ) -> Response {
 	let route = GatewayRoute::MODERATIONS;
 	if body.get("model").is_none_or(Value::is_null) {
-		let model = match GatewayProviderModel::default_moderation(&state.db, &context).await {
-			Ok(model) => model,
+		let model = match GatewayProviderModel::default_moderations(&state.db, &context).await {
+			Ok(models) => crate::ai::first_serving(models, Protocol::Moderations).await,
 			Err(error) => return model_access_error_response(GatewayModelAccessError::Database(error), DEFAULT_MODERATION_MODEL),
 		};
 		body.insert("model".to_owned(), model.unwrap_or_else(|| DEFAULT_MODERATION_MODEL.to_owned()).into());

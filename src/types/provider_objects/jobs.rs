@@ -16,14 +16,28 @@ use omniference::types::StoredCall;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sqlx::PgPool;
+use sqlx::types::Json;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use uuid::Uuid;
 
 const FIRST_POLL: Duration = Duration::from_secs(2);
 const SLOWEST_POLL: Duration = Duration::from_secs(30);
+/// How long a provider may take to answer a poll.
+const POLL_TIMEOUT: Duration = Duration::from_secs(60);
+/// A provider that does not know a job yet may only be behind; one that still does not after this lost it.
+const LOST_AFTER_SECONDS: i64 = 120;
+/// Lets the process that still streams a job record it first: at a deployment the old one goes on beside the new one.
+const RELAY_GRACE: Duration = Duration::from_secs(30);
+/// Waits before an object that could not be stored is stored again.
+const STORE_RETRIES: [Duration; 4] = [Duration::from_secs(1), Duration::from_secs(5), Duration::from_secs(30), Duration::from_secs(120)];
+/// How long a shutdown waits for objects that are being stored.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A job that has not finished by then is given up, unrecorded.
 const GIVE_UP_AFTER_HOURS: i64 = 48;
 
@@ -36,7 +50,8 @@ pub struct ProviderJob {
 	pub metadata: BTreeMap<String, String>,
 	/// Held on the key's budgets while the job runs.
 	pub estimated_cost: Decimal,
-	/// Set while a stream still relays the job and will record its usage, unless it breaks off.
+	/// Set while a stream still relays the job and will record its usage, unless it breaks off. A job loaded with it after
+	/// a restart may still be streamed by the process before.
 	#[serde(default)]
 	pub relayed: bool,
 }
@@ -44,9 +59,19 @@ pub struct ProviderJob {
 /// Held while a finished job is taken and its usage handed to the cost queue, which would be lost in between.
 static RECORDS: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
 
-/// Lets no further job be recorded and waits for those being recorded, before the cost queue closes. The others stay
-/// open for [`resume_jobs`].
+/// What starts a job or stores an object, which would be lost for good if the server stopped in between.
+static STORES: LazyLock<TaskTracker> = LazyLock::new(TaskTracker::new);
+/// Cancelled at shutdown, when objects that could not be stored are tried again at once.
+static CLOSING: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::new);
+
+/// Waits for the objects still being stored, lets no further job be recorded and waits for those being recorded, before
+/// the cost queue closes. The others stay open for [`resume_jobs`].
 pub async fn close_job_records() {
+	CLOSING.cancel();
+	STORES.close();
+	if tokio::time::timeout(CLOSE_TIMEOUT, STORES.wait()).await.is_err() {
+		tracing::error!("stopped before every provider object was stored");
+	}
 	RECORDS.close();
 	RECORDS.wait().await;
 }
@@ -109,11 +134,57 @@ pub enum JobProgress {
 }
 
 impl ProviderObject {
+	/// Stores the object for the key and starts to watch its job, in a task that outlives the request and tries again
+	/// when the database fails. The answer comes after the first attempt.
+	pub fn keep(self, state: Arc<JobState>, api_key_id: Uuid) -> oneshot::Receiver<()> {
+		let (first_attempt, attempted) = oneshot::channel();
+		STORES.spawn(async move {
+			let mut first_attempt = Some(first_attempt);
+			let mut waits = STORE_RETRIES.into_iter();
+			loop {
+				let stored = self.store(&state.db, &api_key_id).await;
+				drop(first_attempt.take());
+				if stored {
+					break;
+				}
+				let Some(wait) = waits.next() else {
+					tracing::error!(object_id = %self.object_id, provider = %self.provider_name, "gave up on storing a provider object; a job's usage is not recorded");
+					return;
+				};
+				tokio::select! {
+					() = tokio::time::sleep(wait) => {}
+					() = CLOSING.cancelled() => {}
+				}
+			}
+			if self.job.is_some() {
+				self.watch(state);
+			}
+		});
+		attempted
+	}
+
+	/// Stores the object once, also when the client leaves meanwhile.
+	pub async fn store_once(self, state: Arc<JobState>, api_key_id: Uuid) {
+		let stored = STORES.spawn(async move { self.store(&state.db, &api_key_id).await });
+		if let Err(error) = stored.await {
+			tracing::error!(%error, "storing a provider object panicked");
+		}
+	}
+
+	async fn store(&self, pool: &PgPool, api_key_id: &Uuid) -> bool {
+		let job = self.job.as_ref().map(|Json(job)| job);
+		Self::insert(pool, (self.kind, &self.object_id), &self.provider_id, api_key_id, job)
+			.await
+			.inspect_err(|error| tracing::error!(%error, object_id = %self.object_id, "failed to store a provider object"))
+			.is_ok()
+	}
+
 	/// Polls the job in the background until it finished, holding its estimate on the key's budgets.
 	pub fn watch(self, state: Arc<JobState>) {
 		tokio::spawn(async move {
 			let Some(job) = &self.job else { return };
-			if let Err(error) = self.end_relay(&state.db).await {
+			if !job.relayed
+				&& let Err(error) = self.end_relay(&state.db).await {
 				tracing::error!(%error, object_id = %self.object_id, "failed to mark a provider job as no longer relayed");
 			}
 			let held = job.hold(&state).await;
@@ -151,9 +222,12 @@ impl ProviderObject {
 			Ok(object) if !is_finished(self.kind, &object) => return Ok(JobProgress::Running),
 			Ok(object) => object,
 			// The provider no longer has it, so nothing will ever say what it used.
-			Err(InferenceError::Provider { http_status: Some(404), .. }) => Value::Null,
+			Err(InferenceError::Provider { http_status: Some(404), .. }) if Utc::now() - self.created_at > chrono::Duration::seconds(LOST_AFTER_SECONDS) => Value::Null,
 			Err(error) => return Err(error.into()),
 		};
+		if self.job.as_ref().is_some_and(|job| job.relayed) {
+			tokio::time::sleep(RELAY_GRACE).await;
+		}
 		let _recording = RECORDS.token();
 		if RECORDS.is_closed() {
 			return Ok(JobProgress::Running);
@@ -179,7 +253,10 @@ impl ProviderObject {
 			query: None,
 			body: None,
 		};
-		let body = ai::get().stored(provider_name, call).await?.into_bytes().await?;
+		let answer = async { ai::get().stored(provider_name, call).await?.into_bytes().await };
+		let body = tokio::time::timeout(POLL_TIMEOUT, answer)
+			.await
+			.map_err(|_| InferenceError::Upstream("the provider did not answer in time".to_owned()))??;
 		serde_json::from_slice(&body).map_err(|error| InferenceError::Upstream(error.to_string()))
 	}
 
@@ -194,10 +271,11 @@ impl ProviderObject {
 	}
 }
 
-/// Whether the provider is done with the object.
+/// Whether the provider is done with the response. One with a status nobody knows is taken to be running, since a job
+/// given up too early is never billed.
 #[must_use]
 pub fn is_finished(_kind: ObjectKind, object: &Value) -> bool {
-	!matches!(object["status"].as_str(), Some("queued" | "in_progress"))
+	matches!(object["status"].as_str(), Some("completed" | "failed" | "incomplete" | "cancelled"))
 }
 
 /// Goes on watching the jobs a restart interrupted.

@@ -562,26 +562,26 @@ impl GatewayProviderModel {
 		Ok(if matches.len() == 1 { matches.pop() } else { None })
 	}
 
-	/// What a moderation request without a model runs on: a gateway model or alias named like `OpenAI`'s default
-	/// (`None`, it resolves by that name), else a model with that provider ID the key may use, from `OpenAI` first.
+	/// The provider and model a moderation request without a model may run on, `OpenAI` first: models with the ID of
+	/// `OpenAI`'s default the key may use, or none when a gateway model or alias has that name and resolves by it.
 	///
 	/// # Errors
 	///
 	/// Returns the database error.
-	pub async fn default_moderation(pool: &PgPool, context: &GatewayAuthContext) -> Result<Option<String>, sqlx::Error> {
+	pub async fn default_moderations(pool: &PgPool, context: &GatewayAuthContext) -> Result<Vec<(String, String)>, sqlx::Error> {
 		if GatewayModel::find_name(pool, DEFAULT_MODERATION_MODEL).await?.is_some() {
-			return Ok(None);
+			return Ok(Vec::new());
 		}
-		sqlx::query_scalar(concat!(
-			"SELECT p.name || '/' || m.model_id FROM models m JOIN providers p ON p.id = m.provider_id
+		sqlx::query_as(concat!(
+			"SELECT p.name, p.name || '/' || m.model_id FROM models m JOIN providers p ON p.id = m.provider_id
 			 WHERE (m.model_id = $3 OR LOWER(m.model_id) = LOWER(p.name) || '/' || $3) AND ",
 			accessible_to_key!(),
-			" ORDER BY p.kind = 'OPENAI' DESC, p.name LIMIT 1"
+			" ORDER BY p.kind = 'OPENAI' DESC, p.name"
 		))
 		.bind(context.user_id)
 		.bind(context.team_id)
 		.bind(DEFAULT_MODERATION_MODEL)
-		.fetch_optional(pool)
+		.fetch_all(pool)
 		.await
 	}
 
