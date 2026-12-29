@@ -290,7 +290,8 @@ impl ProviderObject {
 
 	async fn store(&self, pool: &PgPool, api_key_id: &Uuid, new: bool) -> bool {
 		let job = self.job.as_ref().map(|Json(job)| job);
-		let stored = if new { self.claim(pool, api_key_id).await } else { Self::insert(pool, (self.kind, &self.object_id), &self.provider_id, api_key_id, job).await };
+		let object = (self.kind, self.object_id.as_str());
+		let stored = if new { Self::claim(pool, object, &self.provider_id, api_key_id, job).await } else { Self::insert(pool, object, &self.provider_id, api_key_id, job).await };
 		stored
 			.inspect_err(|error| tracing::error!(%error, object_id = %self.object_id, "failed to store a provider object"))
 			.is_ok()

@@ -107,7 +107,7 @@ async fn start_conversation(state: &JobState, provider: &str, (provider_id, key_
 		Err(error) => return Ok(OpenAIErrorHandler.handle_inference_error(&InferenceError::Upstream(error.to_string()))),
 	};
 	if let Some(id) = conversation["id"].as_str()
-		&& let Err(error) = ProviderObject::insert(&state.db, (ObjectKind::Conversation, id), &provider_id, &key_id, None).await
+		&& let Err(error) = ProviderObject::claim(&state.db, (ObjectKind::Conversation, id), &provider_id, &key_id, None).await
 	{
 		discard_conversation(provider, id).await;
 		return Err(error.into());

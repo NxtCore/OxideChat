@@ -44,16 +44,16 @@ impl ProviderObject {
 	/// # Errors
 	///
 	/// Returns an error when the row cannot be stored.
-	pub async fn claim(&self, pool: &PgPool, api_key_id: &Uuid) -> Result<(), sqlx::Error> {
+	pub async fn claim(pool: &PgPool, (kind, object_id): (ObjectKind, &str), provider_id: &Uuid, api_key_id: &Uuid, job: Option<&ProviderJob>) -> Result<(), sqlx::Error> {
 		sqlx::query(
 			"INSERT INTO gateway_provider_objects (kind, object_id, provider_id, api_key_id, job) VALUES ($1, $2, $3, $4, $5)
 			 ON CONFLICT (kind, object_id, provider_id) DO UPDATE SET api_key_id = EXCLUDED.api_key_id, job = EXCLUDED.job, created_at = NOW()",
 		)
-		.bind(self.kind)
-		.bind(&self.object_id)
-		.bind(self.provider_id)
+		.bind(kind)
+		.bind(object_id)
+		.bind(provider_id)
 		.bind(api_key_id)
-		.bind(&self.job)
+		.bind(job.map(Json))
 		.execute(pool)
 		.await?;
 		Ok(())
