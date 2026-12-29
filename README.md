@@ -6,6 +6,8 @@ Built in Germany, OxideChat puts European priorities first: data security, sover
 # Deployment
 OxideChat ships as one Docker image, `ghcr.io/nxtcore/oxidechat`, built for `linux/amd64` and `linux/arm64`. It contains the API, the web frontend and nginx, and serves plain HTTP on port 8080. PostgreSQL runs separately.
 
+The default browser app uses SolidJS to render the same pages as the NSH apps. Tagged releases also serve the signed interface that installed apps download. A local Docker build without signing credentials serves browsers only. Build with `--build-arg WEB=nuxt` for the legacy frontend. See [native packaging and signing](frontend/README.md#the-apps) for iOS, Android and desktop builds.
+
 Every release tag `vX.Y.Z` publishes the image tag `X.Y.Z`, and pre-releases such as `v1.0.0-rc.1` their own tag. There is no `latest` tag: you always choose the version you run, and in production you pin its digest too (see [Verifying the image](#verifying-the-image)).
 
 ## First start

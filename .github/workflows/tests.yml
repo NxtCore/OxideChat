@@ -151,11 +151,15 @@ jobs:
 
             - name: NSH native tests
               working-directory: frontend
-              run: nsh test $(grep -l "from 'nsh/test'" $(git ls-files 'tests/*.test.ts'))
+              run: |
+                  set -o pipefail
+                  git grep -lzF "from 'nsh/test'" -- 'tests/*.test.ts' | xargs -0 -r nsh test
 
             - name: Bun tests
               working-directory: frontend
-              run: bun test $(grep -l "from 'bun:test'" $(git ls-files 'tests/*.test.ts'))
+              run: |
+                  set -o pipefail
+                  git grep -lzF "from 'bun:test'" -- 'tests/*.test.ts' | xargs -0 -r bun test
 
             - name: Solid web checks
               working-directory: frontend

@@ -269,3 +269,26 @@ test('a saved digest cannot override failed verification', async () => {
 	expect(log(app)).not.toContain('check:');
 	expect(restarts).toEqual(['restart']);
 });
+
+test('iOS leaves a staged update alone until the next launch', async () => {
+	const app = await open('./shell-host.fixture.tsx', {
+		platform: 'ios',
+		clock: {time: 1_000_000},
+		host: {params: {connection: activeConnection, manifest: newInterface}},
+	});
+	await app.press('id:follow');
+	await app.waitUntil(() => saved(app).sha256 === newHash);
+	await app.press('id:manifest-active');
+	await app.clock!.fastForward(600_000);
+	expect(log(app).split('check:')).toHaveLength(2);
+	expect(saved(app).sha256).toBe(newHash);
+	expect(app.host.calls()).toEqual([]);
+});
+
+test('iOS disconnect clears the connection without requiring a host reload handler', async () => {
+	const app = await open('./shell-host.fixture.tsx', {platform: 'ios', host: {params: {connection: activeConnection}}});
+	await app.press('id:disconnect');
+	await app.waitFor('text:disconnected');
+	expect(saved(app).sha256).toBe('');
+	expect(app.host.calls()).toEqual([]);
+});

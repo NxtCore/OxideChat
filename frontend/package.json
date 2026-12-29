@@ -16,7 +16,9 @@
 		"app:android": "node scripts/shell-jar.mjs && node scripts/package-native.mjs package shell.tsx --target android",
 		"app:linux": "node scripts/package-native.mjs package shell.tsx --target linux",
 		"app:macos": "node scripts/package-native.mjs package shell.tsx --target macos --sign -",
-		"app:windows": "node scripts/package-native.mjs package shell.tsx --target windows"
+		"app:windows": "node scripts/package-native.mjs package shell.tsx --target windows",
+		"app:ios:simulator": "node scripts/package-native.mjs package shell.tsx --target ios-simulator --out .nsh/out/ios-simulator",
+		"app:ios": "node scripts/package-native.mjs package shell.tsx --target ios --out .nsh/out/ios"
 	},
 	"dependencies": {
 		"@fontsource-variable/outfit": "^5.3.1",

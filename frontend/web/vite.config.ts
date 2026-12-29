@@ -50,6 +50,7 @@ const port = Number(process.env.PORT ?? 5174);
 
 export default defineConfig({
 	root: import.meta.dirname,
+	tsconfig: at('../tsconfig.solid.json'),
 	publicDir: at('../../legacy/public'),
 	define: {'import.meta.env.E2E_WEB': JSON.stringify(process.env.E2E_WEB ?? '')},
 	build: {target: 'es2024', outDir: at('../.output/web'), emptyOutDir: true},
@@ -70,7 +71,7 @@ export default defineConfig({
 				'**/.yarnrc.yml',
 				'**/.env',
 				'**/.env.*',
-				'**/*.{crt,pem,key,p12,pfx,cer,der,secret}',
+				'**/*.{crt,pem,key,p12,pfx,mobileprovision,cer,der,secret}',
 				'**/keys/**',
 				'**/nsh.json',
 			],

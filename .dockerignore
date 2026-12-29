@@ -28,6 +28,9 @@ legacy/.output/
 legacy/dist/
 legacy/public/app/
 frontend/node_modules/
+frontend/.interface-staging-*/
+frontend/.nuxt/
+frontend/.data/
 frontend/.nsh/
 frontend/.output/
 frontend/keys/
@@ -41,6 +44,10 @@ frontend/.env*
 .env.local
 .env.*.local
 *.env
+**/*.mobileprovision
+**/*.p12
+**/*.pfx
+**/*.secret
 
 # Documentation
 *.md

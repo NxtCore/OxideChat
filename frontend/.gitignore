@@ -3,3 +3,8 @@ node_modules/
 keys/
 .output/
 target/
+
+*.mobileprovision
+*.p12
+*.pfx
+*.secret

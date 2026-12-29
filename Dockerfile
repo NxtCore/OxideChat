@@ -1,5 +1,4 @@
-# The web app in the image: `nuxt`, or `solid` for the pages of the NSH apps built with SolidJS.
-ARG WEB=nuxt
+ARG WEB=solid
 
 FROM oven/bun:1-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 
@@ -76,7 +75,7 @@ COPY --from=interface-builder /interface/ /
 FROM frontend-source AS frontend-nuxt
 
 COPY --from=interface / ./public/app/
-RUN bun run build && cp nginx.conf .output/
+RUN bun run build && cp nginx.conf /usr/local/bin/bun .output/
 
 # -----------------------------------------------------------------------------
 
@@ -153,8 +152,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && mkdir -p /app/uploads/images /app/data \
     && chown -R app:app /var/cache/nginx /var/log/nginx /var/lib/nginx /run /tmp/nginx /app/uploads /app/data
 
-COPY --from=frontend-builder /usr/local/bin/bun /usr/local/bin/bun
-
 WORKDIR /app
 
 COPY --chown=app:app nginx.conf /etc/nginx/nginx.conf
@@ -180,8 +177,9 @@ RUN printf '%s\n' \
     'API_PID=$!' \
     '' \
     '# Start Nuxt SSR server in background; nginx serves the files of the SolidJS app itself' \
+    'NUXT_PID=' \
     'if [ -d /app/.output/server ]; then' \
-    '  (cd /app/.output && NITRO_HOST=127.0.0.1 NITRO_PORT=3000 NUXT_BASE_URL=http://127.0.0.1:3001 exec bun server/index.mjs) &' \
+    '  (cd /app/.output && NITRO_HOST=127.0.0.1 NITRO_PORT=3000 NUXT_BASE_URL=http://127.0.0.1:3001 exec ./bun server/index.mjs) &' \
     '  NUXT_PID=$!' \
     'fi' \
     '' \
@@ -189,11 +187,13 @@ RUN printf '%s\n' \
     'nginx -g "daemon off;" &' \
     'NGINX_PID=$!' \
     '' \
-    '# Wait for any process to exit' \
-    'wait -n' \
-    '' \
-    '# If any process exits, kill all and exit' \
-    'kill $API_PID $NUXT_PID $NGINX_PID 2>/dev/null' \
+    'shutdown() {' \
+    '  kill "$API_PID" "$NGINX_PID" ${NUXT_PID:+"$NUXT_PID"} 2>/dev/null || true' \
+    '  wait' \
+    '}' \
+    'trap "shutdown; exit 0" TERM INT' \
+    'wait -n || true' \
+    'shutdown' \
     'exit 1' \
     > /app/start.sh && chmod +x /app/start.sh
 

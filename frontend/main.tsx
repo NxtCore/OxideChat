@@ -8,7 +8,8 @@ import themePlugin from './plugins/theme.client';
 import {barsPadding} from './lib/screen';
 import {startTheme} from './lib/theme-bridge';
 import {native, usePage} from './lib/browser';
-import {connection, followServer, prepareInterface} from './lib/shell';
+import {connection, followServer, prepareInterface, reopenRequired} from './lib/shell';
+import {ReopenApp} from './lib/reopen-app';
 import {appText} from './lib/app-text';
 import {cx} from './lib/utils';
 import {toast} from './lib/toast';
@@ -31,7 +32,9 @@ import './stores/providerBillingStore';
 import './stores/theme';
 import './stores/workspaceStore';
 
-if (!native || (await prepareInterface())) {
+if (native && !(await prepareInterface())) {
+	if (reopenRequired()) mount(ReopenApp);
+} else {
 	if (native) {
 		const connected = connection();
 		if (connected?.sha256) {
@@ -57,7 +60,9 @@ if (!native || (await prepareInterface())) {
 	mount(() => (
 		<View class='size-full bg-background' style={barsPadding()}>
 			<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass={cx('min-h-full text-base text-foreground tracking-normal')}>
-				<App />
+				<If when={reopenRequired()} else={<App />}>
+					<ReopenApp />
+				</If>
 			</Scroll>
 		</View>
 	));

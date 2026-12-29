@@ -14,7 +14,7 @@ permissions:
 jobs:
     sqlx:
         name: SQLx metadata
-        runs-on: blacksmith-2vcpu-ubuntu-2404
+        runs-on: ubuntu-24.04
         timeout-minutes: 30
         services:
             postgres:
@@ -73,7 +73,7 @@ jobs:
         name: Build and push
         needs: sqlx
         # shortcut: linux/amd64 only, build it like docker-build.yml when a test server runs on arm64
-        runs-on: blacksmith-2vcpu-ubuntu-2404
+        runs-on: ubuntu-24.04
         timeout-minutes: 60
         permissions:
             contents: read
@@ -88,7 +88,7 @@ jobs:
             - name: Read the version
               id: version
               run: |
-                  version=$(git describe --tags --match 'v*')
+                  version=$(git describe --always --tags --match 'v*')
                   echo "version=${version#v}" >> "$GITHUB_OUTPUT"
 
             - name: Download SQLx metadata
@@ -107,7 +107,8 @@ jobs:
                   username: ${{ github.actor }}
                   password: ${{ secrets.GITHUB_TOKEN }}
 
-            - name: Build and push
+            - name: Build and push by digest
+              id: build
               uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
               env:
                   NSH_RELEASE_CERT: ${{ secrets.NSH_TEST_RELEASE_KEY != '' && vars.NSH_TEST_RELEASE_CERT || '' }}
@@ -115,13 +116,9 @@ jobs:
               with:
                   context: .
                   push: true
-                  tags: |
-                      ghcr.io/nxtcore/oxidechat:nsh
-                      ghcr.io/nxtcore/oxidechat:nsh-${{ github.sha }}
-                      ghcr.io/nxtcore/oxidechat:nsh-${{ steps.version.outputs.version }}
+                  outputs: type=image,name=ghcr.io/nxtcore/oxidechat,push-by-digest=true,name-canonical=true
                   # The certificate has several lines, so Docker reads it from the environment.
                   build-args: |
-                      WEB=solid
                       NSH_RELEASE_CERT
                       APP_VERSION=${{ steps.version.outputs.version }}
                   secret-envs: nsh_release_key=NSH_RELEASE_KEY
@@ -130,11 +127,22 @@ jobs:
                   provenance: mode=max
                   sbom: true
 
-            - name: The apps can connect to this image
+            - name: Test the image before moving the NSH tags
               env:
-                  NSH_TEST_RELEASE_CERT: ${{ secrets.NSH_TEST_RELEASE_KEY != '' && vars.NSH_TEST_RELEASE_CERT || '' }}
+                  IMAGE: ghcr.io/nxtcore/oxidechat@${{ steps.build.outputs.digest }}
+                  VERSION: ${{ secrets.NSH_TEST_RELEASE_KEY != '' && vars.NSH_TEST_RELEASE_CERT != '' && steps.version.outputs.version || '' }}
               run: |
-                  if [ -z "$NSH_TEST_RELEASE_CERT" ]; then
-                      echo "::error::The image is published for browsers, but it has no interface for the apps: set the variable NSH_TEST_RELEASE_CERT and the secret NSH_TEST_RELEASE_KEY. See frontend/README.md."
-                      exit 1
+                  if [ -z "$VERSION" ]; then
+                      echo "::warning::Browser-only build. Set NSH_TEST_RELEASE_CERT and NSH_TEST_RELEASE_KEY for installed apps."
                   fi
+                  scripts/smoke-image.sh "$IMAGE" solid "$VERSION"
+
+            - name: Publish the tested image
+              env:
+                  IMAGE: ghcr.io/nxtcore/oxidechat
+                  DIGEST: ${{ steps.build.outputs.digest }}
+                  VERSION: ${{ steps.version.outputs.version }}
+              run: |
+                  docker buildx imagetools create \
+                      -t "$IMAGE:nsh" -t "$IMAGE:nsh-$GITHUB_SHA" -t "$IMAGE:nsh-$VERSION" \
+                      "$IMAGE@$DIGEST"

@@ -1,5 +1,7 @@
 import {defineConfig, devices} from '@playwright/test';
 
+process.env.E2E_WEB ||= 'solid';
+
 const port = Number(process.env.E2E_PORT ?? 3100);
 const backendPort = Number(process.env.E2E_BACKEND_PORT ?? 3101);
 const frontendPort = Number(process.env.E2E_FRONTEND_PORT ?? 3102);

@@ -22,7 +22,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                web: [nuxt, solid]
+                web: [solid, nuxt]
         concurrency:
             group: e2e-${{ github.ref }}-${{ matrix.web }}
             cancel-in-progress: true
@@ -48,7 +48,7 @@ jobs:
             E2E_PG_PORT: 5432
             E2E_PG_USER: postgres
             E2E_PG_PASSWORD: postgres
-            E2E_WEB: ${{ matrix.web == 'solid' && 'solid' || '' }}
+            E2E_WEB: ${{ matrix.web }}
             E2E_LLM_KIND: ${{ vars.E2E_LLM_KIND || 'OPENROUTER' }}
             E2E_LLM_BASE_URL: ${{ vars.E2E_LLM_BASE_URL || 'https://openrouter.ai/api' }}
             E2E_LLM_MODEL: ${{ vars.E2E_LLM_MODEL || 'openai/gpt-6-luna' }}

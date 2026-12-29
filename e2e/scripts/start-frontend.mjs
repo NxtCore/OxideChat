@@ -2,8 +2,8 @@ import {spawn, spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// `E2E_WEB=solid` tests the SolidJS build of frontend instead of the Nuxt app.
-const solid = process.env.E2E_WEB === 'solid';
+const solid = process.env.E2E_WEB !== 'nuxt';
+if (solid) process.env.E2E_WEB = 'solid';
 const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', solid ? 'frontend' : 'legacy');
 const shell = process.platform === 'win32';
 

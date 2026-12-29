@@ -2,7 +2,8 @@ import './node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-norma
 import {mount, Scroll, signal, Text, View} from 'nsh';
 import * as base from 'nsh/base';
 import {isPlainHttp, serverAddress} from './lib/server-address';
-import {connect, connection, reload, ShellError, verifyActive} from './lib/shell';
+import {connect, connection, reload, reopenRequired, ShellError, verifyActive} from './lib/shell';
+import {ReopenApp} from './lib/reopen-app';
 import {shellText} from './lib/shell-text';
 import {barsPadding, screenHeight} from './lib/screen';
 import {Loader2} from './lib/icons';
@@ -44,7 +45,7 @@ async function open(server: string) {
 	}
 }
 
-mount(() => (
+const ConnectScreen = () => (
 	<View class='size-full bg-muted' style={barsPadding()}>
 		<Scroll keyboardShouldPersistTaps='handled' class='min-h-0 w-full flex-1' contentClass='min-h-full text-base text-foreground tracking-normal'>
 			<View style={{minHeight: screenHeight()}} class='flex flex-col items-center justify-center p-6'>
@@ -120,4 +121,10 @@ mount(() => (
 			</View>
 		</Scroll>
 	</View>
+);
+
+mount(() => (
+	<If when={reopenRequired()} else={<ConnectScreen />}>
+		<ReopenApp />
+	</If>
 ));

@@ -138,8 +138,9 @@ it('runs cache and error hooks only for the session that sent the request', asyn
 	const write = fetch('/providers', {method: 'POST'});
 	const failure = fetch('/failed', {method: 'GET'});
 	clearInflight();
-	await expect(write).rejects.toThrow(StaleResponseError);
-	await expect(failure).rejects.toThrow(StaleResponseError);
+	for (const result of await Promise.allSettled([write, failure])) {
+		expect(result).toMatchObject({status: 'rejected', reason: expect.any(StaleResponseError)});
+	}
 	expect(events).toEqual([]);
 	await fetch('/providers', {method: 'POST'});
 	await expect(fetch('/failed', {method: 'GET'})).rejects.toThrow('offline');

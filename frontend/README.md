@@ -1,6 +1,6 @@
-# OxideChat on NSH (proof of concept)
+# OxideChat on NSH and SolidJS
 
-This directory contains the [NSH](https://nsh.dev) 0.11.1 apps and the SolidJS web build. The Nuxt application in `../legacy` still supplies shared types, utilities, CSS, public assets and provider icons. The release image serves Nuxt and can carry a signed interface for installed apps. The NSH test image serves SolidJS in the browser. One server delivers one frontend: the interface a server ships is the only frontend its apps run, and servers on other versions bring their own.
+This directory contains the [NSH](https://nsh.dev) 0.11.1 apps and the SolidJS web build. The Nuxt application in `../legacy` still supplies shared types, utilities, CSS, public assets and provider icons. Release and test images serve the SolidJS build by default. Tagged releases carry a signed interface for installed apps. One server delivers one frontend: the interface a server ships is the only frontend its apps run, and servers on other versions bring their own.
 
 ## Run it
 
@@ -16,7 +16,7 @@ With hot reload:
 bun run dev --port=5174
 ```
 
-It answers to `localhost`, IP addresses and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). That can also be the `https` address of the proxy; Node must trust its certificate (`NODE_EXTRA_CA_CERTS`). NSH itself runs on the next port, here 5175, which has no API and no icons. For a phone in the same network, add `--host=0.0.0.0` and enter this computer's address with port 5174 in the app. The dev server blocks `.env` files, `keys/` directories, `*.secret`/`*.key`/`*.pem`/`*.crt` files and `nsh.json` from being served, and no longer strips the `Secure` attribute from proxied cookies: serve over HTTPS (or loopback HTTP) so session cookies survive. Binding to `0.0.0.0` prints a warning, because plain HTTP on a network interface lets browsers drop `Secure` cookies.
+It answers to `localhost`, IP addresses and `*.local`, so it can stand behind the same reverse proxy as Nuxt. Without one, set `API` to the backend's address (default `http://127.0.0.1:3000`). That can also be the `https` address of the proxy; Node must trust its certificate (`NODE_EXTRA_CA_CERTS`). NSH itself runs on the next port, here 5175, which has no API and no icons. For a phone in the same network, add `--host=0.0.0.0` and enter this computer's address with port 5174 in the app. The dev server blocks `.env` files, `keys/` directories, `*.secret`/`*.key`/`*.pem`/`*.crt`/`*.p12`/`*.pfx`/`*.mobileprovision` files and `nsh.json` from being served, and no longer strips the `Secure` attribute from proxied cookies: serve over HTTPS (or loopback HTTP) so session cookies survive. Binding to `0.0.0.0` prints a warning, because plain HTTP on a network interface lets browsers drop `Secure` cookies.
 
 The packaged web app:
 
@@ -30,7 +30,7 @@ API=http://127.0.0.1:3000 PORT=3200 node scripts/serve.mjs
 
 ### In the browser, with SolidJS
 
-The same pages also build without NSH, as a normal web page with real elements, Tailwind 4 and no WebAssembly. This is meant to replace both Nuxt and NSH's web target. The Docker image shows it when it is built with `--build-arg WEB=solid`, as the test image is; releases still show Nuxt.
+The default browser build renders the NSH pages with SolidJS, native DOM elements and Tailwind 4. It needs no WebAssembly. To build the legacy image, use `docker build --build-arg WEB=nuxt .` from the repository root.
 
 ```bash
 bun run web --port=5174 --host=0.0.0.0
@@ -85,13 +85,15 @@ docker build --secret id=nsh_release_key,src="$HOME/.oxidechat-signing/release.s
 
 An image that someone builds with other keys does not work with your apps. The signing step runs with `--network=none`: NSH is downloaded in a separate earlier step only when a certificate is given, and nothing is fetched during signing.
 
-Releases (`.github/workflows/docker-build.yml`) sign the interface once, check it against the root in `nsh.json` and put the same file into the images of all platforms. They read the variable `NSH_RELEASE_CERT` and the secret `NSH_RELEASE_KEY`. Keep both in the GitHub environment `release` and restrict it to `v*` tags, so that no other workflow or branch can read the key. With neither set, a release has no interface; with only one, it fails.
+Releases (`.github/workflows/docker-build.yml`) sign the interface once, check it against the root in `nsh.json` and put the same file into the images of all platforms. They read the variable `NSH_RELEASE_CERT` and the secret `NSH_RELEASE_KEY`. Keep both in the GitHub environment `release` and restrict it to `v*` tags, so that no other workflow or branch can read the key. Remove repository-wide copies after provisioning the environment from your signing files. A tag build fails if either credential is missing. A manual run on a branch skips signing and offers a choice of browser build.
+
+Before tagging a digest, both workflows run `scripts/smoke-image.sh` against an isolated PostgreSQL container. It checks startup, HTTP health, CSP, browser content, the two interface paths and clean shutdown. For releases it compares both served files with the verified signing artifact. To repeat the checks locally from the repository root, run `scripts/smoke-image.sh IMAGE solid` for a browser-only image or `scripts/smoke-image.sh IMAGE solid VERSION` for a signed image. Use the manifest version for `VERSION`.
 
 ### A test server
 
 Every push to `experiments/nsh` builds `ghcr.io/nxtcore/oxidechat:nsh` for `linux/amd64` (`.github/workflows/nsh-test-image.yml`), and `:nsh-<commit>` to go back to. No release tag is needed: the version comes from the last one and counts the commits since, such as `0.8.1-54-g9093e37`. It is also a tag of the image (`:nsh-0.8.1-54-g9093e37`) and stands in `/app/interface.json`. Other builds say what `nsh.json` says, unless Docker gets the build argument `APP_VERSION`. Releases do not use these tags. The browser and the apps both get the frontend of this directory, the browser the SolidJS build.
 
-For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. Without them the image is still published for browsers, but it has no interface and the workflow fails. Use dedicated test credentials, separate from any production signing keys:
+For the apps, the repository needs two entries under Settings → Secrets and variables → Actions. If either is missing the workflow warns and tests a browser-only image. Installed apps cannot use it. Use dedicated test credentials, separate from any production signing keys:
 
 - the secret `NSH_TEST_RELEASE_KEY` with the content of a test `release.secret` (never `root.secret`)
 - the variable `NSH_TEST_RELEASE_CERT` with the content of the matching test `release.cert`
@@ -118,15 +120,38 @@ Results are in `.nsh/out/`. Rebuild the app for changes to NSH, native permissio
 | App | Command | Needs |
 | --- | --- | --- |
 | Android | `bun run app:android` | Android SDK (API 36), `ANDROID_HOME`, a JDK. Add `--abi x86_64` for an emulator on an Intel or AMD computer |
+| iOS simulator | `bun run app:ios:simulator --run` | Full Xcode with an iPhone simulator and the matching simulator Rust target |
+| iOS device | `bun run app:ios` | Full Xcode, `aarch64-apple-ios` and signing credentials for installation |
 | Linux | `bun run app:linux` | Ubuntu 24.04 or newer |
 | Windows | `bun run app:windows` | Windows; Inno Setup for an installer |
 | macOS | `bun run app:macos` | A Mac with macOS 14 or newer; signed for this Mac only |
 
-The Rust host in `host/` compiles into every installed app, so all native packaging (`app:android`, `app:linux`, `app:macos`, `app:windows`) needs a Rust toolchain. Only Android additionally needs the Android SDK, the NDK 29.0.14206865 (the tested version) and the Rust targets `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android`. These are packaging-time requirements only: the server image and the browser build do not need them. Android packaging explicitly retains the `INTERNET` permission.
+The Rust host in `host/` compiles into every installed app, so all native packaging needs a Rust toolchain. Android additionally needs the Android SDK, the NDK 29.0.14206865 (the tested version) and the Rust targets `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android`. These are packaging-time requirements only: the server image and the browser build do not need them. Android packaging explicitly retains the `INTERNET` permission.
 
 Raise the NSH version in `scripts/install-nsh.sh` only after the apps with that version are out: an older app tells its user to update.
 
 To work on the interface itself without the connect screen, set `url` in `server.json` and run `nsh run main.tsx --target linux`.
+
+### iOS devices and simulators
+
+On Apple silicon, install the iOS SDK and a simulator in Xcode. From this directory run
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+bun run app:ios:simulator --run
+```
+
+On an Intel Mac use `x86_64-apple-ios` for the simulator. The iOS workflow packages the simulator and unsigned device builds on macOS and checks that the simulator process stays running after launch. It runs on shell and host changes on `experiments/nsh`, relevant pull requests and manual dispatch. The `OxideChat-simulator` artifact contains the simulator app.
+
+An unsigned device build cannot be installed. For a registered device, use a signing identity in your Mac’s keychain and a matching provisioning profile for `dev.oxidechat.nsh`. Keep the profile outside the checkout. For example, with `IOS_SIGN_IDENTITY` and `IOS_PROFILE` set locally, run
+
+```bash
+bun run app:ios --sign "$IOS_SIGN_IDENTITY" --profile "$IOS_PROFILE"
+```
+
+The [NSH packager](https://nsh.dev/docs/packaging/#ios-devices) writes the signed IPA under `.nsh/out/ios/`. Install it using Xcode’s Devices and Simulators window. Simulator output goes to `.nsh/out/ios-simulator/`. Your Apple signing identity signs the app bundle separately from the server interface. Keep the shell ID and build in `nsh.json` aligned with the Rust host. NSH requires the server package build (currently 3) to exceed the shipped shell build (currently 1).
+
+Connect to an HTTPS server serving an interface whose release certificate chains to the app’s trusted root. After connecting, switching servers, updating or restoring a package, close OxideChat in the app switcher and reopen it. The next launch loads the selected interface. Validate sign-in, a streamed reply and changing servers on a real device before distributing. Treat this as a device testing path. The app downloads executable interfaces, which requires review against [Apple’s App Review Guideline 2.5.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements) before a store submission.
 
 ### Instance icons
 
@@ -140,7 +165,7 @@ For per-instance branding, the recommended extension is an opt-in shortcut for e
 
 See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remaining trust boundaries and release gates.
 
-- **Native sessions live in memory.** Opening the app removes cookie records saved by earlier versions. Logout clears the cookie jar. Applying an interface update reloads the UI: on desktop this is a full process restart (`Application.restart()`) and the in-memory session is cleared, so sign in again; on mobile `shell.run` reloads the interface bundle inside the existing process. A runtime restart always requires a fresh sign-in.
+- **Native sessions live in memory.** Opening the app removes cookie records saved by earlier versions. Logout clears the cookie jar. Desktop updates restart the process with `Application.restart()`. Android uses `shell.run` to reload inside the existing process. iOS loads it at the next launch. A runtime restart always requires a fresh sign-in.
 - **Logout clears private data.** Logout, "Change server" and signing in as somebody else without a restart clear cached user data, workspace selection and chat drafts. If the device cannot save those deletions, the app warns you and keeps the changes pending. Check the available storage and retry before switching servers. After a restart or an expired session a user's drafts stay on the device, unencrypted, and come back when that user signs in again. Their keys include the user ID.
 - **Previews and images.** Solid renders code previews in an iframe with `sandbox="allow-scripts"` and an opaque origin. NSH targets show source code only. Native images accept image data, blob URLs and HTTP(S) sources on the selected server origin.
 - **Local MCP requests** accept HTTP(S) URLs on `localhost`, `127.0.0.1`, `*.localhost` and `*.local`. They omit cookies and refuse redirects. The server chooses the address, the tool and its arguments, and a native app has no CORS that lets a local service refuse. So the user allows each local origin once per server and device (`lib/local-access.ts`), and the host drops headers such as `Origin` that would let a server pose as a local page.
@@ -193,7 +218,7 @@ Native apps only:
 - The request logs and the model list take about a second of CPU time to open on a desktop, other pages 0.1 to 0.3 seconds. On a phone they will feel slow.
 - Code in a chat is shown plain first and gets its colours a moment later, in a reply that still streams when the block ends: highlighting a growing block takes longer than a frame.
 - On Windows, only the connect screen, the download and the restart were tested, in Wine 12. The interface itself crashed there inside Wine's own text library, so it needs a real Windows.
-- macOS is untested. There is no iOS app: it needs its own small host, like `android/`, and Apple may refuse downloaded interfaces.
+- macOS and physical iOS devices still need validation. The iOS workflow does not submit to TestFlight or the App Store.
 
 ## How close it is
 

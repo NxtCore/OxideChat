@@ -74,3 +74,23 @@ test('the real connect screen installs through Updates and reloads without a pay
 	expect(app.enabled('id:shell-connect')).toBe(true);
 	expect(app.storage().shell).toBeUndefined();
 });
+
+test('iOS shows the next-launch instruction after installing without an Android handler', async () => {
+	const app = await open('./shell-ui.fixture.tsx', {platform: 'ios', host: {params: {}}});
+	await app.type('id:shell-address', 'new.example.com');
+	await app.press('id:shell-connect');
+	await app.waitFor('id:shell-reopen');
+	expect(app.texts('id:shell-reopen')).toEqual([shellText('reopen')]);
+	expect(app.shows('id:shell-connect')).toBe(false);
+	expect(app.host.calls()).toEqual([]);
+});
+
+test('iOS restoration goes straight to the next-launch instruction', async () => {
+	const app = await open('./shell-ui.fixture.tsx', {
+		platform: 'ios',
+		host: {params: {connection: activeConnection, verifyResult: 'restored'}},
+	});
+	await app.waitFor('id:shell-reopen');
+	expect(app.shows('id:shell-error')).toBe(false);
+	expect(app.host.calls()).toEqual([]);
+});

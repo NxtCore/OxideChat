@@ -8,8 +8,16 @@
 	"icon": {
 		"linux": "icons/icon.svg",
 		"macos": "icons/icon.svg",
+		"ios": "icons/icon.svg",
 		"windows": "icons/icon.svg",
 		"android": "icons/icon.svg"
+	},
+	"ios": {
+		"launchScreen": {"background": {"light": "#fcfcfc", "dark": "#121212"}},
+		"infoPlist": {"NSLocalNetworkUsageDescription": "Connect to the OxideChat server you choose on your local network."},
+		"infoPlistStrings": {
+			"de": {"NSLocalNetworkUsageDescription": "Verbinde dich mit dem gewählten OxideChat-Server in deinem lokalen Netzwerk."}
+		}
 	},
 	"android": {
 		"launchScreen": {"background": {"light": "#fcfcfc", "dark": "#121212"}},
@@ -60,5 +68,5 @@
 		"statusBar": false
 	},
 	"features": ["crypto", "editor", "emoji-picker", "highlight", "math", "media", "net", "plot", "rich-editor", "shader", "sound", "updater", "webp", "websocket", "webview", "zlib"],
-	"updater": {"source": "runtime", "publicKey": "gkOLgbbkJTEkqkcLXd9UzjTEUC0f3hUyoiG7+xBeS8Q=", "packages": {"roots": ["gkOLgbbkJTEkqkcLXd9UzjTEUC0f3hUyoiG7+xBeS8Q="]}}
+	"updater": {"source": "runtime", "publicKey": "rzFTc9HoLMrIVi7CTCuQfBKza2bWcWSo5LjBc7bVWAM=", "packages": {"roots": ["rzFTc9HoLMrIVi7CTCuQfBKza2bWcWSo5LjBc7bVWAM="]}}
 }

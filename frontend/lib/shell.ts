@@ -2,7 +2,7 @@
 // matches it as a signed package in `/app/`, and NSH runs the package it finds in `updates/` at its next
 // start. All interfaces carry the same build number, so NSH also accepts an older one: a server that is
 // rolled back brings its old interface back.
-import {effect, host, lifecycle, nativeModule, platform} from 'nsh';
+import {effect, host, lifecycle, nativeModule, platform, signal} from 'nsh';
 import {Application} from 'nsh/desktop';
 import {shellInfo} from 'nsh/updater';
 import {serverAddress} from './server-address';
@@ -30,6 +30,7 @@ export class ShellError extends Error {
 }
 
 const CHECK_EVERY_MS = 10 * 60_000;
+export const reopenRequired = signal(false);
 const generation = new Generation();
 const commits = new CommitQueue();
 let mock: Updates | null = null;
@@ -95,6 +96,11 @@ export async function reload(): Promise<void> {
 	leave();
 	if (platform.desktop) {
 		Application.restart();
+		return;
+	}
+	if (platform.os === 'ios') {
+		pauseUpdates();
+		reopenRequired.set(true);
 		return;
 	}
 	await host.call('shell.run');
