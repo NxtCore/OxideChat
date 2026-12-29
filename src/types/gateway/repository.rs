@@ -515,24 +515,24 @@ impl GatewayProviderModel {
 		Ok(false)
 	}
 
-	/// Leaves a gateway model request only the targets at `provider`, which keeps what the request continues; when it has
-	/// none there, the request stays as it is and its provider answers that it does not know the object.
+	/// Leaves a gateway model request only the targets at `provider`, which keeps what the request continues.
 	///
 	/// # Errors
 	///
-	/// Returns the database error.
-	pub async fn keep_to_provider(pool: &PgPool, context: &GatewayAuthContext, inference: &mut GatewayInference, provider: Uuid) -> Result<(), sqlx::Error> {
-		let Some(gateway) = &mut inference.gateway else { return Ok(()) };
-		let targets: Vec<Uuid> = std::iter::once(inference.model_id).chain(gateway.fallbacks.iter().copied()).collect();
-		let kept: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM models WHERE id = ANY($1) AND provider_id = $2").bind(&targets).bind(provider).fetch_all(pool).await?;
-		if kept.is_empty() {
-			return Ok(());
+	/// Returns [`GatewayModelAccessError::Elsewhere`] when the requested model is not at that provider, since another one
+	/// may answer without the earlier turns, or the database error.
+	pub async fn keep_to_provider(pool: &PgPool, context: &GatewayAuthContext, inference: &mut GatewayInference, provider: Uuid) -> Result<(), GatewayModelAccessError> {
+		if let Some(gateway) = &mut inference.gateway {
+			gateway.fallbacks = sqlx::query_scalar("SELECT id FROM models WHERE id = ANY($1) AND provider_id = $2 ORDER BY array_position($1, id)")
+				.bind(&gateway.fallbacks)
+				.bind(provider)
+				.fetch_all(pool)
+				.await?;
+			if inference.provider_id != provider {
+				Self::next_gateway_target(pool, context, inference).await?;
+			}
 		}
-		gateway.fallbacks.retain(|target| kept.contains(target));
-		if inference.provider_id != provider {
-			Self::next_gateway_target(pool, context, inference).await?;
-		}
-		Ok(())
+		if inference.provider_id == provider { Ok(()) } else { Err(GatewayModelAccessError::Elsewhere) }
 	}
 
 	/// Points a gateway model request at its target `model_id` with a budget reservation of its own, for a fallback

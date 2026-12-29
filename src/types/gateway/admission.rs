@@ -123,7 +123,7 @@ pub(crate) async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, infere
 /// Answers a model, budget or policy storage refusal and logs it for the key's owner.
 pub async fn reject_model_access(scope: &GatewayRequestScope<'_>, inference: Option<&GatewayInference>, error: GatewayModelAccessError, requested_id: &str) -> Response {
 	let category = match &error {
-		GatewayModelAccessError::NotFound | GatewayModelAccessError::Unserved => RequestLogErrorCategory::ModelAccess,
+		GatewayModelAccessError::NotFound | GatewayModelAccessError::Unserved | GatewayModelAccessError::Elsewhere => RequestLogErrorCategory::ModelAccess,
 		GatewayModelAccessError::BudgetExceeded | GatewayModelAccessError::BudgetUnavailable => RequestLogErrorCategory::Budget,
 		GatewayModelAccessError::Database(_) => RequestLogErrorCategory::Internal,
 	};
@@ -308,6 +308,12 @@ pub fn model_access_error_response(error: GatewayModelAccessError, requested_id:
 			translation("gateway.errors.budget_unavailable"),
 			"server_error",
 			"gateway_budget_unavailable",
+		),
+		GatewayModelAccessError::Elsewhere => error_response(
+			StatusCode::BAD_REQUEST,
+			translation("gateway.errors.stored_elsewhere"),
+			"invalid_request_error",
+			"object_at_other_provider",
 		),
 		GatewayModelAccessError::Unserved => error_response(
 			StatusCode::SERVICE_UNAVAILABLE,

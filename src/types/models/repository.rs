@@ -521,6 +521,18 @@ impl Model {
 		Ok(row.map(ModelDetailed::from))
 	}
 
+	/// [`Self::find_by_id`] with the limits an admin set in place of the discovered ones, as gateway requests are admitted.
+	pub async fn find_with_limits(pool: &sqlx::PgPool, id: &Uuid) -> Result<Option<Model>, sqlx::Error> {
+		let Some(mut model) = Self::find_by_id(pool, id).await? else { return Ok(None) };
+		let limits: Option<(Option<i32>, Option<i32>)> =
+			sqlx::query_as("SELECT context_length, max_output_tokens FROM model_configs WHERE model_id = $1 AND owner_id IS NULL").bind(id).fetch_optional(pool).await?;
+		if let Some((context_length, max_tokens)) = limits {
+			model.context_length = context_length.or(model.context_length);
+			model.max_tokens = max_tokens.or(model.max_tokens);
+		}
+		Ok(Some(model))
+	}
+
 	pub async fn find_by_id(pool: &sqlx::PgPool, id: &Uuid) -> Result<Option<Model>, sqlx::Error> {
 		sqlx::query_as!(
 			Model,
