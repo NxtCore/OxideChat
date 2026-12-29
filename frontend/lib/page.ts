@@ -13,7 +13,7 @@ import {systemScheme} from './scheme';
 import {connection, onLeave} from './shell';
 import {appText} from './app-text';
 import {localAccess} from './local-access';
-import {registerCredentialClear} from './browser';
+import {registerCredentialClear, registerStorageFlush} from './browser';
 import {createHostTransport} from './host-transport';
 import {openHostStorage, prefixStorage, type SyncStorage} from './host-storage';
 
@@ -96,6 +96,7 @@ export async function openPage(): Promise<any> {
 	const hostStorage = installed ? openHostStorage() : null;
 	const storage = hostStorage ? prefixStorage(server.url, hostStorage) : await openStorage(server.url);
 	if (hostStorage) {
+		registerStorageFlush(hostStorage.flush);
 		onLeave(hostStorage.flush);
 		effect(() => {
 			if (lifecycle() !== 'active') hostStorage.flush();

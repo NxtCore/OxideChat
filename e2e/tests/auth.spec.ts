@@ -39,6 +39,51 @@ test.describe('authentication', () => {
 		await expect(page).toHaveURL(/\/auth\/login/);
 	});
 
+	test('a failed sign-out keeps the account visible and allows another attempt', async ({page, t}) => {
+		await page.goto('/auth/login');
+		await page.getByLabel(t('auth.login.email')).fill(MEMBER.email);
+		await page.getByLabel(t('auth.login.password')).fill(MEMBER.password);
+		await page.getByRole('button', {name: t('auth.login.submit')}).click();
+		await page.route('**/api/v1/auth/logout', route => route.fulfill({status: 409, json: {}}), {times: 1});
+		const logout = async () => {
+			await page.getByText(MEMBER.username).first().click();
+			await page.getByText(t('sidebar.logout')).click();
+		};
+		await logout();
+		await expect(page.getByText(t('auth.errors.logout_failed')).first()).toBeVisible();
+		await expect(page).not.toHaveURL(/\/auth\//);
+		await logout();
+		await expect(page).toHaveURL(/\/auth\/login/);
+	});
+
+	test('signing out cancels the current upload and discards the rest of the batch', async ({page, t}) => {
+		await page.goto('/auth/login');
+		await page.getByLabel(t('auth.login.email')).fill(ADMIN.email);
+		await page.getByLabel(t('auth.login.password')).fill(ADMIN.password);
+		await page.getByRole('button', {name: t('auth.login.submit')}).click();
+		const input = page.getByTestId('composer-file-input');
+		await expect(input).toBeAttached();
+		await page.evaluate(() => {
+			const model = window.__oxideApp.$pinia.state.value.model;
+			model.selectedModel = {...model.models[0], input_modalities: ['TEXT', 'IMAGE']};
+		});
+		await expect(input).toHaveAttribute('accept', /image/);
+		const uploads: string[] = [];
+		const first = page.waitForRequest(/\/api\/v1\/files\?/);
+		await page.route(/\/api\/v1\/files\?/, route => {
+			uploads.push(new URL(route.request().url()).searchParams.get('filename')!);
+			if (uploads.length > 1) return route.abort();
+		});
+		const cancelled = page.waitForEvent('requestfailed', request => request.url().includes('/api/v1/files?'));
+		await input.setInputFiles(['first.png', 'second.png'].map(name => ({name, mimeType: 'image/png', buffer: Buffer.from('pending')})));
+		await first;
+		await page.getByTestId('user-menu-trigger').click();
+		await page.getByText(t('sidebar.logout')).click();
+		await expect(page).toHaveURL(/\/auth\/login/);
+		await cancelled;
+		expect(uploads).toEqual(['first.png']);
+	});
+
 	test('logging in as someone else without a reload does not reuse the previous user\'s data', async ({page, t}) => {
 		const login = async (user: {email: string; password: string}) => {
 			await page.getByLabel(t('auth.login.email')).fill(user.email);

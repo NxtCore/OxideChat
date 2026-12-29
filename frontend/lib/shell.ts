@@ -103,14 +103,13 @@ export async function reload(): Promise<void> {
 async function run(server: string, {sha256}: Interface, stale: () => boolean): Promise<'ok' | 'stale' | 'superseded'> {
 	try {
 		if (stale()) return 'stale';
+		const result = await updates().install(server, sha256);
+		if (result === 'stale') return 'stale';
+		if (result !== 'ok') {
+			if (isFailure(result)) throw new ShellError(result);
+			throw new ShellError('unsupported');
+		}
 		return await commits.add(async () => {
-			if (stale()) return 'stale';
-			const result = await updates().install(server, sha256);
-			if (result === 'stale') return 'stale';
-			if (result !== 'ok') {
-				if (isFailure(result)) throw new ShellError(result);
-				throw new ShellError('unsupported');
-			}
 			if (stale()) return 'superseded';
 			await reload();
 			return 'ok';

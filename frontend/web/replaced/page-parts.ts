@@ -1,5 +1,6 @@
 // Replaces `lib/page-parts.ts`.
 import {host} from '../host';
+import {bind} from '../reactivity';
 
 export const realPage = true;
 
@@ -13,7 +14,12 @@ export const attributes = (props: any): any => ({
 export function fileInput(props: any): any {
 	const input = document.createElement('input');
 	input.type = 'file';
-	input.accept = props.accept ?? '';
+	bind(
+		() => props.accept ?? '',
+		value => {
+			input.accept = value;
+		}
+	);
 	input.multiple = props.multiple !== undefined && props.multiple !== false;
 	input.addEventListener('change', event => {
 		props.onInput?.(event);

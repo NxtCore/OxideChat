@@ -6,10 +6,14 @@ let focusedField: Field | undefined;
 
 const usesMobileKeyboard = () => !platform.desktop || (platform.os === 'web' && window.matchMedia('(pointer: coarse)').matches);
 
-export function trackMobileField(field: Field) {
-	if (!usesMobileKeyboard()) return;
+export const activeField = () => focusedField;
+
+export function trackField(field: Field) {
+	if (platform.os === 'web' && !usesMobileKeyboard()) return;
 	cleanup(() => {
-		if (focusedField === field) dismissMobileKeyboard();
+		if (focusedField !== field) return;
+		if (usesMobileKeyboard()) dismissMobileKeyboard();
+		else focusedField = undefined;
 	});
 	return {
 		onFocus() {
@@ -22,9 +26,9 @@ export function trackMobileField(field: Field) {
 }
 
 export function dismissMobileKeyboard() {
+	if (!usesMobileKeyboard()) return;
 	const field = focusedField;
 	focusedField = undefined;
-	if (!usesMobileKeyboard()) return;
 	field?.blur();
 	Keyboard.dismiss();
 }

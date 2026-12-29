@@ -167,6 +167,21 @@ export const useChatStore = defineStore('chat', {
 	}),
 
 	getters: {
+		subagentsById(): Map<string, SubagentSummary> {
+			return new Map(this.subagents.map(agent => [agent.id, agent]));
+		},
+
+		subagentRunCounts(): Map<string, number> {
+			const counts = new Map<string, number>();
+			for (const message of this.messages) {
+				if (!Array.isArray(message.content_parts)) continue;
+				for (const part of message.content_parts) {
+					if (part.type === 'agent_result') counts.set(part.agent_id, (counts.get(part.agent_id) ?? 0) + 1);
+				}
+			}
+			return counts;
+		},
+
 		lastAssistantId(): string | undefined {
 			return this.messages.findLast(message => message.role === 'assistant')?.id;
 		},
@@ -200,7 +215,7 @@ export const useChatStore = defineStore('chat', {
 			return (agentId: string): SubagentStatus | null => {
 				const live = this.subagentLive[agentId]?.status;
 				if (live) return live;
-				const listed = this.subagents.find(agent => agent.id === agentId)?.status;
+				const listed = this.subagentsById.get(agentId)?.status;
 				if (listed) return listed;
 				return this.activeChat?.id === agentId ? (this.activeChat.subagent?.status ?? null) : null;
 			};
@@ -208,7 +223,7 @@ export const useChatStore = defineStore('chat', {
 
 		/** The model a subagent runs on. */
 		subagentModelId() {
-			return (agentId: string): string | null => this.subagentLive[agentId]?.modelId ?? this.subagents.find(agent => agent.id === agentId)?.model_id ?? null;
+			return (agentId: string): string | null => this.subagentLive[agentId]?.modelId ?? this.subagentsById.get(agentId)?.model_id ?? null;
 		},
 
 		currentSampling(): ChatSampling {

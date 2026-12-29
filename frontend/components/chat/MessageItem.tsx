@@ -1,7 +1,7 @@
 import VersionNavigation from './VersionNavigation';
 import {attributes} from '../../lib/page-parts';
 import {navigator, requestAnimationFrame, cancelAnimationFrame} from '../../lib/browser';
-import {View, Text, Scroll} from 'nsh';
+import {View, Text, Scroll, untracked} from 'nsh';
 import {each, unref, onKeys} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
@@ -227,9 +227,17 @@ export default function ChatMessageItem(
 	});
 
 	const interactiveEnabled = computed(() => !props.blind && !chatStore.activeChat?.subagent && canRenderInteractiveUi(props.message, store.base?.interactive_ui));
+	const hasInterleavedParts = computed(() => {
+		if (isUser.value) return false;
+		const parts = props.message.content_parts;
+		return Array.isArray(parts) && parts.some(p => p.type === 'tool_call' || p.type === 'agent_result');
+	});
+
 	const hasInteractiveContent = computed(
-		() => !isUser.value && interactiveEnabled.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || '')
+		() => !isUser.value && !hasInterleavedParts.value && interactiveEnabled.value && hasInteractiveUi(isStreaming.value ? framedContent.value : props.message.content || '')
 	);
+
+	const partHtmlCache = new Map<string | number, {text: string; highlightRev: number; html: string}>();
 
 	function buildRenderedSegments(text: string, streaming: boolean, cachePrefix: string): RenderedInteractiveSegment[] {
 		const segments = splitInteractiveSegments(text, streaming);
@@ -249,7 +257,7 @@ export default function ChatMessageItem(
 			return {
 				key: `${cachePrefix}-md-${seg.index}`,
 				type: 'markdown' as const,
-				html: renderComplete(seg.content),
+				html: renderPartComplete(`${cachePrefix}-md-${seg.index}`, seg.content),
 			};
 		});
 	}
@@ -257,7 +265,6 @@ export default function ChatMessageItem(
 	const renderedInteractiveSegments = computed<RenderedInteractiveSegment[]>(() => {
 		if (!hasInteractiveContent.value) return [];
 		if (isStreaming.value) {
-			void streamFrameTick.value;
 			void highlightRevision.value;
 			return buildRenderedSegments(framedContent.value, true, 'content');
 		}
@@ -266,27 +273,18 @@ export default function ChatMessageItem(
 	});
 
 	const renderedContent = computed(() => {
-		if (!props.message.content) return '';
-		if (isStreaming.value) return '';
+		if (isStreaming.value || hasInterleavedParts.value || hasInteractiveContent.value || !props.message.content) return '';
 		return renderComplete(props.message.content);
 	});
 
 	const renderedContentBlocks = computed<RenderedMarkdownBlock[]>(() => {
-		if (!isStreaming.value || !framedContent.value) return [];
+		if (!isStreaming.value || hasInterleavedParts.value || hasInteractiveContent.value || !framedContent.value) return [];
 		void highlightRevision.value;
 		const revealed = stream.reveal('content', framedContent.value);
 		return renderStreamingBlocks(revealed, contentBlockCache, (html, blockIdx) => stream.decorate(`content:${blockIdx}`, html));
 	});
 
-	const hasInterleavedParts = computed(() => {
-		if (isUser.value) return false;
-		const parts = props.message.content_parts;
-		return Array.isArray(parts) && parts.some(p => p.type === 'tool_call' || p.type === 'agent_result');
-	});
-
-	const partHtmlCache = new Map<number, {text: string; highlightRev: number; html: string}>();
-
-	function renderPartComplete(index: number, fullText: string): string {
+	function renderPartComplete(index: string | number, fullText: string): string {
 		const highlightRev = highlightRevision.value;
 		const cached = partHtmlCache.get(index);
 		if (cached?.text === fullText && cached.highlightRev === highlightRev) return cached.html;
@@ -296,7 +294,6 @@ export default function ChatMessageItem(
 	}
 
 	function renderPartStreamingBlocks(index: number, fullText: string, animated: boolean): RenderedMarkdownBlock[] {
-		void streamFrameTick.value;
 		void highlightRevision.value;
 		const text = animated ? stream.reveal(index, fullText) : fullText;
 		const cache = getPartBlockCache(index);
@@ -310,8 +307,7 @@ export default function ChatMessageItem(
 			if (!isStreaming.value) return null;
 			const parts = props.message.content_parts;
 			const lastPart = Array.isArray(parts) && parts.length > 0 ? parts[parts.length - 1] : null;
-			const lastPartLen = lastPart && 'text' in lastPart && typeof lastPart.text === 'string' ? lastPart.text.length : 0;
-			return `${props.message.content.length}:${props.message.reasoning_content?.length ?? 0}:${parts?.length ?? 0}:${lastPartLen}`;
+			return [props.message.content, props.message.reasoning_content, parts?.length, lastPart && 'text' in lastPart ? lastPart.text : null];
 		},
 		val => {
 			if (val !== null) scheduleStreamFrame();
@@ -329,7 +325,7 @@ export default function ChatMessageItem(
 	});
 
 	const orderedParts = computed(() => {
-		if (!Array.isArray(props.message.content_parts)) return [];
+		if (!hasInterleavedParts.value || !Array.isArray(props.message.content_parts)) return [];
 		const parts = props.message.content_parts.filter(part => part.type !== 'tool_result' && part.type !== 'file');
 		const streaming = isStreaming.value;
 		if (streaming) void streamFrameTick.value;
@@ -355,19 +351,21 @@ export default function ChatMessageItem(
 					url: fileUrl(part.image_id),
 				};
 			}
+			const live = streaming && index === parts.length - 1;
+			const text = live ? untracked(() => part.text) : part.text;
 			if (part.type === 'reasoning') {
-				if (streaming) {
-					return {type: 'reasoning' as const, text: part.text, html: '', blocks: renderPartStreamingBlocks(index, part.text, false)};
+				if (live) {
+					return {type: 'reasoning' as const, text, html: '', blocks: renderPartStreamingBlocks(index, text, false)};
 				}
-				return {type: 'reasoning' as const, text: part.text, html: renderPartComplete(index, part.text), blocks: undefined};
+				return {type: 'reasoning' as const, text, html: renderPartComplete(index, text), blocks: undefined};
 			}
-			if (interactiveEnabled.value && hasInteractiveUi(part.text)) {
-				return {type: 'text' as const, text: part.text, html: '', blocks: undefined, segments: buildRenderedSegments(part.text, streaming, `part-${index}`)};
+			if (interactiveEnabled.value && hasInteractiveUi(text)) {
+				return {type: 'text' as const, text, html: '', blocks: undefined, segments: buildRenderedSegments(text, live, `part-${index}`)};
 			}
-			if (streaming) {
-				return {type: 'text' as const, text: part.text, html: '', blocks: renderPartStreamingBlocks(index, part.text, true), segments: undefined};
+			if (live) {
+				return {type: 'text' as const, text, html: '', blocks: renderPartStreamingBlocks(index, text, true), segments: undefined};
 			}
-			return {type: 'text' as const, text: part.text, html: renderPartComplete(index, part.text), blocks: undefined, segments: undefined};
+			return {type: 'text' as const, text, html: renderPartComplete(index, text), blocks: undefined, segments: undefined};
 		});
 	});
 
@@ -444,12 +442,12 @@ export default function ChatMessageItem(
 	);
 
 	const renderedReasoning = computed(() => {
-		if (!props.message.reasoning_content || isStreaming.value) return '';
+		if (isUser.value || isStreaming.value || hasInterleavedParts.value || !props.message.reasoning_content) return '';
 		return renderComplete(props.message.reasoning_content);
 	});
 
 	const renderedReasoningBlocks = computed<RenderedMarkdownBlock[]>(() => {
-		if (!isStreaming.value || !framedReasoning.value) return [];
+		if (isUser.value || !isStreaming.value || hasInterleavedParts.value || !framedReasoning.value) return [];
 		void highlightRevision.value;
 		return renderStreamingBlocks(framedReasoning.value, reasoningBlockCache);
 	});

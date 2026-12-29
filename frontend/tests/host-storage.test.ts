@@ -21,7 +21,7 @@ function fakeNative() {
 		native,
 		writes,
 		snapshot: () => snapshot,
-		failWrites: () => (fail = true),
+		failWrites: (value = true) => (fail = value),
 	};
 }
 
@@ -100,4 +100,17 @@ test('removing a missing key does not write a snapshot', () => {
 	storage.flush();
 	expect(fake.writes.length).toBe(0);
 	expect(storage.keys()).toEqual([]);
+});
+
+test('a failed private deletion is retried on the next flush without another edit', () => {
+	const fake = fakeNative();
+	const draft = chatDraftKey('user', null);
+	fake.snapshot().values[draft] = 'private';
+	const storage = createHostStorage(fake.native);
+	storage.removeItem(draft);
+	fake.failWrites();
+	expect(storage.flush()).toBe(false);
+	fake.failWrites(false);
+	expect(storage.flush()).toBe(true);
+	expect(createHostStorage(fake.native).getItem(draft)).toBeNull();
 });

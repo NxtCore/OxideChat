@@ -123,3 +123,15 @@ test('opening a chat from sidebar search dismisses the search keyboard', async (
 	await app.waitUntil(() => !app.layout('id:chat-search-modal'));
 	expect(app.texts()).toContain('dismissed 1');
 });
+
+for (const platform of ['android', 'windows'] as const) {
+	test(`Escape only stops a stream from the composer while editing on ${platform}`, async () => {
+		const app = await open('./shortcuts.fixture.tsx', {platform});
+		await app.type('id:other', 'title');
+		await app.keyboard.press('escape');
+		expect(app.texts('id:stops')).toEqual(['0']);
+		await app.type('id:composer', 'reply');
+		await app.keyboard.press('escape');
+		expect(app.texts('id:stops')).toEqual(['1']);
+	});
+}

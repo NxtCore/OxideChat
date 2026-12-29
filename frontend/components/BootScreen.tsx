@@ -80,16 +80,16 @@ export default function BootScreen(props: ComponentProps) {
 				>
 					<Text>{t.value.retry_now}</Text>
 				</HtmlButton>
-				<If when={native}>
-					<HtmlButton
-						class='shrink rounded-md px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-						type='button'
-						testID='change-server'
-						onClick={changeServer}
-					>
-						<Text>{appText('change')}</Text>
-					</HtmlButton>
-				</If>
+			</If>
+			<If when={native}>
+				<HtmlButton
+					class='shrink rounded-md px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+					type='button'
+					testID='change-server'
+					onClick={changeServer}
+				>
+					<Text>{appText('change')}</Text>
+				</HtmlButton>
 			</If>
 		</View>
 	);

@@ -320,19 +320,19 @@ export const useMainStore = defineStore('main', {
 			return response;
 		},
 		async logout() {
-			clearInflight();
 			try {
 				const {$customFetch} = useNuxtApp();
-				await $customFetch('/api/v1/auth/logout', {method: 'POST'});
-			} catch (e: any) {
-				console.error('Logout error:', e.toString());
-			} finally {
-				this.auth.user = null;
-				this.auth.isAuthenticated = false;
-				this.preferences = null;
-				this.resetUserData();
-				await this.applyLanguage();
+				await $customFetch('/api/v1/auth/logout', {method: 'POST', timeout: 30000});
+			} catch {
+				this.toast(this.getTranslation('auth.errors.logout_failed'), {type: 'error'});
+				return false;
 			}
+			this.auth.user = null;
+			this.auth.isAuthenticated = false;
+			this.preferences = null;
+			this.resetUserData();
+			await this.applyLanguage();
+			return true;
 		},
 		resetUserData() {
 			clearInflight();

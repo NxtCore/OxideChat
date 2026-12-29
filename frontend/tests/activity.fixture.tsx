@@ -1,7 +1,9 @@
-import {mount, Text, View} from 'nsh';
+import {mount, signal, Text, View} from 'nsh';
+import {Marked} from 'marked';
 import {native, usePage} from '../lib/browser';
 import {createStores} from '../lib/pinia';
 import {reactive} from '../lib/vue';
+import {Markup} from '../ui/html';
 import ChatMessageItem from '../components/chat/MessageItem';
 import type {ChatMessage} from '../../legacy/types/chat';
 
@@ -20,6 +22,19 @@ const message = reactive({
 	reasoning_details: {},
 	tool_calls: [],
 } as ChatMessage);
+
+const renders = signal(0);
+let count = 0;
+const lexer = Marked.prototype.lexer;
+Marked.prototype.lexer = function (text, options) {
+	if (text === 'A plain reply') renders.set(++count);
+	return lexer.call(this, text, options);
+};
+
+function plainReply() {
+	message.content = 'A plain reply';
+	message.content_parts = [{type: 'text', text: message.content}];
+}
 
 function afterTool() {
 	message.tool_calls = [
@@ -49,6 +64,14 @@ mount(() => (
 		<Text onPress={() => (message.id = 'saved')} testID='finish'>
 			Finish
 		</Text>
+		<Text onPress={() => message.content_parts?.push({type: 'text', text: 'Partial'})} testID='part'>Part</Text>
+		<Text onPress={() => {
+			const tail = message.content_parts?.at(-1);
+			if (tail?.type === 'text') tail.text += ' reply';
+		}} testID='append'>Append</Text>
+		<Text testID='plain' onPress={plainReply}>Plain</Text>
+		<Text testID='renders'>{String(renders())}</Text>
 		<ChatMessageItem message={message} />
+		<Markup class='prose' html={'<div>'.repeat(80) + 'Nested' + '</div>'.repeat(80)} />
 	</View>
 ));

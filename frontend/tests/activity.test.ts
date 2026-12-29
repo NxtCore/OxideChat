@@ -55,3 +55,26 @@ test('live and saved thoughts use small muted text with paragraph spacing', asyn
 	await app.press('id:reasoning-toggle');
 	checkThought();
 });
+
+test('nested prose preserves the innermost text', async () => {
+	const app = await open('./activity.fixture.tsx', {platform: 'android'});
+	await app.waitFor('text:Nested');
+});
+
+test('the text after a tool follows streamed updates and survives completion', async () => {
+	const app = await open('./activity.fixture.tsx', {platform: 'android'});
+	await app.press('id:tool');
+	await app.press('id:part');
+	await app.waitFor('text:Partial');
+	await app.press('id:append');
+	await app.waitFor('text:Partial reply');
+	await app.press('id:finish');
+	expect(app.texts()).toContain('Partial reply');
+});
+
+test('a stream mirrored into content parts parses its Markdown only once', async () => {
+	const app = await open('./activity.fixture.tsx', {platform: 'android'});
+	await app.press('id:plain');
+	await app.waitFor('text:A plain reply');
+	expect(app.texts('id:renders')).toEqual(['1']);
+});

@@ -70,8 +70,7 @@ export default function AppSidebar(props: ComponentProps) {
 	}
 
 	async function handleLogout() {
-		await store.logout();
-		router.push('/auth/login');
+		if (await store.logout()) await router.push('/auth/login');
 	}
 
 	onMounted(() => {

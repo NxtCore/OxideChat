@@ -23,6 +23,7 @@ export interface MockOptions {
 export function createUpdatesMock(options: MockOptions = {}) {
 	let saved = options.connection ?? null;
 	let manifest = options.manifest ?? newInterface;
+	let generation = 0;
 	const events: string[] = [];
 	let releaseCheck = () => {};
 	let releaseInstall = () => {};
@@ -48,9 +49,10 @@ export function createUpdatesMock(options: MockOptions = {}) {
 			return options.checkError ? JSON.stringify({error: options.checkError}) : JSON.stringify(manifest);
 		},
 		install: async (address: string, sha256: string) => {
+			const attempt = ++generation;
 			record(`install:${address}:${sha256}`);
 			if (options.deferInstall) await installGate;
-			const result = options.installResult ?? 'ok';
+			const result = attempt === generation ? (options.installResult ?? 'ok') : 'stale';
 			if (result === 'ok') {
 				saved = {server: address, sha256, servers: [address, ...(saved?.servers ?? []).filter(other => other !== address)]};
 			}
@@ -58,6 +60,7 @@ export function createUpdatesMock(options: MockOptions = {}) {
 			return result;
 		},
 		disconnect: () => {
+			generation++;
 			const result = options.disconnectResult ?? 'ok';
 			if (result === 'ok' && saved) saved = {...saved, sha256: ''};
 			record(`disconnect:${result}`);

@@ -62,8 +62,8 @@ function agentStep(step: AgentStep | Extract<RawStep, {kind: 'agent_result'}>): 
 			: {tool: undefined, input: {}, name: step.agent, status: step.status, result: step.result};
 	const id = step.agentId;
 	const watched = id && call.result === undefined && !call.tool?.error ? chatStore.subagentLive[id] : undefined;
-	const runs = chatStore.messages.flatMap(message => (Array.isArray(message.content_parts) ? message.content_parts : [])).filter(part => part.type === 'agent_result' && part.agent_id === id).length;
-	const listed = chatStore.subagents.find(agent => agent.id === id);
+	const runs = id ? (chatStore.subagentRunCounts.get(id) ?? 0) : 0;
+	const listed = id ? chatStore.subagentsById.get(id) : undefined;
 	const modelId = id ? chatStore.subagentModelId(id) : null;
 	const state = AGENT_STATES[call.status];
 	const name = watched?.agent ?? call.name ?? listed?.agent ?? store.getTranslation('subagents.card.agent');

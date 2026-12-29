@@ -9,7 +9,7 @@ export interface SyncStorage {
 
 export interface HostStorage extends SyncStorage {
 	/** Writes what is still waiting: before the app goes to the background, restarts or leaves its server. */
-	flush(): void;
+	flush(): boolean;
 }
 
 interface Snapshot {
@@ -43,18 +43,24 @@ export function createHostStorage(native: NativeScopedStorage): HostStorage {
 	const values = new Map<string, string>(Object.entries(snapshot.values));
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	function flush(): void {
-		if (timer === undefined) return;
+	let dirty = false;
+
+	function flush(): boolean {
+		if (!dirty) return true;
 		clearTimeout(timer);
 		timer = undefined;
 		try {
 			snapshot = parseSnapshot(native.write(JSON.stringify({...snapshot, values: Object.fromEntries(values)})));
+			dirty = false;
+			return true;
 		} catch (error) {
 			console.warn('Not stored:', error);
+			return false;
 		}
 	}
 
 	const changed = () => {
+		dirty = true;
 		timer ??= setTimeout(flush, COMMIT_AFTER_MS);
 	};
 

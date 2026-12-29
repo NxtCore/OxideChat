@@ -125,3 +125,24 @@ test('all message rows share the last assistant lookup', async () => {
 	await tick();
 	expect(rows[398].value).toBe(false);
 });
+
+test('subagent cards share one run count and follow changes to the history', async () => {
+	const {useChatStore} = await import('../stores/chatStore');
+	const chat = useChatStore();
+	const result = {type: 'agent_result', agent_id: 'a', agent: 'agent', status: 'done', result: ''} as const;
+	chat.messages = Array.from({length: 400}, () => ({content_parts: [result]})) as typeof chat.messages;
+	await tick();
+	const counts = chat.subagentRunCounts;
+	expect(counts.get('a')).toBe(400);
+	expect(chat.subagentRunCounts).toBe(counts);
+	chat.messages[0]!.content_parts!.pop();
+	await tick();
+	expect(chat.subagentRunCounts.get('a')).toBe(399);
+	chat.subagents = [{id: 'a', status: 'running', model_id: 'first'}] as typeof chat.subagents;
+	await tick();
+	expect(chat.subagentStatus('a')).toBe('running');
+	expect(chat.subagentModelId('a')).toBe('first');
+	chat.subagents = [];
+	await tick();
+	expect(chat.subagentModelId('a')).toBeNull();
+});

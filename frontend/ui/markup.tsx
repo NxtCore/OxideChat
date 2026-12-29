@@ -92,6 +92,7 @@ const inline = (node: El) => INLINE.test(node.nodeName) || (node.nodeName === 'B
 const kids = (node: El): El[] => Array.from(node.childNodes as El[]).filter(child => child.nodeType === 1 || child.nodeType === 3);
 
 interface Draw {
+	margins: WeakMap<El, [number, number]>;
 	scale: Scale | null;
 	press: (element: El) => boolean;
 	color: string;
@@ -229,6 +230,8 @@ const px = (value: number) => Math.round(value * 1000) / 1000;
 function margins(node: El, draw: Draw, size: number): [top: number, bottom: number] {
 	if (node.nodeType === 3 || !draw.scale) return node.getAttribute?.('class')?.includes('my-4') ? [16, 16] : [0, 0];
 	if (/\[&>pre\]:m-0/.test(node.getAttribute('class') ?? '')) return [0, 0];
+	const cached = draw.margins.get(node);
+	if (cached) return cached;
 	const block = draw.scale.blocks[node.nodeName];
 	if (/(^|\s)my-4(\s|$)/.test(node.getAttribute('class') ?? '')) return [16, 16];
 	const em = size * (block?.[0] ?? 1);
@@ -239,7 +242,9 @@ function margins(node: El, draw: Draw, size: number): [top: number, bottom: numb
 		if (first && !inline(first)) top = Math.max(top, margins(first, draw, em)[0]);
 		if (last && !inline(last)) bottom = Math.max(bottom, margins(last, draw, em)[1]);
 	}
-	return [top, bottom];
+	const result: [number, number] = [top, bottom];
+	draw.margins.set(node, result);
+	return result;
 }
 
 /** The blocks of an element: runs of inline nodes become one paragraph of text each. */
@@ -411,6 +416,14 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 	);
 }
 
+function limitNesting(parent: El, remaining = 64) {
+	for (let child = parent.firstElementChild; child; child = child.nextElementSibling) {
+		if (!child.firstElementChild) continue;
+		if (remaining === 1) child.replaceChildren(child.textContent ?? '');
+		else limitNesting(child, remaining - 1);
+	}
+}
+
 /** An element's `v-html`. A press reports the element under it, as a delegated click handler reads it. */
 export function Markup(props: any): JSX.Element {
 	const classes = raw(untracked(() => raw(props.class)));
@@ -435,6 +448,7 @@ export function Markup(props: any): JSX.Element {
 		observer?.disconnect();
 		source = props.html ?? '';
 		root = new window.DOMParser().parseFromString(source, 'text/html').body;
+		limitNesting(root);
 		observer = new window.MutationObserver(() => version.set(untracked(version) + 1));
 		observer.observe(root, {subtree: true, childList: true});
 		return root;
@@ -464,7 +478,7 @@ export function Markup(props: any): JSX.Element {
 			when={icon()}
 			else={
 				<View class={cx('border-border', outer())} style={props.style} testID={props.testID} classList={props.classList}>
-					{draw(content(), {scale: scale(), press, color})}
+					{draw(content(), {scale: scale(), press, color, margins: new WeakMap()})}
 				</View>
 			}
 		>

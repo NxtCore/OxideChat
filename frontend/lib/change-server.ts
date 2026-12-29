@@ -1,3 +1,4 @@
+import {flushSessionStorage} from './browser';
 import {useMainStore} from '../stores';
 import {appText} from './app-text';
 import {navigateTo} from './nuxt';
@@ -8,8 +9,13 @@ import {toast} from './toast';
 export async function changeServer(): Promise<void> {
 	const store = useMainStore();
 	const signedIn = store.auth.isAuthenticated;
-	if (signedIn) await store.logout();
-	else store.resetUserData();
+	if (signedIn) {
+		if (!(await store.logout())) return;
+	} else store.resetUserData();
+	if (!flushSessionStorage()) {
+		if (signedIn) await navigateTo('/auth/login');
+		return;
+	}
 	try {
 		await disconnect();
 	} catch (error) {

@@ -1,4 +1,4 @@
-import {navigator, clearSessionCredentials} from '../lib/browser';
+import {native, navigator, clearSessionCredentials, flushSessionStorage} from '../lib/browser';
 import {fileUrl} from '../composables/api/files';
 import {useNuxtApp, clearNuxtState} from '../lib/nuxt';
 import {clearCodeHighlightCache} from '../../legacy/utils/highlightCache';
@@ -339,23 +339,27 @@ export const useMainStore = defineStore('main', {
 			return response;
 		},
 		async logout() {
-			clearInflight();
+			if (native) clearInflight();
 			const controller = new AbortController();
-			const timeout = setTimeout(() => controller.abort(), 5000);
+			const timeout = setTimeout(() => controller.abort(), native ? 5000 : 30000);
 			try {
 				const {$customFetch} = useNuxtApp();
 				await $customFetch('/api/v1/auth/logout', {method: 'POST', signal: controller.signal});
-			} catch (e: any) {
-				console.error('Logout error:', e.toString());
+			} catch {
+				if (!native) {
+					this.toast(this.getTranslation('auth.errors.logout_failed'), {type: 'error'});
+					return false;
+				}
 			} finally {
 				clearTimeout(timeout);
-				clearSessionCredentials();
-				this.auth.user = null;
-				this.auth.isAuthenticated = false;
-				this.preferences = null;
-				this.resetUserData();
-				void this.applyLanguage();
 			}
+			clearSessionCredentials();
+			this.auth.user = null;
+			this.auth.isAuthenticated = false;
+			this.preferences = null;
+			this.resetUserData();
+			void this.applyLanguage();
+			return true;
 		},
 		resetUserData() {
 			clearInflight();
@@ -380,6 +384,7 @@ export const useMainStore = defineStore('main', {
 			usePresetStore().$reset();
 			useWorkspaceStore().$reset();
 			useWorkspaceStore().clearPersisted();
+			if (!flushSessionStorage()) this.toast(this.getTranslation('auth.errors.cleanup_failed'), {type: 'error'});
 			useGuardStore().$reset();
 			useMcpConnectionStore().$reset();
 			useProviderBillingStore().$reset();

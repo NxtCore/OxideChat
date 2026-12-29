@@ -138,6 +138,7 @@
 </template>
 
 <script setup lang="ts">
+import {sessionAbortController} from '~/utils/inflight';
 import {ArrowUp, Loader2, X, Paperclip, FileText, Square} from 'lucide-vue-next';
 import {ATTACHMENT_ACCEPT, FILE_MAX_BYTES, fileErrorMessage, postFile} from '~/composables/api/files';
 import {useChatStore} from '~/stores/chatStore';
@@ -416,7 +417,7 @@ async function handleDocumentSelect(event: Event) {
 	await attachFiles(files);
 }
 
-async function uploadFile(file: File): Promise<AttachedFile | null> {
+async function uploadFile(file: File, signal: AbortSignal): Promise<AttachedFile | null> {
 	if (file.size > FILE_MAX_BYTES) {
 		store.toast(store.getTranslation('files.error.too_large'), {type: 'error'});
 		return null;
@@ -424,10 +425,10 @@ async function uploadFile(file: File): Promise<AttachedFile | null> {
 	const pending = {key: crypto.randomUUID(), filename: file.name};
 	uploadingFiles.value.push(pending);
 	try {
-		const stored = await postFile(file, 'chat_attachment');
+		const stored = await postFile(file, 'chat_attachment', signal);
 		return {id: stored.id, filename: stored.filename ?? file.name, token_count: stored.token_count ?? 0};
 	} catch (error) {
-		store.toast(fileErrorMessage(error), {type: 'error'});
+		if (!signal.aborted) store.toast(fileErrorMessage(error), {type: 'error'});
 		return null;
 	} finally {
 		uploadingFiles.value = uploadingFiles.value.filter(item => item.key !== pending.key);
@@ -440,15 +441,13 @@ async function handlePaste(event: ClipboardEvent) {
 	const items = event.clipboardData?.items;
 	if (!items) return;
 
-	for (const item of Array.from(items)) {
-		if (item.type.startsWith('image/')) {
-			event.preventDefault();
-			const file = item.getAsFile();
-			if (file) {
-				await uploadImage(file);
-			}
-		}
-	}
+	const images = Array.from(items).flatMap(item => {
+		const file = item.type.startsWith('image/') ? item.getAsFile() : null;
+		return file ? [file] : [];
+	});
+	if (!images.length) return;
+	event.preventDefault();
+	await attachFiles(images);
 }
 
 function hasFiles(event: DragEvent) {
@@ -479,18 +478,34 @@ async function handleDrop(event: DragEvent) {
 	await attachFiles(Array.from(event.dataTransfer?.files ?? []));
 }
 
+const uploads = new Set<AbortController>();
+onUnmounted(() => {
+	for (const upload of uploads) upload.abort();
+	for (const image of attachedImages.value) URL.revokeObjectURL(image.previewUrl);
+});
+
 async function attachFiles(files: File[]) {
-	const images = files.filter(file => file.type.startsWith('image/'));
-	if (images.length > 0 && !supportsImages.value) store.toast(store.getTranslation('chat.composer.images_not_supported'), {type: 'error'});
-	const uploaded = await Promise.all(files.filter(file => !images.includes(file)).map(uploadFile));
-	attachedFiles.value.push(...uploaded.filter((file): file is AttachedFile => file !== null));
-	if (!supportsImages.value) return;
-	for (const file of images) {
-		await uploadImage(file);
+	const controller = sessionAbortController();
+	const {signal} = controller;
+	uploads.add(controller);
+	try {
+		const images = files.filter(file => file.type.startsWith('image/'));
+		if (images.length > 0 && !supportsImages.value) store.toast(store.getTranslation('chat.composer.images_not_supported'), {type: 'error'});
+		const documents = files.filter(file => !file.type.startsWith('image/'));
+		const uploaded = await Promise.all(documents.map(file => uploadFile(file, signal)));
+		if (signal.aborted) return;
+		attachedFiles.value.push(...uploaded.filter((file): file is AttachedFile => file !== null));
+		for (const file of images) {
+			if (signal.aborted || !supportsImages.value) return;
+			await uploadImage(file, signal);
+		}
+	} finally {
+		uploads.delete(controller);
+		controller.abort();
 	}
 }
 
-async function uploadImage(file: File) {
+async function uploadImage(file: File, signal: AbortSignal) {
 	if (file.size > FILE_MAX_BYTES) {
 		store.toast(store.getTranslation('files.error.too_large'), {type: 'error'});
 		return;
@@ -499,11 +514,15 @@ async function uploadImage(file: File) {
 	const pending = {key: crypto.randomUUID(), filename: file.name};
 	uploadingFiles.value.push(pending);
 	try {
-		const stored = await postFile(file, 'image');
+		const stored = await postFile(file, 'image', signal);
+		if (signal.aborted) {
+			URL.revokeObjectURL(previewUrl);
+			return;
+		}
 		attachedImages.value.push({id: stored.id, previewUrl, file});
 	} catch (error) {
 		URL.revokeObjectURL(previewUrl);
-		store.toast(fileErrorMessage(error), {type: 'error'});
+		if (!signal.aborted) store.toast(fileErrorMessage(error), {type: 'error'});
 	} finally {
 		uploadingFiles.value = uploadingFiles.value.filter(item => item.key !== pending.key);
 	}

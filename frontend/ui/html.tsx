@@ -5,7 +5,7 @@ import {Checkbox, Input, Link} from 'nsh/base';
 import {document, native, registerInput, window} from '../lib/browser';
 import {imageBlob} from '../lib/image-cache';
 import {imageSrcAllowed} from '../lib/image-src';
-import {dismissMobileKeyboard, trackMobileField} from '../lib/screen';
+import {dismissMobileKeyboard, trackField} from '../lib/screen';
 import {labelText, nameControl, readLabel} from '../lib/labels';
 import {svgUrl, useIconClass} from '../lib/icon';
 import {attributes, fileInput, realPage} from '../lib/page-parts';
@@ -352,7 +352,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 	if (label) label.control ??= target;
 	const id = untracked(() => props.id);
 	if (id) cleanup(registerInput(id, target));
-	const focus = trackMobileField(target);
+	const focus = trackField(target);
 	const handler = () => props.onKeydown;
 	const form = multiline ? null : FormContext();
 	const takesEnter = () => !!handler() && (handler().takes ? handler().takes('Enter') : true);

@@ -267,7 +267,22 @@ interface FetchHooks {
 type FetchOptions = Omit<RequestInit, 'body'> &
 	FetchHooks & {baseURL?: string; query?: Query; params?: Query; body?: any; responseType?: 'json' | 'text' | 'blob' | 'arrayBuffer' | 'stream'};
 
+const STARTUP_REQUEST = /^\/api\/v1\/(base|health|users\/@me|i18n\/[^?]+|models|workspaces|chats|presets)(\?|$)/;
+
 async function request(path: string, options: FetchOptions): Promise<any> {
+	if (!native || options.signal || (options.method ?? 'GET').toUpperCase() !== 'GET' || !STARTUP_REQUEST.test(path)) {
+		return sendRequest(path, options);
+	}
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 30_000);
+	try {
+		return await sendRequest(path, {...options, signal: controller.signal});
+	} finally {
+		clearTimeout(timeout);
+	}
+}
+
+async function sendRequest(path: string, options: FetchOptions): Promise<any> {
 	const {baseURL, query, params, body, responseType, onRequest, onRequestError, onResponse, onResponseError, ...init} = options;
 	const url = new URL(path, baseURL || origin());
 	for (const [key, value] of Object.entries({...params, ...query})) {

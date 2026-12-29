@@ -4,12 +4,13 @@ import {useEventListener} from '../lib/vueuse';
 import {useMainStore} from '../stores';
 import {useChatStore} from '../stores/chatStore';
 import {hasOpenLayer} from '../ui';
+import {activeField} from '../lib/screen';
 import {teleported} from '../lib/teleport';
 
 const COMPOSER_TEXTAREA_ID = 'chat-composer-textarea';
 
 function isEditableTarget(target: EventTarget | null): boolean {
-	if (native) return false;
+	if (native) return !!activeField();
 	if (!(target instanceof window.HTMLElement)) return false;
 	const tag = target.tagName;
 	return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable || !!target.closest('[contenteditable="true"]');
@@ -58,7 +59,7 @@ export function useChatShortcuts() {
 				}
 				if (layerOpen || focusInInspector()) return;
 				const composerTextarea = document.getElementById(COMPOSER_TEXTAREA_ID);
-				if (isEditableTarget(event.target) && event.target !== composerTextarea) return;
+				if (isEditableTarget(event.target) && (native ? activeField() : event.target) !== composerTextarea) return;
 				if (chatStore.canStop) {
 					event.preventDefault();
 					chatStore.stop().catch(() => {});

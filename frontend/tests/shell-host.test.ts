@@ -96,17 +96,15 @@ test('disconnect during a native check prevents a late install', async () => {
 	expect(saved(app).sha256).toBe('');
 });
 
-test('disconnect waits for a native install and prevents its stale reload', async () => {
+test('disconnect supersedes a pending native install and prevents its stale reload', async () => {
 	const app = await openAndroid({connection: previous, deferInstall: true});
 	await app.press('id:connect');
 	await app.waitUntil(() => log(app).includes(`install:${server}:${newHash}`));
 	await app.press('id:disconnect');
-	await app.wait(20);
-	expect(app.host.calls()).toEqual([]);
-	expect(log(app)).not.toContain('disconnect:');
-
-	await app.press('id:finish-install');
 	await app.waitFor('text:disconnected');
+	expect(saved(app).sha256).toBe('');
+	await app.press('id:finish-install');
+	await app.waitUntil(() => log(app).includes('install:stale'));
 	await app.waitUntil(() => app.texts('id:status')[0] === 'ok');
 	expect(app.host.calls().map(call => call.data)).toEqual([null]);
 	expect(log(app).indexOf(`install:${server}:${newHash}`)).toBeLessThan(log(app).indexOf('disconnect:ok'));

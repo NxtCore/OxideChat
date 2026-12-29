@@ -15,6 +15,7 @@ test('logout clears credentials and private data even when the server stalls', a
 	await app.waitFor('text:waiting');
 	await app.clock!.fastForward(5000);
 	await app.waitFor('text:cleared');
+	expect(app.texts('id:flushed')).toEqual(['purged']);
 	expect(app.texts('id:status')).toEqual(['[false,"",null]']);
 });
 
@@ -23,4 +24,32 @@ test('changing servers from the signed-out screen clears drafts and the workspac
 	await app.press('id:change');
 	await app.waitUntil(() => app.host.calls().length === 1);
 	expect(app.texts('id:status')).toEqual(['[false,"",null]']);
+});
+
+test('a stalled bootstrap has a deadline and the server can be changed immediately', async () => {
+	const app = await fixture();
+	await app.press('id:boot');
+	await app.waitFor('text:waiting');
+	expect(app.layout('id:change-server')).not.toBe(null);
+	await app.clock!.fastForward(30_000);
+	await app.waitFor('text:timed out');
+});
+
+test('the bootstrap deadline still applies after response headers arrive', async () => {
+	const app = await fixture();
+	await app.press('id:body');
+	await app.waitFor('text:waiting');
+	await app.clock!.fastForward(30_000);
+	await app.waitFor('text:timed out');
+});
+
+test('server change waits for private deletions to be written', async () => {
+	const app = await fixture();
+	await app.press('id:storage');
+	await app.press('id:change');
+	await app.waitFor('text:purged');
+	expect(app.host.calls()).toEqual([]);
+	await app.press('id:storage');
+	await app.press('id:change');
+	await app.waitUntil(() => app.host.calls().length === 1);
 });
