@@ -21,6 +21,12 @@ mod storage {
 	}
 
 	#[test]
+	fn a_job_keeps_only_the_gateways_own_metadata() {
+		let metadata = [("oxide_model_id", "m"), ("verbosity", "low\0")].map(|(name, value)| (name.to_owned(), value.to_owned())).into();
+		assert_eq!(ProviderJob::kept_metadata(&metadata).into_keys().collect::<Vec<_>>(), ["oxide_model_id"]);
+	}
+
+	#[test]
 	fn a_job_stays_watched_however_often_another_watch_is_tried() {
 		use crate::types::provider_objects::Watched;
 		let key = || (ObjectKind::Response, "resp_watched".to_owned(), Uuid::nil());

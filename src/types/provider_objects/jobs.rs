@@ -160,6 +160,12 @@ async fn wait_to_retry(waits: &mut impl Iterator<Item = Duration>) -> bool {
 }
 
 impl ProviderJob {
+	/// The request metadata a job needs: the gateway's own. The rest may hold text of the client that cannot be stored.
+	#[must_use]
+	pub fn kept_metadata(metadata: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+		metadata.iter().filter(|(name, _)| name.starts_with("oxide_")).map(|(name, value)| (name.clone(), value.clone())).collect()
+	}
+
 	fn started_at(&self) -> DateTime<Utc> {
 		self.metadata.get(STARTED_AT_METADATA_KEY).and_then(|value| RequestLogContext::parse_started_at(value)).unwrap_or_else(Utc::now)
 	}
@@ -259,6 +265,7 @@ impl ProviderObject {
 					Err(error) => tracing::error!(%error, object_id = %self.object_id, "failed to close a background response"),
 				}
 				if !wait_to_retry(&mut waits).await {
+					tracing::error!(object_id = %self.object_id, "gave up on closing a background response; its usage may be recorded again");
 					return;
 				}
 			}
