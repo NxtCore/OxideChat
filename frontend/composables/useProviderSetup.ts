@@ -73,6 +73,8 @@ export function useProviderSetup() {
 		value => {
 			if (value === 'BEDROCK') form.googleAuth = false;
 			else form.awsAuth = false;
+			const own = value && value !== existing.value?.kind && !hosted.value ? [...(KIND_OWN_PROTOCOLS[value] ?? []), ...(KIND_OWN_API[value] ?? [])] : [];
+			if (own.includes('rerank')) form.protocols = form.protocols.filter(protocol => protocol !== 'rerank_v2');
 		},
 	);
 	watch(
