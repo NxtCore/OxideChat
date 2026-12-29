@@ -733,7 +733,7 @@ mod estimate {
 	#[test]
 	fn completion_prompts_a_rule_cannot_read_are_told_apart() {
 		use crate::types::PromptFields;
-		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| prompt.is_readable());
+		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| prompt.messages.is_some());
 		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
 		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
 			assert!(!readable(body.clone()), "{body}");

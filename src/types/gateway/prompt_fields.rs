@@ -13,7 +13,7 @@ pub type RoutingField = (&'static str, Value);
 /// What the guard and the provider allowlist read from an image or text completion request, which skips the engine's middlewares.
 pub struct PromptFields {
 	/// `None` when the provider may read a prompt from the request that a rule cannot.
-	messages: Option<Vec<Message>>,
+	pub(crate) messages: Option<Vec<Message>>,
 	fields: Map<String, Value>,
 }
 
@@ -30,12 +30,6 @@ impl PromptFields {
 			messages,
 			fields: ["provider", "allowed_providers"].iter().filter_map(|name| Some(((*name).to_owned(), fields.get(*name)?.clone()))).collect(),
 		})
-	}
-
-	/// Whether a guard rule sees everything the provider may read as a prompt.
-	#[must_use]
-	pub fn is_readable(&self) -> bool {
-		self.messages.is_some()
 	}
 
 	/// Checks the prompt once, before any target is tried, like the guard in front of a chat's fallback: its refusal
