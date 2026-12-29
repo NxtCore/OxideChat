@@ -1,17 +1,10 @@
-// Stages an entry file for `nsh publish` / `nsh package` from a directory one level inside
-// the checkout. NSH resolves imports against the importing file and refuses assets outside
-// the app's directory, while code imports may reach the original modules. Asset imports are
-// copied next to the staged entry; relative code imports are pointed one level up.
 import {copyFileSync, readFileSync, writeFileSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
 /** Extensions NSH bundles as assets: they must resolve inside the app's directory. */
 const ASSET = /\.(woff2?|png|jpe?g|gif|webp|css|svg)$/;
 
-// Static import: `import ... from './path';`, `import './path';`. Code imports span one line
-// in the entries; a multi-line import would keep its specifier on the `from` line.
 const STATIC = /^(\s*import\s+(?:[^'"]*?\sfrom\s+)?)(['"])([^'"]+)\2(.*)$/;
-// Dynamic import: `import('./path')`, also after `await`.
 const DYNAMIC = /(import\s*\(\s*)(['"])([^'"]+)\2(\s*\))/g;
 
 /**
@@ -37,7 +30,6 @@ function stageLine(line, staging) {
 		const [, prefix, quote, specifier, suffix] = stat;
 		return prefix + quote + stageSpecifier(specifier, staging) + quote + suffix;
 	}
-	// Skip comments: a dynamic import inside one is not a real import.
 	if (line.trimStart().startsWith('//')) return line;
 	return line.replace(DYNAMIC, (all, prefix, quote, specifier, suffix) => prefix + quote + stageSpecifier(specifier, staging) + quote + suffix);
 }

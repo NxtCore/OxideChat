@@ -1,5 +1,3 @@
-// What the ported code finds in a browser's page, for NSH's native targets: a document, storage,
-// cookies, media queries, global keys and the address of the server.
 import {effect, keymap, lifecycle, OffscreenCanvas, openUrl, Path2D, Picker, platform, locale, reduceMotion, Storage, untracked, windowSize, Clipboard} from 'nsh';
 import {FileDialog, isAvailable, windows} from 'nsh/desktop';
 import {AlertDialog} from 'nsh/base';
@@ -59,7 +57,6 @@ async function openStorage(server: string): Promise<SyncStorage> {
 	};
 }
 
-// shortcut: a phone cannot save a file the app made (a blob URL), add nsh-extra's Share module when it must.
 async function save(name: string, url: string) {
 	if (!platform.desktop) return openUrl(url);
 	const file = fetch(url).then(response => response.arrayBuffer());
@@ -210,7 +207,6 @@ export async function openPage(): Promise<any> {
 	};
 	KEYS.forEach(key => keymap.bind(key, () => press(key), {when: 'always', passThrough: key === 'escape'}));
 	TYPING_KEYS.forEach(key => keymap.bind(key, () => press(key), {when: 'notEditing'}));
-	// The instance made as the module loaded found no document; `sanitizeSvg` uses that one.
 	Object.assign(DOMPurify, DOMPurify(page));
 	return page;
 }

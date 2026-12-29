@@ -34,7 +34,6 @@ export default function ChatInteractiveChart(
 	const chartRef = ref<HTMLElement | null>(null);
 	const svgRef = ref<SVGSVGElement | null>(null);
 	const {width: measuredWidth} = useElementSize(chartRef);
-	// Without the p-3.5 on both sides, which NSH counts in an element's size.
 	const chartWidth = computed(() => Math.max(300, Math.round(measuredWidth.value - 28 || 520)));
 	const chartHeight = computed(() => (props.expanded ? 340 : 210));
 	const padding = {top: 10, right: 12, bottom: 26, left: 56};

@@ -1,5 +1,3 @@
-// A server decides which local MCP servers its interface talks to, and a native app has no CORS that would let
-// those refuse. So the user allows every local address on this device before the first request goes there.
 import type {SyncStorage} from './host-storage';
 
 const KEY = 'oxide-local-access';

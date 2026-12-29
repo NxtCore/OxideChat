@@ -1,4 +1,3 @@
-// vue-sonner's toast() and <Toaster>, with its measures and timing.
 import {Overlay, safeArea, signal, Text, View} from 'nsh';
 import type {JSX} from 'nsh';
 import {CheckCircle2, Info, Loader2, OctagonX, TriangleAlert} from './icons';

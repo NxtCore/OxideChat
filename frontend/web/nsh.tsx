@@ -1,4 +1,3 @@
-// The module `nsh` for the web build: the same components and functions, drawn as plain elements.
 import {insert, Portal, render} from 'solid-js/web';
 import type {JSX} from 'solid-js';
 import {twMerge} from 'tailwind-merge';
@@ -106,12 +105,10 @@ const system = signal<'dark' | 'light'>(dark.matches ? 'dark' : 'light');
 dark.addEventListener('change', () => system.set(dark.matches ? 'dark' : 'light'));
 export const colorScheme = () => system();
 
-// The page's own classes and variables carry the theme.
 export const setColorScheme = () => {};
 export const setTheme = () => {};
 export const token = (name: string) => getComputedStyle(document.body).getPropertyValue(`--${name}`).trim() || null;
 
-// The browser keeps the page clear of notches and the keyboard.
 export const safeArea = () => ({top: 0, bottom: 0, left: 0, right: 0});
 export const keyboardFrame = () => ({height: 0});
 export const Keyboard = {
@@ -137,7 +134,6 @@ export const UrlScheme = {
 /** The stylesheet plays the `chonk-*` classes, so a motion only says when it is over. */
 export const createMotion = () => ({play: ({duration}: {duration: number}) => new Promise<void>(done => setTimeout(done, duration)), stop: () => {}});
 
-// Only native apps use these.
 const shell = {};
 export {shell as host};
 export const lifecycle = () => document.hidden ? 'background' : 'active';

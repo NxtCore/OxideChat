@@ -1,4 +1,3 @@
-// NSH's signals over Solid 1.9, whose algorithm they follow. Only the names differ.
 import {
 	batch,
 	createContext,
@@ -59,7 +58,6 @@ export function context<T>(fallback: T) {
 /** Reading `children` or `else` builds them, so each is read once per change. */
 export function If(props: {when: any; else?: JSX.Element; children?: any}): JSX.Element {
 	const shown = createMemo(() => !!props.when);
-	// Kept while the children go away: what still reads it in that moment expects a value.
 	const value = createMemo<any>(last => props.when || last);
 	return createMemo(() => {
 		if (!shown()) return props.else;

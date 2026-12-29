@@ -12,7 +12,6 @@ const rootSecret = join(dir, 'root.secret');
 mkdirSync(dir, {recursive: true, mode: 0o700});
 nsh('keygen', join(dir, 'root'));
 nsh('keygen', join(dir, 'release'));
-// An installed app checks the certificate at every start, so it has to outlive the oldest server in use.
 nsh('certify', '--root', rootSecret, '--key', join(dir, 'release.pub'), '--apps', JSON.parse(config).id, '--days', '7300', '-o', join(dir, 'release.cert'));
 
 const root = readFileSync(join(dir, 'root.pub'), 'utf8').trim();

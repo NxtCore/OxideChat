@@ -1,4 +1,3 @@
-// One entry per file of pages/, as Nuxt derives them; a page whose path is another's directory wraps it.
 export const routes = [
 	{path: '/auth/error', file: 'auth/error', load: () => import('./pages/auth/error')},
 	{path: '/auth/login', file: 'auth/login', load: () => import('./pages/auth/login')},

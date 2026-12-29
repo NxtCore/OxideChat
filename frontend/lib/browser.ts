@@ -1,6 +1,3 @@
-// NSH runs the app in a hidden frame of the page. These are the page's own window and document,
-// for the few things NSH has no module for: downloads, page navigation, cookies, global keys.
-// A native app has no page: `main.tsx` gives it the one of `page.ts` before anything runs.
 import {platform} from 'nsh';
 import {realPage} from './page-parts';
 

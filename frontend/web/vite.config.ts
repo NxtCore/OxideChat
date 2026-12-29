@@ -1,4 +1,3 @@
-// The web app: the same pages as the NSH apps, compiled with SolidJS. `API` is the server, http://127.0.0.1:3000 by default.
 import {cpSync} from 'node:fs';
 import {resolve} from 'node:path';
 import tailwind from '@tailwindcss/vite';

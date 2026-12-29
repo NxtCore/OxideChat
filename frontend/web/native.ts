@@ -1,4 +1,3 @@
-// The parts of `nsh/desktop`, `nsh/mobile`, `nsh/updater`, `crypto` and `fs/promises` that shared files import and only native apps call.
 export const Application = {};
 export const BackHandler = {on: (_event: 'press', _handler: () => boolean) => {}};
 export const FileDialog = {};

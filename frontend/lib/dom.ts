@@ -1,5 +1,3 @@
-// The page element an NSH view is drawn as, for ported code that scrolls, measures or observes one.
-// shortcut: reads NSH's private ids on the web, and natively answers with what `measure` last gave, use NSH's own events once the web app is gone.
 import {lifecycle} from 'nsh';
 import {native, requestAnimationFrame, window} from './browser';
 
@@ -117,7 +115,6 @@ const rows = (element: any): any[] => {
 /** An NSH ref that also answers as the element: `scrollTop`, `getBoundingClientRect()`, `querySelector()`. */
 export function dom(node: any): any {
 	if (!node?.measure || node[NODE]) return node;
-	// Measured from now on, so that the first tap already finds its box.
 	if (native) elementOf(node);
 	return new Proxy(node, {
 		get(target, key) {
@@ -128,7 +125,6 @@ export function dom(node: any): any {
 			if (key === 'addEventListener')
 				return (type: string, listener: any, options: any) => whenDrawn(target, element => element.addEventListener(type, listener, options));
 			if (key === 'removeEventListener') return (type: string, listener: any, options: any) => elementOf(target)?.removeEventListener(type, listener, options);
-			// NSH puts back a scroll position it did not set itself.
 			if (key === 'scrollTo')
 				return (to: any, y?: number) =>
 					target.scrollTo(typeof to === 'object' ? {x: to.left, y: to.top, animated: to.behavior === 'smooth'} : {x: to, y, animated: false});

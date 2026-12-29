@@ -105,7 +105,6 @@ function createMarkedInstance(): Marked {
 
 				let highlightedCode = getCachedHighlight(cacheKey);
 				if (highlightedCode === undefined) {
-					// A native engine would spend its frames on highlighting a block that still grows, so that gets its colours when it ends.
 					const shikiHtml = native && !allowCodeCacheWrite ? null : highlightCodeSync(text, language, theme);
 					if (shikiHtml !== null) {
 						highlightedCode = shikiHtml;

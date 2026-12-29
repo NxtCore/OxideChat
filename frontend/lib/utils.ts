@@ -41,7 +41,6 @@ function translate(name: string): string {
 			return px === null ? all : `[${px}px]`;
 		});
 	}
-	// NSH's own `min-h-screen` is not replaced by `lg:min-h-0`, a length is.
 	const named = /^(.*?(?:min-|max-)?h-)(?:screen|dvh|svh)$/.exec(name);
 	if (named) return `${named[1]}[${screenHeight()}px]`;
 	if (name === 'container') return `w-full max-w-[${BREAKPOINTS.find(at => windowSize().width >= at) ?? windowSize().width}px]`;

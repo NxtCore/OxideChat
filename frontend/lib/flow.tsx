@@ -1,4 +1,3 @@
-// The part of @vue-flow/core that FlowCanvas uses: placed nodes, smoothstep edges, labels, pan and fit.
 import {effect, Image, signal, Text, untracked, View} from 'nsh';
 import type {JSX} from 'nsh';
 import {paint, Svg} from '../ui/html';

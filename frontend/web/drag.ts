@@ -1,11 +1,9 @@
-// Drags a view with a `dragValue` onto one that `canDrop` it, by mouse or touch.
 const zones = new WeakMap<Element, any>();
 
 export const dropZone = (element: HTMLElement, props: any) => void zones.set(element, props);
 
 export function dragSource(element: HTMLElement, props: any) {
 	element.style.touchAction = 'none';
-	// Else the browser selects the text the pointer passes.
 	element.addEventListener('mousedown', event => event.preventDefault());
 	element.addEventListener('pointerdown', down => {
 		if (down.button) return;

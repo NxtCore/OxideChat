@@ -1,4 +1,3 @@
-// The HTML elements the ported components use, over NSH's primitives.
 import {computed as memo, context, cleanup, effect, Image, Scroll, signal, Text, token, untracked, View, WebView} from 'nsh';
 import type {Accessor, JSX, Signal} from 'nsh';
 import {Checkbox, Input, Link} from 'nsh/base';
@@ -122,7 +121,6 @@ export function hostProps(props: any): any {
 		get onPressDown() {
 			const down = on('onPointerdown') ?? on('onMousedown');
 			if (!down || !props.onPointerup || native) return down;
-			// The page hears the release wherever it happens, as an element with pointer capture does.
 			return (event: any) => {
 				const ends = ['pointerup', 'pointercancel'];
 				const end = () => {
@@ -133,7 +131,6 @@ export function hostProps(props: any): any {
 				down(event);
 			};
 		},
-		// A finger moves no mouse, and a press ends once the finger leaves the view.
 		get onTouchMove() {
 			return native ? on('onPointermove', touchPoint) : undefined;
 		},
@@ -555,7 +552,6 @@ export function storedDate(text: string, withTime: boolean): string | null {
 	return `${date}T${two(hours)}:${minute}${second ? `:${second}` : ''}`;
 }
 
-// shortcut: a typed field without the browser's date picker, use NSH's date picker when picking matters.
 export function DateInput(props: any): JSX.Element {
 	const withTime = untracked(() => props.type) === 'datetime-local';
 	const typed = signal<string | null>(null);
@@ -633,7 +629,6 @@ export function HtmlImg(props: any): JSX.Element {
 		}
 	});
 	const source = native ? withSession(address) : address;
-	// An <img> without a size takes its picture's; NSH's has none until it loads.
 	const size = () => {
 		const own = cx(props.class);
 		const hasWidth = /(^|\s)(w-|size-|absolute|flex-1)/.test(own);
@@ -811,7 +806,6 @@ export function Svg(props: any): JSX.Element {
 		return width && height && !/(^|\s)(size|w|h)-/.test(cx(props.class)) ? {width, height} : undefined;
 	};
 	const color = () => /(?:^|\s)text-([a-z][\w/-]*)/.exec(cx(props.class).replace(/text-(xs|sm|base|lg)\b/g, ''))?.[1];
-	// Without the ids of the listeners, which are new at every move of the pointer: the picture is decoded again only when it looks different.
 	const source = memo(() =>
 		svgUrl(
 			markup()
@@ -900,8 +894,6 @@ const realPart = (element: any) =>
 		);
 	};
 
-// Tables. Every cell is an item of one grid, which gives the columns their common width; a row
-// draws its background and borders on its cells.
 interface Column {
 	max: number;
 	min: number;
@@ -1016,7 +1008,6 @@ function GridTable(props: any): JSX.Element {
 		}),
 		grow: total => {
 			if (total <= untracked(count)) return;
-			// Widths measured with fewer columns are those of a narrower grid.
 			table.clear();
 			count.set(total);
 		},
@@ -1165,7 +1156,6 @@ const cell = (heading: boolean) =>
 				onLayout={event => {
 					const width = event.bounds.size.width;
 					if (untracked(() => table?.measuring()) === 'max') widest = width;
-					// Text that is cut off still counts with its full length in a table's narrowest layout.
 					table?.report(untracked(column), span, props.nowrap ? Math.max(width, widest) : width, /(^|\s)w-/.test(own()));
 				}}
 			>

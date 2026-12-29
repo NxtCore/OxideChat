@@ -1,4 +1,3 @@
-// The theme store writes the theme to the page's body, as in the web app. NSH's theme follows the body.
 import {setColorScheme, setTheme, untracked} from 'nsh';
 import base from '../theme.json';
 import {useThemeStore} from '../stores/theme';
@@ -25,7 +24,6 @@ function sync() {
 			'radius-xl': `${radius + 4}px`,
 		});
 	}
-	// NSH names the bundled font after its file. On Linux an emoji font in the list draws the digits, and NSH finds one for emoji without it.
 	for (const name of ['font-sans', 'font-mono']) {
 		const families = own[name]?.split(',').filter(family => !/emoji|symbol/i.test(family));
 		if (families?.length) vars[name] = families.join(',').replace(/^(['"]?)Outfit( Variable)?\1(?=,|$)/, 'Outfit Thin');

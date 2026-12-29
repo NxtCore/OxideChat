@@ -12,7 +12,6 @@ import {HtmlButton, HtmlForm, HtmlInput} from './ui/html';
 const BUTTON =
 	'flex h-9 w-full flex-row items-center gap-2 rounded-md px-4 text-sm font-medium shadow-xs outline-none transition-all focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
 
-// `nsh package` leaves out the parts of NSH this screen does not use, but a server's interface may need any of them.
 if (!Object.keys(base).length) throw new Error('nsh/base is missing');
 
 const saved = connection();

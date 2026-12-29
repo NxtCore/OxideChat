@@ -1,5 +1,3 @@
-// The accessible name an HTML <label> gives its control.
-// shortcut: reads the drawn text once, so a label whose text changes later keeps its first name; use a text prop when labels must follow.
 import {signal} from 'nsh';
 import {requestAnimationFrame} from './browser';
 import {elementOf} from './dom';

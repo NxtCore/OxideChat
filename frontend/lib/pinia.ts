@@ -51,8 +51,6 @@ interface SetupStoreDefinition<Id extends string, SS extends Record<string, any>
 const factories: (() => any)[] = [];
 export const stores: Record<string, any> = {};
 
-// Stores own computed values and watchers, which NSH ends with the component that creates them:
-// main.tsx makes every store before it mounts so that no component does.
 export const createStores = () => deferComputed(() => factories.forEach(use => use()));
 
 function fromOptions(options: Options) {

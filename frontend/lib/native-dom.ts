@@ -1,4 +1,3 @@
-// The document native targets parse and sanitize HTML with, and the cookies their network stacks do not keep.
 import {parseHTML} from 'linkedom';
 
 const BLANK = '<!doctype html><html><head></head><body></body></html>';

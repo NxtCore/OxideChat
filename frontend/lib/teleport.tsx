@@ -11,7 +11,6 @@ const target = (name: string) => {
 /** Shows its children where `teleported(to)` is drawn, or in place while `disabled`. */
 export function Teleport(props: {to: string; disabled?: boolean; children?: any}): JSX.Element {
 	const slot = target(props.to);
-	// The page keeps its elements when they move, as Vue's Teleport does.
 	const kept = computed(() => props.children);
 	const draw = () => (realPage ? kept() : props.children);
 	effect(() => {

@@ -1,5 +1,3 @@
-// Sanitized HTML (markdown, icons) drawn with NSH views: @tailwindcss/typography's measures and the
-// .chat-prose overrides of legacy/assets/css/tailwind.css.
 import {cleanup, Scroll, signal, Text, untracked, View} from 'nsh';
 import type {JSX} from 'nsh';
 import {window} from '../lib/browser';

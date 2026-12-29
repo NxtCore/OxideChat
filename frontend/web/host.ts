@@ -1,4 +1,3 @@
-// Puts the props of an NSH host component on a real element.
 import {bind, cleanup, untracked} from './reactivity';
 import {followTooltip} from './tooltip';
 

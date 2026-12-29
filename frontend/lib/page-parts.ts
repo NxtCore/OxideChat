@@ -1,5 +1,3 @@
-// What only a page of real elements has. NSH draws its own, so these do nothing there; `web/replaced/page-parts.ts` takes their place.
-
 export const realPage = false;
 
 /** The attributes of an element that NSH has no prop for, such as `data-*` and an input's `name`. */

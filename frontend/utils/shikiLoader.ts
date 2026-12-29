@@ -79,7 +79,6 @@ export function ensureShikiCore(): Promise<HighlighterCore> {
 			const hl = await createHighlighterCore({
 				themes: [darkTheme.default, lightTheme.default],
 				langs: [],
-				// NSH's engine refuses one pattern with more than 255 groups in the grammars built on TypeScript; the others colour the code just as well.
 				engine: createJavaScriptRegexEngine(native ? {target: 'ES2018', forgiving: true} : undefined),
 			});
 			coreInstance = hl;
@@ -94,7 +93,6 @@ export function ensureShikiCore(): Promise<HighlighterCore> {
 	return corePromise;
 }
 
-// A native app has the grammars at hand and would load them all before it paints the plain code.
 const nextFrame = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 5)));
 let turn = Promise.resolve();
 

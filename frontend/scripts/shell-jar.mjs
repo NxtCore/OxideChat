@@ -1,4 +1,3 @@
-// Compiles `android/` to the jar `nsh.json` lists. Needs a JDK and the Android SDK, as `nsh package --target android` does.
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, readdirSync, rmSync} from 'node:fs';
 import {homedir} from 'node:os';

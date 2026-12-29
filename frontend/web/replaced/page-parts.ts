@@ -1,4 +1,3 @@
-// Replaces `lib/page-parts.ts`.
 import {host} from '../host';
 import {bind} from '../reactivity';
 

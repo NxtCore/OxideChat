@@ -1,4 +1,3 @@
-// Replaces `ui/markup.tsx`: the browser draws the HTML, with the web app's own `prose` styles.
 import type {JSX} from 'solid-js';
 import {host} from '../host';
 import {bind} from '../reactivity';

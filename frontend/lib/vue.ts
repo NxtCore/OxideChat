@@ -1,5 +1,3 @@
-// The Vue API the ported stores, composables and components use, over NSH signals. Writes reach
-// NSH once per microtask, as Vue flushes, so a binding never sees the middle of an update.
 import {signal, computed as memo, effect, batch, untracked, cleanup} from 'nsh';
 import {paint, tagFor} from '../ui/html';
 import type {JSX, Signal, Accessor} from 'nsh';
@@ -84,7 +82,6 @@ const arrayHandler: ProxyHandler<any[]> = {
 		if (key === RAW) return target;
 		if (typeof key === 'symbol' && key !== Symbol.iterator) return Reflect.get(target, key);
 		track(target, ALL);
-		// A plain array that was stored whole can hold items as proxies.
 		if (SEARCH.has(key as string))
 			return (item: any, ...from: number[]) => {
 				const found = (target as any)[key](item, ...from);
@@ -299,10 +296,7 @@ export function computed<T>(options: (() => T) | {get: () => T; set: (value: any
 	const set = typeof options === 'function' ? () => {} : options.set;
 	const retry = signal(0);
 	let queued = false;
-	// The value as of the latest write, for reads before that write is flushed to NSH.
 	let early: {state: object; writes: number; value: T} | undefined;
-	// NSH evaluates at once where Vue waits for the first read, so a failure (a constant declared
-	// further down, a closed dialog's data) is kept until somebody reads the value.
 	let cached: Accessor<{value?: T; failed?: boolean}> | undefined;
 	const create = () =>
 		void (cached = memo(
@@ -358,7 +352,6 @@ interface WatchOptions {
 export function watch(source: any, callback: (value: any, old: any, onCleanup: (fn: () => void) => void) => any, options: WatchOptions = {}): WatchStopHandle {
 	const many = Array.isArray(source) && !toRawIsReactive(source);
 	const deep = options.deep || (!many && !isRef(source) && typeof source !== 'function');
-	// A reactive object stays the same object when it changes, so a watch over several sources counts any run as a change.
 	const always = deep || (many && source.some((item: any) => typeof item !== 'function' && !isRef(item)));
 	const read = () => {
 		const one = (item: any) => (typeof item === 'function' ? item() : isRef(item) ? item.value : traverse(item));
@@ -421,7 +414,6 @@ export const onScopeDispose = onUnmounted;
 
 const provided = new Map<any, any[]>();
 
-// shortcut: the nearest provider is the newest mounted one, use an NSH context where two can be on screen at once.
 export function provide(key: any, value: any) {
 	const stack = provided.get(key) ?? [];
 	provided.set(key, stack);

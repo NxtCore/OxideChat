@@ -1,6 +1,3 @@
-// What becomes of the web app's classes that NSH does not know. Plain JavaScript, so that `scripts/nsh.mjs` can
-// leave them out of NSH's warnings: its build check does not see what `cx` does while the app runs.
-
 /** @type {Record<string, string>} */
 export const SAME = {
 	'flex-shrink-0': 'shrink-0',

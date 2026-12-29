@@ -1,4 +1,3 @@
-// The shadcn components of legacy/components/ui, with the same classes, over nsh/base.
 import {cleanup, computed as memo, context, effect, safeArea, Scroll, signal, Text, untracked, View, windowSize} from 'nsh';
 import {barsPadding, bottomInset, screenHeight} from '../lib/screen';
 import type {JSX, Signal} from 'nsh';
@@ -110,7 +109,6 @@ export function ShadButton(props: Props): JSX.Element {
 	);
 }
 
-// Form fields
 
 interface Field {
 	id: string;
@@ -295,7 +293,6 @@ export function ShadSlider(props: Props): JSX.Element {
 	);
 }
 
-// Cards and small pieces
 
 export const ShadCard = box('bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm');
 export const ShadCardHeader = box('grid auto-rows-min items-start gap-1.5 px-6');
@@ -411,7 +408,6 @@ export const ShadTableCell = (props: Props): JSX.Element => (
 );
 export const ShadTableCaption = (props: Props): JSX.Element => <HtmlCaption class={cn('text-muted-foreground mt-4 text-sm', props.class)}>{props.children}</HtmlCaption>;
 
-// Popups. The trigger opens nsh's popup in its own place and the content only says what is in it.
 
 const POP = 'transition-all duration-150';
 const HIDDEN = 'opacity-0 scale-95';
@@ -602,7 +598,6 @@ export function scrollClasses(value: string): [string, string] {
 	return [`${outside.join(' ')} flex flex-col`, inside.join(' ') || 'block'];
 }
 
-// Menus
 
 const MenuContext = context<Popup | null>(null);
 const MENU = 'border-border bg-popover text-popover-foreground min-w-[8rem] overflow-hidden rounded-md border p-1 shadow-md';
@@ -717,7 +712,6 @@ export function ShadDropdownMenuSubTrigger(props: Props): JSX.Element {
 	);
 }
 
-// Select
 
 interface Choice {
 	value: any;
@@ -845,7 +839,6 @@ export function ShadSelectTrigger(props: Props): JSX.Element {
 	);
 }
 
-// Dialogs
 
 const DialogContext = context<Popup | null>(null);
 export function ShadDialog(props: Props): JSX.Element {
@@ -885,7 +878,6 @@ function DialogCloseButton(props: {close: () => void; inSheet?: boolean}): JSX.E
 export function ShadDialogContent(props: Props): JSX.Element {
 	const dialog = DialogContext();
 	const classes = () => raw('m-auto border-border bg-background grid w-full gap-4 rounded-lg border p-6 shadow-lg sm:max-w-lg', props.class);
-	// A dialog with a height of its own scrolls a part of its content. Any other may be higher than a phone, or than what the keyboard leaves.
 	const scrolls = untracked(() => /overflow-(y-)?auto/.test(classes()) || !/(^|\s)(max-h-|h-|overflow-hidden)/.test(classes()));
 	const percent = () => Number(/(?:^|\s)(?:max-)?h-\[(\d+)d?vh\]/.exec(classes())?.[1] ?? 100);
 	const guarded = (name: string) => {
@@ -961,7 +953,6 @@ export function ShadSheetContent(props: Props): JSX.Element {
 	);
 }
 
-// Tabs and collapsibles
 
 interface TabsState {
 	value: () => any;
@@ -1071,7 +1062,6 @@ export function ShadCollapsibleContent(props: Props): JSX.Element {
 	);
 }
 
-// Pagination
 
 export const ShadPagination = box('mx-auto flex w-full justify-center', 'nav');
 export const ShadPaginationContent = box('flex flex-row items-center gap-1', 'ul');
@@ -1094,7 +1084,6 @@ export function ShadPaginationNext(props: Props): JSX.Element {
 	);
 }
 
-// Sidebar
 
 interface SidebarState {
 	state: {value: 'expanded' | 'collapsed'};

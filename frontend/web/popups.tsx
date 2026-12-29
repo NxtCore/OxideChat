@@ -1,4 +1,3 @@
-// NSH's popups over the browser's top layer: `popover` for menus and popovers, `<dialog>` for dialogs and sheets.
 import {children, createEffect, onCleanup, Show} from 'solid-js';
 import type {JSX} from 'solid-js';
 import {insert} from 'solid-js/web';
@@ -72,7 +71,6 @@ function Panel(props: {popup: Props; anchor: HTMLElement; kind: Kind; close: () 
 	};
 	document.addEventListener('pointerdown', pressOutside, true);
 	document.addEventListener('keydown', keydown, true);
-	// The first field of a popover takes the focus itself.
 	setTimeout(() => {
 		if (!element.isConnected || element.contains(document.activeElement)) return;
 		((kind !== 'popover' && element.querySelector<HTMLElement>('[data-menu-item][data-state=checked]')) || element).focus();

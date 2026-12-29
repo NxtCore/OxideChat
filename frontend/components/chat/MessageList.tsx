@@ -38,7 +38,6 @@ export default function ChatMessageList(
 	});
 
 	let scrollRafId: number | null = null;
-	// Messages get their height over several frames; the list opens at its end.
 	let settling = true;
 	setTimeout(() => (settling = false), 1500);
 	let pendingSmooth = false;

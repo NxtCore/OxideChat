@@ -1,8 +1,3 @@
-// Serves the packaged app with the web app's public files and forwards the API, as nginx.conf does.
-// PORT (3200) and API (http://127.0.0.1:3000) can be set in the environment, the port also with `--port`.
-// It answers only this computer; `--host=0.0.0.0` lets phones in the same network connect too.
-// `--dev` runs `nsh dev` on the next port and serves that instead, because it has neither the public files nor
-// an answer for a host name such as `oxidechat.local`.
 import {createReadStream, existsSync, readFileSync, statSync} from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -61,7 +56,6 @@ function proxy(req, res, target, headers) {
 	req.pipe(upstream);
 }
 
-// The hosts Nuxt's dev server accepts. Others are refused, so that no web page can reach the dev server under a name of its own.
 function isLocal(host = '') {
 	const name = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
 	return isIP(name) > 0 || /^(localhost|[\w.-]+\.local)$/i.test(name);
@@ -112,7 +106,6 @@ function serveNsh() {
 	for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => nsh.kill(signal));
 }
 
-// Both, because `localhost` is the IPv6 address for some browsers and proxies.
 for (const host of [options.host, '::1']) {
 	const server = http.createServer(answer);
 	if (dev) server.on('upgrade', upgrade);

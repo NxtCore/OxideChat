@@ -1,4 +1,3 @@
-// The module `nsh/base` for the web build: the browser's own controls behind NSH's props.
 import {insert} from 'solid-js/web';
 import {Show} from 'solid-js';
 import type {JSX} from 'solid-js';
@@ -44,7 +43,6 @@ export function Input(props: Props): JSX.Element {
 	bind(
 		() => String(props.value ?? ''),
 		value => {
-			// A half-typed number such as `1.` is the same number, and writing it back would take the point away.
 			if (field.value === value || (field.type === 'number' && value !== '' && Number(field.value) === Number(value) && field === document.activeElement)) return;
 			field.value = value;
 			queueMicrotask(() => grow(field));
@@ -115,7 +113,6 @@ const toggle = (role: string) =>
 export const Switch = toggle('switch');
 export const Checkbox = toggle('checkbox');
 
-// shortcut: the browser's own look, draw track and thumb when a slider must match the Nuxt one to the pixel
 export function Slider(props: Props): JSX.Element {
 	const slider = document.createElement('input');
 	slider.type = 'range';
@@ -129,7 +126,6 @@ export function Slider(props: Props): JSX.Element {
 	return slider;
 }
 
-// shortcut: two date fields, build a month grid when a page needs to look like the Nuxt range calendar
 export function Calendar(props: Props): JSX.Element {
 	const day = (index: number) => (
 		<input

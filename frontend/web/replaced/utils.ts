@@ -1,4 +1,3 @@
-// Replaces `lib/utils.ts`: Tailwind reads the classes as they are, so nothing has to be translated for NSH.
 import {clsx, type ClassValue} from 'clsx';
 import {twMerge} from 'tailwind-merge';
 import {signal} from '../reactivity';

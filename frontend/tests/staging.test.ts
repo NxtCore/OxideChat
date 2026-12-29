@@ -24,11 +24,9 @@ function writeEntry(content: string) {
 
 describe('stageEntry', () => {
 	test('copies asset imports into the staging directory and rewrites them to local paths', () => {
-		// Use the real woff2 from the frontend as the asset.
 		const woff2 = join(frontendDir, 'node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2');
 		const staging = freshStaging();
 		const entry = writeEntry(`import './node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2';\nimport App from './app';\n`);
-		// stageEntry resolves assets against cwd; run from frontendDir.
 		const previous = process.cwd();
 		process.chdir(frontendDir);
 		try {
@@ -37,7 +35,6 @@ describe('stageEntry', () => {
 			const written = readFileSync(join(staging, name), 'utf8');
 			expect(written).toContain(`import './outfit-latin-wght-normal.woff2';`);
 			expect(written).toContain(`import App from '../app';`);
-			// The asset was copied into the staging directory.
 			const copied = readFileSync(join(staging, 'outfit-latin-wght-normal.woff2'));
 			const original = readFileSync(woff2);
 			expect(copied.equals(original)).toBe(true);
@@ -108,7 +105,6 @@ describe('stageEntry', () => {
 			const written = readFileSync(join(staging, 'entry.tsx'), 'utf8');
 			expect(written).toContain(`import {mount, Scroll, View} from 'nsh';`);
 			expect(written).toContain(`import {Checkbox} from 'nsh/base';`);
-			// Lines that are not import statements at the start are unchanged.
 			expect(written).toContain(`// A comment with import('./fake') inside`);
 			expect(written).toContain(`const s = "import './not-an-import'";`);
 		} finally {
@@ -140,11 +136,8 @@ describe('stageEntry', () => {
 			const original = readFileSync(join(frontendDir, 'main.tsx'), 'utf8').split('\n');
 			const staged = readFileSync(join(staging, 'entry.tsx'), 'utf8').split('\n');
 			expect(staged.length).toBe(original.length);
-			// The woff2 import is rewritten to a local copy.
 			expect(staged[0]).toBe(`import './outfit-latin-wght-normal.woff2';`);
-			// The dynamic import is rewritten.
 			expect(staged.some(line => line.includes(`import('../lib/page')`))).toBe(true);
-			// Non-import lines are byte-identical.
 			for (let i = 0; i < original.length; i++) {
 				if (!original[i].startsWith('import') && !original[i].includes('import(')) {
 					expect(staged[i]).toBe(original[i]);

@@ -1,4 +1,3 @@
-// Runs `nsh` without its warnings about classes the port takes care of: `node scripts/nsh.mjs package main.tsx --target web`.
 import {spawn} from 'node:child_process';
 import {existsSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
