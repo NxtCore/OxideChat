@@ -748,14 +748,16 @@ mod estimate {
 	#[test]
 	fn completion_prompts_a_rule_cannot_read_are_told_apart() {
 		use crate::types::PromptFields;
-		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| prompt.messages.is_some());
+		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| !prompt.unreadable);
 		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
-		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
+		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({"prompt": "a", "input_ids": [1]}), serde_json::json!({})] {
 			assert!(!readable(body.clone()), "{body}");
 		}
 		let body = serde_json::json!({"model": "m", "prompt": "a", "stop": "b", "temperature": 1, "memory": "c", "extra": {"system": ["d"]}});
-		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).and_then(|prompt| prompt.messages).map(|messages| messages.len());
+		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).map(|prompt| prompt.messages.len());
 		assert_eq!(texts, Some(3), "text in a field of the server's own is checked, settings are not");
+		let mixed = PromptFields::of(MediaKind::Completion, &fields(serde_json::json!({"prompt": ["a", [1]], "messages": []}))).map(|prompt| (prompt.messages.len(), prompt.unreadable));
+		assert_eq!(mixed, Some((1, true)), "what can be read is checked next to what cannot");
 	}
 
 	#[tokio::test]

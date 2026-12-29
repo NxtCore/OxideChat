@@ -300,13 +300,18 @@ fn whole_count(value: f64) -> Option<u64> {
 }
 
 /// A field name as a lenient server matches it: Go's JSON reader folds case, also for the two letters outside ASCII.
-pub(super) fn folded_name(name: &str) -> String {
+fn folded_name(name: &str) -> String {
 	let fold = |letter: char| match letter {
 		'\u{17f}' => 's',
 		'\u{212a}' => 'k',
 		letter => letter.to_ascii_lowercase(),
 	};
 	name.chars().map(fold).collect()
+}
+
+/// Whether only a lenient server takes `name` for one of `known`.
+pub(crate) fn respells(name: &str, known: &[&str]) -> bool {
+	!known.contains(&name) && known.contains(&folded_name(name).as_str())
 }
 
 /// The largest of the counts servers know under different names, in any spelling; an error when one is given that is no
