@@ -745,6 +745,9 @@ mod estimate {
 		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
 		let fallback = unknown.estimate_for(Some(100));
 		assert_eq!(fallback.output, 200);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "n_predict": 5000}));
+		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
+		assert_eq!(unknown.estimate_for(Some(64)).output, 5000);
 		assert!(fallback.input > 0);
 	}
 
