@@ -6,6 +6,7 @@ pub mod arena;
 pub mod chats;
 pub mod developer;
 pub mod files;
+pub mod images;
 pub mod knowledge;
 pub mod mcp;
 pub mod messages;
@@ -67,8 +68,20 @@ fn chat_router() -> Router<Arc<JobState>> {
 		.route("/api/v1/chats/{chat_id}/messages/{message_id}/ui-state", put(messages::update_message_ui_state))
 }
 
+fn image_router() -> Router<Arc<JobState>> {
+	Router::new()
+		.route("/api/v1/image-models", get(images::list_models))
+		.route("/api/v1/image-runs", get(images::list_runs).post(images::start_run))
+		.route("/api/v1/image-runs/{id}", get(images::get_run).delete(images::delete_run))
+		.route(
+			"/api/v1/image-versions/{id}",
+			get(images::list_versions).post(images::save_svg).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+		)
+}
+
 pub fn router() -> Router<Arc<JobState>> {
 	Router::new()
+		.merge(image_router())
 		.route("/api/v1/assignments/options", get(assignments::options))
 		.route("/api/v1/health", get(base::health))
 		.route("/api/v1/base", get(base::get_base))

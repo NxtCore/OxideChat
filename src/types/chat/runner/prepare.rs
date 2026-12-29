@@ -132,6 +132,7 @@ pub(super) fn prompt_size(
 	(model, system_config, interactive_ui): (&Model, Option<&ModelConfig>, bool),
 	(history, attached, req): (HistoryBytes, u64, &StreamRequest),
 	preset: Option<&Preset>,
+	chat_prompt: Option<&str>,
 ) -> Result<u64, TurnError> {
 	let system_bytes = system_config.and_then(|config| config.system_prompt.as_deref()).map_or(0, str::len);
 	let interactive_bytes = if interactive_ui { crate::types::INTERACTIVE_UI_PROMPT.len() } else { 0 };
@@ -141,6 +142,7 @@ pub(super) fn prompt_size(
 		.saturating_add(attached)
 		.saturating_add(request_bytes(req))
 		.saturating_add(system_bytes as u64)
+		.saturating_add(chat_prompt.map_or(0, str::len) as u64)
 		.saturating_add(interactive_bytes as u64)
 		.saturating_add(preset_bytes as u64);
 	fit_context(model, system_config, bytes, history.attached.saturating_add(attached))
@@ -554,7 +556,13 @@ async fn prepare_single(
 	let (attached, loaded_attachments) = attached_res?;
 	let interactive_provider = interactive_res.map_err(internal("Failed to read the chat's route pin"))?;
 	let interactive_ui = interactive_provider.is_some();
-	let bytes = prompt_size((model, system_config.as_ref(), interactive_ui), (history, attached, req), preset.as_ref())?;
+	let chat_prompt = chat.sampling.system_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty());
+	let bytes = prompt_size(
+		(model, system_config.as_ref(), interactive_ui),
+		(history, attached, req),
+		preset.as_ref(),
+		chat_prompt,
+	)?;
 	let budget = admit(state, user.id, model, bytes).await?;
 
 	let request_settings = RequestSettings {
@@ -580,6 +588,7 @@ async fn prepare_single(
 		chat_id: &chat_id,
 		req,
 		chat_sampling: &chat.sampling,
+		chat_prompt,
 		model,
 		preset: preset.as_ref(),
 		system_config: system_config.as_ref(),

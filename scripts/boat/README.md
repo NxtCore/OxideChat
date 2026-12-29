@@ -1,6 +1,6 @@
 # Development on boat
 
-Runs the whole dev environment on a [boat](https://boat.dev) sandbox instead of your machine: its own PostgreSQL, the backend, Nuxt with hot reload, and sample data from a real provider. One prepared sandbox is the base; every branch gets a copy of it.
+You edit in a local worktree; a [boat](https://boat.dev) sandbox does everything that needs real CPU or RAM: builds, tests, type checks and the running app with its own PostgreSQL, the backend, Nuxt with hot reload, and sample data from a real provider. One prepared sandbox is the base; a branch gets a copy of it once it has something to build or run.
 
 | Port | Process | Service |
 | --- | --- | --- |
@@ -37,16 +37,26 @@ The provider key is in the sandbox's files and database, and so in every copy. D
 
 ## Work on a branch
 
+Create a worktree and edit, review and commit there. It needs no `.env`, dependencies or build:
+
+```bash
+git fetch origin
+git worktree add .claude/worktrees/<name> -b <branch> origin/master
+cd .claude/worktrees/<name>
+```
+
+When you first need to build, test or run something, copy the base and sync to it from inside the worktree:
+
 ```bash
 boat new --from oxidechat-dev --ttl 7200          # or: boat fork <base-id> --ttl 7200 --wait
-scripts/boat/sync.sh <id>                         # copies your local checkout to the sandbox, uncommitted work included
+scripts/boat/sync.sh <id>                         # copies the worktree you are in to the sandbox, uncommitted work included
 boat exec <id> --cwd OxideChat --timeout 0 "bash scripts/boat/setup.sh"
 boat forward <id> --remote 8080                   # http://localhost:8080
 ```
 
-Logins and a gateway API key are in `.data/boat-dev.json` on the sandbox. Edit locally and sync again after changes, or connect an editor to the sandbox and work there; a sync overwrites what you changed on the sandbox. `boat delete <id>` when you are done.
+Logins and a gateway API key are in `.data/boat-dev.json` on the sandbox. Sync again after local changes, and fix what a build or test reports in the worktree: a sync overwrites what changed on the sandbox. `boat stop <id>` when you pause; after the merge, `boat delete <id>` and `git worktree remove .claude/worktrees/<name>`.
 
-Claude Code works this way through the `boat-dev` skill when you mention boat. To make it the default for yourself, say so in `CLAUDE.local.md`, which is not committed: `I develop on boat, use the boat-dev skill to build, run and test.`
+Claude Code works this way through the `boat-dev` skill when you mention boat. To make it the default for yourself, say so in `CLAUDE.local.md`, which is not committed: `I develop on boat: use the boat-dev skill, edit in a local worktree, and build, run and test on the sandbox.`
 
 - Nuxt reloads on its own. After a backend change run `sudo systemctl restart oxidechat-backend`, which also compiles; run `cargo build` first to see compile errors.
 - Logs: `journalctl -u oxidechat-backend -f`, `journalctl -u oxidechat-frontend -f`.

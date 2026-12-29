@@ -1,4 +1,4 @@
-use crate::routes::gateway::media::{run_completion, run_form, run_json};
+use crate::routes::gateway::media::{run_form, run_image_edit, run_json};
 use crate::routes::gateway::tokens::run_count;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
@@ -16,7 +16,6 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 const AUDIO_FILES: [&str; 1] = ["file"];
-const IMAGE_FILES: [&str; 3] = ["image", "image[]", "mask"];
 
 /// Returns an OpenAI-compatible not-found response.
 pub async fn not_found() -> Response {
@@ -153,7 +152,7 @@ pub async fn completions(
 ) -> Response {
 	let route = GatewayRoute::COMPLETIONS;
 	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
-	run_completion(&state, scope, route, body, OpenAICompletionsSkin::handle_completions).await
+	run_json(&state, scope, (route, MediaKind::Completion), body, OpenAICompletionsSkin::handle_completions).await
 }
 
 /// Runs an authorized fill-in-the-middle request (Mistral shape).
@@ -165,7 +164,7 @@ pub async fn fim_completions(
 ) -> Response {
 	let route = GatewayRoute::FIM;
 	let scope = media_scope(&state, &context, log, route, is_streaming(&body));
-	run_completion(&state, scope, route, body, OpenAICompletionsSkin::handle_fim).await
+	run_json(&state, scope, (route, MediaKind::Completion), body, OpenAICompletionsSkin::handle_fim).await
 }
 
 /// Runs an authorized moderation request; one that names no model gets `OpenAI`'s default, as from `OpenAI` itself.
@@ -255,9 +254,8 @@ pub async fn image_edits(State(state): State<Arc<JobState>>, Extension(context):
 		Ok(form) => form,
 		Err(error) => return invalid_form(error),
 	};
-	let (images, _) = form.files(&IMAGE_FILES);
 	let scope = media_scope(&state, &context, log, route, false);
-	run_form(&state, scope, (route, MediaKind::Image { images }), (form, &IMAGE_FILES), OpenAIImagesSkin::handle_edits).await
+	run_image_edit(&state, scope, form).await
 }
 
 /// Runs an authorized OpenAI-compatible multipart transcription request.

@@ -54,6 +54,7 @@ fn build_usage_row<'a>(record: &'a CostRecord, ctx: &'a CostRowContext) -> Usage
 		reasoning_tokens: token_count(record.usage.reasoning_tokens),
 		cost_total: ctx.cost_total,
 		guard_event_id: metadata_uuid(record, crate::types::GUARD_EVENT_METADATA_KEY),
+		image_run_id: metadata_uuid(record, crate::types::IMAGE_RUN_METADATA_KEY),
 	}
 }
 

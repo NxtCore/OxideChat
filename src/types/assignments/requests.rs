@@ -12,6 +12,7 @@ pub enum AssignmentContext {
 	Guardrails,
 	#[serde(rename = "interactive_ui")]
 	InteractiveUi,
+	Images,
 }
 
 #[derive(Deserialize)]

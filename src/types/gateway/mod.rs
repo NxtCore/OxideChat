@@ -12,18 +12,20 @@ mod keys_repository;
 mod limiter;
 mod policy;
 mod preset;
+mod prompt_fields;
 mod repository;
 
 pub use admin::*;
 pub use admission::*;
 pub(crate) use body::ReservedBody;
 pub use cache::{CachedCredential, GatewayCache};
-pub use estimate::{GatewayEstimate, MediaKind, image_tool_estimate, knowledge_estimate};
+pub use estimate::{GatewayEstimate, MediaKind, image_estimate, knowledge_estimate};
 pub use form::{GatewayForm, GatewayFormError};
 pub use keys::*;
 pub use limiter::*;
 pub use policy::*;
 pub use preset::GatewayPreset;
+pub use prompt_fields::{PromptFields, RoutingField};
 
 use crate::types::{BudgetAdmission, BudgetError, BudgetSubject, RequestLogAbort, RequestLogContext, RequestLogOwner, RequestLogTrace, TokenEstimate};
 use axum::body::Body;
@@ -148,6 +150,7 @@ pub fn model_type(capabilities: &[String], output_modalities: &[String]) -> &'st
 		pricing: None,
 		reasoning_budget: None,
 		chat_protocol: None,
+		image: None,
 	}
 	.model_type()
 }
