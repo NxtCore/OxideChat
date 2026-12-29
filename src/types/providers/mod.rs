@@ -103,6 +103,7 @@ pub enum Protocol {
 	Fim,
 	Moderations,
 	ChatModerations,
+	RerankV2,
 }
 
 impl Protocol {
@@ -126,6 +127,7 @@ impl Protocol {
 			Self::Fim => OmniProtocol::Fim,
 			Self::Moderations => OmniProtocol::Moderations,
 			Self::ChatModerations => OmniProtocol::ChatModerations,
+			Self::RerankV2 => OmniProtocol::RerankV2,
 		}
 	}
 
@@ -150,6 +152,7 @@ impl Protocol {
 			OmniProtocol::Fim => Self::Fim,
 			OmniProtocol::Moderations => Self::Moderations,
 			OmniProtocol::ChatModerations => Self::ChatModerations,
+			OmniProtocol::RerankV2 => Self::RerankV2,
 			_ => return None,
 		})
 	}

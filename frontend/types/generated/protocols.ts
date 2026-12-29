@@ -7,7 +7,7 @@ export const CHAT_PROTOCOLS: Protocol[] = ['chat', 'responses', 'messages'];
 export const DECISION_PROTOCOLS: Protocol[] = ['decisions', 'systemone'];
 
 /** The routes besides chat and decisions, each with one OpenAI-shaped wire format. */
-export const MEDIA_PROTOCOLS: Protocol[] = ['embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'ocr', 'completions', 'fim', 'moderations', 'chat_moderations'];
+export const MEDIA_PROTOCOLS: Protocol[] = ['embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'ocr', 'completions', 'fim', 'moderations', 'chat_moderations', 'rerank_v2'];
 
 /** The chat protocol each provider kind speaks itself; null for kinds with an API of their own. */
 export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
@@ -67,4 +67,5 @@ export const UPSTREAM_PATHS: Record<Protocol, string> = {
 	fim: '/v1/fim/completions',
 	moderations: '/v1/moderations',
 	chat_moderations: '/v1/chat/moderations',
+	rerank_v2: '/v2/rerank',
 };
