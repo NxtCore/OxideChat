@@ -45,7 +45,7 @@ export default function SettingsProviderAllowlistEditor(
 	}
 
 	function isOpen(kind: ProviderKind) {
-		return opened.value.includes(kind) || gateways.value.length === 1;
+		return opened.value.includes(kind) || (loaded.value && gateways.value.length === 1);
 	}
 
 	function setOpen(kind: ProviderKind, open: boolean) {

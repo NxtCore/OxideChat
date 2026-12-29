@@ -19,6 +19,7 @@ async function pickTitleModel(page: Page, t: (key: string) => string, displayNam
 	await page.getByRole('button', {name: t('settings.admin_config.title_model_chat')}).click();
 	await page.getByPlaceholder(t('chat.model_selector.search_models')).fill(displayName);
 	await page.getByText(displayName, {exact: true}).last().click();
+	await expect(page.getByPlaceholder(t('chat.model_selector.search_models'))).toHaveCount(0);
 }
 
 test.describe('title model', () => {
