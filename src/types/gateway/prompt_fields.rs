@@ -13,7 +13,7 @@ pub type RoutingField = (&'static str, Value);
 /// What the guard and the provider allowlist read from an image or text completion request, which skips the engine's middlewares.
 pub struct PromptFields {
 	/// `None` when the provider may read a prompt from the request that a rule cannot.
-	messages: Option<Vec<Message>>,
+	pub(crate) messages: Option<Vec<Message>>,
 	fields: Map<String, Value>,
 }
 
@@ -23,7 +23,7 @@ impl PromptFields {
 	pub fn of(kind: MediaKind, fields: &Map<String, Value>) -> Option<Self> {
 		let messages = match kind {
 			MediaKind::Image { .. } => fields.get("prompt").and_then(Value::as_str).and_then(prompt_message).map_or_else(|| Some(Vec::new()), |message| Some(vec![message])),
-			MediaKind::Completion | MediaKind::Fim => completion_messages(fields),
+			MediaKind::Completion => completion_messages(fields),
 			_ => return None,
 		};
 		Some(Self {
@@ -68,8 +68,13 @@ impl PromptFields {
 }
 
 /// The prompts and the suffix as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or
-/// is sent in a chat's `messages`, which some servers take on this route too.
+/// is sent in a chat's `messages`, which some servers take on this route too, or under a name whose case only a lenient
+/// server reads.
 fn completion_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
+	const PROMPTS: [&str; 4] = ["prompt", "suffix", "prompt_embeds", "messages"];
+	if fields.keys().any(|name| PROMPTS.iter().any(|known| name != known && name.eq_ignore_ascii_case(known))) || !fields.contains_key("prompt") {
+		return None;
+	}
 	let given = |name: &str| fields.get(name).filter(|value| !value.is_null());
 	if given("prompt_embeds").is_some() || given("messages").is_some() {
 		return None;
