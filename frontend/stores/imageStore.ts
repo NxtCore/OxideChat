@@ -44,28 +44,32 @@ export const useImageStore = defineStore('images', {
 		},
 		async loadMore() {
 			if (this.loading || !this.hasMore) return;
+			const epoch = sessionEpoch();
 			this.loading = true;
 			try {
 				const next = await imageRuns(this.runs.at(-1));
+				if (epoch !== sessionEpoch()) return;
 				const known = new Set(this.runs.map(run => run.id));
 				this.runs.push(...next.items.filter(run => !known.has(run.id)));
 				this.hasMore = next.has_more;
 				this.loaded = true;
 			} finally {
-				this.loading = false;
+				if (epoch === sessionEpoch()) this.loading = false;
 			}
 		},
 		/** Loads the newest runs again, because a change to an image also changes its tile here. */
 		async refresh(poll = false) {
 			if (this.loading) return;
+			const epoch = sessionEpoch();
 			this.loading = true;
 			try {
 				const asked = new Set(this.runs.map(run => run.id));
 				const size = poll ? IMAGE_RUNS_PAGE_SIZE : Math.min(100, Math.max(IMAGE_RUNS_PAGE_SIZE, asked.size));
 				const newest = await imageRuns(undefined, size);
+				if (epoch !== sessionEpoch()) return;
 				Object.assign(this, withNewestRuns({runs: this.runs, hasMore: this.hasMore}, asked, newest, poll), {loaded: true});
 			} finally {
-				this.loading = false;
+				if (epoch === sessionEpoch()) this.loading = false;
 			}
 		},
 		async start(request: ImageRunRequest): Promise<ImageRun> {
@@ -75,14 +79,17 @@ export const useImageStore = defineStore('images', {
 		},
 		async refreshRunning() {
 			if (this.loading) return;
+			const epoch = sessionEpoch();
 			const running = new Set(this.runs.filter(run => run.status === 'running').map(run => run.id));
 			await this.refresh(true);
+			if (epoch !== sessionEpoch()) return;
 			await Promise.all(
 				this.runs
 					.slice(IMAGE_RUNS_PAGE_SIZE)
 					.filter(run => run.status === 'running')
 					.map(run => this.refreshOlder(run.id))
 			);
+			if (epoch !== sessionEpoch()) return;
 			for (const run of this.runs) if (run.status === 'running') running.delete(run.id);
 			if (running.size) this.spent();
 		},

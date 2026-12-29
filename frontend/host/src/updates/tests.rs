@@ -17,7 +17,7 @@ use tempfile::tempdir;
 use tokio::sync::Semaphore;
 
 use super::{
-	CallContext, Generation, Installation, RunningApp, Updates, authorize, commit_install, disconnect_commit, net, next_connection,
+	CallContext, Generation, Installation, RunningApp, Updates, Verification, authorize, commit_install, disconnect_commit, net, next_connection,
 	policy::{Connection, Failure, HostPolicy, Manifest, SavedServer, canonical_origin, connection_json, error_json, sha256_hex, valid_digest},
 	store::{self, PackageFile},
 	verify_commit,
@@ -438,7 +438,7 @@ fn verify_matches_raw_identity_and_allows_explicit_retry() {
 	store::write_connection(data_dir, Some(&connection)).unwrap();
 	put_package(data_dir, PackageFile::Current, &old_raw);
 
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 	let restored = store::read_connection(data_dir).unwrap().unwrap();
 	assert_eq!(restored.sha256, old_digest);
 	assert_eq!(restored.identity, old_identity);
@@ -448,7 +448,7 @@ fn verify_matches_raw_identity_and_allows_explicit_retry() {
 	assert!(authorize(&call, server, Some(&old_digest)).is_ok());
 
 	put_package(data_dir, PackageFile::Trying, &old_raw);
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 	let healthy = store::read_connection(data_dir).unwrap().unwrap();
 	assert_eq!(healthy.failed.as_deref(), Some(new_digest.as_str()));
 	assert_eq!(healthy.previous, None);
@@ -465,7 +465,7 @@ fn verify_matches_raw_identity_and_allows_explicit_retry() {
 	assert_eq!(retry.failed, None);
 	store::write_connection(data_dir, Some(&retry)).unwrap();
 	put_package(data_dir, PackageFile::Current, &new_raw);
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("ok"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 	let verified = store::read_connection(data_dir).unwrap().unwrap();
 	assert_eq!(verified.failed, None);
 	assert_eq!(verified.previous, None);
@@ -490,13 +490,13 @@ fn verify_preserves_rollback_until_trial_is_healthy() {
 	put_package(data_dir, PackageFile::Trying, &new_raw);
 	put_package(data_dir, PackageFile::Current, &old_raw);
 
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("ok"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 	let trial = store::read_connection(data_dir).unwrap().unwrap();
 	assert!(trial.previous.is_some());
 
 	fs::remove_file(store::updates_path(data_dir).join(store::TRYING)).unwrap();
 	put_package(data_dir, PackageFile::Current, &new_raw);
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("ok"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 	let healthy = store::read_connection(data_dir).unwrap().unwrap();
 	assert!(healthy.previous.is_none());
 }
@@ -516,7 +516,7 @@ fn verify_rejects_foreign_package_without_reactivating_origin() {
 	let foreign = signed_package(&root, &release, "other.app", 2, "foreign");
 	put_package(data_dir, PackageFile::Current, &foreign);
 
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Rejected));
 	let rejected = store::read_connection(data_dir).unwrap().unwrap();
 	assert!(!rejected.active());
 	assert!(rejected.identity.is_empty());
@@ -540,7 +540,7 @@ fn verify_rejects_cross_origin_rollback() {
 	store::write_connection(data_dir, Some(&connection)).unwrap();
 	put_package(data_dir, PackageFile::Current, &old_raw);
 
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Rejected));
 	let rejected = store::read_connection(data_dir).unwrap().unwrap();
 	assert!(!rejected.active());
 	assert!(rejected.sha256.is_empty());
@@ -560,7 +560,7 @@ fn verify_rejects_unexpected_signed_package() {
 	let unexpected = signed_package(&root, &release, "dev.oxidechat.nsh", 2, "unexpected");
 	put_package(data_dir, PackageFile::Current, &unexpected);
 
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Rejected));
 	let rejected = store::read_connection(data_dir).unwrap().unwrap();
 	assert!(!rejected.active());
 	assert!(rejected.identity.is_empty());
@@ -576,7 +576,7 @@ fn verify_marks_missing_active_package_empty() {
 	let policy = test_policy(&root, 2);
 	let failed = digest(10);
 	store::write_connection(data_dir, Some(&saved(server, &failed))).unwrap();
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("empty"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Empty));
 	let connection = store::read_connection(data_dir).unwrap().unwrap();
 	assert!(!connection.active());
 	assert!(connection.identity.is_empty());
@@ -684,7 +684,7 @@ fn equal_build_backup_avoids_launcher_duplicate_and_success_clears_it() {
 
 	store::remove_package(data_dir, PackageFile::Next).unwrap();
 	put_package(data_dir, PackageFile::Current, &b);
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("ok"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 	assert!(store::read_fallback(data_dir).unwrap().is_none());
 	let healthy = store::read_connection(data_dir).unwrap().unwrap();
 	assert!(healthy.previous.is_none());
@@ -711,7 +711,7 @@ fn pending_equal_build_verify_preserves_fallback_for_shell() {
 	assert_eq!(package_bytes(data_dir, PackageFile::Next), Some(b.clone()));
 
 	let interface = context(data_dir, 2);
-	assert_eq!(verify_commit(data_dir, &policy, interface.running.as_ref()), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, interface.running.as_ref()), Ok(Verification::Rejected));
 	assert_eq!(package_bytes(data_dir, PackageFile::Next), Some(b.clone()));
 	assert_eq!(package_bytes(data_dir, PackageFile::Current), None);
 	assert_eq!(
@@ -723,7 +723,7 @@ fn pending_equal_build_verify_preserves_fallback_for_shell() {
 	assert_eq!(pending.previous.as_ref().unwrap().identity, a_connection.identity);
 
 	let shell = context(data_dir, 1);
-	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok("restored"));
+	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok(Verification::Restored));
 	assert_eq!(package_bytes(data_dir, PackageFile::Next), None);
 	assert_eq!(
 		nsh_package::identity(&package_bytes(data_dir, PackageFile::Current).unwrap()).unwrap(),
@@ -734,7 +734,7 @@ fn pending_equal_build_verify_preserves_fallback_for_shell() {
 	assert_eq!(restored.identity, a_connection.identity);
 	assert_eq!(restored.failed.as_deref(), Some(b_connection.sha256.as_str()));
 	assert!(restored.previous.is_none());
-	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok(Verification::Verified));
 }
 
 #[test]
@@ -759,11 +759,11 @@ fn failed_equal_build_trial_restores_a_exactly_once() {
 	put_package(data_dir, PackageFile::Trying, &b);
 
 	let interface = context(data_dir, 2);
-	assert_eq!(verify_commit(data_dir, &policy, interface.running.as_ref()), Ok("ok"));
+	assert_eq!(verify_commit(data_dir, &policy, interface.running.as_ref()), Ok(Verification::Verified));
 	assert!(store::read_fallback(data_dir).unwrap().is_some());
 	store::remove_package(data_dir, PackageFile::Trying).unwrap();
 	let shell = context(data_dir, 1);
-	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok("restored"));
+	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok(Verification::Restored));
 	let restored_bytes = package_bytes(data_dir, PackageFile::Current).unwrap();
 	assert_eq!(nsh_package::identity(&restored_bytes).unwrap(), a_connection.identity);
 	assert!(store::read_fallback(data_dir).unwrap().is_none());
@@ -773,7 +773,7 @@ fn failed_equal_build_trial_restores_a_exactly_once() {
 	assert_eq!(restored.failed.as_deref(), Some(b_connection.sha256.as_str()));
 	assert!(restored.previous.is_none());
 
-	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok(Verification::Verified));
 	assert!(authorize(&interface, server, Some(&b_connection.sha256)).is_ok());
 }
 
@@ -808,7 +808,7 @@ fn explicit_a_rollback_consumes_fallback() {
 	let restored = store::read_connection(data_dir).unwrap().unwrap();
 	assert_eq!(restored.failed, None);
 	assert!(restored.previous.is_none());
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("ok"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 }
 
 #[test]
@@ -857,7 +857,7 @@ fn update_during_trial_keeps_original_fallback() {
 	store::remove_package(data_dir, PackageFile::Next).unwrap();
 	put_package(data_dir, PackageFile::Trying, &c);
 	let interface = context(data_dir, 2);
-	assert_eq!(verify_commit(data_dir, &policy, interface.running.as_ref()), Ok("ok"));
+	assert_eq!(verify_commit(data_dir, &policy, interface.running.as_ref()), Ok(Verification::Verified));
 	let trial = store::read_connection(data_dir).unwrap().unwrap();
 	assert_eq!(trial.previous.as_ref().unwrap().identity, a_connection.identity);
 	assert_eq!(
@@ -867,7 +867,7 @@ fn update_during_trial_keeps_original_fallback() {
 
 	store::remove_package(data_dir, PackageFile::Trying).unwrap();
 	let shell = context(data_dir, 1);
-	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok("restored"));
+	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok(Verification::Restored));
 	assert_eq!(
 		nsh_package::identity(&package_bytes(data_dir, PackageFile::Current).unwrap()).unwrap(),
 		a_connection.identity
@@ -877,7 +877,7 @@ fn update_during_trial_keeps_original_fallback() {
 	assert_eq!(restored.identity, a_connection.identity);
 	assert_eq!(restored.failed.as_deref(), Some(c_connection.sha256.as_str()));
 	assert!(restored.previous.is_none());
-	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, shell.running.as_ref()), Ok(Verification::Verified));
 }
 
 #[test]
@@ -898,7 +898,7 @@ fn crash_after_record_before_current_remove_restores_record_without_restart_stat
 	put_package(data_dir, PackageFile::Current, &a);
 	store::write_fallback(data_dir, &a).unwrap();
 
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 	let restored = store::read_connection(data_dir).unwrap().unwrap();
 	assert_eq!(restored.identity, a_connection.identity);
 	assert_eq!(restored.failed.as_deref(), Some(b_connection.sha256.as_str()));
@@ -907,7 +907,7 @@ fn crash_after_record_before_current_remove_restores_record_without_restart_stat
 		nsh_package::identity(&package_bytes(data_dir, PackageFile::Current).unwrap()).unwrap(),
 		a_connection.identity
 	);
-	assert_eq!(verify_commit(data_dir, &policy, None), Ok("failed"));
+	assert_eq!(verify_commit(data_dir, &policy, None), Ok(Verification::Verified));
 }
 
 #[test]

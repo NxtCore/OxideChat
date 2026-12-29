@@ -267,7 +267,7 @@ interface FetchHooks {
 type FetchOptions = Omit<RequestInit, 'body'> &
 	FetchHooks & {baseURL?: string; query?: Query; params?: Query; body?: any; responseType?: 'json' | 'text' | 'blob' | 'arrayBuffer' | 'stream'};
 
-const STARTUP_REQUEST = /^\/api\/v1\/(base|health|users\/@me|i18n\/[^?]+|models|workspaces|chats|presets)(\?|$)/;
+const STARTUP_REQUEST = /^\/api\/v1\/(base|health|users\/@me|i18n\/[^?]+|models|workspaces|chats(?:\/[^/?]+)?|presets)(\?|$)/;
 
 async function request(path: string, options: FetchOptions): Promise<any> {
 	if (!native || options.signal || (options.method ?? 'GET').toUpperCase() !== 'GET' || !STARTUP_REQUEST.test(path)) {

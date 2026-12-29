@@ -154,7 +154,7 @@ impl Updates {
 		}
 	}
 
-	/// Checks at the start that the installed interface is the saved one: `ok`, `empty`, `failed` after a rollback, or `restored` when the app has to start again.
+	/// Checks at the start that the installed interface is the saved one: `ok`, `empty`, `failed` on verification errors, or `restored` when the app has to start again.
 	pub fn verify(sys: System) -> String {
 		let Ok(context) = CallContext::capture(&sys) else {
 			return "failed".to_owned();
@@ -166,8 +166,10 @@ impl Updates {
 			return "failed".to_owned();
 		};
 		match verify_commit(&context.data_dir, policy, context.running.as_ref()) {
-			Ok(status) => status.to_owned(),
-			Err(_) => "failed".to_owned(),
+			Ok(Verification::Verified) => "ok".to_owned(),
+			Ok(Verification::Restored) => "restored".to_owned(),
+			Ok(Verification::Empty) => "empty".to_owned(),
+			Ok(Verification::Rejected) | Err(_) => "failed".to_owned(),
 		}
 	}
 }
@@ -429,12 +431,20 @@ fn disconnect_commit(data_dir: &Path) -> Result<()> {
 	record.and(packages)
 }
 
-fn verify_commit(data_dir: &Path, policy: &HostPolicy, running: Option<&RunningApp>) -> Result<&'static str> {
+#[derive(Debug, PartialEq, Eq)]
+enum Verification {
+	Verified,
+	Restored,
+	Empty,
+	Rejected,
+}
+
+fn verify_commit(data_dir: &Path, policy: &HostPolicy, running: Option<&RunningApp>) -> Result<Verification> {
 	let Some(saved) = store::read_connection(data_dir)? else {
-		return Ok("empty");
+		return Ok(Verification::Empty);
 	};
 	if !saved.active() {
-		return Ok("empty");
+		return Ok(Verification::Empty);
 	}
 	let Ok(trying) = store::verified_package_state(policy, data_dir, PackageFile::Trying) else {
 		return reject_package(data_dir, &saved);
@@ -457,7 +467,7 @@ fn verify_commit(data_dir: &Path, policy: &HostPolicy, running: Option<&RunningA
 		return restore_previous(data_dir, &saved);
 	}
 	if trying_previous {
-		return Ok("failed");
+		return Ok(Verification::Rejected);
 	}
 	if trying.is_none()
 		&& current.is_none()
@@ -467,10 +477,10 @@ fn verify_commit(data_dir: &Path, policy: &HostPolicy, running: Option<&RunningA
 	}
 	deactivate(data_dir, &saved)?;
 	store::clear_package_state(data_dir)?;
-	Ok("empty")
+	Ok(Verification::Empty)
 }
 
-fn saved_package_status(data_dir: &Path, saved: &Connection, current_saved: bool) -> Result<&'static str> {
+fn saved_package_status(data_dir: &Path, saved: &Connection, current_saved: bool) -> Result<Verification> {
 	if current_saved {
 		if saved.previous.is_some() {
 			let mut healthy = saved.clone();
@@ -479,10 +489,10 @@ fn saved_package_status(data_dir: &Path, saved: &Connection, current_saved: bool
 		}
 		store::clear_fallback(data_dir)?;
 	}
-	Ok(if saved.failed.is_some() { "failed" } else { "ok" })
+	Ok(Verification::Verified)
 }
 
-fn restore_previous(data_dir: &Path, saved: &Connection) -> Result<&'static str> {
+fn restore_previous(data_dir: &Path, saved: &Connection) -> Result<Verification> {
 	let Some(previous) = saved.previous.clone() else {
 		return reject_package(data_dir, saved);
 	};
@@ -492,10 +502,10 @@ fn restore_previous(data_dir: &Path, saved: &Connection) -> Result<&'static str>
 	store::remove_package(data_dir, PackageFile::Next)?;
 	store::write_connection(data_dir, Some(&restored))?;
 	store::clear_fallback(data_dir)?;
-	Ok("failed")
+	Ok(Verification::Verified)
 }
 
-fn restore_missing(data_dir: &Path, policy: &HostPolicy, saved: &Connection, running: Option<&RunningApp>) -> Result<Option<&'static str>> {
+fn restore_missing(data_dir: &Path, policy: &HostPolicy, saved: &Connection, running: Option<&RunningApp>) -> Result<Option<Verification>> {
 	let shell = running.is_some_and(RunningApp::is_installed_shell);
 	let downloaded = running.is_some_and(RunningApp::is_downloaded);
 	if !shell && !downloaded {
@@ -503,7 +513,7 @@ fn restore_missing(data_dir: &Path, policy: &HostPolicy, saved: &Connection, run
 	}
 	match store::read_fallback(data_dir) {
 		Ok(Some(bytes)) if shell => restore_fallback(data_dir, policy, saved, &bytes).map(Some),
-		Ok(Some(_)) => Ok(Some("failed")),
+		Ok(Some(_)) => Ok(Some(Verification::Rejected)),
 		Ok(None) => Ok(None),
 		Err(_) => reject_package(data_dir, saved).map(Some),
 	}
@@ -513,7 +523,7 @@ fn package_matches(package: &Option<store::PackageState>, identity: &str, build:
 	package.as_ref().is_some_and(|package| package.identity == identity && package.build == build)
 }
 
-fn restore_fallback(data_dir: &Path, policy: &HostPolicy, saved: &Connection, bytes: &[u8]) -> Result<&'static str> {
+fn restore_fallback(data_dir: &Path, policy: &HostPolicy, saved: &Connection, bytes: &[u8]) -> Result<Verification> {
 	let Ok(package) = store::verify_package(policy, data_dir, bytes) else {
 		return reject_package(data_dir, saved);
 	};
@@ -533,7 +543,7 @@ fn restore_fallback(data_dir: &Path, policy: &HostPolicy, saved: &Connection, by
 	store::restore_current(data_dir, bytes)?;
 	store::write_connection(data_dir, Some(&restored))?;
 	store::clear_fallback(data_dir)?;
-	Ok("restored")
+	Ok(Verification::Restored)
 }
 
 fn deactivate(data_dir: &Path, saved: &Connection) -> Result<()> {
@@ -543,10 +553,10 @@ fn deactivate(data_dir: &Path, saved: &Connection) -> Result<()> {
 	store::write_connection(data_dir, Some(&disconnected))
 }
 
-fn reject_package(data_dir: &Path, saved: &Connection) -> Result<&'static str> {
+fn reject_package(data_dir: &Path, saved: &Connection) -> Result<Verification> {
 	deactivate(data_dir, saved)?;
 	store::clear_package_state(data_dir)?;
-	Ok("failed")
+	Ok(Verification::Rejected)
 }
 
 fn recent_servers(first: &[String], second: &[String]) -> Vec<String> {

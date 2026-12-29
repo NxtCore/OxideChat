@@ -61,10 +61,11 @@ export const useDeveloperStore = defineStore('developer', {
 				this.teamKeys = teamKeys?.keys ?? [];
 				this.loaded = true;
 			} catch (e: any) {
+				if (myEpoch !== sessionEpoch()) return;
 				this.error = errorMessage(e, '');
 				throw e;
 			} finally {
-				this.loading = false;
+				if (myEpoch === sessionEpoch()) this.loading = false;
 			}
 		},
 		async ensureLoaded() {
@@ -83,6 +84,7 @@ export const useDeveloperStore = defineStore('developer', {
 				this.models = models;
 				this.modelsLoaded = true;
 			} catch (e: any) {
+				if (myEpoch !== sessionEpoch()) return;
 				this.error = errorMessage(e, '');
 				throw e;
 			}

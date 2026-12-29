@@ -1,3 +1,4 @@
+import {sessionAbortController} from '../../legacy/utils/inflight';
 import type {ThemeCssVars, FetchedTheme} from '../../legacy/types/chat';
 
 export const THEME_URLS = [
@@ -54,8 +55,9 @@ export async function fetchThemeFromUrl(url: string): Promise<FetchedTheme> {
 	const transformedUrl =
 		url.replace('https://tweakcn.com/editor/theme?theme=', baseUrl).replace('https://tweakcn.com/themes/', baseUrl) + (isBuiltInUrl ? '.json' : '');
 
+	const controller = sessionAbortController();
 	try {
-		const response = await fetch(transformedUrl);
+		const response = await fetch(transformedUrl, {signal: controller.signal});
 		if (!response.ok) {
 			throw new Error(`HTTP ${response.status}: ${response.statusText}`);
 		}
@@ -77,6 +79,8 @@ export async function fetchThemeFromUrl(url: string): Promise<FetchedTheme> {
 			error: errorMessage,
 			type: THEME_URLS.includes(url) ? 'built-in' : 'custom',
 		};
+	} finally {
+		controller.abort();
 	}
 }
 

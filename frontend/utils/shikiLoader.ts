@@ -54,6 +54,8 @@ export const isShikiCoreReady = ref(false);
 /** The regular expressions of a grammar take a native app's JavaScript engine up to a tenth of a second per block. */
 const highlightInTicks = inTicks<string | null>(() => (highlightRevision.value += 1));
 
+export const clearPendingHighlights = highlightInTicks.clear;
+
 export function normalizeShikiLanguage(lang?: string): string {
 	const raw = (lang || '').trim().toLowerCase();
 	if (!raw) return 'text';

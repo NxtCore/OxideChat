@@ -145,7 +145,7 @@ See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remain
 - **Previews and images.** Solid renders code previews in an iframe with `sandbox="allow-scripts"` and an opaque origin. NSH targets show source code only. Native images accept image data, blob URLs and HTTP(S) sources on the selected server origin.
 - **Local MCP requests** accept HTTP(S) URLs on `localhost`, `127.0.0.1`, `*.localhost` and `*.local`. They omit cookies and refuse redirects. The server chooses the address, the tool and its arguments, and a native app has no CORS that lets a local service refuse. So the user allows each local origin once per server and device (`lib/local-access.ts`), and the host drops headers such as `Origin` that would let a server pose as a local page.
 - **Links** open outside the app only with `https`, `http`, `mailto` or `tel` (`openUrl` in `nsh.json`).
-- **Updates** omit cookies, reject redirects, enforce the server origin and limit downloads to 64 KiB for the manifest and 50 MiB for the package. A download may take up to 15 minutes, but not stall for 30 seconds. The package checksum must match the manifest. Startup verification (`verifyActive()`) checks the saved connection against the installed packages on every native launch.
+- **Updates** omit cookies, reject redirects, enforce the server origin and limit downloads to 64 KiB for the manifest and 50 MiB for the package. A download may take up to 15 minutes, but not stall for 30 seconds. The package checksum must match the manifest. Startup verification (`verifyActive()`) must succeed before the app uses the saved connection. A verified rollback retains the failed digest so the app can skip that update.
 - **Signing files stay outside the repository.** Use a fresh directory for key generation. For signing, supply the existing release key and certificate through the paths listed above.
 - **CI tests Nuxt and Solid.** Solid uses the stand-in provider. Build test apps with a separate test root that trusts the test certificate. A production root must never certify a test signing key.
 - **CI type checks have two levels.** `bun run check:entries` type-checks each entry source (`main.tsx`, `shell.tsx`, `web/main.ts`) and fails on its diagnostics. `bun run check:entries:report` walks the full imported graph and prints diagnostics as an advisory report; `bun run check:entries --strict` makes the full graph blocking. The advisory report is uploaded as a CI artifact.
@@ -169,7 +169,7 @@ See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remain
 
 NSH's web target only, not the SolidJS build:
 
-- `lib/dom.ts` finds the DOM element of an NSH view through NSH's private ids, for charts, scrolling and observers. An NSH update can break it. The native apps poll the size of the views instead.
+- `lib/dom.ts` finds the DOM element of an NSH view through NSH's private ids, for charts, scrolling and observers. An NSH update can break it. The native apps share a polling timer and skip measurements in the background.
 - NSH draws its own elements, so ids, `title` and `<label for>` are not in the DOM. The specs in `../e2e` that rely on them fail here.
 - Date fields are typed (`mm/dd/yyyy`), without the browser's calendar and its icon. The same goes for the native apps.
 

@@ -134,8 +134,12 @@ export async function connect(address: string): Promise<void> {
 	}
 }
 
-export async function disconnect(): Promise<void> {
+export function cancelPendingUpdate(): void {
 	generation.bump();
+}
+
+export async function disconnect(): Promise<void> {
+	cancelPendingUpdate();
 	await commits.add(async () => {
 		leave();
 		const result = updates().disconnect();
@@ -158,7 +162,7 @@ export async function prepareInterface(): Promise<boolean> {
 		await reload();
 		return false;
 	}
-	if (connection()?.sha256) return true;
+	if (status === 'ok' && connection()?.sha256) return true;
 	await disconnect();
 	return false;
 }

@@ -108,12 +108,14 @@ test('a local address is reached only after the user allowed it', async () => {
 	expect(app.texts('id:asked')[0]).not.toContain('chat.example.com');
 });
 
-test('a large body arrives as it was', async () => {
-	const app = await openFixture();
-	await app.press('id:upload');
-	await app.waitUntil(() => app.texts('id:body-matches')[0] !== '');
-	expect(app.texts('id:body-matches')[0]).toBe('true');
-});
+for (const id of ['upload', 'upload-file']) {
+	test(`a large body arrives as it was (${id})`, async () => {
+		const app = await openFixture();
+		await app.press(`id:${id}`);
+		await app.waitUntil(() => app.texts('id:body-matches')[0] !== '');
+		expect(app.texts('id:body-matches')[0]).toBe('true');
+	});
+}
 
 test('credentials: omit is passed through to the native transport', async () => {
 	const app = await openFixture();
@@ -153,4 +155,18 @@ test('a session reset during the local permission prompt prevents dispatch', asy
 	await app.press('id:fetch-local-stale');
 	await app.waitFor('text:error');
 	expect(app.texts('id:result')[0]).toContain('session cleared');
+});
+
+test('a session reset after a native read resolves discards its bytes', async () => {
+	const app = await openFixture({chunks: [base64('private')], clearOnRead: true});
+	await app.press('id:fetch-stream');
+	await app.waitUntil(() => ['ok', 'error'].includes(app.texts('id:status')[0]));
+	expect(app.texts('id:result')[0]).toContain('session cleared');
+});
+
+test('aborting a file upload stops reading the file after the first slice', async () => {
+	const app = await openFixture();
+	await app.press('id:abort-upload');
+	await app.waitFor('text:AbortError');
+	expect(app.texts('id:result')).toEqual(['1']);
 });

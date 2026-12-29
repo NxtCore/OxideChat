@@ -98,8 +98,7 @@ interface Draw {
 	color: string;
 }
 
-// Tailwind Typography's own greys, which the web app's Markdown keeps.
-const STRONG = 'text-gray-900 dark:text-white';
+const STRONG = 'text-foreground';
 
 function follow(element: El, draw: Draw) {
 	if (draw.press(element)) return;
@@ -355,7 +354,7 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 	if (element === 'BLOCKQUOTE') {
 		return (
 			<View class='border-l-4 border-border' style={[space, {paddingLeft: px(size * (scale?.quote ?? 1))}]}>
-				{blocks(node, {...draw, color: 'text-gray-900 dark:text-gray-100 font-medium italic'}, size, text)}
+				{blocks(node, {...draw, color: 'text-foreground font-medium italic'}, size, text)}
 			</View>
 		);
 	}
@@ -363,7 +362,7 @@ function block(node: El, draw: Draw, parentSize: number, marginTop: number): JSX
 		const [x, head, y] = scale.cell;
 		const rows: El[] = Array.from(node.querySelectorAll('tr'));
 		const row = (tr: El, header: boolean, last: boolean) => (
-			<HtmlTr class={header ? 'border-b border-gray-300 dark:border-gray-600' : last ? '' : 'border-b border-gray-200 dark:border-gray-700'}>
+			<HtmlTr class={header || !last ? 'border-b border-border' : ''}>
 				{Array.from(tr.children as El[]).map((cell, index, cells) => {
 					const Cell = cell.nodeName === 'TH' ? HtmlTh : HtmlTd;
 					const pad = {
@@ -464,9 +463,7 @@ export function Markup(props: any): JSX.Element {
 		: /text-inherit/.test(classes)
 			? ''
 			: /(^|\s)prose(\s|$)/.test(classes)
-				? /(^|\s)text-foreground/.test(classes)
-					? 'text-foreground'
-					: 'text-gray-700 dark:text-gray-300'
+				? 'text-foreground'
 				: '';
 	const outer = () =>
 		raw(props.class)

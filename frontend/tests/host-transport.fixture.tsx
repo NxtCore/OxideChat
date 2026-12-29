@@ -65,8 +65,27 @@ async function doFetchStream(url: string) {
 	refreshMockState();
 }
 
-async function doUpload() {
-	await transport.fetch('https://chat.example.com/api/v1/files', {method: 'POST', body: large});
+async function abortLargeUpload() {
+	const controller = new AbortController();
+	const file = new Blob([large]);
+	const slice = file.slice.bind(file);
+	let reads = 0;
+	file.slice = (start, end) => {
+		reads++;
+		controller.abort();
+		return slice(start, end);
+	};
+	try {
+		await transport.fetch('/api/v1/files', {method: 'POST', body: file, signal: controller.signal});
+		status.set('sent');
+	} catch (error) {
+		status.set((error as Error).name);
+	}
+	result.set(String(reads));
+}
+
+async function doUpload(blob = false) {
+	await transport.fetch('https://chat.example.com/api/v1/files', {method: 'POST', body: blob ? new Blob([large]) : large});
 	const sent = atob(String(mock.lastStartRequest()?.body));
 	bodyMatches.set(String(sent.length === large.length && large.every((byte, i) => sent.charCodeAt(i) === byte)));
 }
@@ -152,6 +171,8 @@ mount(() => (
 		<Text testID="fetch-local-refused" onPress={() => void doFetch('http://nas.local:4000/mcp')}>
 			Fetch refused local
 		</Text>
+		<Text testID="abort-upload" onPress={() => void abortLargeUpload()}>Cancel upload</Text>
+		<Text testID="upload-file" onPress={() => void doUpload(true)}>Upload file</Text>
 		<Text testID="upload" onPress={() => void doUpload()}>
 			Upload
 		</Text>

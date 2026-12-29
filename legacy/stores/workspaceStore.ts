@@ -1,3 +1,4 @@
+import {sessionEpoch} from '~/utils/inflight';
 import {defineStore} from 'pinia';
 import {useMainStore} from './index';
 import {useThemeStore} from './theme';
@@ -44,15 +45,16 @@ export const useWorkspaceStore = defineStore('workspace', {
 
 	actions: {
 		async fetchWorkspaces() {
+			const epoch = sessionEpoch();
 			this.workspacesLoading = true;
 			try {
 				const {$customFetch} = useNuxtApp();
 				const workspaces = await $customFetch('/api/v1/workspaces');
-				this.workspaces = workspaces as Workspace[];
+				if (epoch === sessionEpoch()) this.workspaces = workspaces as Workspace[];
 			} catch (e) {
-				console.error('Failed to fetch workspaces:', e);
+				if (epoch === sessionEpoch()) console.error('Failed to fetch workspaces:', e);
 			} finally {
-				this.workspacesLoading = false;
+				if (epoch === sessionEpoch()) this.workspacesLoading = false;
 			}
 		},
 

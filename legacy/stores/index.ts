@@ -5,7 +5,7 @@ import 'dayjs/locale/de';
 import {clearNuxtState} from 'nuxt/app';
 import type {Base, Role, UserPreferences, UserResponse as User} from '~/types/chat';
 import type {AuthResponse} from '~/types/generated/AuthResponse';
-import {useThemeStore, clearThemeStoreCaches} from './theme';
+import {useThemeStore} from './theme';
 import {clearChatStoreCaches} from './chatStore';
 import {clearModelStoreCaches} from './modelStore';
 import {clearBudgetStoreCaches} from './budgetStore';
@@ -129,6 +129,7 @@ export const useMainStore = defineStore('main', {
 			if (this.i18n[lang] && (!expectedVersion || this.i18nVersions[lang] === expectedVersion)) {
 				return;
 			}
+			const epoch = sessionEpoch();
 			const requestKey = `${lang}:${expectedVersion}`;
 			const existing = inflightI18n.get(requestKey);
 			if (existing) return existing;
@@ -144,6 +145,7 @@ export const useMainStore = defineStore('main', {
 							responseVersion = response?.headers?.get?.('x-i18n-version') ?? null;
 						},
 					});
+					if (epoch !== sessionEpoch()) return;
 					if (bundle) {
 						this.i18n[lang] = bundle;
 						delete this.i18nFailed[lang];
@@ -155,12 +157,13 @@ export const useMainStore = defineStore('main', {
 						}
 					}
 				} catch (e: any) {
+					if (epoch !== sessionEpoch()) return;
 					if (!isServerUnreachable(e)) {
 						this.i18nFailed[lang] = true;
 					}
 					console.error(`Failed to fetch i18n bundle (${lang}):`, e?.toString?.() ?? e);
 				} finally {
-					inflightI18n.delete(requestKey);
+					if (epoch === sessionEpoch()) inflightI18n.delete(requestKey);
 				}
 			})();
 			inflightI18n.set(requestKey, task);
@@ -262,7 +265,7 @@ export const useMainStore = defineStore('main', {
 				this.auth.user = null;
 				this.auth.isAuthenticated = false;
 			} finally {
-				this.auth.loading = false;
+				if (myEpoch === sessionEpoch()) this.auth.loading = false;
 			}
 		},
 		setUser(user: User) {
@@ -336,11 +339,12 @@ export const useMainStore = defineStore('main', {
 		},
 		resetUserData() {
 			clearInflight();
+			this.auth.loading = false;
 			clearAllChatDrafts();
 			clearChatStoreCaches();
 			clearModelStoreCaches();
 			clearBudgetStoreCaches();
-			clearThemeStoreCaches();
+			useThemeStore().resetAccountTheme();
 			clearCodeHighlightCache();
 			clearNuxtState('upstream-gateways');
 			inflightI18n.clear();
@@ -363,8 +367,10 @@ export const useMainStore = defineStore('main', {
 		},
 		async applyLanguage() {
 			if (!this.base) return;
+			const epoch = sessionEpoch();
 			const nextLanguage = this.preferences?.language ?? this.base.default_language;
 			await this.ensureI18n(nextLanguage);
+			if (epoch !== sessionEpoch()) return;
 			if (this.base) {
 				this.base.language = nextLanguage;
 			}

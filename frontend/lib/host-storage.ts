@@ -36,22 +36,46 @@ function parseSnapshot(serialized: string): Snapshot {
 }
 
 const COMMIT_AFTER_MS = 300;
+const MAX_COMMIT_DELAY_MS = 1500;
 
 /** Changes show at once and reach the disk together a moment later, because every commit rewrites and syncs the whole file. */
-export function createHostStorage(native: NativeScopedStorage): HostStorage {
+export function createHostStorage(native: NativeScopedStorage, stillConnected = () => true): HostStorage {
 	let snapshot = parseSnapshot(native.read());
-	const values = new Map<string, string>(Object.entries(snapshot.values));
+	let values = new Map<string, string>(Object.entries(snapshot.values));
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	let dirty = false;
+	const pending = new Set<string>();
+	let firstChange = 0;
+
+	function commit() {
+		return parseSnapshot(native.write(JSON.stringify({...snapshot, values: Object.fromEntries(values)})));
+	}
+
+	function commitPending() {
+		try {
+			return commit();
+		} catch (error) {
+			const latest = parseSnapshot(native.read());
+			if (latest.revision === snapshot.revision || !stillConnected()) throw error;
+			const merged = new Map(Object.entries(latest.values));
+			for (const key of pending) {
+				const value = values.get(key);
+				if (value === undefined) merged.delete(key);
+				else merged.set(key, value);
+			}
+			values = merged;
+			snapshot = latest;
+			return commit();
+		}
+	}
 
 	function flush(): boolean {
-		if (!dirty) return true;
+		if (!pending.size) return true;
 		clearTimeout(timer);
 		timer = undefined;
 		try {
-			snapshot = parseSnapshot(native.write(JSON.stringify({...snapshot, values: Object.fromEntries(values)})));
-			dirty = false;
+			snapshot = commitPending();
+			pending.clear();
 			return true;
 		} catch (error) {
 			console.warn('Not stored:', error);
@@ -59,9 +83,11 @@ export function createHostStorage(native: NativeScopedStorage): HostStorage {
 		}
 	}
 
-	const changed = () => {
-		dirty = true;
-		timer ??= setTimeout(flush, COMMIT_AFTER_MS);
+	const changed = (key: string) => {
+		pending.add(key);
+		if (timer === undefined) firstChange = Date.now();
+		clearTimeout(timer);
+		timer = setTimeout(flush, Math.min(COMMIT_AFTER_MS, Math.max(0, firstChange + MAX_COMMIT_DELAY_MS - Date.now())));
 	};
 
 	return {
@@ -70,18 +96,18 @@ export function createHostStorage(native: NativeScopedStorage): HostStorage {
 			const text = String(value);
 			if (values.get(key) === text) return;
 			values.set(key, text);
-			changed();
+			changed(key);
 		},
 		removeItem(key) {
-			if (values.delete(key)) changed();
+			if (values.delete(key)) changed(key);
 		},
 		keys: () => [...values.keys()],
 		flush,
 	};
 }
 
-export function openHostStorage(): HostStorage {
-	return createHostStorage(nativeStorage());
+export function openHostStorage(stillConnected: () => boolean): HostStorage {
+	return createHostStorage(nativeStorage(), stillConnected);
 }
 
 export function prefixStorage(server: string, storage: SyncStorage): SyncStorage {

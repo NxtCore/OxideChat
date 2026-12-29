@@ -60,7 +60,7 @@ export default function LayoutsShare(props: ComponentProps) {
 					<BootScreen />
 				</View>
 			</If>
-			<ShadToaster position='top-center' visibleToasts={5} toastOptions={{descriptionClass: '!text-white'}} />
+			<ShadToaster position='top-center' visibleToasts={5} toastOptions={{descriptionClass: 'text-popover-foreground'}} />
 		</>
 	);
 }

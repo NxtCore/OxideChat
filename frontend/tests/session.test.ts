@@ -53,3 +53,23 @@ test('server change waits for private deletions to be written', async () => {
 	await app.press('id:change');
 	await app.waitUntil(() => app.host.calls().length === 1);
 });
+
+test('opening a chat at startup times out even with a stalled response body', async () => {
+	const app = await fixture();
+	await app.press('id:chat');
+	await app.waitFor('text:waiting');
+	await app.clock!.fastForward(30_000);
+	await app.waitFor('text:timed out');
+});
+
+test('finishing an update during sign-out cannot interrupt a server change', async () => {
+	const app = await fixture();
+	await app.press('id:install');
+	await app.press('id:switch');
+	await app.waitFor('text:waiting');
+	await app.clock!.fastForward(100);
+	expect(app.host.calls()).toEqual([]);
+	await app.clock!.fastForward(5000);
+	await app.waitFor('text:cleared');
+	expect(app.host.calls()).toHaveLength(1);
+});

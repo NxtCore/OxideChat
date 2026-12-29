@@ -1,3 +1,4 @@
+import {clearPendingHighlights} from '../utils/shikiLoader';
 import {native, navigator, clearSessionCredentials, flushSessionStorage} from '../lib/browser';
 import {fileUrl} from '../composables/api/files';
 import {useNuxtApp, clearNuxtState} from '../lib/nuxt';
@@ -27,7 +28,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/de';
 import type {Base, Role, UserPreferences, UserResponse as User} from '../../legacy/types/chat';
 import type {AuthResponse} from '../../legacy/types/generated/AuthResponse';
-import {useThemeStore, clearThemeStoreCaches} from './theme';
+import {useThemeStore} from './theme';
 import type {RoleResponse} from '../../legacy/types/generated/RoleResponse';
 
 dayjs.extend(localizedFormat);
@@ -146,6 +147,7 @@ export const useMainStore = defineStore('main', {
 			if (this.i18n[lang] && (!expectedVersion || this.i18nVersions[lang] === expectedVersion)) {
 				return;
 			}
+			const epoch = sessionEpoch();
 			const requestKey = `${lang}:${expectedVersion}`;
 			const existing = inflightI18n.get(requestKey);
 			if (existing) return existing;
@@ -161,6 +163,7 @@ export const useMainStore = defineStore('main', {
 							responseVersion = response?.headers?.get?.('x-i18n-version') ?? null;
 						},
 					});
+					if (epoch !== sessionEpoch()) return;
 					if (bundle) {
 						this.i18n[lang] = bundle;
 						delete this.i18nFailed[lang];
@@ -172,12 +175,13 @@ export const useMainStore = defineStore('main', {
 						}
 					}
 				} catch (e: any) {
+					if (epoch !== sessionEpoch()) return;
 					if (!isServerUnreachable(e)) {
 						this.i18nFailed[lang] = true;
 					}
 					console.error(`Failed to fetch i18n bundle (${lang}):`, e?.toString?.() ?? e);
 				} finally {
-					inflightI18n.delete(requestKey);
+					if (epoch === sessionEpoch()) inflightI18n.delete(requestKey);
 				}
 			})();
 			inflightI18n.set(requestKey, task);
@@ -281,7 +285,7 @@ export const useMainStore = defineStore('main', {
 				this.auth.user = null;
 				this.auth.isAuthenticated = false;
 			} finally {
-				this.auth.loading = false;
+				if (myEpoch === sessionEpoch()) this.auth.loading = false;
 			}
 		},
 		setUser(user: User) {
@@ -363,11 +367,13 @@ export const useMainStore = defineStore('main', {
 		},
 		resetUserData() {
 			clearInflight();
+			this.auth.loading = false;
 			clearAllChatDrafts();
 			clearChatStoreCaches();
 			clearModelStoreCaches();
 			clearBudgetStoreCaches();
-			clearThemeStoreCaches();
+			useThemeStore().resetAccountTheme();
+			clearPendingHighlights();
 			clearCodeHighlightCache();
 			clearNuxtState('upstream-gateways');
 			inflightI18n.clear();
@@ -391,8 +397,10 @@ export const useMainStore = defineStore('main', {
 		},
 		async applyLanguage() {
 			if (!this.base) return;
+			const epoch = sessionEpoch();
 			const nextLanguage = this.preferences?.language ?? this.base.default_language;
 			await this.ensureI18n(nextLanguage);
+			if (epoch !== sessionEpoch()) return;
 			if (this.base && nextLanguage === (this.preferences?.language ?? this.base.default_language)) {
 				this.base.language = nextLanguage;
 			}

@@ -30,7 +30,7 @@ async function handleImport() {
 	error.value = '';
 
 	try {
-		await themeStore.importTheme(themeUrl.value.trim());
+		if (!(await themeStore.importTheme(themeUrl.value.trim()))) return;
 		mainStore.toast(mainStore.getTranslation('settings.theme_imported'), {type: 'success'});
 		emit('update:open', false);
 		themeUrl.value = '';

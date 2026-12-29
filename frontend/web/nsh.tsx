@@ -140,7 +140,7 @@ export const createMotion = () => ({play: ({duration}: {duration: number}) => ne
 // Only native apps use these.
 const shell = {};
 export {shell as host};
-export const lifecycle = {on: () => {}};
+export const lifecycle = () => document.hidden ? 'background' : 'active';
 export const Storage = localStorage;
 export function nativeModule<T>(_: string): T {
 	throw new Error('Only in the native apps');

@@ -57,12 +57,12 @@ const emit = defineEmits<{
 
 const copied = ref(false);
 
-const accessibleTitle = computed(() => props.altText || props.filename || 'Image preview');
-const closeLabel = computed(() => store.getTranslation('common.close') || 'Close');
-const downloadLabel = computed(() => store.getTranslation('chat.image_preview.download') || 'Download');
+const accessibleTitle = computed(() => props.altText || props.filename || store.getTranslation('images.output_image'));
+const closeLabel = computed(() => store.getTranslation('common.close'));
+const downloadLabel = computed(() => store.getTranslation('chat.image_preview.download'));
 const copyLabel = computed(() => {
-	if (copied.value) return store.getTranslation('chat.image_preview.copied') || 'Copied!';
-	return store.getTranslation('chat.image_preview.copy') || 'Copy URL';
+	if (copied.value) return store.getTranslation('chat.image_preview.copied');
+	return store.getTranslation('chat.image_preview.copy');
 });
 
 function handleClose() {

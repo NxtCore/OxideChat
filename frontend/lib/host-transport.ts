@@ -54,15 +54,20 @@ function abortError(): Error {
 }
 
 /** In parts, with a pause after each, so that a large upload does not stop the screen. The length of a part divides by three, or its base64 would end in padding. */
-async function base64Encode(data: Uint8Array): Promise<string> {
+async function base64Encode(data: Uint8Array | Blob, check: () => void): Promise<string> {
 	const parts: string[] = [];
-	for (let at = 0; at < data.length; at += ENCODE_PART_BYTES) {
+	const length = data instanceof Blob ? data.size : data.length;
+	for (let at = 0; at < length; at += ENCODE_PART_BYTES) {
 		if (at) await new Promise(done => setTimeout(done));
-		const part = data.subarray(at, at + ENCODE_PART_BYTES);
+		check();
+		const end = at + ENCODE_PART_BYTES;
+		const part = data instanceof Blob ? new Uint8Array(await data.slice(at, end).arrayBuffer()) : data.subarray(at, end);
+		check();
 		let binary = '';
 		for (let i = 0; i < part.length; i += ENCODE_CALL_BYTES) binary += String.fromCharCode(...part.subarray(i, i + ENCODE_CALL_BYTES));
 		parts.push(btoa(binary));
 	}
+	check();
 	return parts.join('');
 }
 
@@ -85,15 +90,16 @@ interface EncodedBody {
 async function encodeBody(
 	body: BodyInit | null | undefined,
 	method: string,
-	headers: Headers
+	headers: Headers,
+	check: () => void
 ): Promise<EncodedBody> {
 	if (body == null) return {data: null, contentType: null};
 	if (typeof body === 'string') {
-		return {data: await base64Encode(new TextEncoder().encode(body)), contentType: 'text/plain;charset=UTF-8'};
+		return {data: await base64Encode(new TextEncoder().encode(body), check), contentType: 'text/plain;charset=UTF-8'};
 	}
 	if (body instanceof URLSearchParams) {
 		return {
-			data: await base64Encode(new TextEncoder().encode(body.toString())),
+			data: await base64Encode(new TextEncoder().encode(body.toString()), check),
 			contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
 		};
 	}
@@ -102,36 +108,38 @@ async function encodeBody(
 			const request = new Request('http://localhost/', {method, headers, body});
 			const buffer = await request.arrayBuffer();
 			return {
-				data: await base64Encode(new Uint8Array(buffer)),
+				data: await base64Encode(new Uint8Array(buffer), check),
 				contentType: request.headers.get('Content-Type'),
 			};
 		} catch {
-			return encodeMultipartManually(body);
+			check();
+			return encodeMultipartManually(body, check);
 		}
 	}
 	if (body instanceof Blob) {
 		return {
-			data: await base64Encode(new Uint8Array(await body.arrayBuffer())),
+			data: await base64Encode(body, check),
 			contentType: body.type || 'application/octet-stream',
 		};
 	}
 	if (body instanceof ArrayBuffer) {
-		return {data: await base64Encode(new Uint8Array(body)), contentType: null};
+		return {data: await base64Encode(new Uint8Array(body), check), contentType: null};
 	}
 	if (ArrayBuffer.isView(body)) {
 		return {
-			data: await base64Encode(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)),
+			data: await base64Encode(new Uint8Array(body.buffer, body.byteOffset, body.byteLength), check),
 			contentType: null,
 		};
 	}
 	throw new Error('host-transport: unsupported body type');
 }
 
-async function encodeMultipartManually(body: FormData): Promise<EncodedBody> {
+async function encodeMultipartManually(body: FormData, check: () => void): Promise<EncodedBody> {
 	const boundary = `----oxidechat${Math.random().toString(36).slice(2)}`;
 	const encoder = new TextEncoder();
 	const parts: Uint8Array[] = [];
 	for (const [name, value] of body.entries()) {
+		check();
 		parts.push(encoder.encode(`--${boundary}\r\n`));
 		if (value instanceof Blob) {
 			const filename = escapeMultipartName(value instanceof File ? value.name : 'file');
@@ -157,7 +165,7 @@ async function encodeMultipartManually(body: FormData): Promise<EncodedBody> {
 		offset += part.length;
 	}
 	return {
-		data: await base64Encode(merged),
+		data: await base64Encode(merged, check),
 		contentType: `multipart/form-data; boundary=${boundary}`,
 	};
 }
@@ -198,13 +206,16 @@ export function createHostTransport(
 			throw new Error('host-transport: invalid URL');
 		}
 		const session = transport.epoch();
-		if (signal?.aborted) throw abortError();
-		if (resolved.origin !== origin && isLocalUrl(resolved.href)) {
-			if (!(await allowLocal(resolved))) throw new Error('host-transport: local address not allowed');
+		const check = () => {
 			if (signal?.aborted) throw abortError();
 			if (transport.epoch() !== session) throw new Error('host-transport: session cleared');
+		};
+		check();
+		if (resolved.origin !== origin && isLocalUrl(resolved.href)) {
+			if (!(await allowLocal(resolved))) throw new Error('host-transport: local address not allowed');
+			check();
 		}
-		const encoded = await encodeBody(body, method, headers);
+		const encoded = await encodeBody(body, method, headers, check);
 		if (encoded.contentType && !headers.has('Content-Type')) {
 			headers.set('Content-Type', encoded.contentType);
 		}
@@ -212,8 +223,7 @@ export function createHostTransport(
 		const headerPairs: [string, string][] = [];
 		headers.forEach((value, name) => headerPairs.push([name, value]));
 
-		if (signal?.aborted) throw abortError();
-		if (transport.epoch() !== session) throw new Error('host-transport: session cleared');
+		check();
 		let startResult: StartResult;
 		try {
 			const raw = transport.start(
@@ -262,8 +272,9 @@ export function createHostTransport(
 			throw new Error(typeof error === 'string' ? error : 'host-transport: request failed');
 		}
 
-		if (transport.epoch() !== epoch) {
+		if (cancelled || epoch !== session || transport.epoch() !== epoch) {
 			cleanup();
+			if (cancelled) throw abortError();
 			throw new Error('host-transport: session cleared');
 		}
 
@@ -289,6 +300,11 @@ export function createHostTransport(
 				}
 				try {
 					const raw = await transport.read(handle, READ_CHUNK_BYTES);
+					if (cancelled || transport.epoch() !== epoch) {
+						cleanup();
+						controller.error(cancelled ? abortError() : new Error('host-transport: session cleared'));
+						return;
+					}
 					const result = JSON.parse(raw) as ReadResult;
 					if (result.done) {
 						controller.close();
@@ -308,7 +324,7 @@ export function createHostTransport(
 				cancelled = true;
 				cleanup();
 			},
-		});
+		}, {highWaterMark: 0});
 
 		return new Response(stream, {
 			status: meta.status,

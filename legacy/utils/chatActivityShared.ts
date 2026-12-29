@@ -1,4 +1,4 @@
-import type {ChatMessageToolCall} from '../types/chat';
+import type {ChatMessageContentPart, ChatMessageToolCall} from '../types/chat';
 import {formatElapsed} from './subagents';
 
 export type ActivityState = 'running' | 'done' | 'failed' | 'stopped';
@@ -6,6 +6,30 @@ export type ActivityState = 'running' | 'done' | 'failed' | 'stopped';
 export type KnowledgeSource = {n: number; title: string; section: string | null; url: string | null; text: string; page: number | null};
 
 export type TurnBlock<T> = {steps: T[]} | {part: T};
+
+type AgentResult = Extract<ChatMessageContentPart, {type: 'agent_result'}>;
+
+function subagentId(value: unknown): string | null {
+	while (typeof value === 'string') value = parseJson(value);
+	return value && typeof value === 'object' && 'agent_id' in value && typeof value.agent_id === 'string' ? value.agent_id : null;
+}
+
+export function indexToolCalls(parts: readonly ChatMessageContentPart[], tools: readonly ChatMessageToolCall[]) {
+	const byId = new Map(tools.map(tool => [tool.tool_call_id, tool]));
+	const following = new Map<string, AgentResult>();
+	const calls = new Map<string, {tool?: ChatMessageToolCall; agentId: string | null; savedResult: AgentResult | null}>();
+	for (let i = parts.length - 1; i >= 0; i--) {
+		const part = parts[i]!;
+		if (part.type === 'agent_result') following.set(part.agent_id, part);
+		if (part.type !== 'tool_call') continue;
+		const tool = byId.get(part.id);
+		const agent = part.name === 'spawn_agent' || part.name === 'message_agent';
+		const agentId = agent ? subagentId(tool?.output) ?? subagentId(tool?.input_args) : null;
+		const savedResult = agentId && !tool?.error ? following.get(agentId) ?? null : null;
+		calls.set(part.id, {tool, agentId, savedResult});
+	}
+	return calls;
+}
 
 export function groupTurn<T>(parts: T[], roleOf: (part: T) => 'step' | 'agent' | 'result' | 'text' | 'content', ended: boolean): TurnBlock<T>[] {
 	const finalRole = parts.length ? roleOf(parts.at(-1)!) : null;

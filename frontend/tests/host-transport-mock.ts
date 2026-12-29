@@ -8,6 +8,7 @@ export interface MockTransportOptions {
 	chunks?: string[];
 	readError?: string;
 	deferReads?: boolean;
+	clearOnRead?: boolean;
 }
 
 export interface MockTransportHandle {
@@ -87,6 +88,7 @@ export function createTransportMock(options: MockTransportOptions = {}): MockTra
 				return Promise.resolve(JSON.stringify({done: true}));
 			}
 			const data = entry.chunks[entry.index++];
+			if (options.clearOnRead) transport.clear();
 			return Promise.resolve(JSON.stringify({done: false, data}));
 		},
 		cancel: (handle: number) => {

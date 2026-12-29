@@ -282,6 +282,8 @@ export const useChatStore = defineStore('chat', {
 		async fetchChats(params?: ChatListParams & {append?: boolean; refresh?: boolean}) {
 			const {append = false, refresh = false, ...filters} = params ?? {};
 			const sequence = ++this.chatListSequence;
+			const epoch = sessionEpoch();
+			const current = () => epoch === sessionEpoch() && sequence === this.chatListSequence;
 			if (append) {
 				this.chatsLoadingMore = true;
 			} else {
@@ -296,7 +298,7 @@ export const useChatStore = defineStore('chat', {
 			try {
 				const {$customFetch} = useNuxtApp();
 				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {query: {...filters, ...cursorQuery(append ? this.chatCursor : null)}});
-				if (sequence !== this.chatListSequence) return;
+				if (!current()) return;
 				if (append) {
 					appendUnique(this.chats, pageData.items, chat => chat.id);
 				} else {
@@ -305,14 +307,14 @@ export const useChatStore = defineStore('chat', {
 				this.chatCursor = cursorFromPage(pageData.items);
 				this.hasMoreChats = pageData.has_more;
 			} catch (e) {
-				if (sequence !== this.chatListSequence) return;
+				if (!current()) return;
 				console.error('Failed to fetch chats:', e);
 				if (append || refresh) {
 					const store = useMainStore();
 					store.toast(store.getTranslation(append ? 'chat.list.load_more_failed' : 'chat.errors.network_failed'), {type: 'error'});
 				}
 			} finally {
-				if (sequence === this.chatListSequence) {
+				if (current()) {
 					if (append) {
 						this.chatsLoadingMore = false;
 					} else {
@@ -334,6 +336,8 @@ export const useChatStore = defineStore('chat', {
 		async fetchArchivedChats(params?: {append?: boolean}) {
 			const append = Boolean(params?.append);
 			const sequence = ++this.archivedListSequence;
+			const epoch = sessionEpoch();
+			const current = () => epoch === sessionEpoch() && sequence === this.archivedListSequence;
 			this.archivedLoadFailed = false;
 			if (append) {
 				this.archivedChatsLoadingMore = true;
@@ -348,7 +352,7 @@ export const useChatStore = defineStore('chat', {
 				const pageData = await $customFetch<PaginatedResponse<Chat>>('/api/v1/chats', {
 					query: {archived_only: true, size: 20, ...cursorQuery(this.archivedCursor)},
 				});
-				if (sequence !== this.archivedListSequence) return;
+				if (!current()) return;
 				if (append) {
 					appendUnique(this.archivedChatItems, pageData.items, chat => chat.id);
 				} else {
@@ -357,12 +361,12 @@ export const useChatStore = defineStore('chat', {
 				this.archivedCursor = cursorFromPage(pageData.items);
 				this.archivedHasMore = pageData.has_more;
 			} catch (e) {
-				if (sequence === this.archivedListSequence) {
+				if (current()) {
 					console.error('Failed to fetch archived chats:', e);
 					this.archivedLoadFailed = true;
 				}
 			} finally {
-				if (sequence === this.archivedListSequence) {
+				if (current()) {
 					if (append) {
 						this.archivedChatsLoadingMore = false;
 					} else {
@@ -818,6 +822,7 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		async init(opts: {initialChatId?: string | null} = {}) {
+			const epoch = sessionEpoch();
 			const workspaceStore = useWorkspaceStore();
 			const modelStore = useModelStore();
 			const mainStore = useMainStore();
@@ -838,18 +843,21 @@ export const useChatStore = defineStore('chat', {
 				tasks.push(this.fetchChat(initialChatId));
 			}
 			await Promise.all(tasks);
+			if (epoch !== sessionEpoch()) return;
 			workspaceStore.clearActiveIfMissing();
 			if (restoredWorkspaceId && !workspaceStore.activeWorkspaceId) await this.fetchChats();
+			if (epoch !== sessionEpoch()) return;
 			workspaceStore.applyWorkspaceAccent();
 			if (!this.activeChat || !modelStore.selectedModel) await modelStore.resetComposerToDefaults();
-			this.initialized = true;
+			if (epoch === sessionEpoch()) this.initialized = true;
 		},
 
 		async refreshSharedData() {
 			const modelStore = useModelStore();
 			if (!modelStore.stale) return;
+			const epoch = sessionEpoch();
 			await Promise.all([usePreferencesStore().fetchPreferences(), modelStore.fetchModels()]);
-			if (!this.activeChat) await modelStore.resetComposerToDefaults();
+			if (epoch === sessionEpoch() && !this.activeChat) await modelStore.resetComposerToDefaults();
 		},
 	},
 });

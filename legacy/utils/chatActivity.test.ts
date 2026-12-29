@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {formatDuration, groupTurn, knowledgeSources, thoughtExcerpt, toolImage, toolLabel, toolState, toolTarget} from './chatActivity';
+import {formatDuration, groupTurn, indexToolCalls, knowledgeSources, thoughtExcerpt, toolImage, toolLabel, toolState, toolTarget} from './chatActivity';
 
 const roleOf = (part: string) =>
 	part.startsWith('step') ? 'step' : part.startsWith('agent') ? 'agent' : part.startsWith('result') ? 'result' : part.startsWith('text') ? 'text' : 'content';
@@ -81,4 +81,19 @@ test('formats durations', () => {
 test('drops source links that are not http', () => {
 	const output = JSON.stringify({sources: [{title: 'A', url: 'javascript:alert(1)'}, null, {knowledge_base: 'KB', url: 'https://a.test'}]});
 	expect(knowledgeSources({tool_name: 'knowledge_search', output}).map(source => [source.title, source.url])).toEqual([['A', null], ['KB', 'https://a.test']]);
+});
+
+test('each subagent call gets the nearest following result for its agent', () => {
+	const call = (id: string) => ({type: 'tool_call' as const, id, name: 'message_agent', arguments: ''});
+	const result = (agent_id: string, result: string) => ({type: 'agent_result' as const, agent_id, agent: 'helper', status: 'done' as const, result});
+	const tools = ['one', 'two', 'failed', 'live'].map(tool_call_id => ({
+		tool_call_id, tool_name: 'message_agent', input_args: '{"agent_id":"a"}', output: null, error: tool_call_id === 'failed' ? 'failed' : null,
+		execution_ms: null, tool_id: null, tool_function: null,
+	}));
+	const parts = [call('one'), result('b', 'other'), result('a', 'first'), call('two'), call('failed'), result('a', 'second'), call('live')];
+	const index = indexToolCalls(parts, tools);
+	expect(index.get('one')?.savedResult?.result).toBe('first');
+	expect(index.get('two')?.savedResult?.result).toBe('second');
+	expect(index.get('failed')?.savedResult).toBeNull();
+	expect(index.get('live')?.savedResult).toBeNull();
 });

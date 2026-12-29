@@ -93,7 +93,7 @@ export async function openPage(): Promise<any> {
 	const connected = await connection();
 	const server = {url: connected?.server ?? fallback.url};
 	for (const key of await Storage.keys()) if (key.endsWith('|cookies')) await Storage.removeItem(key);
-	const hostStorage = installed ? openHostStorage() : null;
+	const hostStorage = installed ? openHostStorage(() => connection()?.server === server.url) : null;
 	const storage = hostStorage ? prefixStorage(server.url, hostStorage) : await openStorage(server.url);
 	if (hostStorage) {
 		registerStorageFlush(hostStorage.flush);

@@ -1,3 +1,4 @@
+import {sessionEpoch} from '../../legacy/utils/inflight';
 import {window} from '../lib/browser';
 import {useNuxtApp} from '../lib/nuxt';
 import {clearChatDraft} from '../../legacy/utils/chatDraft';
@@ -47,15 +48,16 @@ export const useWorkspaceStore = defineStore('workspace', {
 
 	actions: {
 		async fetchWorkspaces() {
+			const epoch = sessionEpoch();
 			this.workspacesLoading = true;
 			try {
 				const {$customFetch} = useNuxtApp();
 				const workspaces = await $customFetch('/api/v1/workspaces');
-				this.workspaces = workspaces as Workspace[];
+				if (epoch === sessionEpoch()) this.workspaces = workspaces as Workspace[];
 			} catch (e) {
-				console.error('Failed to fetch workspaces:', e);
+				if (epoch === sessionEpoch()) console.error('Failed to fetch workspaces:', e);
 			} finally {
-				this.workspacesLoading = false;
+				if (epoch === sessionEpoch()) this.workspacesLoading = false;
 			}
 		},
 

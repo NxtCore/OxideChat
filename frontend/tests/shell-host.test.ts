@@ -203,11 +203,11 @@ test('a reload that finishes after A returns is recorded before A is offered aga
 
 test('an interface that failed its trial is offered, not installed again', async () => {
 	const restarts: string[] = [];
-	const app = await openDesktop({connection: {...activeConnection, failed: newHash}, manifest: newInterface, verifyResult: 'failed'}, restarts);
+	const app = await openDesktop({connection: {...activeConnection, failed: newHash}, manifest: newInterface, verifyResult: 'ok'}, restarts);
 	await app.press('id:verify-follow');
 	await app.waitFor('text:verified');
 	await app.waitUntil(() => app.texts('id:offers')[0] === '1');
-	expect(log(app)).toContain('verify:failed');
+	expect(log(app)).toContain('verify:ok');
 	expect(log(app)).not.toContain('install:');
 	expect(restarts).toEqual([]);
 	expect(app.host.calls()).toEqual([]);
@@ -215,7 +215,7 @@ test('an interface that failed its trial is offered, not installed again', async
 
 test('a later interface is installed at once although an earlier one failed', async () => {
 	const restarts: string[] = [];
-	const app = await openDesktop({connection: {...activeConnection, failed: 'c'.repeat(64)}, manifest: newInterface, verifyResult: 'failed'}, restarts);
+	const app = await openDesktop({connection: {...activeConnection, failed: 'c'.repeat(64)}, manifest: newInterface, verifyResult: 'ok'}, restarts);
 	await app.press('id:verify-follow');
 	await app.waitUntil(() => restarts.length === 1);
 	expect(log(app)).toContain('install:ok');
@@ -259,3 +259,13 @@ for (const verifyResult of ['empty', 'failed'] as const) {
 		expect(restarts).toEqual(['restart']);
 	});
 }
+
+test('a saved digest cannot override failed verification', async () => {
+	const restarts: string[] = [];
+	const app = await openDesktop({connection: activeConnection, manifest: activeInterface, verifyResult: 'failed'}, restarts);
+	await app.press('id:verify-follow');
+	await app.waitUntil(() => app.texts('id:status')[0] !== 'verifying');
+	expect(app.texts('id:status')).toEqual(['restarting']);
+	expect(log(app)).not.toContain('check:');
+	expect(restarts).toEqual(['restart']);
+});

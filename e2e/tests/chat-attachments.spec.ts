@@ -141,7 +141,7 @@ test.describe('chat file attachments', () => {
 			const composer = page.locator('textarea').first();
 			await composer.fill('Too much');
 			await composer.press('Enter');
-			await expect(page.getByText(t('chat.errors.context_too_large').split('{tokens}')[0].trim())).toBeVisible();
+			await expect(page.locator('[data-sonner-toast]').filter({hasText: t('chat.errors.context_too_large').split('{tokens}')[0].trim()})).toBeVisible();
 			await expect(page).toHaveURL(/\/$/);
 			await expect(page.locator('textarea').first()).toHaveValue('Too much');
 			await expect(page.getByTestId('attached-file')).toHaveText(['first.txt', 'second.txt']);

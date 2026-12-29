@@ -28,7 +28,7 @@
 		position="top-center"
 		:visible-toasts="5"
 		:toast-options="{
-			descriptionClass: '!text-white',
+			descriptionClass: 'text-popover-foreground',
 		}"
 	/>
 </template>

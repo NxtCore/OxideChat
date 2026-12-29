@@ -26,7 +26,7 @@ import CodePreview from './CodePreview';
 import ImagePreview from '../ImagePreview';
 import ChatActivity from './activity/ChatActivity';
 import ActivitySources from './activity/ActivitySources';
-import {groupTurn, type RawStep} from '../../utils/chatActivity';
+import {groupTurn, indexToolCalls, type RawStep} from '../../utils/chatActivity';
 import InteractiveUiRenderer from './interactive/InteractiveUiRenderer';
 import {canRenderInteractiveUi, hasInteractiveUi, splitInteractiveSegments, type UiNode} from '../../../legacy/utils/interactiveUi';
 import type {ChatMessage, ChatMessageContentPart, ModelList} from '../../../legacy/types/chat';
@@ -49,7 +49,6 @@ import {fileUrl} from '../../composables/api/files';
 import {useInteractiveUiMessage} from '../../composables/useInteractiveUiMessage';
 import type {ComponentProps} from '../../lib/vue';
 
-type AgentResultPart = Extract<ChatMessageContentPart, {type: 'agent_result'}>;
 
 type RenderedInteractiveSegment = {key: string; type: 'markdown'; html?: string; blocks?: RenderedMarkdownBlock[]} | {key: string; type: 'ui'; nodes: UiNode[]};
 
@@ -114,23 +113,13 @@ export default function ChatMessageItem(
 
 	const contentBlockCache = createStreamingBlockCache();
 	const reasoningBlockCache = createStreamingBlockCache();
-	const partBlockCaches = new Map<number, StreamingBlockCache>();
-	const segmentBlockCaches = new Map<string, StreamingBlockCache>();
+	const blockCaches = new Map<string | number, StreamingBlockCache>();
 
-	function getSegmentBlockCache(key: string): StreamingBlockCache {
-		let cache = segmentBlockCaches.get(key);
+	function getBlockCache(key: string | number): StreamingBlockCache {
+		let cache = blockCaches.get(key);
 		if (!cache) {
 			cache = createStreamingBlockCache();
-			segmentBlockCaches.set(key, cache);
-		}
-		return cache;
-	}
-
-	function getPartBlockCache(index: number): StreamingBlockCache {
-		let cache = partBlockCaches.get(index);
-		if (!cache) {
-			cache = createStreamingBlockCache();
-			partBlockCaches.set(index, cache);
+			blockCaches.set(key, cache);
 		}
 		return cache;
 	}
@@ -151,18 +140,6 @@ export default function ChatMessageItem(
 	/** The first message of a subagent chat is the task its main chat gave it. */
 	const isTask = computed(() => isUser.value && !!chatStore.activeChat?.subagent && chatStore.messages[0]?.id === props.message.id);
 
-	const SUBAGENT_CALLS = ['spawn_agent', 'message_agent'];
-
-	function subagentId(value: unknown): string | null {
-		if (typeof value === 'string') {
-			try {
-				return subagentId(JSON.parse(value));
-			} catch {
-				return null;
-			}
-		}
-		return value && typeof value === 'object' && typeof (value as any).agent_id === 'string' ? (value as any).agent_id : null;
-	}
 	const isStreaming = computed(() => props.message.id.startsWith('streaming-') && !props.message.stream_error && !props.message.guard_blocked);
 	const isPersisted = computed(() => isPersistedMessageId(props.message.id));
 	const canRetry = computed(() => !chatStore.activeChat?.subagent && (isPersisted.value || chatStore.messages.at(-1)?.id === props.message.id));
@@ -247,7 +224,7 @@ export default function ChatMessageItem(
 			}
 			if (streaming) {
 				const cacheKey = `${cachePrefix}-md-${seg.index}`;
-				const cache = getSegmentBlockCache(cacheKey);
+				const cache = getBlockCache(cacheKey);
 				return {
 					key: cacheKey,
 					type: 'markdown' as const,
@@ -296,7 +273,7 @@ export default function ChatMessageItem(
 	function renderPartStreamingBlocks(index: number, fullText: string, animated: boolean): RenderedMarkdownBlock[] {
 		void highlightRevision.value;
 		const text = animated ? stream.reveal(index, fullText) : fullText;
-		const cache = getPartBlockCache(index);
+		const cache = getBlockCache(index);
 		return animated
 			? renderStreamingBlocks(text, cache, (markup, blockIdx) => stream.decorate(`part:${index}:${blockIdx}`, markup))
 			: renderStreamingBlocks(text, cache);
@@ -324,6 +301,8 @@ export default function ChatMessageItem(
 		return (props.message.tool_calls ?? []).map(tool => ({...tool, tool_name: names.get(tool.tool_call_id) ?? tool.tool_name}));
 	});
 
+	const indexedCalls = computed(() => indexToolCalls(props.message.content_parts ?? [], toolCalls.value));
+
 	const orderedParts = computed(() => {
 		if (!hasInterleavedParts.value || !Array.isArray(props.message.content_parts)) return [];
 		const parts = props.message.content_parts.filter(part => part.type !== 'tool_result' && part.type !== 'file');
@@ -334,15 +313,11 @@ export default function ChatMessageItem(
 				return {type: 'agent_result' as const, saved: part, agentId: part.agent_id, agent: part.agent, status: part.status, result: part.result};
 			}
 			if (part.type === 'tool_call') {
-				const tool = toolCalls.value.find(tc => tc.tool_call_id === part.id);
-				if (SUBAGENT_CALLS.includes(part.name)) {
-					const agentId = subagentId(tool?.output) ?? subagentId(tool?.input_args);
-					const savedResult = tool?.error
-						? undefined
-						: parts.slice(index + 1).find((later): later is AgentResultPart => later.type === 'agent_result' && later.agent_id === agentId);
-					return {type: 'subagent' as const, tool, agentId, savedResult: savedResult ?? null};
+				const call = indexedCalls.value.get(part.id);
+				if (part.name === 'spawn_agent' || part.name === 'message_agent') {
+					return {type: 'subagent' as const, tool: call?.tool, agentId: call?.agentId ?? null, savedResult: call?.savedResult ?? null};
 				}
-				return {type: 'tool_call' as const, tool};
+				return {type: 'tool_call' as const, tool: call?.tool};
 			}
 			if (part.type === 'image') {
 				return {

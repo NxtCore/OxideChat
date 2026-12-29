@@ -1,5 +1,6 @@
 // The page element an NSH view is drawn as, for ported code that scrolls, measures or observes one.
 // shortcut: reads NSH's private ids on the web, and natively answers with what `measure` last gave, use NSH's own events once the web app is gone.
+import {lifecycle} from 'nsh';
 import {native, requestAnimationFrame, window} from './browser';
 
 const SKIP = '__v_skip';
@@ -16,14 +17,19 @@ class NativeElement {
 	scrollHeight = 1e7;
 	style = {};
 	private rect = {left: 0, top: 0, width: 0, height: 0};
+	private measuring?: Promise<typeof this.rect | null>;
 	private listeners = new Set<(event: any) => void>();
 
 	constructor(private node: any) {
 		this.measure();
-		setTimeout(() => this.measure(), WATCH_MS);
+		setTimeout(() => lifecycle() !== 'background' && this.measure(), WATCH_MS);
 	}
 
-	async measure() {
+	measure() {
+		return (this.measuring ??= this.readBounds().finally(() => (this.measuring = undefined)));
+	}
+
+	private async readBounds() {
 		const at = await this.node.measure().catch(() => null);
 		if (!at) return null;
 		const {width, height} = at.bounds.size;
@@ -134,33 +140,50 @@ export function dom(node: any): any {
 	});
 }
 
-/** Calls `changed` with the box of a native view whenever it is another one. */
-// shortcut: asks four times a second, use `onLayout` where a page watches many views.
+const watchers = new Set<() => void>();
+let poll: ReturnType<typeof setInterval> | undefined;
+
 function watchBox(target: any, others: any[], changed: (boxes: any[]) => void) {
-	let before = '';
+	const targets = [target, ...others];
+	let before: any[] = [];
+	let measuring = false;
 	const look = async () => {
-		const boxes = await Promise.all([target, ...others].map(item => elementOf(item)?.measure()));
-		const now = JSON.stringify(boxes);
-		if (!boxes[0] || now === before) return;
-		before = now;
-		changed(boxes);
+		if (measuring || lifecycle() === 'background') return;
+		measuring = true;
+		try {
+			const boxes = await Promise.all(targets.map(item => elementOf(item)?.measure()));
+			if (!watchers.has(look) || !boxes[0]) return;
+			if (boxes.every((box, i) => box?.width === before[i]?.width && box?.height === before[i]?.height && box?.top === before[i]?.top && box?.left === before[i]?.left)) return;
+			before = boxes;
+			changed(boxes);
+		} finally {
+			measuring = false;
+		}
 	};
-	look();
-	return setInterval(look, WATCH_MS);
+	watchers.add(look);
+	void look();
+	poll ??= setInterval(() => watchers.forEach(watch => watch()), WATCH_MS);
+	return () => {
+		watchers.delete(look);
+		if (watchers.size) return;
+		clearInterval(poll);
+		poll = undefined;
+	};
 }
 
 abstract class NativeObserving {
-	private watches = new Map<any, any>();
-	protected abstract watch(target: any): any;
+	private watches = new Map<any, () => void>();
+	protected abstract watch(target: any): () => void;
 	observe(target: any) {
-		this.watches.set(target, this.watch(target));
+		if (!this.watches.has(target)) this.watches.set(target, this.watch(target));
 	}
 	unobserve(target: any) {
-		clearInterval(this.watches.get(target));
+		this.watches.get(target)?.();
 		this.watches.delete(target);
 	}
 	disconnect() {
-		[...this.watches.keys()].forEach(target => this.unobserve(target));
+		this.watches.forEach(stop => stop());
+		this.watches.clear();
 	}
 }
 

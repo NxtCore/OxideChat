@@ -6,13 +6,14 @@ import BootScreen from '../components/BootScreen';
 import {$fetch, useNuxtApp} from '../lib/nuxt';
 import {useMainStore} from '../stores';
 import {changeServer} from '../lib/change-server';
-import {setUpdatesMock} from '../lib/shell';
+import {connect, setUpdatesMock} from '../lib/shell';
 import {createUpdatesMock} from './shell-mock';
 import {saveChatDraft, loadChatDraft} from '../../legacy/utils/chatDraft';
 
 usePage(await openPage());
 createStores();
-setUpdatesMock(createUpdatesMock().updates);
+const update = createUpdatesMock({deferInstall: true});
+setUpdatesMock(update.updates);
 const store = useMainStore();
 const status = signal('idle');
 const credentials = signal('present');
@@ -23,7 +24,7 @@ registerStorageFlush(() => {
 	return writable;
 });
 
-async function boot(body = false) {
+async function boot(body = false, path = '/api/v1/base') {
 	if (body) {
 		globalThis.fetch = async (_, options) => new Response(new ReadableStream({
 			start(controller) {
@@ -37,7 +38,7 @@ async function boot(body = false) {
 			options?.signal?.addEventListener('abort', () => reject(new Error('timeout')));
 		});
 	}
-	await $fetch('/api/v1/base').catch(() => status.set('timed out'));
+	await $fetch(path).catch(() => status.set('timed out'));
 }
 registerCredentialClear(() => credentials.set('cleared'));
 saveChatDraft('user', null, 'private');
@@ -63,6 +64,13 @@ mount(() => (
 		<Text testID="flushed">{flushed()}</Text>
 		<Text testID="boot" onPress={() => void boot()}>Boot</Text>
 		<Text testID="body" onPress={() => void boot(true)}>Body</Text>
+		<Text testID="chat" onPress={() => void boot(true, '/api/v1/chats/abc')}>Chat</Text>
+		<Text testID="install" onPress={() => void connect('https://new.example.com')}>Install</Text>
+		<Text testID="switch" onPress={() => {
+			store.auth.isAuthenticated = true;
+			void changeServer();
+			update.releaseInstall();
+		}}>Switch</Text>
 		<Text testID="storage" onPress={() => (writable = !writable)}>Toggle storage</Text>
 		<BootScreen />
 	</View>

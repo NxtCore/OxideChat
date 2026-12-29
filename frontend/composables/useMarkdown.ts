@@ -117,6 +117,9 @@ function createMarkedInstance(): Marked {
 					}
 				}
 
+				const store = useMainStore();
+				const preview = isPreviewable ? escapeHtml(store.getTranslation('chat.code_preview.preview')) : '';
+				const copy = escapeHtml(store.getTranslation('images.svg.copy'));
 				const previewAttr = isPreviewable ? `data-previewable="true"` : '';
 				const langAttr = rawLang ? `data-language="${escapeHtml(rawLang)}"` : '';
 
@@ -124,8 +127,8 @@ function createMarkedInstance(): Marked {
 					<div class="flex items-center justify-between px-4 py-2 bg-muted border-b border-border">
 						<span class="text-xs font-mono font-medium text-muted-foreground uppercase tracking-wide">${escapeHtml(rawLang || 'text')}</span>
 						<div class="flex gap-1">
-							${isPreviewable ? `<button type="button" class="code-block-preview-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Preview" aria-label="Preview code">${ICON_PLAY}</button>` : ''}
-							<button type="button" class="code-block-copy-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Copy" aria-label="Copy code">${ICON_COPY}</button>
+							${isPreviewable ? `<button type="button" class="code-block-preview-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="${preview}" aria-label="${preview}">${ICON_PLAY}</button>` : ''}
+							<button type="button" class="code-block-copy-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="${copy}" aria-label="${copy}">${ICON_COPY}</button>
 						</div>
 					</div>
 					<div class="overflow-x-auto [&>pre]:m-0! [&>pre]:p-4! [&>pre]:bg-transparent! [&_code]:font-mono [&_code]:text-sm [&_code]:leading-relaxed">${highlightedCode}</div>

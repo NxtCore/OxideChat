@@ -114,3 +114,26 @@ test('a failed private deletion is retried on the next flush without another edi
 	expect(storage.flush()).toBe(true);
 	expect(createHostStorage(fake.native).getItem(draft)).toBeNull();
 });
+
+test('private deletions survive a revision conflict and preserve unrelated newer values', () => {
+	const fake = fakeNative();
+	const draft = chatDraftKey('user', null);
+	fake.snapshot().values[draft] = 'private';
+	const first = createHostStorage(fake.native);
+	const second = createHostStorage(fake.native);
+	second.setItem('appearance', 'dark');
+	expect(second.flush()).toBe(true);
+	first.removeItem(draft);
+	expect(first.flush()).toBe(true);
+	expect(fake.snapshot().values).toEqual({appearance: 'dark'});
+	expect(first.getItem('appearance')).toBe('dark');
+});
+
+test('revision recovery never replays pending edits into a different server', () => {
+	const fake = fakeNative();
+	const storage = createHostStorage(fake.native, () => false);
+	storage.setItem('draft', 'private');
+	fake.snapshot().revision = 'different-server';
+	expect(storage.flush()).toBe(false);
+	expect(fake.snapshot().values).toEqual({});
+});

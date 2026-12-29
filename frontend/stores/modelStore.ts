@@ -33,10 +33,7 @@ export const useModelStore = defineStore('model', {
 		enabledTools: [] as string[],
 		selectedProviderSlug: null as string | null,
 		providerRoutingMode: 'prefer' as 'prefer' | 'lock',
-		providerOptions: [] as ProviderOption[],
-		providerOptionsModelId: null as string | null,
-		providerOptionsUnavailable: false,
-		providerOptionsLoading: false,
+		providerOptionsByModel: new Map<string, ProviderOptionsResponse | null>(),
 	}),
 
 	getters: {
@@ -122,6 +119,27 @@ export const useModelStore = defineStore('model', {
 			return !!selector?.enabled && !!kind && selector.provider_kinds.includes(kind);
 		},
 
+		providerOptionsModelId(): string | null {
+			return this.selectedModel ? baseModelId(this.selectedModel) : null;
+		},
+
+		currentProviderOptions(): ProviderOptionsResponse | null | undefined {
+			const id = this.providerOptionsModelId;
+			return id ? this.providerOptionsByModel.get(id) : undefined;
+		},
+
+		providerOptions(): ProviderOption[] {
+			return this.currentProviderOptions?.options ?? [];
+		},
+
+		providerOptionsUnavailable(): boolean {
+			return this.currentProviderOptions?.availability_state === 'USER_UNAVAILABLE';
+		},
+
+		providerOptionsLoading(): boolean {
+			return this.currentProviderOptions === null;
+		},
+
 		selectedProviderName(): string | null {
 			const slug = this.selectedProviderSlug;
 			if (!slug) return null;
@@ -159,6 +177,7 @@ export const useModelStore = defineStore('model', {
 					const {$customFetch} = useNuxtApp();
 					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
 					if (myEpoch !== sessionEpoch()) return;
+					if (this.stale) this.providerOptionsByModel = new Map();
 					this.models = models.items;
 					this.modelsLoaded = true;
 					missingModelKeys.clear();
@@ -266,28 +285,23 @@ export const useModelStore = defineStore('model', {
 		},
 
 		loadProviderOptions(): Promise<void> {
-			const model = this.selectedModel;
-			if (!model) return Promise.resolve();
-			const modelId = baseModelId(model);
-			if (this.providerOptionsModelId === modelId && this.providerOptions.length > 0) return Promise.resolve();
+			const modelId = this.providerOptionsModelId;
+			const cache = this.providerOptionsByModel;
+			if (!modelId || cache.get(modelId)) return Promise.resolve();
 			return inflight(`provider-options:${modelId}`, async () => {
-				const myEpoch = sessionEpoch();
-				this.providerOptionsLoading = true;
-				this.providerOptionsUnavailable = false;
+				const epoch = sessionEpoch();
+				cache.set(modelId, null);
 				try {
 					const res = await modelProviderOptions<ProviderOptionsResponse>(modelId);
-					if (myEpoch !== sessionEpoch()) return;
-					this.providerOptions = res.options ?? [];
-					this.providerOptionsUnavailable = res.availability_state === 'USER_UNAVAILABLE';
-					this.providerOptionsModelId = modelId;
+					if (epoch !== sessionEpoch() || cache !== this.providerOptionsByModel) return;
+					cache.set(modelId, res);
+					if (modelId !== this.providerOptionsModelId || this.providerRoutingMode === 'lock') return;
 					const picked = this.selectedProviderSlug;
-					if (picked && this.providerOptions.length > 0 && !this.providerOptions.some(o => o.provider_slug === picked)) this.setProviderSelection(null);
+					if (picked && res.options?.length && !res.options.some(o => o.provider_slug === picked)) this.setProviderSelection(null);
 				} catch (error) {
-					if (myEpoch !== sessionEpoch()) return;
+					if (epoch !== sessionEpoch() || cache !== this.providerOptionsByModel) return;
+					cache.delete(modelId);
 					console.error('Failed to load provider options:', error);
-					this.providerOptions = [];
-				} finally {
-					if (myEpoch === sessionEpoch()) this.providerOptionsLoading = false;
 				}
 			});
 		},
@@ -349,8 +363,6 @@ export const useModelStore = defineStore('model', {
 			const model = presetAsModel(preset, levelKey, useBudgetStore().isModelBlocked);
 			if (!model || model.level?.key !== levelKey) return;
 			this.selectedProviderSlug = null;
-			this.providerOptions = [];
-			this.providerOptionsModelId = null;
 			this.setSelectedModel(model);
 		},
 
@@ -366,8 +378,6 @@ export const useModelStore = defineStore('model', {
 			}
 			if (model.model_id !== selected.model_id) {
 				this.selectedProviderSlug = null;
-				this.providerOptions = [];
-				this.providerOptionsModelId = null;
 			}
 			this.setSelectedModel(model);
 		},
