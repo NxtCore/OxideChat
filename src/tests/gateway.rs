@@ -781,6 +781,8 @@ mod estimate {
 		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "n_predict": 5000}));
 		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
 		assert_eq!(unknown.estimate_for(Some(64)).output, 5000);
+		let body = fields(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 100_000, "n_predict": -1}));
+		assert_eq!(unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens().output, 100_000);
 		assert!(fallback.input > 0);
 	}
 
@@ -940,6 +942,40 @@ mod forms {
 }
 
 #[cfg(test)]
+mod opening_errors {
+	use crate::routes::gateway::media::opening_error;
+	use axum::body::{Body, to_bytes};
+	use axum::http::{StatusCode, header::CONTENT_TYPE};
+	use axum::response::Response;
+
+	fn stream(chunks: &[&'static str]) -> Result<Response, axum::http::Error> {
+		let chunks: Vec<Result<&'static str, std::io::Error>> = chunks.iter().map(|chunk| Ok(*chunk)).collect();
+		Response::builder().header(CONTENT_TYPE, "text/event-stream").body(Body::from_stream(futures_util::stream::iter(chunks)))
+	}
+
+	#[tokio::test]
+	async fn a_stream_that_opens_with_an_error_is_a_failed_attempt() -> Result<(), Box<dyn std::error::Error>> {
+		for (error, status) in [(r#"{"code": 429}"#, 429), (r#"{"code": "503"}"#, 503), (r#"{"message": "x"}"#, 502), (r#"{"code": 200}"#, 502)] {
+			let event: &'static str = Box::leak(format!("\"error\": {error}}}\r\n\r\n").into_boxed_str());
+			let response = opening_error(stream(&[": wait\n\nda", "ta: {", event])?).await;
+			assert_eq!(response.status().as_u16(), status);
+			let body: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 1024).await?)?;
+			assert!(body["error"].is_object());
+		}
+		Ok(())
+	}
+
+	#[tokio::test]
+	async fn any_other_stream_is_relayed_unchanged() -> Result<(), Box<dyn std::error::Error>> {
+		for chunks in [&["data: {\"choices\": []", "}\n\n", "data: {\"error\": {\"code\": 429}}\n\n"][..], &["data: [DONE]\n\n"], &["data: {\"error\": null}\n\n"], &["no event"], &[]] {
+			let response = opening_error(stream(chunks)?).await;
+			assert_eq!(response.status(), StatusCode::OK);
+			assert_eq!(to_bytes(response.into_body(), 1024).await?, chunks.concat().as_bytes());
+		}
+		Ok(())
+	}
+}
+
 mod authentication {
 	use super::support::*;
 	use crate::types::*;
