@@ -226,6 +226,19 @@ mod tests {
 			let id = create_model(&pool, provider_id, model_id, name, true).await;
 			sqlx::query("UPDATE models SET capabilities = $2::jsonb WHERE id = $1").bind(id).bind(capabilities).execute(&pool).await.unwrap();
 		}
+		for (model_id, name, capabilities, outputs) in [
+			("omni", "Omni", r#"["VIDEO_GENERATION", "REASONING"]"#, r#"["TEXT", "VIDEO"]"#),
+			("veo", "Veo", r#"["VIDEO_GENERATION"]"#, r#"["VIDEO"]"#),
+		] {
+			let id = create_model(&pool, provider_id, model_id, name, true).await;
+			sqlx::query("UPDATE models SET capabilities = $2::jsonb, output_modalities = $3::jsonb WHERE id = $1")
+				.bind(id)
+				.bind(capabilities)
+				.bind(outputs)
+				.execute(&pool)
+				.await
+				.unwrap();
+		}
 		let banana = create_model(&pool, provider_id, "banana", "Banana", true).await;
 		sqlx::query(r#"UPDATE models SET capabilities = '["IMAGE_GENERATION", "REASONING", "TOOLS"]', output_modalities = '["TEXT", "IMAGE"]' WHERE id = $1"#)
 			.bind(banana)
@@ -238,8 +251,9 @@ mod tests {
 			let pool = &pool;
 			async move { Model::list_for_admin(pool, &paged(1, 10), &params).await.unwrap().items.into_iter().map(|m| m.display_name).collect::<Vec<_>>() }
 		};
-		assert_eq!(names("chat").await, ["Chat"]);
-		assert_eq!(names("guard").await, ["Chat", "Decision"]);	}
+		assert_eq!(names("chat").await, ["Chat", "Omni"]);
+		assert_eq!(names("guard").await, ["Chat", "Decision", "Omni"]);
+	}
 
 	#[sqlx::test(migrations = "./migrations")]
 	async fn pagination_uses_extra_row_for_has_more(pool: PgPool) {
@@ -1077,6 +1091,9 @@ mod price_sheets {
 		assert_eq!(merged.rates.per_request, Some(0.02));
 		assert!(merged.rates.charges_per_unit());
 		assert!(!rates(0.0, 0.0).charges_per_unit());
+		let video: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "per_second": 0.6}]})).expect("sheet");
+		assert!(video.rates.charges_per_unit());
+		assert_eq!(video.to_engine().map(|pricing| pricing.optional.video_rates.len()), Some(1));
 		Ok(())
 	}
 

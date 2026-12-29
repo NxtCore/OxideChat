@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use omniference::server::SkinAwareJson;
 use omniference::skins::{OpenAIAudioSkin, OpenAICompletionsSkin, OpenAIDecisionsSkin, OpenAIEmbeddingsSkin, OpenAIErrorHandler, OpenAIImagesSkin, OpenAIOcrSkin, OpenAIRerankSkin, OpenAIResponsesSkin, Skin, SkinErrorHandler, SystemOneSkin};
+use omniference::types::ModelRef;
 use omniference::types::providers::openai::{OpenAIChatRequest, OpenAIResponsesRequestPayload};
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -93,8 +94,11 @@ pub async fn input_tokens(
 	Extension(log): Extension<RequestLogContext>,
 	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
 ) -> Response {
-	let messages = |body, model| OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok().map(|ir| ir.messages);
-	run_count(&state, (&context, log), GatewayRoute::INPUT_TOKENS, body, (messages, OpenAIResponsesSkin::handle_input_tokens)).await
+	let read = |mut body, model: ModelRef| {
+		OpenAIResponsesSkin::prepare_for_provider(&mut body, &model.provider.endpoint);
+		OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok()
+	};
+	run_count(&state, (&context, log), GatewayRoute::INPUT_TOKENS, body, (read, OpenAIResponsesSkin::handle_input_tokens)).await
 }
 
 fn media_scope<'a>(state: &'a JobState, context: &'a GatewayAuthContext, log: RequestLogContext, route: GatewayRoute, streaming: bool) -> GatewayRequestScope<'a> {
