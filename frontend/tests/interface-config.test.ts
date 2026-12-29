@@ -21,7 +21,7 @@ describe('interfaceConfig', () => {
 		expect(staged.capabilities.host).toEqual(nshJson.capabilities.host);
 		expect(staged.capabilities.host).toContain('shell.run');
 		expect(staged.capabilities.windows).toEqual(nshJson.capabilities.windows);
-		expect(staged.capabilities.openUrl).toBe(nshJson.capabilities.openUrl);
+		expect(staged.capabilities.openUrl).toEqual({schemes: ['https', 'http', 'mailto', 'tel']});
 		expect(staged.capabilities.application).toBe(nshJson.capabilities.application);
 		expect(staged.capabilities.clipboard).toBe(nshJson.capabilities.clipboard);
 		expect(staged.capabilities.picker).toBe(nshJson.capabilities.picker);

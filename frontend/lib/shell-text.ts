@@ -19,6 +19,10 @@ const en = {
 	damaged: 'The download was damaged. Please try again.',
 	refused: 'The app could not start what this server sent. Please try again or ask its administrator.',
 	failed: 'The connection failed. Please try again.',
+	local_title: 'Allow access to {origin}?',
+	local_description: 'Your server wants to use a service on this device or in your local network. It can then run every tool of that service. Only allow this if you added it yourself.',
+	local_allow: 'Allow',
+	local_deny: 'Don’t allow',
 };
 
 const de: typeof en = {
@@ -39,6 +43,11 @@ const de: typeof en = {
 	damaged: 'Der Download war beschädigt. Bitte versuche es erneut.',
 	refused: 'Die App konnte nicht starten, was dieser Server geschickt hat. Bitte versuche es erneut oder frag den Administrator.',
 	failed: 'Die Verbindung ist fehlgeschlagen. Bitte versuche es erneut.',
+	local_title: 'Zugriff auf {origin} erlauben?',
+	local_description: 'Dein Server möchte einen Dienst auf diesem Gerät oder in deinem lokalen Netzwerk nutzen. Er kann dann jedes Tool dieses Dienstes ausführen. Erlaube das nur, wenn du ihn selbst hinzugefügt hast.',
+	local_allow: 'Erlauben',
+	local_deny: 'Nicht erlauben',
 };
 
-export const shellText = (key: keyof typeof en) => (locale().startsWith('de') ? de : en)[key];
+export const shellText = (key: keyof typeof en, language = locale(), values: Record<string, string> = {}) =>
+	(language.startsWith('de') ? de : en)[key].replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);

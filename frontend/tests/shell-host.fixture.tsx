@@ -52,9 +52,9 @@ function doFollow() {
 async function doVerifyFollow() {
 	status.set('verifying');
 	try {
-		const verification = verifyActive();
+		verifyActive();
 		const saved = connection();
-		if (saved?.sha256) followServer(saved, ask, error => status.set(error.reason), verification === 'failed');
+		if (saved?.sha256) followServer(saved, ask, error => status.set(error.reason));
 		status.set('verified');
 	} catch (error) {
 		status.set(error instanceof Error ? error.message : String(error));

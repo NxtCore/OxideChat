@@ -1,7 +1,5 @@
 use std::{
 	collections::BTreeMap,
-	fs,
-	io::Write,
 	path::{Path, PathBuf},
 };
 
@@ -9,11 +7,31 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nsh_core::element::module;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tempfile::NamedTempFile;
+use thiserror::Error;
+
+use crate::files;
 
 const FORMAT_VERSION: u32 = 1;
 const MAX_SNAPSHOT_BYTES: usize = 5 * 1024 * 1024;
 const STORAGE_DIRECTORY: &str = "oxide-host-storage";
+
+#[derive(Debug, Error)]
+enum StorageError {
+	#[error("no active origin")]
+	NoOrigin,
+	#[error("storage directory unavailable")]
+	NoDirectory,
+	#[error("invalid storage snapshot")]
+	Invalid,
+	#[error("storage snapshot is too large")]
+	TooLarge,
+	#[error("stale storage snapshot")]
+	Stale,
+	#[error("storage failed: {0}")]
+	Io(#[from] std::io::Error),
+}
+
+type Result<T> = std::result::Result<T, StorageError>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,25 +41,38 @@ struct Snapshot {
 	values: BTreeMap<String, String>,
 }
 
+/// Persistent values of the interface, apart for every server.
 #[module]
 pub struct ScopedStorage;
 
 #[module]
 impl ScopedStorage {
-	pub fn read() -> Result<String, String> {
-		let (origin, directory) = context()?;
-		read_snapshot(Some(&origin), &directory)
+	/// The values stored for the connected server, with the revision `write` needs.
+	///
+	/// # Errors
+	///
+	/// Fails without a connected server, or when the storage directory cannot be read.
+	pub fn read() -> std::result::Result<String, String> {
+		context()
+			.and_then(|(origin, directory)| read_snapshot(Some(&origin), &directory))
+			.map_err(|error| error.to_string())
 	}
 
-	pub fn write(snapshot: String) -> Result<String, String> {
-		let (origin, directory) = context()?;
-		write_snapshot(Some(&origin), &directory, &snapshot)
+	/// Replaces the values stored for the connected server and returns them with their new revision.
+	///
+	/// # Errors
+	///
+	/// Fails without a connected server, for a snapshot that is invalid, too large or not based on the stored revision, or when writing fails.
+	pub fn write(snapshot: String) -> std::result::Result<String, String> {
+		context()
+			.and_then(|(origin, directory)| write_snapshot(Some(&origin), &directory, &snapshot))
+			.map_err(|error| error.to_string())
 	}
 }
 
-fn context() -> Result<(String, PathBuf), String> {
-	let origin = super::updates::active_origin().ok_or_else(|| "no active origin".to_owned())?;
-	let directory = nsh_core::data_dir().ok_or_else(|| "storage directory unavailable".to_owned())?;
+fn context() -> Result<(String, PathBuf)> {
+	let origin = super::updates::active_origin().ok_or(StorageError::NoOrigin)?;
+	let directory = nsh_core::data_dir().ok_or(StorageError::NoDirectory)?;
 	Ok((origin, directory))
 }
 
@@ -58,8 +89,8 @@ fn initial_revision(origin: &str) -> String {
 	digest(&[b"oxide-host-storage-empty-v1", origin.as_bytes()])
 }
 
-fn next_revision(previous: &str, origin: &str, values: &BTreeMap<String, String>) -> Result<String, String> {
-	let values = serde_json::to_vec(values).map_err(|error| format!("storage encoding failed: {error}"))?;
+fn next_revision(previous: &str, origin: &str, values: &BTreeMap<String, String>) -> Result<String> {
+	let values = serde_json::to_vec(values).map_err(|_| StorageError::Invalid)?;
 	Ok(digest(&[b"oxide-host-storage-revision-v1", previous.as_bytes(), origin.as_bytes(), &values]))
 }
 
@@ -75,29 +106,29 @@ fn valid_revision(revision: &str) -> bool {
 	URL_SAFE_NO_PAD.decode(revision).map(|decoded| decoded.len() == 32).unwrap_or(false)
 }
 
-fn validate(snapshot: &Snapshot) -> Result<(), String> {
+fn validate(snapshot: &Snapshot) -> Result<()> {
 	if snapshot.version != FORMAT_VERSION {
-		return Err("unsupported storage snapshot".to_owned());
+		return Err(StorageError::Invalid);
 	}
 	if !valid_revision(&snapshot.revision) {
-		return Err("invalid storage snapshot revision".to_owned());
+		return Err(StorageError::Invalid);
 	}
 	Ok(())
 }
 
-fn decode(bytes: &[u8]) -> Result<Snapshot, String> {
+fn decode(bytes: &[u8]) -> Result<Snapshot> {
 	if bytes.len() > MAX_SNAPSHOT_BYTES {
-		return Err("storage snapshot is too large".to_owned());
+		return Err(StorageError::TooLarge);
 	}
-	let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(|error| format!("invalid storage snapshot: {error}"))?;
+	let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(|_| StorageError::Invalid)?;
 	validate(&snapshot)?;
 	Ok(snapshot)
 }
 
-fn encode(snapshot: &Snapshot) -> Result<String, String> {
-	let encoded = serde_json::to_string(snapshot).map_err(|error| format!("storage encoding failed: {error}"))?;
+fn encode(snapshot: &Snapshot) -> Result<String> {
+	let encoded = serde_json::to_string(snapshot).map_err(|_| StorageError::Invalid)?;
 	if encoded.len() > MAX_SNAPSHOT_BYTES {
-		return Err("storage snapshot is too large".to_owned());
+		return Err(StorageError::TooLarge);
 	}
 	Ok(encoded)
 }
@@ -107,37 +138,25 @@ fn snapshot_path(directory: &Path, origin: &str) -> PathBuf {
 	directory.join(STORAGE_DIRECTORY).join(format!("{name}.json"))
 }
 
-fn read_file(path: &Path, origin: &str) -> Result<Snapshot, String> {
-	match fs::read(path) {
-		Ok(bytes) => decode(&bytes),
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(empty_snapshot(origin)),
-		Err(error) => Err(format!("storage read failed: {error}")),
+fn read_file(directory: &Path, origin: &str) -> Result<Snapshot> {
+	match files::read_bounded(directory, &snapshot_path(directory, origin), MAX_SNAPSHOT_BYTES)? {
+		Some(bytes) => Ok(decode(&bytes).unwrap_or_else(|_| empty_snapshot(origin))),
+		None => Ok(empty_snapshot(origin)),
 	}
 }
 
-fn read_snapshot(active_origin: Option<&str>, directory: &Path) -> Result<String, String> {
-	let origin = active_origin.ok_or_else(|| "no active origin".to_owned())?;
-	let snapshot = read_file(&snapshot_path(directory, origin), origin)?;
+fn read_snapshot(active_origin: Option<&str>, directory: &Path) -> Result<String> {
+	let origin = active_origin.ok_or(StorageError::NoOrigin)?;
+	let snapshot = read_file(directory, origin)?;
 	encode(&snapshot)
 }
 
-fn atomic_write(path: &Path, contents: &[u8]) -> Result<(), String> {
-	let parent = path.parent().ok_or_else(|| "storage path has no parent".to_owned())?;
-	fs::create_dir_all(parent).map_err(|error| format!("storage directory failed: {error}"))?;
-	let mut temporary = NamedTempFile::new_in(parent).map_err(|error| format!("storage temporary file failed: {error}"))?;
-	temporary.write_all(contents).map_err(|error| format!("storage write failed: {error}"))?;
-	temporary.as_file().sync_all().map_err(|error| format!("storage sync failed: {error}"))?;
-	temporary.persist(path).map_err(|error| format!("storage commit failed: {error}"))?;
-	Ok(())
-}
-
-fn write_snapshot(active_origin: Option<&str>, directory: &Path, serialized: &str) -> Result<String, String> {
-	let origin = active_origin.ok_or_else(|| "no active origin".to_owned())?;
+fn write_snapshot(active_origin: Option<&str>, directory: &Path, serialized: &str) -> Result<String> {
+	let origin = active_origin.ok_or(StorageError::NoOrigin)?;
 	let incoming = decode(serialized.as_bytes())?;
-	let path = snapshot_path(directory, origin);
-	let current = read_file(&path, origin)?;
+	let current = read_file(directory, origin)?;
 	if current.revision != incoming.revision {
-		return Err("stale storage snapshot".to_owned());
+		return Err(StorageError::Stale);
 	}
 	let revision = next_revision(&current.revision, origin, &incoming.values)?;
 	let next = Snapshot {
@@ -146,13 +165,14 @@ fn write_snapshot(active_origin: Option<&str>, directory: &Path, serialized: &st
 		values: incoming.values,
 	};
 	let encoded = encode(&next)?;
-	atomic_write(&path, encoded.as_bytes())?;
+	files::atomic_write(directory, &snapshot_path(directory, origin), encoded.as_bytes())?;
 	Ok(encoded)
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::fs;
 	use tempfile::tempdir;
 
 	fn with_values(serialized: &str, values: &[(&str, &str)]) -> String {
@@ -204,9 +224,9 @@ mod tests {
 		let initial = read_snapshot(Some(origin), directory.path()).unwrap();
 		write_snapshot(Some(origin), directory.path(), &with_values(&initial, &[("key", "value")])).unwrap();
 		let storage = directory.path().join(STORAGE_DIRECTORY);
-		let entries = fs::read_dir(storage).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+		let entries = fs::read_dir(storage).unwrap().collect::<std::io::Result<Vec<_>>>().unwrap();
 		assert_eq!(entries.len(), 1);
-		assert_eq!(entries[0].file_name().to_string_lossy().ends_with(".json"), true);
+		assert!(entries[0].path().extension().is_some_and(|extension| extension == "json"));
 		let loaded: Snapshot = serde_json::from_str(&read_snapshot(Some(origin), directory.path()).unwrap()).unwrap();
 		assert_eq!(loaded.values.get("key").map(String::as_str), Some("value"));
 	}
@@ -221,5 +241,30 @@ mod tests {
 		snapshot["origin"] = serde_json::Value::String("https://two.example".to_owned());
 		assert!(write_snapshot(Some(origin), directory.path(), &serde_json::to_string(&snapshot).unwrap()).is_err());
 		assert!(write_snapshot(Some(origin), directory.path(), &"x".repeat(MAX_SNAPSHOT_BYTES + 1)).is_err());
+	}
+
+	#[test]
+	fn a_damaged_file_starts_over_instead_of_blocking_the_app() {
+		let directory = tempdir().unwrap();
+		let origin = "https://one.example";
+		let initial = read_snapshot(Some(origin), directory.path()).unwrap();
+		write_snapshot(Some(origin), directory.path(), &with_values(&initial, &[("key", "value")])).unwrap();
+		fs::write(snapshot_path(directory.path(), origin), "{").unwrap();
+		let empty = read_snapshot(Some(origin), directory.path()).unwrap();
+		assert_eq!(empty, initial);
+		assert!(write_snapshot(Some(origin), directory.path(), &with_values(&empty, &[("key", "again")])).is_ok());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_symlinked_storage_directory_is_refused() {
+		let directory = tempdir().unwrap();
+		let elsewhere = tempdir().unwrap();
+		std::os::unix::fs::symlink(elsewhere.path(), directory.path().join(STORAGE_DIRECTORY)).unwrap();
+		let origin = "https://one.example";
+		assert!(read_snapshot(Some(origin), directory.path()).is_err());
+		let empty = encode(&empty_snapshot(origin)).unwrap();
+		assert!(write_snapshot(Some(origin), directory.path(), &with_values(&empty, &[("key", "value")])).is_err());
+		assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
 	}
 }

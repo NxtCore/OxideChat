@@ -9,7 +9,7 @@ import {barsPadding} from './lib/screen';
 import {startTheme} from './lib/theme-bridge';
 import {native, usePage} from './lib/browser';
 import {connection, followServer, verifyActive} from './lib/shell';
-import {shellText} from './lib/shell-text';
+import {appText} from './lib/app-text';
 import {cx} from './lib/utils';
 import {toast} from './lib/toast';
 import './stores/budgetStore';
@@ -32,17 +32,16 @@ import './stores/theme';
 import './stores/workspaceStore';
 
 if (native) {
-	const verification = verifyActive();
+	verifyActive();
 	const connected = connection();
 	if (connected?.sha256) {
 		followServer(
 			connected,
 			accept => {
-				const notice = toast.info(shellText('updated'), {duration: Infinity, action: {label: shellText('reload'), onClick: accept}});
+				const notice = toast.info(appText('updated'), {duration: Infinity, action: {label: appText('reload'), onClick: accept}});
 				return () => toast.dismiss(notice);
 			},
-			error => toast.error(shellText(error.reason)),
-			verification === 'failed'
+			error => toast.error(appText(error.reason))
 		);
 	}
 	usePage(await (await import('./lib/page')).openPage());

@@ -17,7 +17,13 @@ const mockOptions = (host.params ?? {}) as MockTransportOptions;
 const mock = createTransportMock(mockOptions);
 setTransportMock(mock.transport);
 
-const transport = createHostTransport('https://chat.example.com', fallback);
+const asked = signal('');
+const transport = createHostTransport('https://chat.example.com', fallback, undefined, async url => {
+	asked.update(before => `${before}${url.origin} `);
+	return url.port === '3000';
+});
+const large = new Uint8Array(1_000_000).map((_, i) => i % 251);
+const bodyMatches = signal('');
 
 async function doFetch(url: string, init?: RequestInit) {
 	status.set('fetching');
@@ -58,6 +64,20 @@ async function doFetchStream(url: string) {
 	refreshMockState();
 }
 
+async function doUpload() {
+	await transport.fetch('https://chat.example.com/api/v1/files', {method: 'POST', body: large});
+	const sent = atob(String(mock.lastStartRequest()?.body));
+	bodyMatches.set(String(sent.length === large.length && large.every((byte, i) => sent.charCodeAt(i) === byte)));
+}
+
+async function doFetchAborted() {
+	const controller = new AbortController();
+	const request = transport.fetch('https://chat.example.com/api/v1/base', {signal: controller.signal});
+	controller.abort();
+	result.set(await request.then(() => 'answered', error => error.name));
+	status.set('ok');
+}
+
 async function doFetchAbort(url: string) {
 	status.set('fetching');
 	const controller = new AbortController();
@@ -74,8 +94,8 @@ async function doFetchAbort(url: string) {
 		try {
 			await reader.read();
 			result.set('not-aborted');
-		} catch {
-			result.set('aborted');
+		} catch (error) {
+			result.set(`aborted:${(error as Error).name}`);
 		}
 		status.set('ok');
 	} catch (error) {
@@ -124,6 +144,20 @@ mount(() => (
 		<Text testID="fetch-204" onPress={() => void doFetch('https://chat.example.com/api/v1/empty')}>
 			Fetch 204
 		</Text>
+		<Text testID="fetch-local-allowed" onPress={() => void doFetch('http://localhost:3000/mcp')}>
+			Fetch allowed local
+		</Text>
+		<Text testID="fetch-local-refused" onPress={() => void doFetch('http://nas.local:4000/mcp')}>
+			Fetch refused local
+		</Text>
+		<Text testID="upload" onPress={() => void doUpload()}>
+			Upload
+		</Text>
+		<Text testID="fetch-aborted" onPress={() => void doFetchAborted()}>
+			Fetch aborted
+		</Text>
+		<Text testID="asked">{asked()}</Text>
+		<Text testID="body-matches">{bodyMatches()}</Text>
 		<Text testID="clear" onPress={doClear}>
 			Clear
 		</Text>

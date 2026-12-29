@@ -30,18 +30,25 @@ test('host storage keeps the synchronous localStorage adapter and draft keys', (
 	const fake = fakeNative();
 	const draft = chatDraftKey('user-1', 'chat-1');
 	fake.snapshot().values[`${origin}|${draft}`] = 'saved draft';
-	const storage = prefixStorage(origin, createHostStorage(fake.native));
+	const native = createHostStorage(fake.native);
+	const storage = prefixStorage(origin, native);
 
 	expect(storage.getItem(draft)).toBe('saved draft');
 	storage.setItem(draft, 'updated draft');
 	expect(storage.getItem(draft)).toBe('updated draft');
+	expect(fake.writes.length).toBe(0);
+	native.flush();
 	expect(fake.writes.length).toBe(1);
 	expect(fake.snapshot().values[`${origin}|${draft}`]).toBe('updated draft');
 	storage.setItem('plain', 'value');
 	expect(storage.getItem('plain')).toBe('value');
-	expect(fake.writes.length).toBe(2);
 	storage.removeItem(draft);
 	expect(storage.getItem(draft)).toBeNull();
+	native.flush();
+	expect(fake.writes.length).toBe(2);
+	expect(fake.snapshot().values).toEqual({[`${origin}|plain`]: 'value'});
+	native.flush();
+	expect(fake.writes.length).toBe(2);
 	expect(storage.keys()).toEqual(['plain']);
 });
 
@@ -53,29 +60,44 @@ test('host storage only exposes keys for the selected origin prefix', () => {
 		'https://two.example|other': 'two',
 		unprefixed: 'three',
 	};
-	const storage = prefixStorage(origin, createHostStorage(fake.native));
+	const native = createHostStorage(fake.native);
+	const storage = prefixStorage(origin, native);
 	expect(storage.keys()).toEqual(['mine']);
 	expect(storage.getItem('other')).toBeNull();
 	storage.setItem('new', 'value');
+	native.flush();
 	expect(fake.snapshot().values['https://two.example|other']).toBe('two');
 	expect(fake.snapshot().values.unprefixed).toBe('three');
 });
 
-test('a rejected stale write does not change the visible snapshot', () => {
+test('a burst of changes reaches the disk as one commit', async () => {
+	const fake = fakeNative();
+	const storage = createHostStorage(fake.native);
+	for (const text of ['h', 'he', 'hel', 'hell', 'hello']) storage.setItem('draft', text);
+	storage.setItem('draft', 'hello');
+	expect(fake.writes.length).toBe(0);
+	await new Promise(done => setTimeout(done, 400));
+	expect(fake.writes.length).toBe(1);
+	expect(fake.snapshot().values).toEqual({draft: 'hello'});
+});
+
+test('a rejected write keeps the app running with the values in memory', () => {
 	const fake = fakeNative();
 	const storage = createHostStorage(fake.native);
 	storage.setItem('key', 'before');
+	storage.flush();
 	fake.failWrites();
-	expect(() => storage.setItem('key', 'after')).toThrow('stale storage snapshot');
-	expect(storage.getItem('key')).toBe('before');
-	expect(() => storage.removeItem('key')).toThrow('stale storage snapshot');
-	expect(storage.getItem('key')).toBe('before');
+	storage.setItem('key', 'after');
+	storage.flush();
+	expect(storage.getItem('key')).toBe('after');
+	expect(fake.snapshot().values).toEqual({key: 'before'});
 });
 
 test('removing a missing key does not write a snapshot', () => {
 	const fake = fakeNative();
 	const storage = createHostStorage(fake.native);
 	storage.removeItem('missing');
+	storage.flush();
 	expect(fake.writes.length).toBe(0);
 	expect(storage.keys()).toEqual([]);
 });

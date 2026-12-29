@@ -203,9 +203,9 @@ test('a reload that finishes after A returns is recorded before A is offered aga
 	expect(saved(app).sha256).toBe(newHash);
 });
 
-test('failed desktop verification forces a manual prompt instead of an automatic retry', async () => {
+test('an interface that failed its trial is offered, not installed again', async () => {
 	const restarts: string[] = [];
-	const app = await openDesktop({connection: activeConnection, manifest: newInterface, verifyResult: 'failed'}, restarts);
+	const app = await openDesktop({connection: {...activeConnection, failed: newHash}, manifest: newInterface, verifyResult: 'failed'}, restarts);
 	await app.press('id:verify-follow');
 	await app.waitFor('text:verified');
 	await app.waitUntil(() => app.texts('id:offers')[0] === '1');
@@ -213,6 +213,16 @@ test('failed desktop verification forces a manual prompt instead of an automatic
 	expect(log(app)).not.toContain('install:');
 	expect(restarts).toEqual([]);
 	expect(app.host.calls()).toEqual([]);
+});
+
+test('a later interface is installed at once although an earlier one failed', async () => {
+	const restarts: string[] = [];
+	const app = await openDesktop({connection: {...activeConnection, failed: 'c'.repeat(64)}, manifest: newInterface, verifyResult: 'failed'}, restarts);
+	await app.press('id:verify-follow');
+	await app.waitUntil(() => restarts.length === 1);
+	expect(log(app)).toContain('install:ok');
+	expect(app.texts('id:offers')).toEqual(['0']);
+	expect(saved(app).sha256).toBe(newHash);
 });
 
 test('a successful desktop install restarts only after the native host answers', async () => {

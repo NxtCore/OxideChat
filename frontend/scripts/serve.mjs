@@ -8,10 +8,11 @@ import http from 'node:http';
 import https from 'node:https';
 import {isIP} from 'node:net';
 import {networkInterfaces} from 'node:os';
-import {extname, join, normalize} from 'node:path';
+import {extname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {startNsh} from './nsh.mjs';
+import {requestPath} from './request-path.mjs';
 
 const here = join(fileURLToPath(import.meta.url), '../..');
 const icons = join(here, '../legacy/node_modules/@lobehub/icons-static-svg/icons');
@@ -68,9 +69,8 @@ function isLocal(host = '') {
 
 function answer(req, res) {
 	if (dev && !isLocal(req.headers.host)) return res.writeHead(403).end();
-	const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname))
-		.replace(/^(\.\.[/\\])+/, '')
-		.replaceAll('\\', '/');
+	const path = requestPath(req.url);
+	if (path === null) return res.writeHead(400).end();
 	if (isSensitive(path)) return res.writeHead(403).end();
 	if (/^\/(api|openai|anthropic)\/|^\/health$/.test(path)) return proxy(req, res, api, {host: api.host, 'x-forwarded-for': req.socket.remoteAddress ?? ''});
 	const file = path.startsWith('/icons/providers/') ? join(icons, path.slice('/icons/providers/'.length)) : roots.map(root => join(root, path)).find(isFile);

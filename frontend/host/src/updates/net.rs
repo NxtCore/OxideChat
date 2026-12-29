@@ -14,7 +14,8 @@ pub(crate) const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_PACKAGE_BYTES: usize = 50 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MANIFEST_TIMEOUT: Duration = Duration::from_secs(10);
-const PACKAGE_TIMEOUT: Duration = Duration::from_secs(30);
+const PACKAGE_TIMEOUT: Duration = Duration::from_mins(15);
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) async fn manifest(server: &str, attempt: Option<u64>) -> Result<Manifest> {
 	let url = endpoint(server, "interface.json")?;
@@ -67,6 +68,7 @@ async fn download_inner(url: &Url, server: &str, maximum: usize, duration: Durat
 		.no_deflate()
 		.no_zstd()
 		.connect_timeout(CONNECT_TIMEOUT)
+		.read_timeout(STALL_TIMEOUT)
 		.timeout(duration)
 		.build()
 		.map_err(|_| Failure::Unreachable)?;
@@ -79,6 +81,9 @@ async fn download_inner(url: &Url, server: &str, maximum: usize, duration: Durat
 		.map_err(|_| Failure::Unreachable)?;
 	if stale(attempt) {
 		return Err(Failure::Stale);
+	}
+	if response.status() == StatusCode::NOT_FOUND {
+		return Err(Failure::Unsupported);
 	}
 	if response.status() != StatusCode::OK
 		|| response.url().origin().ascii_serialization() != server

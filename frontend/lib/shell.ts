@@ -82,7 +82,17 @@ async function latest(server: string): Promise<Interface> {
 	return found;
 }
 
+const beforeLeaving = new Set<() => void>();
+
+/** Runs `save` before this interface ends: at a restart, and while it still belongs to its server. */
+export function onLeave(save: () => void): void {
+	beforeLeaving.add(save);
+}
+
+const leave = () => beforeLeaving.forEach(save => save());
+
 export async function reload(): Promise<void> {
+	leave();
 	if (platform.desktop) {
 		Application.restart();
 		return;
@@ -128,6 +138,7 @@ export async function connect(address: string): Promise<void> {
 export async function disconnect(): Promise<void> {
 	generation.bump();
 	await commits.add(async () => {
+		leave();
 		const result = updates().disconnect();
 		if (result === 'failed') throw new ShellError('failed');
 		if (result !== 'ok') throw new ShellError('unsupported');
@@ -145,8 +156,7 @@ export function verifyActive(): Verification {
 export function followServer(
 	{server, sha256, failed}: Connection,
 	ask: (accept: () => void) => void | (() => void),
-	onError?: (error: ShellError) => void,
-	askOnStart = false
+	onError?: (error: ShellError) => void
 ) {
 	const myGeneration = generation.current();
 	const state = new FollowState(sha256);
@@ -194,7 +204,7 @@ export function followServer(
 				if (!offer) return;
 				clearOffer();
 				const accept = () => acceptOffer(found, offer);
-				if (starting && !askOnStart && found.sha256 !== failed) return void accept();
+				if (starting && found.sha256 !== failed) return void accept();
 				const nextDismiss = ask(accept);
 				if (offer.accepted) {
 					if (typeof nextDismiss === 'function') nextDismiss();

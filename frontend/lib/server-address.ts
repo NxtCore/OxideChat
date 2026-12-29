@@ -35,9 +35,3 @@ export const isPlainHttp = (server: string | null) => {
 		return true;
 	}
 };
-
-export function newerThan(version: string, other: string): boolean {
-	const [a, b] = [version, other].map(text => text.split('-')[0]!.split('.').map(Number));
-	const at = a!.findIndex((part, index) => part !== b![index]);
-	return at >= 0 && a![at]! > b![at]!;
-}

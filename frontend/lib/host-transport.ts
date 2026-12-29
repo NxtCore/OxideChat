@@ -1,4 +1,5 @@
 import {nativeModule} from 'nsh';
+import {isLocalMcpUrl as isLocalUrl} from '../../legacy/utils/localMcp';
 
 export interface TransportApi {
 	start(requestJson: string): string;
@@ -26,6 +27,8 @@ interface ReadResult {
 }
 
 const READ_CHUNK_BYTES = 256 * 1024;
+const ENCODE_PART_BYTES = 384 * 1024;
+const ENCODE_CALL_BYTES = 8 * 1024;
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 let mock: TransportApi | null = null;
@@ -46,10 +49,21 @@ function resolveTransport(override?: TransportApi): TransportApi {
 	}
 }
 
-function base64Encode(data: Uint8Array): string {
-	let binary = '';
-	for (let i = 0; i < data.length; i++) binary += String.fromCharCode(data[i]);
-	return btoa(binary);
+function abortError(): Error {
+	return Object.assign(new Error('host-transport: aborted'), {name: 'AbortError'});
+}
+
+/** In parts, with a pause after each, so that a large upload does not stop the screen. The length of a part divides by three, or its base64 would end in padding. */
+async function base64Encode(data: Uint8Array): Promise<string> {
+	const parts: string[] = [];
+	for (let at = 0; at < data.length; at += ENCODE_PART_BYTES) {
+		if (at) await new Promise(done => setTimeout(done));
+		const part = data.subarray(at, at + ENCODE_PART_BYTES);
+		let binary = '';
+		for (let i = 0; i < part.length; i += ENCODE_CALL_BYTES) binary += String.fromCharCode(...part.subarray(i, i + ENCODE_CALL_BYTES));
+		parts.push(btoa(binary));
+	}
+	return parts.join('');
 }
 
 function base64Decode(b64: string): Uint8Array {
@@ -75,11 +89,11 @@ async function encodeBody(
 ): Promise<EncodedBody> {
 	if (body == null) return {data: null, contentType: null};
 	if (typeof body === 'string') {
-		return {data: base64Encode(new TextEncoder().encode(body)), contentType: 'text/plain;charset=UTF-8'};
+		return {data: await base64Encode(new TextEncoder().encode(body)), contentType: 'text/plain;charset=UTF-8'};
 	}
 	if (body instanceof URLSearchParams) {
 		return {
-			data: base64Encode(new TextEncoder().encode(body.toString())),
+			data: await base64Encode(new TextEncoder().encode(body.toString())),
 			contentType: 'application/x-www-form-urlencoded;charset=UTF-8',
 		};
 	}
@@ -88,7 +102,7 @@ async function encodeBody(
 			const request = new Request('http://localhost/', {method, headers, body});
 			const buffer = await request.arrayBuffer();
 			return {
-				data: base64Encode(new Uint8Array(buffer)),
+				data: await base64Encode(new Uint8Array(buffer)),
 				contentType: request.headers.get('Content-Type'),
 			};
 		} catch {
@@ -97,16 +111,16 @@ async function encodeBody(
 	}
 	if (body instanceof Blob) {
 		return {
-			data: base64Encode(new Uint8Array(await body.arrayBuffer())),
+			data: await base64Encode(new Uint8Array(await body.arrayBuffer())),
 			contentType: body.type || 'application/octet-stream',
 		};
 	}
 	if (body instanceof ArrayBuffer) {
-		return {data: base64Encode(new Uint8Array(body)), contentType: null};
+		return {data: await base64Encode(new Uint8Array(body)), contentType: null};
 	}
 	if (ArrayBuffer.isView(body)) {
 		return {
-			data: base64Encode(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)),
+			data: await base64Encode(new Uint8Array(body.buffer, body.byteOffset, body.byteLength)),
 			contentType: null,
 		};
 	}
@@ -143,7 +157,7 @@ async function encodeMultipartManually(body: FormData): Promise<EncodedBody> {
 		offset += part.length;
 	}
 	return {
-		data: base64Encode(merged),
+		data: await base64Encode(merged),
 		contentType: `multipart/form-data; boundary=${boundary}`,
 	};
 }
@@ -151,7 +165,8 @@ async function encodeMultipartManually(body: FormData): Promise<EncodedBody> {
 export function createHostTransport(
 	origin: string,
 	fallback: typeof fetch,
-	transportOverride?: TransportApi
+	transportOverride?: TransportApi,
+	allowLocal: (url: URL) => Promise<boolean> = async () => true
 ): {fetch: typeof fetch; clear: () => void} {
 	const transport = resolveTransport(transportOverride);
 
@@ -176,13 +191,17 @@ export function createHostTransport(
 			init.credentials ??
 			(typeof input === 'object' && 'credentials' in input ? input.credentials : undefined);
 
-		let resolved: string;
+		let resolved: URL;
 		try {
-			resolved = new URL(url, origin).href;
+			resolved = new URL(url, origin);
 		} catch {
 			throw new Error('host-transport: invalid URL');
 		}
+		if (resolved.origin !== origin && isLocalUrl(resolved.href) && !(await allowLocal(resolved))) {
+			throw new Error('host-transport: local address not allowed');
+		}
 
+		const session = transport.epoch();
 		const encoded = await encodeBody(body, method, headers);
 		if (encoded.contentType && !headers.has('Content-Type')) {
 			headers.set('Content-Type', encoded.contentType);
@@ -191,11 +210,13 @@ export function createHostTransport(
 		const headerPairs: [string, string][] = [];
 		headers.forEach((value, name) => headerPairs.push([name, value]));
 
+		if (signal?.aborted) throw abortError();
+		if (transport.epoch() !== session) throw new Error('host-transport: session cleared');
 		let startResult: StartResult;
 		try {
 			const raw = transport.start(
 				JSON.stringify({
-					url: resolved,
+					url: resolved.href,
 					method,
 					headers: headerPairs,
 					body: encoded.data,
@@ -235,6 +256,7 @@ export function createHostTransport(
 			meta = JSON.parse(raw) as MetaResult;
 		} catch (error) {
 			cleanup();
+			if (signal?.aborted) throw abortError();
 			throw new Error(typeof error === 'string' ? error : 'host-transport: request failed');
 		}
 
@@ -260,7 +282,7 @@ export function createHostTransport(
 		const stream = new ReadableStream<Uint8Array>({
 			async pull(controller) {
 				if (cancelled) {
-					controller.error(new Error('host-transport: aborted'));
+					controller.error(abortError());
 					return;
 				}
 				try {
@@ -277,9 +299,7 @@ export function createHostTransport(
 					}
 				} catch (error) {
 					cleanup();
-					controller.error(
-						new Error(typeof error === 'string' ? error : 'host-transport: read failed')
-					);
+					controller.error(signal?.aborted ? abortError() : new Error(typeof error === 'string' ? error : 'host-transport: read failed'));
 				}
 			},
 			cancel() {

@@ -48,7 +48,7 @@
 		"fs": {"read": ["${dataDir}", "${cacheDir}"], "write": ["${dataDir}", "${cacheDir}"]},
 		"host": ["shell.run"],
 		"windows": {"kinds": ["normal"]},
-		"openUrl": true,
+		"openUrl": {"schemes": ["https", "http", "mailto", "tel"]},
 		"application": true,
 		"audio": false,
 		"clipboard": true,

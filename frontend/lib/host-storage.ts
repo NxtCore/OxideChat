@@ -7,6 +7,11 @@ export interface SyncStorage {
 	keys(): string[];
 }
 
+export interface HostStorage extends SyncStorage {
+	/** Writes what is still waiting: before the app goes to the background, restarts or leaves its server. */
+	flush(): void;
+}
+
 interface Snapshot {
 	version: number;
 	revision: string;
@@ -30,47 +35,46 @@ function parseSnapshot(serialized: string): Snapshot {
 	return snapshot;
 }
 
-export function createHostStorage(native: NativeScopedStorage): SyncStorage {
-	let snapshot = parseSnapshot(native.read());
-	let values = new Map<string, string>(Object.entries(snapshot.values));
+const COMMIT_AFTER_MS = 300;
 
-	function commit(next: Map<string, string>): void {
-		const candidate = {...snapshot, values: Object.fromEntries(next)};
-		const written = parseSnapshot(native.write(JSON.stringify(candidate)));
-		snapshot = written;
-		values = new Map<string, string>(Object.entries(written.values));
+/** Changes show at once and reach the disk together a moment later, because every commit rewrites and syncs the whole file. */
+export function createHostStorage(native: NativeScopedStorage): HostStorage {
+	let snapshot = parseSnapshot(native.read());
+	const values = new Map<string, string>(Object.entries(snapshot.values));
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	function flush(): void {
+		if (timer === undefined) return;
+		clearTimeout(timer);
+		timer = undefined;
+		try {
+			snapshot = parseSnapshot(native.write(JSON.stringify({...snapshot, values: Object.fromEntries(values)})));
+		} catch (error) {
+			console.warn('Not stored:', error);
+		}
 	}
+
+	const changed = () => {
+		timer ??= setTimeout(flush, COMMIT_AFTER_MS);
+	};
 
 	return {
 		getItem: key => values.get(key) ?? null,
 		setItem(key, value) {
-			const previous = values;
-			const next = new Map(previous);
-			next.set(key, String(value));
-			try {
-				commit(next);
-			} catch (error) {
-				values = previous;
-				throw error;
-			}
+			const text = String(value);
+			if (values.get(key) === text) return;
+			values.set(key, text);
+			changed();
 		},
 		removeItem(key) {
-			if (!values.has(key)) return;
-			const previous = values;
-			const next = new Map(previous);
-			next.delete(key);
-			try {
-				commit(next);
-			} catch (error) {
-				values = previous;
-				throw error;
-			}
+			if (values.delete(key)) changed();
 		},
 		keys: () => [...values.keys()],
+		flush,
 	};
 }
 
-export function openHostStorage(): SyncStorage {
+export function openHostStorage(): HostStorage {
 	return createHostStorage(nativeStorage());
 }
 

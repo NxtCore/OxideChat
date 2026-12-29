@@ -1,15 +1,85 @@
+use std::{
+	collections::HashMap,
+	sync::{
+		Arc, LazyLock, OnceLock,
+		atomic::{AtomicU32, AtomicU64, Ordering},
+	},
+	time::Duration,
+};
+
+use arc_swap::{ArcSwap, ArcSwapOption};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use bytes::Bytes;
 use nsh_core::element::module;
 use reqwest::cookie::{CookieStore, Jar};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use thiserror::Error;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 const MAX_READ_BYTES: u32 = 256 * 1024;
 const COMMAND_CHANNEL_CAPACITY: usize = 4;
 const IDLE_ACTOR_TIMEOUT: Duration = Duration::from_secs(300);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const HOST_HEADERS: &[&str] = &[
+	"connection",
+	"content-length",
+	"cookie",
+	"host",
+	"keep-alive",
+	"origin",
+	"referer",
+	"te",
+	"trailer",
+	"transfer-encoding",
+	"upgrade",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+enum TransportError {
+	#[error("transport: invalid request")]
+	InvalidRequest,
+	#[error("transport: invalid URL")]
+	InvalidUrl,
+	#[error("transport: invalid method")]
+	InvalidMethod,
+	#[error("transport: invalid body")]
+	InvalidBody,
+	#[error("transport: unsupported scheme")]
+	UnsupportedScheme,
+	#[error("transport: URL credentials not allowed")]
+	UrlCredentials,
+	#[error("transport: no active origin")]
+	NoOrigin,
+	#[error("transport: origin not allowed")]
+	OriginNotAllowed,
+	#[error("transport: unknown handle")]
+	UnknownHandle,
+	#[error("transport: call meta first")]
+	NotSent,
+	#[error("transport: request already sending")]
+	AlreadySending,
+	#[error("transport: request already sent")]
+	AlreadySent,
+	#[error("transport: request still sending")]
+	StillSending,
+	#[error("transport: request closed")]
+	Closed,
+	#[error("transport: session cleared")]
+	SessionCleared,
+	#[error("transport: cancelled")]
+	Cancelled,
+	#[error("transport: request failed")]
+	Failed,
+	#[error("transport: redirect refused")]
+	RedirectRefused,
+	#[error("transport: body read failed")]
+	BodyRead,
+	#[error("transport: client build failed")]
+	Client,
+	#[error("transport: serialize failed")]
+	Serialize,
+}
+
+type Result<T> = std::result::Result<T, TransportError>;
 
 #[derive(serde::Deserialize)]
 struct StartRequest {
@@ -48,37 +118,47 @@ struct ReadResponse {
 
 struct PendingRequest {
 	url: url::Url,
-	method: String,
+	method: reqwest::Method,
 	headers: Vec<(String, String)>,
-	body: Option<Vec<u8>>,
-	credentialed: bool,
-	origin: Option<String>,
+	body: Option<Bytes>,
+	/// The origin whose cookies go with the request, or `None` when it goes without.
+	cookie_origin: Option<String>,
 	epoch: u64,
 	cancel: Arc<Notify>,
 }
 
+#[derive(Clone)]
 struct SendingRequest {
 	cancel: Arc<Notify>,
 	epoch: u64,
 }
 
+#[derive(Clone)]
 struct ActiveRequest {
-	command_tx: mpsc::Sender<RequestCommand>,
+	commands: mpsc::Sender<ReadCommand>,
 	cancel: Arc<Notify>,
 }
 
+#[derive(Clone)]
 enum RequestState {
-	Pending(PendingRequest),
+	Pending(Arc<PendingRequest>),
 	Sending(SendingRequest),
 	Active(ActiveRequest),
 }
 
-enum RequestCommand {
-	Read {
-		max_bytes: u32,
-		reply: oneshot::Sender<Result<ReadResponse, String>>,
-	},
-	Cancel,
+impl RequestState {
+	fn cancel(&self) {
+		match self {
+			Self::Pending(request) => request.cancel.notify_one(),
+			Self::Sending(request) => request.cancel.notify_one(),
+			Self::Active(request) => request.cancel.notify_one(),
+		}
+	}
+}
+
+struct ReadCommand {
+	max_bytes: u32,
+	reply: oneshot::Sender<Result<ReadResponse>>,
 }
 
 struct CookieState {
@@ -86,9 +166,11 @@ struct CookieState {
 	jar: Arc<Jar>,
 }
 
+type Requests = HashMap<u32, RequestState>;
+
 struct TransportState {
-	cookies: RwLock<Option<CookieState>>,
-	requests: RwLock<HashMap<u32, RequestState>>,
+	cookies: ArcSwapOption<CookieState>,
+	requests: ArcSwap<Requests>,
 	epoch: AtomicU64,
 	next_handle: AtomicU32,
 }
@@ -96,8 +178,8 @@ struct TransportState {
 impl TransportState {
 	fn new() -> Self {
 		Self {
-			cookies: RwLock::new(None),
-			requests: RwLock::new(HashMap::new()),
+			cookies: ArcSwapOption::empty(),
+			requests: ArcSwap::default(),
 			epoch: AtomicU64::new(0),
 			next_handle: AtomicU32::new(1),
 		}
@@ -111,468 +193,360 @@ impl TransportState {
 		self.epoch.load(Ordering::SeqCst)
 	}
 
-	fn jar_for(&self, origin: &str) -> Arc<Jar> {
-		{
-			let guard = self.cookies.read().unwrap_or_else(|e| e.into_inner());
-			if let Some(state) = guard.as_ref() {
-				if state.origin == origin {
-					return state.jar.clone();
-				}
+	fn check_epoch(&self, epoch: u64) -> Result<()> {
+		if self.epoch() == epoch { Ok(()) } else { Err(TransportError::SessionCleared) }
+	}
+
+	/// Changes the requests in one step. `change` runs again when another thread was faster, so it must only change the map.
+	fn change_requests<T>(&self, change: impl Fn(&mut Requests) -> T) -> T {
+		let mut current = self.requests.load();
+		loop {
+			let mut next = Requests::clone(&current);
+			let result = change(&mut next);
+			let previous = self.requests.compare_and_swap(&*current, Arc::new(next));
+			if Arc::ptr_eq(&current, &previous) {
+				return result;
 			}
+			current = previous;
 		}
-		let mut guard = self.cookies.write().unwrap_or_else(|e| e.into_inner());
-		if let Some(state) = guard.as_ref() {
-			if state.origin == origin {
+	}
+
+	fn remove_request(&self, handle: u32) -> Option<RequestState> {
+		self.change_requests(|requests| requests.remove(&handle))
+	}
+
+	fn jar_for(&self, origin: &str) -> Arc<Jar> {
+		let mut current = self.cookies.load();
+		loop {
+			if let Some(state) = current.as_ref()
+				&& state.origin == origin
+			{
 				return state.jar.clone();
 			}
+			let next = Arc::new(CookieState {
+				origin: origin.to_owned(),
+				jar: Arc::new(Jar::default()),
+			});
+			let previous = self.cookies.compare_and_swap(&*current, Some(next.clone()));
+			if current.as_ref().map(Arc::as_ptr) == previous.as_ref().map(Arc::as_ptr) {
+				return next.jar.clone();
+			}
+			current = previous;
 		}
-		let jar = Arc::new(Jar::default());
-		*guard = Some(CookieState {
-			origin: origin.to_owned(),
-			jar: jar.clone(),
-		});
-		jar
 	}
-
-	fn clear_cookies(&self) {
-		let mut guard = self.cookies.write().unwrap_or_else(|e| e.into_inner());
-		*guard = None;
-	}
-}
-
-fn active_origin() -> Option<String> {
-	super::updates::active_origin()
 }
 
 fn is_eligible_external_url(url: &url::Url) -> bool {
-	if url.scheme() != "http" && url.scheme() != "https" {
-		return false;
-	}
 	if !url.username().is_empty() || url.password().is_some() {
 		return false;
 	}
-	let host = url.host_str().unwrap_or("").trim_end_matches('.').to_lowercase();
-	host == "localhost" || host == "127.0.0.1" || host.ends_with(".localhost") || host.ends_with(".local") || host == "tweakcn.com" || host.ends_with(".tweakcn.com")
+	let host = url.host_str().unwrap_or_default().trim_end_matches('.').to_lowercase();
+	let local = host == "localhost" || host == "127.0.0.1" || host.ends_with(".localhost") || host.ends_with(".local");
+	match url.scheme() {
+		"http" => local,
+		"https" => local || host == "tweakcn.com",
+		_ => false,
+	}
 }
 
-fn pooled_client() -> Result<&'static reqwest::Client, String> {
-	static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+fn pooled_client() -> Result<&'static reqwest::Client> {
+	static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 	if let Some(client) = CLIENT.get() {
 		return Ok(client);
 	}
 	let client = reqwest::Client::builder()
 		.redirect(reqwest::redirect::Policy::none())
+		.connect_timeout(CONNECT_TIMEOUT)
 		.build()
-		.map_err(|_| "transport: client build failed".to_owned())?;
+		.map_err(|_| TransportError::Client)?;
 	Ok(CLIENT.get_or_init(|| client))
 }
 
+/// Drops the headers a browser would not let a page set, which local services use to tell who is asking.
 fn sanitize_request_headers(headers: &mut Vec<(String, String)>) {
 	headers.retain(|(name, _)| {
-		let lower = name.to_lowercase();
-		lower != "cookie" && lower != "host" && lower != "content-length"
+		let name = name.trim().to_lowercase();
+		!HOST_HEADERS.contains(&name.as_str()) && !name.starts_with("sec-") && !name.starts_with("proxy-")
 	});
 }
 
-fn sanitize_response_headers(headers: &mut Vec<(String, String)>) {
-	headers.retain(|(name, _)| name.to_lowercase() != "set-cookie");
+fn response_headers(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
+	headers
+		.iter()
+		.filter(|(name, _)| **name != reqwest::header::SET_COOKIE)
+		.filter_map(|(name, value)| Some((name.as_str().to_owned(), value.to_str().ok()?.to_owned())))
+		.collect()
 }
 
-fn status_has_null_body(status: u16, method: &str) -> bool {
-	matches!(status, 204 | 205 | 304) || method.eq_ignore_ascii_case("HEAD")
+fn status_has_null_body(status: u16, method: &reqwest::Method) -> bool {
+	matches!(status, 204 | 205 | 304) || method == reqwest::Method::HEAD
 }
 
 fn is_redirect_status(status: reqwest::StatusCode) -> bool {
 	matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
 }
 
-async fn request_actor(
-	state: Arc<TransportState>,
-	handle: u32,
+struct ResponseBody {
 	response: reqwest::Response,
+	buffer: Bytes,
+	finished: bool,
 	epoch: u64,
 	cancel: Arc<Notify>,
-	mut command_rx: mpsc::Receiver<RequestCommand>,
-	null_body: bool,
-) {
-	use futures_util::StreamExt;
+}
 
-	let mut body = response.bytes_stream();
-	let mut buffer: Vec<u8> = Vec::new();
-	let mut finished = null_body;
-
-	loop {
-		let command = match tokio::time::timeout(IDLE_ACTOR_TIMEOUT, command_rx.recv()).await {
-			Ok(Some(command)) => command,
-			Ok(None) => break,
-			Err(_) => break,
-		};
-		match command {
-			RequestCommand::Cancel => break,
-			RequestCommand::Read { max_bytes, reply } => {
-				if state.epoch() != epoch {
-					let _ = reply.send(Err("transport: session cleared".to_owned()));
-					break;
-				}
-				let limit = (max_bytes.min(MAX_READ_BYTES)) as usize;
-
-				if buffer.is_empty() && !finished {
-					tokio::select! {
-						chunk = body.next() => {
-							if state.epoch() != epoch {
-								let _ = reply.send(Err("transport: session cleared".to_owned()));
-								break;
-							}
-							match chunk {
-								Some(Ok(chunk)) => buffer.extend_from_slice(&chunk),
-								Some(Err(_)) => {
-									let _ = reply.send(Err("transport: body read failed".to_owned()));
-									if let Ok(mut requests) = state.requests.write() {
-										requests.remove(&handle);
-									}
-									return;
-								}
-								None => finished = true,
-							}
-						}
-						_ = cancel.notified() => {
-							let _ = reply.send(Err("transport: cancelled".to_owned()));
-							if let Ok(mut requests) = state.requests.write() {
-								requests.remove(&handle);
-							}
-							return;
-						}
-					}
-				}
-
-				if state.epoch() != epoch {
-					let _ = reply.send(Err("transport: session cleared".to_owned()));
-					break;
-				}
-
-				let take = buffer.len().min(limit);
-				let data: Vec<u8> = buffer.drain(..take).collect();
-				let done = data.is_empty() && finished;
-				let encoded = if data.is_empty() { None } else { Some(BASE64.encode(&data)) };
-				if reply.send(Ok(ReadResponse { done, data: encoded })).is_err() {
-					break;
-				}
-				if done {
-					break;
-				}
+impl ResponseBody {
+	async fn read(&mut self, state: &TransportState, max_bytes: u32) -> Result<ReadResponse> {
+		state.check_epoch(self.epoch)?;
+		if self.buffer.is_empty() && !self.finished {
+			let chunk = tokio::select! {
+				chunk = self.response.chunk() => chunk,
+				() = self.cancel.notified() => return Err(TransportError::Cancelled),
+			};
+			state.check_epoch(self.epoch)?;
+			match chunk.map_err(|_| TransportError::BodyRead)? {
+				Some(chunk) => self.buffer = chunk,
+				None => self.finished = true,
 			}
 		}
-	}
-
-	if let Ok(mut requests) = state.requests.write() {
-		requests.remove(&handle);
+		let length = self.buffer.len().min(max_bytes.min(MAX_READ_BYTES) as usize);
+		let data = self.buffer.split_to(length);
+		Ok(ReadResponse {
+			done: data.is_empty() && self.finished,
+			data: (!data.is_empty()).then(|| BASE64.encode(&data)),
+		})
 	}
 }
 
-fn do_start(state: &Arc<TransportState>, origin: Option<String>, request_json: String) -> Result<String, String> {
-	let request: StartRequest = serde_json::from_str(&request_json).map_err(|_| "transport: invalid request".to_owned())?;
+/// Owns the body of one response and answers the reads of the interface, until the body ends, fails or nobody asks any more.
+async fn serve_reads(state: Arc<TransportState>, handle: u32, mut body: ResponseBody, mut commands: mpsc::Receiver<ReadCommand>) {
+	while let Ok(Some(command)) = tokio::time::timeout(IDLE_ACTOR_TIMEOUT, commands.recv()).await {
+		let result = body.read(&state, command.max_bytes).await;
+		let more = result.as_ref().is_ok_and(|read| !read.done);
+		if command.reply.send(result).is_err() || !more {
+			break;
+		}
+	}
+	state.remove_request(handle);
+}
 
-	let url = url::Url::parse(&request.url).map_err(|_| "transport: invalid URL".to_owned())?;
-	if url.scheme() != "http" && url.scheme() != "https" {
-		return Err("transport: unsupported scheme".to_owned());
+fn parse_url(text: &str) -> Result<url::Url> {
+	let url = url::Url::parse(text).map_err(|_| TransportError::InvalidUrl)?;
+	if !matches!(url.scheme(), "http" | "https") {
+		return Err(TransportError::UnsupportedScheme);
 	}
 	if !url.username().is_empty() || url.password().is_some() {
-		return Err("transport: URL credentials not allowed".to_owned());
+		return Err(TransportError::UrlCredentials);
 	}
+	Ok(url)
+}
 
-	if origin.is_none() {
-		return Err("transport: no active origin".to_owned());
+fn do_start(state: &TransportState, origin: Option<String>, request_json: &str) -> Result<String> {
+	let request: StartRequest = serde_json::from_str(request_json).map_err(|_| TransportError::InvalidRequest)?;
+	let url = parse_url(&request.url)?;
+	let origin = origin.ok_or(TransportError::NoOrigin)?;
+	let same_origin = url.origin().ascii_serialization() == origin;
+	if !same_origin && !is_eligible_external_url(&url) {
+		return Err(TransportError::OriginNotAllowed);
 	}
-
-	let request_origin = url.origin().ascii_serialization();
-	let is_same_origin = origin.as_deref() == Some(request_origin.as_str());
-	let omit = request.credentials.as_deref() == Some("omit");
-	let credentialed = !omit && is_same_origin;
-
-	if !is_same_origin && !is_eligible_external_url(&url) {
-		return Err("transport: origin not allowed".to_owned());
-	}
-
-	let body = match &request.body {
-		Some(b64) => Some(BASE64.decode(b64).map_err(|_| "transport: invalid body".to_owned())?),
-		None => None,
-	};
-
+	let method = reqwest::Method::from_bytes(request.method.as_bytes()).map_err(|_| TransportError::InvalidMethod)?;
+	let body = request
+		.body
+		.map(|body| BASE64.decode(body).map(Bytes::from))
+		.transpose()
+		.map_err(|_| TransportError::InvalidBody)?;
 	let mut headers = request.headers;
 	sanitize_request_headers(&mut headers);
 
 	let handle = state.alloc_handle();
 	let epoch = state.epoch();
-
-	if credentialed {
-		if let Some(ref o) = origin {
-			state.jar_for(o);
-		}
-	}
-
-	let pending = PendingRequest {
-		url,
-		method: request.method,
-		headers,
-		body,
-		credentialed,
-		origin,
-		epoch,
-		cancel: Arc::new(Notify::new()),
-	};
-
-	{
-		let mut requests = state.requests.write().map_err(|_| "transport: state poisoned".to_owned())?;
-		requests.insert(handle, RequestState::Pending(pending));
-	}
-
-	serde_json::to_string(&StartResponse { handle, epoch }).map_err(|_| "transport: serialize failed".to_owned())
-}
-
-async fn do_meta(state: &Arc<TransportState>, handle: u32) -> Result<String, String> {
-	let (pending, cancel) = {
-		let mut requests = state.requests.write().map_err(|_| "transport: state poisoned".to_owned())?;
-		match requests.get(&handle) {
-			Some(RequestState::Pending(_)) => {
-				let Some(RequestState::Pending(p)) = requests.remove(&handle) else {
-					return Err("transport: unknown handle".to_owned());
-				};
-				let cancel = p.cancel.clone();
-				requests.insert(
-					handle,
-					RequestState::Sending(SendingRequest {
-						cancel: cancel.clone(),
-						epoch: p.epoch,
-					}),
-				);
-				(p, cancel)
-			}
-			Some(RequestState::Sending(_)) => return Err("transport: request already sending".to_owned()),
-			Some(RequestState::Active(_)) => return Err("transport: request already sent".to_owned()),
-			None => return Err("transport: unknown handle".to_owned()),
-		}
-	};
-
-	let result = send_and_promote(state, handle, pending, cancel).await;
-	if result.is_err() {
-		remove_request(state, handle);
-	}
-	result
-}
-
-async fn send_and_promote(state: &Arc<TransportState>, handle: u32, pending: PendingRequest, cancel: Arc<Notify>) -> Result<String, String> {
-	let PendingRequest {
+	let pending = Arc::new(PendingRequest {
 		url,
 		method,
 		headers,
 		body,
-		credentialed,
-		origin,
+		cookie_origin: (same_origin && request.credentials.as_deref() != Some("omit")).then_some(origin),
 		epoch,
-		cancel: _,
-	} = pending;
+		cancel: Arc::new(Notify::new()),
+	});
+	state.change_requests(|requests| {
+		requests.insert(handle, RequestState::Pending(pending.clone()));
+	});
+	serde_json::to_string(&StartResponse { handle, epoch }).map_err(|_| TransportError::Serialize)
+}
 
-	if state.epoch() != epoch {
-		return Err("transport: session cleared".to_owned());
+fn begin_sending(state: &TransportState, handle: u32) -> Result<Arc<PendingRequest>> {
+	state.change_requests(|requests| match requests.get(&handle) {
+		Some(RequestState::Pending(pending)) => {
+			let pending = pending.clone();
+			requests.insert(
+				handle,
+				RequestState::Sending(SendingRequest {
+					cancel: pending.cancel.clone(),
+					epoch: pending.epoch,
+				}),
+			);
+			Ok(pending)
+		}
+		Some(RequestState::Sending(_)) => Err(TransportError::AlreadySending),
+		Some(RequestState::Active(_)) => Err(TransportError::AlreadySent),
+		None => Err(TransportError::UnknownHandle),
+	})
+}
+
+async fn do_meta(state: &Arc<TransportState>, handle: u32) -> Result<String> {
+	let pending = begin_sending(state, handle)?;
+	let result = match send(state, &pending).await {
+		Ok(response) => activate(state, handle, &pending, response),
+		Err(error) => Err(error),
+	};
+	if result.is_err() {
+		state.remove_request(handle);
 	}
+	result
+}
 
-	let client = pooled_client()?;
-	let verb = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "transport: invalid method".to_owned())?;
-	let mut builder = client.request(verb, url.clone());
-	for (name, value) in &headers {
+async fn send(state: &TransportState, pending: &PendingRequest) -> Result<reqwest::Response> {
+	state.check_epoch(pending.epoch)?;
+	let mut builder = pooled_client()?.request(pending.method.clone(), pending.url.clone());
+	for (name, value) in &pending.headers {
 		builder = builder.header(name, value);
 	}
-
-	let jar = if credentialed {
-		match &origin {
-			Some(o) if url.origin().ascii_serialization() == *o => {
-				let jar = state.jar_for(o);
-				if let Some(cookie_header) = jar.cookies(&url) {
-					builder = builder.header(reqwest::header::COOKIE, cookie_header);
-				}
-				Some(jar)
-			}
-			_ => None,
-		}
-	} else {
-		None
-	};
-
-	if let Some(body) = body {
-		builder = builder.body(body);
+	let jar = pending.cookie_origin.as_deref().map(|origin| state.jar_for(origin));
+	if let Some(cookies) = jar.as_ref().and_then(|jar| jar.cookies(&pending.url)) {
+		builder = builder.header(reqwest::header::COOKIE, cookies);
 	}
-
+	if let Some(body) = &pending.body {
+		builder = builder.body(body.clone());
+	}
 	let response = tokio::select! {
-		result = builder.send() => {
-			result.map_err(|_| "transport: request failed".to_owned())?
-		}
-		_ = cancel.notified() => {
-			if state.epoch() != epoch {
-				return Err("transport: session cleared".to_owned());
-			}
-			return Err("transport: cancelled".to_owned());
+		result = builder.send() => result.map_err(|_| TransportError::Failed)?,
+		() = pending.cancel.notified() => {
+			state.check_epoch(pending.epoch)?;
+			return Err(TransportError::Cancelled);
 		}
 	};
-
 	if is_redirect_status(response.status()) {
-		return Err("transport: redirect refused".to_owned());
+		return Err(TransportError::RedirectRefused);
 	}
-
-	if state.epoch() != epoch {
-		return Err("transport: session cleared".to_owned());
+	state.check_epoch(pending.epoch)?;
+	if let Some(jar) = jar {
+		jar.set_cookies(&mut response.headers().get_all(reqwest::header::SET_COOKIE).iter(), &pending.url);
 	}
+	Ok(response)
+}
 
-	if let Some(jar) = &jar {
-		let mut set_cookie_headers = response.headers().get_all(reqwest::header::SET_COOKIE).iter();
-		jar.set_cookies(&mut set_cookie_headers, &url);
-	}
-
+fn activate(state: &Arc<TransportState>, handle: u32, pending: &PendingRequest, response: reqwest::Response) -> Result<String> {
 	let status = response.status();
-	let null_body = status_has_null_body(status.as_u16(), &method);
-	let mut headers: Vec<(String, String)> = response
-		.headers()
-		.iter()
-		.filter_map(|(name, value)| value.to_str().ok().map(|v| (name.as_str().to_owned(), v.to_owned())))
-		.collect();
-	sanitize_response_headers(&mut headers);
-
-	let (command_tx, command_rx) = mpsc::channel(COMMAND_CHANNEL_CAPACITY);
-	{
-		let mut requests = state.requests.write().map_err(|_| "transport: state poisoned".to_owned())?;
-		match requests.get(&handle) {
-			Some(RequestState::Sending(sending)) if sending.epoch == epoch => {
-				requests.insert(
-					handle,
-					RequestState::Active(ActiveRequest {
-						command_tx,
-						cancel: cancel.clone(),
-					}),
-				);
-			}
-			_ => {
-				return Err("transport: session cleared".to_owned());
-			}
-		}
-	}
-
-	tokio::spawn(request_actor(state.clone(), handle, response, epoch, cancel, command_rx, null_body));
-
-	serde_json::to_string(&MetaResponse {
+	let meta = serde_json::to_string(&MetaResponse {
 		status: status.as_u16(),
-		status_text: status.canonical_reason().unwrap_or("").to_owned(),
-		headers,
+		status_text: status.canonical_reason().unwrap_or_default().to_owned(),
+		headers: response_headers(response.headers()),
 	})
-	.map_err(|_| "transport: serialize failed".to_owned())
+	.map_err(|_| TransportError::Serialize)?;
+	let (sender, commands) = mpsc::channel(COMMAND_CHANNEL_CAPACITY);
+	let active = ActiveRequest {
+		commands: sender,
+		cancel: pending.cancel.clone(),
+	};
+	state.change_requests(|requests| match requests.get(&handle) {
+		Some(RequestState::Sending(sending)) if sending.epoch == pending.epoch => {
+			requests.insert(handle, RequestState::Active(active.clone()));
+			Ok(())
+		}
+		_ => Err(TransportError::SessionCleared),
+	})?;
+	let body = ResponseBody {
+		finished: status_has_null_body(status.as_u16(), &pending.method),
+		response,
+		buffer: Bytes::new(),
+		epoch: pending.epoch,
+		cancel: active.cancel,
+	};
+	tokio::spawn(serve_reads(state.clone(), handle, body, commands));
+	Ok(meta)
 }
 
-async fn do_read(state: &Arc<TransportState>, handle: u32, max_bytes: u32) -> Result<String, String> {
-	let command_tx = {
-		let requests = state.requests.read().map_err(|_| "transport: state poisoned".to_owned())?;
-		match requests.get(&handle) {
-			Some(RequestState::Active(active)) => active.command_tx.clone(),
-			Some(RequestState::Pending(_)) => return Err("transport: call meta first".to_owned()),
-			Some(RequestState::Sending(_)) => return Err("transport: request still sending".to_owned()),
-			None => return Err("transport: unknown handle".to_owned()),
-		}
+async fn do_read(state: &TransportState, handle: u32, max_bytes: u32) -> Result<String> {
+	let commands = match state.requests.load().get(&handle) {
+		Some(RequestState::Active(active)) => active.commands.clone(),
+		Some(RequestState::Pending(_)) => return Err(TransportError::NotSent),
+		Some(RequestState::Sending(_)) => return Err(TransportError::StillSending),
+		None => return Err(TransportError::UnknownHandle),
 	};
-
-	let (reply_tx, reply_rx) = oneshot::channel();
-	command_tx
-		.send(RequestCommand::Read { max_bytes, reply: reply_tx })
-		.await
-		.map_err(|_| "transport: request closed".to_owned())?;
-
-	let result = reply_rx.await.map_err(|_| "transport: request closed".to_owned())??;
-
+	let (reply, answer) = oneshot::channel();
+	commands.send(ReadCommand { max_bytes, reply }).await.map_err(|_| TransportError::Closed)?;
+	let result = answer.await.map_err(|_| TransportError::Closed)??;
 	if result.done {
-		remove_request(state, handle);
+		state.remove_request(handle);
 	}
-
-	serde_json::to_string(&result).map_err(|_| "transport: serialize failed".to_owned())
+	serde_json::to_string(&result).map_err(|_| TransportError::Serialize)
 }
 
-fn do_cancel(state: &Arc<TransportState>, handle: u32) -> Result<(), String> {
-	let (command_tx, cancel) = {
-		let requests = state.requests.read().map_err(|_| "transport: state poisoned".to_owned())?;
-		match requests.get(&handle) {
-			Some(RequestState::Active(active)) => (Some(active.command_tx.clone()), Some(active.cancel.clone())),
-			Some(RequestState::Sending(sending)) => (None, Some(sending.cancel.clone())),
-			Some(RequestState::Pending(p)) => (None, Some(p.cancel.clone())),
-			None => (None, None),
-		}
-	};
-	if let Some(tx) = command_tx {
-		let _ = tx.try_send(RequestCommand::Cancel);
+fn do_cancel(state: &TransportState, handle: u32) {
+	if let Some(request) = state.remove_request(handle) {
+		request.cancel();
 	}
-	if let Some(notify) = cancel {
-		notify.notify_one();
-	}
-	remove_request(state, handle);
-	Ok(())
 }
 
-fn do_clear(state: &Arc<TransportState>) -> u64 {
-	state.epoch.fetch_add(1, Ordering::SeqCst);
-	state.clear_cookies();
-	if let Ok(requests) = state.requests.read() {
-		for (_, request) in requests.iter() {
-			match request {
-				RequestState::Active(active) => {
-					let _ = active.command_tx.try_send(RequestCommand::Cancel);
-					active.cancel.notify_one();
-				}
-				RequestState::Sending(sending) => sending.cancel.notify_one(),
-				RequestState::Pending(p) => p.cancel.notify_one(),
-			}
-		}
+fn do_clear(state: &TransportState) -> u64 {
+	let epoch = state.epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+	state.cookies.store(None);
+	for request in state.requests.swap(Arc::default()).values() {
+		request.cancel();
 	}
-	if let Ok(mut requests) = state.requests.write() {
-		requests.clear();
-	}
-	state.epoch()
+	epoch
 }
 
+/// The requests of the interface: to its own server with the session's cookies, and to local addresses and the theme site without.
 #[module]
 pub struct Transport;
 
 #[module]
 impl Transport {
-	pub fn start(request_json: String) -> Result<String, String> {
-		do_start(&state(), active_origin(), request_json)
+	/// Prepares a request (JSON) and returns its handle and the session's epoch.
+	///
+	/// # Errors
+	///
+	/// Fails without a connected server, for an invalid request, or for an address the interface may not reach.
+	pub fn start(request_json: String) -> std::result::Result<String, String> {
+		do_start(&STATE, super::updates::active_origin(), &request_json).map_err(|error| error.to_string())
 	}
 
-	pub async fn meta(handle: u32) -> Result<String, String> {
-		do_meta(&state(), handle).await
+	/// Sends a prepared request and returns the status and headers of its response.
+	///
+	/// # Errors
+	///
+	/// Fails when the request does not get an answer, is redirected or cancelled, or when the session ends.
+	pub async fn meta(handle: u32) -> std::result::Result<String, String> {
+		do_meta(&STATE, handle).await.map_err(|error| error.to_string())
 	}
 
-	pub async fn read(handle: u32, max_bytes: u32) -> Result<String, String> {
-		do_read(&state(), handle, max_bytes).await
+	/// The next part of the response's body as base64, at most `max_bytes` of it.
+	///
+	/// # Errors
+	///
+	/// Fails when the connection breaks, the request is cancelled or the session ends.
+	pub async fn read(handle: u32, max_bytes: u32) -> std::result::Result<String, String> {
+		do_read(&STATE, handle, max_bytes).await.map_err(|error| error.to_string())
 	}
 
-	pub fn cancel(handle: u32) -> Result<(), String> {
-		do_cancel(&state(), handle)
+	/// Stops a request.
+	pub fn cancel(handle: u32) {
+		do_cancel(&STATE, handle);
 	}
 
+	/// Ends the session: forgets its cookies, stops its requests and returns the new epoch.
 	pub fn clear() -> u64 {
-		do_clear(&state())
+		do_clear(&STATE)
 	}
 
+	/// The number of sessions that ended so far.
 	pub fn epoch() -> u64 {
-		state().epoch()
+		STATE.epoch()
 	}
 }
 
-static STATE: std::sync::OnceLock<Arc<TransportState>> = std::sync::OnceLock::new();
-
-fn state() -> Arc<TransportState> {
-	STATE.get_or_init(|| Arc::new(TransportState::new())).clone()
-}
-
-fn remove_request(state: &TransportState, handle: u32) {
-	if let Ok(mut requests) = state.requests.write() {
-		requests.remove(&handle);
-	}
-}
+static STATE: LazyLock<Arc<TransportState>> = LazyLock::new(|| Arc::new(TransportState::new()));
 
 #[cfg(test)]
 mod tests {
@@ -592,7 +566,7 @@ mod tests {
 			"headers": [],
 			"credentials": "include",
 		});
-		let raw = do_start(state, Some(origin.to_owned()), json.to_string()).unwrap();
+		let raw = do_start(state, Some(origin.to_owned()), &json.to_string()).unwrap();
 		let parsed: StartResponse = serde_json::from_str(&raw).unwrap();
 		parsed.handle
 	}
@@ -629,7 +603,8 @@ mod tests {
 			("https://myhost.local/mcp", true),
 			("http://sub.localhost:3000/mcp", true),
 			("https://tweakcn.com/r/themes/mono.json", true),
-			("https://cdn.tweakcn.com/theme.json", true),
+			("https://cdn.tweakcn.com/theme.json", false),
+			("http://tweakcn.com/r/themes/mono.json", false),
 			("https://chat.example.com/mcp", false),
 			("ftp://localhost/mcp", false),
 			("http://user:pass@localhost/mcp", false),
@@ -637,7 +612,7 @@ mod tests {
 		];
 		for (raw, expected) in cases {
 			let url = url::Url::parse(raw).unwrap();
-			assert_eq!(is_eligible_external_url(&url), expected, "URL: {}", raw);
+			assert_eq!(is_eligible_external_url(&url), expected, "URL: {raw}");
 		}
 	}
 
@@ -655,21 +630,24 @@ mod tests {
 
 	#[test]
 	fn null_body_statuses_and_head() {
-		assert!(status_has_null_body(204, "GET"));
-		assert!(status_has_null_body(205, "GET"));
-		assert!(status_has_null_body(304, "GET"));
-		assert!(status_has_null_body(200, "HEAD"));
-		assert!(status_has_null_body(200, "head"));
-		assert!(!status_has_null_body(200, "GET"));
-		assert!(!status_has_null_body(201, "POST"));
+		assert!(status_has_null_body(204, &reqwest::Method::GET));
+		assert!(status_has_null_body(205, &reqwest::Method::GET));
+		assert!(status_has_null_body(304, &reqwest::Method::GET));
+		assert!(status_has_null_body(200, &reqwest::Method::HEAD));
+		assert!(!status_has_null_body(200, &reqwest::Method::GET));
+		assert!(!status_has_null_body(201, &reqwest::Method::POST));
 	}
 
 	#[test]
-	fn request_headers_strip_cookie_host_and_content_length() {
+	fn request_headers_strip_what_a_page_may_not_set() {
 		let mut headers = vec![
 			("Cookie".to_owned(), "session=secret".to_owned()),
 			("Host".to_owned(), "evil.com".to_owned()),
 			("Content-Length".to_owned(), "999".to_owned()),
+			("Origin".to_owned(), "http://localhost".to_owned()),
+			("REFERER".to_owned(), "http://localhost/".to_owned()),
+			("Sec-Fetch-Site".to_owned(), "same-origin".to_owned()),
+			("Proxy-Authorization".to_owned(), "Basic x".to_owned()),
 			("Authorization".to_owned(), "Bearer token".to_owned()),
 			("Content-Type".to_owned(), "application/json".to_owned()),
 		];
@@ -682,22 +660,19 @@ mod tests {
 
 	#[test]
 	fn response_headers_strip_set_cookie() {
-		let mut headers = vec![
-			("Set-Cookie".to_owned(), "session=abc; Secure".to_owned()),
-			("Content-Type".to_owned(), "application/json".to_owned()),
-			("set-cookie".to_owned(), "other=xyz".to_owned()),
-		];
-		sanitize_response_headers(&mut headers);
-		assert_eq!(headers.len(), 1);
-		assert_eq!(headers[0].0, "Content-Type");
+		let mut headers = reqwest::header::HeaderMap::new();
+		headers.append(reqwest::header::SET_COOKIE, "session=abc; Secure".parse().unwrap());
+		headers.append(reqwest::header::SET_COOKIE, "other=xyz".parse().unwrap());
+		headers.append(reqwest::header::CONTENT_TYPE, "application/json".parse().unwrap());
+		assert_eq!(response_headers(&headers), [("content-type".to_owned(), "application/json".to_owned())]);
 	}
 
 	#[test]
 	fn start_rejects_missing_origin() {
 		let state = test_state();
 		let json = serde_json::json!({"url": "http://127.0.0.1:1/x", "method": "GET"});
-		let result = do_start(&state, None, json.to_string());
-		assert_eq!(result.unwrap_err(), "transport: no active origin");
+		let result = do_start(&state, None, &json.to_string());
+		assert_eq!(result.unwrap_err().to_string(), "transport: no active origin");
 	}
 
 	#[test]
@@ -707,8 +682,8 @@ mod tests {
 			"url": "http://user:pass@127.0.0.1:1/x",
 			"method": "GET",
 		});
-		let result = do_start(&state, Some("http://127.0.0.1:1".to_owned()), json.to_string());
-		assert_eq!(result.unwrap_err(), "transport: URL credentials not allowed");
+		let result = do_start(&state, Some("http://127.0.0.1:1".to_owned()), &json.to_string());
+		assert_eq!(result.unwrap_err().to_string(), "transport: URL credentials not allowed");
 	}
 
 	#[test]
@@ -718,8 +693,8 @@ mod tests {
 			"url": "https://evil.example.com/x",
 			"method": "GET",
 		});
-		let result = do_start(&state, Some("https://chat.example.com".to_owned()), json.to_string());
-		assert_eq!(result.unwrap_err(), "transport: origin not allowed");
+		let result = do_start(&state, Some("https://chat.example.com".to_owned()), &json.to_string());
+		assert_eq!(result.unwrap_err().to_string(), "transport: origin not allowed");
 	}
 
 	#[test]
@@ -733,12 +708,34 @@ mod tests {
 	}
 
 	#[test]
-	fn clear_cookies_removes_jar() {
+	fn clear_ends_the_session() {
 		let state = test_state();
-		state.jar_for("https://one.example");
-		assert!(state.cookies.read().unwrap().is_some());
-		state.clear_cookies();
-		assert!(state.cookies.read().unwrap().is_none());
+		let jar = state.jar_for("https://one.example");
+		let handle = start_request(&state, "https://one.example", "https://one.example/x");
+		assert_eq!(do_clear(&state), 1);
+		assert_eq!(state.epoch(), 1);
+		assert!(state.cookies.load().is_none());
+		assert!(state.remove_request(handle).is_none());
+		assert!(!Arc::ptr_eq(&jar, &state.jar_for("https://one.example")));
+	}
+
+	#[test]
+	fn requests_started_at_the_same_time_all_stay() {
+		let state = test_state();
+		let threads: Vec<_> = (0..8)
+			.map(|_| {
+				let state = state.clone();
+				thread::spawn(move || {
+					(0..50)
+						.map(|_| start_request(&state, "https://one.example", "https://one.example/x"))
+						.collect::<Vec<_>>()
+				})
+			})
+			.collect();
+		let handles: Vec<u32> = threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect();
+		assert_eq!(state.requests.load().len(), 400);
+		assert!(handles.iter().all(|handle| state.remove_request(*handle).is_some()));
+		assert!(state.requests.load().is_empty());
 	}
 
 	#[tokio::test]
@@ -754,12 +751,12 @@ mod tests {
 		let meta_task = tokio::spawn(async move { do_meta(&meta_state, handle).await });
 
 		tokio::time::timeout(Duration::from_secs(5), ready).await.unwrap().unwrap();
-		do_cancel(&state, handle).unwrap();
+		do_cancel(&state, handle);
 		let _ = gate.send(()).await;
 
 		let result = tokio::time::timeout(Duration::from_secs(5), meta_task).await.expect("meta should not hang").unwrap();
 		assert!(result.is_err());
-		let err = result.unwrap_err();
+		let err = result.unwrap_err().to_string();
 		assert!(err.contains("cancelled") || err.contains("session cleared"), "unexpected error: {err}");
 		join_server(server_handle);
 	}
@@ -780,7 +777,7 @@ mod tests {
 
 		let result = tokio::time::timeout(Duration::from_secs(5), meta_task).await.expect("meta should not hang").unwrap();
 		assert!(result.is_err());
-		assert!(result.unwrap_err().contains("session cleared"));
+		assert!(result.unwrap_err().to_string().contains("session cleared"));
 		join_server(server_handle);
 	}
 
@@ -798,13 +795,13 @@ mod tests {
 
 		let dup = do_meta(&state, handle).await;
 		assert!(dup.is_err());
-		assert!(dup.unwrap_err().contains("already sending"));
+		assert!(dup.unwrap_err().to_string().contains("already sending"));
 
 		let read = do_read(&state, handle, 1024).await;
 		assert!(read.is_err());
-		assert!(read.unwrap_err().contains("still sending"));
+		assert!(read.unwrap_err().to_string().contains("still sending"));
 
-		do_cancel(&state, handle).unwrap();
+		do_cancel(&state, handle);
 		let _ = gate.send(()).await;
 		let _ = tokio::time::timeout(Duration::from_secs(5), meta_task).await;
 		join_server(server_handle);
@@ -844,6 +841,29 @@ mod tests {
 
 		let gone = do_read(&state, handle, 1024).await;
 		assert!(gone.is_err());
+		join_server(server_handle);
+	}
+
+	#[tokio::test]
+	async fn compressed_bodies_arrive_decompressed() {
+		let state = test_state();
+		let body = vec![
+			31, 139, 8, 0, 0, 0, 0, 0, 0, 255, 203, 72, 205, 201, 201, 87, 72, 206, 207, 45, 40, 74, 45, 46, 78, 77, 81, 40, 207, 47, 202, 73, 1, 0, 161, 45, 148, 83,
+			22, 0, 0, 0,
+		];
+		let (server, _ready, gate, server_handle) = gated_server("200 OK", "Content-Encoding: gzip\r\n", body);
+		let handle = start_request(&state, &server, &format!("{server}/x"));
+		let _ = gate.send(()).await;
+		do_meta(&state, handle).await.unwrap();
+		let mut received = Vec::new();
+		loop {
+			let chunk: ReadResponse = serde_json::from_str(&do_read(&state, handle, 1024).await.unwrap()).unwrap();
+			if chunk.done {
+				break;
+			}
+			received.extend(BASE64.decode(chunk.data.unwrap()).unwrap());
+		}
+		assert_eq!(received, b"hello compressed world");
 		join_server(server_handle);
 	}
 
@@ -908,7 +928,7 @@ mod tests {
 			.await
 			.expect("meta should not hang");
 		assert!(result.is_err());
-		assert!(result.unwrap_err().contains("redirect refused"));
+		assert!(result.unwrap_err().to_string().contains("redirect refused"));
 		join_server(server_handle);
 	}
 
@@ -934,7 +954,7 @@ mod tests {
 		assert!(cookie_header.is_some(), "cookie not stored before meta returned");
 		assert!(cookie_header.unwrap().to_str().unwrap().contains("session=secret123"));
 
-		do_cancel(&state, handle).unwrap();
+		do_cancel(&state, handle);
 		join_server(server_handle);
 	}
 
@@ -957,7 +977,8 @@ mod tests {
 		let raw = tokio::time::timeout(Duration::from_secs(5), do_read(&state, handle, 1024))
 			.await
 			.expect("read should not hang")
-			.unwrap_err();
+			.unwrap_err()
+			.to_string();
 		assert!(raw.contains("session cleared") || raw.contains("unknown handle"));
 		join_server(server_handle);
 	}

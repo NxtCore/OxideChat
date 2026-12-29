@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use url::Url;
 
-pub(crate) const DEFAULT_MINIMUM_BUILD: u64 = 2;
+pub(crate) const DEFAULT_MINIMUM_BUILD: u64 = 3;
 pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_SERVERS: usize = 32;
 
@@ -145,6 +145,14 @@ impl Connection {
 			previous: None,
 			failed: None,
 		}
+	}
+
+	/// Forgets the interface and keeps the server and the list of servers.
+	pub(crate) fn deactivate(&mut self) {
+		self.sha256.clear();
+		self.identity.clear();
+		self.build = 0;
+		self.previous = None;
 	}
 
 	pub(crate) fn validate(&self) -> Result<()> {

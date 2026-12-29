@@ -1,16 +1,15 @@
 use std::{
 	fs,
-	io::Write as _,
 	path::{Path, PathBuf},
 };
 
 use nsh_package::{TrustStore, VerifiedPackage};
-use tempfile::Builder;
 
 use super::{
 	net::MAX_PACKAGE_BYTES,
 	policy::{Connection, Failure, HostPolicy, MAX_RECORD_BYTES, Result},
 };
+use crate::files::{self, TEMP_PREFIX, remove_file};
 
 pub(crate) const NEXT: &str = "next.nshpkg";
 pub(crate) const TRYING: &str = "trying.nshpkg";
@@ -20,7 +19,6 @@ const RECORD_FILE: &str = "connection.json";
 const FALLBACK_FILE: &str = "fallback.nshpkg";
 const UPDATES_DIR: &str = "updates";
 const TRUST_DIR: &str = "trust";
-const TEMP_PREFIX: &str = ".oxide-host-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PackageFile {
@@ -96,6 +94,15 @@ pub(crate) fn read_connection(data_dir: &Path) -> Result<Option<Connection>> {
 
 fn read_record_bytes(data_dir: &Path) -> Result<Option<Vec<u8>>> {
 	read_bounded(data_dir, &record_path(data_dir), MAX_RECORD_BYTES)
+}
+
+/// Starts over when the record can be read but not understood, so that a damaged one does not keep the app from connecting.
+pub(crate) fn reset_damaged_record(data_dir: &Path) -> Result<()> {
+	if read_record_bytes(data_dir)?.is_some_and(|bytes| parse_connection(&bytes).is_err()) {
+		clear_package_state(data_dir)?;
+		write_connection(data_dir, None)?;
+	}
+	Ok(())
 }
 
 fn parse_connection(bytes: &[u8]) -> Result<Connection> {
@@ -256,87 +263,9 @@ fn package_failure(error: nsh_package::Error) -> Failure {
 }
 
 fn read_bounded(data_dir: &Path, path: &Path, maximum: usize) -> Result<Option<Vec<u8>>> {
-	if !readable_directory(data_dir, path.parent().ok_or(Failure::Damaged)?)? {
-		return Ok(None);
-	}
-	let metadata = match fs::symlink_metadata(path) {
-		Ok(metadata) => metadata,
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-		Err(_) => return Err(Failure::Damaged),
-	};
-	if !metadata.file_type().is_file() || metadata.file_type().is_symlink() || metadata.len() > maximum as u64 {
-		return Err(Failure::Damaged);
-	}
-	let bytes = fs::read(path).map_err(|_| Failure::Damaged)?;
-	if bytes.len() > maximum {
-		return Err(Failure::Damaged);
-	}
-	Ok(Some(bytes))
+	files::read_bounded(data_dir, path, maximum).map_err(|_| Failure::Damaged)
 }
 
 fn atomic_write(data_dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
-	let parent = path.parent().ok_or(Failure::Damaged)?;
-	ensure_directory(data_dir, parent)?;
-	let mut temporary = Builder::new().prefix(TEMP_PREFIX).suffix(".part").tempfile_in(parent).map_err(|_| Failure::Damaged)?;
-	temporary
-		.write_all(bytes)
-		.and_then(|()| temporary.as_file().sync_all())
-		.map_err(|_| Failure::Damaged)?;
-	temporary.persist(path).map_err(|_| Failure::Damaged)?;
-	Ok(())
-}
-
-fn ensure_directory(data_dir: &Path, path: &Path) -> Result<()> {
-	let relative = path.strip_prefix(data_dir).map_err(|_| Failure::Damaged)?;
-	fs::create_dir_all(data_dir).map_err(|_| Failure::Damaged)?;
-	let mut current = data_dir.to_path_buf();
-	for component in relative.components() {
-		if !matches!(component, std::path::Component::Normal(_)) {
-			return Err(Failure::Damaged);
-		}
-		current.push(component.as_os_str());
-		match fs::symlink_metadata(&current) {
-			Ok(metadata) => {
-				if !metadata.file_type().is_dir() || metadata.file_type().is_symlink() {
-					return Err(Failure::Damaged);
-				}
-			}
-			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-				fs::create_dir(&current).map_err(|_| Failure::Damaged)?;
-			}
-			Err(_) => return Err(Failure::Damaged),
-		}
-	}
-	Ok(())
-}
-
-fn readable_directory(data_dir: &Path, path: &Path) -> Result<bool> {
-	let relative = path.strip_prefix(data_dir).map_err(|_| Failure::Damaged)?;
-	let mut current = data_dir.to_path_buf();
-	if !fs::metadata(&current).is_ok_and(|metadata| metadata.is_dir()) {
-		return Ok(false);
-	}
-	for component in relative.components() {
-		if !matches!(component, std::path::Component::Normal(_)) {
-			return Err(Failure::Damaged);
-		}
-		current.push(component.as_os_str());
-		match fs::symlink_metadata(&current) {
-			Ok(metadata) => {
-				if !metadata.file_type().is_dir() || metadata.file_type().is_symlink() {
-					return Err(Failure::Damaged);
-				}
-			}
-			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-			Err(_) => return Err(Failure::Damaged),
-		}
-	}
-	Ok(true)
-}
-
-fn remove_file(path: &Path) -> std::io::Result<()> {
-	match fs::remove_file(path) {
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-		result => result,
-	}
+	files::atomic_write(data_dir, path, bytes).map_err(|_| Failure::Damaged)
 }

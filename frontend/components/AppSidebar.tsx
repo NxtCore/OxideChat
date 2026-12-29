@@ -39,8 +39,8 @@ import {useRouter, useRoute} from '../lib/nuxt';
 import {ref, computed, onMounted, watch} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
 import {native} from '../lib/browser';
-import {disconnect} from '../lib/shell';
-import {shellText} from '../lib/shell-text';
+import {changeServer} from '../lib/change-server';
+import {appText} from '../lib/app-text';
 
 export default function AppSidebar(props: ComponentProps) {
 	const emit = useEmit(props);
@@ -263,10 +263,10 @@ export default function AppSidebar(props: ComponentProps) {
 								<ShadDropdownMenuItem
 									class='text-popover-foreground focus:bg-accent focus:text-accent-foreground'
 									testID='sidebar-change-server'
-									onClick={disconnect}
+									onClick={changeServer}
 								>
 									<Server class='mr-2 h-4 w-4' />
-									<Text class='shrink min-w-auto'>{shellText('change')}</Text>
+									<Text class='shrink min-w-auto'>{appText('change')}</Text>
 								</ShadDropdownMenuItem>
 							</If>
 							<ShadDropdownMenuItem class='text-popover-foreground focus:bg-accent focus:text-accent-foreground' onClick={handleLogout}>

@@ -1,14 +1,17 @@
 // What the ported code finds in a browser's page, for NSH's native targets: a document, storage,
 // cookies, media queries, global keys and the address of the server.
-import {effect, keymap, OffscreenCanvas, openUrl, Path2D, Picker, platform, locale, reduceMotion, Storage, untracked, windowSize, Clipboard} from 'nsh';
+import {effect, keymap, lifecycle, OffscreenCanvas, openUrl, Path2D, Picker, platform, locale, reduceMotion, Storage, untracked, windowSize, Clipboard} from 'nsh';
 import {FileDialog, isAvailable, windows} from 'nsh/desktop';
+import {AlertDialog} from 'nsh/base';
 import {shellInfo} from 'nsh/updater';
 import {writeFile} from 'fs/promises';
 import DOMPurify from 'dompurify';
 import fallback from '../server.json';
 import {cookieJar, matchesMedia, openDocument} from './native-dom';
 import {systemScheme} from './scheme';
-import {connection} from './shell';
+import {connection, onLeave} from './shell';
+import {appText} from './app-text';
+import {localAccess} from './local-access';
 import {registerCredentialClear} from './browser';
 import {createHostTransport} from './host-transport';
 import {openHostStorage, prefixStorage, type SyncStorage} from './host-storage';
@@ -70,6 +73,18 @@ async function pick(input: any) {
 	input.dispatchEvent(new input.ownerDocument.defaultView.Event('change'));
 }
 
+async function askForLocalAccess(origin: string): Promise<boolean> {
+	const {action} = await AlertDialog.show({
+		title: appText('local_title', {origin}),
+		description: appText('local_description'),
+		actions: [
+			{id: 'deny', label: appText('local_deny'), role: 'cancel'},
+			{id: 'allow', label: appText('local_allow')},
+		],
+	});
+	return action === 'allow';
+}
+
 export async function openPage(): Promise<any> {
 	const dom = openDocument();
 	const {document} = dom;
@@ -77,10 +92,17 @@ export async function openPage(): Promise<any> {
 	const connected = await connection();
 	const server = {url: connected?.server ?? fallback.url};
 	for (const key of await Storage.keys()) if (key.endsWith('|cookies')) await Storage.removeItem(key);
-	const storage = installed ? prefixStorage(server.url, openHostStorage()) : await openStorage(server.url);
+	const hostStorage = installed ? openHostStorage() : null;
+	const storage = hostStorage ? prefixStorage(server.url, hostStorage) : await openStorage(server.url);
+	if (hostStorage) {
+		onLeave(hostStorage.flush);
+		effect(() => {
+			if (lifecycle() !== 'active') hostStorage.flush();
+		});
+	}
 	const jar = cookieJar(server.url, installed ? undefined : storage);
 	const base = host.fetch;
-	const transport = installed ? createHostTransport(server.url, base) : null;
+	const transport = installed ? createHostTransport(server.url, base, undefined, localAccess(storage, askForLocalAccess)) : null;
 	registerCredentialClear(() => {
 		jar.clear();
 		transport?.clear();

@@ -70,7 +70,7 @@ test('abort cancels the native request and the next read fails', async () => {
 
 	await app.press('id:fetch-abort');
 	await app.waitFor('text:ok');
-	expect(app.texts('id:result')[0]).toBe('aborted');
+	expect(app.texts('id:result')[0]).toBe('aborted:AbortError');
 	expect(app.texts('id:cancelled-count')[0]).not.toBe('0');
 });
 
@@ -80,6 +80,39 @@ test('a foreign origin is refused by the native transport', async () => {
 	await app.press('id:fetch');
 	await app.waitFor('text:error');
 	expect(app.texts('id:result')[0]).toContain('origin not allowed');
+});
+
+test('a request stopped before its answer rejects with an AbortError', async () => {
+	const app = await openFixture({deferMeta: true});
+
+	await app.press('id:fetch-aborted');
+	await app.waitFor('text:ok');
+	expect(app.texts('id:result')[0]).toBe('AbortError');
+});
+
+test('a local address is reached only after the user allowed it', async () => {
+	const app = await openFixture({chunks: [base64('tools')]});
+
+	await app.press('id:fetch-local-refused');
+	await app.waitFor('text:error');
+	expect(app.texts('id:result')[0]).toContain('local address not allowed');
+	expect(app.texts('id:last-credentials')[0]).toBe('none');
+
+	await app.press('id:fetch-local-allowed');
+	await app.waitFor('text:ok');
+	expect(app.texts('id:result')[0]).toBe('200:tools');
+	expect(app.texts('id:asked')[0]).toBe('http://nas.local:4000 http://localhost:3000 ');
+
+	await app.press('id:fetch');
+	await app.waitFor('text:ok');
+	expect(app.texts('id:asked')[0]).not.toContain('chat.example.com');
+});
+
+test('a large body arrives as it was', async () => {
+	const app = await openFixture();
+	await app.press('id:upload');
+	await app.waitUntil(() => app.texts('id:body-matches')[0] !== '');
+	expect(app.texts('id:body-matches')[0]).toBe('true');
 });
 
 test('credentials: omit is passed through to the native transport', async () => {

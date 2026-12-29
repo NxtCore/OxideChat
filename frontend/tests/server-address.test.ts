@@ -1,5 +1,5 @@
 import {expect, test} from 'nsh/test';
-import {isPlainHttp, newerThan, serverAddress} from '../lib/server-address';
+import {isPlainHttp, serverAddress} from '../lib/server-address';
 
 test('an address becomes the origin of the server', () => {
 	const cases: [string, string | null][] = [
@@ -48,11 +48,4 @@ test('only plain http beyond this device is warned about', () => {
 		[null, false],
 	];
 	for (const [server, expected] of cases) expect([server, isPlainHttp(server)]).toEqual([server, expected]);
-});
-
-test('versions compare by number', () => {
-	expect(newerThan('0.12.0', '0.11.1')).toBe(true);
-	expect(newerThan('0.9.9', '0.11.1')).toBe(false);
-	expect(newerThan('0.11.1', '0.11.1')).toBe(false);
-	expect(newerThan('1.0.0', '0.11.1')).toBe(true);
 });

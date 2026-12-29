@@ -203,6 +203,23 @@ fn disconnected_origin_selection_requires_installed_shell() {
 	assert!(authorize(&shell, server, None).is_ok());
 }
 
+#[test]
+fn a_damaged_record_does_not_keep_the_shell_from_connecting() {
+	let directory = tempdir().unwrap();
+	let data_dir = directory.path();
+	let server = "https://chat.example.com";
+	store::write_connection(data_dir, Some(&saved(server, &digest(30)))).unwrap();
+	put_package(data_dir, PackageFile::Current, b"left over");
+	fs::write(store::record_path(data_dir), "{\"server\":1}").unwrap();
+
+	assert_eq!(authorize(&context(data_dir, 3), server, None), Err(Failure::Damaged));
+	assert!(package_bytes(data_dir, PackageFile::Current).is_some());
+
+	assert_eq!(authorize(&context(data_dir, 1), server, None), Ok(None));
+	assert_eq!(package_bytes(data_dir, PackageFile::Current), None);
+	assert!(!store::record_path(data_dir).exists());
+}
+
 #[tokio::test]
 async fn system_host_controls_initial_connection() {
 	let directory = tempdir().unwrap();
@@ -981,6 +998,10 @@ async fn http_manifest_success_and_redirect_refusal() {
 	let (server, handle) = http_server("302 Found", "Location: https://other.example.com/app/interface.json\r\n", Vec::new(), true);
 	assert_eq!(net::manifest(&server, None).await, Err(Failure::Unreachable));
 	handle.join().unwrap();
+
+	let (server, handle) = http_server("404 Not Found", "", Vec::new(), true);
+	assert_eq!(net::manifest(&server, None).await, Err(Failure::Unsupported));
+	handle.join().unwrap();
 }
 
 #[tokio::test]
@@ -1005,7 +1026,7 @@ async fn http_package_hash_mismatch_is_damaged() {
 fn compiled_roots_are_public_keys() {
 	let policy = super::policy::compiled_policy().unwrap();
 	assert_eq!(policy.app_id, "dev.oxidechat.nsh");
-	assert!(policy.minimum_build >= 2);
+	assert!(policy.minimum_build >= 3);
 	assert!(!policy.roots.is_empty());
 	assert!(policy.roots.iter().all(|root: &PublicKey| root.to_base64().len() == 44));
 }

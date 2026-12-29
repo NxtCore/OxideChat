@@ -10,6 +10,7 @@ mod net;
 mod policy;
 mod store;
 #[cfg(test)]
+#[allow(clippy::cognitive_complexity)]
 mod tests;
 
 use policy::{Connection, Failure, HostPolicy, Result, SavedServer};
@@ -92,11 +93,14 @@ impl Generation {
 	}
 }
 
+/// The interface the connected server ships: found, checked, installed and rolled back here.
 #[module]
 pub struct Updates;
 
 #[module]
+#[allow(clippy::future_not_send, reason = "NSH keeps the futures of a module on the thread that made them")]
 impl Updates {
+	/// The connected server and the servers used before as JSON, or `null`.
 	pub fn connection(sys: System) -> String {
 		let Ok(data_dir) = system_data_dir(&sys) else {
 			return "null".to_owned();
@@ -107,6 +111,7 @@ impl Updates {
 		}
 	}
 
+	/// The interface `server` ships as JSON, or `{"error": …}`.
 	pub async fn check(server: String, sys: System) -> String {
 		let context = match CallContext::capture(&sys) {
 			Ok(context) => context,
@@ -121,6 +126,7 @@ impl Updates {
 		}
 	}
 
+	/// Downloads and stages the interface `sha256` of `server` for the next start: `ok`, `stale` or the reason it failed.
 	pub async fn install(server: String, sha256: String, sys: System) -> String {
 		let result = match CallContext::capture(&sys) {
 			Ok(context) => install_inner(&context, server, sha256).await,
@@ -132,25 +138,26 @@ impl Updates {
 		}
 	}
 
+	/// Leaves the server: ends the session and removes its interface. `ok` or `failed`.
 	pub fn disconnect(sys: System) -> String {
 		let _attempt = GENERATION.next();
-		let _ = super::transport::Transport::clear();
 		let Ok(data_dir) = system_data_dir(&sys) else {
 			return "failed".to_owned();
 		};
 		let Ok(_permit) = COMMIT.try_acquire() else {
 			return "failed".to_owned();
 		};
+		let _ = super::transport::Transport::clear();
 		match disconnect_commit(&data_dir) {
 			Ok(()) => "ok".to_owned(),
 			Err(_) => "failed".to_owned(),
 		}
 	}
 
+	/// Checks at the start that the installed interface is the saved one: `ok`, `empty`, `failed` after a rollback, or `restored` when the app has to start again.
 	pub fn verify(sys: System) -> String {
-		let context = match CallContext::capture(&sys) {
-			Ok(context) => context,
-			Err(_) => return "failed".to_owned(),
+		let Ok(context) = CallContext::capture(&sys) else {
+			return "failed".to_owned();
 		};
 		let Ok(policy) = policy::compiled_policy() else {
 			return "failed".to_owned();
@@ -218,6 +225,9 @@ fn authorize(context: &CallContext, server: &str, digest: Option<&str>) -> Resul
 	let Some(running) = context.running else {
 		return Err(Failure::Unsupported);
 	};
+	if running.is_installed_shell() {
+		store::reset_damaged_record(&context.data_dir)?;
+	}
 	let connection = store::read_connection(&context.data_dir)?;
 	if let Some(saved) = &connection
 		&& saved.active()
@@ -319,15 +329,8 @@ fn fallback_rollback(saved: Option<&Connection>, identity: &str, build: u64) -> 
 }
 
 fn next_connection(previous: Option<&Connection>, rollback: Option<&SavedServer>, installation: &Installation<'_>) -> Connection {
-	let mut servers = Vec::with_capacity(policy::MAX_SERVERS);
-	servers.push(installation.server.to_owned());
-	if let Some(previous) = previous {
-		for other in &previous.servers {
-			if other != installation.server && !servers.contains(other) && servers.len() < policy::MAX_SERVERS {
-				servers.push(other.clone());
-			}
-		}
-	}
+	let known = previous.map_or(&[][..], |previous| &previous.servers);
+	let servers = recent_servers(&[installation.server.to_owned()], known);
 	let previous = rollback
 		.filter(|saved| saved.server == installation.server && saved.identity != installation.identity)
 		.cloned()
@@ -413,10 +416,7 @@ fn commit_stale(stale: &impl Fn() -> bool) -> Result<()> {
 
 fn disconnect_commit(data_dir: &Path) -> Result<()> {
 	let connection = store::read_connection(data_dir).ok().flatten().map(|mut saved| {
-		saved.sha256.clear();
-		saved.identity.clear();
-		saved.build = 0;
-		saved.previous = None;
+		saved.deactivate();
 		saved.failed = None;
 		saved
 	});
@@ -432,13 +432,11 @@ fn verify_commit(data_dir: &Path, policy: &HostPolicy, running: Option<&RunningA
 	if !saved.active() {
 		return Ok("empty");
 	}
-	let trying = match store::verified_package_state(policy, data_dir, PackageFile::Trying) {
-		Ok(package) => package,
-		Err(_) => return reject_package(data_dir, &saved),
+	let Ok(trying) = store::verified_package_state(policy, data_dir, PackageFile::Trying) else {
+		return reject_package(data_dir, &saved);
 	};
-	let current = match store::verified_package_state(policy, data_dir, PackageFile::Current) {
-		Ok(package) => package,
-		Err(_) => return reject_package(data_dir, &saved),
+	let Ok(current) = store::verified_package_state(policy, data_dir, PackageFile::Current) else {
+		return reject_package(data_dir, &saved);
 	};
 	let previous = saved.previous.as_ref().filter(|previous| previous.server == saved.server);
 	let trying_saved = package_matches(&trying, &saved.identity, saved.build);
@@ -494,8 +492,8 @@ fn restore_previous(data_dir: &Path, saved: &Connection) -> Result<&'static str>
 }
 
 fn restore_missing(data_dir: &Path, policy: &HostPolicy, saved: &Connection, running: Option<&RunningApp>) -> Result<Option<&'static str>> {
-	let shell = running.is_some_and(|running| running.is_installed_shell());
-	let downloaded = running.is_some_and(|running| running.is_downloaded());
+	let shell = running.is_some_and(RunningApp::is_installed_shell);
+	let downloaded = running.is_some_and(RunningApp::is_downloaded);
 	if !shell && !downloaded {
 		return Ok(None);
 	}
@@ -512,9 +510,8 @@ fn package_matches(package: &Option<store::PackageState>, identity: &str, build:
 }
 
 fn restore_fallback(data_dir: &Path, policy: &HostPolicy, saved: &Connection, bytes: &[u8]) -> Result<&'static str> {
-	let package = match store::verify_package(policy, data_dir, bytes) {
-		Ok(package) => package,
-		Err(_) => return reject_package(data_dir, saved),
+	let Ok(package) = store::verify_package(policy, data_dir, bytes) else {
+		return reject_package(data_dir, saved);
 	};
 	let build = package.app.build;
 	let identity = package.sha256;
@@ -537,10 +534,7 @@ fn restore_fallback(data_dir: &Path, policy: &HostPolicy, saved: &Connection, by
 
 fn deactivate(data_dir: &Path, saved: &Connection) -> Result<()> {
 	let mut disconnected = saved.clone();
-	disconnected.sha256.clear();
-	disconnected.identity.clear();
-	disconnected.build = 0;
-	disconnected.previous = None;
+	disconnected.deactivate();
 	disconnected.failed = saved.failed.clone().or_else(|| saved.active().then_some(saved.sha256.clone()));
 	store::write_connection(data_dir, Some(&disconnected))
 }

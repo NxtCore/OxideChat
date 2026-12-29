@@ -1,7 +1,7 @@
 import {cx} from '../../lib/utils';
 import {document, native} from '../../lib/browser';
-import {disconnect} from '../../lib/shell';
-import {shellText} from '../../lib/shell-text';
+import {changeServer} from '../../lib/change-server';
+import {appText} from '../../lib/app-text';
 import {View, Text} from 'nsh';
 import {HtmlButton, HtmlForm} from '../../ui/html';
 import AuthOAuthButtons from '../../components/auth/OAuthButtons';
@@ -152,9 +152,9 @@ export default function PagesAuthLogin(props: ComponentProps) {
 						class='shrink self-center rounded-md px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 						type='button'
 						testID='change-server'
-						onClick={disconnect}
+						onClick={changeServer}
 					>
-						<Text>{shellText('change')}</Text>
+						<Text>{appText('change')}</Text>
 					</HtmlButton>
 				</If>
 			</View>
