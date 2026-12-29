@@ -7,6 +7,7 @@ import {ShadButton, ShadDialog, ShadDialogContent, ShadDialogHeader, ShadDialogT
 import {useElementSize} from '../../../lib/vueuse';
 import {type LucideIcon, AreaChart, BarChart3, Download, ImageDown, Layers, LineChart, Maximize2, PieChart, CircleDot} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
+import {ChartCursor} from '../../settings/AccessibleChart';
 import {ANALYTICS_COLORS, formatNumber} from '../../../utils/analytics';
 import {niceRangeTicks} from '../../../../legacy/utils/chartScale';
 import {downloadCsv, downloadSvgAsPng} from '../../../utils/interactiveUi/export';
@@ -605,18 +606,7 @@ export default function ChatInteractiveChart(
 																(layer: any) =>
 																	`<path d="${layer.linePath}" fill="none" stroke="${layer.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>`
 															)
-															.join('')}${
-															hovered.value
-																? `<g><line x1="${hovered.value.cx}" x2="${hovered.value.cx}" y1="${padding.top}" y2="${chartHeight.value - padding.bottom}" stroke="currentColor" stroke-opacity="0.3"${svgClass('text-muted-foreground')}></line>${each(
-																		hovered.value.points
-																	)
-																		.map(
-																			(pt: any) =>
-																				`<circle cx="${hovered.value.cx}" cy="${pt.y}" r="4" fill="${pt.color}" stroke="var(--card)" stroke-width="2"></circle>`
-																		)
-																		.join('')}</g>`
-																: ''
-														}</g>`
+															.join('')}</g>`
 													: ''
 											}${
 												!(chartType.value === 'line' || chartType.value === 'area') && chartType.value === 'stacked'
@@ -658,6 +648,13 @@ export default function ChatInteractiveChart(
 														)}></rect>${slot.showLabel ? `<text x="${slot.cx}" y="${chartHeight.value - 6}" text-anchor="middle"${svgClass('fill-muted-foreground text-[11px] font-medium')}>${svgText(slot.shortLabel)}</text>` : ''}`
 												)
 												.join('')}</g></svg>`}
+										/>
+										<ChartCursor
+											width={chartWidth.value}
+											height={chartHeight.value}
+											top={padding.top}
+											bottom={chartHeight.value - padding.bottom}
+											at={chartType.value === 'line' || chartType.value === 'area' ? hovered.value : null}
 										/>
 										<If when={hovered.value}>
 											<View

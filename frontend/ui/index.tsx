@@ -75,9 +75,6 @@ const SIZES: Record<string, [string, string]> = {
 const BUTTON =
 	'border-border inline-flex flex-row items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:opacity-50 shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-2';
 
-export const buttonVariants = (options: {variant?: string; size?: string} = {}) =>
-	cn(BUTTON, VARIANTS[options.variant ?? 'default'], SIZES[options.size ?? 'default'][0]);
-
 export function ShadButton(props: Props): JSX.Element {
 	const withIcon = signal(false);
 	const classes = () => {
@@ -121,7 +118,6 @@ interface Field {
 	hasError: Signal<boolean>;
 }
 const FieldContext = context<Field | null>(null);
-export const useFormField = () => FieldContext();
 
 export function ShadFormField(props: Props): JSX.Element {
 	const generated = useId();
@@ -151,17 +147,6 @@ export function ShadFormField(props: Props): JSX.Element {
 
 export function ShadFormFieldDescription(props: Props): JSX.Element {
 	return <Text class={cn('text-xs text-muted-foreground', props.class)}>{props.children}</Text>;
-}
-
-export function ShadFormFieldError(props: Props): JSX.Element {
-	const field = FieldContext();
-	field?.hasError.set(true);
-	cleanup(() => field?.hasError.set(false));
-	return (
-		<Text class={cn('text-xs text-destructive', props.class)} role='alert'>
-			{props.children ?? props.message}
-		</Text>
-	);
 }
 
 export function ShadLabel(props: Props): JSX.Element {
@@ -315,7 +300,6 @@ export function ShadSlider(props: Props): JSX.Element {
 export const ShadCard = box('bg-card text-card-foreground flex flex-col gap-6 rounded-xl border py-6 shadow-sm');
 export const ShadCardHeader = box('grid auto-rows-min items-start gap-1.5 px-6');
 export const ShadCardContent = box('block px-6');
-export const ShadCardFooter = box('flex items-center px-6');
 export const ShadCardTitle = box('block leading-none font-semibold');
 export const ShadCardDescription = box('block text-muted-foreground text-sm');
 export const ShadSkeleton = box('animate-pulse rounded-md bg-primary/10');
@@ -364,12 +348,10 @@ export function ShadProgressBar(props: Props): JSX.Element {
 
 export const ShadAvatar = box('relative flex size-8 shrink-0 overflow-hidden rounded-full');
 export const ShadAvatarFallback = box('bg-muted flex size-full items-center justify-center rounded-full');
-export const ShadAvatarImage = (props: Props): JSX.Element => <HtmlImg {...props} class={cn('aspect-square size-full', props.class)} />;
 
 export const ShadBreadcrumb = box('flex gap-1.5 text-sm text-muted-foreground', 'nav');
 export const ShadBreadcrumbList = box('flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground', 'ol');
 export const ShadBreadcrumbItem = box('inline-flex flex-row items-center gap-1.5', 'li');
-export const ShadBreadcrumbPage = box('font-normal text-foreground');
 export function ShadBreadcrumbLink(props: Props): JSX.Element {
 	return (
 		<ShadBreadcrumbItem>
@@ -398,7 +380,6 @@ export function ShadTable(props: Props): JSX.Element {
 }
 export const ShadTableHeader = HtmlThead;
 export const ShadTableBody = HtmlTbody;
-export const ShadTableFooter = HtmlTfoot;
 export function ShadTableRow(props: Props): JSX.Element {
 	const head = useSection()?.kind === 'head';
 	return (
@@ -429,13 +410,6 @@ export const ShadTableCell = (props: Props): JSX.Element => (
 	</HtmlTd>
 );
 export const ShadTableCaption = (props: Props): JSX.Element => <HtmlCaption class={cn('text-muted-foreground mt-4 text-sm', props.class)}>{props.children}</HtmlCaption>;
-export const ShadTableEmpty = (props: Props): JSX.Element => (
-	<ShadTableRow>
-		<ShadTableCell colspan={99} class={cn('p-4 whitespace-nowrap align-middle text-sm text-foreground', props.class)}>
-			<View class='flex w-full items-center justify-center py-10'>{props.children}</View>
-		</ShadTableCell>
-	</ShadTableRow>
-);
 
 // Popups. The trigger opens nsh's popup in its own place and the content only says what is in it.
 
@@ -709,31 +683,10 @@ export function ShadDropdownMenuCheckboxItem(props: Props): JSX.Element {
 	);
 }
 const RadioContext = context<Props | null>(null);
-export const ShadDropdownMenuRadioGroup = (props: Props): JSX.Element => <RadioContext.Provider value={props}>{props.children}</RadioContext.Provider>;
-export function ShadDropdownMenuRadioItem(props: Props): JSX.Element {
-	const group = RadioContext();
-	return (
-		<MenuItem
-			role='menuitemradio'
-			checked={group?.modelValue === props.value}
-			disabled={!!props.disabled}
-			class={cn(ITEM, 'pl-8', props.class)}
-			indicatorClass='absolute left-2 flex size-3.5 items-center justify-center opacity-0 checked:opacity-100'
-			indicator={<Circle class='size-2 fill-current' />}
-			onSelect={() => group?.onUpdateModelValue?.(props.value)}
-		>
-			<Inside>{props.children}</Inside>
-		</MenuItem>
-	);
-}
-export const ShadDropdownMenuGroup = (props: Props): JSX.Element => <View>{props.children}</View>;
 export const ShadDropdownMenuLabel = (props: Props): JSX.Element => (
 	<View class={cn('px-2 py-1.5 text-sm font-medium', props.inset ? 'pl-8' : '', props.class)}>{props.children}</View>
 );
 export const ShadDropdownMenuSeparator = (props: Props): JSX.Element => <MenuSeparator class={cn('bg-border -mx-1 my-1 h-px', props.class)} />;
-export const ShadDropdownMenuShortcut = (props: Props): JSX.Element => (
-	<View class={cn('text-muted-foreground ml-auto text-xs tracking-widest', props.class)}>{props.children}</View>
-);
 
 const SubContext = context<Signal<Props | null> | null>(null);
 export const ShadDropdownMenuSub = (props: Props): JSX.Element => <SubContext.Provider value={signal<Props | null>(null)}>{props.children}</SubContext.Provider>;
@@ -820,7 +773,6 @@ export function ShadSelectItem(props: Props): JSX.Element {
 export const ShadSelectGroup = (props: Props): JSX.Element => <>{props.children}</>;
 export const ShadSelectLabel = (props: Props): JSX.Element =>
 	Collecting() ? null : <View class={cn('px-2 py-1.5 text-sm font-medium', props.class)}>{props.children}</View>;
-export const ShadSelectSeparator = (props: Props): JSX.Element => (Collecting() ? null : <MenuSeparator class={cn('bg-border -mx-1 my-1 h-px', props.class)} />);
 
 export function ShadSelectValue(props: Props): JSX.Element {
 	const select = SelectContext();
@@ -971,7 +923,6 @@ export function ShadDialogContent(props: Props): JSX.Element {
 		</Dialog>
 	);
 }
-export const ShadDialogScrollContent = ShadDialogContent;
 export const ShadDialogHeader = box('flex flex-col gap-2 text-center sm:text-left');
 export const ShadDialogFooter = box('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end');
 export const ShadDialogTitle = box('block text-lg leading-none font-semibold', undefined, 'header');

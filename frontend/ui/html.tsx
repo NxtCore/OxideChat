@@ -3,6 +3,7 @@ import {computed as memo, context, cleanup, effect, Image, Scroll, signal, Text,
 import type {Accessor, JSX, Signal} from 'nsh';
 import {Checkbox, Input, Link} from 'nsh/base';
 import {document, native, registerInput, window} from '../lib/browser';
+import {imageBlob} from '../lib/image-cache';
 import {imageSrcAllowed} from '../lib/image-src';
 import {dismissMobileKeyboard, trackMobileField} from '../lib/screen';
 import {labelText, nameControl, readLabel} from '../lib/labels';
@@ -579,10 +580,6 @@ export function HtmlTextarea(props: any): JSX.Element {
 	const {host} = fieldProps(props, true);
 	return <Input {...host} class={cx('border-border outline-none', props.class)} />;
 }
-
-export function HtmlSelect(props: any): JSX.Element {
-	return <View class={cx('border-border', props.class)}>{props.children}</View>;
-}
 export const HtmlOption = (props: any): JSX.Element => <Text>{props.children}</Text>;
 export const HtmlDatalist = (): JSX.Element => null;
 
@@ -603,16 +600,17 @@ function withSession(address: Accessor<string | undefined>): Accessor<string | u
 	effect(() => {
 		const src = address();
 		if (!ours(src)) return;
-		let gone = false;
+		const controller = new AbortController();
 		let made: string | undefined;
-		fetch(src!)
-			.then(response => (response.ok ? response.blob() : Promise.reject(new Error(`HTTP ${response.status}`))))
+		imageBlob(src!, controller.signal)
 			.then(blob => {
-				if (!gone) url.set((made = URL.createObjectURL(blob)));
+				if (!controller.signal.aborted) url.set((made = URL.createObjectURL(blob)));
 			})
-			.catch(error => console.warn(`image ${src} failed:`, error));
+			.catch(error => {
+				if (!controller.signal.aborted) console.warn(`image ${src} failed:`, error);
+			});
 		cleanup(() => {
-			gone = true;
+			controller.abort();
 			url.set(undefined);
 			if (made) URL.revokeObjectURL(made);
 		});
@@ -813,10 +811,17 @@ export function Svg(props: any): JSX.Element {
 		return width && height && !/(^|\s)(size|w|h)-/.test(cx(props.class)) ? {width, height} : undefined;
 	};
 	const color = () => /(?:^|\s)text-([a-z][\w/-]*)/.exec(cx(props.class).replace(/text-(xs|sm|base|lg)\b/g, ''))?.[1];
-	const source = () => markup().replace('<svg', `<svg color="${single() ? 'black' : ((color() && paint(color()!)) ?? paint('foreground')!)}"`);
+	// Without the ids of the listeners, which are new at every move of the pointer: the picture is decoded again only when it looks different.
+	const source = memo(() =>
+		svgUrl(
+			markup()
+				.replace(/\sdata-on="\d+"/g, '')
+				.replace('<svg', `<svg color="${single() ? 'black' : ((color() && paint(color()!)) ?? paint('foreground')!)}"`)
+		)
+	);
 	return (
 		<Image
-			src={svgUrl(source())}
+			src={source()}
 			class={cx('shrink-0 object-contain border-border', single() ? 'tint-current' : '', inHost(own(cx(props.class))))}
 			style={[size(), css(props.style)]}
 			testID={props.testID}
@@ -843,8 +848,6 @@ export function HtmlIframe(props: any): JSX.Element {
 		/>
 	);
 }
-
-export const HtmlHr = (props: any): JSX.Element => <View class={cx('h-px bg-border', props.class)} />;
 
 const DetailsContext = context<{open: Signal<boolean>} | null>(null);
 export function HtmlDetails(props: any): JSX.Element {

@@ -62,8 +62,3 @@ export function useSharedSecondClock(active: MaybeRefOrGetter<boolean> = true): 
 
 	return readonly(sharedNowMs);
 }
-
-/** Exposed for unit tests to inspect active subscriber/timer state. */
-export function _getSharedClockState() {
-	return {activeSubscribers, running: intervalId !== null};
-}

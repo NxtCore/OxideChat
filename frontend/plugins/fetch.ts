@@ -1,5 +1,4 @@
-import {clearNuxtState, defineNuxtPlugin, useRuntimeConfig, useRequestHeaders} from '../lib/nuxt';
-import {$fetch} from '../lib/nuxt';
+import {$fetch, clearNuxtState, defineNuxtPlugin, useRuntimeConfig} from '../lib/nuxt';
 import {guardFetch} from '../../legacy/utils/inflight';
 import {useMainStore} from '../stores';
 import {useModelStore} from '../stores/modelStore';
@@ -45,21 +44,14 @@ function markStaleAfterWrite(request: RequestInfo, method: string | undefined) {
 }
 
 export default defineNuxtPlugin(() => {
-	const config = useRuntimeConfig();
-	const cookie = false ? useRequestHeaders(['cookie']).cookie : undefined;
-
 	const customFetch = guardFetch(
 		$fetch.create({
-			baseURL: false ? config.baseURL : config.public.baseURL,
+			baseURL: useRuntimeConfig().public.baseURL,
 			credentials: 'include',
-			headers: {
-				cookie: cookie || '',
-			},
 			onResponse({request, options, response}) {
-				if (true && response.ok) markStaleAfterWrite(request, options.method);
+				if (response.ok) markStaleAfterWrite(request, options.method);
 			},
 			onResponseError({response}) {
-				if (!true) return;
 				if (response.status >= 500) {
 					const store = useMainStore();
 					if (store.bootState === 'booting') {
@@ -68,7 +60,6 @@ export default defineNuxtPlugin(() => {
 				}
 			},
 			onRequestError() {
-				if (!true) return;
 				const store = useMainStore();
 				if (store.bootState === 'booting') {
 					store.bootState = 'server-starting';

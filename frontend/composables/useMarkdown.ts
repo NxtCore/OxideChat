@@ -1,4 +1,4 @@
-import {window, document} from '../lib/browser';
+import {native, window, document} from '../lib/browser';
 /**
  * Markdown rendering composable.
  *
@@ -11,6 +11,7 @@ import {window, document} from '../lib/browser';
 import DOMPurify from 'dompurify';
 import {Marked, type Token, type TokensList} from 'marked';
 import remend from 'remend';
+import {getCachedHighlight, setCachedHighlight} from '../../legacy/utils/highlightCache';
 import {useMainStore} from '../stores';
 import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLanguage} from '../utils/shikiLoader';
 
@@ -88,55 +89,7 @@ function currentTheme(): 'github-dark' | 'github-light' {
 	return document.body.classList.contains('dark') ? 'github-dark' : 'github-light';
 }
 
-// Bounded LRU cache for highlighted code blocks (settled/completed blocks only).
-const CODE_CACHE_MAX_ENTRIES = 256;
-const CODE_CACHE_MAX_CHARS = 2 * 1024 * 1024;
-const CODE_CACHE_MAX_ENTRY_CHARS = 512 * 1024;
-const codeHighlightCache = new Map<string, string>();
-let codeHighlightCacheChars = 0;
 let allowCodeCacheWrite = true;
-
-export function getCodeHighlightCacheStats() {
-	return {
-		entries: codeHighlightCache.size,
-		chars: codeHighlightCacheChars,
-	};
-}
-
-export function clearCodeHighlightCache() {
-	codeHighlightCache.clear();
-	codeHighlightCacheChars = 0;
-}
-
-function getCachedHighlight(key: string): string | undefined {
-	const value = codeHighlightCache.get(key);
-	if (value !== undefined) {
-		codeHighlightCache.delete(key);
-		codeHighlightCache.set(key, value);
-	}
-	return value;
-}
-
-function setCachedHighlight(key: string, html: string) {
-	const entryChars = key.length + html.length;
-	if (entryChars > CODE_CACHE_MAX_ENTRY_CHARS) return;
-
-	const existing = codeHighlightCache.get(key);
-	if (existing !== undefined) {
-		codeHighlightCacheChars -= key.length + existing.length;
-		codeHighlightCache.delete(key);
-	}
-
-	while (codeHighlightCache.size >= CODE_CACHE_MAX_ENTRIES || (codeHighlightCache.size > 0 && codeHighlightCacheChars + entryChars > CODE_CACHE_MAX_CHARS)) {
-		const oldest = codeHighlightCache.entries().next().value;
-		if (!oldest) break;
-		codeHighlightCache.delete(oldest[0]);
-		codeHighlightCacheChars -= oldest[0].length + oldest[1].length;
-	}
-
-	codeHighlightCache.set(key, html);
-	codeHighlightCacheChars += entryChars;
-}
 
 function createMarkedInstance(): Marked {
 	const marked = new Marked();
@@ -152,7 +105,8 @@ function createMarkedInstance(): Marked {
 
 				let highlightedCode = getCachedHighlight(cacheKey);
 				if (highlightedCode === undefined) {
-					const shikiHtml = highlightCodeSync(text, language, theme);
+					// A native engine would spend its frames on highlighting a block that still grows, so that gets its colours when it ends.
+					const shikiHtml = native && !allowCodeCacheWrite ? null : highlightCodeSync(text, language, theme);
 					if (shikiHtml !== null) {
 						highlightedCode = shikiHtml;
 						if (allowCodeCacheWrite) {

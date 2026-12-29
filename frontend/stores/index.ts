@@ -1,7 +1,7 @@
 import {navigator, clearSessionCredentials} from '../lib/browser';
 import {fileUrl} from '../composables/api/files';
 import {useNuxtApp, clearNuxtState} from '../lib/nuxt';
-import {clearCodeHighlightCache} from '../composables/useMarkdown';
+import {clearCodeHighlightCache} from '../../legacy/utils/highlightCache';
 import {isServerUnreachable} from '../../legacy/utils/error';
 import {checkHealth} from '../composables/api/app';
 import {useChatStore, clearChatStoreCaches} from './chatStore';

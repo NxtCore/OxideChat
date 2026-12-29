@@ -90,14 +90,3 @@ export function defineStore(id: string, definition: any, _options?: any): any {
 	factories.push(use);
 	return use;
 }
-
-export function storeToRefs(store: any): any {
-	const raw = toRaw(store);
-	return Object.fromEntries(
-		Object.keys(raw)
-			.filter(key => typeof raw[key] !== 'function' && !key.startsWith('$'))
-			.map(key => [key, isRef(raw[key]) ? raw[key] : toRef(store, key)])
-	);
-}
-
-export const acceptHMRUpdate = () => () => {};

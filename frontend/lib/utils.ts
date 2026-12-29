@@ -33,6 +33,8 @@ const seen = new Map<string, string>();
 
 /** One of the web app's classes as the classes NSH has for it. */
 function translate(name: string): string {
+	const known = seen.get(name);
+	if (known !== undefined) return known;
 	if (WINDOW.test(name)) {
 		return name.replace(/\[(.*)\]/, (all, value) => {
 			const px = length(value);
@@ -50,11 +52,8 @@ function translate(name: string): string {
 		const value = themed().shadows[shadow[0].slice(shadow[1].length - 6)];
 		return value ? `${shadow[1]}-[${value.trim().replace(/,\s+/g, ',').replace(/\s+/g, '_')}]` : name;
 	}
-	let result = seen.get(name);
-	if (result === undefined) {
-		result = SAME[name] ?? (NOTHING.test(name) ? '' : STATES.reduce((value, [from, to]) => value.replace(from, to), name));
-		seen.set(name, result);
-	}
+	const result = SAME[name] ?? (NOTHING.test(name) ? '' : STATES.reduce((value, [from, to]) => value.replace(from, to), name));
+	seen.set(name, result);
 	return result;
 }
 

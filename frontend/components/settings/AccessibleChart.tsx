@@ -1,8 +1,8 @@
 import {View, Text} from 'nsh';
-import {unref, renderSlot, each} from '../../lib/vue';
+import {unref, renderSlot, each, css} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {ShadButton, ShadTable, ShadTableCaption, ShadTableHeader, ShadTableRow, ShadTableHead, ShadTableBody, ShadTableCell} from '../../ui';
-import {svgOn, WideScroll} from '../../ui/html';
+import {Svg, svgClass, svgOn, WideScroll} from '../../ui/html';
 import {window} from '../../lib/browser';
 import type {JSX} from 'nsh';
 import {BarChart3, Table2} from '../../lib/icons';
@@ -18,6 +18,26 @@ export interface AccessibleChartColumn {
 
 export function chartPoint(selected: boolean, show: (event: MouseEvent) => void, clear: () => void) {
 	return svgOn({mousemove: show, click: selected ? clear : show});
+}
+
+interface CursorPosition {
+	cx: number;
+	points: {y: number; color: string}[];
+}
+
+/** The line and dots at the pointer, over the chart: drawn into it they would have the whole picture decoded again at every point. */
+export function ChartCursor(props: {width: number; height: number; top: number; bottom: number; at: CursorPosition | null}) {
+	return (
+		<If when={props.at}>
+			<Svg
+				class='pointer-events-none absolute left-0 top-0 w-full overflow-visible'
+				style={css({height: `${props.height}px`})}
+				markup={`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${props.width} ${props.height}"><line x1="${props.at.cx}" x2="${props.at.cx}" y1="${props.top}" y2="${props.bottom}" stroke="currentColor" stroke-opacity="0.3"${svgClass('text-muted-foreground')}></line>${props.at.points
+					.map(point => `<circle cx="${props.at!.cx}" cy="${point.y}" r="4" fill="${point.color}" stroke="var(--card)" stroke-width="2"></circle>`)
+					.join('')}</svg>`}
+			/>
+		</If>
+	);
 }
 
 export function ChartDetails(props: {x: number; y: number; class: string; children: JSX.Element}) {

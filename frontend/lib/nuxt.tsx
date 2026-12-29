@@ -35,6 +35,8 @@ const pages = routes.map(route => {
 	return {...route, names, pattern};
 });
 
+const NOT_FOUND = {path: '', file: 'not-found', load: () => import('../pages/not-found'), names: [] as string[], pattern: /^$/};
+
 function resolve(to: RouteLocationRaw): {location: Location; pages: typeof pages} {
 	const from = route.path || '/';
 	let url: URL;
@@ -56,8 +58,8 @@ function resolve(to: RouteLocationRaw): {location: Location; pages: typeof pages
 	const query: Query = {};
 	for (const [key, value] of url.searchParams) query[key] = key in query ? [query[key], value].flat() : value;
 	return {
-		location: {path, fullPath: path + url.search + url.hash, query, hash: url.hash, params, meta: {}, name: leaf?.file ?? ''},
-		pages: leaf ? [...parents, leaf] : [],
+		location: {path, fullPath: path + url.search + url.hash, query, hash: url.hash, params, meta: {}, name: (leaf ?? NOT_FOUND).file},
+		pages: leaf ? [...parents, leaf] : [NOT_FOUND],
 	};
 }
 
@@ -68,6 +70,25 @@ const shownLayout = signal<{name: string; layout: any}[]>([]);
 const visited: string[] = [];
 const guards = new Set<(to: Location, from: Location) => any>();
 let navigation = 0;
+
+/** The layout a page probably has, so that it loads next to the page and not after it. */
+const expectedLayout = (path: string) => ['developer', 'settings', 'share'].find(name => path.startsWith(`/${name}`)) ?? 'default';
+
+/** The page's modules and its layout. After an update of the server an open tab asks for files that are gone: the browser then loads the page anew. */
+async function load({location, pages}: ReturnType<typeof resolve>) {
+	try {
+		void layouts[expectedLayout(location.path)]().catch(() => {});
+		const modules: any[] = await Promise.all(pages.map(page => page.load()));
+		location.meta = Object.assign({}, ...modules.map(module => module.meta));
+		const name = String(location.meta.layout ?? 'default');
+		return {modules, name, layout: (await layouts[name]?.())?.default};
+	} catch (error) {
+		if (native || !route.path) throw error;
+		console.error('The page did not load:', error);
+		window.location.assign(location.fullPath);
+		return null;
+	}
+}
 
 async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): Promise<void> {
 	const id = ++navigation;
@@ -81,11 +102,9 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 			}
 		}
 	}
-	const modules: any[] = await Promise.all(next.pages.map(page => page.load()));
-	next.location.meta = Object.assign({}, ...modules.map(module => module.meta));
-	const name = String(next.location.meta.layout ?? 'default');
-	const layout = (await layouts[name]?.())?.default;
-	if (id !== navigation) return;
+	const loaded = await load(next);
+	if (!loaded || id !== navigation) return;
+	const {modules, name, layout} = loaded;
 	if (next.location.meta.redirect) return go(next.location.meta.redirect, 'replace');
 	if (history !== 'none' && route.fullPath !== next.location.fullPath) {
 		if (!native) UrlScheme.setUrl(origin() + next.location.fullPath, {history});
@@ -318,7 +337,6 @@ export const defineNuxtPlugin = (setup: any) => () => {
 	for (const [name, value] of Object.entries(result?.provide ?? {})) nuxtApp[`$${name}`] = value;
 };
 export const useRuntimeConfig = (): any => ({baseURL: '', public: {baseURL: ''}});
-export const useRequestHeaders = (): Record<string, string> => ({});
 
 const states = new Map<string, Ref<any>>();
 

@@ -74,7 +74,7 @@ export default function PagesDeveloperPlayground(props: ComponentProps) {
 		const draft = prompt.value.trim();
 		const body = chat.requestBody.value;
 		const messages = draft ? [...body.messages, {role: 'user', content: draft}] : body.messages;
-		return gatewaySnippets(true ? gatewayBaseUrl() : '', {...body, messages});
+		return gatewaySnippets(gatewayBaseUrl(), {...body, messages});
 	});
 
 	function isLast(index: number) {

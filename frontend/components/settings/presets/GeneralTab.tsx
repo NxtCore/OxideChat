@@ -36,7 +36,7 @@ export default function SettingsPresetsGeneralTab(
 	const store = useMainStore();
 	const t = (key: string) => store.getTranslation(`presets.editor.${key}`);
 
-	const curl = computed(() => gatewaySnippets(true ? gatewayBaseUrl() : '', {model: presetKey(props.form.slug), messages: [{role: 'user', content: 'Hello'}]}).curl);
+	const curl = computed(() => gatewaySnippets(gatewayBaseUrl(), {model: presetKey(props.form.slug), messages: [{role: 'user', content: 'Hello'}]}).curl);
 
 	const slugHint = computed(() => {
 		if (props.slugStatus === 'invalid') return t('slug_invalid');

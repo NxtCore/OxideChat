@@ -3,7 +3,7 @@ import {each, css} from '../../lib/vue';
 import {dom} from '../../lib/dom';
 import {cx} from '../../lib/utils';
 import {Svg, HtmlButton, svgClass, svgText} from '../../ui/html';
-import SettingsAccessibleChart, {chartPoint, ChartDetails} from './AccessibleChart';
+import SettingsAccessibleChart, {ChartCursor, chartPoint, ChartDetails} from './AccessibleChart';
 import {useElementSize} from '../../lib/vueuse';
 import {computed, ref} from '../../lib/vue';
 import {formatTokens, ANALYTICS_COLORS} from '../../utils/analytics';
@@ -209,18 +209,7 @@ export default function SettingsTokenAreaChart(
 								(layer: any) =>
 									`<path d="${layer.linePath}" fill="none" stroke="${layer.color}" stroke-dasharray="${layer.dashArray}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>`
 							)
-							.join('')}</g>${
-							hovered.value
-								? `<g><line x1="${hovered.value.cx}" x2="${hovered.value.cx}" y1="${padding.top}" y2="${chartHeight - padding.bottom}" stroke="currentColor" stroke-opacity="0.3"${svgClass('text-muted-foreground')}></line>${each(
-										hovered.value.points
-									)
-										.map(
-											(pt: any) =>
-												`<circle cx="${hovered.value.cx}" cy="${pt.y}" r="4" fill="${pt.color}" stroke="var(--card)" stroke-width="2"></circle>`
-										)
-										.join('')}</g>`
-								: ''
-						}<g>${each(hoverSlots.value)
+							.join('')}</g><g>${each(hoverSlots.value)
 							.map(
 								(slot: any, idx: number) =>
 									`<rect x="${slot.x}" y="${padding.top}" width="${slot.width}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${slot.ariaLabel}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
@@ -230,6 +219,13 @@ export default function SettingsTokenAreaChart(
 									)}></rect>${slot.showLabel ? `<text x="${slot.cx}" y="${chartHeight - 6}" text-anchor="middle"${svgClass('fill-muted-foreground text-[11px] font-medium')}>${svgText(slot.label)}</text>` : ''}`
 							)
 							.join('')}</g></svg>`}
+					/>
+					<ChartCursor
+						width={chartWidth.value}
+						height={chartHeight}
+						top={padding.top}
+						bottom={chartHeight - padding.bottom}
+						at={hovered.value}
 					/>
 					<If when={hovered.value}>
 						<ChartDetails class='w-52 px-3 py-2.5' x={hovered.value.tx} y={hovered.value.ty}>

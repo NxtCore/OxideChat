@@ -145,7 +145,6 @@ export const useBudgetStore = defineStore('budget', {
 			return this.myStatus;
 		},
 		watchNextReset() {
-			if (!true) return;
 			const status = this.myStatus;
 			const next = nextBudgetReset(status?.budgets ?? []);
 			if (next === null) return;

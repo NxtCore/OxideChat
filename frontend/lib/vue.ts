@@ -7,13 +7,9 @@ import type {JSX, Signal, Accessor} from 'nsh';
 export interface Ref<T = any> {
 	value: T;
 }
-export type ComputedRef<T = any> = Readonly<Ref<T>>;
-export type WritableComputedRef<T = any> = Ref<T>;
-export type ShallowRef<T = any> = Ref<T>;
 export type MaybeRef<T> = T | Ref<T>;
 export type MaybeRefOrGetter<T> = T | Ref<T> | (() => T);
 export type UnwrapNestedRefs<T> = T;
-export type UnwrapRef<T> = T;
 export type InjectionKey<T> = symbol & {__type?: T};
 export type Component = any;
 export type HTMLAttributes = {class?: any; [key: string]: any};
@@ -217,7 +213,6 @@ export function reactive<T>(value: T): T {
 
 export const shallowReactive = <T>(value: T): T => reactive(value);
 export const readonly = <T>(value: T): T => value;
-export const markRaw = <T extends object>(value: T): T => Object.defineProperty(value, SKIP, {value: true, configurable: true});
 
 export function isRef(value: any): value is Ref {
 	return value !== null && typeof value === 'object' && Object.prototype.hasOwnProperty.call(toRaw(value) ?? {}, IS_REF);
@@ -274,10 +269,6 @@ export function toRef(source: any, key?: any): Ref<any> {
 		() => source[key],
 		value => void (source[key] = value)
 	);
-}
-
-export function toRefs<T extends object>(source: T): {[K in keyof T]: Ref<T[K]>} {
-	return Object.fromEntries(Object.keys(source).map(key => [key, toRef(source, key)])) as any;
 }
 
 let deferred: (() => void)[] | null = null;
@@ -443,7 +434,6 @@ export function inject<T = any>(key: InjectionKey<T> | string, fallback?: any, f
 let ids = 0;
 export const useId = () => `v-${ids++}`;
 export const useSlots = (props?: any) => new Proxy({}, {get: (_, name) => props?.[slotName(String(name))]}) as any;
-export const useAttrs = (props?: any) => props ?? {};
 
 const camel = (name: string) => name.replace(/[-:](\w)/g, (_, letter: string) => letter.toUpperCase());
 const pascal = (name: string) => camel(name).replace(/^\w/, letter => letter.toUpperCase());

@@ -9,7 +9,7 @@ import {useThemeStore, clearThemeStoreCaches} from './theme';
 import {clearChatStoreCaches} from './chatStore';
 import {clearModelStoreCaches} from './modelStore';
 import {clearBudgetStoreCaches} from './budgetStore';
-import {clearCodeHighlightCache} from '~/composables/useMarkdown';
+import {clearCodeHighlightCache} from '~/utils/highlightCache';
 import {sessionEpoch} from '~/utils/inflight';
 import type {RoleResponse} from '~/types/generated/RoleResponse';
 

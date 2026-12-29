@@ -9,7 +9,6 @@ import type {FlowNode} from '../../legacy/types/generated/FlowNode';
 import type {FlowOutcome} from '../../legacy/types/generated/FlowOutcome';
 
 export const GUARD_TEMPLATES = ['credentials', 'internal', 'dangerous', 'personal_data'] as const;
-export type GuardTemplate = (typeof GUARD_TEMPLATES)[number];
 
 export const GUARD_SOURCES: GuardSource[] = ['web_chat', 'gateway'];
 

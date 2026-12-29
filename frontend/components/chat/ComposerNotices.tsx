@@ -44,7 +44,6 @@ export default function ChatComposerNotices(props: {local: ComposerNotice[]} & C
 
 	function scheduleNextExpiry() {
 		clearExpiryTimer();
-		if (!true) return;
 		const nowMs = Date.now();
 		let earliest = Infinity;
 		for (const notice of noticeStore.notices) {

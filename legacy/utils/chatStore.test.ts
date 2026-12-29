@@ -4,7 +4,6 @@ import {clearInflight} from './inflight';
 import {clearChatDraft} from './chatDraft';
 
 mock.module('nuxt/app', () => ({clearNuxtState: () => {}}));
-mock.module('~/composables/useMarkdown', () => ({clearCodeHighlightCache: () => {}}));
 
 const {clearChatStoreCaches, useChatStore} = await import('../stores/chatStore');
 const {useKnowledgeStore} = await import('../stores/knowledgeStore');
