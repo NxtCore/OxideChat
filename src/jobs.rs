@@ -24,6 +24,7 @@ const ATTACHMENT_CLEANUP_INTERVAL_SECS: u64 = 3600; // 1 hour
 const TEMPORARY_CHAT_CLEANUP_INTERVAL_SECS: u64 = 300; // 5 minutes
 const GUARD_PRUNE_INTERVAL_SECS: u64 = 3600; // 1 hour
 const GATEWAY_PIN_PRUNE_INTERVAL_SECS: u64 = 3600;
+const PROVIDER_JOB_PICKUP_INTERVAL_SECS: u64 = 300; // 5 minutes
 const PROVIDER_STATUS_INTERVAL_SECS: u64 = 120; // 2 minutes
 /// The ECB publishes reference rates once per banking day.
 const EXCHANGE_RATE_INTERVAL_SECS: u64 = 21600; // 6 hours
@@ -53,6 +54,7 @@ pub async fn start_job_scheduler(state: Arc<super::JobState>) {
 		tokio::spawn(temporary_chat_cleanup_job(Arc::clone(&state))),
 		tokio::spawn(guard_prune_job(Arc::clone(&state))),
 		tokio::spawn(gateway_pin_prune_job(Arc::clone(&state))),
+		tokio::spawn(provider_job_pickup_job(Arc::clone(&state))),
 		tokio::spawn(provider_status_job(Arc::clone(&state))),
 	];
 
@@ -215,6 +217,14 @@ async fn gateway_pin_prune_job(state: Arc<super::JobState>) {
 			tracing::error!(%error, "gateway pin and stored response prune failed");
 		}
 		tokio::time::sleep(Duration::from_secs(GATEWAY_PIN_PRUNE_INTERVAL_SECS)).await;
+	}
+}
+
+/// Takes up background jobs a process that has stopped since left open; the start takes up those from before.
+async fn provider_job_pickup_job(state: Arc<super::JobState>) {
+	loop {
+		tokio::time::sleep(Duration::from_secs(PROVIDER_JOB_PICKUP_INTERVAL_SECS)).await;
+		crate::types::resume_jobs(&state).await;
 	}
 }
 

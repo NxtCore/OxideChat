@@ -5,7 +5,7 @@
 use super::tokens::guard_refusal;
 use crate::ai;
 use crate::types::{
-	GatewayAuthContext, GatewayProviderModel, GatewayRoute, JobState, ObjectKeeper, ObjectKind, ProviderObject, REQUEST_ID_METADATA_KEY,
+	spawn_store, GatewayAuthContext, GatewayProviderModel, GatewayRoute, JobState, ObjectKeeper, ObjectKind, ProviderObject, REQUEST_ID_METADATA_KEY,
 	RequestLogContext, error_response, translation,
 };
 use crate::utils::gateway_limits;
@@ -75,7 +75,7 @@ async fn call_object(state: &Arc<JobState>, context: &GatewayAuthContext, object
 	Ok(response)
 }
 
-async fn create_conversation(state: &JobState, context: &GatewayAuthContext, headers: &HeaderMap, call: StoredCall) -> anyhow::Result<Response> {
+async fn create_conversation(state: &Arc<JobState>, context: &GatewayAuthContext, headers: &HeaderMap, call: StoredCall) -> anyhow::Result<Response> {
 	let wanted = headers.get(PROVIDER_HEADER).map(|name| String::from_utf8_lossy(name.as_bytes()));
 	let mut providers = Vec::new();
 	for (id, name) in GatewayProviderModel::providers_for_context(&state.db, context).await? {
@@ -84,12 +84,18 @@ async fn create_conversation(state: &JobState, context: &GatewayAuthContext, hea
 			providers.push((id, name));
 		}
 	}
-	let [(provider_id, provider)] = providers.as_slice() else {
+	let [(provider_id, provider)] = &mut providers[..] else {
 		let names = providers.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", ");
 		let key = if providers.is_empty() { "gateway.errors.conversation_unsupported" } else { "gateway.errors.conversation_provider" };
 		let message = translation(key).replace("{header}", PROVIDER_HEADER).replace("{providers}", &names);
 		return Ok(error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "provider_required"));
 	};
+	let (state, provider, ids) = (Arc::clone(state), std::mem::take(provider), (*provider_id, context.key_id));
+	// A client that leaves must not lose a conversation the provider already keeps.
+	spawn_store(async move { start_conversation(&state, &provider, ids, call).await }).await?
+}
+
+async fn start_conversation(state: &JobState, provider: &str, (provider_id, key_id): (Uuid, Uuid), call: StoredCall) -> anyhow::Result<Response> {
 	let created = async { ai::get().stored(provider, call).await?.into_bytes().await }.await;
 	let body = match created {
 		Ok(body) => body,
@@ -100,7 +106,7 @@ async fn create_conversation(state: &JobState, context: &GatewayAuthContext, hea
 		Err(error) => return Ok(OpenAIErrorHandler.handle_inference_error(&InferenceError::Upstream(error.to_string()))),
 	};
 	if let Some(id) = conversation["id"].as_str()
-		&& let Err(error) = ProviderObject::insert(&state.db, (ObjectKind::Conversation, id), provider_id, &context.key_id, None).await
+		&& let Err(error) = ProviderObject::insert(&state.db, (ObjectKind::Conversation, id), &provider_id, &key_id, None).await
 	{
 		discard_conversation(provider, id).await;
 		return Err(error.into());

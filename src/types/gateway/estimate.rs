@@ -146,7 +146,7 @@ impl GatewayInference {
 		one_token.output = completion_choices(request);
 		one_token.service_tier = request.get("service_tier").and_then(Value::as_str).map(str::to_owned);
 		// Some servers read 0 as no limit.
-		let asked = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict"]) {
+		let asked = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]) {
 			Some(Ok(asked)) if asked > 0 => Some(asked),
 			_ => None,
 		};
@@ -293,13 +293,24 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	estimate
 }
 
-/// The field of a video request servers may read in two ways: one given twice in a form, or lengths that disagree. The
-/// video would be another one than its reservation.
+/// The field of a video request servers may read in two ways: one given twice in a form or in a spelling only lenient
+/// servers know, a length or resolution that cannot be read here, or lengths that disagree. The video would be another
+/// one than its reservation.
 #[must_use]
 pub fn ambiguous_video_field(fields: &Map<String, Value>) -> Option<&'static str> {
 	const SCALARS: [&str; 7] = ["seconds", "duration", "resolution", "size", "generate_audio", "service_tier", "previous_job_id"];
 	if let Some(name) = SCALARS.into_iter().find(|name| fields.get(*name).is_some_and(|value| value.is_array() || value.is_object())) {
 		return Some(name);
+	}
+	let known = || SCALARS.into_iter().chain(["model", "prompt", "provider", "allowed_providers"]);
+	if let Some(name) = fields.keys().find_map(|given| known().find(|name| given != name && folded_name(given) == *name)) {
+		return Some(name);
+	}
+	let given = |name: &str| fields.get(name).filter(|value| !value.is_null() && value.as_str().is_none_or(|text| !text.trim().is_empty()));
+	let length = ["seconds", "duration"].into_iter().find(|name| given(name).is_some_and(|value| count_value(value).is_none()));
+	let picture = ["resolution", "size"].into_iter().find(|name| given(name).is_some_and(|value| !value.is_string()));
+	if length.or(picture).is_some() {
+		return length.or(picture);
 	}
 	let seconds = |name: &str| fields.get(name).and_then(count_value).filter(|seconds| *seconds > 0);
 	matches!((seconds("seconds"), seconds("duration")), (Some(a), Some(b)) if a != b).then_some("duration")
@@ -372,19 +383,22 @@ pub(super) fn folded_name(name: &str) -> String {
 /// The largest of the counts servers know under different names, in any spelling; an error when one is given that is no
 /// count, such as llama.cpp's `-1` for no limit.
 fn largest(fields: &Map<String, Value>, names: &[&str]) -> Option<Result<u64, ()>> {
-	let given = fields.iter().filter(|(name, value)| !value.is_null() && names.contains(&folded_name(name).as_str()));
-	given.map(|(_, value)| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
+	spellings(fields, names).map(|value| count_value(value).ok_or(())).reduce(|a, b| Ok(a?.max(b?)))
+}
+
+/// The values given under any spelling of `names`.
+fn spellings<'a>(fields: &'a Map<String, Value>, names: &'a [&str]) -> impl Iterator<Item = &'a Value> {
+	fields.iter().filter(|(name, value)| !value.is_null() && names.contains(&folded_name(name).as_str())).map(|(_, value)| value)
 }
 
 /// How many completions a request generates: every choice, or candidate of `best_of`, of every prompt.
 fn completion_choices(fields: &Map<String, Value>) -> u64 {
-	let entries = |name: &str| match fields.get(name) {
-		None | Some(Value::Null) => 0,
-		Some(Value::Array(entries)) if !entries.iter().any(Value::is_number) => entries.len() as u64,
-		Some(_) => 1,
+	let entries = |value: &Value| match value {
+		Value::Array(entries) if !entries.iter().any(Value::is_number) => entries.len() as u64,
+		_ => 1,
 	};
-	let prompts = entries("prompt").saturating_add(entries("prompt_embeds")).max(1);
-	let choices = ["n", "best_of", "n_cmpl"].iter().filter_map(|name| largest(fields, &[name])?.ok()).max();
+	let prompts = spellings(fields, &["prompt", "prompt_embeds"]).map(entries).fold(0, u64::saturating_add).max(1);
+	let choices = spellings(fields, &["n", "best_of", "n_cmpl"]).filter_map(count_value).max();
 	choices.unwrap_or(1).max(1).saturating_mul(prompts)
 }
 

@@ -6,7 +6,7 @@ use crate::routes::gateway::{execute_chat_completion, run_models, run_responses}
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelAccessError, GatewayModelsQuery, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
 };
-use crate::types::{ResponsesScope, admit_inference, spawn_store, cache_key_hash, continued_objects, error_response, model_access_error_response, translation};
+use crate::types::{ResponsesScope, admit_inference, spawn_store, cache_key_hash, continued_objects, error_response, reject_model_access, translation};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, FromRequest, Query, Request, State};
 use axum::body::Bytes;
@@ -123,7 +123,11 @@ pub async fn input_tokens(
 		Ok(keeper) => keeper,
 		Err(refusal) => return *refusal,
 	};
-	let read = |mut body, model: ModelRef| {
+	// A tool the skin does not know would make it give up on the input too.
+	let read = |mut body: Value, model: ModelRef| {
+		if let Some(fields) = body.as_object_mut() {
+			fields.retain(|name, _| !name.starts_with("tool"));
+		}
 		OpenAIResponsesSkin::prepare_for_provider(&mut body, &model.provider.endpoint);
 		OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok()
 	};
@@ -242,14 +246,14 @@ pub async fn moderations(
 	SkinAwareJson(mut body): SkinAwareJson<Map<String, Value>>,
 ) -> Response {
 	let route = GatewayRoute::MODERATIONS;
+	let scope = media_scope(&state, &context, log, route, false);
 	if body.get("model").is_none_or(Value::is_null) {
 		let model = match GatewayProviderModel::default_moderations(&state.db, &context).await {
 			Ok(models) => crate::ai::first_serving(models, Protocol::Moderations).await,
-			Err(error) => return model_access_error_response(GatewayModelAccessError::Database(error), DEFAULT_MODERATION_MODEL),
+			Err(error) => return reject_model_access(&scope, None, GatewayModelAccessError::Database(error), DEFAULT_MODERATION_MODEL).await,
 		};
 		body.insert("model".to_owned(), model.unwrap_or_else(|| DEFAULT_MODERATION_MODEL.to_owned()).into());
 	}
-	let scope = media_scope(&state, &context, log, route, false);
 	run_json(&state, scope, (route, MediaKind::Moderation), body, OpenAIModerationsSkin::handle_moderations).await
 }
 

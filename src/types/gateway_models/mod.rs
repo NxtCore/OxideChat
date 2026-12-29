@@ -13,7 +13,7 @@ mod responses;
 mod rows;
 
 pub use fallback::*;
-pub use media::MediaFallback;
+pub use media::{MayHaveStarted, MediaFallback, serves_route};
 pub use pins::*;
 pub use requests::*;
 pub use responses::*;

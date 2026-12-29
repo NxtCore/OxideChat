@@ -123,7 +123,7 @@ pub(crate) async fn log_upstream_failure(scope: &GatewayRequestScope<'_>, infere
 /// Answers a model, budget or policy storage refusal and logs it for the key's owner.
 pub async fn reject_model_access(scope: &GatewayRequestScope<'_>, inference: Option<&GatewayInference>, error: GatewayModelAccessError, requested_id: &str) -> Response {
 	let category = match &error {
-		GatewayModelAccessError::NotFound => RequestLogErrorCategory::ModelAccess,
+		GatewayModelAccessError::NotFound | GatewayModelAccessError::Unserved => RequestLogErrorCategory::ModelAccess,
 		GatewayModelAccessError::BudgetExceeded | GatewayModelAccessError::BudgetUnavailable => RequestLogErrorCategory::Budget,
 		GatewayModelAccessError::Database(_) => RequestLogErrorCategory::Internal,
 	};
@@ -159,6 +159,15 @@ pub struct AdmittedInference<'a> {
 	pub admission: GatewayAdmission,
 }
 
+/// The requested model, of a gateway model only the targets at the provider that keeps what the request continues.
+async fn resolve_target(state: &JobState, scope: &GatewayRequestScope<'_>, requested: &str, pin_key: Option<&crate::types::conversation::MessageHash>) -> Result<GatewayInference, GatewayModelAccessError> {
+	let mut inference = GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, pin_key).await?;
+	if let Some(provider) = scope.responses.keeper {
+		GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await?;
+	}
+	Ok(inference)
+}
+
 /// Resolves the model, reserves budget and passes the rate limiter, in that order.
 ///
 /// Presets are chat models, so only routes that accept them resolve one.
@@ -174,21 +183,18 @@ pub async fn admit_inference<'a>(
 	mut estimate: impl FnMut(&mut GatewayInference) -> GatewayEstimate,
 ) -> Result<AdmittedInference<'a>, Box<Response>> {
 	let pin_key = scope.log.cache_key.or(scope.log.session);
-	let mut inference = match GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, pin_key.as_ref()).await {
+	let mut inference = match resolve_target(state, &scope, requested, pin_key.as_ref()).await {
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
-	if let Some(provider) = scope.responses.keeper
-		&& let Err(error) = GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await
-	{
-		return Err(Box::new(reject_model_access(&scope, None, error.into(), requested).await));
-	}
 	if inference.preset.is_some() && !route.accepts_presets() {
 		return Err(Box::new(reject_model_access(&scope, None, GatewayModelAccessError::NotFound, requested).await));
 	}
 	let mut refused = None;
 	let estimate = loop {
-		if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
+		if inference.gateway.is_some() && !crate::types::serves_route(&inference, route.usage_type).await {
+			refused = refused.or(Some(GatewayModelAccessError::Unserved));
+		} else if inference.gateway.is_none() || crate::ai::knows_model(&inference.engine_model_id).await {
 			let estimate = estimate(&mut inference);
 			match GatewayProviderModel::reserve_budget_cached(state, scope.context, &mut inference, estimate.tokens()).await {
 				Ok(()) => break estimate,
@@ -302,6 +308,12 @@ pub fn model_access_error_response(error: GatewayModelAccessError, requested_id:
 			translation("gateway.errors.budget_unavailable"),
 			"server_error",
 			"gateway_budget_unavailable",
+		),
+		GatewayModelAccessError::Unserved => error_response(
+			StatusCode::SERVICE_UNAVAILABLE,
+			translation("gateway.errors.gateway_model_unavailable"),
+			"server_error",
+			"gateway_model_unavailable",
 		),
 		GatewayModelAccessError::Database(error) => {
 			tracing::error!(%error, model_id = requested_id, "failed to evaluate gateway model and budget policy");

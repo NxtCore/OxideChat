@@ -3,7 +3,7 @@ use crate::types::chat::runner::prepare::output_estimate;
 use crate::i18n::I18n;
 use crate::types::gateway::estimate::inspect_map;
 use crate::types::models::{Model, ModelPricing};
-use crate::types::{BACKGROUND_METADATA_KEY, JobState, PROVIDER_ID_METADATA_KEY, TokenEstimate};
+use crate::types::{BACKGROUND_METADATA_KEY, BudgetAdmission, JobState, PROVIDER_ID_METADATA_KEY, TokenEstimate};
 use async_trait::async_trait;
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -65,6 +65,7 @@ impl StoredResponsesMiddleware {
 			job,
 			object_id: None,
 			stored: None,
+			held: None,
 			recorded: false,
 		}))
 	}
@@ -116,16 +117,17 @@ struct PendingResponse {
 	object_id: Option<String>,
 	/// Resolves once it was tried to store a response that does not run in the background.
 	stored: Option<oneshot::Receiver<()>>,
-	/// Whether the reply brought the usage, which is recorded once it ends.
+	/// The job's own hold on the budgets, taken before the reply ends and with it the request's reservation.
+	held: Option<BudgetAdmission>,
+	/// Whether the usage was handed on, which the cost middleware records however the reply ends.
 	recorded: bool,
 }
 
 impl PendingResponse {
 	async fn observe(&mut self, event: &StreamEvent) {
-		let (response, streamed) = match event {
-			StreamEvent::OpenAIResponsesResponse { response } => (response, false),
-			StreamEvent::OpenAIResponsesEvent { data, .. } => (&data["response"], true),
-			StreamEvent::Done => return self.end(),
+		let response = match event {
+			StreamEvent::OpenAIResponsesResponse { response } => response,
+			StreamEvent::OpenAIResponsesEvent { data, .. } => &data["response"],
 			_ => return,
 		};
 		if self.object_id.is_none()
@@ -141,18 +143,23 @@ impl PendingResponse {
 		if let Some(stored) = self.stored.take() {
 			let _ = stored.await;
 		}
-		// The stream of a failed response ends in an error without its usage, so that one is left to be polled.
-		self.recorded = !streamed || matches!(response["status"].as_str(), Some("completed" | "incomplete"));
 	}
 
-	/// Closes the job when the reply has ended: the usage is recorded with the end of the stream, so a client that leaves
-	/// before it leaves the job to be polled.
-	fn end(&mut self) {
-		if self.recorded
-			&& self.job.take().is_some()
-			&& let Some(object) = self.object(None)
-		{
-			object.close(Arc::clone(&self.state), self.api_key_id);
+	/// Notes what is about to be handed on. Without usage in it, a job is left to be polled: a failed response streams
+	/// none, and neither does one that could not be read.
+	async fn pass_on(&mut self, event: &StreamEvent) {
+		match event {
+			StreamEvent::Tokens { .. } | StreamEvent::Cost { .. } => self.recorded = true,
+			// A client may stop reading here.
+			StreamEvent::Done | StreamEvent::Error { .. } => self.hold().await,
+			StreamEvent::OpenAIResponsesResponse { response } if !is_finished(ObjectKind::Response, response) => self.hold().await,
+			_ => {}
+		}
+	}
+
+	async fn hold(&mut self) {
+		if let Some(job) = self.job.as_ref().filter(|_| !self.recorded && self.held.is_none()) {
+			self.held = Some(job.hold(&self.state).await);
 		}
 	}
 
@@ -163,7 +170,7 @@ impl PendingResponse {
 		if self.job.is_some() {
 			object.store_once(Arc::clone(&self.state), self.api_key_id).await;
 		} else {
-			self.stored = Some(object.keep(Arc::clone(&self.state), self.api_key_id));
+			self.stored = Some(object.keep(Arc::clone(&self.state), self.api_key_id, None));
 		}
 	}
 
@@ -181,10 +188,14 @@ impl PendingResponse {
 
 impl Drop for PendingResponse {
 	fn drop(&mut self) {
-		if let Some(job) = self.job.take()
-			&& let Some(object) = self.object(Some(ProviderJob { relayed: false, ..job }))
-		{
-			drop(object.keep(Arc::clone(&self.state), self.api_key_id));
+		let Some(job) = self.job.take() else { return };
+		let (state, held) = (Arc::clone(&self.state), self.held.take());
+		if self.recorded {
+			if let Some(object) = self.object(None) {
+				object.close(state, self.api_key_id);
+			}
+		} else if let Some(object) = self.object(Some(ProviderJob { relayed: false, ..job })) {
+			drop(object.keep(state, self.api_key_id, held));
 		}
 	}
 }
@@ -208,12 +219,15 @@ impl Middleware for StoredResponsesMiddleware {
 		}
 		let observed = async_stream::stream! {
 			for event in early {
+				pending.pass_on(&event).await;
 				yield event;
 			}
 			while let Some(event) = stream.next().await {
 				pending.observe(&event).await;
+				pending.pass_on(&event).await;
 				yield event;
 			}
+			pending.hold().await;
 		};
 		Ok(Box::new(Box::pin(observed)))
 	}

@@ -15,6 +15,7 @@ use rust_decimal::{Decimal, prelude::FromPrimitive};
 use serde_json::Value;
 use sqlx::types::Json;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use omniference::OmniferenceEngine;
 use omniference::catalog::Catalog;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -812,15 +813,15 @@ impl ModelPricing {
 
 	async fn catalog_price(catalog: &Catalog, model: &PricedModel<'_>) -> Option<omniference::catalog::ModelPricing> {
 		let provider = Self::priced_provider(model).await;
-		Self::serving_price(catalog, &provider, &Self::upstream_id(&provider, model.model_id)).await
+		Self::serving_price(catalog, crate::ai::try_get().as_deref(), &provider, &Self::upstream_id(&provider, model.model_id)).await
 	}
 
-	/// The catalog price the engine bills with: the model's own, else that of the model its provider serves it from.
-	async fn serving_price(catalog: &Catalog, provider: &omniference::types::ProviderConfig, upstream_id: &str) -> Option<omniference::catalog::ModelPricing> {
+	/// The catalog price `engine` bills with: the model's own, else that of the model its provider serves it from.
+	async fn serving_price(catalog: &Catalog, engine: Option<&OmniferenceEngine>, provider: &omniference::types::ProviderConfig, upstream_id: &str) -> Option<omniference::catalog::ModelPricing> {
 		if let Some(own) = catalog.catalog_pricing(provider, upstream_id).await {
 			return Some(own);
 		}
-		let source = crate::ai::source_model(&provider.name, upstream_id).await?;
+		let source = crate::ai::discovered_model(engine?, &provider.name, upstream_id).await?.source_model?;
 		catalog.catalog_pricing(provider, &source).await
 	}
 
@@ -846,11 +847,11 @@ impl ModelPricing {
 
 	async fn from_row(catalog: &Catalog, row: ModelPricingRow) -> Self {
 		let provider = Self::priced_provider(&row.priced()).await;
-		Self::from_priced_row(catalog, &provider, row).await
+		Self::from_priced_row(catalog, crate::ai::try_get().as_deref(), &provider, row).await
 	}
 
-	async fn from_priced_row(catalog: &Catalog, provider: &omniference::types::ProviderConfig, row: ModelPricingRow) -> Self {
-		let catalog_sheet = Self::serving_price(catalog, provider, &Self::upstream_id(provider, &row.provider_model_id)).await.map(|pricing| PriceSheet::from_engine(&pricing));
+	async fn from_priced_row(catalog: &Catalog, engine: Option<&OmniferenceEngine>, provider: &omniference::types::ProviderConfig, row: ModelPricingRow) -> Self {
+		let catalog_sheet = Self::serving_price(catalog, engine, provider, &Self::upstream_id(provider, &row.provider_model_id)).await.map(|pricing| PriceSheet::from_engine(&pricing));
 		let override_sheet = Self::override_sheet(row.override_pricing.as_ref());
 		let effective = Self::merge(override_sheet.as_ref(), catalog_sheet.as_ref());
 		let decimal = |value: Option<f64>| value.and_then(Decimal::from_f64);
@@ -899,7 +900,7 @@ impl ModelPricing {
 	}
 
 	/// Every manual price merged onto `catalog`, as `(provider name, model ID, pricing)`, the keys
-	/// Omniference prices requests by; `registered` holds the configs of the engine being built, by provider name.
+	/// Omniference prices requests by; `engine` is the one being built, whose providers and discovered models they resolve against.
 	/// Disabled models are left out, so a row a sync retired cannot price the alias that replaced it.
 	///
 	/// # Errors
@@ -907,7 +908,7 @@ impl ModelPricing {
 	pub async fn engine_overrides(
 		pool: &sqlx::PgPool,
 		catalog: &Catalog,
-		registered: &HashMap<String, omniference::types::ProviderConfig>,
+		engine: Option<&OmniferenceEngine>,
 	) -> Result<Vec<(String, String, omniference::catalog::ModelPricing)>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, ModelPricingRow>(
 			r#"
@@ -921,16 +922,13 @@ impl ModelPricing {
 		.await?;
 		let mut overrides = Vec::with_capacity(rows.len());
 		for row in rows {
-			let fallback;
-			let provider = match registered.get(&row.provider_name) {
-				Some(provider) => provider,
-				None => {
-					fallback = row.priced().stored_provider();
-					&fallback
-				}
+			let registered = match engine {
+				Some(engine) => engine.get_provider(&row.provider_name).await,
+				None => None,
 			};
-			let (provider_name, upstream_id) = (row.provider_name.clone(), Self::upstream_id(provider, &row.provider_model_id));
-			if let Some(pricing) = Self::from_priced_row(catalog, provider, row).await.pricing {
+			let provider = registered.unwrap_or_else(|| row.priced().stored_provider());
+			let (provider_name, upstream_id) = (row.provider_name.clone(), Self::upstream_id(&provider, &row.provider_model_id));
+			if let Some(pricing) = Self::from_priced_row(catalog, engine, &provider, row).await.pricing {
 				overrides.push((provider_name, upstream_id, pricing));
 			}
 		}
@@ -971,7 +969,7 @@ impl ModelPricing {
 		let Some(first) = rows.first() else {
 			return Ok(());
 		};
-		let catalog = crate::ai::catalog();
+		let (catalog, engine) = (crate::ai::catalog(), crate::ai::try_get());
 		let provider = Self::priced_provider(&first.priced()).await;
 		let mut prices: HashMap<String, (u8, Option<omniference::catalog::ModelPricing>)> = HashMap::with_capacity(rows.len());
 		for row in rows {
@@ -981,7 +979,7 @@ impl ModelPricing {
 			if prices.get(&upstream_id).is_some_and(|(held, _)| *held >= rank) {
 				continue;
 			}
-			let pricing = if rank == 2 { Self::from_priced_row(&catalog, &provider, row).await.pricing } else { None };
+			let pricing = if rank == 2 { Self::from_priced_row(&catalog, engine.as_deref(), &provider, row).await.pricing } else { None };
 			prices.insert(upstream_id, (rank, pricing));
 		}
 		for (upstream_id, (_, pricing)) in prices {

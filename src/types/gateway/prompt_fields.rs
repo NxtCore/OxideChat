@@ -73,16 +73,11 @@ fn text_messages(fields: &Map<String, Value>, names: &[&str]) -> Vec<Message> {
 	names.iter().filter_map(|name| fields.get(*name)?.as_str().and_then(prompt_message)).collect()
 }
 
-/// Every text under a name with `prompt` in it, also in the provider options `OpenRouter` hands on, which a form sends
-/// as JSON text, and in fields a form gives twice.
+/// Every text under a name with `prompt` in it, also in the provider options `OpenRouter` hands on, in objects a form
+/// sends as JSON text and in fields it gives twice.
 fn video_messages(fields: &Map<String, Value>) -> Vec<Message> {
 	let mut texts = Vec::new();
-	for (name, value) in fields {
-		match value.as_str().filter(|_| name == "provider").and_then(|text| serde_json::from_str(text).ok()) {
-			Some(options) => prompt_texts(&options, false, &mut texts),
-			None => prompt_texts(value, is_prompt(name), &mut texts),
-		}
-	}
+	fields.iter().for_each(|(name, value)| prompt_texts(value, is_prompt(name), &mut texts));
 	texts.iter().filter_map(|text| prompt_message(text)).collect()
 }
 
@@ -93,13 +88,23 @@ fn is_prompt(name: &str) -> bool {
 fn prompt_texts(value: &Value, prompt: bool, texts: &mut Vec<String>) {
 	match value {
 		Value::String(text) if prompt => texts.push(text.clone()),
+		Value::String(text) if text.trim_start().starts_with(['{', '[']) => {
+			if let Ok(value) = serde_json::from_str(text) {
+				prompt_texts(&value, false, texts);
+			}
+		}
 		Value::Array(items) => items.iter().for_each(|item| prompt_texts(item, prompt, texts)),
 		Value::Object(fields) => fields.iter().for_each(|(name, value)| prompt_texts(value, prompt || is_prompt(name), texts)),
 		_ => {}
 	}
 }
 
-/// The prompts and the suffix as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or
+/// Fields of a text completion that hold settings or uploads. Text in any other field may reach the model, such as
+/// `KoboldCpp`'s `memory`.
+const COMPLETION_OPTIONS: [&str; 12] =
+	["model", "prompt", "stop", "user", "service_tier", "provider", "allowed_providers", "safety_identifier", "prompt_cache_key", "metadata", "images", "audio"];
+
+/// The prompts, the suffix and every text a server may know under a name of its own as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or
 /// is sent in a chat's `messages`, which some servers take on this route too, or under a name whose case only a lenient
 /// server reads.
 fn completion_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
@@ -108,13 +113,23 @@ fn completion_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
 		return None;
 	}
 	let given = |name: &str| fields.get(name).filter(|value| !value.is_null());
-	if given("prompt_embeds").is_some() || given("messages").is_some() {
+	if given("suffix").is_some_and(|suffix| !suffix.is_string()) || given("prompt_embeds").is_some() || given("messages").is_some() {
 		return None;
 	}
 	let prompts = match given("prompt") {
 		Some(Value::Array(prompts)) => prompts.iter().collect(),
 		prompt => prompt.into_iter().collect::<Vec<_>>(),
 	};
-	let texts: Option<Vec<&str>> = prompts.into_iter().chain(given("suffix")).map(Value::as_str).collect();
-	Some(texts?.into_iter().filter_map(prompt_message).collect())
+	let mut texts = prompts.into_iter().map(Value::as_str).collect::<Option<Vec<_>>>()?;
+	fields.iter().filter(|(name, _)| !COMPLETION_OPTIONS.contains(&name.as_str())).for_each(|(_, value)| collect_texts(value, &mut texts));
+	Some(texts.into_iter().filter_map(prompt_message).collect())
+}
+
+fn collect_texts<'a>(value: &'a Value, texts: &mut Vec<&'a str>) {
+	match value {
+		Value::String(text) => texts.push(text),
+		Value::Array(items) => items.iter().for_each(|item| collect_texts(item, texts)),
+		Value::Object(fields) => fields.values().for_each(|value| collect_texts(value, texts)),
+		_ => {}
+	}
 }

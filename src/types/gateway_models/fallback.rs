@@ -6,7 +6,7 @@ use super::pins::{GatewayRoutePin, pin_key};
 use crate::types::conversation::MessageHash;
 use crate::types::guard::{GuardMiddleware, ROUTED_FROM_METADATA_KEY, budget_subject, subject_of};
 use crate::types::rag::{model_kind, model_ref};
-use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, JobState, TokenEstimate};
+use crate::types::{BACKGROUND_METADATA_KEY, BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, JobState, TokenEstimate};
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -259,6 +259,13 @@ impl Failure {
 		}
 	}
 
+	/// Whether the provider named a response and did not say that it failed, so one in the background runs on.
+	fn may_run_on(&self) -> bool {
+		let Self::Events { events, .. } = self else { return false };
+		let responses = || events.iter().filter_map(|event| if let StreamEvent::OpenAIResponsesEvent { data, .. } = event { data.get("response") } else { None });
+		responses().any(|response| response["id"].is_string()) && !responses().any(|response| response["status"] == "failed")
+	}
+
 	fn into_result(self) -> anyhow::Result<ChatStream> {
 		match self {
 			Self::Error(error) => Err(error),
@@ -338,7 +345,8 @@ impl Plan {
 			timeout: choice
 				.first_chunk_timeout_ms
 				.and_then(|ms| u64::try_from(ms).ok())
-				.filter(|_| request.stream)
+				// A background response runs on, billed, when its connection is given up.
+				.filter(|_| request.stream && !metadata.contains_key(BACKGROUND_METADATA_KEY))
 				.map(Duration::from_millis),
 			estimate: TokenEstimate::text(input, output).on_tier(service_tier),
 		})
@@ -546,7 +554,8 @@ impl Middleware for GatewayFallbackMiddleware {
 				}
 				Err(failure) => {
 					attempt_cancel.cancel();
-					if walk.failed(model_id, failure.action()) {
+					let runs_on = request.metadata.contains_key(BACKGROUND_METADATA_KEY) && failure.may_run_on();
+					if walk.failed(model_id, failure.action()) || runs_on {
 						return failure.into_result();
 					}
 					last = Some(failure);

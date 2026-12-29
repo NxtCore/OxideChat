@@ -6,13 +6,15 @@ use super::stored::unknown_object;
 use crate::types::gateway::estimate::ambiguous_video_field;
 use crate::types::models::ModelPricing;
 use crate::types::{
-	GatewayAuthContext, GatewayRequestScope, GatewayRoute, JobState, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
+	GatewayAuthContext, GatewayRequestScope, GatewayRoute, JobState, MayHaveStarted, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
 	TokenEstimate, error_response, spawn_store, translation,
 };
+use crate::utils::gateway_limits;
 use axum::extract::{Extension, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
+use omniference::adapters::InferenceError;
 use omniference::skins::common::SkinInputError;
 use omniference::skins::{OpenAIVideosSkin, SkinContext, SkinRequestMetadata};
 use omniference::types::{ImageInput, ModelOperation, VideoInput, VideoJob, VideoRequestIR};
@@ -23,18 +25,24 @@ use uuid::Uuid;
 
 /// Starts a video job and watches it until its usage is recorded. `form` holds the uploaded image of a form (`Some(None)`
 /// without one) and is `None` for a JSON body.
-pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, mut fields: Map<String, Value>, form: Option<Option<ImageInput>>) -> Response {
+pub async fn run_video(state: &Arc<JobState>, mut scope: GatewayRequestScope<'_>, mut fields: Map<String, Value>, form: Option<Option<ImageInput>>) -> Response {
 	if let Some(field) = ambiguous_video_field(&fields) {
 		let message = translation("gateway.errors.video_ambiguous").replace("{field}", field);
 		return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body");
 	}
-	if let Err(refusal) = check_earlier(state, scope.context, fields.get("previous_job_id")).await {
-		return *refusal;
-	}
+	let earlier = match find_earlier(state, scope.context, fields.get("previous_job_id")).await {
+		Ok(earlier) => earlier,
+		Err(refusal) => return *refusal,
+	};
+	scope.responses.keeper = earlier.as_ref().map(|video| video.provider_id);
 	let admitted = match admit(state, scope, (GatewayRoute::VIDEOS, MediaKind::Video), &mut fields).await {
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
 	};
+	// Another provider may have a video of someone else under the ID.
+	if let Some(earlier) = earlier.filter(|video| video.provider_id != admitted.inference.provider_id) {
+		return gateway_limits::complete(state, admitted.admission, unknown_object(&earlier.object_id));
+	}
 	let estimate = admitted.inference.estimate.clone();
 	let prompt = PromptFields::of(MediaKind::Video, &fields);
 	let payload = move |model: String, routing: Option<RoutingField>| {
@@ -75,10 +83,11 @@ pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, mu
 	run_with_fallback(state, admitted, prompt, payload, handler).await
 }
 
-/// Refuses to continue a video that is not the key's own; every key shares the provider's API key, so the provider would.
-async fn check_earlier(state: &JobState, context: &GatewayAuthContext, earlier: Option<&Value>) -> Result<(), Box<Response>> {
+/// The video a request continues. One that is not the key's own is refused; every key shares the provider's API key, so
+/// the provider would not.
+async fn find_earlier(state: &JobState, context: &GatewayAuthContext, earlier: Option<&Value>) -> Result<Option<ProviderObject>, Box<Response>> {
 	let id = match earlier {
-		None | Some(Value::Null) => return Ok(()),
+		None | Some(Value::Null) => return Ok(None),
 		Some(Value::String(id)) => id,
 		Some(_) => {
 			let message = translation("gateway.errors.video_previous");
@@ -86,7 +95,7 @@ async fn check_earlier(state: &JobState, context: &GatewayAuthContext, earlier: 
 		}
 	};
 	match ProviderObject::find_for_key(&state.db, context, ObjectKind::Video, id).await {
-		Ok(Some(_)) => Ok(()),
+		Ok(Some(video)) => Ok(Some(video)),
 		Ok(None) => Err(Box::new(unknown_object(id))),
 		Err(error) => {
 			tracing::error!(%error, "failed to look up the video a request continues");
@@ -99,7 +108,13 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 	let (provider_name, model, metadata) = (request.model.provider.name.clone(), request.model.model_id.clone(), request.metadata.clone());
 	let mut created = match context.video(request).await {
 		Ok(created) => created,
-		Err(error) => return context.handle_inference_error(&error),
+		Err(error) => {
+			let mut response = context.handle_inference_error(&error);
+			if may_have_started(&error) {
+				response.extensions_mut().insert(MayHaveStarted);
+			}
+			return response;
+		}
 	};
 	let response = axum::Json(created.raw.clone()).into_response();
 	let uuid = |key: &str| metadata.get(key).and_then(|value| Uuid::parse_str(value).ok());
@@ -117,6 +132,7 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 		created: Some(created),
 		relayed: false,
 	};
+	let held = job.hold(state).await;
 	let object = ProviderObject {
 		kind: ObjectKind::Video,
 		object_id,
@@ -125,8 +141,19 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 		job: Some(Json(job)),
 		created_at: Utc::now(),
 	};
-	let _ = object.keep(Arc::clone(state), api_key_id).await;
+	let _ = object.keep(Arc::clone(state), api_key_id, Some(held)).await;
 	response
+}
+
+/// Whether the provider may have started the job although it failed to say so. A request that could not be sent, mostly for
+/// want of a connection, and a refusal of the provider itself have not.
+pub(crate) fn may_have_started(error: &InferenceError) -> bool {
+	match error {
+		InferenceError::Upstream(message) => !message.starts_with("Failed to send request"),
+		InferenceError::Provider { http_status, .. } => matches!(http_status, Some(408 | 502 | 504 | 520..=524)),
+		InferenceError::Timeout | InferenceError::Cancelled | InferenceError::Internal(_) => true,
+		InferenceError::InvalidRequest(_) | InferenceError::Forbidden { .. } => false,
+	}
 }
 
 /// Leaves of the job as started only what its price is read from: the provider may repeat the prompt, which is not stored.
