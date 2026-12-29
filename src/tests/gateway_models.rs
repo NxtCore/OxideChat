@@ -789,6 +789,7 @@ mod routing {
 			log: RequestLogContext::start(),
 			usage_type: route.usage_type,
 			streaming: false,
+			responses: Default::default(),
 		};
 		let mut inference = GatewayProviderModel::resolve_inference(&pool, &context, &setup.name).await?;
 		inference.estimate = TokenEstimate::text(10, 0);
@@ -833,6 +834,7 @@ mod routing {
 			log: RequestLogContext::start(),
 			usage_type: route.usage_type,
 			streaming: false,
+			responses: Default::default(),
 		};
 		let mut inference = GatewayProviderModel::resolve_inference(&pool, &context, &setup.name).await?;
 		inference.estimate = TokenEstimate::text(10, 0);

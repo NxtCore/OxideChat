@@ -1080,6 +1080,22 @@ mod price_sheets {
 		};
 		let engine = catalog.to_engine().ok_or("priced sheet")?;
 		assert_eq!(engine.optional.per_character, Some(0.000_015));
+		assert_eq!(PriceSheet::from_engine(&engine).rates, catalog.rates);
+
+		let sheet = PriceSheet {
+			rates: PriceRates { per_request: Some(0.02), ..PriceRates::default() },
+			..PriceSheet::default()
+		};
+		let merged = sheet.over(Some(&catalog));
+		assert_eq!(merged.rates.per_character, Some(0.000_015));
+		assert_eq!(merged.rates.per_request, Some(0.02));
+		assert!(merged.rates.charges_per_unit());
+		assert!(!rates(0.0, 0.0).charges_per_unit());
+		Ok(())
+	}
+
+	#[test]
+	fn a_video_is_priced_by_its_dearest_resolution_and_manual_rates_win() {
 		let video: PriceSheet = serde_json::from_value(serde_json::json!({
 			"input": 0, "output": 0, "per_video_second": 0.4, "video_rates": [{"resolution": "4k", "per_second": 0.6}, {"audio": false, "per_second": 0.2}]
 		})).expect("sheet");
@@ -1092,17 +1108,10 @@ mod price_sheets {
 		let manual: PriceSheet = serde_json::from_value(serde_json::json!({"per_video_second": 0.1})).expect("sheet");
 		assert_eq!(rate(&manual.over(Some(&video)), 2160, true), Some(0.1), "a manual rate replaces the catalog's exceptions");
 		assert_eq!(rate(&PriceSheet::default().over(Some(&video)), 2160, true), Some(0.6));
-		assert_eq!(PriceSheet::from_engine(&engine).rates, catalog.rates);
+	}
 
-		let sheet = PriceSheet {
-			rates: PriceRates { per_request: Some(0.02), ..PriceRates::default() },
-			..PriceSheet::default()
-		};
-		let merged = sheet.over(Some(&catalog));
-		assert_eq!(merged.rates.per_character, Some(0.000_015));
-		assert_eq!(merged.rates.per_request, Some(0.02));
-		assert!(merged.rates.charges_per_unit());
-		assert!(!rates(0.0, 0.0).charges_per_unit());
+	#[test]
+	fn manual_video_lists_replace_the_catalogs() {
 		let video: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "seconds": 8, "per_second": 0.6}]})).expect("sheet");
 		assert!(video.rates.charges_per_unit());
 		assert_eq!(video.to_engine().map(|pricing| pricing.optional.video_rates.len()), Some(1));
@@ -1111,7 +1120,6 @@ mod price_sheets {
 		assert_eq!(flat.over(Some(&video)).rates.video_rates, Vec::new(), "a manual rate counts for every video");
 		assert_eq!(PriceSheet::default().over(Some(&video)).rates.video_rates, video.rates.video_rates);
 		assert_eq!(video.to_engine().and_then(|pricing| pricing.optional.video_rates[0].seconds), Some(8.0));
-		Ok(())
 	}
 
 	#[test]

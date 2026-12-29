@@ -3,6 +3,7 @@
 
 use super::media::{admit, run_with_fallback};
 use super::stored::unknown_object;
+use crate::types::gateway::estimate::ambiguous_video_field;
 use crate::types::models::ModelPricing;
 use crate::types::{
 	GatewayAuthContext, GatewayRequestScope, GatewayRoute, JobState, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
@@ -23,6 +24,10 @@ use uuid::Uuid;
 /// Starts a video job and watches it until its usage is recorded. `form` holds the uploaded image of a form (`Some(None)`
 /// without one) and is `None` for a JSON body.
 pub async fn run_video(state: &Arc<JobState>, scope: GatewayRequestScope<'_>, mut fields: Map<String, Value>, form: Option<Option<ImageInput>>) -> Response {
+	if let Some(field) = ambiguous_video_field(&fields) {
+		let message = translation("gateway.errors.video_ambiguous").replace("{field}", field);
+		return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body");
+	}
 	if let Err(refusal) = check_earlier(state, scope.context, fields.get("previous_job_id")).await {
 		return *refusal;
 	}

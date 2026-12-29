@@ -782,12 +782,23 @@ mod estimate {
 	}
 
 	#[test]
-	fn a_video_prompt_given_twice_cannot_be_read() {
+	fn a_video_whose_length_can_be_read_in_two_ways_is_refused() {
+		use crate::types::gateway::estimate::ambiguous_video_field;
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": "4", "duration": 4, "size": "720p"}))), None);
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"seconds": 4, "duration": 4_000_000_000_u64}))), Some("duration"));
+		assert_eq!(ambiguous_video_field(&fields(serde_json::json!({"resolution": ["480p", "4k"]}))), Some("resolution"));
+	}
+
+	#[test]
+	fn every_prompt_of_a_video_is_read() {
 		use crate::types::PromptFields;
 		let messages = |body: serde_json::Value| PromptFields::of(MediaKind::Video, &fields(body)).and_then(|prompt| prompt.messages).map(|messages| messages.len());
 		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": "b"})), Some(2));
 		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": null})), Some(1));
-		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": ["b", "c"]})), None);
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": ["b", "c"]})), Some(3));
+		let options = serde_json::json!({"options": {"google-vertex": {"parameters": {"negativePrompt": "b", "enhancePrompt": true}}}});
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.clone()})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.to_string()})), Some(2));
 	}
 
 	#[test]

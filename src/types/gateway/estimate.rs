@@ -293,6 +293,18 @@ fn media_tokens(kind: MediaKind, fields: &Map<String, Value>, input: u64) -> Tok
 	estimate
 }
 
+/// The field of a video request servers may read in two ways: one given twice in a form, or lengths that disagree. The
+/// video would be another one than its reservation.
+#[must_use]
+pub fn ambiguous_video_field(fields: &Map<String, Value>) -> Option<&'static str> {
+	const SCALARS: [&str; 7] = ["seconds", "duration", "resolution", "size", "generate_audio", "service_tier", "previous_job_id"];
+	if let Some(name) = SCALARS.into_iter().find(|name| fields.get(*name).is_some_and(|value| value.is_array() || value.is_object())) {
+		return Some(name);
+	}
+	let seconds = |name: &str| fields.get(name).and_then(count_value).filter(|seconds| *seconds > 0);
+	matches!((seconds("seconds"), seconds("duration")), (Some(a), Some(b)) if a != b).then_some("duration")
+}
+
 /// Seconds, resolution and sound as every provider names them, else what most models default to. A server may read
 /// either name, so the longer length and every resolution count; sound left open is taken to be on, which costs more.
 fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {

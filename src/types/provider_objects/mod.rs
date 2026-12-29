@@ -59,6 +59,16 @@ pub struct ProviderObject {
 	pub created_at: DateTime<Utc>,
 }
 
+/// Who may use an object, from the view of one key.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ObjectKeeper {
+	/// Nobody recorded it.
+	Unknown,
+	/// The key may use it, at this provider; `None` when that was deleted.
+	Own(Option<Uuid>),
+	SomeoneElses,
+}
+
 /// The IDs of the response and the conversation a Responses request continues.
 #[must_use]
 pub fn continued_objects(previous_response_id: Option<&str>, conversation: Option<&Value>) -> Vec<(ObjectKind, String)> {

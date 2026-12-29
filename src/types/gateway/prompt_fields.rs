@@ -24,7 +24,7 @@ impl PromptFields {
 	pub fn of(kind: MediaKind, fields: &Map<String, Value>) -> Option<Self> {
 		let messages = match kind {
 			MediaKind::Image { .. } => Some(text_messages(fields, &["prompt"])),
-			MediaKind::Video => video_messages(fields),
+			MediaKind::Video => Some(video_messages(fields)),
 			MediaKind::Completion => completion_messages(fields),
 			_ => return None,
 		};
@@ -73,11 +73,30 @@ fn text_messages(fields: &Map<String, Value>, names: &[&str]) -> Vec<Message> {
 	names.iter().filter_map(|name| fields.get(*name)?.as_str().and_then(prompt_message)).collect()
 }
 
-/// The prompt and the negative prompt; `None` when one is not text, such as a form field given twice.
-fn video_messages(fields: &Map<String, Value>) -> Option<Vec<Message>> {
-	const PROMPTS: [&str; 2] = ["prompt", "negative_prompt"];
-	let readable = PROMPTS.iter().filter_map(|name| fields.get(*name)).all(|value| value.is_null() || value.is_string());
-	readable.then(|| text_messages(fields, &PROMPTS))
+/// Every text under a name with `prompt` in it, also in the provider options `OpenRouter` hands on, which a form sends
+/// as JSON text, and in fields a form gives twice.
+fn video_messages(fields: &Map<String, Value>) -> Vec<Message> {
+	let mut texts = Vec::new();
+	for (name, value) in fields {
+		match value.as_str().filter(|_| name == "provider").and_then(|text| serde_json::from_str(text).ok()) {
+			Some(options) => prompt_texts(&options, false, &mut texts),
+			None => prompt_texts(value, is_prompt(name), &mut texts),
+		}
+	}
+	texts.iter().filter_map(|text| prompt_message(text)).collect()
+}
+
+fn is_prompt(name: &str) -> bool {
+	name.to_ascii_lowercase().contains("prompt")
+}
+
+fn prompt_texts(value: &Value, prompt: bool, texts: &mut Vec<String>) {
+	match value {
+		Value::String(text) if prompt => texts.push(text.clone()),
+		Value::Array(items) => items.iter().for_each(|item| prompt_texts(item, prompt, texts)),
+		Value::Object(fields) => fields.iter().for_each(|(name, value)| prompt_texts(value, prompt || is_prompt(name), texts)),
+		_ => {}
+	}
 }
 
 /// The prompts and the suffix as user messages; `None` when a prompt is not text, such as token IDs or embeddings, or

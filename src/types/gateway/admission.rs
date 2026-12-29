@@ -3,7 +3,7 @@ use crate::types::{
 	API_KEY_ID_HEADER, BUDGET_RESERVATION_METADATA_KEY, GatewayAdmission, GatewayAuthContext, GatewayAuthError, GatewayCredential, GatewayEstimate, GatewayInference,
 	GatewayLimitError, GatewayModelAccessError, GatewayProviderModel, GatewayRequestScope, GatewayRoute, GatewayRun, JobState, PRESET_METADATA_KEY,
 	PROVIDER_ID_METADATA_KEY, PROVIDER_KIND_METADATA_KEY, PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext,
-	RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, TEAM_ID_HEADER,
+	RequestLogErrorCategory, RequestLogFailure, RequestLogOwner, RequestLogTrace, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, BACKGROUND_METADATA_KEY, TEAM_ID_HEADER,
 };
 use crate::utils::gateway_limits::{self, limit_error_response};
 use axum::extract::Request;
@@ -178,6 +178,11 @@ pub async fn admit_inference<'a>(
 		Ok(inference) => inference,
 		Err(error) => return Err(Box::new(reject_model_access(&scope, None, error, requested).await)),
 	};
+	if let Some(provider) = scope.responses.keeper
+		&& let Err(error) = GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await
+	{
+		return Err(Box::new(reject_model_access(&scope, None, error.into(), requested).await));
+	}
 	if inference.preset.is_some() && !route.accepts_presets() {
 		return Err(Box::new(reject_model_access(&scope, None, GatewayModelAccessError::NotFound, requested).await));
 	}
@@ -349,6 +354,9 @@ pub(crate) fn request_metadata(run: &GatewayRun<'_>, inference: &GatewayInferenc
 	metadata.insert("oxide_team_id".to_string(), scope.context.team_id.to_string());
 	metadata.insert("oxide_request_type".to_string(), scope.usage_type.to_string());
 	metadata.insert(REQUEST_ID_METADATA_KEY.to_string(), scope.log.request_id.to_string());
+	if scope.responses.background {
+		metadata.insert(BACKGROUND_METADATA_KEY.to_string(), "true".to_string());
+	}
 	metadata.insert(STREAMING_METADATA_KEY.to_string(), scope.streaming.to_string());
 	metadata.insert(STARTED_AT_METADATA_KEY.to_string(), scope.log.started_at.timestamp_millis().to_string());
 	SkinRequestMetadata(metadata)

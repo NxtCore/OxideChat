@@ -3,7 +3,7 @@ use crate::types::chat::runner::prepare::output_estimate;
 use crate::i18n::I18n;
 use crate::types::gateway::estimate::inspect_map;
 use crate::types::models::{Model, ModelPricing};
-use crate::types::{JobState, PROVIDER_ID_METADATA_KEY, TokenEstimate};
+use crate::types::{BACKGROUND_METADATA_KEY, JobState, PROVIDER_ID_METADATA_KEY, TokenEstimate};
 use async_trait::async_trait;
 use chrono::Utc;
 use futures_util::StreamExt;
@@ -36,7 +36,11 @@ impl StoredResponsesMiddleware {
 	///
 	/// Refuses a background response of a provider that cannot be asked how it ended, since it would never be billed.
 	async fn pending(&self, request: &ChatRequestIR) -> Result<Option<PendingResponse>, AdapterError> {
-		let Some(body) = request.openai_responses_request.as_deref() else { return Ok(None) };
+		let Some(body) = request.openai_responses_request.as_deref() else {
+			// A target that does not speak Responses would answer in the foreground.
+			let background = request.metadata.contains_key(BACKGROUND_METADATA_KEY);
+			return if background { Err(background_unsupported()) } else { Ok(None) };
+		};
 		let provider = &request.model.provider;
 		let uuid = |key: &str| request.metadata.get(key).and_then(|value| Uuid::parse_str(value).ok());
 		let background = body["background"] == true;
@@ -44,7 +48,7 @@ impl StoredResponsesMiddleware {
 			return Ok(None);
 		};
 		if background && provider.route(Protocol::StoredResponses).is_none() {
-			return Err(AdapterError::Invalid(I18n::get().translate("gateway.errors.background_unsupported", &None)));
+			return Err(background_unsupported());
 		}
 		if body["store"] == false && !background {
 			return Ok(None);
@@ -61,6 +65,7 @@ impl StoredResponsesMiddleware {
 			job,
 			object_id: None,
 			stored: None,
+			recorded: false,
 		}))
 	}
 
@@ -78,6 +83,10 @@ impl StoredResponsesMiddleware {
 			relayed: true,
 		}
 	}
+}
+
+fn background_unsupported() -> AdapterError {
+	AdapterError::Invalid(I18n::get().translate("gateway.errors.background_unsupported", &None))
 }
 
 /// The bounds the request itself was admitted with: input the body only names, such as an earlier response or a file,
@@ -107,6 +116,8 @@ struct PendingResponse {
 	object_id: Option<String>,
 	/// Resolves once it was tried to store a response that does not run in the background.
 	stored: Option<oneshot::Receiver<()>>,
+	/// Whether the reply brought the usage, which is recorded once it ends.
+	recorded: bool,
 }
 
 impl PendingResponse {
@@ -114,6 +125,7 @@ impl PendingResponse {
 		let (response, streamed) = match event {
 			StreamEvent::OpenAIResponsesResponse { response } => (response, false),
 			StreamEvent::OpenAIResponsesEvent { data, .. } => (&data["response"], true),
+			StreamEvent::Done => return self.end(),
 			_ => return,
 		};
 		if self.object_id.is_none()
@@ -130,9 +142,17 @@ impl PendingResponse {
 			let _ = stored.await;
 		}
 		// The stream of a failed response ends in an error without its usage, so that one is left to be polled.
-		let recorded = !streamed || matches!(response["status"].as_str(), Some("completed" | "incomplete"));
-		if recorded && self.job.take().is_some() {
-			self.close_job().await;
+		self.recorded = !streamed || matches!(response["status"].as_str(), Some("completed" | "incomplete"));
+	}
+
+	/// Closes the job when the reply has ended: the usage is recorded with the end of the stream, so a client that leaves
+	/// before it leaves the job to be polled.
+	fn end(&mut self) {
+		if self.recorded
+			&& self.job.take().is_some()
+			&& let Some(object) = self.object(None)
+		{
+			object.close(Arc::clone(&self.state), self.api_key_id);
 		}
 	}
 
@@ -144,16 +164,6 @@ impl PendingResponse {
 			object.store_once(Arc::clone(&self.state), self.api_key_id).await;
 		} else {
 			self.stored = Some(object.keep(Arc::clone(&self.state), self.api_key_id));
-		}
-	}
-
-	/// Closes the job of a response whose usage the reply records; when it could not be stored, its owner is stored now.
-	async fn close_job(&self) {
-		let Some(object) = self.object(None) else { return };
-		match object.take_job(&self.state.db).await {
-			Ok(Some(_)) => {}
-			Ok(None) => drop(object.keep(Arc::clone(&self.state), self.api_key_id)),
-			Err(error) => tracing::error!(%error, object_id = %object.object_id, "failed to close a background response"),
 		}
 	}
 
@@ -185,7 +195,21 @@ impl Middleware for StoredResponsesMiddleware {
 		let pending = self.pending(&request).await?;
 		let mut stream = next.handle(request, cancel).await?;
 		let Some(mut pending) = pending else { return Ok(stream) };
+		// The route goes on without the client until the provider named a background response, so it is not lost.
+		let mut early = Vec::new();
+		while pending.job.is_some() && pending.object_id.is_none() {
+			let Some(event) = stream.next().await else { break };
+			pending.observe(&event).await;
+			let failed = matches!(event, StreamEvent::Error { .. });
+			early.push(event);
+			if failed {
+				break;
+			}
+		}
 		let observed = async_stream::stream! {
+			for event in early {
+				yield event;
+			}
 			while let Some(event) = stream.next().await {
 				pending.observe(&event).await;
 				yield event;

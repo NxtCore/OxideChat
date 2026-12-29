@@ -1,12 +1,12 @@
 use crate::routes::gateway::media::{run_form, run_image_edit, run_json};
-use crate::routes::gateway::stored::{foreign_object, run_stored};
+use crate::routes::gateway::stored::{keeper_of, run_stored};
 use crate::routes::gateway::tokens::run_count;
 use crate::routes::gateway::videos::run_video;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
 	GatewayAuthContext, GatewayForm, GatewayFormError, GatewayInference, GatewayModelAccessError, GatewayModelsQuery, GatewayProviderModel, GatewayRequestScope, GatewayRoute, JobState, MediaKind, RequestLogContext,
 };
-use crate::types::{admit_inference, cache_key_hash, continued_objects, error_response, model_access_error_response, translation};
+use crate::types::{ResponsesScope, admit_inference, spawn_store, cache_key_hash, continued_objects, error_response, model_access_error_response, translation};
 use crate::utils::gateway_limits;
 use axum::extract::{Extension, FromRequest, Query, Request, State};
 use axum::body::Bytes;
@@ -50,24 +50,41 @@ pub async fn chat_completions(
 	execute_chat_completion(&state, &context, log, request).await
 }
 
-/// Runs an authorized OpenAI-compatible responses request.
+/// Runs an authorized OpenAI-compatible responses request. A background one goes on in a task of its own when the client
+/// leaves, since its provider runs it either way.
 pub async fn responses(
 	State(state): State<Arc<JobState>>,
 	Extension(context): Extension<GatewayAuthContext>,
-	Extension(mut log): Extension<RequestLogContext>,
-	SkinAwareJson(mut request): SkinAwareJson<OpenAIResponsesRequestPayload>,
+	Extension(log): Extension<RequestLogContext>,
+	SkinAwareJson(request): SkinAwareJson<OpenAIResponsesRequestPayload>,
 ) -> Response {
+	if request.background != Some(true) {
+		return answer_responses(state, context, log, request).await;
+	}
+	spawn_store(answer_responses(state, context, log, request)).await.unwrap_or_else(|error| {
+		tracing::error!(%error, "starting a background response panicked");
+		error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.request_conversion"), "server_error", "internal_error")
+	})
+}
+
+async fn answer_responses(state: Arc<JobState>, context: GatewayAuthContext, mut log: RequestLogContext, mut request: OpenAIResponsesRequestPayload) -> Response {
 	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
 	let conversation = request.conversation.as_ref().and_then(|conversation| serde_json::to_value(conversation).ok());
-	if let Some(refusal) = foreign_object(&state, &context, &continued_objects(request.previous_response_id.as_deref(), conversation.as_ref())).await {
-		return refusal;
-	}
+	let continued = continued_objects(request.previous_response_id.as_deref(), conversation.as_ref());
+	let keeper = match keeper_of(&state, &context, &continued).await {
+		Ok(keeper) => keeper,
+		Err(refusal) => return *refusal,
+	};
 	let scope = GatewayRequestScope {
 		db: &state.db,
 		context: &context,
 		log,
 		usage_type: GatewayRoute::RESPONSES.usage_type,
 		streaming: request.stream.unwrap_or(false),
+		responses: ResponsesScope {
+			keeper,
+			background: request.background == Some(true),
+		},
 	};
 	let Some(requested) = request.model.clone() else {
 		return error_response(
@@ -102,14 +119,15 @@ pub async fn input_tokens(
 	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
 ) -> Response {
 	let continued = continued_objects(body.get("previous_response_id").and_then(Value::as_str), body.get("conversation"));
-	if let Some(refusal) = foreign_object(&state, &context, &continued).await {
-		return refusal;
-	}
+	let keeper = match keeper_of(&state, &context, &continued).await {
+		Ok(keeper) => keeper,
+		Err(refusal) => return *refusal,
+	};
 	let read = |mut body, model: ModelRef| {
 		OpenAIResponsesSkin::prepare_for_provider(&mut body, &model.provider.endpoint);
 		OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok()
 	};
-	run_count(&state, (&context, log), GatewayRoute::INPUT_TOKENS, body, (read, OpenAIResponsesSkin::handle_input_tokens)).await
+	run_count(&state, (&context, log, keeper), GatewayRoute::INPUT_TOKENS, body, (read, OpenAIResponsesSkin::handle_input_tokens)).await
 }
 
 /// Starts an authorized video job, from JSON or a form.
@@ -151,6 +169,7 @@ fn media_scope<'a>(state: &'a JobState, context: &'a GatewayAuthContext, log: Re
 		log,
 		usage_type: route.usage_type,
 		streaming,
+		responses: Default::default(),
 	}
 }
 

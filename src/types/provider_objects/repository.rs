@@ -1,4 +1,4 @@
-use super::{ObjectKind, ProviderJob, ProviderObject};
+use super::{ObjectKeeper, ObjectKind, ProviderJob, ProviderObject};
 use crate::types::GatewayAuthContext;
 use sqlx::PgPool;
 use sqlx::types::Json;
@@ -54,19 +54,37 @@ impl ProviderObject {
 			.await
 	}
 
-	/// Whether the object is known to belong to someone else. Unknown objects, such as responses from before they were
-	/// recorded, are nobody's.
+	/// Whose the object is. Unknown objects, such as responses from before they were recorded, are nobody's.
 	///
 	/// # Errors
 	///
 	/// Returns an error when the database cannot be read.
-	pub async fn belongs_to_another(pool: &PgPool, context: &GatewayAuthContext, kind: ObjectKind, object_id: &str) -> Result<bool, sqlx::Error> {
-		sqlx::query_scalar(concat!("SELECT COALESCE(NOT bool_or(", owned_by_key!(), "), false) FROM gateway_provider_objects o WHERE o.kind = $4 AND o.object_id = $5"))
+	pub async fn keeper(pool: &PgPool, context: &GatewayAuthContext, kind: ObjectKind, object_id: &str) -> Result<ObjectKeeper, sqlx::Error> {
+		let rows: Vec<(Option<Uuid>, bool)> = sqlx::query_as(concat!("SELECT o.provider_id, ", owned_by_key!(), " FROM gateway_provider_objects o WHERE o.kind = $4 AND o.object_id = $5"))
 			.bind(context.key_id)
 			.bind(context.user_id)
 			.bind(context.team_id)
 			.bind(kind)
 			.bind(object_id)
+			.fetch_all(pool)
+			.await?;
+		Ok(match rows.iter().find(|(_, own)| *own) {
+			Some((provider_id, _)) => ObjectKeeper::Own(*provider_id),
+			None if rows.is_empty() => ObjectKeeper::Unknown,
+			None => ObjectKeeper::SomeoneElses,
+		})
+	}
+
+	/// Whether the usage of the object's job is not recorded yet.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the database cannot be read.
+	pub async fn is_open(&self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM gateway_provider_objects WHERE kind = $1 AND object_id = $2 AND provider_id = $3 AND job IS NOT NULL)")
+			.bind(self.kind)
+			.bind(&self.object_id)
+			.bind(self.provider_id)
 			.fetch_one(pool)
 			.await
 	}

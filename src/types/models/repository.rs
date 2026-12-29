@@ -19,6 +19,9 @@ use omniference::catalog::Catalog;
 use serde::Deserialize;
 use uuid::Uuid;
 
+/// Output tokens of a second of 4K video, the most Gemini Omni bills, for video models without a rate per second.
+const VIDEO_TOKENS_PER_SECOND: u64 = 17_376;
+
 impl Model {
 	pub async fn list_image_providers_for_admin(pool: &sqlx::PgPool) -> Result<Vec<ProviderTab>, sqlx::Error> {
 		sqlx::query_as::<_, ProviderTab>(
@@ -1141,10 +1144,12 @@ impl ModelPricing {
 		let tier = tokens.service_tier.as_deref();
 		let rates = pricing.resolve(clamp(tokens.input), now, tier);
 		let units = &tokens.units;
+		let video = units.video.as_ref().and_then(|video| video.usage(&rates.optional));
+		let video_tokens = units.video.as_ref().filter(|_| video.is_none()).map_or(0, |video| u64::from(video.seconds).saturating_mul(VIDEO_TOKENS_PER_SECOND));
 		let priced = |rate: Option<f64>, count: u64| if rate.is_some() { count } else { 0 };
 		let usage = omniference::catalog::UsageBreakdown {
 			input_tokens: clamp(tokens.input),
-			output_tokens: clamp(tokens.output),
+			output_tokens: clamp(tokens.output.saturating_add(video_tokens)),
 			input_audio_tokens: clamp(priced(rates.optional.input_audio, units.input_audio_tokens)),
 			output_audio_tokens: clamp(priced(rates.optional.output_audio, units.output_audio_tokens)),
 			input_audio_seconds: priced(rates.optional.per_audio_second, units.audio_seconds) as f64,
@@ -1152,7 +1157,7 @@ impl ModelPricing {
 			requests: units.requests,
 			searches: clamp(priced(rates.optional.per_search, u64::from(units.searches))),
 			pages: clamp(priced(rates.optional.per_page, u64::from(units.pages))),
-			video: units.video.as_ref().and_then(|video| video.usage(&rates.optional)),
+			video,
 			..Default::default()
 		};
 		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)

@@ -515,6 +515,26 @@ impl GatewayProviderModel {
 		Ok(false)
 	}
 
+	/// Leaves a gateway model request only the targets at `provider`, which keeps what the request continues; when it has
+	/// none there, the request stays as it is and its provider answers that it does not know the object.
+	///
+	/// # Errors
+	///
+	/// Returns the database error.
+	pub async fn keep_to_provider(pool: &PgPool, context: &GatewayAuthContext, inference: &mut GatewayInference, provider: Uuid) -> Result<(), sqlx::Error> {
+		let Some(gateway) = &mut inference.gateway else { return Ok(()) };
+		let targets: Vec<Uuid> = std::iter::once(inference.model_id).chain(gateway.fallbacks.iter().copied()).collect();
+		let kept: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM models WHERE id = ANY($1) AND provider_id = $2").bind(&targets).bind(provider).fetch_all(pool).await?;
+		if kept.is_empty() {
+			return Ok(());
+		}
+		gateway.fallbacks.retain(|target| kept.contains(target));
+		if inference.provider_id != provider {
+			Self::next_gateway_target(pool, context, inference).await?;
+		}
+		Ok(())
+	}
+
 	/// Points a gateway model request at its target `model_id` with a budget reservation of its own, for a fallback
 	/// attempt. The reservation of the attempt before is released first (a no-op once usage was reported for it), so it
 	/// never blocks this one; when the budget refuses, `inference` keeps its target without a reservation.

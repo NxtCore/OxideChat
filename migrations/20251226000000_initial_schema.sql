@@ -4092,6 +4092,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'gateway.errors.conversation_provider', 'Several providers can store conversations. Name one in the {header} header: {providers}'),
     ('en', 'gateway.errors.video_file', 'A video takes one file: an image as ''input_reference''.'),
     ('en', 'gateway.errors.video_previous', '''previous_job_id'' must be the ID of one video.'),
+    ('en', 'gateway.errors.video_ambiguous', '''{field}'' must be given once, and ''seconds'' and ''duration'' must agree.'),
     ('en', 'gateway.errors.video_bucket', 'Images in Google Cloud Storage are not supported. Upload the image or send it as a data URL.'),
     ('en', 'gateway.errors.invalid_json', 'The request body is not valid JSON'),
     ('en', 'gateway.errors.request_conversion', 'Failed to process request'),
@@ -4118,6 +4119,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.conversation_provider', 'Mehrere Anbieter können Unterhaltungen speichern. Nenne einen im Header {header}: {providers}'),
     ('de', 'gateway.errors.video_file', 'Ein Video nimmt eine Datei an: ein Bild als ''input_reference''.'),
     ('de', 'gateway.errors.video_previous', '''previous_job_id'' muss die ID eines Videos sein.'),
+    ('de', 'gateway.errors.video_ambiguous', '''{field}'' darf nur einmal angegeben sein, und ''seconds'' und ''duration'' müssen übereinstimmen.'),
     ('de', 'gateway.errors.video_bucket', 'Bilder in Google Cloud Storage werden nicht unterstützt. Lade das Bild hoch oder sende es als Data-URL.'),
     ('de', 'gateway.errors.invalid_json', 'Der Anfrageinhalt ist kein gültiges JSON'),
     ('de', 'gateway.errors.request_conversion', 'Anfrage konnte nicht verarbeitet werden'),
@@ -8048,16 +8050,16 @@ CREATE TABLE IF NOT EXISTS gateway_route_pins (
 CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
 
 -- Stored responses, conversations and video jobs: which provider keeps them and which key made them, since the provider only sees
--- its own API key. A row outlives its key, so that an object nobody may use anymore does not count as unknown. `job` holds what is
+-- its own API key. A row outlives its key and its provider, so that an object nobody may use anymore does not count as unknown. `job` holds what is
 -- needed to record a video or a background response once it finished (`ProviderJob`), NULL afterwards.
 CREATE TABLE IF NOT EXISTS gateway_provider_objects (
     kind TEXT NOT NULL CHECK (kind IN ('response', 'conversation', 'video')),
     object_id TEXT NOT NULL,
-    provider_id UUID NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+    provider_id UUID REFERENCES providers(id) ON DELETE SET NULL,
     api_key_id UUID REFERENCES gateway_api_keys(id) ON DELETE SET NULL,
     job JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (kind, object_id, provider_id)
+    UNIQUE (kind, object_id, provider_id)
 );
 CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_key ON gateway_provider_objects (api_key_id);
 CREATE INDEX IF NOT EXISTS idx_gateway_provider_objects_provider ON gateway_provider_objects (provider_id);

@@ -5,7 +5,7 @@
 use super::tokens::guard_refusal;
 use crate::ai;
 use crate::types::{
-	GatewayAuthContext, GatewayProviderModel, GatewayRoute, JobProgress, JobState, ObjectKind, ProviderObject, REQUEST_ID_METADATA_KEY,
+	GatewayAuthContext, GatewayProviderModel, GatewayRoute, JobState, ObjectKeeper, ObjectKind, ProviderObject, REQUEST_ID_METADATA_KEY,
 	RequestLogContext, error_response, translation,
 };
 use crate::utils::gateway_limits;
@@ -16,12 +16,14 @@ use omniference::skins::{OpenAIErrorHandler, OpenAIResponsesSkin, OpenAIStoredSk
 use omniference::types::{Message, ModelRef, Protocol, StoredCall};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use uuid::Uuid;
 
 /// Names the provider that keeps a new conversation, when the key's team can use several that do.
 pub const PROVIDER_HEADER: &str = "x-oxide-provider";
 
 /// Runs an authorized call on a stored response, a conversation or a video job.
-pub async fn run_stored(state: &JobState, (context, log): (&GatewayAuthContext, RequestLogContext), headers: &HeaderMap, call: StoredCall) -> Response {
+pub async fn run_stored(state: &Arc<JobState>, (context, log): (&GatewayAuthContext, RequestLogContext), headers: &HeaderMap, call: StoredCall) -> Response {
 	let route = match ObjectKind::of(&call) {
 		ObjectKind::Response => GatewayRoute::STORED_RESPONSES,
 		ObjectKind::Conversation => GatewayRoute::CONVERSATIONS,
@@ -50,7 +52,7 @@ pub fn unknown_object(object_id: &str) -> Response {
 	error_response(StatusCode::NOT_FOUND, message, "invalid_request_error", "not_found")
 }
 
-async fn call_object(state: &JobState, context: &GatewayAuthContext, object_id: &str, call: StoredCall) -> anyhow::Result<Response> {
+async fn call_object(state: &Arc<JobState>, context: &GatewayAuthContext, object_id: &str, call: StoredCall) -> anyhow::Result<Response> {
 	let Some(object) = ProviderObject::find_for_key(&state.db, context, ObjectKind::of(&call), object_id).await? else {
 		return Ok(unknown_object(object_id));
 	};
@@ -61,8 +63,8 @@ async fn call_object(state: &JobState, context: &GatewayAuthContext, object_id: 
 	let deletes = call.method == Method::DELETE && call.path.len() == 1;
 	// Once it is deleted, nobody can tell anymore what a job used.
 	if deletes
-		&& let Some(job) = &object.job
-		&& (job.relayed || !matches!(object.settle(state, None).await, Ok(JobProgress::Finished)))
+		&& object.job.is_some()
+		&& !object.clone().ends(Arc::clone(state)).await
 	{
 		return Ok(error_response(StatusCode::CONFLICT, translation("gateway.errors.stored_running"), "invalid_request_error", "still_running"));
 	}
@@ -153,18 +155,24 @@ fn item_messages(items: &Value) -> Option<Vec<Message>> {
 	OpenAIResponsesSkin::external_to_ir(request, model).ok().map(|ir| ir.messages)
 }
 
-/// The refusal of a request that continues a response or conversation of someone else; all keys share the provider's
-/// API key, so the provider would let it.
-pub async fn foreign_object(state: &JobState, context: &GatewayAuthContext, objects: &[(ObjectKind, String)]) -> Option<Response> {
+/// The provider that keeps what a request continues, when it is known.
+///
+/// # Errors
+///
+/// Returns the refusal of a request that continues a response or conversation of someone else; all keys share the
+/// provider's API key, so the provider would let it.
+pub async fn keeper_of(state: &JobState, context: &GatewayAuthContext, objects: &[(ObjectKind, String)]) -> Result<Option<Uuid>, Box<Response>> {
+	let mut keeper = None;
 	for (kind, id) in objects {
-		match ProviderObject::belongs_to_another(&state.db, context, *kind, id).await {
-			Ok(false) => {}
-			Ok(true) => return Some(unknown_object(id)),
+		match ProviderObject::keeper(&state.db, context, *kind, id).await {
+			Ok(ObjectKeeper::Unknown) => {}
+			Ok(ObjectKeeper::Own(provider_id)) => keeper = provider_id.or(keeper),
+			Ok(ObjectKeeper::SomeoneElses) => return Err(Box::new(unknown_object(id))),
 			Err(error) => {
 				tracing::error!(%error, "failed to look up the response a request continues");
-				return Some(error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.stored_lookup"), "server_error", "internal_error"));
+				return Err(Box::new(error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.stored_lookup"), "server_error", "internal_error")));
 			}
 		}
 	}
-	None
+	Ok(keeper)
 }
