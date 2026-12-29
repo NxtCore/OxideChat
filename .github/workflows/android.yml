@@ -54,7 +54,14 @@ jobs:
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
             - name: Install Android tools and pinned NSH
               run: |
-                  sdkmanager "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+                  if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" || ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]]; then
+                      "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+                  fi
+                  sdk="$RUNNER_TEMP/android-sdk"
+                  mkdir -p "$sdk/platforms" "$sdk/build-tools"
+                  ln -s "$ANDROID_HOME/platforms/android-36" "$sdk/platforms/android-36"
+                  ln -s "$ANDROID_HOME/build-tools/$BUILD_TOOLS" "$sdk/build-tools/$BUILD_TOOLS"
+                  echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
                   echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
                   echo "$ANDROID_HOME/build-tools/$BUILD_TOOLS" >> "$GITHUB_PATH"
                   sh scripts/install-nsh.sh "$RUNNER_TEMP"
@@ -100,7 +107,9 @@ jobs:
                   path: packages
             - name: Install Android signing tools
               run: |
-                  sdkmanager "build-tools;$BUILD_TOOLS"
+                  if [[ ! -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" ]]; then
+                      "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$BUILD_TOOLS"
+                  fi
                   echo "$ANDROID_HOME/build-tools/$BUILD_TOOLS" >> "$GITHUB_PATH"
             - name: Sign and verify both certificates
               env:
