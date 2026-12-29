@@ -152,7 +152,7 @@ impl GatewayInference {
 		let asked = largest.filter(|_| limits);
 		let output = asked.or(largest.max(self.max_output_tokens.map(u64::from)));
 		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| one_token.clone().with_output_of(output));
-		self.uncapped = asked.is_none().then_some(one_token);
+		self.uncapped = asked.is_none().then(|| (one_token, largest.unwrap_or(0)));
 		GatewayEstimate { result, limited: policy.has_token_rules() }
 	}
 
@@ -161,7 +161,7 @@ impl GatewayInference {
 	#[must_use]
 	pub fn estimate_for(&self, max_output_tokens: Option<u32>) -> TokenEstimate {
 		match (&self.uncapped, max_output_tokens) {
-			(Some(one_token), Some(output)) => one_token.clone().with_output_of(u64::from(output)),
+			(Some((one_token, requested)), Some(output)) => one_token.clone().with_output_of(u64::from(output).max(*requested)),
 			_ => self.estimate.clone(),
 		}
 	}
