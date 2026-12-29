@@ -10,7 +10,7 @@ mod repository;
 pub mod sources;
 mod upstream;
 
-pub use middleware::{ProviderRoutingMiddleware, image_routing_field};
+pub use middleware::{ProviderRoutingMiddleware, image_routing_field, refuse_restricted_upstream};
 pub(crate) use middleware::{image_routing_request, narrow, not_allowed_key};
 pub use upstream::sync_one as sync_upstream_providers;
 
