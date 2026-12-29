@@ -677,12 +677,12 @@ mod estimate {
 
 		let embeddings = estimate(MediaKind::Embeddings, serde_json::json!({"model": "m", "input": "hello"}));
 		assert!(embeddings.input > 0);
-		assert_eq!((embeddings.output, embeddings.units), (0, one_request));
+		assert_eq!((embeddings.output, embeddings.units), (0, one_request.clone()));
 		let rerank = estimate(MediaKind::Rerank, serde_json::json!({"model": "m", "query": "q", "documents": ["a", "b"]}));
-		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request });
+		assert_eq!(rerank.units, UnitEstimate { searches: 1, ..one_request.clone() });
 		let document = serde_json::json!({"type": "document_url", "document_url": "data:application/pdf;base64,JVBERi0xLjQK"});
 		let ocr = estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document, "pages": [0, 2, 4]}));
-		assert_eq!((ocr.input, ocr.output, ocr.units), (0, 0, UnitEstimate { pages: 3, ..one_request }));
+		assert_eq!((ocr.input, ocr.output, ocr.units), (0, 0, UnitEstimate { pages: 3, ..one_request.clone() }));
 		assert_eq!(estimate(MediaKind::Ocr, serde_json::json!({"model": "m", "document": document})).units.pages, 1);
 
 		let image = estimate(MediaKind::Image { images: 1 }, serde_json::json!({"model": "m", "prompt": "a cat", "n": "2"}));

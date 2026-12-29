@@ -1132,7 +1132,7 @@ impl ModelPricing {
 		let now = SystemTime::now();
 		let tier = tokens.service_tier.as_deref();
 		let rates = pricing.resolve(clamp(tokens.input), now, tier);
-		let units = tokens.units;
+		let units = &tokens.units;
 		let priced = |rate: Option<f64>, count: u64| if rate.is_some() { count } else { 0 };
 		let usage = omniference::catalog::UsageBreakdown {
 			input_tokens: clamp(tokens.input),
@@ -1144,7 +1144,7 @@ impl ModelPricing {
 			requests: units.requests,
 			searches: clamp(priced(rates.optional.per_search, u64::from(units.searches))),
 			pages: clamp(priced(rates.optional.per_page, u64::from(units.pages))),
-			video: units.video.map(VideoEstimate::usage).filter(|video| rates.optional.video_second(video).is_some()),
+			video: units.video.clone().map(VideoEstimate::usage).filter(|video| rates.optional.video_second(video).is_some()),
 			..Default::default()
 		};
 		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)

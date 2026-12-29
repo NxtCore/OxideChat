@@ -1,7 +1,7 @@
 //! Jobs that finish after their request: the provider is polled until they do, and their usage is then recorded like
 //! that of any request, under the request ID the client got.
 
-use super::ProviderObject;
+use super::{ObjectKind, ProviderObject};
 use crate::ai;
 use crate::types::guard::budget_subject;
 use crate::types::{
