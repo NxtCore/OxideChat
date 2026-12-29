@@ -152,8 +152,6 @@ pub mod support {
 			model_id: "test-model".to_string(),
 			input_modalities: Vec::new(),
 			output_modalities: Vec::new(),
-			capabilities: Vec::new(),
-			reasoning_budget: None,
 		}
 	}
 }
