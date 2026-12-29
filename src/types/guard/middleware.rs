@@ -4,7 +4,7 @@ use crate::i18n::I18n;
 use crate::types::rag::KNOWLEDGE_CHAT_METADATA_KEY;
 use crate::types::route_pins::RoutePin;
 use super::{
-	GuardAction, GuardBilling, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
+	GuardAction, GuardBilling, GuardMode, GuardRule, GuardRuleResult, GuardSource, GuardStage, GuardSubject, block_message, decide, evaluate, evaluate_gateway,
 	guard_prompt,
 };
 use super::classifier::budget_subject;
@@ -136,6 +136,26 @@ impl GuardMiddleware {
 		};
 		record_guard_action(crate::types::GUARD_BLOCKED);
 		Err(refusal)
+	}
+
+	/// Refuses a request whose prompt cannot be read, although its provider may read it, when an enforced rule applies.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to answer with, also when the rules could not be loaded.
+	pub async fn refuse_unreadable(&self, metadata: &BTreeMap<String, String>) -> Result<(), AdapterError> {
+		let rules = self.gateway_rules(&subject_of(metadata)).await.map_err(|error| {
+			tracing::error!(%error, "failed to load the guard rules of an unreadable prompt");
+			AdapterError::Internal("guard check failed".to_string())
+		})?;
+		if !rules.iter().any(|rule| rule.mode == GuardMode::Enforce) {
+			return Ok(());
+		}
+		record_guard_action(crate::types::GUARD_BLOCKED);
+		Err(AdapterError::Forbidden {
+			code: "guard_unreadable_prompt".to_string(),
+			message: I18n::get().translate("gateway.errors.guard_unreadable", &None),
+		})
 	}
 
 	/// [`Self::check_target`] for the prompt of an image request.
@@ -281,15 +301,22 @@ impl GuardMiddleware {
 		Ok(Some((rules, results)))
 	}
 
-	/// Every message the key's earlier requests did not already pass.
-	async fn check_gateway(&self, messages: &[Message], subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+	async fn gateway_rules(&self, subject: &GuardSubject) -> Result<Vec<GuardRule>, sqlx::Error> {
 		if self.state.gateway_cache.guards_are_empty(GuardSource::Gateway, GuardStage::Input, subject) {
-			return Ok(None);
+			return Ok(Vec::new());
 		}
 		let epoch = crate::types::gateway::cache::guards_epoch();
 		let rules = GuardRule::active_for(&self.state.db, subject, GuardSource::Gateway, GuardStage::Input).await?;
 		if rules.is_empty() {
 			self.state.gateway_cache.set_guards_empty(GuardSource::Gateway, GuardStage::Input, subject, epoch);
+		}
+		Ok(rules)
+	}
+
+	/// Every message the key's earlier requests did not already pass.
+	async fn check_gateway(&self, messages: &[Message], subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
+		let rules = self.gateway_rules(subject).await?;
+		if rules.is_empty() {
 			return Ok(None);
 		}
 		let units = message_texts(messages);
