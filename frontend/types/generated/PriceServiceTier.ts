@@ -31,6 +31,6 @@ per_page?: number,
  */
 per_video_second?: number, 
 /**
- * Catalog rates that replace `per_video_second` for some resolutions, or with or without sound.
+ * Catalog rates that replace `per_video_second` for some resolutions or lengths, or with or without sound.
  */
 video_rates?: Array<PriceVideoRate>, };
