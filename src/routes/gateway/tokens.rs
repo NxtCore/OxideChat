@@ -102,14 +102,15 @@ async fn resolve(
 	Ok(inference)
 }
 
-/// Resolves the model, passing over the targets of a gateway model the engine does not know.
+/// Resolves the model, passing over the targets of a gateway model the engine does not know; one it does not know at all
+/// is not found, as for the request itself.
 async fn resolve_known(state: &JobState, scope: &GatewayRequestScope<'_>, requested: &str, key: Option<MessageHash>) -> Result<GatewayInference, GatewayModelAccessError> {
 	let mut inference = GatewayProviderModel::resolve_inference_with_pin_cached(scope.db, &state.gateway_cache, scope.context, requested, key.as_ref()).await?;
 	if let Some(provider) = scope.responses.keeper {
 		GatewayProviderModel::keep_to_provider(scope.db, scope.context, &mut inference, provider).await?;
 	}
-	while inference.gateway.is_some() && !ai::knows_model(&inference.engine_model_id).await {
-		if !GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference).await? {
+	while !ai::knows_model(&inference.engine_model_id).await {
+		if inference.gateway.is_none() || !GatewayProviderModel::next_gateway_target(scope.db, scope.context, &mut inference).await? {
 			return Err(GatewayModelAccessError::NotFound);
 		}
 	}
