@@ -141,7 +141,7 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 bun run app:ios:simulator --run
 ```
 
-On an Intel Mac use `x86_64-apple-ios` for the simulator. The iOS workflow packages the simulator and unsigned device builds on macOS and checks that the simulator process stays running after launch. It runs on shell and host changes on `experiments/nsh`, relevant pull requests and manual dispatch. The `OxideChat-simulator` artifact contains the simulator app.
+On an Intel Mac use `x86_64-apple-ios` for the simulator. The iOS workflow packages the simulator and unsigned device builds with Xcode 27 and checks that the simulator process stays running after launch. It runs on pull requests to `master` that change the native shell, host or packaging inputs, on pushes of `v*` tags and on manual dispatch. Only the device job on a pushed release tag uses Blacksmith. All other jobs use GitHub’s standard `xcode-27` runner. The `OxideChat-simulator` artifact contains the simulator app.
 
 An unsigned device build cannot be installed. For a registered device, use a signing identity in your Mac’s keychain and a matching provisioning profile for `dev.oxidechat.nsh`. Keep the profile outside the checkout. For example, with `IOS_SIGN_IDENTITY` and `IOS_PROFILE` set locally, run
 

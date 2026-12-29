@@ -3,31 +3,36 @@ name: iOS
 on:
     workflow_dispatch:
     push:
-        branches: [experiments/nsh]
-        paths:
-            - 'frontend/host/**'
-            - 'frontend/nsh.json'
-            - 'frontend/scripts/package-native.mjs'
-            - 'frontend/shell.tsx'
-            - '.github/workflows/ios.yml'
+        tags: ['v*']
     pull_request:
         branches: [master]
         paths:
-            - 'frontend/**'
-            - 'legacy/types/**'
-            - 'legacy/utils/**'
+            - 'frontend/host/**'
+            - 'frontend/icons/icon.svg'
+            - 'frontend/lib/shell*.ts'
+            - 'frontend/lib/reopen-app.tsx'
+            - 'frontend/nsh.json'
+            - 'frontend/package.json'
+            - 'frontend/bun.lock'
+            - 'frontend/scripts/install-nsh.sh'
+            - 'frontend/scripts/interface-config.mjs'
+            - 'frontend/scripts/nsh.mjs'
+            - 'frontend/scripts/package-native.mjs'
+            - 'frontend/scripts/staging.mjs'
+            - 'frontend/shell.tsx'
+            - 'frontend/theme.json'
             - '.github/workflows/ios.yml'
 
 permissions:
     contents: read
 
 concurrency:
-    group: ios-${{ github.ref }}
+    group: ios-${{ github.event_name }}-${{ github.ref }}
     cancel-in-progress: true
 
 jobs:
     package:
-        runs-on: macos-15
+        runs-on: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.target == 'aarch64-apple-ios' && 'blacksmith-6vcpu-macos-27' || 'xcode-27' }}
         timeout-minutes: 60
         strategy:
             fail-fast: false
@@ -55,6 +60,7 @@ jobs:
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
             - name: Install pinned NSH and dependencies
               run: |
+                  xcodebuild -version
                   sh scripts/install-nsh.sh "$RUNNER_TEMP"
                   echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
                   bun install --frozen-lockfile --ignore-scripts
