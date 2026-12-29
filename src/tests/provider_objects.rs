@@ -19,6 +19,18 @@ mod storage {
 		}
 	}
 
+	#[test]
+	fn a_job_stays_watched_however_often_another_watch_is_tried() {
+		use crate::types::provider_objects::Watched;
+		let key = || (ObjectKind::Response, "resp_watched".to_owned(), Uuid::nil());
+		let watched = Watched::start(key());
+		assert!(watched.is_some());
+		assert!(Watched::start(key()).is_none());
+		assert!(Watched::start(key()).is_none());
+		drop(watched);
+		assert!(Watched::start(key()).is_some());
+	}
+
 	#[sqlx::test(migrations = "./migrations")]
 	async fn an_object_belongs_to_the_keys_of_one_user_in_one_team(pool: PgPool) -> TestResult {
 		let owner = create_user(&pool).await?;
@@ -98,7 +110,7 @@ mod storage {
 		assert!(open.job.as_ref().is_some_and(|job| job.relayed));
 		assert!(open.take_job(&pool).await?.is_some());
 		assert!(!open.is_open(&pool).await?);
-		open.reopen(&pool).await?;
+		open.claim(&pool, &key_id).await?;
 		assert!(open.is_open(&pool).await?, "a new job under an ID used before is billed as well");
 		open.end_relay(&pool).await?;
 		sqlx::query("UPDATE providers SET name = 'Renamed' WHERE id = $1").bind(provider_id).execute(&pool).await?;
