@@ -187,6 +187,11 @@ export function useProviderSetup() {
 	const ownApi = computed(() => (kind.value ? (KIND_OWN_API[kind.value] ?? []) : []).filter(protocol => !form.protocols.includes(protocol)));
 	const nativeProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => ownProtocols.value.includes(protocol) || form.protocols.includes(protocol)));
 	const servedProtocols = computed(() => ALL_PROTOCOLS.filter(protocol => nativeProtocols.value.includes(protocol) || ownApi.value.includes(protocol)));
+	/** Whether the route can be listed: Cohere's v2 rerank would replace the working rerank of a kind that has its own. */
+	function offered(protocol: Protocol): boolean {
+		return protocol !== 'rerank_v2' || form.protocols.includes(protocol) || ![...ownProtocols.value, ...ownApi.value].includes('rerank');
+	}
+
 	/** Only an OpenAI-compatible server may speak another chat protocol than its kind's. */
 	const defaultMovable = computed(() => kind.value === 'OPENAI_COMPAT');
 
@@ -402,6 +407,7 @@ export function useProviderSetup() {
 		startCustom,
 		load,
 		locked,
+		offered,
 		makeDefault,
 		toggleProtocol,
 		upstreamUrl,
