@@ -227,8 +227,14 @@ export function useProviderSetup() {
 		);
 	}
 
+	/** Stored responses are read below the path of the Responses route, so they have none of their own. */
+	function upstreamPath(protocol: Protocol): string {
+		if (protocol === 'stored_responses') return `${upstreamPath('responses').replace(/\/+$/, '')}/{id}`;
+		return form.paths[UPSTREAM_PATHS[protocol]]?.trim() || UPSTREAM_PATHS[protocol];
+	}
+
 	function upstreamUrl(protocol: Protocol): string {
-		return `${baseUrl.value.replace(/\/+$/, '')}${form.paths[UPSTREAM_PATHS[protocol]]?.trim() || UPSTREAM_PATHS[protocol]}`;
+		return `${baseUrl.value.replace(/\/+$/, '')}${upstreamPath(protocol)}`;
 	}
 
 	const currencyOptions = computed(() => {

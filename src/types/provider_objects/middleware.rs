@@ -1,6 +1,6 @@
 use super::{ObjectKind, ProviderJob, ProviderObject, is_finished};
-use crate::types::chat::runner::agent::prompt_bytes;
 use crate::types::chat::runner::prepare::output_estimate;
+use crate::types::gateway::estimate::inspect_map;
 use crate::types::models::{Model, ModelPricing};
 use crate::types::{JobState, PROVIDER_ID_METADATA_KEY, TokenEstimate};
 use async_trait::async_trait;
@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use omniference::middleware::{ChatStream, Middleware, RequestHandler};
 use omniference::stream::StreamEvent;
 use omniference::types::{ChatRequestIR, Protocol};
+use serde_json::Value;
 use sqlx::types::Json;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -49,19 +50,31 @@ impl StoredResponsesMiddleware {
 	async fn job(&self, request: &ChatRequestIR, model_id: Uuid) -> ProviderJob {
 		let pool = &self.state.db;
 		let estimated_cost = match Model::find_by_id(pool, &model_id).await {
-			Ok(Some(model)) => {
-				let output = request.sampling.max_tokens.map_or_else(|| output_estimate(&model), u64::from);
-				let tokens = TokenEstimate::text(TokenEstimate::input_for_bytes(prompt_bytes(&request.messages)), output);
-				ModelPricing::charged_estimate(pool, &model_id, tokens).await.ok().flatten()
-			}
+			Ok(Some(model)) => ModelPricing::charged_estimate(pool, &model_id, job_estimate(request, &model)).await.ok().flatten(),
 			_ => None,
 		};
 		ProviderJob {
 			model: request.model.model_id.clone(),
 			metadata: request.metadata.clone(),
 			estimated_cost: estimated_cost.unwrap_or_default(),
+			relayed: true,
 		}
 	}
+}
+
+/// The bounds the request itself was admitted with: input the body only names, such as an earlier response or a file,
+/// may fill the model's context.
+fn job_estimate(request: &ChatRequestIR, model: &Model) -> TokenEstimate {
+	let body = request.openai_responses_request.as_deref().and_then(Value::as_object);
+	let stats = body.map(inspect_map);
+	let input = match (stats, model.context_length) {
+		(Some(stats), Some(context)) if stats.has_external_input => u64::try_from(context).unwrap_or_default(),
+		(Some(stats), _) => TokenEstimate::input_for_bytes(stats.bytes),
+		(None, _) => 0,
+	};
+	let output = request.sampling.max_tokens.map_or_else(|| output_estimate(model), u64::from);
+	let tier = body.and_then(|body| body.get("service_tier")?.as_str()).map(str::to_owned);
+	TokenEstimate::text(input, output).on_tier(tier)
 }
 
 /// A response whose ID is not known yet, or a background response that has not finished in this stream. Dropping it, at

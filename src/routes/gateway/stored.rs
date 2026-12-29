@@ -55,7 +55,10 @@ async fn call_object(state: &JobState, context: &GatewayAuthContext, object_id: 
 	};
 	let deletes = call.method == Method::DELETE && call.path.len() == 1;
 	// Once it is deleted, nobody can tell anymore what a job used.
-	if deletes && object.job.is_some() && !matches!(object.settle(state, None).await, Ok(JobProgress::Finished)) {
+	if deletes
+		&& let Some(job) = &object.job
+		&& (job.relayed || !matches!(object.settle(state, None).await, Ok(JobProgress::Finished)))
+	{
 		return Ok(error_response(StatusCode::CONFLICT, translation("gateway.errors.stored_running"), "invalid_request_error", "still_running"));
 	}
 	let response = OpenAIStoredSkin::send(&SkinContext::with_service(ai::get().service().clone()), &object.provider_name, call).await;
@@ -66,11 +69,11 @@ async fn call_object(state: &JobState, context: &GatewayAuthContext, object_id: 
 }
 
 async fn create_conversation(state: &JobState, context: &GatewayAuthContext, headers: &HeaderMap, call: StoredCall) -> anyhow::Result<Response> {
-	let wanted = headers.get(PROVIDER_HEADER).and_then(|name| name.to_str().ok());
+	let wanted = headers.get(PROVIDER_HEADER).map(|name| String::from_utf8_lossy(name.as_bytes()));
 	let mut providers = Vec::new();
 	for (id, name) in GatewayProviderModel::providers_for_context(&state.db, context).await? {
 		let serves = ai::registered_provider(&name).await.is_some_and(|provider| provider.route(Protocol::Conversations).is_some());
-		if serves && wanted.is_none_or(|wanted| wanted.eq_ignore_ascii_case(&name)) {
+		if serves && wanted.as_ref().is_none_or(|wanted| wanted.eq_ignore_ascii_case(&name)) {
 			providers.push((id, name));
 		}
 	}
@@ -98,7 +101,7 @@ async fn create_conversation(state: &JobState, context: &GatewayAuthContext, hea
 /// Items put into a conversation reach a model with the next response that names it, whose own messages no longer show
 /// them, so the guard rules check them here.
 async fn refused_items(context: &GatewayAuthContext, log: RequestLogContext, route: GatewayRoute, call: &StoredCall) -> Option<Response> {
-	let items = call.body.as_ref()?.get("items")?;
+	let items = call.body.as_ref()?.get("items").filter(|items| items.as_array().is_none_or(|items| !items.is_empty()) && !items.is_null())?;
 	let mut metadata = BTreeMap::from([
 		("oxide_api_key_id".to_owned(), context.key_id.to_string()),
 		("oxide_team_id".to_owned(), context.team_id.to_string()),
@@ -128,17 +131,18 @@ fn item_messages(items: &Value) -> Option<Vec<Message>> {
 	OpenAIResponsesSkin::external_to_ir(request, model).ok().map(|ir| ir.messages)
 }
 
-/// Whether a request continues a response or conversation that belongs to someone else; all keys share the provider's
+/// The refusal of a request that continues a response or conversation of someone else; all keys share the provider's
 /// API key, so the provider would let it.
-///
-/// # Errors
-///
-/// Returns an error when the database cannot be read.
-pub async fn foreign_object(state: &JobState, context: &GatewayAuthContext, objects: &[(ObjectKind, String)]) -> Result<Option<String>, sqlx::Error> {
+pub async fn foreign_object(state: &JobState, context: &GatewayAuthContext, objects: &[(ObjectKind, String)]) -> Option<Response> {
 	for (kind, id) in objects {
-		if ProviderObject::belongs_to_another(&state.db, context, *kind, id).await? {
-			return Ok(Some(id.clone()));
+		match ProviderObject::belongs_to_another(&state.db, context, *kind, id).await {
+			Ok(false) => {}
+			Ok(true) => return Some(unknown_object(id)),
+			Err(error) => {
+				tracing::error!(%error, "failed to look up the response a request continues");
+				return Some(error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.stored_lookup"), "server_error", "internal_error"));
+			}
 		}
 	}
-	Ok(None)
+	None
 }

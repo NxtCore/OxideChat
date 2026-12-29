@@ -232,6 +232,7 @@ pub fn guard() -> Option<Arc<GuardMiddleware>> {
 
 /// Drains pending inference usage before application state is closed.
 pub async fn shutdown() {
+	crate::types::close_job_records().await;
 	if let Some(cost_queue) = OF_COST_QUEUE.get() {
 		cost_queue.shutdown().await;
 	}

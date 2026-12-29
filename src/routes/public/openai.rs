@@ -1,5 +1,5 @@
 use crate::routes::gateway::media::{run_form, run_image_edit, run_json};
-use crate::routes::gateway::stored::{foreign_object, run_stored, unknown_object};
+use crate::routes::gateway::stored::{foreign_object, run_stored};
 use crate::routes::gateway::tokens::run_count;
 use crate::routes::gateway::{execute_chat_completion, run_models, run_responses};
 use crate::types::{
@@ -58,13 +58,8 @@ pub async fn responses(
 ) -> Response {
 	log.cache_key = cache_key_hash(request.prompt_cache_key.as_deref());
 	let conversation = request.conversation.as_ref().and_then(|conversation| serde_json::to_value(conversation).ok());
-	match foreign_object(&state, &context, &continued_objects(request.previous_response_id.as_deref(), conversation.as_ref())).await {
-		Ok(None) => {}
-		Ok(Some(object_id)) => return unknown_object(&object_id),
-		Err(error) => {
-			tracing::error!(%error, "failed to look up the response a request continues");
-			return error_response(StatusCode::INTERNAL_SERVER_ERROR, translation("gateway.errors.stored_lookup"), "server_error", "internal_error");
-		}
+	if let Some(refusal) = foreign_object(&state, &context, &continued_objects(request.previous_response_id.as_deref(), conversation.as_ref())).await {
+		return refusal;
 	}
 	let scope = GatewayRequestScope {
 		db: &state.db,
@@ -105,6 +100,10 @@ pub async fn input_tokens(
 	Extension(log): Extension<RequestLogContext>,
 	SkinAwareJson(body): SkinAwareJson<Map<String, Value>>,
 ) -> Response {
+	let continued = continued_objects(body.get("previous_response_id").and_then(Value::as_str), body.get("conversation"));
+	if let Some(refusal) = foreign_object(&state, &context, &continued).await {
+		return refusal;
+	}
 	let read = |mut body, model: ModelRef| {
 		OpenAIResponsesSkin::prepare_for_provider(&mut body, &model.provider.endpoint);
 		OpenAIResponsesSkin::external_to_ir(serde_json::from_value(body).ok()?, model).ok()

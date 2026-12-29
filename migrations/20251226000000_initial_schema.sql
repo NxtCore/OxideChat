@@ -4095,7 +4095,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.insufficient_scope', 'Der API-Schlüssel ist für diesen Endpunkt nicht berechtigt'),
     ('de', 'gateway.errors.list_models', 'Modelle konnten nicht geladen werden'),
     ('de', 'gateway.errors.guard_unreadable', 'Für diese Anfrage gelten Schutzregeln, aber ihr Prompt kann nicht gelesen werden. Sie wurde deshalb nicht gesendet.'),
-    ('de', 'gateway.errors.provider_unrestrictable', 'Ihr Schlüssel darf nur bestimmte Upstream-Anbieter nutzen, und diese Art von Anfrage lässt sich nicht auf sie beschränken.'),
+    ('de', 'gateway.errors.provider_unrestrictable', 'Dein Schlüssel darf nur bestimmte Upstream-Anbieter nutzen, und diese Art von Anfrage lässt sich nicht auf sie beschränken.'),
     ('de', 'gateway.errors.model_missing', 'Erforderlicher Parameter fehlt: ''model''.'),
     ('de', 'gateway.errors.stored_not_found', 'Kein Objekt mit der ID ''{id}'' gefunden.'),
     ('de', 'gateway.errors.stored_running', 'Diese Antwort läuft noch. Brich sie ab oder warte, bis sie fertig ist, bevor du sie löschst.'),
@@ -8025,12 +8025,12 @@ CREATE TABLE IF NOT EXISTS gateway_route_pins (
 CREATE INDEX IF NOT EXISTS idx_gateway_route_pins_last_used ON gateway_route_pins (last_used_at);
 
 -- Stored responses and conversations: which provider keeps them and which key made them, since the provider only sees
--- its own API key. `job` holds what is needed to record a background response once it finished (`ProviderJob`), NULL afterwards.
+-- its own API key. A row outlives its key, so that an object nobody may use anymore does not count as unknown. `job` holds what is needed to record a background response once it finished (`ProviderJob`), NULL afterwards.
 CREATE TABLE IF NOT EXISTS gateway_provider_objects (
     kind TEXT NOT NULL CHECK (kind IN ('response', 'conversation')),
     object_id TEXT NOT NULL,
     provider_id UUID NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
-    api_key_id UUID NOT NULL REFERENCES gateway_api_keys(id) ON DELETE CASCADE,
+    api_key_id UUID REFERENCES gateway_api_keys(id) ON DELETE SET NULL,
     job JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (kind, object_id, provider_id)
