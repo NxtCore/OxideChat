@@ -12,7 +12,7 @@ use crate::types::{
 use axum::http::Method;
 use chrono::{DateTime, Utc};
 use omniference::adapters::InferenceError;
-use omniference::types::StoredCall;
+use omniference::types::{ProviderConfig, StoredCall};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -71,15 +71,15 @@ static CLOSING: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::n
 
 type JobKey = (ObjectKind, String, Uuid);
 
-/// The jobs this process watches, so that [`resume_jobs`] takes up only those nobody here does.
+/// The jobs this process watches or still streams, so that [`resume_jobs`] takes up only those nobody here does.
 static WATCHED: LazyLock<ArcSwap<HashSet<JobKey>>> = LazyLock::new(ArcSwap::default);
 
 /// Keeps a job in [`WATCHED`] while it lives.
-struct Watched(JobKey);
+pub(super) struct Watched(JobKey);
 
 impl Watched {
 	/// `None` when the job is watched already.
-	fn start(key: JobKey) -> Option<Self> {
+	pub(super) fn start(key: JobKey) -> Option<Self> {
 		let before = WATCHED.rcu(|jobs| jobs.iter().cloned().chain([key.clone()]).collect::<HashSet<_>>());
 		(!before.contains(&key)).then_some(Self(key))
 	}
@@ -255,6 +255,10 @@ impl ProviderObject {
 			.is_ok()
 	}
 
+	pub(super) fn key(&self) -> JobKey {
+		(self.kind, self.object_id.clone(), self.provider_id)
+	}
+
 	/// Polls the job in the background until it finished, holding its estimate on the key's budgets, unless this process
 	/// does so already.
 	pub fn watch(self, state: Arc<JobState>, held: Option<BudgetAdmission>) {
@@ -264,7 +268,7 @@ impl ProviderObject {
 				&& let Err(error) = self.end_relay(&state.db).await {
 				tracing::error!(%error, object_id = %self.object_id, "failed to mark a provider job as no longer relayed");
 			}
-			let Some(_watched) = Watched::start((self.kind, self.object_id.clone(), self.provider_id)) else { return };
+			let Some(_watched) = Watched::start(self.key()) else { return };
 			let held = match held {
 				Some(held) => held,
 				None => job.hold(&state).await,
@@ -318,6 +322,10 @@ impl ProviderObject {
 		if RECORDS.is_closed() {
 			return Ok(JobProgress::Running);
 		}
+		// Without it the usage could not be recorded, so the job stays open until it is registered again.
+		let Some(provider) = ai::registered_provider(&provider_name).await else {
+			anyhow::bail!("the provider is not registered");
+		};
 		let Some(mut job) = self.take_job(&state.db).await? else {
 			return Ok(JobProgress::Finished);
 		};
@@ -325,7 +333,7 @@ impl ProviderObject {
 			Some(id) => job.metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), id.to_string()),
 			None => job.metadata.remove(BUDGET_RESERVATION_METADATA_KEY),
 		};
-		if !Self::record(&provider_name, &job, &finished).await && finished["status"] != "completed" {
+		if !Self::record(&provider, &job, &finished).await && finished["status"] != "completed" {
 			job.log_failure(state, &provider_name).await;
 		}
 		Ok(JobProgress::Finished)
@@ -346,13 +354,13 @@ impl ProviderObject {
 		serde_json::from_slice(&body).map_err(|error| InferenceError::Upstream(error.to_string()))
 	}
 
-	async fn record(provider_name: &str, job: &ProviderJob, finished: &Value) -> bool {
-		let Some(provider) = ai::registered_provider(provider_name).await else {
-			return false;
-		};
+	async fn record(provider: &ProviderConfig, job: &ProviderJob, finished: &Value) -> bool {
+		// Omniference takes a listed model's public name first, which may be another one's upstream ID.
+		let listed = provider.endpoint.options.models.iter().flatten().find(|model| model.id == job.model);
+		let model = listed.map_or(&job.model, |model| model.alias.as_ref().unwrap_or(&model.id));
 		ai::get()
 			.service()
-			.record_response(&provider, &job.model, finished, job.started_at().into(), job.metadata.clone())
+			.record_response(provider, model, finished, job.started_at().into(), job.metadata.clone())
 			.await
 	}
 }
