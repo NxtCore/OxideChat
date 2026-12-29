@@ -4089,7 +4089,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'gateway.errors.insufficient_scope', 'Der API-Schlüssel ist für diesen Endpunkt nicht berechtigt'),
     ('de', 'gateway.errors.list_models', 'Modelle konnten nicht geladen werden'),
     ('de', 'gateway.errors.guard_unreadable', 'Für diese Anfrage gelten Schutzregeln, aber ihr Prompt kann nicht gelesen werden. Sie wurde deshalb nicht gesendet.'),
-    ('de', 'gateway.errors.provider_unrestrictable', 'Ihr Schlüssel darf nur bestimmte Upstream-Anbieter nutzen, und diese Art von Anfrage lässt sich nicht auf sie beschränken.'),
+    ('de', 'gateway.errors.provider_unrestrictable', 'Dein Schlüssel darf nur bestimmte Upstream-Anbieter nutzen, und diese Art von Anfrage lässt sich nicht auf sie beschränken.'),
     ('de', 'gateway.errors.model_missing', 'Erforderlicher Parameter fehlt: ''model''.'),
     ('de', 'gateway.errors.request_conversion', 'Anfrage konnte nicht verarbeitet werden'),
     ('de', 'gateway.errors.budget_exceeded', 'Budget für dieses Modell überschritten'),
