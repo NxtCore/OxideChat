@@ -212,7 +212,7 @@ export default function SettingsTokenAreaChart(
 							.join('')}</g><g>${each(hoverSlots.value)
 							.map(
 								(slot: any, idx: number) =>
-									`<rect x="${slot.x}" y="${padding.top}" width="${slot.width}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${slot.ariaLabel}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
+									`<rect x="${slot.x}" y="${padding.top}" width="${slot.width}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${svgText(slot.ariaLabel)}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
 										hovered.value?.day === slot.day,
 										event => onHover(event, idx),
 										() => (hovered.value = null)

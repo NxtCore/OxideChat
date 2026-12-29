@@ -27,7 +27,12 @@ export class StaleResponseError extends Error {
 
 type FetchLike = (...args: any[]) => Promise<unknown>;
 
-export function guardFetch<T extends FetchLike>(fetch: T): T {
+interface FetchHooks {
+	success(request: string | {url: string}, method?: string): void;
+	failure(error: unknown): void;
+}
+
+export function guardFetch<T extends FetchLike>(fetch: T, hooks?: FetchHooks, defaultMethod?: string): T {
 	return new Proxy(fetch, {
 		async apply(target, receiver, args) {
 			const started = epoch;
@@ -36,14 +41,19 @@ export function guardFetch<T extends FetchLike>(fetch: T): T {
 				result = await Reflect.apply(target, receiver, args);
 			} catch (error) {
 				if (started !== epoch) throw new StaleResponseError();
+				hooks?.failure(error);
 				throw error;
 			}
 			if (started !== epoch) throw new StaleResponseError();
+			hooks?.success(args[0], args[1]?.method ?? defaultMethod ?? args[0]?.method);
 			return result;
 		},
 		get(target, key, receiver) {
 			const value = Reflect.get(target, key, receiver);
-			if (key === 'create' && typeof value === 'function') return (...args: unknown[]) => guardFetch(value.apply(target, args));
+			if (key === 'create' && typeof value === 'function') {
+				return (defaults?: {method?: string}, ...rest: unknown[]) =>
+					guardFetch(value.call(target, defaults, ...rest), hooks, defaults?.method ?? defaultMethod);
+			}
 			return value;
 		},
 	});

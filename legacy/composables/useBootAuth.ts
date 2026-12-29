@@ -79,13 +79,13 @@ export function useBootAuth() {
 				return {authenticated: false};
 			}
 
-			if (route.path === '/auth/setup') {
-				await router.push('/auth/login');
-				return {authenticated: false};
-			}
-
 			if (store.auth.isAuthenticated && isAuthPage()) {
 				await router.push(safeRedirect(route.query.redirect));
+				return {authenticated: store.auth.isAuthenticated};
+			}
+
+			if (route.path === '/auth/setup') {
+				await router.push('/auth/login');
 				return {authenticated: false};
 			}
 

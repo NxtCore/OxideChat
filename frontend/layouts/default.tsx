@@ -34,7 +34,7 @@ export default function LayoutsDefault(props: ComponentProps) {
 
 	onMounted(async () => {
 		const authResult = await checkAuth();
-		if (!authResult?.authenticated) return;
+		if (!authResult?.authenticated || (route.meta.layout && route.meta.layout !== 'default')) return;
 		if (chatStore.initialized) {
 			chatStore.refreshSharedData();
 			return;
@@ -47,7 +47,7 @@ export default function LayoutsDefault(props: ComponentProps) {
 		<>
 			<SkipLink />
 			<If
-				when={store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)}
+				when={store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated ? !chatStore.initialized : !route.path.startsWith('/auth/'))}
 				else={
 					<If
 						when={!store.auth.isAuthenticated}

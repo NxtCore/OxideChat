@@ -73,11 +73,11 @@ export default function SettingsToolsSettingsDialog(
 			const hidden = Object.keys(allSettingsFields.value).filter(key => !(key in settingsFields.value));
 			const settings = Object.fromEntries(Object.entries(userSettings.value).filter(([key]) => !hidden.includes(key)));
 			await saveToolSettings(props.tool.id, {settings});
-			store.toast('Settings saved', {type: 'success'});
+			store.toast(store.getTranslation('settings.tools.settings_saved'), {type: 'success'});
 			open.value = false;
 			emit('saved');
 		} catch (e: any) {
-			store.toast('Failed to save settings', {type: 'error', description: e.message});
+			store.toast(store.getTranslation('settings.tools.settings_save_failed'), {type: 'error', description: e.message});
 		} finally {
 			saving.value = false;
 		}

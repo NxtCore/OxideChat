@@ -210,11 +210,11 @@ export default function SettingsToolsEditDialog(
 
 			await saveAdminTool(props.tool?.id, body);
 
-			store.toast('Tool saved successfully', {type: 'success'});
+			store.toast(store.getTranslation('settings.tools.saved'), {type: 'success'});
 			open.value = false;
 			emit('saved');
 		} catch (e: any) {
-			store.toast('Failed to save tool', {type: 'error', description: e.message});
+			store.toast(store.getTranslation('settings.tools.save_failed'), {type: 'error', description: e.message});
 		} finally {
 			saving.value = false;
 		}
@@ -225,11 +225,11 @@ export default function SettingsToolsEditDialog(
 		saving.value = true;
 		try {
 			await deleteAdminTool(props.tool.id);
-			store.toast('Tool deleted', {type: 'success'});
+			store.toast(store.getTranslation('settings.tools.deleted'), {type: 'success'});
 			open.value = false;
 			emit('saved');
 		} catch (e: any) {
-			store.toast('Failed to delete tool', {type: 'error', description: e.message});
+			store.toast(store.getTranslation('settings.tools.delete_failed'), {type: 'error', description: e.message});
 		} finally {
 			saving.value = false;
 		}

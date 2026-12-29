@@ -1,7 +1,7 @@
 <template>
 	<SkipLink />
 	<!-- Boot screen: server loading, auth resolving, or chat data not yet ready -->
-	<main v-if="store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated && !chatStore.initialized)" id="main-content" tabindex="-1">
+	<main v-if="store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated ? !chatStore.initialized : !router.currentRoute.value.path.startsWith('/auth/'))" id="main-content" tabindex="-1">
 		<BootScreen />
 	</main>
 	<!-- Auth pages: server up, session confirmed as unauthenticated -->
@@ -42,6 +42,7 @@ const store = useMainStore();
 
 const chatStore = useChatStore();
 const route = useRoute();
+const router = useRouter();
 const {checkAuth} = useBootAuth();
 const {helpOpen: shortcutsHelpOpen, searchOpen} = useChatShortcuts();
 
@@ -54,7 +55,7 @@ watch(
 
 onMounted(async () => {
 	const authResult = await checkAuth();
-	if (!authResult?.authenticated) return;
+	if (!authResult?.authenticated || (route.meta.layout && route.meta.layout !== 'default')) return;
 	if (chatStore.initialized) {
 		chatStore.refreshSharedData();
 		return;

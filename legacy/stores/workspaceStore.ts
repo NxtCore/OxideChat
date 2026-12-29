@@ -1,3 +1,4 @@
+import {ACTIVE_WORKSPACE_KEY} from '~/utils/chatDraft';
 import {sessionEpoch} from '~/utils/inflight';
 import {defineStore} from 'pinia';
 import {useMainStore} from './index';
@@ -5,8 +6,6 @@ import {useThemeStore} from './theme';
 import {useChatStore} from './chatStore';
 import type {Workspace, CreateWorkspaceRequest, UpdateWorkspaceRequest, DeleteWorkspaceOptions} from '~/types/chat';
 import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
-
-const ACTIVE_WORKSPACE_KEY = 'oxide-active-workspace';
 
 function loadActiveWorkspaceId(): string | null {
 	if (typeof window === 'undefined') return null;

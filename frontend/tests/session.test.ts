@@ -49,6 +49,10 @@ test('server change waits for private deletions to be written', async () => {
 	await app.press('id:change');
 	await app.waitFor('text:purged');
 	expect(app.host.calls()).toEqual([]);
+	await app.clock!.fastForward(600_000);
+	expect(app.texts('id:checks')).toEqual(['2']);
+	await app.clock!.fastForward(600_000);
+	expect(app.texts('id:checks')).toEqual(['3']);
 	await app.press('id:storage');
 	await app.press('id:change');
 	await app.waitUntil(() => app.host.calls().length === 1);
@@ -72,4 +76,10 @@ test('finishing an update during sign-out cannot interrupt a server change', asy
 	await app.clock!.fastForward(5000);
 	await app.waitFor('text:cleared');
 	expect(app.host.calls()).toHaveLength(1);
+});
+
+test('a model lookup stops after an account switch during the initial page load', async () => {
+	const app = await fixture();
+	await app.press('id:lookup');
+	await app.waitFor('text:["/api/v1/models?size=100"]');
 });

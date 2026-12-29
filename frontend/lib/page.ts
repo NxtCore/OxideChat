@@ -96,7 +96,7 @@ export async function openPage(): Promise<any> {
 	const hostStorage = installed ? openHostStorage(() => connection()?.server === server.url) : null;
 	const storage = hostStorage ? prefixStorage(server.url, hostStorage) : await openStorage(server.url);
 	if (hostStorage) {
-		registerStorageFlush(hostStorage.flush);
+		registerStorageFlush(purge => purge ? hostStorage.purgeSession(server.url) : hostStorage.flush());
 		onLeave(hostStorage.flush);
 		effect(() => {
 			if (lifecycle() !== 'active') hostStorage.flush();

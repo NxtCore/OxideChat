@@ -7,6 +7,7 @@ import {isServerUnreachable} from '../../legacy/utils/error';
 import {checkHealth} from '../composables/api/app';
 import {useChatStore, clearChatStoreCaches} from './chatStore';
 import {clearInflight, sessionEpoch} from '../../legacy/utils/inflight';
+import {clearImageCache} from '../lib/image-cache';
 import {clearAllChatDrafts} from '../../legacy/utils/chatDraft';
 import {useDeveloperStore} from './developerStore';
 import {useGatewayModelsStore} from './gatewayModelsStore';
@@ -369,6 +370,7 @@ export const useMainStore = defineStore('main', {
 			clearInflight();
 			this.auth.loading = false;
 			clearAllChatDrafts();
+			clearImageCache();
 			clearChatStoreCaches();
 			clearModelStoreCaches();
 			clearBudgetStoreCaches();
@@ -390,7 +392,7 @@ export const useMainStore = defineStore('main', {
 			usePresetStore().$reset();
 			useWorkspaceStore().$reset();
 			useWorkspaceStore().clearPersisted();
-			if (!flushSessionStorage()) this.toast(this.getTranslation('auth.errors.cleanup_failed'), {type: 'error'});
+			if (!flushSessionStorage(true)) this.toast(this.getTranslation('auth.errors.cleanup_failed'), {type: 'error'});
 			useGuardStore().$reset();
 			useMcpConnectionStore().$reset();
 			useProviderBillingStore().$reset();

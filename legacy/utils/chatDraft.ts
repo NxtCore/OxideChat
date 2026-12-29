@@ -1,4 +1,5 @@
-const DRAFT_PREFIX = 'oxide-chat-draft:';
+export const DRAFT_PREFIX = 'oxide-chat-draft:';
+export const ACTIVE_WORKSPACE_KEY = 'oxide-active-workspace';
 
 interface DraftStorage {
 	getItem(key: string): string | null;

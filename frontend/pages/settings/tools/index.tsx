@@ -77,7 +77,7 @@ export default function PagesSettingsToolsIndex(props: ComponentProps) {
 			editingMcpServer.value = await mcpServer(serverId);
 			mcpServerEditOpen.value = true;
 		} catch (e: any) {
-			store.toast('Failed to load MCP server', {type: 'error'});
+			store.toast(store.getTranslation('settings.tools.load_mcp_failed'), {type: 'error'});
 		}
 	}
 
@@ -169,7 +169,7 @@ export default function PagesSettingsToolsIndex(props: ComponentProps) {
 				}
 			}
 		} catch (e: any) {
-			store.toast('Failed to create tool', {type: 'error', description: e.message});
+			store.toast(store.getTranslation('settings.tools.create_failed'), {type: 'error', description: e.message});
 		} finally {
 			saving.value = false;
 		}
@@ -181,7 +181,7 @@ export default function PagesSettingsToolsIndex(props: ComponentProps) {
 			tool.is_enabled = enabled;
 			if (isKnowledgeTool(tool) && store.base) store.base.rag = {enabled};
 		} catch (e: any) {
-			store.toast('Failed to toggle tool', {type: 'error'});
+			store.toast(store.getTranslation('settings.tools.toggle_failed'), {type: 'error'});
 		}
 	}
 

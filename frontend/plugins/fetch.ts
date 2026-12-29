@@ -12,65 +12,24 @@ import {useNoticeStore} from '../stores/noticeStore';
 import {useGuardStore} from '../stores/guardStore';
 import {useGatewayModelsStore} from '../stores/gatewayModelsStore';
 import {useImageStore} from '../stores/imageStore';
-
-const STALE_AFTER_WRITE: {path: RegExp; markStale: () => void}[] = [
-	{path: /^\/api\/v1\/admin\/(notices|providers)(\/|$)/, markStale: () => (useNoticeStore().loadedAt = 0)},
-	{path: /^\/api\/v1\/admin\/(models|image-models|providers|teams|users|config)(\/|$)/, markStale: () => (useModelStore().stale = true)},
-	{path: /^\/api\/v1\/admin\/(models|providers|teams|users|budgets)(\/|$)/, markStale: () => (useImageStore().modelsLoaded = false)},
-	{path: /^\/api\/v1\/(admin\/)?(tools|mcp-servers)(\/|$)/, markStale: () => (usePreferencesStore().toolsStale = true)},
-	{path: /^\/api\/v1\/((admin\/)?mcp-servers|mcp-connections)(\/|$)/, markStale: () => (useMcpConnectionStore().stale = true)},
-	{path: /^\/api\/v1\/admin\/(budgets|teams|users)(\/|$)/, markStale: () => (useBudgetStore().myStatusStale = true)},
-	{
-		path: /^\/api\/v1\/admin\/(models|image-models|providers|teams|users|gateway|gateway-models)(\/|$)/,
-		markStale: () => useDeveloperStore().$patch({loaded: false, modelsLoaded: false}),
-	},
-	{path: /^\/api\/v1\/admin\/(gateway-models|models|providers)(\/|$)/, markStale: () => useGatewayModelsStore().$patch({stale: true, aliasesStale: true})},
-	{path: /^\/api\/v1\/admin\/providers(\/|$)/, markStale: () => clearNuxtState('upstream-gateways')},
-	{path: /^\/api\/v1\/(presets|admin\/(models|providers|teams|users|tools|presets))(\/|$)/, markStale: () => (usePresetStore().stale = true)},
-	{path: /^\/api\/v1\/admin\/(teams|users)(\/|$)/, markStale: () => (usePresetStore().scopes = null)},
-	{path: /^\/api\/v1\/admin\/(guard\/rules|teams|users)(\/|$)/, markStale: () => (useGuardStore().stale = true)},
-	{
-		path: /^(?!.*\/(search|test|inspect)$)\/api\/v1\/(knowledge-bases|admin\/(rag|teams|users|roles|models|providers))(\/|$)/,
-		markStale: () => (useKnowledgeStore().stale = true),
-	},
-];
-
-function markStaleAfterWrite(request: RequestInfo, method: string | undefined) {
-	if (!method || method.toUpperCase() === 'GET') return;
-	const path = new URL(typeof request === 'string' ? request : request.url, 'http://localhost').pathname;
-	for (const rule of STALE_AFTER_WRITE) {
-		if (rule.path.test(path)) rule.markStale();
-	}
-}
+import {fetchHooks} from '../../legacy/utils/fetchHooks';
 
 export default defineNuxtPlugin(() => {
-	const customFetch = guardFetch(
-		$fetch.create({
-			baseURL: useRuntimeConfig().public.baseURL,
-			credentials: 'include',
-			onResponse({request, options, response}) {
-				if (response.ok) markStaleAfterWrite(request, options.method);
-			},
-			onResponseError({response}) {
-				if (response.status >= 500) {
-					const store = useMainStore();
-					if (store.bootState === 'booting') {
-						store.bootState = 'server-starting';
-					}
-				}
-			},
-			onRequestError() {
-				const store = useMainStore();
-				if (store.bootState === 'booting') {
-					store.bootState = 'server-starting';
-				}
-			},
-		})
-	);
-
-	return {
-		provide: {
-			customFetch,
-		},
-	};
+	const rawFetch = $fetch.create({baseURL: useRuntimeConfig().public.baseURL, credentials: 'include'});
+	const hooks = fetchHooks({
+		notices: () => (useNoticeStore().loadedAt = 0),
+		models: () => (useModelStore().stale = true),
+		images: () => (useImageStore().modelsLoaded = false),
+		preferences: () => (usePreferencesStore().toolsStale = true),
+		mcp: () => (useMcpConnectionStore().stale = true),
+		budgets: () => (useBudgetStore().myStatusStale = true),
+		developer: () => useDeveloperStore().$patch({loaded: false, modelsLoaded: false}),
+		gatewayModels: () => useGatewayModelsStore().$patch({stale: true, aliasesStale: true}),
+		gateways: () => clearNuxtState('upstream-gateways'),
+		presets: () => (usePresetStore().stale = true),
+		scopes: () => (usePresetStore().scopes = null),
+		guard: () => (useGuardStore().stale = true),
+		knowledge: () => (useKnowledgeStore().stale = true),
+	}, useMainStore);
+	return {provide: {customFetch: guardFetch(rawFetch, hooks)}};
 });

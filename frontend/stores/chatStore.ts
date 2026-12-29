@@ -743,18 +743,19 @@ export const useChatStore = defineStore('chat', {
 		},
 
 		async editMessage(chatId: string, messageId: string, content: string): Promise<ChatMessage | null> {
+			const session = sessionEpoch();
 			try {
 				const {$customFetch} = useNuxtApp();
 				const message = await $customFetch(`/api/v1/chats/${chatId}/messages/${messageId}/edit`, {
 					method: 'POST',
 					body: {content},
 				});
-				const newMsg = message as ChatMessage;
+				if (session !== sessionEpoch() || this.activeChat?.id !== chatId) return null;
 				this.forgetFailedStream(chatId);
-				await this.fetchChat(chatId, {silent: true});
-				return newMsg;
+				const refreshed = await this.fetchChat(chatId, {silent: true});
+				return refreshed && session === sessionEpoch() ? (message as ChatMessage) : null;
 			} catch (e) {
-				console.error('Failed to edit message:', e);
+				if (session === sessionEpoch()) console.error('Failed to edit message:', e);
 				return null;
 			}
 		},

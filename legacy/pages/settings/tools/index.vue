@@ -158,7 +158,7 @@ async function openMcpServerEdit(serverId: string) {
 		editingMcpServer.value = await mcpServer(serverId);
 		mcpServerEditOpen.value = true;
 	} catch (e: any) {
-		store.toast('Failed to load MCP server', {type: 'error'});
+		store.toast(store.getTranslation('settings.tools.load_mcp_failed'), {type: 'error'});
 	}
 }
 
@@ -250,7 +250,7 @@ async function configureTemplate(template: any) {
 			}
 		}
 	} catch (e: any) {
-		store.toast('Failed to create tool', {type: 'error', description: e.message});
+		store.toast(store.getTranslation('settings.tools.create_failed'), {type: 'error', description: e.message});
 	} finally {
 		saving.value = false;
 	}
@@ -262,7 +262,7 @@ async function toggleTool(tool: Tool, enabled: boolean) {
 		tool.is_enabled = enabled;
 		if (isKnowledgeTool(tool) && store.base) store.base.rag = {enabled};
 	} catch (e: any) {
-		store.toast('Failed to toggle tool', {type: 'error'});
+		store.toast(store.getTranslation('settings.tools.toggle_failed'), {type: 'error'});
 	}
 }
 

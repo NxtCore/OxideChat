@@ -2,6 +2,12 @@ import {test, expect} from './support/fixtures';
 import {ADMIN, MEMBER} from './support/constants';
 import {uniqueName} from './support/gateway';
 
+test('a signed-in visit to login opens a usable chat', async ({page}) => {
+	await page.goto('/auth/login');
+	await expect(page).toHaveURL('/');
+	await expect(page.getByTestId('model-selector')).toBeVisible();
+});
+
 test.describe('authentication', () => {
 	test.use({storageState: {cookies: [], origins: []}});
 

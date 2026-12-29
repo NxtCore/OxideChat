@@ -44,6 +44,7 @@ test('the custom calendar fits on a phone', async () => {
 test('tapping the usage chart reveals its values', async () => {
 	const app = await mobile();
 	await app.press('text:Chart');
+	await app.waitFor('id:request-chart');
 	await app.press('id:request-chart');
 	expect(app.texts()).toContain('432');
 	await app.press('id:request-chart');
@@ -53,6 +54,7 @@ test('tapping the usage chart reveals its values', async () => {
 test('a mouse can still hover a usage chart and leave to dismiss it', async () => {
 	const app = await open('./mobile-details.fixture.tsx', {platform: 'windows', width: 1024, height: 768});
 	await app.press('text:Chart');
+	await app.waitFor('id:request-chart');
 	await app.hover('id:request-chart');
 	expect(app.texts()).toContain('432');
 	await app.hover('text:Profile');
@@ -63,6 +65,7 @@ for (const name of ['Token', 'Stacked', 'Horizontal']) {
 	test('a tap on the ' + name + ' chart shows the selected value', async () => {
 		const app = await mobile();
 		await app.press('text:' + name);
+		await app.waitFor('id:' + name.toLowerCase() + '-chart');
 		await app.press('id:' + name.toLowerCase() + '-chart');
 		expect(app.texts()).toContain('171');
 		const details = app.layout('id:chart-details')!;

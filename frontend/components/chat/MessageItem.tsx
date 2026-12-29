@@ -1,3 +1,4 @@
+import {sessionEpoch} from '../../../legacy/utils/inflight';
 import VersionNavigation from './VersionNavigation';
 import {attributes} from '../../lib/page-parts';
 import {navigator, requestAnimationFrame, cancelAnimationFrame} from '../../lib/browser';
@@ -518,19 +519,11 @@ export default function ChatMessageItem(
 		const chatId = chatStore.activeChat.id;
 		const newContent = editContent.value;
 
-		// Create the fork with edited content
+		const session = sessionEpoch();
 		const newMessage = await chatStore.editMessage(chatId, props.message.id, newContent);
+		if (session !== sessionEpoch() || chatStore.activeChat?.id !== chatId) return;
 		cancelEdit();
-
-		if (!newMessage) {
-			return;
-		}
-
-		// Reload the chat to get the new fork path (messages up to the edited message)
-		await chatStore.fetchChat(chatId, {silent: true});
-
-		// Trigger a new generation with the edited message
-		// Pass skipUserMessage=true since the edited message already exists in the database
+		if (!newMessage) return;
 		await sendAndStream(chatId, newContent, undefined, true);
 	}
 

@@ -71,7 +71,7 @@ mount(() => (
 			<StackedChart data={data} categories={categories} formatValue={String} />
 		</If>
 		<If when={page() === 'horizontal'}>
-			<HorizontalChart rows={[{label: 'Row', value: 171}]} valueLabel='Count' formatValue={String} />
+			<HorizontalChart rows={[{label: 'A & "B"', value: 171}]} valueLabel='Count' formatValue={String} />
 		</If>
 	</View>
 ));

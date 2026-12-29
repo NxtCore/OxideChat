@@ -131,7 +131,7 @@ export default function SettingsRequestVolumeBarChart(
 							.join('')}</g><g>${each(bars.value)
 							.map(
 								(bar: any, idx: number) =>
-									`<path d="${bar.path}" fill="var(--chart-1)"${svgClass('transition-opacity')}${svgClass(hovered.value && hovered.value.idx !== idx ? 'opacity-35' : 'opacity-100')}></path><rect x="${bar.slotX}" y="${padding.top}" width="${bar.slotWidth}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${`${bar.label}: ${formatNumber(bar.requests)}`}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
+									`<path d="${bar.path}" fill="var(--chart-1)"${svgClass('transition-opacity')}${svgClass(hovered.value && hovered.value.idx !== idx ? 'opacity-35' : 'opacity-100')}></path><rect x="${bar.slotX}" y="${padding.top}" width="${bar.slotWidth}" height="${plotHeight}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${svgText(`${bar.label}: ${formatNumber(bar.requests)}`)}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
 										hovered.value?.idx === idx,
 										event => onHover(event, idx),
 										() => (hovered.value = null)

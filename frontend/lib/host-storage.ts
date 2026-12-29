@@ -1,4 +1,5 @@
 import {nativeModule} from 'nsh';
+import {ACTIVE_WORKSPACE_KEY, DRAFT_PREFIX} from '../../legacy/utils/chatDraft';
 
 export interface SyncStorage {
 	getItem(key: string): string | null;
@@ -10,6 +11,7 @@ export interface SyncStorage {
 export interface HostStorage extends SyncStorage {
 	/** Writes what is still waiting: before the app goes to the background, restarts or leaves its server. */
 	flush(): boolean;
+	purgeSession(server: string): boolean;
 }
 
 interface Snapshot {
@@ -46,6 +48,14 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 
 	const pending = new Set<string>();
 	let firstChange = 0;
+	let purgePrefix: string | undefined;
+
+	function purge(map: Map<string, string>) {
+		if (!purgePrefix) return;
+		map.delete(purgePrefix + ACTIVE_WORKSPACE_KEY);
+		const drafts = purgePrefix + DRAFT_PREFIX;
+		for (const key of map.keys()) if (key.startsWith(drafts)) map.delete(key);
+	}
 
 	function commit() {
 		return parseSnapshot(native.write(JSON.stringify({...snapshot, values: Object.fromEntries(values)})));
@@ -58,6 +68,7 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 			const latest = parseSnapshot(native.read());
 			if (latest.revision === snapshot.revision || !stillConnected()) throw error;
 			const merged = new Map(Object.entries(latest.values));
+			purge(merged);
 			for (const key of pending) {
 				const value = values.get(key);
 				if (value === undefined) merged.delete(key);
@@ -70,12 +81,13 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 	}
 
 	function flush(): boolean {
-		if (!pending.size) return true;
+		if (!pending.size && !purgePrefix) return true;
 		clearTimeout(timer);
 		timer = undefined;
 		try {
 			snapshot = commitPending();
 			pending.clear();
+			purgePrefix = undefined;
 			return true;
 		} catch (error) {
 			console.warn('Not stored:', error);
@@ -102,6 +114,11 @@ export function createHostStorage(native: NativeScopedStorage, stillConnected = 
 			if (values.delete(key)) changed(key);
 		},
 		keys: () => [...values.keys()],
+		purgeSession(server) {
+			purgePrefix = server + '|';
+			purge(values);
+			return flush();
+		},
 		flush,
 	};
 }

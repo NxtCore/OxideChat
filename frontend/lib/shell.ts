@@ -134,12 +134,16 @@ export async function connect(address: string): Promise<void> {
 	}
 }
 
-export function cancelPendingUpdate(): void {
+let pauseChecks: (() => () => void) | undefined;
+
+export function pauseUpdates() {
+	const resume = pauseChecks?.();
 	generation.bump();
+	return resume;
 }
 
 export async function disconnect(): Promise<void> {
-	cancelPendingUpdate();
+	generation.bump();
 	await commits.add(async () => {
 		leave();
 		const result = updates().disconnect();
@@ -169,13 +173,33 @@ export async function prepareInterface(): Promise<boolean> {
 
 /** Follows the server to another version: at once when the app starts, later when the user agrees to `ask`. */
 export function followServer(
-	{server, sha256, failed}: Connection,
+	connection: Connection,
 	ask: (accept: () => void) => void | (() => void),
 	onError?: (error: ShellError) => void
 ) {
+	let observer = serverChecks(connection, ask, onError, null);
+	pauseChecks = () => {
+		observer.clearOffer();
+		return () => {
+			observer = serverChecks(connection, ask, onError, observer.lastCheck());
+		};
+	};
+	const check = () => observer.check();
+	check();
+	setInterval(check, CHECK_EVERY_MS);
+	effect(() => {
+		if (lifecycle() === 'active') check();
+	});
+}
+
+function serverChecks(
+	{server, sha256, failed}: Connection,
+	ask: (accept: () => void) => void | (() => void),
+	onError: ((error: ShellError) => void) | undefined,
+	checked: number | null
+) {
 	const myGeneration = generation.current();
 	const state = new FollowState(sha256);
-	let checked: number | null = null;
 	let checking = false;
 	let latestSeen: Interface | undefined;
 	let dismiss: (() => void) | undefined;
@@ -242,10 +266,5 @@ export function followServer(
 				checking = false;
 			});
 	};
-	check();
-	// Phones pause timers in the background, and a Linux window does not report that it is in use again.
-	setInterval(check, CHECK_EVERY_MS);
-	effect(() => {
-		if (lifecycle() === 'active') check();
-	});
+	return {check, clearOffer, lastCheck: () => checked};
 }

@@ -1,4 +1,5 @@
 import type {Page} from '@playwright/test';
+import {ADMIN, MEMBER} from './support/constants';
 import {test, expect} from './support/fixtures';
 
 async function pickModel(page: Page, t: (key: string) => string, displayName: string) {
@@ -25,7 +26,30 @@ async function chatWithReply(page: Page, t: (key: string) => string, displayName
 	return reply;
 }
 
+async function editPrompt(page: Page, t: (key: string) => string) {
+	const user = page.locator('[data-testid="message"][data-role="user"]').first();
+	await user.hover();
+	await user.getByRole('button', {name: t('chat.message_item.edit_message')}).click();
+	await user.locator('textarea').fill('Edited private prompt');
+	return user.getByRole('button', {name: t('chat.message_item.save_and_fork')});
+}
+
 test.describe('message actions', () => {
+	test('editing reloads the fork once before generating a reply', async ({page, t, seed}) => {
+		await chatWithReply(page, t, seed.model.displayName);
+		const save = await editPrompt(page, t);
+		const path = '/api/v1' + new URL(page.url()).pathname;
+		let loads = 0;
+		page.on('request', request => {
+			if (new URL(request.url()).pathname === path && request.method() === 'GET') loads++;
+		});
+		const stream = page.waitForRequest('**' + path + '/stream');
+		await save.click();
+		expect((await stream).postDataJSON().content).toBe('Edited private prompt');
+		expect(loads).toBe(1);
+		await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
+	});
+
 	test('copy puts the reply on the clipboard', async ({page, t, seed, context}) => {
 		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		const reply = await chatWithReply(page, t, seed.model.displayName);
@@ -169,5 +193,51 @@ test.describe('branching', () => {
 		} finally {
 			for (const id of created) await api.delete(`/api/v1/chats/${id}`).catch(() => {});
 		}
+	});
+});
+
+test.describe('editing across sessions', () => {
+	test.use({storageState: {cookies: [], origins: []}});
+
+	test('a delayed edit cannot send the previous prompt after signing in again', async ({page, t, seed}) => {
+		const login = async (account: typeof ADMIN) => {
+			await page.getByLabel(t('auth.login.email')).fill(account.email);
+			await page.getByLabel(t('auth.login.password')).fill(account.password);
+			await page.getByRole('button', {name: t('auth.login.submit')}).click();
+			await expect(page.getByTestId('model-selector')).toBeVisible();
+		};
+		await page.goto('/auth/login');
+		await login(ADMIN);
+		await chatWithReply(page, t, seed.model.displayName);
+		const save = await editPrompt(page, t);
+
+		const path = '**/api/v1' + new URL(page.url()).pathname;
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let loads = 0;
+		let streams = 0;
+		await page.route(path, async route => {
+			loads++;
+			const response = await route.fetch();
+			held.resolve();
+			await release.promise;
+			await route.fulfill({response});
+		});
+		await page.route(path + '/stream', route => {
+			streams++;
+			return route.fulfill({status: 200, body: ''});
+		});
+		await save.click();
+		await held.promise;
+		await page.getByTestId('user-menu-trigger').click();
+		await page.getByText(t('sidebar.logout')).click();
+		await expect(page).toHaveURL(/\/auth\/login/);
+		await login(MEMBER);
+		const refreshed = page.waitForResponse(path);
+		release.resolve();
+		await (await refreshed).finished();
+		await page.waitForLoadState('networkidle');
+		expect(loads).toBe(1);
+		expect(streams).toBe(0);
 	});
 });

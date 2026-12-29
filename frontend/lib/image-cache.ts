@@ -12,12 +12,14 @@ function drop(src: string) {
 	blobs.delete(src);
 }
 
+export function clearImageCache() {
+	epoch = sessionEpoch();
+	blobs.clear();
+	bytes = 0;
+}
+
 function cached(src: string): Blob | undefined {
-	if (epoch !== sessionEpoch()) {
-		epoch = sessionEpoch();
-		blobs.clear();
-		bytes = 0;
-	}
+	if (epoch !== sessionEpoch()) clearImageCache();
 	const hit = blobs.get(src);
 	if (!hit) return undefined;
 	blobs.delete(src);

@@ -155,6 +155,7 @@ export const useModelStore = defineStore('model', {
 			const key = prefs?.effective_default_model_key;
 			if (this.models.length === 0 && !this.modelsLoaded) {
 				await this.fetchModels({skipDefaultReset: true});
+				if (epoch !== composerSyncEpoch) return;
 			}
 			const model = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
 			if (epoch !== composerSyncEpoch) return;
@@ -166,8 +167,8 @@ export const useModelStore = defineStore('model', {
 		},
 
 		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
+			const myEpoch = sessionEpoch();
 			await inflight('models', async () => {
-				const myEpoch = sessionEpoch();
 				this.modelsLoading = true;
 				this.modelsLoadFailed = false;
 				try {
@@ -188,7 +189,7 @@ export const useModelStore = defineStore('model', {
 				}
 			});
 
-			if (!opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
+			if (myEpoch === sessionEpoch() && !opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
 				await this.resetComposerToDefaults();
 			}
 		},
@@ -206,11 +207,13 @@ export const useModelStore = defineStore('model', {
 
 		async findModelByKey(modelKey: string): Promise<ComposerModel | null> {
 			if (isPresetKey(modelKey)) return usePresetStore().modelForKey(modelKey);
+			const session = sessionEpoch();
 			let model = this.models.find(m => m.model_id === modelKey) ?? null;
 			if (model) return model;
 
 			if (this.models.length === 0 && !this.modelsLoaded) {
 				await this.fetchModels({skipDefaultReset: true});
+				if (session !== sessionEpoch()) return null;
 				model = this.models.find(m => m.model_id === modelKey) ?? null;
 				if (model) return model;
 			}
@@ -223,13 +226,14 @@ export const useModelStore = defineStore('model', {
 						size: '10',
 					},
 				});
+				if (session !== sessionEpoch()) return null;
 				const exact = result.items.find(m => m.model_id === modelKey) ?? null;
 				if (exact && !this.models.some(m => m.id === exact.id)) {
 					this.models.push(exact);
 				}
 				return exact;
 			} catch (e) {
-				console.error('Failed to fetch model for chat hydration:', e);
+				if (session === sessionEpoch()) console.error('Failed to fetch model for chat hydration:', e);
 				return null;
 			}
 		},

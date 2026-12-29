@@ -1,15 +1,13 @@
 import {sessionEpoch} from '../../legacy/utils/inflight';
 import {window} from '../lib/browser';
 import {useNuxtApp} from '../lib/nuxt';
-import {clearChatDraft} from '../../legacy/utils/chatDraft';
+import {ACTIVE_WORKSPACE_KEY, clearChatDraft} from '../../legacy/utils/chatDraft';
 import {defineStore} from '../lib/pinia';
 import {useMainStore} from './';
 import {useThemeStore} from './theme';
 import {useChatStore} from './chatStore';
 import type {Workspace, CreateWorkspaceRequest, UpdateWorkspaceRequest, DeleteWorkspaceOptions} from '../../legacy/types/chat';
 import type {DeletedChatsResponse} from '../../legacy/types/generated/DeletedChatsResponse';
-
-const ACTIVE_WORKSPACE_KEY = 'oxide-active-workspace';
 
 function loadActiveWorkspaceId(): string | null {
 	if (typeof window === 'undefined') return null;

@@ -125,3 +125,37 @@ describe('sessionAbortController', () => {
 		controller.abort();
 	});
 });
+
+it('runs cache and error hooks only for the session that sent the request', async () => {
+	const events: string[] = [];
+	const hooks = {
+		success: (path: string | {url: string}, method?: string) => events.push(method + ' ' + path),
+		failure: () => events.push('failed'),
+	};
+	const fetch = guardFetch(async (path: string, _options: {method: string}) => {
+		if (path === '/failed') throw new Error('offline');
+	}, hooks);
+	const write = fetch('/providers', {method: 'POST'});
+	const failure = fetch('/failed', {method: 'GET'});
+	clearInflight();
+	await expect(write).rejects.toThrow(StaleResponseError);
+	await expect(failure).rejects.toThrow(StaleResponseError);
+	expect(events).toEqual([]);
+	await fetch('/providers', {method: 'POST'});
+	await expect(fetch('/failed', {method: 'GET'})).rejects.toThrow('offline');
+	expect(events).toEqual(['POST /providers', 'failed']);
+});
+
+it('passes the effective method of a created fetch to cache invalidation', async () => {
+	const methods: (string | undefined)[] = [];
+	const raw = Object.assign(async () => {}, {
+		create: (_defaults: {method: string}) => async (_path: string, _options?: {method: string}) => {},
+	});
+	const fetch = guardFetch(raw, {
+		success: (_, method) => methods.push(method),
+		failure: () => {},
+	}).create({method: 'POST'});
+	await fetch('/providers');
+	await fetch('/providers', {method: 'GET'});
+	expect(methods).toEqual(['POST', 'GET']);
+});

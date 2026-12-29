@@ -4,16 +4,26 @@ import {openPage} from '../lib/page';
 import {createStores} from '../lib/pinia';
 import BootScreen from '../components/BootScreen';
 import {$fetch, useNuxtApp} from '../lib/nuxt';
+import {useModelStore} from '../stores/modelStore';
 import {useMainStore} from '../stores';
 import {changeServer} from '../lib/change-server';
-import {connect, setUpdatesMock} from '../lib/shell';
-import {createUpdatesMock} from './shell-mock';
+import {connect, followServer, setUpdatesMock} from '../lib/shell';
+import {activeConnection, activeInterface, createUpdatesMock} from './shell-mock';
 import {saveChatDraft, loadChatDraft} from '../../legacy/utils/chatDraft';
 
 usePage(await openPage());
 createStores();
-const update = createUpdatesMock({deferInstall: true});
+const checks = signal(0);
+const update = createUpdatesMock({
+	deferInstall: true,
+	manifest: activeInterface,
+	connection: activeConnection,
+	onEvent(event) {
+		if (event.startsWith('check:')) checks.update(count => count + 1);
+	},
+});
 setUpdatesMock(update.updates);
+followServer(activeConnection, () => {});
 const store = useMainStore();
 const status = signal('idle');
 const credentials = signal('present');
@@ -48,6 +58,22 @@ useNuxtApp().$customFetch = (_url, options) => new Promise((_resolve, reject) =>
 	options?.signal?.addEventListener('abort', () => reject(new Error('timeout')));
 });
 
+async function lookup() {
+	const paths: string[] = [];
+	let release!: () => void;
+	const wait = new Promise<void>(resolve => (release = resolve));
+	useNuxtApp().$customFetch = async path => {
+		paths.push(path);
+		await wait;
+		return {items: []};
+	};
+	const pending = useModelStore().findModelByKey('previous');
+	store.resetUserData();
+	release();
+	await pending;
+	status.set(JSON.stringify(paths));
+}
+
 async function leave(signedIn: boolean) {
 	store.auth.isAuthenticated = signedIn;
 	if (signedIn) await store.logout();
@@ -57,6 +83,7 @@ async function leave(signedIn: boolean) {
 
 mount(() => (
 	<View>
+		<Text testID="checks">{String(checks())}</Text>
 		<Text testID="logout" onPress={() => void leave(true)}>Logout</Text>
 		<Text testID="change" onPress={() => void leave(false)}>Change</Text>
 		<Text testID="status">{status()}</Text>
@@ -71,6 +98,7 @@ mount(() => (
 			void changeServer();
 			update.releaseInstall();
 		}}>Switch</Text>
+		<Text testID="lookup" onPress={() => void lookup()}>Lookup</Text>
 		<Text testID="storage" onPress={() => (writable = !writable)}>Toggle storage</Text>
 		<BootScreen />
 	</View>

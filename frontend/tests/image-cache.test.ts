@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, expect, test} from 'bun:test';
 import {clearInflight} from '../../legacy/utils/inflight';
-import {imageBlob} from '../lib/image-cache';
+import {clearImageCache, imageBlob} from '../lib/image-cache';
 
 const realFetch = globalThis.fetch;
 const {signal} = new AbortController();
@@ -25,6 +25,12 @@ test('a picture is loaded once per session', async () => {
 	clearInflight();
 	await imageBlob('/a', signal);
 	expect(requests).toEqual(['/a', '/a']);
+});
+
+test('reset releases cached pictures immediately even without an epoch change', async () => {
+	const old = await imageBlob('/a', signal);
+	clearImageCache();
+	expect(await imageBlob('/a', signal)).not.toBe(old);
 });
 
 test('the oldest pictures make room for new ones', async () => {

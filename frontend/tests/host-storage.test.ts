@@ -137,3 +137,36 @@ test('revision recovery never replays pending edits into a different server', ()
 	expect(storage.flush()).toBe(false);
 	expect(fake.snapshot().values).toEqual({});
 });
+
+test('session reset purges drafts and workspace added by a concurrent writer even from an empty snapshot', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const first = createHostStorage(fake.native);
+	const second = createHostStorage(fake.native);
+	const storage = prefixStorage(server, second);
+	const draft = chatDraftKey('user', null);
+	storage.setItem(draft, 'private');
+	storage.setItem('oxide-active-workspace', 'private');
+	storage.setItem('appearance', 'dark');
+	second.setItem('https://two.example|' + draft, 'elsewhere');
+	expect(second.flush()).toBe(true);
+	expect(first.purgeSession(server)).toBe(true);
+	expect(prefixStorage(server, first).keys()).toEqual(['appearance']);
+	expect(fake.snapshot().values).toEqual({[server + '|appearance']: 'dark', ['https://two.example|' + draft]: 'elsewhere'});
+});
+
+test('a failed purge retries against newer keys without deleting the next session’s changes', () => {
+	const fake = fakeNative();
+	const server = 'https://one.example';
+	const first = createHostStorage(fake.native);
+	fake.failWrites();
+	expect(first.purgeSession(server)).toBe(false);
+	fake.failWrites(false);
+	const second = createHostStorage(fake.native);
+	prefixStorage(server, second).setItem(chatDraftKey('previous', null), 'private');
+	expect(second.flush()).toBe(true);
+	const draft = chatDraftKey('next', null);
+	prefixStorage(server, first).setItem(draft, 'new');
+	expect(first.flush()).toBe(true);
+	expect(fake.snapshot().values).toEqual({[server + '|' + draft]: 'new'});
+});

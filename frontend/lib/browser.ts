@@ -8,14 +8,14 @@ let page: any = (globalThis as any).window?.parent ?? globalThis;
 
 export const native = platform.os !== 'web';
 
-let storageFlush: (() => boolean) | undefined;
+let storageFlush: ((purge: boolean) => boolean) | undefined;
 
-export function registerStorageFlush(flush: () => boolean) {
+export function registerStorageFlush(flush: (purge: boolean) => boolean) {
 	storageFlush = flush;
 }
 
-export function flushSessionStorage() {
-	return storageFlush?.() ?? true;
+export function flushSessionStorage(purge = false) {
+	return storageFlush?.(purge) ?? true;
 }
 
 let credentialClear: (() => void) | null = null;

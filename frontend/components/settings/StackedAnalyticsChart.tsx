@@ -349,7 +349,7 @@ export default function SettingsStackedAnalyticsChart(
 										)
 										.join(
 											''
-										)}<rect x="${bar.slotX}" y="${chartPadding.value.top}" width="${bar.slotWidth}" height="${plotHeight.value}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${bar.ariaLabel}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
+										)}<rect x="${bar.slotX}" y="${chartPadding.value.top}" width="${bar.slotWidth}" height="${plotHeight.value}" fill="transparent" tabindex="0" role="graphics-symbol" aria-label="${svgText(bar.ariaLabel)}"${svgClass('cursor-pointer focus-visible:outline-none focus-visible:stroke-ring focus-visible:stroke-2')}${chartPoint(
 										hoveredBar.value?.day === bar.day,
 										event => setHoveredBar(event, bar),
 										() => (hoveredBar.value = null)
