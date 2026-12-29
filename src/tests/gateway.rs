@@ -773,7 +773,12 @@ mod estimate {
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "MAX_TOKENS": 1})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": "1"})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0, "n_predict": 1})), 64);
+	}
 
+	#[test]
+	fn a_fallback_target_reserves_what_a_completion_may_reach_there() {
+		let mut limited = GatewayRatePolicy::default();
+		limited.key_rules.push(rule(1, GatewayRuleMetric::Tokens, 1_000_000, 60));
 		let mut unknown = no_model();
 		let body = fields(serde_json::json!({"model": "m", "prompt": ["a", "b"]}));
 		unknown.estimate = unknown.completion_estimate(&GatewayRatePolicy::default(), &body, &mut None).tokens();
