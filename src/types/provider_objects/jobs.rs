@@ -1,6 +1,7 @@
 //! Jobs that finish after their request: the provider is polled until they do, and their usage is then recorded like
 //! that of any request, under the request ID the client got.
 
+use super::video::{BilledVideo, billed_video};
 use super::{ObjectKind, ProviderObject};
 use crate::ai;
 use crate::types::guard::budget_subject;
@@ -13,7 +14,7 @@ use crate::types::{
 use axum::http::Method;
 use chrono::{DateTime, Utc};
 use omniference::adapters::InferenceError;
-use omniference::types::{ProviderConfig, StoredCall, VideoJob};
+use omniference::types::{ProviderConfig, ProviderKind, StoredCall, VideoJob};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -368,6 +369,8 @@ impl ProviderObject {
 		let Some(provider) = ai::registered_provider(&provider_name).await else {
 			anyhow::bail!("the provider is not registered");
 		};
+		// Read before the job is taken, so that an error leaves it open.
+		let pricing = self.video_pricing(&state.db).await?;
 		let Some(mut job) = self.take_job(&state.db).await? else {
 			return Ok(JobProgress::Finished);
 		};
@@ -375,7 +378,7 @@ impl ProviderObject {
 			Some(id) => job.metadata.insert(BUDGET_RESERVATION_METADATA_KEY.to_string(), id.to_string()),
 			None => job.metadata.remove(BUDGET_RESERVATION_METADATA_KEY),
 		};
-		if !Self::record(state, &provider, &job, &finished).await {
+		if !Self::record(&provider, &job, &finished, pricing.as_ref()).await {
 			self.log_unrecorded(state, &provider_name, (&job, &finished)).await;
 		}
 		Ok(JobProgress::Finished)
@@ -388,6 +391,15 @@ impl ProviderObject {
 		}
 		if video || !completed {
 			job.log_failure(state, provider_name).await;
+		}
+	}
+
+	/// The prices a video job's model has, which decide how the video is billed.
+	async fn video_pricing(&self, pool: &PgPool) -> Result<Option<omniference::catalog::ModelPricing>, sqlx::Error> {
+		let job = self.job.as_ref().filter(|job| job.created.is_some());
+		match job.and_then(|job| Uuid::parse_str(job.metadata.get("oxide_model_id")?).ok()) {
+			Some(model_id) => ModelPricing::engine_pricing(pool, &model_id).await,
+			None => Ok(None),
 		}
 	}
 
@@ -406,57 +418,20 @@ impl ProviderObject {
 		serde_json::from_slice(&body).map_err(|error| InferenceError::Upstream(error.to_string()))
 	}
 
-	async fn record(state: &JobState, provider: &ProviderConfig, job: &ProviderJob, finished: &Value) -> bool {
+	async fn record(provider: &ProviderConfig, job: &ProviderJob, finished: &Value, pricing: Option<&omniference::catalog::ModelPricing>) -> bool {
 		// Omniference takes a listed model's public name first, which may be another one's upstream ID.
 		let listed = provider.endpoint.options.models.iter().flatten().find(|model| model.id == job.model);
 		let model = listed.map_or(&job.model, |model| model.alias.as_ref().unwrap_or(&model.id));
 		let engine = ai::get();
 		let (service, started_at, metadata) = (engine.service(), job.started_at().into(), job.metadata.clone());
 		match &job.created {
-			Some(created) => match token_video(state, provider, job, finished).await {
-				Some(finished) => service.record_response(provider, model, &finished, started_at, metadata).await,
-				None => {
-					let mut finished = finished.clone();
-					// It was read by this ID; a proxy may name the job otherwise in its replies.
-					if let Some(id) = finished.get_mut("id") {
-						*id = Value::String(created.id.clone());
-					}
-					service.record_video(provider, model, (created, &finished), started_at, metadata).await
-				}
+			Some(created) => match billed_video((job, created), finished, pricing, provider.endpoint.kind == ProviderKind::OpenRouter) {
+				BilledVideo::Tokens(finished) => service.record_response(provider, model, &finished, started_at, metadata).await,
+				BilledVideo::Length(created, finished) => service.record_video(provider, model, (&created, &finished), started_at, metadata).await,
 			},
 			None => service.record_response(provider, model, finished, started_at, metadata).await,
 		}
 	}
-}
-
-/// A completed video to be recorded by its tokens, with their counts named as in a response: its model has no other rate,
-/// and the provider names no cost.
-async fn token_video(state: &JobState, provider: &ProviderConfig, job: &ProviderJob, finished: &Value) -> Option<Value> {
-	let costs = job.created.as_ref().is_some_and(|created| created.provider_cost.is_some_and(|cost| cost > 0.0));
-	if finished["status"] != "completed" || costs || provider.endpoint.kind == omniference::types::ProviderKind::OpenRouter {
-		return None;
-	}
-	let mut finished = with_token_usage(finished)?;
-	if finished["service_tier"].is_null()
-		&& let Some(tier) = job.created.as_ref().and_then(|created| [created.raw.get("service_tier"), created.requested.get("service_tier")].into_iter().flatten().find(|tier| tier.is_string()))
-	{
-		finished["service_tier"] = tier.clone();
-	}
-	let model_id = job.metadata.get("oxide_model_id").and_then(|value| Uuid::parse_str(value).ok())?;
-	let in_tokens = ModelPricing::prices_videos_in_tokens(&state.db, &model_id).await;
-	in_tokens.inspect_err(|error| tracing::error!(%error, "failed to read how a video is priced")).ok()?.then_some(finished)
-}
-
-/// The job with its token counts under the names a response has; `None` when it reports none.
-pub(crate) fn with_token_usage(finished: &Value) -> Option<Value> {
-	let count = |names: [&str; 2]| names.into_iter().find_map(|name| finished["usage"][name].as_u64());
-	let input = count(["input_tokens", "prompt_tokens"]).unwrap_or(0);
-	let total = || finished["usage"]["total_tokens"].as_u64().map(|total| total.saturating_sub(input));
-	let output = count(["output_tokens", "completion_tokens"]).or_else(total)?;
-	let mut finished = finished.clone();
-	finished["usage"]["input_tokens"] = Value::from(input);
-	finished["usage"]["output_tokens"] = Value::from(output);
-	Some(finished)
 }
 
 /// Whether the provider is done with the response or video. One with a status nobody knows is taken to be running, since

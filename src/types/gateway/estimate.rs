@@ -37,7 +37,9 @@ const DOCUMENTS_PER_SEARCH: usize = 100;
 const IMAGE_OUTPUT_TOKENS: u64 = 8_000;
 
 /// Seconds of a video whose request names no length.
-const DEFAULT_VIDEO_SECONDS: u64 = 8;
+pub(crate) const DEFAULT_VIDEO_SECONDS: u64 = 8;
+/// The resolution of a video whose request names none.
+pub(crate) const DEFAULT_VIDEO_RESOLUTION: &str = "720p";
 
 #[derive(Clone, Copy, Debug)]
 /// What a non-chat request is, as far as estimating it needs; its text fields are passed alongside.
@@ -373,7 +375,7 @@ fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
 	let seconds = given(["seconds", "duration"]).filter_map(count_value).max().filter(|seconds| *seconds > 0).unwrap_or(DEFAULT_VIDEO_SECONDS);
 	let mut resolutions: Vec<String> = given(["resolution", "size"]).filter_map(Value::as_str).map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned).collect();
 	if resolutions.is_empty() {
-		resolutions.push("720p".to_owned());
+		resolutions.push(DEFAULT_VIDEO_RESOLUTION.to_owned());
 	}
 	let silent = fields.get("generate_audio").and_then(audio_flag) == Some(false);
 	VideoEstimate {
@@ -384,7 +386,7 @@ fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
 }
 
 /// A boolean in every way Python servers read one; `None` for anything else.
-fn audio_flag(value: &Value) -> Option<bool> {
+pub(crate) fn audio_flag(value: &Value) -> Option<bool> {
 	let text = match value {
 		Value::Bool(flag) => return Some(*flag),
 		Value::Number(number) => number.to_string(),
@@ -428,7 +430,7 @@ fn image_count(fields: &Map<String, Value>) -> u64 {
 }
 
 /// A count as a provider reads it: a number, which some clients send as a float, or its text.
-fn count_value(value: &Value) -> Option<u64> {
+pub(crate) fn count_value(value: &Value) -> Option<u64> {
 	match value {
 		Value::Number(number) => number.as_u64().or_else(|| number.as_f64().and_then(whole_count)),
 		Value::String(text) => text.trim().parse().ok().or_else(|| text.trim().parse().ok().and_then(whole_count)),

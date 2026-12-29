@@ -5,9 +5,12 @@
 mod jobs;
 mod middleware;
 mod repository;
+mod video;
 
 pub use jobs::*;
 pub use middleware::StoredResponsesMiddleware;
+#[cfg(test)]
+pub(crate) use video::{BilledVideo, billed_video};
 
 use chrono::{DateTime, Utc};
 use omniference::types::{Protocol, StoredCall};

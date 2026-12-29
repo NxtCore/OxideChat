@@ -858,31 +858,6 @@ mod estimate {
 		assert_eq!(uncounted(serde_json::json!({"n": 1, "seconds": 8, "size": "720p", "fps": 24, "width": null, "provider": {"only": ["x"]}})), None);
 	}
 
-	#[test]
-	fn a_video_nobody_names_the_length_of_is_billed_as_reserved() {
-		use crate::routes::gateway::videos::{Assumed, fill_unnamed};
-		let filled = |requested: serde_json::Value, provider_cost, cost| {
-			let mut job = omniference::types::VideoJob { id: "v".to_owned(), raw: serde_json::json!({}), provider_cost, requested: fields(requested) };
-			fill_unnamed(&mut job, &Assumed { seconds: 8, cost });
-			(job.requested.get("seconds").cloned(), job.provider_cost)
-		};
-		assert_eq!(filled(serde_json::json!({}), None, None), (Some(serde_json::json!(8)), None));
-		assert_eq!(filled(serde_json::json!({"seconds": ""}), Some(0.0), Some(2.0)), (Some(serde_json::json!(8)), Some(2.0)));
-		assert_eq!(filled(serde_json::json!({"seconds": "4"}), Some(1.0), Some(2.0)), (Some(serde_json::json!("4")), Some(1.0)));
-		assert_eq!(filled(serde_json::json!({"duration": 4}), None, None), (None, None));
-	}
-
-	#[test]
-	fn a_video_priced_in_tokens_is_read_under_every_name_of_theirs() {
-		use crate::types::provider_objects::with_token_usage;
-		for usage in [serde_json::json!({"output_tokens": 9}), serde_json::json!({"completion_tokens": 9, "total_tokens": 9}), serde_json::json!({"prompt_tokens": 1, "total_tokens": 10})] {
-			let read = with_token_usage(&serde_json::json!({"status": "completed", "usage": usage}));
-			assert_eq!(read.map(|video| video["usage"]["output_tokens"].clone()), Some(serde_json::json!(9)));
-		}
-		assert_eq!(with_token_usage(&serde_json::json!({"status": "completed", "usage": {"duration_seconds": 8}})), None);
-		assert_eq!(with_token_usage(&serde_json::json!({"status": "completed"})), None);
-	}
-
 	#[tokio::test]
 	async fn a_video_whose_client_left_is_held_before_the_provider_answers() {
 		use crate::routes::gateway::videos::created_or_held;
