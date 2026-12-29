@@ -229,7 +229,7 @@ async fn admit<'a>(state: &JobState, scope: GatewayRequestScope<'a>, (route, kin
 	let context = scope.context;
 	let mut cached_stats = None;
 	let estimate = |inference: &mut GatewayInference| match kind {
-		MediaKind::Completion | MediaKind::Fim => inference.completion_estimate(&context.policy, kind, fields, &mut cached_stats),
+		MediaKind::Completion => inference.completion_estimate(&context.policy, fields, &mut cached_stats),
 		_ => inference.media_estimate(&context.policy, kind, fields, &mut cached_stats),
 	};
 	admit_inference(state, scope, route, &requested, estimate).await
