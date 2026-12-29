@@ -291,7 +291,7 @@ impl PriceRates {
 			per_page: self.per_page.or(below.per_page),
 			per_video_second: self.per_video_second.or(below.per_video_second),
 			// A manual rate per second counts for every video, so the catalog's exceptions no longer apply.
-			video_rates: if self.per_video_second.is_some() { self.video_rates.clone() } else { below.video_rates.clone() },
+			video_rates: if self.per_video_second.is_some() || !self.video_rates.is_empty() { self.video_rates.clone() } else { below.video_rates.clone() },
 		}
 	}
 

@@ -251,6 +251,8 @@ pub struct GatewayInference {
 	pub gateway: Option<crate::types::GatewayModelChoice>,
 	/// The admitted request's token estimate, which fallback attempts reserve again for their own model.
 	pub estimate: TokenEstimate,
+	/// The estimate for one output token per choice, when only the model bounds the output.
+	pub uncapped: Option<TokenEstimate>,
 }
 
 impl GatewayInference {
