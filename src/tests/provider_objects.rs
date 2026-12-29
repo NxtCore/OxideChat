@@ -179,7 +179,8 @@ mod storage {
 				..ChatRequestIR::default()
 			};
 			let stream = StoredResponsesMiddleware::new(job_state(pool.clone())).handle(request, CancellationToken::new(), &Answers(events.clone())).await?;
-			assert_eq!(stream.count().await, events.len());
+			let placeholders = events.iter().filter(|event| matches!(event, StreamEvent::Cost { .. })).count();
+			assert_eq!(stream.count().await, events.len() - placeholders);
 			Ok(())
 		}
 
@@ -202,10 +203,14 @@ mod storage {
 			let error = StreamEvent::Error { code: "server_error".to_owned(), message: "late".to_owned() };
 			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), vec![completed, StreamEvent::Tokens { input: 1, output: 1 }, error]).await?;
 
+			let cost = StreamEvent::Cost { cost: omniference::stream::CostDetails { total: 0.0, prompt: None, completion: None, reasoning: None } };
+			let queued = StreamEvent::OpenAIResponsesResponse { response: json!({"id": "resp_placeholder", "status": "queued"}) };
+			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), vec![cost, queued, StreamEvent::Done]).await?;
+
 			let failed = json!({"type": "response.failed", "response": {"id": "resp_stream_failed", "status": "failed"}});
 			let event = StreamEvent::OpenAIResponsesEvent { event: Some("response.failed".to_owned()), data: failed };
 			relay(&pool, ids, (ProviderKind::OpenAI, json!({"input": "hi", "background": true})), vec![event, StreamEvent::Done]).await?;
-			let expected = [("resp_fast", false), ("resp_late_error", false), ("resp_plain", false), ("resp_queued", true), ("resp_stream_failed", true), ("resp_unread", true)].map(|(id, open)| (id.to_owned(), open));
+			let expected = [("resp_fast", false), ("resp_late_error", false), ("resp_placeholder", true), ("resp_plain", false), ("resp_queued", true), ("resp_stream_failed", true), ("resp_unread", true)].map(|(id, open)| (id.to_owned(), open));
 			let mut rows: Vec<(String, bool)> = Vec::new();
 			for _ in 0..50 {
 				rows = sqlx::query_as("SELECT object_id, job IS NOT NULL FROM gateway_provider_objects ORDER BY object_id").fetch_all(&pool).await?;

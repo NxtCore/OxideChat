@@ -1,6 +1,7 @@
 //! Non-chat gateway inference: embeddings, rerank, decisions, images, audio and text completions.
 
 use super::{finish_skin, send_skin};
+use crate::types::gateway::estimate::respells;
 use crate::types::guard::with_guard_action;
 use crate::types::{
 	AdmittedInference, GatewayForm, GatewayInference, GatewayRequestScope, GatewayRoute, JobState, MediaFallback, MediaKind, PromptFields, RoutingField,
@@ -28,6 +29,8 @@ where
 	F: Fn(State<SkinContext>, Option<Extension<SkinRequestMetadata>>, SkinAwareJson<Map<String, Value>>) -> Fut + Send + Sync,
 	Fut: Future<Output = Response> + Send,
 {
+	// A lenient server would let them override the model that was admitted and the usage a stream is asked for.
+	body.retain(|name, _| !respells(name, &["model", "stream", "stream_options"]));
 	let admitted = match admit(state, scope, (route, kind), &mut body).await {
 		Ok(admitted) => admitted,
 		Err(response) => return *response,

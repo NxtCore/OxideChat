@@ -885,6 +885,18 @@ mod catalog_pricing {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_video_at_a_resolution_without_a_price_reserves_the_dearest(pool: PgPool) -> TestResult {
+		let served = serve(&pool, "in-house-video").await?;
+		let actor = create_user(&pool).await?;
+		let sheet: PriceSheet = serde_json::from_value(serde_json::json!({"input": 0, "output": 0, "video_rates": [{"resolution": "4k", "per_second": 0.6}]}))?;
+		ModelPricing::save_override(&pool, &served.model_id, sheet, &actor).await?;
+		let mut tokens = crate::types::TokenEstimate::text(0, 0);
+		tokens.units.video = Some(crate::types::VideoEstimate { seconds: 10, resolutions: vec!["720p".to_owned()], audio: true });
+		assert_eq!(ModelPricing::charged_estimate(&pool, &served.model_id, tokens).await?.map(|cost| cost.round_dp(6)), Decimal::from_f64(6.0));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn invalid_prices_are_refused_and_not_stored(pool: PgPool) -> TestResult {
 		let known = serve(&pool, "gpt-5.1").await?;
 		let unknown = serve(&pool, "in-house-model").await?;

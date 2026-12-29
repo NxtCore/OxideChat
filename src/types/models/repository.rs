@@ -1143,7 +1143,11 @@ impl ModelPricing {
 		let rates = pricing.resolve(clamp(tokens.input), now, tier);
 		let units = &tokens.units;
 		let video = units.video.as_ref().and_then(|video| video.usage(&rates.optional));
-		let video_tokens = units.video.as_ref().filter(|_| video.is_none()).map_or(0, |video| u64::from(video.seconds).saturating_mul(VIDEO_TOKENS_PER_SECOND));
+		// A price list that leaves this resolution out may still bill it, so its dearest rate is reserved.
+		let unlisted = units.video.as_ref().filter(|_| video.is_none());
+		let dearest = rates.optional.video_rates.iter().map(|rate| rate.per_second).reduce(f64::max);
+		let video_cost = unlisted.zip(dearest).map_or(0.0, |(video, rate)| f64::from(video.seconds) * rate);
+		let video_tokens = unlisted.filter(|_| dearest.is_none()).map_or(0, |video| u64::from(video.seconds).saturating_mul(VIDEO_TOKENS_PER_SECOND));
 		let priced = |rate: Option<f64>, count: u64| if rate.is_some() { count } else { 0 };
 		let usage = omniference::catalog::UsageBreakdown {
 			input_tokens: clamp(tokens.input),
@@ -1160,7 +1164,7 @@ impl ModelPricing {
 		};
 		omniference::catalog::compute_cost(Some(pricing), &usage, now, tier)
 			.ok()
-			.and_then(|cost| Decimal::from_f64(cost.total))
+			.and_then(|cost| Decimal::from_f64(cost.total + video_cost))
 			.unwrap_or(Decimal::ZERO)
 	}
 

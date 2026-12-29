@@ -1,3 +1,4 @@
+use super::jobs::Watched;
 use super::{ObjectKind, ProviderJob, ProviderObject, is_finished};
 use crate::types::chat::runner::prepare::output_estimate;
 use crate::i18n::I18n;
@@ -47,7 +48,7 @@ impl StoredResponsesMiddleware {
 		let (Some(api_key_id), Some(provider_id)) = (uuid("oxide_api_key_id"), uuid(PROVIDER_ID_METADATA_KEY)) else {
 			return Ok(None);
 		};
-		if background && provider.route(Protocol::StoredResponses).is_none() {
+		if background && (provider.route(Protocol::StoredResponses).is_none() || !provider.endpoint.speaks(Protocol::Responses)) {
 			return Err(background_unsupported());
 		}
 		if body["store"] == false && !background {
@@ -66,6 +67,9 @@ impl StoredResponsesMiddleware {
 			object_id: None,
 			stored: None,
 			held: None,
+			watched: None,
+			finished: false,
+			withheld: Vec::new(),
 			recorded: false,
 		}))
 	}
@@ -119,6 +123,13 @@ struct PendingResponse {
 	stored: Option<oneshot::Receiver<()>>,
 	/// The job's own hold on the budgets, taken before the reply ends and with it the request's reservation.
 	held: Option<BudgetAdmission>,
+	/// Keeps [`super::resume_jobs`] from polling the job while it is streamed.
+	watched: Option<Watched>,
+	/// Whether the reply showed the response with a final status.
+	finished: bool,
+	/// Usage and cost named before that. They are placeholders of a response that only started, and would be recorded
+	/// next to what polling it finds.
+	withheld: Vec<StreamEvent>,
 	/// Whether the usage was handed on, which the cost middleware records however the reply ends.
 	recorded: bool,
 }
@@ -139,22 +150,32 @@ impl PendingResponse {
 		if self.object_id.is_none() || !is_finished(ObjectKind::Response, response) {
 			return;
 		}
+		self.finished = true;
 		// A client may ask for the response as soon as it has the whole of it.
 		if let Some(stored) = self.stored.take() {
 			let _ = stored.await;
 		}
 	}
 
-	/// Notes what is about to be handed on. Without usage in it, a job is left to be polled: a failed response streams
-	/// none, and neither does one that could not be read.
-	async fn pass_on(&mut self, event: &StreamEvent) {
-		match event {
-			StreamEvent::Tokens { .. } | StreamEvent::Cost { .. } => self.recorded = true,
+	/// What to hand on of a job's reply after `event`. Without usage in it, the job is left to be polled: a failed
+	/// response streams none, and neither does one that could not be read.
+	async fn pass_on(&mut self, event: StreamEvent) -> Vec<StreamEvent> {
+		match &event {
+			StreamEvent::Tokens { .. } | StreamEvent::Cost { .. } if !self.finished => {
+				self.withheld.push(event);
+				return Vec::new();
+			}
 			// A client may stop reading here.
 			StreamEvent::Done | StreamEvent::Error { .. } => self.hold().await,
 			StreamEvent::OpenAIResponsesResponse { response } if !is_finished(ObjectKind::Response, response) => self.hold().await,
 			_ => {}
 		}
+		let mut events = vec![event];
+		if self.finished {
+			events.append(&mut self.withheld);
+		}
+		self.recorded |= events.iter().any(|event| matches!(event, StreamEvent::Tokens { .. } | StreamEvent::Cost { .. }));
+		events
 	}
 
 	async fn hold(&mut self) {
@@ -168,6 +189,7 @@ impl PendingResponse {
 	async fn remember(&mut self) {
 		let Some(object) = self.object(self.job.clone()) else { return };
 		if self.job.is_some() {
+			self.watched = Watched::start(object.key());
 			object.store_once(Arc::clone(&self.state), self.api_key_id).await;
 		} else {
 			self.stored = Some(object.keep(Arc::clone(&self.state), self.api_key_id, None));
@@ -190,6 +212,7 @@ impl Drop for PendingResponse {
 	fn drop(&mut self) {
 		let Some(job) = self.job.take() else { return };
 		let (state, held) = (Arc::clone(&self.state), self.held.take());
+		drop(self.watched.take());
 		if self.recorded {
 			if let Some(object) = self.object(None) {
 				object.close(state, self.api_key_id);
@@ -219,13 +242,19 @@ impl Middleware for StoredResponsesMiddleware {
 		}
 		let observed = async_stream::stream! {
 			for event in early {
-				pending.pass_on(&event).await;
-				yield event;
+				for event in pending.pass_on(event).await {
+					yield event;
+				}
 			}
 			while let Some(event) = stream.next().await {
 				pending.observe(&event).await;
-				pending.pass_on(&event).await;
-				yield event;
+				if pending.job.is_none() {
+					yield event;
+					continue;
+				}
+				for event in pending.pass_on(event).await {
+					yield event;
+				}
 			}
 			pending.hold().await;
 		};

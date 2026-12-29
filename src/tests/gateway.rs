@@ -222,6 +222,7 @@ mod limiter {
 		drop(admission);
 		queue.terminal_usage(CostFinalization::Done, &metadata, &UsageBreakdown::default());
 		assert_rejected(state.gateway_limiter.admit(request).await, GatewayLimitDimension::Tokens);
+		assert_eq!(state.gateway_limiter.state_counts().await?.reservations, 0);
 		queue.shutdown().await;
 		Ok(())
 	}
@@ -758,7 +759,7 @@ mod estimate {
 		use crate::types::gateway::estimate::inspect_map;
 		let body = fields(serde_json::json!({"model": "m", "input": "hello"}));
 		let estimate = no_model().media_estimate(&GatewayRatePolicy::default(), MediaKind::Moderation, &body, &mut None).tokens();
-		assert_eq!((estimate.input, estimate.output), (TokenEstimate::input_for_bytes(inspect_map(&body).bytes), 0));
+		assert_eq!((estimate.input, estimate.output), (inspect_map(&body).bytes.div_ceil(4), 0));
 		assert_eq!(estimate.units, UnitEstimate { requests: 1, ..UnitEstimate::default() });
 
 		let image = |url: String| fields(serde_json::json!({"input": [{"type": "image_url", "image_url": {"url": url}}]}));
@@ -817,12 +818,28 @@ mod estimate {
 	}
 
 	#[test]
+	fn a_video_that_costs_more_than_is_counted_is_refused() {
+		use crate::types::gateway::estimate::uncounted_video_field;
+		let uncounted = |body| uncounted_video_field(&fields(body));
+		for (field, body) in [
+			("num_frames", serde_json::json!({"num_frames": 2400})),
+			("width", serde_json::json!({"width": 3840})),
+			("n", serde_json::json!({"n": 10})),
+			("durationSeconds", serde_json::json!({"provider": {"options": {"google-vertex": {"parameters": {"durationSeconds": 8}}}}})),
+			("duration", serde_json::json!({"extra_params": r#"{"duration": 60}"#})),
+		] {
+			assert_eq!(uncounted(body).as_deref(), Some(field));
+		}
+		assert_eq!(uncounted(serde_json::json!({"n": 1, "seconds": 8, "size": "720p", "fps": 24, "width": null, "provider": {"only": ["x"]}})), None);
+	}
+
+	#[test]
 	fn a_video_is_tried_again_only_when_no_job_can_have_started() {
 		use crate::routes::gateway::videos::may_have_started;
 		use omniference::adapters::{AdapterError, InferenceError};
 		let provider = |status| InferenceError::Provider { code: "x".to_owned(), message: String::new(), http_status: Some(status), error_type: None, param: None, hints: Box::default() };
 		for (error, started) in [
-			(InferenceError::from(AdapterError::Http("Failed to send request: refused".to_owned())), false),
+			(InferenceError::from(AdapterError::Http("Failed to send request: closed".to_owned())), true),
 			(InferenceError::from(AdapterError::Http("Failed to parse response: eof".to_owned())), true),
 			(InferenceError::Timeout, true),
 			(provider(429), false),
@@ -836,27 +853,30 @@ mod estimate {
 	#[test]
 	fn every_prompt_of_a_video_is_read() {
 		use crate::types::PromptFields;
-		let messages = |body: serde_json::Value| PromptFields::of(MediaKind::Video, &fields(body)).and_then(|prompt| prompt.messages).map(|messages| messages.len());
+		let messages = |body: serde_json::Value| PromptFields::of(MediaKind::Video, &fields(body)).filter(|prompt| !prompt.unreadable).map(|prompt| prompt.messages.len());
 		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": "b"})), Some(2));
 		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": null})), Some(1));
 		assert_eq!(messages(serde_json::json!({"prompt": "a", "negative_prompt": ["b", "c"]})), Some(3));
 		let options = serde_json::json!({"options": {"google-vertex": {"parameters": {"negativePrompt": "b", "enhancePrompt": true}}}});
 		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.clone()})), Some(2));
 		assert_eq!(messages(serde_json::json!({"prompt": "a", "provider": options.to_string()})), Some(2));
-		assert_eq!(messages(serde_json::json!({"prompt": "a", "extra_params": [r#"{"negative_prompt": "b"}"#, "[1", "x"]})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "extra_params": [r#"{"negative_prompt": "b"}"#, "[1]", "x"]})), Some(2));
+		assert_eq!(messages(serde_json::json!({"prompt": "a", "extra_params": r#"{"negative_prompt": "b", "x": NaN}"#})), None);
 	}
 
 	#[test]
 	fn completion_prompts_a_rule_cannot_read_are_told_apart() {
 		use crate::types::PromptFields;
-		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| prompt.messages.is_some());
+		let readable = |body: serde_json::Value| PromptFields::of(MediaKind::Completion, &fields(body)).is_some_and(|prompt| !prompt.unreadable);
 		assert!(readable(serde_json::json!({"prompt": ["a", "b"], "suffix": "c"})));
-		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
+		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({"prompt": "a", "input_ids": [1]}), serde_json::json!({})] {
 			assert!(!readable(body.clone()), "{body}");
 		}
 		let body = serde_json::json!({"model": "m", "prompt": "a", "stop": "b", "temperature": 1, "memory": "c", "extra": {"system": ["d"]}});
-		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).and_then(|prompt| prompt.messages).map(|messages| messages.len());
+		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).map(|prompt| prompt.messages.len());
 		assert_eq!(texts, Some(3), "text in a field of the server's own is checked, settings are not");
+		let mixed = PromptFields::of(MediaKind::Completion, &fields(serde_json::json!({"prompt": ["a", [1]], "messages": []}))).map(|prompt| (prompt.messages.len(), prompt.unreadable));
+		assert_eq!(mixed, Some((1, true)), "what can be read is checked next to what cannot");
 	}
 
 	#[tokio::test]

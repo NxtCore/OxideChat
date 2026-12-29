@@ -3,7 +3,7 @@
 
 use super::media::{admit, run_with_fallback};
 use super::stored::unknown_object;
-use crate::types::gateway::estimate::ambiguous_video_field;
+use crate::types::gateway::estimate::{ambiguous_video_field, uncounted_video_field};
 use crate::types::models::ModelPricing;
 use crate::types::{
 	GatewayAuthContext, GatewayRequestScope, GatewayRoute, JobState, MayHaveStarted, MediaKind, ObjectKind, PROVIDER_ID_METADATA_KEY, PromptFields, ProviderJob, ProviderObject, RoutingField,
@@ -28,6 +28,10 @@ use uuid::Uuid;
 pub async fn run_video(state: &Arc<JobState>, mut scope: GatewayRequestScope<'_>, mut fields: Map<String, Value>, form: Option<Option<ImageInput>>) -> Response {
 	if let Some(field) = ambiguous_video_field(&fields) {
 		let message = translation("gateway.errors.video_ambiguous").replace("{field}", field);
+		return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body");
+	}
+	if let Some(field) = uncounted_video_field(&fields) {
+		let message = translation("gateway.errors.video_uncounted").replace("{field}", &field);
 		return error_response(StatusCode::BAD_REQUEST, message, "invalid_request_error", "invalid_request_body");
 	}
 	let earlier = match find_earlier(state, scope.context, fields.get("previous_job_id")).await {
@@ -145,13 +149,12 @@ async fn start(state: &Arc<JobState>, context: &SkinContext, request: VideoReque
 	response
 }
 
-/// Whether the provider may have started the job although it failed to say so. A request that could not be sent, mostly for
-/// want of a connection, and a refusal of the provider itself have not.
+/// Whether the provider may have started the job although it failed to say so. Only its own refusal says that it has not:
+/// Omniference does not tell a connection that was never made from one that broke after the request was sent.
 pub(crate) fn may_have_started(error: &InferenceError) -> bool {
 	match error {
-		InferenceError::Upstream(message) => !message.starts_with("Failed to send request"),
 		InferenceError::Provider { http_status, .. } => matches!(http_status, Some(408 | 502 | 504 | 520..=524)),
-		InferenceError::Timeout | InferenceError::Cancelled | InferenceError::Internal(_) => true,
+		InferenceError::Upstream(_) | InferenceError::Timeout | InferenceError::Cancelled | InferenceError::Internal(_) => true,
 		InferenceError::InvalidRequest(_) | InferenceError::Forbidden { .. } => false,
 	}
 }

@@ -19,6 +19,8 @@ const EXTERNAL_INPUT_KEYS: [&str; 8] = [
 	"prompt",
 ];
 
+/// Bytes of text per token, for requests whose estimate stands because no reply corrects it.
+const BYTES_PER_TOKEN: u64 = 4;
 /// Audio bytes per second assumed for uploads, a low speech bitrate so the duration is not underestimated.
 const AUDIO_BYTES_PER_SECOND: u64 = 2_000;
 /// Audio input tokens per second of speech for models priced in audio tokens.
@@ -127,7 +129,7 @@ impl GatewayInference {
 		let input = match kind {
 			MediaKind::Decision => self.estimate_input_from_stats(stats),
 			MediaKind::Ocr | MediaKind::Video => Ok(0),
-			MediaKind::Moderation => Ok(TokenEstimate::input_for_bytes(stats.bytes.saturating_sub(uploaded_image_bytes(fields)))),
+			MediaKind::Moderation => Ok(stats.bytes.saturating_sub(uploaded_image_bytes(fields)).div_ceil(BYTES_PER_TOKEN)),
 			_ => Ok(TokenEstimate::input_for_bytes(stats.bytes)),
 		};
 		let result = input.map(|input| media_tokens(kind, fields, input));
@@ -316,6 +318,38 @@ pub fn ambiguous_video_field(fields: &Map<String, Value>) -> Option<&'static str
 	matches!((seconds("seconds"), seconds("duration")), (Some(a), Some(b)) if a != b).then_some("duration")
 }
 
+/// Whether a text is JSON a form had to flatten.
+pub(super) fn holds_json(text: &str) -> bool {
+	text.trim_start().starts_with(['{', '['])
+}
+
+/// A field that asks for more video than [`video_estimate`] counts: a length in frames, a size in pixels, several videos,
+/// or any of the counted ones inside of a server's own options.
+#[must_use]
+pub fn uncounted_video_field(fields: &Map<String, Value>) -> Option<String> {
+	fields.iter().find_map(|(name, value)| uncounted(name, value, false))
+}
+
+fn uncounted(name: &str, value: &Value, nested: bool) -> Option<String> {
+	const SIZES: [&str; 9] = ["numframes", "frames", "framecount", "width", "height", "durationseconds", "durationsecs", "videolength", "videoduration"];
+	const COUNTS: [&str; 7] = ["n", "samplecount", "numsamples", "numoutputs", "numvideos", "numberofvideos", "numberresults"];
+	const COUNTED: [&str; 5] = ["seconds", "duration", "resolution", "size", "generateaudio"];
+	if value.is_null() {
+		return None;
+	}
+	let plain: String = folded_name(name).chars().filter(char::is_ascii_alphanumeric).collect();
+	let plain = plain.as_str();
+	if SIZES.contains(&plain) || (nested && COUNTED.contains(&plain)) || (COUNTS.contains(&plain) && count_value(value) != Some(1)) {
+		return Some(name.to_owned());
+	}
+	match value {
+		Value::Object(fields) => fields.iter().find_map(|(name, value)| uncounted(name, value, true)),
+		Value::Array(items) => items.iter().find_map(|item| uncounted("", item, nested)),
+		Value::String(text) if holds_json(text) => serde_json::from_str(text).ok().and_then(|value| uncounted("", &value, true)),
+		_ => None,
+	}
+}
+
 /// Seconds, resolution and sound as every provider names them, else what most models default to. A server may read
 /// either name, so the longer length and every resolution count; sound left open is taken to be on, which costs more.
 fn video_estimate(fields: &Map<String, Value>) -> VideoEstimate {
@@ -371,13 +405,18 @@ fn whole_count(value: f64) -> Option<u64> {
 }
 
 /// A field name as a lenient server matches it: Go's JSON reader folds case, also for the two letters outside ASCII.
-pub(super) fn folded_name(name: &str) -> String {
+fn folded_name(name: &str) -> String {
 	let fold = |letter: char| match letter {
 		'\u{17f}' => 's',
 		'\u{212a}' => 'k',
 		letter => letter.to_ascii_lowercase(),
 	};
 	name.chars().map(fold).collect()
+}
+
+/// Whether only a lenient server takes `name` for one of `known`.
+pub(crate) fn respells(name: &str, known: &[&str]) -> bool {
+	!known.contains(&name) && known.contains(&folded_name(name).as_str())
 }
 
 /// The largest of the counts servers know under different names, in any spelling; an error when one is given that is no
