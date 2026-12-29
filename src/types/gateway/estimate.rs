@@ -147,12 +147,15 @@ impl GatewayInference {
 		let mut one_token = media_tokens(MediaKind::Completion, request, TokenEstimate::input_for_bytes(stats.bytes));
 		one_token.output = completion_choices(request);
 		one_token.service_tier = request.get("service_tier").and_then(Value::as_str).map(str::to_owned);
-		// Some servers read 0 as no limit.
-		let asked = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]) {
-			Some(Ok(asked)) if asked > 0 => Some(asked),
+		let largest = match largest(request, &["max_tokens", "max_completion_tokens", "n_predict", "max_length", "max_new_tokens"]) {
+			Some(Ok(largest)) if largest > 0 => Some(largest),
 			_ => None,
 		};
-		let output = asked.or(self.max_output_tokens.map(u64::from));
+		// Every server knows `max_tokens`, though some read 0 as no limit; the other names only raise what is reserved,
+		// since a server that ignores them generates more.
+		let limits = request.get("max_tokens").and_then(count_value).is_some_and(|limit| limit > 0);
+		let asked = largest.filter(|_| limits);
+		let output = asked.or(largest.max(self.max_output_tokens.map(u64::from)));
 		let result = output.ok_or(GatewayLimitError::Misconfigured).map(|output| one_token.clone().with_output_of(output));
 		self.uncapped = asked.is_none().then_some(one_token);
 		GatewayEstimate { result, limited: policy.has_token_rules() }

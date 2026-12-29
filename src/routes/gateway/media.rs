@@ -31,6 +31,9 @@ where
 {
 	// A lenient server would let them override the model that was admitted and the usage a stream is asked for.
 	body.retain(|name, _| !respells(name, &["model", "stream", "stream_options"]));
+	if let Some(Value::Object(options)) = body.get_mut("stream_options") {
+		options.retain(|name, _| !respells(name, &["include_usage"]));
+	}
 	let admitted = match admit(state, scope, (route, kind), &mut body).await {
 		Ok(admitted) => admitted,
 		Err(response) => return *response,
