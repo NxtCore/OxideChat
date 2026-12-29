@@ -208,6 +208,25 @@ mod limiter {
 	}
 
 	#[tokio::test(start_paused = true)]
+	async fn a_moderation_without_usage_keeps_its_estimate() -> TestResult {
+		let state = detached_job_state();
+		let queue = OxideCostQueue::spawn(Arc::clone(&state));
+		let mut request = request();
+		request.tokens = 90;
+		Arc::make_mut(&mut request.policy).team_rules.push(rule(10, GatewayRuleMetric::Tokens, 100, 60));
+		let admission = state.gateway_limiter.admit(request.clone()).await?;
+		let metadata = BTreeMap::from([
+			("oxide_reservation_id".to_string(), admission.reservation.id.to_string()),
+			("oxide_request_type".to_string(), "gateway.moderations".to_string()),
+		]);
+		drop(admission);
+		queue.terminal_usage(CostFinalization::Done, &metadata, &UsageBreakdown::default());
+		assert_rejected(state.gateway_limiter.admit(request).await, GatewayLimitDimension::Tokens);
+		queue.shutdown().await;
+		Ok(())
+	}
+
+	#[tokio::test(start_paused = true)]
 	async fn team_and_key_request_rules_are_atomic() -> TestResult {
 		let limiter = GatewayLimiter::spawn();
 		let mut request = request();
@@ -730,6 +749,8 @@ mod estimate {
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": [1, 2, 3], "max_tokens": 10})).output, 10);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": ["a", 2, 3], "max_tokens": 10})).output, 10);
 		assert_eq!(completion(serde_json::json!({"model": "m", "prompt_embeds": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "Prompt": ["x", "y"], "max_tokens": 10})).output, 20);
+		assert_eq!(completion(serde_json::json!({"model": "m", "prompt": "a", "n": 100, "N": "x", "max_tokens": 10})).output, 1000);
 		let tiered = completion(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 10, "service_tier": "flex"}));
 		assert_eq!(tiered, tiered.clone().on_tier(Some("flex".to_owned())));
 		assert_eq!(tiered.units.requests, 1);
@@ -746,6 +767,7 @@ mod estimate {
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "n_predict": -1})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 0})), 64);
 		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_token\u{17f}": 500})), 500);
+		assert_eq!(output(serde_json::json!({"model": "m", "prompt": "a", "max_tokens": 1, "max_length": 500})), 500);
 
 		let mut unknown = no_model();
 		let body = fields(serde_json::json!({"model": "m", "prompt": ["a", "b"]}));
@@ -763,6 +785,9 @@ mod estimate {
 		for body in [serde_json::json!({"Prompt": "a"}), serde_json::json!({"prompt": "a", "Prompt": "b"}), serde_json::json!({"prompt": "a", "\u{17f}uffix": "b"}), serde_json::json!({"prompt": [1, 2]}), serde_json::json!({"prompt": "a", "messages": []}), serde_json::json!({})] {
 			assert!(!readable(body.clone()), "{body}");
 		}
+		let body = serde_json::json!({"model": "m", "prompt": "a", "stop": "b", "temperature": 1, "memory": "c", "extra": {"system": ["d"]}});
+		let texts = PromptFields::of(MediaKind::Completion, &fields(body)).and_then(|prompt| prompt.messages).map(|messages| messages.len());
+		assert_eq!(texts, Some(3), "text in a field of the server's own is checked, settings are not");
 	}
 
 	#[tokio::test]
@@ -1089,7 +1114,7 @@ mod models {
 		assert_eq!(models[0].1, "openai/omni-moderation-latest", "a gateway model of that ID wins");
 		create_provider_model(&pool, "Aggregator", "aggregator/openai/omni-moderation-latest").await?;
 		create_provider_model(&pool, "Bare", "omni-moderation-latest").await?;
-		sqlx::query("UPDATE providers SET kind = 'OPENAI', base_url = CASE WHEN name = 'OpenAI' THEN 'https://api.openai.com' ELSE base_url END").execute(&pool).await?;
+		sqlx::query("UPDATE providers SET kind = 'OPENAI', base_url = CASE name WHEN 'OpenAI' THEN 'https://eu.api.openai.com/v1' WHEN 'Aggregator' THEN 'https://api.openai.com.example.net' ELSE base_url END").execute(&pool).await?;
 		let models = GatewayProviderModel::default_moderations(&pool, &context).await?;
 		assert_eq!(models.iter().map(|(provider, _)| provider.as_str()).collect::<Vec<_>>(), ["OpenAI", "Aggregator", "Azure", "Bare"]);
 		for (_, model) in &models {

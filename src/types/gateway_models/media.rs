@@ -93,20 +93,19 @@ async fn ready(state: &JobState, run: &GatewayRun<'_>, inference: &mut GatewayIn
 	if !first {
 		GatewayProviderModel::switch_gateway_target(run.scope.db, &state.budget_ledger, run.scope.context, inference, model_id).await?;
 	}
-	Ok(serves(inference, run.scope.usage_type).await)
+	Ok(serves_route(inference, run.scope.usage_type).await)
 }
 
 /// Whether the provider of `inference`'s target serves the route at all: Omniference refuses one it does not with 400
 /// before sending anything, which must move on to the next target rather than answer.
-async fn serves(inference: &GatewayInference, usage_type: &str) -> bool {
+pub async fn serves_route(inference: &GatewayInference, usage_type: &str) -> bool {
 	let Some(route) = GatewayRoute::INFERENCE.into_iter().find(|route| route.usage_type == usage_type) else {
 		return true;
 	};
 	let Some(protocol) = Protocol::MEDIA.into_iter().find(|protocol| protocol.path().strip_prefix("/v1") == Some(route.path)) else {
 		return true;
 	};
-	crate::ai::get()
-		.get_provider(&inference.provider_name)
+	crate::ai::registered_provider(&inference.provider_name)
 		.await
 		.is_none_or(|provider| provider.route(protocol).is_some())
 }

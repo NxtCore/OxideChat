@@ -1,6 +1,7 @@
 use crate::types::guard::ROUTED_FROM_METADATA_KEY;
 use crate::types::models::Model;
 use crate::types::{
+	GatewayRoute,
 	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PROVIDER_ID_METADATA_KEY,
 	PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord,
 	RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, StoredUsage, UsageEvent, UsageEventRecord,
@@ -384,8 +385,12 @@ impl CostSink for OxideCostQueue {
 			self.ledger.finalize(id);
 		}
 		if let Some(id) = metadata.get(RESERVATION_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok()) {
-			self.limiter
-				.reconcile(id, u64::from(usage.input_tokens) + u64::from(usage.output_tokens.max(usage.reasoning_tokens)));
+			let tokens = u64::from(usage.input_tokens) + u64::from(usage.output_tokens.max(usage.reasoning_tokens));
+			// Moderation replies name no usage, so their estimate stands.
+			let moderation = metadata.get("oxide_request_type").is_some_and(|kind| [GatewayRoute::MODERATIONS, GatewayRoute::CHAT_MODERATIONS].iter().any(|route| route.usage_type == kind));
+			if tokens > 0 || !moderation {
+				self.limiter.reconcile(id, tokens);
+			}
 		}
 	}
 
