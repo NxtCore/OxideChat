@@ -67,6 +67,7 @@ pub async fn messages(
 		log,
 		usage_type: route.usage_type,
 		streaming: body.get("stream").and_then(Value::as_bool).unwrap_or(false),
+		responses: Default::default(),
 	};
 	let mut cached_stats = None;
 	let estimate = |inference: &mut GatewayInference| inference.messages_estimate(&context.policy, &mut body, &mut cached_stats);
@@ -96,5 +97,5 @@ pub async fn count_tokens(
 		AnthropicMessagesSkin::external_to_ir(body, model).ok()
 	};
 	let handler = |ctx, metadata, body| AnthropicMessagesSkin::handle_count_tokens(ctx, metadata, headers, body);
-	run_count(&state, (&context, log), GatewayRoute::COUNT_TOKENS, body, (read, handler)).await
+	run_count(&state, (&context, log, None), GatewayRoute::COUNT_TOKENS, body, (read, handler)).await
 }

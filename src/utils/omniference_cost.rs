@@ -1,7 +1,7 @@
 use crate::types::guard::ROUTED_FROM_METADATA_KEY;
 use crate::types::models::Model;
 use crate::types::{
-	GatewayRoute,
+	GatewayRoute, is_placeholder,
 	BUDGET_RESERVATION_METADATA_KEY, Budget, BudgetLedger, GatewayLimitBackend, GatewayLimiter, JobState, PRESET_METADATA_KEY, PROVIDER_ID_METADATA_KEY,
 	PUBLIC_MODEL_METADATA_KEY, REQUEST_ID_METADATA_KEY, RESERVATION_METADATA_KEY, RequestLog, RequestLogContext, RequestLogErrorCategory, RequestLogRecord,
 	RequestLogStatus, STARTED_AT_METADATA_KEY, STREAMING_METADATA_KEY, StoredUsage, UsageEvent, UsageEventRecord,
@@ -369,6 +369,9 @@ impl OxideCostQueue {
 	}
 
 	fn queue_record(&self, record: CostRecord) {
+		if is_placeholder(&record.metadata) {
+			return;
+		}
 		if let Some(id) = metadata_uuid(&record, BUDGET_RESERVATION_METADATA_KEY) {
 			let actual = Decimal::from_f64(record.cost.total).unwrap_or(Decimal::ZERO);
 			self.ledger.reconcile(id, actual);
@@ -381,6 +384,9 @@ impl OxideCostQueue {
 
 impl CostSink for OxideCostQueue {
 	fn terminal_usage(&self, _finalization: CostFinalization, metadata: &BTreeMap<String, String>, usage: &UsageBreakdown) {
+		if is_placeholder(metadata) {
+			return;
+		}
 		if let Some(id) = metadata.get(BUDGET_RESERVATION_METADATA_KEY).and_then(|value| Uuid::parse_str(value).ok()) {
 			self.ledger.finalize(id);
 		}

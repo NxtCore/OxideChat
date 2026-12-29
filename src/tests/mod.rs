@@ -33,6 +33,7 @@ pub mod models;
 pub mod oauth;
 pub mod presets;
 pub mod arena;
+pub mod provider_objects;
 pub mod provider_routing;
 pub mod notices;
 pub mod provider_status;

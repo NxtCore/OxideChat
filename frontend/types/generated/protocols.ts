@@ -7,7 +7,7 @@ export const CHAT_PROTOCOLS: Protocol[] = ['chat', 'responses', 'messages'];
 export const DECISION_PROTOCOLS: Protocol[] = ['decisions', 'systemone'];
 
 /** The routes besides chat and decisions, each with one OpenAI-shaped wire format. */
-export const MEDIA_PROTOCOLS: Protocol[] = ['embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'ocr', 'completions', 'fim', 'moderations', 'chat_moderations', 'rerank_v2'];
+export const MEDIA_PROTOCOLS: Protocol[] = ['embeddings', 'rerank', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'ocr', 'completions', 'fim', 'moderations', 'chat_moderations', 'rerank_v2', 'stored_responses', 'conversations'];
 
 /** The chat protocol each provider kind speaks itself; null for kinds with an API of their own. */
 export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
@@ -24,7 +24,7 @@ export const KIND_CHAT_PROTOCOL: Record<string, Protocol | null> = {
 
 /** The protocols each provider kind serves 1:1 without listing them. */
 export const KIND_OWN_PROTOCOLS: Record<string, Protocol[]> = {
-	OPENAI: ['responses', 'decisions', 'embeddings', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'moderations'],
+	OPENAI: ['responses', 'decisions', 'embeddings', 'images', 'image_edits', 'transcriptions', 'translations', 'speech', 'moderations', 'stored_responses', 'conversations'],
 	OPENAI_COMPAT: ['chat'],
 	OPENROUTER: ['responses', 'systemone', 'embeddings', 'rerank', 'transcriptions', 'speech', 'completions'],
 	ANTHROPIC: ['messages'],
@@ -68,4 +68,6 @@ export const UPSTREAM_PATHS: Record<Protocol, string> = {
 	moderations: '/v1/moderations',
 	chat_moderations: '/v1/chat/moderations',
 	rerank_v2: '/v2/rerank',
+	stored_responses: '/v1/responses/{id}',
+	conversations: '/v1/conversations',
 };

@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 pub mod anthropic;
 pub mod media;
+pub mod stored;
 pub mod tokens;
 
 /// Lists the models visible to an authorized gateway API key, only those of `model_type` when set.
@@ -72,6 +73,7 @@ pub async fn execute_chat_completion(
 		log,
 		usage_type: GatewayRoute::CHAT.usage_type,
 		streaming: request.stream.unwrap_or(false),
+		responses: Default::default(),
 	};
 	let requested = request.model.clone();
 	let mut cached_stats = None;

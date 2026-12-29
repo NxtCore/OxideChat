@@ -396,6 +396,23 @@ impl GatewayProviderModel {
 		Ok(listed)
 	}
 
+	/// The providers with a model the key's team may use.
+	///
+	/// # Errors
+	///
+	/// Returns an error when model-access storage cannot be queried.
+	pub async fn providers_for_context(pool: &PgPool, context: &GatewayAuthContext) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+		sqlx::query_as(concat!(
+			"SELECT DISTINCT p.id, p.name FROM models m JOIN providers p ON p.id = m.provider_id WHERE ",
+			accessible_to_key!(),
+			" ORDER BY p.name"
+		))
+		.bind(context.user_id)
+		.bind(context.team_id)
+		.fetch_all(pool)
+		.await
+	}
+
 	async fn accessible_model_ids(pool: &PgPool, context: &GatewayAuthContext, ids: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
 		sqlx::query_scalar(concat!(
 			"SELECT m.id FROM models m JOIN providers p ON p.id = m.provider_id WHERE m.id = ANY($3) AND ",
@@ -496,6 +513,26 @@ impl GatewayProviderModel {
 		}
 		inference.gateway = Some(gateway);
 		Ok(false)
+	}
+
+	/// Leaves a gateway model request only the targets at `provider`, which keeps what the request continues.
+	///
+	/// # Errors
+	///
+	/// Returns [`GatewayModelAccessError::Elsewhere`] when the requested model is not at that provider, since another one
+	/// may answer without the earlier turns, or the database error.
+	pub async fn keep_to_provider(pool: &PgPool, context: &GatewayAuthContext, inference: &mut GatewayInference, provider: Uuid) -> Result<(), GatewayModelAccessError> {
+		if let Some(gateway) = &mut inference.gateway {
+			gateway.fallbacks = sqlx::query_scalar("SELECT id FROM models WHERE id = ANY($1) AND provider_id = $2 ORDER BY array_position($1, id)")
+				.bind(&gateway.fallbacks)
+				.bind(provider)
+				.fetch_all(pool)
+				.await?;
+			if inference.provider_id != provider {
+				Self::next_gateway_target(pool, context, inference).await?;
+			}
+		}
+		if inference.provider_id == provider { Ok(()) } else { Err(GatewayModelAccessError::Elsewhere) }
 	}
 
 	/// Points a gateway model request at its target `model_id` with a budget reservation of its own, for a fallback

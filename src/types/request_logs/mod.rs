@@ -14,6 +14,8 @@ pub const MAX_REQUEST_LOG_RETENTION_DAYS: i32 = 3650;
 pub const REQUEST_LOG_EXPORT_LIMIT: i64 = 10_000;
 /// Request metadata key carrying the request id to usage reporting.
 pub const REQUEST_ID_METADATA_KEY: &str = "oxide_request_id";
+/// Request metadata key set when a Responses request asks to run on in the background.
+pub const BACKGROUND_METADATA_KEY: &str = "oxide_background";
 /// Request metadata key carrying whether the request streams its response.
 pub const STREAMING_METADATA_KEY: &str = "oxide_streaming";
 /// Request metadata key carrying the request start time in unix milliseconds.

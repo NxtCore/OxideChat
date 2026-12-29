@@ -104,6 +104,8 @@ pub enum Protocol {
 	Moderations,
 	ChatModerations,
 	RerankV2,
+	StoredResponses,
+	Conversations,
 }
 
 impl Protocol {
@@ -128,6 +130,8 @@ impl Protocol {
 			Self::Moderations => OmniProtocol::Moderations,
 			Self::ChatModerations => OmniProtocol::ChatModerations,
 			Self::RerankV2 => OmniProtocol::RerankV2,
+			Self::StoredResponses => OmniProtocol::StoredResponses,
+			Self::Conversations => OmniProtocol::Conversations,
 		}
 	}
 
@@ -153,6 +157,8 @@ impl Protocol {
 			OmniProtocol::Moderations => Self::Moderations,
 			OmniProtocol::ChatModerations => Self::ChatModerations,
 			OmniProtocol::RerankV2 => Self::RerankV2,
+			OmniProtocol::StoredResponses => Self::StoredResponses,
+			OmniProtocol::Conversations => Self::Conversations,
 			_ => return None,
 		})
 	}

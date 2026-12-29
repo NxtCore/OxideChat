@@ -63,6 +63,48 @@ test.describe('gateway: token counting', () => {
 	});
 });
 
+test.describe('gateway: stored responses and conversations', () => {
+	test('a background response is billed once it finished, and stored objects can be read and deleted', async ({page, t, api, seed}) => {
+		const provider = await api.post('/api/v1/admin/providers', {kind: 'OPENAI', name: uniqueName('Stored'), base_url: `${MOCK_LLM_URL}/stored`, api_key: MOCK_LLM_KEY});
+		const key = await createKeyViaApi(api, seed.teamId, uniqueName('stored-key'));
+		try {
+			expect((await api.post(`/api/v1/admin/providers/${provider.id}/sync`)).success).toBe(true);
+			const [model] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+			await api.put(`/api/v1/admin/models/${model.id}/pricing`, {pricing: {input: 10, output: 20, tiers: []}});
+			const headers = {authorization: `Bearer ${key.token}`, 'x-oxide-provider': provider.name};
+			const call = (method: string, path: string, data?: unknown) => page.request.fetch(`/openai/v1${path}`, {method, headers, data, failOnStatusCode: false});
+
+			const queued = await call('POST', '/responses', {model: model.model_id, input: 'ping', background: true});
+			expect(queued.status(), await queued.text()).toBe(200);
+			const {id, status} = await queued.json();
+			expect(status).toBe('queued');
+			const log = await waitForLog(api, key.id, queued.headers()['x-request-id']);
+			expect([log.request_type, log.status, Number(log.input_tokens), Number(log.output_tokens)]).toEqual(['gateway.responses', 'success', 100, 50]);
+			expect(Number(log.cost_total)).toBeCloseTo((100 * 10 + 50 * 20) / 1e6, 9);
+
+			const read = await call('GET', `/responses/${id}`);
+			expect((await read.json()).status).toBe('completed');
+			expect((await (await call('GET', `/responses/${id}/input_items`)).json()).data).toHaveLength(1);
+			expect((await call('DELETE', `/responses/${id}`)).status()).toBe(200);
+			expect((await call('GET', `/responses/${id}`)).status()).toBe(404);
+
+			const conversation = await call('POST', '/conversations', {metadata: {topic: 'e2e'}});
+			expect(conversation.status(), await conversation.text()).toBe(200);
+			const conversationId = (await conversation.json()).id;
+			expect((await (await call('GET', `/conversations/${conversationId}`)).json()).metadata).toEqual({topic: 'e2e'});
+			expect((await call('DELETE', `/conversations/${conversationId}`)).status()).toBe(200);
+
+			const logs = await api.get(`/api/v1/developer/request-logs?api_key_id=${key.id}`);
+			expect(logs.items).toHaveLength(1);
+			await page.goto('/developer/endpoints');
+			await expect(page.getByTestId('gateway-route-conversations')).toContainText(t('developer.endpoints.conversations'));
+		} finally {
+			await api.post(`/api/v1/developer/keys/${key.id}/revoke`);
+			await api.delete(`/api/v1/admin/providers/${provider.id}`);
+		}
+	});
+});
+
 test.describe('OpenAI gateway: usage, cost and logs', () => {
 	test('a request with a UI-created key is logged with the provider-reported tokens and matching cost', async ({page, t, api, seed}) => {
 		const name = uniqueName('ui-key');
