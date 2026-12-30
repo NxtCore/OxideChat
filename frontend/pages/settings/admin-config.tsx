@@ -77,7 +77,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 			icon_id: store.base?.instance.icon_id ?? null,
 		},
 		registration: {
-			enabled: store.base?.registration.enabled ?? true,
+			enabled: store.base?.registration.enabled ?? false,
 		},
 		storage: {
 			quota_mb: (store.base?.storage.quota_mb ?? null) as number | string | null,

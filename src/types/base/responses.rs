@@ -54,17 +54,11 @@ pub struct RagStatus {
 	pub enabled: bool,
 }
 
-/// Admin setting for local sign-up; the admin PATCH takes the same shape. Sign-in providers have their own `allow_registration`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Admin setting for local sign-up, off until an admin turns it on; the admin PATCH takes the same shape. Sign-in providers have their own `allow_registration`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Registration {
 	pub enabled: bool,
-}
-
-impl Default for Registration {
-	fn default() -> Self {
-		Self { enabled: true }
-	}
 }
 
 /// Admin setting for the files users store (images and chat attachments); the admin PATCH takes the same shape.
