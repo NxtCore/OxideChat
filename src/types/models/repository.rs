@@ -11,6 +11,7 @@ use crate::types::{Page, PageQuery};
 use crate::types::models::ProviderTab;
 use crate::types::presets::is_reserved_model_id;
 use crate::types::providers::{ProviderKind, ProviderModelResponse};
+use crate::utils::search::word_patterns;
 use rust_decimal::{Decimal, prelude::FromPrimitive};
 use serde_json::Value;
 use sqlx::types::Json;
@@ -52,11 +53,7 @@ impl Model {
 		provider_id: Option<Uuid>,
 	) -> Result<Page<ModelListAdmin>, sqlx::Error> {
 		let pagination = Self::pagination(page);
-		let search = search_query
-			.as_deref()
-			.map(str::trim)
-			.filter(|value| !value.is_empty())
-			.map(|value| format!("%{}%", Self::escape_like_pattern(value)));
+		let search = search_query.as_deref().map(str::trim);
 		let rows = sqlx::query_as::<_, ModelListAdminRow>(
 			r#"
 			SELECT m.id, m.model_id, m.display_name,
@@ -74,24 +71,22 @@ impl Model {
 				  FROM jsonb_array_elements_text(COALESCE(m.output_modalities, '[]'::jsonb)) AS modality(value)
 				  WHERE LOWER(modality.value) = 'image'
 			  )
-			  AND ($3::text IS NULL OR m.display_name ILIKE $3 ESCAPE '\' OR m.model_id ILIKE $3 ESCAPE '\' OR p.name ILIKE $3 ESCAPE '\')
+			  AND concat_ws(' ', m.display_name, m.model_id, p.name) ILIKE ALL($3)
 			  AND ($4::uuid IS NULL OR p.id = $4)
-			ORDER BY m.display_name, p.name
+			ORDER BY (strpos(lower(concat_ws(' ', m.display_name, m.model_id, p.name)), lower($5)) > 0) DESC, m.display_name, p.name
 			LIMIT $1 OFFSET $2
 			"#,
 		)
 		.bind(pagination.limit)
 		.bind(pagination.offset)
-		.bind(search)
+		.bind(word_patterns(search))
 		.bind(provider_id)
+		.bind(search)
 		.fetch_all(pool)
 		.await?;
 		let has_more = rows.len() > pagination.page_size;
 		let items = rows.into_iter().take(pagination.page_size).map(ModelListAdmin::from).collect();
 		Ok(Page { has_more, items })
-	}
-	fn escape_like_pattern(s: &str) -> String {
-		s.replace('\\', r"\\").replace('%', r"\%").replace('_', r"\_")
 	}
 
 	pub async fn model_keys_by_ids(pool: &sqlx::PgPool, model_ids: &[Uuid]) -> Result<HashMap<Uuid, String>, sqlx::Error> {
@@ -143,10 +138,7 @@ impl Model {
 		provider_id: Option<&Uuid>,
 	) -> Result<Page<ModelListPublic>, sqlx::Error> {
 		let pagination = Self::pagination(page);
-		let search = search_query
-			.map(str::trim)
-			.filter(|s| !s.is_empty())
-			.map(|s| format!("%{}%", Self::escape_like_pattern(s)));
+		let search = search_query.map(str::trim);
 
 		let rows = sqlx::query_as::<_, ModelListPublicRow>(
 			r#"
@@ -182,9 +174,7 @@ impl Model {
 				)
 			)
 			AND (
-				$5::TEXT IS NULL
-				OR m.display_name ILIKE $5 ESCAPE '\'
-				OR m.model_id ILIKE $5 ESCAPE '\'
+				concat_ws(' ', m.display_name, m.model_id) ILIKE ALL($5)
 				OR m.id::text = $8
 			)
 			AND (
@@ -205,7 +195,7 @@ impl Model {
 				WHERE tm.user_id = $1
 				  AND (t.allow_all_models = true OR tma_model.id IS NOT NULL OR tma_provider.id IS NOT NULL)
 			)
-			ORDER BY (m.model_id = $8) DESC, m.display_name, p.name, m.id
+			ORDER BY (m.model_id = $8) DESC, (strpos(lower(concat_ws(' ', m.display_name, m.model_id)), lower($8)) > 0) DESC, m.display_name, p.name, m.id
 			LIMIT $2 OFFSET $3
 			"#,
 		)
@@ -213,10 +203,10 @@ impl Model {
 		.bind(pagination.limit)
 		.bind(pagination.offset)
 		.bind(show_disabled)
-		.bind(search.as_deref())
+		.bind(word_patterns(search))
 		.bind(favorites_only)
 		.bind(provider_id)
-		.bind(search_query.map(str::trim))
+		.bind(search)
 		.fetch_all(pool)
 		.await?;
 
@@ -309,12 +299,12 @@ impl Model {
 		Ok(rows)
 	}
 
-	/// Enabled chat models `user_id` may use whose ID or name matches `query` (`*` matches anything), by name, at most `limit`.
+	/// Enabled chat models `user_id` may use whose ID and name contain every word of `query` (`*` matches anything), those with the whole phrase first, then by name, at most `limit`.
 	///
 	/// # Errors
 	/// Returns the database error when the query fails.
 	pub async fn search_for_user(pool: &sqlx::PgPool, user_id: &Uuid, query: &str, limit: i64) -> Result<Vec<SubagentModel>, sqlx::Error> {
-		let pattern = format!("%{}%", Self::escape_like_pattern(query.trim()).replace('*', "%"));
+		let patterns: Vec<String> = word_patterns(Some(query)).iter().map(|pattern| pattern.replace('*', "%")).collect();
 		sqlx::query_as::<_, SubagentModel>(
 			r#"
 			SELECT m.id, m.model_id, m.display_name, mc.description,
@@ -325,20 +315,21 @@ impl Model {
 			LEFT JOIN model_configs mc ON mc.model_id = m.id AND mc.owner_id IS NULL
 			WHERE COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false)
 			  AND model_serves_chat(COALESCE(mc.capabilities, m.capabilities, '[]'::jsonb), COALESCE(mc.output_modalities, m.output_modalities, '[]'::jsonb))
-			  AND (m.model_id ILIKE $2 OR m.display_name ILIKE $2)
+			  AND concat_ws(' ', m.display_name, m.model_id) ILIKE ALL($2)
 			  AND EXISTS (
 				SELECT 1 FROM team_members tm
 				JOIN teams t ON t.id = tm.team_id
 				LEFT JOIN team_model_access a ON a.team_id = t.id AND (a.model_id = m.id OR a.provider_id = p.id)
 				WHERE tm.user_id = $1 AND (t.allow_all_models OR a.id IS NOT NULL)
 			  )
-			ORDER BY lower(m.display_name), m.model_id
+			ORDER BY (strpos(lower(concat_ws(' ', m.display_name, m.model_id)), lower($4)) > 0) DESC, lower(m.display_name), m.model_id
 			LIMIT $3
 			"#,
 		)
 		.bind(user_id)
-		.bind(pattern)
+		.bind(patterns)
 		.bind(limit)
+		.bind(query.trim())
 		.fetch_all(pool)
 		.await
 	}
@@ -368,12 +359,7 @@ impl Model {
 	/// Returns the database error when the query fails.
 	pub async fn list_for_admin(pool: &sqlx::PgPool, page: &PageQuery, params: &ModelListParams) -> Result<Page<ModelListAdmin>, sqlx::Error> {
 		let pagination = Self::pagination(page);
-		let search = params
-			.query
-			.as_deref()
-			.map(str::trim)
-			.filter(|s| !s.is_empty())
-			.map(|s| format!("%{}%", Self::escape_like_pattern(s)));
+		let search = params.query.as_deref().map(str::trim);
 
 		let rows = sqlx::query_as!(
 			ModelListAdminRow,
@@ -399,11 +385,7 @@ impl Model {
 			LEFT JOIN model_configs sys_mc
 				ON sys_mc.model_id = m.id
 				AND sys_mc.owner_id IS NULL
-			WHERE (
-				$3::TEXT IS NULL
-				OR m.display_name ILIKE $3 ESCAPE '\'
-				OR p.name ILIKE $3 ESCAPE '\'
-			)
+			WHERE concat_ws(' ', m.display_name, p.name) ILIKE ALL($3::TEXT[])
 			AND ($4::UUID IS NULL OR p.id = $4)
 			AND (
 				$5::TEXT IS NULL
@@ -449,15 +431,16 @@ impl Model {
 					)
 				)
 			)
-			ORDER BY m.display_name, p.name
+			ORDER BY (strpos(lower(concat_ws(' ', m.display_name, p.name)), lower($7::TEXT)) > 0) DESC, m.display_name, p.name
 			LIMIT $1 OFFSET $2
 			"#,
 			if params.kind.is_some() { i64::MAX } else { pagination.limit },
 			if params.kind.is_some() { 0 } else { pagination.offset },
-			search.as_deref(),
+			&word_patterns(search),
 			params.provider_id,
 			params.output_only.as_deref(),
 			params.model_type.as_deref(),
+			search,
 		)
 		.fetch_all(pool)
 		.await?;

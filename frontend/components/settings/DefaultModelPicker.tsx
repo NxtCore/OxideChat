@@ -8,6 +8,7 @@ import ModelIcon from '../ModelIcon';
 import ModelPickerPopover from '../ModelPickerPopover';
 import {useModelPicker} from '../../composables/useModelPicker';
 import {useMainStore} from '../../stores';
+import {matchesWords} from '../../utils/search';
 import type {ModelList, PaginatedResponse} from '../../../legacy/types/chat';
 import {modelsPath} from '../../composables/api/models';
 import {ref, reactive, computed, watch} from '../../lib/vue';
@@ -97,7 +98,7 @@ export default function SettingsDefaultModelPicker(
 		if (props.modelValue) selectedModel.value = picker.models.find(isSelected) ?? selectedModel.value;
 	});
 
-	const matchingPresets = computed(() => props.presets.filter(preset => preset.name.toLowerCase().includes(picker.searchQuery.trim().toLowerCase())));
+	const matchingPresets = computed(() => props.presets.filter(preset => matchesWords(preset.name, picker.searchQuery.trim())));
 
 	function selectPreset(id: string) {
 		emit('preset', id);

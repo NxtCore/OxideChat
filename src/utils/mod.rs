@@ -12,4 +12,5 @@ pub mod provider_billing;
 pub mod providers;
 pub mod rate_limit;
 pub mod response;
+pub mod search;
 pub mod tools;

@@ -8,6 +8,7 @@ use crate::types::models::ProviderTab;
 use crate::types::notices::Notice;
 use crate::types::{AppError, BaseType, Budget, GuardRule, ImagesPageAccess, InteractiveUiSettings, Page, PageQuery, User};
 use crate::utils::response::ErrorCode;
+use crate::utils::search::word_patterns;
 use sqlx::PgPool;
 
 impl AssignmentContext {
@@ -69,24 +70,25 @@ impl AssignmentOptionsQuery {
 			OptionRow,
 			r#"
 			WITH matches AS (
-				SELECT kind, id, label FROM assignment_candidates
+				SELECT kind, id, label, strpos(lower(concat_ws(' ', label, model_id)), lower($7)) > 0 AS phrase FROM assignment_candidates
 				WHERE kind = ANY($1::text[]) AND (NOT $2 OR kind = 'provider' OR guard_eligible)
 				  AND ($3::uuid IS NULL OR provider_id = $3)
-				  AND (strpos(lower(label), lower($4)) > 0 OR strpos(lower(model_id), lower($4)) > 0)
+				  AND concat_ws(' ', label, model_id) ILIKE ALL($4::text[])
 			)
 			SELECT p.kind AS "kind?", p.id AS "id?", p.label AS "label?", counts.total AS "total!"
 			FROM (SELECT COUNT(*) AS total FROM matches) counts
 			LEFT JOIN (
-				SELECT kind, id, label FROM matches
-				ORDER BY (kind = 'model'), kind, lower(label), id LIMIT $5 OFFSET $6
+				SELECT kind, id, label, phrase FROM matches
+				ORDER BY (kind = 'model'), kind, phrase DESC, lower(label), id LIMIT $5 OFFSET $6
 			) p ON true
-			ORDER BY (p.kind = 'model'), p.kind, lower(p.label), p.id"#,
+			ORDER BY (p.kind = 'model'), p.kind, p.phrase DESC, lower(p.label), p.id"#,
 			&allowed as &[&str],
 			guard,
 			self.provider_id,
-			self.q.as_deref().unwrap_or_default().trim(),
+			&word_patterns(self.q.as_deref()),
 			page.limit,
-			page.offset
+			page.offset,
+			self.q.as_deref().unwrap_or_default().trim()
 		)
 		.fetch_all(pool)
 		.await?;

@@ -15,6 +15,7 @@ import type {DeveloperModel} from '../../../legacy/types/developer';
 import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, MEDIA_PROTOCOLS} from '../../../legacy/types/generated/protocols';
 import {ref, computed, watch, onMounted} from '../../lib/vue';
 import {routesForType} from '../../utils/developer';
+import {matchesWords} from '../../utils/search';
 import {formatRange} from '../../../legacy/utils/pricing';
 import type {ComponentProps} from '../../lib/vue';
 
@@ -97,11 +98,11 @@ export default function PagesDeveloperModels(props: ComponentProps) {
 	}
 
 	const visible = computed(() => {
-		const needle = query.value.trim().toLowerCase();
+		const search = query.value.trim();
 		const features = FEATURES.filter(feature => active.value.has(feature.id));
 		const direction = sortDescending.value ? -1 : 1;
 		return developer.models
-			.filter(model => !needle || [model.display_name, model.id, ...(model.gateway?.aliases ?? [])].join(' ').toLowerCase().includes(needle))
+			.filter(model => matchesWords([model.display_name, model.id, ...(model.gateway?.aliases ?? [])].join(' '), search))
 			.filter(model => typeFilter.value === 'all' || model.type === typeFilter.value)
 			.filter(model => providerFilter.value === 'all' || providersOf(model).includes(providerFilter.value))
 			.filter(model => nativeFilter.value === 'all' || model.routes.some(route => route.native && route.inbound === nativeFilter.value))

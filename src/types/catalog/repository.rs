@@ -2,6 +2,7 @@ use super::rows::{GatewayCatalogModelRow, GatewayProviderOptionRow};
 use super::{AvailabilityState, GatewayCatalogModel, GatewayCatalogModelResponse, GatewayCatalogSyncInput, GatewayProviderOptionSyncInput, ModelProviderOptions};
 use crate::types::BaseType;
 use crate::types::{Page, PageQuery};
+use crate::utils::search::word_patterns;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -140,7 +141,7 @@ impl GatewayCatalogModel {
 		search: Option<String>,
 	) -> Result<Page<GatewayCatalogModelResponse>, sqlx::Error> {
 		let pagination = Self::pagination(page);
-		let pattern = search.filter(|s| !s.is_empty()).map(|s| format!("%{}%", escape_like(&s)));
+		let search = search.as_deref().map(str::trim);
 
 		let rows = sqlx::query_as::<_, GatewayCatalogModelRow>(
 			r#"
@@ -148,16 +149,17 @@ impl GatewayCatalogModel {
 			FROM gateway_catalog_models
 			WHERE provider_id = $1
 			  AND source_gateway = $2
-			  AND ($3::text IS NULL OR gateway_model_id ILIKE $3 ESCAPE '\' OR display_name ILIKE $3 ESCAPE '\')
-			ORDER BY display_name ASC, gateway_model_id ASC
+			  AND concat_ws(' ', display_name, gateway_model_id) ILIKE ALL($3)
+			ORDER BY (strpos(lower(concat_ws(' ', display_name, gateway_model_id)), lower($6)) > 0) DESC, display_name ASC, gateway_model_id ASC
 			LIMIT $4 OFFSET $5
 			"#,
 		)
 		.bind(provider_id)
 		.bind(source_gateway)
-		.bind(&pattern)
+		.bind(word_patterns(search))
 		.bind(pagination.limit)
 		.bind(pagination.offset)
+		.bind(search)
 		.fetch_all(pool)
 		.await?;
 
@@ -337,10 +339,6 @@ impl GatewayCatalogModel {
 		tx.commit().await?;
 		Ok(())
 	}
-}
-
-fn escape_like(input: &str) -> String {
-	input.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
 }
 
 fn paginate<R, T: From<R>>(mut rows: Vec<R>, page_size: usize) -> Page<T> {

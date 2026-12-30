@@ -14,6 +14,7 @@ import type {ModelList} from '../../../legacy/types/chat';
 import type {ImageAction, ImageModel, ImageOutput} from '../../../legacy/types/images';
 import {useMainStore} from '../../stores';
 import {useImageStore} from '../../stores/imageStore';
+import {matchesWords} from '../../utils/search';
 import {ref, computed, reactive, watch} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
 
@@ -35,10 +36,10 @@ export default function ImagesImageModelSelect(props: {selected?: ImageModel; ac
 	/** The page holds every model, so the picker searches that list instead of asking the server. */
 	const able = computed(() => images.modelsFor(props.action, props.output, props.references));
 	const matches = computed(() => {
-		const query = searchQuery.value.trim().toLowerCase();
+		const query = searchQuery.value.trim();
 		return able.value.filter(
 			model =>
-				(model.display_name.toLowerCase().includes(query) || model.model_id.toLowerCase().includes(query)) &&
+				matchesWords(`${model.display_name} ${model.model_id}`, query) &&
 				(selectedFilter.value === 'all' || (selectedFilter.value === 'favorites' ? model.is_favorite : model.provider.id === selectedFilter.value))
 		);
 	});

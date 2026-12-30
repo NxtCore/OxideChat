@@ -86,7 +86,9 @@ mod tests {
 		search.q = Some("opencode".into());
 		assert_eq!(search.options(&pool, &permissions, &paged(1, 50)).await?.total, 634);
 		search.q = Some("chat 63".into());
-		assert_eq!(search.options(&pool, &permissions, &paged(1, 50)).await?.total, 5);
+		let words = search.options(&pool, &permissions, &paged(1, 50)).await?;
+		assert_eq!(words.total, 11);
+		assert!(words.page.items[..5].iter().all(|item| item.label.contains("Chat 63")));
 		Ok(())
 	}
 

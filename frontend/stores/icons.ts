@@ -38,6 +38,36 @@ const ALIASES: Record<string, string> = {
 /** Providers that serve other vendors' models, whose icon follows the vendor in the model ID. */
 const ROUTERS = new Set(['openrouter', 'cortecs', 'vercel']);
 
+/** Vendors of model families, for routers whose model IDs name no vendor (`cortecs/claude-opus4-6`). */
+const FAMILIES = new Map([
+	['bge', 'baai'],
+	['claude', 'anthropic'],
+	['clef', 'cloudflare'],
+	['codestral', 'mistral'],
+	['command', 'cohere'],
+	['devstral', 'mistral'],
+	['diffusion', 'stability'],
+	['ergo', 'aws'],
+	['flux', 'bfl'],
+	['gemini', 'google'],
+	['gemma', 'google'],
+	['grok', 'xai'],
+	['hy', 'tencent'],
+	['kimi', 'moonshot'],
+	['magistral', 'mistral'],
+	['ministral', 'mistral'],
+	['mixtral', 'mistral'],
+	['nemotron', 'nvidia'],
+	['nova', 'aws'],
+	['phi', 'microsoft'],
+	['pixtral', 'mistral'],
+	['pplx', 'perplexity'],
+	['sonar', 'perplexity'],
+	['vibevoice', 'microsoft'],
+	['voxtral', 'mistral'],
+	['whisper', 'openai'],
+]);
+
 const loaded = reactive<Record<string, string>>({});
 const pending = new Set<string>();
 const keys = new Map<string, string | null>();
@@ -57,15 +87,32 @@ export function iconName(raw: string): string | null {
 	return null;
 }
 
-/** The icon name for a provider's model: a router's vendor from the model ID (`openrouter/liquid/d1.2` or `liquid/d1.2`), else the provider's own. */
+/** The vendor's icon name for a model name without a vendor: a known family in it, else its first word (`qwen3-32b`, `gpt-oss-20b`). */
+function familyIconName(model: string): string | null {
+	const words = model
+		.toLowerCase()
+		.split(/[^a-z0-9]+/)
+		.map(word => /^[a-z]+/.exec(word)?.[0] ?? '')
+		.filter(Boolean);
+	const family = words.find(word => FAMILIES.has(word));
+	return family ? FAMILIES.get(family)! : iconName(words[0] ?? '');
+}
+
+/**
+ * The icon name for a provider's model: a router's vendor from the model ID (`openrouter/liquid/d1.2` or `liquid/d1.2`), or
+ * the model's family when the ID names no vendor, else the provider's own.
+ */
 export function providerIconName(provider: string, modelId?: string): string | null {
 	const cacheKey = `${provider}|${modelId ?? ''}`;
 	const cached = keys.get(cacheKey);
 	if (cached !== undefined) return cached;
 	const own = iconName(provider);
 	const segments = modelId?.split('/') ?? [];
-	const vendor = own && ROUTERS.has(own) && segments.length > 1 ? iconName(segments[segments.length - 2]) : null;
-	const key = vendor ?? own;
+	let key = own;
+	if (own && ROUTERS.has(own) && segments.length > 0) {
+		const vendor = segments.length > 1 ? iconName(segments[segments.length - 2]) : own;
+		key = (vendor === own ? familyIconName(segments[segments.length - 1]) : vendor) ?? own;
+	}
 	keys.set(cacheKey, key);
 	return key;
 }

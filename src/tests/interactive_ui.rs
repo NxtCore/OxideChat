@@ -49,6 +49,7 @@ mod tests {
 		assert!(INTERACTIVE_UI_PROMPT.contains("<Show"));
 		assert!(INTERACTIVE_UI_PROMPT.contains("<Quiz"));
 		assert!(INTERACTIVE_UI_PROMPT.contains("<Diagram"));
+		assert!(INTERACTIVE_UI_PROMPT.contains("```html"));
 	}
 
 	#[test]

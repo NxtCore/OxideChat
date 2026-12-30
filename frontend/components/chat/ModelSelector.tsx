@@ -24,6 +24,7 @@ import {computed, ref, reactive, watch} from '../../lib/vue';
 import {usePresetActions} from '../../composables/usePresetActions';
 import {isArena, isPresetBudgetBlocked, hasLevels, presetLevelLabel, presetAsModel, presetScopeLabel} from '../../../legacy/utils/presets';
 import {chonkOf} from '../../utils/easterEggs';
+import {matchesWords} from '../../utils/search';
 import type {ComponentProps} from '../../lib/vue';
 
 export default function ChatModelSelector(
@@ -91,12 +92,11 @@ export default function ChatModelSelector(
 	function matchingPresets(own: string, arenas: boolean): PresetResponse[] {
 		const filter = picker.selectedFilter;
 		if (filter !== 'all' && filter !== own && filter !== 'favorites') return [];
-		const needle = picker.searchQuery.trim().toLowerCase();
+		const query = picker.searchQuery.trim();
 		return presetStore.presets.filter(preset => {
 			if (isArena(preset) !== arenas) return false;
 			if (filter === 'favorites' && !isFavoriteKey(preset.key)) return false;
-			if (!needle) return true;
-			return `${preset.name} ${preset.key} ${preset.description ?? ''}`.toLowerCase().includes(needle);
+			return matchesWords(`${preset.name} ${preset.key} ${preset.description ?? ''}`, query);
 		});
 	}
 

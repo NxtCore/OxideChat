@@ -3,6 +3,8 @@ import {mount, Scroll, signal, Text, View} from 'nsh';
 import * as base from 'nsh/base';
 import {isPlainHttp, serverAddress} from './lib/server-address';
 import {connect, connection, reload, reopenRequired, ShellError, verifyActive} from './lib/shell';
+import {AppLicenses} from './lib/app-licenses';
+import {licenses} from './lib/licenses';
 import {ReopenApp} from './lib/reopen-app';
 import {shellText} from './lib/shell-text';
 import {barsPadding, screenHeight} from './lib/screen';
@@ -18,6 +20,7 @@ const saved = connection();
 const address = signal(saved?.server ?? '');
 const busy = signal(false);
 const failure = signal(saved?.sha256 ? shellText('refused') : '');
+const showLicenses = signal(false);
 
 if (saved?.sha256 && verifyActive() === 'restored') {
 	failure.set('');
@@ -117,13 +120,25 @@ const ConnectScreen = () => (
 						</If>
 					</HtmlForm>
 				</View>
+				<If when={licenses.length}>
+					<HtmlButton class={`${BUTTON} mt-4 w-auto justify-center shadow-none hover:bg-accent`} type='button' testID='shell-licenses' onClick={() => showLicenses.set(true)}>
+						<Text class='text-muted-foreground'>{shellText('licenses')}</Text>
+					</HtmlButton>
+				</If>
 			</View>
 		</Scroll>
 	</View>
 );
 
 mount(() => (
-	<If when={reopenRequired()} else={<ConnectScreen />}>
+	<If
+		when={reopenRequired()}
+		else={
+			<If when={showLicenses()} else={<ConnectScreen />}>
+				<AppLicenses licenses={licenses} onClose={() => showLicenses.set(false)} />
+			</If>
+		}
+	>
 		<ReopenApp />
 	</If>
 ));
