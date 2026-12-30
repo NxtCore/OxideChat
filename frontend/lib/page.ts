@@ -10,6 +10,7 @@ import {cookieJar, matchesMedia, openDocument} from './native-dom';
 import {systemScheme} from './scheme';
 import {connection, onLeave} from './shell';
 import {appText} from './app-text';
+import {toast} from './toast';
 import {localAccess} from './local-access';
 import {registerCredentialClear, registerStorageFlush} from './browser';
 import {createHostTransport} from './host-transport';
@@ -113,7 +114,11 @@ export async function openPage(): Promise<any> {
 		if (tag === 'canvas') return new OffscreenCanvas(1, 1);
 		const element = createElement(tag);
 		if (tag === 'input') element.click = () => void pick(element);
-		if (tag === 'a') element.click = () => void save(element.getAttribute('download') || 'download', element.href);
+		if (tag === 'a') element.click = () =>
+			void save(element.getAttribute('download') || 'download', element.href).catch(error => {
+				console.error('The file was not saved:', error);
+				toast.error(appText('not_saved'));
+			});
 		return element;
 	};
 	if (isAvailable) Object.defineProperty(document, 'title', {set: title => untracked(windows)[0]?.set({title})});

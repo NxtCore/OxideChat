@@ -9,6 +9,17 @@ export function saveAs(url: string, filename: string) {
 	Object.assign(document.createElement('a'), {href: url, download: filename}).click();
 }
 
+/** The file of a picture. Its original bytes, whatever their format: a PNG made on a canvas is often over the 8 MiB that NSH writes at once. */
+export async function pictureFile(urls: string[], width: number, height: number): Promise<Blob> {
+	if (urls.length !== 1) return toPng(urls, width, height);
+	const controller = sessionAbortController();
+	try {
+		return await imageBlob(new URL(urls[0], window.location.origin).href, controller.signal);
+	} finally {
+		controller.abort();
+	}
+}
+
 export async function toPng(urls: string[], width: number, height: number, background?: string): Promise<Blob> {
 	if (!native) return browserPng(urls, width, height, background);
 	const canvas = new OffscreenCanvas(width, height);

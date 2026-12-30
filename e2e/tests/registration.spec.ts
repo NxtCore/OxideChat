@@ -39,8 +39,8 @@ test.describe('local registration', () => {
 			await asVisitor(browser, async visitor => {
 				await visitor.goto('/auth/login');
 				await visitor.getByTestId('login-register-link').getByRole('link').click();
-				await visitor.getByLabel(t('auth.login.email')).fill(email);
 				await visitor.getByLabel(t('auth.register.username')).fill(username);
+				await visitor.getByLabel(t('auth.login.email')).fill(email);
 				await visitor.locator('#password').fill(PASSWORD);
 				await visitor.locator('#confirmPassword').fill(PASSWORD);
 				await visitor.getByRole('button', {name: t('auth.register.submit')}).click();

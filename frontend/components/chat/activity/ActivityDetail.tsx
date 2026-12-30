@@ -85,13 +85,12 @@ export default function ChatActivityDetail(props: {step: ActivityStep} & Compone
 															emit('content-click', $event);
 														}}
 													>
-														<Text>
-															<HtmlImg
-																class='max-h-96 max-w-full object-contain'
-																src={image.value}
-																alt={store.getTranslation('chat.tool_execution.generated_image')}
-															/>
-														</Text>
+														<HtmlImg
+															fit
+															class='max-h-96 max-w-full object-contain'
+															src={image.value}
+															alt={store.getTranslation('chat.tool_execution.generated_image')}
+														/>
 													</HtmlButton>
 												</If>
 											}
