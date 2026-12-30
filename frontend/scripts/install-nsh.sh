@@ -11,6 +11,7 @@ case "$(uname -s)-$(uname -m)" in
 	*) echo "No NSH for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
 esac
 case "$platform" in windows-*) extension=zip ;; *) extension=tar.gz ;; esac
+echo "NSH $version for $platform"
 archive=$(mktemp)
 trap 'rm -f "$archive"' EXIT
 curl -fsSL --retry 3 "https://github.com/longbridge/nsh/releases/download/$version/nsh-$platform.$extension" -o "$archive"
@@ -19,4 +20,9 @@ if command -v sha256sum >/dev/null; then
 else
 	echo "$sum  $archive" | shasum -a 256 -c -
 fi
-if [ "$extension" = zip ]; then unzip -q "$archive" -d "$1"; else tar -xzf "$archive" -C "$1"; fi
+if [ "$extension" = zip ]; then
+	# Git Bash has no unzip, and its own tar cannot read a zip.
+	"$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$archive")" -C "$(cygpath -w "$1")"
+else
+	tar -xzf "$archive" -C "$1"
+fi
