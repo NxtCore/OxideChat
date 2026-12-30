@@ -122,7 +122,7 @@ The same from a terminal:
 gh workflow run apps.yml --ref v0.9.1 -f android=true -f windows_x64=true
 ```
 
-The results are artifacts of the run. Linux gives a `.deb` and a `.tar.gz`, Windows a `.zip` and, if the runner has Inno Setup, an installer. The Windows files are not signed, so SmartScreen warns about an unknown publisher.
+The results are artifacts of the run, and its summary page lists the SHA-256 checksum of every file. GitHub packs each artifact into a zip; the checksums are those of the files inside. Linux gives a `.deb` and a `.tar.gz`, Windows a `.zip` and, if the runner has Inno Setup, an installer. The Windows files are not signed, so SmartScreen warns about an unknown publisher.
 
 ### Android signing
 

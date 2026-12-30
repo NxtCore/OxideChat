@@ -56,6 +56,7 @@ on:
             - 'frontend/theme.json'
             - 'scripts/licenses/**'
             - 'scripts/plan-apps.sh'
+            - 'scripts/show-checksums.sh'
             - 'scripts/sign-android.sh'
             - 'scripts/third-party-licenses.ts'
             - '.github/workflows/apps.yml'
@@ -167,7 +168,9 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
-                  sparse-checkout: scripts/sign-android.sh
+                  sparse-checkout: |
+                      scripts/sign-android.sh
+                      scripts/show-checksums.sh
                   sparse-checkout-cone-mode: false
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
@@ -190,6 +193,8 @@ jobs:
                   ANDROID_UPLOAD_KEY_ALIAS: ${{ vars.ANDROID_UPLOAD_KEY_ALIAS }}
                   ANDROID_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
               run: scripts/sign-android.sh packages signed
+            - name: Show the checksums
+              run: scripts/show-checksums.sh Android signed/OxideChat.apk signed/OxideChat.aab
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: OxideChat-Android
@@ -235,7 +240,12 @@ jobs:
                   APP_VERSION: ${{ needs.plan.outputs.version }}
               run: |
                   bun run ${{ matrix.command }} --app-version "$APP_VERSION"
-                  ls -l .nsh/out
+            - name: Show the checksums
+              env:
+                  TITLE: ${{ matrix.name }}
+              run: |
+                  shopt -s nullglob
+                  ../scripts/show-checksums.sh "$TITLE" .nsh/out/*.tar.gz .nsh/out/*.deb .nsh/out/*.zip .nsh/out/*-setup.exe
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: OxideChat-${{ matrix.id }}
@@ -301,7 +311,9 @@ jobs:
                   kill -0 "$pid"
             - name: Archive the simulator app
               if: matrix.target == 'aarch64-apple-ios-sim'
-              run: ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/OxideChat-simulator.zip"
+              run: |
+                  ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/OxideChat-simulator.zip"
+                  ../scripts/show-checksums.sh "iOS simulator" "$RUNNER_TEMP/OxideChat-simulator.zip"
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               if: matrix.target == 'aarch64-apple-ios-sim'
               with:
