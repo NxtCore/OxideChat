@@ -65,7 +65,7 @@ permissions:
     contents: read
 
 concurrency:
-    group: apps-${{ github.run_id }}
+    group: apps-${{ github.event.pull_request.number || github.run_id }}
     cancel-in-progress: true
 
 env:
@@ -83,6 +83,7 @@ jobs:
         steps:
             # Owners of the organization are administrators of every repository in it.
             - name: Only administrators start app builds
+              if: github.event_name == 'workflow_dispatch'
               env:
                   GH_TOKEN: ${{ github.token }}
                   ACTOR: ${{ github.triggering_actor }}
@@ -98,14 +99,14 @@ jobs:
             - name: Choose the version and the desktop builds
               id: plan
               env:
-                  VERSION: 0.9.1
-                  INPUTS: '{"windows_x64":true,"windows_arm64":true}'
+                  VERSION: ${{ inputs.version }}
+                  INPUTS: ${{ toJSON(inputs) }}
               run: scripts/plan-apps.sh >> "$GITHUB_OUTPUT"
 
     android:
         name: Android
         needs: plan
-        if: false
+        if: github.event_name == 'pull_request' || inputs.android
         runs-on: ubuntu-24.04
         timeout-minutes: 90
         defaults:
@@ -240,27 +241,31 @@ jobs:
                   APP_VERSION: ${{ needs.plan.outputs.version }}
               run: |
                   bun run ${{ matrix.command }} --app-version "$APP_VERSION"
-            - name: Show the checksums
+            # NSH writes each archive a second time without version and processor, and names every installer the same.
+            - name: Collect the files and show their checksums
               env:
+                  APP_VERSION: ${{ needs.plan.outputs.version }}
+                  ID: ${{ matrix.id }}
                   TITLE: ${{ matrix.name }}
               run: |
                   shopt -s nullglob
-                  ../scripts/show-checksums.sh "$TITLE" .nsh/out/*.tar.gz .nsh/out/*.deb .nsh/out/*.zip .nsh/out/*-setup.exe
+                  mkdir "$RUNNER_TEMP/app"
+                  for file in .nsh/out/OxideChat-"$APP_VERSION"-* .nsh/out/*.deb; do mv "$file" "$RUNNER_TEMP/app/"; done
+                  if [ -f .nsh/out/OxideChat-setup.exe ]; then
+                      mv .nsh/out/OxideChat-setup.exe "$RUNNER_TEMP/app/OxideChat-$APP_VERSION-${ID/_/-}-setup.exe"
+                  fi
+                  ../scripts/show-checksums.sh "$TITLE" "$RUNNER_TEMP"/app/*
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: OxideChat-${{ matrix.id }}
-                  path: |
-                      frontend/.nsh/out/*.tar.gz
-                      frontend/.nsh/out/*.deb
-                      frontend/.nsh/out/*.zip
-                      frontend/.nsh/out/*-setup.exe
+                  path: ${{ runner.temp }}/app/
                   if-no-files-found: error
                   retention-days: 14
 
     ios:
         name: iOS (${{ matrix.output }})
         needs: plan
-        if: false
+        if: github.event_name == 'workflow_dispatch' && inputs.ios
         runs-on: xcode-27
         timeout-minutes: 60
         strategy:
