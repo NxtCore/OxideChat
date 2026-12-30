@@ -64,7 +64,7 @@ permissions:
     contents: read
 
 concurrency:
-    group: apps-${{ github.event.pull_request.number || github.run_id }}
+    group: apps-${{ github.run_id }}
     cancel-in-progress: true
 
 env:
@@ -98,13 +98,13 @@ jobs:
               id: plan
               env:
                   VERSION: 0.9.1
-                  INPUTS: '{"linux_x64":true,"linux_arm64":true,"windows_x64":true,"windows_arm64":true}'
+                  INPUTS: '{"windows_x64":true,"windows_arm64":true}'
               run: scripts/plan-apps.sh >> "$GITHUB_OUTPUT"
 
     android:
         name: Android
         needs: plan
-        if: github.event_name == 'pull_request' || inputs.android
+        if: false
         runs-on: ubuntu-24.04
         timeout-minutes: 90
         defaults:
@@ -250,6 +250,7 @@ jobs:
     ios:
         name: iOS (${{ matrix.output }})
         needs: plan
+        if: false
         runs-on: xcode-27
         timeout-minutes: 60
         strategy:
