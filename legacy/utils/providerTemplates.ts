@@ -16,9 +16,14 @@ export interface HostedTemplate {
 }
 
 export const HOSTED_TEMPLATES: HostedTemplate[] = [
-	{kind: 'OPENAI', name: 'OpenAI', icon: 'openai', defaultBaseUrl: 'https://api.openai.com', keyFormat: 'sk-proj-', defaultProtocols: ['chat']},
-	{kind: 'ANTHROPIC', name: 'Anthropic', icon: 'anthropic', defaultBaseUrl: 'https://api.anthropic.com', keyFormat: 'sk-ant-'},
-	{kind: 'GOOGLE', name: 'Google', icon: 'google', defaultBaseUrl: 'https://generativelanguage.googleapis.com', keyFormat: 'AIza'},
+	{
+		kind: 'CORTECS',
+		name: 'Cortecs',
+		icon: 'cortecs',
+		defaultBaseUrl: 'https://api.cortecs.ai',
+		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
+		defaultProtocols: ['chat', 'messages'],
+	},
 	{
 		kind: 'MISTRAL',
 		name: 'Mistral',
@@ -31,15 +36,10 @@ export const HOSTED_TEMPLATES: HostedTemplate[] = [
 			{key: 'us', baseUrl: 'https://api.us.mistral.ai'},
 		],
 	},
+	{kind: 'OPENAI', name: 'OpenAI', icon: 'openai', defaultBaseUrl: 'https://api.openai.com', keyFormat: 'sk-proj-', defaultProtocols: ['chat']},
+	{kind: 'ANTHROPIC', name: 'Anthropic', icon: 'anthropic', defaultBaseUrl: 'https://api.anthropic.com', keyFormat: 'sk-ant-'},
+	{kind: 'GOOGLE', name: 'Google', icon: 'google', defaultBaseUrl: 'https://generativelanguage.googleapis.com', keyFormat: 'AIza'},
 	{kind: 'OPENROUTER', name: 'OpenRouter', icon: 'openrouter', defaultBaseUrl: 'https://openrouter.ai/api', keyFormat: 'sk-or-v1-', defaultProtocols: ['chat', 'messages']},
-	{
-		kind: 'CORTECS',
-		name: 'Cortecs',
-		icon: 'cortecs',
-		defaultBaseUrl: 'https://api.cortecs.ai',
-		defaultReportedCost: {unit: 'currency', currency: 'EUR', source: 'usage.cost', scale: '0.000001'},
-		defaultProtocols: ['chat', 'messages'],
-	},
 ];
 
 function sameHost(first: string, second: string): boolean {
