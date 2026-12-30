@@ -72,6 +72,13 @@ describe('stageEntry', () => {
 		}
 	});
 
+	test('rewrites imports of a checkout with Windows line endings', () => {
+		const staging = freshStaging();
+		const entry = writeEntry(`import App from './app';\r\nimport './stores/budgetStore';\r\n`);
+		stageEntry(entry, staging);
+		expect(readFileSync(join(staging, 'entry.tsx'), 'utf8')).toBe(`import App from '../app';\nimport '../stores/budgetStore';\n`);
+	});
+
 	test('rewrites dynamic imports with ../ prefix', () => {
 		const staging = freshStaging();
 		const entry = writeEntry(`usePage(await (await import('./lib/page')).openPage());\n`);

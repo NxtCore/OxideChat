@@ -37,6 +37,8 @@ jobs:
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 2
 
             - name: AGENTS.md stays small and lists every topic file
               run: |
@@ -47,16 +49,32 @@ jobs:
             - name: Released migrations are unchanged
               run: bash scripts/check-migrations.sh
 
+            # Steps are skipped instead of the job or workflow, because this job is a required check. A pull request is
+            # checked out as its merge commit, whose first parent is the target branch.
+            - name: Does the pull request change what the Rust checks read?
+              id: rust
+              run: |
+                  changed=all
+                  if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                      changed=$(git diff --name-only --no-renames HEAD^1 HEAD -- \
+                          src migrations .sqlx .cargo Cargo.toml Cargo.lock clippy.toml legacy/types/generated .github/workflows/tests.yml)
+                  fi
+                  echo "${changed:-Nothing, so Clippy and the tests are skipped}"
+                  echo "changed=${changed:+true}" >> "$GITHUB_OUTPUT"
+
             - name: Install Rust
+              if: steps.rust.outputs.changed == 'true'
               uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
               with:
                   toolchain: stable
                   components: clippy
 
             - name: Cache cargo
+              if: steps.rust.outputs.changed == 'true'
               uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
             - name: Cache SQLx CLI
+              if: steps.rust.outputs.changed == 'true'
               id: sqlx-cli-cache
               uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
               with:
@@ -66,19 +84,23 @@ jobs:
                   key: sqlx-cli-${{ runner.os }}-0.9.1-postgres
 
             - name: Install SQLx CLI
-              if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
+              if: steps.rust.outputs.changed == 'true' && steps.sqlx-cli-cache.outputs.cache-hit != 'true'
               run: cargo install sqlx-cli --version 0.9.1 --force --no-default-features --features postgres --locked
 
             - name: Run migrations
+              if: steps.rust.outputs.changed == 'true'
               run: sqlx migrate run
 
             - name: Clippy
+              if: steps.rust.outputs.changed == 'true'
               run: cargo clippy --all-targets -- -D warnings
 
             - name: Test
+              if: steps.rust.outputs.changed == 'true'
               run: cargo test
 
             - name: Generated frontend types are current
+              if: steps.rust.outputs.changed == 'true'
               run: git diff --exit-code legacy/types/generated
 
     host:

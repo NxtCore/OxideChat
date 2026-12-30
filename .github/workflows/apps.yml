@@ -1,0 +1,328 @@
+name: Apps
+
+# The installed apps load their interface from the server's image, so a release needs no new apps. Build them by hand
+# when the native shell, the host or the packaging changed. Choose a v* tag under "Use workflow from" to get a signed
+# Android app; every other ref signs it with a debug key.
+on:
+    workflow_dispatch:
+        inputs:
+            version:
+                description: App version such as 0.9.1 (empty = version of the chosen tag)
+                type: string
+            android:
+                description: Android (arm64 and armv7)
+                type: boolean
+                default: false
+            linux_x64:
+                description: Linux x64
+                type: boolean
+                default: false
+            linux_arm64:
+                description: Linux arm64
+                type: boolean
+                default: false
+            windows_x64:
+                description: Windows x64
+                type: boolean
+                default: false
+            windows_arm64:
+                description: Windows arm64
+                type: boolean
+                default: false
+            ios:
+                description: iOS (simulator app and unsigned device build)
+                type: boolean
+                default: false
+    pull_request:
+        branches: [master]
+        paths:
+            - 'THIRD_PARTY_NOTICES.md'
+            - 'frontend/android/**'
+            - 'frontend/host/**'
+            - 'frontend/icons/icon.svg'
+            - 'frontend/lib/app-licenses.tsx'
+            - 'frontend/lib/licenses.ts'
+            - 'frontend/lib/shell*.ts'
+            - 'frontend/nsh.json'
+            - 'frontend/package.json'
+            - 'frontend/bun.lock'
+            - 'frontend/scripts/install-nsh.sh'
+            - 'frontend/scripts/interface-config.mjs'
+            - 'frontend/scripts/nsh.mjs'
+            - 'frontend/scripts/package-native.mjs'
+            - 'frontend/scripts/shell-jar.mjs'
+            - 'frontend/scripts/staging.mjs'
+            - 'frontend/shell.tsx'
+            - 'frontend/theme.json'
+            - 'scripts/licenses/**'
+            - 'scripts/plan-apps.sh'
+            - 'scripts/show-checksums.sh'
+            - 'scripts/sign-android.sh'
+            - 'scripts/third-party-licenses.ts'
+            - '.github/workflows/apps.yml'
+
+permissions:
+    contents: read
+
+concurrency:
+    group: apps-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: true
+
+env:
+    BUILD_TOOLS: 36.0.0
+    NDK_VERSION: 29.0.14206865
+
+jobs:
+    plan:
+        name: Plan
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        outputs:
+            version: ${{ steps.plan.outputs.version }}
+            desktop: ${{ steps.plan.outputs.desktop }}
+        steps:
+            # Owners of the organization are administrators of every repository in it.
+            - name: Only administrators start app builds
+              if: github.event_name == 'workflow_dispatch'
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  ACTOR: ${{ github.triggering_actor }}
+              run: |
+                  role=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .role_name)
+                  if [ "$role" != admin ]; then
+                      echo "::error::Only administrators can build the apps; $ACTOR has the role $role."
+                      exit 1
+                  fi
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Choose the version and the desktop builds
+              id: plan
+              env:
+                  VERSION: ${{ inputs.version }}
+                  INPUTS: ${{ toJSON(inputs) }}
+              run: scripts/plan-apps.sh >> "$GITHUB_OUTPUT"
+
+    android:
+        name: Android
+        needs: plan
+        if: github.event_name == 'pull_request' || inputs.android
+        runs-on: ubuntu-24.04
+        timeout-minutes: 90
+        defaults:
+            run:
+                working-directory: frontend
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+              with:
+                  toolchain: stable
+                  targets: aarch64-linux-android,armv7-linux-androideabi
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+            - name: Install Android tools and pinned NSH
+              run: |
+                  if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" || ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]]; then
+                      "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+                  fi
+                  sdk="$RUNNER_TEMP/android-sdk"
+                  mkdir -p "$sdk/platforms" "$sdk/build-tools"
+                  ln -s "$ANDROID_HOME/platforms/android-36" "$sdk/platforms/android-36"
+                  ln -s "$ANDROID_HOME/build-tools/$BUILD_TOOLS" "$sdk/build-tools/$BUILD_TOOLS"
+                  echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+                  echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+                  echo "$ANDROID_HOME/build-tools/$BUILD_TOOLS" >> "$GITHUB_PATH"
+                  sh scripts/install-nsh.sh "$RUNNER_TEMP"
+                  echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+                  bun install --frozen-lockfile --ignore-scripts
+            - name: Package the APK and Play bundle with the Rust host
+              env:
+                  APP_VERSION: ${{ needs.plan.outputs.version }}
+              run: |
+                  out="$RUNNER_TEMP/packages"
+                  for format in apk aab; do
+                      bun run app:android --format "$format" --app-version "$APP_VERSION" --out "$out"
+                  done
+                  apksigner verify "$out/OxideChat.apk"
+                  aapt2 dump badging "$out/OxideChat.apk" > "$RUNNER_TEMP/badging"
+                  grep -F "package: name='$(jq -er .id nsh.json)'" "$RUNNER_TEMP/badging"
+                  grep -F "android.permission.INTERNET" "$RUNNER_TEMP/badging"
+                  unzip -tq "$out/OxideChat.aab"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: android-debug
+                  path: |
+                      ${{ runner.temp }}/packages/OxideChat.apk
+                      ${{ runner.temp }}/packages/OxideChat.aab
+                  if-no-files-found: error
+                  retention-days: 1
+
+    sign:
+        name: Sign Android
+        if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+        needs: android
+        environment: release
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  sparse-checkout: |
+                      scripts/sign-android.sh
+                      scripts/show-checksums.sh
+                  sparse-checkout-cone-mode: false
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: android-debug
+                  path: packages
+            - name: Install Android signing tools
+              run: |
+                  if [[ ! -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" ]]; then
+                      "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;$BUILD_TOOLS"
+                  fi
+                  echo "$ANDROID_HOME/build-tools/$BUILD_TOOLS" >> "$GITHUB_PATH"
+            - name: Sign and verify both certificates
+              env:
+                  ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+                  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+                  ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+                  ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+                  ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+                  ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+                  ANDROID_UPLOAD_KEY_ALIAS: ${{ vars.ANDROID_UPLOAD_KEY_ALIAS }}
+                  ANDROID_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
+              run: scripts/sign-android.sh packages signed
+            - name: Show the checksums
+              run: scripts/show-checksums.sh Android signed/OxideChat.apk signed/OxideChat.aab
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: OxideChat-Android
+                  path: signed/
+                  if-no-files-found: error
+                  retention-days: 14
+
+    desktop:
+        name: ${{ matrix.name }}
+        needs: plan
+        if: needs.plan.outputs.desktop != '[]'
+        # NSH builds the desktop apps for the processor it runs on.
+        runs-on: ${{ matrix.runner }}
+        timeout-minutes: 90
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.plan.outputs.desktop) }}
+        defaults:
+            run:
+                shell: bash
+                working-directory: frontend
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+              with:
+                  toolchain: stable
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+            - name: Install GTK and WebKitGTK
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y -qq clang libgtk-4-dev libwebkitgtk-6.0-dev
+            - name: Install pinned NSH and dependencies
+              run: |
+                  sh scripts/install-nsh.sh "$RUNNER_TEMP"
+                  echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+                  bun install --frozen-lockfile --ignore-scripts
+            - name: Package with the Rust host
+              env:
+                  APP_VERSION: ${{ needs.plan.outputs.version }}
+              run: |
+                  bun run ${{ matrix.command }} --app-version "$APP_VERSION"
+            # NSH writes each archive a second time without version and processor, and names every installer the same.
+            - name: Collect the files and show their checksums
+              env:
+                  APP_VERSION: ${{ needs.plan.outputs.version }}
+                  ID: ${{ matrix.id }}
+                  TITLE: ${{ matrix.name }}
+              run: |
+                  shopt -s nullglob
+                  mkdir "$RUNNER_TEMP/app"
+                  for file in .nsh/out/OxideChat-"$APP_VERSION"-* .nsh/out/*.deb; do mv "$file" "$RUNNER_TEMP/app/"; done
+                  if [ -f .nsh/out/OxideChat-setup.exe ]; then
+                      mv .nsh/out/OxideChat-setup.exe "$RUNNER_TEMP/app/OxideChat-$APP_VERSION-${ID/_/-}-setup.exe"
+                  fi
+                  ../scripts/show-checksums.sh "$TITLE" "$RUNNER_TEMP"/app/*
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: OxideChat-${{ matrix.id }}
+                  path: ${{ runner.temp }}/app/
+                  if-no-files-found: error
+                  retention-days: 14
+
+    ios:
+        name: iOS (${{ matrix.output }})
+        needs: plan
+        if: github.event_name == 'workflow_dispatch' && inputs.ios
+        runs-on: xcode-27
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - target: aarch64-apple-ios-sim
+                      command: app:ios:simulator
+                      output: ios-simulator
+                    - target: aarch64-apple-ios
+                      command: app:ios
+                      output: ios
+        env:
+            APP: .nsh/out/${{ matrix.output }}/OxideChat.app
+        defaults:
+            run:
+                working-directory: frontend
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+              with:
+                  toolchain: stable
+                  targets: ${{ matrix.target }}
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+            - name: Install pinned NSH and dependencies
+              run: |
+                  xcodebuild -version
+                  sh scripts/install-nsh.sh "$RUNNER_TEMP"
+                  echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+                  bun install --frozen-lockfile --ignore-scripts
+            - name: Package with the Rust host
+              env:
+                  APP_VERSION: ${{ needs.plan.outputs.version }}
+              run: |
+                  bun run ${{ matrix.command }} --app-version "$APP_VERSION"
+                  test -s "$APP/nsh/bundle.nshc"
+                  test "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")" = "$(jq -r .id nsh.json)"
+            - name: Launch on an iPhone simulator
+              if: matrix.target == 'aarch64-apple-ios-sim'
+              run: |
+                  device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+                  xcrun simctl bootstatus "$device" -b
+                  xcrun simctl install "$device" "$APP"
+                  pid=$(xcrun simctl launch "$device" "$(jq -r .id nsh.json)" | awk '{print $NF}')
+                  sleep 5
+                  kill -0 "$pid"
+            - name: Archive the simulator app
+              if: matrix.target == 'aarch64-apple-ios-sim'
+              run: |
+                  ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/OxideChat-simulator.zip"
+                  ../scripts/show-checksums.sh "iOS simulator" "$RUNNER_TEMP/OxideChat-simulator.zip"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: matrix.target == 'aarch64-apple-ios-sim'
+              with:
+                  name: OxideChat-simulator
+                  path: ${{ runner.temp }}/OxideChat-simulator.zip
+                  if-no-files-found: error
+                  retention-days: 7

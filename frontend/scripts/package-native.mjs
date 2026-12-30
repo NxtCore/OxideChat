@@ -7,14 +7,14 @@ import {startNsh} from './nsh.mjs';
 import {stageEntry} from './staging.mjs';
 
 const frontendDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-/** Per target, the package NSH generates for the app and the Rust target whose crates it links. */
+/** Per target, the package NSH generates for the app and the Rust target whose crates it links, if not this machine's. */
 const nativeTargets = new Map([
 	['android', ['android', 'aarch64-linux-android']],
 	['ios', ['ios-app', 'aarch64-apple-ios']],
 	['ios-simulator', ['ios-app', 'aarch64-apple-ios-sim']],
-	['linux', ['linux-app', 'x86_64-unknown-linux-gnu']],
+	['linux', ['linux-app']],
 	['macos', ['macos-app', 'aarch64-apple-darwin']],
-	['windows', ['windows-app', 'x86_64-pc-windows-msvc']],
+	['windows', ['windows-app']],
 ]);
 const args = process.argv.slice(2);
 
@@ -32,9 +32,9 @@ async function stageLicenses(target, staging) {
 	// Generates the Rust packages of the app, which `nsh package` then reuses.
 	const code = await runNsh(['build', staging, '--out', join(staging, 'build')]);
 	if (code !== 0) throw new Error(`nsh build failed (${code ?? 'interrupted'})`);
-	const [name, rustTarget] = nativeTargets.get(target);
+	const [name, ...rustTarget] = nativeTargets.get(target);
 	const manifest = join(staging, '.nsh/rust-describe', name, 'Cargo.toml');
-	const licenses = execFileSync('bun', ['../scripts/third-party-licenses.ts', 'app', manifest, rustTarget], {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit']});
+	const licenses = execFileSync('bun', ['../scripts/third-party-licenses.ts', 'app', manifest, ...rustTarget], {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit']});
 	writeFileSync(join(staging, 'licenses.ts'), `export const licenses: [string, string][] = ${licenses};\n`);
 	const entry = join(staging, 'entry.tsx');
 	const source = readFileSync(entry, 'utf8');

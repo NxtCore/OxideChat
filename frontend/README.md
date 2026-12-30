@@ -108,9 +108,25 @@ Raise the NSH version in `scripts/install-nsh.sh` only after the apps with that 
 
 To work on the interface itself without the connect screen, set `url` in `server.json` and run `nsh run main.tsx --target linux`.
 
+### Building the apps in CI
+
+A release tag builds only the server image. To build apps, an administrator of the repository opens Actions, Apps, Run workflow and chooses:
+
+- **Use workflow from**: the `v*` tag to build. Only a tag gives a signed Android app; tags before `v0.9.1` do not have this workflow.
+- **App version**: optional. Without it the apps carry the version of the tag, or on a branch the one in `nsh.json`.
+- The platforms: Android, Linux x64 and arm64, Windows x64 and arm64, iOS.
+
+The same from a terminal:
+
+```bash
+gh workflow run apps.yml --ref v0.9.1 -f android=true -f windows_x64=true
+```
+
+The results are artifacts of the run, and its summary page lists the SHA-256 checksum of every file. GitHub packs each artifact into a zip; the checksums are those of the files inside. Linux gives a `.deb` and a `.tar.gz`, Windows a `.zip` and, if the runner has Inno Setup, an installer. The Windows files are not signed, so SmartScreen warns about an unknown publisher.
+
 ### Android signing
 
-The Android workflow builds APK and AAB files on native packaging PRs, manual runs and `v*` release tags. PRs and manual runs produce only `android-debug`. On a tag push, a separate job in the protected `release` environment signs the files, verifies both certificates and saves `OxideChat-Android` for 14 days. The artifact contains `OxideChat.apk` for direct installation, `OxideChat.aab` for Play Console and `SHA256SUMS`. Publishing to a store or GitHub Releases is a separate step.
+The Apps workflow builds APK and AAB files on native packaging PRs and on manual runs with Android chosen. PRs and runs on a branch produce only `android-debug`. On a run for a `v*` tag, a separate job in the protected `release` environment signs the files, verifies both certificates and saves `OxideChat-Android` for 14 days. The artifact contains `OxideChat.apk` for direct installation, `OxideChat.aab` for Play Console and `SHA256SUMS`. Publishing to a store or GitHub Releases is a separate step.
 
 | Purpose | GitHub environment secrets | Environment variables |
 | --- | --- | --- |
@@ -119,7 +135,7 @@ The Android workflow builds APK and AAB files on native packaging PRs, manual ru
 
 Use separate PKCS12 keystores encoded as single-line Base64, with the same password for each key and its own keystore. Certificate fingerprints are lowercase SHA-256 hex of the DER certificate without separators. Back up the signing material offline. Keep the APK key for the life of the app. To let Play and direct installs update each other, supply the existing APK signing key when enrolling in [Play App Signing](https://developer.android.com/studio/publish/app-signing) and register the separate upload certificate. The NSH server interface has its own signing root.
 
-The Android application ID and iOS bundle ID are both `app.nxtcore.oxidechat`. The NSH host and server certificate must use this same ID. The tag without `v` sets the Android version name. Increase `build` in `nsh.json` before each new native upload to Play. This is both the Android version code and the shipped NSH build. Coordinate any increase with the server interface build, which must stay higher. A server-only change needs no new Play upload.
+The Android application ID and iOS bundle ID are both `app.nxtcore.oxidechat`. The NSH host and server certificate must use this same ID. The app version of the run sets the Android version name. Increase `build` in `nsh.json` before each new native upload to Play. This is both the Android version code and the shipped NSH build. Coordinate any increase with the server interface build, which must stay higher. A server-only change needs no new Play upload.
 
 ### iOS devices and simulators
 
@@ -130,7 +146,7 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 bun run app:ios:simulator --run
 ```
 
-On an Intel Mac use `x86_64-apple-ios` for the simulator. The iOS workflow packages the simulator and unsigned device builds with Xcode 27 and checks that the simulator process stays running after launch. It runs on pushes of `v*` tags and on manual dispatch, not on pull requests, so start it by hand before a release when the native shell, host or packaging inputs changed. Only the device job on a pushed release tag uses Blacksmith. All other jobs use GitHub’s standard `xcode-27` runner. The `OxideChat-simulator` artifact contains the simulator app.
+On an Intel Mac use `x86_64-apple-ios` for the simulator. The Apps workflow packages the simulator and unsigned device builds with Xcode 27 and checks that the simulator process stays running after launch. It does not build iOS on pull requests, so start it by hand when the native shell, host or packaging inputs changed. The `OxideChat-simulator` artifact contains the simulator app.
 
 An unsigned device build cannot be installed. For a registered device, use a signing identity in your Mac’s keychain and a matching provisioning profile for `app.nxtcore.oxidechat`. Keep the profile outside the checkout. For example, with `IOS_SIGN_IDENTITY` and `IOS_PROFILE` set locally, run
 
@@ -206,7 +222,7 @@ Native apps only:
 - The request logs and the model list take about a second of CPU time to open on a desktop, other pages 0.1 to 0.3 seconds. On a phone they will feel slow.
 - Code in a chat is shown plain first and gets its colours a moment later, in a reply that still streams when the block ends: highlighting a growing block takes longer than a frame.
 - On Windows, only the connect screen, the download and the restart were tested, in Wine 12. The interface itself crashed there inside Wine's own text library, so it needs a real Windows.
-- The apps are not tested on macOS or on physical iOS devices. The iOS workflow does not submit to TestFlight or the App Store.
+- The apps are not tested on macOS or on physical iOS devices. The Apps workflow does not submit to TestFlight or the App Store.
 
 ## How close it is
 
