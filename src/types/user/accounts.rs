@@ -118,7 +118,9 @@ impl User {
 	/// Links a provider identity to this user.
 	///
 	/// Registration never verifies the email, so a password on the account may belong to someone who only
-	/// claimed the address: the password and every session are removed, and the provider is the way in from now on.
+	/// claimed the address: the password and every session are removed, and the provider is the way in from now on. What
+	/// else that person could have left behind goes too: personal API keys are revoked, MCP accounts removed and the user's
+	/// own MCP servers turned off, because they would receive what this user's chats send to tools.
 	///
 	/// Nothing is written and `false` is returned when the account is disabled; the row stays locked until the link is
 	/// stored, so a concurrent disable cannot slip in between.
@@ -147,9 +149,20 @@ impl User {
 			.execute(&mut *tx)
 			.await?;
 		if cleared.rows_affected() > 0 {
-			sqlx::query("DELETE FROM sessions WHERE user_id = $1").bind(self.id).execute(&mut *tx).await?;
+			for statement in [
+				"DELETE FROM sessions WHERE user_id = $1",
+				"UPDATE gateway_api_keys SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL",
+				"DELETE FROM mcp_connections WHERE user_id = $1",
+				"DELETE FROM mcp_oauth_pending WHERE user_id = $1",
+				"UPDATE mcp_servers SET is_enabled = FALSE, updated_at = NOW() WHERE owner_id = $1",
+			] {
+				sqlx::query(statement).bind(self.id).execute(&mut *tx).await?;
+			}
 		}
 		tx.commit().await?;
+		if cleared.rows_affected() > 0 {
+			crate::types::gateway::cache::invalidate_access();
+		}
 		Ok(true)
 	}
 

@@ -358,6 +358,43 @@ mod tests {
 		}
 
 		#[sqlx::test]
+		async fn linking_removes_what_a_squatter_could_have_left_behind(pool: PgPool) -> TestResult {
+			let owner = crate::tests::support::insert_user(&pool, "sam").await?;
+			let other = crate::tests::support::insert_user(&pool, "kim").await?;
+			let team: uuid::Uuid = sqlx::query_scalar("INSERT INTO teams (name) VALUES ('Team') RETURNING id").fetch_one(&pool).await?;
+			for (user, name) in [(owner, "sam"), (other, "kim")] {
+				sqlx::query("INSERT INTO gateway_api_keys (user_id, team_id, name, secret_hash, key_prefix, last_four) VALUES ($1, $2, $3, 'hash', $3, 'abcd')")
+					.bind(user)
+					.bind(team)
+					.bind(name)
+					.execute(&pool)
+					.await?;
+				let server: uuid::Uuid = sqlx::query_scalar("INSERT INTO mcp_servers (owner_id, name, transport, connection_config) VALUES ($1, 'Own', 'http', '{}') RETURNING id")
+					.bind(user)
+					.fetch_one(&pool)
+					.await?;
+				sqlx::query("INSERT INTO mcp_connections (server_id, user_id, label, access_token, token_endpoint, resource) VALUES ($1, $2, 'Work', 'token', 'https://example.com', 'https://example.com')")
+					.bind(server)
+					.bind(user)
+					.execute(&pool)
+					.await?;
+			}
+			let provider = provider(&pool, request("keycloak")).await?;
+			sign_in(&pool, &provider, &info(&provider, "1", "sam@example.com", Some(true))).await?;
+
+			for (user, expected) in [(owner, (0_i64, 0_i64, 0_i64)), (other, (1, 1, 1))] {
+				let left: (i64, i64, i64) = sqlx::query_as(
+					"SELECT (SELECT COUNT(*) FROM gateway_api_keys WHERE user_id = $1 AND revoked_at IS NULL), (SELECT COUNT(*) FROM mcp_connections WHERE user_id = $1), (SELECT COUNT(*) FROM mcp_servers WHERE owner_id = $1 AND is_enabled)",
+				)
+				.bind(user)
+				.fetch_one(&pool)
+				.await?;
+				assert_eq!(left, expected);
+			}
+			Ok(())
+		}
+
+		#[sqlx::test]
 		async fn a_verified_email_links_to_the_existing_account(pool: PgPool) -> TestResult {
 			let owner = crate::tests::support::insert_user(&pool, "sam").await?;
 			let provider = provider(&pool, request("keycloak")).await?;
