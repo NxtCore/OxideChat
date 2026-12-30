@@ -464,8 +464,8 @@ impl Message {
 
 		sqlx::query_as::<_, Message>(
 			r#"
-			INSERT INTO messages (chat_id, role, content, content_parts, model_id, reasoning_details, usage_details, cost_details, request_settings, parent_id, fork_index, is_active_fork)
-			VALUES ($1, $2, $3, COALESCE($11, '[]'::jsonb), $4, $5, $6, $7, $8, $9, $10, TRUE)
+			INSERT INTO messages (chat_id, role, content, content_parts, model_id, reasoning_details, usage_details, cost_details, request_settings, parent_id, fork_index, is_active_fork, guard_unchecked)
+			VALUES ($1, $2, $3, COALESCE($11, '[]'::jsonb), $4, $5, $6, $7, $8, $9, $10, TRUE, TRUE)
 			RETURNING *
 			"#,
 		)
@@ -596,12 +596,12 @@ impl Message {
 			INSERT INTO messages (
 				id, chat_id, role, content, content_parts, reasoning_content, model_id,
 				cost_details, usage_details, reasoning_details, request_settings, ui_state,
-				parent_id, fork_index, is_active_fork, created_at, guard_blocked, routed_model_id
+				parent_id, fork_index, is_active_fork, created_at, guard_blocked, routed_model_id, guard_unchecked
 			)
 			SELECT
 				u.id, $1, u.role, u.content, u.content_parts, u.reasoning_content, u.model_id,
 				u.cost_details, u.usage_details, u.reasoning_details, u.request_settings, u.ui_state,
-				u.parent_id, 1, TRUE, u.created_at, u.guard_blocked, source.routed_model_id
+				u.parent_id, 1, TRUE, u.created_at, u.guard_blocked, source.routed_model_id, COALESCE(source.guard_unchecked, TRUE)
 			FROM UNNEST(
 				$2::uuid[], $3::text[], $4::text[], $5::jsonb[], $6::text[], $7::uuid[],
 				$8::jsonb[], $9::jsonb[], $10::jsonb[], $11::jsonb[], $12::jsonb[], $13::uuid[], $14::timestamptz[],
@@ -713,8 +713,8 @@ impl Message {
 
 		sqlx::query(
 			r#"
-			INSERT INTO messages (id, chat_id, role, content, reasoning_content, parent_id, guard_blocked, fork_index, is_active_fork, created_at, updated_at)
-			SELECT u.id, u.chat_id, u.role, u.content, u.reasoning_content, u.parent_id, u.guard_blocked, 1, TRUE, u.created_at, u.created_at
+			INSERT INTO messages (id, chat_id, role, content, reasoning_content, parent_id, guard_blocked, fork_index, is_active_fork, created_at, updated_at, guard_unchecked)
+			SELECT u.id, u.chat_id, u.role, u.content, u.reasoning_content, u.parent_id, u.guard_blocked, 1, TRUE, u.created_at, u.created_at, TRUE
 			FROM UNNEST(
 				$1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::uuid[], $7::bool[], $8::timestamptz[]
 			) AS u(id, chat_id, role, content, reasoning_content, parent_id, guard_blocked, created_at)

@@ -12,6 +12,7 @@ use crate::types::chat::runner::agent::prompt_bytes;
 use crate::types::chat::runner::prepare::output_estimate;
 use crate::types::conversation::message_texts;
 use crate::types::models::Model;
+use crate::types::Message as ChatMessage;
 use crate::types::{BUDGET_RESERVATION_METADATA_KEY, BudgetAdmission, BudgetError, BudgetRequest, JobState, TokenEstimate};
 use rust_decimal::Decimal;
 use futures_util::StreamExt;
@@ -286,7 +287,7 @@ impl GuardMiddleware {
 			.inspect_err(|error| tracing::error!(%error, %chat_id, "failed to pin a rerouted chat"))
 	}
 
-	/// The new user message, checked by every rule.
+	/// The new user message and what the chat stored without a check, checked by every rule.
 	async fn check_web_chat(&self, messages: &[Message], subject: &GuardSubject, billing: &GuardBilling<'_>) -> anyhow::Result<Option<Checked>> {
 		let Some(prompt) = guard_prompt(messages) else {
 			return Ok(None);
@@ -295,7 +296,16 @@ impl GuardMiddleware {
 		if rules.is_empty() {
 			return Ok(None);
 		}
+		let stored = match &billing.chat_id {
+			Some(chat_id) => ChatMessage::guard_unchecked(&self.state.db, chat_id).await?,
+			None => Vec::new(),
+		};
+		let prompt = prompt.with_unchecked(stored.iter().map(|(_, text)| text.as_str()));
 		let results = evaluate(&self.state, &rules, &prompt, billing).await;
+		if !stored.is_empty() && matches!(outcome(&rules, &results, billing.chat_id, Outcome::Pass), Outcome::Pass) {
+			let ids: Vec<Uuid> = stored.into_iter().map(|(id, _)| id).collect();
+			ChatMessage::mark_guard_checked(&self.state.db, &ids).await?;
+		}
 		Ok(Some((rules, results)))
 	}
 

@@ -632,6 +632,33 @@ impl Message {
 		Ok(message)
 	}
 
+	/// The ID and text of the messages a turn would send that no turn was checked with, oldest first.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the query fails.
+	pub async fn guard_unchecked(pool: &PgPool, chat_id: &Uuid) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+		sqlx::query_as("SELECT id, content FROM messages WHERE chat_id = $1 AND guard_unchecked AND is_active_fork AND NOT guard_blocked ORDER BY created_at")
+			.bind(chat_id)
+			.fetch_all(pool)
+			.await
+	}
+
+	/// Notes that the guard rules let these messages through.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the update fails.
+	pub async fn mark_guard_checked(pool: &PgPool, ids: &[Uuid]) -> Result<(), sqlx::Error> {
+		sqlx::query("UPDATE messages SET guard_unchecked = FALSE WHERE id = ANY($1)").bind(ids).execute(pool).await?;
+		Ok(())
+	}
+
+	/// Stores a user message without answering it.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the insert fails.
 	pub async fn create_user_message(
 		pool: &PgPool,
 		chat_id: &Uuid,
@@ -644,8 +671,8 @@ impl Message {
 		let request_settings = RequestSettings::default();
 		sqlx::query_as::<_, Message>(
 			r#"
-			INSERT INTO messages (chat_id, role, content, model_id, reasoning_details, usage_details, cost_details, request_settings)
-			VALUES ($1, 'user', $2, $3, $4, $5, $6, $7)
+			INSERT INTO messages (chat_id, role, content, model_id, reasoning_details, usage_details, cost_details, request_settings, guard_unchecked)
+			VALUES ($1, 'user', $2, $3, $4, $5, $6, $7, TRUE)
 			RETURNING *
 			"#,
 		)
