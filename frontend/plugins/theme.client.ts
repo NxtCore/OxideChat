@@ -1,4 +1,6 @@
-import { useThemeStore } from '~/stores/theme';
+import {window} from '../lib/browser';
+import {defineNuxtPlugin} from '../lib/nuxt';
+import {useThemeStore} from '../stores/theme';
 
 export default defineNuxtPlugin(() => {
 	const themeStore = useThemeStore();

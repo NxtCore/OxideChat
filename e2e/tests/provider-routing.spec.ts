@@ -1,4 +1,5 @@
 import {test, expect} from './support/fixtures';
+import {installAppRuntime} from './support/runtime';
 import {uniqueName} from './support/gateway';
 import {MEMBER, MOCK_LLM_KEY, MOCK_LLM_URL} from './support/constants';
 
@@ -120,9 +121,10 @@ test.describe('provider routing', () => {
 		const before = (await api.get('/api/v1/config')).provider_routing;
 		const team = await api.post('/api/v1/admin/teams', {name: uniqueName('SelectorTeam'), member_ids: [seed.memberId]});
 		const visitor = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}});
+		await installAppRuntime(visitor);
 		const page = await visitor.newPage();
 		const selectorEnabled = () =>
-			page.evaluate(() => (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$pinia.state.value.main.base?.chat_provider_selector?.enabled ?? null);
+			page.evaluate(() => window.__oxideApp.$pinia.state.value.main.base?.chat_provider_selector?.enabled ?? null);
 		try {
 			await api.patch('/api/v1/admin/config', {provider_routing: {...before, selector_enabled: false}});
 			await api.put(`/api/v1/admin/teams/${team.id}`, {

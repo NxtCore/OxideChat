@@ -1,0 +1,8 @@
+.nsh/
+node_modules/
+keys/
+.output/
+target/
+
+*.mobileprovision
+*.pfx

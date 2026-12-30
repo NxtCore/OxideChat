@@ -1,4 +1,5 @@
-import type {ChatShareResponse, CreateChatShareRequest, SharedChatResponse, UpdateChatShareRequest} from '~/types/chat';
+import {useNuxtApp} from '../../lib/nuxt';
+import type {ChatShareResponse, CreateChatShareRequest, SharedChatResponse, UpdateChatShareRequest} from '../../../legacy/types/chat';
 
 export async function getChatShare(chatId: string): Promise<ChatShareResponse | null> {
 	const {$customFetch} = useNuxtApp();

@@ -1,4 +1,5 @@
-import type {ProviderBillingOverview} from '~/types/providers';
+import {formatCurrency} from './format';
+import type {ProviderBillingOverview} from '../../legacy/types/providers';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -19,7 +20,8 @@ export function billingStatusKey(billing: ProviderBillingOverview): string {
 export function upstreamSummary(billing: ProviderBillingOverview, t: Translate): string {
 	const metric = billing.upstream;
 	if (!metric) return '';
-	if (metric.metric_kind === 'CREDIT_BALANCE') return t('settings.providers.billing.credits_remaining', {amount: formatCurrency(metric.remaining_amount, metric.currency)});
+	if (metric.metric_kind === 'CREDIT_BALANCE')
+		return t('settings.providers.billing.credits_remaining', {amount: formatCurrency(metric.remaining_amount, metric.currency)});
 	return t('settings.providers.billing.spent_month', {amount: formatCurrency(metric.spent_amount, metric.currency)});
 }
 
@@ -31,7 +33,10 @@ export function upstreamDetail(billing: ProviderBillingOverview, t: Translate): 
 	if (decimal(metric.spent_amount) > decimal(metric.limit_amount)) {
 		return t('settings.providers.billing.over_threshold', {amount: formatCurrency(decimal(metric.spent_amount) - decimal(metric.limit_amount), metric.currency)});
 	}
-	return t('settings.providers.billing.remaining_threshold', {amount: formatCurrency(metric.remaining_amount, metric.currency), threshold: formatCurrency(metric.limit_amount, metric.currency)});
+	return t('settings.providers.billing.remaining_threshold', {
+		amount: formatCurrency(metric.remaining_amount, metric.currency),
+		threshold: formatCurrency(metric.limit_amount, metric.currency),
+	});
 }
 
 /** How much of the provider's limit is spent, 0 to 100; 0 without a limit. */

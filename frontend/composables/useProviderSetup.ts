@@ -1,15 +1,25 @@
-import {useMainStore} from '~/stores';
-import type {ExchangeRate} from '~/types/generated/ExchangeRate';
-import type {FixedModel} from '~/types/generated/FixedModel';
-import type {Protocol} from '~/types/generated/Protocol';
-import type {ProviderKind} from '~/types/generated/ProviderKind';
-import type {ProviderReportedCost} from '~/types/generated/ProviderReportedCost';
-import type {ProviderResponse} from '~/types/generated/ProviderResponse';
-import type {TestProviderResponse} from '~/types/generated/TestProviderResponse';
-import {KIND_VENDOR, PRICING_REGIONS, REGIONAL_VENDORS, VENDOR_PROFILES} from '~/types/generated/vendors';
-import {CHAT_PROTOCOLS, DECISION_PROTOCOLS, KIND_CHAT_PROTOCOL, KIND_OWN_API, KIND_OWN_PROTOCOLS, MEDIA_PROTOCOLS, UPSTREAM_PATHS} from '~/types/generated/protocols';
-import type {CloudFieldKey, CloudTemplate} from '~/utils/cloudProviders';
-import {hostedTemplateOf, type HostedTemplate} from '~/utils/providerTemplates';
+import {reactive, ref, watch, computed} from '../lib/vue';
+import {exchangeRates, testSavedProvider, testProviderConfig, saveProvider} from './api/providers';
+import {useMainStore} from '../stores';
+import type {ExchangeRate} from '../../legacy/types/generated/ExchangeRate';
+import type {FixedModel} from '../../legacy/types/generated/FixedModel';
+import type {Protocol} from '../../legacy/types/generated/Protocol';
+import type {ProviderKind} from '../../legacy/types/generated/ProviderKind';
+import type {ProviderReportedCost} from '../../legacy/types/generated/ProviderReportedCost';
+import type {ProviderResponse} from '../../legacy/types/generated/ProviderResponse';
+import type {TestProviderResponse} from '../../legacy/types/generated/TestProviderResponse';
+import {KIND_VENDOR, PRICING_REGIONS, REGIONAL_VENDORS, VENDOR_PROFILES} from '../../legacy/types/generated/vendors';
+import {
+	CHAT_PROTOCOLS,
+	DECISION_PROTOCOLS,
+	KIND_CHAT_PROTOCOL,
+	KIND_OWN_API,
+	KIND_OWN_PROTOCOLS,
+	MEDIA_PROTOCOLS,
+	UPSTREAM_PATHS,
+} from '../../legacy/types/generated/protocols';
+import type {CloudFieldKey, CloudTemplate} from '../../legacy/utils/cloudProviders';
+import {hostedTemplateOf, type HostedTemplate} from '../../legacy/utils/providerTemplates';
 
 export type ReportedUnitOption = 'off' | ProviderReportedCost['unit'];
 export const REPORTED_COST_UNITS: ReportedUnitOption[] = ['off', 'usd', 'currency', 'credits'];
@@ -63,25 +73,40 @@ export function useProviderSetup() {
 	watch(cloudValues, () => applyCloud(false));
 	let tested = 0;
 	watch(
-		() => [form.kind, form.baseUrl, form.apiKey, form.googleAuth, form.awsAuth, form.awsRegion, form.awsKeyId, form.awsSecret, form.protocols, form.chatProtocol, form.paths, form.vendor, form.fixedModels, form.models],
+		() => [
+			form.kind,
+			form.baseUrl,
+			form.apiKey,
+			form.googleAuth,
+			form.awsAuth,
+			form.awsRegion,
+			form.awsKeyId,
+			form.awsSecret,
+			form.protocols,
+			form.chatProtocol,
+			form.paths,
+			form.vendor,
+			form.fixedModels,
+			form.models,
+		],
 		() => {
 			tested += 1;
 			testResult.value = null;
 		},
-		{deep: true},
+		{deep: true}
 	);
 	watch(
 		() => form.kind,
 		value => {
 			if (value === 'BEDROCK') form.googleAuth = false;
 			else form.awsAuth = false;
-		},
+		}
 	);
 	watch(
 		() => form.fixedModels,
 		fixed => {
 			if (fixed && !form.models.length) form.models = [{...EMPTY_MODEL}];
-		},
+		}
 	);
 
 	let templateRegion: string | undefined;
@@ -112,7 +137,25 @@ export function useProviderSetup() {
 	}
 
 	function reset(kind: ProviderKind | '') {
-		Object.assign(form, {name: '', apiKey: '', baseUrl: '', isEnabled: true, protocols: [], chatProtocol: null, paths: {}, kind, vendor: '', googleAuth: false, region: 'global', awsAuth: false, awsRegion: '', awsKeyId: '', awsSecret: '', fixedModels: false, models: []});
+		Object.assign(form, {
+			name: '',
+			apiKey: '',
+			baseUrl: '',
+			isEnabled: true,
+			protocols: [],
+			chatProtocol: null,
+			paths: {},
+			kind,
+			vendor: '',
+			googleAuth: false,
+			region: 'global',
+			awsAuth: false,
+			awsRegion: '',
+			awsKeyId: '',
+			awsSecret: '',
+			fixedModels: false,
+			models: [],
+		});
 		applyReportedCost(null);
 		existing.value = null;
 		testResult.value = null;
@@ -172,7 +215,9 @@ export function useProviderSetup() {
 			return '';
 		}
 	});
-	const hostVendor = computed(() => Object.entries(VENDOR_PROFILES).find(([, hosts]) => hosts.some(h => (h.startsWith('.') ? host.value.endsWith(h) : host.value === h)))?.[0]);
+	const hostVendor = computed(
+		() => Object.entries(VENDOR_PROFILES).find(([, hosts]) => hosts.some(h => (h.startsWith('.') ? host.value.endsWith(h) : host.value === h)))?.[0]
+	);
 	const autoVendor = computed(() => hostVendor.value ?? (kind.value ? KIND_VENDOR[kind.value] : null) ?? null);
 	const vendor = computed(() => form.vendor.trim() || autoVendor.value);
 	const pricingRegions = computed(() => (vendor.value ? (REGIONAL_VENDORS[vendor.value] ?? []) : []));
@@ -235,7 +280,7 @@ export function useProviderSetup() {
 		return Object.fromEntries(
 			Object.entries(form.paths)
 				.map(([usual, custom]) => [usual, custom.trim()])
-				.filter(([, custom]) => custom),
+				.filter(([, custom]) => custom)
 		);
 	}
 
@@ -288,7 +333,8 @@ export function useProviderSetup() {
 		const isVeo = (model: FixedModel) => videos && model.id.trim().toLowerCase().startsWith('veo') && !model.capabilities.length && !model.output_modalities.length;
 		const models = form.models.map(model => ({...model, ...(isVeo(model) && VIDEO_MODEL), id: model.id.trim(), alias: model.alias?.trim() || null, chat_protocol: model.chat_protocol || undefined}));
 		const names = models.map(model => (model.alias ?? model.id).toLowerCase());
-		if (!models.length || models.some(model => !model.id) || new Set(models.map(model => model.id)).size !== models.length || new Set(names).size !== names.length) return undefined;
+		if (!models.length || models.some(model => !model.id) || new Set(models.map(model => model.id)).size !== models.length || new Set(names).size !== names.length)
+			return undefined;
 		return models;
 	}
 
@@ -356,10 +402,17 @@ export function useProviderSetup() {
 			const result =
 				saved && testMode.value === 'saved'
 					? await testSavedProvider<TestProviderResponse>(saved.id)
-					: await testProviderConfig<TestProviderResponse>({kind: kind.value, base_url: baseUrl.value, ...(form.googleAuth || form.awsAuth ? {} : {api_key: form.apiKey}), ...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}), ...settings(models)});
+					: await testProviderConfig<TestProviderResponse>({
+							kind: kind.value,
+							base_url: baseUrl.value,
+							...(form.googleAuth || form.awsAuth ? {} : {api_key: form.apiKey}),
+							...(form.awsAuth ? {aws: awsBody() ?? undefined} : {}),
+							...settings(models),
+						});
 			if (run !== tested) return null;
 			testResult.value = result;
-			if (result.success && !result.endpoint_checked) store.toast(store.getTranslation('settings.providers.test_fixed', {count: result.models_found}), {type: 'info'});
+			if (result.success && !result.endpoint_checked)
+				store.toast(store.getTranslation('settings.providers.test_fixed', {count: result.models_found}), {type: 'info'});
 			else if (result.success) store.toast(store.getTranslation('settings.providers.test_success', {count: result.models_found}), {type: 'success'});
 			else store.toast(store.getTranslation('settings.providers.test_failed'), {type: 'error', description: result.message});
 			return result;

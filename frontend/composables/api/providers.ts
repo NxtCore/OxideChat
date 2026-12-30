@@ -1,5 +1,6 @@
-import type {ProviderResponse} from '~/types/generated/ProviderResponse';
-import type {ExchangeRate} from '~/types/generated/ExchangeRate';
+import {useNuxtApp} from '../../lib/nuxt';
+import type {ProviderResponse} from '../../../legacy/types/generated/ProviderResponse';
+import type {ExchangeRate} from '../../../legacy/types/generated/ExchangeRate';
 export const adminProviders = () => useNuxtApp().$customFetch('/api/v1/admin/providers');
 
 export const adminProvider = (id: string) => useNuxtApp().$customFetch<ProviderResponse>(`/api/v1/admin/providers/${id}`);

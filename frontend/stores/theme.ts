@@ -1,12 +1,28 @@
-import {defineStore} from 'pinia';
-import type {ThemeCssVars, FetchedTheme} from '~/types/chat';
-import {applyThemeToElement, applyAccentToElement, clearAccentFromElement, clearThemeFromElement, getSystemTheme, type ThemeMode, type ThemePreference, type ThemeState} from '~/lib/apply-theme';
-import {fetchThemeFromUrl, hasThemeVars, isSameTheme, THEME_URLS} from '~/lib/theme-utils';
-
-const THEME_STORE_KEY = 'oxide-theme-store';
+import {sessionEpoch} from '../../legacy/utils/inflight';
+import {window, document} from '../lib/browser';
+import {defineStore} from '../lib/pinia';
+import type {ThemeCssVars, FetchedTheme} from '../../legacy/types/chat';
+import {
+	applyThemeToElement,
+	applyAccentToElement,
+	clearAccentFromElement,
+	clearThemeFromElement,
+	getSystemTheme,
+	type ThemeMode,
+	type ThemePreference,
+	type ThemeState,
+} from '../lib/apply-theme';
+import {fetchThemeFromUrl, hasThemeVars, isSameTheme, THEME_URLS} from '../lib/theme-utils';
+import {THEME_STORE_KEY} from '../../legacy/utils/themeStorage';
 const themeCache = new Map<string, FetchedTheme>();
 const inflightThemeFetches = new Map<string, Promise<FetchedTheme>>();
 let activeFetchAllCount = 0;
+
+export function clearThemeStoreCaches() {
+	themeCache.clear();
+	inflightThemeFetches.clear();
+	activeFetchAllCount = 0;
+}
 
 function fetchThemeCached(url: string): Promise<FetchedTheme> {
 	const cached = themeCache.get(url);
@@ -15,15 +31,16 @@ function fetchThemeCached(url: string): Promise<FetchedTheme> {
 	const inflight = inflightThemeFetches.get(url);
 	if (inflight) return inflight;
 
+	const epoch = sessionEpoch();
 	const promise = fetchThemeFromUrl(url)
 		.then(theme => {
-			if (!theme.error) {
+			if (epoch === sessionEpoch() && !theme.error) {
 				themeCache.set(url, theme);
 			}
 			return theme;
 		})
 		.finally(() => {
-			inflightThemeFetches.delete(url);
+			if (epoch === sessionEpoch()) inflightThemeFetches.delete(url);
 		});
 
 	inflightThemeFetches.set(url, promise);
@@ -152,6 +169,15 @@ export const useThemeStore = defineStore('theme', {
 			this.apply();
 		},
 
+		resetAccountTheme() {
+			clearThemeStoreCaches();
+			this.fetchedThemes = [];
+			this.customThemeUrls = [];
+			this.isLoadingThemes = false;
+			this.workspaceAccent = null;
+			this.resetTheme();
+		},
+
 		resetTheme() {
 			if (typeof document !== 'undefined') {
 				clearThemeFromElement(document.body);
@@ -198,24 +224,28 @@ export const useThemeStore = defineStore('theme', {
 				return;
 			}
 
+			const epoch = sessionEpoch();
 			activeFetchAllCount += 1;
 			this.isLoadingThemes = true;
 			try {
 				const results = await Promise.all(urls.map(fetchThemeCached));
+				if (epoch !== sessionEpoch()) return;
 				const byUrl = new Map(results.map(theme => [theme.url, theme]));
-				this.fetchedThemes = this.allThemeUrls
-					.map(url => themeCache.get(url) ?? byUrl.get(url))
-					.filter((theme): theme is FetchedTheme => theme !== undefined);
+				this.fetchedThemes = this.allThemeUrls.map(url => themeCache.get(url) ?? byUrl.get(url)).filter((theme): theme is FetchedTheme => theme !== undefined);
 			} catch (e) {
 				console.error('Failed to fetch themes:', e);
 			} finally {
-				activeFetchAllCount = Math.max(0, activeFetchAllCount - 1);
-				this.isLoadingThemes = activeFetchAllCount > 0;
+				if (epoch === sessionEpoch()) {
+					activeFetchAllCount = Math.max(0, activeFetchAllCount - 1);
+					this.isLoadingThemes = activeFetchAllCount > 0;
+				}
 			}
 		},
 
 		async importTheme(url: string) {
+			const epoch = sessionEpoch();
 			const theme = await fetchThemeFromUrl(url);
+			if (epoch !== sessionEpoch()) return;
 			if (theme.error) {
 				throw new Error(theme.error);
 			}

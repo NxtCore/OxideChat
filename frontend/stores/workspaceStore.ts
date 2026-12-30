@@ -1,11 +1,13 @@
-import {defineStore} from 'pinia';
-import {useMainStore} from './index';
+import {sessionEpoch} from '../../legacy/utils/inflight';
+import {window} from '../lib/browser';
+import {useNuxtApp} from '../lib/nuxt';
+import {ACTIVE_WORKSPACE_KEY, clearChatDraft} from '../../legacy/utils/chatDraft';
+import {defineStore} from '../lib/pinia';
+import {useMainStore} from './';
 import {useThemeStore} from './theme';
 import {useChatStore} from './chatStore';
-import type {Workspace, CreateWorkspaceRequest, UpdateWorkspaceRequest, DeleteWorkspaceOptions} from '~/types/chat';
-import type {DeletedChatsResponse} from '~/types/generated/DeletedChatsResponse';
-
-const ACTIVE_WORKSPACE_KEY = 'oxide-active-workspace';
+import type {Workspace, CreateWorkspaceRequest, UpdateWorkspaceRequest, DeleteWorkspaceOptions} from '../../legacy/types/chat';
+import type {DeletedChatsResponse} from '../../legacy/types/generated/DeletedChatsResponse';
 
 function loadActiveWorkspaceId(): string | null {
 	if (typeof window === 'undefined') return null;
@@ -44,15 +46,16 @@ export const useWorkspaceStore = defineStore('workspace', {
 
 	actions: {
 		async fetchWorkspaces() {
+			const epoch = sessionEpoch();
 			this.workspacesLoading = true;
 			try {
 				const {$customFetch} = useNuxtApp();
 				const workspaces = await $customFetch('/api/v1/workspaces');
-				this.workspaces = workspaces as Workspace[];
+				if (epoch === sessionEpoch()) this.workspaces = workspaces as Workspace[];
 			} catch (e) {
-				console.error('Failed to fetch workspaces:', e);
+				if (epoch === sessionEpoch()) console.error('Failed to fetch workspaces:', e);
 			} finally {
-				this.workspacesLoading = false;
+				if (epoch === sessionEpoch()) this.workspacesLoading = false;
 			}
 		},
 
@@ -141,6 +144,10 @@ export const useWorkspaceStore = defineStore('workspace', {
 				this.activeWorkspaceId = null;
 				persistActiveWorkspaceId(null);
 			}
+		},
+
+		clearPersisted() {
+			persistActiveWorkspaceId(null);
 		},
 	},
 });

@@ -61,6 +61,7 @@ step "Backend"
 cargo build
 
 step "Frontend"
+(cd legacy && bun install --frozen-lockfile)
 (cd frontend && bun install --frozen-lockfile)
 
 step "Services"
@@ -74,7 +75,7 @@ unit() {
 		[Service]
 		User=$USER
 		WorkingDirectory=$2
-		Environment=HOME=$HOME PATH=$PATH RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo} NUXT_BASE_URL=http://127.0.0.1:4301 NUXT_TELEMETRY_DISABLED=1
+		Environment=HOME=$HOME PATH=$PATH RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 		$4
 		ExecStart=$3
 		TimeoutStartSec=infinity
@@ -86,7 +87,7 @@ unit() {
 	UNIT
 }
 unit backend "$root" "$(command -v cargo) run" ExecStartPre=/usr/local/bin/oxidechat-start-db
-unit frontend "$root/frontend" "$(command -v bun) run dev --host 127.0.0.1 --port 5174" ""
+unit frontend "$root/frontend" "$(command -v bun) run web --host 127.0.0.1 --port 5174" Environment=API=http://127.0.0.1:4301
 sudo cp "$here/Caddyfile" /etc/caddy/Caddyfile
 sudo systemctl daemon-reload
 sudo systemctl enable --quiet oxidechat-backend oxidechat-frontend caddy

@@ -9,7 +9,7 @@ real LLM provider with a cheap model.
 | ---- | ------- | ------ |
 | 3100 | Proxy that routes `/api`, `/openai`, `/anthropic` and `/health` like nginx does in production | `scripts/proxy.mjs` |
 | 3101 | Backend binary (`target/debug/OxideChat`) | `scripts/start-backend.mjs` |
-| 3102 | Nuxt production build | `scripts/start-frontend.mjs` |
+| 3102 | Nuxt or SolidJS production build | `scripts/start-frontend.mjs` |
 | 3103 | Local stand-in provider for deterministic tests and runs without a key | `scripts/mock-llm.mjs` |
 | 3104 | Local stand-in sign-in provider (OIDC discovery, authorize, token, userinfo) | `scripts/mock-idp.mjs` |
 
@@ -62,6 +62,8 @@ and deleting it in admin settings all apply to the very next request.
 Requirements: Docker, Bun, Rust.
 
 ```bash
+(cd legacy && bun install)
+(cd frontend && bun install)
 cd e2e
 bun install
 bunx playwright install chromium firefox webkit
@@ -73,7 +75,8 @@ bunx playwright test
 Use PowerShell for `bun run db:start` on Windows, because Git Bash rewrites the `--tmpfs` path.
 
 - `images.spec.ts` also runs in Firefox and WebKit, because browsers differ in how they draw an SVG into a PNG; every other spec runs in Chromium only. `--project=chromium` leaves the other two out.
-- `E2E_SKIP_BUILD=1` reuses the existing `frontend/.output` build, which saves about 3 minutes per run.
+- `E2E_SKIP_BUILD=1` reuses the selected app's existing `.output` build.
+- Playwright defaults to the SolidJS build in `frontend/`. Set `E2E_WEB=nuxt` to test the legacy app. It is frozen, so a spec for something only `frontend/` has skips it with `test.skip(process.env.E2E_WEB !== 'solid', …)`.
 - `bunx playwright test --ui` opens the interactive runner.
 - `bunx playwright show-report` opens the HTML report with traces, screenshots and videos of failures.
 
@@ -84,9 +87,10 @@ For a pull request targeting `master`, add the `run-e2e` label to run Playwright
 PR is ready for review. Each new push runs it again while the label remains and the PR
 is out of draft. Remove the label to skip future PR runs.
 
-`.github/workflows/e2e.yml` reads the `E2E_LLM_API_KEY` repository secret, plus the optional
-`E2E_LLM_KIND`, `E2E_LLM_BASE_URL` and `E2E_LLM_MODEL` repository variables. Without the secret it uses
-the stand-in provider.
+`.github/workflows/e2e.yml` runs separate Nuxt and Solid jobs. Each uses an isolated database.
+Nuxt uses the optional `E2E_LLM_API_KEY` secret and the `E2E_LLM_KIND`, `E2E_LLM_BASE_URL` and
+`E2E_LLM_MODEL` variables. Without a key, it falls back to the stand-in provider. Solid always
+uses the stand-in provider and receives no live provider key.
 
 ## Built-in checks
 

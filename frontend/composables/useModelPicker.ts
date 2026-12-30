@@ -1,5 +1,8 @@
-import type {Ref, UnwrapNestedRefs} from 'vue';
-import type {ModelList, PaginatedResponse, ProviderTab} from '~/types/chat';
+import {useNuxtApp} from '../lib/nuxt';
+import {modelsPath} from './api/models';
+import {ref, computed} from '../lib/vue';
+import type {Ref, UnwrapNestedRefs} from '../lib/vue';
+import type {ModelList, PaginatedResponse, ProviderTab} from '../../legacy/types/chat';
 
 export type ModelFilter = 'all' | 'favorites' | 'presets' | 'arenas' | string;
 

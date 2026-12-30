@@ -574,8 +574,14 @@ async function streamCompletion(req, res, body, model) {
 		return res.end();
 	}
 	if (lastUserText(body).includes('THINK_FIRST')) send(chunk({reasoning_content: 'Mock thought about the question.'}));
+	if (lastUserText(body).includes('THINK_IN_STEPS')) {
+		for (let i = 1; i <= 12 && !closed; i++) {
+			send(chunk({reasoning_content: `Step ${i}. `}));
+			await sleep(250);
+		}
+	}
 	const words = replyFor(body).split(' ');
-	const delay = model === 'mock-slow' ? 400 : drawsSvg(body) ? 150 : 5;
+	const delay = model === 'mock-slow' ? 400 : drawsSvg(body) ? 250 : 5;
 	for (const [index, word] of words.entries()) {
 		if (closed) return;
 		await sleep(delay);

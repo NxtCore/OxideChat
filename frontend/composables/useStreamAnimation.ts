@@ -1,4 +1,6 @@
-import type {StreamingAnimation} from '~/types/chat';
+import {window, document, requestAnimationFrame, cancelAnimationFrame} from '../lib/browser';
+import {reactive, onBeforeUnmount, computed} from '../lib/vue';
+import type {StreamingAnimation} from '../../legacy/types/chat';
 
 export const STREAMING_ANIMATIONS: StreamingAnimation[] = ['fade', 'slide', 'typewriter', 'none'];
 
@@ -76,7 +78,7 @@ export function useStreamAnimation(mode: () => string | undefined) {
 	const marks = new Map<Key, Mark[]>();
 	let frame = 0;
 
-	const active = () => (reducedMotion() ? 'none' : mode() ?? 'fade');
+	const active = () => (reducedMotion() ? 'none' : (mode() ?? 'fade'));
 
 	function type() {
 		frame = 0;

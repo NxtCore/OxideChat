@@ -310,6 +310,21 @@ mod tests {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn exact_model_key_precedes_partial_matches_before_pagination(pool: PgPool) -> Result<(), sqlx::Error> {
+		let user_id = create_user(&pool, "exact").await;
+		let provider = create_provider(&pool, "Search", true).await;
+		create_model(&pool, provider, "model-mini", "A model", true).await;
+		create_model(&pool, provider, "other", "B model", true).await;
+		let exact = create_model(&pool, provider, "model", "Z", true).await;
+
+		let viewer = ModelViewer { user_id: &user_id };
+		let page = Model::list_for_user(&pool, viewer, &paged(1, 1), false, Some("model"), false, None).await?;
+		assert!(page.has_more);
+		assert_eq!(page.items.first().map(|model| model.id), Some(exact));
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn favorites_only_returns_user_favorites(pool: PgPool) {
 		let user_id = create_user(&pool, "fav").await;
 		let provider_id = create_provider(&pool, "Favorites Provider", true).await;

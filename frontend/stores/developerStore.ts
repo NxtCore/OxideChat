@@ -1,4 +1,8 @@
-import {defineStore} from 'pinia';
+import {keyStatus} from '../utils/developer';
+import {useNuxtApp} from '../lib/nuxt';
+import {errorMessage} from '../utils/format';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
+import {defineStore} from '../lib/pinia';
 import type {
 	CreateKeyPayload,
 	DeveloperKey,
@@ -14,8 +18,8 @@ import type {
 	DeveloperTeamKeys,
 	RequestLogFilters,
 	SetKeyBudgetPayload,
-} from '~/types/developer';
-import type {PaginatedResponse} from '~/types/chat';
+} from '../../legacy/types/developer';
+import type {PaginatedResponse} from '../../legacy/types/chat';
 
 export const useDeveloperStore = defineStore('developer', {
 	state: () => ({
@@ -33,10 +37,14 @@ export const useDeveloperStore = defineStore('developer', {
 		activeKeys(state): DeveloperKey[] {
 			return state.keys.filter(key => keyStatus(key) === 'active');
 		},
-		teamById: state => (id: string): DeveloperTeam | undefined => state.teams.find(team => team.id === id),
+		teamById:
+			state =>
+			(id: string): DeveloperTeam | undefined =>
+				state.teams.find(team => team.id === id),
 	},
 	actions: {
 		async load() {
+			const myEpoch = sessionEpoch();
 			const {$customFetch} = useNuxtApp();
 			this.loading = true;
 			this.error = null;
@@ -46,16 +54,18 @@ export const useDeveloperStore = defineStore('developer', {
 					$customFetch<DeveloperKey[]>('/api/v1/developer/keys'),
 					$customFetch<DeveloperTeamKeys>('/api/v1/developer/team-keys'),
 				]);
+				if (myEpoch !== sessionEpoch()) return;
 				this.teams = teams ?? [];
 				this.keys = keys ?? [];
 				this.managedTeams = teamKeys?.teams ?? [];
 				this.teamKeys = teamKeys?.keys ?? [];
 				this.loaded = true;
 			} catch (e: any) {
+				if (myEpoch !== sessionEpoch()) return;
 				this.error = errorMessage(e, '');
 				throw e;
 			} finally {
-				this.loading = false;
+				if (myEpoch === sessionEpoch()) this.loading = false;
 			}
 		},
 		async ensureLoaded() {
@@ -65,12 +75,16 @@ export const useDeveloperStore = defineStore('developer', {
 			if (!this.modelsLoaded) await inflight('developer-models', () => this.loadModels());
 		},
 		async loadModels() {
+			const myEpoch = sessionEpoch();
 			const {$customFetch} = useNuxtApp();
 			this.error = null;
 			try {
-				this.models = (await $customFetch<DeveloperModel[]>('/api/v1/developer/models')) ?? [];
+				const models = (await $customFetch<DeveloperModel[]>('/api/v1/developer/models')) ?? [];
+				if (myEpoch !== sessionEpoch()) return;
+				this.models = models;
 				this.modelsLoaded = true;
 			} catch (e: any) {
+				if (myEpoch !== sessionEpoch()) return;
 				this.error = errorMessage(e, '');
 				throw e;
 			}

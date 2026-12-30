@@ -1,0 +1,501 @@
+<template>
+	<div>
+		<div class="@container mx-auto max-w-3xl">
+			<div
+				data-testid="chat-composer"
+				class="relative flex flex-col rounded-2xl border bg-card shadow-sm transition-colors [view-transition-name:composer]"
+				:class="isDragging ? 'border-primary ring-2 ring-primary/30' : 'border-border'"
+				@dragenter.prevent="handleDragEnter"
+				@dragover.prevent="handleDragOver"
+				@dragleave="handleDragLeave"
+				@drop.prevent="handleDrop"
+			>
+				<ComposerCats :message="message" />
+				<ComposerNotices :local="localNotices" />
+				<div v-if="attachedImages.length > 0 || attachedFiles.length > 0 || uploadingFiles.length > 0" class="flex flex-wrap items-center gap-2 px-4 pt-3">
+					<div v-for="(img, idx) in attachedImages" :key="img.id" data-testid="attached-image" class="group relative h-14 w-14 overflow-hidden rounded-lg border border-border">
+						<img :src="previews.get(img.id) ?? fileUrl(img.id, apiBase)" class="h-full w-full object-cover" alt="Attached image" />
+						<button
+							type="button"
+							class="absolute top-0.5 right-0.5 flex min-h-6 min-w-6 size-6 items-center justify-center rounded-full bg-background/80 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 focus-ring-visible"
+							:aria-label="store.getTranslation('chat.composer.remove_attachment', {name: img.name ?? ''})"
+							@click="removeImage(idx)"
+						>
+							<X class="h-3 w-3" aria-hidden="true" />
+						</button>
+					</div>
+					<div
+						v-for="(file, idx) in attachedFiles"
+						:key="file.id"
+						data-testid="attached-file"
+						class="flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-muted/50 pl-2 pr-1 text-xs"
+						:title="file.token_count ? store.getTranslation('chat.composer.attachment_tokens', {count: file.token_count.toLocaleString()}) : file.filename"
+					>
+						<FileText class="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+						<span class="truncate">{{ file.filename }}</span>
+						<button
+							type="button"
+							class="inline-flex min-h-6 min-w-6 items-center justify-center rounded hover:bg-accent focus-ring-visible"
+							:aria-label="store.getTranslation('chat.composer.remove_attachment', {name: file.filename})"
+							@click="removeFile(idx)"
+						>
+							<X class="h-3 w-3" aria-hidden="true" />
+						</button>
+					</div>
+					<div
+						v-for="file in uploadingFiles"
+						:key="file.key"
+						role="status"
+						aria-live="polite"
+						data-testid="attached-file-uploading"
+						class="flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2 text-xs text-muted-foreground"
+					>
+						<Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+						<span class="truncate">{{ store.getTranslation('chat.attachments.uploading', {name: file.filename}) }}</span>
+					</div>
+				</div>
+				<ShadTextarea
+					id="chat-composer-textarea"
+					ref="textareaRef"
+					v-model="message"
+					:placeholder="placeholder"
+					:aria-label="placeholder || store.getTranslation('chat.composer.send')"
+					rows="1"
+					class="min-h-15 max-h-50 w-full resize-none overflow-y-auto rounded-none border-none bg-transparent px-4 py-3 text-foreground shadow-none dark:bg-transparent placeholder:text-muted-foreground focus-visible:ring-0"
+					:disabled="chatStore.isStreaming || arenaPending"
+					@keydown.enter.exact="handleEnter"
+					@input="autoResize"
+					@paste="handlePaste"
+				/>
+
+				<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 @md:flex-nowrap">
+					<div class="flex shrink-0 items-center gap-1">
+						<ShadButton
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							data-testid="composer-attach-file"
+							class="text-muted-foreground"
+							:aria-label="store.getTranslation('chat.composer.attach_file')"
+							:title="store.getTranslation('chat.composer.attach_file')"
+							:disabled="chatStore.isStreaming"
+							@click="documentInputRef?.click()"
+						>
+							<Paperclip class="h-4 w-4" aria-hidden="true" />
+						</ShadButton>
+						<input
+							ref="documentInputRef"
+							data-testid="composer-file-input"
+							type="file"
+							:accept="attachAccept"
+							:aria-label="store.getTranslation('chat.composer.attach_file')"
+							multiple
+							class="hidden"
+							@change="handleDocumentSelect"
+						/>
+						<ToolSelector v-if="!arenaSelected && modelStore.hasToolCapability(modelStore.selectedModel)" />
+					</div>
+
+					<div class="order-first flex min-w-0 basis-full items-center justify-between gap-2 @md:order-none @md:flex-1">
+						<ModelSelector class="h-8 gap-1.5" />
+						<ContextLimitIndicator />
+					</div>
+					<div class="flex min-w-0 flex-1 items-center justify-end gap-2 @md:max-w-[45%] @md:flex-initial">
+						<PresetLevelSelector />
+						<ReasoningSelector v-if="!arenaSelected && !modelStore.selectedModel?.level && modelStore.hasConfigurableReasoningCapability(modelStore.selectedModel)" />
+						<ShadButton
+							v-if="chatStore.canStop"
+							data-testid="composer-stop"
+							size="icon-sm"
+							class="rounded-full"
+							:aria-label="store.getTranslation('chat.composer.stop')"
+							:title="store.getTranslation('chat.composer.stop')"
+							@click="stopTurn"
+						>
+							<Square class="h-3.5 w-3.5 fill-current" />
+						</ShadButton>
+						<ShadButton
+							v-else
+							data-testid="composer-send"
+							size="icon-sm"
+							class="rounded-full"
+							:aria-label="store.getTranslation('chat.composer.send')"
+							:disabled="!canSend"
+							@click="sendMessage"
+						>
+							<ArrowUp v-if="!chatStore.isStreaming" class="h-4 w-4" />
+							<Loader2 v-else class="h-4 w-4 animate-spin" />
+						</ShadButton>
+					</div>
+				</div>
+			</div>
+
+			<p class="mt-2 hidden text-center text-xs text-muted-foreground sm:block">{{ store.getTranslation('chat.composer.hint') }}</p>
+		</div>
+
+		<McpManagerDialog v-model:open="preferencesStore.mcpManagerOpen" />
+	</div>
+</template>
+
+<script setup lang="ts">
+import {consumeReply, draftParts, editDraft, openDraft, prefillDraft, removeDraftAttachment, startDraftUpload, type DraftFile} from '~/utils/composerDraft';
+import {sessionAbortController} from '~/utils/inflight';
+import {ArrowUp, Loader2, X, Paperclip, FileText, Square} from 'lucide-vue-next';
+import {ATTACHMENT_ACCEPT, FILE_MAX_BYTES, fileErrorMessage, postFile} from '~/composables/api/files';
+import {useChatStore} from '~/stores/chatStore';
+import {useModelStore} from '~/stores/modelStore';
+import {usePreferencesStore} from '~/stores/preferencesStore';
+import {formatBudgetResetTime, useBudgetStore} from '~/stores/budgetStore';
+import {useMainStore} from '~/stores';
+import {ADMIN_PROVIDERS_EDIT} from '~/types/generated/permissions';
+import ModelSelector from './ModelSelector.vue';
+import ContextLimitIndicator from './ContextLimitIndicator.vue';
+import ReasoningSelector from './ReasoningSelector.vue';
+import PresetLevelSelector from './PresetLevelSelector.vue';
+import ComposerNotices, {type ComposerNotice} from './ComposerNotices.vue';
+import ToolSelector from './ToolSelector.vue';
+import McpManagerDialog from '../mcp/McpManagerDialog.vue';
+import ComposerCats from './ComposerCats.vue';
+import {isPersistedMessageId} from '~/utils/chatStream';
+
+const emit = defineEmits<{send: (content: string, parts?: any[]) => void}>();
+
+const chatStore = useChatStore();
+const modelStore = useModelStore();
+const preferencesStore = usePreferencesStore();
+const budgetStore = useBudgetStore();
+const store = useMainStore();
+useMcpSignInResult();
+const route = useRoute();
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const budgetWarningDismissed = ref(false);
+const myChatId = computed(() => (route.params.id as string | undefined) ?? null);
+const userId = computed(() => store.auth.user?.id ?? '');
+
+const draft = computed(() => (myChatId.value ? chatStore.replyDraft : chatStore.newDraft));
+const message = computed({
+	get: () => draft.value.text,
+	set: (text: string) => editDraft(draft.value, userId.value, text),
+});
+const apiBase = useRuntimeConfig().public.apiBase || '';
+const previews = new Map<string, string>();
+const attachedImages = computed(() => draft.value.images);
+const attachedFiles = computed(() => draft.value.files);
+const documentInputRef = ref<HTMLInputElement | null>(null);
+const uploadingFiles = ref<{key: string; filename: string}[]>([]);
+const isDragging = ref(false);
+let dragDepth = 0;
+
+function releasePreviews() {
+	for (const url of previews.values()) URL.revokeObjectURL(url);
+	previews.clear();
+}
+
+function restorePending() {
+	if (!chatStore.pendingBranchContent && !chatStore.pendingBranchParts) return;
+	if (chatStore.pendingBranchChatId !== myChatId.value) return;
+	prefillDraft(draft.value, userId.value, chatStore.pendingBranchContent, chatStore.pendingBranchParts);
+	chatStore.clearPendingBranch();
+	nextTick(() => autoResize());
+}
+
+watch(myChatId, chatId => {
+	openDraft(chatStore, userId.value, chatId, !!chatStore.activeChat?.is_temporary);
+	restorePending();
+}, {immediate: true});
+onMounted(() => nextTick(() => autoResize()));
+watch(() => [chatStore.pendingBranchContent, chatStore.pendingBranchParts, chatStore.pendingBranchChatId], restorePending);
+watch(() => draft.value.id, () => {
+	releasePreviews();
+	nextTick(() => autoResize());
+});
+
+const supportsImages = computed(() => {
+	return modelStore.selectedModel?.input_modalities?.includes('IMAGE') ?? false;
+});
+
+const canEditProviders = computed(() => store.hasPermission(ADMIN_PROVIDERS_EDIT));
+const noModelSelected = computed(() => !modelStore.selectedModel && (modelStore.noModels || modelStore.loadFailed));
+
+const selectedModelBudgetBlocked = computed(() => {
+	const selected = modelStore.selectedModel;
+	if (!selected) return false;
+	if (budgetStore.isModelBlocked(selected)) return true;
+	return selected.preset ? isPresetBudgetBlocked(selected.preset, budgetStore.isModelBlocked) : false;
+});
+
+const allModelsBudgetBlocked = computed(() => !modelStore.modelsLoading && modelStore.models.length > 0 && modelStore.models.every(model => budgetStore.isModelBlocked(model)));
+const hasUnblockedModels = computed(() => modelStore.models.some(model => !budgetStore.isModelBlocked(model)));
+
+const placeholder = computed(() => {
+	if (chatStore.activeChat && chatStore.subagentStatus(chatStore.activeChat.id) === 'running') return store.getTranslation('subagents.working');
+	if (modelStore.selectedModel) {
+		return store.getTranslation('chat.composer.placeholder_model', {model: modelStore.selectedModel.display_name});
+	}
+	if (noModelSelected.value && !modelStore.loadFailed) {
+		return store.getTranslation(canEditProviders.value ? 'chat.composer.no_model_placeholder_admin' : 'chat.composer.no_model_placeholder_user');
+	}
+	return store.getTranslation('chat.composer.placeholder_default');
+});
+
+const arenaSelected = computed(() => isArena(modelStore.selectedModel?.preset));
+const arenaPending = computed(() => !chatStore.isStreaming && !!chatStore.arenaRound && !chatStore.arenaRound.decided && chatStore.arenaRound.candidates.some(candidate => isPersistedMessageId(candidate.message.id)));
+
+const localNotices = computed<ComposerNotice[]>(() => {
+	const notices: ComposerNotice[] = [];
+	const budgets = budgetStore.myStatus?.budgets ?? [];
+	const deciding = decidingBlockingBudget(budgets);
+	const nearBudget = mostUsedBudget(budgets);
+	const nearPercent = nearBudget ? budgetUsagePercent(nearBudget.spent, nearBudget.amount) : 0;
+	if (noModelSelected.value) {
+		const offerSetup = canEditProviders.value && !modelStore.loadFailed;
+		const titleKey = canEditProviders.value ? 'chat.composer.no_model_notice_admin' : 'chat.composer.no_model_notice_user';
+		notices.push({
+			id: 'no-model',
+			testid: 'no-model-notice',
+			level: 'warning',
+			title: store.getTranslation(modelStore.loadFailed ? 'settings.models.load_error' : titleKey),
+			body: null,
+			link: null,
+			to: offerSetup ? '/settings/providers/new' : null,
+			actionLabel: offerSetup ? store.getTranslation('chat.empty_state.add_provider_cta') : null,
+			dismissible: false,
+			provider_id: null,
+		});
+	}
+	if (selectedModelBudgetBlocked.value || allModelsBudgetBlocked.value) {
+		const resetText = formatBudgetResetTime(deciding?.resets_at, deciding?.budget.reset_strategy);
+		const title = store.getTranslation(
+			allModelsBudgetBlocked.value ? 'settings.budgets.composer_all_blocked' : 'settings.budgets.composer_blocked',
+			{reset: resetText},
+		);
+		const body = !allModelsBudgetBlocked.value && hasUnblockedModels.value ? store.getTranslation('settings.budgets.other_models_available') : null;
+		notices.push({
+			id: 'budget-blocked',
+			testid: 'budget-blocked-notice',
+			level: 'critical',
+			title,
+			body,
+			link: null,
+			to: '/settings/usage',
+			actionLabel: store.getTranslation('settings.budgets.view_usage'),
+			dismissible: false,
+			provider_id: null,
+		});
+	} else if (!budgetWarningDismissed.value && nearBudget && nearPercent >= 90) {
+		const resetText = formatBudgetResetTime(nearBudget.resets_at, nearBudget.budget.reset_strategy);
+		notices.push({
+			id: 'budget-warning',
+			testid: 'budget-warning-notice',
+			level: 'warning',
+			title: store.getTranslation('settings.budgets.composer_near_limit', {
+				percent: String(nearPercent),
+				reset: resetText,
+			}),
+			body: null,
+			link: null,
+			to: '/settings/usage',
+			actionLabel: store.getTranslation('settings.budgets.view_usage'),
+			dismissible: true,
+			provider_id: null,
+			onDismiss: () => (budgetWarningDismissed.value = true),
+		});
+	}
+	const fallback = modelStore.presetFallbackNotice;
+	if (fallback) {
+		notices.push({
+			id: 'preset-fallback',
+			testid: 'preset-fallback-notice',
+			level: 'info',
+			title: store.getTranslation(fallback.key, {model: fallback.model}),
+			body: null,
+			link: null,
+			dismissible: true,
+			provider_id: null,
+			onDismiss: () => (modelStore.presetFallbackNotice = null),
+		});
+	}
+	if (arenaPending.value) {
+		notices.push({
+			id: 'arena-pick',
+			testid: 'arena-pick-to-continue',
+			level: 'info',
+			title: store.getTranslation('chat.arena.pick_to_continue'),
+			body: null,
+			link: null,
+			dismissible: false,
+			provider_id: null,
+		});
+	}
+	return notices;
+});
+
+const canSend = computed(() => {
+	const hasContent = message.value.trim().length > 0 || attachedImages.value.length > 0 || attachedFiles.value.length > 0;
+	return hasContent && uploadingFiles.value.length === 0 && modelStore.selectedModel && !chatStore.isStreaming && !arenaPending.value;
+});
+
+function handleEnter(e: KeyboardEvent) {
+	if (!e.shiftKey && canSend.value) {
+		e.preventDefault();
+		sendMessage();
+	}
+}
+
+async function stopTurn() {
+	try {
+		await chatStore.stop();
+	} catch {
+		store.toast(store.getTranslation('chat.composer.stop_failed'), {type: 'error'});
+	}
+}
+
+async function sendMessage() {
+	if (!canSend.value) return;
+
+	const current = draft.value;
+	const parts = current.chatId ? draftParts(current) : undefined;
+	const textToSend = current.text.trim();
+	if (current.chatId) consumeReply(chatStore, userId.value);
+	nextTick(() => autoResize());
+	emit('send', textToSend, parts);
+}
+
+function autoResize() {
+	const textarea = textareaRef.value instanceof HTMLTextAreaElement ? textareaRef.value : textareaRef.value?.$el?.querySelector('textarea');
+	if (!textarea) return;
+	textarea.style.height = 'auto';
+	textarea.style.height = Math.min(textarea.scrollHeight, 200) + 'px';
+}
+
+const attachAccept = computed(() => (supportsImages.value ? `image/*,${ATTACHMENT_ACCEPT}` : ATTACHMENT_ACCEPT));
+
+async function handleDocumentSelect(event: Event) {
+	const input = event.target as HTMLInputElement;
+	const files = Array.from(input.files ?? []);
+	input.value = '';
+	await attachFiles(files);
+}
+
+async function uploadFile(file: File, signal: AbortSignal): Promise<DraftFile | null> {
+	if (file.size > FILE_MAX_BYTES) {
+		store.toast(store.getTranslation('files.error.too_large'), {type: 'error'});
+		return null;
+	}
+	const pending = {key: crypto.randomUUID(), filename: file.name};
+	uploadingFiles.value.push(pending);
+	try {
+		const stored = await postFile(file, 'chat_attachment', signal);
+		return {id: stored.id, filename: stored.filename ?? file.name, token_count: stored.token_count ?? 0};
+	} catch (error) {
+		if (!signal.aborted) store.toast(fileErrorMessage(error), {type: 'error'});
+		return null;
+	} finally {
+		uploadingFiles.value = uploadingFiles.value.filter(item => item.key !== pending.key);
+	}
+}
+
+async function handlePaste(event: ClipboardEvent) {
+	if (!supportsImages.value) return;
+
+	const items = event.clipboardData?.items;
+	if (!items) return;
+
+	const images = Array.from(items).flatMap(item => {
+		const file = item.type.startsWith('image/') ? item.getAsFile() : null;
+		return file ? [file] : [];
+	});
+	if (!images.length) return;
+	event.preventDefault();
+	await attachFiles(images);
+}
+
+function hasFiles(event: DragEvent) {
+	return event.dataTransfer?.types.includes('Files') ?? false;
+}
+
+function handleDragEnter(event: DragEvent) {
+	if (!hasFiles(event) || chatStore.isStreaming) return;
+	dragDepth++;
+	isDragging.value = true;
+}
+
+function handleDragOver(event: DragEvent) {
+	if (!event.dataTransfer) return;
+	event.dataTransfer.dropEffect = hasFiles(event) && !chatStore.isStreaming ? 'copy' : 'none';
+}
+
+function handleDragLeave() {
+	if (!isDragging.value) return;
+	dragDepth = Math.max(0, dragDepth - 1);
+	if (dragDepth === 0) isDragging.value = false;
+}
+
+async function handleDrop(event: DragEvent) {
+	dragDepth = 0;
+	isDragging.value = false;
+	if (chatStore.isStreaming) return;
+	await attachFiles(Array.from(event.dataTransfer?.files ?? []));
+}
+
+const uploads = new Set<AbortController>();
+onUnmounted(() => {
+	for (const upload of uploads) upload.abort();
+	releasePreviews();
+});
+
+async function attachFiles(files: File[]) {
+	if (!files.length) return;
+	const ownsUpload = startDraftUpload(draft.value);
+	const controller = sessionAbortController();
+	const {signal} = controller;
+	uploads.add(controller);
+	try {
+		const images = files.filter(file => file.type.startsWith('image/'));
+		if (images.length > 0 && !supportsImages.value) store.toast(store.getTranslation('chat.composer.images_not_supported'), {type: 'error'});
+		const documents = files.filter(file => !file.type.startsWith('image/'));
+		const uploaded = await Promise.all(documents.map(file => uploadFile(file, signal)));
+		if (signal.aborted || !ownsUpload(draft.value)) return;
+		draft.value.files.push(...uploaded.filter((file): file is DraftFile => file !== null));
+		for (const file of images) {
+			if (signal.aborted || !ownsUpload(draft.value) || !supportsImages.value) return;
+			await uploadImage(file, signal, ownsUpload);
+		}
+	} finally {
+		uploads.delete(controller);
+		controller.abort();
+	}
+}
+
+async function uploadImage(file: File, signal: AbortSignal, ownsUpload: ReturnType<typeof startDraftUpload>) {
+	if (file.size > FILE_MAX_BYTES) {
+		store.toast(store.getTranslation('files.error.too_large'), {type: 'error'});
+		return;
+	}
+	const pending = {key: crypto.randomUUID(), filename: file.name};
+	uploadingFiles.value.push(pending);
+	try {
+		const stored = await postFile(file, 'image', signal);
+		if (signal.aborted || !ownsUpload(draft.value)) return;
+		previews.set(stored.id, URL.createObjectURL(file));
+		draft.value.images.push({id: stored.id, name: file.name});
+	} catch (error) {
+		if (!signal.aborted) store.toast(fileErrorMessage(error), {type: 'error'});
+	} finally {
+		uploadingFiles.value = uploadingFiles.value.filter(item => item.key !== pending.key);
+	}
+}
+
+function removeImage(index: number) {
+	const image = attachedImages.value[index];
+	if (!image) return;
+	const url = previews.get(image.id);
+	if (url) URL.revokeObjectURL(url);
+	previews.delete(image.id);
+	removeDraftAttachment(draft.value, 'images', index);
+}
+
+function removeFile(index: number) {
+	removeDraftAttachment(draft.value, 'files', index);
+}
+</script>

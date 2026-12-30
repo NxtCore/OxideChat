@@ -1,5 +1,6 @@
-import {BookOpen, Bot, Globe, Sparkles} from 'lucide-vue-next';
-import {useMainStore} from '@/stores';
+import {computed} from '../lib/vue';
+import {BookOpen, Bot, Globe, Sparkles} from '../lib/icons';
+import {useMainStore} from '../stores';
 
 /** Name of the builtin tool row that turns knowledge search on; the model calls it under this name. */
 export const KNOWLEDGE_TOOL_NAME = 'knowledge_search';

@@ -41,3 +41,23 @@ test.describe('appearance themes', () => {
 		await expect.poll(() => page.evaluate(() => document.body.style.getPropertyValue('--primary'))).toBe('rgb(2, 0, 0)');
 	});
 });
+
+test('a language change recovers after a translation outage', async ({page, tDe, api, allowErrors}) => {
+	allowErrors(/503 .*i18n/, /Failed to fetch i18n bundle/);
+	const language = (await api.get('/api/v1/users/@me')).preferences.language;
+	let offline = true;
+	try {
+		await page.goto('/settings/appearance');
+		await page.getByTestId('appearance-language').click();
+		await page.getByTestId('appearance-language-de').click();
+		await page.route('**/api/v1/i18n/de*', route => offline ? route.fulfill({status: 503, json: {}}) : route.continue());
+		await page.getByTestId('settings-save-bar-save').click();
+		const retry = page.getByTestId('boot-retry');
+		await expect(retry).toBeVisible();
+		offline = false;
+		await retry.click();
+		await expect(page.getByText(tDe('settings.appearance.language_description'))).toBeVisible();
+	} finally {
+		await api.patch('/api/v1/users/@me/preferences', {language});
+	}
+});

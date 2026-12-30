@@ -10,7 +10,7 @@ async function settle(page: Page) {
 }
 
 async function navigate(page: Page, path: string) {
-	await page.evaluate(target => (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$router.push(target), path);
+	await page.evaluate(target => window.__oxideApp.$router.push(target), path);
 	await expect(page).toHaveURL(new RegExp(`${path.replace(/[/]/g, '\\/')}$`));
 }
 
@@ -92,7 +92,7 @@ test('main views do not repeat or refetch /api/v1 requests', async ({page, t, se
 	await step('admin edit in settings', async () => {
 		await navigate(page, '/settings/models');
 		await page.evaluate(
-			({id, name}) => (document.querySelector('#__nuxt') as any).__vue_app__.config.globalProperties.$customFetch(`/api/v1/admin/models/${id}`, {method: 'PATCH', body: {display_name: name}}),
+			({id, name}) => window.__oxideApp.$customFetch(`/api/v1/admin/models/${id}`, {method: 'PATCH', body: {display_name: name}}),
 			{id: seed.model.id, name: seed.model.displayName}
 		);
 	});

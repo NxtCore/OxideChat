@@ -1,16 +1,41 @@
-import {defineStore} from 'pinia';
+import {resolveLocale, waitForBootRetry, retryBoot} from '../../legacy/utils/bootRetry';
+import {clearPendingHighlights} from '../utils/shikiLoader';
+import {native, navigator, clearSessionCredentials, flushSessionStorage} from '../lib/browser';
+import {fileUrl} from '../composables/api/files';
+import {useNuxtApp, clearNuxtState} from '../lib/nuxt';
+import {clearCodeHighlightCache} from '../../legacy/utils/highlightCache';
+import {isServerUnreachable} from '../../legacy/utils/error';
+import {checkHealth} from '../composables/api/app';
+import {useChatStore, clearChatStoreCaches} from './chatStore';
+import {clearInflight, sessionEpoch} from '../../legacy/utils/inflight';
+import {queueLogout} from '../lib/shell';
+import {clearImageCache} from '../lib/image-cache';
+import {clearAllChatDrafts} from '../../legacy/utils/chatDraft';
+import {useDeveloperStore} from './developerStore';
+import {useGatewayModelsStore} from './gatewayModelsStore';
+import {useGatewayAdminStore} from './gatewayAdminStore';
+import {usePreferencesStore} from './preferencesStore';
+import {useBudgetStore, clearBudgetStoreCaches} from './budgetStore';
+import {useModelStore, clearModelStoreCaches} from './modelStore';
+import {useKnowledgeStore} from './knowledgeStore';
+import {useImageStore} from './imageStore';
+import {useNoticeStore} from './noticeStore';
+import {usePresetStore} from './presetStore';
+import {useWorkspaceStore} from './workspaceStore';
+import {useGuardStore} from './guardStore';
+import {useMcpConnectionStore} from './mcpConnectionStore';
+import {useProviderBillingStore} from './providerBillingStore';
+import {defineStore} from '../lib/pinia';
 import localizedFormat from 'dayjs/plugin/localizedFormat';
 import dayjs from 'dayjs';
 import 'dayjs/locale/de';
-import type {Base, Role, UserPreferences, UserResponse as User} from '~/types/chat';
-import type {AuthResponse} from '~/types/generated/AuthResponse';
+import type {Base, Role, UserPreferences, UserResponse as User} from '../../legacy/types/chat';
+import type {AuthResponse} from '../../legacy/types/generated/AuthResponse';
 import {useThemeStore} from './theme';
-import type {RoleResponse} from '~/types/generated/RoleResponse';
+import type {RoleResponse} from '../../legacy/types/generated/RoleResponse';
 
 dayjs.extend(localizedFormat);
 
-// Module-level signal for the retry loop — set by retryBoot(), read by _pollUntilHealthy()
-let _retryNow = false;
 const inflightI18n = new Map<string, Promise<void>>();
 
 type BootState = 'idle' | 'booting' | 'server-starting' | 'online';
@@ -123,6 +148,7 @@ export const useMainStore = defineStore('main', {
 			if (this.i18n[lang] && (!expectedVersion || this.i18nVersions[lang] === expectedVersion)) {
 				return;
 			}
+			const epoch = sessionEpoch();
 			const requestKey = `${lang}:${expectedVersion}`;
 			const existing = inflightI18n.get(requestKey);
 			if (existing) return existing;
@@ -138,6 +164,7 @@ export const useMainStore = defineStore('main', {
 							responseVersion = response?.headers?.get?.('x-i18n-version') ?? null;
 						},
 					});
+					if (epoch !== sessionEpoch()) return;
 					if (bundle) {
 						this.i18n[lang] = bundle;
 						delete this.i18nFailed[lang];
@@ -149,12 +176,13 @@ export const useMainStore = defineStore('main', {
 						}
 					}
 				} catch (e: any) {
+					if (epoch !== sessionEpoch()) return;
 					if (!isServerUnreachable(e)) {
 						this.i18nFailed[lang] = true;
 					}
 					console.error(`Failed to fetch i18n bundle (${lang}):`, e?.toString?.() ?? e);
 				} finally {
-					inflightI18n.delete(requestKey);
+					if (epoch === sessionEpoch()) inflightI18n.delete(requestKey);
 				}
 			})();
 			inflightI18n.set(requestKey, task);
@@ -165,7 +193,9 @@ export const useMainStore = defineStore('main', {
 		},
 		formatDate(timestamp: string, format = 'L') {
 			if (!timestamp) return '';
-			return dayjs(timestamp).locale(this.base?.language ?? 'en').format(format);
+			return dayjs(timestamp)
+				.locale(this.base?.language ?? 'en')
+				.format(format);
 		},
 		async getBaseData() {
 			this.bootState = 'booting';
@@ -213,19 +243,8 @@ export const useMainStore = defineStore('main', {
 			let delay = 1000;
 			const maxDelay = 10000;
 			while (true) {
-				// Wait with early-exit: check _retryNow every 100ms
-				const deadline = Date.now() + delay;
-				while (Date.now() < deadline) {
-					if (_retryNow) {
-						_retryNow = false;
-						break;
-					}
-					await new Promise<void>(r => setTimeout(r, Math.min(100, deadline - Date.now())));
-				}
-				_retryNow = false;
-				this.retryCount++;
+				await waitForBootRetry(this, delay);
 				try {
-					const {$customFetch} = useNuxtApp();
 					await checkHealth();
 					return; // Server is healthy
 				} catch {
@@ -233,19 +252,20 @@ export const useMainStore = defineStore('main', {
 				}
 			}
 		},
-		retryBoot() {
-			_retryNow = true;
-		},
+		retryBoot,
 		async getMe() {
+			const myEpoch = sessionEpoch();
 			this.auth.loading = true;
 			try {
 				const {$customFetch} = useNuxtApp();
 				const user = await $customFetch<User>('/api/v1/users/@me');
+				if (myEpoch !== sessionEpoch()) return;
 				if (user) {
 					this.setUser(user);
 					await this.applyLanguage();
 				}
 			} catch (e: any) {
+				if (myEpoch !== sessionEpoch()) return;
 				if (isServerUnreachable(e)) {
 					// Propagate so checkAuth keeps the boot screen rather than redirecting to login
 					throw e;
@@ -253,7 +273,7 @@ export const useMainStore = defineStore('main', {
 				this.auth.user = null;
 				this.auth.isAuthenticated = false;
 			} finally {
-				this.auth.loading = false;
+				if (myEpoch === sessionEpoch()) this.auth.loading = false;
 			}
 		},
 		setUser(user: User) {
@@ -282,6 +302,7 @@ export const useMainStore = defineStore('main', {
 		},
 		async register(email: string, username: string, password: string) {
 			const {$customFetch} = useNuxtApp();
+			const chatStore = useChatStore();
 			const response = await $customFetch<AuthResponse>('/api/v1/auth/register', {
 				method: 'POST',
 				body: {email, username, password},
@@ -290,6 +311,7 @@ export const useMainStore = defineStore('main', {
 				this.setUser(response.user);
 				this.applyUserAccess(response);
 				await this.applyLanguage();
+				await chatStore.init();
 			}
 			return response;
 		},
@@ -308,25 +330,49 @@ export const useMainStore = defineStore('main', {
 			}
 			return response;
 		},
-		async logout() {
+		logout() {
+			if (!native) return this.endSession();
+			clearInflight();
+			return queueLogout(() => this.endSession());
+		},
+		async endSession() {
+			const controller = new AbortController();
+			const timeout = setTimeout(() => controller.abort(), native ? 5000 : 30000);
 			try {
 				const {$customFetch} = useNuxtApp();
-				await $customFetch('/api/v1/auth/logout', {method: 'POST'});
-			} catch (e: any) {
-				console.error('Logout error:', e.toString());
+				await $customFetch('/api/v1/auth/logout', {method: 'POST', signal: controller.signal});
+			} catch {
+				if (!native) {
+					this.toast(this.getTranslation('auth.errors.logout_failed'), {type: 'error'});
+					return false;
+				}
 			} finally {
-				this.auth.user = null;
-				this.auth.isAuthenticated = false;
-				this.preferences = null;
-				this.resetUserData();
-				await this.applyLanguage();
+				clearTimeout(timeout);
 			}
+			clearSessionCredentials();
+			this.auth.user = null;
+			this.auth.isAuthenticated = false;
+			this.preferences = null;
+			this.resetUserData();
+			void this.applyLanguage();
+			return true;
 		},
 		resetUserData() {
 			clearInflight();
+			this.auth.loading = false;
 			clearAllChatDrafts();
+			clearImageCache();
+			clearChatStoreCaches();
+			clearModelStoreCaches();
+			clearBudgetStoreCaches();
+			useThemeStore().resetAccountTheme();
+			clearPendingHighlights();
+			clearCodeHighlightCache();
+			clearNuxtState('upstream-gateways');
+			inflightI18n.clear();
 			useDeveloperStore().$reset();
 			useGatewayModelsStore().$reset();
+			useGatewayAdminStore().$reset();
 			usePreferencesStore().$reset();
 			useBudgetStore().$reset();
 			useChatStore().$reset();
@@ -334,13 +380,23 @@ export const useMainStore = defineStore('main', {
 			useKnowledgeStore().$reset();
 			useImageStore().$reset();
 			useNoticeStore().reset();
+			usePresetStore().$reset();
+			useWorkspaceStore().$reset();
+			useWorkspaceStore().clearPersisted();
+			if (!flushSessionStorage(true)) this.toast(this.getTranslation('auth.errors.cleanup_failed'), {type: 'error'});
+			useGuardStore().$reset();
+			useMcpConnectionStore().$reset();
+			useProviderBillingStore().$reset();
 		},
 		async applyLanguage() {
 			if (!this.base) return;
+			const epoch = sessionEpoch();
 			const nextLanguage = this.preferences?.language ?? this.base.default_language;
 			await this.ensureI18n(nextLanguage);
-			if (this.base) {
+			if (epoch !== sessionEpoch()) return;
+			if (this.base && nextLanguage === (this.preferences?.language ?? this.base.default_language)) {
 				this.base.language = nextLanguage;
+				if (!this.i18nReady && this.bootState === 'online') void resolveLocale(this, nextLanguage);
 			}
 		},
 		/** Copies text and confirms it with a toast; `false` when the browser refuses. */

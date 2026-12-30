@@ -1,7 +1,6 @@
 import {test, expect} from './support/fixtures';
-import {AUTH_FILES} from './support/constants';
-
-const ONE_PIXEL_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+import {pasteImage} from './support/clipboard';
+import {AUTH_FILES, ONE_PIXEL_PNG} from './support/constants';
 
 const SWITCHABLE_THEME = {theme: {}, light: {background: 'rgb(250, 250, 250)'}, dark: {background: 'rgb(10, 10, 10)'}};
 
@@ -21,7 +20,25 @@ test.describe('admin configuration', () => {
 		}
 	});
 
-	test('a custom instance name and icon show up everywhere and the icon is public', async ({page, api, browser, baseURL}) => {
+	test('an image pasted on the icon button or in its dialog becomes the icon', async ({page}) => {
+		await page.goto('/settings/admin-config');
+		const button = page.getByTestId('config-instance-icon');
+		const preview = page.getByTestId('config-instance-icon-preview');
+		await expect(button).toBeVisible();
+		await expect(preview).toHaveCount(0);
+		expect(await pasteImage(button)).toBe(true);
+		await expect(preview).toBeVisible();
+
+		if (process.env.E2E_WEB === 'solid') {
+			await page.reload();
+			await expect(preview).toHaveCount(0);
+			await button.click();
+			expect(await pasteImage(page.getByTestId('config-instance-icon-dropzone'))).toBe(true);
+			await expect(preview).toBeVisible();
+		}
+	});
+
+	test('a custom instance name and icon show up everywhere and the icon is public', async ({page, t, api, browser, baseURL}) => {
 		await page.goto('/settings/admin-config');
 		await page.getByTestId('config-instance-name').fill('Acme Chat');
 		await page.getByTestId('config-instance-icon-input').setInputFiles({name: 'icon.png', mimeType: 'image/png', buffer: ONE_PIXEL_PNG});
@@ -33,7 +50,7 @@ test.describe('admin configuration', () => {
 			const base = await api.get('/api/v1/base');
 			expect(base.instance.name).toBe('Acme Chat');
 			expect(base.instance.icon_id).toBeTruthy();
-			await expect(page).toHaveTitle('Acme Chat - Settings');
+			await expect(page).toHaveTitle(`${t('settings.tabs.admin_config')} - Acme Chat`);
 
 			await page.goto('/');
 			await expect(page.getByTestId('app-name')).toHaveText('Acme Chat');

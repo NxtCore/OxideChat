@@ -1,7 +1,9 @@
-import {defineStore} from 'pinia';
-import type {AdminGatewayModelResponse} from '~/types/generated/AdminGatewayModelResponse';
-import type {GatewayAliasesResponse} from '~/types/generated/GatewayAliasesResponse';
-import type {ModelAliasResponse} from '~/types/generated/ModelAliasResponse';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
+import {listGatewayModels, listModelAliases} from '../composables/api/gatewayModels';
+import {defineStore} from '../lib/pinia';
+import type {AdminGatewayModelResponse} from '../../legacy/types/generated/AdminGatewayModelResponse';
+import type {GatewayAliasesResponse} from '../../legacy/types/generated/GatewayAliasesResponse';
+import type {ModelAliasResponse} from '../../legacy/types/generated/ModelAliasResponse';
 
 export const useGatewayModelsStore = defineStore('gatewayModels', {
 	state: () => ({
@@ -17,12 +19,15 @@ export const useGatewayModelsStore = defineStore('gatewayModels', {
 		async ensureModels() {
 			if (this.loaded && !this.stale) return;
 			await inflight('gateway-models', async () => {
+				const myEpoch = sessionEpoch();
 				this.stale = false;
 				try {
-					this.models = await listGatewayModels();
+					const models = await listGatewayModels();
+					if (myEpoch !== sessionEpoch()) return;
+					this.models = models;
 					this.loaded = true;
 				} catch (e) {
-					this.stale = true;
+					if (myEpoch === sessionEpoch()) this.stale = true;
 					throw e;
 				}
 			});
@@ -31,12 +36,15 @@ export const useGatewayModelsStore = defineStore('gatewayModels', {
 		async ensureModelAliases() {
 			if (this.aliasesLoaded && !this.aliasesStale) return;
 			await inflight('gateway-model-aliases', async () => {
+				const myEpoch = sessionEpoch();
 				this.aliasesStale = false;
 				try {
-					this.modelAliases = await listModelAliases();
+					const aliases = await listModelAliases();
+					if (myEpoch !== sessionEpoch()) return;
+					this.modelAliases = aliases;
 					this.aliasesLoaded = true;
 				} catch (e) {
-					this.aliasesStale = true;
+					if (myEpoch === sessionEpoch()) this.aliasesStale = true;
 					throw e;
 				}
 			});

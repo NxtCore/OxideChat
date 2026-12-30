@@ -60,7 +60,7 @@ boat exec <id> --cwd OxideChat --timeout 0 "cargo build && sudo systemctl restar
 - Dependencies changed, or the first sync of a branch: run `bash scripts/boat/setup.sh` on the sandbox instead of the build.
 - `src` or `migrations` disagree with the database (`VersionMismatch`, `VersionMissing`, unknown columns): run `bash scripts/boat/setup.sh --reset-db`. It deletes everything the user added by hand in that sandbox, so ask when the sandbox is not one you created in this task.
 
-Fix what a build or test reports in the worktree and sync again: a sync overwrites the sandbox's checkout. Files a command generated there, such as `frontend/types/generated/` or `Cargo.lock`, are lost unless you copy them back first with `boat scp <id>:OxideChat/<path> <path>`.
+Fix what a build or test reports in the worktree and sync again: a sync overwrites the sandbox's checkout. Files a command generated there, such as `legacy/types/generated/` or `Cargo.lock`, are lost unless you copy them back first with `boat scp <id>:OxideChat/<path> <path>`.
 
 ## 4. Verify
 

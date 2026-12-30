@@ -1,7 +1,9 @@
-import {defineStore} from 'pinia';
-import type {GuardRuleListItem} from '~/types/generated/GuardRuleListItem';
-import type {GuardRule} from '~/types/generated/GuardRule';
-import type {GuardRuleInput} from '~/types/generated/GuardRuleInput';
+import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
+import {useNuxtApp} from '../lib/nuxt';
+import {defineStore} from '../lib/pinia';
+import type {GuardRuleListItem} from '../../legacy/types/generated/GuardRuleListItem';
+import type {GuardRule} from '../../legacy/types/generated/GuardRule';
+import type {GuardRuleInput} from '../../legacy/types/generated/GuardRuleInput';
 
 const rulesPath = '/api/v1/admin/guard/rules';
 
@@ -17,13 +19,16 @@ export const useGuardStore = defineStore('guard', {
 		async ensureRules() {
 			if (this.loaded && !this.stale && Date.now() - this.loadedAt < 60_000) return;
 			await inflight('guard-rules', async () => {
+				const myEpoch = sessionEpoch();
 				this.stale = false;
 				try {
-					this.rules = await useNuxtApp().$customFetch<GuardRuleListItem[]>(rulesPath);
+					const rules = await useNuxtApp().$customFetch<GuardRuleListItem[]>(rulesPath);
+					if (myEpoch !== sessionEpoch()) return;
+					this.rules = rules;
 					this.loaded = true;
 					this.loadedAt = Date.now();
 				} catch (e) {
-					this.stale = true;
+					if (myEpoch === sessionEpoch()) this.stale = true;
 					throw e;
 				}
 			});

@@ -1,13 +1,15 @@
-import {useMainStore} from '~/stores';
-import type {AssignmentTarget, AssignmentsResponse} from '~/types/assignments';
-import {SETTINGS_FORM_KEY} from '~/composables/useSettingsForm';
+import {useNuxtApp} from '../lib/nuxt';
+import {ref, computed, inject} from '../lib/vue';
+import {useMainStore} from '../stores';
+import type {AssignmentTarget, AssignmentsResponse} from '../../legacy/types/assignments';
+import {SETTINGS_FORM_KEY} from './useSettingsForm';
 
 const signature = (targets: AssignmentTarget[]) =>
 	JSON.stringify(
 		targets
 			.filter(target => !target.inherited && !target.owner)
 			.map(({kind, id, role}) => [kind, id, role ?? null])
-			.sort(),
+			.sort()
 	);
 
 /**

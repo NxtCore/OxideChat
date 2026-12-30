@@ -22,3 +22,10 @@ node_modules/
 .claude/worktrees/
 .codegraph
 CLAUDE.local.md
+
+legacy/public/app/
+frontend/test-results/
+*.p12
+*.jks
+*.keystore
+*.secret

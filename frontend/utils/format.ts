@@ -1,4 +1,4 @@
-import {useMainStore} from '~/stores';
+import {useMainStore} from '../stores';
 
 export function errorMessage(error: any, fallback: string): string {
 	return error?.data?.errors?.[0]?.message ?? error?.data?.message ?? error?.message ?? fallback;
@@ -16,7 +16,11 @@ export function formatCost(value: string | number): string {
 
 export function formatCurrency(value: string | number | null | undefined, currency: string): string {
 	const parsed = Number(value ?? 0);
-	return new Intl.NumberFormat(useMainStore().base?.language, {style: 'currency', currency: currency || 'USD', maximumFractionDigits: Math.abs(parsed) < 1 ? 4 : 2}).format(Number.isFinite(parsed) ? parsed : 0);
+	return new Intl.NumberFormat(useMainStore().base?.language, {
+		style: 'currency',
+		currency: currency || 'USD',
+		maximumFractionDigits: Math.abs(parsed) < 1 ? 4 : 2,
+	}).format(Number.isFinite(parsed) ? parsed : 0);
 }
 
 export function formatDateTime(value: string | null | undefined): string {

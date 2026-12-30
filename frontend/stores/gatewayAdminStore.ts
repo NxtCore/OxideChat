@@ -1,6 +1,17 @@
-import {defineStore} from 'pinia';
-import type {DeveloperKeyRule} from '~/types/developer';
-import type {AdminKey, AdminKeyDetail, AdminKeyFilters, AdminRequestLog, AdminTeam, AuditEntry, AuditFilters, GatewayEvent, Page} from '~/types/gatewayAdmin';
+import {useNuxtApp} from '../lib/nuxt';
+import {defineStore} from '../lib/pinia';
+import type {DeveloperKeyRule} from '../../legacy/types/developer';
+import type {
+	AdminKey,
+	AdminKeyDetail,
+	AdminKeyFilters,
+	AdminRequestLog,
+	AdminTeam,
+	AuditEntry,
+	AuditFilters,
+	GatewayEvent,
+	Page,
+} from '../../legacy/types/gatewayAdmin';
 
 const BASE = '/api/v1/admin/gateway';
 

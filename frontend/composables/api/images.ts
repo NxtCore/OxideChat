@@ -1,6 +1,9 @@
+import {useNuxtApp} from '../../lib/nuxt';
+import {errorMessage} from '../../utils/format';
+import {useMainStore} from '../../stores';
 import {fileErrorReason} from './files';
-import type {PaginatedResponse} from '~/types/chat';
-import type {ImageModel, ImageRun, ImageRunRequest, ImageVersion} from '~/types/images';
+import type {PaginatedResponse} from '../../../legacy/types/chat';
+import type {ImageModel, ImageRun, ImageRunRequest, ImageVersion} from '../../../legacy/types/images';
 
 const runsPath = '/api/v1/image-runs';
 const versionsPath = (imageId: string) => `/api/v1/image-versions/${encodeURIComponent(imageId)}`;

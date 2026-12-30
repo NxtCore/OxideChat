@@ -89,3 +89,41 @@ test.describe('every page renders as member', () => {
 		await expect(page.getByText(MEMBER.email).first()).toBeHidden({timeout: 1}).catch(() => {});
 	});
 });
+
+test.describe('page loading', () => {
+	test('an unknown address says so and leads back', async ({page, t}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'Nuxt brings an error page of its own.');
+		await page.goto('/no/such/page');
+		await expect(page.getByTestId('page-not-found')).toContainText(t('errors.not_found'));
+		await page.getByRole('button', {name: t('auth.errors.go_home')}).click();
+		await expect(page.getByTestId('chat-composer')).toBeVisible();
+	});
+
+	test('an open tab loads anew when the files of a page are gone after an update', async ({page, allowErrors}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'Nuxt reloads by itself.');
+		allowErrors(/404|Failed to load resource|dynamically imported module|The page did not load/);
+		await page.goto('/');
+		await expect(page.getByTestId('chat-composer')).toBeVisible();
+		let gone = true;
+		await page.route('**/assets/*.js', route => (gone ? route.fulfill({status: 404}) : route.continue()));
+		page.on('request', request => {
+			if (request.isNavigationRequest()) gone = false;
+		});
+		await page.evaluate(() => void window.__oxideApp.$router.push('/settings/sessions').catch(() => {}));
+		await expect(page).toHaveURL(/\/settings\/sessions$/);
+		await expect(page.locator('h1').first()).toBeVisible();
+		expect(gone).toBe(false);
+	});
+
+	for (const scheme of ['dark', 'light'] as const) {
+		test(`the ${scheme} theme is set before any script of the app runs`, async ({page, allowErrors}) => {
+			test.skip(process.env.E2E_WEB === 'solid', 'The SolidJS page is empty until its script runs.');
+			allowErrors(/Failed to load resource|net::ERR_FAILED/);
+			await page.emulateMedia({colorScheme: scheme});
+			await page.route('**/_nuxt/**/*.js', route => route.abort());
+			await page.route('**/_nuxt/*.js', route => route.abort());
+			await page.goto('/auth/login', {waitUntil: 'commit'});
+			await expect(page.locator('body')).toHaveClass(new RegExp(`(^|\\s)${scheme}(\\s|$)`));
+		});
+	}
+});

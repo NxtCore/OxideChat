@@ -10,6 +10,20 @@ test.describe('user settings', () => {
 		await expect(page.getByText(MEMBER.email).first()).toBeVisible();
 	});
 
+	test('profile copy and the custom usage range fit a narrow screen', async ({page, t}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'The NSH port is required.');
+		await page.setViewportSize({width: 340, height: 780});
+		await page.goto('/settings/profile');
+		const copy = page.getByRole('button', {name: `${t('common.copy')} ${t('settings.profile.user_id')}`});
+		await expect(copy).toBeInViewport({ratio: 1});
+		await page.goto('/settings/usage');
+		await page.getByTestId('analytics-date-filter').click();
+		await page.getByText(t('settings.analytics.custom_range'), {exact: true}).click();
+		const calendar = page.getByTestId('analytics-calendar');
+		await expect(calendar).toBeInViewport({ratio: 1});
+		await expect(calendar.locator('input').last()).toBeInViewport({ratio: 1});
+	});
+
 	test('display mode previews live, can be reset and survives a reload once saved', async ({page, t}) => {
 		await page.goto('/settings/appearance');
 		const bar = page.getByTestId('settings-save-bar');

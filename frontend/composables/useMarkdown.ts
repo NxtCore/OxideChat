@@ -1,3 +1,4 @@
+import {native, window, document} from '../lib/browser';
 /**
  * Markdown rendering composable.
  *
@@ -10,8 +11,9 @@
 import DOMPurify from 'dompurify';
 import {Marked, type Token, type TokensList} from 'marked';
 import remend from 'remend';
-import {useMainStore} from '~/stores';
-import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLanguage} from '~/utils/shikiLoader';
+import {getCachedHighlight, setCachedHighlight} from '../../legacy/utils/highlightCache';
+import {useMainStore} from '../stores';
+import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLanguage} from '../utils/shikiLoader';
 
 // Inline styles the syntax highlighter and the streaming animation write: colours, font variants and animation delays only, nothing that moves or resizes an element.
 const SAFE_STYLE = /^(?:\s*(?:color|background-color|font-style|font-weight|text-decoration|animation-delay|--shiki-[\w-]+)\s*:\s*[#\w\s(),.%-]+;?)*\s*$/i;
@@ -87,55 +89,7 @@ function currentTheme(): 'github-dark' | 'github-light' {
 	return document.body.classList.contains('dark') ? 'github-dark' : 'github-light';
 }
 
-// Bounded LRU cache for highlighted code blocks (settled/completed blocks only).
-const CODE_CACHE_MAX_ENTRIES = 256;
-const CODE_CACHE_MAX_CHARS = 2 * 1024 * 1024;
-const CODE_CACHE_MAX_ENTRY_CHARS = 512 * 1024;
-const codeHighlightCache = new Map<string, string>();
-let codeHighlightCacheChars = 0;
 let allowCodeCacheWrite = true;
-
-export function getCodeHighlightCacheStats() {
-	return {
-		entries: codeHighlightCache.size,
-		chars: codeHighlightCacheChars,
-	};
-}
-
-export function clearCodeHighlightCache() {
-	codeHighlightCache.clear();
-	codeHighlightCacheChars = 0;
-}
-
-function getCachedHighlight(key: string): string | undefined {
-	const value = codeHighlightCache.get(key);
-	if (value !== undefined) {
-		codeHighlightCache.delete(key);
-		codeHighlightCache.set(key, value);
-	}
-	return value;
-}
-
-function setCachedHighlight(key: string, html: string) {
-	const entryChars = key.length + html.length;
-	if (entryChars > CODE_CACHE_MAX_ENTRY_CHARS) return;
-
-	const existing = codeHighlightCache.get(key);
-	if (existing !== undefined) {
-		codeHighlightCacheChars -= key.length + existing.length;
-		codeHighlightCache.delete(key);
-	}
-
-	while (codeHighlightCache.size >= CODE_CACHE_MAX_ENTRIES || (codeHighlightCache.size > 0 && codeHighlightCacheChars + entryChars > CODE_CACHE_MAX_CHARS)) {
-		const oldest = codeHighlightCache.entries().next().value;
-		if (!oldest) break;
-		codeHighlightCache.delete(oldest[0]);
-		codeHighlightCacheChars -= oldest[0].length + oldest[1].length;
-	}
-
-	codeHighlightCache.set(key, html);
-	codeHighlightCacheChars += entryChars;
-}
 
 function createMarkedInstance(): Marked {
 	const marked = new Marked();
@@ -151,7 +105,7 @@ function createMarkedInstance(): Marked {
 
 				let highlightedCode = getCachedHighlight(cacheKey);
 				if (highlightedCode === undefined) {
-					const shikiHtml = highlightCodeSync(text, language, theme);
+					const shikiHtml = native && !allowCodeCacheWrite ? null : highlightCodeSync(text, language, theme);
 					if (shikiHtml !== null) {
 						highlightedCode = shikiHtml;
 						if (allowCodeCacheWrite) {
@@ -162,6 +116,9 @@ function createMarkedInstance(): Marked {
 					}
 				}
 
+				const store = useMainStore();
+				const preview = isPreviewable ? escapeHtml(store.getTranslation('chat.code_preview.preview')) : '';
+				const copy = escapeHtml(store.getTranslation('images.svg.copy'));
 				const previewAttr = isPreviewable ? `data-previewable="true"` : '';
 				const langAttr = rawLang ? `data-language="${escapeHtml(rawLang)}"` : '';
 
@@ -169,8 +126,8 @@ function createMarkedInstance(): Marked {
 					<div class="flex items-center justify-between px-4 py-2 bg-muted border-b border-border">
 						<span class="text-xs font-mono font-medium text-muted-foreground uppercase tracking-wide">${escapeHtml(rawLang || 'text')}</span>
 						<div class="flex gap-1">
-							${isPreviewable ? `<button type="button" class="code-block-preview-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Preview" aria-label="Preview code">${ICON_PLAY}</button>` : ''}
-							<button type="button" class="code-block-copy-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="Copy" aria-label="Copy code">${ICON_COPY}</button>
+							${isPreviewable ? `<button type="button" class="code-block-preview-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="${preview}" aria-label="${preview}">${ICON_PLAY}</button>` : ''}
+							<button type="button" class="code-block-copy-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="${copy}" aria-label="${copy}">${ICON_COPY}</button>
 						</div>
 					</div>
 					<div class="overflow-x-auto [&>pre]:m-0! [&>pre]:p-4! [&>pre]:bg-transparent! [&_code]:font-mono [&_code]:text-sm [&_code]:leading-relaxed">${highlightedCode}</div>

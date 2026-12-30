@@ -1,4 +1,9 @@
-import {useMainStore} from '~/stores';
+import {resolveAccount, resolveLocale} from '../../legacy/utils/bootRetry';
+import {navigator} from '../lib/browser';
+import {useRouter, useRoute} from '../lib/nuxt';
+import {isServerUnreachable} from '../../legacy/utils/error';
+import {safeRedirect} from '../../legacy/utils/redirect';
+import {useMainStore} from '../stores';
 
 let inflightBase: Promise<void> | null = null;
 let inflightMe: Promise<void> | null = null;
@@ -32,21 +37,11 @@ export function useBootAuth() {
 				tasks.push(inflightBase);
 			}
 
-			let meFailedUnreachable = false;
 			if (!store.auth.user && !store.auth.isAuthenticated) {
 				if (!inflightMe) {
-					inflightMe = store
-						.getMe()
-						.catch(err => {
-							if (isServerUnreachable(err)) {
-								meFailedUnreachable = true;
-								return;
-							}
-							throw err;
-						})
-						.finally(() => {
-							inflightMe = null;
-						});
+					inflightMe = resolveAccount(store, inflightBase).finally(() => {
+						inflightMe = null;
+					});
 				}
 				tasks.push(inflightMe);
 			}
@@ -56,20 +51,11 @@ export function useBootAuth() {
 
 			await Promise.all(tasks);
 
-			// If getMe hit a transient startup failure while getBaseData recovered, retry getMe now that the server is online.
-			if (meFailedUnreachable && store.bootState === 'online' && !store.auth.user && !store.auth.isAuthenticated) {
-				await store.getMe();
-			}
-
 			// Ensure the resolved user/instance language bundle is loaded and matches the catalog version.
 			const resolvedLocale = store.base?.language ?? initialLocale;
 			const expectedVersion = store.base?.i18n_version ?? '';
-			if (
-				resolvedLocale !== initialLocale ||
-				!store.i18n[resolvedLocale] ||
-				(expectedVersion && store.i18nVersions[resolvedLocale] !== expectedVersion)
-			) {
-				await store.ensureI18n(resolvedLocale);
+			if (resolvedLocale !== initialLocale || !store.i18n[resolvedLocale] || (expectedVersion && store.i18nVersions[resolvedLocale] !== expectedVersion)) {
+				await resolveLocale(store, resolvedLocale);
 			}
 
 			if (store.base?.needs_setup) {
@@ -79,13 +65,13 @@ export function useBootAuth() {
 				return {authenticated: false};
 			}
 
-			if (route.path === '/auth/setup') {
-				await router.push('/auth/login');
-				return {authenticated: false};
-			}
-
 			if (store.auth.isAuthenticated && isAuthPage()) {
 				await router.push(safeRedirect(route.query.redirect));
+				return {authenticated: store.auth.isAuthenticated};
+			}
+
+			if (route.path === '/auth/setup') {
+				await router.push('/auth/login');
 				return {authenticated: false};
 			}
 

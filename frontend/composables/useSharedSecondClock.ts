@@ -1,4 +1,5 @@
-import {onScopeDispose, readonly, ref, toValue, watch, type MaybeRefOrGetter, type Ref} from 'vue';
+import {window} from '../lib/browser';
+import {onScopeDispose, readonly, ref, toValue, watch, type MaybeRefOrGetter, type Ref} from '../lib/vue';
 
 const sharedNowMs = ref(Date.now());
 let activeSubscribers = 0;
@@ -60,9 +61,4 @@ export function useSharedSecondClock(active: MaybeRefOrGetter<boolean> = true): 
 	onScopeDispose(unsubscribe);
 
 	return readonly(sharedNowMs);
-}
-
-/** Exposed for unit tests to inspect active subscriber/timer state. */
-export function _getSharedClockState() {
-	return {activeSubscribers, running: intervalId !== null};
 }

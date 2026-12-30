@@ -1,0 +1,72 @@
+name: iOS
+
+on:
+    workflow_dispatch:
+    push:
+        tags: ['v*']
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ios-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    package:
+        runs-on: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && matrix.target == 'aarch64-apple-ios' && 'blacksmith-6vcpu-macos-27' || 'xcode-27' }}
+        timeout-minutes: 60
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - target: aarch64-apple-ios-sim
+                      command: app:ios:simulator
+                      output: ios-simulator
+                    - target: aarch64-apple-ios
+                      command: app:ios
+                      output: ios
+        env:
+            APP: .nsh/out/${{ matrix.output }}/OxideChat.app
+        defaults:
+            run:
+                working-directory: frontend
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+              with:
+                  toolchain: stable
+                  targets: ${{ matrix.target }}
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+            - name: Install pinned NSH and dependencies
+              run: |
+                  xcodebuild -version
+                  sh scripts/install-nsh.sh "$RUNNER_TEMP"
+                  echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+                  bun install --frozen-lockfile --ignore-scripts
+            - name: Package with the Rust host
+              run: |
+                  bun run ${{ matrix.command }}
+                  test -s "$APP/nsh/bundle.nshc"
+                  test "$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")" = "$(jq -r .id nsh.json)"
+            - name: Launch on an iPhone simulator
+              if: matrix.target == 'aarch64-apple-ios-sim'
+              run: |
+                  device=$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+                  xcrun simctl bootstatus "$device" -b
+                  xcrun simctl install "$device" "$APP"
+                  pid=$(xcrun simctl launch "$device" "$(jq -r .id nsh.json)" | awk '{print $NF}')
+                  sleep 5
+                  kill -0 "$pid"
+            - name: Archive the simulator app
+              if: matrix.target == 'aarch64-apple-ios-sim'
+              run: ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/OxideChat-simulator.zip"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: matrix.target == 'aarch64-apple-ios-sim'
+              with:
+                  name: OxideChat-simulator
+                  path: ${{ runner.temp }}/OxideChat-simulator.zip
+                  if-no-files-found: error
+                  retention-days: 7

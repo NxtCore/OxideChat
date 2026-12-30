@@ -1,3 +1,4 @@
+import {useNuxtApp} from '../../lib/nuxt';
 export const patchAdminConfig = (body: object) => useNuxtApp().$customFetch('/api/v1/admin/config', {method: 'PATCH', body});
 
 export const upstreamProviders = <T>() => useNuxtApp().$customFetch<T[]>('/api/v1/admin/upstream-providers');

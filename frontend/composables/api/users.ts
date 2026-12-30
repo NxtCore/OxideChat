@@ -1,5 +1,6 @@
-import type {PaginatedResponse, UserListResponse} from '~/types/chat';
-import type {UserOverviewResponse} from '~/types/users';
+import {useNuxtApp} from '../../lib/nuxt';
+import type {PaginatedResponse, UserListResponse} from '../../../legacy/types/chat';
+import type {UserOverviewResponse} from '../../../legacy/types/users';
 
 export const adminUsers = (params: Record<string, string | number>) => useNuxtApp().$customFetch<PaginatedResponse<UserListResponse>>('/api/v1/admin/users', {params});
 

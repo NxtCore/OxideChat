@@ -1,4 +1,6 @@
-import {extractCodeForPreview, ICON_CHECK, ICON_COPY} from '~/composables/useMarkdown';
+import {navigator} from '../lib/browser';
+import {ref} from '../lib/vue';
+import {extractCodeForPreview, ICON_CHECK, ICON_COPY} from './useMarkdown';
 
 /** Handles clicks on the copy and preview buttons that `useMarkdown` renders into code blocks. */
 export function useCodeBlockActions() {

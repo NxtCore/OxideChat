@@ -57,7 +57,7 @@ test.describe('easter eggs', () => {
 
 			await page.goto('/settings/appearance');
 			const collection = page.getByTestId('easter-egg-collection');
-			await expect(collection.locator('svg[data-found="true"]')).toHaveCount(3);
+			await expect(collection.locator('[data-found="true"]')).toHaveCount(3);
 			await expect(collection.getByTestId('easter-egg-progress')).toHaveText(t('easter_eggs.family_complete'));
 
 			await page.getByTestId('appearance-easter-eggs').click();

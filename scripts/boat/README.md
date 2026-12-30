@@ -1,12 +1,12 @@
 # Development on boat
 
-You edit in a local worktree; a [boat](https://boat.dev) sandbox does everything that needs real CPU or RAM: builds, tests, type checks and the running app with its own PostgreSQL, the backend, Nuxt with hot reload, and sample data from a real provider. One prepared sandbox is the base; a branch gets a copy of it once it has something to build or run.
+You edit in a local worktree; a [boat](https://boat.dev) sandbox does everything that needs real CPU or RAM: builds, tests, type checks and the running app with its own PostgreSQL, the backend, SolidJS with hot reload, and sample data from a real provider. One prepared sandbox is the base; a branch gets a copy of it once it has something to build or run.
 
 | Port | Process | Service |
 | --- | --- | --- |
-| 8080 | Caddy: `/api`, `/openai`, `/anthropic` to the backend, the rest to Nuxt | `caddy` |
+| 8080 | Caddy: `/api`, `/openai`, `/anthropic` to the backend, the rest to SolidJS | `caddy` |
 | 4301 | Backend (`cargo run`) | `oxidechat-backend` |
-| 5174 | Nuxt dev server | `oxidechat-frontend` |
+| 5174 | SolidJS dev server | `oxidechat-frontend` |
 | 5432 | PostgreSQL 17 with pgvector (`postgres` / `postgres`) | Docker container `oxidechat-db` |
 
 All ports listen on the sandbox's loopback address only. The services start on their own after a resume or fork.
@@ -58,7 +58,7 @@ Logins and a gateway API key are in `.data/boat-dev.json` on the sandbox. Sync a
 
 Claude Code works this way through the `boat-dev` skill when you mention boat. To make it the default for yourself, say so in `CLAUDE.local.md`, which is not committed: `I develop on boat: use the boat-dev skill, edit in a local worktree, and build, run and test on the sandbox.`
 
-- Nuxt reloads on its own. After a backend change run `sudo systemctl restart oxidechat-backend`, which also compiles; run `cargo build` first to see compile errors.
+- SolidJS reloads on its own. After a backend change run `sudo systemctl restart oxidechat-backend`, which also compiles; run `cargo build` first to see compile errors.
 - Logs: `journalctl -u oxidechat-backend -f`, `journalctl -u oxidechat-frontend -f`.
 - `cargo test` works as usual, but its first build takes about 10 minutes on the `default` size and uses 7 of its 8 GB. `large` has 16 GB.
 - Keep local port 8080: `BASE_URL` in `.env` names it, and sign-in redirects go there.

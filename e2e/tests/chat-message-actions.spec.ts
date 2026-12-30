@@ -1,4 +1,5 @@
 import type {Page} from '@playwright/test';
+import {ADMIN, MEMBER} from './support/constants';
 import {test, expect} from './support/fixtures';
 
 async function pickModel(page: Page, t: (key: string) => string, displayName: string) {
@@ -21,11 +22,34 @@ async function chatWithReply(page: Page, t: (key: string) => string, displayName
 	await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
 	const reply = assistantMessages(page).first();
 	await expect(reply.getByTestId('message-action-copy')).toBeAttached();
-	await reply.hover();
+	if (!(await page.evaluate(() => matchMedia('(pointer: coarse)').matches))) await reply.hover();
 	return reply;
 }
 
+async function editPrompt(page: Page, t: (key: string) => string) {
+	const user = page.locator('[data-testid="message"][data-role="user"]').first();
+	await user.hover();
+	await user.getByRole('button', {name: t('chat.message_item.edit_message')}).click();
+	await user.locator('textarea').fill('Edited private prompt');
+	return user.getByRole('button', {name: t('chat.message_item.save_and_fork')});
+}
+
 test.describe('message actions', () => {
+	test('editing reloads the fork once before generating a reply', async ({page, t, seed}) => {
+		await chatWithReply(page, t, seed.model.displayName);
+		const save = await editPrompt(page, t);
+		const path = '/api/v1' + new URL(page.url()).pathname;
+		let loads = 0;
+		page.on('request', request => {
+			if (new URL(request.url()).pathname === path && request.method() === 'GET') loads++;
+		});
+		const stream = page.waitForRequest('**' + path + '/stream');
+		await save.click();
+		expect((await stream).postDataJSON().content).toBe('Edited private prompt');
+		expect(loads).toBe(1);
+		await expect(page.getByTestId('composer-stop')).toHaveCount(0, {timeout: 60_000});
+	});
+
 	test('copy puts the reply on the clipboard', async ({page, t, seed, context}) => {
 		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 		const reply = await chatWithReply(page, t, seed.model.displayName);
@@ -72,6 +96,33 @@ test.describe('message actions', () => {
 		await expect(details.getByTestId('message-details-ttft')).toContainText(t('chat.message_actions.time_to_first_token'));
 		await expect(details.getByTestId('message-details-speed')).toContainText(/\d/);
 		await expect(details.getByTestId('message-details-finish')).toContainText(t('chat.message_actions.finish_reasons.stop'));
+	});
+});
+
+test.describe('touchscreen message actions', () => {
+	test.use({hasTouch: true, viewport: {width: 360, height: 780}});
+	test('a tap opens generation details on a phone', async ({page, t, seed}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'The NSH port is required.');
+		const reply = await chatWithReply(page, t, seed.model.displayName);
+		await reply.getByTestId('message-action-info').tap();
+		const details = page.getByTestId('message-details');
+		await expect(details).toContainText(t('chat.message_actions.total_cost'));
+		await expect(details).toContainText(t('chat.message_actions.input_tokens'));
+		await page.keyboard.press('Escape');
+		await expect(details).toBeHidden();
+	});
+
+	test('a tap on usage shows the breakdown and a second tap closes it', async ({page, t, seed}) => {
+		test.skip(process.env.E2E_WEB !== 'solid', 'The NSH port is required.');
+		await chatWithReply(page, t, seed.model.displayName);
+		await page.goto('/settings/usage');
+		const chart = page.getByTestId('request-chart');
+		await chart.tap();
+		const details = page.getByTestId('chart-details');
+		await expect(details).toBeVisible();
+		await expect(details).toContainText(/\d/);
+		await chart.tap();
+		await expect(details).toBeHidden();
 	});
 });
 
@@ -143,4 +194,102 @@ test.describe('branching', () => {
 			for (const id of created) await api.delete(`/api/v1/chats/${id}`).catch(() => {});
 		}
 	});
+});
+
+test.describe('editing across sessions', () => {
+	test.use({storageState: {cookies: [], origins: []}});
+
+	test('a delayed edit cannot send the previous prompt after signing in again', async ({page, t, seed}) => {
+		const login = async (account: typeof ADMIN) => {
+			await page.getByLabel(t('auth.login.email')).fill(account.email);
+			await page.getByLabel(t('auth.login.password')).fill(account.password);
+			await page.getByRole('button', {name: t('auth.login.submit')}).click();
+			await expect(page.getByTestId('model-selector')).toBeVisible();
+		};
+		await page.goto('/auth/login');
+		await login(ADMIN);
+		await chatWithReply(page, t, seed.model.displayName);
+		const save = await editPrompt(page, t);
+
+		const path = '**/api/v1' + new URL(page.url()).pathname;
+		const held = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		let loads = 0;
+		let streams = 0;
+		await page.route(path, async route => {
+			loads++;
+			const response = await route.fetch();
+			held.resolve();
+			await release.promise;
+			await route.fulfill({response});
+		});
+		await page.route(path + '/stream', route => {
+			streams++;
+			return route.fulfill({status: 200, body: ''});
+		});
+		await save.click();
+		await held.promise;
+		await page.getByTestId('user-menu-trigger').click();
+		await page.getByText(t('sidebar.logout')).click();
+		await expect(page).toHaveURL(/\/auth\/login/);
+		await login(MEMBER);
+		const refreshed = page.waitForResponse(path);
+		release.resolve();
+		await (await refreshed).finished();
+		await page.waitForLoadState('networkidle');
+		expect(loads).toBe(1);
+		expect(streams).toBe(0);
+	});
+});
+
+test('a late branch response preserves a newer chat selection', async ({page, t, api, seed}) => {
+	const next = await api.post('/api/v1/chats', {title: 'Branch destination'});
+	const reply = await chatWithReply(page, t, seed.model.displayName);
+	const held = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const pattern = '**/messages/*/branch';
+	await page.route(pattern, async route => {
+		const response = await route.fetch();
+		held.resolve();
+		await release.promise;
+		await route.fulfill({response});
+	});
+	await reply.getByTestId('message-action-branch').click();
+	await held.promise;
+	const response = page.waitForResponse(pattern);
+	const active = () => page.evaluate(() => window.__oxideApp.$pinia.state.value.chat?.activeChat?.id);
+	try {
+		await page.getByTestId('sidebar-chat').filter({hasText: next.title}).first().click();
+		await expect.poll(active).toBe(next.id);
+	} finally {
+		release.resolve();
+	}
+	await (await response).finished();
+	await page.waitForLoadState('networkidle');
+	expect(await active()).toBe(next.id);
+});
+
+test('missing historical models are looked up only once across chat switches', async ({page, t, api, seed}) => {
+	const next = await api.post('/api/v1/chats', {title: 'Model lookup destination'});
+	await chatWithReply(page, t, seed.model.displayName);
+	const source = new URL(page.url()).pathname;
+	const missing = 'missing/model-historical';
+	await page.route('**/api/v1' + source, async route => {
+		const response = await route.fetch();
+		const json = await response.json();
+		const message = json.messages.findLast((item: {role: string}) => item.role === 'assistant');
+		Object.assign(message, {model_key: missing, model_id: '00000000-0000-0000-0000-000000000001', routed_model: null});
+		await route.fulfill({response, json});
+	});
+	let lookups = 0;
+	page.on('request', request => {
+		const url = new URL(request.url());
+		if (url.pathname === '/api/v1/models' && url.searchParams.get('query') === missing) lookups++;
+	});
+	for (const path of ['/chats/' + next.id, source, '/chats/' + next.id, source]) {
+		await page.evaluate(target => window.__oxideApp.$router.push(target), path);
+		await expect.poll(() => page.evaluate(() => window.__oxideApp.$pinia.state.value.chat?.activeChat?.id)).toBe(path.split('/').pop());
+		await page.waitForLoadState('networkidle');
+	}
+	expect(lookups).toBe(1);
 });

@@ -13,14 +13,18 @@ permissions:
 
 jobs:
     e2e:
-        name: Playwright
+        name: Playwright (${{ matrix.web }})
         if: >-
             github.event_name != 'pull_request' ||
             (!github.event.pull_request.draft &&
              contains(github.event.pull_request.labels.*.name, 'run-e2e') &&
              (github.event.action != 'labeled' || github.event.label.name == 'run-e2e'))
+        strategy:
+            fail-fast: false
+            matrix:
+                web: [solid, nuxt]
         concurrency:
-            group: e2e-${{ github.ref }}
+            group: e2e-${{ github.ref }}-${{ matrix.web }}
             cancel-in-progress: true
         runs-on: ubuntu-24.04
         timeout-minutes: 45
@@ -44,10 +48,11 @@ jobs:
             E2E_PG_PORT: 5432
             E2E_PG_USER: postgres
             E2E_PG_PASSWORD: postgres
+            E2E_WEB: ${{ matrix.web }}
             E2E_LLM_KIND: ${{ vars.E2E_LLM_KIND || 'OPENROUTER' }}
             E2E_LLM_BASE_URL: ${{ vars.E2E_LLM_BASE_URL || 'https://openrouter.ai/api' }}
             E2E_LLM_MODEL: ${{ vars.E2E_LLM_MODEL || 'openai/gpt-6-luna' }}
-            E2E_LLM_API_KEY: ${{ secrets.E2E_LLM_API_KEY }}
+            E2E_LLM_API_KEY: ${{ matrix.web == 'nuxt' && secrets.E2E_LLM_API_KEY || '' }}
         steps:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,11 +72,11 @@ jobs:
                   path: |
                       ~/.cargo/bin/sqlx
                       ~/.cargo/bin/cargo-sqlx
-                  key: sqlx-cli-${{ runner.os }}-postgres-v1
+                  key: sqlx-cli-${{ runner.os }}-0.9.1-postgres
 
             - name: Install SQLx CLI
               if: steps.sqlx-cli-cache.outputs.cache-hit != 'true'
-              run: cargo install sqlx-cli --no-default-features --features postgres --locked
+              run: cargo install sqlx-cli --version 0.9.1 --force --no-default-features --features postgres --locked
 
             - name: Run migrations
               run: sqlx migrate run
@@ -82,7 +87,12 @@ jobs:
             - name: Install Bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
-            - name: Install frontend dependencies
+            - name: Install Nuxt dependencies
+              working-directory: legacy
+              run: bun install --frozen-lockfile
+
+            - name: Install Solid dependencies
+              if: matrix.web == 'solid'
               working-directory: frontend
               run: bun install --frozen-lockfile
 
@@ -102,7 +112,7 @@ jobs:
               if: ${{ !cancelled() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: playwright-report
+                  name: playwright-report-${{ matrix.web }}
                   path: |
                       e2e/playwright-report/
                       e2e/test-results/

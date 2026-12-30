@@ -1,7 +1,9 @@
-import {defineStore} from 'pinia';
-import {useLocalStorage} from '@vueuse/core';
-import {useMainStore} from '~/stores';
-import type {Notice} from '~/types/notices';
+import {inflight} from '../../legacy/utils/inflight';
+import {useNuxtApp} from '../lib/nuxt';
+import {defineStore} from '../lib/pinia';
+import {useLocalStorage} from '../lib/vueuse';
+import {useMainStore} from './';
+import type {Notice} from '../../legacy/types/notices';
 
 type DismissibleNotice = Pick<Notice, 'id' | 'level'> & {updated_at?: string};
 

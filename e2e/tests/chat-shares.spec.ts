@@ -1,5 +1,5 @@
 import type {Browser, Page} from '@playwright/test';
-import {formatHours, formatTimeUntil} from '../../frontend/utils/duration';
+import {formatHours, formatTimeUntil} from '../../legacy/utils/duration';
 import {pickModel} from './support/chat';
 import {collectBrowserErrors, expect, test, untranslatedKeys, type Api} from './support/fixtures';
 import {LLM, MEMBER} from './support/constants';
@@ -50,9 +50,11 @@ test.describe('temporary chats', () => {
 		expect(await listed()).toBe(false);
 		await page.setViewportSize({width: 320, height: 690});
 		const notice = page.getByTestId('temporary-chat-banner');
-		const text = await notice.getByText(t('chat.temporary.banner', {time: inHours(24)})).boundingBox();
-		const save = await page.getByTestId('save-temporary-chat').boundingBox();
-		expect(save!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+		await expect(async () => {
+			const text = await notice.getByText(t('chat.temporary.banner', {time: inHours(24)})).boundingBox();
+			const save = await page.getByTestId('save-temporary-chat').boundingBox();
+			expect(save!.y).toBeGreaterThanOrEqual(text!.y + text!.height);
+		}).toPass();
 		await expect(page.getByTestId('delete-temporary-chat')).toBeInViewport({ratio: 1});
 		await page.getByTestId('save-temporary-chat').click();
 		await expect(page.getByText(t('chat.temporary.saved'))).toBeVisible();
@@ -60,7 +62,7 @@ test.describe('temporary chats', () => {
 		expect(await listed()).toBe(true);
 
 		await page.setViewportSize({width: 1280, height: 720});
-		await page.getByRole('button', {name: t('chat.list.new_chat')}).first().click();
+		await page.getByRole('button', {name: t('chat.list.new_chat'), exact: true}).first().click();
 		await expect(page.getByTestId('temporary-chat-toggle')).toHaveAttribute('aria-pressed', 'false');
 		await api.delete(`/api/v1/chats/${id}`);
 	});
@@ -217,4 +219,27 @@ test.describe('shared chats', () => {
 			await api.delete(`/api/v1/chats/${id}`);
 		}
 	});
+});
+
+test('regenerating a temporary answer refreshes the conversation once', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'Uses the local provider.');
+	await page.goto('/');
+	await pickModel(page, t, seed.model.displayName);
+	await page.getByTestId('temporary-chat-toggle').click();
+	await composer(page).fill('Keep this reply temporary');
+	await composer(page).press('Enter');
+	const answer = page.locator('[data-testid="message"][data-role="assistant"]').first();
+	await expect(answer).toContainText('Mock reply');
+	await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+	await page.waitForLoadState('networkidle');
+	const path = '/api/v1' + new URL(page.url()).pathname;
+	let loads = 0;
+	page.on('request', request => {
+		if (request.method() === 'GET' && new URL(request.url()).pathname === path) loads++;
+	});
+	await answer.hover();
+	await answer.getByTestId('message-action-regenerate').click();
+	await expect(answer.getByText('2/2')).toBeAttached();
+	await page.waitForLoadState('networkidle');
+	expect(loads).toBe(1);
 });

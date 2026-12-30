@@ -1,0 +1,21 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"incremental": false,
+		"paths": {
+			"~/*": ["../legacy/*"],
+			"nsh": ["./.nsh/types/nsh/index.d.ts"],
+			"nsh/*": ["./.nsh/types/nsh/*.d.ts"],
+			"*": ["./.nsh/types/*.d.ts"]
+		}
+	},
+	"files": [
+		"./.nsh/types/nsh/globals.d.ts",
+		"./.nsh/types/nsh/assets.d.ts",
+		"./.nsh/types/nsh/tokens.d.ts",
+		"./.nsh/types/nsh/translations.d.ts",
+		"./main.tsx"
+	],
+	"include": [],
+	"exclude": []
+}

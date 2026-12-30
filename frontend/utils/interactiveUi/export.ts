@@ -1,13 +1,5 @@
-import {buildCsv} from './values';
-
-export function slugifyFilename(name: string, fallback: string): string {
-	const slug = name
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '')
-		.slice(0, 64);
-	return slug || fallback;
-}
+import {window, document} from '../../lib/browser';
+import {buildCsv, slugifyFilename} from '../../../legacy/utils/interactiveUi/values';
 
 function triggerDownload(url: string, filename: string): void {
 	const link = document.createElement('a');

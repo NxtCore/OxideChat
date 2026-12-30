@@ -1,55 +1,31 @@
-import {useChatStore} from '~/stores/chatStore';
-import {useModelStore} from '~/stores/modelStore';
-import {usePreferencesStore} from '~/stores/preferencesStore';
-import {useMainStore} from '~/stores';
-import {useBudgetStore} from '~/stores/budgetStore';
-import {useKnowledgeStore} from '~/stores/knowledgeStore';
-import {useMcpConnectionStore} from '~/stores/mcpConnectionStore';
-import {baseModelId} from '~/utils/presets';
-import {localMcpRequest} from '~/utils/localMcp';
-import {buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '~/utils/chatStream';
-import type {ActiveChatStream, Chat, ChatMessage} from '~/types/chat';
+import {streamRecovery} from '../../legacy/utils/composerDraft';
+import {arenaMessage, arenaLabel} from '../../legacy/utils/arena';
+import {sessionAbortController, sessionEpoch} from '../../legacy/utils/inflight';
+import {useRuntimeConfig} from '../lib/nuxt';
+import {useChatStore} from '../stores/chatStore';
+import {useModelStore} from '../stores/modelStore';
+import {usePreferencesStore} from '../stores/preferencesStore';
+import {useMainStore} from '../stores';
+import {useBudgetStore} from '../stores/budgetStore';
+import {useKnowledgeStore} from '../stores/knowledgeStore';
+import {useMcpConnectionStore} from '../stores/mcpConnectionStore';
+import {baseModelId} from '../../legacy/utils/presets';
+import {isLocalMcpUrl, localMcpRequest} from '../../legacy/utils/localMcp';
+import {captureChatTurn, newMessage, buildRetryParams, extractStreamErrorMessage, isPersistedMessageId, toFailedMessageId} from '../../legacy/utils/chatStream';
+import type {ActiveChatStream, Chat, ChatMessage} from '../../legacy/types/chat';
 
-async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any): Promise<any> {
+async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferencesStore>, serverId: string, toolName: string, args: any, signal: AbortSignal): Promise<any> {
 	const server = preferencesStore.userMcpServers.find(s => s.id === serverId);
 	if (!server) throw new Error(`MCP server ${serverId} not found in local server list`);
+	if (!isLocalMcpUrl(server.connection_config?.url)) throw new Error(`MCP server ${serverId} is not a local server`);
 
-	const result = await localMcpRequest(server.connection_config ?? {}, 'tools/call', {name: toolName, arguments: args});
+	const result = await localMcpRequest(server.connection_config ?? {}, 'tools/call', {name: toolName, arguments: args}, signal);
 	const text = (result?.content ?? [])
 		.filter((c: any) => c.type === 'text')
 		.map((c: any) => c.text)
 		.join('\n');
 	if (result?.isError) throw new Error(text || 'MCP tool error');
 	return {result: text};
-}
-
-function newMessage(modelStore: ReturnType<typeof useModelStore>, chatId: string, id: string, role: 'user' | 'assistant', content: string, parts?: any[]): ChatMessage {
-	const modelKey = modelStore.selectedModel?.model_id ?? '';
-	return {
-		id,
-		chat_id: chatId,
-		client_id: id,
-		role,
-		content,
-		reasoning_content: null,
-		model_id: modelKey,
-		model_key: modelKey,
-		cost_details: {input: null, output: null, reasoning: null, total: null},
-		usage_details: {input_tokens: null, output_tokens: null, reasoning_tokens: null, latency_ms: null, reasoning_latency_ms: null},
-		reasoning_details: {effort: modelStore.reasoningEffort, budget_tokens: modelStore.reasoningBudget},
-		request_settings: {
-			model_key: modelKey,
-			provider_slug: modelStore.selectedProviderSlug,
-			provider_routing_mode: modelStore.providerRoutingMode,
-			enabled_tools: [...modelStore.enabledTools],
-		},
-		tool_calls: [],
-		...(role === 'assistant' ? {content_parts: [], ui_state: {}} : parts && parts.length > 0 ? {content_parts: parts} : {}),
-		created_at: new Date().toISOString(),
-		parent_id: null,
-		fork_index: 1,
-		sibling_count: 1,
-	};
 }
 
 function makePlaceholderId(prefix: string): string {
@@ -190,7 +166,7 @@ export function useChatStream() {
 					else chatStore.markChatCompletedUnread(chatId, 'replied');
 				}
 				if (chatStore.activeChat?.id === chatId) {
-					if (chatStore.activeChat.is_temporary || !liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id)) {
+					if (!liveMsg?.regenerate_from_message_id && (chatStore.activeChat.is_temporary || !liveMsg || !chatStore.messages.some(m => m.id === liveMsg.id))) {
 						chatStore.fetchChat(chatId, {silent: true});
 					}
 				}
@@ -363,52 +339,70 @@ export function useChatStream() {
 			case 'title':
 				return;
 		}
-		if (!chatStore.messages.some(m => m.id === placeholderId)) chatStore.messages.push({...newMessage(modelStore, agentId, placeholderId, 'assistant', ''), created_at: new Date(live?.startedAt ?? Date.now()).toISOString()});
-		return applyEvent(event, agentId, chatStore.messages.find(m => m.id === placeholderId));
+		if (!chatStore.messages.some(m => m.id === placeholderId))
+			chatStore.messages.push({
+				...newMessage(modelStore, agentId, placeholderId, {role: 'assistant', content: ''}),
+				created_at: new Date(live?.startedAt ?? Date.now()).toISOString(),
+			});
+		return applyEvent(
+			event,
+			agentId,
+			chatStore.messages.find(m => m.id === placeholderId)
+		);
 	}
 
 	async function submitClientToolCall(data: any, chatId: string, msg: ChatMessage | undefined): Promise<void> {
 		const apiBase = useRuntimeConfig().public.apiBase || '';
-		let result: any;
-		let hasError = false;
+		const myEpoch = sessionEpoch();
+		const abort = sessionAbortController();
 		try {
-			result = await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args);
-		} catch (e: any) {
-			result = {error: e?.message ?? 'Client MCP tool failed'};
-			hasError = true;
+			let result: any;
+			let hasError = false;
+			try {
+				result = await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args, abort.signal);
+			} catch (e: any) {
+				result = {error: e?.message ?? 'Client MCP tool failed'};
+				hasError = true;
+			}
+			if (myEpoch !== sessionEpoch()) return;
+			try {
+				await fetch(`${apiBase}/api/v1/chats/${chatId}/stream/tool-result`, {
+					method: 'POST',
+					headers: {'Content-Type': 'application/json'},
+					credentials: 'include',
+					body: JSON.stringify({call_id: data.id, result}),
+					signal: abort.signal,
+				});
+			} catch (e) {
+				if (myEpoch !== sessionEpoch()) return;
+				console.error('Failed to submit client tool result:', e);
+			}
+			if (myEpoch !== sessionEpoch()) return;
+			const toolCall = msg?.tool_calls?.find(tc => tc.tool_call_id === data.id);
+			if (toolCall && !hasError) toolCall.output = JSON.stringify(result);
+		} finally {
+			abort.abort();
 		}
-		try {
-			await fetch(`${apiBase}/api/v1/chats/${chatId}/stream/tool-result`, {
-				method: 'POST',
-				headers: {'Content-Type': 'application/json'},
-				credentials: 'include',
-				body: JSON.stringify({call_id: data.id, result}),
-			});
-		} catch (e) {
-			console.error('Failed to submit client tool result:', e);
-		}
-		const toolCall = msg?.tool_calls?.find(tc => tc.tool_call_id === data.id);
-		if (toolCall && !hasError) toolCall.output = JSON.stringify(result);
 	}
 
-	function restoreUnsavedDraft({chatId, userMessage, assistantMessage}: ActiveChatStream, content: string, parts?: any[]): boolean {
+	function restoreUnsavedDraft({chatId, userMessage, assistantMessage}: ActiveChatStream, recovery: ReturnType<typeof streamRecovery>): boolean {
 		if (!userMessage || isPersistedMessageId(userMessage.id) || chatStore.activeChat?.id !== chatId) return false;
 		chatStore.messages = chatStore.messages.filter(m => m.id !== assistantMessage.id && m.id !== userMessage.id);
-		chatStore.stageDraft(content, parts);
+		recovery.refused();
 		return true;
 	}
 
 	/** Leaves the open chat when it is gone, such as an expired temporary one, and takes an unsent message along to a new chat of the same kind. */
-	async function leaveGoneChat({chatId, userMessage}: ActiveChatStream, content: string, parts?: any[]) {
+	async function leaveGoneChat({chatId, userMessage}: ActiveChatStream, recovery: ReturnType<typeof streamRecovery>) {
 		const temporary = Boolean(chatStore.activeChat?.is_temporary);
-		await chatStore.leaveMissingChat(chatId);
-		if (!userMessage) return;
-		chatStore.draftTemporary = temporary;
-		chatStore.stageDraft(content, parts);
+		const epoch = sessionEpoch();
+		const left = await chatStore.leaveMissingChat(chatId);
+		if (!left || !userMessage || epoch !== sessionEpoch() || chatStore.activeChat) return;
+		recovery.expired(temporary);
 	}
 
 	/** Ends a stream that sent no `done`: an unsaved message returns to the composer, an arena round is loaded as the server saved it, any other failed turn is kept to be shown and retried. */
-	async function endUnfinished(streamEntry: ActiveChatStream, content: string, parts?: any[]): Promise<boolean> {
+	async function endUnfinished(streamEntry: ActiveChatStream, recovery: ReturnType<typeof streamRecovery>): Promise<boolean> {
 		chatStore.clearStream(streamEntry);
 		const error = streamEntry.assistantMessage.stream_error;
 		if (error?.code === 'budget_exceeded') {
@@ -417,10 +411,10 @@ export function useChatStream() {
 				.catch(() => {});
 		}
 		if (error?.code === 'chat_not_found' && chatStore.activeChat?.id === streamEntry.chatId) {
-			await leaveGoneChat(streamEntry, content, parts);
+			await leaveGoneChat(streamEntry, recovery);
 			return false;
 		}
-		const refused = restoreUnsavedDraft(streamEntry, content, parts);
+		const refused = restoreUnsavedDraft(streamEntry, recovery);
 		const openArena = Boolean(streamEntry.arenaRound) && chatStore.activeChat?.id === streamEntry.chatId;
 		if ((refused || openArena) && error) useMainStore().toast(error.message, {type: 'error'});
 		if (!refused && error) chatStore.keepFailedStream(streamEntry);
@@ -429,17 +423,40 @@ export function useChatStream() {
 	}
 
 	/** Streams a turn; resolves to true when the server refused it before saving the user message. */
-	async function sendAndStream(chatId: string, content: string, parts?: any[], skipUserMessage: boolean = false, regenerateFromMessageId?: string): Promise<boolean> {
+	function sendAndStream(chatId: string, content: string, parts?: any[], skipUserMessage = false, regenerateFromMessageId?: string): Promise<boolean> {
+		return streamTurn(chatId, captureTurn(content, parts, skipUserMessage, regenerateFromMessageId));
+	}
+
+	function prepareTurn(content: string, parts?: any[]) {
+		const turn = captureTurn(content, parts);
+		return (chatId: string) => streamTurn(chatId, turn);
+	}
+
+	function captureTurn(content: string, parts?: any[], skipUserMessage = false, regenerateFromMessageId?: string) {
 		const model = modelStore.selectedModel;
-		if (!model) {
-			console.error('No model selected');
-			return false;
-		}
+		return captureChatTurn(modelStore, {
+			content,
+			parts,
+			skipUserMessage,
+			regenerateFromMessageId,
+			knowledgeBaseIds: useMainStore().base?.rag?.enabled ? useKnowledgeStore().selectedFor(model ? baseModelId(model) : null) : undefined,
+			excluded: useMcpConnectionStore().excluded,
+		});
+	}
+
+	async function streamTurn(chatId: string, {myEpoch, settings, body}: ReturnType<typeof captureTurn>): Promise<boolean> {
+		if (myEpoch !== sessionEpoch() || !settings.selectedModel) return false;
+		const {content, parts, skip_user_message: skipUserMessage, regenerate_from_message_id: regenerateFromMessageId} = body;
+		const recovery = streamRecovery(chatStore, useMainStore().auth.user?.id ?? '', chatId, content, parts);
+		const abort = sessionAbortController();
 
 		const userMessageId = skipUserMessage ? null : makePlaceholderId('user');
 		const streamingMessageId = makePlaceholderId('streaming');
-		const userMessage = userMessageId ? newMessage(modelStore, chatId, userMessageId, 'user', content, parts) : null;
-		const assistantMessage: ChatMessage = {...newMessage(modelStore, chatId, streamingMessageId, 'assistant', ''), regenerate_from_message_id: regenerateFromMessageId};
+		const userMessage = userMessageId ? newMessage(settings, chatId, userMessageId, {role: 'user', content, parts}) : null;
+		const assistantMessage: ChatMessage = {
+			...newMessage(settings, chatId, streamingMessageId, {role: 'assistant', content: ''}),
+			regenerate_from_message_id: regenerateFromMessageId,
+		};
 
 		const streamEntry = chatStore.registerStream({
 			chatId,
@@ -459,40 +476,21 @@ export function useChatStream() {
 		try {
 			const baseUrl = useRuntimeConfig().public.apiBase || '';
 
-			const body: any = {
-				content,
-				model_key: model.model_id,
-				reasoning_effort: modelStore.reasoningEffort || undefined,
-				reasoning_budget_tokens: modelStore.reasoningBudget || undefined,
-				tools_enabled: modelStore.enabledTools.length > 0 ? modelStore.enabledTools : undefined,
-				skip_user_message: skipUserMessage,
-				regenerate_from_message_id: regenerateFromMessageId,
-			};
-
-			if (modelStore.selectedProviderSlug) {
-				body.provider_slug = modelStore.selectedProviderSlug;
-				body.provider_routing_mode = modelStore.providerRoutingMode;
-			}
-
-			if (useMainStore().base?.rag?.enabled) body.knowledge_base_ids = useKnowledgeStore().selectedFor(modelStore.selectedModel ? baseModelId(modelStore.selectedModel) : null);
-
-			body.excluded_mcp_connection_ids = useMcpConnectionStore().excluded;
-
-			if (parts && parts.length > 0) body.parts = parts;
-
 			const response = await fetch(`${baseUrl}/api/v1/chats/${chatId}/stream`, {
 				method: 'POST',
 				headers: {'Content-Type': 'application/json'},
 				credentials: 'include',
 				body: JSON.stringify(body),
+				signal: abort.signal,
 			});
 
 			if (!response.ok) {
 				const bodyText = await response.text().catch(() => '');
+				if (myEpoch !== sessionEpoch()) return false;
 				const message = extractStreamErrorMessage(bodyText) ?? useMainStore().getTranslation('chat.errors.request_failed');
 				console.error('Stream HTTP error:', response.status, message);
 				markFailed(streamEntry.assistantMessage, `http_${response.status}`, message);
-				return await endUnfinished(streamEntry, content, parts);
+				return await endUnfinished(streamEntry, recovery);
 			}
 
 			const reader = response.body?.getReader();
@@ -502,6 +500,10 @@ export function useChatStream() {
 			let buffer = '';
 
 			while (true) {
+				if (myEpoch !== sessionEpoch()) {
+					await reader.cancel().catch(() => {});
+					return false;
+				}
 				const {done, value} = await reader.read();
 				if (done) break;
 
@@ -513,6 +515,10 @@ export function useChatStream() {
 					if (!line.startsWith('data: ')) continue;
 					const jsonStr = line.slice(6).trim();
 					if (!jsonStr) continue;
+					if (myEpoch !== sessionEpoch()) {
+						await reader.cancel().catch(() => {});
+						return false;
+					}
 
 					try {
 						const maybePromise = applyEvent(JSON.parse(jsonStr), chatId, streamEntry.assistantMessage, streamEntry);
@@ -522,13 +528,17 @@ export function useChatStream() {
 					}
 				}
 			}
+			if (myEpoch !== sessionEpoch()) return false;
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
-			return await endUnfinished(streamEntry, content, parts);
+			return await endUnfinished(streamEntry, recovery);
 		} catch (e) {
+			if (myEpoch !== sessionEpoch()) return false;
 			console.error('Failed to stream:', e);
 			if (chatStore.activeStreams[chatId] !== streamEntry) return false;
 			markFailed(streamEntry.assistantMessage, 'network_error', useMainStore().getTranslation('chat.errors.network_failed'));
-			return endUnfinished(streamEntry, content, parts);
+			return endUnfinished(streamEntry, recovery);
+		} finally {
+			abort.abort();
 		}
 	}
 
@@ -544,5 +554,5 @@ export function useChatStream() {
 		if (params.regenerateFromMessageId && chatStore.activeChat?.id === chatId) await chatStore.fetchChat(chatId, {silent: true});
 	}
 
-	return {sendAndStream, retryTurn};
+	return {sendAndStream, prepareTurn, retryTurn};
 }

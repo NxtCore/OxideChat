@@ -1,33 +1,38 @@
-import {defineStore} from 'pinia';
-import {useMainStore} from './index';
+import {createModelCache, modelCacheState} from '../../legacy/utils/modelCache';
+import {useNuxtApp} from '../lib/nuxt';
+import {isPresetKey, splitPresetKey, presetLevelLabel, baseModelId, presetAsModel} from '../../legacy/utils/presets';
+import {modelProviderOptions} from '../composables/api/models';
+import {defineStore} from '../lib/pinia';
+import {useMainStore} from './';
 import {useBudgetStore} from './budgetStore';
 import {useImageStore} from './imageStore';
-import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, ProviderOptionsResponse} from '~/types/chat';
-import type {ComposerModel, PresetResponse} from '~/types/presets';
+import type {ChatMessage, ModelList, PaginatedResponse, ProviderOption, ProviderOptionsResponse} from '../../legacy/types/chat';
+import type {ComposerModel, PresetResponse} from '../../legacy/types/presets';
 import {usePresetStore} from './presetStore';
 
 let composerSyncEpoch = 0;
-const missingModelKeys = new Set<string>();
+const cache = createModelCache({
+	models: (path, options) => useNuxtApp().$customFetch<PaginatedResponse<ModelList>>(path, options),
+	preset: key => usePresetStore().modelForKey(key),
+	providers: id => modelProviderOptions<ProviderOptionsResponse>(id),
+});
+
+export function clearModelStoreCaches() {
+	composerSyncEpoch++;
+	cache.clear();
+}
 
 export const useModelStore = defineStore('model', {
 	state: () => ({
-		models: [] as ModelList[],
+		...modelCacheState(),
 		selectedModel: null as ComposerModel | null,
 		presetFallbackNotice: null as {key: string; model: string} | null,
-		modelsLoading: false,
-		modelsLoaded: false,
-		modelsLoadFailed: false,
-		stale: false,
 		contextTokens: 0,
 		reasoningEffort: null as string | null,
 		reasoningBudget: null as number | null,
 		enabledTools: [] as string[],
 		selectedProviderSlug: null as string | null,
 		providerRoutingMode: 'prefer' as 'prefer' | 'lock',
-		providerOptions: [] as ProviderOption[],
-		providerOptionsModelId: null as string | null,
-		providerOptionsUnavailable: false,
-		providerOptionsLoading: false,
 	}),
 
 	getters: {
@@ -46,9 +51,9 @@ export const useModelStore = defineStore('model', {
 		},
 
 		groupedModels(): Record<string, ModelList[]> {
-			const grouped: Record<string, ModelList[]> = {};
+			const grouped: Record<string, ModelList[]> = Object.create(null);
 			for (const model of this.models) {
-				const provider = model.provider_name;
+				const provider = model.provider.name;
 				if (!grouped[provider]) grouped[provider] = [];
 				grouped[provider].push(model);
 			}
@@ -113,6 +118,27 @@ export const useModelStore = defineStore('model', {
 			return !!selector?.enabled && !!kind && selector.provider_kinds.includes(kind);
 		},
 
+		providerOptionsModelId(): string | null {
+			return this.selectedModel ? baseModelId(this.selectedModel) : null;
+		},
+
+		currentProviderOptions(): ProviderOptionsResponse | null | undefined {
+			const id = this.providerOptionsModelId;
+			return id ? this.providerOptionsByModel.get(id) : undefined;
+		},
+
+		providerOptions(): ProviderOption[] {
+			return this.currentProviderOptions?.options ?? [];
+		},
+
+		providerOptionsUnavailable(): boolean {
+			return this.currentProviderOptions?.availability_state === 'USER_UNAVAILABLE';
+		},
+
+		providerOptionsLoading(): boolean {
+			return this.currentProviderOptions === null;
+		},
+
 		selectedProviderName(): string | null {
 			const slug = this.selectedProviderSlug;
 			if (!slug) return null;
@@ -125,82 +151,32 @@ export const useModelStore = defineStore('model', {
 	},
 
 	actions: {
+		...cache.actions,
+
+		clearComposer() {
+			composerSyncEpoch++;
+			this.presetFallbackNotice = null;
+			this.applySelectedModel(null);
+			this.selectedProviderSlug = null;
+			this.providerRoutingMode = 'prefer';
+			this.enabledTools = [];
+		},
+
 		async resetComposerToDefaults(expectedEpoch?: number) {
 			const epoch = expectedEpoch ?? ++composerSyncEpoch;
 			const prefs = useMainStore().preferences;
 			const key = prefs?.effective_default_model_key;
-			if (this.models.length === 0) {
+			if (this.models.length === 0 && !this.modelsLoaded) {
 				await this.fetchModels({skipDefaultReset: true});
+				if (epoch !== composerSyncEpoch) return;
 			}
-			const model = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
+			const model: ComposerModel | null = (key ? await this.findModelByKey(key) : null) ?? this.models[0] ?? null;
 			if (epoch !== composerSyncEpoch) return;
 			this.presetFallbackNotice = null;
-			this.setSelectedModel(model);
+			this.applySelectedModel(model);
 			this.selectedProviderSlug = prefs?.default_provider_slug ?? null;
 			this.providerRoutingMode = 'prefer';
 			this.enabledTools = model?.preset ? [...model.preset.tool_ids] : prefs?.default_tools ? [...prefs.default_tools] : [];
-		},
-
-		async fetchModels(opts: {skipDefaultReset?: boolean} = {}) {
-			await inflight('models', async () => {
-				this.modelsLoading = true;
-				this.modelsLoadFailed = false;
-				try {
-					const {$customFetch} = useNuxtApp();
-					const models = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models?size=100');
-					this.models = models.items;
-					this.modelsLoaded = true;
-					missingModelKeys.clear();
-					this.stale = false;
-				} catch (e) {
-					this.modelsLoadFailed = true;
-					console.error('Failed to fetch models:', e);
-				} finally {
-					this.modelsLoading = false;
-				}
-			});
-
-			if (!opts.skipDefaultReset && !this.selectedModel && this.models.length > 0) {
-				await this.resetComposerToDefaults();
-			}
-		},
-
-		/** Loads a model the first page left out, such as one a message names, once per key until the list reloads. */
-		ensureModel(modelKey: string): Promise<void> {
-			if (isPresetKey(modelKey) || missingModelKeys.has(modelKey) || this.models.some(m => m.model_id === modelKey)) return Promise.resolve();
-			return inflight(`model:${modelKey}`, async () => {
-				if (!(await this.findModelByKey(modelKey))) missingModelKeys.add(modelKey);
-			});
-		},
-
-		async findModelByKey(modelKey: string): Promise<ComposerModel | null> {
-			if (isPresetKey(modelKey)) return usePresetStore().modelForKey(modelKey);
-			let model = this.models.find(m => m.model_id === modelKey) ?? null;
-			if (model) return model;
-
-			if (this.models.length === 0) {
-				await this.fetchModels({skipDefaultReset: true});
-				model = this.models.find(m => m.model_id === modelKey) ?? null;
-				if (model) return model;
-			}
-
-			try {
-				const {$customFetch} = useNuxtApp();
-				const result = await $customFetch<PaginatedResponse<ModelList>>('/api/v1/models', {
-					params: {
-						query: modelKey,
-						size: '10',
-					},
-				});
-				const exact = result.items.find(m => m.model_id === modelKey) ?? null;
-				if (exact && !this.models.some(m => m.id === exact.id)) {
-					this.models.push(exact);
-				}
-				return exact;
-			} catch (e) {
-				console.error('Failed to fetch model for chat hydration:', e);
-				return null;
-			}
 		},
 
 		async hydrateComposerFromMessages(messages: ChatMessage[]) {
@@ -235,7 +211,7 @@ export const useModelStore = defineStore('model', {
 					}
 				}
 				if (model && model.model_id !== this.selectedModel?.model_id) {
-					this.setSelectedModel(model);
+					this.applySelectedModel(model);
 				}
 			}
 			if (!this.selectedModel) {
@@ -250,36 +226,17 @@ export const useModelStore = defineStore('model', {
 			this.enabledTools = Array.isArray(settings.enabled_tools) ? [...settings.enabled_tools] : [];
 		},
 
-		loadProviderOptions(): Promise<void> {
-			const model = this.selectedModel;
-			if (!model) return Promise.resolve();
-			const modelId = baseModelId(model);
-			if (this.providerOptionsModelId === modelId && this.providerOptions.length > 0) return Promise.resolve();
-			return inflight(`provider-options:${modelId}`, async () => {
-				this.providerOptionsLoading = true;
-				this.providerOptionsUnavailable = false;
-				try {
-					const res = await modelProviderOptions<ProviderOptionsResponse>(modelId);
-					this.providerOptions = res.options ?? [];
-					this.providerOptionsUnavailable = res.availability_state === 'USER_UNAVAILABLE';
-					this.providerOptionsModelId = modelId;
-					const picked = this.selectedProviderSlug;
-					if (picked && this.providerOptions.length > 0 && !this.providerOptions.some(o => o.provider_slug === picked)) this.setProviderSelection(null);
-				} catch (error) {
-					console.error('Failed to load provider options:', error);
-					this.providerOptions = [];
-				} finally {
-					this.providerOptionsLoading = false;
-				}
-			});
-		},
-
 		setProviderSelection(slug: string | null, mode?: 'prefer' | 'lock') {
 			this.selectedProviderSlug = slug;
 			if (mode) this.providerRoutingMode = mode;
 		},
 
 		setSelectedModel(model: ComposerModel | null) {
+			composerSyncEpoch++;
+			this.applySelectedModel(model);
+		},
+
+		applySelectedModel(model: ComposerModel | null) {
 			const modelChanged = this.selectedModel?.id !== model?.id;
 			this.selectedModel = model;
 			if (modelChanged && model?.preset) this.enabledTools = [...model.preset.tool_ids];
@@ -331,8 +288,6 @@ export const useModelStore = defineStore('model', {
 			const model = presetAsModel(preset, levelKey, useBudgetStore().isModelBlocked);
 			if (!model || model.level?.key !== levelKey) return;
 			this.selectedProviderSlug = null;
-			this.providerOptions = [];
-			this.providerOptionsModelId = null;
 			this.setSelectedModel(model);
 		},
 
@@ -348,8 +303,6 @@ export const useModelStore = defineStore('model', {
 			}
 			if (model.model_id !== selected.model_id) {
 				this.selectedProviderSlug = null;
-				this.providerOptions = [];
-				this.providerOptionsModelId = null;
 			}
 			this.setSelectedModel(model);
 		},

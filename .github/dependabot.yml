@@ -1,14 +1,17 @@
 version: 2
 updates:
     - package-ecosystem: cargo
-      directory: /
+      directories: [/, /frontend/host]
       schedule:
           interval: weekly
       groups:
           cargo:
               patterns: ['*']
+      ignore:
+          # NSH's crates, its CLI (frontend/scripts/install-nsh.sh) and the installed apps move together.
+          - dependency-name: nsh-*
     - package-ecosystem: bun
-      directories: [/frontend, /e2e]
+      directories: [/frontend, /legacy, /e2e]
       schedule:
           interval: weekly
       groups:

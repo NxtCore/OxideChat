@@ -1,6 +1,8 @@
-import type {UnwrapNestedRefs} from 'vue';
-import {useDeveloperStore} from '@/stores/developerStore';
-import type {DeveloperKey, DeveloperKeyRotation, DeveloperKeyWithToken} from '~/types/developer';
+import {useAsyncAction} from './useAsyncAction';
+import {ref} from '../lib/vue';
+import type {UnwrapNestedRefs} from '../lib/vue';
+import {useDeveloperStore} from '../stores/developerStore';
+import type {DeveloperKey, DeveloperKeyRotation, DeveloperKeyWithToken} from '../../legacy/types/developer';
 
 export function useDeveloperKeyDialogs() {
 	const {run} = useAsyncAction();

@@ -1,4 +1,6 @@
-import type {StoredFile} from '~/types/generated/StoredFile';
+import {useNuxtApp} from '../../lib/nuxt';
+import {useMainStore} from '../../stores';
+import type {StoredFile} from '../../../legacy/types/generated/StoredFile';
 
 export type FilePurpose = 'image' | 'icon' | 'chat_attachment';
 
@@ -9,8 +11,8 @@ export const ATTACHMENT_ACCEPT =
 
 export const fileUrl = (id: string, base = '') => `${base}/api/v1/files/${encodeURIComponent(id)}`;
 
-export const postFile = (file: File, purpose: FilePurpose) =>
-	useNuxtApp().$customFetch<StoredFile>('/api/v1/files', {method: 'POST', query: {filename: file.name || purpose, purpose}, body: file});
+export const postFile = (file: File, purpose: FilePurpose, signal?: AbortSignal) =>
+	useNuxtApp().$customFetch<StoredFile>('/api/v1/files', {method: 'POST', query: {filename: file.name || purpose, purpose}, body: file, signal});
 
 export function fileErrorReason(error: any): string | undefined {
 	return error?.data?.errors?.[0]?.details?.reason ?? error?.data?.details?.reason;

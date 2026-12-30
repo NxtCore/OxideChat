@@ -20,16 +20,36 @@ target/
 **/*.rs.bk
 
 # Frontend build artifacts (we build fresh in container)
+legacy/node_modules/
+legacy/.data/
+legacy/.env*
+legacy/.nuxt/
+legacy/.output/
+legacy/dist/
+legacy/public/app/
 frontend/node_modules/
+frontend/.interface-staging-*/
 frontend/.nuxt/
+frontend/.data/
+frontend/.nsh/
 frontend/.output/
-frontend/dist/
+frontend/keys/
+frontend/target/
+frontend/host/target/
+frontend/test-results/
+frontend/.env*
 
 # Local environment files
 .env
 .env.local
 .env.*.local
 *.env
+**/*.mobileprovision
+**/*.p12
+**/*.jks
+**/*.keystore
+**/*.pfx
+**/*.secret
 
 # Documentation
 *.md
