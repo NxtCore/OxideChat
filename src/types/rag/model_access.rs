@@ -1,4 +1,4 @@
-//! Which providers, upstream providers and models may see a knowledge base's content (HEN-22 §7).
+//! Which providers, upstream providers and models may see a knowledge base's content.
 
 use super::{KnowledgeActor, KnowledgeBase, RagError};
 use crate::logging::AuditLog;

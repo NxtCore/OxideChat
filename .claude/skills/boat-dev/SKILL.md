@@ -56,7 +56,7 @@ scripts/boat/sync.sh <id>
 boat exec <id> --cwd OxideChat --timeout 0 "cargo build && sudo systemctl restart oxidechat-backend"
 ```
 
-- Only frontend files changed: the sync is enough, Nuxt reloads.
+- Only frontend files changed: the sync is enough, the dev server reloads.
 - Dependencies changed, or the first sync of a branch: run `bash scripts/boat/setup.sh` on the sandbox instead of the build.
 - `src` or `migrations` disagree with the database (`VersionMismatch`, `VersionMissing`, unknown columns): run `bash scripts/boat/setup.sh --reset-db`. It deletes everything the user added by hand in that sandbox, so ask when the sandbox is not one you created in this task.
 

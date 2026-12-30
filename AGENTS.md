@@ -166,7 +166,7 @@ Topic files name each other's entries without a path; find one with `grep -rn "<
 
 - Never edit a released migration, including `migrations/20251226000000_initial_schema.sql`: sqlx compares checksums, so every existing installation would refuse to start. Schema changes, translations and data fixes go into a new file `migrations/<timestamp>_<what_it_does>.sql` that also works on a database with data
 - Omniference is a major part of the application; developers may point Cargo at a local checkout with a patch override in `.cargo/config.toml`
-- A local reverse proxy must forward `/api`, `/openai` and `/anthropic` to the backend, as `nginx.conf` does; otherwise gateway clients get a 404 from Nuxt
+- A local reverse proxy must forward `/api`, `/openai` and `/anthropic` to the backend, as `nginx.conf` does; otherwise gateway clients get a 404 from the web app
 
 ## Branches and Pull Requests
 

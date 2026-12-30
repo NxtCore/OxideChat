@@ -152,8 +152,6 @@ For per-instance branding, the recommended extension is an opt-in shortcut for e
 
 ## Security
 
-See the [NSH architecture plan](../docs/nsh-architecture-plan.md) for the remaining trust boundaries and release gates.
-
 - **Native sessions live in memory.** Opening the app removes cookie records saved by earlier versions. Logout clears the cookie jar. Desktop updates restart the process with `Application.restart()`. Android uses `shell.run` to reload inside the existing process. iOS loads it at the next launch. A runtime restart always requires a fresh sign-in.
 - **Logout clears private data.** Logout, "Change server" and signing in as somebody else without a restart clear cached user data, workspace selection and chat drafts. If the device cannot save those deletions, the app warns you and keeps the changes pending. Server changes and automatic restarts wait until the app can save the deletions. Check the available storage and retry before closing the app. Regular draft text stays on the device unencrypted under a key that includes the user ID. The same user can recover it after a restart or session expiry. Temporary draft text stays in memory and is lost on restart. A failed send restores the original draft only while its replacement is untouched.
 - **Previews and images.** Solid renders code previews in an iframe with `sandbox="allow-scripts"` and an opaque origin. NSH targets show source code only. Native images accept image data, blob URLs and HTTP(S) sources on the selected server origin.

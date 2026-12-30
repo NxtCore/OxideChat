@@ -6,7 +6,9 @@ Built in Germany, OxideChat puts European priorities first: data security, sover
 # Deployment
 OxideChat ships as one Docker image, `ghcr.io/nxtcore/oxidechat`, built for `linux/amd64` and `linux/arm64`. It contains the API, the web frontend and nginx, and serves plain HTTP on port 8080. PostgreSQL runs separately.
 
-The default browser app uses SolidJS to render the same pages as the NSH apps. Tagged releases also serve the signed interface that installed apps download. A local Docker build without signing credentials serves browsers only. Build with `--build-arg WEB=nuxt` for the legacy frontend. See [native packaging and signing](frontend/README.md#the-apps) for iOS, Android and desktop builds.
+The web app runs on SolidJS. The same pages also run as native apps for Android, iOS, Linux, Windows and macOS, built with [NSH](https://nsh.dev). A native app connects to your server and downloads its interface from there, so release images from 0.9.0 on also carry that interface, signed. The apps are not published in a store or on the releases page yet: [build them yourself](frontend/README.md#the-apps), and read their [current limits](frontend/README.md#limits) first.
+
+An image you build yourself serves browsers only, unless you [sign the interface](frontend/README.md#the-interface) with your own keys. The earlier Nuxt frontend is frozen and remains available as a fallback with `--build-arg WEB=nuxt`.
 
 Every release tag `vX.Y.Z` publishes the image tag `X.Y.Z`, and pre-releases such as `v1.0.0-rc.1` their own tag. There is no `latest` tag: you always choose the version you run, and in production you pin its digest too (see [Verifying the image](#verifying-the-image)).
 
@@ -53,7 +55,7 @@ Back up the database first. Database migrations run automatically on start; if o
 - Session cookies are `Secure` unless `BASE_URL` starts with `http://`, so only use `http://` for local setups.
 - `docker-compose.yml` publishes the container on `127.0.0.1:8080` only, so it is reachable through your proxy on the same host and not directly from the network. Change the port mapping only if the proxy runs on another machine.
 - Set `TRUSTED_PROXIES` to the address or range your proxy connects from (comma-separated, for example `172.18.0.1` for a proxy on the Docker host, or the proxy container's network such as `172.18.0.0/16`). Only requests from these addresses may name the client IP in `X-Forwarded-For`. It is empty by default: every request then counts as coming from the proxy's address, so all users share the per-IP rate limits until you set it, and ten failed sign-ins by anyone lock password sign-in for everyone for up to five minutes. `docker compose logs oxidechat` shows the address requests arrive from.
-- The bundled `nginx.conf` adds baseline security headers (nosniff, frame-deny, referrer policy, CSP), a 25 MB request-body cap, and per-IP rate limits on `/api/v1/auth/` and the gateway. The OpenAI-compatible gateway is served under `/openai/`, the Anthropic Messages gateway (for Claude Code) under `/anthropic/`.
+- The bundled `nginx.conf` adds baseline security headers (nosniff, frame-deny, referrer policy, CSP), a request-body cap of 25 MB (32 MB for the gateway), and per-IP rate limits on `/api/v1/auth/` and the gateway. The OpenAI-compatible gateway is served under `/openai/`, the Anthropic Messages gateway (for Claude Code) under `/anthropic/`.
 - Base images in the `Dockerfile` are pinned by digest. See [Verifying the image](#verifying-the-image) for how release images are signed and attested.
 
 ## Verifying the image

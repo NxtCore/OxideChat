@@ -1,5 +1,5 @@
 //! Recognising a conversation that a stateless client sends again: every message as text, a hash per message and
-//! hashes of runs of messages. Guard checks store their results under these hashes; gateway pinning (HEN-141) looks
+//! hashes of runs of messages. Guard checks store their results under these hashes; gateway pinning looks
 //! up conversations by them. Never stores or returns the text itself.
 
 use omniference::types::{ContentPart, Message, Role};
