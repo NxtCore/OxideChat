@@ -7,6 +7,7 @@ import {ShadPopover, ShadPopoverTrigger, ShadButton, ShadPopoverContent, ShadInp
 import {Check, ChevronsUpDown} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import {useDeveloperStore} from '../../stores/developerStore';
+import {matchesWords} from '../../utils/search';
 import {computed, ref, nextTick, watch} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
 
@@ -21,10 +22,7 @@ export default function DeveloperModelCombobox(props: {models: string[]; modelVa
 	const activeIndex = ref(0);
 	const list = ref<HTMLElement | null>(null);
 
-	const filtered = computed(() => {
-		const needle = query.value.trim().toLowerCase();
-		return needle ? props.models.filter(entry => `${displayName(entry)} ${entry}`.toLowerCase().includes(needle)) : props.models;
-	});
+	const filtered = computed(() => props.models.filter(entry => matchesWords(`${displayName(entry)} ${entry}`, query.value.trim())));
 
 	function displayName(entry: string) {
 		return names.value.get(entry) ?? entry;

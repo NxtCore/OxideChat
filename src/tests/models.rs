@@ -310,6 +310,24 @@ mod tests {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn search_matches_words_apart_and_puts_the_whole_phrase_first(pool: PgPool) -> Result<(), sqlx::Error> {
+		let user_id = create_user(&pool, "words").await;
+		let provider_id = create_provider(&pool, "Words", true).await;
+		for (key, name) in [("mistral-nano-5", "Mistral 5 Nano"), ("mistral-large", "Mistral Large"), ("claude-opus4-5", "Claude Opus 4.5"), ("claude-opus-5", "Claude Opus 5")] {
+			create_model(&pool, provider_id, key, name, true).await;
+		}
+		for (query, expected) in [("Mistral nano", vec!["Mistral 5 Nano"]), ("nano  mistral", vec!["Mistral 5 Nano"]), ("opus 5", vec!["Claude Opus 5", "Claude Opus 4.5"]), ("mistral opus", vec![])] {
+			let picker = Model::list_for_user(&pool, ModelViewer { user_id: &user_id }, &paged(1, 10), false, Some(query), false, None).await?;
+			assert_eq!(picker.items.iter().map(|model| model.display_name.as_str()).collect::<Vec<_>>(), expected, "{query}");
+			let admin = Model::list_for_admin(&pool, &paged(1, 10), &search(query)).await?;
+			assert_eq!(admin.items.iter().map(|model| model.display_name.as_str()).collect::<Vec<_>>(), expected, "{query}");
+			let tool = Model::search_for_user(&pool, &user_id, query, 10).await?;
+			assert_eq!(tool.iter().map(|model| model.display_name.as_str()).collect::<Vec<_>>(), expected, "{query}");
+		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn exact_model_key_precedes_partial_matches_before_pagination(pool: PgPool) -> Result<(), sqlx::Error> {
 		let user_id = create_user(&pool, "exact").await;
 		let provider = create_provider(&pool, "Search", true).await;

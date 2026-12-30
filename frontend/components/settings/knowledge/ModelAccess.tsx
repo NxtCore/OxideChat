@@ -3,6 +3,7 @@ import {useEmit, each, onKeys} from '../../../lib/vue';
 import {HtmlLabel} from '../../../ui/html';
 import {ShadSkeleton, ShadButton, ShadCheckbox, ShadInput} from '../../../ui';
 import {useMainStore} from '../../../stores';
+import {matchesWords} from '../../../utils/search';
 import type {ModelAccessResponse} from '../../../../legacy/types/generated/ModelAccessResponse';
 import type {ModelTargets} from '../../../../legacy/types/generated/ModelTargets';
 import {ref, computed} from '../../../lib/vue';
@@ -19,11 +20,7 @@ export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessRe
 	const unrestricted = computed(() => !targets.value.providers.length && !targets.value.upstream_providers.length && !targets.value.models.length);
 	const routesUpstream = computed(() => props.data?.providers.some(provider => provider.routes_upstream) ?? false);
 	const upstreamOptions = computed(() => [...new Set([...(props.data?.upstream_providers ?? []), ...targets.value.upstream_providers])].sort());
-	const visibleModels = computed(() => {
-		const term = search.value.trim().toLowerCase();
-		const models = props.data?.models ?? [];
-		return term ? models.filter(model => model.name.toLowerCase().includes(term)) : models;
-	});
+	const visibleModels = computed(() => (props.data?.models ?? []).filter(model => matchesWords(model.name, search.value.trim())));
 
 	function providerName(id: string) {
 		return props.data?.providers.find(provider => provider.id === id)?.name ?? '';
