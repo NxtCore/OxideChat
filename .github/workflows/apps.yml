@@ -82,7 +82,6 @@ jobs:
         steps:
             # Owners of the organization are administrators of every repository in it.
             - name: Only administrators start app builds
-              if: github.event_name == 'workflow_dispatch'
               env:
                   GH_TOKEN: ${{ github.token }}
                   ACTOR: ${{ github.triggering_actor }}
@@ -98,8 +97,8 @@ jobs:
             - name: Choose the version and the desktop builds
               id: plan
               env:
-                  VERSION: ${{ inputs.version }}
-                  INPUTS: ${{ toJSON(inputs) }}
+                  VERSION: 0.9.1
+                  INPUTS: '{"linux_x64":true,"linux_arm64":true,"windows_x64":true,"windows_arm64":true}'
               run: scripts/plan-apps.sh >> "$GITHUB_OUTPUT"
 
     android:
@@ -251,7 +250,6 @@ jobs:
     ios:
         name: iOS (${{ matrix.output }})
         needs: plan
-        if: github.event_name == 'workflow_dispatch' && inputs.ios
         runs-on: xcode-27
         timeout-minutes: 60
         strategy:
