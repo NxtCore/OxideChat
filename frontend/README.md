@@ -1,10 +1,10 @@
 # OxideChat on NSH and SolidJS
 
-This directory contains the [NSH](https://nsh.dev) 0.11.1 apps and the SolidJS web build. The Nuxt application in `../legacy` is frozen and only kept as a fallback build, but the types, utilities, CSS, public assets and provider icons there are still used here. Images serve the SolidJS build by default. Tagged releases carry a signed interface for installed apps. One server delivers one frontend: the interface a server ships is the only frontend its apps run, and servers on other versions bring their own.
+This directory contains the [NSH](https://nsh.dev) apps and the SolidJS web build. The Nuxt application in `../legacy` is frozen and only kept as a fallback build, but the types, utilities, CSS, public assets and provider icons there are still used here. Images serve the SolidJS build by default. Tagged releases carry a signed interface for installed apps. One server delivers one frontend: the interface a server ships is the only frontend its apps run, and servers on other versions bring their own.
 
 ## Run it
 
-Needs the NSH CLI, Bun, and the web app's dependencies (`bun install` in `../legacy`, for its provider icons). All dev and interface build commands run through Bun; the NSH CLI is still required for packaging, signing and the native targets.
+Needs the NSH CLI in the version that `scripts/install-nsh.sh` installs, Bun, and the web app's dependencies (`bun install` in `../legacy`, for its provider icons). All dev and interface build commands run through Bun; the NSH CLI is still required for packaging, signing and the native targets.
 
 ```bash
 bun install
@@ -161,7 +161,7 @@ For per-instance branding, the recommended extension is an opt-in shortcut for e
 - **Signing files stay outside the repository.** Use a fresh directory for key generation. For signing, supply the existing release key and certificate through the paths listed above.
 - **CI tests Nuxt and Solid.** Solid uses the stand-in provider. Build test apps with a separate test root that trusts the test certificate. A production root must never certify a test signing key.
 - **CI type checks have two levels.** `bun run check:entries` type-checks each entry source (`main.tsx`, `shell.tsx`, `web/main.ts`) and fails on its diagnostics. `bun run check:entries:report` walks the full imported graph and prints diagnostics as an advisory report; `bun run check:entries --strict` makes the full graph blocking. The advisory report is uploaded as a CI artifact.
-- **Not yet verified:** production readiness, full account isolation across servers, real Windows and macOS, remote revocation of signed interfaces, and OS credential storage. The host enforces origin scoping for storage and transport, but these controls have not been validated on all platforms.
+- **Not verified:** production readiness, full account isolation across servers, real Windows and macOS, remote revocation of signed interfaces, and OS credential storage. The host enforces origin scoping for storage and transport, but these controls are not validated on every platform.
 
 ## How it is built
 
@@ -205,7 +205,7 @@ Native apps only:
 - The request logs and the model list take about a second of CPU time to open on a desktop, other pages 0.1 to 0.3 seconds. On a phone they will feel slow.
 - Code in a chat is shown plain first and gets its colours a moment later, in a reply that still streams when the block ends: highlighting a growing block takes longer than a frame.
 - On Windows, only the connect screen, the download and the restart were tested, in Wine 12. The interface itself crashed there inside Wine's own text library, so it needs a real Windows.
-- macOS and physical iOS devices still need validation. The iOS workflow does not submit to TestFlight or the App Store.
+- The apps are not tested on macOS or on physical iOS devices. The iOS workflow does not submit to TestFlight or the App Store.
 
 ## How close it is
 

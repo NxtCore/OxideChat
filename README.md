@@ -1,14 +1,14 @@
 # OxideChat
 
 OxideChat is a modern AI chat application with a built-in LLM gateway for developers, focused on performance and customisation.
-Built in Germany, OxideChat puts European priorities first: data security, sovereignty and compliance are core design goals. Compared to other solutions, it will offer first-class support for EU-based LLM providers, European data sources and regional regulatory requirements.
+Built in Germany, OxideChat puts European priorities first: data security, sovereignty and compliance are core design goals. It focuses on EU-based LLM providers, European data sources and regional regulatory requirements.
 
 # Deployment
 OxideChat ships as one Docker image, `ghcr.io/nxtcore/oxidechat`, built for `linux/amd64` and `linux/arm64`. It contains the API, the web frontend and nginx, and serves plain HTTP on port 8080. PostgreSQL runs separately.
 
-The web app runs on SolidJS. The same pages also run as native apps for Android, iOS, Linux, Windows and macOS, built with [NSH](https://nsh.dev). A native app connects to your server and downloads its interface from there, so release images from 0.9.0 on also carry that interface, signed. The apps are not published in a store or on the releases page yet: [build them yourself](frontend/README.md#the-apps), and read their [current limits](frontend/README.md#limits) first.
+The web app runs on SolidJS. The same pages also run as native apps for Android, iOS, Linux, Windows and macOS, built with [NSH](https://nsh.dev). A native app connects to your server and downloads its interface from there, so release images also carry that interface, signed. You can find the apps in the [releases](https://github.com/NxtCore/OxideChat/releases) or at [nxtcore.app/download](https://nxtcore.app/download), or [build them yourself](frontend/README.md#the-apps). Read their [limits](frontend/README.md#limits) first.
 
-An image you build yourself serves browsers only, unless you [sign the interface](frontend/README.md#the-interface) with your own keys. The earlier Nuxt frontend is frozen and remains available as a fallback with `--build-arg WEB=nuxt`.
+An image you build yourself serves browsers only, unless you [sign the interface](frontend/README.md#the-interface) with your own keys. The earlier Nuxt frontend is frozen and serves as a fallback with `--build-arg WEB=nuxt`.
 
 Every release tag `vX.Y.Z` publishes the image tag `X.Y.Z`, and pre-releases such as `v1.0.0-rc.1` their own tag. There is no `latest` tag: you always choose the version you run, and in production you pin its digest too (see [Verifying the image](#verifying-the-image)).
 
@@ -108,20 +108,20 @@ We all know theoretical performance benchmarks are kind of worthless, but as eve
 **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
 # Security
-We will run performance and security reviews of the PRs merged in the current week, as well as monthly general reviews with specialised models such as OpenAI's Daybreak Blue and Claude Mythos (CVP). 
+We review the merged PRs for performance and security every week, and the whole application every month with specialised AI models.
 This is our best effort to keep the application safe and performant, in addition to the human effort we put in.
 If you think you have found a vulnerability, please report it privately as described in [SECURITY.md](SECURITY.md), not in a public issue. For performance issues, raise a GitHub issue.
 
 # Contribution
 We welcome contributions under three conditions:
 1. You adhere to the PR guidelines and the current code architecture.
-2. Usability over feature bloat. We prioritize usability and production readiness, so new features will undergo stricter review and may not be merged at all.
+2. Usability over feature bloat. We prioritize usability and production readiness, so new features are reviewed more strictly and may not be merged at all.
 3. You know what you are doing. Vibecoded slop will be yeeted without further notice.
 
 This does not mean that AI is not allowed, but please use it responsibly as a developer tool and not to achieve something you do not understand. 
 
 # Enterprise
-As you have probably seen, OxideChat is built as customizable as possible, no enterprise lock for removing/changing the branding, titles and logos, free to use SSO without enterprise license and even more. Even though there is a separate enterprise folder, we don't plan to make use of it as of now.
+As you have probably seen, OxideChat is built as customizable as possible, no enterprise lock for removing/changing the branding, titles and logos, free to use SSO without enterprise license and even more. The separate `ee/` folder is reserved for enterprise code and contains none.
 In return, it would be pretty nice if you can support the project in any way, let it be financial wise on a voluntarily basis or just via recommendation and acknowledgement in your products.
 
 # Support
