@@ -13,6 +13,9 @@ on:
             - frontend/bun.lock
             - legacy/bun.lock
             - e2e/bun.lock
+            - THIRD_PARTY_NOTICES.md
+            - scripts/third-party-licenses.ts
+            - scripts/licenses/**
             - .github/workflows/audit.yml
     workflow_dispatch:
 
@@ -40,10 +43,10 @@ jobs:
             - name: Checkout code
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-            - name: Check advisories
+            - name: Check advisories and licences
               uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
               with:
-                  command: check advisories
+                  command: check advisories licenses
                   manifest-path: ${{ matrix.manifest }}
 
     bun:
@@ -67,3 +70,25 @@ jobs:
             - name: Audit e2e
               if: ${{ !cancelled() }}
               run: bun audit --cwd=e2e --audit-level=high
+
+    notices:
+        name: Licence notices
+        runs-on: ubuntu-24.04
+        timeout-minutes: 10
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Install Bun
+              uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+            - name: Install the web packages
+              run: |
+                  bun install --cwd=legacy --frozen-lockfile --ignore-scripts
+                  bun install --cwd=frontend --frozen-lockfile --ignore-scripts
+
+            - name: Every shipped package has an allowed licence and its text
+              run: |
+                  bun scripts/third-party-licenses.ts rust Cargo.toml > /dev/null
+                  bun scripts/third-party-licenses.ts npm legacy > /dev/null
+                  bun scripts/third-party-licenses.ts npm frontend > /dev/null

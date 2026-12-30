@@ -141,3 +141,5 @@ This is an example coming from the following projects:
 # License
 
 OxideChat is licensed under the [Apache License 2.0](LICENSE), except for the `ee/` directory, which has its own license (see [ee/README.md](ee/README.md)).
+
+Third-party code and assets keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). A running instance lists the packages of its web app at `/licenses.txt`, and the Docker image holds all license texts in `/app/licenses/`.

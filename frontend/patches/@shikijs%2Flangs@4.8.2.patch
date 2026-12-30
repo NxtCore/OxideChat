@@ -1,0 +1,17 @@
+diff --git a/dist/cpp.mjs b/dist/cpp.mjs
+--- a/dist/cpp.mjs
++++ b/dist/cpp.mjs
+@@ -1,4 +1,4 @@
+ import cpp_macro from './cpp-macro.mjs'
+ import regexp from './regexp.mjs'
+-import glsl from './glsl.mjs'
++const glsl = [Object.freeze({name: 'glsl', scopeName: 'source.glsl', patterns: []})]
+ 
+diff --git a/dist/cpp-macro.mjs b/dist/cpp-macro.mjs
+--- a/dist/cpp-macro.mjs
++++ b/dist/cpp-macro.mjs
+@@ -1,3 +1,3 @@
+ import regexp from './regexp.mjs'
+-import glsl from './glsl.mjs'
++const glsl = [Object.freeze({name: 'glsl', scopeName: 'source.glsl', patterns: []})]
+ 

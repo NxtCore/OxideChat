@@ -1,8 +1,9 @@
-import {copyFileSync, cpSync, readFileSync} from 'node:fs';
+import {copyFileSync, cpSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import tailwind from '@tailwindcss/vite';
 import {defineConfig, type Connect, type Plugin, type ProxyOptions} from 'vite';
 import solid from 'vite-plugin-solid';
+import {npmPackages, packagesOfFiles, webNotices} from '../../scripts/third-party-licenses';
 
 const at = (path: string) => resolve(import.meta.dirname, path);
 const ICONS = at('../../legacy/node_modules/@lobehub/icons-static-svg/icons');
@@ -64,6 +65,22 @@ const codePreview: Plugin = {
 	closeBundle: () => copyFileSync(at('code-preview.html'), resolve(outDir, 'code-preview.html')),
 };
 
+/** Packages whose files reach the app through CSS or as copies, which the module graph does not show. */
+const COPIED = ['@fontsource-variable/outfit', '@lobehub/icons-static-svg', '@tailwindcss/typography', 'tailwindcss', 'tw-animate-css'];
+
+/** `/licenses.txt`: the bundled packages, and those of the interface that installed apps download from the same server. */
+let bundled: string[] = [];
+const licenses: Plugin = {
+	name: 'licenses',
+	generateBundle() {
+		bundled = packagesOfFiles([...this.getModuleIds()].map(id => id.replaceAll('\\', '/')));
+	},
+	closeBundle() {
+		const copied = COPIED.map(name => at(`../../legacy/node_modules/${name}`));
+		writeFileSync(resolve(outDir, 'licenses.txt'), webNotices(npmPackages([at('..'), ...copied, ...bundled], [at('..')])));
+	},
+};
+
 const api: ProxyOptions = {
 	target: process.env.API ?? 'http://127.0.0.1:3000',
 	changeOrigin: true,
@@ -101,7 +118,7 @@ export default defineConfig({
 		},
 	},
 	preview: {host: process.env.HOST, port, strictPort: true, allowedHosts: ['.local'], proxy},
-	plugins: [replaceFiles, providerIcons, codePreview,tailwind(), solid({solid: {moduleName: 'web-runtime', builtIns: ['If', 'Each']} as any})],
+	plugins: [replaceFiles, providerIcons, codePreview, licenses, tailwind(), solid({solid: {moduleName: 'web-runtime', builtIns: ['If', 'Each']} as any})],
 	resolve: {
 		alias: [
 			{find: /^nsh$/, replacement: at('nsh.tsx')},

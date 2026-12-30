@@ -29,6 +29,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@shikijs/langs@4.8.2": "patches/@shikijs%2Flangs@4.8.2.patch",
+  },
   "overrides": {
     "domutils": "^4.1.2",
     "parse5": "^8.1.1",

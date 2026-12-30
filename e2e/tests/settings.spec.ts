@@ -74,6 +74,12 @@ test.describe('user settings', () => {
 		await expect(links.getByRole('link', {name: 'OxideChat'})).toHaveAttribute('href', 'https://github.com/NxtCore/OxideChat');
 		await expect(links.getByRole('link', {name: 'Omniference'})).toHaveAttribute('href', 'https://github.com/Henrik-3/omniference');
 
+		if (process.env.E2E_WEB !== 'nuxt') {
+			const licenses = await links.getByRole('link', {name: t('open_source.licenses')}).getAttribute('href');
+			const response = await page.request.get(licenses!);
+			expect(await response.text()).toMatch(/^# Third-party notices[\s\S]*\nsolid-js [\d.]+ \(MIT\)/);
+		}
+
 		await page.goto('/');
 		await page.getByTestId('user-menu-trigger').click();
 		await expect(page.getByTestId('sidebar-docs-link')).toHaveAttribute('href', /^https:\/\/docs\.nxtcore\.app\/oxidechat\/(en|de)\/introduction$/);
