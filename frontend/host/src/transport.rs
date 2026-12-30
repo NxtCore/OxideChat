@@ -3,7 +3,7 @@ use std::{
 		Arc, LazyLock, OnceLock,
 		atomic::{AtomicU32, AtomicU64, Ordering},
 	},
-	time::Duration,
+	time::{Duration, SystemTime},
 };
 
 use arc_swap::{ArcSwap, ArcSwapOption};
@@ -12,11 +12,15 @@ use bytes::Bytes;
 use nsh_core::element::module;
 use reqwest::cookie::{CookieStore, Jar};
 use thiserror::Error;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, OnceCell, mpsc, oneshot};
+
+use crate::saved_session::{SESSION_COOKIE, SavedSession, SessionKeeper, fingerprint, system_entry, unix_seconds};
 
 const MAX_READ_BYTES: u32 = 256 * 1024;
 const COMMAND_CHANNEL_CAPACITY: usize = 4;
 const IDLE_ACTOR_TIMEOUT: Duration = Duration::from_secs(300);
+/// Answers 401 when the server does not know the session any more.
+const ACCOUNT_PATH: &str = "/api/v1/users/@me";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const HOST_HEADERS: &[&str] = &[
 	"connection",
@@ -162,7 +166,9 @@ struct ReadCommand {
 
 struct CookieState {
 	origin: String,
-	jar: Arc<Jar>,
+	jar: Jar,
+	/// Set once the saved sign-in is in the jar, or there is none.
+	restored: OnceCell<()>,
 }
 
 type Requests = imbl::HashMap<u32, RequestState>;
@@ -170,16 +176,19 @@ type Requests = imbl::HashMap<u32, RequestState>;
 struct TransportState {
 	cookies: ArcSwapOption<CookieState>,
 	requests: ArcSwap<Requests>,
-	epoch: AtomicU64,
+	epoch: Arc<AtomicU64>,
 	next_handle: AtomicU32,
+	keeper: SessionKeeper,
 }
 
 impl TransportState {
-	fn new() -> Self {
+	fn new(keeper: impl FnOnce(Arc<AtomicU64>) -> SessionKeeper) -> Self {
+		let epoch = Arc::new(AtomicU64::new(0));
 		Self {
 			cookies: ArcSwapOption::empty(),
 			requests: ArcSwap::default(),
-			epoch: AtomicU64::new(0),
+			keeper: keeper(epoch.clone()),
+			epoch,
 			next_handle: AtomicU32::new(1),
 		}
 	}
@@ -217,24 +226,40 @@ impl TransportState {
 		self.change_requests(|requests| requests.remove(&handle))
 	}
 
-	fn jar_for(&self, origin: &str) -> Arc<Jar> {
+	fn cookies_for(&self, origin: &str) -> Arc<CookieState> {
 		let mut current = self.cookies.load();
 		loop {
 			if let Some(state) = current.as_ref()
 				&& state.origin == origin
 			{
-				return state.jar.clone();
+				return state.clone();
 			}
 			let next = Arc::new(CookieState {
 				origin: origin.to_owned(),
-				jar: Arc::new(Jar::default()),
+				jar: Jar::default(),
+				restored: OnceCell::new(),
 			});
 			let previous = self.cookies.compare_and_swap(&*current, Some(next.clone()));
 			if current.as_ref().map(Arc::as_ptr) == previous.as_ref().map(Arc::as_ptr) {
-				return next.jar.clone();
+				return next;
 			}
 			current = previous;
 		}
+	}
+
+	/// The cookies for `origin`, with the sign-in that was saved for it.
+	async fn restored_cookies(&self, origin: &str) -> Result<Arc<CookieState>> {
+		let cookies = self.cookies_for(origin);
+		let url = parse_url(origin)?;
+		cookies
+			.restored
+			.get_or_init(|| async {
+				if let Some(line) = self.keeper.restore(origin).await {
+					cookies.jar.add_cookie_str(&line, &url);
+				}
+			})
+			.await;
+		Ok(cookies)
 	}
 }
 
@@ -418,9 +443,20 @@ async fn send(state: &TransportState, pending: &PendingRequest) -> Result<reqwes
 	for (name, value) in &pending.headers {
 		builder = builder.header(name, value);
 	}
-	let jar = pending.cookie_origin.as_deref().map(|origin| state.jar_for(origin));
-	if let Some(cookies) = jar.as_ref().and_then(|jar| jar.cookies(&pending.url)) {
-		builder = builder.header(reqwest::header::COOKIE, cookies);
+	let cookies = match &pending.cookie_origin {
+		Some(origin) => Some(tokio::select! {
+			cookies = state.restored_cookies(origin) => cookies?,
+			() = pending.cancel.notified() => {
+				state.check_epoch(pending.epoch)?;
+				return Err(TransportError::Cancelled);
+			}
+		}),
+		None => None,
+	};
+	state.check_epoch(pending.epoch)?;
+	let sent = cookies.as_ref().and_then(|cookies| cookies.jar.cookies(&pending.url));
+	if let Some(sent) = &sent {
+		builder = builder.header(reqwest::header::COOKIE, sent);
 	}
 	if let Some(body) = &pending.body {
 		builder = builder.body(body.clone());
@@ -436,10 +472,49 @@ async fn send(state: &TransportState, pending: &PendingRequest) -> Result<reqwes
 		return Err(TransportError::RedirectRefused);
 	}
 	state.check_epoch(pending.epoch)?;
-	if let Some(jar) = jar {
-		jar.set_cookies(&mut response.headers().get_all(reqwest::header::SET_COOKIE).iter(), &pending.url);
+	if let Some(cookies) = cookies {
+		cookies
+			.jar
+			.set_cookies(&mut response.headers().get_all(reqwest::header::SET_COOKIE).iter(), &pending.url);
+		keep_session(state, &cookies, pending, sent.as_ref().and_then(session_value), &response);
 	}
 	Ok(response)
+}
+
+fn session_value(cookies: &reqwest::header::HeaderValue) -> Option<&str> {
+	cookies
+		.to_str()
+		.ok()?
+		.split("; ")
+		.find_map(|cookie| cookie.strip_prefix(SESSION_COOKIE)?.strip_prefix('='))
+}
+
+/// Saves the session a response begins, and forgets the saved one when the server ends or no longer knows it.
+fn keep_session(state: &TransportState, cookies: &CookieState, pending: &PendingRequest, sent: Option<&str>, response: &reqwest::Response) {
+	let now = SystemTime::now();
+	let begun = response.cookies().filter(|cookie| cookie.name() == SESSION_COOKIE).last().map(|cookie| {
+		let expires = cookie.max_age().and_then(|age| now.checked_add(age)).or_else(|| cookie.expires());
+		(cookie.value().to_owned(), expires.filter(|expires| *expires > now))
+	});
+	let current = cookies.jar.cookies(&pending.url);
+	let current = current.as_ref().and_then(session_value);
+	if let Some((value, Some(expires))) = &begun
+		&& current == Some(value)
+	{
+		let session = SavedSession {
+			origin: cookies.origin.clone(),
+			value: value.clone(),
+			expires: unix_seconds(*expires),
+		};
+		state.keeper.save(session, pending.epoch);
+		return;
+	}
+	let unknown = response.status() == reqwest::StatusCode::UNAUTHORIZED && pending.url.path() == ACCOUNT_PATH;
+	if let Some(sent) = sent
+		&& (begun.is_some() || unknown)
+	{
+		state.keeper.forget(fingerprint(&cookies.origin, sent));
+	}
 }
 
 fn activate(state: &Arc<TransportState>, handle: u32, pending: &PendingRequest, response: reqwest::Response) -> Result<String> {
@@ -495,6 +570,7 @@ fn do_cancel(state: &TransportState, handle: u32) {
 fn do_clear(state: &TransportState) -> u64 {
 	let epoch = state.epoch.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
 	state.cookies.store(None);
+	state.keeper.end();
 	for request in state.requests.swap(Arc::default()).values() {
 		request.cancel();
 	}
@@ -513,6 +589,7 @@ impl Transport {
 	///
 	/// Fails without a connected server, for an invalid request, or for an address the interface may not reach.
 	pub fn start(request_json: String) -> std::result::Result<String, String> {
+		STATE.keeper.set_data_dir(nsh_core::data_dir());
 		do_start(&STATE, super::updates::active_origin(), &request_json).map_err(|error| error.to_string())
 	}
 
@@ -539,8 +616,9 @@ impl Transport {
 		do_cancel(&STATE, handle);
 	}
 
-	/// Ends the session: forgets its cookies, stops its requests and returns the new epoch.
+	/// Ends the session: forgets its cookies and the saved sign-in, stops its requests and returns the new epoch.
 	pub fn clear() -> u64 {
+		STATE.keeper.set_data_dir(nsh_core::data_dir());
 		do_clear(&STATE)
 	}
 
@@ -550,7 +628,7 @@ impl Transport {
 	}
 }
 
-static STATE: LazyLock<Arc<TransportState>> = LazyLock::new(|| Arc::new(TransportState::new()));
+static STATE: LazyLock<Arc<TransportState>> = LazyLock::new(|| Arc::new(TransportState::new(|epoch| SessionKeeper::new(epoch, system_entry))));
 
 #[cfg(test)]
 mod tests {
@@ -560,7 +638,7 @@ mod tests {
 	use std::thread;
 
 	fn test_state() -> Arc<TransportState> {
-		Arc::new(TransportState::new())
+		Arc::new(TransportState::new(|epoch| SessionKeeper::new(epoch, || Err(keyring_core::Error::NoDefaultStore))))
 	}
 
 	fn start_request(state: &Arc<TransportState>, origin: &str, url: &str) -> u32 {
@@ -704,23 +782,23 @@ mod tests {
 	#[test]
 	fn jar_is_replaced_on_origin_change() {
 		let state = test_state();
-		let jar1 = state.jar_for("https://one.example");
-		let jar2 = state.jar_for("https://one.example");
+		let jar1 = state.cookies_for("https://one.example");
+		let jar2 = state.cookies_for("https://one.example");
 		assert!(Arc::ptr_eq(&jar1, &jar2));
-		let jar3 = state.jar_for("https://two.example");
+		let jar3 = state.cookies_for("https://two.example");
 		assert!(!Arc::ptr_eq(&jar1, &jar3));
 	}
 
 	#[test]
 	fn clear_ends_the_session() {
 		let state = test_state();
-		let jar = state.jar_for("https://one.example");
+		let jar = state.cookies_for("https://one.example");
 		let handle = start_request(&state, "https://one.example", "https://one.example/x");
 		assert_eq!(do_clear(&state), 1);
 		assert_eq!(state.epoch(), 1);
 		assert!(state.cookies.load().is_none());
 		assert!(state.remove_request(handle).is_none());
-		assert!(!Arc::ptr_eq(&jar, &state.jar_for("https://one.example")));
+		assert!(!Arc::ptr_eq(&jar, &state.cookies_for("https://one.example")));
 	}
 
 	#[test]
@@ -952,7 +1030,7 @@ mod tests {
 
 		assert!(!meta.headers.iter().any(|(n, _)| n.to_lowercase() == "set-cookie"), "Set-Cookie leaked to TS");
 
-		let jar = state.jar_for(&server);
+		let jar = &state.cookies_for(&server).jar;
 		let parsed_url = url::Url::parse(&url).unwrap();
 		let cookie_header = jar.cookies(&parsed_url);
 		assert!(cookie_header.is_some(), "cookie not stored before meta returned");
@@ -985,5 +1063,94 @@ mod tests {
 			.to_string();
 		assert!(raw.contains("session cleared") || raw.contains("unknown handle"));
 		join_server(server_handle);
+	}
+
+	const LOGIN: &str = "Set-Cookie: oxidechat_session=secret123; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800\r\n";
+
+	fn app(store: &Arc<keyring_core::CredentialStore>, data_dir: &std::path::Path) -> Arc<TransportState> {
+		let store = store.clone();
+		let state = TransportState::new(|epoch| SessionKeeper::new(epoch, move || store.build("service", "user", None)));
+		state.keeper.set_data_dir(Some(data_dir.to_owned()));
+		Arc::new(state)
+	}
+
+	/// Answers one request after the other with the given status and headers, and returns what was asked.
+	fn scripted_server(answers: &[(&str, &str)]) -> (String, thread::JoinHandle<Vec<String>>) {
+		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+		let address = listener.local_addr().unwrap();
+		let answers: Vec<String> = answers
+			.iter()
+			.map(|(status, headers)| format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n{headers}Connection: close\r\n\r\n"))
+			.collect();
+		let handle = thread::spawn(move || {
+			answers
+				.iter()
+				.map(|answer| {
+					let (mut stream, _) = listener.accept().unwrap();
+					let mut request = [0; 4096];
+					let length = stream.read(&mut request).unwrap();
+					stream.write_all(answer.as_bytes()).unwrap();
+					String::from_utf8_lossy(&request[..length]).to_lowercase()
+				})
+				.collect()
+		});
+		(format!("http://{address}"), handle)
+	}
+
+	async fn ask(state: &Arc<TransportState>, server: &str, path: &str) {
+		let handle = start_request(state, server, &format!("{server}{path}"));
+		tokio::time::timeout(Duration::from_secs(5), do_meta(state, handle)).await.unwrap().unwrap();
+	}
+
+	#[tokio::test]
+	async fn a_sign_in_is_back_after_a_restart_until_logout() {
+		let store: Arc<keyring_core::CredentialStore> = keyring_core::mock::Store::new().unwrap();
+		let directory = tempfile::tempdir().unwrap();
+		let (server, requests) = scripted_server(&[("200 OK", LOGIN), ("200 OK", ""), ("200 OK", "")]);
+
+		let first = app(&store, directory.path());
+		ask(&first, &server, "/api/v1/auth/login").await;
+		assert!(first.keeper.restore(&server).await.is_some());
+
+		let second = app(&store, directory.path());
+		ask(&second, &server, ACCOUNT_PATH).await;
+		do_clear(&second);
+
+		ask(&app(&store, directory.path()), &server, ACCOUNT_PATH).await;
+		let requests = requests.join().unwrap();
+		assert!(!requests[0].contains("cookie:"));
+		assert!(requests[1].contains("cookie: oxidechat_session=secret123"), "{}", requests[1]);
+		assert!(!requests[2].contains("cookie:"), "{}", requests[2]);
+	}
+
+	#[tokio::test]
+	async fn the_server_can_end_a_saved_sign_in() {
+		let logout = "Set-Cookie: oxidechat_session=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT\r\n";
+		for (path, status, headers, stays) in [
+			("/api/v1/auth/logout", "200 OK", logout, false),
+			(ACCOUNT_PATH, "401 Unauthorized", "", false),
+			("/api/v1/chats", "401 Unauthorized", "", true),
+			(ACCOUNT_PATH, "503 Service Unavailable", "", true),
+		] {
+			let store: Arc<keyring_core::CredentialStore> = keyring_core::mock::Store::new().unwrap();
+			let directory = tempfile::tempdir().unwrap();
+			let (server, requests) = scripted_server(&[("200 OK", LOGIN), (status, headers)]);
+			let state = app(&store, directory.path());
+			ask(&state, &server, "/api/v1/auth/login").await;
+			ask(&state, &server, path).await;
+			assert_eq!(state.keeper.restore(&server).await.is_some(), stays, "{status} for {path}");
+			requests.join().unwrap();
+		}
+	}
+
+	#[tokio::test]
+	async fn a_sign_in_without_an_expiry_ends_with_the_app() {
+		let store: Arc<keyring_core::CredentialStore> = keyring_core::mock::Store::new().unwrap();
+		let directory = tempfile::tempdir().unwrap();
+		let (server, requests) = scripted_server(&[("200 OK", "Set-Cookie: oxidechat_session=secret123; Path=/\r\n")]);
+		let state = app(&store, directory.path());
+		ask(&state, &server, "/api/v1/auth/login").await;
+		assert!(state.keeper.restore(&server).await.is_none());
+		requests.join().unwrap();
 	}
 }

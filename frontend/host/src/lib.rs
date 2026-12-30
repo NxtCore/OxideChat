@@ -1,6 +1,7 @@
 use nsh_core::prelude::*;
 
 mod files;
+mod saved_session;
 mod storage;
 mod transport;
 mod updates;
