@@ -384,6 +384,9 @@ CREATE TABLE IF NOT EXISTS messages (
     -- The model a guard rule sent this answer to instead of model_id (src/types/route_pins.rs).
     routed_model_id UUID REFERENCES models(id) ON DELETE SET NULL,
     guard_blocked BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Messages stored without a turn of their own (imported, edited, or added through the API). A guard rule judges them with
+    -- the chat's next turn and clears the mark when it lets that turn through.
+    guard_unchecked BOOLEAN NOT NULL DEFAULT FALSE,
     ui_state JSONB NOT NULL DEFAULT '{}',
     -- Only a prefix is indexed: a tsvector above 1 MB would reject the insert
     search TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple', left(content, 100000))) STORED
@@ -1575,6 +1578,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_chat_active_created ON messages(chat_id,
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages(parent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_fork ON messages(parent_id, fork_index);
+CREATE INDEX IF NOT EXISTS idx_messages_guard_unchecked ON messages(chat_id) WHERE guard_unchecked;
 CREATE INDEX IF NOT EXISTS idx_files_created_at ON files(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_content_parts_gin ON messages USING GIN (content_parts);
 CREATE INDEX IF NOT EXISTS idx_chats_search ON chats USING GIN (search);
@@ -2831,6 +2835,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('de', 'sidebar.logout', 'Abmelden'),
     ('de', 'sidebar.documentation', 'Dokumentation'),
     ('de', 'open_source.label', 'Open Source auf GitHub'),
+    ('de', 'open_source.licenses', 'Lizenzen'),
     ('de', 'sidebar.manage_mcp', 'MCP-Server verwalten'),
     ('de', 'sidebar.manage_workspaces', 'Arbeitsbereiche verwalten'),
     ('de', 'sidebar.new_chat', 'Neuer Chat'),
@@ -4096,6 +4101,7 @@ INSERT INTO i18n_translations (language, key_path, value) VALUES
     ('en', 'sidebar.logout', 'Log out'),
     ('en', 'sidebar.documentation', 'Documentation'),
     ('en', 'open_source.label', 'Open source on GitHub'),
+    ('en', 'open_source.licenses', 'Licenses'),
     ('en', 'sidebar.manage_mcp', 'Manage MCP servers'),
     ('en', 'sidebar.manage_workspaces', 'Manage workspaces'),
     ('en', 'sidebar.new_chat', 'New Chat'),
