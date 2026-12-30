@@ -121,7 +121,7 @@ We welcome contributions under three conditions:
 This does not mean that AI is not allowed, but please use it responsibly as a developer tool and not to achieve something you do not understand. 
 
 # Enterprise
-As you have probably seen, OxideChat is built as customizable as possible, no enterprise lock for removing/changing the branding, titles and logos, free to use SSO without enterprise license and even more. The separate `ee/` folder is reserved for enterprise code and contains none.
+As you have probably seen, OxideChat is built as customizable as possible, no enterprise lock for removing/changing the branding, titles and logos, free to use SSO without enterprise license and even more. The separate `ee/` folder is reserved for enterprise code; everything outside it stays Apache 2.0.
 In return, it would be pretty nice if you can support the project in any way, let it be financial wise on a voluntarily basis or just via recommendation and acknowledgement in your products.
 
 # Support
