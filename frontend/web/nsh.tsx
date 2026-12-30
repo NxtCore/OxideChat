@@ -1,6 +1,7 @@
 import {insert, Portal, render} from 'solid-js/web';
 import type {JSX} from 'solid-js';
 import {twMerge} from 'tailwind-merge';
+import {showCodePreview} from '../utils/codePreview';
 import {dragSource, dropZone} from './drag';
 import {elementFor, host, bindStyle} from './host';
 import {bind, signal, untracked} from './reactivity';
@@ -71,10 +72,10 @@ export function Image(props: Props): JSX.Element {
 
 export function WebView(props: Props): JSX.Element {
 	const frame = host(document.createElement('iframe'), props);
-	frame.setAttribute('sandbox', 'allow-scripts');
+	frame.setAttribute('sandbox', 'allow-scripts allow-forms');
 	bind(
 		() => props.html,
-		html => html !== undefined && (frame.srcdoc = html)
+		html => html !== undefined && showCodePreview(frame, html)
 	);
 	bind(
 		() => props.src,

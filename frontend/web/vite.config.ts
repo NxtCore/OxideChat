@@ -1,7 +1,7 @@
-import {cpSync} from 'node:fs';
+import {copyFileSync, cpSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import tailwind from '@tailwindcss/vite';
-import {defineConfig, type Plugin, type ProxyOptions} from 'vite';
+import {defineConfig, type Connect, type Plugin, type ProxyOptions} from 'vite';
 import solid from 'vite-plugin-solid';
 
 const at = (path: string) => resolve(import.meta.dirname, path);
@@ -38,6 +38,30 @@ const providerIcons: Plugin = {
 			next();
 		}),
 	closeBundle: () => cpSync(ICONS, resolve(outDir, 'icons/providers'), {recursive: true}),
+};
+
+/** A policy from `nginx.conf`, which only the Docker image runs. */
+const policy = (name: string) => new RegExp(`set \\$${name} "(.+)";`).exec(readFileSync(at('nginx.conf'), 'utf8'))![1]!;
+
+const isCodePreview = (url = '') => url.split('?')[0] === '/code-preview.html';
+
+/** A built app gets the policies of the Docker image, so that the e2e tests notice what they block. */
+const builtHeaders: Connect.NextHandleFunction = (request, response, next) => {
+	response.setHeader('Content-Security-Policy', policy(isCodePreview(request.url) ? 'preview_csp' : 'web_csp'));
+	next();
+};
+
+const codePreview: Plugin = {
+	name: 'code-preview',
+	configureServer: server =>
+		void server.middlewares.use((request, response, next) => {
+			if (!isCodePreview(request.url)) return next();
+			response.setHeader('Content-Type', 'text/html');
+			response.setHeader('Content-Security-Policy', policy('preview_csp'));
+			response.end(readFileSync(at('code-preview.html')));
+		}),
+	configurePreviewServer: server => void server.middlewares.use(builtHeaders),
+	closeBundle: () => copyFileSync(at('code-preview.html'), resolve(outDir, 'code-preview.html')),
 };
 
 const api: ProxyOptions = {
@@ -77,7 +101,7 @@ export default defineConfig({
 		},
 	},
 	preview: {host: process.env.HOST, port, strictPort: true, allowedHosts: ['.local'], proxy},
-	plugins: [replaceFiles, providerIcons, tailwind(), solid({solid: {moduleName: 'web-runtime', builtIns: ['If', 'Each']} as any})],
+	plugins: [replaceFiles, providerIcons, codePreview,tailwind(), solid({solid: {moduleName: 'web-runtime', builtIns: ['If', 'Each']} as any})],
 	resolve: {
 		alias: [
 			{find: /^nsh$/, replacement: at('nsh.tsx')},

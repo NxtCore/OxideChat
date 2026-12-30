@@ -35,7 +35,7 @@ export default defineConfig({
 		},
 		...['firefox', 'webkit'].map(name => ({
 			name,
-			testMatch: /images\.spec\.ts/,
+			testMatch: /(images|code-preview)\.spec\.ts/,
 			use: {...devices[name === 'firefox' ? 'Desktop Firefox' : 'Desktop Safari'], storageState: '.auth/admin.json'},
 			dependencies: ['setup'],
 		})),

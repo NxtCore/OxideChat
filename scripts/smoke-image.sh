@@ -39,6 +39,8 @@ case "$web" in
         test -n "$asset"
         curl -fsS "$base$asset" -o /dev/null
         curl -fsS "$base/settings" | cmp "$work/page" -
+        curl -fsS -D "$work/preview" "$base/code-preview.html" -o /dev/null
+        grep -qi '^content-security-policy: sandbox allow-scripts' "$work/preview"
         test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/assets/missing.js")" = 404
         ;;
     nuxt) grep -q '/_nuxt/' "$work/page" ;;

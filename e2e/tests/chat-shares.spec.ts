@@ -21,6 +21,10 @@ async function importChat(api: Api, title: string): Promise<string> {
 	return (await api.post('/api/v1/chats/import', {chat: {title}, messages})).chat_ids[0];
 }
 
+async function importReply(api: Api, title: string, content: string): Promise<string> {
+	return (await api.post('/api/v1/chats/import', {chat: {title}, messages: [{role: 'user', content: 'Hi'}, {role: 'assistant', content}]})).chat_ids[0];
+}
+
 async function asVisitor(browser: Browser, baseURL: string, check: (page: Page) => Promise<void>, allowed?: RegExp) {
 	const visitor = await browser.newContext({baseURL, storageState: {cookies: [], origins: []}, permissions: ['clipboard-read', 'clipboard-write']});
 	try {
@@ -191,6 +195,23 @@ test.describe('shared chats', () => {
 				await visitor.getByRole('button', {name: t('auth.login.submit')}).click();
 				await expect(visitor.getByTestId('share-snapshot-title')).toHaveText(title);
 				await expect(visitor).toHaveURL(new RegExp(`/share/${token}$`));
+			});
+		} finally {
+			await api.delete(`/api/v1/chats/${id}`);
+		}
+	});
+
+	test('a reply with HTML of its own cannot cover the page', async ({api, browser, baseURL}) => {
+		const title = uniqueName('OverlayShare');
+		const id = await importReply(api, title, '<a class="fixed inset-0 z-50 bg-white" href="https://example.com/">Sign in</a>\n\n```js\nlet a = 1;\n```');
+		try {
+			const {token} = await api.post(`/api/v1/chats/${id}/share`, {visibility: 'public'});
+			await asVisitor(browser, baseURL!, async visitor => {
+				await visitor.goto(`/share/${token}`);
+				const link = visitor.getByTestId('shared-message-assistant').getByRole('link', {name: 'Sign in'});
+				await expect(link).toHaveCSS('position', 'static');
+				await expect(visitor.locator('.code-block-wrapper .shiki')).toBeVisible();
+				await expect(visitor.locator('.code-block-copy-btn .lucide-clipboard')).toBeVisible();
 			});
 		} finally {
 			await api.delete(`/api/v1/chats/${id}`);
