@@ -293,3 +293,42 @@ test('missing historical models are looked up only once across chat switches', a
 	}
 	expect(lookups).toBe(1);
 });
+
+test('images in messages keep their proportions', async ({page, t, seed}) => {
+	await chatWithReply(page, t, seed.model.displayName);
+	const chat = new URL(page.url()).pathname;
+	const sizes = {square: [1024, 1024], wide: [1536, 640], tall: [640, 1536], small: [100, 50]};
+	const images = Object.keys(sizes).map(name => ({type: 'image', image_id: `shape-${name}`}));
+	await page.route('**/api/v1/files/shape-*', route => {
+		const [width, height] = sizes[route.request().url().split('shape-')[1] as keyof typeof sizes];
+		return route.fulfill({
+			contentType: 'image/svg+xml',
+			body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%"/></svg>`,
+		});
+	});
+	await page.route('**/api/v1' + chat, async route => {
+		const response = await route.fetch();
+		const json = await response.json();
+		for (const message of json.messages)
+			message.content_parts = [{type: 'tool_call', id: 'draw', name: 'generate_image', arguments: '{}'}, {type: 'text', text: 'Look'}, ...images];
+		await route.fulfill({response, json});
+	});
+	for (const viewport of [
+		{width: 1280, height: 800},
+		{width: 390, height: 844},
+	]) {
+		await page.setViewportSize(viewport);
+		await page.reload();
+		for (const role of ['user', 'assistant']) {
+			for (const name of Object.keys(sizes)) {
+				const image = page.locator(`[data-testid="message"][data-role="${role}"] img[src*="shape-${name}"]`);
+				const distortion = () =>
+					image.evaluate((element: HTMLImageElement) => {
+						const box = element.getBoundingClientRect();
+						return Math.abs(box.width / box.height / (element.naturalWidth / element.naturalHeight) - 1);
+					});
+				await expect.poll(distortion, {message: `${role} ${name} at ${viewport.width}`}).toBeLessThan(0.02);
+			}
+		}
+	}
+});

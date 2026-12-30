@@ -14,7 +14,7 @@ import ImageModelSelect from '../../components/images/ImageModelSelect';
 import ImageSvgPanel from '../../components/images/ImageSvgPanel';
 import type {ImageAction, ImageArea, ImageModel, ImageOutput, ImageRunRequest, ImageVersion} from '../../../legacy/types/images';
 import {postFile} from '../../composables/api/files';
-import {saveAs, toPng} from '../../lib/image-export';
+import {pictureFile, saveAs, toPng} from '../../lib/image-export';
 import {hasSvgEdits, noSvgEdits, readSvg, svgUrl} from '../../../legacy/utils/svgEdit';
 import {useMainStore} from '../../stores';
 import {useImageStore} from '../../stores/imageStore';
@@ -206,8 +206,9 @@ export default function PagesImagesId(props: ComponentProps) {
 		const {width, height, kind} = current.value!;
 		const scale = kind === 'svg' ? Math.max(1, 2048 / Math.max(width, height)) : 1;
 		try {
-			const url = URL.createObjectURL(await toPng(pictureUrls.value, Math.round(width * scale), Math.round(height * scale)));
-			saveAs(url, `${filename.value}.png`);
+			const file = await (kind === 'svg' ? toPng : pictureFile)(pictureUrls.value, Math.round(width * scale), Math.round(height * scale));
+			const url = URL.createObjectURL(file);
+			saveAs(url, `${filename.value}.${/^image\/(jpeg|webp)/.exec(file.type)?.[1] ?? 'png'}`);
 			setTimeout(() => URL.revokeObjectURL(url), 1000);
 		} catch {
 			toast.error(store.getTranslation('images.download_failed'));

@@ -664,6 +664,16 @@ function withSession(address: Accessor<string | undefined>): Accessor<string | u
 	return () => (ours(address()) ? url() : address());
 }
 
+/** The size of a loaded image on native; a browser finds it itself. `fit` is for an image in a view that wraps it: a width there would leave empty bands beside or below an image that the view or a `max-h-` makes smaller. */
+export function imageSize(classes: string, natural: {width: number; height: number}, fit = false) {
+	const aspectRatio = natural.width / natural.height;
+	if (fit) return {maxWidth: natural.width, aspectRatio};
+	const hasWidth = /(^|\s)(w-|size-|absolute|flex-1)/.test(classes);
+	const hasHeight = /(^|\s)(h-|size-|absolute|aspect-)/.test(classes);
+	if (hasWidth && hasHeight) return undefined;
+	return hasWidth || hasHeight ? {aspectRatio} : {width: natural.width, aspectRatio};
+}
+
 export function HtmlImg(props: any): JSX.Element {
 	if (PlainText()) return null;
 	const natural = signal<{width: number; height: number} | null>(null);
@@ -680,19 +690,14 @@ export function HtmlImg(props: any): JSX.Element {
 	});
 	const source = native ? withSession(address) : address;
 	const size = () => {
-		const own = cx(props.class);
-		const hasWidth = /(^|\s)(w-|size-|absolute|flex-1)/.test(own);
-		const hasHeight = /(^|\s)(h-|size-|absolute|aspect-)/.test(own);
 		const at = natural();
-		if (!at || (hasWidth && hasHeight)) return undefined;
-		if (!hasWidth && !hasHeight) return {width: at.width, aspectRatio: at.width / at.height};
-		return {aspectRatio: at.width / at.height};
+		return realPage || !at ? undefined : imageSize(cx(props.class), at, props.fit);
 	};
 	return (
 		<Image
 			{...attributes(props)}
 			src={source()}
-			class={cx('shrink max-w-full border-border object-fill', props.class)}
+			class={cx('shrink max-w-full border-border', !realPage && 'object-fill', props.class)}
 			style={[size(), css(props.style)]}
 			testID={props.testID}
 			accessibilityLabel={props.alt || undefined}

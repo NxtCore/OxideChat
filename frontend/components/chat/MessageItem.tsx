@@ -597,13 +597,12 @@ export default function ChatMessageItem(
 																			openImagePreview(part().url, `${part().imageId}.png`);
 																		}}
 																	>
-																		<Text>
-																			<HtmlImg
-																				class='max-h-96 max-w-full object-contain'
-																				src={part().url}
-																				alt={store.getTranslation('chat.tool_execution.generated_image')}
-																			/>
-																		</Text>
+																		<HtmlImg
+																			fit
+																			class='max-h-96 max-w-full object-contain'
+																			src={part().url}
+																			alt={store.getTranslation('chat.tool_execution.generated_image')}
+																		/>
 																	</HtmlButton>
 																</If>
 															}
@@ -665,9 +664,7 @@ export default function ChatMessageItem(
 										openImagePreview(img().url, `attached-${img().image_id}.png`);
 									}}
 								>
-									<Text>
-										<HtmlImg class='max-h-64 object-contain' src={img().url} alt={store.getTranslation('chat.message_item.attached_image')} />
-									</Text>
+									<HtmlImg fit class='max-h-64 object-contain' src={img().url} alt={store.getTranslation('chat.message_item.attached_image')} />
 								</HtmlButton>
 							)}
 						</Each>
