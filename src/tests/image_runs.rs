@@ -158,6 +158,24 @@ mod tests {
 		}
 
 		#[test]
+		fn a_tiny_file_that_claims_a_huge_size_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+			let mut png = std::io::Cursor::new(Vec::new());
+			image::RgbaImage::new(1, 1).write_to(&mut png, image::ImageFormat::Png)?;
+			let mut bytes = png.into_inner();
+			bytes[16..20].copy_from_slice(&60_000_u32.to_be_bytes());
+			bytes[20..24].copy_from_slice(&60_000_u32.to_be_bytes());
+			let crc = bytes[12..29].iter().fold(u32::MAX, |crc, byte| (0..8).fold(crc ^ u32::from(*byte), |crc, _| (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg())));
+			bytes[29..33].copy_from_slice(&(!crc).to_be_bytes());
+			assert_eq!(image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?.into_dimensions()?, (60_000, 60_000));
+			let picture = omniference::types::ImageInput {
+				bytes,
+				media_type: "image/png".to_owned(),
+			};
+			assert!(readable_picture(&picture).is_none());
+			Ok(())
+		}
+
+		#[test]
 		fn embedded_pictures_are_not_sent_and_come_back() {
 			let picture = format!("data:image/png;base64,{}", "iVBO".repeat(100));
 			let markup = format!("<svg><image href=\"{picture}\"/><text>data: small</text></svg>");

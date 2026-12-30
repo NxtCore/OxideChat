@@ -20,6 +20,8 @@ const REDRAW_PROMPT: &str = "Redraw the attached picture as an SVG. Keep its com
 const MAX_CODE_CHARS: usize = 200_000;
 /// The longest side of a picture sent to a chat model, which reads no more detail than this.
 const PICTURE_SIDE: u32 = 1536;
+/// The largest picture that is decoded, above what phone cameras take.
+const MAX_PIXELS: u64 = 64_000_000;
 /// Embedded data shorter than this stays in the code.
 const MIN_EMBEDDED_CHARS: usize = 200;
 
@@ -85,11 +87,21 @@ pub(super) fn messages(action: ImageAction, prompt: &str, source: Option<&SvgSou
 	vec![message(Role::System, vec![ContentPart::Text(INSTRUCTIONS.to_owned())]), message(Role::User, parts)]
 }
 
+/// Whether a picture is small enough to hold in memory. A file of a few bytes can claim any size, and the decoder allocates
+/// what the header says.
+#[must_use]
+pub(super) fn within_pixel_limit((width, height): (u32, u32)) -> bool {
+	u64::from(width) * u64::from(height) <= MAX_PIXELS
+}
+
 /// A picture in a size chat models take and the right way up, since not every one of them reads the orientation a camera
 /// stored; `None` when it cannot be read.
 #[must_use]
 pub fn readable_picture(picture: &ImageInput) -> Option<ImageInput> {
 	let mut decoder = ImageReader::new(Cursor::new(&picture.bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+	if !within_pixel_limit(decoder.dimensions()) {
+		return None;
+	}
 	let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
 	let mut decoded = DynamicImage::from_decoder(decoder).ok()?;
 	let fits = decoded.width().max(decoded.height()) <= PICTURE_SIDE;
