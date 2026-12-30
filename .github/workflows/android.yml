@@ -7,9 +7,12 @@ on:
     pull_request:
         branches: [master]
         paths:
+            - 'THIRD_PARTY_NOTICES.md'
             - 'frontend/android/**'
             - 'frontend/host/**'
             - 'frontend/icons/icon.svg'
+            - 'frontend/lib/app-licenses.tsx'
+            - 'frontend/lib/licenses.ts'
             - 'frontend/lib/shell*.ts'
             - 'frontend/nsh.json'
             - 'frontend/package.json'
@@ -22,7 +25,9 @@ on:
             - 'frontend/scripts/staging.mjs'
             - 'frontend/shell.tsx'
             - 'frontend/theme.json'
+            - 'scripts/licenses/**'
             - 'scripts/sign-android.sh'
+            - 'scripts/third-party-licenses.ts'
             - '.github/workflows/android.yml'
 
 permissions:

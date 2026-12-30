@@ -1,6 +1,6 @@
 # Third-party notices
 
-OxideChat contains or ships the work listed here. This file covers what was copied into the repository and what no package manager reports. The licences of the packages we build with are collected at build time: the web app serves them as `/licenses.txt`, and the Docker image holds them in `/app/licenses/`.
+OxideChat contains or ships the work listed here. This file covers what was copied into the repository and what no package manager reports. The licences of the packages we build with are collected at build time: the web app serves them as `/licenses.txt`, the Docker image holds them in `/app/licenses/`, and the installed apps list them on their connect screen.
 
 ## LobeHub Icons
 
