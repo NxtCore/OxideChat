@@ -66,6 +66,6 @@ Claude Code works this way through the `boat-dev` skill when you mention boat. T
 
 ## When the schema changed
 
-A branch that edits the initial migration does not start on an existing database. `bash scripts/boat/setup.sh --reset-db` drops it, migrates and seeds again. Everything you added by hand is lost.
+New migrations run when the backend starts. A database that has a migration your branch lacks, or an earlier version of one, does not start: `bash scripts/boat/setup.sh --reset-db` drops it, migrates and seeds again. Everything you added by hand is lost.
 
 To refresh the base, run `git fetch && git checkout --force --detach origin/master` on it, then the setup with `--reset-db`, and save the snapshot under the same name.

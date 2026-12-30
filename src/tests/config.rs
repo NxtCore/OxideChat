@@ -42,11 +42,11 @@ mod tests {
 	}
 
 	#[test]
-	fn registration_update_is_optional_and_on_by_default() {
-		let request: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"registration":{"enabled":false}}"#).unwrap();
-		assert!(!request.registration.unwrap().enabled);
+	fn registration_update_is_optional_and_off_by_default() {
+		let request: UpdateGlobalConfigRequest = serde_json::from_str(r#"{"registration":{"enabled":true}}"#).unwrap();
+		assert!(request.registration.unwrap().enabled);
 		assert!(serde_json::from_str::<UpdateGlobalConfigRequest>("{}").unwrap().registration.is_none());
-		assert!(ConfigValues::default().registration.enabled);
+		assert!(!ConfigValues::default().registration.enabled);
 	}
 
 	#[test]

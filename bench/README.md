@@ -29,7 +29,7 @@ PROFILE=production RPS=1000 DURATION=30 WARMUP=5 bench/gateway-bench.sh
 
 Every setting in the table can be changed: `DELAY_MS`, `TOKENS`, `TOKEN_MS`, `SIZES_KB`, `CLIENTS`, `FRESH_SHARE`, `TEAMS`, `USERS`, `KEYS` and `PREFILL_ROWS`. `REPLIES=json` or `REPLIES=stream` runs one kind of reply alone (default both), so the peak RSS the script reports belongs to it. `PG_STATS=1` adds the ten most expensive statements of the run from `pg_stat_statements` (see below for setting it up).
 
-The production profile needs an Omniference with the options `--tokens`, `--clients`, `--sizes-kb` and `--fresh-share` ([Henrik-3/omniference#71](https://github.com/Henrik-3/omniference/pull/71); until it is merged, set `OMNIFERENCE_REF=feat/bench-production-profile`).
+The production profile needs an Omniference with the options `--tokens`, `--clients`, `--sizes-kb` and `--fresh-share` ([Henrik-3/omniference#71](https://github.com/Henrik-3/omniference/pull/71)), which its `main` branch has.
 
 ## What the script sets up
 
@@ -125,7 +125,7 @@ Where the memory goes, from `heaptrack` on a build with the system allocator (`#
 
 - **Streams: hyper's read buffer on the connection from nginx.** hyper keeps reading a connection while its response streams, to notice a client that went away, and reserves as much as its largest earlier read, by default up to 408 KiB for the whole stream. `serve_http` in `main.rs` caps it at 32 KiB (`READ_BUFFER_LIMIT`), which also limits request headers to 32 KiB, the same total the image's nginx allows (4 × 8 KiB).
 - **Streams: the rest** is the provider connection (about 25 to 30 KiB each, with idle ones kept in the pool for reuse), the two 8 KiB buffers of the nginx connection and about 10 KiB of stream state.
-- **JSON replies: copies of the request while the provider answers.** Omniference keeps the parsed request, its IR, a clone of the IR, the typed provider request and its JSON copy until the reply arrives, about half of what an open JSON request holds ([Henrik-3/omniference#72](https://github.com/Henrik-3/omniference/pull/72) frees them once the body is written). The serialized body stays until the reply, because the HTTP client keeps it to resend on a redirect.
+- **JSON replies: copies of the request while the provider answers.** In these runs Omniference kept the parsed request, its IR, a clone of the IR, the typed provider request and its JSON copy until the reply arrived, about half of what an open JSON request held. Versions with [Henrik-3/omniference#72](https://github.com/Henrik-3/omniference/pull/72), such as 0.19.0, free them once the body is written. The serialized body stays until the reply, because the HTTP client keeps it to resend on a redirect.
 - **JSON replies: the handler's future** is about 37 KiB per open request.
 
 Also seen: OxideChat makes about 115 heap allocations per streamed event, and parsing the models.dev catalog at startup holds about 80 MiB of JSON for a moment.

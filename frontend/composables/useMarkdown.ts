@@ -18,6 +18,27 @@ import {highlightCodeSync, highlightRevision, isShikiCoreReady, normalizeShikiLa
 // Inline styles the syntax highlighter and the streaming animation write: colours, font variants and animation delays only, nothing that moves or resizes an element.
 const SAFE_STYLE = /^(?:\s*(?:color|background-color|font-style|font-weight|text-decoration|animation-delay|--shiki-[\w-]+)\s*:\s*[#\w\s(),.%-]+;?)*\s*$/i;
 
+const CODE_BLOCK_CLASSES = {
+	wrapper: 'code-block-wrapper relative my-4 rounded-lg overflow-hidden bg-card border border-border',
+	header: 'flex items-center justify-between px-4 py-2 bg-muted border-b border-border',
+	language: 'text-xs font-mono font-medium text-muted-foreground uppercase tracking-wide',
+	actions: 'flex gap-1',
+	preview:
+		'code-block-preview-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+	copy: 'code-block-copy-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+	code: 'overflow-x-auto [&>pre]:m-0! [&>pre]:p-4! [&>pre]:bg-transparent! [&_code]:font-mono [&_code]:text-sm [&_code]:leading-relaxed',
+};
+
+// The only classes that stay: a reply with HTML of its own could otherwise use the app's (`fixed inset-0`) to cover the page.
+const SAFE_CLASSES = new Set(
+	[
+		...Object.values(CODE_BLOCK_CLASSES),
+		'shiki github-dark github-light line',
+		'lucide lucide-clipboard lucide-check lucide-play',
+		'stream-fade stream-slide stream-caret',
+	].flatMap(classes => classes.split(' '))
+);
+
 const SANITIZE_CONFIG = {
 	ADD_ATTR: ['data-language', 'data-previewable', 'title', 'src', 'alt', 'aria-label', 'aria-hidden', 'type'],
 	ADD_TAGS: ['button', 'img'],
@@ -42,6 +63,13 @@ function getMarkdownPurifier(): PurifierInstance | null {
 	purifier.addHook('uponSanitizeAttribute', (_node, data) => {
 		if (data.attrName === 'style' && !SAFE_STYLE.test(data.attrValue)) {
 			data.keepAttr = false;
+		}
+		if (data.attrName === 'class') {
+			data.attrValue = data.attrValue
+				.split(/\s+/)
+				.filter(name => SAFE_CLASSES.has(name))
+				.join(' ');
+			data.keepAttr = data.attrValue !== '';
 		}
 	});
 	purifier.addHook('afterSanitizeAttributes', node => {
@@ -122,15 +150,15 @@ function createMarkedInstance(): Marked {
 				const previewAttr = isPreviewable ? `data-previewable="true"` : '';
 				const langAttr = rawLang ? `data-language="${escapeHtml(rawLang)}"` : '';
 
-				return `<div class="code-block-wrapper relative my-4 rounded-lg overflow-hidden bg-card border border-border" ${langAttr} ${previewAttr}>
-					<div class="flex items-center justify-between px-4 py-2 bg-muted border-b border-border">
-						<span class="text-xs font-mono font-medium text-muted-foreground uppercase tracking-wide">${escapeHtml(rawLang || 'text')}</span>
-						<div class="flex gap-1">
-							${isPreviewable ? `<button type="button" class="code-block-preview-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-primary hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="${preview}" aria-label="${preview}">${ICON_PLAY}</button>` : ''}
-							<button type="button" class="code-block-copy-btn inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" title="${copy}" aria-label="${copy}">${ICON_COPY}</button>
+				return `<div class="${CODE_BLOCK_CLASSES.wrapper}" ${langAttr} ${previewAttr}>
+					<div class="${CODE_BLOCK_CLASSES.header}">
+						<span class="${CODE_BLOCK_CLASSES.language}">${escapeHtml(rawLang || 'text')}</span>
+						<div class="${CODE_BLOCK_CLASSES.actions}">
+							${isPreviewable ? `<button type="button" class="${CODE_BLOCK_CLASSES.preview}" title="${preview}" aria-label="${preview}">${ICON_PLAY}</button>` : ''}
+							<button type="button" class="${CODE_BLOCK_CLASSES.copy}" title="${copy}" aria-label="${copy}">${ICON_COPY}</button>
 						</div>
 					</div>
-					<div class="overflow-x-auto [&>pre]:m-0! [&>pre]:p-4! [&>pre]:bg-transparent! [&_code]:font-mono [&_code]:text-sm [&_code]:leading-relaxed">${highlightedCode}</div>
+					<div class="${CODE_BLOCK_CLASSES.code}">${highlightedCode}</div>
 				</div>`;
 			},
 		},
@@ -368,14 +396,9 @@ export function extractCodeForPreview(element: HTMLElement): {code: string; lang
  * Generate HTML for a code preview.
  *
  * Security contract: the returned string embeds untrusted, model-generated
- * HTML/SVG/JavaScript and must only ever be rendered inside a sandboxed
- * context with an opaque origin: an iframe with sandbox="allow-scripts"
- * and no allow-same-origin. A blob: URL is NOT such a context: a blob
- * page has the origin of the page that created it, so use
- * `wrapPreviewInSandbox` before opening the preview in its own tab. It must
- * never be inserted into the main document (e.g. via v-html) or written
- * into a same-origin window, otherwise generated scripts could access the
- * app's origin, cookies, and APIs.
+ * HTML/SVG/JavaScript. Show it only with `utils/codePreview.ts`, which gives it
+ * an opaque origin. In the main document, a same-origin window or a blob: page
+ * its scripts could access the app's origin, cookies, and APIs.
  */
 export function generatePreviewHtml(code: string, language: string): string {
 	if (language === 'html' || language === 'svg') {
@@ -408,18 +431,4 @@ try {
 	}
 
 	return `<pre>${escapeHtml(code)}</pre>`;
-}
-
-/**
- * Wrap preview HTML in a document whose only content is a sandboxed iframe.
- *
- * The wrapper is safe to open from a blob: URL: the untrusted HTML runs in
- * the iframe's opaque origin, not in the origin of the blob page.
- */
-export function wrapPreviewInSandbox(previewHtml: string): string {
-	return `<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style></head>
-<body><iframe sandbox="allow-scripts" srcdoc="${escapeHtml(previewHtml)}"></iframe></body>
-</html>`;
 }

@@ -1,4 +1,4 @@
-import {window, navigator} from '../../lib/browser';
+import {navigator} from '../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {useEmit} from '../../lib/vue';
 import {canRenderSandboxedHtml, HtmlIframe, WideScroll} from '../../ui/html';
@@ -15,7 +15,8 @@ import {
 	ShadDialogFooter,
 } from '../../ui';
 import {Copy, Check, X} from '../../lib/icons';
-import {generatePreviewHtml, wrapPreviewInSandbox} from '../../composables/useMarkdown';
+import {generatePreviewHtml} from '../../composables/useMarkdown';
+import {openCodePreview} from '../../utils/codePreview';
 import {useMainStore} from '../../stores';
 import {ref, computed} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
@@ -55,12 +56,7 @@ export default function ChatCodePreview(
 
 	function openInNewTab() {
 		if (!sandboxed) return;
-		const blob = new Blob([wrapPreviewInSandbox(previewHtml.value)], {type: 'text/html'});
-		const url = URL.createObjectURL(blob);
-		const win = window.open(url, '_blank', 'noopener');
-		if (!win) {
-			URL.revokeObjectURL(url);
-		}
+		openCodePreview(previewHtml.value, `${store.getTranslation('chat.code_preview.title')} ${props.language.toUpperCase()}`);
 	}
 
 	return (
@@ -106,7 +102,6 @@ export default function ChatCodePreview(
 								class='border-border w-full h-full border-0'
 								accessibilityHint={`${store.getTranslation('chat.code_preview.title')} ${props.language.toUpperCase()}`}
 								srcdoc={previewHtml.value}
-								sandbox='allow-scripts'
 							/>
 						</View>
 					</If>

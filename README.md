@@ -1,12 +1,14 @@
 # OxideChat
 
 OxideChat is a modern AI chat application with a built-in LLM gateway for developers, focused on performance and customisation.
-Built in Germany, OxideChat puts European priorities first: data security, sovereignty and compliance are core design goals. Compared to other solutions, it will offer first-class support for EU-based LLM providers, European data sources and regional regulatory requirements.
+Built in Germany, OxideChat puts European priorities first: data security, sovereignty and compliance are core design goals. It focuses on EU-based LLM providers, European data sources and regional regulatory requirements.
 
 # Deployment
 OxideChat ships as one Docker image, `ghcr.io/nxtcore/oxidechat`, built for `linux/amd64` and `linux/arm64`. It contains the API, the web frontend and nginx, and serves plain HTTP on port 8080. PostgreSQL runs separately.
 
-The default browser app uses SolidJS to render the same pages as the NSH apps. Tagged releases also serve the signed interface that installed apps download. A local Docker build without signing credentials serves browsers only. Build with `--build-arg WEB=nuxt` for the legacy frontend. See [native packaging and signing](frontend/README.md#the-apps) for iOS, Android and desktop builds.
+The web app runs on SolidJS. The same pages also run as native apps for Android, iOS, Linux, Windows and macOS, built with [NSH](https://nsh.dev). A native app connects to your server and downloads its interface from there, so release images also carry that interface, signed. You can find the apps in the [releases](https://github.com/NxtCore/OxideChat/releases) or at [nxtcore.app/download](https://nxtcore.app/download), or [build them yourself](frontend/README.md#the-apps). Read their [limits](frontend/README.md#limits) first.
+
+An image you build yourself serves browsers only, unless you [sign the interface](frontend/README.md#the-interface) with your own keys. The earlier Nuxt frontend is frozen and serves as a fallback with `--build-arg WEB=nuxt`.
 
 Every release tag `vX.Y.Z` publishes the image tag `X.Y.Z`, and pre-releases such as `v1.0.0-rc.1` their own tag. There is no `latest` tag: you always choose the version you run, and in production you pin its digest too (see [Verifying the image](#verifying-the-image)).
 
@@ -17,13 +19,18 @@ curl -O https://raw.githubusercontent.com/NxtCore/OxideChat/master/docker-compos
 curl -o .env https://raw.githubusercontent.com/NxtCore/OxideChat/master/.env.example
 ```
 
-Edit `.env`: set `OXIDECHAT_VERSION` to the [release](https://github.com/NxtCore/OxideChat/releases) to run, set `POSTGRES_PASSWORD`, set `BASE_URL` to the public `https://` URL, and set `ENCRYPTION_KEY` (`openssl rand -hex 32`). Then:
+Edit `.env`: set `OXIDECHAT_VERSION` to the [release](https://github.com/NxtCore/OxideChat/releases) to run, set `POSTGRES_PASSWORD`, set `BASE_URL` to the public `https://` URL, set `ENCRYPTION_KEY` (`openssl rand -hex 32`), and set `TRUSTED_PROXIES` to the address of your reverse proxy. Then:
 
 ```bash
 docker compose up -d
 ```
 
 Open `BASE_URL`; the setup screen creates the first administrator account. See `.env.example` for every setting.
+
+Before others can reach the instance:
+
+- **Finish the setup first.** Whoever opens a new instance first becomes its administrator. Let your proxy admit only your own address until the account exists.
+- **Decide who may sign up.** Only you can add users at first. If you allow registration under Settings → Configuration → Sign-in, anyone who can reach the instance may join the default team and use its models at your cost, so set budgets first. A sign-in provider such as Google lets everyone with an account there join unless you turn off registration for that provider.
 
 What must survive an update:
 
@@ -40,15 +47,15 @@ docker compose pull
 docker compose up -d
 ```
 
-Back up the database first. Images older than 0.4.2, and any container whose `.env` sets `OXIDECHAT_DATA_DIR=./.data` (as `.env.example` did before), kept the generated key inside the container at `/app/.data/master.key`, outside the volume: before updating, copy it out (`docker compose cp oxidechat:/app/.data/master.key .`) and set its content as `ENCRYPTION_KEY`. Database migrations run automatically on start; if one fails, or takes longer than 30 seconds, the container exits and the logs (`docker compose logs oxidechat`) say why. Downgrading after a migration is not supported: restore the backup instead.
+Back up the database first. Database migrations run automatically on start; if one fails, or takes longer than 30 seconds, the container exits and the logs (`docker compose logs oxidechat`) say why. Downgrading after a migration is not supported: restore the backup instead.
 
 ## Reverse proxy and security
 
 - Put a TLS-terminating proxy (Caddy, Traefik, nginx, ...) in front and set HSTS there; the container itself speaks plain HTTP.
 - Session cookies are `Secure` unless `BASE_URL` starts with `http://`, so only use `http://` for local setups.
 - `docker-compose.yml` publishes the container on `127.0.0.1:8080` only, so it is reachable through your proxy on the same host and not directly from the network. Change the port mapping only if the proxy runs on another machine.
-- Set `TRUSTED_PROXIES` to the address or range your proxy connects from (comma-separated, for example `172.18.0.1` for a proxy on the Docker host, or the proxy container's network such as `172.18.0.0/16`). Only requests from these addresses may name the client IP in `X-Forwarded-For`. It is empty by default: every request then counts as coming from the proxy's address, so all users share the per-IP rate limits until you set it. `docker compose logs oxidechat` shows the address requests arrive from.
-- The bundled `nginx.conf` adds baseline security headers (nosniff, frame-deny, referrer policy, CSP), a 25 MB request-body cap, and per-IP rate limits on `/api/v1/auth/` and the gateway. The OpenAI-compatible gateway is served under `/openai/`, the Anthropic Messages gateway (for Claude Code) under `/anthropic/`.
+- Set `TRUSTED_PROXIES` to the address or range your proxy connects from (comma-separated, for example `172.18.0.1` for a proxy on the Docker host, or the proxy container's network such as `172.18.0.0/16`). Only requests from these addresses may name the client IP in `X-Forwarded-For`. It is empty by default: every request then counts as coming from the proxy's address, so all users share the per-IP rate limits until you set it, and ten failed sign-ins by anyone lock password sign-in for everyone for up to five minutes. `docker compose logs oxidechat` shows the address requests arrive from.
+- The bundled `nginx.conf` adds baseline security headers (nosniff, frame-deny, referrer policy, CSP), a request-body cap of 25 MB (32 MB for the gateway), and per-IP rate limits on `/api/v1/auth/` and the gateway. The OpenAI-compatible gateway is served under `/openai/`, the Anthropic Messages gateway (for Claude Code) under `/anthropic/`.
 - Base images in the `Dockerfile` are pinned by digest. See [Verifying the image](#verifying-the-image) for how release images are signed and attested.
 
 ## Verifying the image
@@ -79,7 +86,7 @@ docker buildx imagetools inspect ghcr.io/nxtcore/oxidechat@sha256:<digest> --for
 ```
 
 # Performance
-We all know theoretical perfromance benchmarks are kind of worthless, as everyone does it i'll do the same -.- 
+We all know theoretical performance benchmarks are kind of worthless, but as everyone does it I'll do the same -.- 
 
 [`bench/gateway-bench.sh`](bench/README.md) measures `/openai/v1/chat/completions` with every accounting feature on: key authentication, model access, budget reservation against a key budget and a pooled team budget, key and team rate limits and concurrency caps, cost recording, and one `usage_events` and one `gateway_request_logs` row in PostgreSQL per request. The provider is a fake OpenAI server in both profiles, so neither shows what a real model adds.
 
@@ -101,20 +108,20 @@ We all know theoretical perfromance benchmarks are kind of worthless, as everyon
 **Tuning:** `GATEWAY_CACHE_TTL_MS` (default `5000`, `0` to disable; local admin/user mutations invalidate immediately, changes made directly in the database apply after the TTL) and `DB_MAX_CONNECTIONS` (default `50`).
 
 # Security
-We will run performance and security reviews of the PRs merged in the current week, as well as monthly general reviews with specialised models such as OpenAI's Daybreak Blue and Claude Mythos (CVP). 
+We review the merged PRs for performance and security every week, and the whole application every month with specialised AI models.
 This is our best effort to keep the application safe and performant, in addition to the human effort we put in.
-If you think you have found a critical vulnerability or performance issue, please let us know via development@nxtcore.app or by raising a GitHub issue.
+If you think you have found a vulnerability, please report it privately as described in [SECURITY.md](SECURITY.md), not in a public issue. For performance issues, raise a GitHub issue.
 
 # Contribution
 We welcome contributions under three conditions:
 1. You adhere to the PR guidelines and the current code architecture.
-2. Usability over feature bloat. We prioritize usability and production readiness, so new features will undergo stricter review and may not be merged at all.
+2. Usability over feature bloat. We prioritize usability and production readiness, so new features are reviewed more strictly and may not be merged at all.
 3. You know what you are doing. Vibecoded slop will be yeeted without further notice.
 
 This does not mean that AI is not allowed, but please use it responsibly as a developer tool and not to achieve something you do not understand. 
 
 # Enterprise
-As you probably seen, OxideChat is built as customizable as possible, no enterprise lock for removing/changing the branding, titles and logos, free to use SSO without enterprise license an even more. Even tho there is a separate enterprise folder, we don't plan to make use of it as of now.
+As you have probably seen, OxideChat is built as customizable as possible, no enterprise lock for removing/changing the branding, titles and logos, free to use SSO without enterprise license and even more. The separate `ee/` folder is reserved for enterprise code; everything outside it stays Apache 2.0.
 In return, it would be pretty nice if you can support the project in any way, let it be financial wise on a voluntarily basis or just via recommendation and acknowledgement in your products.
 
 # Support
@@ -128,9 +135,11 @@ Discord Support Server: <br>
 This is an example coming from the following projects:
 
 - [T3 Chat](https://t3.chat/)
-    - And resulting from a coding competion: [intern3 chat](https://github.com/intern3-chat/intern3-chat)
+    - And resulting from a coding competition: [intern3 chat](https://github.com/intern3-chat/intern3-chat)
 - [OpenWeb UI](https://github.com/open-webui/open-webui)
 
 # License
 
 OxideChat is licensed under the [Apache License 2.0](LICENSE), except for the `ee/` directory, which has its own license (see [ee/README.md](ee/README.md)).
+
+Third-party code and assets keep their own licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). A running instance lists the packages of its web app at `/licenses.txt`, and the Docker image holds all license texts in `/app/licenses/`.

@@ -40,7 +40,6 @@ export const routes = [
 	{path: '/settings/providers', file: 'settings/providers/index', load: () => import('./pages/settings/providers/index')},
 	{path: '/settings/providers/new', file: 'settings/providers/new', load: () => import('./pages/settings/providers/new')},
 	{path: '/settings/roles', file: 'settings/roles', load: () => import('./pages/settings/roles')},
-	{path: '/settings/router-preview', file: 'settings/router-preview', load: () => import('./pages/settings/router-preview')},
 	{path: '/settings/scim', file: 'settings/scim', load: () => import('./pages/settings/scim')},
 	{path: '/settings/sessions', file: 'settings/sessions', load: () => import('./pages/settings/sessions')},
 	{path: '/settings/teams', file: 'settings/teams', load: () => import('./pages/settings/teams')},

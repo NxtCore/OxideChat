@@ -1,4 +1,4 @@
-//! SCIM 2.0 provisioning (HEN-135, HEN-136): identity providers create, update and disable users, and push groups that become
+//! SCIM 2.0 provisioning: identity providers create, update and disable users, and push groups that become
 //! teams, with an admin-made token.
 
 mod discovery;

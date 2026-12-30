@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script>
+	addEventListener('message', function show(event) {
+		if (event.origin !== location.origin) return;
+		removeEventListener('message', show);
+		document.open();
+		document.write(event.data);
+		document.close();
+	});
+</script>

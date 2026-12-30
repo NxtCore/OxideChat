@@ -440,6 +440,16 @@ mod tests {
 		}
 
 		#[test]
+		fn stored_text_no_rule_has_judged_joins_the_text() -> TestResult {
+			let prompt = guard_prompt(&conversation()).ok_or("no prompt")?;
+			let joined = prompt.clone().with_unchecked(["old", " ", "answer"]);
+			assert_eq!(joined.text, "old\n\nanswer\n\nnew");
+			assert!(joined.context.is_empty());
+			assert_eq!(prompt.clone().with_unchecked(["new"]), prompt, "an edited message is stored before its turn");
+			Ok(())
+		}
+
+		#[test]
 		fn web_chat_tool_steps_are_not_checked_again() {
 			let messages = [text(Role::User, "question"), text(Role::Tool, "tool result")];
 			assert_eq!(guard_prompt(&messages), None);
@@ -867,6 +877,30 @@ mod tests {
 			enforced.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
 			let guard = GuardMiddleware::new(job_state(pool.clone()));
 			assert!(guard.refuse_unreadable(&metadata).await.is_err());
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn messages_stored_without_a_turn_wait_for_a_check(pool: PgPool) -> TestResult {
+			use crate::types::{Chat, Message as ChatMessage};
+			let user = create_user(&pool).await?;
+			let imported = serde_json::json!({"chat": {"title": "Old"}, "messages": [
+				{"role": "user", "content": "first"},
+				{"role": "assistant", "content": "second"},
+				{"role": "user", "content": "refused", "blocked": true},
+			]});
+			let chat = Chat::import_from_bytes(&pool, &user, None, imported.to_string().as_bytes()).await?.chat_ids[0];
+			ChatMessage::create_user_message(&pool, &chat, "third", None, &ReasoningDetails::default()).await?;
+			let waiting = ChatMessage::guard_unchecked(&pool, &chat).await?;
+			assert_eq!(waiting.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["first", "second", "third"]);
+
+			ChatMessage::mark_guard_checked(&pool, &waiting.iter().map(|(id, _)| *id).collect::<Vec<_>>()).await?;
+			assert!(ChatMessage::guard_unchecked(&pool, &chat).await?.is_empty());
+
+			let original = ChatMessage::find_by_id_and_chat(&pool, &waiting[2].0, &chat).await?.ok_or("no message")?;
+			ChatMessage::create_fork(&pool, &chat, &original, "edited").await?;
+			let waiting = ChatMessage::guard_unchecked(&pool, &chat).await?;
+			assert_eq!(waiting.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["edited"]);
 			Ok(())
 		}
 

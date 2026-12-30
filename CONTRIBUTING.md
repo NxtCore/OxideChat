@@ -85,4 +85,4 @@ Write the description as plain prose for humans. Do not paste the full diff summ
 - New user-facing strings go through i18n, not hardcoded text.
 - New modules or patterns are described in the topic file under [docs/agents](docs/agents) that [AGENTS.md](AGENTS.md) lists for their area.
 - Changes users or admins can see (features, settings, permissions, environment variables, API behaviour) are documented in [NxtCore/docs_v2](https://github.com/NxtCore/docs_v2), in English and German. Open a PR there and link it in the **Docs** section of your description.
-- Migrations are additive and named `<timestamp>_<what_it_does>.sql`, e.g. `20261104120000_add_key_expiry.sql`.
+- Migrations are additive and named `<timestamp>_<what_it_does>.sql`, e.g. `20261104120000_add_key_expiry.sql`. Released migrations never change, the initial schema included; CI checks this against the latest release.

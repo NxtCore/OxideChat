@@ -68,7 +68,7 @@ Topic files name each other's entries without a path; find one with `grep -rn "<
     - `src/routes/admin/mod.rs` and `src/routes/public/mod.rs` each expose a `router()` that `src/routes/mod.rs` merges; `get_current_user` lives in `src/utils/auth.rs`
 - `src/types/page.rs` - `PageQuery` (`page`, `size`) and `Page<T>` (`has_more`, `items`) for paginated endpoints
 - `src/config.rs` - `Config::apply_update` stores admin settings (flags, default model, language, default theme, instance name and icon) in one transaction; `default_starters` is tri-state in `/api/v1/base` and the admin PATCH (`null` = the localized built-in starters, `[]` = none and the default, a list = custom starters, normalized by `normalize_starters` in `src/types/presets/validate.rs`, which preset validation shares); the instance icon is an uploaded image whose ID is stored in config and served by `/api/v1/files/{id}`, which skips the session check for that one image (PNG, JPEG, GIF or WebP only, checked against the bytes), `/api/v1/base` returns it as `instance: {name, icon_id}`, and the frontend reads it through `store.appName` / `store.appIcon`
-    - `registration: {enabled}` (in `/api/v1/base` and the admin PATCH, on by default) turns local sign-up with email and password on or off; `POST /api/v1/auth/register` answers `RegistrationDisabled` (403) when it is off, and sign-in providers keep their own `allow_registration`
+    - `registration: {enabled}` (in `/api/v1/base` and the admin PATCH, off by default) turns local sign-up with email and password on or off; `POST /api/v1/auth/register` answers `RegistrationDisabled` (403) when it is off, and sign-in providers keep their own `allow_registration`
 - `src/types/audit.rs` holds `AuditLog` (`LogEvent`, `EntityType`, fire-and-forget `AuditLog::log`; `crate::logging` re-exports them) and `AuditLog::write`, which writes an audit row in the caller's transaction and always redacts its metadata
 - `migrations/` - SQLx database migrations
 - `JobState` struct contains shared application state (database pool)
@@ -164,9 +164,9 @@ Topic files name each other's entries without a path; find one with `grep -rn "<
 
 ## Local Development
 
-- Until the first release, schema changes, translations and data fixes are folded into `migrations/20251226000000_initial_schema.sql` and development databases are recreated; after it they go into a new file under `migrations/`
+- Never edit a released migration, including `migrations/20251226000000_initial_schema.sql`: sqlx compares checksums, so every existing installation would refuse to start. Schema changes, translations and data fixes go into a new file `migrations/<timestamp>_<what_it_does>.sql` that also works on a database with data
 - Omniference is a major part of the application; developers may point Cargo at a local checkout with a patch override in `.cargo/config.toml`
-- A local reverse proxy must forward `/api`, `/openai` and `/anthropic` to the backend, as `nginx.conf` does; otherwise gateway clients get a 404 from Nuxt
+- A local reverse proxy must forward `/api`, `/openai` and `/anthropic` to the backend, as `nginx.conf` does; otherwise gateway clients get a 404 from the web app
 
 ## Branches and Pull Requests
 

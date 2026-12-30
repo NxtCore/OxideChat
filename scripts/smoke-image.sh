@@ -33,12 +33,16 @@ done
 curl -fsS --max-time 5 "$base/api/v1/health" -o /dev/null
 curl -fsS --retry 10 --retry-delay 1 --max-time 10 -D "$work/headers" "$base/" -o "$work/page"
 grep -qi '^content-security-policy:.*frame-ancestors' "$work/headers"
+curl -fsS "$base/licenses.txt" | grep -q '^# Third-party notices'
+docker exec "$app" sh -c 'cd /app/licenses && test -s LICENSE && test -s THIRD_PARTY_NOTICES.md && test -s rust-crates.txt'
 case "$web" in
     solid)
         asset=$(sed -n 's|.*src="\(/assets/[^"]*\.js\)".*|\1|p' "$work/page" | head -1)
         test -n "$asset"
         curl -fsS "$base$asset" -o /dev/null
         curl -fsS "$base/settings" | cmp "$work/page" -
+        curl -fsS -D "$work/preview" "$base/code-preview.html" -o /dev/null
+        grep -qi '^content-security-policy: sandbox allow-scripts' "$work/preview"
         test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/assets/missing.js")" = 404
         ;;
     nuxt) grep -q '/_nuxt/' "$work/page" ;;

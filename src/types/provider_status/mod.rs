@@ -1,4 +1,4 @@
-//! Provider status pages (HEN-27): what the public status page of a provider's service reports, polled in the
+//! Provider status pages: what the public status page of a provider's service reports, polled in the
 //! background and stored as notices. Which pages belong to which provider is decided by the provider's kind and base URL
 //! host in [`sources::PAGES`]; each page format is one adapter in `sources/`.
 

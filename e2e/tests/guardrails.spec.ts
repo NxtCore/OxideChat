@@ -165,7 +165,7 @@ test.describe('guardrails', () => {
 		}
 	});
 
-	test('a blocked message never reaches a share, also after an edit or in an arena', async ({api, seed}) => {
+	test('a blocked message never reaches a share, also after an edit, an import or in an arena', async ({api, seed}) => {
 		const other = await createSyncedProvider(api, uniqueName('Guarded arena'));
 		const slug = uniqueName('guarded').toLowerCase().replace(/[^a-z0-9]+/g, '-');
 		const chats: string[] = [];
@@ -231,6 +231,10 @@ test.describe('guardrails', () => {
 			await api.post(`/api/v1/chats/${edited}/messages/${original.id}/edit`, {content: 'Edited BLOCKME'});
 			expect(await send(edited, {content: 'Edited BLOCKME', model_key: seed.model.publicId, skip_user_message: true})).toContain('guard_blocked');
 			expect(await shared(edited)).toEqual([]);
+
+			const imported = (await api.post('/api/v1/chats/import', {chat: {title: 'Old'}, messages: [{role: 'user', content: 'Imported BLOCKME'}, {role: 'assistant', content: 'Sure'}]})).chat_ids[0];
+			chats.push(imported);
+			expect(await send(imported, {content: 'Go on', model_key: seed.model.publicId})).toContain('guard_blocked');
 
 			const round = await newChat();
 			expect(await send(round, {content: 'Arena BLOCKME', model_key: `presets/${slug}`})).toContain('guard_blocked');

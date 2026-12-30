@@ -278,28 +278,4 @@ test.describe('authentication', () => {
 		await expect(page).toHaveURL('/');
 		expect(logins).toBe(1);
 	});
-
-	test('a visitor can register a new account', async ({page, t}) => {
-		const username = uniqueName('reg').replace(/-/g, '');
-		await page.goto('/auth/register');
-		await page.getByLabel(t('auth.login.email')).fill(`${username}@e2e.test`);
-		await page.getByLabel(t('auth.register.username')).fill(username);
-		await page.locator('#password').fill('Reg1ster-Passw0rd!');
-		await page.locator('#confirmPassword').fill('Reg1ster-Passw0rd!');
-		await page.getByRole('button', {name: t('auth.register.submit')}).click();
-		await expect(page).not.toHaveURL(/\/auth\//);
-		await expect(page.locator('#chat-composer-textarea')).toBeVisible();
-		await expect(page.getByTestId('model-selector')).toBeVisible();
-	});
-
-	test('mismatched passwords are rejected before submitting', async ({page, t}) => {
-		await page.goto('/auth/register');
-		await page.getByLabel(t('auth.login.email')).fill('mismatch@e2e.test');
-		await page.getByLabel(t('auth.register.username')).fill('mismatch');
-		await page.locator('#password').fill('Reg1ster-Passw0rd!');
-		await page.locator('#confirmPassword').fill('Different-Passw0rd!');
-		await page.getByRole('button', {name: t('auth.register.submit')}).click();
-		await expect(page.getByText(t('auth.register.passwords_mismatch'))).toBeVisible();
-		await expect(page).toHaveURL(/\/auth\/register/);
-	});
 });

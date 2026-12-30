@@ -31,6 +31,9 @@ export default function OpenSourceLinks(props: ComponentProps) {
 						</HtmlA>
 					)}
 				</Each>
+				<HtmlA class='shrink min-w-auto hover:text-foreground' href={`${window.location.origin}/licenses.txt`} target='_blank' rel='noopener noreferrer'>
+					<Text class='shrink min-w-auto'>{store.getTranslation('open_source.licenses')}</Text>
+				</HtmlA>
 			</View>
 		</View>
 	);

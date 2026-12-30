@@ -293,7 +293,7 @@ impl Runner {
 		let (Some(area), Some(first)) = (self.plan.area.filter(|_| self.plan.mask), self.inputs.first()) else {
 			return Ok(None);
 		};
-		let size = dimensions(&first.bytes).ok_or_else(|| RunFailure::translated("invalid"))?;
+		let size = dimensions(&first.bytes).filter(|size| code::within_pixel_limit(*size)).ok_or_else(|| RunFailure::translated("invalid"))?;
 		match tokio::task::spawn_blocking(move || area.mask(size)).await {
 			Ok(Ok(mask)) => Ok(Some(mask)),
 			failed => {

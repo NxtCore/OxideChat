@@ -56,6 +56,21 @@ impl GuardPrompt {
 	pub fn context(&self, count: usize) -> String {
 		self.context[self.context.len().saturating_sub(count)..].join("\n\n")
 	}
+
+	/// The prompt with stored messages no rule has judged yet in front of its text, so they are judged and not only read
+	/// as context.
+	#[must_use]
+	pub fn with_unchecked<'a>(self, stored: impl IntoIterator<Item = &'a str>) -> Self {
+		let mut texts: Vec<&str> = stored.into_iter().filter(|stored| !stored.trim().is_empty() && !self.text.contains(stored)).collect();
+		if texts.is_empty() {
+			return self;
+		}
+		texts.push(&self.text);
+		Self {
+			text: texts.join("\n\n"),
+			context: Vec::new(),
+		}
+	}
 }
 
 /// What a web chat request's rules check: the new user message, with the user and assistant messages before it as

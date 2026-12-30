@@ -1,5 +1,5 @@
 //! Route pins keep a conversation on one model. A guard reroute pins a web chat to the model it sent it to, because its
-//! history now holds what the rule matched. Gateway models (HEN-141) are meant to pin stateless conversations the
+//! history now holds what the rule matched. Gateway models are meant to pin stateless conversations the
 //! same way, by the hashes of [`crate::types::conversation`], and to add an upstream provider to the pin.
 
 use sqlx::PgPool;

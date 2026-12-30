@@ -11,6 +11,8 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile
 
 COPY legacy/ ./
+COPY THIRD_PARTY_NOTICES.md /
+COPY scripts/third-party-licenses.ts /scripts/
 
 # -----------------------------------------------------------------------------
 
@@ -29,6 +31,7 @@ ARG NSH_RELEASE_CERT=""
 COPY frontend/scripts/install-nsh.sh scripts/
 RUN if [ -n "$NSH_RELEASE_CERT" ]; then sh scripts/install-nsh.sh /opt; fi
 COPY frontend/package.json frontend/bun.lock ./
+COPY frontend/patches/ patches/
 RUN if [ -n "$NSH_RELEASE_CERT" ]; then bun install --frozen-lockfile; fi
 
 # Only what the interface is built from: another input would sign it anew, and every app would load it again.
@@ -76,7 +79,8 @@ COPY --from=interface-builder /interface/ /
 FROM frontend-source AS frontend-nuxt
 
 COPY --from=interface / ./public/app/
-RUN bun run build && cp nginx.conf /usr/local/bin/bun .output/
+RUN bun /scripts/third-party-licenses.ts npm . > public/licenses.txt && \
+    bun run build && cp nginx.conf /usr/local/bin/bun .output/
 
 # -----------------------------------------------------------------------------
 
@@ -138,6 +142,11 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     cp /app/target/release/OxideChat /app/oxidechat && \
     rm -rf /app/target
 
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY scripts/third-party-licenses.ts scripts/
+COPY scripts/licenses/ scripts/licenses/
+RUN bun scripts/third-party-licenses.ts rust Cargo.toml > rust-crates.txt
+
 # -----------------------------------------------------------------------------
 
 FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3 AS runtime
@@ -159,6 +168,8 @@ COPY --chown=app:app nginx.conf /etc/nginx/nginx.conf
 COPY --from=rust-builder --chown=app:app /app/oxidechat ./oxidechat
 COPY --from=frontend-builder --chown=app:app /legacy/.output ./.output
 COPY --chown=app:app migrations/ ./migrations/
+COPY LICENSE THIRD_PARTY_NOTICES.md ./licenses/
+COPY --from=rust-builder /app/rust-crates.txt ./licenses/
 
 RUN printf '%s\n' \
     '#!/bin/bash' \
