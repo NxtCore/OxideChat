@@ -19,7 +19,7 @@ const DYNAMIC = /(import\s*\(\s*)(['"])([^'"]+)\2(\s*\))/g;
  */
 export function stageEntry(entry, staging, name = 'entry.tsx') {
 	const source = readFileSync(entry, 'utf8');
-	const lines = source.split('\n').map(line => stageLine(line, staging));
+	const lines = source.split(/\r?\n/).map(line => stageLine(line, staging));
 	writeFileSync(join(staging, name), lines.join('\n'));
 	return name;
 }
