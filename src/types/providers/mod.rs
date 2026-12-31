@@ -1,5 +1,6 @@
 use crate::types::BaseType;
 use chrono::{DateTime, Utc};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json;
@@ -20,7 +21,7 @@ pub use requests::*;
 pub use responses::*;
 pub use sync_error::ProviderSyncError;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type)]
 #[sqlx(type_name = "provider_kind", rename_all = "SCREAMING_SNAKE_CASE")]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -79,7 +80,7 @@ impl ProviderKind {
 /// An upstream route a provider may serve 1:1 besides its kind's own (Omniference's `Protocol`): a chat protocol,
 /// whose gateway requests are then forwarded unchanged, a decision protocol (`decisions`, `systemone`), or one of the
 /// other routes (`embeddings`, `rerank`, ...) in their usual shape, which the provider then answers.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Hash, sqlx::Type)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -221,18 +222,23 @@ impl RouteResponse {
 /// `{"/v1/responses": "/openai/v1/responses"}`.
 pub type ProviderPaths = std::collections::BTreeMap<String, String>;
 
-const MAX_PATHS: usize = 32;
+pub const MAX_PATHS: usize = 32;
 const MAX_PATH_LEN: usize = 200;
 
-/// Whether every usual and custom path is a plain URL path: a leading `/`, no query, fragment, backslash or whitespace.
+/// Whether `path` is a plain URL path: a leading `/`, no query, fragment, backslash or whitespace.
+#[must_use]
+pub fn valid_path(path: &str) -> bool {
+	path.starts_with('/') && path.len() <= MAX_PATH_LEN && !path.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'))
+}
+
+/// Whether every usual and custom path is a plain URL path and there are not too many.
 #[must_use]
 pub fn valid_paths(paths: &ProviderPaths) -> bool {
-	let valid = |path: &String| path.starts_with('/') && path.len() <= MAX_PATH_LEN && !path.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\'));
-	paths.len() <= MAX_PATHS && paths.iter().all(|(usual, custom)| valid(usual) && valid(custom))
+	paths.len() <= MAX_PATHS && paths.iter().all(|(usual, custom)| valid_path(usual) && valid_path(custom))
 }
 
 /// A model a provider serves without discovery (`providers.models`), sent to Omniference as `ConfiguredModel`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 pub struct FixedModel {
@@ -243,16 +249,53 @@ pub struct FixedModel {
 	pub alias: Option<String>,
 	#[serde(default)]
 	#[cfg_attr(test, ts(type = "Array<string>"))]
+	#[schemars(schema_with = "capabilities_schema")]
 	pub capabilities: Vec<omniference::types::ModelCapabilities>,
 	#[serde(default)]
 	#[cfg_attr(test, ts(type = "Array<string>"))]
+	#[schemars(schema_with = "modalities_schema")]
 	pub input_modalities: Vec<omniference::types::Modality>,
 	#[serde(default)]
 	#[cfg_attr(test, ts(type = "Array<string>"))]
+	#[schemars(schema_with = "modalities_schema")]
 	pub output_modalities: Vec<omniference::types::Modality>,
 	/// The chat protocol this model uses instead of the provider's, e.g. `messages` for Claude on Bedrock.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub chat_protocol: Option<Protocol>,
+}
+
+/// Omniference's model capabilities, which cannot derive a schema here.
+pub const MODEL_CAPABILITIES: [&str; 19] = [
+	"IMAGE_GENERATION",
+	"IMAGE_EDITING",
+	"REASONING",
+	"REASONING_EFFORT_NONE",
+	"REASONING_EFFORT_MINIMAL",
+	"REASONING_EFFORT_LOW",
+	"REASONING_EFFORT_MEDIUM",
+	"REASONING_EFFORT_HIGH",
+	"REASONING_EFFORT_XHIGH",
+	"TOOLS",
+	"EMBEDDINGS",
+	"SPEECH_TO_TEXT",
+	"TEXT_TO_SPEECH",
+	"RERANK",
+	"DECISION",
+	"SYSTEM_ONE",
+	"OCR",
+	"MODERATION",
+	"VIDEO_GENERATION",
+];
+
+/// Omniference's modalities, which cannot derive a schema here.
+pub const MODALITIES: [&str; 6] = ["TEXT", "IMAGE", "FILE", "AUDIO", "VIDEO", "EMBEDDINGS"];
+
+fn capabilities_schema(_: &mut SchemaGenerator) -> Schema {
+	json_schema!({"type": "array", "items": {"type": "string", "enum": MODEL_CAPABILITIES}})
+}
+
+fn modalities_schema(_: &mut SchemaGenerator) -> Schema {
+	json_schema!({"type": "array", "items": {"type": "string", "enum": MODALITIES}})
 }
 
 impl FixedModel {
@@ -282,21 +325,25 @@ pub fn upstream_model_id<'a>(models: Option<&'a [FixedModel]>, public_id: &'a st
 	models.and_then(|models| models.iter().find(|model| model.public_id() == public_id)).map_or(public_id, |model| model.id.as_str())
 }
 
-const MAX_FIXED_MODELS: usize = 500;
+pub const MAX_FIXED_MODELS: usize = 500;
 /// Leaves room for the provider name (up to 100 characters) and `/` within the 255 characters of `models.model_id`.
 const MAX_MODEL_ID_LEN: usize = 150;
+
+/// Whether the ID or alias of a fixed model has no surrounding whitespace or control characters, is not too long and
+/// stays out of the reserved `presets/` namespace.
+#[must_use]
+pub fn valid_model_id(value: &str) -> bool {
+	!value.is_empty() && value.len() <= MAX_MODEL_ID_LEN && value.trim() == value && !value.contains(char::is_control) && !value.to_ascii_lowercase().starts_with("presets/")
+}
 
 /// Whether a fixed model list can be registered: 1 to 500 models, IDs and aliases without surrounding whitespace or
 /// control characters, unique IDs and unique names (ignoring case), none in the reserved `presets/` namespace.
 #[must_use]
 pub fn valid_models(models: &[FixedModel]) -> bool {
-	let valid = |value: &str| {
-		!value.is_empty() && value.len() <= MAX_MODEL_ID_LEN && value.trim() == value && !value.contains(char::is_control) && !value.to_ascii_lowercase().starts_with("presets/")
-	};
 	let mut ids = std::collections::HashSet::with_capacity(models.len());
 	let mut names = std::collections::HashSet::with_capacity(models.len());
 	(1..=MAX_FIXED_MODELS).contains(&models.len())
-		&& models.iter().all(|model| valid(&model.id) && valid(model.public_id()) && model.chat_protocol.is_none_or(Protocol::is_chat) && ids.insert(model.id.as_str()) && names.insert(model.public_id().to_ascii_lowercase()))
+		&& models.iter().all(|model| valid_model_id(&model.id) && valid_model_id(model.public_id()) && model.chat_protocol.is_none_or(Protocol::is_chat) && ids.insert(model.id.as_str()) && names.insert(model.public_id().to_ascii_lowercase()))
 }
 
 /// Whether a vendor slug is well formed: lowercase letters, digits, `.`, `_` and `-`, at most 64 characters.
@@ -355,7 +402,7 @@ pub fn valid_region(region: Option<&str>, vendor: Option<&str>) -> bool {
 }
 
 /// Header names that carry a credential; Google credentials refuse a request that already has one.
-const AUTH_HEADERS: [&str; 4] = ["authorization", "x-goog-api-key", "x-api-key", "api-key"];
+pub const AUTH_HEADERS: [&str; 4] = ["authorization", "x-goog-api-key", "x-api-key", "api-key"];
 
 /// Whether the server's Google credentials may be sent to `base_url`: only Google Cloud hosts over https
 /// (`*.googleapis.com` and dedicated Vertex endpoints under `*.vertexai.goog`), so a provider can never hand the

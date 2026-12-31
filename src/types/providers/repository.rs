@@ -311,15 +311,15 @@ impl Provider {
 }
 
 impl Provider {
-	/// Validates a new system provider request and its outbound `base_url`.
+	/// Validates the fields of a new system provider without looking up its host.
 	///
 	/// # Errors
 	///
-	/// Returns `ProviderNameReserved` when the name is reserved, or `ValidationFailed` when any field or outbound URL is invalid.
-	pub async fn validate_create(req: &super::CreateProviderRequest, base_url: &str) -> Result<(), crate::types::AppError> {
+	/// Returns `ProviderNameReserved` when the name is reserved, or `ValidationFailed` when any field is invalid.
+	pub fn validate_fields(req: &super::CreateProviderRequest, base_url: &str) -> Result<(), crate::utils::response::ErrorCode> {
 		use crate::utils::response::ErrorCode;
 		if crate::types::is_reserved_provider_name(&req.name) {
-			return Err(ErrorCode::ProviderNameReserved.into());
+			return Err(ErrorCode::ProviderNameReserved);
 		}
 		if req.reported_cost.as_ref().is_some_and(|cost| !cost.is_valid())
 			|| !super::valid_paths(&req.paths)
@@ -329,8 +329,19 @@ impl Provider {
 			|| (req.google_auth && (req.api_key.is_some() || !super::google_auth_allowed(base_url, &req.extra_headers)))
 			|| !super::valid_aws(&req.kind, req.google_auth, base_url, req.aws.as_ref())
 		{
-			return Err(ErrorCode::ValidationFailed.into());
+			return Err(ErrorCode::ValidationFailed);
 		}
+		Ok(())
+	}
+
+	/// Validates a new system provider request and its outbound `base_url`.
+	///
+	/// # Errors
+	///
+	/// Returns `ProviderNameReserved` when the name is reserved, or `ValidationFailed` when any field or outbound URL is invalid.
+	pub async fn validate_create(req: &super::CreateProviderRequest, base_url: &str) -> Result<(), crate::types::AppError> {
+		use crate::utils::response::ErrorCode;
+		Self::validate_fields(req, base_url)?;
 		crate::utils::outbound::validate_admin_url(base_url)
 			.await
 			.map_err(|_| ErrorCode::ValidationFailed)?;

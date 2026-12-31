@@ -1,4 +1,5 @@
 use super::{FixedModel, Protocol, ProviderKind, ProviderPaths};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -20,11 +21,17 @@ impl AwsRequest {
 	/// Whether the region is a plain lowercase segment (`eu-central-1`) and both keys are non-empty without whitespace or control characters.
 	#[must_use]
 	pub fn is_valid(&self) -> bool {
-		let key = |value: &str| !value.is_empty() && value.len() <= 512 && !value.contains(|c: char| c.is_whitespace() || c.is_control());
-		(1..=32).contains(&self.region.len())
-			&& self.region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-			&& key(&self.access_key_id)
-			&& key(&self.secret_access_key)
+		Self::valid_region(&self.region) && Self::valid_key(&self.access_key_id) && Self::valid_key(&self.secret_access_key)
+	}
+
+	#[must_use]
+	pub fn valid_region(region: &str) -> bool {
+		(1..=32).contains(&region.len()) && region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+	}
+
+	#[must_use]
+	pub fn valid_key(key: &str) -> bool {
+		!key.is_empty() && key.len() <= 512 && !key.contains(|c: char| c.is_whitespace() || c.is_control())
 	}
 
 	/// The keys as the encrypted JSON that `providers.aws_credentials` stores.
@@ -99,7 +106,7 @@ pub struct UpdateProviderRequest {
 }
 
 /// The unit a provider reports its request cost in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ReportedCostUnit {
@@ -110,7 +117,8 @@ pub enum ReportedCostUnit {
 
 /// How a provider reports the cost of a request. Currencies are converted with the daily ECB
 /// rates; credits use a fixed value set by an admin.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields = nullable))]
 pub struct ProviderReportedCost {
 	pub unit: ReportedCostUnit,
@@ -118,6 +126,7 @@ pub struct ProviderReportedCost {
 	pub currency: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(type = "string"))]
+	#[schemars(schema_with = "decimal_schema")]
 	pub usd_per_credit: Option<rust_decimal::Decimal>,
 	/// A body path such as `usage.cost`, or `header:<name>`; `None` detects the common fields.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,13 +135,18 @@ pub struct ProviderReportedCost {
 	/// (1 EUR = 1,000,000 credits) with the EUR unit. `None` keeps the detected field's scale.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	#[cfg_attr(test, ts(type = "string"))]
+	#[schemars(schema_with = "decimal_schema")]
 	pub scale: Option<rust_decimal::Decimal>,
+}
+
+fn decimal_schema(_: &mut SchemaGenerator) -> Schema {
+	json_schema!({"type": ["number", "string", "null"], "pattern": r"^\d{1,15}(\.\d{1,12})?$", "minimum": 0, "maximum": 1e15})
 }
 
 const HEADER_SOURCE_PREFIX: &str = "header:";
 const MAX_SOURCE_LEN: usize = 200;
 
-fn valid_source(source: &str) -> bool {
+pub(crate) fn valid_source(source: &str) -> bool {
 	let valid_part = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
 	source.len() <= MAX_SOURCE_LEN
 		&& match source.strip_prefix(HEADER_SOURCE_PREFIX) {

@@ -112,7 +112,8 @@ pub struct ToolExecutionInternal {
 	pub function_id: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ThemeCssVars {
 	#[serde(default)]
