@@ -4,7 +4,7 @@ mod tests {
 	use crate::types::config_file::{load, refresh_presets, refresh_references};
 	use crate::types::{
 		AdminPresetQuery, AdminUpdatePresetRequest, McpServer, Preset, PresetActor, PresetError, PresetResponse, PresetScope, ReplaceAssignmentsRequest,
-		SavePresetRequest,
+		SavePresetRequest, Team,
 	};
 	use serde_json::{Value, json};
 	use sqlx::PgPool;
@@ -17,10 +17,13 @@ mod tests {
 	}
 
 	async fn insert_model(pool: &PgPool, model: &str) -> Result<Uuid, sqlx::Error> {
-		sqlx::query_scalar("INSERT INTO models (provider_id, model_id, display_name) SELECT id, $1, $1 FROM providers RETURNING id")
-			.bind(model)
-			.fetch_one(pool)
-			.await
+		sqlx::query_scalar(
+			r#"INSERT INTO models (provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, is_enabled)
+			SELECT id, $1, $1, '[]', '["text"]', '["text"]', true FROM providers RETURNING id"#,
+		)
+		.bind(model)
+		.fetch_one(pool)
+		.await
 	}
 
 	async fn insert_tool(pool: &PgPool, name: &str, kind: &str, config: Value) -> Result<Uuid, sqlx::Error> {
@@ -35,6 +38,7 @@ mod tests {
 	/// An installation admin, who can see and change every preset that is not personal.
 	async fn admin(pool: &PgPool) -> TestResult<PresetActor> {
 		let user = create_user(pool).await?;
+		Team::ensure_default_membership(pool, &user).await?;
 		let actor = PresetActor::load(pool, &user, true, true).await?;
 		Ok(PresetActor { view_users: true, ..actor })
 	}
@@ -144,7 +148,9 @@ mod tests {
 		let stored = Preset::find_for_actor(&pool, &admin, &preset.id).await?.ok_or("not visible")?;
 		let assignments = stored.assignments(&pool, &admin).await?;
 		assert!(assignments.kinds.is_empty(), "nobody can share it");
-		assert_eq!(assignments.targets.iter().map(|target| (target.label.as_str(), target.owner)).collect::<Vec<_>>(), [("Development", true), ("ops", false), ("Sales", false)]);
+		let mut targets: Vec<(&str, bool)> = assignments.targets.iter().map(|target| (target.label.as_str(), target.owner)).collect();
+		targets.sort_unstable();
+		assert_eq!(targets, [("Development", true), ("Sales", false), ("ops", false)]);
 
 		let rows = audit_rows(&pool).await?;
 		start(&pool, &file(", teams: [dev, ops, sales]")).await?;
@@ -157,7 +163,11 @@ mod tests {
 
 		start(&pool, &file(", slug: other, teams: [nobody]")).await?;
 		assert!(find(&pool, &admin, "other").await.is_err(), "without a team there is nobody to give it to");
-		assert!(!find(&pool, &admin, "helper").await?.managed_by_config_file);
+		let left = find(&pool, &admin, "helper").await?;
+		assert!(!left.managed_by_config_file && !left.is_enabled, "those who could use it may not be meant any more");
+		start(&pool, &file(", teams: [dev]")).await?;
+		let back = find(&pool, &admin, "helper").await?;
+		assert!(back.id == preset.id && back.is_enabled && back.scope == PresetScope::Team);
 		Ok(())
 	}
 
@@ -201,9 +211,11 @@ mod tests {
 		let file = |preset: &str, arena: &str| format!("{PROVIDER}presets: {{ one: {{ slug: {preset}, model: main/a }} }}\narenas: {{ two: {{ slug: {arena}, models: [main/a, main/b] }} }}\n");
 		start(&pool, &file("team/x", "team/y")).await?;
 		let admin = admin(&pool).await?;
-		let (one, two) = (find(&pool, &admin, "team/x").await?.id, find(&pool, &admin, "team/y").await?.id);
+		let one = find(&pool, &admin, "team/x").await?.id;
+		let two = find(&pool, &admin, "team/y").await?.id;
 		start(&pool, &file("team/y", "team/x")).await?;
-		assert_eq!((find(&pool, &admin, "team/y").await?.id, find(&pool, &admin, "team/x").await?.id), (one, two));
+		assert_eq!(find(&pool, &admin, "team/y").await?.id, one);
+		assert_eq!(find(&pool, &admin, "team/x").await?.id, two);
 		Ok(())
 	}
 

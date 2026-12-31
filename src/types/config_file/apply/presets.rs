@@ -36,22 +36,18 @@ impl ResolvedConfig {
 				changes.entry(kind).or_default().removed.push(removed.preset.name.clone());
 			}
 		}
-		let renamed = entries.iter().filter_map(|entry| entry.stored.filter(|(stored, _)| stored.preset.slug != entry.wanted.preset.slug));
+		let (entries, homeless): (Vec<_>, Vec<_>) = entries.into_iter().map(|entry| (home(&entry, &teams), entry)).partition(|(home, _)| home.is_some());
+		for (_, entry) in homeless {
+			applied.notes.push(turn_off(tx, &entry, changes.entry(entry.kind).or_default()).await?);
+		}
+		let renamed = entries.iter().filter_map(|(_, entry)| entry.stored.filter(|(stored, _)| stored.preset.slug != entry.wanted.preset.slug));
 		let renamed: Vec<Uuid> = renamed.map(|(stored, _)| stored.preset.id).collect();
 		Preset::free_slugs(tx, &renamed).await?;
 
 		let mut stored = Vec::with_capacity(entries.len());
-		for entry in entries {
-			let Some((team_id, viewers)) = home(&entry, &teams) else {
-				applied.notes.push(format!(
-					"`{}.{}` was not created, because none of its teams exists. Create one and restart the server.",
-					entry.kind.section(),
-					entry.key
-				));
-				continue;
-			};
+		for (home, entry) in entries {
 			let changes = changes.entry(entry.kind).or_default();
-			stored.push(store(tx, &entry, (team_id, viewers), changes).await?);
+			stored.push(store(tx, &entry, home.unwrap_or_default(), changes).await?);
 		}
 		for (kind, changes) in changes {
 			applied.add(kind, changes);
@@ -90,6 +86,24 @@ fn home(entry: &Entry<'_>, teams: &BTreeMap<String, Uuid>) -> Option<(Option<Uui
 	known.sort_unstable();
 	known.dedup();
 	Some((Some(first), known))
+}
+
+/// Turns off what is stored for an entry of which no team exists, since those who can use it now may not be meant, and
+/// returns a note about it.
+async fn turn_off(tx: &mut Transaction<'_, Postgres>, entry: &Entry<'_>, changes: &mut Changes) -> Result<String, sqlx::Error> {
+	let action = match entry.stored {
+		Some((stored, _)) => {
+			Preset::disable(tx, &stored.preset.id).await?;
+			changes.removed.push(stored.preset.name.clone());
+			"turned off"
+		}
+		None => "not created",
+	};
+	Ok(format!(
+		"`{}.{}` was {action}, because none of its teams exists. Create one and restart the server.",
+		entry.kind.section(),
+		entry.key
+	))
 }
 
 async fn store(

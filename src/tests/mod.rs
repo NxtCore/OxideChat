@@ -14,6 +14,7 @@ pub mod config_file;
 pub mod config_file_access;
 mod config_file_costs;
 mod config_file_gateway;
+mod config_file_presets;
 pub mod config_file_startup;
 mod config_file_tools;
 pub mod conversation;
