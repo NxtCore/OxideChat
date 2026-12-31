@@ -25,3 +25,10 @@ export interface IconHost {
 	size?: string;
 }
 export const IconContext = context<IconHost | null>(null);
+
+/** Whether an area around the control turns it off, as `<fieldset disabled>` does. */
+export const DisabledContext = context<() => boolean>(() => false);
+export const useDisabled = (props: {disabled?: any}) => {
+	const area = DisabledContext();
+	return () => !!props.disabled || area();
+};

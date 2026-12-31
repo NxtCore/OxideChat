@@ -117,11 +117,11 @@ pub struct ToolExecutionInternal {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ThemeCssVars {
 	#[serde(default)]
-	pub theme: std::collections::HashMap<String, String>,
+	pub theme: std::collections::BTreeMap<String, String>,
 	#[serde(default)]
-	pub light: std::collections::HashMap<String, String>,
+	pub light: std::collections::BTreeMap<String, String>,
 	#[serde(default)]
-	pub dark: std::collections::HashMap<String, String>,
+	pub dark: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, FromRow)]

@@ -3,6 +3,7 @@
 //! Admin endpoints for managing instance-wide settings like default theme.
 
 use crate::config::Config;
+use crate::types::config_file::{ConfigFileEntries, ConfigFileResponse};
 use crate::types::consts::{ADMIN_CONFIG_EDIT, ADMIN_CONFIG_VIEW};
 use crate::utils::response::ErrorCode;
 use crate::types::{
@@ -68,6 +69,16 @@ pub async fn update_global_config(State(state): State<Arc<JobState>>, auth: Auth
 	})
 }
 
+/// GET /api/v1/admin/config/file
+///
+/// Lists the settings the configuration file sets, which cannot be changed here.
+pub async fn get_config_file(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
+	auth.require_any(&state.db, &[ADMIN_CONFIG_VIEW, ADMIN_CONFIG_EDIT]).await?;
+	json_ok(ConfigFileResponse {
+		settings: ConfigFileEntries::settings(&state.db).await?,
+	})
+}
+
 /// GET /api/v1/admin/config/interactive-ui/assignments
 ///
 /// Lists the providers and models enabled for native interactive UI answers.
@@ -89,9 +100,7 @@ pub async fn replace_interactive_ui_assignments(
 	if !req.is_valid_for(&InteractiveUiSettings::ASSIGNMENT_KINDS) {
 		return Err(ErrorCode::ValidationFailed.into());
 	}
-	let settings = Config::replace_interactive_ui_assignments(&state.db, &auth.id, &req)
-		.await
-		.map_err(|error| error.map_or_else(|| ErrorCode::ValidationFailed.into(), AppError::from))?;
+	let settings = Config::replace_interactive_ui_assignments(&state.db, &auth.id, &req).await?;
 	json_ok(Config::interactive_ui_assignments(&state.db, &settings).await?)
 }
 

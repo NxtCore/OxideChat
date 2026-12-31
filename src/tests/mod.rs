@@ -11,6 +11,7 @@ pub mod chat_search;
 pub mod chats;
 pub mod config;
 pub mod config_file;
+pub mod config_file_startup;
 pub mod conversation;
 pub mod developer_keys;
 pub mod encryption;

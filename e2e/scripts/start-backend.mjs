@@ -57,6 +57,8 @@ const child = spawn(binary, [], {
 		OXIDECHAT_DATA_DIR: dataDir,
 		ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
 		OIDC_ALLOW_PRIVATE_HOSTS: 'true',
+		OXIDECHAT_CONFIG: path.join(root, 'e2e', 'config-file.yaml'),
+		E2E_CONFIG_FILE_KEY: 'key-from-the-environment',
 		RUST_LOG: process.env.RUST_LOG ?? 'warn',
 	},
 });

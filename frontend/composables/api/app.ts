@@ -1,5 +1,8 @@
 import {useNuxtApp} from '../../lib/nuxt';
+import type {ConfigFileResponse} from '../../../legacy/types/generated/ConfigFileResponse';
 export const patchAdminConfig = (body: object) => useNuxtApp().$customFetch('/api/v1/admin/config', {method: 'PATCH', body});
+
+export const configFile = () => useNuxtApp().$customFetch<ConfigFileResponse>('/api/v1/admin/config/file');
 
 export const upstreamProviders = <T>() => useNuxtApp().$customFetch<T[]>('/api/v1/admin/upstream-providers');
 

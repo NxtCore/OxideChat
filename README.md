@@ -38,6 +38,34 @@ What must survive an update:
 - **The database**.
 - **`/app/uploads`** when `IMAGE_STORAGE_TYPE=file`.
 
+## Configuration file
+
+Providers, the general settings and the first administrator can come from a file instead of the settings pages:
+
+```yaml
+version: 1
+first_admin:
+  email: admin@example.com
+  username: admin
+  password: { env: ADMIN_PASSWORD }
+settings:
+  language: de
+  registration: { enabled: false }
+  default_model: openai/gpt-5
+providers:
+  openai:
+    kind: OPENAI
+    base_url: https://api.openai.com
+    api_key: { env: OPENAI_API_KEY }
+```
+
+Save it as `config.yaml`, mount it into the container (there is a commented line in `docker-compose.yml`), set `OXIDECHAT_CONFIG=/app/config.yaml` in `.env` and restart. The file is applied at every start:
+
+- What the file sets is read-only in the settings pages. Everything else stays editable there.
+- Write secrets as `{ env: NAME }` or `{ file: /run/secrets/name }`. If one is missing, the server does not start.
+- A provider you remove from the file is disabled, not deleted, and can be edited in the settings pages again. A removed setting keeps its value.
+- A file with an error stops the start before anything changes. Check it first with `docker compose run --rm --no-deps oxidechat ./oxidechat config validate /app/config.yaml`; `config schema` prints a JSON Schema for your editor.
+
 ## Updating
 
 Set `OXIDECHAT_VERSION` in `.env` to the new release (with its digest, if you pin one), then:

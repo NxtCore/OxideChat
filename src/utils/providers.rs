@@ -65,6 +65,7 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 		.await
 		.map_err(ProviderSyncError::SyncModels)?;
 
+	refresh_config_file(pool, provider).await;
 	push_prices(pool, provider).await;
 	sync_catalog(pool, provider).await;
 	sync_upstream(pool, provider).await;
@@ -76,6 +77,18 @@ pub async fn sync_provider_models(pool: &PgPool, provider: &Provider) -> Result<
 		models_removed: summary.removed,
 		message: format!("Synced {} models", sync_models.len()),
 	})
+}
+
+/// Lets settings of the configuration file use the models the sync added.
+async fn refresh_config_file(pool: &PgPool, provider: &Provider) {
+	let refreshed = match crate::types::config_file::refresh_references(pool).await {
+		Ok(true) => crate::config::Config::get().reload(pool).await,
+		Ok(false) => Ok(()),
+		Err(error) => Err(error),
+	};
+	if let Err(error) = refreshed {
+		tracing::warn!(provider_id = %provider.id, %error, "failed to look up the models the configuration file names");
+	}
 }
 
 /// Syncs the gateway catalog of a routing provider; failures are logged, the runnable model sync already succeeded.

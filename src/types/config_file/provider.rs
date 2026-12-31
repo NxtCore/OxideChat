@@ -14,7 +14,7 @@ const fn yes() -> bool {
 pub struct ProviderSection {
 	#[schemars(required, with = "ProviderKind")]
 	pub kind: Option<ProviderKind>,
-	/// Name shown to users; the key in this file when left out. It may change without losing the provider's models.
+	/// Name shown to users and used in the names of its models; the key in this file when left out.
 	#[serde(default)]
 	#[schemars(with = "String")]
 	pub name: Option<String>,

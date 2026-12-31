@@ -25,6 +25,24 @@ impl Provider {
 		.await
 	}
 
+	/// Every system provider, oldest first, locked until the transaction ends.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn lock_system(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<Vec<Self>, sqlx::Error> {
+		sqlx::query_as::<_, Self>(
+			r#"
+			SELECT id, owner_id, kind, name, base_url, api_key, extra_headers, is_enabled, reported_cost, protocols, paths, chat_protocol, vendor, models, google_auth, region, aws_region, aws_credentials, created_at, updated_at
+			FROM providers
+			WHERE owner_id IS NULL
+			ORDER BY created_at, id
+			FOR UPDATE
+			"#,
+		)
+		.fetch_all(&mut **tx)
+		.await
+	}
+
 	pub async fn list_enabled_system(pool: &sqlx::PgPool) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
@@ -55,7 +73,7 @@ impl Provider {
 	///
 	/// # Errors
 	/// Returns a database error when the insert fails, e.g. on a duplicate name.
-	pub async fn create_system(pool: &sqlx::PgPool, req: &super::CreateProviderRequest, base_url: &str, api_key: Option<&str>) -> Result<Self, sqlx::Error> {
+	pub async fn create_system(executor: impl sqlx::PgExecutor<'_>, req: &super::CreateProviderRequest, base_url: &str, api_key: Option<&str>) -> Result<Self, sqlx::Error> {
 		let protected_headers = encrypt_object_values(&req.extra_headers, None).map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
 		let aws_credentials = req.aws.as_ref().map(super::AwsRequest::encrypted_keys).transpose().map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
 		sqlx::query_as::<_, Self>(
@@ -80,11 +98,16 @@ impl Provider {
 		.bind(req.aws.as_ref().map(|aws| aws.region.as_str()))
 		.bind(aws_credentials)
 		.bind(req.region.as_deref())
-		.fetch_one(pool)
+		.fetch_one(executor)
 		.await
 	}
 
-	pub async fn delete_system(pool: &sqlx::PgPool, id: &Uuid) -> Result<bool, sqlx::Error> {
+	/// Deletes a system provider and returns whether it existed.
+	///
+	/// # Errors
+	/// Returns `ManagedByConfigFile` when the configuration file manages the provider, and database errors.
+	pub async fn delete_system(pool: &sqlx::PgPool, id: &Uuid) -> Result<bool, crate::types::AppError> {
+		let mut tx = pool.begin().await?;
 		let result = sqlx::query(
 			r#"
 			DELETE FROM providers
@@ -92,8 +115,12 @@ impl Provider {
 			"#,
 		)
 		.bind(id)
-		.execute(pool)
+		.execute(&mut *tx)
 		.await?;
+		if crate::types::config_file::ConfigFileEntries::manages_provider(&mut *tx, id).await? {
+			return Err(crate::utils::response::ErrorCode::ManagedByConfigFile.into());
+		}
+		tx.commit().await?;
 
 		Ok(result.rows_affected() > 0)
 	}

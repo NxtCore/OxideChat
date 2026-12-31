@@ -36,6 +36,7 @@ import {copyAllowlists, emptyAllowlistError} from '../../../legacy/utils/provide
 import {useSettingsForm} from '../../composables/useSettingsForm';
 import {patchAdminConfig} from '../../composables/api/app';
 import {useAssignments} from '../../composables/useAssignments';
+import {useConfigFile} from '../../composables/useConfigFile';
 import {adminModelsPath} from '../../composables/api/models';
 import type {ComponentProps} from '../../lib/vue';
 
@@ -50,6 +51,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 	const store = useMainStore();
 	const themeStore = useThemeStore();
 	const canEdit = computed(() => store.hasPermission(ADMIN_CONFIG_EDIT));
+	const configFile = useConfigFile();
 	const queryTab = String(useRoute().query.tab);
 	const currentTab = ref(TABS.includes(queryTab) ? queryTab : 'general');
 
@@ -221,6 +223,8 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 		},
 	});
 
+	const locked = (...keys: string[]) => !canEdit.value || settingsForm.saving || configFile.manages(...keys);
+
 	const INTERACTIVE_UI_ASSIGNMENTS_PATH = '/api/v1/admin/config/interactive-ui/assignments';
 	const interactiveAssignments = useAssignments({
 		path: INTERACTIVE_UI_ASSIGNMENTS_PATH,
@@ -254,6 +258,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 
 	onMounted(() => {
 		themeStore.fetchAllThemes();
+		void configFile.load();
 		void interactiveAssignments.load(INTERACTIVE_UI_ASSIGNMENTS_PATH);
 		void imageAssignments.load(IMAGE_ASSIGNMENTS_PATH);
 	});
@@ -285,6 +290,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.instance_name')}
+						managed={configFile.manages('instance_name')}
 						hint={store.getTranslation('settings.admin_config.instance_name_hint')}
 						stacked
 					>
@@ -296,12 +302,13 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							}}
 							maxlength={64}
 							placeholder='OxideChat'
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('instance_name')}
 							testID='config-instance-name'
 						/>
 					</SettingsRow>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.instance_icon')}
+						managed={configFile.manages('instance_icon_id')}
 						hint={store.getTranslation('settings.admin_config.instance_icon_hint')}
 						stacked
 					>
@@ -312,19 +319,24 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							}}
 							valueMode='id'
 							allowLink={false}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('instance_icon_id')}
 							title={store.getTranslation('settings.admin_config.instance_icon')}
 							testId='config-instance-icon'
 							fallbackSlot={() => <HtmlImg class='h-full w-full object-contain p-2' src='/light_transparent.svg' alt='' />}
 						/>
 					</SettingsRow>
-					<SettingsRow label={store.getTranslation('settings.appearance.language')} hint={store.getTranslation('settings.admin_config.language_hint')} stacked>
+					<SettingsRow
+						label={store.getTranslation('settings.appearance.language')}
+						managed={configFile.manages('language')}
+						hint={store.getTranslation('settings.admin_config.language_hint')}
+						stacked
+					>
 						<ShadSelect
 							modelValue={form.language}
 							onUpdateModelValue={($value: any) => {
 								form.language = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('language')}
 						>
 							<ShadSelectTrigger testID='config-language'>
 								<ShadSelectValue />
@@ -341,6 +353,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 					</SettingsRow>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.default_theme')}
+						managed={configFile.manages('default_theme')}
 						hint={store.getTranslation('settings.admin_config.default_theme_hint')}
 						stacked
 					>
@@ -349,7 +362,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								selectedTheme.value = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('default_theme')}
 						>
 							<ShadSelectTrigger testID='config-default-theme'>
 								<ShadSelectValue />
@@ -375,6 +388,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 					</SettingsRow>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.storage_quota')}
+						managed={configFile.manages('storage_quota_mb')}
 						hint={store.getTranslation('settings.admin_config.storage_quota_hint')}
 					>
 						<ShadInput
@@ -386,7 +400,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							type='number'
 							min='1'
 							placeholder={store.getTranslation('settings.admin_config.storage_quota_unlimited')}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('storage_quota_mb')}
 							testID='config-storage-quota'
 						/>
 					</SettingsRow>
@@ -394,26 +408,35 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 			</View>
 			<View class='block space-y-6' classList={{hidden: !(currentTab.value === 'chat')}}>
 				<View class='block rounded-lg border border-border bg-card p-6'>
-					<SettingsRow label={store.getTranslation('settings.admin.default_model')} hint={store.getTranslation('settings.admin.default_model_hint')} stacked>
+					<SettingsRow
+						label={store.getTranslation('settings.admin.default_model')}
+						managed={configFile.manages('default_model_id')}
+						hint={store.getTranslation('settings.admin.default_model_hint')}
+						stacked
+					>
 						<DefaultModelPicker
 							modelValue={form.default_model_id}
 							onUpdateModelValue={($value: any) => {
 								form.default_model_id = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('default_model_id')}
 							endpoint={adminModelsPath}
 							selectedModelEndpoint={adminModelsPath}
 							valueMode='uuid'
 							placeholder={store.getTranslation('settings.teams.use_global_default')}
 						/>
 					</SettingsRow>
-					<SettingsRow label={store.getTranslation('settings.admin_config.native_pdf')} hint={store.getTranslation('settings.admin_config.native_pdf_hint')}>
+					<SettingsRow
+						label={store.getTranslation('settings.admin_config.native_pdf')}
+						managed={configFile.manages('attachments_native_pdf')}
+						hint={store.getTranslation('settings.admin_config.native_pdf_hint')}
+					>
 						<ShadSwitch
 							modelValue={form.attachments.native_pdf}
 							onUpdateModelValue={($value: any) => {
 								form.attachments.native_pdf = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('attachments_native_pdf')}
 							testID='config-native-pdf'
 						/>
 					</SettingsRow>
@@ -421,6 +444,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.temporary_retention')}
+						managed={configFile.manages('temporary_chat_retention_hours')}
 						hint={store.getTranslation('settings.admin_config.temporary_retention_hint')}
 					>
 						<ShadInput
@@ -433,7 +457,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							min='1'
 							max={MAX_TEMPORARY_HOURS}
 							accessibilityLabel={store.getTranslation('settings.admin_config.temporary_retention')}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('temporary_chat_retention_hours')}
 							testID='config-temporary-retention'
 						/>
 					</SettingsRow>
@@ -457,6 +481,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.title_generation')}
+						managed={configFile.manages('title_generation_enabled')}
 						hint={store.getTranslation('settings.admin_config.title_generation_hint')}
 					>
 						<ShadSwitch
@@ -464,13 +489,14 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.title_generation.enabled = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('title_generation_enabled')}
 							testID='config-title-generation'
 						/>
 					</SettingsRow>
 					<If when={form.title_generation.enabled}>
 						<SettingsRow
 							label={store.getTranslation('settings.admin_config.title_model')}
+							managed={configFile.manages('title_model_id')}
 							hint={store.getTranslation('settings.admin_config.title_model_hint')}
 							stacked
 						>
@@ -479,7 +505,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 								onUpdateModelValue={($value: any) => {
 									form.title_generation.model_id = $value;
 								}}
-								disabled={!canEdit.value || unref(settingsForm).saving}
+								disabled={locked('title_model_id')}
 								endpoint={adminModelsPath}
 								selectedModelEndpoint={adminModelsPath}
 								valueMode='uuid'
@@ -505,6 +531,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.subagents_limits')}
+						managed={configFile.manages('subagents_max_concurrent', 'subagents_max_per_turn')}
 						hint={store.getTranslation('settings.admin_config.subagents_limits_hint')}
 					>
 						<View class='flex items-center gap-2'>
@@ -519,7 +546,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 								max='16'
 								accessibilityLabel={store.getTranslation('settings.admin_config.subagents_max_concurrent')}
 								accessibilityHint={store.getTranslation('settings.admin_config.subagents_max_concurrent')}
-								disabled={!canEdit.value || unref(settingsForm).saving}
+								disabled={locked('subagents_max_concurrent')}
 								testID='config-subagents-concurrent'
 							/>
 							<ShadInput
@@ -533,13 +560,14 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 								max='32'
 								accessibilityLabel={store.getTranslation('settings.admin_config.subagents_max_per_turn')}
 								accessibilityHint={store.getTranslation('settings.admin_config.subagents_max_per_turn')}
-								disabled={!canEdit.value || unref(settingsForm).saving}
+								disabled={locked('subagents_max_per_turn')}
 								testID='config-subagents-per-turn'
 							/>
 						</View>
 					</SettingsRow>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.subagents_model')}
+						managed={configFile.manages('subagents_default_model_id')}
 						hint={store.getTranslation('settings.admin_config.subagents_model_hint')}
 						stacked
 					>
@@ -548,7 +576,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.subagents.default_model_id = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('subagents_default_model_id')}
 							endpoint={adminModelsPath}
 							selectedModelEndpoint={adminModelsPath}
 							valueMode='uuid'
@@ -558,6 +586,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 					</SettingsRow>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.subagents_titles')}
+						managed={configFile.manages('subagents_generate_titles')}
 						hint={store.getTranslation('settings.admin_config.subagents_titles_hint')}
 					>
 						<ShadSwitch
@@ -565,7 +594,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.subagents.generate_titles = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('subagents_generate_titles')}
 							testID='config-subagents-titles'
 						/>
 					</SettingsRow>
@@ -573,6 +602,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6' testID='config-default-starters'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.default_starters')}
+						managed={configFile.manages('default_starters')}
 						hint={store.getTranslation('settings.admin_config.default_starters_hint')}
 						stacked
 					>
@@ -592,7 +622,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 										{store.getTranslation('settings.admin_config.default_starters_using_defaults')}
 									</Text>
 								</If>
-								<If when={canEdit.value}>
+								<If when={canEdit.value && !configFile.manages('default_starters')}>
 									<View class='shrink min-w-auto flex items-center gap-2'>
 										<ShadButton
 											type='button'
@@ -631,7 +661,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 											testID={`config-default-starter-${index()}`}
 											placeholder={starterPlaceholder(index())}
 											maxlength='300'
-											disabled={!canEdit.value || unref(settingsForm).saving}
+											disabled={locked('default_starters')}
 											onUpdateModelValue={($event: any) => {
 												onStarterInput(index(), String($event));
 											}}
@@ -645,6 +675,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.interactive_ui')}
+						managed={configFile.manages('interactive_ui_all_models')}
 						hint={store.getTranslation('settings.admin_config.interactive_ui_hint')}
 					>
 						<ShadSwitch
@@ -652,13 +683,14 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.interactive_ui.all_models = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('interactive_ui_all_models')}
 							testID='config-interactive-ui-all'
 						/>
 					</SettingsRow>
 					<If when={!form.interactive_ui.all_models}>
 						<SettingsRow
 							label={store.getTranslation('settings.admin_config.interactive_ui_targets')}
+							managed={configFile.manages('interactive_ui_providers', 'interactive_ui_models')}
 							hint={store.getTranslation('settings.admin_config.interactive_ui_targets_hint')}
 							stacked
 						>
@@ -667,7 +699,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 									context='interactive_ui'
 									kinds={unref(interactiveAssignments).data.value.kinds}
 									modelValue={unref(interactiveAssignments).targets.value}
-									disabled={!canEdit.value || unref(settingsForm).saving}
+									disabled={locked('interactive_ui_providers', 'interactive_ui_models')}
 									describe={describeInteractiveTarget}
 									emptyHint={store.getTranslation('settings.admin_config.interactive_ui_empty')}
 									testId='config-interactive-ui-targets'
@@ -682,6 +714,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.images_enabled')}
+						managed={configFile.manages('images_enabled')}
 						hint={store.getTranslation('settings.admin_config.images_enabled_hint')}
 					>
 						<ShadSwitch
@@ -689,7 +722,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.images.enabled = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('images_enabled')}
 							testID='config-images'
 						/>
 					</SettingsRow>
@@ -719,6 +752,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.provider_selector.label')}
+						managed={configFile.manages('enable_provider_selector')}
 						hint={store.getTranslation('settings.admin_config.provider_selector.hint')}
 					>
 						<ShadSwitch
@@ -726,12 +760,13 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.provider_routing.selector_enabled = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('enable_provider_selector')}
 							testID='config-provider-selector'
 						/>
 					</SettingsRow>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.allowed_providers.label')}
+						managed={configFile.manages('allowed_upstream_providers')}
 						hint={store.getTranslation('settings.admin_config.allowed_providers.hint')}
 						stacked
 					>
@@ -740,7 +775,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.provider_routing.allowed_providers = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('allowed_upstream_providers')}
 							canSync={canEdit.value}
 							testId='config-allowed-providers'
 						/>
@@ -751,6 +786,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 				<View class='block rounded-lg border border-border bg-card p-6'>
 					<SettingsRow
 						label={store.getTranslation('settings.admin_config.registration')}
+						managed={configFile.manages('registration_enabled')}
 						hint={store.getTranslation('settings.admin_config.registration_hint')}
 					>
 						<ShadSwitch
@@ -758,7 +794,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.registration.enabled = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={locked('registration_enabled')}
 							testID='config-registration'
 						/>
 					</SettingsRow>

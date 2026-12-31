@@ -1,9 +1,12 @@
 import {View, Text} from 'nsh';
 import {renderSlot} from '../../lib/vue';
 import {cx} from '../../lib/utils';
+import ConfigFileBadge from './ConfigFileBadge';
+import {useMainStore} from '../../stores';
 import type {ComponentProps} from '../../lib/vue';
 
-export default function SettingsRow(props: {label: string; hint?: string; warning?: boolean; stacked?: boolean} & ComponentProps) {
+export default function SettingsRow(props: {label: string; hint?: string; warning?: boolean; stacked?: boolean; managed?: boolean} & ComponentProps) {
+	const store = useMainStore();
 	return (
 		<View
 			class={cx(
@@ -13,12 +16,22 @@ export default function SettingsRow(props: {label: string; hint?: string; warnin
 			testID={props.testID}
 		>
 			<View class='shrink block min-w-0'>
-				<Text class='text-sm font-medium text-foreground' web={{element: 'p'}}>
-					{props.label}
-				</Text>
+				<View class='flex flex-wrap items-center gap-2'>
+					<Text class='shrink text-sm font-medium text-foreground' web={{element: 'p'}}>
+						{props.label}
+					</Text>
+					<If when={props.managed}>
+						<ConfigFileBadge />
+					</If>
+				</View>
 				<If when={props.hint}>
 					<Text class={cx('mt-0.5 text-xs', props.warning ? 'text-destructive' : 'text-muted-foreground')} web={{element: 'p'}}>
 						{props.hint}
+					</Text>
+				</If>
+				<If when={props.managed}>
+					<Text class='mt-0.5 text-xs text-muted-foreground' web={{element: 'p'}}>
+						{store.getTranslation('settings.config_file.setting_hint')}
 					</Text>
 				</If>
 			</View>

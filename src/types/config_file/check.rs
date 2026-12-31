@@ -1,9 +1,9 @@
 use super::document::Document;
 use super::problem::{FieldPath, Finding, Problem, Severity, closest};
 use super::provider::{AwsSection, ProviderSection};
-use super::reference::{ConfigText, References};
+use super::reference::{ConfigText, IconImage, References};
 use super::schema::check_shape;
-use super::settings::SettingsSection;
+use super::settings::{SettingsSection, StoredSettings};
 use super::{ConfigFile, FirstAdmin};
 use crate::types::providers::{
 	AUTH_HEADERS, AwsRequest, CreateProviderRequest, FixedModel, MAX_PATHS, Protocol, Provider, ProviderKind, ProviderReportedCost, ReportedCostUnit, aws_region_fits,
@@ -11,6 +11,7 @@ use crate::types::providers::{
 };
 use crate::types::{MAX_ALLOWED_PROVIDERS, is_reserved_model_id, is_reserved_provider_name, valid_slug};
 use crate::utils::auth::{validate_email, validate_password, validate_username};
+use crate::utils::encryption::keeps_stored_secret;
 use crate::utils::outbound::is_allowed_ip;
 use reqwest::header::{HeaderName, HeaderValue};
 use serde_json::{Map, Value};
@@ -26,11 +27,36 @@ const MAX_URL_LEN: usize = 500;
 /// the place of the check, such as a missing environment variable, is as severe as `references` makes it.
 #[must_use]
 pub fn check(text: &str, references: &References<'_>) -> Vec<Problem> {
+	read(text, references).1
+}
+
+/// What a configuration file sets, with every reference replaced by what it stands for.
+#[derive(Default)]
+pub struct ResolvedConfig {
+	pub first_admin: Option<ResolvedAdmin>,
+	/// By their key in `app_config`; the icon is apart, because its image is stored first.
+	pub settings: StoredSettings,
+	/// The app icon; `Some(None)` restores the logo.
+	pub icon: Option<Option<IconImage>>,
+	/// By their key in the file.
+	pub providers: BTreeMap<String, CreateProviderRequest>,
+}
+
+pub struct ResolvedAdmin {
+	pub email: String,
+	pub username: String,
+	pub password: String,
+}
+
+/// Like [`check`], and returns what the file sets. That is only complete when no problem is an error.
+#[must_use]
+pub fn read(text: &str, references: &References<'_>) -> (ResolvedConfig, Vec<Problem>) {
 	let mut document = match Document::parse(text) {
 		Ok(document) => document,
-		Err(problems) => return problems,
+		Err(problems) => return (ResolvedConfig::default(), problems),
 	};
 	let mut problems = check_shape(&mut document);
+	let mut resolved = ResolvedConfig::default();
 	match serde_json::from_value::<ConfigFile>(document.value.clone()) {
 		Ok(file) => {
 			let mut checker = Checker {
@@ -38,7 +64,7 @@ pub fn check(text: &str, references: &References<'_>) -> Vec<Problem> {
 				references,
 				problems,
 			};
-			checker.file(&file);
+			resolved = checker.file(&file);
 			problems = checker.problems;
 		}
 		Err(error) => {
@@ -52,7 +78,7 @@ pub fn check(text: &str, references: &References<'_>) -> Vec<Problem> {
 		}
 	}
 	problems.sort_by(|a, b| (a.position, &a.path).cmp(&(b.position, &b.path)));
-	problems
+	(resolved, problems)
 }
 
 struct Checker<'a> {
@@ -95,39 +121,84 @@ impl Checker<'_> {
 				),
 			);
 		}
-		self.text(path, text)
+		let secret = self.text(path, text);
+		self.reject_placeholder(path, secret.as_deref());
+		secret
 	}
 
-	fn file(&mut self, file: &ConfigFile) {
-		let root = FieldPath::default();
-		if let Some(admin) = &file.first_admin {
-			self.first_admin(&root.join("first_admin"), admin);
+	/// A masked or encrypted value stands for a secret stored by the server, which a file cannot refer to.
+	fn reject_placeholder(&mut self, path: &FieldPath, value: Option<&str>) {
+		if value.is_some_and(keeps_stored_secret) {
+			self.error(path, "This is a placeholder and not the secret itself.", "Enter the secret, or write `{ env: NAME }`.");
 		}
+	}
+
+	fn file(&mut self, file: &ConfigFile) -> ResolvedConfig {
+		let root = FieldPath::default();
+		let first_admin = file.first_admin.as_ref().and_then(|admin| self.first_admin(&root.join("first_admin"), admin));
 		let providers = root.join("providers");
 		self.provider_names(&providers, &file.providers);
-		for (key, provider) in &file.providers {
-			self.provider(&providers.join(key.as_str()), key, provider);
+		let resolved_providers = file
+			.providers
+			.iter()
+			.filter_map(|(key, provider)| Some((key.clone(), self.provider(&providers.join(key.as_str()), key, provider)?)))
+			.collect();
+		let settings_path = root.join("settings");
+		self.settings(&settings_path, &file.settings, &file.providers);
+		let icon = file.settings.instance.as_ref().and_then(|instance| instance.icon.as_ref());
+		ResolvedConfig {
+			first_admin,
+			settings: self.stored_settings(&settings_path, &file.settings),
+			icon: icon.and_then(|icon| self.icon(&settings_path.join("instance").join("icon"), icon.as_deref())),
+			providers: resolved_providers,
 		}
-		self.settings(&root.join("settings"), &file.settings, &file.providers);
 	}
 
-	fn first_admin(&mut self, path: &FieldPath, admin: &FirstAdmin) {
-		let email = path.join("email");
-		if self.text(&email, Some(&admin.email)).is_some_and(|value| !validate_email(&value)) {
-			self.error(&email, "This is not an email address.", "Enter an address such as `admin@example.com`.");
+	fn stored_settings(&mut self, path: &FieldPath, settings: &SettingsSection) -> StoredSettings {
+		settings.stored().unwrap_or_else(|error| {
+			self.error(path, format!("The settings cannot be stored: {error}."), "Compare the values with the documentation.");
+			StoredSettings::new()
+		})
+	}
+
+	fn icon(&mut self, path: &FieldPath, file: Option<&str>) -> Option<Option<IconImage>> {
+		let Some(file) = file else {
+			return Some(None);
+		};
+		match self.references.icon(file) {
+			Ok(icon) => Some(Some(icon)),
+			Err(finding) => {
+				self.add(path, finding);
+				None
+			}
 		}
-		let username = path.join("username");
-		if self.text(&username, Some(&admin.username)).is_some_and(|value| validate_username(&value).is_err()) {
-			self.error(&username, "The username is not allowed.", "Use 3 to 32 letters, digits, `_` or `-`.");
+	}
+
+	fn first_admin(&mut self, path: &FieldPath, admin: &FirstAdmin) -> Option<ResolvedAdmin> {
+		let email_path = path.join("email");
+		let email = self.text(&email_path, Some(&admin.email));
+		if email.as_deref().is_some_and(|value| !validate_email(value)) {
+			self.error(&email_path, "This is not an email address.", "Enter an address such as `admin@example.com`.");
 		}
-		let password = path.join("password");
-		if self.secret(&password, Some(&admin.password)).is_some_and(|value| validate_password(&value).is_err()) {
+		let username_path = path.join("username");
+		let username = self.text(&username_path, Some(&admin.username));
+		if username.as_deref().is_some_and(|value| validate_username(value).is_err()) {
+			self.error(&username_path, "The username is not allowed.", "Use 3 to 32 letters, digits, `_` or `-`.");
+		}
+		let password_path = path.join("password");
+		let password = self.secret(&password_path, Some(&admin.password));
+		if password.as_deref().is_some_and(|value| validate_password(value).is_err()) {
 			self.error(
-				&password,
+				&password_path,
 				"The password is too weak.",
 				"Use 8 to 128 characters with an uppercase letter, a lowercase letter, a digit and a special character.",
 			);
 		}
+		Some(ResolvedAdmin {
+			email: email?,
+			username: username?,
+			password: password?,
+		})
 	}
 
 	fn settings(&mut self, path: &FieldPath, settings: &SettingsSection, providers: &BTreeMap<String, ProviderSection>) {
@@ -227,12 +298,12 @@ impl Checker<'_> {
 	}
 
 	fn provider_names(&mut self, path: &FieldPath, providers: &BTreeMap<String, ProviderSection>) {
-		let mut names: HashMap<&str, &str> = HashMap::with_capacity(providers.len());
+		let mut names: HashMap<String, &str> = HashMap::with_capacity(providers.len());
 		for (key, provider) in providers {
 			let name = provider.name.as_deref().unwrap_or(key).trim();
 			let own_path = path.join(key.as_str());
 			let place = if provider.name.is_some() { own_path.join("name") } else { own_path };
-			if let Some(other) = names.insert(name, key) {
+			if let Some(other) = names.insert(name.to_lowercase(), key) {
 				self.error(&place, format!("The provider `{other}` has the same name."), "Give each provider its own `name`.");
 			}
 			if name.is_empty() || name.chars().count() > MAX_NAME_LEN || is_reserved_provider_name(name) {
@@ -241,7 +312,7 @@ impl Checker<'_> {
 		}
 	}
 
-	fn provider(&mut self, path: &FieldPath, key: &str, provider: &ProviderSection) {
+	fn provider(&mut self, path: &FieldPath, key: &str, provider: &ProviderSection) -> Option<CreateProviderRequest> {
 		if !valid_key(key) {
 			self.error(
 				path,
@@ -262,32 +333,35 @@ impl Checker<'_> {
 			.problems
 			.iter()
 			.any(|problem| problem.severity == Severity::Error && problem.path.0.starts_with(&path.0));
-		if let (false, Some(kind), Some(base_url)) = (has_errors, provider.kind.clone(), base_url) {
-			let request = CreateProviderRequest {
-				kind,
-				name: provider.name.clone().unwrap_or_else(|| key.to_owned()),
-				base_url: base_url.clone(),
-				api_key,
-				extra_headers: Value::Object(headers),
-				is_enabled: provider.enabled,
-				reported_cost: provider.reported_cost.clone(),
-				protocols: provider.protocols.clone(),
-				paths: provider.paths.clone(),
-				chat_protocol: provider.chat_protocol,
-				vendor: provider.vendor.clone(),
-				models: provider.models.clone(),
-				google_auth: provider.google_auth,
-				region: provider.region.clone(),
-				aws,
-			};
-			if Provider::validate_fields(&request, &base_url).is_err() {
-				self.error(
-					path,
-					"These settings do not fit together.",
-					"Compare them with a provider of this kind in the documentation.",
-				);
-			}
+		if has_errors {
+			return None;
 		}
+		let request = CreateProviderRequest {
+			kind: provider.kind.clone()?,
+			name: provider.name.as_deref().unwrap_or(key).trim().to_owned(),
+			base_url: base_url?,
+			api_key,
+			extra_headers: Value::Object(headers),
+			is_enabled: provider.enabled,
+			reported_cost: provider.reported_cost.clone(),
+			protocols: Protocol::normalized(provider.protocols.clone()),
+			paths: provider.paths.clone(),
+			chat_protocol: provider.chat_protocol,
+			vendor: provider.vendor.clone(),
+			models: provider.models.clone(),
+			google_auth: provider.google_auth,
+			region: provider.region.clone(),
+			aws,
+		};
+		if Provider::validate_fields(&request, &request.base_url).is_err() {
+			self.error(
+				path,
+				"These settings do not fit together.",
+				"Compare them with a provider of this kind in the documentation.",
+			);
+			return None;
+		}
+		Some(request)
 	}
 
 	fn base_url(&mut self, path: &FieldPath, base_url: Option<&ConfigText>) -> Option<String> {
@@ -320,6 +394,9 @@ impl Checker<'_> {
 			let Some(value) = value else {
 				continue;
 			};
+			if !is_secret {
+				self.reject_placeholder(&path, Some(&value));
+			}
 			if HeaderValue::from_str(&value).is_err() {
 				self.error(
 					&path,

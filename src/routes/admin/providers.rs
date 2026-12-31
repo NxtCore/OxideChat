@@ -29,7 +29,7 @@ use uuid::Uuid;
 pub async fn list_providers(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_PROVIDERS_VIEW).await?;
 
-	let responses: Vec<ProviderResponse> = Provider::list_for_admin(&state.db).await?.into_iter().map(Into::into).collect();
+	let responses = ProviderResponse::list(&state.db, Provider::list_for_admin(&state.db).await?).await?;
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(responses)).build())
 }
@@ -39,9 +39,9 @@ pub async fn get_provider(State(state): State<Arc<JobState>>, auth: AuthUser, Pa
 	auth.require(&state.db, ADMIN_PROVIDERS_VIEW).await?;
 
 	let provider = Provider::find_for_admin(&state.db, &id).await?.ok_or(ErrorCode::NotFound)?;
-	let response: ProviderResponse = provider.into();
+	let mut response = ProviderResponse::list(&state.db, vec![provider]).await?;
 
-	Ok(ResponseBuilder::new(ResponseBody::Json(response)).build())
+	Ok(ResponseBuilder::new(ResponseBody::Json(response.pop())).build())
 }
 
 /// Create a new system provider

@@ -2,7 +2,9 @@
 mod tests {
 	use crate::config::Config;
 	use crate::tests::support::{TestResult, create_user};
+	use crate::utils::response::ErrorCode;
 	use crate::types::{
+		AppError,
 		AssignmentKind, AssignmentRef, Chat, CostDetails, INTERACTIVE_UI_PROMPT, InteractiveUiSettings, Message, ReasoningDetails, ReplaceAssignmentsRequest, RequestSettings,
 		StreamingUserMessageCreate, UsageDetails, validate_ui_state,
 	};
@@ -95,7 +97,7 @@ mod tests {
 				role: None,
 			}],
 		};
-		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &admin, &invalid).await, Err(None)));
+		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &admin, &invalid).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
 
 		let embedding_id: Uuid = sqlx::query_scalar(
 			"INSERT INTO models (provider_id, model_id, display_name, capabilities, input_modalities, output_modalities, is_enabled) VALUES ($1, 'InteractiveTest:embed', 'Embed', '[\"EMBEDDINGS\"]'::jsonb, '[\"text\"]'::jsonb, '[\"EMBEDDINGS\"]'::jsonb, true) RETURNING id",
@@ -110,7 +112,7 @@ mod tests {
 				role: None,
 			}],
 		};
-		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &admin, &embedding).await, Err(None)));
+		assert!(matches!(Config::replace_interactive_ui_assignments(&pool, &admin, &embedding).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
 
 		let valid = ReplaceAssignmentsRequest {
 			targets: vec![
@@ -126,7 +128,7 @@ mod tests {
 				},
 			],
 		};
-		let settings = Config::replace_interactive_ui_assignments(&pool, &admin, &valid).await.map_err(|e| format!("{e:?}"))?;
+		let settings = Config::replace_interactive_ui_assignments(&pool, &admin, &valid).await?;
 		assert_eq!(settings.provider_ids, vec![provider_id]);
 		assert_eq!(settings.model_ids, vec![model_id]);
 		assert!(settings.applies_to(&provider_id, &model_id));

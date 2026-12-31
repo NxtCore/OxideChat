@@ -1,6 +1,7 @@
 use super::rows::ProviderCredentials;
 use super::{Provider, ProviderKind, ProviderReportedCost};
 use crate::types::AppError;
+use crate::types::config_file::ConfigFileEntries;
 use crate::types::provider_status::sources::source_for;
 use crate::utils::encryption::{encrypt_object_values, keeps_stored_secret};
 use crate::utils::outbound::same_origin;
@@ -13,7 +14,7 @@ impl Provider {
 	///
 	/// # Errors
 	/// Returns a database error when the update fails.
-	pub async fn set_reported_cost(pool: &sqlx::PgPool, id: &Uuid, reported_cost: Option<&ProviderReportedCost>) -> Result<Option<Self>, sqlx::Error> {
+	pub async fn set_reported_cost(executor: impl sqlx::PgExecutor<'_>, id: &Uuid, reported_cost: Option<&ProviderReportedCost>) -> Result<Option<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE providers SET reported_cost = $2, updated_at = NOW()
@@ -23,7 +24,7 @@ impl Provider {
 		)
 		.bind(id)
 		.bind(reported_cost.map(sqlx::types::Json))
-		.fetch_optional(pool)
+		.fetch_optional(executor)
 		.await
 	}
 
@@ -85,20 +86,34 @@ pub struct ProviderPatch<'a> {
 }
 
 impl Provider {
+	/// Applies `patch` to a system provider that the configuration file does not manage, see [`Self::patch_in`].
+	///
+	/// # Errors
+	/// Returns `ManagedByConfigFile` when the configuration file manages the provider, and the errors of
+	/// [`Self::patch_in`].
+	pub async fn patch_system(pool: &sqlx::PgPool, id: &Uuid, patch: &ProviderPatch<'_>) -> Result<Option<Self>, AppError> {
+		let mut tx = pool.begin().await?;
+		let updated = Self::patch_in(&mut tx, id, patch).await?;
+		if ConfigFileEntries::manages_provider(&mut *tx, id).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
+		tx.commit().await?;
+		Ok(updated)
+	}
+
 	/// Applies `patch` to a system provider under a row lock. A provider that uses Google credentials keeps no API key
 	/// and may only point at Google Cloud hosts.
 	///
 	/// # Errors
 	/// Returns `SecretRequiredForNewHost` when a stored secret would follow a changed host, `ValidationFailed` when
 	/// Google credentials would go to another host or come with an API key, and database errors.
-	pub async fn patch_system(pool: &sqlx::PgPool, id: &Uuid, patch: &ProviderPatch<'_>) -> Result<Option<Self>, AppError> {
-		let mut tx = pool.begin().await?;
+	pub async fn patch_in(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, id: &Uuid, patch: &ProviderPatch<'_>) -> Result<Option<Self>, AppError> {
 		let existing = sqlx::query_as!(
 			ProviderCredentials,
 			r#"SELECT kind AS "kind: ProviderKind", base_url, paths AS "paths: sqlx::types::Json<super::ProviderPaths>", api_key, extra_headers, google_auth, aws_region, aws_credentials FROM providers WHERE id = $1 AND owner_id IS NULL FOR UPDATE"#,
 			id
 		)
-		.fetch_optional(&mut *tx)
+		.fetch_optional(&mut **tx)
 		.await?;
 		let Some(existing) = existing else {
 			return Ok(None);
@@ -173,7 +188,7 @@ impl Provider {
 		.bind(aws.map(|(_, credentials)| credentials))
 		.bind(patch.region.is_some())
 		.bind(patch.region.flatten())
-		.fetch_optional(&mut *tx)
+		.fetch_optional(&mut **tx)
 		.await?;
 		if updated.as_ref().is_some_and(|provider| !provider.region_fits()) {
 			return Err(ErrorCode::ValidationFailed.into());
@@ -185,11 +200,10 @@ impl Provider {
 				"UPDATE notices SET resolved_at=NOW(), updated_at=NOW() WHERE provider_id=$1 AND source='provider_status' AND resolved_at IS NULL",
 				id
 			)
-			.execute(&mut *tx)
+			.execute(&mut **tx)
 			.await?;
-			sqlx::query!("UPDATE providers SET status_checked_at=NULL, status_impact=NULL WHERE id=$1", id).execute(&mut *tx).await?;
+			sqlx::query!("UPDATE providers SET status_checked_at=NULL, status_impact=NULL WHERE id=$1", id).execute(&mut **tx).await?;
 		}
-		tx.commit().await?;
 		Ok(updated)
 	}
 }

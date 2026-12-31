@@ -126,9 +126,10 @@ test.describe('translations', () => {
 });
 
 test.describe('connection checks', () => {
-	test('a saved provider can be tested from its page', async ({page, t}) => {
+	test('a saved provider can be tested from its page', async ({page, seed, t}) => {
 		await page.goto('/settings/providers');
-		await page.locator('[data-testid^="provider-row-"]').first().getByRole('link').click();
+		const enabled = page.getByTestId(`provider-enabled-${seed.providerId}`);
+		await page.locator('[data-provider]').filter({has: enabled}).getByRole('link').click();
 		const response = page.waitForResponse(res => /\/api\/v1\/admin\/providers\/[^/]+\/test$/.test(res.url()));
 		await page.getByTestId('provider-test').click();
 		const result = await (await response).json();

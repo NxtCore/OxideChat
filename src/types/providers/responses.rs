@@ -42,6 +42,8 @@ pub struct ProviderResponse {
 	pub region: Option<String>,
 	/// The AWS region when the provider signs requests with stored AWS credentials.
 	pub aws: Option<AwsResponse>,
+	/// Whether the configuration file sets this provider, so it cannot be changed here.
+	pub managed_by_config_file: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -99,9 +101,25 @@ impl From<Provider> for ProviderResponse {
 			google_auth: provider.google_auth,
 			region: provider.region,
 			aws: provider.aws_region.map(|region| AwsResponse { region }),
+			managed_by_config_file: false,
 			created_at: provider.created_at,
 			updated_at: provider.updated_at,
 		}
+	}
+}
+
+impl ProviderResponse {
+	/// The responses for `providers`, each with whether the configuration file manages it.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn list(pool: &sqlx::PgPool, providers: Vec<Provider>) -> Result<Vec<Self>, sqlx::Error> {
+		let managed = crate::types::config_file::ConfigFileEntries::provider_ids(pool).await?;
+		let respond = |provider: Provider| Self {
+			managed_by_config_file: managed.contains(&provider.id),
+			..Self::from(provider)
+		};
+		Ok(providers.into_iter().map(respond).collect())
 	}
 }
 
