@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::types::guard::{GuardEvent, GuardVerdict};
 use crate::types::providers::Provider;
 use crate::types::request_logs::RequestLog;
-use crate::types::config_file::{ConfigFileEntries, EntityKind};
+use crate::types::config_file::{ConfigFileEntries, EntityKind, refresh_presets};
 use crate::types::tools::McpServer;
 use crate::types::{Chat, ChatAttachment, User};
 use crate::utils::provider_billing::refresh_provider_billing;
@@ -162,20 +162,25 @@ async fn mcp_maintenance_job(state: Arc<super::JobState>) {
 	}
 }
 
-/// Refreshes the health of the installation's MCP servers. OAuth servers only answer to users who signed in.
+/// Refreshes the health of the installation's MCP servers, and the tools of presets when a server told which ones it has.
+/// OAuth servers only answer to users who signed in.
 async fn check_mcp_servers(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
 	let servers = McpServer::list_system(db).await?;
 	let in_file = ConfigFileEntries::ids(db, EntityKind::McpServer).await?;
-	stream::iter(servers.into_iter().filter(|server| server.is_enabled && !server.uses_oauth()))
-		.for_each_concurrent(MCP_HEALTH_CHECK_CONCURRENCY, |server| {
-			let in_file = &in_file;
-			async move {
-				if let Err(error) = server.check_health(db, in_file).await {
-					tracing::error!(%error, server_id = %server.id, "failed to store the health of an MCP server");
-				}
-			}
+	let in_file = &in_file;
+	let has_new_tools = stream::iter(servers.into_iter().filter(|server| server.is_enabled && !server.uses_oauth()))
+		.map(|server| async move {
+			server.check_health(db, in_file).await.unwrap_or_else(|error| {
+				tracing::error!(%error, server_id = %server.id, "failed to store the health of an MCP server");
+				false
+			})
 		})
+		.buffer_unordered(MCP_HEALTH_CHECK_CONCURRENCY)
+		.fold(false, |any, has_new_tools| async move { any || has_new_tools })
 		.await;
+	if has_new_tools {
+		refresh_presets(db).await?;
+	}
 	Ok(())
 }
 

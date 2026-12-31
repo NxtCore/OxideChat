@@ -47,6 +47,8 @@ pub struct PresetResponse {
 	pub can_edit: bool,
 	/// Whether the viewer may delete the preset and change who it is shared with.
 	pub can_manage: bool,
+	/// Whether the viewer could change the preset if the configuration file did not set it.
+	pub managed_by_config_file: bool,
 	/// Whether the viewer only sees the preset because it was shared with them.
 	pub shared: bool,
 	pub unavailable: Option<PresetUnavailable>,
@@ -107,6 +109,7 @@ pub struct AdminPresetResponse {
 	pub owner: Option<PresetOwner>,
 	pub base_model_name: Option<String>,
 	pub is_enabled: bool,
+	pub managed_by_config_file: bool,
 	pub updated_at: DateTime<Utc>,
 }
 
@@ -199,10 +202,22 @@ impl PresetResponse {
 			has_gateway_usage: false,
 			can_edit,
 			can_manage,
+			managed_by_config_file: false,
 			shared,
 			unavailable,
 			knowledge_base_ids: Vec::new(),
 			updated_at: preset.updated_at,
+		}
+	}
+
+	/// The response for a preset that the configuration file sets, so that nobody can change it.
+	#[must_use]
+	pub fn managed_by_config_file(self) -> Self {
+		Self {
+			managed_by_config_file: self.can_edit,
+			can_edit: false,
+			can_manage: false,
+			..self
 		}
 	}
 }

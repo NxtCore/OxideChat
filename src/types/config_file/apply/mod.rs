@@ -2,11 +2,14 @@ mod budgets;
 mod gateway;
 mod mcp_servers;
 mod models;
+mod presets;
 mod providers;
 mod roles;
 mod sign_in;
 mod teams;
 mod tools;
+
+pub use presets::refresh_presets;
 
 use super::check::ResolvedConfig;
 use super::entries::{ConfigFileEntries, EntityKind, ManagedEntity};
@@ -37,6 +40,8 @@ pub enum ApplyError {
 	TeamName(String),
 	#[error("`gateway.models.{0}` could not be saved: a gateway model outside the file already has its name or one of its aliases as name. Rename or delete that one in the developer pages first")]
 	GatewayName(String),
+	#[error("`{section}.{key}` could not be saved: another preset or arena already has the ID `{slug}`. Rename or delete that one in the settings pages first, or give this one its own `slug`")]
+	PresetSlug { section: &'static str, key: String, slug: String },
 	#[error("the roles could not be saved: {0}")]
 	Roles(#[from] RoleError),
 	#[error("a secret could not be encrypted: {0}")]
@@ -151,6 +156,8 @@ impl ResolvedConfig {
 		entities.extend(self.apply_gateway_models(tx, applied).await?);
 		entities.extend(self.apply_tools(tx, applied).await?);
 		entities.extend(self.apply_mcp_servers(tx, applied).await?);
+		let presets = self.apply_presets(tx, &entities, applied).await?;
+		entities.extend(presets);
 		self.note_removed_models(tx, applied).await?;
 		Ok(entities)
 	}
@@ -186,8 +193,8 @@ impl ResolvedConfig {
 		Ok(values)
 	}
 
-	/// Stores what the entries of the file name: the models of teams, gateway models, aliases and tools, the teams of budgets
-	/// and the models themselves.
+	/// Stores what the entries of the file name: the models of teams, gateway models, aliases and tools, the teams of
+	/// budgets, the models themselves and the models and tools of presets.
 	async fn apply_references(&self, tx: &mut Transaction<'_, Postgres>, applied: &mut Applied) -> Result<(), sqlx::Error> {
 		let access = teams::store_access(tx).await?;
 		let budgets = budgets::store_teams(tx).await?;
@@ -208,6 +215,11 @@ impl ResolvedConfig {
 		applied.unknown.extend(unknown.into_iter().flatten());
 		applied.notes.extend([targets.notes, aliases.notes, tools.notes].into_iter().flatten());
 		applied.unpriced = models.unpriced;
+		for (kind, references) in presets::store_references(tx).await? {
+			applied.note_updated(kind, references.changed);
+			applied.unknown.extend(references.unknown);
+			applied.notes.extend(references.notes);
+		}
 		Ok(())
 	}
 }
@@ -268,7 +280,9 @@ async fn refresh_entries(tx: &mut Transaction<'_, Postgres>) -> Result<(BTreeMap
 		.into_iter()
 		.filter(|(_, updated)| !updated.is_empty())
 		.map(|(kind, updated)| (kind, Changes { updated, ..Changes::default() }));
-	Ok((changes.collect(), models))
+	let mut changes: BTreeMap<EntityKind, Changes> = changes.collect();
+	changes.extend(presets::updated(presets::store_references(tx).await?));
+	Ok((changes, models))
 }
 
 fn invalidate_caches(changes: &BTreeMap<EntityKind, Changes>) {

@@ -2,6 +2,7 @@ import {View, Text} from 'nsh';
 import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlImg} from '../../../ui/html';
+import ConfigFileBadge from '../../../components/settings/ConfigFileBadge';
 import SettingsPage from '../../../components/settings/SettingsPage';
 import SettingsListSkeleton from '../../../components/settings/ListSkeleton';
 import {ShadButton, ShadSwitch} from '../../../ui';
@@ -84,6 +85,9 @@ export default function PagesSettingsArenasIndex(props: ComponentProps) {
 													<Text class='shrink min-w-auto rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary'>
 														{presetScopeLabel(arena(), store.getTranslation)}
 													</Text>
+													<If when={arena().managed_by_config_file}>
+														<ConfigFileBadge />
+													</If>
 													<If when={arena().unavailable}>
 														<Text class='shrink min-w-auto rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive'>
 															{store.getTranslation(`presets.unavailable.${arena().unavailable}`)}

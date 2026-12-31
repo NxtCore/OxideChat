@@ -10,6 +10,8 @@ mod document;
 mod entries;
 mod gateway;
 mod matcher;
+mod preset_entries;
+mod presets;
 mod problem;
 mod provider;
 mod reference;
@@ -18,7 +20,7 @@ mod settings;
 mod startup;
 mod tools;
 
-pub use apply::refresh_references;
+pub use apply::{refresh_presets, refresh_references};
 pub use check::check;
 pub use command::{SUBCOMMAND, command};
 pub use costs::{ModelField, ModelParameters, ModelSection};
@@ -36,6 +38,7 @@ pub use schema::json_schema;
 use access::{RoleSection, SignInSection, TeamSection};
 use costs::BudgetSection;
 use gateway::GatewaySection;
+use presets::{ArenaSection, PresetSection};
 use provider::ProviderSection;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -86,6 +89,12 @@ pub struct ConfigFile {
 	/// Servers whose tools models can call. The key names the server in this file and must stay the same.
 	#[serde(default)]
 	pub mcp_servers: BTreeMap<String, McpServerSection>,
+	/// Presets, which users pick like a model. The key names the preset in this file and must stay the same.
+	#[serde(default)]
+	pub presets: BTreeMap<String, PresetSection>,
+	/// Arenas, which let models compete. The key names the arena in this file and must stay the same.
+	#[serde(default)]
+	pub arenas: BTreeMap<String, ArenaSection>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -22,6 +22,10 @@ levels: Array<PresetLevelResponse>, default_level: string | null, tool_ids: Arra
  */
 can_manage: boolean, 
 /**
+ * Whether the viewer could change the preset if the configuration file did not set it.
+ */
+managed_by_config_file: boolean, 
+/**
  * Whether the viewer only sees the preset because it was shared with them.
  */
 shared: boolean, unavailable: PresetUnavailable | null, 

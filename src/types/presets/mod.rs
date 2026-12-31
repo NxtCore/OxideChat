@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 mod admin;
 mod arena;
+mod config_file;
 mod gateway;
 mod repository;
 mod requests;
@@ -14,6 +15,7 @@ mod rows;
 mod validate;
 
 pub use arena::*;
+pub use config_file::{PresetReferences, StoredPreset};
 pub use requests::*;
 pub use responses::*;
 pub use validate::*;

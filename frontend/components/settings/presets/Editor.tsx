@@ -1,12 +1,13 @@
 import {View, Text} from 'nsh';
 import {unref, Dynamic, each} from '../../../lib/vue';
-import {HtmlImg} from '../../../ui/html';
+import {DisabledArea, HtmlImg} from '../../../ui/html';
 import SettingsPage from '../SettingsPage';
 import SettingsDetailSkeleton from '../DetailSkeleton';
 import SettingsPresetsGeneralTab from './GeneralTab';
 import SettingsPresetsLevelsTab from './LevelsTab';
 import SettingsArenasModelsTab from '../arenas/ModelsTab';
 import SettingsArenasResultsTab from '../arenas/ResultsTab';
+import SettingsConfigFileNotice from '../ConfigFileNotice';
 import SettingsAssignmentPicker from '../AssignmentPicker';
 import SettingsModelsPromptTab from '../models/PromptTab';
 import SettingsModelsParametersTab from '../models/ParametersTab';
@@ -28,16 +29,7 @@ import type {SlugStatus} from './GeneralTab';
 import {useRoute, useRouter} from '../../../lib/nuxt';
 import {computed, ref, reactive, onBeforeUnmount, onMounted} from '../../../lib/vue';
 import {useAssignments} from '../../../composables/useAssignments';
-import {
-	presetKey,
-	isValidPresetSlug,
-	MIN_PRESET_LEVELS,
-	isValidLevelKey,
-	MAX_PRESET_LEVELS,
-	levelRow,
-	presetToRequest,
-	slugify,
-} from '../../../../legacy/utils/presets';
+import {presetKey, isValidPresetSlug, MIN_PRESET_LEVELS, isValidLevelKey, MAX_PRESET_LEVELS, levelRow, presetToRequest, slugify} from '../../../../legacy/utils/presets';
 import {useSettingsForm} from '../../../composables/useSettingsForm';
 import {adminUsers} from '../../../composables/api/users';
 import {errorMessage} from '../../../utils/format';
@@ -301,6 +293,7 @@ export default function SettingsPresetsEditor(
 
 	function describeShare(target: AssignmentOption) {
 		if ('owner' in target && target.owner && preset.value?.shared) return t('owner_effect.shared');
+		if (preset.value?.managed_by_config_file) return t(`share_effect.${target.kind}`, {name: target.label});
 		if ('role' in target && target.role === 'editor') return t(`share_effect.${target.kind}_editor`, {name: target.label});
 		if (assignment.value.some(current => current.owner && current.kind === target.kind && current.id === target.id))
 			return t(`owner_effect.${isOwnScope(target) ? 'personal' : target.kind}`, {name: target.label});
@@ -433,7 +426,7 @@ export default function SettingsPresetsEditor(
 		try {
 			applyPreset(await presetStore.fetchPreset(presetId));
 			settingsForm.markSaved();
-			if (preset.value?.can_edit) {
+			if (preset.value?.can_edit || preset.value?.managed_by_config_file) {
 				await Promise.all([presetStore.ensureScopes(), loadAssignment(assignmentPath)]);
 				await loadShareUsers();
 			} else if (preset.value?.disabled_by_admin) await presetStore.ensureScopes();
@@ -530,6 +523,11 @@ export default function SettingsPresetsEditor(
 										<Text class='shrink min-w-auto'>{store.getTranslation(`presets.editor.broken.${unavailable.value}`)}</Text>
 									</View>
 								</If>
+								<If when={preset.value?.managed_by_config_file}>
+									<View class='mb-5 flex flex-col'>
+										<SettingsConfigFileNotice hint={unref(arena) ? 'arena' : 'preset'} testID='preset-config-file' />
+									</View>
+								</If>
 								<ShadTabs
 									class='mb-5 w-full'
 									modelValue={currentTab.value}
@@ -547,59 +545,61 @@ export default function SettingsPresetsEditor(
 										</Each>
 									</ShadTabsList>
 								</ShadTabs>
-								<View class='flex flex-col' disabled={!canEdit.value}>
-									<SettingsPresetsGeneralTab
-										form={form}
-										slugStatus={slugStatus.value}
-										baseModelKey={baseModelKey.value}
-										slugRenamed={slugRenamed.value}
-										enabledLocked={enabledLocked.value}
-										levelsActive={form.levels.length > 0}
-										disabled={!canEdit.value}
-										arena={unref(arena)}
-										onName={onNameInput}
-										onSlug={onSlugInput}
-										onBaseKey={value => (baseModelKey.value = value)}
-										onBase={onBaseSelected}
-										classList={{hidden: !(currentTab.value === 'general')}}
-									/>
-									<If when={!unref(arena)}>
-										<SettingsPresetsLevelsTab
+								<View class='flex flex-col'>
+									<DisabledArea disabled={!canEdit.value}>
+										<SettingsPresetsGeneralTab
 											form={form}
-											slug={form.slug}
-											baseModel={baseModel.value}
+											slugStatus={slugStatus.value}
+											baseModelKey={baseModelKey.value}
+											slugRenamed={slugRenamed.value}
+											enabledLocked={enabledLocked.value}
+											levelsActive={form.levels.length > 0}
 											disabled={!canEdit.value}
-											classList={{hidden: !(currentTab.value === 'levels')}}
+											arena={unref(arena)}
+											onName={onNameInput}
+											onSlug={onSlugInput}
+											onBaseKey={value => (baseModelKey.value = value)}
+											onBase={onBaseSelected}
+											classList={{hidden: !(currentTab.value === 'general')}}
 										/>
-									</If>
-									<If when={unref(arena)}>
-										<SettingsArenasModelsTab form={form} disabled={!canEdit.value} classList={{hidden: !(currentTab.value === 'models')}} />
-									</If>
-									<If when={unref(arena)}>
-										<View class='block space-y-3' classList={{hidden: !(currentTab.value === 'options')}}>
-											<Each of={each(ARENA_OPTIONS)} key={option => option}>
-												{option => (
-													<View class='flex items-center justify-between rounded-lg border border-border p-3'>
-														<View class='shrink min-w-auto block space-y-0.5'>
-															<ShadLabel>
-																<Text class='shrink min-w-auto'>{store.getTranslation(`presets.arena.${option()}`)}</Text>
-															</ShadLabel>
-															<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-																{store.getTranslation(`presets.arena.${option()}_description`)}
-															</Text>
+										<If when={!unref(arena)}>
+											<SettingsPresetsLevelsTab
+												form={form}
+												slug={form.slug}
+												baseModel={baseModel.value}
+												disabled={!canEdit.value}
+												classList={{hidden: !(currentTab.value === 'levels')}}
+											/>
+										</If>
+										<If when={unref(arena)}>
+											<SettingsArenasModelsTab form={form} disabled={!canEdit.value} classList={{hidden: !(currentTab.value === 'models')}} />
+										</If>
+										<If when={unref(arena)}>
+											<View class='block space-y-3' classList={{hidden: !(currentTab.value === 'options')}}>
+												<Each of={each(ARENA_OPTIONS)} key={option => option}>
+													{option => (
+														<View class='flex items-center justify-between rounded-lg border border-border p-3'>
+															<View class='shrink min-w-auto block space-y-0.5'>
+																<ShadLabel>
+																	<Text class='shrink min-w-auto'>{store.getTranslation(`presets.arena.${option()}`)}</Text>
+																</ShadLabel>
+																<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+																	{store.getTranslation(`presets.arena.${option()}_description`)}
+																</Text>
+															</View>
+															<ShadSwitch
+																modelValue={form.arena[option()]}
+																onUpdateModelValue={($value: any) => {
+																	form.arena[option()] = $value;
+																}}
+																testID={`arena-option-${option()}`}
+															/>
 														</View>
-														<ShadSwitch
-															modelValue={form.arena[option()]}
-															onUpdateModelValue={($value: any) => {
-																form.arena[option()] = $value;
-															}}
-															testID={`arena-option-${option()}`}
-														/>
-													</View>
-												)}
-											</Each>
-										</View>
-									</If>
+													)}
+												</Each>
+											</View>
+										</If>
+									</DisabledArea>
 									<If when={unref(arena) && !isNew && currentTab.value === 'results'}>
 										<SettingsArenasResultsTab presetId={unref(presetId)} />
 									</If>
@@ -616,7 +616,11 @@ export default function SettingsPresetsEditor(
 													kinds={unref(storedAssignment)?.kinds ?? []}
 													roles={unref(storedAssignment)?.roles ?? []}
 													disabled={!unref(storedAssignment)?.kinds.length}
-													description={t(canManage.value ? 'sharing_description' : 'scope_description')}
+													description={
+														preset.value?.managed_by_config_file
+															? undefined
+															: t(canManage.value ? 'sharing_description' : 'scope_description')
+													}
 													describe={describeShare}
 													note={t('sharing_note')}
 													testId='preset-sharing'
@@ -644,47 +648,49 @@ export default function SettingsPresetsEditor(
 											</View>
 										</If>
 									</View>
-									<View class='block space-y-4' classList={{hidden: !(currentTab.value === 'instructions')}}>
-										<SettingsModelsPromptTab
-											form={form}
-											titleKey='presets.editor.instructions_title'
-											descriptionKey='presets.editor.instructions_description'
-										/>
-										<View class='flex items-center justify-between rounded-lg border border-border p-3'>
-											<View class='shrink min-w-auto block space-y-0.5'>
-												<ShadLabel>
-													<Text class='shrink min-w-auto'>{t('prompt_visible')}</Text>
-												</ShadLabel>
-												<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-													{t('prompt_visible_description')}
-												</Text>
-											</View>
-											<ShadSwitch
-												modelValue={form.prompt_visible}
-												onUpdateModelValue={($value: any) => {
-													form.prompt_visible = $value;
-												}}
+									<DisabledArea disabled={!canEdit.value}>
+										<View class='block space-y-4' classList={{hidden: !(currentTab.value === 'instructions')}}>
+											<SettingsModelsPromptTab
+												form={form}
+												titleKey='presets.editor.instructions_title'
+												descriptionKey='presets.editor.instructions_description'
 											/>
+											<View class='flex items-center justify-between rounded-lg border border-border p-3'>
+												<View class='shrink min-w-auto block space-y-0.5'>
+													<ShadLabel>
+														<Text class='shrink min-w-auto'>{t('prompt_visible')}</Text>
+													</ShadLabel>
+													<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+														{t('prompt_visible_description')}
+													</Text>
+												</View>
+												<ShadSwitch
+													modelValue={form.prompt_visible}
+													onUpdateModelValue={($value: any) => {
+														form.prompt_visible = $value;
+													}}
+												/>
+											</View>
 										</View>
-									</View>
-									<SettingsModelsParametersTab
-										form={form}
-										capabilities={baseModel.value?.capabilities ?? []}
-										classList={{hidden: !(currentTab.value === 'parameters')}}
-									/>
-									<If when={!unref(arena)}>
-										<SettingsPresetsToolsTab
+										<SettingsModelsParametersTab
 											form={form}
-											capabilities={baseModel.value?.capabilities ?? null}
-											classList={{hidden: !(currentTab.value === 'tools')}}
+											capabilities={baseModel.value?.capabilities ?? []}
+											classList={{hidden: !(currentTab.value === 'parameters')}}
 										/>
-									</If>
-									<If when={!unref(arena) && currentTab.value === 'knowledge'}>
-										<SettingsPresetsKnowledgeTab form={form} />
-									</If>
-									<If when={!unref(arena)}>
-										<SettingsPresetsStartersTab form={form} classList={{hidden: !(currentTab.value === 'starters')}} />
-									</If>
+										<If when={!unref(arena)}>
+											<SettingsPresetsToolsTab
+												form={form}
+												capabilities={baseModel.value?.capabilities ?? null}
+												classList={{hidden: !(currentTab.value === 'tools')}}
+											/>
+										</If>
+										<If when={!unref(arena) && currentTab.value === 'knowledge'}>
+											<SettingsPresetsKnowledgeTab form={form} />
+										</If>
+										<If when={!unref(arena)}>
+											<SettingsPresetsStartersTab form={form} classList={{hidden: !(currentTab.value === 'starters')}} />
+										</If>
+									</DisabledArea>
 								</View>
 							</>
 						}

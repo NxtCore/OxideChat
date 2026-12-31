@@ -3,7 +3,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 /// Body for creating or replacing a preset; a save always sends the whole preset.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SavePresetRequest {
 	#[serde(default)]

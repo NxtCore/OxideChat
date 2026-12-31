@@ -332,4 +332,69 @@ test.describe('configuration file', () => {
 		await expect(api.put(`/api/v1/admin/mcp-servers/${server.id}`, {is_enabled: true})).rejects.toThrow(/409.*managed_by_config_file/s);
 		await expect(api.delete(`/api/v1/admin/mcp-servers/${server.id}`)).rejects.toThrow(/409.*managed_by_config_file/s);
 	});
+
+	test('a preset of the file can be read but not changed', async ({page, api, t}) => {
+		const presets: {id: string; slug: string}[] = await api.get('/api/v1/presets?mode=standard');
+		const preset = await api.get(
+			`/api/v1/presets/${(await api.get('/api/v1/admin/presets?mode=standard')).find((item: {slug: string}) => item.slug === 'from-file').id}`
+		);
+		expect(presets.some(item => item.id === preset.id)).toBe(false);
+		expect(preset).toMatchObject({
+			scope: 'team',
+			team: {name: 'Team from the file'},
+			default_level: 'low',
+			levels: [{key: 'low'}, {key: 'high', label: 'Thorough', reasoning: {effort: 'high'}}],
+			is_enabled: false,
+			can_edit: false,
+			can_manage: false,
+			managed_by_config_file: true,
+		});
+		expect(preset.tool_ids).toHaveLength(1);
+
+		await page.goto('/settings/presets?tab=all');
+		const row = page.locator('[data-testid="admin-preset-row"][data-preset-key="presets/from-file"]');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByTestId('admin-preset-enabled')).toBeDisabled();
+		await row.getByTestId('admin-preset-menu').click();
+		await expect(page.getByTestId('admin-preset-rename')).toHaveCount(0);
+		await page.getByRole('menuitem', {name: t('presets.settings.view')}).click();
+
+		await expect(page.getByTestId('preset-config-file')).toContainText(t('settings.config_file.preset_hint'));
+		await expect(page.getByTestId('preset-name')).toHaveValue('Preset from the file');
+		await expect(page.getByTestId('preset-name')).toBeDisabled();
+		await expect(page.getByTestId('preset-slug')).toBeDisabled();
+		await expect(page.getByTestId('preset-editor-delete')).toHaveCount(0);
+		await page.getByTestId('preset-tab-instructions').click();
+		await expect(page.locator('textarea').filter({visible: true})).toHaveValue('Answer in one sentence.');
+		await expect(page.locator('textarea').filter({visible: true})).toBeDisabled();
+		await page.getByTestId('preset-tab-starters').click();
+		await expect(page.locator('input').filter({visible: true}).first()).toBeDisabled();
+		await page.getByTestId('preset-tab-sharing').click();
+		await expect(page.getByTestId('preset-sharing')).toContainText('Team from the file');
+		await expect(page.getByTestId('preset-sharing')).toContainText(t('presets.editor.share_effect.team'));
+		await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+
+		const refused = /409.*managed_by_config_file/s;
+		await expect(api.patch(`/api/v1/admin/presets/${preset.id}`, {is_enabled: true})).rejects.toThrow(refused);
+		await expect(api.delete(`/api/v1/presets/${preset.id}`)).rejects.toThrow(refused);
+		await expect(api.put(`/api/v1/presets/${preset.id}/assignments`, {targets: []})).rejects.toThrow(refused);
+	});
+
+	test('an arena of the file can be read but not changed', async ({page, t}) => {
+		await page.goto('/settings/arenas');
+		const row = page.locator('[data-testid="arena-row"][data-preset-key="presets/duel-from-file"]');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByRole('switch')).toHaveCount(0);
+		await row.getByRole('link').click();
+		await expect(page.getByTestId('preset-config-file')).toContainText(t('settings.config_file.arena_hint'));
+		await expect(page.getByTestId('preset-name')).toBeDisabled();
+		await page.getByTestId('preset-tab-models').click();
+		await expect(page.getByTestId('arena-model-row')).toHaveCount(2);
+		await expect(page.getByTestId('arena-model-remove').first()).toBeDisabled();
+		await page.getByTestId('preset-tab-options').click();
+		await expect(page.getByTestId('arena-option-show_reasoning')).toBeChecked();
+		await expect(page.getByTestId('arena-option-show_reasoning')).toBeDisabled();
+		await page.getByTestId('preset-tab-results').click();
+		await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+	});
 });

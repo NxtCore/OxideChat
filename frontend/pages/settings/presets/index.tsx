@@ -2,6 +2,7 @@ import {View, Text} from 'nsh';
 import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlImg, HtmlButton} from '../../../ui/html';
+import ConfigFileBadge from '../../../components/settings/ConfigFileBadge';
 import SettingsPage from '../../../components/settings/SettingsPage';
 import SettingsListSkeleton from '../../../components/settings/ListSkeleton';
 import SettingsPresetsAdminList from '../../../components/settings/presets/AdminList';
@@ -175,6 +176,9 @@ export default function PagesSettingsPresetsIndex(props: ComponentProps) {
 																			>
 																				{presetScopeLabel(preset(), store.getTranslation)}
 																			</Text>
+																		</If>
+																		<If when={preset().managed_by_config_file}>
+																			<ConfigFileBadge />
 																		</If>
 																		<If when={preset().unavailable}>
 																			<Text class='shrink min-w-auto rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive'>

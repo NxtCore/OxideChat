@@ -6,4 +6,4 @@ import type { PresetTeam } from "./PresetTeam";
 /**
  * A preset in the installation-wide admin list.
  */
-export type AdminPresetResponse = { id: string, key: string, slug: string, scope: PresetScope, name: string, icon: string | null, team: PresetTeam | null, owner: PresetOwner | null, base_model_name: string | null, is_enabled: boolean, updated_at: string, };
+export type AdminPresetResponse = { id: string, key: string, slug: string, scope: PresetScope, name: string, icon: string | null, team: PresetTeam | null, owner: PresetOwner | null, base_model_name: string | null, is_enabled: boolean, managed_by_config_file: boolean, updated_at: string, };

@@ -1,6 +1,6 @@
 use super::{Applied, ApplyError, Changes, ReferenceChanges};
 use crate::types::config_file::check::ResolvedConfig;
-use crate::types::config_file::entries::{ConfigFileEntries, EntityKind, ManagedEntity};
+use crate::types::config_file::entries::{ConfigFileEntries, EntityKind, ManagedEntity, Wanted};
 use crate::types::config_file::matcher::Matcher;
 use crate::types::{AdminGatewayModelResponse, GatewayModel, GatewayModelError, ManagedGatewayModel, SaveGatewayModelTarget, StoredAlias};
 use sqlx::{Postgres, Transaction};
@@ -38,7 +38,7 @@ impl ResolvedConfig {
 				}
 			};
 			entities.push(ManagedEntity {
-				targets: Some(resolved.targets.clone()),
+				wanted: Some(Wanted::Targets(resolved.targets.clone())),
 				..ManagedEntity::new(EntityKind::GatewayModel, key, id)
 			});
 		}

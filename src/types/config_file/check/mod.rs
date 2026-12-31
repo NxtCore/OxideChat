@@ -1,11 +1,13 @@
 mod access;
 mod costs;
 mod gateway;
+mod presets;
 mod tools;
 
 pub use access::ResolvedTeam;
 pub use costs::ResolvedBudget;
 pub use gateway::ResolvedGateway;
+pub use presets::ResolvedPreset;
 pub use tools::ResolvedTools;
 
 use super::document::Document;
@@ -63,6 +65,8 @@ pub struct ResolvedConfig {
 	pub gateway: ResolvedGateway,
 	pub tools: ResolvedTools,
 	pub mcp_servers: BTreeMap<String, ManagedMcpServer>,
+	pub presets: BTreeMap<String, ResolvedPreset>,
+	pub arenas: BTreeMap<String, ResolvedPreset>,
 }
 
 pub struct ResolvedAdmin {
@@ -169,6 +173,7 @@ impl Checker<'_> {
 		let settings_path = root.join("settings");
 		self.settings(&settings_path, &file.settings, &file.providers);
 		self.image_access(&settings_path.join("images").join("allowed_teams"), &file.settings, &file.teams);
+		let mut slugs = HashMap::new();
 		let icon = file.settings.instance.as_ref().and_then(|instance| instance.icon.as_ref());
 		ResolvedConfig {
 			first_admin,
@@ -183,6 +188,8 @@ impl Checker<'_> {
 			gateway: self.gateway(&root.join("gateway"), &file.gateway, &file.providers),
 			tools: self.tools(&root.join("tools"), &file.tools, &file.providers),
 			mcp_servers: self.mcp_servers(&root.join("mcp_servers"), &file.mcp_servers),
+			presets: self.presets(&root.join("presets"), file, &mut slugs),
+			arenas: self.arenas(&root.join("arenas"), file, &mut slugs),
 		}
 	}
 
