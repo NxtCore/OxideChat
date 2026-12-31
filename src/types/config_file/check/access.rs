@@ -1,3 +1,4 @@
+use super::gateway::resolved_team_gateway;
 use super::{Checker, MAX_KEY_LEN, valid_key};
 use crate::types::config_file::access::{EndpointsSection, RoleSection, SignInSection, TeamSection};
 use crate::types::config_file::entries::TeamAccess;
@@ -5,7 +6,7 @@ use crate::types::config_file::problem::{FieldPath, Finding, closest};
 use crate::types::config_file::provider::ProviderSection;
 use crate::types::config_file::reference::ConfigText;
 use crate::types::oauth::{ClaimMapping, OAuthEndpoints, OAuthPresetResponse, OAuthProvider, SaveOAuthProviderRequest, is_valid_slug};
-use crate::types::{MAX_ROLE_NAME_LEN, ManagedTeam, SaveRoleRequest, TeamProviderRouting, normalize_allowlists, permissions};
+use crate::types::{MAX_ROLE_NAME_LEN, ManagedTeam, ManagedTeamGateway, SaveRoleRequest, TeamProviderRouting, normalize_allowlists, permissions};
 use crate::utils::outbound::{PRIVATE_HOSTS_VARIABLE, is_allowed_ip};
 use std::collections::BTreeMap;
 
@@ -18,6 +19,8 @@ const DEFAULT_SCOPES: [&str; 3] = ["openid", "email", "profile"];
 pub struct ResolvedTeam {
 	pub team: ManagedTeam,
 	pub access: TeamAccess,
+	/// `None` leaves what its API keys may do to the developer pages.
+	pub gateway: Option<ManagedTeamGateway>,
 }
 
 impl Checker<'_> {
@@ -151,6 +154,9 @@ impl Checker<'_> {
 				let path = path.join(key.as_str());
 				self.key(&path, key);
 				self.team_access(&path, team, providers);
+				if let Some(gateway) = &team.gateway {
+					self.team_gateway(&path.join("gateway"), gateway);
+				}
 				(key.clone(), resolved_team(key, team))
 			})
 			.collect()
@@ -230,6 +236,8 @@ fn resolved_team(key: &str, team: &TeamSection) -> ResolvedTeam {
 			providers: team.providers.clone(),
 			models: team.models.clone(),
 			default_model: team.default_model.clone(),
+			gateway: team.gateway.is_some(),
 		},
+		gateway: team.gateway.as_ref().map(resolved_team_gateway),
 	}
 }

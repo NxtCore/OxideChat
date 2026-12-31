@@ -21,7 +21,7 @@ pub(super) struct ModelChanges {
 impl ResolvedConfig {
 	/// Notes the models that left the file. They keep what it set, since nothing says what was there before.
 	pub(super) async fn note_removed_models(&self, tx: &mut Transaction<'_, Postgres>, applied: &mut Applied) -> Result<(), sqlx::Error> {
-		let mut removed = ConfigFileEntries::model_keys(&mut **tx).await?;
+		let mut removed = ConfigFileEntries::keys(&mut **tx, EntityKind::Model).await?;
 		removed.retain(|key| !self.models.contains_key(key));
 		applied.add(EntityKind::Model, Changes { removed, ..Changes::default() });
 		Ok(())

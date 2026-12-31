@@ -1,8 +1,10 @@
 mod access;
 mod costs;
+mod gateway;
 
 pub use access::ResolvedTeam;
 pub use costs::ResolvedBudget;
+pub use gateway::ResolvedGateway;
 
 use super::document::Document;
 use super::problem::{FieldPath, Finding, Problem, Severity, closest};
@@ -55,6 +57,7 @@ pub struct ResolvedConfig {
 	pub budgets: BTreeMap<String, ResolvedBudget>,
 	/// By `<provider>/<model>`.
 	pub models: BTreeMap<String, ModelSection>,
+	pub gateway: ResolvedGateway,
 }
 
 pub struct ResolvedAdmin {
@@ -172,6 +175,7 @@ impl Checker<'_> {
 			teams: self.teams(&root.join("teams"), &file.teams, &file.providers),
 			budgets: self.budgets(&root.join("budgets"), &file.budgets, &file.teams),
 			models: self.model_sections(&root.join("models"), &file.models, &file.providers),
+			gateway: self.gateway(&root.join("gateway"), &file.gateway, &file.providers),
 		}
 	}
 

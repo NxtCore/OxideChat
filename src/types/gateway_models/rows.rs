@@ -12,6 +12,7 @@ pub(super) struct GatewayModelRow {
 	pub first_chunk_timeout_ms: Option<i32>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
+	pub managed_by_config_file: bool,
 }
 
 pub(super) struct TargetRow {
@@ -43,6 +44,13 @@ impl From<TargetRow> for AdminGatewayModelTarget {
 	}
 }
 
+#[derive(sqlx::FromRow)]
+pub(super) struct ModelTypeRow {
+	pub id: Uuid,
+	pub capabilities: Json<Vec<String>>,
+	pub output_modalities: Json<Vec<String>>,
+}
+
 pub(super) struct AliasRow {
 	pub gateway_model_id: Uuid,
 	pub alias: String,
@@ -55,6 +63,7 @@ pub(super) struct ModelAliasRow {
 	pub display_name: String,
 	pub provider_name: String,
 	pub enabled: bool,
+	pub managed_by_config_file: bool,
 }
 
 impl From<ModelAliasRow> for ModelAliasResponse {
@@ -65,6 +74,7 @@ impl From<ModelAliasRow> for ModelAliasResponse {
 			model_id: row.model_id,
 			display_name: row.display_name,
 			enabled: row.enabled,
+			managed_by_config_file: row.managed_by_config_file,
 		}
 	}
 }

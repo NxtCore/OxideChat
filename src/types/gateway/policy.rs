@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use serde::Deserialize;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,7 +58,7 @@ pub enum GatewayLimitError {
 
 // Internal Types
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 /// Quota family selected by the authenticated endpoint.
 pub enum GatewayRouteClass {
@@ -165,7 +166,7 @@ impl GatewayRoute {
 	}
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 /// Resource a refilling rule can meter.
 pub enum GatewayRuleMetric {

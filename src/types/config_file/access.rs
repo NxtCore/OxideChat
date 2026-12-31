@@ -1,3 +1,4 @@
+use super::gateway::TeamGatewaySection;
 use super::reference::ConfigText;
 use crate::types::ProviderAllowlists;
 use crate::types::providers::ProviderKind;
@@ -109,6 +110,9 @@ pub struct TeamSection {
 	#[schemars(with = "String")]
 	pub default_model: Option<String>,
 	pub provider_routing: TeamRoutingSection,
+	/// What the API keys of the team may do; set in the developer pages when left out.
+	#[schemars(with = "TeamGatewaySection")]
+	pub gateway: Option<TeamGatewaySection>,
 }
 
 /// Overrides of `settings.provider_routing` for the team.

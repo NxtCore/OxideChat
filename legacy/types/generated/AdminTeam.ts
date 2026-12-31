@@ -4,4 +4,8 @@ import type { DeveloperKeyRule } from "./DeveloperKeyRule";
 /**
  * A team's gateway switches and limits.
  */
-export type AdminTeam = { id: string, name: string, is_default: boolean, gateway_enabled: boolean, max_concurrent_requests: number | null, rules: Array<DeveloperKeyRule>, key_count: number, active_key_count: number, };
+export type AdminTeam = { id: string, name: string, is_default: boolean, gateway_enabled: boolean, max_concurrent_requests: number | null, rules: Array<DeveloperKeyRule>, key_count: number, active_key_count: number, 
+/**
+ * Whether the configuration file sets the switch and limits.
+ */
+managed_by_config_file: boolean, };

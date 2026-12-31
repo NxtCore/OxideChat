@@ -2,6 +2,7 @@ import {cx} from '../../../lib/utils';
 import {View, Text} from 'nsh';
 import {useEmit, each} from '../../../lib/vue';
 import {HtmlForm, HtmlTable, HtmlCaption, HtmlThead, HtmlTr, HtmlTh, HtmlTbody, HtmlTd} from '../../../ui/html';
+import ConfigFileBadge from '../../settings/ConfigFileBadge';
 import SettingsDefaultModelPicker from '../../settings/DefaultModelPicker';
 import {ShadInput, ShadButton} from '../../../ui';
 import {Network, Plus, Trash2} from '../../../lib/icons';
@@ -30,7 +31,7 @@ export default function DeveloperGatewayAliasesTab(props: {models: AdminGatewayM
 		selectedModelEndpoint: adminModelsPath,
 		valueMode: 'uuid' as const,
 		placeholder: t('alias_target_placeholder'),
-		presets: props.models.map(model => ({id: model.id, name: model.name})),
+		presets: props.models.filter(model => !model.managed_by_config_file).map(model => ({id: model.id, name: model.name})),
 		presetsTitle: t('alias_section_gateway'),
 		presetsIcon: Network,
 		modelsTitle: t('alias_section_models'),
@@ -40,8 +41,16 @@ export default function DeveloperGatewayAliasesTab(props: {models: AdminGatewayM
 
 	const rows = computed(() =>
 		[
-			...props.models.flatMap(model => model.aliases.map(alias => ({alias, gateway_model_id: model.id, model_id: null, label: model.name}))),
-			...props.modelAliases.map(row => ({alias: row.alias, gateway_model_id: null, model_id: row.model_id, label: row.public_model_id})),
+			...props.models.flatMap(model =>
+				model.aliases.map(alias => ({alias, gateway_model_id: model.id, model_id: null, label: model.name, managed: model.managed_by_config_file}))
+			),
+			...props.modelAliases.map(row => ({
+				alias: row.alias,
+				gateway_model_id: null,
+				model_id: row.model_id,
+				label: row.public_model_id,
+				managed: row.managed_by_config_file,
+			})),
 		].sort((a, b) => a.alias.localeCompare(b.alias))
 	);
 
@@ -140,7 +149,17 @@ export default function DeveloperGatewayAliasesTab(props: {models: AdminGatewayM
 												<Text>{row().alias}</Text>
 											</HtmlTd>
 											<HtmlTd class='px-3 py-2'>
-												<If when={props.canEdit} else={<Text class='font-mono'>{row().label}</Text>}>
+												<If
+													when={props.canEdit && !row().managed}
+													else={
+														<View class='flex flex-wrap items-center gap-2'>
+															<Text class='shrink break-all font-mono'>{row().label}</Text>
+															<If when={row().managed}>
+																<ConfigFileBadge />
+															</If>
+														</View>
+													}
+												>
 													<View class='block sm:w-72' testID='gateway-alias-target'>
 														<SettingsDefaultModelPicker
 															{...pickerProps.value}
@@ -155,21 +174,23 @@ export default function DeveloperGatewayAliasesTab(props: {models: AdminGatewayM
 											</HtmlTd>
 											<If when={props.canEdit}>
 												<HtmlTd class='px-2 py-2'>
-													<Text>
-														<ShadButton
-															class='h-7 w-7'
-															variant='ghost'
-															size='icon'
-															disabled={busy.value}
-															accessibilityLabel={t('alias_remove', {alias: row().alias})}
-															testID='gateway-alias-remove'
-															onClick={() => {
-																setAlias(row().alias, {});
-															}}
-														>
-															<Trash2 class='h-3.5 w-3.5' />
-														</ShadButton>
-													</Text>
+													<If when={!row().managed}>
+														<Text>
+															<ShadButton
+																class='h-7 w-7'
+																variant='ghost'
+																size='icon'
+																disabled={busy.value}
+																accessibilityLabel={t('alias_remove', {alias: row().alias})}
+																testID='gateway-alias-remove'
+																onClick={() => {
+																	setAlias(row().alias, {});
+																}}
+															>
+																<Trash2 class='h-3.5 w-3.5' />
+															</ShadButton>
+														</Text>
+													</If>
 												</HtmlTd>
 											</If>
 										</HtmlTr>

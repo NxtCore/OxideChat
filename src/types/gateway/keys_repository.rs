@@ -86,6 +86,18 @@ impl RuleColumns {
 			periods: rules.iter().map(|rule| i32::try_from(rule.refill_period_seconds).unwrap_or(i32::MAX)).collect(),
 		})
 	}
+
+	/// Whether these are the stored rules, in any order.
+	pub(super) fn are_stored(&self, stored: &[GatewayKeyRuleRow]) -> bool {
+		let wanted: HashSet<_> = (0..self.classes.len())
+			.map(|index| (self.classes[index], self.metrics[index], self.capacities[index], self.periods[index]))
+			.collect();
+		let stored: HashSet<_> = stored
+			.iter()
+			.map(|rule| (rule.route_class.as_str(), rule.metric.as_str(), rule.capacity, rule.refill_period_seconds))
+			.collect();
+		wanted == stored
+	}
 }
 
 impl IssuedSecret {

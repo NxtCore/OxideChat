@@ -95,6 +95,9 @@ fn report(path: &str, applied: &Applied) {
 	for model in &applied.unpriced {
 		eprintln!("[CONFIG] The price of `{model}` does not count yet. No price is known for the model, so `price` needs both `input` and `output`.");
 	}
+	for note in &applied.notes {
+		eprintln!("[CONFIG] {note}");
+	}
 	for (slug, error) in &applied.unreachable {
 		eprintln!("[CONFIG] `sign_in.{slug}` was not changed, because its issuer could not be asked for its addresses ({error}). It is tried again at the next start.");
 	}

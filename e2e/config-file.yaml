@@ -21,8 +21,19 @@ sign_in:
 roles:
     from-file: {name: Role from the file, permissions: [admin.analytics.view]}
 teams:
-    from-file: {name: Team from the file, description: Set by the server, providers: [from-file]}
+    from-file:
+        name: Team from the file
+        description: Set by the server
+        providers: [from-file]
+        gateway:
+            enabled: false
+            max_concurrent_requests: 7
+            limits: [{metric: requests, capacity: 90, refill_period_seconds: 60}]
 budgets:
     from-file: {name: Budget from the file, amount: 12.5, interval: weekly, teams: [from-file]}
 models:
     from-file/file-model: {name: Model from the file, price: {input: 1.5, output: 3}}
+gateway:
+    models:
+        model-from-file: {aliases: [alias-from-file], retries: 1, targets: [{model: from-file/file-model}]}
+    aliases: {direct-from-file: from-file/file-model}

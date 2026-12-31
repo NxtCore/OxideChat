@@ -2,11 +2,12 @@ import {View, Text, Scroll} from 'nsh';
 import {each} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {WideScroll, HtmlTable, HtmlCaption, HtmlThead, HtmlTr, HtmlTh, HtmlTbody, HtmlTd} from '../../../ui/html';
+import ConfigFileBadge from '../../settings/ConfigFileBadge';
 import DeveloperAdminTeamLimitsDialog from './TeamLimitsDialog';
 import DeveloperAdminReasonDialog from './ReasonDialog';
 import {ShadSkeleton, ShadSwitch, ShadButton} from '../../../ui';
 import {ADMIN_DEVELOPER_ACCESS_EDIT, ADMIN_DEVELOPER_LIMITS_EDIT} from '../../../../legacy/types/generated/permissions';
-import {SlidersHorizontal} from '../../../lib/icons';
+import {Eye, SlidersHorizontal} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {useGatewayAdminStore} from '../../../stores/gatewayAdminStore';
 import {errorMessage} from '../../../utils/format';
@@ -95,9 +96,14 @@ export default function DeveloperAdminTeams(props: ComponentProps) {
 									<HtmlTbody>
 										<Each of={each(teams.value)} key={team => team.id}>
 											{team => (
-												<HtmlTr class='border-b border-border/60 last:border-b-0'>
+												<HtmlTr class='border-b border-border/60 last:border-b-0' testID='gateway-team-row' data-name={team().name}>
 													<HtmlTd class='px-4 py-3 text-foreground'>
-														<Text>{team().name}</Text>
+														<View class='flex flex-wrap items-center gap-2'>
+															<Text class='shrink min-w-auto'>{team().name}</Text>
+															<If when={team().managed_by_config_file}>
+																<ConfigFileBadge />
+															</If>
+														</View>
 													</HtmlTd>
 													<HtmlTd class='px-4 py-3 text-muted-foreground'>
 														<Text>
@@ -119,7 +125,7 @@ export default function DeveloperAdminTeams(props: ComponentProps) {
 														<View class='flex items-center gap-2'>
 															<ShadSwitch
 																modelValue={team().gateway_enabled}
-																disabled={!canEditAccess.value}
+																disabled={!canEditAccess.value || team().managed_by_config_file}
 																accessibilityLabel={`${store.getTranslation('developer.admin.teams.access')} ${team().name}`}
 																onUpdateModelValue={($event: any) => {
 																	askAccess(team(), $event);
@@ -147,8 +153,14 @@ export default function DeveloperAdminTeams(props: ComponentProps) {
 																	limitsTarget.value = team();
 																}}
 															>
-																<SlidersHorizontal class='h-3.5 w-3.5' />
-																<Text class='shrink min-w-auto'>{store.getTranslation('developer.admin.teams.edit_limits')}</Text>
+																<If when={team().managed_by_config_file} else={<SlidersHorizontal class='h-3.5 w-3.5' />}>
+																	<Eye class='h-3.5 w-3.5' />
+																</If>
+																<Text class='shrink min-w-auto'>
+																	{store.getTranslation(
+																		team().managed_by_config_file ? 'gateway_models.view' : 'developer.admin.teams.edit_limits'
+																	)}
+																</Text>
 															</ShadButton>
 														</Text>
 													</HtmlTd>

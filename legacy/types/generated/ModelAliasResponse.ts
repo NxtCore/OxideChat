@@ -7,4 +7,4 @@ export type ModelAliasResponse = { alias: string, model_id: string, display_name
 /**
  * The ID gateway clients call the provider model by.
  */
-public_model_id: string, enabled: boolean, };
+public_model_id: string, enabled: boolean, managed_by_config_file: boolean, };

@@ -3,6 +3,7 @@
 //! The gateway resolves `presets/…` first, then a gateway model's name or alias, then a provider model, so a
 //! gateway model wins over a provider model of the same ID.
 
+mod config_file;
 mod fallback;
 mod media;
 mod patch;
@@ -12,6 +13,7 @@ mod requests;
 mod responses;
 mod rows;
 
+pub use config_file::{ManagedGatewayModel, StoredAlias};
 pub use fallback::*;
 pub use media::{MayHaveStarted, MediaFallback, serves_route};
 pub use pins::*;
@@ -144,6 +146,8 @@ pub enum GatewayModelError {
 	TimeoutRange,
 	#[error("not found")]
 	NotFound,
+	#[error("managed by the configuration file")]
+	ManagedByConfigFile,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
@@ -164,6 +168,7 @@ impl GatewayModelError {
 			Self::RetriesRange => "retries_range",
 			Self::TimeoutRange => "timeout_range",
 			Self::NotFound => "not_found",
+			Self::ManagedByConfigFile => "managed_by_config_file",
 			Self::Database(_) => "database",
 		}
 	}

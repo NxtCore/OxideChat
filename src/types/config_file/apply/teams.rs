@@ -2,7 +2,7 @@ use super::{Applied, ApplyError, Changes, ReferenceChanges};
 use crate::types::config_file::check::ResolvedConfig;
 use crate::types::config_file::entries::{ConfigFileEntries, EntityKind, ManagedEntity};
 use crate::types::config_file::matcher::Matcher;
-use crate::types::{ManagedTeam, Team, is_unique_violation};
+use crate::types::{GatewayAdminTeamResponse, ManagedTeam, Team, is_unique_violation};
 use sqlx::{Postgres, Transaction};
 
 impl ResolvedConfig {
@@ -32,6 +32,12 @@ impl ResolvedConfig {
 					stored.map_err(|error| if is_unique_violation(&error) { ApplyError::TeamName(key.clone()) } else { error.into() })?
 				}
 			};
+			if let Some(gateway) = &resolved.gateway {
+				let stored = GatewayAdminTeamResponse::store_managed(tx, &id, gateway).await;
+				if stored.map_err(|error| ApplyError::entry(EntityKind::Team, key, error))? {
+					changes.note_updated(wanted.name.clone());
+				}
+			}
 			entities.push(ManagedEntity {
 				access: Some(resolved.access.clone()),
 				..ManagedEntity::new(EntityKind::Team, key, id)

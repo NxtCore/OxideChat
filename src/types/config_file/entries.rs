@@ -1,5 +1,6 @@
 use super::costs::{ModelField, ModelSection};
-use crate::types::ImagesPageAccess;
+use super::gateway::WantedTarget;
+use crate::types::{ImagesPageAccess, SaveGatewayModelTarget};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgExecutor};
@@ -32,6 +33,9 @@ pub enum EntityKind {
 	Team,
 	Budget,
 	Model,
+	GatewayModel,
+	/// An alias of a provider model.
+	GatewayAlias,
 }
 
 impl EntityKind {
@@ -43,6 +47,8 @@ impl EntityKind {
 			Self::Team => "team",
 			Self::Budget => "budget",
 			Self::Model => "model",
+			Self::GatewayModel => "gateway_model",
+			Self::GatewayAlias => "gateway_alias",
 		}
 	}
 
@@ -56,13 +62,15 @@ impl EntityKind {
 			Self::Team => "teams",
 			Self::Budget => "budgets",
 			Self::Model => "models",
+			Self::GatewayModel => "gateway models",
+			Self::GatewayAlias => "gateway aliases",
 		}
 	}
 
 	/// Whether an entry that leaves the file is turned off.
 	#[must_use]
 	pub const fn is_disabled_when_removed(self) -> bool {
-		matches!(self, Self::Provider | Self::SignIn | Self::Budget)
+		matches!(self, Self::Provider | Self::SignIn | Self::Budget | Self::GatewayModel)
 	}
 
 	/// The section of the file that lists them.
@@ -75,19 +83,24 @@ impl EntityKind {
 			Self::Team => "teams",
 			Self::Budget => "budgets",
 			Self::Model => "models",
+			Self::GatewayModel => "gateway.models",
+			Self::GatewayAlias => "gateway.aliases",
 		}
 	}
 }
 
-/// The providers and models a team may use, by the names the file gives them.
+/// What a team may use, by the names the file gives them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamAccess {
 	pub providers: Vec<String>,
 	pub models: Vec<String>,
 	pub default_model: Option<String>,
+	/// Whether the file also sets what the API keys of the team may do.
+	#[serde(default)]
+	pub gateway: bool,
 }
 
-/// An entry of the file and what it manages. Models are apart, since they may not exist yet.
+/// An entry of the file and what it manages. Models and their aliases are apart, since the models may not exist yet.
 #[derive(Debug)]
 pub struct ManagedEntity {
 	pub kind: EntityKind,
@@ -97,6 +110,8 @@ pub struct ManagedEntity {
 	pub access: Option<TeamAccess>,
 	/// Names of the teams of a budget.
 	pub teams: Option<Vec<String>>,
+	/// Only for gateway models.
+	pub targets: Option<Vec<WantedTarget>>,
 }
 
 impl ManagedEntity {
@@ -108,6 +123,7 @@ impl ManagedEntity {
 			id,
 			access: None,
 			teams: None,
+			targets: None,
 		}
 	}
 }
@@ -142,6 +158,26 @@ pub struct ResolvedBudget {
 	pub team_ids: Vec<Uuid>,
 	/// The names nothing is known for.
 	pub unknown: Vec<String>,
+}
+
+/// The targets of a gateway model that are known now.
+#[derive(Debug)]
+pub struct ResolvedTargets {
+	pub key: String,
+	pub id: Uuid,
+	/// Each with the name the file gives its model.
+	pub targets: Vec<(String, SaveGatewayModelTarget)>,
+	/// The names nothing is known for.
+	pub unknown: Vec<String>,
+}
+
+/// An alias of the file and the model it stands for.
+#[derive(Debug)]
+pub struct ResolvedAlias {
+	pub alias: String,
+	pub model: String,
+	/// `None` while no sync added the model.
+	pub model_id: Option<Uuid>,
 }
 
 /// A model of the file and what it sets.
@@ -205,8 +241,8 @@ impl ConfigFileEntries {
 			.await
 	}
 
-	/// Records what the file manages from now on: its settings, each with the providers or models it names, its other entries
-	/// and its models.
+	/// Records what the file manages from now on: its settings, each with the providers or models it names, its other entries,
+	/// its models and the aliases of models.
 	///
 	/// # Errors
 	/// Returns a database error when a write fails.
@@ -215,6 +251,7 @@ impl ConfigFileEntries {
 		settings: &BTreeMap<&str, Option<Vec<String>>>,
 		entities: &[ManagedEntity],
 		models: &BTreeMap<String, ModelSection>,
+		aliases: &BTreeMap<String, String>,
 	) -> Result<(), sqlx::Error> {
 		Self::release_all(&mut *connection).await?;
 		for (key, refs) in settings {
@@ -228,13 +265,17 @@ impl ConfigFileEntries {
 		let keys: Vec<&str> = entities.iter().map(|entity| entity.key.as_str()).collect();
 		let ids: Vec<Uuid> = entities.iter().map(|entity| entity.id).collect();
 		let access: Vec<Option<Json<&TeamAccess>>> = entities.iter().map(|entity| entity.access.as_ref().map(Json)).collect();
-		sqlx::query("INSERT INTO config_file_entries (kind, key, entity_id, access) SELECT * FROM UNNEST($1::text[], $2::text[], $3::uuid[], $4::jsonb[])")
-			.bind(kinds)
-			.bind(keys)
-			.bind(ids)
-			.bind(access)
-			.execute(&mut *connection)
-			.await?;
+		let targets: Vec<Option<Json<&Vec<WantedTarget>>>> = entities.iter().map(|entity| entity.targets.as_ref().map(Json)).collect();
+		sqlx::query(
+			"INSERT INTO config_file_entries (kind, key, entity_id, access, wanted) SELECT * FROM UNNEST($1::text[], $2::text[], $3::uuid[], $4::jsonb[], $5::jsonb[])",
+		)
+		.bind(kinds)
+		.bind(keys)
+		.bind(ids)
+		.bind(access)
+		.bind(targets)
+		.execute(&mut *connection)
+		.await?;
 		for budget in entities.iter().filter(|entity| entity.teams.is_some()) {
 			sqlx::query("UPDATE config_file_entries SET refs = $3 WHERE kind = $1 AND key = $2")
 				.bind(budget.kind.as_str())
@@ -248,6 +289,12 @@ impl ConfigFileEntries {
 		sqlx::query("INSERT INTO config_file_entries (kind, key, model) SELECT 'model', * FROM UNNEST($1::text[], $2::jsonb[])")
 			.bind(keys)
 			.bind(sections)
+			.execute(&mut *connection)
+			.await?;
+		let (names, models): (Vec<&String>, Vec<&String>) = aliases.iter().unzip();
+		sqlx::query("INSERT INTO config_file_entries (kind, key, refs) SELECT 'gateway_alias', alias, ARRAY[model] FROM UNNEST($1::text[], $2::text[]) AS named(alias, model)")
+			.bind(names)
+			.bind(models)
 			.execute(connection)
 			.await?;
 		Ok(())
@@ -343,12 +390,77 @@ impl ConfigFileEntries {
 		Ok(budgets.collect())
 	}
 
-	/// The keys of the models the file sets something of.
+	/// The keys of the entries of this kind.
 	///
 	/// # Errors
 	/// Returns a database error when the query fails.
-	pub async fn model_keys(executor: impl PgExecutor<'_>) -> Result<Vec<String>, sqlx::Error> {
-		sqlx::query_scalar("SELECT key FROM config_file_entries WHERE kind = 'model' ORDER BY key").fetch_all(executor).await
+	pub async fn keys(executor: impl PgExecutor<'_>, kind: EntityKind) -> Result<Vec<String>, sqlx::Error> {
+		sqlx::query_scalar("SELECT key FROM config_file_entries WHERE kind = $1 ORDER BY key")
+			.bind(kind.as_str())
+			.fetch_all(executor)
+			.await
+	}
+
+	/// The teams whose use of the gateway the file sets.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn team_gateways(executor: impl PgExecutor<'_>) -> Result<HashSet<Uuid>, sqlx::Error> {
+		let ids: Vec<Uuid> = sqlx::query_scalar("SELECT entity_id FROM config_file_entries WHERE kind = 'team' AND (access->>'gateway')::boolean")
+			.fetch_all(executor)
+			.await?;
+		Ok(ids.into_iter().collect())
+	}
+
+	/// Looks up the targets of the gateway models of the file. A gateway model that was deleted meanwhile is left out.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn resolve_gateway_models(connection: &mut PgConnection) -> Result<Vec<ResolvedTargets>, sqlx::Error> {
+		let rows: Vec<(String, Uuid, Json<Vec<WantedTarget>>)> = sqlx::query_as(
+			"SELECT entry.key, entry.entity_id, entry.wanted FROM config_file_entries entry JOIN gateway_models g ON g.id = entry.entity_id WHERE entry.kind = 'gateway_model' ORDER BY entry.key",
+		)
+		.fetch_all(&mut *connection)
+		.await?;
+		if rows.is_empty() {
+			return Ok(Vec::new());
+		}
+		let names: Vec<&String> = rows.iter().flat_map(|(_, _, wanted)| wanted.iter().map(|target| &target.model)).collect();
+		let ids = Self::find_models(connection, &names).await?;
+		let models = rows.into_iter().map(|(key, id, Json(wanted))| {
+			let (known, unknown): (Vec<WantedTarget>, Vec<WantedTarget>) = wanted.into_iter().partition(|target| ids.contains_key(&target.model));
+			let targets = known.into_iter().filter_map(|WantedTarget { model, priority, weight }| {
+				let model_id = *ids.get(&model)?;
+				Some((model, SaveGatewayModelTarget { model_id, priority, weight }))
+			});
+			ResolvedTargets {
+				key,
+				id,
+				targets: targets.collect(),
+				unknown: unknown.into_iter().map(|target| target.model).collect(),
+			}
+		});
+		Ok(models.collect())
+	}
+
+	/// Looks up the models that aliases of the file stand for.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn resolve_gateway_aliases(connection: &mut PgConnection) -> Result<Vec<ResolvedAlias>, sqlx::Error> {
+		let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, refs[1] FROM config_file_entries WHERE kind = 'gateway_alias' ORDER BY key")
+			.fetch_all(&mut *connection)
+			.await?;
+		if rows.is_empty() {
+			return Ok(Vec::new());
+		}
+		let ids = Self::find_models(connection, &rows.iter().map(|(_, model)| model).collect::<Vec<_>>()).await?;
+		let aliases = rows.into_iter().map(|(alias, model)| ResolvedAlias {
+			alias,
+			model_id: ids.get(&model).copied(),
+			model,
+		});
+		Ok(aliases.collect())
 	}
 
 	/// Looks up the models the file sets something of.

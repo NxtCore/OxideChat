@@ -1,3 +1,4 @@
+use super::config_file::check_not_in_file;
 use super::admin::{AdminAudit, write_admin_audit};
 use super::admin_keys::team_rules;
 use super::keys::GatewayKeyRuleRow;
@@ -21,6 +22,7 @@ struct TeamRow {
 	gateway_max_concurrent_requests: Option<i32>,
 	key_count: i64,
 	active_key_count: i64,
+	managed_by_config_file: bool,
 }
 
 impl BaseType for GatewayAdminTeamResponse {}
@@ -31,7 +33,9 @@ macro_rules! select_teams {
 	SELECT t.id, t.name, t.is_default, t.gateway_enabled, t.gateway_max_concurrent_requests,
 	       (SELECT COUNT(*) FROM gateway_api_keys k WHERE k.team_id = t.id) AS key_count,
 	       (SELECT COUNT(*) FROM gateway_api_keys k
-	        WHERE k.team_id = t.id AND k.revoked_at IS NULL AND k.is_enabled AND k.admin_disabled_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > NOW())) AS active_key_count
+	        WHERE k.team_id = t.id AND k.revoked_at IS NULL AND k.is_enabled AND k.admin_disabled_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > NOW())) AS active_key_count,
+	       EXISTS (SELECT 1 FROM config_file_entries entry
+	               WHERE entry.kind = 'team' AND entry.entity_id = t.id AND (entry.access->>'gateway')::boolean) AS managed_by_config_file
 	FROM teams t
 "#
 	};
@@ -45,12 +49,29 @@ fn rules_snapshot(rows: &[GatewayKeyRuleRow]) -> Value {
 	)
 }
 
-async fn stored_rules(tx: &mut Transaction<'_, Postgres>, team_id: &Uuid) -> Result<Vec<GatewayKeyRuleRow>, sqlx::Error> {
+pub(super) async fn stored_rules(tx: &mut Transaction<'_, Postgres>, team_id: &Uuid) -> Result<Vec<GatewayKeyRuleRow>, sqlx::Error> {
 	sqlx::query_as::<_, GatewayKeyRuleRow>(
 		"SELECT id, route_class, metric, capacity, refill_period_seconds FROM gateway_rate_limit_rules
 		 WHERE team_id = $1 AND is_enabled ORDER BY route_class, metric, refill_period_seconds",
 	)
 	.bind(team_id)
+	.fetch_all(&mut **tx)
+	.await
+}
+
+pub(super) async fn replace_rules(tx: &mut Transaction<'_, Postgres>, team_id: &Uuid, columns: &RuleColumns) -> Result<Vec<GatewayKeyRuleRow>, sqlx::Error> {
+	sqlx::query("DELETE FROM gateway_rate_limit_rules WHERE team_id = $1").bind(team_id).execute(&mut **tx).await?;
+	sqlx::query_as::<_, GatewayKeyRuleRow>(
+		"INSERT INTO gateway_rate_limit_rules (team_id, route_class, metric, capacity, refill_period_seconds)
+		 SELECT $1, route_class, metric, capacity, refill_period_seconds FROM UNNEST($2::text[], $3::text[], $4::bigint[], $5::int[])
+		 AS r(route_class, metric, capacity, refill_period_seconds)
+		 RETURNING id, route_class, metric, capacity, refill_period_seconds",
+	)
+	.bind(team_id)
+	.bind(&columns.classes)
+	.bind(&columns.metrics)
+	.bind(&columns.capacities)
+	.bind(&columns.periods)
 	.fetch_all(&mut **tx)
 	.await
 }
@@ -73,6 +94,7 @@ fn assemble(row: TeamRow, rules: Vec<GatewayKeyRuleResponse>) -> GatewayAdminTea
 		rules,
 		key_count: row.key_count,
 		active_key_count: row.active_key_count,
+		managed_by_config_file: row.managed_by_config_file,
 	}
 }
 
@@ -131,28 +153,17 @@ impl GatewayAdminTeamResponse {
 	///
 	/// # Errors
 	///
-	/// Returns [`GatewayAdminError::TeamNotFound`], a rule, concurrency or reason validation error, or a storage error.
+	/// Returns [`GatewayAdminError::TeamNotFound`], [`GatewayAdminError::ManagedByConfigFile`], a rule, concurrency or reason
+	/// validation error, or a storage error.
 	pub async fn replace_limits(pool: &PgPool, actor_id: &Uuid, team_id: &Uuid, request: &SetGatewayTeamLimitsRequest) -> Result<Self, GatewayAdminError> {
 		let reason = normalize_reason(request.reason.as_deref())?;
 		validate_concurrency(request.max_concurrent_requests)?;
 		let columns = RuleColumns::validated(&request.rules)?;
 		let mut tx = pool.begin().await?;
 		let before_concurrency = lock_team_limits(&mut tx, team_id).await?;
+		check_not_in_file(&mut tx, team_id).await?;
 		let before_rules = stored_rules(&mut tx, team_id).await?;
-		sqlx::query("DELETE FROM gateway_rate_limit_rules WHERE team_id = $1").bind(team_id).execute(&mut *tx).await?;
-		let after_rules = sqlx::query_as::<_, GatewayKeyRuleRow>(
-			"INSERT INTO gateway_rate_limit_rules (team_id, route_class, metric, capacity, refill_period_seconds)
-			 SELECT $1, route_class, metric, capacity, refill_period_seconds FROM UNNEST($2::text[], $3::text[], $4::bigint[], $5::int[])
-			 AS r(route_class, metric, capacity, refill_period_seconds)
-			 RETURNING id, route_class, metric, capacity, refill_period_seconds",
-		)
-		.bind(team_id)
-		.bind(&columns.classes)
-		.bind(&columns.metrics)
-		.bind(&columns.capacities)
-		.bind(&columns.periods)
-		.fetch_all(&mut *tx)
-		.await?;
+		let after_rules = replace_rules(&mut tx, team_id, &columns).await?;
 		sqlx::query("UPDATE teams SET gateway_max_concurrent_requests = $2, updated_at = NOW() WHERE id = $1")
 			.bind(team_id)
 			.bind(request.max_concurrent_requests)
@@ -181,7 +192,8 @@ impl GatewayAdminTeamResponse {
 	///
 	/// # Errors
 	///
-	/// Returns [`GatewayAdminError::TeamNotFound`], [`GatewayAdminError::ReasonInvalid`] or a storage error.
+	/// Returns [`GatewayAdminError::TeamNotFound`], [`GatewayAdminError::ManagedByConfigFile`],
+	/// [`GatewayAdminError::ReasonInvalid`] or a storage error.
 	pub async fn set_access(pool: &PgPool, actor_id: &Uuid, team_id: &Uuid, request: &SetGatewayTeamAccessRequest) -> Result<Self, GatewayAdminError> {
 		let reason = normalize_reason(request.reason.as_deref())?;
 		let mut tx = pool.begin().await?;
@@ -190,6 +202,7 @@ impl GatewayAdminTeamResponse {
 			.fetch_optional(&mut *tx)
 			.await?
 			.ok_or(GatewayAdminError::TeamNotFound)?;
+		check_not_in_file(&mut tx, team_id).await?;
 		sqlx::query("UPDATE teams SET gateway_enabled = $2, updated_at = NOW() WHERE id = $1")
 			.bind(team_id)
 			.bind(request.enabled)

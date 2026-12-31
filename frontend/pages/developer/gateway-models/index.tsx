@@ -3,6 +3,7 @@ import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlButton} from '../../../ui/html';
 import SettingsPage from '../../../components/settings/SettingsPage';
+import ConfigFileBadge from '../../../components/settings/ConfigFileBadge';
 import SettingsListSkeleton from '../../../components/settings/ListSkeleton';
 import DeveloperGatewayAliasesTab from '../../../components/developer/gateway/AliasesTab';
 import DeveloperGatewayDeleteDialog from '../../../components/developer/gateway/DeleteDialog';
@@ -44,6 +45,8 @@ export default function PagesDeveloperGatewayModelsIndex(props: ComponentProps) 
 	const TABS = ['models', 'aliases'] as const;
 	const tab = ref<(typeof TABS)[number]>('models');
 	const canEdit = computed(() => store.hasPermission(ADMIN_DEVELOPER_MODELS_EDIT));
+
+	const canChange = (model: AdminGatewayModelResponse) => canEdit.value && !model.managed_by_config_file;
 
 	function summary(model: AdminGatewayModelResponse): string {
 		const providers = new Set(model.targets.map(target => target.provider_name)).size;
@@ -166,6 +169,9 @@ export default function PagesDeveloperGatewayModelsIndex(props: ComponentProps) 
 														<NuxtLink class='min-w-0 flex-1' to={`/developer/gateway-models/${model().id}`}>
 															<View class='flex flex-wrap items-center gap-1.5'>
 																<Text class='shrink min-w-auto font-mono text-sm font-medium text-foreground'>{model().name}</Text>
+																<If when={model().managed_by_config_file}>
+																	<ConfigFileBadge />
+																</If>
 																<Each of={each(model().aliases)} key={alias => alias}>
 																	{alias => (
 																		<Text
@@ -196,6 +202,7 @@ export default function PagesDeveloperGatewayModelsIndex(props: ComponentProps) 
 															<ShadSwitch
 																testID='gateway-model-enabled'
 																modelValue={model().enabled}
+																disabled={model().managed_by_config_file}
 																accessibilityLabel={t('enabled')}
 																onUpdateModelValue={value => setEnabled(model(), Boolean(value))}
 															/>
@@ -219,10 +226,10 @@ export default function PagesDeveloperGatewayModelsIndex(props: ComponentProps) 
 																		router.push(`/developer/gateway-models/${model().id}`);
 																	}}
 																>
-																	<If when={canEdit.value} else={<Eye class='mr-2 h-4 w-4' />}>
+																	<If when={canChange(model())} else={<Eye class='mr-2 h-4 w-4' />}>
 																		<Pencil class='mr-2 h-4 w-4' />
 																	</If>
-																	<Text class='shrink min-w-auto'>{t(canEdit.value ? 'edit' : 'view')}</Text>
+																	<Text class='shrink min-w-auto'>{t(canChange(model()) ? 'edit' : 'view')}</Text>
 																</ShadDropdownMenuItem>
 																<If when={canEdit.value}>
 																	<ShadDropdownMenuItem
@@ -235,6 +242,8 @@ export default function PagesDeveloperGatewayModelsIndex(props: ComponentProps) 
 																		<CopyPlus class='mr-2 h-4 w-4' />
 																		<Text class='shrink min-w-auto'>{t('duplicate')}</Text>
 																	</ShadDropdownMenuItem>
+																</If>
+																<If when={canChange(model())}>
 																	<ShadDropdownMenuSeparator class='bg-border' />
 																	<ShadDropdownMenuItem
 																		class='text-destructive focus:bg-destructive/10'

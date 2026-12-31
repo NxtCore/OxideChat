@@ -638,6 +638,69 @@ providers:
 		}
 	}
 
+	mod gateway {
+		use super::*;
+
+		const PROVIDER: &str = "providers: { main: { kind: OPENAI_COMPAT, base_url: 'https://llm.example.com/v1', models: [{ id: a }, { id: b }] } }\n";
+
+		fn codes(text: &str) -> Vec<(&'static str, String)> {
+			problems(&format!("version: 1\n{PROVIDER}{text}")).into_iter().map(|problem| (problem.code, problem.path.to_string())).collect()
+		}
+
+		fn is(code: &'static str, path: &str) -> (&'static str, String) {
+			(code, path.to_owned())
+		}
+
+		#[test]
+		fn every_name_is_used_once() {
+			let text = "gateway:\n  models:\n    fast: { aliases: [quick, Quick], targets: [{ model: main/a }] }\n    slow: { name: QUICK, targets: [{ model: main/a }] }\n    Bad: { name: presets/x, aliases: ['a b'], targets: [{ model: main/a }] }\n  aliases: { Fast: main/a, own: main/c, other: elsewhere/a }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("invalid_value", "gateway.models.fast.aliases[1]"),
+					is("invalid_value", "gateway.models.slow.name"),
+					is("invalid_value", "gateway.models.Bad"),
+					is("invalid_value", "gateway.models.Bad.name"),
+					is("invalid_value", "gateway.models.Bad.aliases[0]"),
+					is("invalid_value", "gateway.aliases.Fast"),
+					is("unknown_model", "gateway.aliases.own"),
+					is("unknown_provider", "gateway.aliases.other"),
+				]
+			);
+		}
+
+		#[test]
+		fn targets_are_in_order_and_unique() {
+			let text = "gateway:\n  models:\n    none: { targets: [] }\n    missing: { retries: 6 }\n    order: { targets: [{ model: main/a, priority: 1 }, { model: main/b, priority: 0 }] }\n    twice: { targets: [{ model: main/a }, { model: main/a, weight: 0 }] }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("too_few_items", "gateway.models.none.targets"),
+					is("missing_field", "gateway.models.missing.targets"),
+					is("out_of_range", "gateway.models.missing.retries"),
+					is("invalid_value", "gateway.models.order.targets[1].priority"),
+					is("invalid_value", "gateway.models.twice.targets[1].model"),
+					is("out_of_range", "gateway.models.twice.targets[1].weight"),
+				]
+			);
+		}
+
+		#[test]
+		fn team_limits_can_be_enforced() {
+			let text = "teams:\n  dev:\n    gateway:\n      max_concurrent_requests: 0\n      limits:\n        - { route_class: utility, metric: tokens, capacity: 1, refill_period_seconds: 1 }\n        - { metric: requests, capacity: 1, refill_period_seconds: 60 }\n        - { route_class: inference, metric: requests, capacity: 2, refill_period_seconds: 60 }\n        - { metric: requests, capacity: 0, refill_period_seconds: 0 }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("out_of_range", "teams.dev.gateway.max_concurrent_requests"),
+					is("invalid_value", "teams.dev.gateway.limits[0].metric"),
+					is("invalid_value", "teams.dev.gateway.limits[2]"),
+					is("out_of_range", "teams.dev.gateway.limits[3].capacity"),
+					is("out_of_range", "teams.dev.gateway.limits[3].refill_period_seconds"),
+				]
+			);
+		}
+	}
+
 	mod schema {
 		use super::*;
 

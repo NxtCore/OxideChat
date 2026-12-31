@@ -8,6 +8,7 @@ mod command;
 mod costs;
 mod document;
 mod entries;
+mod gateway;
 mod matcher;
 mod problem;
 mod provider;
@@ -33,6 +34,7 @@ pub use schema::json_schema;
 
 use access::{RoleSection, SignInSection, TeamSection};
 use costs::BudgetSection;
+use gateway::GatewaySection;
 use provider::ProviderSection;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -73,6 +75,9 @@ pub struct ConfigFile {
 	/// Settings and prices of single models, by `<provider>/<model>`.
 	#[serde(default)]
 	pub models: BTreeMap<String, ModelSection>,
+	/// Names of the API besides the models of the providers.
+	#[serde(default)]
+	pub gateway: GatewaySection,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

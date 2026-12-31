@@ -1,4 +1,5 @@
 mod budgets;
+mod gateway;
 mod models;
 mod providers;
 mod roles;
@@ -32,6 +33,8 @@ pub enum ApplyError {
 	Entry { section: &'static str, key: String, error: AppError },
 	#[error("`teams.{0}` could not be saved: another team already has this name. Rename or delete that team in the settings pages first")]
 	TeamName(String),
+	#[error("`gateway.models.{0}` could not be saved: a gateway model outside the file already has its name or one of its aliases as name. Rename or delete that one in the developer pages first")]
+	GatewayName(String),
 	#[error("the roles could not be saved: {0}")]
 	Roles(#[from] RoleError),
 	#[error("a secret could not be encrypted: {0}")]
@@ -65,6 +68,8 @@ pub struct Applied {
 	pub unreachable: Vec<(String, String)>,
 	/// Models whose price does not count, because it misses the input or output rate and none is known.
 	pub unpriced: Vec<String>,
+	/// What else an administrator should know, as sentences.
+	pub notes: Vec<String>,
 }
 
 impl Applied {
@@ -81,9 +86,7 @@ impl Applied {
 		}
 		let changes = self.changes.entry(kind).or_default();
 		for name in names {
-			if !changes.created.contains(&name) && !changes.updated.contains(&name) {
-				changes.updated.push(name);
-			}
+			changes.note_updated(name);
 		}
 	}
 }
@@ -95,11 +98,17 @@ pub struct Changes {
 	pub updated: Vec<String>,
 	/// Existed in the settings pages and is managed by the file now.
 	pub adopted: Vec<String>,
-	/// No longer in the file and left to the settings pages; providers, sign-in providers and budgets are disabled first.
+	/// No longer in the file and left to the settings pages; what can be disabled is disabled first.
 	pub removed: Vec<String>,
 }
 
 impl Changes {
+	fn note_updated(&mut self, name: String) {
+		if !self.created.contains(&name) && !self.updated.contains(&name) {
+			self.updated.push(name);
+		}
+	}
+
 	fn adopt(&mut self, name: &str, adopted: bool) {
 		if adopted {
 			self.adopted.push(name.to_owned());
@@ -137,6 +146,7 @@ impl ResolvedConfig {
 		entities.extend(self.apply_teams(tx, applied).await?);
 		entities.extend(self.apply_budgets(tx, applied).await?);
 		entities.extend(self.apply_sign_in(tx, endpoints, applied).await?);
+		entities.extend(self.apply_gateway_models(tx, applied).await?);
 		self.note_removed_models(tx, applied).await?;
 		Ok(entities)
 	}
@@ -164,7 +174,7 @@ impl ResolvedConfig {
 			values.insert(key.to_owned(), value);
 			names.insert(key, references);
 		}
-		ConfigFileEntries::replace(tx, &names, entities, &self.models).await?;
+		ConfigFileEntries::replace(tx, &names, entities, &self.models, &self.gateway.aliases).await?;
 		for resolved in ConfigFileEntries::resolve_settings(tx).await? {
 			applied.unknown.extend(resolved.unknown.into_iter().map(|name| (resolved.key.clone(), name)));
 			values.insert(resolved.key, resolved.value);
@@ -172,17 +182,25 @@ impl ResolvedConfig {
 		Ok(values)
 	}
 
-	/// Stores what the entries of the file name: the models of teams, the teams of budgets and the models themselves.
+	/// Stores what the entries of the file name: the models of teams, gateway models and aliases, the teams of budgets and
+	/// the models themselves.
 	async fn apply_references(&self, tx: &mut Transaction<'_, Postgres>, applied: &mut Applied) -> Result<(), sqlx::Error> {
 		let access = teams::store_access(tx).await?;
 		let budgets = budgets::store_teams(tx).await?;
 		let models = models::store(tx).await?;
+		let targets = gateway::store_targets(tx).await?;
+		let aliases = gateway::store_aliases(tx).await?;
 		let team_names = access.changed.iter().filter_map(|key| self.teams.get(key)).map(|team| team.team.name.clone()).collect();
 		let budget_names = budgets.changed.iter().filter_map(|key| self.budgets.get(key)).map(|budget| budget.budget.name.clone()).collect();
+		let gateway_names = targets.changed.iter().filter_map(|key| self.gateway.models.get(key)).map(|gateway| gateway.model.name.clone()).collect();
 		applied.note_updated(EntityKind::Team, team_names);
 		applied.note_updated(EntityKind::Budget, budget_names);
 		applied.note_updated(EntityKind::Model, models.changed);
-		applied.unknown.extend(access.unknown.into_iter().chain(budgets.unknown).chain(models.unknown));
+		applied.note_updated(EntityKind::GatewayModel, gateway_names);
+		applied.note_updated(EntityKind::GatewayAlias, aliases.changed);
+		let unknown = [access.unknown, budgets.unknown, models.unknown, targets.unknown, aliases.unknown];
+		applied.unknown.extend(unknown.into_iter().flatten());
+		applied.notes.extend(targets.notes.into_iter().chain(aliases.notes));
 		applied.unpriced = models.unpriced;
 		Ok(())
 	}
@@ -195,10 +213,12 @@ struct ReferenceChanges {
 	changed: Vec<String>,
 	/// Names nothing is known for, by the entry.
 	unknown: Vec<(String, String)>,
+	/// What else an administrator should know, as sentences.
+	notes: Vec<String>,
 }
 
-/// Looks up again what the settings, teams and budgets of the file name and which models it sets, after a sync may have
-/// added them.
+/// Looks up again what the settings and entries of the file name and which models it sets, after a sync may have added
+/// them.
 /// Returns whether a stored setting changed.
 ///
 /// # Errors
@@ -209,14 +229,7 @@ pub async fn refresh_references(pool: &PgPool) -> Result<bool, sqlx::Error> {
 	let resolved = ConfigFileEntries::resolve_settings(&mut tx).await?;
 	let settings: BTreeMap<String, Option<String>> = resolved.into_iter().map(|setting| (setting.key, setting.value)).collect();
 	let settings = if settings.is_empty() { BTreeMap::new() } else { Config::store_managed(&mut tx, &settings).await? };
-	let teams = teams::store_access(&mut tx).await?.changed;
-	let budgets = budgets::store_teams(&mut tx).await?.changed;
-	let models = models::store(&mut tx).await?;
-	let changes: BTreeMap<EntityKind, Changes> = [(EntityKind::Team, teams), (EntityKind::Budget, budgets), (EntityKind::Model, models.changed)]
-		.into_iter()
-		.filter(|(_, updated)| !updated.is_empty())
-		.map(|(kind, updated)| (kind, Changes { updated, ..Changes::default() }))
-		.collect();
+	let (changes, models) = refresh_entries(&mut tx).await?;
 	audit(&mut tx, &settings, &changes).await?;
 	tx.commit().await?;
 	invalidate_caches(&changes);
@@ -229,12 +242,36 @@ pub async fn refresh_references(pool: &PgPool) -> Result<bool, sqlx::Error> {
 	Ok(!settings.is_empty())
 }
 
+/// Stores what the entries of the file name now and returns the entries that changed and what became of the models.
+async fn refresh_entries(tx: &mut Transaction<'_, Postgres>) -> Result<(BTreeMap<EntityKind, Changes>, models::ModelChanges), sqlx::Error> {
+	let teams = teams::store_access(tx).await?.changed;
+	let budgets = budgets::store_teams(tx).await?.changed;
+	let mut models = models::store(tx).await?;
+	let targets = gateway::store_targets(tx).await?.changed;
+	let aliases = gateway::store_aliases(tx).await?.changed;
+	let updated = [
+		(EntityKind::Team, teams),
+		(EntityKind::Budget, budgets),
+		(EntityKind::Model, std::mem::take(&mut models.changed)),
+		(EntityKind::GatewayModel, targets),
+		(EntityKind::GatewayAlias, aliases),
+	];
+	let changes = updated
+		.into_iter()
+		.filter(|(_, updated)| !updated.is_empty())
+		.map(|(kind, updated)| (kind, Changes { updated, ..Changes::default() }));
+	Ok((changes.collect(), models))
+}
+
 fn invalidate_caches(changes: &BTreeMap<EntityKind, Changes>) {
 	if changes.contains_key(&EntityKind::Team) {
 		crate::types::gateway::cache::invalidate_access();
 	}
 	if changes.contains_key(&EntityKind::Budget) {
 		crate::types::gateway::cache::invalidate_budgets();
+	}
+	if changes.contains_key(&EntityKind::GatewayModel) || changes.contains_key(&EntityKind::GatewayAlias) {
+		crate::types::gateway::cache::invalidate_models();
 	}
 }
 
