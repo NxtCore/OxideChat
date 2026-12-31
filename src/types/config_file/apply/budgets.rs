@@ -27,7 +27,7 @@ impl ResolvedConfig {
 				}
 			};
 			entities.push(ManagedEntity {
-				teams: Some(resolved.teams.clone()),
+				refs: Some(resolved.teams.clone()),
 				..ManagedEntity::new(EntityKind::Budget, key, id)
 			});
 		}

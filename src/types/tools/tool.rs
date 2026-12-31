@@ -1,11 +1,12 @@
 use super::{CreateToolRequest, McpServer, Tool, ToolFunction, ToolResponse, ToolSourceKind, UpdateToolRequest};
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::utils::encryption::{decrypt_object_values, decrypt_schema_secrets, encrypt_object_values, encrypt_schema_secrets, mask_schema_secrets};
 use serde_json::Value;
 use sqlx::types::Json;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-fn protect_tool_source_config(kind: &ToolSourceKind, config: &Value, existing: Option<&Value>) -> Result<Value, crate::utils::encryption::EncryptionError> {
+pub(super) fn protect_tool_source_config(kind: &ToolSourceKind, config: &Value, existing: Option<&Value>) -> Result<Value, crate::utils::encryption::EncryptionError> {
 	if kind != &ToolSourceKind::Http || config.get("headers").is_none() {
 		return Ok(config.clone());
 	}
@@ -225,6 +226,7 @@ impl Tool {
 			tx.rollback().await?;
 			return Ok(None);
 		};
+		Self::check_not_in_file(&mut tx, tool_id).await?;
 		if source_kind == ToolSourceKind::Http
 			&& let Some(updated) = &request.source_config
 		{
@@ -299,6 +301,7 @@ impl Tool {
 			.fetch_optional(&mut *tx)
 			.await?
 			.ok_or(super::ToolSettingsError::NotFound)?;
+		Self::check_not_in_file(&mut tx, tool_id).await?;
 
 		if tool.source_kind == ToolSourceKind::Builtin && tool.source_config.get("builtin_id").and_then(serde_json::Value::as_str) == Some("imagegen") {
 			let model_id = settings
@@ -306,28 +309,7 @@ impl Tool {
 				.and_then(serde_json::Value::as_str)
 				.and_then(|value| Uuid::parse_str(value).ok())
 				.ok_or(super::ToolSettingsError::Invalid)?;
-			let valid = sqlx::query_scalar::<_, bool>(
-				r#"
-				SELECT EXISTS (
-					SELECT 1
-					FROM models m
-					JOIN providers p ON p.id = m.provider_id
-					WHERE m.id = $1
-					  AND m.is_enabled = true
-					  AND p.is_enabled = true
-					  AND p.kind IN ('OPENAI', 'OPENROUTER', 'GOOGLE')
-					  AND EXISTS (
-						  SELECT 1
-						  FROM jsonb_array_elements_text(COALESCE(m.output_modalities, '[]'::jsonb)) AS modality(value)
-						  WHERE LOWER(modality.value) = 'image'
-					  )
-				)
-				"#,
-			)
-			.bind(model_id)
-			.fetch_one(&mut *tx)
-			.await?;
-			if !valid {
+			if !Self::makes_images(&mut *tx, &model_id).await? {
 				return Err(super::ToolSettingsError::Invalid);
 			}
 		}
@@ -339,6 +321,38 @@ impl Tool {
 			.map(|settings| settings.0);
 		let protected = encrypt_schema_secrets(settings, &tool.settings_schema, existing.as_ref())?;
 
+		Self::store_system_settings(&mut tx, tool_id, &protected).await?;
+		tx.commit().await?;
+		Ok(())
+	}
+
+	/// Whether an enabled model can be used by the image tool.
+	pub(super) async fn makes_images(executor: impl sqlx::PgExecutor<'_>, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+		sqlx::query_scalar(
+			r#"
+			SELECT EXISTS (
+				SELECT 1
+				FROM models m
+				JOIN providers p ON p.id = m.provider_id
+				WHERE m.id = $1
+				  AND m.is_enabled = true
+				  AND p.is_enabled = true
+				  AND p.kind IN ('OPENAI', 'OPENROUTER', 'GOOGLE')
+				  AND EXISTS (
+					  SELECT 1
+					  FROM jsonb_array_elements_text(COALESCE(m.output_modalities, '[]'::jsonb)) AS modality(value)
+					  WHERE LOWER(modality.value) = 'image'
+				  )
+			)
+			"#,
+		)
+		.bind(model_id)
+		.fetch_one(executor)
+		.await
+	}
+
+	/// Stores the settings of the installation for a tool; their secrets must be encrypted.
+	pub(super) async fn store_system_settings(tx: &mut sqlx::PgConnection, tool_id: &Uuid, settings: &Value) -> Result<(), sqlx::Error> {
 		sqlx::query(
 			r#"
 			INSERT INTO user_tool_settings (user_id, tool_id, settings)
@@ -348,10 +362,9 @@ impl Tool {
 			"#,
 		)
 		.bind(tool_id)
-		.bind(&protected)
-		.execute(&mut *tx)
+		.bind(settings)
+		.execute(tx)
 		.await?;
-		tx.commit().await?;
 		Ok(())
 	}
 
@@ -451,8 +464,16 @@ impl Tool {
 			.await
 	}
 
-	pub async fn delete_system(pool: &sqlx::PgPool, id: &Uuid) -> Result<bool, sqlx::Error> {
-		let result = sqlx::query("DELETE FROM tools WHERE id = $1 AND owner_id IS NULL").bind(id).execute(pool).await?;
+	/// Deletes a system tool and returns whether it existed.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the configuration file sets the tool or the database fails.
+	pub async fn delete_system(pool: &sqlx::PgPool, id: &Uuid) -> Result<bool, crate::types::AppError> {
+		let mut tx = pool.begin().await?;
+		let result = sqlx::query("DELETE FROM tools WHERE id = $1 AND owner_id IS NULL").bind(id).execute(&mut *tx).await?;
+		Self::check_not_in_file(&mut tx, id).await?;
+		tx.commit().await?;
 		Ok(result.rows_affected() > 0)
 	}
 
@@ -616,6 +637,21 @@ impl Tool {
 		.fetch_all(pool)
 		.await
 	}
+
+	/// The tool as the settings pages see it.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when a query fails.
+	pub async fn into_admin_response(self, pool: &sqlx::PgPool) -> Result<ToolResponse, sqlx::Error> {
+		let functions = ToolFunction::list_by_tool(pool, &self.id).await?;
+		let managed_by_config_file = ConfigFileEntries::manages(pool, EntityKind::Tool, &[self.id]).await?;
+		Ok(ToolResponse {
+			managed_by_config_file,
+			..ToolResponse::from_tool_with_functions(self, functions)
+		})
+	}
+
 	/// List tools as API responses: all system tools for `None`, or the enabled
 	/// tools a user may use (without system prompts) for `Some(user_id)`.
 	pub async fn list_responses(pool: &sqlx::PgPool, user_id: Option<&Uuid>) -> Result<Vec<ToolResponse>, sqlx::Error> {
@@ -648,6 +684,11 @@ impl Tool {
 
 		if user_id.is_some() {
 			responses = responses.into_iter().map(ToolResponse::into_public).collect();
+		} else {
+			let in_file = ConfigFileEntries::ids(pool, EntityKind::Tool).await?;
+			for response in &mut responses {
+				response.managed_by_config_file = in_file.contains(&response.id);
+			}
 		}
 		Ok(responses)
 	}

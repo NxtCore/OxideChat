@@ -6,4 +6,8 @@ export type Tool = { id: string, owner_id: string | null, name: string, display_
 /**
  * Whether the admin test can run it (`tools.can_test`).
  */
-can_test: boolean, mcp_server_id: string | null, mcp_server_name: string | null, created_at: string, updated_at: string, };
+can_test: boolean, mcp_server_id: string | null, mcp_server_name: string | null, 
+/**
+ * Whether the configuration file sets the tool, so that it cannot be changed here.
+ */
+managed_by_config_file: boolean, created_at: string, updated_at: string, };

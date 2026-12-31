@@ -3,6 +3,8 @@ import {useEmit, useModel, each} from '../../../lib/vue';
 import {ShadSelect, ShadSelectTrigger, ShadSelectValue, ShadSelectContent, ShadSelectItem, ShadButton} from '../../../ui';
 import {Sparkles, Key, Loader2} from '../../../lib/icons';
 import DefaultModelPicker from '../DefaultModelPicker';
+import ConfigFileNotice from '../ConfigFileNotice';
+import {DisabledArea} from '../../../ui/html';
 import {useMainStore} from '../../../stores';
 import type {Tool} from '../../../../legacy/types/tools';
 import {
@@ -34,6 +36,7 @@ export default function SettingsToolsSettingsDialog(
 	const store = useMainStore();
 
 	const saving = ref(false);
+	const managed = computed(() => !!props.tool?.managed_by_config_file);
 	const userSettings = ref<Record<string, string>>({});
 
 	const builtinToolTemplates = useBuiltinToolTemplates();
@@ -107,75 +110,80 @@ export default function SettingsToolsSettingsDialog(
 					</DialogDescription>
 				</DialogHeader>
 				<View class='block space-y-4 py-4'>
-					<Each of={Object.entries(settingsFields.value)} key={([key]) => key}>
-						{entry => {
-							const [key, field] = [() => entry()[0], () => entry()[1]];
-							return (
-								<View class='block space-y-2'>
-									<Label for={`setting-${key()}`}>
-										<Text>{field().title || key()}</Text>
-									</Label>
-									<If
-										when={field().format === 'model-picker'}
-										else={
-											<If
-												when={field().enum && field().enum.length > 0}
-												else={
-													<Input
-														id={`setting-${key()}`}
-														testID={`setting-${key()}`}
+					<If when={managed.value}>
+						<ConfigFileNotice hint='tool' testID='tool-settings-config-file' />
+					</If>
+					<DisabledArea disabled={managed.value}>
+						<Each of={Object.entries(settingsFields.value)} key={([key]) => key}>
+							{entry => {
+								const [key, field] = [() => entry()[0], () => entry()[1]];
+								return (
+									<View class='block space-y-2'>
+										<Label for={`setting-${key()}`}>
+											<Text>{field().title || key()}</Text>
+										</Label>
+										<If
+											when={field().format === 'model-picker'}
+											else={
+												<If
+													when={field().enum && field().enum.length > 0}
+													else={
+														<Input
+															id={`setting-${key()}`}
+															testID={`setting-${key()}`}
+															modelValue={userSettings.value[key()]}
+															onUpdateModelValue={($value: any) => {
+																userSettings.value[key()] = $value;
+															}}
+															type={field().secret ? 'password' : 'text'}
+															placeholder={field().description || ''}
+														/>
+													}
+												>
+													<ShadSelect
 														modelValue={userSettings.value[key()]}
 														onUpdateModelValue={($value: any) => {
 															userSettings.value[key()] = $value;
 														}}
-														type={field().secret ? 'password' : 'text'}
-														placeholder={field().description || ''}
-													/>
-												}
-											>
-												<ShadSelect
-													modelValue={userSettings.value[key()]}
-													onUpdateModelValue={($value: any) => {
-														userSettings.value[key()] = $value;
-													}}
-												>
-													<ShadSelectTrigger class='w-full' id={`setting-${key()}`} testID={`setting-${key()}`}>
-														<ShadSelectValue placeholder={store.getTranslation('settings.tools.select_placeholder')} />
-													</ShadSelectTrigger>
-													<ShadSelectContent>
-														<Each of={each(field().enum)} key={option => option}>
-															{option => (
-																<ShadSelectItem value={option()}>
-																	<Text>{option()}</Text>
-																</ShadSelectItem>
-															)}
-														</Each>
-													</ShadSelectContent>
-												</ShadSelect>
-											</If>
-										}
-									>
-										<DefaultModelPicker
-											modelValue={userSettings.value[key()]}
-											onUpdateModelValue={($value: any) => {
-												userSettings.value[key()] = $value;
-											}}
-											endpoint={adminImageModelsPath}
-											providerEndpoint={adminImageModelProvidersPath}
-											selectedModelEndpoint={adminModelsPath}
-											valueMode='uuid'
-											placeholder={imageModelPlaceholder.value}
-										/>
-									</If>
-									<If when={field().description && field().enum}>
-										<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-											{field().description}
-										</Text>
-									</If>
-								</View>
-							);
-						}}
-					</Each>
+													>
+														<ShadSelectTrigger class='w-full' id={`setting-${key()}`} testID={`setting-${key()}`}>
+															<ShadSelectValue placeholder={store.getTranslation('settings.tools.select_placeholder')} />
+														</ShadSelectTrigger>
+														<ShadSelectContent>
+															<Each of={each(field().enum)} key={option => option}>
+																{option => (
+																	<ShadSelectItem value={option()}>
+																		<Text>{option()}</Text>
+																	</ShadSelectItem>
+																)}
+															</Each>
+														</ShadSelectContent>
+													</ShadSelect>
+												</If>
+											}
+										>
+											<DefaultModelPicker
+												modelValue={userSettings.value[key()]}
+												onUpdateModelValue={($value: any) => {
+													userSettings.value[key()] = $value;
+												}}
+												endpoint={adminImageModelsPath}
+												providerEndpoint={adminImageModelProvidersPath}
+												selectedModelEndpoint={adminModelsPath}
+												valueMode='uuid'
+												placeholder={imageModelPlaceholder.value}
+											/>
+										</If>
+										<If when={field().description && field().enum}>
+											<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+												{field().description}
+											</Text>
+										</If>
+									</View>
+								);
+							}}
+						</Each>
+					</DisabledArea>
 				</View>
 				<DialogFooter>
 					<ShadButton
@@ -184,14 +192,16 @@ export default function SettingsToolsSettingsDialog(
 							open.value = false;
 						}}
 					>
-						<Text class='shrink min-w-auto'>{store.getTranslation('common.cancel')}</Text>
+						<Text class='shrink min-w-auto'>{store.getTranslation(managed.value ? 'common.close' : 'common.cancel')}</Text>
 					</ShadButton>
-					<ShadButton onClick={saveSettings} disabled={saving.value}>
-						<If when={saving.value}>
-							<Loader2 class='h-4 w-4 animate-spin' />
-						</If>
-						<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
-					</ShadButton>
+					<If when={!managed.value}>
+						<ShadButton onClick={saveSettings} disabled={saving.value}>
+							<If when={saving.value}>
+								<Loader2 class='h-4 w-4 animate-spin' />
+							</If>
+							<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
+						</ShadButton>
+					</If>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>

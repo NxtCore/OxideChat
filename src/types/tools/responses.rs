@@ -52,6 +52,8 @@ pub struct ToolResponse {
 	pub can_test: bool,
 	pub mcp_server_id: Option<Uuid>,
 	pub mcp_server_name: Option<String>,
+	/// Whether the configuration file sets the tool, so that it cannot be changed here.
+	pub managed_by_config_file: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -83,6 +85,7 @@ impl ToolResponse {
 			can_test: t.can_test,
 			mcp_server_id,
 			mcp_server_name: None,
+			managed_by_config_file: false,
 			created_at: t.created_at,
 			updated_at: t.updated_at,
 		}
@@ -109,6 +112,7 @@ impl From<Tool> for ToolResponse {
 			can_test: t.can_test,
 			mcp_server_id,
 			mcp_server_name: None,
+			managed_by_config_file: false,
 			created_at: t.created_at,
 			updated_at: t.updated_at,
 		}
@@ -128,6 +132,8 @@ pub struct McpServerResponse {
 	pub last_health_check: Option<DateTime<Utc>>,
 	pub health_status: Option<String>,
 	pub discovered_tools: Vec<String>,
+	/// Whether the configuration file sets the server, so that it cannot be changed here.
+	pub managed_by_config_file: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -144,6 +150,7 @@ impl From<McpServer> for McpServerResponse {
 			last_health_check: s.last_health_check,
 			health_status: s.health_status,
 			discovered_tools: vec![],
+			managed_by_config_file: false,
 			created_at: s.created_at,
 			updated_at: s.updated_at,
 		}

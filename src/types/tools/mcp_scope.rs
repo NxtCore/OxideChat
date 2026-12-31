@@ -1,5 +1,6 @@
 use super::{CreateMcpServerRequest, McpHttpConfig, McpServer, McpServerResponse, UpdateMcpServerRequest};
 use crate::types::AppError;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::utils::response::ErrorCode;
 use crate::utils::tools::mcp::{McpUrlPolicy, is_browser_mcp_url, is_remote_mcp_url_syntax_allowed, validate_remote_mcp_url};
 use uuid::Uuid;
@@ -61,12 +62,16 @@ impl McpScope {
 			return Ok(Vec::new());
 		}
 		let server_ids: Vec<Uuid> = servers.iter().map(|s| s.id).collect();
+		let in_file = ConfigFileEntries::ids(pool, EntityKind::McpServer).await?;
 		let mut names_by_server = super::Tool::names_for_mcp_servers(pool, &server_ids, self.owner_id()).await.unwrap_or_default();
 		Ok(servers
 			.into_iter()
 			.map(|server| {
 				let names = names_by_server.remove(&server.id).unwrap_or_default();
-				server.into_response_with_tool_names(names)
+				McpServerResponse {
+					managed_by_config_file: in_file.contains(&server.id),
+					..server.into_response_with_tool_names(names)
+				}
 			})
 			.collect())
 	}

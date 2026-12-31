@@ -701,6 +701,80 @@ providers:
 		}
 	}
 
+	mod tools {
+		use super::*;
+
+		fn codes(text: &str) -> Vec<(&'static str, String)> {
+			problems(&format!("version: 1\n{text}")).into_iter().map(|problem| (problem.code, problem.path.to_string())).collect()
+		}
+
+		fn is(code: &'static str, path: &str) -> (&'static str, String) {
+			(code, path.to_owned())
+		}
+
+		#[test]
+		fn built_in_tools_need_their_settings_while_they_are_on() {
+			let off = "tools: { web_search: { enabled: false }, image_generation: { enabled: false }, subagents: {}, knowledge_search: { enabled: false } }\n";
+			assert_eq!(codes(off), []);
+			let text = "tools:\n  web_search: {}\n  image_generation: {}\n";
+			assert_eq!(codes(text), [is("invalid_value", "tools.web_search"), is("invalid_value", "tools.web_search"), is("invalid_value", "tools.image_generation")]);
+			let text = "tools:\n  web_search: { provider: tavily, api_key: plain, region: eu }\n  image_generation: { model: paint }\n  subagents: { model: x }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("plain_secret", "tools.web_search.api_key"),
+					is("invalid_value", "tools.web_search.region"),
+					is("invalid_value", "tools.image_generation.model"),
+					is("unknown_field", "tools.subagents.model"),
+				]
+			);
+		}
+
+		#[test]
+		fn http_tools_can_be_called() {
+			let text = "tools:\n  http:\n    ok: { url: 'https://a.example/x?q={{input.q}}', functions: [{ input_schema: { type: object, properties: { q: { type: string } } } }] }\n    websearch: { url: 'https://a.example', functions: [{}] }\n    other: { name: OK, url: 'https://a.example', headers: { X-Key: '{{settings.key}}' }, functions: [{}] }\n    named: { name: a b, functions: [] }\n    paths:\n      url: https://a.example\n      functions:\n        - { name: one, entrypoint: 'https://b.example/x' }\n        - { name: one, entrypoint: x }\n        - { entrypoint: /ok }\n        - { name: dot.ted }\n        - { name: list, input_schema: { type: array } }\n        - { name: odd, input_schema: { type: object, properties: 3 } }\n";
+			let function = |index: usize, field: &str| is("invalid_value", &format!("tools.http.paths.functions[{index}]{field}"));
+			assert_eq!(
+				codes(text),
+				[
+					is("invalid_value", "tools.http.websearch"),
+					is("invalid_value", "tools.http.other.name"),
+					is("invalid_value", "tools.http.other.headers.X-Key"),
+					is("missing_field", "tools.http.named.url"),
+					is("invalid_value", "tools.http.named.name"),
+					is("too_few_items", "tools.http.named.functions"),
+					function(0, ".entrypoint"),
+					function(1, ".name"),
+					function(1, ".entrypoint"),
+					function(2, ""),
+					function(3, ".name"),
+					function(4, ".input_schema"),
+					function(5, ".input_schema"),
+				]
+			);
+		}
+
+		#[test]
+		fn mcp_servers_can_be_reached() {
+			let text = "mcp_servers:\n  one: { url: 'https://user@a.example/mcp' }\n  two: { name: ONE, url: ftp://a.example }\n  three: { headers: { a b: x } }\n  four: { url: 'http://169.254.169.254/mcp', oauth: { client_secret: { env: SECRET }, scopes: read } }\n  ok: { url: 'http://localhost:3000/mcp', oauth: {} }\n";
+			let mut found = codes(text);
+			found.sort();
+			let mut expected = [
+				is("invalid_value", "mcp_servers.one.url"),
+				is("invalid_value", "mcp_servers.two.name"),
+				is("invalid_value", "mcp_servers.two.url"),
+				is("missing_field", "mcp_servers.three.url"),
+				is("invalid_value", "mcp_servers.three.headers.\"a b\""),
+				is("invalid_value", "mcp_servers.four.url"),
+				is("env_not_set", "mcp_servers.four.oauth.client_secret"),
+				is("invalid_value", "mcp_servers.four.oauth.client_secret"),
+				is("wrong_type", "mcp_servers.four.oauth.scopes"),
+			];
+			expected.sort();
+			assert_eq!(found, expected);
+		}
+	}
+
 	mod schema {
 		use super::*;
 

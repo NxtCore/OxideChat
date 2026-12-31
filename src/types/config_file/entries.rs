@@ -36,6 +36,8 @@ pub enum EntityKind {
 	GatewayModel,
 	/// An alias of a provider model.
 	GatewayAlias,
+	Tool,
+	McpServer,
 }
 
 impl EntityKind {
@@ -49,6 +51,8 @@ impl EntityKind {
 			Self::Model => "model",
 			Self::GatewayModel => "gateway_model",
 			Self::GatewayAlias => "gateway_alias",
+			Self::Tool => "tool",
+			Self::McpServer => "mcp_server",
 		}
 	}
 
@@ -64,13 +68,15 @@ impl EntityKind {
 			Self::Model => "models",
 			Self::GatewayModel => "gateway models",
 			Self::GatewayAlias => "gateway aliases",
+			Self::Tool => "tools",
+			Self::McpServer => "MCP servers",
 		}
 	}
 
 	/// Whether an entry that leaves the file is turned off.
 	#[must_use]
 	pub const fn is_disabled_when_removed(self) -> bool {
-		matches!(self, Self::Provider | Self::SignIn | Self::Budget | Self::GatewayModel)
+		matches!(self, Self::Provider | Self::SignIn | Self::Budget | Self::GatewayModel | Self::Tool | Self::McpServer)
 	}
 
 	/// The section of the file that lists them.
@@ -85,6 +91,8 @@ impl EntityKind {
 			Self::Model => "models",
 			Self::GatewayModel => "gateway.models",
 			Self::GatewayAlias => "gateway.aliases",
+			Self::Tool => "tools",
+			Self::McpServer => "mcp_servers",
 		}
 	}
 }
@@ -108,8 +116,8 @@ pub struct ManagedEntity {
 	pub id: Uuid,
 	/// Only for teams.
 	pub access: Option<TeamAccess>,
-	/// Names of the teams of a budget.
-	pub teams: Option<Vec<String>>,
+	/// Names of the teams of a budget, or the model of the image tool.
+	pub refs: Option<Vec<String>>,
 	/// Only for gateway models.
 	pub targets: Option<Vec<WantedTarget>>,
 }
@@ -122,7 +130,7 @@ impl ManagedEntity {
 			key: key.to_owned(),
 			id,
 			access: None,
-			teams: None,
+			refs: None,
 			targets: None,
 		}
 	}
@@ -175,6 +183,17 @@ pub struct ResolvedTargets {
 #[derive(Debug)]
 pub struct ResolvedAlias {
 	pub alias: String,
+	pub model: String,
+	/// `None` while no sync added the model.
+	pub model_id: Option<Uuid>,
+}
+
+/// The image tool of the file and the model it uses.
+#[derive(Debug)]
+pub struct ResolvedToolModel {
+	pub key: String,
+	pub tool_id: Uuid,
+	pub tool_name: String,
 	pub model: String,
 	/// `None` while no sync added the model.
 	pub model_id: Option<Uuid>,
@@ -276,11 +295,11 @@ impl ConfigFileEntries {
 		.bind(targets)
 		.execute(&mut *connection)
 		.await?;
-		for budget in entities.iter().filter(|entity| entity.teams.is_some()) {
+		for entity in entities.iter().filter(|entity| entity.refs.is_some()) {
 			sqlx::query("UPDATE config_file_entries SET refs = $3 WHERE kind = $1 AND key = $2")
-				.bind(budget.kind.as_str())
-				.bind(&budget.key)
-				.bind(&budget.teams)
+				.bind(entity.kind.as_str())
+				.bind(&entity.key)
+				.bind(&entity.refs)
 				.execute(&mut *connection)
 				.await?;
 		}
@@ -461,6 +480,30 @@ impl ConfigFileEntries {
 			model,
 		});
 		Ok(aliases.collect())
+	}
+
+	/// Looks up the models that tools of the file use. A tool that was deleted meanwhile is left out.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn resolve_tool_models(connection: &mut PgConnection) -> Result<Vec<ResolvedToolModel>, sqlx::Error> {
+		let rows: Vec<(String, Uuid, String, String)> = sqlx::query_as(
+			"SELECT entry.key, entry.entity_id, t.name, entry.refs[1] FROM config_file_entries entry JOIN tools t ON t.id = entry.entity_id WHERE entry.kind = 'tool' AND entry.refs IS NOT NULL ORDER BY entry.key",
+		)
+		.fetch_all(&mut *connection)
+		.await?;
+		if rows.is_empty() {
+			return Ok(Vec::new());
+		}
+		let ids = Self::find_models(connection, &rows.iter().map(|(_, _, _, model)| model).collect::<Vec<_>>()).await?;
+		let models = rows.into_iter().map(|(key, tool_id, tool_name, model)| ResolvedToolModel {
+			key,
+			tool_id,
+			tool_name,
+			model_id: ids.get(&model).copied(),
+			model,
+		});
+		Ok(models.collect())
 	}
 
 	/// Looks up the models the file sets something of.

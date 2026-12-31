@@ -1,7 +1,9 @@
 import {View, Text} from 'nsh';
 import {each, Dynamic} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
+import {attributes} from '../../../lib/page-parts';
 import SettingsPage from '../../../components/settings/SettingsPage';
+import ConfigFileBadge from '../../../components/settings/ConfigFileBadge';
 import SettingsListSkeleton from '../../../components/settings/ListSkeleton';
 import SettingsToolsMcpGroups from '../../../components/settings/tools/McpGroups';
 import SettingsToolsEditDialog from '../../../components/settings/tools/EditDialog';
@@ -278,6 +280,8 @@ export default function PagesSettingsToolsIndex(props: ComponentProps) {
 								<Each of={each(displayTools.value)} key={tool => tool.id}>
 									{tool => (
 										<View
+											testID='tool-row'
+											{...attributes({'data-name': tool().name})}
 											class={cx(
 												'border-border block rounded-lg border p-4 transition-all',
 												tool().is_template
@@ -322,6 +326,9 @@ export default function PagesSettingsToolsIndex(props: ComponentProps) {
 																	<Text class='shrink min-w-auto'>{store.getTranslation('settings.tools.template')}</Text>
 																</View>
 															</If>
+															<If when={tool().managed_by_config_file}>
+																<ConfigFileBadge />
+															</If>
 														</View>
 														<Text class='text-sm text-muted-foreground truncate' web={{element: 'p'}}>
 															{tool().description || store.getTranslation('settings.tools.no_description')}
@@ -350,6 +357,7 @@ export default function PagesSettingsToolsIndex(props: ComponentProps) {
 																	class='gap-2'
 																	variant='outline'
 																	size='sm'
+																	testID='tool-edit'
 																	onClick={() => {
 																		openEditDialog(tool());
 																	}}
@@ -388,6 +396,7 @@ export default function PagesSettingsToolsIndex(props: ComponentProps) {
 																</If>
 																<ShadSwitch
 																	modelValue={tool().is_enabled}
+																	disabled={tool().managed_by_config_file}
 																	onUpdateModelValue={(val: boolean) => toggleTool(tool(), val)}
 																/>
 															</>

@@ -1,7 +1,8 @@
 import {View, Text} from 'nsh';
 import {useEmit, each} from '../../lib/vue';
 import {cx} from '../../lib/utils';
-import {HtmlLabel, HtmlDetails, HtmlSummary} from '../../ui/html';
+import {attributes} from '../../lib/page-parts';
+import {DisabledArea, HtmlLabel, HtmlDetails, HtmlSummary} from '../../ui/html';
 import {
 	ShadDialog,
 	ShadDialogContent,
@@ -22,6 +23,8 @@ import {Activity, Check, Loader2, Pencil, Trash2, Plus, RefreshCw} from '../../l
 import HeaderEditor from '../settings/HeaderEditor';
 import McpAccounts from './McpAccounts';
 import McpOAuthFields from './McpOAuthFields';
+import ConfigFileBadge from '../settings/ConfigFileBadge';
+import ConfigFileNotice from '../settings/ConfigFileNotice';
 import {mcpErrorMessage, oauthFormFrom, withOAuth} from '../../utils/mcp';
 import {useMainStore} from '../../stores';
 import {useMcpConnectionStore} from '../../stores/mcpConnectionStore';
@@ -45,6 +48,7 @@ export default function McpManagerDialog(props: {open: boolean; admin?: boolean}
 	const servers = ref<McpServer[]>([]);
 	const editingId = ref<string | null>(null);
 	const saving = ref(false);
+	const managed = computed(() => servers.value.some(server => server.id === editingId.value && server.managed_by_config_file));
 	const busyId = ref<string | null>(null);
 
 	const form = reactive({
@@ -247,62 +251,69 @@ export default function McpManagerDialog(props: {open: boolean; admin?: boolean}
 							when={!editing.value}
 							else={
 								<View class='grid min-w-0 gap-4'>
-									<HtmlLabel class='shrink grid gap-1.5 text-sm font-medium'>
-										<Text class='shrink'>{store.getTranslation('mcp.name')}</Text>
-										<ShadInput
-											modelValue={form.name}
-											onUpdateModelValue={($value: any) => {
-												form.name = $value;
-											}}
-											placeholder={store.getTranslation('mcp.name_placeholder')}
-										/>
-									</HtmlLabel>
-									<HtmlLabel class='shrink grid gap-1.5 text-sm font-medium'>
-										<Text class='shrink'>{store.getTranslation('mcp.url')}</Text>
-										<ShadInput
-											modelValue={form.url}
-											onUpdateModelValue={($value: any) => {
-												form.url = $value;
-											}}
-											placeholder={store.getTranslation('mcp.url_placeholder')}
-										/>
-									</HtmlLabel>
-									<If when={!isLocalMcpUrl(form.url)}>
-										<McpOAuthFields
-											modelValue={form.oauth}
-											onUpdateModelValue={($value: any) => {
-												form.oauth = $value;
-											}}
-										/>
+									<If when={managed.value}>
+										<ConfigFileNotice hint='mcp_server' testID='mcp-manager-config-file' />
 									</If>
-									<HtmlDetails class='shrink' open={!!form.headers}>
-										<HtmlSummary class='cursor-pointer text-sm font-medium'>
-											<Text>{store.getTranslation('mcp.headers')}</Text>
-										</HtmlSummary>
-										<HeaderEditor
-											class='mt-2'
-											modelValue={form.headers}
-											onUpdateModelValue={($value: any) => {
-												form.headers = $value;
-											}}
-										/>
-									</HtmlDetails>
+									<DisabledArea disabled={managed.value}>
+										<HtmlLabel class='shrink grid gap-1.5 text-sm font-medium'>
+											<Text class='shrink'>{store.getTranslation('mcp.name')}</Text>
+											<ShadInput
+												modelValue={form.name}
+												onUpdateModelValue={($value: any) => {
+													form.name = $value;
+												}}
+												placeholder={store.getTranslation('mcp.name_placeholder')}
+											/>
+										</HtmlLabel>
+										<HtmlLabel class='shrink grid gap-1.5 text-sm font-medium'>
+											<Text class='shrink'>{store.getTranslation('mcp.url')}</Text>
+											<ShadInput
+												modelValue={form.url}
+												onUpdateModelValue={($value: any) => {
+													form.url = $value;
+												}}
+												placeholder={store.getTranslation('mcp.url_placeholder')}
+											/>
+										</HtmlLabel>
+										<If when={!isLocalMcpUrl(form.url)}>
+											<McpOAuthFields
+												modelValue={form.oauth}
+												onUpdateModelValue={($value: any) => {
+													form.oauth = $value;
+												}}
+											/>
+										</If>
+										<HtmlDetails class='shrink' open={!!form.headers}>
+											<HtmlSummary class='cursor-pointer text-sm font-medium'>
+												<Text>{store.getTranslation('mcp.headers')}</Text>
+											</HtmlSummary>
+											<HeaderEditor
+												class='mt-2'
+												modelValue={form.headers}
+												onUpdateModelValue={($value: any) => {
+													form.headers = $value;
+												}}
+											/>
+										</HtmlDetails>
+									</DisabledArea>
 									<View class='shrink flex items-center gap-2'>
-										<ShadButton disabled={!canSave.value || saving.value} onClick={save}>
-											<If
-												when={saving.value}
-												else={
-													<If when={!editingId.value} else={<Check class='h-4 w-4' />}>
-														<Plus class='h-4 w-4' />
-													</If>
-												}
-											>
-												<Loader2 class='h-4 w-4 animate-spin' />
-											</If>
-											<Text class='shrink min-w-auto'>{store.getTranslation('mcp.save')}</Text>
-										</ShadButton>
+										<If when={!managed.value}>
+											<ShadButton disabled={!canSave.value || saving.value} onClick={save}>
+												<If
+													when={saving.value}
+													else={
+														<If when={!editingId.value} else={<Check class='h-4 w-4' />}>
+															<Plus class='h-4 w-4' />
+														</If>
+													}
+												>
+													<Loader2 class='h-4 w-4 animate-spin' />
+												</If>
+												<Text class='shrink min-w-auto'>{store.getTranslation('mcp.save')}</Text>
+											</ShadButton>
+										</If>
 										<ShadButton disabled={saving.value} variant='ghost' onClick={resetForm}>
-											<Text class='shrink min-w-auto'>{store.getTranslation('mcp.cancel')}</Text>
+											<Text class='shrink min-w-auto'>{store.getTranslation(managed.value ? 'settings.back' : 'mcp.cancel')}</Text>
 										</ShadButton>
 									</View>
 								</View>
@@ -337,7 +348,11 @@ export default function McpManagerDialog(props: {open: boolean; admin?: boolean}
 											<View class='block '>
 												<Each of={each(servers.value)} key={server => server.id}>
 													{server => (
-														<View class='border-b border-border last:border-b-0 block py-3'>
+														<View
+															class='border-b border-border last:border-b-0 block py-3'
+															testID='mcp-server-row'
+															{...attributes({'data-name': server().name})}
+														>
 															<View class='flex flex-wrap items-center gap-2'>
 																<Text class={cx('shrink w-full break-all text-sm font-medium text-foreground')}>{server().name}</Text>
 																<ShadBadge class='text-xs uppercase' variant='secondary'>
@@ -346,12 +361,16 @@ export default function McpManagerDialog(props: {open: boolean; admin?: boolean}
 																<ShadBadge class='text-xs' variant={healthVariant(server().health_status)}>
 																	<Text class='shrink min-w-auto'>{healthLabel(server().health_status)}</Text>
 																</ShadBadge>
+																<If when={server().managed_by_config_file}>
+																	<ConfigFileBadge />
+																</If>
 																<Text class='shrink min-w-auto mr-auto text-xs text-muted-foreground'>
 																	{server().discovered_tools.length} {store.getTranslation('mcp.discovered_tools')}
 																</Text>
 																<ShadSwitch
 																	accessibilityLabel={server().name}
 																	modelValue={server().is_enabled}
+																	disabled={server().managed_by_config_file}
 																	onUpdateModelValue={($event: any) => {
 																		toggleEnabled(server(), $event);
 																	}}
@@ -394,17 +413,19 @@ export default function McpManagerDialog(props: {open: boolean; admin?: boolean}
 																>
 																	<Pencil class='h-4 w-4' />
 																</ShadButton>
-																<ShadButton
-																	class='h-8 w-8 text-destructive'
-																	size='icon'
-																	variant='ghost'
-																	accessibilityHint={store.getTranslation('mcp.delete')}
-																	onClick={() => {
-																		remove(server());
-																	}}
-																>
-																	<Trash2 class='h-4 w-4' />
-																</ShadButton>
+																<If when={!server().managed_by_config_file}>
+																	<ShadButton
+																		class='h-8 w-8 text-destructive'
+																		size='icon'
+																		variant='ghost'
+																		accessibilityHint={store.getTranslation('mcp.delete')}
+																		onClick={() => {
+																			remove(server());
+																		}}
+																	>
+																		<Trash2 class='h-4 w-4' />
+																	</ShadButton>
+																</If>
 															</View>
 															<If when={server().discovered_tools.length}>
 																<View class='mt-1 flex flex-wrap gap-1 pl-1'>
