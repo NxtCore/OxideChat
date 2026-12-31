@@ -4,7 +4,7 @@ use super::{
 };
 use crate::types::{Page, PageQuery};
 use crate::logging::AuditLog;
-use crate::types::{AUDIT_TEAM_TARGET, AuditEntry, BaseType, Budget, EVENT_TEAM_MEMBER_ROLE_UPDATED, EVENT_TEAM_MODELS_UPDATED};
+use crate::types::{AUDIT_TEAM_TARGET, AuditEntry, BaseType, Budget, BudgetChangeError, EVENT_TEAM_MEMBER_ROLE_UPDATED, EVENT_TEAM_MODELS_UPDATED};
 use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::rag::KnowledgeBase;
 use sqlx::types::Json;
@@ -229,10 +229,10 @@ impl Team {
 	///
 	/// # Errors
 	///
-	/// Returns an error when the budget cannot be stored; nothing is changed then.
-	pub async fn update_budget(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateTeamBudgetRequest) -> Result<Self, sqlx::Error> {
+	/// Returns an error when the configuration file sets the budget or it cannot be stored; nothing is changed then.
+	pub async fn update_budget(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateTeamBudgetRequest) -> Result<Self, BudgetChangeError> {
 		Budget::replace_team_budget_from_legacy(pool, actor_id, &self.id, req.budget_id).await?;
-		Self::find_by_id(pool, &self.id).await?.ok_or(sqlx::Error::RowNotFound)
+		Ok(Self::find_by_id(pool, &self.id).await?.ok_or(sqlx::Error::RowNotFound)?)
 	}
 
 	/// Deletes the team with its knowledge bases; the default team stays, for which this returns `false`.

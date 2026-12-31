@@ -5,6 +5,7 @@ mod access;
 mod apply;
 mod check;
 mod command;
+mod costs;
 mod document;
 mod entries;
 mod matcher;
@@ -18,6 +19,7 @@ mod startup;
 pub use apply::refresh_references;
 pub use check::check;
 pub use command::{SUBCOMMAND, command};
+pub use costs::{ModelField, ModelParameters, ModelSection};
 pub use entries::{ConfigFileEntries, ConfigFileResponse, EntityKind};
 pub use reference::ConfigText;
 pub use startup::{PATH_VARIABLE, load};
@@ -30,6 +32,7 @@ pub use reference::References;
 pub use schema::json_schema;
 
 use access::{RoleSection, SignInSection, TeamSection};
+use costs::BudgetSection;
 use provider::ProviderSection;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -64,6 +67,12 @@ pub struct ConfigFile {
 	/// Teams and the models they may use. The key names the team in this file and must stay the same.
 	#[serde(default)]
 	pub teams: BTreeMap<String, TeamSection>,
+	/// Spending limits. The key names the budget in this file and must stay the same.
+	#[serde(default)]
+	pub budgets: BTreeMap<String, BudgetSection>,
+	/// Settings and prices of single models, by `<provider>/<model>`.
+	#[serde(default)]
+	pub models: BTreeMap<String, ModelSection>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

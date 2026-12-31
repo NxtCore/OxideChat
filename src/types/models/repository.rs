@@ -6,6 +6,7 @@ use crate::types::{AUDIT_MODEL_TARGET, AuditEntry, EVENT_MODEL_PRICING_DELETED, 
 use sqlx::{Postgres, Transaction};
 use std::time::SystemTime;
 use crate::types::BaseType;
+use crate::types::config_file::{ConfigFileEntries, ModelField};
 use crate::types::PolicyResolver;
 use crate::types::{Page, PageQuery};
 use crate::types::models::ProviderTab;
@@ -501,7 +502,12 @@ impl Model {
 		.fetch_optional(pool)
 		.await?;
 
-		Ok(row.map(ModelDetailed::from))
+		let Some(row) = row else {
+			return Ok(None);
+		};
+		let mut model = ModelDetailed::from(row);
+		model.managed_by_config_file = ConfigFileEntries::model_fields(&mut *pool.acquire().await?, id).await?;
+		Ok(Some(model))
 	}
 
 	/// [`Self::find_by_id`] with the limits an admin set in place of the discovered ones, as gateway requests are admitted.
@@ -999,7 +1005,14 @@ impl ModelPricing {
 			.map(|pricing| PriceSheet::from_engine(&pricing));
 		let sheet = sheet.normalized();
 		sheet.validate(catalog.as_ref())?;
+		Model::check_not_in_file(tx, model_id, &[ModelField::Price]).await?;
 		let pricing = serde_json::to_value(&sheet).map_err(|_| PriceSheetError::MissingBaseRates)?;
+		Self::write_override(tx, model_id, &pricing).await?;
+		Self::audit(tx, EVENT_MODEL_PRICING_UPDATED, actor_id, model_id, serde_json::json!({ "pricing": pricing })).await?;
+		Ok(())
+	}
+
+	pub(super) async fn write_override(connection: &mut sqlx::PgConnection, model_id: &Uuid, pricing: &Value) -> Result<(), sqlx::Error> {
 		sqlx::query(
 			r#"
 			INSERT INTO model_pricing_overrides (model_id, pricing)
@@ -1010,10 +1023,9 @@ impl ModelPricing {
 			"#,
 		)
 		.bind(model_id)
-		.bind(&pricing)
-		.execute(&mut **tx)
+		.bind(pricing)
+		.execute(connection)
 		.await?;
-		Self::audit(tx, EVENT_MODEL_PRICING_UPDATED, actor_id, model_id, serde_json::json!({ "pricing": pricing })).await?;
 		Ok(())
 	}
 
@@ -1033,19 +1045,32 @@ impl ModelPricing {
 	/// Removes the model's override, audited, so the engine falls back to the catalog price.
 	///
 	/// # Errors
-	/// Returns an error when the override cannot be removed.
-	pub async fn delete_override(pool: &sqlx::PgPool, model_id: &Uuid, actor_id: &Uuid) -> Result<(), sqlx::Error> {
+	/// Returns an error when the configuration file sets the price or the override cannot be removed.
+	pub async fn delete_override(pool: &sqlx::PgPool, model_id: &Uuid, actor_id: &Uuid) -> Result<(), PriceSheetError> {
 		let mut tx = pool.begin().await?;
-		let removed = sqlx::query("DELETE FROM model_pricing_overrides WHERE model_id = $1")
-			.bind(model_id)
-			.execute(&mut *tx)
-			.await?
-			.rows_affected();
-		if removed > 0 {
+		Model::check_not_in_file(&mut tx, model_id, &[ModelField::Price]).await?;
+		if Self::remove_override(&mut tx, model_id).await? {
 			Self::audit(&mut tx, EVENT_MODEL_PRICING_DELETED, actor_id, model_id, serde_json::json!({})).await?;
 		}
 		tx.commit().await?;
-		Self::push_to_engine(pool, model_id).await
+		Ok(Self::push_to_engine(pool, model_id).await?)
+	}
+
+	/// Returns whether there was an override.
+	pub(super) async fn remove_override(connection: &mut sqlx::PgConnection, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+		let removed = sqlx::query("DELETE FROM model_pricing_overrides WHERE model_id = $1").bind(model_id).execute(connection).await?;
+		Ok(removed.rows_affected() > 0)
+	}
+
+	/// Whether the model has a price to bill with, as `connection` sees it.
+	///
+	/// # Errors
+	/// Returns an error when the price cannot be loaded.
+	pub(super) async fn is_priced(connection: &mut sqlx::PgConnection, model_id: &Uuid) -> Result<bool, sqlx::Error> {
+		let Some(row) = Self::rows(connection, Some(std::slice::from_ref(model_id))).await?.pop() else {
+			return Ok(false);
+		};
+		Ok(Self::from_row(&crate::ai::catalog(), row).await.pricing.is_some())
 	}
 
 	async fn audit(tx: &mut Transaction<'_, Postgres>, event: &str, actor_id: &Uuid, model_id: &Uuid, metadata: Value) -> Result<(), sqlx::Error> {

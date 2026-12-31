@@ -3,6 +3,7 @@
 
 use omniference::catalog::{ModelPricing as EnginePricing, PricingError, TimeWindow};
 use chrono::NaiveDateTime;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::SystemTime;
@@ -14,7 +15,7 @@ const WEEK_MINUTES: u32 = 7 * DAY_MINUTES;
 
 /// Token rates in USD per million tokens and `per_*` rates in USD per unit. An unset rate falls back
 /// to the layer below.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PriceRates {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,6 +66,7 @@ pub struct PriceRates {
 	/// Catalog rates that replace `per_video_second` for some resolutions or lengths, or with or without sound.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	#[cfg_attr(test, ts(as = "Option<Vec<PriceVideoRate>>", optional))]
+	#[schemars(skip)]
 	pub video_rates: Vec<PriceVideoRate>,
 }
 
@@ -87,7 +89,8 @@ pub struct PriceVideoRate {
 }
 
 /// Rates that apply once the prompt has at least `min_context_tokens` input tokens.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PriceTier {
 	pub min_context_tokens: u32,
@@ -96,7 +99,8 @@ pub struct PriceTier {
 }
 
 /// Rates for requests that run on one service tier (`flex`, `priority`, `batch`, ...).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PriceServiceTier {
 	#[serde(flatten)]
@@ -106,7 +110,7 @@ pub struct PriceServiceTier {
 }
 
 /// A day of the week a time window starts on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub enum PriceWeekday {
@@ -123,7 +127,8 @@ pub enum PriceWeekday {
 /// midnight when it is not after `start`, so equal times cover the whole day) on `days` (every day when empty), in `timezone`. `from`
 /// (inclusive) and `until` (exclusive), `YYYY-MM-DDTHH:MM` in `timezone`, limit it to a date range
 /// such as a promotion; a window with dates may overlap one without and wins over it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PriceWindow {
 	#[serde(default)]
@@ -153,7 +158,8 @@ pub struct PriceWindow {
 
 /// A model price. As an override, every unset rate and every unset list (`null` or missing) falls
 /// back to the catalog price; an empty list replaces the catalog's with none.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PriceSheet {
 	#[serde(flatten)]
@@ -235,6 +241,8 @@ pub enum PriceSheetError {
 	Invalid(#[from] PricingError),
 	#[error("model not found")]
 	NotFound,
+	#[error("the configuration file of the server sets the price")]
+	ManagedByConfigFile,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
@@ -262,6 +270,7 @@ impl PriceSheetError {
 			Self::Invalid(PricingError::EmptyDateRange) => "empty_date_range",
 			Self::Invalid(PricingError::MultiplierWithRates) => "multiplier_with_rates",
 			Self::NotFound => "not_found",
+			Self::ManagedByConfigFile => "managed_by_config_file",
 			Self::Database(_) => "database",
 		}
 	}

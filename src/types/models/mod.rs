@@ -6,6 +6,7 @@ use serde_json::Value;
 use sqlx::types::Json;
 use uuid::Uuid;
 
+mod config_file;
 mod patch;
 mod pricing;
 mod repository;

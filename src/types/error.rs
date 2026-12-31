@@ -7,7 +7,7 @@ use crate::types::guard::GuardError;
 use crate::types::models::PriceSheetError;
 use crate::types::rag::RagError;
 use crate::types::tools::McpAuthError;
-use crate::types::{ImageRunError, ArenaError, ChatShareError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
+use crate::types::{ImageRunError, ArenaError, BudgetChangeError, ChatShareError, GatewayAdminError, GatewayKeyError, PresetError, RequestLogScopeError, RoleError, TeamError};
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use crate::utils::response::{ResponseBody, ResponseBuilder};
 use axum::response::{IntoResponse, Response};
@@ -42,6 +42,9 @@ pub enum AppError {
 	/// A team change was refused.
 	#[error(transparent)]
 	Team(#[from] TeamError),
+	/// A budget change was refused.
+	#[error(transparent)]
+	Budget(#[from] BudgetChangeError),
 	/// An arena round could not be found or picked.
 	#[error(transparent)]
 	Arena(#[from] ArenaError),
@@ -123,10 +126,13 @@ impl AppError {
 			Self::Team(TeamError::Managed) => ErrorCode::TeamManagedByScim,
 			Self::Team(TeamError::ManagedByConfigFile) => ErrorCode::ManagedByConfigFile,
 			Self::Team(TeamError::Database(_)) => ErrorCode::DatabaseError,
+			Self::Budget(BudgetChangeError::ManagedByConfigFile) => ErrorCode::ManagedByConfigFile,
+			Self::Budget(BudgetChangeError::Database(_)) => ErrorCode::DatabaseError,
 			Self::Arena(ArenaError::NotFound) => ErrorCode::NotFound,
 			Self::Arena(ArenaError::Decided) => ErrorCode::ArenaRoundDecided,
 			Self::Arena(ArenaError::Database(_)) => ErrorCode::InternalError,
 			Self::Pricing(PriceSheetError::NotFound) => ErrorCode::NotFound,
+			Self::Pricing(PriceSheetError::ManagedByConfigFile) => ErrorCode::ManagedByConfigFile,
 			Self::Pricing(PriceSheetError::Database(_)) => ErrorCode::InternalError,
 			Self::Pricing(_) => ErrorCode::ValidationFailed,
 			Self::Rag(RagError::NotFound) => ErrorCode::NotFound,

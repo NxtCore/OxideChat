@@ -92,6 +92,9 @@ fn report(path: &str, applied: &Applied) {
 	for (setting, name) in &applied.unknown {
 		eprintln!("[CONFIG] `{name}` ({setting}) is not known yet. It is looked up again after every model sync.");
 	}
+	for model in &applied.unpriced {
+		eprintln!("[CONFIG] The price of `{model}` does not count yet. No price is known for the model, so `price` needs both `input` and `output`.");
+	}
 	for (slug, error) in &applied.unreachable {
 		eprintln!("[CONFIG] `sign_in.{slug}` was not changed, because its issuer could not be asked for its addresses ({error}). It is tried again at the next start.");
 	}

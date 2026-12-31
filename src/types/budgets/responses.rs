@@ -22,6 +22,16 @@ pub struct BudgetResponse {
 	pub updated_at: DateTime<Utc>,
 }
 
+/// A budget as the settings pages list it.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "ManagedBudget"))]
+pub struct ManagedBudgetResponse {
+	#[serde(flatten)]
+	pub budget: BudgetResponse,
+	/// Whether the configuration file sets the budget, so only its users can be changed.
+	pub managed_by_config_file: bool,
+}
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename = "EffectiveBudget"))]
 pub struct EffectiveBudgetResponse {
@@ -118,6 +128,16 @@ pub struct BudgetResetEventResponse {
 	pub reset_at: DateTime<Utc>,
 	pub created_by: Option<Uuid>,
 	pub created_by_label: Option<String>,
+}
+
+impl ManagedBudgetResponse {
+	#[must_use]
+	pub fn new(budget: Budget, managed_by_config_file: bool) -> Self {
+		Self {
+			budget: budget.into(),
+			managed_by_config_file,
+		}
+	}
 }
 
 impl From<Budget> for BudgetResponse {

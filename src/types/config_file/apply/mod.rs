@@ -1,3 +1,5 @@
+mod budgets;
+mod models;
 mod providers;
 mod roles;
 mod sign_in;
@@ -9,6 +11,7 @@ use super::reference::IconImage;
 use super::settings::StoredSetting;
 use crate::config::{Config, SettingChange};
 use crate::logging::AuditLog;
+use crate::types::models::ModelPricing;
 use crate::types::{AppError, ICON_SOURCE, ImageError, RoleError, get_icon_image, store_image_in};
 use crate::utils::encryption::EncryptionError;
 use serde_json::json;
@@ -54,18 +57,33 @@ pub struct Applied {
 	pub settings: Vec<String>,
 	/// What changed besides settings; a kind without changes is left out.
 	pub changes: BTreeMap<EntityKind, Changes>,
-	/// Names a setting or team uses that nothing is known for yet, by the setting or team.
+	/// Names a setting or entry uses that nothing is known for yet, by the setting or entry.
 	pub unknown: Vec<(String, String)>,
 	/// Names of providers that also exist outside the file.
 	pub duplicates: Vec<String>,
 	/// Sign-in providers whose issuer did not tell their addresses, and why.
 	pub unreachable: Vec<(String, String)>,
+	/// Models whose price does not count, because it misses the input or output rate and none is known.
+	pub unpriced: Vec<String>,
 }
 
 impl Applied {
 	fn add(&mut self, kind: EntityKind, changes: Changes) {
 		if changes != Changes::default() {
 			self.changes.insert(kind, changes);
+		}
+	}
+
+	/// Counts entries of which only something looked up changed as updated too.
+	fn note_updated(&mut self, kind: EntityKind, names: Vec<String>) {
+		if names.is_empty() {
+			return;
+		}
+		let changes = self.changes.entry(kind).or_default();
+		for name in names {
+			if !changes.created.contains(&name) && !changes.updated.contains(&name) {
+				changes.updated.push(name);
+			}
 		}
 	}
 }
@@ -77,7 +95,7 @@ pub struct Changes {
 	pub updated: Vec<String>,
 	/// Existed in the settings pages and is managed by the file now.
 	pub adopted: Vec<String>,
-	/// No longer in the file and left to the settings pages; providers and sign-in providers are disabled first.
+	/// No longer in the file and left to the settings pages; providers, sign-in providers and budgets are disabled first.
 	pub removed: Vec<String>,
 }
 
@@ -102,21 +120,25 @@ impl ResolvedConfig {
 		lock(&mut tx).await?;
 
 		let mut applied = Applied::default();
-		let mut entities = self.apply_providers(&mut tx, &mut applied).await?;
-		entities.extend(self.apply_roles(&mut tx, &mut applied).await?);
-		entities.extend(self.apply_teams(&mut tx, &mut applied).await?);
-		entities.extend(self.apply_sign_in(&mut tx, endpoints, &mut applied).await?);
+		let entities = self.apply_entities(&mut tx, endpoints, &mut applied).await?;
 		let values = self.store_entries(&mut tx, &entities, current_icon, &mut applied).await?;
-		let access = teams::store_access(&mut tx).await?;
-		applied.unknown.extend(access.unknown);
-		self.note_team_access(&access.changed, &mut applied);
+		self.apply_references(&mut tx, &mut applied).await?;
 		let changes = Config::store_managed(&mut tx, &values).await?;
-		if !changes.is_empty() || !applied.changes.is_empty() {
-			audit(&mut tx, &changes, &applied.changes).await?;
-		}
+		audit(&mut tx, &changes, &applied.changes).await?;
 		tx.commit().await?;
 		applied.settings = changes.into_keys().collect();
 		Ok(applied)
+	}
+
+	/// Stores the entries of the file besides models, each after those it names.
+	async fn apply_entities(&self, tx: &mut Transaction<'_, Postgres>, endpoints: sign_in::Endpoints, applied: &mut Applied) -> Result<Vec<ManagedEntity>, ApplyError> {
+		let mut entities = self.apply_providers(tx, applied).await?;
+		entities.extend(self.apply_roles(tx, applied).await?);
+		entities.extend(self.apply_teams(tx, applied).await?);
+		entities.extend(self.apply_budgets(tx, applied).await?);
+		entities.extend(self.apply_sign_in(tx, endpoints, applied).await?);
+		self.note_removed_models(tx, applied).await?;
+		Ok(entities)
 	}
 
 	/// Records what the file manages and returns the values of its settings, with the names in them looked up.
@@ -142,7 +164,7 @@ impl ResolvedConfig {
 			values.insert(key.to_owned(), value);
 			names.insert(key, references);
 		}
-		ConfigFileEntries::replace(tx, &names, entities).await?;
+		ConfigFileEntries::replace(tx, &names, entities, &self.models).await?;
 		for resolved in ConfigFileEntries::resolve_settings(tx).await? {
 			applied.unknown.extend(resolved.unknown.into_iter().map(|name| (resolved.key.clone(), name)));
 			values.insert(resolved.key, resolved.value);
@@ -150,22 +172,33 @@ impl ResolvedConfig {
 		Ok(values)
 	}
 
-	/// Counts teams that only gained or lost models as updated too.
-	fn note_team_access(&self, keys: &[String], applied: &mut Applied) {
-		let names: Vec<String> = keys.iter().filter_map(|key| self.teams.get(key)).map(|team| team.team.name.clone()).collect();
-		if names.is_empty() {
-			return;
-		}
-		let changes = applied.changes.entry(EntityKind::Team).or_default();
-		for name in names {
-			if !changes.created.contains(&name) && !changes.updated.contains(&name) {
-				changes.updated.push(name);
-			}
-		}
+	/// Stores what the entries of the file name: the models of teams, the teams of budgets and the models themselves.
+	async fn apply_references(&self, tx: &mut Transaction<'_, Postgres>, applied: &mut Applied) -> Result<(), sqlx::Error> {
+		let access = teams::store_access(tx).await?;
+		let budgets = budgets::store_teams(tx).await?;
+		let models = models::store(tx).await?;
+		let team_names = access.changed.iter().filter_map(|key| self.teams.get(key)).map(|team| team.team.name.clone()).collect();
+		let budget_names = budgets.changed.iter().filter_map(|key| self.budgets.get(key)).map(|budget| budget.budget.name.clone()).collect();
+		applied.note_updated(EntityKind::Team, team_names);
+		applied.note_updated(EntityKind::Budget, budget_names);
+		applied.note_updated(EntityKind::Model, models.changed);
+		applied.unknown.extend(access.unknown.into_iter().chain(budgets.unknown).chain(models.unknown));
+		applied.unpriced = models.unpriced;
+		Ok(())
 	}
 }
 
-/// Looks up again which models and providers the settings and teams of the file mean, after a sync may have added them.
+/// What storing something that entries of the file name did.
+#[derive(Debug, Default)]
+struct ReferenceChanges {
+	/// Keys of the entries that changed.
+	changed: Vec<String>,
+	/// Names nothing is known for, by the entry.
+	unknown: Vec<(String, String)>,
+}
+
+/// Looks up again what the settings, teams and budgets of the file name and which models it sets, after a sync may have
+/// added them.
 /// Returns whether a stored setting changed.
 ///
 /// # Errors
@@ -177,21 +210,39 @@ pub async fn refresh_references(pool: &PgPool) -> Result<bool, sqlx::Error> {
 	let settings: BTreeMap<String, Option<String>> = resolved.into_iter().map(|setting| (setting.key, setting.value)).collect();
 	let settings = if settings.is_empty() { BTreeMap::new() } else { Config::store_managed(&mut tx, &settings).await? };
 	let teams = teams::store_access(&mut tx).await?.changed;
-	if settings.is_empty() && teams.is_empty() {
-		return Ok(false);
-	}
-	let has_new_access = !teams.is_empty();
-	let mut changes = BTreeMap::new();
-	if has_new_access {
-		let updated = Changes { updated: teams, ..Changes::default() };
-		changes.insert(EntityKind::Team, updated);
-	}
+	let budgets = budgets::store_teams(&mut tx).await?.changed;
+	let models = models::store(&mut tx).await?;
+	let changes: BTreeMap<EntityKind, Changes> = [(EntityKind::Team, teams), (EntityKind::Budget, budgets), (EntityKind::Model, models.changed)]
+		.into_iter()
+		.filter(|(_, updated)| !updated.is_empty())
+		.map(|(kind, updated)| (kind, Changes { updated, ..Changes::default() }))
+		.collect();
 	audit(&mut tx, &settings, &changes).await?;
 	tx.commit().await?;
-	if has_new_access {
-		crate::types::gateway::cache::invalidate_access();
+	invalidate_caches(&changes);
+	if changes.contains_key(&EntityKind::Model) {
+		warn_unpriced(&models.unpriced);
+	}
+	for provider in models.providers {
+		ModelPricing::push_provider(pool, &provider).await?;
 	}
 	Ok(!settings.is_empty())
+}
+
+fn invalidate_caches(changes: &BTreeMap<EntityKind, Changes>) {
+	if changes.contains_key(&EntityKind::Team) {
+		crate::types::gateway::cache::invalidate_access();
+	}
+	if changes.contains_key(&EntityKind::Budget) {
+		crate::types::gateway::cache::invalidate_budgets();
+	}
+}
+
+/// Logs the models whose price in the file does not count.
+fn warn_unpriced(models: &[String]) {
+	for model in models {
+		tracing::warn!(%model, "the price of the model in the configuration file does not count without an input and output rate");
+	}
 }
 
 /// Waits until no other server applies its file or looks up its references.
@@ -200,7 +251,11 @@ async fn lock(tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
 	Ok(())
 }
 
+/// Writes one audit row for everything the file changed, or none when nothing did.
 async fn audit(tx: &mut Transaction<'_, Postgres>, settings: &BTreeMap<String, SettingChange>, changes: &BTreeMap<EntityKind, Changes>) -> Result<(), sqlx::Error> {
+	if settings.is_empty() && changes.is_empty() {
+		return Ok(());
+	}
 	let side = |value: fn(&SettingChange) -> Option<&String>| -> BTreeMap<&String, &String> {
 		settings.iter().filter_map(|(key, change)| value(change).map(|value| (key, value))).collect()
 	};

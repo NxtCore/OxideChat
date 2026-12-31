@@ -138,8 +138,7 @@ pub async fn update_team_budget(State(state): State<Arc<JobState>>, auth: AuthUs
 		.ok_or(ErrorCode::NotFound)?;
 	let updated = team
 		.update_budget(&state.db, &auth.id, &req)
-		.await
-		.map_err(AppError::database)?;
+		.await?;
 	let response = updated
 		.detailed_response(&state.db)
 		.await

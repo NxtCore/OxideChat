@@ -1,12 +1,13 @@
 use super::rows::EffectiveBudgetRow;
 use super::{
-	Budget, BudgetAction, BudgetCachedSpec, BudgetCheck, SpendSnapshot, BudgetResetEventResponse, BudgetResetRequest, BudgetResponse, BudgetScope, BudgetSeed, BudgetSubject,
-	BudgetTeamSummaryResponse, CachedBudgetDef, CreateBudgetRequest, EffectiveBudget, EffectiveBudgetResponse, TeamBudgetAssignmentOverviewResponse,
+	Budget, BudgetAction, BudgetChangeError, BudgetCachedSpec, BudgetCheck, SpendSnapshot, BudgetResetEventResponse, BudgetResetRequest, BudgetResponse, BudgetScope, BudgetSeed, BudgetSubject,
+	BudgetTeamSummaryResponse, CachedBudgetDef, CreateBudgetRequest, EffectiveBudget, EffectiveBudgetResponse, ManagedBudgetResponse, TeamBudgetAssignmentOverviewResponse,
 	TeamBudgetOverviewResponse, UpdateBudgetRequest, UserBudgetOverviewResponse, UserBudgetStatus,
 };
 use crate::logging::AuditLog;
 use crate::types::{AUDIT_BUDGET_TARGET, AUDIT_TEAM_TARGET, AUDIT_USER_TARGET, AuditEntry, BaseType, EVENT_BUDGET_CREATED, EVENT_BUDGET_DELETED, EVENT_BUDGET_UPDATED, EVENT_TEAM_BUDGET_UPDATED, EVENT_USER_BUDGET_UPDATED};
 use crate::types::{AssignmentKind, AssignmentTarget, AssignmentsResponse, Page, PageQuery};
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::models::ModelPricing;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, TimeZone, Utc};
 use rust_decimal::Decimal;
@@ -99,7 +100,7 @@ struct UserEffectiveBudgetRow {
 }
 
 #[derive(Clone, Copy)]
-enum AssignmentTargetScope<'a> {
+pub(super) enum AssignmentTargetScope<'a> {
 	Team(&'a Uuid),
 	User(&'a Uuid),
 }
@@ -202,7 +203,7 @@ impl Budget {
 		}
 	}
 
-	pub async fn list(pool: &PgPool, page: &PageQuery, search: Option<&str>) -> Result<Page<BudgetResponse>, sqlx::Error> {
+	pub async fn list(pool: &PgPool, page: &PageQuery, search: Option<&str>) -> Result<Page<ManagedBudgetResponse>, sqlx::Error> {
 		let pagination = Self::pagination(page);
 		let search = Self::search_pattern(search);
 		let rows = sqlx::query_as::<_, Budget>(
@@ -222,7 +223,12 @@ impl Budget {
 		.fetch_all(pool)
 		.await?;
 		let has_more = rows.len() > pagination.page_size;
-		let items = rows.into_iter().take(pagination.page_size).map(BudgetResponse::from).collect();
+		let managed = ConfigFileEntries::ids(pool, EntityKind::Budget).await?;
+		let items = rows.into_iter().take(pagination.page_size);
+		let items = items.map(|budget| {
+				let is_managed = managed.contains(&budget.id);
+				ManagedBudgetResponse::new(budget, is_managed)
+			}).collect();
 		Ok(Page { has_more, items })
 	}
 
@@ -297,9 +303,12 @@ impl Budget {
 	///
 	/// # Errors
 	///
-	/// Returns an error when the budget or the audit row cannot be stored; nothing is changed then.
-	pub async fn update(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateBudgetRequest) -> Result<Self, sqlx::Error> {
+	/// Returns an error when the configuration file sets the budget, or the budget or the audit row cannot be stored;
+	/// nothing is changed then.
+	pub async fn update(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateBudgetRequest) -> Result<Self, BudgetChangeError> {
 		let mut tx = pool.begin().await?;
+		self.lock(&mut tx).await?;
+		Self::check_not_in_file(&mut tx, &self.id).await?;
 		let budget = sqlx::query_as::<_, Self>(
 			r#"
 			UPDATE budgets
@@ -340,9 +349,12 @@ impl Budget {
 	///
 	/// # Errors
 	///
-	/// Returns an error when the budget cannot be removed or audited; nothing is changed then.
-	pub async fn delete(&self, pool: &PgPool, actor_id: &Uuid) -> Result<(), sqlx::Error> {
+	/// Returns an error when the configuration file sets the budget, or it cannot be removed or audited; nothing is changed
+	/// then.
+	pub async fn delete(&self, pool: &PgPool, actor_id: &Uuid) -> Result<(), BudgetChangeError> {
 		let mut tx = pool.begin().await?;
+		self.lock(&mut tx).await?;
+		Self::check_not_in_file(&mut tx, &self.id).await?;
 		let assigned: Vec<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as("SELECT team_id, user_id FROM budget_assignments WHERE budget_id = $1").bind(self.id).fetch_all(&mut *tx).await?;
 		let team_ids: Vec<Uuid> = assigned.iter().filter_map(|(team_id, _)| *team_id).collect();
 		let user_ids: Vec<Uuid> = assigned.iter().filter_map(|(_, user_id)| *user_id).collect();
@@ -354,7 +366,12 @@ impl Budget {
 		Ok(())
 	}
 
-	async fn assign_target_in(tx: &mut Transaction<'_, Postgres>, budget_id: Uuid, kind: &str, target: AssignmentTargetScope<'_>) -> Result<(), sqlx::Error> {
+	async fn lock(&self, tx: &mut Transaction<'_, Postgres>) -> Result<(), sqlx::Error> {
+		sqlx::query("SELECT id FROM budgets WHERE id = $1 FOR UPDATE").bind(self.id).execute(&mut **tx).await?;
+		Ok(())
+	}
+
+	pub(super) async fn assign_target_in(tx: &mut Transaction<'_, Postgres>, budget_id: Uuid, kind: &str, target: AssignmentTargetScope<'_>) -> Result<(), sqlx::Error> {
 		let lock_key = Self::advisory_lock_key(kind, target.id());
 		let (team_id, user_id) = target.columns();
 		sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(lock_key).execute(&mut **tx).await?;
@@ -423,31 +440,43 @@ impl Budget {
 	///
 	/// # Errors
 	///
-	/// Returns an error when a target does not exist or a change cannot be stored or audited; nothing is changed then.
-	pub async fn replace_assignments(&self, pool: &PgPool, actor_id: &Uuid, team_ids: &[Uuid], user_ids: &[Uuid]) -> Result<(), sqlx::Error> {
+	/// Returns an error when the teams of a budget of the configuration file would change, a target does not exist or a change
+	/// cannot be stored or audited; nothing is changed then.
+	pub async fn replace_assignments(&self, pool: &PgPool, actor_id: &Uuid, team_ids: &[Uuid], user_ids: &[Uuid]) -> Result<(), BudgetChangeError> {
 		let mut tx = pool.begin().await?;
-		sqlx::query("SELECT id FROM budgets WHERE id = $1 FOR UPDATE").bind(self.id).execute(&mut *tx).await?;
-		let current: Vec<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as("SELECT team_id, user_id FROM budget_assignments WHERE budget_id = $1 AND api_key_id IS NULL")
-			.bind(self.id)
-			.fetch_all(&mut *tx)
-			.await?;
-		let current_teams: Vec<Uuid> = current.iter().filter_map(|(team_id, _)| *team_id).collect();
-		let current_users: Vec<Uuid> = current.iter().filter_map(|(_, user_id)| *user_id).collect();
-		for team_id in current_teams.iter().filter(|id| !team_ids.contains(id)) {
+		self.lock(&mut tx).await?;
+		let (current_teams, current_users) = self.current_targets(&mut tx).await?;
+		let new_teams: Vec<&Uuid> = team_ids.iter().filter(|id| !current_teams.contains(id)).collect();
+		let removed_teams: Vec<&Uuid> = current_teams.iter().filter(|id| !team_ids.contains(id)).collect();
+		if new_teams.len() + removed_teams.len() > 0 {
+			Self::check_not_in_file(&mut tx, &self.id).await?;
+		}
+		for team_id in removed_teams {
 			self.change_target(&mut tx, actor_id, AssignmentTargetScope::Team(team_id), false).await?;
 		}
-		for user_id in current_users.iter().filter(|id| !user_ids.contains(id)) {
-			self.change_target(&mut tx, actor_id, AssignmentTargetScope::User(user_id), false).await?;
-		}
-		for team_id in team_ids.iter().filter(|id| !current_teams.contains(id)) {
+		for team_id in new_teams {
+			Self::check_team_not_in_file(&mut tx, team_id, Some(&self.kind)).await?;
 			self.change_target(&mut tx, actor_id, AssignmentTargetScope::Team(team_id), true).await?;
 		}
-		for user_id in user_ids.iter().filter(|id| !current_users.contains(id)) {
-			self.change_target(&mut tx, actor_id, AssignmentTargetScope::User(user_id), true).await?;
+		let removed_users = current_users.iter().filter(|id| !user_ids.contains(id)).map(|id| (id, false));
+		let new_users = user_ids.iter().filter(|id| !current_users.contains(id)).map(|id| (id, true));
+		for (user_id, assign) in removed_users.chain(new_users) {
+			self.change_target(&mut tx, actor_id, AssignmentTargetScope::User(user_id), assign).await?;
 		}
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_budgets();
 		Ok(())
+	}
+
+	/// The teams and the users the budget is assigned to.
+	async fn current_targets(&self, tx: &mut Transaction<'_, Postgres>) -> Result<(Vec<Uuid>, Vec<Uuid>), sqlx::Error> {
+		let current: Vec<(Option<Uuid>, Option<Uuid>)> = sqlx::query_as("SELECT team_id, user_id FROM budget_assignments WHERE budget_id = $1 AND api_key_id IS NULL")
+			.bind(self.id)
+			.fetch_all(&mut **tx)
+			.await?;
+		let teams = current.iter().filter_map(|(team_id, _)| *team_id).collect();
+		let users = current.iter().filter_map(|(_, user_id)| *user_id).collect();
+		Ok((teams, users))
 	}
 
 	async fn change_target(&self, tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, target: AssignmentTargetScope<'_>, assign: bool) -> Result<(), sqlx::Error> {
@@ -1516,8 +1545,9 @@ impl Budget {
 	///
 	/// # Errors
 	///
-	/// Returns an error when the team, the budget or the audit row cannot be stored; nothing is changed then.
-	pub async fn replace_team_budget_from_legacy(pool: &PgPool, actor_id: &Uuid, team_id: &Uuid, budget_id: Option<Uuid>) -> Result<(), sqlx::Error> {
+	/// Returns an error when the configuration file sets the budget or one it replaces, or the team, the budget or the audit
+	/// row cannot be stored; nothing is changed then.
+	pub async fn replace_team_budget_from_legacy(pool: &PgPool, actor_id: &Uuid, team_id: &Uuid, budget_id: Option<Uuid>) -> Result<(), BudgetChangeError> {
 		let mut tx = pool.begin().await?;
 		let target = AssignmentTargetScope::Team(team_id);
 		let before = Self::target_budget_ids(&mut tx, target).await?;
@@ -1527,15 +1557,18 @@ impl Budget {
 			.execute(&mut *tx)
 			.await?;
 		if updated.rows_affected() == 0 {
-			return Err(sqlx::Error::RowNotFound);
+			return Err(sqlx::Error::RowNotFound.into());
 		}
 		match budget_id {
 			None => {
+				Self::check_team_not_in_file(&mut tx, team_id, None).await?;
 				sqlx::query("DELETE FROM budget_assignments WHERE team_id = $1").bind(team_id).execute(&mut *tx).await?;
 			}
 			Some(budget_id) => {
 				let kind: Option<String> = sqlx::query_scalar("SELECT kind::text FROM budgets WHERE id = $1").bind(budget_id).fetch_optional(&mut *tx).await?;
 				let kind = kind.ok_or(sqlx::Error::RowNotFound)?;
+				Self::check_not_in_file(&mut tx, &budget_id).await?;
+				Self::check_team_not_in_file(&mut tx, team_id, Some(&kind)).await?;
 				Self::assign_target_in(&mut tx, budget_id, &kind, target).await?;
 			}
 		}

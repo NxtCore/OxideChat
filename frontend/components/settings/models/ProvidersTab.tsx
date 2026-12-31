@@ -1,7 +1,7 @@
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, each} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
-import {WideScroll, HtmlTable, HtmlCaption, HtmlThead, HtmlTr, HtmlTh, HtmlTbody, HtmlTd} from '../../../ui/html';
+import {DisabledArea, WideScroll, HtmlTable, HtmlCaption, HtmlThead, HtmlTr, HtmlTh, HtmlTbody, HtmlTd} from '../../../ui/html';
 import SettingsModelsPricingEditor from './PricingEditor';
 import {ShadButton, ShadSkeleton} from '../../../ui';
 import {Loader2, RotateCw} from '../../../lib/icons';
@@ -19,6 +19,7 @@ export default function SettingsModelsProvidersTab(
 		active: boolean;
 		form: Record<string, any>;
 		pricing: ModelPricing | null;
+		isPriceManaged: boolean;
 	} & ComponentProps
 ) {
 	const emit = useEmit(props);
@@ -125,13 +126,15 @@ export default function SettingsModelsProvidersTab(
 					</Each>
 				</View>
 			</If>
-			<SettingsModelsPricingEditor
-				draft={props.form.pricing}
-				pricing={props.pricing}
-				onRemoveOverride={() => {
-					emit('removeOverride');
-				}}
-			/>
+			<DisabledArea disabled={props.isPriceManaged}>
+				<SettingsModelsPricingEditor
+					draft={props.form.pricing}
+					pricing={props.pricing}
+					onRemoveOverride={() => {
+						emit('removeOverride');
+					}}
+				/>
+			</DisabledArea>
 			<If
 				when={!providerOptionsLoading.value && providerParentUnavailable.value}
 				else={

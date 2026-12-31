@@ -1,5 +1,6 @@
 export type {Budget} from './generated/Budget';
 export type {EffectiveBudget} from './generated/EffectiveBudget';
+export type {ManagedBudget} from './generated/ManagedBudget';
 export type {UserBudgetStatus} from './generated/UserBudgetStatus';
 export type {AnalyticsRow} from './generated/AnalyticsRow';
 export type {AnalyticsDayModelRow} from './generated/AnalyticsDayModelRow';
