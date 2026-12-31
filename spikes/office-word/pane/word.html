@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Word test pane</title>
+		<link rel="stylesheet" href="/office/style.css" />
+		<script src="/office/history-save.js"></script>
+		<script src="%OFFICE_JS%"></script>
+		<script src="/office/word.js" type="module"></script>
+	</head>
+	<body>
+		<h1>Word test pane</h1>
+		<p>Use a <strong>new, empty document</strong>. Run the steps from top to bottom.</p>
+		<ol id="steps">
+			<li><button id="run-environment">Check the environment</button></li>
+			<li><button id="sign-in">Sign in</button> <button id="sign-out" class="plain">Forget sign-in</button></li>
+			<li>
+				<label for="model">Model</label>
+				<select id="model"></select>
+				<button id="run-stream">Stream an answer</button>
+				<pre id="answer"></pre>
+			</li>
+			<li><button id="run-edits">Run the edit tests</button></li>
+			<li><button id="save">Save results</button> <button id="copy" class="plain">Copy results</button></li>
+		</ol>
+		<p id="status" role="status"></p>
+		<ul id="results"></ul>
+	</body>
+</html>

@@ -1,0 +1,46 @@
+:root {
+	color-scheme: light dark;
+	font: 14px/1.5 system-ui, sans-serif;
+}
+body {
+	margin: 12px;
+	overflow-wrap: anywhere;
+}
+h1 {
+	font-size: 18px;
+}
+ol {
+	padding-left: 20px;
+}
+li {
+	margin-block: 8px;
+}
+button,
+select {
+	font: inherit;
+	max-width: 100%;
+	padding: 4px 10px;
+}
+pre {
+	white-space: pre-wrap;
+	max-height: 120px;
+	overflow: auto;
+}
+#results {
+	list-style: none;
+	padding: 0;
+}
+#results li {
+	border-left: 4px solid gray;
+	padding-left: 8px;
+}
+#results .pass {
+	border-color: green;
+}
+#results .fail {
+	border-color: crimson;
+}
+#results small {
+	display: block;
+	opacity: 0.8;
+}
