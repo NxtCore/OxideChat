@@ -62,6 +62,8 @@ pub enum RoleError {
 	NotFound,
 	#[error("an identity provider manages the members of this team through SCIM")]
 	TeamManaged,
+	#[error("the configuration file of the server sets this role")]
+	ManagedByConfigFile,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }

@@ -14,6 +14,7 @@ pub(super) struct RoleRow {
 	pub is_builtin: bool,
 	pub permissions: Vec<String>,
 	pub user_count: i64,
+	pub managed_by_config_file: bool,
 }
 
 impl From<RoleRow> for RoleResponse {
@@ -24,6 +25,7 @@ impl From<RoleRow> for RoleResponse {
 			is_builtin: row.is_builtin,
 			permissions: row.permissions,
 			user_count: row.user_count,
+			managed_by_config_file: row.managed_by_config_file,
 		}
 	}
 }

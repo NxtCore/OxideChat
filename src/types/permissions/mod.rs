@@ -4,6 +4,9 @@ macro_rules! permissions {
 			$(#[allow(dead_code)] pub const $name: &str = $value;)*
 		}
 
+		/// Every permission that can be granted; `permissions` in the database has the same names.
+		pub const NAMES: &[&str] = &["admin.*", "admin.developer.*", "settings.*", "settings.profile.view", "settings.profile.edit", $($value),*];
+
 		#[cfg(test)]
 		pub const ALL: &[(&str, &str)] = &[$((stringify!($name), $value)),*];
 	};

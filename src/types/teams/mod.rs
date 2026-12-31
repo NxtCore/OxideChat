@@ -1,8 +1,10 @@
+mod config_file;
 mod repository;
 mod requests;
 mod responses;
 mod user_access;
 
+pub use config_file::ManagedTeam;
 pub use requests::*;
 pub use responses::*;
 
@@ -18,6 +20,8 @@ use uuid::Uuid;
 pub enum TeamError {
 	#[error("an identity provider manages this team's name and members through SCIM")]
 	Managed,
+	#[error("the configuration file of the server sets this")]
+	ManagedByConfigFile,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }

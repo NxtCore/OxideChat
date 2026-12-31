@@ -4,4 +4,8 @@ import type { TeamMember } from "./TeamMember";
 import type { TeamModelAccessResponse } from "./TeamModelAccessResponse";
 import type { TeamProviderRouting } from "./TeamProviderRouting";
 
-export type TeamDetailed = { id: string, name: string, description: string | null, is_default: boolean, allow_all_models: boolean, budget_id: string | null, default_model_id: string | null, members: Array<TeamMember>, model_access: TeamModelAccessResponse, provider_routing: TeamProviderRouting, managed_by: TeamManager | null, created_at: string, updated_at: string, };
+export type TeamDetailed = { id: string, name: string, description: string | null, is_default: boolean, allow_all_models: boolean, budget_id: string | null, default_model_id: string | null, members: Array<TeamMember>, model_access: TeamModelAccessResponse, provider_routing: TeamProviderRouting, managed_by: TeamManager | null, 
+/**
+ * The configuration file of the server sets the team; only its members and budget can be changed here.
+ */
+managed_by_config_file: boolean, created_at: string, updated_at: string, };

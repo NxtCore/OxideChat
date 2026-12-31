@@ -9,4 +9,8 @@ export type OAuthProviderResponse = { id: string, slug: string, name: string, ic
 /**
  * The address to register at the provider; needs `BASE_URL`.
  */
-callback_url: string | null, };
+callback_url: string | null, 
+/**
+ * The configuration file of the server sets the provider, so it cannot be changed here.
+ */
+managed_by_config_file: boolean, };

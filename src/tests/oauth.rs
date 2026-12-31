@@ -278,7 +278,7 @@ mod tests {
 
 			assert_ne!(provider.client_secret, "s3cret");
 			assert_eq!(provider.plain_client_secret()?, "s3cret");
-			assert!(serde_json::to_value(provider.to_response())?.get("client_secret").is_none());
+			assert!(serde_json::to_value(provider.to_response(false))?.get("client_secret").is_none());
 			Ok(())
 		}
 

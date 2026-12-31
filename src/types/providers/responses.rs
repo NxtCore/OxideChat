@@ -4,6 +4,7 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::utils::encryption::mask_object_values;
 
 /// The AWS region of a Bedrock provider's credentials; the keys are never returned.
@@ -114,7 +115,7 @@ impl ProviderResponse {
 	/// # Errors
 	/// Returns a database error when the lookup fails.
 	pub async fn list(pool: &sqlx::PgPool, providers: Vec<Provider>) -> Result<Vec<Self>, sqlx::Error> {
-		let managed = crate::types::config_file::ConfigFileEntries::provider_ids(pool).await?;
+		let managed = ConfigFileEntries::ids(pool, EntityKind::Provider).await?;
 		let respond = |provider: Provider| Self {
 			managed_by_config_file: managed.contains(&provider.id),
 			..Self::from(provider)

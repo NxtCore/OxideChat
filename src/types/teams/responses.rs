@@ -115,6 +115,8 @@ pub struct TeamResponse {
 	pub budget_id: Option<Uuid>,
 	pub member_count: i64,
 	pub managed_by: Option<TeamManager>,
+	/// The configuration file of the server sets the team; only its members and budget can be changed here.
+	pub managed_by_config_file: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }
@@ -133,6 +135,8 @@ pub struct TeamDetailedResponse {
 	pub model_access: TeamModelAccessResponse,
 	pub provider_routing: TeamProviderRouting,
 	pub managed_by: Option<TeamManager>,
+	/// The configuration file of the server sets the team; only its members and budget can be changed here.
+	pub managed_by_config_file: bool,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
 }

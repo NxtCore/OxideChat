@@ -137,6 +137,6 @@ test.describe('custom sign-in providers', () => {
 
 		expect((await api.get('/api/v1/admin/oauth-providers')).some((provider: {slug: string}) => provider.slug === SLUG)).toBe(false);
 		expect((await api.get('/api/v1/base')).oauth_providers).toEqual([]);
-		await expect(page.getByTestId('oauth-empty')).toBeVisible();
+		await expect(page.getByTestId(`oauth-configure-${SLUG}`)).toHaveCount(0);
 	});
 });

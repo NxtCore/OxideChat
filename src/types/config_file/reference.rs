@@ -84,6 +84,12 @@ impl<'a> References<'a> {
 		Self { variable, required: true }
 	}
 
+	/// Whether the environment turns something on.
+	#[must_use]
+	pub fn is_on(&self, variable: &str) -> bool {
+		(self.variable)(variable).is_some_and(|value| value == "true")
+	}
+
 	/// The image in `file`.
 	///
 	/// # Errors

@@ -480,6 +480,7 @@ mod tests {
 		use crate::tests::gateway::support::{create_provider_model, create_team};
 		use crate::tests::support::{TestResult, create_user, paged};
 		use crate::types::files::IMAGE_RUN_SOURCE;
+		use crate::utils::response::ErrorCode;
 		use omniference::adapters::AdapterError;
 		use serde_json::json;
 		use sqlx::PgPool;
@@ -767,9 +768,9 @@ mod tests {
 				user_ids: vec![Uuid::new_v4()],
 				..chosen.clone()
 			};
-			assert!(matches!(config.replace_image_access(&pool, &member, &unknown).await, Err(None)));
-			config.replace_image_access(&pool, &member, &chosen).await.map_err(|error| error.map_or_else(|| "a target is missing".to_owned(), |error| error.to_string()))?;
-			config.replace_image_access(&pool, &member, &ImagesPageAccess::default()).await.map_err(|error| error.map_or_else(|| "a target is missing".to_owned(), |error| error.to_string()))?;
+			assert!(matches!(config.replace_image_access(&pool, &member, &unknown).await, Err(AppError::Code(ErrorCode::ValidationFailed))));
+			config.replace_image_access(&pool, &member, &chosen).await?;
+			config.replace_image_access(&pool, &member, &ImagesPageAccess::default()).await?;
 			let audited: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM audit_logs WHERE event = 'config_updated' ORDER BY xmin::text::bigint DESC LIMIT 1").fetch_one(&pool).await?;
 			assert_eq!((&audited["before"]["user_ids"][0], &audited["after"]["everyone"]), (&json!(named), &json!(true)));
 			Ok(())

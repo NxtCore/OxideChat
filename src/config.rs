@@ -380,8 +380,9 @@ impl Config {
 	/// Stores who may use the Images page, audited in the same transaction, and reloads config.
 	///
 	/// # Errors
-	/// Returns `Err(None)` when a team or user does not exist, or `Err(Some(sqlx::Error))` on database failure.
-	pub async fn replace_image_access(&self, pool: &PgPool, actor_id: &Uuid, access: &ImagesPageAccess) -> Result<(), Option<sqlx::Error>> {
+	/// Returns `ValidationFailed` when a team or user does not exist, `ManagedByConfigFile` when the configuration file sets who
+	/// may use the page, and database errors.
+	pub async fn replace_image_access(&self, pool: &PgPool, actor_id: &Uuid, access: &ImagesPageAccess) -> Result<(), AppError> {
 		let mut tx = pool.begin().await?;
 		let existing: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM teams WHERE id = ANY($1)) + (SELECT COUNT(*) FROM users WHERE id = ANY($2))")
 			.bind(&access.team_ids)
@@ -389,10 +390,13 @@ impl Config {
 			.fetch_one(&mut *tx)
 			.await?;
 		if usize::try_from(existing).ok() != Some(access.team_ids.len() + access.user_ids.len()) {
-			return Err(None);
+			return Err(ErrorCode::ValidationFailed.into());
 		}
 		let stored: Option<String> = sqlx::query_scalar("SELECT value FROM app_config WHERE key = 'image_access' FOR UPDATE").fetch_optional(&mut *tx).await?;
 		let before: ImagesPageAccess = stored.and_then(|value| serde_json::from_str(&value).ok()).unwrap_or_default();
+		if !before.is_same(access) && ConfigFileEntries::manages_settings(&mut *tx, &["image_access"]).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
 		let json = serde_json::to_string(access).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
 		Self::upsert_config(&mut *tx, "image_access", &json).await?;
 		let metadata = serde_json::json!({"setting": "image_access", "before": before, "after": access});

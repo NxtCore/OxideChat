@@ -92,10 +92,7 @@ pub async fn delete_team(State(state): State<Arc<JobState>>, auth: AuthUser, Pat
 		.await
 		.map_err(AppError::database)?
 		.ok_or(ErrorCode::NotFound)?;
-	let deleted = team
-		.delete(&state.db)
-		.await
-		.map_err(AppError::database)?;
+	let deleted = team.delete(&state.db).await?;
 	if !deleted {
 		return Err(ErrorCode::Forbidden.into());
 	}
@@ -124,9 +121,7 @@ pub async fn set_team_models(State(state): State<Arc<JobState>>, auth: AuthUser,
 		.await
 		.map_err(AppError::database)?
 		.ok_or(ErrorCode::NotFound)?;
-	team.update_model_access(&state.db, &auth.id, &req.provider_ids, &req.model_ids)
-		.await
-		.map_err(AppError::database)?;
+	team.update_model_access(&state.db, &auth.id, &req.provider_ids, &req.model_ids).await?;
 	let response = team
 		.detailed_response(&state.db)
 		.await

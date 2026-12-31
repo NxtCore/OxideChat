@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod tests {
 	use crate::config::Config;
-	use crate::tests::support::{TestResult, create_user};
-	use crate::types::config_file::{ConfigFileEntries, load, refresh_references};
+	use crate::tests::support::{TestResult, config_variable as variable, create_user, start_with_file as start};
+	use crate::types::config_file::{ConfigFileEntries, EntityKind, load, refresh_references};
 	use crate::types::providers::{Provider, ProviderPatch, ProviderResponse};
 	use crate::types::{AppError, AssignmentKind, AssignmentRef, ReplaceAssignmentsRequest, UpdateGlobalConfigRequest};
 	use crate::utils::encryption::decrypt_api_key;
@@ -13,25 +13,6 @@ mod tests {
 
 	const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 	const PROVIDER: &str = "providers:\n  main: { kind: OPENAI, name: OpenAI, base_url: 'https://api.openai.com/v1', api_key: { env: KEY } }\n";
-
-	fn variable(name: &str) -> Option<String> {
-		match name {
-			"KEY" => Some("sk-first".to_owned()),
-			"NEW_KEY" => Some("sk-second".to_owned()),
-			"PASSWORD" => Some("Str0ng-password".to_owned()),
-			_ => None,
-		}
-	}
-
-	/// Starts the server's configuration with a file that has this content after its version.
-	async fn start(pool: &PgPool, content: &str) -> TestResult {
-		crate::utils::encryption::init_for_test([0x42; 32])?;
-		let path = std::env::temp_dir().join(format!("oxidechat-startup-{}.yaml", Uuid::new_v4()));
-		std::fs::write(&path, format!("version: 1\n{content}"))?;
-		let result = load(pool, path.to_str(), &variable).await;
-		std::fs::remove_file(&path)?;
-		Ok(result?)
-	}
 
 	async fn settings(pool: &PgPool) -> TestResult<BTreeMap<String, String>> {
 		let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM app_config").fetch_all(pool).await?;
@@ -145,7 +126,7 @@ mod tests {
 			start(&pool, PROVIDER).await?;
 			let provider = only_provider(&pool).await?;
 			assert_eq!((provider.id, provider.base_url.as_str()), (id, "https://api.openai.com/v1"));
-			assert!(ConfigFileEntries::manages_provider(&pool, &id).await?);
+			assert!(ConfigFileEntries::manages(&pool, EntityKind::Provider, &[id]).await?);
 			start(&pool, &PROVIDER.replace("main:", "other_key:")).await?;
 			let provider = only_provider(&pool).await?;
 			assert_eq!((provider.id, provider.is_enabled), (id, true), "a new key with the same name goes on with the provider");

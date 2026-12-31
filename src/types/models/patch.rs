@@ -1,12 +1,13 @@
 use super::{AdminModelPatchBody, Model, ModelPricing};
 use crate::types::models_configs::{ModelConfig, ModelConfigPatchField};
 use crate::types::AppError;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::store_from_data_uri;
 use crate::utils::images::{image_url, is_data_uri};
 use crate::utils::response::ErrorCode;
 use serde_json::Value;
 use crate::logging::AuditLog;
-use crate::types::{AUDIT_TEAM_TARGET, AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, EVENT_TEAM_MODELS_UPDATED, Team};
+use crate::types::{AUDIT_TEAM_TARGET, AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, EVENT_TEAM_MODELS_UPDATED, Team, TeamError};
 use sqlx::types::Json;
 use uuid::Uuid;
 
@@ -46,8 +47,9 @@ impl Model {
 	///
 	/// # Errors
 	///
-	/// Returns an error when the model or a team does not exist or a change cannot be stored or audited; nothing is changed then.
-	pub async fn replace_assignments(pool: &sqlx::PgPool, actor_id: &Uuid, model_id: &Uuid, team_ids: &[Uuid]) -> Result<(), sqlx::Error> {
+	/// Returns [`TeamError::ManagedByConfigFile`] when the configuration file sets a team that would gain or lose the model, and the
+	/// database error when the model or a team does not exist or a change cannot be stored or audited; nothing is changed then.
+	pub async fn replace_assignments(pool: &sqlx::PgPool, actor_id: &Uuid, model_id: &Uuid, team_ids: &[Uuid]) -> Result<(), TeamError> {
 		let mut tx = pool.begin().await?;
 		sqlx::query("SELECT id FROM models WHERE id = $1 FOR UPDATE").bind(model_id).execute(&mut *tx).await?;
 		let removed: Vec<Uuid> = sqlx::query_scalar("DELETE FROM team_model_access WHERE model_id = $1 AND team_id <> ALL($2) RETURNING team_id")
@@ -62,6 +64,9 @@ impl Model {
 		.bind(team_ids)
 		.fetch_all(&mut *tx)
 		.await?;
+		if ConfigFileEntries::manages(&mut *tx, EntityKind::Team, &[removed.as_slice(), added.as_slice()].concat()).await? {
+			return Err(TeamError::ManagedByConfigFile);
+		}
 		let changes = removed.iter().map(|team_id| (team_id, false)).chain(added.iter().map(|team_id| (team_id, true)));
 		for (team_id, granted) in changes {
 			let (provider_ids, model_ids) = Team::stored_model_access(&mut tx, team_id).await?;

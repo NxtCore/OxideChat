@@ -23,6 +23,7 @@ mod overview {
 			is_builtin: false,
 			permissions: held(permissions),
 			user_count: 1,
+			managed_by_config_file: false,
 		}
 	}
 

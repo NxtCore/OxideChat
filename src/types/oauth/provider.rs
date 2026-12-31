@@ -1,10 +1,13 @@
 use serde::{Deserialize, Serialize};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use super::ClaimMapping;
+use crate::types::AppError;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::utils::encryption::{decrypt_api_key, encrypt_secret_value};
+use crate::utils::response::ErrorCode;
 
 const MAX_SLUG_CHARS: usize = 50;
 
@@ -93,6 +96,8 @@ pub struct OAuthProviderResponse {
 	pub enabled: bool,
 	/// The address to register at the provider; needs `BASE_URL`.
 	pub callback_url: Option<String>,
+	/// The configuration file of the server sets the provider, so it cannot be changed here.
+	pub managed_by_config_file: bool,
 }
 
 /// A ready-made starting point for the admin form.
@@ -112,12 +117,25 @@ pub struct OAuthPresetResponse {
 // ============================================================================
 
 /// Endpoints after discovery: all three are known.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedEndpoints {
 	pub issuer_url: Option<String>,
 	pub authorization_url: String,
 	pub token_url: String,
 	pub userinfo_url: String,
+}
+
+impl OAuthEndpoints {
+	/// The endpoints when nothing has to be asked from the issuer.
+	#[must_use]
+	pub fn complete(&self) -> Option<ResolvedEndpoints> {
+		Some(ResolvedEndpoints {
+			issuer_url: self.issuer_url.clone(),
+			authorization_url: self.authorization_url.clone()?,
+			token_url: self.token_url.clone()?,
+			userinfo_url: self.userinfo_url.clone()?,
+		})
+	}
 }
 
 /// A configured sign-in provider.
@@ -226,13 +244,43 @@ impl OAuthProvider {
 		PRESETS.iter().map(Preset::to_response).collect()
 	}
 
-	/// Every provider, for the admin page.
+	/// Every provider as admins see it.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when a query fails.
+	pub async fn list_responses(pool: &PgPool) -> Result<Vec<OAuthProviderResponse>, sqlx::Error> {
+		let managed = ConfigFileEntries::ids(pool, EntityKind::SignIn).await?;
+		Ok(Self::list(pool).await?.iter().map(|provider| provider.to_response(managed.contains(&provider.id))).collect())
+	}
+
+	/// Every provider, by name.
 	///
 	/// # Errors
 	///
 	/// Returns a database error when the query fails.
-	pub async fn list(pool: &PgPool) -> Result<Vec<Self>, sqlx::Error> {
-		sqlx::query_as("SELECT * FROM oauth_providers ORDER BY name").fetch_all(pool).await
+	pub async fn list(executor: impl PgExecutor<'_>) -> Result<Vec<Self>, sqlx::Error> {
+		sqlx::query_as("SELECT * FROM oauth_providers ORDER BY name").fetch_all(executor).await
+	}
+
+	/// Every provider, locked until the transaction ends.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the query fails.
+	pub async fn lock_all(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<Self>, sqlx::Error> {
+		sqlx::query_as("SELECT * FROM oauth_providers ORDER BY name FOR UPDATE").fetch_all(&mut **tx).await
+	}
+
+	/// Where the provider's sign-in pages and APIs live.
+	#[must_use]
+	pub fn endpoints(&self) -> ResolvedEndpoints {
+		ResolvedEndpoints {
+			issuer_url: self.issuer_url.clone(),
+			authorization_url: self.authorization_url.clone(),
+			token_url: self.token_url.clone(),
+			userinfo_url: self.userinfo_url.clone(),
+		}
 	}
 
 	/// Enabled providers, for the login page.
@@ -277,7 +325,7 @@ impl OAuthProvider {
 	/// # Errors
 	///
 	/// Returns a database error when the insert fails, for example on a duplicate slug.
-	pub async fn create(pool: &PgPool, req: &SaveOAuthProviderRequest, endpoints: &ResolvedEndpoints) -> Result<Self, sqlx::Error> {
+	pub async fn create(executor: impl PgExecutor<'_>, req: &SaveOAuthProviderRequest, endpoints: &ResolvedEndpoints) -> Result<Self, sqlx::Error> {
 		let secret = protect(req.client_secret.as_deref().unwrap_or_default())?;
 		sqlx::query_as(
 			"INSERT INTO oauth_providers
@@ -300,8 +348,23 @@ impl OAuthProvider {
 		.bind(req.trust_email)
 		.bind(req.allow_registration)
 		.bind(req.enabled)
-		.fetch_one(pool)
+		.fetch_one(executor)
 		.await
+	}
+
+	/// Changes a provider that the configuration file does not set, see [`Self::update_in`].
+	///
+	/// # Errors
+	///
+	/// Returns `ManagedByConfigFile` when the configuration file sets the provider, and database errors.
+	pub async fn update(pool: &PgPool, id: Uuid, req: &SaveOAuthProviderRequest, endpoints: &ResolvedEndpoints) -> Result<Option<Self>, AppError> {
+		let mut tx = pool.begin().await?;
+		let updated = Self::update_in(&mut *tx, id, req, endpoints).await?;
+		if ConfigFileEntries::manages(&mut *tx, EntityKind::SignIn, &[id]).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
+		tx.commit().await?;
+		Ok(updated)
 	}
 
 	/// Changes a provider; returns `None` when it does not exist.
@@ -309,7 +372,7 @@ impl OAuthProvider {
 	/// # Errors
 	///
 	/// Returns a database error when the update fails.
-	pub async fn update(pool: &PgPool, id: Uuid, req: &SaveOAuthProviderRequest, endpoints: &ResolvedEndpoints) -> Result<Option<Self>, sqlx::Error> {
+	pub async fn update_in(executor: impl PgExecutor<'_>, id: Uuid, req: &SaveOAuthProviderRequest, endpoints: &ResolvedEndpoints) -> Result<Option<Self>, sqlx::Error> {
 		let secret = req.client_secret.as_deref().filter(|secret| !secret.is_empty()).map(protect).transpose()?;
 		sqlx::query_as(
 			"UPDATE oauth_providers SET
@@ -333,17 +396,32 @@ impl OAuthProvider {
 		.bind(req.trust_email)
 		.bind(req.allow_registration)
 		.bind(req.enabled)
-		.fetch_optional(pool)
+		.fetch_optional(executor)
 		.await
+	}
+
+	/// Hides a provider from the login page and refuses sign-ins through it.
+	///
+	/// # Errors
+	///
+	/// Returns a database error when the update fails.
+	pub async fn disable(&self, executor: impl PgExecutor<'_>) -> Result<(), sqlx::Error> {
+		sqlx::query("UPDATE oauth_providers SET enabled = false, updated_at = NOW() WHERE id = $1").bind(self.id).execute(executor).await?;
+		Ok(())
 	}
 
 	/// Removes a provider; returns whether it existed. People who signed in with it keep their accounts.
 	///
 	/// # Errors
 	///
-	/// Returns a database error when the delete fails.
-	pub async fn delete(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error> {
-		let result = sqlx::query("DELETE FROM oauth_providers WHERE id = $1").bind(id).execute(pool).await?;
+	/// Returns `ManagedByConfigFile` when the configuration file sets the provider, and database errors.
+	pub async fn delete(pool: &PgPool, id: Uuid) -> Result<bool, AppError> {
+		let mut tx = pool.begin().await?;
+		let result = sqlx::query("DELETE FROM oauth_providers WHERE id = $1").bind(id).execute(&mut *tx).await?;
+		if ConfigFileEntries::manages(&mut *tx, EntityKind::SignIn, &[id]).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
+		tx.commit().await?;
 		Ok(result.rows_affected() > 0)
 	}
 
@@ -362,9 +440,9 @@ impl OAuthProvider {
 		format!("{}/api/v1/auth/oauth/{}/callback", base_url.trim_end_matches('/'), self.slug)
 	}
 
-	/// The admin view of this provider.
+	/// The admin view of this provider and whether the configuration file sets it.
 	#[must_use]
-	pub fn to_response(&self) -> OAuthProviderResponse {
+	pub fn to_response(&self, managed_by_config_file: bool) -> OAuthProviderResponse {
 		OAuthProviderResponse {
 			id: self.id,
 			slug: self.slug.clone(),
@@ -383,6 +461,7 @@ impl OAuthProvider {
 			allow_registration: self.allow_registration,
 			enabled: self.enabled,
 			callback_url: std::env::var("BASE_URL").ok().map(|base_url| self.callback_url(&base_url)),
+			managed_by_config_file,
 		}
 	}
 

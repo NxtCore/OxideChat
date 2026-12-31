@@ -5,7 +5,8 @@ use uuid::Uuid;
 
 const ROLE_SELECT: &str = "SELECT r.id, r.name, r.is_builtin, \
 	COALESCE(ARRAY_AGG(p.name ORDER BY p.name) FILTER (WHERE p.name IS NOT NULL), '{}') AS permissions, \
-	(SELECT COUNT(*) FROM user_roles ur WHERE ur.role_id = r.id) AS user_count \
+	(SELECT COUNT(*) FROM user_roles ur WHERE ur.role_id = r.id) AS user_count, \
+	EXISTS (SELECT 1 FROM config_file_entries entry WHERE entry.kind = 'role' AND entry.entity_id = r.id) AS managed_by_config_file \
 	FROM roles r \
 	LEFT JOIN role_permissions rp ON rp.role_id = r.id \
 	LEFT JOIN permissions p ON p.id = rp.permission_id \
@@ -31,8 +32,8 @@ impl Role {
 	///
 	/// # Errors
 	/// Returns the database error when the query fails.
-	pub async fn list_detailed(pool: &PgPool) -> Result<Vec<RoleResponse>, sqlx::Error> {
-		let rows = sqlx::query_as::<_, RoleRow>(ROLE_SELECT).bind(None::<Uuid>).bind(None::<Uuid>).fetch_all(pool).await?;
+	pub async fn list_detailed(executor: impl PgExecutor<'_>) -> Result<Vec<RoleResponse>, sqlx::Error> {
+		let rows = sqlx::query_as::<_, RoleRow>(ROLE_SELECT).bind(None::<Uuid>).bind(None::<Uuid>).fetch_all(executor).await?;
 		Ok(rows.into_iter().map(RoleResponse::from).collect())
 	}
 

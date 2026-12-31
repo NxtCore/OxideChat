@@ -59,4 +59,65 @@ test.describe('configuration file', () => {
 		await expect(api.delete(`/api/v1/admin/providers/${provider.id}`)).rejects.toThrow(/409.*managed_by_config_file/s);
 		expect((await fileProvider(api)).is_enabled).toBe(false);
 	});
+
+	test('a sign-in provider of the file is read-only', async ({page, api, t}) => {
+		const providers: {id: string; slug: string; managed_by_config_file: boolean}[] = await api.get('/api/v1/admin/oauth-providers');
+		const provider = providers.find(provider => provider.managed_by_config_file)!;
+		expect(provider.slug).toBe('from-file');
+
+		await page.goto('/settings/admin-config?tab=sign_in');
+		await page.getByTestId('oauth-configure-from-file').click();
+		await expect(page.getByTestId('oauth-config-file')).toContainText(t('settings.config_file.sign_in_hint'));
+		await expect(page.getByTestId('oauth-name')).toHaveValue('Login from the file');
+		await expect(page.getByTestId('oauth-name')).toBeDisabled();
+		await expect(page.getByTestId('oauth-enabled')).toBeDisabled();
+		await expect(page.getByTestId('oauth-save')).toHaveCount(0);
+		await expect(page.getByTestId('oauth-remove')).toHaveCount(0);
+		await page
+			.getByRole('button', {name: t('common.close')})
+			.first()
+			.click();
+		await expect(page.getByTestId('oauth-name')).toHaveCount(0);
+
+		await expect(api.delete(`/api/v1/admin/oauth-providers/${provider.id}`)).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
+
+	test('a role of the file can be read but not edited', async ({page, api, t}) => {
+		await page.goto('/settings/roles');
+		const row = page.locator('[data-testid="role-row"][data-role-name="Role from the file"]');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByTestId('role-delete')).toHaveCount(0);
+		await row.getByTestId('role-edit').click();
+		await expect(page.getByText(t('settings.config_file.role_hint'))).toBeVisible();
+		await expect(page.getByTestId('role-name')).toBeDisabled();
+		await expect(page.getByTestId('role-permission-admin.analytics.view')).toBeChecked();
+		await expect(page.getByTestId('role-permission-admin.analytics.view')).toBeDisabled();
+		await expect(page.getByTestId('role-save')).toHaveCount(0);
+
+		const roles: {id: string; name: string; managed_by_config_file: boolean}[] = await api.get('/api/v1/admin/roles');
+		const role = roles.find(role => role.managed_by_config_file)!;
+		await expect(api.put(`/api/v1/admin/roles/${role.id}`, {name: role.name, permissions: []})).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
+
+	test('only the members of a team of the file can change', async ({page, api, t}) => {
+		const teams: {items: {id: string; name: string; managed_by_config_file: boolean}[]} = await api.get('/api/v1/admin/teams?size=100&search=from%20the%20file');
+		const team = teams.items.find(team => team.managed_by_config_file)!;
+		expect(team.name).toBe('Team from the file');
+
+		await page.goto(`/settings/teams?team=${team.id}`);
+		await expect(page.getByTestId('team-config-file')).toContainText(t('settings.config_file.team_hint'));
+		await expect(page.getByTestId('team-name')).toHaveValue('Team from the file');
+		await expect(page.getByTestId('team-name')).toBeDisabled();
+		await page.getByTestId('team-tab-routing').click();
+		await expect(page.getByTestId('team-provider-selector')).toBeDisabled();
+
+		await page.getByRole('tab', {name: t('settings.teams.members')}).click();
+		const {username} = await api.get('/api/v1/users/@me');
+		await page.getByTestId(`team-member-${username}`).click();
+		await saveSettings(page);
+		const members = async () => (await api.get(`/api/v1/admin/teams/${team.id}`)).members.map((member: {username: string}) => member.username);
+		expect(await members()).toEqual([username]);
+		await api.put(`/api/v1/admin/teams/${team.id}/members`, {user_ids: []});
+		await expect(api.put(`/api/v1/admin/teams/${team.id}/models`, {provider_ids: [], model_ids: []})).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
 });

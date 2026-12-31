@@ -141,6 +141,9 @@ pub struct ImagesSection {
 	/// Whether the Images page is on.
 	#[schemars(with = "bool")]
 	pub enabled: Option<bool>,
+	/// Teams that may use the page; `null` means everyone, an empty list no one.
+	#[serde(deserialize_with = "deserialize_nullable_field")]
+	pub allowed_teams: Option<Option<Vec<String>>>,
 }
 
 /// How requests reach the upstream providers of routing providers such as `OpenRouter`.
@@ -161,7 +164,7 @@ pub enum StoredSetting {
 	Text(String),
 	/// The default, for which nothing is stored.
 	Unset,
-	/// Providers, or models as `<provider>/<model>`, whose IDs are stored.
+	/// Teams, providers, or models as `<provider>/<model>`, whose IDs are stored.
 	References(Vec<String>),
 }
 
@@ -207,7 +210,12 @@ impl SettingsSection {
 		if let Some(storage) = &self.storage {
 			nullable(stored, "storage_quota_mb", storage.quota_mb.as_ref());
 		}
-		text(stored, "images_enabled", self.images.as_ref().and_then(|images| images.enabled));
+		if let Some(images) = &self.images {
+			text(stored, "images_enabled", images.enabled);
+			if let Some(teams) = &images.allowed_teams {
+				stored.insert("image_access", teams.clone().map_or(StoredSetting::Unset, StoredSetting::References));
+			}
+		}
 	}
 
 	fn store_chat(&self, stored: &mut StoredSettings) {

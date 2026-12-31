@@ -5,6 +5,7 @@ use super::{
 use crate::types::{Page, PageQuery};
 use crate::logging::AuditLog;
 use crate::types::{AUDIT_TEAM_TARGET, AuditEntry, BaseType, Budget, EVENT_TEAM_MEMBER_ROLE_UPDATED, EVENT_TEAM_MODELS_UPDATED};
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::rag::KnowledgeBase;
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, QueryBuilder, Transaction};
@@ -53,6 +54,7 @@ impl Team {
 				i64,
 				Option<String>,
 				Option<String>,
+				bool,
 				chrono::DateTime<chrono::Utc>,
 				chrono::DateTime<chrono::Utc>,
 			),
@@ -68,6 +70,7 @@ impl Team {
 				COUNT(tm.user_id) AS member_count,
 				g.provider::text,
 				op.name::text,
+				EXISTS (SELECT 1 FROM config_file_entries entry WHERE entry.kind = 'team' AND entry.entity_id = t.id),
 				t.created_at,
 				t.updated_at
 			FROM teams t
@@ -91,7 +94,7 @@ impl Team {
 			.into_iter()
 			.take(pagination.page_size)
 			.map(
-				|(id, name, description, is_default, allow_all_models, budget_id, member_count, provider, provider_name, created_at, updated_at)| TeamResponse {
+				|(id, name, description, is_default, allow_all_models, budget_id, member_count, provider, provider_name, managed_by_config_file, created_at, updated_at)| TeamResponse {
 					id,
 					name,
 					description,
@@ -100,6 +103,7 @@ impl Team {
 					budget_id,
 					member_count,
 					managed_by: TeamManager::from_columns(provider, provider_name),
+					managed_by_config_file,
 					created_at,
 					updated_at,
 				},
@@ -144,11 +148,13 @@ impl Team {
 	/// Changes the fields `req` sets.
 	///
 	/// # Errors
-	/// Returns [`TeamError::Managed`] when the name of a team SCIM manages would change, and the database error when the update
+	/// Returns [`TeamError::Managed`] when the name of a team SCIM manages would change, [`TeamError::ManagedByConfigFile`]
+	/// when something would change that the configuration file sets, and the database error when the update
 	/// fails; nothing is changed then.
 	pub async fn update(&self, pool: &PgPool, req: &UpdateTeamRequest) -> Result<Self, TeamError> {
 		let name = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
 		let mut tx = pool.begin().await?;
+		let before = self.lock(&mut tx).await?;
 		if let Some(name) = name {
 			self.check_managed(&mut tx, name, None).await?;
 		}
@@ -173,6 +179,9 @@ impl Team {
 		.bind(req.default_model_id.as_ref().and_then(|v| *v))
 		.fetch_one(&mut *tx)
 		.await?;
+		if !before.same_settings(&updated) {
+			self.check_not_in_file(&mut tx).await?;
+		}
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_access();
 		Ok(updated)
@@ -226,11 +235,17 @@ impl Team {
 		Self::find_by_id(pool, &self.id).await?.ok_or(sqlx::Error::RowNotFound)
 	}
 
-	pub async fn delete(&self, pool: &PgPool) -> Result<bool, sqlx::Error> {
+	/// Deletes the team with its knowledge bases; the default team stays, for which this returns `false`.
+	///
+	/// # Errors
+	/// Returns [`TeamError::ManagedByConfigFile`] when the configuration file sets the team, and database errors.
+	pub async fn delete(&self, pool: &PgPool) -> Result<bool, TeamError> {
 		if self.is_default {
 			return Ok(false);
 		}
 		let mut tx = pool.begin().await?;
+		self.lock(&mut tx).await?;
+		self.check_not_in_file(&mut tx).await?;
 		KnowledgeBase::delete_team_owned(&mut tx, &self.id).await?;
 		let result = sqlx::query("DELETE FROM teams WHERE id = $1 AND is_default = false")
 			.bind(self.id)
@@ -254,6 +269,11 @@ impl Team {
 		)
 		.fetch_optional(executor)
 		.await
+	}
+
+	/// Locks the team until the transaction ends and returns it as it is stored now.
+	pub(super) async fn lock(&self, tx: &mut Transaction<'_, Postgres>) -> Result<Self, sqlx::Error> {
+		sqlx::query_as::<_, Self>("SELECT * FROM teams WHERE id = $1 FOR UPDATE").bind(self.id).fetch_one(&mut **tx).await
 	}
 
 	/// Locks the team and refuses a change of its name or members (`None`: not changed) while SCIM manages it; roles and every
@@ -282,11 +302,13 @@ impl Team {
 	///
 	/// # Errors
 	///
-	/// Returns [`TeamError::Managed`] when the name or members of a team SCIM manages would change, and the database error when
+	/// Returns [`TeamError::Managed`] when the name or members of a team SCIM manages would change,
+	/// [`TeamError::ManagedByConfigFile`] when something would change that the configuration file sets, and the database error when
 	/// any part cannot be stored; nothing is changed then.
 	pub async fn save(&self, pool: &PgPool, actor_id: &Uuid, req: &SaveTeamRequest) -> Result<Self, TeamError> {
 		let mut tx = pool.begin().await?;
 		let user_ids: Vec<Uuid> = req.members.iter().map(|member| member.user_id).collect();
+		let before = self.lock(&mut tx).await?;
 		self.check_managed(&mut tx, req.name.trim(), Some(&user_ids)).await?;
 		let updated = sqlx::query_as::<_, Self>(
 			r#"
@@ -310,7 +332,11 @@ impl Team {
 		self.replace_members(&mut tx, &user_ids).await?;
 		self.apply_member_roles(&mut tx, actor_id, &req.members).await?;
 		let (before_providers, before_models) = Self::stored_model_access(&mut tx, &self.id).await?;
-		if sorted_unique(&req.provider_ids) != before_providers || sorted_unique(&req.model_ids) != before_models {
+		let access_changed = sorted_unique(&req.provider_ids) != before_providers || sorted_unique(&req.model_ids) != before_models;
+		if access_changed || !before.same_settings(&updated) {
+			self.check_not_in_file(&mut tx).await?;
+		}
+		if access_changed {
 			self.apply_model_access(&mut tx, actor_id, &req.provider_ids, &req.model_ids).await?;
 		}
 		tx.commit().await?;
@@ -458,9 +484,12 @@ impl Team {
 	///
 	/// # Errors
 	///
-	/// Returns an error when model access cannot be stored.
-	pub async fn update_model_access(&self, pool: &PgPool, actor_id: &Uuid, provider_ids: &[Uuid], model_ids: &[Uuid]) -> Result<(), sqlx::Error> {
+	/// Returns [`TeamError::ManagedByConfigFile`] when the configuration file sets the team, and the database error when model
+	/// access cannot be stored.
+	pub async fn update_model_access(&self, pool: &PgPool, actor_id: &Uuid, provider_ids: &[Uuid], model_ids: &[Uuid]) -> Result<(), TeamError> {
 		let mut tx = pool.begin().await?;
+		self.lock(&mut tx).await?;
+		self.check_not_in_file(&mut tx).await?;
 		self.apply_model_access(&mut tx, actor_id, provider_ids, model_ids).await?;
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_access();
@@ -497,7 +526,7 @@ impl Team {
 		AuditLog::write(tx, entry).await
 	}
 
-	async fn replace_model_access(&self, tx: &mut Transaction<'_, Postgres>, provider_ids: &[Uuid], model_ids: &[Uuid]) -> Result<(), sqlx::Error> {
+	pub(super) async fn replace_model_access(&self, tx: &mut Transaction<'_, Postgres>, provider_ids: &[Uuid], model_ids: &[Uuid]) -> Result<(), sqlx::Error> {
 		sqlx::query("DELETE FROM team_model_access WHERE team_id = $1")
 			.bind(self.id)
 			.execute(&mut **tx)
@@ -573,6 +602,7 @@ impl Team {
 			model_access: self.model_access(pool).await?,
 			provider_routing: self.provider_routing(),
 			managed_by: Self::manager(pool, &self.id).await?,
+			managed_by_config_file: ConfigFileEntries::manages(pool, EntityKind::Team, &[self.id]).await?,
 			created_at: self.created_at,
 			updated_at: self.updated_at,
 		})
@@ -692,7 +722,7 @@ impl From<UpdateTeamModelsRequest> for (Vec<Uuid>, Vec<Uuid>) {
 	}
 }
 
-fn sorted_unique(ids: &[Uuid]) -> Vec<Uuid> {
+pub(super) fn sorted_unique(ids: &[Uuid]) -> Vec<Uuid> {
 	let mut sorted = ids.to_vec();
 	sorted.sort_unstable();
 	sorted.dedup();
