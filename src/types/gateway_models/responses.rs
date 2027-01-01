@@ -18,6 +18,7 @@ pub struct AdminGatewayModelResponse {
 	pub shadows: Vec<String>,
 	pub created_at: DateTime<Utc>,
 	pub updated_at: DateTime<Utc>,
+	pub managed_by_config_file: bool,
 }
 
 /// An alias that names one provider model directly.
@@ -30,6 +31,7 @@ pub struct ModelAliasResponse {
 	/// The ID gateway clients call the provider model by.
 	pub public_model_id: String,
 	pub enabled: bool,
+	pub managed_by_config_file: bool,
 }
 
 /// Every alias after a change: those of gateway models inside `gateway_models`, the others in `model_aliases`.

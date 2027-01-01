@@ -58,7 +58,13 @@ impl GatewayModel {
 	pub(super) async fn load(conn: &mut PgConnection, id: Option<&Uuid>) -> Result<Vec<AdminGatewayModelResponse>, sqlx::Error> {
 		let models = sqlx::query_as!(
 			GatewayModelRow,
-			"SELECT id, name, enabled, retries, first_chunk_timeout_ms, created_at, updated_at FROM gateway_models WHERE ($1::uuid IS NULL OR id = $1) ORDER BY LOWER(name)",
+			r#"
+			SELECT id, name, enabled, retries, first_chunk_timeout_ms, created_at, updated_at,
+			       EXISTS (SELECT 1 FROM config_file_entries entry WHERE entry.kind = 'gateway_model' AND entry.entity_id = gateway_models.id) AS "managed_by_config_file!"
+			FROM gateway_models
+			WHERE ($1::uuid IS NULL OR id = $1)
+			ORDER BY LOWER(name)
+			"#,
 			id
 		)
 		.fetch_all(&mut *conn)
@@ -124,6 +130,7 @@ impl GatewayModel {
 				shadows,
 				created_at: model.created_at,
 				updated_at: model.updated_at,
+				managed_by_config_file: model.managed_by_config_file,
 			});
 		}
 		Ok(responses)
@@ -185,7 +192,8 @@ impl GatewayModel {
 			ModelAliasRow,
 			r#"
 			SELECT a.alias, m.id AS model_id, m.model_id AS engine_model_id, COALESCE(c.name, m.display_name) AS "display_name!", p.name AS provider_name,
-			       (COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false)) AS "enabled!"
+			       (COALESCE(m.is_enabled, false) AND COALESCE(p.is_enabled, false)) AS "enabled!",
+			       EXISTS (SELECT 1 FROM config_file_entries entry WHERE entry.kind = 'gateway_alias' AND entry.key = a.alias) AS "managed_by_config_file!"
 			FROM gateway_model_aliases a
 			JOIN models m ON m.id = a.model_id
 			JOIN providers p ON p.id = m.provider_id

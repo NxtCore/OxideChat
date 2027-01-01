@@ -12,4 +12,4 @@ targets: Array<AdminGatewayModelTarget>,
 /**
  * The name and aliases that are also a provider model's ID, which this gateway model now answers instead.
  */
-shadows: Array<string>, created_at: string, updated_at: string, };
+shadows: Array<string>, created_at: string, updated_at: string, managed_by_config_file: boolean, };

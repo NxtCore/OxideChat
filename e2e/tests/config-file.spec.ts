@@ -184,4 +184,61 @@ test.describe('configuration file', () => {
 		await expect(api.patch(path, {display_name: 'Mine'})).rejects.toThrow(/409.*managed_by_config_file/s);
 		await expect(api.delete(`${path}/pricing`)).rejects.toThrow(/409.*managed_by_config_file/s);
 	});
+
+	test('a gateway model and the aliases of the file are read-only', async ({page, api, t}) => {
+		const provider = await fileProvider(api);
+		await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
+		const models: {id: string; name: string; targets: unknown[]; managed_by_config_file: boolean}[] = await api.get('/api/v1/admin/gateway-models');
+		const model = models.find(model => model.managed_by_config_file)!;
+		expect(model).toMatchObject({name: 'model-from-file', aliases: ['alias-from-file'], retries: 1, targets: [{display_name: 'Model from the file'}]});
+
+		await page.goto('/developer/gateway-models');
+		const row = page.locator('[data-testid="gateway-model-row"][data-name="model-from-file"]');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByTestId('gateway-model-enabled')).toBeDisabled();
+		await row.getByTestId('gateway-model-menu').click();
+		await expect(page.getByTestId('gateway-model-duplicate')).toBeVisible();
+		await expect(page.getByTestId('gateway-model-delete')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+
+		await page.getByTestId('gateway-models-tab-aliases').click();
+		for (const alias of ['alias-from-file', 'direct-from-file']) {
+			const row = page.locator(`[data-testid="gateway-alias-row"][data-alias="${alias}"]`);
+			await expect(row.getByTestId('config-file-badge')).toBeVisible();
+			await expect(row.getByTestId('gateway-alias-target')).toHaveCount(0);
+			await expect(row.getByTestId('gateway-alias-remove')).toHaveCount(0);
+		}
+
+		await page.goto(`/developer/gateway-models/${model.id}`);
+		await expect(page.getByTestId('gateway-model-config-file')).toContainText(t('settings.config_file.gateway_model_hint'));
+		await expect(page.getByTestId('gateway-model-name')).toHaveValue('model-from-file');
+		await expect(page.getByTestId('gateway-model-name')).toBeDisabled();
+		await expect(page.getByTestId('gateway-model-alias-input')).toBeDisabled();
+		await expect(page.getByTestId('gateway-model-retries')).toBeDisabled();
+		await expect(page.getByTestId('gateway-model-enabled-switch')).toBeDisabled();
+		await expect(page.getByTestId('gateway-model-target-remove')).toBeDisabled();
+		await expect(page.getByTestId('gateway-model-target-add')).toHaveCount(0);
+		await expect(page.getByTestId('gateway-model-editor-delete')).toHaveCount(0);
+
+		await expect(api.delete(`/api/v1/admin/gateway-models/${model.id}`)).rejects.toThrow(/409.*managed_by_config_file/s);
+		await expect(api.put('/api/v1/admin/gateway-models/aliases', {alias: 'direct-from-file'})).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
+
+	test('the API limits of a team of the file can be read but not changed', async ({page, api, t}) => {
+		await page.goto('/developer/gateway-admin');
+		await page.getByRole('tab', {name: t('developer.admin.tabs.teams')}).click();
+		const row = page.locator('[data-testid="gateway-team-row"][data-name="Team from the file"]');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByRole('switch')).toBeDisabled();
+		await expect(row.getByRole('switch')).not.toBeChecked();
+		await row.getByRole('button', {name: t('gateway_models.view')}).click();
+		await expect(page.getByTestId('team-limits-config-file')).toContainText(t('settings.config_file.gateway_team_hint'));
+		await expect(page.getByTestId('team-limits-concurrency')).toHaveValue('7');
+		await expect(page.getByTestId('team-limits-concurrency')).toBeDisabled();
+		await expect(page.getByRole('dialog').getByRole('button', {name: t('common.save')})).toHaveCount(0);
+
+		const teams: {items: {id: string; name: string}[]} = await api.get('/api/v1/admin/gateway/teams?search=from%20the%20file');
+		const team = teams.items.find(team => team.name === 'Team from the file')!;
+		await expect(api.put(`/api/v1/admin/gateway/teams/${team.id}/access`, {enabled: true})).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
 });

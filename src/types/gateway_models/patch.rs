@@ -1,6 +1,6 @@
 use super::{
 	AUDIT_TARGET, AdminGatewayModelResponse, EVENT_ALIAS_MOVED, EVENT_DELETED, EVENT_UPDATED, GatewayAliasesResponse, GatewayModel, GatewayModelError,
-	MAX_GATEWAY_MODEL_ALIASES, SaveGatewayModelRequest, SetGatewayModelAliasRequest, valid_gateway_model_name,
+	MAX_GATEWAY_MODEL_ALIASES, SaveGatewayModelRequest, SaveGatewayModelTarget, SetGatewayModelAliasRequest, valid_gateway_model_name,
 };
 use crate::logging::AuditLog;
 use crate::types::{AuditEntry, model_type};
@@ -15,11 +15,14 @@ impl GatewayModel {
 	///
 	/// # Errors
 	///
-	/// `NotFound`, a validation [`GatewayModelError`] or the database error; nothing is changed then.
+	/// `NotFound`, `ManagedByConfigFile`, a validation [`GatewayModelError`] or the database error; nothing is changed then.
 	pub async fn update(pool: &PgPool, actor_id: &Uuid, id: &Uuid, request: SaveGatewayModelRequest) -> Result<AdminGatewayModelResponse, GatewayModelError> {
 		let request = request.normalized()?;
 		let mut tx = Self::begin_save(pool, Some(id), &request).await?;
 		let before = Self::load(&mut tx, Some(id)).await?.pop().ok_or(GatewayModelError::NotFound)?;
+		if before.managed_by_config_file {
+			return Err(GatewayModelError::ManagedByConfigFile);
+		}
 		sqlx::query!(
 			"UPDATE gateway_models SET name = $2, enabled = $3, retries = $4, first_chunk_timeout_ms = $5, updated_at = NOW() WHERE id = $1",
 			id,
@@ -42,7 +45,7 @@ impl GatewayModel {
 	///
 	/// # Errors
 	///
-	/// `NotFound`, `TargetCount` (when enabling one with no targets) or the database error.
+	/// `NotFound`, `ManagedByConfigFile`, `TargetCount` (when enabling one with no targets) or the database error.
 	pub async fn set_enabled(pool: &PgPool, actor_id: &Uuid, id: &Uuid, enabled: bool) -> Result<AdminGatewayModelResponse, GatewayModelError> {
 		let mut tx = pool.begin().await?;
 		let has_targets = sqlx::query_scalar!(
@@ -54,6 +57,7 @@ impl GatewayModel {
 		.fetch_optional(&mut *tx)
 		.await?
 		.ok_or(GatewayModelError::NotFound)?;
+		Self::check_not_in_file(&mut tx, &[*id]).await?;
 		if enabled && !has_targets {
 			return Err(GatewayModelError::TargetCount);
 		}
@@ -67,13 +71,14 @@ impl GatewayModel {
 	///
 	/// # Errors
 	///
-	/// `NotFound` or the database error.
+	/// `NotFound`, `ManagedByConfigFile` or the database error.
 	pub async fn delete(pool: &PgPool, actor_id: &Uuid, id: &Uuid) -> Result<(), GatewayModelError> {
 		let mut tx = pool.begin().await?;
 		let name = sqlx::query_scalar!("DELETE FROM gateway_models WHERE id = $1 RETURNING name", id)
 			.fetch_optional(&mut *tx)
 			.await?
 			.ok_or(GatewayModelError::NotFound)?;
+		Self::check_not_in_file(&mut tx, &[*id]).await?;
 		Self::audit(&mut tx, EVENT_DELETED, actor_id, id, json!({ "name": name })).await?;
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_models();
@@ -86,8 +91,8 @@ impl GatewayModel {
 	/// # Errors
 	///
 	/// `InvalidAlias` (also for both targets at once), `NameTaken` (a gateway model is named so), `AliasLimit`,
-	/// `NotFound` (no such gateway model, or removing an alias nobody has), `ModelNotFound` or the database error;
-	/// nothing is changed then.
+	/// `NotFound` (no such gateway model, or removing an alias nobody has), `ModelNotFound`, `ManagedByConfigFile` or the
+	/// database error; nothing is changed then.
 	pub async fn set_alias(pool: &PgPool, actor_id: &Uuid, request: SetGatewayModelAliasRequest) -> Result<GatewayAliasesResponse, GatewayModelError> {
 		let alias = request.alias.trim();
 		if !valid_gateway_model_name(alias) || (request.gateway_model_id.is_some() && request.model_id.is_some()) {
@@ -100,9 +105,11 @@ impl GatewayModel {
 			.await?;
 		let (from_gateway, from_model) = from.map_or((None, None), |row| (row.gateway_model_id, row.model_id));
 		let (to, to_model) = (request.gateway_model_id, request.model_id);
+		let touched: Vec<Uuid> = from_gateway.into_iter().chain(to).collect();
+		Self::check_not_in_file(&mut tx, &touched).await?;
+		Self::check_alias_not_in_file(&mut tx, alias).await?;
 		Self::insert_alias(&mut tx, alias, to, to_model).await?;
 		let target = to.or(to_model).or(from_gateway).or(from_model).ok_or(GatewayModelError::NotFound)?;
-		let touched: Vec<Uuid> = from_gateway.into_iter().chain(to).collect();
 		sqlx::query!("UPDATE gateway_models SET updated_at = NOW() WHERE id = ANY($1)", &touched)
 			.execute(&mut *tx)
 			.await?;
@@ -214,15 +221,27 @@ impl GatewayModel {
 
 	/// Replaces the gateway model's targets and aliases with the request's.
 	pub(super) async fn store_children(tx: &mut Transaction<'_, Postgres>, id: &Uuid, request: &SaveGatewayModelRequest) -> Result<(), sqlx::Error> {
-		sqlx::query!("DELETE FROM gateway_model_targets WHERE gateway_model_id = $1", id)
-			.execute(&mut **tx)
-			.await?;
 		sqlx::query!("DELETE FROM gateway_model_aliases WHERE gateway_model_id = $1", id)
 			.execute(&mut **tx)
 			.await?;
-		let model_ids: Vec<Uuid> = request.targets.iter().map(|target| target.model_id).collect();
-		let priorities: Vec<i32> = request.targets.iter().map(|target| target.priority).collect();
-		let weights: Vec<i32> = request.targets.iter().map(|target| target.weight).collect();
+		sqlx::query!(
+			"INSERT INTO gateway_model_aliases (alias, gateway_model_id) SELECT unnest($2::text[]), $1",
+			id,
+			&request.aliases
+		)
+		.execute(&mut **tx)
+		.await?;
+		Self::store_targets(tx, id, &request.targets).await
+	}
+
+	/// Replaces the gateway model's targets with these, in fallback order.
+	pub(super) async fn store_targets(tx: &mut Transaction<'_, Postgres>, id: &Uuid, targets: &[SaveGatewayModelTarget]) -> Result<(), sqlx::Error> {
+		sqlx::query!("DELETE FROM gateway_model_targets WHERE gateway_model_id = $1", id)
+			.execute(&mut **tx)
+			.await?;
+		let model_ids: Vec<Uuid> = targets.iter().map(|target| target.model_id).collect();
+		let priorities: Vec<i32> = targets.iter().map(|target| target.priority).collect();
+		let weights: Vec<i32> = targets.iter().map(|target| target.weight).collect();
 		sqlx::query!(
 			r#"
 			INSERT INTO gateway_model_targets (gateway_model_id, model_id, position, priority, weight)
@@ -233,13 +252,6 @@ impl GatewayModel {
 			&model_ids,
 			&priorities,
 			&weights
-		)
-		.execute(&mut **tx)
-		.await?;
-		sqlx::query!(
-			"INSERT INTO gateway_model_aliases (alias, gateway_model_id) SELECT unnest($2::text[]), $1",
-			id,
-			&request.aliases
 		)
 		.execute(&mut **tx)
 		.await?;

@@ -153,6 +153,7 @@ impl AppError {
 			Self::Guard(_) => ErrorCode::ValidationFailed,
 			Self::GatewayModel(GatewayModelError::NotFound) => ErrorCode::NotFound,
 			Self::GatewayModel(GatewayModelError::Database(_)) => ErrorCode::InternalError,
+			Self::GatewayModel(GatewayModelError::ManagedByConfigFile) => ErrorCode::ManagedByConfigFile,
 			Self::GatewayModel(_) => ErrorCode::ValidationFailed,
 			Self::McpAuth(McpAuthError::NotFound) => ErrorCode::NotFound,
 			Self::McpAuth(McpAuthError::Database(_) | McpAuthError::Encryption(_)) => ErrorCode::InternalError,
@@ -256,6 +257,7 @@ fn admin_error_code(error: &GatewayAdminError) -> ErrorCode {
 		GatewayAdminError::InvalidRule => ErrorCode::ApiKeyRuleInvalid,
 		GatewayAdminError::DuplicateRule => ErrorCode::ApiKeyRuleDuplicate,
 		GatewayAdminError::InvalidConcurrency => ErrorCode::ApiKeyConcurrencyInvalid,
+		GatewayAdminError::ManagedByConfigFile => ErrorCode::ManagedByConfigFile,
 		GatewayAdminError::InvalidQuery => ErrorCode::ValidationFailed,
 		GatewayAdminError::Database(_) => ErrorCode::DatabaseError,
 	}

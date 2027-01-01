@@ -207,6 +207,8 @@ pub struct GatewayAdminTeamResponse {
 	pub rules: Vec<GatewayKeyRuleResponse>,
 	pub key_count: i64,
 	pub active_key_count: i64,
+	/// Whether the configuration file sets the switch and limits.
+	pub managed_by_config_file: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -272,6 +274,9 @@ pub enum GatewayAdminError {
 	/// The concurrency cap is not positive.
 	#[error("gateway_admin_concurrency_invalid")]
 	InvalidConcurrency,
+	/// The configuration file sets this for the team.
+	#[error("gateway_admin_managed_by_config_file")]
+	ManagedByConfigFile,
 	/// A filter value is not supported.
 	#[error("gateway_admin_query_invalid")]
 	InvalidQuery,

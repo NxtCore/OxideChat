@@ -40,7 +40,7 @@ What must survive an update:
 
 ## Configuration file
 
-Providers, sign-in providers, roles, teams, the general settings and the first administrator can come from a file instead of the settings pages:
+Providers, sign-in providers, roles, teams, budgets, models, the names of the API, the general settings and the first administrator can come from a file instead of the settings pages:
 
 ```yaml
 version: 1
@@ -64,18 +64,27 @@ sign_in:
 roles:
   support: { name: Support, permissions: [admin.users.view] }
 teams:
-  engineering: { name: Engineering, providers: [openai], default_model: openai/gpt-5 }
+  engineering:
+    name: Engineering
+    providers: [openai]
+    default_model: openai/gpt-5
+    gateway:
+      limits: [{ metric: requests, capacity: 100, refill_period_seconds: 60 }]
 budgets:
   engineering: { amount: 500, interval: monthly, teams: [engineering] }
 models:
   openai/gpt-5: { name: GPT-5, price: { input: 1.25, output: 10 } }
+gateway:
+  models:
+    fast: { aliases: [quick], targets: [{ model: openai/gpt-5-mini }, { model: openai/gpt-5 }] }
+  aliases: { latest: openai/gpt-5 }
 ```
 
 Save it as `config.yaml`, mount it into the container (there is a commented line in `docker-compose.yml`), set `OXIDECHAT_CONFIG=/app/config.yaml` in `.env` and restart. The file is applied at every start:
 
-- What the file sets is read-only in the settings pages. Everything else stays editable there, also the parts of a model the file leaves out.
+- What the file sets is read-only in the settings pages. Everything else stays editable there, also the parts of a model the file leaves out and the API limits of a team without `gateway`.
 - Write secrets as `{ env: NAME }` or `{ file: /run/secrets/name }`. If one is missing, the server does not start.
-- A provider, sign-in provider or budget you remove from the file is disabled, not deleted, and can be edited in the settings pages again. Roles, teams, models and settings keep their values and become editable.
+- A provider, sign-in provider, budget or gateway model you remove from the file is disabled, not deleted, and can be edited in the settings pages again. Roles, teams, models, aliases and settings keep their values and become editable.
 - Members are added to teams in the settings pages or through SCIM, also for teams of the file. Budgets are assigned to single users in the settings pages.
 - A file with an error stops the start before anything changes. Check it first with `docker compose run --rm --no-deps oxidechat ./oxidechat config validate /app/config.yaml`; `config schema` prints a JSON Schema for your editor.
 
