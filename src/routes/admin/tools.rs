@@ -23,8 +23,7 @@ pub async fn get_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Path(t
 	auth.require(&state.db, ADMIN_TOOLS_VIEW).await?;
 
 	let tool = Tool::find_by_id_system(&state.db, &tool_id).await?.ok_or(ErrorCode::NotFound)?;
-	let functions = ToolFunction::list_by_tool(&state.db, &tool_id).await.unwrap_or_default();
-	json_ok(ToolResponse::from_tool_with_functions(tool, functions))
+	json_ok(tool.into_admin_response(&state.db).await?)
 }
 
 pub async fn create_tool(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<CreateToolRequest>) -> Result<Response, AppError> {

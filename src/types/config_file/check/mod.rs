@@ -1,10 +1,12 @@
 mod access;
 mod costs;
 mod gateway;
+mod tools;
 
 pub use access::ResolvedTeam;
 pub use costs::ResolvedBudget;
 pub use gateway::ResolvedGateway;
+pub use tools::ResolvedTools;
 
 use super::document::Document;
 use super::problem::{FieldPath, Finding, Problem, Severity, closest};
@@ -16,6 +18,7 @@ use super::access::TeamSection;
 use super::costs::ModelSection;
 use super::{ConfigFile, FirstAdmin};
 use crate::types::oauth::SaveOAuthProviderRequest;
+use crate::types::tools::ManagedMcpServer;
 use crate::types::providers::{
 	AUTH_HEADERS, AwsRequest, CreateProviderRequest, FixedModel, MAX_PATHS, Protocol, Provider, ProviderKind, ProviderReportedCost, ReportedCostUnit, aws_region_fits,
 	google_auth_allowed, pricing_regions, valid_model_id, valid_path, valid_region, valid_source, valid_vendor,
@@ -58,6 +61,8 @@ pub struct ResolvedConfig {
 	/// By `<provider>/<model>`.
 	pub models: BTreeMap<String, ModelSection>,
 	pub gateway: ResolvedGateway,
+	pub tools: ResolvedTools,
+	pub mcp_servers: BTreeMap<String, ManagedMcpServer>,
 }
 
 pub struct ResolvedAdmin {
@@ -176,6 +181,8 @@ impl Checker<'_> {
 			budgets: self.budgets(&root.join("budgets"), &file.budgets, &file.teams),
 			models: self.model_sections(&root.join("models"), &file.models, &file.providers),
 			gateway: self.gateway(&root.join("gateway"), &file.gateway, &file.providers),
+			tools: self.tools(&root.join("tools"), &file.tools, &file.providers),
+			mcp_servers: self.mcp_servers(&root.join("mcp_servers"), &file.mcp_servers),
 		}
 	}
 

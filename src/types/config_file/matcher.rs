@@ -1,7 +1,8 @@
 use super::entries::{ConfigFileEntries, EntityKind};
 use crate::types::oauth::OAuthProvider;
 use crate::types::providers::Provider;
-use crate::types::{AdminGatewayModelResponse, Budget, RoleResponse, Team};
+use crate::types::tools::StoredTool;
+use crate::types::{AdminGatewayModelResponse, Budget, McpServer, RoleResponse, Team};
 use sqlx::PgConnection;
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
@@ -64,6 +65,26 @@ impl Stored for Budget {
 }
 
 impl Stored for AdminGatewayModelResponse {
+	fn id(&self) -> Uuid {
+		self.id
+	}
+
+	fn known_as(&self) -> &str {
+		&self.name
+	}
+}
+
+impl Stored for StoredTool {
+	fn id(&self) -> Uuid {
+		self.tool.id
+	}
+
+	fn known_as(&self) -> &str {
+		&self.tool.name
+	}
+}
+
+impl Stored for McpServer {
 	fn id(&self) -> Uuid {
 		self.id
 	}

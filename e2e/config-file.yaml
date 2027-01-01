@@ -37,3 +37,17 @@ gateway:
     models:
         model-from-file: {aliases: [alias-from-file], retries: 1, targets: [{model: from-file/file-model}]}
     aliases: {direct-from-file: from-file/file-model}
+tools:
+    http:
+        tool-from-file:
+            display_name: Tool from the file
+            description: Looks up a city
+            enabled: false
+            url: http://127.0.0.1:9/v1
+            headers: {Authorization: {env: E2E_CONFIG_FILE_KEY}}
+            system_prompt: Ask for the city first.
+            functions:
+                - {name: now, description: The weather now, entrypoint: '/now?city={{input.city}}', input_schema: {type: object, properties: {city: {type: string}}}}
+                - {name: forecast, entrypoint: /forecast}
+mcp_servers:
+    from-file: {name: Server from the file, enabled: false, url: https://mcp.example.com/mcp, headers: {X-Key: {env: E2E_CONFIG_FILE_KEY}}, oauth: {client_id: chat}}

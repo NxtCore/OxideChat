@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
 
+mod builtin;
+mod config_file;
 mod mcp_connection;
 mod mcp_scope;
 mod mcp_server;
@@ -15,6 +17,8 @@ mod wasm_blob;
 mod requests;
 mod responses;
 
+pub use builtin::BuiltinTool;
+pub use config_file::{ManagedMcpServer, ManagedTool, StoredTool};
 pub use mcp_connection::*;
 pub use mcp_scope::McpScope;
 pub use mcp_server::SECRET_MAPS;
@@ -30,6 +34,8 @@ pub enum ToolSettingsError {
 	NotFound,
 	#[error("invalid tool settings")]
 	Invalid,
+	#[error("the configuration file sets the tool")]
+	ManagedByConfigFile,
 	#[error("database error: {0}")]
 	Database(#[from] sqlx::Error),
 	#[error("secret protection error: {0}")]
@@ -42,6 +48,7 @@ impl From<ToolSettingsError> for crate::types::AppError {
 		match error {
 			ToolSettingsError::NotFound => ErrorCode::NotFound.into(),
 			ToolSettingsError::Invalid => ErrorCode::ValidationFailed.into(),
+			ToolSettingsError::ManagedByConfigFile => ErrorCode::ManagedByConfigFile.into(),
 			ToolSettingsError::Database(error) => Self::Database(error),
 			ToolSettingsError::Encryption(error) => {
 				tracing::error!(%error, "failed to protect tool settings");

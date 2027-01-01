@@ -1,5 +1,6 @@
 use super::{McpAuthError, McpConnection, McpDiscoveryResponse, McpHttpConfig, McpServer, McpServerResponse, Tool};
 use crate::types::AppError;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use crate::utils::encryption::{decrypt_object_values, encrypt_object_values};
 use crate::utils::tools::mcp::{McpToolInfo, is_browser_mcp_url};
@@ -13,7 +14,7 @@ use uuid::Uuid;
 /// The objects of a server's `connection_config` whose values are secrets.
 pub const SECRET_MAPS: [&str; 3] = ["headers", "env", "oauth_secrets"];
 
-fn protect_connection_config(config: &Value, existing: Option<&Value>) -> Result<Value, crate::utils::encryption::EncryptionError> {
+pub(super) fn protect_connection_config(config: &Value, existing: Option<&Value>) -> Result<Value, crate::utils::encryption::EncryptionError> {
 	let mut protected = config.clone();
 	for key in SECRET_MAPS {
 		if let Some(values) = config.get(key) {
@@ -24,7 +25,7 @@ fn protect_connection_config(config: &Value, existing: Option<&Value>) -> Result
 	Ok(protected)
 }
 
-fn reveal_connection_config(config: &Value) -> Result<Value, crate::utils::encryption::EncryptionError> {
+pub(super) fn reveal_connection_config(config: &Value) -> Result<Value, crate::utils::encryption::EncryptionError> {
 	let mut revealed = config.clone();
 	for key in SECRET_MAPS {
 		if let Some(values) = config.get(key) {
@@ -52,7 +53,11 @@ impl McpServer {
 	/// Builds the response with the server's discovered tool names loaded.
 	pub async fn into_response_with_tools(self, pool: &sqlx::PgPool, owner_id: Option<&Uuid>) -> McpServerResponse {
 		let names = Tool::names_for_mcp_server(pool, &self.id, owner_id).await.unwrap_or_default();
-		self.into_response_with_tool_names(names)
+		let managed_by_config_file = ConfigFileEntries::manages(pool, EntityKind::McpServer, &[self.id]).await.unwrap_or_default();
+		McpServerResponse {
+			managed_by_config_file,
+			..self.into_response_with_tool_names(names)
+		}
 	}
 
 	pub async fn names_by_ids(pool: &sqlx::PgPool, ids: &[Uuid]) -> Result<HashMap<Uuid, String>, sqlx::Error> {
@@ -173,6 +178,10 @@ impl McpServer {
 		reveal_mcp_server(server)
 	}
 
+	/// Changes what is given and returns the server, or `None` when it is not in this scope.
+	///
+	/// # Errors
+	/// Returns an error when the configuration file sets the server or the database fails.
 	#[allow(clippy::too_many_arguments)]
 	pub async fn update_scoped(
 		pool: &sqlx::PgPool,
@@ -182,11 +191,18 @@ impl McpServer {
 		transport: Option<&str>,
 		connection_config: Option<&serde_json::Value>,
 		is_enabled: Option<bool>,
-	) -> Result<Option<Self>, sqlx::Error> {
+	) -> Result<Option<Self>, AppError> {
+		let mut tx = pool.begin().await?;
+		let existing: Option<Self> = sqlx::query_as("SELECT * FROM mcp_servers WHERE id = $1 AND owner_id IS NOT DISTINCT FROM $2 FOR UPDATE")
+			.bind(id)
+			.bind(owner_id)
+			.fetch_optional(&mut *tx)
+			.await?;
+		let Some(existing) = existing.map(reveal_mcp_server).transpose()? else {
+			return Ok(None);
+		};
+		Self::check_not_in_file(&mut tx, id).await?;
 		let protected = if let Some(config) = connection_config {
-			let Some(existing) = Self::find_scoped(pool, id, owner_id).await? else {
-				return Ok(None);
-			};
 			Some(protect_connection_config(config, Some(&existing.connection_config)).map_err(|error| sqlx::Error::Protocol(error.to_string()))?)
 		} else {
 			None
@@ -210,12 +226,18 @@ impl McpServer {
 		.bind(transport)
 		.bind(protected.as_ref())
 		.bind(is_enabled)
-		.fetch_optional(pool)
+		.fetch_optional(&mut *tx)
 		.await?;
-		server.map(reveal_mcp_server).transpose()
+		let server = server.map(reveal_mcp_server).transpose()?;
+		tx.commit().await?;
+		Ok(server)
 	}
 
-	pub async fn delete_scoped(pool: &sqlx::PgPool, id: &Uuid, owner_id: Option<&Uuid>) -> Result<bool, sqlx::Error> {
+	/// Deletes a server with its tools and returns whether it existed.
+	///
+	/// # Errors
+	/// Returns an error when the configuration file sets the server or the database fails.
+	pub async fn delete_scoped(pool: &sqlx::PgPool, id: &Uuid, owner_id: Option<&Uuid>) -> Result<bool, AppError> {
 		let mut tx = pool.begin().await?;
 
 		sqlx::query("DELETE FROM tools WHERE source_kind = 'MCP' AND owner_id IS NOT DISTINCT FROM $1 AND source_config->>'mcp_server_id' = $2")
@@ -230,6 +252,7 @@ impl McpServer {
 			.execute(&mut *tx)
 			.await?;
 
+		Self::check_not_in_file(&mut tx, id).await?;
 		tx.commit().await?;
 		Ok(result.rows_affected() > 0)
 	}

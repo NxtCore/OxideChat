@@ -15,6 +15,7 @@ pub mod config_file_access;
 mod config_file_costs;
 mod config_file_gateway;
 pub mod config_file_startup;
+mod config_file_tools;
 pub mod conversation;
 pub mod developer_keys;
 pub mod encryption;

@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::types::guard::{GuardEvent, GuardVerdict};
 use crate::types::providers::Provider;
 use crate::types::request_logs::RequestLog;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::tools::McpServer;
 use crate::types::{Chat, ChatAttachment, User};
 use crate::utils::provider_billing::refresh_provider_billing;
@@ -149,28 +150,33 @@ async fn mcp_maintenance_job(state: Arc<super::JobState>) {
 	println!("[JOBS] MCP maintenance job started");
 
 	loop {
-		tokio::time::sleep(Duration::from_secs(MCP_MAINTENANCE_INTERVAL_SECS)).await;
-
 		let reaped = state.mcp_pool.reap_idle(Duration::from_secs(MCP_IDLE_MAX_SECS)).await;
 		if reaped > 0 {
 			println!("[JOBS] Reaped {reaped} idle MCP clients");
 		}
 
-		match McpServer::list_system(&state.db).await {
-			Ok(servers) => {
-				stream::iter(servers.into_iter().filter(|s| s.is_enabled && !s.uses_oauth()))
-					.for_each_concurrent(MCP_HEALTH_CHECK_CONCURRENCY, |server| {
-						let db = &state.db;
-						async move {
-							let status = if server.discover(None).await.is_ok() { "healthy" } else { "unhealthy" };
-							let _ = McpServer::set_health(db, &server.id, status).await;
-						}
-					})
-					.await;
-			}
-			Err(e) => eprintln!("[JOBS] Failed to list MCP servers for health check: {e}"),
+		if let Err(error) = check_mcp_servers(&state.db).await {
+			tracing::error!(%error, "failed to list MCP servers for the health check");
 		}
+		tokio::time::sleep(Duration::from_secs(MCP_MAINTENANCE_INTERVAL_SECS)).await;
 	}
+}
+
+/// Refreshes the health of the installation's MCP servers. OAuth servers only answer to users who signed in.
+async fn check_mcp_servers(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+	let servers = McpServer::list_system(db).await?;
+	let in_file = ConfigFileEntries::ids(db, EntityKind::McpServer).await?;
+	stream::iter(servers.into_iter().filter(|server| server.is_enabled && !server.uses_oauth()))
+		.for_each_concurrent(MCP_HEALTH_CHECK_CONCURRENCY, |server| {
+			let in_file = &in_file;
+			async move {
+				if let Err(error) = server.check_health(db, in_file).await {
+					tracing::error!(%error, server_id = %server.id, "failed to store the health of an MCP server");
+				}
+			}
+		})
+		.await;
+	Ok(())
 }
 
 /// Deletes request logs past each user's retention once per hour.

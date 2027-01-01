@@ -19,6 +19,8 @@ import {ref, reactive, computed, watch} from '../../lib/vue';
 import {Trash2, Loader2} from '../../lib/icons';
 import HeaderEditor from '../settings/HeaderEditor';
 import McpOAuthFields from './McpOAuthFields';
+import ConfigFileNotice from '../settings/ConfigFileNotice';
+import {DisabledArea} from '../../ui/html';
 import {oauthFormFrom, withOAuth} from '../../utils/mcp';
 import {isLocalMcpUrl} from '../../../legacy/utils/localMcp';
 import {useMainStore} from '../../stores';
@@ -32,6 +34,7 @@ export default function McpServerEditDialog(props: {open: boolean; server: McpSe
 	const store = useMainStore();
 
 	const saving = ref(false);
+	const managed = computed(() => !!props.server?.managed_by_config_file);
 
 	const form = reactive({
 		name: '',
@@ -129,57 +132,65 @@ export default function McpServerEditDialog(props: {open: boolean; server: McpSe
 					</ShadDialogDescription>
 				</ShadDialogHeader>
 				<View class='block space-y-3 py-2'>
-					<ShadInput
-						class='h-9'
-						modelValue={form.name}
-						onUpdateModelValue={($value: any) => {
-							form.name = $value;
-						}}
-						placeholder={store.getTranslation('mcp.name_placeholder')}
-					/>
-					<ShadSelect
-						modelValue={form.transport}
-						onUpdateModelValue={($value: any) => {
-							form.transport = $value;
-						}}
-					>
-						<ShadSelectTrigger class='h-9'>
-							<ShadSelectValue placeholder={store.getTranslation('mcp.transport')} />
-						</ShadSelectTrigger>
-						<ShadSelectContent>
-							<ShadSelectItem value='http'>
-								<Text>{store.getTranslation('mcp.transport_http')}</Text>
-							</ShadSelectItem>
-						</ShadSelectContent>
-					</ShadSelect>
-					<ShadInput
-						class='h-9'
-						modelValue={form.url}
-						onUpdateModelValue={($value: any) => {
-							form.url = $value;
-						}}
-						placeholder={store.getTranslation('mcp.url_placeholder')}
-					/>
-					<HeaderEditor
-						modelValue={form.headers}
-						onUpdateModelValue={($value: any) => {
-							form.headers = $value;
-						}}
-					/>
-					<If when={!isLocalMcpUrl(form.url)}>
-						<McpOAuthFields
-							modelValue={form.oauth}
+					<If when={managed.value}>
+						<ConfigFileNotice hint='mcp_server' testID='mcp-server-config-file' />
+					</If>
+					<DisabledArea disabled={managed.value}>
+						<ShadInput
+							class='h-9'
+							testID='mcp-server-name'
+							modelValue={form.name}
 							onUpdateModelValue={($value: any) => {
-								form.oauth = $value;
+								form.name = $value;
+							}}
+							placeholder={store.getTranslation('mcp.name_placeholder')}
+						/>
+						<ShadSelect
+							modelValue={form.transport}
+							onUpdateModelValue={($value: any) => {
+								form.transport = $value;
+							}}
+						>
+							<ShadSelectTrigger class='h-9'>
+								<ShadSelectValue placeholder={store.getTranslation('mcp.transport')} />
+							</ShadSelectTrigger>
+							<ShadSelectContent>
+								<ShadSelectItem value='http'>
+									<Text>{store.getTranslation('mcp.transport_http')}</Text>
+								</ShadSelectItem>
+							</ShadSelectContent>
+						</ShadSelect>
+						<ShadInput
+							class='h-9'
+							modelValue={form.url}
+							onUpdateModelValue={($value: any) => {
+								form.url = $value;
+							}}
+							placeholder={store.getTranslation('mcp.url_placeholder')}
+						/>
+						<HeaderEditor
+							modelValue={form.headers}
+							onUpdateModelValue={($value: any) => {
+								form.headers = $value;
 							}}
 						/>
-					</If>
+						<If when={!isLocalMcpUrl(form.url)}>
+							<McpOAuthFields
+								modelValue={form.oauth}
+								onUpdateModelValue={($value: any) => {
+									form.oauth = $value;
+								}}
+							/>
+						</If>
+					</DisabledArea>
 				</View>
 				<ShadDialogFooter class='gap-2 pt-2'>
-					<ShadButton class='mr-auto' variant='destructive' size='sm' disabled={saving.value} onClick={remove}>
-						<Trash2 class='h-3.5 w-3.5' />
-						<Text class='shrink min-w-auto'>{store.getTranslation('common.delete')}</Text>
-					</ShadButton>
+					<If when={!managed.value}>
+						<ShadButton class='mr-auto' variant='destructive' size='sm' disabled={saving.value} onClick={remove}>
+							<Trash2 class='h-3.5 w-3.5' />
+							<Text class='shrink min-w-auto'>{store.getTranslation('common.delete')}</Text>
+						</ShadButton>
+					</If>
 					<ShadButton
 						variant='outline'
 						size='sm'
@@ -187,14 +198,16 @@ export default function McpServerEditDialog(props: {open: boolean; server: McpSe
 							emit('update:open', false);
 						}}
 					>
-						<Text class='shrink min-w-auto'>{store.getTranslation('common.cancel')}</Text>
+						<Text class='shrink min-w-auto'>{store.getTranslation(managed.value ? 'common.close' : 'common.cancel')}</Text>
 					</ShadButton>
-					<ShadButton size='sm' disabled={!canSave.value || saving.value} onClick={save}>
-						<If when={saving.value}>
-							<Loader2 class='h-3.5 w-3.5 animate-spin' />
-						</If>
-						<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
-					</ShadButton>
+					<If when={!managed.value}>
+						<ShadButton size='sm' disabled={!canSave.value || saving.value} onClick={save}>
+							<If when={saving.value}>
+								<Loader2 class='h-3.5 w-3.5 animate-spin' />
+							</If>
+							<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
+						</ShadButton>
+					</If>
 				</ShadDialogFooter>
 			</ShadDialogContent>
 		</ShadDialog>

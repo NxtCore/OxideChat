@@ -1,11 +1,12 @@
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, useModel, each, Dynamic} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
-import {HtmlButton, WideScroll} from '../../../ui/html';
+import {DisabledArea, HtmlButton, WideScroll} from '../../../ui/html';
 import {ShadSelect, ShadSelectTrigger, ShadSelectValue, ShadSelectContent, ShadSelectItem, ShadButton} from '../../../ui';
 import {Globe, Code, Server, Sparkles, Plus, Trash2, Loader2} from '../../../lib/icons';
 import SchemaBuilder from '../SchemaBuilder';
 import HeaderEditor from '../HeaderEditor';
+import ConfigFileNotice from '../ConfigFileNotice';
 import {useMainStore} from '../../../stores';
 import type {Tool} from '../../../../legacy/types/tools';
 import {
@@ -38,6 +39,7 @@ export default function SettingsToolsEditDialog(
 	const activeFunctionIdx = ref(0);
 	const activeTab = ref('general');
 
+	const managed = computed(() => !!props.tool?.managed_by_config_file);
 	const isBuiltinTool = computed(() => toolForm.source_kind === 'BUILTIN');
 
 	const sourceKinds = [
@@ -248,6 +250,9 @@ export default function SettingsToolsEditDialog(
 						<Text>{props.tool ? store.getTranslation('settings.tools.edit') : store.getTranslation('settings.tools.create')}</Text>
 					</DialogTitle>
 				</DialogHeader>
+				<If when={managed.value}>
+					<ConfigFileNotice hint='tool' testID='tool-config-file' />
+				</If>
 				<Tabs
 					class='w-full'
 					modelValue={activeTab.value}
@@ -270,195 +275,204 @@ export default function SettingsToolsEditDialog(
 					</TabsList>
 					<Scroll keyboardShouldPersistTaps='handled' class={cx('mt-4 max-h-[50vh]')} contentClass='block pr-1'>
 						<TabsContent class='space-y-4 mt-0' value='general'>
-							<View class='block space-y-2'>
-								<Label for='tool-name'>
-									<Text>{store.getTranslation('settings.tools.identifier')}</Text>
-								</Label>
-								<Input
-									id='tool-name'
-									modelValue={toolForm.name}
-									onUpdateModelValue={($value: any) => {
-										toolForm.name = $value;
-									}}
-									disabled={isBuiltinTool.value}
-									placeholder={store.getTranslation('settings.tools.identifier_placeholder')}
-								/>
-							</View>
-							<View class='block space-y-2'>
-								<Label for='tool-display-name'>
-									<Text>{store.getTranslation('settings.tools.display_name')}</Text>
-								</Label>
-								<Input
-									id='tool-display-name'
-									modelValue={toolForm.display_name}
-									onUpdateModelValue={($value: any) => {
-										toolForm.display_name = $value;
-									}}
-									placeholder={store.getTranslation('settings.tools.display_name_placeholder')}
-								/>
-							</View>
-							<View class='block space-y-2'>
-								<Label for='tool-description'>
-									<Text>{store.getTranslation('settings.tools.description')}</Text>
-								</Label>
-								<Textarea
-									id='tool-description'
-									modelValue={toolForm.description}
-									onUpdateModelValue={($value: any) => {
-										toolForm.description = $value;
-									}}
-									placeholder={store.getTranslation('settings.tools.description_placeholder')}
-									rows='2'
-								/>
-							</View>
+							<DisabledArea disabled={managed.value}>
+								<View class='block space-y-2'>
+									<Label for='tool-name'>
+										<Text>{store.getTranslation('settings.tools.identifier')}</Text>
+									</Label>
+									<Input
+										id='tool-name'
+										modelValue={toolForm.name}
+										onUpdateModelValue={($value: any) => {
+											toolForm.name = $value;
+										}}
+										disabled={isBuiltinTool.value}
+										placeholder={store.getTranslation('settings.tools.identifier_placeholder')}
+									/>
+								</View>
+								<View class='block space-y-2'>
+									<Label for='tool-display-name'>
+										<Text>{store.getTranslation('settings.tools.display_name')}</Text>
+									</Label>
+									<Input
+										id='tool-display-name'
+										modelValue={toolForm.display_name}
+										onUpdateModelValue={($value: any) => {
+											toolForm.display_name = $value;
+										}}
+										placeholder={store.getTranslation('settings.tools.display_name_placeholder')}
+									/>
+								</View>
+								<View class='block space-y-2'>
+									<Label for='tool-description'>
+										<Text>{store.getTranslation('settings.tools.description')}</Text>
+									</Label>
+									<Textarea
+										id='tool-description'
+										modelValue={toolForm.description}
+										onUpdateModelValue={($value: any) => {
+											toolForm.description = $value;
+										}}
+										placeholder={store.getTranslation('settings.tools.description_placeholder')}
+										rows='2'
+									/>
+								</View>
+							</DisabledArea>
 						</TabsContent>
 						<TabsContent class='space-y-4 mt-0' value='source'>
-							<View class='grid grid-cols-4 gap-2'>
-								<Each of={each(sourceKinds)} key={kind => kind.value}>
-									{kind => (
-										<HtmlButton
-											class={cx('border-border shrink flex flex-col items-center justify-center gap-1.5 rounded-lg border p-2.5 transition-all', [
-												toolForm.source_kind === kind().value ? 'border-primary bg-primary/5' : 'border-border',
-												kind().disabled || isBuiltinTool.value ? 'opacity-50 cursor-not-allowed' : 'hover:border-border/80',
-											])}
-											type='button'
-											disabled={kind().disabled || isBuiltinTool.value}
-											onClick={() => {
-												!kind().disabled && (toolForm.source_kind = kind().value);
-											}}
-										>
-											<Dynamic
-												class={cx('h-4 w-4', toolForm.source_kind === kind().value ? 'text-primary' : 'text-muted-foreground')}
-												is={kind().icon}
-											/>
-											<Text class='shrink text-xs font-medium'>{kind().label}</Text>
-											<If when={kind().disabled}>
-												<Text class='shrink text-[10px] text-muted-foreground'>{store.getTranslation('settings.tools.soon')}</Text>
-											</If>
-										</HtmlButton>
-									)}
-								</Each>
-							</View>
-							<If when={toolForm.source_kind === 'HTTP'}>
-								<View class='block space-y-3 pt-2'>
-									<View class='flex gap-2'>
-										<View class='shrink block w-24'>
-											<ShadSelect
-												modelValue={httpConfig.method}
-												onUpdateModelValue={($value: any) => {
-													httpConfig.method = $value;
+							<DisabledArea disabled={managed.value}>
+								<View class='grid grid-cols-4 gap-2'>
+									<Each of={each(sourceKinds)} key={kind => kind.value}>
+										{kind => (
+											<HtmlButton
+												class={cx(
+													'border-border shrink flex flex-col items-center justify-center gap-1.5 rounded-lg border p-2.5 transition-all',
+													[
+														toolForm.source_kind === kind().value ? 'border-primary bg-primary/5' : 'border-border',
+														kind().disabled || isBuiltinTool.value || managed.value
+															? 'opacity-50 cursor-not-allowed'
+															: 'hover:border-border/80',
+													]
+												)}
+												type='button'
+												disabled={kind().disabled || isBuiltinTool.value}
+												onClick={() => {
+													!kind().disabled && (toolForm.source_kind = kind().value);
 												}}
 											>
-												<ShadSelectTrigger>
-													<ShadSelectValue />
-												</ShadSelectTrigger>
-												<ShadSelectContent>
-													<ShadSelectItem value='GET'>
-														<Text>GET</Text>
-													</ShadSelectItem>
-													<ShadSelectItem value='POST'>
-														<Text>POST</Text>
-													</ShadSelectItem>
-													<ShadSelectItem value='PUT'>
-														<Text>PUT</Text>
-													</ShadSelectItem>
-												</ShadSelectContent>
-											</ShadSelect>
+												<Dynamic
+													class={cx('h-4 w-4', toolForm.source_kind === kind().value ? 'text-primary' : 'text-muted-foreground')}
+													is={kind().icon}
+												/>
+												<Text class='shrink text-xs font-medium'>{kind().label}</Text>
+												<If when={kind().disabled}>
+													<Text class='shrink text-[10px] text-muted-foreground'>{store.getTranslation('settings.tools.soon')}</Text>
+												</If>
+											</HtmlButton>
+										)}
+									</Each>
+								</View>
+								<If when={toolForm.source_kind === 'HTTP' && !managed.value}>
+									<View class='block space-y-3 pt-2'>
+										<View class='flex gap-2'>
+											<View class='shrink block w-24'>
+												<ShadSelect
+													modelValue={httpConfig.method}
+													onUpdateModelValue={($value: any) => {
+														httpConfig.method = $value;
+													}}
+												>
+													<ShadSelectTrigger>
+														<ShadSelectValue />
+													</ShadSelectTrigger>
+													<ShadSelectContent>
+														<ShadSelectItem value='GET'>
+															<Text>GET</Text>
+														</ShadSelectItem>
+														<ShadSelectItem value='POST'>
+															<Text>POST</Text>
+														</ShadSelectItem>
+														<ShadSelectItem value='PUT'>
+															<Text>PUT</Text>
+														</ShadSelectItem>
+													</ShadSelectContent>
+												</ShadSelect>
+											</View>
+											<Input
+												class='flex-1'
+												modelValue={httpConfig.url}
+												onUpdateModelValue={($value: any) => {
+													httpConfig.url = $value;
+												}}
+												placeholder={store.getTranslation('settings.tools.url_placeholder')}
+											/>
 										</View>
-										<Input
-											class='flex-1'
-											modelValue={httpConfig.url}
+										<View class='block space-y-2'>
+											<Label class='text-xs'>
+												<Text>{store.getTranslation('settings.tools.headers')}</Text>
+											</Label>
+											<HeaderEditor
+												modelValue={httpConfig.headers_json}
+												onUpdateModelValue={($value: any) => {
+													httpConfig.headers_json = $value;
+												}}
+											/>
+										</View>
+									</View>
+								</If>
+								<If when={toolForm.source_kind === 'MCP'}>
+									<View class='block space-y-3 pt-2'>
+										<ShadSelect
+											modelValue={mcpConfig.transport}
 											onUpdateModelValue={($value: any) => {
-												httpConfig.url = $value;
+												mcpConfig.transport = $value;
 											}}
-											placeholder={store.getTranslation('settings.tools.url_placeholder')}
+										>
+											<ShadSelectTrigger>
+												<ShadSelectValue />
+											</ShadSelectTrigger>
+											<ShadSelectContent>
+												<ShadSelectItem value='sse'>
+													<Text>{store.getTranslation('settings.tools.sse')}</Text>
+												</ShadSelectItem>
+											</ShadSelectContent>
+										</ShadSelect>
+										<If when={mcpConfig.transport === 'sse'}>
+											<Input
+												modelValue={mcpConfig.url}
+												onUpdateModelValue={($value: any) => {
+													mcpConfig.url = $value;
+												}}
+												placeholder={store.getTranslation('settings.tools.url_placeholder')}
+											/>
+											<HeaderEditor
+												modelValue={mcpConfig.headers_json}
+												onUpdateModelValue={($value: any) => {
+													mcpConfig.headers_json = $value;
+												}}
+											/>
+										</If>
+										<Input
+											modelValue={mcpConfig.tool_name}
+											onUpdateModelValue={($value: any) => {
+												mcpConfig.tool_name = $value;
+											}}
+											placeholder={store.getTranslation('settings.tools.tool_name_placeholder')}
 										/>
 									</View>
-									<View class='block space-y-2'>
-										<Label class='text-xs'>
-											<Text>{store.getTranslation('settings.tools.headers')}</Text>
-										</Label>
-										<HeaderEditor
-											modelValue={httpConfig.headers_json}
-											onUpdateModelValue={($value: any) => {
-												httpConfig.headers_json = $value;
-											}}
-										/>
-									</View>
-								</View>
-							</If>
-							<If when={toolForm.source_kind === 'MCP'}>
-								<View class='block space-y-3 pt-2'>
-									<ShadSelect
-										modelValue={mcpConfig.transport}
-										onUpdateModelValue={($value: any) => {
-											mcpConfig.transport = $value;
-										}}
-									>
-										<ShadSelectTrigger>
-											<ShadSelectValue />
-										</ShadSelectTrigger>
-										<ShadSelectContent>
-											<ShadSelectItem value='sse'>
-												<Text>{store.getTranslation('settings.tools.sse')}</Text>
-											</ShadSelectItem>
-										</ShadSelectContent>
-									</ShadSelect>
-									<If when={mcpConfig.transport === 'sse'}>
-										<Input
-											modelValue={mcpConfig.url}
-											onUpdateModelValue={($value: any) => {
-												mcpConfig.url = $value;
-											}}
-											placeholder={store.getTranslation('settings.tools.url_placeholder')}
-										/>
-										<HeaderEditor
-											modelValue={mcpConfig.headers_json}
-											onUpdateModelValue={($value: any) => {
-												mcpConfig.headers_json = $value;
-											}}
-										/>
-									</If>
-									<Input
-										modelValue={mcpConfig.tool_name}
-										onUpdateModelValue={($value: any) => {
-											mcpConfig.tool_name = $value;
-										}}
-										placeholder={store.getTranslation('settings.tools.tool_name_placeholder')}
-									/>
-								</View>
-							</If>
-							<View class='block space-y-2 pt-2 border-t border-border'>
-								<Label class='text-xs text-muted-foreground' for='tool-system-prompt'>
-									<Text>{store.getTranslation('settings.tools.system_prompt')}</Text>
-								</Label>
-								<Textarea
-									id='tool-system-prompt'
-									modelValue={toolForm.system_prompt}
-									onUpdateModelValue={($value: any) => {
-										toolForm.system_prompt = $value;
-									}}
-									placeholder={store.getTranslation('settings.tools.system_prompt_placeholder')}
-									rows='3'
-								/>
-								<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-									{store.getTranslation('settings.tools.system_prompt_hint')}
-								</Text>
-							</View>
-							<If when={!isBuiltinTool.value}>
+								</If>
 								<View class='block space-y-2 pt-2 border-t border-border'>
-									<Label class='text-xs text-muted-foreground'>
-										<Text>{store.getTranslation('settings.tools.settings_schema')}</Text>
+									<Label class='text-xs text-muted-foreground' for='tool-system-prompt'>
+										<Text>{store.getTranslation('settings.tools.system_prompt')}</Text>
 									</Label>
-									<SchemaBuilder
-										modelValue={toolForm.settings_schema_json}
+									<Textarea
+										id='tool-system-prompt'
+										modelValue={toolForm.system_prompt}
 										onUpdateModelValue={($value: any) => {
-											toolForm.settings_schema_json = $value;
+											toolForm.system_prompt = $value;
 										}}
-										isSettings={true}
+										placeholder={store.getTranslation('settings.tools.system_prompt_placeholder')}
+										rows='3'
 									/>
+									<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+										{store.getTranslation('settings.tools.system_prompt_hint')}
+									</Text>
 								</View>
-							</If>
+								<If when={!isBuiltinTool.value && !managed.value}>
+									<View class='block space-y-2 pt-2 border-t border-border'>
+										<Label class='text-xs text-muted-foreground'>
+											<Text>{store.getTranslation('settings.tools.settings_schema')}</Text>
+										</Label>
+										<SchemaBuilder
+											modelValue={toolForm.settings_schema_json}
+											onUpdateModelValue={($value: any) => {
+												toolForm.settings_schema_json = $value;
+											}}
+											isSettings={true}
+										/>
+									</View>
+								</If>
+							</DisabledArea>
 						</TabsContent>
 						<If when={!isBuiltinTool.value}>
 							<TabsContent class='space-y-4 mt-0' value='functions'>
@@ -481,87 +495,91 @@ export default function SettingsToolsEditDialog(
 											)}
 										</Each>
 									</WideScroll>
-									<ShadButton variant='ghost' size='sm' onClick={addfunction} type='button'>
-										<Plus class='h-3 w-3' />
-									</ShadButton>
+									<If when={!managed.value}>
+										<ShadButton variant='ghost' size='sm' onClick={addfunction} type='button'>
+											<Plus class='h-3 w-3' />
+										</ShadButton>
+									</If>
 								</View>
-								<If when={toolForm.functions[activeFunctionIdx.value]}>
-									<View class='block space-y-3'>
-										<View class='flex gap-2'>
-											<View class='min-w-auto block flex-1 space-y-1'>
-												<Label class='text-xs'>
-													<Text>{store.getTranslation('settings.tools.name')}</Text>
-												</Label>
-												<Input
-													modelValue={toolForm.functions[activeFunctionIdx.value].name}
-													onUpdateModelValue={($value: any) => {
-														toolForm.functions[activeFunctionIdx.value].name = $value;
-													}}
-													placeholder={store.getTranslation('settings.tools.function_name_placeholder')}
-												/>
-											</View>
-											<View class='min-w-auto block flex-1 space-y-1'>
-												<Label class='text-xs'>
-													<Text>{store.getTranslation('settings.tools.entrypoint')}</Text>
-												</Label>
-												<Input
-													modelValue={toolForm.functions[activeFunctionIdx.value].entrypoint}
-													onUpdateModelValue={($value: any) => {
-														toolForm.functions[activeFunctionIdx.value].entrypoint = $value;
-													}}
-													placeholder={store.getTranslation('settings.tools.optional')}
-												/>
-											</View>
-										</View>
-										<View class='block space-y-1'>
-											<Label class='text-xs'>
-												<Text>{store.getTranslation('settings.tools.description')}</Text>
-											</Label>
-											<Input
-												modelValue={toolForm.functions[activeFunctionIdx.value].description}
-												onUpdateModelValue={($value: any) => {
-													toolForm.functions[activeFunctionIdx.value].description = $value;
-												}}
-												placeholder={store.getTranslation('settings.tools.function_description_placeholder')}
-											/>
-										</View>
-										<View class='block space-y-1'>
-											<Label class='text-xs'>
-												<Text>{store.getTranslation('settings.tools.input_schema')}</Text>
-											</Label>
-											<SchemaBuilder
-												modelValue={toolForm.functions[activeFunctionIdx.value].input_schema_json}
-												onUpdateModelValue={($value: any) => {
-													toolForm.functions[activeFunctionIdx.value].input_schema_json = $value;
-												}}
-											/>
-										</View>
-										<If when={toolForm.functions.length > 1}>
-											<View class='block pt-2'>
-												<Text>
-													<ShadButton
-														class='text-destructive hover:text-destructive h-7 text-xs'
-														variant='ghost'
-														size='sm'
-														onClick={() => {
-															removeFunction(activeFunctionIdx.value);
+								<DisabledArea disabled={managed.value}>
+									<If when={toolForm.functions[activeFunctionIdx.value]}>
+										<View class='block space-y-3'>
+											<View class='flex gap-2'>
+												<View class='min-w-auto block flex-1 space-y-1'>
+													<Label class='text-xs'>
+														<Text>{store.getTranslation('settings.tools.name')}</Text>
+													</Label>
+													<Input
+														modelValue={toolForm.functions[activeFunctionIdx.value].name}
+														onUpdateModelValue={($value: any) => {
+															toolForm.functions[activeFunctionIdx.value].name = $value;
 														}}
-														type='button'
-													>
-														<Trash2 class='h-3 w-3' />
-														<Text class='shrink min-w-auto'>{store.getTranslation('settings.tools.remove')}</Text>
-													</ShadButton>
-												</Text>
+														placeholder={store.getTranslation('settings.tools.function_name_placeholder')}
+													/>
+												</View>
+												<View class='min-w-auto block flex-1 space-y-1'>
+													<Label class='text-xs'>
+														<Text>{store.getTranslation('settings.tools.entrypoint')}</Text>
+													</Label>
+													<Input
+														modelValue={toolForm.functions[activeFunctionIdx.value].entrypoint}
+														onUpdateModelValue={($value: any) => {
+															toolForm.functions[activeFunctionIdx.value].entrypoint = $value;
+														}}
+														placeholder={store.getTranslation('settings.tools.optional')}
+													/>
+												</View>
 											</View>
-										</If>
-									</View>
-								</If>
+											<View class='block space-y-1'>
+												<Label class='text-xs'>
+													<Text>{store.getTranslation('settings.tools.description')}</Text>
+												</Label>
+												<Input
+													modelValue={toolForm.functions[activeFunctionIdx.value].description}
+													onUpdateModelValue={($value: any) => {
+														toolForm.functions[activeFunctionIdx.value].description = $value;
+													}}
+													placeholder={store.getTranslation('settings.tools.function_description_placeholder')}
+												/>
+											</View>
+											<View class='block space-y-1'>
+												<Label class='text-xs'>
+													<Text>{store.getTranslation('settings.tools.input_schema')}</Text>
+												</Label>
+												<SchemaBuilder
+													modelValue={toolForm.functions[activeFunctionIdx.value].input_schema_json}
+													onUpdateModelValue={($value: any) => {
+														toolForm.functions[activeFunctionIdx.value].input_schema_json = $value;
+													}}
+												/>
+											</View>
+											<If when={toolForm.functions.length > 1 && !managed.value}>
+												<View class='block pt-2'>
+													<Text>
+														<ShadButton
+															class='text-destructive hover:text-destructive h-7 text-xs'
+															variant='ghost'
+															size='sm'
+															onClick={() => {
+																removeFunction(activeFunctionIdx.value);
+															}}
+															type='button'
+														>
+															<Trash2 class='h-3 w-3' />
+															<Text class='shrink min-w-auto'>{store.getTranslation('settings.tools.remove')}</Text>
+														</ShadButton>
+													</Text>
+												</View>
+											</If>
+										</View>
+									</If>
+								</DisabledArea>
 							</TabsContent>
 						</If>
 					</Scroll>
 				</Tabs>
 				<DialogFooter class='gap-2 sm:gap-0 pt-2'>
-					<If when={props.tool && !isBuiltinTool.value}>
+					<If when={props.tool && !isBuiltinTool.value && !managed.value}>
 						<ShadButton class='mr-auto' variant='destructive' size='sm' onClick={deleteTool} disabled={saving.value}>
 							<Trash2 class='h-3 w-3' />
 							<Text class='shrink min-w-auto'>{store.getTranslation('common.delete')}</Text>
@@ -575,14 +593,16 @@ export default function SettingsToolsEditDialog(
 								open.value = false;
 							}}
 						>
-							<Text class='shrink min-w-auto'>{store.getTranslation('common.cancel')}</Text>
+							<Text class='shrink min-w-auto'>{store.getTranslation(managed.value ? 'common.close' : 'common.cancel')}</Text>
 						</ShadButton>
-						<ShadButton size='sm' onClick={saveTool} disabled={saving.value}>
-							<If when={saving.value}>
-								<Loader2 class='h-3 w-3 animate-spin' />
-							</If>
-							<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
-						</ShadButton>
+						<If when={!managed.value}>
+							<ShadButton size='sm' onClick={saveTool} disabled={saving.value}>
+								<If when={saving.value}>
+									<Loader2 class='h-3 w-3 animate-spin' />
+								</If>
+								<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
+							</ShadButton>
+						</If>
 					</View>
 				</DialogFooter>
 			</DialogContent>

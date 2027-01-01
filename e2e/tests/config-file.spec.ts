@@ -241,4 +241,95 @@ test.describe('configuration file', () => {
 		const team = teams.items.find(team => team.name === 'Team from the file')!;
 		await expect(api.put(`/api/v1/admin/gateway/teams/${team.id}/access`, {enabled: true})).rejects.toThrow(/409.*managed_by_config_file/s);
 	});
+
+	test('a tool of the file can be read but not changed', async ({page, api, t}) => {
+		const tools: {id: string; name: string; managed_by_config_file: boolean}[] = await api.get('/api/v1/admin/tools');
+		const tool = tools.find(tool => tool.managed_by_config_file)!;
+		expect(tool).toMatchObject({name: 'tool-from-file', source_kind: 'HTTP', is_enabled: false, functions: [{name: 'now'}, {name: 'forecast'}]});
+
+		await page.goto('/settings/tools');
+		const row = page.locator('[data-testid="tool-row"][data-name="tool-from-file"]');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByRole('switch')).toBeDisabled();
+		await expect(row.getByTestId(`tool-settings-${tool.id}`)).toHaveCount(0);
+		await row.getByTestId('tool-edit').click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByTestId('tool-config-file')).toContainText(t('settings.config_file.tool_hint'));
+		await expect(dialog.getByLabel(t('settings.tools.display_name'))).toHaveValue('Tool from the file');
+		await expect(dialog.getByLabel(t('settings.tools.display_name'))).toBeDisabled();
+		await dialog.getByRole('tab', {name: t('settings.tools.source')}).click();
+		await expect(dialog.getByLabel(t('settings.tools.system_prompt'))).toHaveValue('Ask for the city first.');
+		await expect(dialog.getByLabel(t('settings.tools.system_prompt'))).toBeDisabled();
+		await dialog.getByRole('tab', {name: t('settings.tools.functions')}).click();
+		await dialog.getByRole('button', {name: 'forecast'}).click();
+		await expect(dialog.getByPlaceholder(t('settings.tools.function_name_placeholder'))).toHaveValue('forecast');
+		await expect(dialog.getByPlaceholder(t('settings.tools.function_name_placeholder'))).toBeDisabled();
+		await expect(dialog.getByRole('button', {name: t('common.save')})).toHaveCount(0);
+		await expect(dialog.getByRole('button', {name: t('common.delete')})).toHaveCount(0);
+
+		await expect(api.put(`/api/v1/admin/tools/${tool.id}`, {is_enabled: true})).rejects.toThrow(/409.*managed_by_config_file/s);
+		await expect(api.put(`/api/v1/admin/tools/${tool.id}/settings`, {settings: {}})).rejects.toThrow(/409.*managed_by_config_file/s);
+		await expect(api.delete(`/api/v1/admin/tools/${tool.id}`)).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
+
+	test('the settings of a built-in tool of the file can be read but not changed', async ({page, api, t}) => {
+		const tool = await api.post('/api/v1/admin/tools', {
+			name: 'websearch',
+			display_name: 'Search from the file',
+			source_kind: 'BUILTIN',
+			source_config: {builtin_id: 'websearch'},
+			settings_schema: {type: 'object', properties: {api_key: {type: 'string', secret: true}}},
+			functions: [],
+		});
+		try {
+			await api.put(`/api/v1/admin/tools/${tool.id}/settings`, {settings: {provider: 'exa', api_key: 'key', region: 'eu'}});
+			await page.route('**/api/v1/admin/tools', async route => {
+				const response = await route.fetch();
+				const tools: {id: string}[] = await response.json();
+				await route.fulfill({response, json: tools.map(item => ({...item, managed_by_config_file: item.id === tool.id}))});
+			});
+			await page.goto('/settings/tools');
+			await page.getByTestId(`tool-settings-${tool.id}`).click();
+			const dialog = page.getByRole('dialog');
+			await expect(dialog.getByTestId('tool-settings-config-file')).toContainText(t('settings.config_file.tool_hint'));
+			await expect(dialog.getByTestId('setting-provider')).toContainText('exa');
+			await expect(dialog.getByTestId('setting-provider')).toBeDisabled();
+			await expect(dialog.getByTestId('setting-api_key')).toBeDisabled();
+			await expect(dialog.getByRole('button', {name: t('common.save')})).toHaveCount(0);
+		} finally {
+			await api.delete(`/api/v1/admin/tools/${tool.id}`);
+		}
+	});
+
+	test('an MCP server of the file can be read but not changed', async ({page, api, t}) => {
+		const servers: {id: string; name: string; managed_by_config_file: boolean}[] = await api.get('/api/v1/admin/mcp-servers');
+		const server = servers.find(server => server.managed_by_config_file)!;
+		expect(server).toMatchObject({
+			name: 'Server from the file',
+			is_enabled: false,
+			connection_config: {url: 'https://mcp.example.com/mcp', headers: {'X-Key': '***'}, oauth: {client_id: 'chat'}},
+		});
+
+		await page.goto('/settings/tools');
+		await page
+			.getByRole('button', {name: t('sidebar.manage_mcp')})
+			.first()
+			.click();
+		const row = page.locator('[data-testid="mcp-server-row"][data-name="Server from the file"]');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByRole('switch')).toBeDisabled();
+		await expect(row.getByRole('button', {name: t('mcp.delete')})).toHaveCount(0);
+		await row.getByRole('button', {name: t('mcp.edit')}).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByTestId('mcp-manager-config-file')).toContainText(t('settings.config_file.mcp_server_hint'));
+		await expect(dialog.getByPlaceholder(t('mcp.url_placeholder'))).toHaveValue('https://mcp.example.com/mcp');
+		await expect(dialog.getByPlaceholder(t('mcp.url_placeholder'))).toBeDisabled();
+		await expect(dialog.getByTestId('mcp-oauth-enabled')).toBeDisabled();
+		await expect(dialog.getByRole('button', {name: t('mcp.save')})).toHaveCount(0);
+		await dialog.getByRole('button', {name: t('settings.back')}).click();
+		await expect(row).toBeVisible();
+
+		await expect(api.put(`/api/v1/admin/mcp-servers/${server.id}`, {is_enabled: true})).rejects.toThrow(/409.*managed_by_config_file/s);
+		await expect(api.delete(`/api/v1/admin/mcp-servers/${server.id}`)).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
 });

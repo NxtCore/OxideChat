@@ -16,6 +16,7 @@ mod reference;
 mod schema;
 mod settings;
 mod startup;
+mod tools;
 
 pub use apply::refresh_references;
 pub use check::check;
@@ -40,6 +41,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use settings::SettingsSection;
 use std::collections::BTreeMap;
+use tools::{McpServerSection, ToolsSection};
 
 /// Settings of an `OxideChat` installation. What this file sets is read-only in the settings pages.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -78,6 +80,12 @@ pub struct ConfigFile {
 	/// Names of the API besides the models of the providers.
 	#[serde(default)]
 	pub gateway: GatewaySection,
+	/// Tools that models can call.
+	#[serde(default)]
+	pub tools: ToolsSection,
+	/// Servers whose tools models can call. The key names the server in this file and must stay the same.
+	#[serde(default)]
+	pub mcp_servers: BTreeMap<String, McpServerSection>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

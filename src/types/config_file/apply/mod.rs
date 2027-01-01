@@ -1,10 +1,12 @@
 mod budgets;
 mod gateway;
+mod mcp_servers;
 mod models;
 mod providers;
 mod roles;
 mod sign_in;
 mod teams;
+mod tools;
 
 use super::check::ResolvedConfig;
 use super::entries::{ConfigFileEntries, EntityKind, ManagedEntity};
@@ -147,6 +149,8 @@ impl ResolvedConfig {
 		entities.extend(self.apply_budgets(tx, applied).await?);
 		entities.extend(self.apply_sign_in(tx, endpoints, applied).await?);
 		entities.extend(self.apply_gateway_models(tx, applied).await?);
+		entities.extend(self.apply_tools(tx, applied).await?);
+		entities.extend(self.apply_mcp_servers(tx, applied).await?);
 		self.note_removed_models(tx, applied).await?;
 		Ok(entities)
 	}
@@ -182,14 +186,15 @@ impl ResolvedConfig {
 		Ok(values)
 	}
 
-	/// Stores what the entries of the file name: the models of teams, gateway models and aliases, the teams of budgets and
-	/// the models themselves.
+	/// Stores what the entries of the file name: the models of teams, gateway models, aliases and tools, the teams of budgets
+	/// and the models themselves.
 	async fn apply_references(&self, tx: &mut Transaction<'_, Postgres>, applied: &mut Applied) -> Result<(), sqlx::Error> {
 		let access = teams::store_access(tx).await?;
 		let budgets = budgets::store_teams(tx).await?;
 		let models = models::store(tx).await?;
 		let targets = gateway::store_targets(tx).await?;
 		let aliases = gateway::store_aliases(tx).await?;
+		let tools = tools::store_models(tx).await?;
 		let team_names = access.changed.iter().filter_map(|key| self.teams.get(key)).map(|team| team.team.name.clone()).collect();
 		let budget_names = budgets.changed.iter().filter_map(|key| self.budgets.get(key)).map(|budget| budget.budget.name.clone()).collect();
 		let gateway_names = targets.changed.iter().filter_map(|key| self.gateway.models.get(key)).map(|gateway| gateway.model.name.clone()).collect();
@@ -198,9 +203,10 @@ impl ResolvedConfig {
 		applied.note_updated(EntityKind::Model, models.changed);
 		applied.note_updated(EntityKind::GatewayModel, gateway_names);
 		applied.note_updated(EntityKind::GatewayAlias, aliases.changed);
-		let unknown = [access.unknown, budgets.unknown, models.unknown, targets.unknown, aliases.unknown];
+		applied.note_updated(EntityKind::Tool, tools.changed);
+		let unknown = [access.unknown, budgets.unknown, models.unknown, targets.unknown, aliases.unknown, tools.unknown];
 		applied.unknown.extend(unknown.into_iter().flatten());
-		applied.notes.extend(targets.notes.into_iter().chain(aliases.notes));
+		applied.notes.extend([targets.notes, aliases.notes, tools.notes].into_iter().flatten());
 		applied.unpriced = models.unpriced;
 		Ok(())
 	}
@@ -249,12 +255,14 @@ async fn refresh_entries(tx: &mut Transaction<'_, Postgres>) -> Result<(BTreeMap
 	let mut models = models::store(tx).await?;
 	let targets = gateway::store_targets(tx).await?.changed;
 	let aliases = gateway::store_aliases(tx).await?.changed;
+	let tools = tools::store_models(tx).await?.changed;
 	let updated = [
 		(EntityKind::Team, teams),
 		(EntityKind::Budget, budgets),
 		(EntityKind::Model, std::mem::take(&mut models.changed)),
 		(EntityKind::GatewayModel, targets),
 		(EntityKind::GatewayAlias, aliases),
+		(EntityKind::Tool, tools),
 	];
 	let changes = updated
 		.into_iter()

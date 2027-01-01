@@ -9,10 +9,10 @@ impl ToolFunction {
 			.await
 	}
 
-	pub async fn list_by_tool_ids(pool: &sqlx::PgPool, tool_ids: &[Uuid]) -> Result<Vec<Self>, sqlx::Error> {
+	pub async fn list_by_tool_ids(executor: impl sqlx::PgExecutor<'_>, tool_ids: &[Uuid]) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, ToolFunction>("SELECT * FROM tool_functions WHERE tool_id = ANY($1) ORDER BY sort_order, name")
 			.bind(tool_ids)
-			.fetch_all(pool)
+			.fetch_all(executor)
 			.await
 	}
 
