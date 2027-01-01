@@ -12,6 +12,7 @@ export interface WordParagraph {
 	styleBuiltIn: string;
 	outlineLevel: number;
 	tableNestingLevel: number;
+	placeholder?: boolean;
 }
 
 export interface Paragraph {
@@ -21,6 +22,8 @@ export interface Paragraph {
 	/** The heading level; text below headings has none. */
 	level?: number;
 	table?: true;
+	/** It shows sample text of form fields that are still empty. */
+	placeholder?: true;
 }
 
 /** The text as the reader sees it: Word ends paragraphs with a carriage return and breaks lines with a vertical tab. */
@@ -48,6 +51,7 @@ export function paragraphsOf(all: WordParagraph[]): Paragraph[] {
 				text,
 				...(level ? {level} : {}),
 				...(paragraph.tableNestingLevel > 0 ? {table: true as const} : {}),
+				...(paragraph.placeholder ? {placeholder: true as const} : {}),
 			},
 		];
 	});

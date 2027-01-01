@@ -103,6 +103,14 @@ test('the model reads the outline, a section and a search of the document', asyn
 		matches: [{id: '00000004', text: 'The notice period is thirty days.', section: {id: section, text: 'Term'}}],
 	});
 	expect((await callTool(page, 'word_read_document', {section: 'ffffffff'})).error).toContain('no paragraph');
+
+	await openDocument(page, [{text: '', sample: 'Objective', style: 'Heading1'}, {text: 'My own words.'}]);
+	expect(await callTool(page, 'word_read_document')).toEqual({
+		paragraphs: [
+			{id: '00000001', level: 1, placeholder: true, text: 'Objective'},
+			{id: '00000002', text: 'My own words.'},
+		],
+	});
 });
 
 test('the tool selector lists the tools of Word, and the other tools start off', async ({page, t, seed}) => {
