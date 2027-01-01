@@ -6,13 +6,34 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
+/// What a session belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, sqlx::Type)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+#[sqlx(type_name = "text", rename_all = "snake_case")]
+pub enum SessionClient {
+	/// Signed in with the login cookie, in a browser or an installed app.
+	Browser,
+	/// The Office add-in, signed in with a token.
+	Office,
+}
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SessionResponse {
 	pub id: String,
+	pub client: SessionClient,
 	pub created_at: chrono::DateTime<chrono::Utc>,
 	pub expires_at: chrono::DateTime<chrono::Utc>,
 	pub is_current: bool,
+}
+
+/// A new Office session. The token is not stored and cannot be read again.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OfficeSessionResponse {
+	pub token: String,
+	pub expires_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Serialize)]

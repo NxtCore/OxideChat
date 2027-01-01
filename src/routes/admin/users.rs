@@ -8,7 +8,7 @@ use crate::types::{
 	AdminResetPasswordRequest, AppError, AuthUser, CreateAdminUserRequest, JobState, ListUsersQuery, PageQuery, ReplaceAssignmentsRequest, Role, RoleError,
 	SetUserEnabledRequest, UpdateUserRequest, User, json_ok,
 };
-use crate::utils::auth::{SESSION_COOKIE_NAME, hash_password_async, validate_email, validate_password, validate_username};
+use crate::utils::auth::{hash_password_async, validate_email, validate_password, validate_username};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
@@ -17,7 +17,6 @@ use axum::{
 	response::{IntoResponse, Response},
 };
 use std::sync::Arc;
-use tower_cookies::Cookies;
 use uuid::Uuid;
 
 /// List users with optional pagination, search, and role filter.
@@ -42,12 +41,11 @@ pub async fn get_user(State(state): State<Arc<JobState>>, auth: AuthUser, Path(i
 ///
 /// Everything that applies to one user: profile, sessions, roles, effective permissions, teams and, for the admin areas the
 /// caller may view, model access, presets, budgets and API keys.
-pub async fn get_user_overview(State(state): State<Arc<JobState>>, auth: AuthUser, cookies: Cookies, Path(id): Path<Uuid>) -> Result<Response, AppError> {
+pub async fn get_user_overview(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	let permissions = auth.require_permissions(&state.db, ADMIN_USERS_VIEW).await?;
 	let target = User::find_by_id(&state.db, &id).await?.ok_or(ErrorCode::UserNotFound)?;
 	let actor = auth.role_actor(&permissions);
-	let session = cookies.get(SESSION_COOKIE_NAME).and_then(|cookie| Uuid::parse_str(cookie.value()).ok());
-	json_ok(target.overview(&state.db, &actor, session.as_ref()).await?)
+	json_ok(target.overview(&state.db, &actor, Some(&auth.session.id)).await?)
 }
 
 /// GET /api/v1/admin/users/{id}/assignments

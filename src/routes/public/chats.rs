@@ -171,7 +171,7 @@ pub async fn revoke_chat_share(State(state): State<Arc<JobState>>, user: AuthUse
 /// `GET /api/v1/shares/{token}`
 pub async fn get_shared_chat(
 	State(state): State<Arc<JobState>>,
-	Extension(RequestContext { user }): Extension<RequestContext>,
+	Extension(RequestContext { user, .. }): Extension<RequestContext>,
 	Path(token): Path<String>,
 ) -> Result<Response, AppError> {
 	json_ok(ChatShare::fetch_by_token(&state.db, &token, user.is_some()).await?)

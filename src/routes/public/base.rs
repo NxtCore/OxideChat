@@ -93,7 +93,7 @@ pub async fn health() -> impl IntoResponse {
 /// # Errors
 ///
 /// Returns 500 if the database query fails.
-pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestContext { user }): Extension<RequestContext>) -> Result<Response, AppError> {
+pub async fn get_base(State(state): State<Arc<JobState>>, Extension(RequestContext { user, .. }): Extension<RequestContext>) -> Result<Response, AppError> {
 	let needs_setup = !User::any_exist(&state.db).await.map_err(AppError::database)?;
 
 	let selector_enabled = match &user {

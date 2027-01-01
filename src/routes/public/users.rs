@@ -1,15 +1,12 @@
 use crate::logging::{AuditLog, EntityType, LogEvent};
 use crate::types::consts::{SETTINGS_SESSIONS_REVOKE, SETTINGS_SESSIONS_VIEW};
 use crate::types::{AnalyticsQuery, AppError, AuthUser, Budget, BudgetSubject, JobState, UsageEvent, UsageFilter, User, json_ok};
-use crate::utils::auth::SESSION_COOKIE_NAME;
 use crate::utils::response::ErrorCode;
 use axum::{
 	extract::{Path, Query, State},
 	response::Response,
 };
 use std::sync::Arc;
-use tower_cookies::Cookies;
-use uuid::Uuid;
 
 /// GET /api/v1/users/@me
 ///
@@ -23,10 +20,9 @@ pub async fn get_me(State(state): State<Arc<JobState>>, user: AuthUser) -> Resul
 }
 
 /// GET /api/v1/users/@me/sessions
-pub async fn list_my_sessions(State(state): State<Arc<JobState>>, auth: AuthUser, cookies: Cookies) -> Result<Response, AppError> {
+pub async fn list_my_sessions(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
 	auth.require(&state.db, SETTINGS_SESSIONS_VIEW).await?;
-	let current = cookies.get(SESSION_COOKIE_NAME).and_then(|cookie| Uuid::parse_str(cookie.value()).ok());
-	json_ok(User::list_sessions(&state.db, &auth.id, current.as_ref()).await.map_err(AppError::database)?)
+	json_ok(User::list_sessions(&state.db, &auth.id, Some(&auth.session.id)).await.map_err(AppError::database)?)
 }
 
 /// DELETE /api/v1/users/@me/sessions/{id}

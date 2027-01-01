@@ -31,6 +31,7 @@ pub mod mcp_hosts;
 pub mod middleware;
 pub mod models;
 pub mod oauth;
+pub mod office_sessions;
 pub mod presets;
 pub mod arena;
 pub mod provider_objects;

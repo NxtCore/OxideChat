@@ -644,7 +644,10 @@ mod tests {
 		let body: crate::types::models::AdminModelPatchBody = serde_json::from_value(json!({"icon": icon})).unwrap();
 		crate::routes::admin::models::patch_model(
 			State(std::sync::Arc::clone(state)),
-			crate::types::AuthUser(user.clone()),
+			crate::types::AuthUser {
+				user: user.clone(),
+				session: crate::types::CurrentSession { id: Uuid::new_v4(), client: crate::types::SessionClient::Browser },
+			},
 			Path(model_id),
 			axum::Json(body),
 		)

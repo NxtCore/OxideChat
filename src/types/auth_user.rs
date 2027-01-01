@@ -1,6 +1,6 @@
 //! Authenticated user extractor for handlers.
 
-use crate::types::{AppError, RequestContext, RoleActor, User};
+use crate::types::{AppError, CurrentSession, RequestContext, RoleActor, User};
 use crate::utils::response::ErrorCode;
 use axum::{extract::FromRequestParts, http::request::Parts};
 use sqlx::PgPool;
@@ -10,7 +10,11 @@ use std::ops::Deref;
 
 /// The signed-in user; extraction fails with `NotAuthenticated` when there is none.
 #[derive(Debug, Clone)]
-pub struct AuthUser(pub User);
+pub struct AuthUser {
+	pub user: User,
+	/// The session making this request.
+	pub session: CurrentSession,
+}
 
 impl AuthUser {
 	/// Checks a permission against the database.
@@ -29,7 +33,7 @@ impl AuthUser {
 	///
 	/// Returns `InsufficientPermissions` when the permission is missing and a server error when the lookup fails.
 	pub async fn require_permissions(&self, pool: &PgPool, permission: &str) -> Result<Vec<String>, AppError> {
-		let permissions = self.0.permissions(pool).await?;
+		let permissions = self.user.permissions(pool).await?;
 		if permissions.iter().any(|held| User::permission_matches(held, permission)) {
 			Ok(permissions)
 		} else {
@@ -43,7 +47,7 @@ impl AuthUser {
 	///
 	/// Returns `InsufficientPermissions` when all are missing and a server error when the lookup fails.
 	pub async fn require_any(&self, pool: &PgPool, permissions: &[&str]) -> Result<(), AppError> {
-		let held = self.0.permissions(pool).await?;
+		let held = self.user.permissions(pool).await?;
 		if permissions.iter().any(|permission| held.iter().any(|held| User::permission_matches(held, permission))) {
 			Ok(())
 		} else {
@@ -62,7 +66,7 @@ impl Deref for AuthUser {
 	type Target = User;
 
 	fn deref(&self) -> &User {
-		&self.0
+		&self.user
 	}
 }
 
@@ -73,8 +77,7 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthUser {
 		parts
 			.extensions
 			.get::<RequestContext>()
-			.and_then(|context| context.user.clone())
-			.map(AuthUser)
+			.and_then(|context| Some(Self { user: context.user.clone()?, session: context.session? }))
 			.ok_or_else(|| ErrorCode::NotAuthenticated.into())
 	}
 }

@@ -22,7 +22,7 @@ pub(super) struct UserRoleRow {
 	pub name: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, FromRow)]
 pub(super) struct SessionUserRow {
 	pub id: Uuid,
 	pub email: String,

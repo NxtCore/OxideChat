@@ -35,7 +35,7 @@ pub async fn upload_file(State(state): State<Arc<JobState>>, user: AuthUser, Que
 /// Serve an image's bytes by ID.
 ///
 /// GET /api/v1/files/:id
-pub async fn serve_file(State(state): State<Arc<JobState>>, Extension(RequestContext { user }): Extension<RequestContext>, Path(id): Path<Uuid>) -> Result<Response, AppError> {
+pub async fn serve_file(State(state): State<Arc<JobState>>, Extension(RequestContext { user, .. }): Extension<RequestContext>, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	let is_instance_icon = Config::get().instance_icon_id() == Some(id);
 	let found = match (is_instance_icon, user) {
 		(true, _) => get_icon_image(&state.db, id).await,
