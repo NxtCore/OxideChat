@@ -18,6 +18,7 @@ mod config_file_guardrails;
 mod config_file_presets;
 pub mod config_file_startup;
 mod config_file_tools;
+mod config_file_translations;
 pub mod conversation;
 pub mod developer_keys;
 pub mod encryption;

@@ -465,4 +465,36 @@ test.describe('configuration file', () => {
 		await expect(api.put(`${path}/assignments`, {targets})).rejects.toThrow(refused);
 		await expect(api.delete(path)).rejects.toThrow(refused);
 	});
+
+	test('the SCIM token of the file works and cannot be revoked', async ({page, api, baseURL}) => {
+		const users = (token: string) => fetch(`${baseURL}/api/v1/scim/v2/Users`, {headers: {Authorization: `Bearer ${token}`}});
+		expect((await users('scim-token-from-the-environment-0123')).status).toBe(200);
+		expect((await users('scim-token-from-the-environment-0124')).status).toBe(401);
+
+		await page.goto('/settings/scim');
+		const row = page.getByTestId('scim-token-row').filter({hasText: 'Login from the file'});
+		await expect(row).toContainText('from-file …0123');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row.getByTestId('scim-token-revoke')).toHaveCount(0);
+
+		const {tokens} = await api.get('/api/v1/admin/scim/tokens');
+		const token = tokens.find((item: {managed_by_config_file: boolean}) => item.managed_by_config_file);
+		await expect(api.delete(`/api/v1/admin/scim/tokens/${token.id}`)).rejects.toThrow(/409.*managed_by_config_file/s);
+		expect((await users('scim-token-from-the-environment-0123')).status).toBe(200);
+	});
+
+	test('a text of the file is used and cannot be edited', async ({page, api, baseURL, t}) => {
+		const key = 'scim.error.nested_group';
+		await page.goto('/settings/translations');
+		await page.getByTestId('translations-search').fill(key);
+		const row = page.getByTestId(`translation-${key}`);
+		await expect(row).toContainText('Groups of the file have no groups.');
+		await expect(row).toContainText(t('settings.translations.edited'));
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row).toBeDisabled();
+		expect((await (await fetch(`${baseURL}/api/v1/i18n/en`)).json()).scim.error.nested_group).toBe('Groups of the file have no groups.');
+
+		const change = {language: 'en', key_path: key, value: 'Changed', is_override: true};
+		await expect(api.put('/api/v1/admin/i18n/translations', change)).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
 });

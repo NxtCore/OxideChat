@@ -17,6 +17,7 @@ sign_in:
         endpoints: {authorization_url: http://127.0.0.1:9/a, token_url: http://127.0.0.1:9/t, userinfo_url: http://127.0.0.1:9/u}
         client_id: chat
         client_secret: {env: E2E_CONFIG_FILE_KEY}
+        scim: {token: {env: E2E_CONFIG_FILE_SCIM_TOKEN}}
         enabled: false
 roles:
     from-file: {name: Role from the file, permissions: [admin.analytics.view]}
@@ -83,3 +84,5 @@ notices:
         starts_at: 2026-01-01T08:00:00Z
         ends_at: 2026-01-01T10:00:00Z
         applies_to: {teams: [from-file]}
+translations:
+    en: {scim.error.nested_group: Groups of the file have no groups.}

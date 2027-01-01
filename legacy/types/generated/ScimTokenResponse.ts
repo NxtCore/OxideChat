@@ -4,4 +4,8 @@ import type { ScimProviderSummary } from "./ScimProviderSummary";
 /**
  * A SCIM token without its secret.
  */
-export type ScimTokenResponse = { id: string, name: string, provider: ScimProviderSummary, last_four: string, created_at: string, last_used_at: string | null, revoked_at: string | null, };
+export type ScimTokenResponse = { id: string, name: string, provider: ScimProviderSummary, last_four: string, created_at: string, last_used_at: string | null, revoked_at: string | null, 
+/**
+ * Whether the configuration file sets it, so it cannot be revoked here.
+ */
+managed_by_config_file: boolean, };

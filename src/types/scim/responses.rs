@@ -22,6 +22,8 @@ pub struct ScimTokenResponse {
 	pub created_at: DateTime<Utc>,
 	pub last_used_at: Option<DateTime<Utc>>,
 	pub revoked_at: Option<DateTime<Utc>>,
+	/// Whether the configuration file sets it, so it cannot be revoked here.
+	pub managed_by_config_file: bool,
 }
 
 /// The tokens, and the sign-in providers a new one can be tied to.

@@ -40,7 +40,7 @@ What must survive an update:
 
 ## Configuration file
 
-Providers, sign-in providers, roles, teams, budgets, models, the names of the API, tools, MCP servers, presets, arenas, guardrails, notices, the general settings and the first administrator can come from a file instead of the settings pages:
+Providers, sign-in providers, roles, teams, budgets, models, the names of the API, tools, MCP servers, presets, arenas, guardrails, notices, edited texts, the general settings and the first administrator can come from a file instead of the settings pages:
 
 ```yaml
 version: 1
@@ -99,14 +99,17 @@ guardrails:
     on_match: { action: block, message: Remove the password first. }
 notices:
   maintenance: { title: Maintenance on Sunday, level: warning, ends_at: 2027-02-01T00:00:00Z }
+translations:
+  en: { settings.description: Change how Acme Chat works }
 ```
 
 Save it as `config.yaml`, mount it into the container (there is a commented line in `docker-compose.yml`), set `OXIDECHAT_CONFIG=/app/config.yaml` in `.env` and restart. The file is applied at every start:
 
 - What the file sets is read-only in the settings pages. Everything else stays editable there, also the parts of a model the file leaves out and the API limits of a team without `gateway`.
 - Write secrets as `{ env: NAME }` or `{ file: /run/secrets/name }`. If one is missing, the server does not start.
-- A provider, sign-in provider, budget, gateway model, tool, MCP server, preset, arena or guardrail you remove from the file is disabled, not deleted, and can be edited in the settings pages again. A notice you remove ends. Roles, teams, models, aliases and settings keep their values and become editable.
+- A provider, sign-in provider, budget, gateway model, tool, MCP server, preset, arena or guardrail you remove from the file is disabled, not deleted, and can be edited in the settings pages again. A notice you remove ends, and a SCIM token you remove or replace is revoked. Roles, teams, models, aliases, settings and texts keep their values and become editable.
 - Members are added to teams in the settings pages or through SCIM, also for teams of the file. Budgets are assigned to single users in the settings pages.
+- With `scim: { token: { env: SCIM_TOKEN } }` in a sign-in provider, its identity provider can manage users and teams. You choose the token yourself, for example with `openssl rand -hex 32`, and enter it at the identity provider too.
 - The tools of an MCP server are added within minutes after it answers. If users sign in to it with their own accounts, connect yours and discover its tools in the settings pages.
 - A guardrail or notice without `applies_to` is for everyone. A guardrail only records what matches until you set `mode: enforce`.
 - Everyone can use a preset or arena without `teams`. The file cannot set the knowledge bases of a preset yet; a preset it takes over keeps the ones it has.

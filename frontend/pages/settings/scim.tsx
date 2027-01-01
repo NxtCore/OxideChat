@@ -5,6 +5,7 @@ import {unref, each} from '../../lib/vue';
 import {HtmlForm} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
 import SettingsListSkeleton from '../../components/settings/ListSkeleton';
+import SettingsConfigFileBadge from '../../components/settings/ConfigFileBadge';
 import {
 	ShadButton,
 	ShadLabel,
@@ -234,16 +235,23 @@ export default function PagesSettingsScim(props: ComponentProps) {
 											{token().last_used_at ? store.formatDate(token().last_used_at, 'L LT') : t('never')}
 										</Text>
 									</View>
-									<ShadButton
-										variant='outline'
-										size='sm'
-										testID='scim-token-revoke'
-										onClick={() => {
-											revoking.value = token();
-										}}
+									<If
+										when={token().managed_by_config_file}
+										else={
+											<ShadButton
+												variant='outline'
+												size='sm'
+												testID='scim-token-revoke'
+												onClick={() => {
+													revoking.value = token();
+												}}
+											>
+												<Text class='shrink min-w-auto'>{t('revoke')}</Text>
+											</ShadButton>
+										}
 									>
-										<Text class='shrink min-w-auto'>{t('revoke')}</Text>
-									</ShadButton>
+										<SettingsConfigFileBadge />
+									</If>
 								</View>
 							)}
 						</Each>

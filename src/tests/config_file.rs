@@ -497,6 +497,25 @@ providers:
 		}
 
 		#[test]
+		fn scim_tokens_are_long_and_tell_providers_apart() {
+			let token = "0123456789-0123456789-0123456789";
+			let text = format!(
+				"sign_in:\n  google: {{ client_id: a, client_secret: {{ env: AWS_SECRET }}, scim: {{ token: {{ env: MISSING }} }} }}\n  discord: {{ client_id: a, client_secret: {{ env: AWS_SECRET }}, scim: {{ token: {{ env: AWS_KEY }} }} }}\n  one: {{ endpoints: {{ issuer_url: 'https://a.example' }}, client_id: a, client_secret: {{ env: AWS_SECRET }}, scim: {{ token: {token} }} }}\n  two: {{ endpoints: {{ issuer_url: 'https://a.example' }}, client_id: a, client_secret: {{ env: AWS_SECRET }}, scim: {{ token: {token} }} }}\n  three: {{ endpoints: {{ issuer_url: 'https://a.example' }}, client_id: a, client_secret: {{ env: AWS_SECRET }}, scim: {{}} }}\n"
+			);
+			assert_eq!(
+				codes(&text),
+				[
+					is("env_not_set", "sign_in.google.scim.token"),
+					is("invalid_value", "sign_in.discord.scim.token"),
+					is("plain_secret", "sign_in.one.scim.token"),
+					is("plain_secret", "sign_in.two.scim.token"),
+					is("invalid_value", "sign_in.two.scim.token"),
+					is("missing_field", "sign_in.three.scim.token"),
+				]
+			);
+		}
+
+		#[test]
 		fn private_sign_in_addresses_are_a_warning_unless_allowed() {
 			let text = "version: 1\nsign_in: { a: { endpoints: { issuer_url: 'https://10.0.0.5' }, client_id: a, client_secret: { env: AWS_SECRET } } }\n";
 			assert_eq!(problems(text).iter().map(|problem| (problem.code, problem.severity)).collect::<Vec<_>>(), [("private_address", Severity::Warning)]);
@@ -945,6 +964,19 @@ providers:
 				]
 			);
 		}
+	}
+
+	#[test]
+	fn translations_are_texts_of_a_known_language() {
+		let text = "version: 1\ntranslations:\n  en: { settings.title: Options, settings.description: ' ', settings: { title: x } }\n  fr: { settings.title: Options }\n";
+		assert_eq!(
+			summary(text),
+			[
+				found("invalid_value", "translations.en.\"settings.description\"", 3),
+				found("wrong_type", "translations.en.settings", 3),
+				found("unknown_field", "translations.fr", 4)
+			]
+		);
 	}
 
 	mod schema {

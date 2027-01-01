@@ -22,6 +22,7 @@ mod settings;
 mod startup;
 mod target_entries;
 mod tools;
+mod translations;
 
 pub use apply::{refresh_presets, refresh_references};
 pub use check::check;
@@ -50,6 +51,7 @@ use serde::Deserialize;
 use settings::SettingsSection;
 use std::collections::BTreeMap;
 use tools::{McpServerSection, ToolsSection};
+use translations::TranslationsSection;
 
 /// Settings of an `OxideChat` installation. What this file sets is read-only in the settings pages.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -106,6 +108,8 @@ pub struct ConfigFile {
 	/// Messages above the message box of the chat. The key names the notice in this file and must stay the same.
 	#[serde(default)]
 	pub notices: BTreeMap<String, NoticeSection>,
+	#[serde(default)]
+	pub translations: TranslationsSection,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

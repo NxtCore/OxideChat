@@ -42,8 +42,19 @@ pub struct SignInSection {
 	/// Whether people without an account get one when they sign in.
 	#[serde(default = "yes")]
 	pub allow_registration: bool,
+	/// Lets the provider create, update and disable users and teams through SCIM.
+	#[serde(default)]
+	#[schemars(with = "ScimSection")]
+	pub scim: Option<ScimSection>,
 	#[serde(default = "yes")]
 	pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScimSection {
+	/// The bearer token the provider sends: at least 32 random characters that you choose.
+	pub token: ConfigText,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]

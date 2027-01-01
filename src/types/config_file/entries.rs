@@ -44,6 +44,10 @@ pub enum EntityKind {
 	Arena,
 	Guardrail,
 	Notice,
+	/// The SCIM token of a sign-in provider, by the key of that one.
+	ScimToken,
+	/// A text by its language and key, such as `en.chat.welcome.title`.
+	Translation,
 }
 
 impl EntityKind {
@@ -63,6 +67,8 @@ impl EntityKind {
 			Self::Arena => "arena",
 			Self::Guardrail => "guardrail",
 			Self::Notice => "notice",
+			Self::ScimToken => "scim_token",
+			Self::Translation => "translation",
 		}
 	}
 
@@ -84,13 +90,15 @@ impl EntityKind {
 			Self::Arena => "arenas",
 			Self::Guardrail => "guardrails",
 			Self::Notice => "notices",
+			Self::ScimToken => "SCIM tokens",
+			Self::Translation => "translations",
 		}
 	}
 
 	/// Whether an entry that leaves the file is turned off.
 	#[must_use]
 	pub const fn is_disabled_when_removed(self) -> bool {
-		!matches!(self, Self::Role | Self::Team | Self::Model | Self::GatewayAlias)
+		!matches!(self, Self::Role | Self::Team | Self::Model | Self::GatewayAlias | Self::Translation)
 	}
 
 	/// The section of the file that lists them.
@@ -111,6 +119,8 @@ impl EntityKind {
 			Self::Arena => "arenas",
 			Self::Guardrail => "guardrails",
 			Self::Notice => "notices",
+			Self::ScimToken => "sign_in.scim",
+			Self::Translation => "translations",
 		}
 	}
 }
