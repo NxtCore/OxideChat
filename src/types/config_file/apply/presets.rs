@@ -17,7 +17,7 @@ struct Entry<'a> {
 
 impl ResolvedConfig {
 	/// Creates and updates the presets and arenas of the file and disables those that left it; their models and tools
-	/// follow in [`store_references`], once their entries exist. `entities` are the entries stored so far.
+	/// follow in [`store_references`], once their entries exist. `entities` are those stored before, such as teams.
 	pub(super) async fn apply_presets(&self, tx: &mut Transaction<'_, Postgres>, entities: &[ManagedEntity], applied: &mut Applied) -> Result<Vec<ManagedEntity>, ApplyError> {
 		let (arenas, presets): (Vec<StoredPreset>, Vec<StoredPreset>) = Preset::lock_shared(tx).await?.into_iter().partition(|stored| stored.preset.is_arena());
 		let teams = self.known_teams(tx, entities).await?;

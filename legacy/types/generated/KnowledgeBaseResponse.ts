@@ -2,6 +2,7 @@
 import type { ConnectionMode } from "./ConnectionMode";
 import type { ExternalView } from "./ExternalView";
 import type { KnowledgeBaseConnection } from "./KnowledgeBaseConnection";
+import type { KnowledgePart } from "./KnowledgePart";
 import type { KnowledgeScope } from "./KnowledgeScope";
 
 /**
@@ -35,4 +36,8 @@ usable: boolean, connection: KnowledgeBaseConnection | null, view: ExternalView 
 /**
  * Enabled models that may see the content; `None` without a restriction.
  */
-allowed_model_ids: string[] | null, };
+allowed_model_ids: string[] | null, 
+/**
+ * The parts that the configuration file sets, for whoever could edit them otherwise.
+ */
+managed_by_config_file: Array<KnowledgePart>, };

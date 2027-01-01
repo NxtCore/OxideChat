@@ -2,6 +2,7 @@
 
 mod access;
 pub mod chunker;
+mod config_file;
 mod documents;
 mod ingest;
 mod knowledge_bases;
@@ -19,6 +20,7 @@ pub use access::*;
 pub use chunker::{ChunkConfig, DEFAULT_CHUNK_TOKENS, DEFAULT_OVERLAP_PERCENT, TextChunk, chunk_document, has_headings};
 #[cfg(test)]
 pub use chunker::sha256_hex;
+pub use config_file::*;
 pub use documents::*;
 pub use ingest::*;
 pub use knowledge_bases::*;
@@ -111,7 +113,7 @@ pub enum DocumentStatus {
 }
 
 /// A stored connection; `secret` is encrypted.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RagConnection {
 	pub id: Uuid,
 	pub name: String,
@@ -126,7 +128,7 @@ pub struct RagConnection {
 }
 
 /// The installation's knowledge settings (single row).
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 pub struct RagConfig {
 	pub reranker_model_id: Option<Uuid>,
 	pub reranker_top_n: i32,
@@ -249,6 +251,8 @@ pub enum RagError {
 	SecretRequiredForNewHost,
 	#[error("the address cannot change while documents are stored on the connection")]
 	ConnectionHasDocuments,
+	#[error("the configuration file sets this")]
+	ManagedByConfigFile,
 	#[error("connection not found")]
 	NotFound,
 	#[error(transparent)]
@@ -335,6 +339,7 @@ impl RagError {
 			Self::Forbidden => "forbidden",
 			Self::SecretRequiredForNewHost => "secret_required_for_new_host",
 			Self::ConnectionHasDocuments => "connection_has_documents",
+			Self::ManagedByConfigFile => "managed_by_config_file",
 			Self::NotFound => "not_found",
 			Self::Database(_) => "database",
 		}

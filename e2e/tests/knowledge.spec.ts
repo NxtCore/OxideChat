@@ -68,7 +68,7 @@ test.describe('knowledge bases', () => {
 	test.afterAll(async ({browser, baseURL}) => {
 		const context = await browser.newContext({baseURL, storageState: AUTH_FILES.admin});
 		const api = new Api(context.request);
-		for (const base of await api.get('/api/v1/knowledge-bases')) await api.delete(`/api/v1/knowledge-bases/${base.id}`);
+		for (const base of await api.get('/api/v1/knowledge-bases')) if (!base.managed_by_config_file.length) await api.delete(`/api/v1/knowledge-bases/${base.id}`);
 		await api.delete(`/api/v1/admin/rag/connections/${connectionId}`);
 		await api.delete(`/api/v1/admin/tools/${toolId}`);
 		await api.put('/api/v1/admin/rag', {reranker: {model_id: null, top_n: 6}, defaults: {connection_id: null}});

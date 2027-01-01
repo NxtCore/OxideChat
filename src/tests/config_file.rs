@@ -877,6 +877,69 @@ providers:
 		}
 	}
 
+	mod knowledge {
+		use super::*;
+
+		const PROVIDER: &str = "providers: { main: { kind: OPENAI_COMPAT, base_url: 'https://llm.example.com/v1', models: [{ id: embed }, { id: chat }] } }\n";
+
+		fn codes(text: &str) -> Vec<(&'static str, String)> {
+			problems(&format!("version: 1\n{PROVIDER}{text}")).into_iter().map(|problem| (problem.code, problem.path.to_string())).collect()
+		}
+
+		fn is(code: &'static str, path: &str) -> (&'static str, String) {
+			(code, path.to_owned())
+		}
+
+		#[test]
+		fn connections_fit_their_mode() {
+			let text = "knowledge:\n  storage: docs\n  chunking: { size: 50 }\n  document_reading: { mode: always }\n  reranker: { model: main/rank, top_n: 0 }\n  connections:\n    ok: { kind: pgvector, mode: managed, embedding: { model: main/embed, vector_size: 3 } }\n    docs: { kind: qdrant, mode: read_only, url: 'https://qdrant.example.com' }\n    none: { kind: pgvector, mode: managed }\n    size: { kind: pgvector, mode: managed, embedding: { model: main/embed } }\n    store: { kind: qdrant, mode: managed, url: 'https://qdrant.example.com', embedding: { model: main/embed, vector_size: 3 } }\n    model: { kind: qdrant, mode: read_only, url: 'https://qdrant.example.com', embedding: { model: main/embed, vector_size: 3 } }\n    address: { kind: qdrant, mode: read_only }\n    password: { kind: pgvector, mode: read_only, url: 'postgresql://a:b@db.example.com/x' }\n    plain: { kind: qdrant, mode: read_only, url: 'http://qdrant.example.com', secret: { env: OPENAI_API_KEY } }\n";
+			let connection = |code: &'static str, field: &str| is(code, &format!("knowledge.connections.{field}"));
+			assert_eq!(
+				codes(text),
+				[
+					is("invalid_value", "knowledge.storage"),
+					is("out_of_range", "knowledge.chunking.size"),
+					is("invalid_value", "knowledge.document_reading"),
+					is("unknown_model", "knowledge.reranker.model"),
+					is("out_of_range", "knowledge.reranker.top_n"),
+					connection("invalid_value", "none"),
+					connection("missing_field", "size.embedding.vector_size"),
+					connection("invalid_value", "store.mode"),
+					connection("invalid_value", "model.embedding"),
+					connection("invalid_value", "address"),
+					connection("invalid_value", "password.url"),
+					connection("invalid_value", "plain.url"),
+				]
+			);
+		}
+
+		#[test]
+		fn knowledge_bases_name_what_exists() {
+			let text = "teams: { dev: {} }\nroles: { writers: { name: Writers, permissions: [] } }\ntools: { knowledge_search: {} }\nknowledge:\n  storage: main\n  connections:\n    main: { kind: pgvector, mode: managed, embedding: { model: main/embed, vector_size: 3 } }\n    docs: { kind: qdrant, mode: read_only, url: 'https://qdrant.example.com' }\n  bases:\n    ok: { shared_with: { teams: [dev], editors: { roles: [writers] } }, allowed_models: { models: [main/embed] } }\n    source: { source: { connection: docs, collection: a, embedding: { model: main/embed }, fields: { text: content } } }\n    off:\n      search_language: klingon\n      shared_with: { teams: [dve], editors: { roles: [writer] } }\n      allowed_models: { upstream_providers: [Bad Slug] }\n    limit: { allowed_models: { models: [main/chat] } }\n    far: { search_language: german, source: { connection: main, collection: a, distance: far, embedding: { model: main/embed }, fields: { text: content }, filter: { a: [1], b: 1.5 } } }\n    typo: { source: { connection: dosc, collection: a, embedding: { model: main/embed }, fields: { text: x } } }\n    text: { source: { connection: docs, collection: a, embedding: { model: main/embed }, fields: { title: x } } }\n    decimal: { source: { connection: docs, collection: a, embedding: { model: main/embed }, fields: { text: content }, filter: { b: 1.5 } } }\npresets:\n  ok: { model: main/chat, tools: [knowledge_search], knowledge: [ok] }\n  off: { model: main/chat, knowledge: [okk] }\n";
+			let base = |code: &'static str, field: &str| is(code, &format!("knowledge.bases.{field}"));
+			assert_eq!(
+				codes(text),
+				[
+					base("not_allowed", "off.search_language"),
+					base("unknown_team", "off.shared_with.teams[0]"),
+					base("unknown_role", "off.shared_with.editors.roles[0]"),
+					base("invalid_value", "off.allowed_models"),
+					base("invalid_value", "off.allowed_models.upstream_providers[0]"),
+					base("embedding_not_allowed", "limit.allowed_models"),
+					base("ignored", "far.search_language"),
+					base("invalid_value", "far.source.connection"),
+					base("not_allowed", "far.source.distance"),
+					base("wrong_type", "far.source.filter.a"),
+					base("unknown_connection", "typo.source.connection"),
+					base("missing_field", "text.source.fields.text"),
+					base("invalid_value", "decimal.source.filter.b"),
+					is("ignored", "presets.off.knowledge"),
+					is("unknown_knowledge_base", "presets.off.knowledge[0]"),
+				]
+			);
+		}
+	}
+
 	mod guardrails_and_notices {
 		use super::*;
 

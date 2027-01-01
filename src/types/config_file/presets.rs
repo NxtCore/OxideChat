@@ -72,6 +72,10 @@ pub struct PresetSection {
 	#[serde(default)]
 	#[schemars(length(max = 64))]
 	pub tools: Vec<String>,
+	/// The knowledge bases it searches, for which it needs the tool `knowledge_search`. Users only find what they may use.
+	#[serde(default)]
+	#[schemars(length(max = 50))]
+	pub knowledge: Vec<String>,
 	/// Whether users can neither add nor remove tools.
 	#[serde(default)]
 	pub tools_locked: bool,
@@ -157,7 +161,7 @@ pub struct ArenaSection {
 	pub parameters: ModelParameters,
 }
 
-/// The models and tools of a preset or arena by their names, which may only exist after a sync.
+/// The models, tools and knowledge bases of a preset or arena by their names, which may only exist after a sync.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedPreset {
 	/// Only without levels.
@@ -165,4 +169,6 @@ pub struct WantedPreset {
 	/// By the key of their level.
 	pub levels: BTreeMap<String, String>,
 	pub tools: Vec<String>,
+	#[serde(default)]
+	pub knowledge: Vec<String>,
 }

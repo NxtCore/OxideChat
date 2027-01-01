@@ -1,5 +1,6 @@
 //! Knowledge base routes: managed & external bases, documents, sharing, access and test search.
 
+use crate::types::config_file::ConfigFileEntries;
 use crate::types::rag::{
 	DocumentUploadQuery, KnowledgeActor, KnowledgeBase, KnowledgeBaseResponse, KnowledgeSearchRequest, KnowledgeSearchResponse, LabelQuery, ModelTargets, RagDocument, RagError,
 	RoutedModel, SaveKnowledgeBaseRequest, check_embedding_allowed, check_label, check_view,
@@ -24,11 +25,13 @@ async fn actor(state: &JobState, auth: &AuthUser) -> Result<KnowledgeActor, AppE
 async fn responses(state: &JobState, actor: &KnowledgeActor, bases: &[KnowledgeBase]) -> Result<Vec<KnowledgeBaseResponse>, AppError> {
 	let ids: Vec<Uuid> = bases.iter().map(|base| base.id).collect();
 	let targets = ModelTargets::load(&state.db, &ids).await?;
+	let mut managed = ConfigFileEntries::knowledge_parts(&state.db).await?;
 	let models = if targets.is_empty() { Vec::new() } else { RoutedModel::all_enabled(&state.db).await? };
 	Ok(bases
 		.iter()
 		.map(|base| KnowledgeBaseResponse {
 			allowed_model_ids: targets.get(&base.id).and_then(|targets| targets.allowed_models(&models)),
+			managed_by_config_file: managed.remove(&base.id).filter(|_| actor.can_edit(base)).unwrap_or_default(),
 			..base.to_response(actor)
 		})
 		.collect())

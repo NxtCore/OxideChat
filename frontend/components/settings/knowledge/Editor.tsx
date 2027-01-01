@@ -2,6 +2,7 @@ import {View, Text} from 'nsh';
 import {unref, each} from '../../../lib/vue';
 import SettingsPage from '../SettingsPage';
 import SettingsDetailSkeleton from '../DetailSkeleton';
+import SettingsConfigFileNotice from '../ConfigFileNotice';
 import SettingsKnowledgeDocuments from './Documents';
 import SettingsMarkdownField from '../MarkdownField';
 import SettingsKnowledgeSourceForm from './SourceForm';
@@ -34,6 +35,7 @@ import {useMainStore} from '../../../stores';
 import {ADMIN_RAG_EDIT, ADMIN_RAG_VIEW} from '../../../../legacy/types/generated/permissions';
 import type {ExternalView} from '../../../../legacy/types/generated/ExternalView';
 import type {KnowledgeBaseResponse} from '../../../../legacy/types/generated/KnowledgeBaseResponse';
+import type {KnowledgePart} from '../../../../legacy/types/generated/KnowledgePart';
 import type {KnowledgeScope} from '../../../../legacy/types/generated/KnowledgeScope';
 import type {KnowledgeScopesResponse} from '../../../../legacy/types/generated/KnowledgeScopesResponse';
 import type {ModelAccessResponse} from '../../../../legacy/types/generated/ModelAccessResponse';
@@ -86,6 +88,8 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 
 	const canManage = computed(() => (isNew ? managedScopes.value || canCreateExternal.value : !!base.value?.can_manage));
 	const canEdit = computed(() => (isNew ? canManage.value : !!base.value?.can_edit));
+	const fromFile = (part: KnowledgePart) => base.value?.managed_by_config_file.includes(part) ?? false;
+	const canChange = computed(() => canEdit.value && !fromFile('settings'));
 	const canView = computed(() => canAdminManage.value || store.hasPermission(ADMIN_RAG_VIEW));
 	const canShareTab = computed(() => canView.value || !!base.value?.can_manage);
 	const canSeeModels = computed(() => canEdit.value || canView.value);
@@ -100,6 +104,12 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 	});
 
 	const currentTab = ref(String(route.query.tab ?? 'general'));
+	const fileHint = computed(() => {
+		if (['general', 'source'].includes(currentTab.value) && fromFile('settings')) return 'knowledge_base';
+		if (currentTab.value === 'sharing' && fromFile('sharing')) return 'knowledge_sharing';
+		if (currentTab.value === 'models' && fromFile('models')) return 'knowledge_models';
+		return null;
+	});
 	const opened = ref<string[]>([]);
 	watch(currentTab, tab => opened.value.includes(tab) || opened.value.push(tab), {immediate: true});
 	const pageTitle = computed(() => (isNew ? t(isManaged.value ? 'new_title_managed' : 'new_title') : form.name || base.value?.name || ''));
@@ -159,6 +169,10 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 		},
 		save: async () => {
 			const models = !isNew && modelsChanged() ? toRaw(form.models) : null;
+			if (fromFile('settings')) {
+				if (models) fillModels(await saveModels());
+				return;
+			}
 			const body = isManaged.value
 				? {
 						name: form.name.trim(),
@@ -189,12 +203,20 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 		},
 	});
 
+	async function saveModels() {
+		try {
+			return await saveKnowledgeModelAccess(id, toRaw(form.models));
+		} catch (error: any) {
+			throw new Error(ragErrorMessage(error, ''));
+		}
+	}
+
 	async function confirmModels() {
 		try {
-			fillModels(await saveKnowledgeModelAccess(id, toRaw(form.models)));
+			fillModels(await saveModels());
 			store.toast(store.getTranslation('knowledge.editor.saved'), {type: 'success'});
 		} catch (error: any) {
-			store.toast(store.getTranslation('knowledge.editor.save_error'), {type: 'error', description: ragErrorMessage(error, '')});
+			store.toast(store.getTranslation('knowledge.editor.save_error'), {type: 'error', description: error.message});
 		}
 	}
 
@@ -249,7 +271,7 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 				</ShadButton>
 			)}
 			actionsSlot={
-				!isNew && base.value?.can_manage
+				!isNew && base.value?.can_manage && !fromFile('settings')
 					? () => (
 							<ShadButton
 								variant='outline'
@@ -289,6 +311,11 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 										</Each>
 									</ShadTabsList>
 								</ShadTabs>
+								<If when={fileHint.value}>
+									<View class='block mb-5'>
+										<SettingsConfigFileNotice hint={fileHint.value!} testID='knowledge-config-file' />
+									</View>
+								</If>
 								<If when={!isNew && isManaged.value && currentTab.value === 'documents'}>
 									<SettingsKnowledgeDocuments id={unref(id)} canEdit={canEdit.value} />
 								</If>
@@ -345,7 +372,7 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 												form.name = $value;
 											}}
 											maxlength='100'
-											readonly={!canEdit.value}
+											readonly={!canChange.value}
 											testID='knowledge-name'
 										/>
 									</View>
@@ -360,7 +387,7 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 												form.description = $value;
 											}}
 											maxlength={2000}
-											readonly={!canEdit.value}
+											readonly={!canChange.value}
 										/>
 										<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
 											{t('description_hint')}
@@ -428,7 +455,7 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 												onUpdateModelValue={($value: any) => {
 													form.search_language = $value;
 												}}
-												disabled={!canEdit.value}
+												disabled={!canChange.value}
 											>
 												<ShadSelectTrigger class='w-48' testID='knowledge-language'>
 													<ShadSelectValue />
@@ -455,7 +482,7 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 										onUpdateModelValue={($value: any) => {
 											form.view = $value;
 										}}
-										readonly={!canAdminManage.value}
+										readonly={!canAdminManage.value || fromFile('settings')}
 										classList={{hidden: !(currentTab.value === 'source')}}
 									/>
 								</If>
@@ -475,7 +502,7 @@ export default function SettingsKnowledgeEditor(props: ComponentProps) {
 									/>
 								</If>
 								<If when={!isNew && canSeeModels.value && currentTab.value === 'models'}>
-									<SettingsKnowledgeModelAccess data={modelAccess.value} form={form} onConfirm={confirmModels} />
+									<SettingsKnowledgeModelAccess data={modelAccess.value} form={form} fromFile={fromFile('models')} onConfirm={confirmModels} />
 								</If>
 								<If when={!isNew && canSearch.value && currentTab.value === 'search'}>
 									<SettingsKnowledgeTestSearch id={unref(id)} canSearchAs={canAdminManage.value} />

@@ -67,11 +67,7 @@ test.describe('managed knowledge bases', () => {
 		const health = await api.post(`/api/v1/admin/rag/connections/${connectionId}/test`);
 		if (!health.ok && !['extension_missing', 'extension_too_old'].includes(health.error)) throw new Error(`managed connection test failed: ${JSON.stringify(health)}`);
 		pgvectorReady = Boolean(health.ok);
-		await api.put('/api/v1/admin/rag', {
-			reranker: {model_id: null, top_n: 6},
-			defaults: {connection_id: connectionId},
-			chunking: {chunk_size: 400, overlap_percent: 15},
-		});
+		await api.put('/api/v1/admin/rag', {reranker: {model_id: null, top_n: 6}, defaults: {connection_id: connectionId}});
 		await context.close();
 	});
 
@@ -121,7 +117,7 @@ test.describe('managed knowledge bases', () => {
 		test.skip(!pgvectorReady || !baseId || !LLM.isMock, 'requires an indexed managed base and the local mock LLM');
 		allowErrors(/400/);
 		const scan = {name: 'scan.png', mimeType: 'image/png', buffer: PNG};
-		const settings = {reranker: {model_id: null, top_n: 6}, defaults: {connection_id: connectionId}, chunking: {chunk_size: 400, overlap_percent: 15}};
+		const settings = {reranker: {model_id: null, top_n: 6}, defaults: {connection_id: connectionId}};
 
 		await page.goto(`/settings/knowledge/${baseId}?tab=documents`);
 		await page.getByTestId('knowledge-documents-input').setInputFiles(scan);

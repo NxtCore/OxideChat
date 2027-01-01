@@ -18,7 +18,10 @@ export default function SettingsConfigFileNotice(props: {
 		| 'preset'
 		| 'arena'
 		| 'guardrail'
-		| 'notice';
+		| 'notice'
+		| 'knowledge_base'
+		| 'knowledge_sharing'
+		| 'knowledge_models';
 	args?: Record<string, string>;
 	testID: string;
 }) {

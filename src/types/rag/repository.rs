@@ -5,6 +5,7 @@ use super::{
 };
 use crate::logging::AuditLog;
 use crate::types::AuditEntry;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::utils::encryption::encrypt_api_key;
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -16,15 +17,24 @@ const AUDIT_CONNECTION: &str = "rag_connection";
 type LockedRow = (Option<String>, Option<String>, Option<Uuid>, Option<i32>, Option<i32>);
 const AUDIT_CONFIG: &str = "rag_config";
 
-fn protect(secret: Option<&str>) -> Result<Option<String>, RagError> {
+pub(super) fn protect(secret: Option<&str>) -> Result<Option<String>, RagError> {
 	secret
 		.filter(|secret| !secret.is_empty())
 		.map(|secret| encrypt_api_key(secret).map_err(|error| RagError::Database(sqlx::Error::Protocol(error.to_string()))))
 		.transpose()
 }
 
-async fn save_ocr(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, ocr: &OcrSettings) -> Result<(), RagError> {
-	let prompt = ocr.system_prompt.as_deref().map(str::trim).filter(|prompt| !prompt.is_empty() && *prompt != DEFAULT_OCR_PROMPT);
+/// The instructions when they differ from the usual ones.
+#[must_use]
+pub(super) fn custom_ocr_prompt(prompt: Option<&str>) -> Option<&str> {
+	prompt.map(str::trim).filter(|prompt| !prompt.is_empty() && *prompt != DEFAULT_OCR_PROMPT)
+}
+
+async fn save_ocr(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, ocr: Option<&OcrSettings>) -> Result<(), RagError> {
+	let Some(ocr) = ocr else {
+		return Ok(());
+	};
+	let prompt = custom_ocr_prompt(ocr.system_prompt.as_deref());
 	sqlx::query!("UPDATE rag_config SET ocr_mode = $1, ocr_model_id = $2, ocr_system_prompt = $3", ocr.mode as _, ocr.model_id, prompt)
 		.execute(&mut **tx)
 		.await
@@ -85,13 +95,10 @@ impl RagConfig {
 	/// Returns `InvalidTopN`, `InvalidChunking`, `DefaultNotManaged`, `NotFound` for an unknown connection, or a database error.
 	pub async fn save(pool: &PgPool, actor_id: &Uuid, request: &UpdateRagSetupRequest) -> Result<(), RagError> {
 		request.validate()?;
-		if let Some(id) = &request.defaults.connection_id {
-			let connection = RagConnection::find(pool, id).await?.ok_or(RagError::NotFound)?;
-			if connection.mode != ConnectionMode::Managed {
-				return Err(RagError::DefaultNotManaged);
-			}
-		}
+		Self::check_default(pool, request).await?;
 		let mut tx = pool.begin().await?;
+		let stored = Self::lock(&mut tx).await?;
+		Self::check_not_in_file(&mut tx, &stored.changed_by(request)).await?;
 		let saved = sqlx::query!(
 			"UPDATE rag_config SET reranker_model_id = $1, reranker_top_n = $2, default_connection_id = $3,
 			 chunk_size = COALESCE($4, chunk_size), chunk_overlap_percent = COALESCE($5, chunk_overlap_percent), reranker_min_score = $6, updated_at = NOW()
@@ -107,9 +114,7 @@ impl RagConfig {
 		.await
 		.map_err(|error| RagError::foreign_key_or(error, RagError::NotFound))?;
 		let (chunk_size, overlap_percent) = (saved.chunk_size, saved.chunk_overlap_percent);
-		if let Some(ocr) = &request.ocr {
-			save_ocr(&mut tx, ocr).await?;
-		}
+		save_ocr(&mut tx, request.ocr.as_ref()).await?;
 		let chunking = serde_json::json!({ "chunk_size": chunk_size, "overlap_percent": overlap_percent });
 		let ocr = request.ocr.as_ref().map(|ocr| serde_json::json!({ "mode": ocr.mode, "model_id": ocr.model_id, "custom_prompt": ocr.system_prompt.is_some() }));
 		let metadata = serde_json::json!({ "reranker": request.reranker, "defaults": request.defaults, "chunking": chunking, "ocr": ocr });
@@ -128,6 +133,35 @@ impl RagConfig {
 		Ok(())
 	}
 
+	async fn check_default(pool: &PgPool, request: &UpdateRagSetupRequest) -> Result<(), RagError> {
+		let Some(id) = &request.defaults.connection_id else {
+			return Ok(());
+		};
+		let connection = RagConnection::find(pool, id).await?.ok_or(RagError::NotFound)?;
+		if connection.mode != ConnectionMode::Managed {
+			return Err(RagError::DefaultNotManaged);
+		}
+		Ok(())
+	}
+
+	/// These settings with what the request sets.
+	fn changed_by(mut self, request: &UpdateRagSetupRequest) -> Self {
+		self.default_connection_id = request.defaults.connection_id;
+		self.reranker_model_id = request.reranker.model_id;
+		self.reranker_top_n = to_i32(Some(request.reranker.top_n)).unwrap_or(self.reranker_top_n);
+		self.reranker_min_score = request.reranker.min_score;
+		if let Some(chunking) = request.chunking {
+			self.chunk_size = to_i32(Some(chunking.chunk_size)).unwrap_or(self.chunk_size);
+			self.chunk_overlap_percent = to_i32(Some(chunking.overlap_percent)).unwrap_or(self.chunk_overlap_percent);
+		}
+		if let Some(ocr) = &request.ocr {
+			self.ocr_mode = ocr.mode;
+			self.ocr_model_id = ocr.model_id;
+			self.ocr_system_prompt = custom_ocr_prompt(ocr.system_prompt.as_deref()).map(str::to_owned);
+		}
+		self
+	}
+
 	/// The setup page: settings and every connection.
 	///
 	/// # Errors
@@ -137,13 +171,17 @@ impl RagConfig {
 		let config = Self::get(pool).await?;
 		let env = env_pgvector_url().is_some();
 		let connections = RagConnection::list(pool).await?;
+		let managed = ConfigFileEntries::ids(pool, EntityKind::KnowledgeConnection).await?;
 		let progress = RagConnection::reindex_progress_map(pool).await?;
 		Ok(RagSetupResponse {
 			connections: connections
 				.iter()
 				.map(|connection| {
 					let state = progress.get(&connection.id).copied();
-					connection.to_response_with_progress(env && config.default_connection_id == Some(connection.id), state)
+					ConnectionResponse {
+						managed_by_config_file: managed.contains(&connection.id),
+						..connection.to_response_with_progress(env && config.default_connection_id == Some(connection.id), state)
+					}
 				})
 				.collect(),
 			reranker: RerankerSettings {
@@ -264,6 +302,7 @@ impl RagConnection {
 		let new_secret = protect(request.secret.as_deref())?;
 		let mut tx = pool.begin().await?;
 		let current = self.locked(&mut tx).await?;
+		Self::check_not_in_file(&mut tx, &self.id).await?;
 		if current.redirects_secret(request) {
 			return Err(RagError::SecretRequiredForNewHost);
 		}
@@ -275,7 +314,7 @@ impl RagConnection {
 		let connection = self.apply_update(&mut tx, request, new_secret, (vector_size, reindex)).await?;
 		connection.make_default_if_none(&mut tx).await?;
 		if reindex {
-			connection.queue_reindex(&mut tx, actor_id).await?;
+			connection.queue_reindex(&mut tx, Some(actor_id)).await?;
 		}
 		AuditLog::write(
 			&mut tx,
@@ -293,12 +332,15 @@ impl RagConnection {
 		Ok(connection)
 	}
 
-	async fn make_default_if_none(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), sqlx::Error> {
+	pub(super) async fn make_default_if_none(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), sqlx::Error> {
 		if self.mode == ConnectionMode::Managed {
-			sqlx::query("UPDATE rag_config SET default_connection_id = $1 WHERE default_connection_id IS NULL")
-				.bind(self.id)
-				.execute(&mut **tx)
-				.await?;
+			sqlx::query(
+				"UPDATE rag_config SET default_connection_id = $1 WHERE default_connection_id IS NULL \
+				 AND NOT EXISTS (SELECT 1 FROM config_file_entries WHERE kind = 'setting' AND key = 'knowledge_storage')",
+			)
+			.bind(self.id)
+			.execute(&mut **tx)
+			.await?;
 		}
 		Ok(())
 	}
@@ -353,7 +395,7 @@ impl RagConnection {
 		Ok(())
 	}
 
-	async fn stores_documents(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<bool, sqlx::Error> {
+	pub(super) async fn stores_documents(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<bool, sqlx::Error> {
 		sqlx::query_scalar(
 			"SELECT EXISTS (SELECT 1 FROM rag_documents d JOIN knowledge_bases kb ON kb.id = d.knowledge_base_id WHERE kb.connection_id = $1)",
 		)
@@ -362,7 +404,8 @@ impl RagConnection {
 		.await
 	}
 
-	async fn queue_reindex(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, actor_id: &Uuid) -> Result<(), sqlx::Error> {
+	/// Indexes every document again, billed to this user or else to who uploaded it.
+	pub(super) async fn queue_reindex(&self, tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, actor_id: Option<&Uuid>) -> Result<(), sqlx::Error> {
 		if self.mode != ConnectionMode::Managed || self.embedding_model_id.is_none() {
 			return Ok(());
 		}
@@ -413,6 +456,7 @@ impl RagConnection {
 	/// Returns `ConnectionInUse` while knowledge bases point at it, or a database error.
 	pub async fn delete(pool: &PgPool, actor_id: &Uuid, id: &Uuid) -> Result<bool, RagError> {
 		let mut tx = pool.begin().await?;
+		Self::check_not_in_file(&mut tx, id).await?;
 		let deleted = sqlx::query_scalar!("DELETE FROM rag_connections WHERE id = $1 RETURNING name", id)
 			.fetch_optional(&mut *tx)
 			.await
@@ -594,6 +638,7 @@ impl RagConnection {
 			}),
 			reindexing: reindex_progress.is_some(),
 			reindex_progress,
+			managed_by_config_file: false,
 		}
 	}
 

@@ -61,6 +61,7 @@ impl Checker<'_> {
 			for (index, tool) in section.tools.iter().enumerate() {
 				self.tool_reference(&path.join("tools").join(index), tool, file);
 			}
+			self.knowledge_references(&path.join("knowledge"), &section.knowledge, &section.tools, file);
 			presets.insert(key.clone(), resolved_preset(section, base));
 		}
 		presets
@@ -224,6 +225,7 @@ fn resolved_preset(section: &PresetSection, base: SavePresetRequest) -> Resolved
 			model: section.model.clone(),
 			levels: levels.iter().map(|level| (level.key.clone(), level.model.clone())).collect(),
 			tools: section.tools.clone(),
+			knowledge: section.knowledge.clone(),
 		},
 	}
 }

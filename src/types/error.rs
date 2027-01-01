@@ -136,6 +136,7 @@ impl AppError {
 			Self::Pricing(PriceSheetError::Database(_)) => ErrorCode::InternalError,
 			Self::Pricing(_) => ErrorCode::ValidationFailed,
 			Self::Rag(RagError::NotFound) => ErrorCode::NotFound,
+			Self::Rag(RagError::ManagedByConfigFile) => ErrorCode::ManagedByConfigFile,
 			Self::Rag(RagError::Forbidden) => ErrorCode::InsufficientPermissions,
 			Self::Rag(RagError::RateLimited) => ErrorCode::TooManyRequests,
 			Self::Rag(RagError::SecretRequiredForNewHost) => ErrorCode::SecretRequiredForNewHost,
