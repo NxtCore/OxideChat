@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
-import {part, plainText} from './word';
+import {plainText} from './paragraphs';
+import {part} from './word';
 
 test('paragraph and line marks of Word become line breaks', () => {
 	expect(plainText('One\rTwo\vThree\r')).toBe('One\nTwo\nThree');

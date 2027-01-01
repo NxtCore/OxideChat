@@ -5,9 +5,9 @@ use crate::utils::response::ErrorCode;
 use quick_xml::escape::escape;
 use sha2::{Digest, Sha256};
 
-mod tools;
+pub mod tools;
 
-pub use tools::OfficeApp;
+pub use tools::{OfficeApp, OfficeToolsQuery, document_text};
 
 const DEFAULT_NAME: &str = "OxideChat";
 

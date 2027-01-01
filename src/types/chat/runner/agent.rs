@@ -2,7 +2,9 @@ use super::prepare::{PreparedTurn, TurnRole};
 use super::subagents::{AgentEvent, AgentResult, Subagents, TurnOutcome, agent_result_message, is_agent_tool};
 use super::title::{TitleJob, first_user_text, generate_title};
 use super::tools::{execute_tool_by_name, get_client_tool_info};
-use crate::types::office::OfficeApp;
+use crate::config::Config;
+use crate::types::guard::GuardMiddleware;
+use crate::types::office::{OfficeApp, document_text};
 use crate::types::rag::{KNOWLEDGE_TOOL, KnowledgeBase, RagError, run_knowledge_tool};
 use crate::ai;
 use crate::types::{
@@ -460,6 +462,29 @@ impl AgentRun {
 			output,
 			error: None,
 			tool_id,
+			function_id: None,
+		}
+	}
+
+	/// What the Office pane read from the document, or the refusal of a guard rule in its place, so that no step or later
+	/// turn sends refused text to a model. Other results, and every result while the setting is off, stay as they are.
+	pub(crate) async fn checked_document(&self, call: &ToolCall, result: ToolOutput) -> ToolOutput {
+		if !self.office_app.is_some_and(|app| app.has_tool(&call.name)) || !Config::get().guard().check_documents {
+			return result;
+		}
+		let text = document_text(&result.output);
+		let guard = GuardMiddleware::new(Arc::clone(&self.state));
+		let refusal = tokio::select! {
+			checked = guard.check_document(&text, &self.base_ir.metadata) => match checked {
+				Ok(()) => return result,
+				Err(refusal) => refusal,
+			},
+			() = self.cancel.cancelled() => "Stopped by the user".to_string(),
+		};
+		ToolOutput {
+			output: serde_json::json!({"error": refusal}),
+			error: Some(refusal),
+			tool_id: None,
 			function_id: None,
 		}
 	}
@@ -927,7 +952,8 @@ impl TurnLoop {
 						None => match self.run.client_tool(&call).await {
 							Some((event, tool_id, pending)) => {
 								yield event;
-								self.run.await_client_result(&call.id, tool_id, pending).await
+								let result = self.run.await_client_result(&call.id, tool_id, pending).await;
+								self.run.checked_document(&call, result).await
 							}
 							None => self.server_tool(&call).await,
 						},

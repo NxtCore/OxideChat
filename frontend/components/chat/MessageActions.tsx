@@ -1,5 +1,5 @@
 import VersionNavigation from './VersionNavigation';
-import {navigator, window} from '../../lib/browser';
+import {window} from '../../lib/browser';
 import {View, Text} from 'nsh';
 import {useEmit} from '../../lib/vue';
 import {cx} from '../../lib/utils';
@@ -11,6 +11,7 @@ import {useChatStore} from '../../stores/chatStore';
 import {useMainStore} from '../../stores';
 import {messageMarkdown} from '../../../legacy/utils/interactiveUi';
 import {isPersistedMessageId} from '../../../legacy/utils/chatStream';
+import {copyFromChat} from '../../utils/copy';
 import {useChatStream} from '../../composables/useChatStream';
 import {ref, computed} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
@@ -41,7 +42,7 @@ export default function ChatMessageActions(
 	async function copyContent() {
 		if (!props.message.content) return;
 		const text = messageMarkdown(props.message, store.base?.interactive_ui, store.getTranslation);
-		await navigator.clipboard.writeText(text);
+		if (!(await copyFromChat(text))) return;
 		copied.value = true;
 		setTimeout(() => {
 			copied.value = false;

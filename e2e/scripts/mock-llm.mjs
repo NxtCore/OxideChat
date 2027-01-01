@@ -128,7 +128,7 @@ function replyFor(body) {
 		return INTERACTIVE_DEMO_REPLY;
 	}
 	if (last?.role === 'tool' && String(last.content).includes('agent_id')) return 'Mock: started the subagents.';
-	if (last?.role === 'tool' && String(last.content).includes('total_characters')) return `Mock selection: ${JSON.parse(last.content).text}`;
+	if (last?.role === 'tool' && officeCall(body)) return `Mock document: ${documentTexts(last.content).join(' | ')}`;
 	if (last?.role === 'tool') {
 		let source;
 		try {
@@ -147,10 +147,20 @@ function wantsKnowledge(body) {
 	return offered && (body.messages ?? []).at(-1)?.role === 'user';
 }
 
-// Reads the selection in Word when asked for it and the tool is offered.
-function wantsSelection(body) {
-	const offered = (body.tools ?? []).some(tool => tool.function?.name === 'word_read_selection');
-	return offered && (body.messages ?? []).at(-1)?.role === 'user' && lastUserText(body).includes('READ_SELECTION');
+// "CALL word_search {"query": "rent"}" in the message calls that tool of Word when it is offered.
+function officeCall(body) {
+	const [, name, args] = lastUserText(body).match(/CALL (word_\w+) (\{.*\})/) ?? [];
+	return (body.tools ?? []).some(tool => tool.function?.name === name) ? {name, arguments: args} : null;
+}
+
+// Every text in a tool result, which is plain text instead of JSON when the tool failed.
+function documentTexts(content) {
+	const texts = value => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(texts) : []);
+	try {
+		return texts(JSON.parse(content));
+	} catch {
+		return [content];
+	}
 }
 
 // When the agent tools are offered, searches for mock-slow, then starts two subagents: one on the chat's own model
@@ -572,9 +582,10 @@ async function streamCompletion(req, res, body, model) {
 		res.write('data: [DONE]\n\n');
 		return res.end();
 	}
-	if (wantsSelection(body) || wantsKnowledge(body)) {
-		const call = wantsSelection(body)
-			? {index: 0, id: `call_selection_${created}`, type: 'function', function: {name: 'word_read_selection', arguments: '{}'}}
+	const callsWord = (body.messages ?? []).at(-1)?.role === 'user' && officeCall(body);
+	if (callsWord || wantsKnowledge(body)) {
+		const call = callsWord
+			? {index: 0, id: `call_office_${created}`, type: 'function', function: callsWord}
 			: {index: 0, id: 'call_knowledge', type: 'function', function: {name: 'knowledge_search', arguments: JSON.stringify({query: lastUserText(body)})}};
 		send(chunk({tool_calls: [call]}));
 		send(chunk({}, 'tool_calls'));

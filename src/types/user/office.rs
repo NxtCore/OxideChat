@@ -8,7 +8,7 @@ use uuid::Uuid;
 const TOKEN_PREFIX: &str = "oxo_";
 
 /// Routes the add-in may only read.
-pub(crate) const READ_ROUTES: [&str; 21] = [
+pub(crate) const READ_ROUTES: [&str; 22] = [
 	"/api/v1/health",
 	"/api/v1/base",
 	"/api/v1/i18n/{locale}",
@@ -30,6 +30,7 @@ pub(crate) const READ_ROUTES: [&str; 21] = [
 	"/api/v1/mcp-connections",
 	"/api/v1/files/{id}",
 	"/api/v1/images/{id}",
+	"/api/v1/office/tools",
 ];
 
 /// Routes the add-in may use with every method.

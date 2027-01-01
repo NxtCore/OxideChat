@@ -3,7 +3,7 @@ mod turns {
 	use crate::tests::gateway::support::{TestResult, create_provider_model, create_user, job_state};
 	use crate::types::chat::runner::agent::{AgentRun, ToolCall, offered_tool_names};
 	use crate::types::chat::runner::prepare::{PreparedTurn, TurnRole, offer_office_tools};
-	use crate::types::office::OfficeApp;
+	use crate::types::office::{OfficeApp, document_text};
 	use crate::types::*;
 	use omniference::types::{ChatRequestIR, ToolChoice, ToolSpec};
 	use serde_json::json;
@@ -86,10 +86,28 @@ mod turns {
 
 		assert_eq!(offer_office_tools(&mut ir, Some(OfficeApp::Word), &capabilities("TOOLS")), Some(OfficeApp::Word));
 		assert!(matches!(ir.tool_choice, ToolChoice::Auto));
-		assert_eq!(ir.tools.len(), 1);
-		let ToolSpec::JsonSchema { description, .. } = &ir.tools[0];
-		assert!(description.as_deref().is_some_and(|text| text.contains("Word document")));
+		assert_eq!(ir.tools.len(), 4);
+		assert!(ir.tools.iter().all(|ToolSpec::JsonSchema { description, .. }| description.as_deref().is_some_and(|text| text.contains("Word document"))));
 		assert!(offered_tool_names(&ir.tools).contains(TOOL));
+	}
+
+	#[test]
+	fn guard_rules_read_every_text_of_a_result() {
+		let result = json!({"total": 1, "matches": [{"id": "1f", "text": "Salary", "section": {"text": "Terms"}}], "cut": true});
+		assert_eq!(document_text(&result).lines().collect::<std::collections::BTreeSet<_>>(), ["1f", "Salary", "Terms"].into());
+		assert_eq!(document_text(&json!(null)), "");
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
+	async fn users_see_every_tool_of_word_in_their_language(pool: PgPool) -> TestResult {
+		crate::i18n::I18n::init(&pool).await;
+		let tools = OfficeApp::Word.tool_list();
+		assert_eq!(tools.len(), 4);
+		for tool in tools {
+			assert!(OfficeApp::Word.has_tool(&tool.name));
+			assert!(!tool.display_name.contains("office.tools") && !tool.description.contains("office.tools"), "{} has no text", tool.name);
+		}
+		Ok(())
 	}
 
 	#[sqlx::test(migrations = "./migrations")]

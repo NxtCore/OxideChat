@@ -102,6 +102,8 @@ export interface ChatMessageRequestSettings {
 	provider_slug?: string | null;
 	provider_routing_mode?: 'prefer' | 'lock' | string | null;
 	enabled_tools?: string[];
+	/** The Office app whose pane sent the message. */
+	office_app?: 'word';
 }
 
 export type ChatMessageContentPart =

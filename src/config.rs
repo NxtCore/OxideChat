@@ -56,7 +56,7 @@ pub struct ConfigValues {
 	pub interactive_ui: InteractiveUiSettings,
 	/// Global default conversation starters for regular models; `None` uses the built-in ones, an empty list (the default) shows none.
 	pub default_starters: Option<Vec<String>>,
-	/// How long guard events are kept.
+	/// How long guard events are kept, and whether rules check Office documents.
 	pub guard: GuardSettings,
 	/// The Images page; on by default.
 	pub images: ImageSettings,
@@ -391,12 +391,19 @@ impl Config {
 		self.values.load().guard
 	}
 
-	/// Stores the guard settings and reloads config.
+	/// Stores the guard settings with an audit row of what changed and reloads config.
 	///
 	/// # Errors
 	/// Returns an error if the database write fails.
-	pub async fn set_guard(&self, pool: &PgPool, settings: GuardSettings) -> Result<(), sqlx::Error> {
-		Self::upsert_config(pool, "guard_event_retention_days", &settings.retention_days.to_string()).await?;
+	pub async fn set_guard(&self, pool: &PgPool, actor_id: &Uuid, settings: GuardSettings) -> Result<(), sqlx::Error> {
+		let mut tx = pool.begin().await?;
+		let before = Self::lock_stored(&mut tx).await?;
+		Self::upsert_config(&mut *tx, "guard_event_retention_days", &settings.retention_days.to_string()).await?;
+		Self::upsert_config(&mut *tx, "guard_check_documents", if settings.check_documents { "true" } else { "false" }).await?;
+		let after = Self::lock_stored(&mut tx).await?;
+		let metadata = serde_json::json!({"before": Self::differing(&before, &after), "after": Self::differing(&after, &before)});
+		AuditLog::write_config(&mut tx, actor_id, &metadata).await?;
+		tx.commit().await?;
 		self.reload(pool).await
 	}
 
@@ -575,6 +582,7 @@ impl Config {
 					}
 				}
 				"storage_quota_mb" => values.storage.quota_mb = row.value.parse().ok(),
+				"guard_check_documents" => values.guard.check_documents = row.value == "true",
 				"guard_event_retention_days" => values.guard.retention_days = row.value.parse().unwrap_or(values.guard.retention_days),
 				"subagents_max_concurrent" => values.subagents.max_concurrent = row.value.parse().unwrap_or(values.subagents.max_concurrent),
 				"subagents_max_per_turn" => values.subagents.max_per_turn = row.value.parse().unwrap_or(values.subagents.max_per_turn),

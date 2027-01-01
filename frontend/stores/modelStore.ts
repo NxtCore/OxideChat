@@ -1,5 +1,6 @@
 import {createModelCache, modelCacheState} from '../../legacy/utils/modelCache';
 import {useNuxtApp} from '../lib/nuxt';
+import {office} from '../lib/office';
 import {isPresetKey, splitPresetKey, presetLevelLabel, baseModelId, presetAsModel} from '../../legacy/utils/presets';
 import {modelProviderOptions} from '../composables/api/models';
 import {defineStore} from '../lib/pinia';
@@ -11,6 +12,10 @@ import type {ComposerModel, PresetResponse} from '../../legacy/types/presets';
 import {usePresetStore} from './presetStore';
 
 let composerSyncEpoch = 0;
+
+/** In an Office pane a chat starts without tools, since the document next to it may tell the model to use them. */
+const startingTools = (ids: string[] | null | undefined, locked = false) => (office() && !locked ? [] : [...(ids ?? [])]);
+
 const cache = createModelCache({
 	models: (path, options) => useNuxtApp().$customFetch<PaginatedResponse<ModelList>>(path, options),
 	preset: key => usePresetStore().modelForKey(key),
@@ -176,7 +181,7 @@ export const useModelStore = defineStore('model', {
 			this.applySelectedModel(model);
 			this.selectedProviderSlug = prefs?.default_provider_slug ?? null;
 			this.providerRoutingMode = 'prefer';
-			this.enabledTools = model?.preset ? [...model.preset.tool_ids] : prefs?.default_tools ? [...prefs.default_tools] : [];
+			this.enabledTools = model?.preset ? startingTools(model.preset.tool_ids, model.preset.tools_locked) : startingTools(prefs?.default_tools);
 		},
 
 		async hydrateComposerFromMessages(messages: ChatMessage[]) {
@@ -223,7 +228,9 @@ export const useModelStore = defineStore('model', {
 			this.reasoningBudget = source.reasoning_details?.budget_tokens ?? null;
 			this.selectedProviderSlug = settings.provider_slug ?? null;
 			this.providerRoutingMode = settings.provider_routing_mode === 'lock' ? 'lock' : 'prefer';
-			this.enabledTools = Array.isArray(settings.enabled_tools) ? [...settings.enabled_tools] : [];
+			this.enabledTools = settings.office_app
+				? [...(settings.enabled_tools ?? [])]
+				: startingTools(settings.enabled_tools, this.selectedModel?.preset?.tools_locked);
 		},
 
 		setProviderSelection(slug: string | null, mode?: 'prefer' | 'lock') {
@@ -239,7 +246,7 @@ export const useModelStore = defineStore('model', {
 		applySelectedModel(model: ComposerModel | null) {
 			const modelChanged = this.selectedModel?.id !== model?.id;
 			this.selectedModel = model;
-			if (modelChanged && model?.preset) this.enabledTools = [...model.preset.tool_ids];
+			if (modelChanged && model?.preset) this.enabledTools = startingTools(model.preset.tool_ids, model.preset.tools_locked);
 
 			if (modelChanged) {
 				const prefs = useMainStore().preferences;

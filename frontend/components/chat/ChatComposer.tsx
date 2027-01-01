@@ -25,6 +25,7 @@ import ComposerCats from './ComposerCats';
 import {isPersistedMessageId} from '../../../legacy/utils/chatStream';
 import {useMcpSignInResult} from '../../composables/useMcpSignInResult';
 import {useRoute, useRuntimeConfig} from '../../lib/nuxt';
+import {office} from '../../lib/office';
 import {ref, computed, nextTick, onMounted, onUnmounted, watch} from '../../lib/vue';
 import {sessionAbortController} from '../../../legacy/utils/inflight';
 import {consumeReply, draftParts, editDraft, openDraft, prefillDraft, removeDraftAttachment, startDraftUpload, type DraftFile} from '../../../legacy/utils/composerDraft';
@@ -526,7 +527,7 @@ export default function ChatComposer(props: ComponentProps) {
 								multiple
 								onChange={handleDocumentSelect}
 							/>
-							<If when={!arenaSelected.value && modelStore.hasToolCapability(modelStore.selectedModel)}>
+							<If when={!arenaSelected.value && (!!office() || modelStore.hasToolCapability(modelStore.selectedModel))}>
 								<ToolSelector />
 							</If>
 						</View>

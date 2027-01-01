@@ -1,7 +1,7 @@
 import {sessionEpoch} from '../../../legacy/utils/inflight';
 import VersionNavigation from './VersionNavigation';
 import {attributes} from '../../lib/page-parts';
-import {navigator, requestAnimationFrame, cancelAnimationFrame} from '../../lib/browser';
+import {requestAnimationFrame, cancelAnimationFrame} from '../../lib/browser';
 import {View, Text, Scroll, untracked} from 'nsh';
 import {each, unref, onKeys} from '../../lib/vue';
 import {dom} from '../../lib/dom';
@@ -41,6 +41,7 @@ import {isPresetKey, presetAsModel, providerModelId, splitPresetKey} from '../..
 import {useIconsStore} from '../../stores/icons';
 import {useMainStore} from '../../stores';
 import {useMarkdown, createStreamingBlockCache, type RenderedMarkdownBlock, type StreamingBlockCache} from '../../composables/useMarkdown';
+import {copyFromChat} from '../../utils/copy';
 import {sanitizeSvg} from '../../utils/sanitizeSvg';
 import {useChatStyle} from '../../composables/useChatStyle';
 import {computed, ref, onUnmounted, watch, nextTick} from '../../lib/vue';
@@ -483,7 +484,7 @@ export default function ChatMessageItem(
 
 	async function copyUserContent() {
 		if (!props.message.content) return;
-		await navigator.clipboard.writeText(props.message.content);
+		if (!(await copyFromChat(props.message.content))) return;
 		userCopied.value = true;
 		setTimeout(() => {
 			userCopied.value = false;

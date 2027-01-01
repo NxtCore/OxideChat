@@ -566,12 +566,19 @@ mod tests {
 
 		#[test]
 		fn events_are_kept_between_a_week_and_ten_years() {
+			let settings = |days| {
+				GuardSettings::default().with(UpdateGuardSettings {
+					retention_days: Some(days),
+					check_documents: None,
+				})
+			};
 			assert_eq!(GuardSettings::default().retention_days, 90);
+			assert!(!GuardSettings::default().check_documents);
 			for days in [7, 90, 3650] {
-				assert!(GuardSettings { retention_days: days }.validate().is_ok());
+				assert!(settings(days).validate().is_ok());
 			}
 			for days in [0, 6, 3651] {
-				assert!(matches!(GuardSettings { retention_days: days }.validate(), Err(GuardError::RetentionRange)));
+				assert!(matches!(settings(days).validate(), Err(GuardError::RetentionRange)));
 			}
 		}
 
@@ -971,6 +978,63 @@ mod tests {
 				.fetch_one(&pool)
 				.await?;
 			assert!(!stored.contains("hunter2"));
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn text_read_from_a_document_is_checked_like_a_prompt(pool: PgPool) -> TestResult {
+			use crate::types::route_pins::RoutePin;
+			Config::init(&pool).await?;
+			crate::i18n::I18n::init(&pool).await;
+			let admin = create_user(&pool).await?;
+			let user = create_user(&pool).await?;
+			let chat = crate::types::Chat::create(&pool, &user, None, Some("Office")).await?;
+			let (_, other) = create_provider_model(&pool, "Document Provider", "document").await?;
+			let metadata = [
+				("oxide_user_id", user.to_string()),
+				("oxide_request_type", "chat".to_string()),
+				(crate::types::rag::KNOWLEDGE_CHAT_METADATA_KEY, chat.id.to_string()),
+			]
+			.map(|(key, value)| (key.to_string(), value))
+			.into();
+			let guard = GuardMiddleware::new(job_state(pool.clone()));
+			assert_eq!(guard.check_document("the salary list", &metadata).await, Ok(()), "no rule applies");
+
+			// The check model does not exist, so every check fails and the rule acts.
+			let mut reroute = input(Uuid::new_v4(), GuardMode::Enforce, GuardAction::Reroute { model_id: other });
+			if let Some(node) = reroute.flow.nodes.iter_mut().find(|node| node.id() == "error") {
+				*node = FlowNode::Route {
+					id: "error".to_string(),
+					model_id: other,
+				};
+			}
+			let reroute = GuardRule::create(&pool, &admin, &reroute).await?;
+			reroute.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			assert_eq!(guard.check_document("the salary list", &metadata).await, Ok(()));
+			let pin = RoutePin::guard_for_chat(&pool, &chat.id).await?.ok_or("the next step would send the text to the chat's first model")?;
+			assert_eq!(pin.model_id, Some(other));
+
+			let block = rule(&pool, admin, GuardMode::Enforce, Uuid::new_v4()).await?;
+			block.replace_assignments(&pool, &admin, &targets(AssignmentKind::Everyone, None)).await?;
+			assert!(guard.check_document("the salary list", &metadata).await.is_err_and(|refusal| !refusal.is_empty()));
+			assert_eq!(guard.check_document(" ", &metadata).await, Ok(()), "an empty selection has nothing to check");
+			Ok(())
+		}
+
+		#[sqlx::test(migrations = "./migrations")]
+		async fn changed_settings_keep_the_others_and_are_audited(pool: PgPool) -> TestResult {
+			Config::init(&pool).await?;
+			let admin = create_user(&pool).await?;
+			let config = Config::get();
+			let update = UpdateGuardSettings {
+				retention_days: None,
+				check_documents: Some(true),
+			};
+			config.set_guard(&pool, &admin, GuardSettings { retention_days: 30, check_documents: false }.with(update)).await?;
+			let stored: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM app_config WHERE key LIKE 'guard_%' ORDER BY key").fetch_all(&pool).await?;
+			assert_eq!(stored, [("guard_check_documents", "true"), ("guard_event_retention_days", "30")].map(|(key, value)| (key.to_string(), value.to_string())));
+			let audited: serde_json::Value = sqlx::query_scalar("SELECT metadata FROM audit_logs WHERE actor_id = $1").bind(admin).fetch_one(&pool).await?;
+			assert_eq!(audited["after"]["guard_check_documents"], "true");
 			Ok(())
 		}
 

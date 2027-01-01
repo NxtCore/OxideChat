@@ -570,6 +570,7 @@ async fn prepare_single(
 	let budget = admit(state, user.id, model, bytes).await?;
 
 	let request_settings = RequestSettings {
+		office_app: req.office_app,
 		interactive_ui_provider_id: interactive_provider,
 		model_key: Some(req.model_key.clone()),
 		provider_slug: req.provider_slug.as_ref().map(|slug| slug.trim().to_string()).filter(|slug| !slug.is_empty()),

@@ -1,6 +1,7 @@
 import {Text} from 'nsh';
 import {each} from '../../../lib/vue';
 import SettingsPage from '../../../components/settings/SettingsPage';
+import SettingsGuardDocumentCheck from '../../../components/settings/guard/DocumentCheck';
 import SettingsGuardRuleList from '../../../components/settings/guard/RuleList';
 import SettingsGuardTestPanel from '../../../components/settings/guard/TestPanel';
 import SettingsGuardEventsTable from '../../../components/settings/guard/EventsTable';
@@ -94,6 +95,7 @@ export default function PagesSettingsGuardrailsIndex(props: ComponentProps) {
 					</If>
 				}
 			>
+				<SettingsGuardDocumentCheck />
 				<SettingsGuardRuleList />
 			</If>
 		</SettingsPage>

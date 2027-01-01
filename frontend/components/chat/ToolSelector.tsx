@@ -15,12 +15,13 @@ import {
 	ShadCollapsibleContent,
 } from '../../ui';
 import {computed, onMounted, ref, watch} from '../../lib/vue';
-import {ArrowLeft, Settings2, UsersRound, Bookmark, Check, ChevronRight, Lock, Minus, Search, Server, Wrench, Sparkles, Globe, Code} from '../../lib/icons';
+import {ArrowLeft, Settings2, UsersRound, Bookmark, Check, ChevronRight, Lock, Minus, Search, Server, Wrench, Sparkles, Globe, Code, FileText} from '../../lib/icons';
 import {useMcpConnectionStore} from '../../stores/mcpConnectionStore';
 import {useModelStore} from '../../stores/modelStore';
 import {usePreferencesStore} from '../../stores/preferencesStore';
 import {useMainStore} from '../../stores';
 import {cn} from '../../lib/utils';
+import {office} from '../../lib/office';
 import type {Tool as ToolItem} from '../../../legacy/types/tools';
 import {nextTick} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
@@ -97,7 +98,11 @@ export default function ChatToolSelector(
 	);
 	const expandedState = ref<Record<string, boolean>>({});
 
-	const hasToolSupport = computed(() => modelStore.selectedModel?.capabilities.includes('TOOLS'));
+	/** A model that lists no capabilities still gets the document tools. */
+	const hasToolSupport = computed(() => {
+		const capabilities = modelStore.selectedModel?.capabilities ?? [];
+		return capabilities.includes('TOOLS') || (!!office() && capabilities.length === 0);
+	});
 
 	function isExpanded(headId: string): boolean {
 		if (search.value) return true;
@@ -119,6 +124,11 @@ export default function ChatToolSelector(
 				tool.mcp_server_id?.toLowerCase().includes(query) ||
 				(tool.functions ?? []).some(fn => fn.name.toLowerCase().includes(query) || fn.description?.toLowerCase().includes(query))
 		);
+	});
+
+	const officeTools = computed(() => {
+		const query = search.value.toLowerCase();
+		return preferencesStore.officeTools.filter(tool => `${tool.display_name}\n${tool.description}`.toLowerCase().includes(query));
 	});
 
 	const allToolIds = computed(() => availableTools.value.map(t => t.id));
@@ -340,23 +350,66 @@ export default function ChatToolSelector(
 										</View>
 										<If when={!hasToolSupport.value}>
 											<Text class='px-1 pt-2 text-xs text-warning' web={{element: 'p'}}>
-												{store.getTranslation('chat.tool_selector.no_tool_support')}
+												{store.getTranslation(`chat.tool_selector.${office() ? 'office.' : ''}no_tool_support`)}
 											</Text>
 										</If>
 									</View>
 									<Scroll keyboardShouldPersistTaps='handled' class='shrink max-h-72' contentClass='block p-1'>
+										<If when={officeTools.value.length > 0}>
+											<View class='flex items-center gap-1.5 px-2 py-1.5'>
+												<FileText class='size-3 text-muted-foreground' />
+												<Text class='shrink min-w-auto text-[10px] font-semibold tracking-wide text-muted-foreground uppercase'>
+													{store.getTranslation(`chat.tool_selector.office.${office()?.app}`)}
+												</Text>
+												<If when={hasToolSupport.value}>
+													<Text class='shrink min-w-auto ml-auto text-[10px] text-muted-foreground'>
+														{store.getTranslation('chat.tool_selector.office.always_on')}
+													</Text>
+												</If>
+											</View>
+											<Each of={each(officeTools.value)} key={tool => tool.name}>
+												{tool => (
+													<View
+														class='flex w-full items-start gap-2 px-2 py-1.5 opacity-70'
+														role='checkbox'
+														testID={`office-tool-${tool().name}`}
+														accessibilityLabel={tool().display_name}
+														accessibilityState={{checked: hasToolSupport.value, disabled: true}}
+													>
+														<View
+															class={cx(
+																'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
+																hasToolSupport.value ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background'
+															)}
+														>
+															<If when={hasToolSupport.value}>
+																<Check class='h-3 w-3' />
+															</If>
+														</View>
+														<View class='block min-w-0 flex-1'>
+															<Text class='shrink truncate font-medium text-foreground'>{tool().display_name}</Text>
+															<Text class='truncate text-[11px] text-muted-foreground' web={{element: 'p'}}>
+																{tool().description}
+															</Text>
+														</View>
+													</View>
+												)}
+											</Each>
+										</If>
 										<If
 											when={groupedHeads.value.length > 0}
 											else={
-												<View class='flex flex-col items-center gap-1 px-3 py-6 text-center'>
-													<Wrench class='h-6 w-6 text-muted-foreground/40' />
-													<Text class='shrink font-medium text-foreground' web={{element: 'p'}}>
-														{store.getTranslation('chat.tool_selector.no_tools')}
-													</Text>
-													<Text class='shrink text-xs text-muted-foreground' web={{element: 'p'}}>
-														{store.getTranslation('chat.tool_selector.no_tools_hint')}
-													</Text>
-												</View>
+												<If when={officeTools.value.length === 0}>
+													<View class='flex flex-col items-center gap-1 px-3 py-6 text-center'>
+														<Wrench class='h-6 w-6 text-muted-foreground/40' />
+														<Text class='shrink font-medium text-foreground' web={{element: 'p'}}>
+															{store.getTranslation('chat.tool_selector.no_tools')}
+														</Text>
+														<Text class='shrink text-xs text-muted-foreground' web={{element: 'p'}}>
+															{store.getTranslation('chat.tool_selector.no_tools_hint')}
+														</Text>
+													</View>
+												</If>
 											}
 										>
 											<Each of={each(groupedHeads.value)} key={group => group.kind}>
@@ -559,7 +612,7 @@ export default function ChatToolSelector(
 													<Text>{store.getTranslation('chat.tool_selector.clear')}</Text>
 												</HtmlButton>
 											</If>
-											<If when={allToolIds.value.length > 0}>
+											<If when={allToolIds.value.length > 0 && !office()}>
 												<HtmlButton
 													class={cx(
 														'min-w-auto inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 whitespace-nowrap transition-colors hover:bg-muted',
