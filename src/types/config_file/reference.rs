@@ -68,20 +68,46 @@ impl JsonSchema for ConfigText {
 /// Reads environment variables and files a configuration refers to.
 pub struct References<'a> {
 	variable: &'a dyn Fn(&str) -> Option<String>,
-	required: bool,
+	reading: Reading,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+	/// What is missing makes the file unusable.
+	Required,
+	/// What is missing may exist elsewhere.
+	Optional,
+	/// Only whether variables are set.
+	NamesOnly,
 }
 
 impl<'a> References<'a> {
 	/// For a check away from the server that will use the file: something missing here may exist there.
 	#[must_use]
 	pub fn optional(variable: &'a dyn Fn(&str) -> Option<String>) -> Self {
-		Self { variable, required: false }
+		Self {
+			variable,
+			reading: Reading::Optional,
+		}
 	}
 
 	/// For the server that uses the file: what is missing makes the file unusable.
 	#[must_use]
 	pub fn required(variable: &'a dyn Fn(&str) -> Option<String>) -> Self {
-		Self { variable, required: true }
+		Self {
+			variable,
+			reading: Reading::Required,
+		}
+	}
+
+	/// For a file that someone sent to the server: no value and no file is looked at, since the answer could reveal what
+	/// is in it.
+	#[must_use]
+	pub fn names_only(variable: &'a dyn Fn(&str) -> Option<String>) -> Self {
+		Self {
+			variable,
+			reading: Reading::NamesOnly,
+		}
 	}
 
 	/// Whether the environment turns something on.
@@ -90,26 +116,32 @@ impl<'a> References<'a> {
 		(self.variable)(variable).is_some_and(|value| value == "true")
 	}
 
-	/// The image in `file`.
+	/// The image in `file`; `None` when files are not looked at.
 	///
 	/// # Errors
 	///
 	/// Returns what is wrong when the file is missing or not an image browsers show.
-	pub fn icon(&self, file: &str) -> Result<IconImage, Finding> {
+	pub fn icon(&self, file: &str) -> Result<Option<IconImage>, Finding> {
+		if self.reading == Reading::NamesOnly {
+			return Ok(None);
+		}
 		let data = read_bytes(file, MAX_UPLOAD_BYTES as u64).ok_or_else(|| self.not_readable(file))?;
 		let mime_type = detect_image_mime(&data)
 			.ok_or_else(|| Finding::error("invalid_value", format!("The file `{file}` is not an image."), "Use a PNG, JPEG, GIF or WebP file."))?;
-		Ok(IconImage { data, mime_type })
+		Ok(Some(IconImage { data, mime_type }))
 	}
 
 	/// The text itself, read from where it refers to. A variable or file without content counts as missing.
+	/// `None` when there is a value that is not looked at.
 	///
 	/// # Errors
 	///
 	/// Returns what is missing.
-	pub fn resolve(&self, text: &ConfigText) -> Result<String, Finding> {
-		match text {
-			ConfigText::Plain(text) => Ok(text.clone()),
+	pub fn resolve(&self, text: &ConfigText) -> Result<Option<String>, Finding> {
+		let is_shown = self.reading != Reading::NamesOnly;
+		let value = match text {
+			ConfigText::Plain(text) => return Ok(Some(text.clone())),
+			ConfigText::File(_) if !is_shown => return Ok(None),
 			ConfigText::Env(EnvReference { env }) => (self.variable)(env).filter(|value| !value.is_empty()).ok_or_else(|| {
 				self.missing(
 					"env_not_set",
@@ -118,7 +150,8 @@ impl<'a> References<'a> {
 				)
 			}),
 			ConfigText::File(FileReference { file }) => read_text(file).ok_or_else(|| self.not_readable(file)),
-		}
+		};
+		value.map(|value| is_shown.then_some(value))
 	}
 
 	fn not_readable(&self, file: &str) -> Finding {
@@ -130,7 +163,7 @@ impl<'a> References<'a> {
 	}
 
 	fn missing(&self, code: &'static str, message: String, fix: String) -> Finding {
-		if self.required {
+		if self.reading == Reading::Required {
 			Finding::error(code, message, fix)
 		} else {
 			Finding::warning(code, message, fix)

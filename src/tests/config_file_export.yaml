@@ -1,0 +1,376 @@
+version: 1
+
+settings:
+  instance:
+    name: Acme Chat
+  language: de
+  default_theme:
+    light:
+      primary: oklch(0.5 0.1 200)
+  default_model: main/chat
+  default_starters: [What can you do?]
+  registration:
+    enabled: false
+  storage:
+    quota_mb: 500
+  attachments:
+    native_pdf: true
+  temporary_chats:
+    retention_hours: 48
+  title_generation:
+    enabled: true
+    model: main/small
+  subagents:
+    max_concurrent: 2
+    max_per_turn: 4
+    default_model: main/small
+    generate_titles: true
+  interactive_ui:
+    all_models: false
+    providers: [main]
+    models: [main/chat]
+  images:
+    enabled: true
+    allowed_teams: [support]
+  provider_routing:
+    selector_enabled: true
+    allowed_providers:
+      OPENROUTER: [deepinfra]
+  guardrails:
+    event_retention_days: 30
+
+providers:
+  bedrock:
+    kind: BEDROCK
+    base_url: https://bedrock-runtime.eu-central-1.amazonaws.com
+    aws:
+      region: eu-central-1
+      access_key_id: { env: BEDROCK_ACCESS_KEY_ID }
+      secret_access_key: { env: BEDROCK_SECRET_ACCESS_KEY }
+    models:
+      - id: zai.glm-5
+        alias: glm-5
+        capabilities: [TOOLS]
+        input_modalities: [TEXT]
+  main:
+    kind: OPENAI_COMPAT
+    name: Main
+    base_url: https://llm.example.com/v1
+    api_key: { env: MAIN_API_KEY }
+    extra_headers:
+      X-Team: { env: MAIN_X_TEAM }
+    enabled: false
+    reported_cost:
+      scale: "0.5"
+      source: usage.cost
+      unit: credits
+      usd_per_credit: "0.01"
+    protocols: [embeddings]
+    paths:
+      /v1/embeddings: /embed
+  openai:
+    kind: OPENAI
+    base_url: https://api.openai.com/v1
+    region: eu
+
+sign_in:
+  company-sso:
+    name: Company
+    icon: discord
+    endpoints:
+      authorization_url: https://login.example.com/authorize
+      token_url: https://login.example.com/token
+      userinfo_url: https://login.example.com/userinfo
+    client_id: chat
+    client_secret: { env: COMPANY_SSO_CLIENT_SECRET }
+    scopes: [openid, email]
+    claim_mapping:
+      groups: roles.names
+    trust_email: true
+    allow_registration: false
+    enabled: false
+  google:
+    client_id: chat
+    client_secret: { env: GOOGLE_CLIENT_SECRET }
+
+roles:
+  helpdesk:
+    name: Help desk
+    permissions: [admin.users.view, settings.*]
+
+teams:
+  everyone:
+    name: General
+    all_models: true
+  support:
+    name: Support
+    description: |-
+      Answers customers.
+
+      - First line: "hello"
+    providers: [bedrock]
+    models: [main/chat, main/small]
+    default_model: main/chat
+    provider_routing:
+      selector_enabled: false
+      allowed_providers:
+        OPENROUTER: [deepinfra]
+    gateway:
+      enabled: false
+      max_concurrent_requests: 7
+      limits:
+        - metric: requests
+          capacity: 90
+          refill_period_seconds: 60
+
+budgets:
+  support:
+    name: Support budget
+    description: For answers
+    amount: 12.5
+    kind: per_user
+    interval: weekly
+    reset_strategy: rolling
+    on_exceed: warn
+    enabled: false
+    teams: [support]
+
+models:
+  main/chat:
+    name: Chat
+    description: The usual model
+    system_prompt: Answer briefly.
+    parameters:
+      reasoning_effort: high
+      temperature: 0.4
+    price:
+      input: 1.5
+      output: 3
+  main/small:
+    enabled: false
+
+gateway:
+  models:
+    fast:
+      aliases: [quick]
+      enabled: false
+      retries: 1
+      first_chunk_timeout_ms: 2000
+      targets:
+        - model: main/chat
+          priority: 0
+          weight: 3
+        - model: main/small
+          priority: 1
+  aliases:
+    direct: main/chat
+
+tools:
+  web_search:
+    enabled: true
+    provider: exa
+    api_key: { env: WEB_SEARCH_API_KEY }
+    region: eu
+  image_generation:
+    enabled: true
+    model: openai/draw
+    system_prompt: Draw simply.
+  subagents:
+    enabled: false
+  knowledge_search:
+    enabled: true
+  http:
+    weather:
+      display_name: Weather
+      description: Looks up a city
+      enabled: false
+      url: https://weather.example.com
+      method: POST
+      headers:
+        Authorization: { env: WEATHER_AUTHORIZATION }
+      body_template: "{\"city\": \"{{input.city}}\"}"
+      system_prompt: Ask for the city first.
+      functions:
+        - name: now
+          description: The weather now
+          entrypoint: "/now?city={{input.city}}"
+          input_schema:
+            properties:
+              city:
+                type: string
+            type: object
+        - name: forecast
+          entrypoint: /forecast
+
+mcp_servers:
+  docs:
+    name: Documentation
+    url: https://mcp.example.com/mcp
+    headers:
+      X-Key: { env: DOCS_X_KEY }
+    oauth:
+      client_id: chat
+      client_secret: { env: DOCS_CLIENT_SECRET }
+      scopes: [read, write]
+    enabled: false
+
+knowledge:
+  storage: store
+  chunking:
+    size: 420
+    overlap_percent: 10
+  reranker:
+    model: main/small
+    top_n: 4
+    min_score: 0.25
+  document_reading:
+    mode: fallback
+    model: main/chat
+    system_prompt: Read everything.
+  connections:
+    qdrant:
+      name: Company documents
+      kind: qdrant
+      mode: read_only
+      url: https://qdrant.example.com
+      secret: { env: QDRANT_SECRET }
+    store:
+      kind: pgvector
+      mode: managed
+      embedding:
+        model: main/embed
+        vector_size: 3
+  bases:
+    handbook:
+      name: Handbook
+      description: Rules for everyone
+      source:
+        connection: qdrant
+        collection: handbook
+        vector: text
+        distance: dot
+        embedding:
+          model: main/embed
+          dimensions: 3
+        fields:
+          text: content
+          title: meta.title
+        filter:
+          lang: de
+          public: true
+          year: 2026
+        access_field: groups
+      shared_with:
+        teams: [everyone]
+        roles: [helpdesk]
+        editors:
+          teams: [support]
+      allowed_models:
+        providers: [bedrock]
+        models: [main/chat, main/embed]
+        upstream_providers: [deepinfra]
+    notes:
+      search_language: german
+      shared_with:
+        everyone: true
+
+presets:
+  helper:
+    name: Helper
+    description: Answers questions about the weather
+    icon: sparkles
+    enabled: false
+    teams: [support, everyone]
+    system_prompt: Answer in one sentence.
+    prompt_visible: false
+    parameters:
+      reasoning_effort: low
+      temperature: 0.4
+    levels:
+      - key: low
+        model: main/small
+      - key: high
+        label: Thorough
+        hint: Slower
+        model: main/chat
+        reasoning_effort: high
+        reasoning_budget_tokens: 2048
+    default_level: high
+    tools: [docs/search, knowledge_search, weather, web_search]
+    knowledge: [handbook]
+    tools_locked: true
+    starters: [How is the weather?]
+    subagent: true
+  plain:
+    slug: acme/plain
+    name: Plain
+    model: main/chat
+
+arenas:
+  duel:
+    name: Duel
+    models: [main/chat, main/small]
+    stream_responses: false
+    show_reasoning: true
+
+guardrails:
+  secrets:
+    name: No secrets
+    description: Keeps keys here
+    enabled: false
+    mode: enforce
+    priority: 5
+    sources: [web_chat]
+    check:
+      model: main/small
+      policy: The message contains a secret.
+      matches: [My password is hunter2]
+      ignores: [How do passwords work?]
+      categories: [password]
+      threshold: 0.5
+      timeout_ms: 2000
+      context_messages: 1
+    on_match:
+      action: block
+      message: No secrets here.
+      show_reason: false
+    on_error:
+      action: reroute
+      model: main/chat
+    applies_to:
+      teams: [support]
+      models: [main/chat]
+      presets: [helper]
+  weather:
+    check:
+      model: main/small
+      policy: The message asks for the weather.
+      threshold: 0.6
+      timeout_ms: 3000
+      context_messages: 3
+    on_match:
+      action: log
+    on_error:
+      action: allow
+
+notices:
+  maintenance:
+    title: "Maintenance: tonight"
+    body: |-
+      The chat is off from 20:00.
+      Save your work.
+    link: https://status.example.com
+    level: warning
+    dismissible: false
+    starts_at: "2026-01-01T08:00:00Z"
+    ends_at: "2099-01-01T10:00:00Z"
+    applies_to:
+      teams: [support]
+      providers: [main]
+      presets: [duel, helper]
+
+translations:
+  en:
+    settings.description: "Hello: you"
+  de:
+    settings.description: Hallo!

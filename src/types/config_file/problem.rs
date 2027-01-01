@@ -1,3 +1,4 @@
+use serde::Serialize;
 use std::fmt;
 
 /// One step on the way to a value: a key of a mapping or an index of a list.
@@ -65,7 +66,9 @@ pub struct Position {
 	pub column: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub enum Severity {
 	/// The file cannot be used.
 	Error,

@@ -309,7 +309,7 @@ providers:
 			let path = std::env::temp_dir().join(format!("oxidechat-config-{}", uuid::Uuid::new_v4()));
 			std::fs::write(&path, "admin@example.com\n")?;
 			let reference: Result<ConfigText, _> = serde_json::from_value(serde_json::json!({"file": path}));
-			let text = reference.ok().and_then(|reference| References::optional(&variable).resolve(&reference).ok());
+			let text = reference.ok().and_then(|reference| References::optional(&variable).resolve(&reference).ok()).flatten();
 			std::fs::remove_file(&path)?;
 			assert_eq!(text.as_deref(), Some("admin@example.com"));
 			Ok(())

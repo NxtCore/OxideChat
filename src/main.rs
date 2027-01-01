@@ -66,17 +66,21 @@ async fn recover_interrupted_work(state: &Arc<JobState>) {
 }
 
 /// Applies the configuration file, if there is one, and loads the settings. Exits when either fails.
-async fn load_configuration(pool: &sqlx::PgPool) {
+async fn load_configuration(pool: &sqlx::PgPool) -> Option<types::config_file::LoadedConfigFile> {
 	let path = std::env::var(types::config_file::PATH_VARIABLE).ok();
-	if let Err(error) = types::config_file::load(pool, path.as_deref(), &|name| std::env::var(name).ok()).await {
-		eprintln!("[CONFIG] {error}");
-		std::process::exit(1);
-	}
+	let config_file = match types::config_file::load(pool, path.as_deref(), &|name| std::env::var(name).ok()).await {
+		Ok(config_file) => config_file,
+		Err(error) => {
+			eprintln!("[CONFIG] {error}");
+			std::process::exit(1);
+		}
+	};
 	if let Err(error) = config::Config::init(pool).await {
 		eprintln!("[CONFIG] Failed to load configuration: {error}");
 		std::process::exit(1);
 	}
 	println!("[CONFIG] Configuration loaded");
+	config_file
 }
 
 async fn serve() {
@@ -131,7 +135,7 @@ async fn serve() {
 			std::process::exit(1);
 		}
 	}
-	load_configuration(&pool).await;
+	let config_file = load_configuration(&pool).await;
 
 	i18n::I18n::init(&pool).await;
 	println!("[I18N] Translations loaded");
@@ -148,6 +152,7 @@ async fn serve() {
 		client_tool_pending: crate::types::state::ClientToolPending::new(),
 		rag_ingest_notify: Arc::new(tokio::sync::Notify::new()),
 		running_turns: crate::types::RunningTurns::default(),
+		config_file,
 	});
 	ai::init(&app_state).await;
 	recover_interrupted_work(&app_state).await;

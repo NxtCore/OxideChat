@@ -3,6 +3,7 @@ use super::gateway::WantedTarget;
 use super::guardrails::{WantedGuardrail, WantedTargets};
 use super::knowledge::{StorageEmbeddingSection, WantedKnowledgeBase};
 use super::presets::WantedPreset;
+use super::settings::setting_path;
 use crate::types::{ImagesPageAccess, SaveGatewayModelTarget};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -28,7 +29,7 @@ pub struct ConfigFileResponse {
 pub struct ConfigFileEntries;
 
 /// What the file manages besides settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EntityKind {
 	Provider,
 	SignIn,
@@ -54,6 +55,33 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
+	pub(super) const ALL: [Self; 18] = [
+		Self::Provider,
+		Self::SignIn,
+		Self::ScimToken,
+		Self::Role,
+		Self::Team,
+		Self::Budget,
+		Self::Model,
+		Self::GatewayModel,
+		Self::GatewayAlias,
+		Self::Tool,
+		Self::McpServer,
+		Self::KnowledgeConnection,
+		Self::KnowledgeBase,
+		Self::Preset,
+		Self::Arena,
+		Self::Guardrail,
+		Self::Notice,
+		Self::Translation,
+	];
+
+	/// Whether its entries are stored with the ID of what they manage.
+	#[must_use]
+	pub const fn has_id(self) -> bool {
+		!matches!(self, Self::Model | Self::GatewayAlias)
+	}
+
 	pub(super) const fn as_str(self) -> &'static str {
 		match self {
 			Self::Provider => "provider",
@@ -264,6 +292,26 @@ impl ConfigFileEntries {
 	/// Returns a database error when the query fails.
 	pub async fn settings(executor: impl PgExecutor<'_>) -> Result<Vec<String>, sqlx::Error> {
 		sqlx::query_scalar("SELECT key FROM config_file_entries WHERE kind = 'setting' ORDER BY key").fetch_all(executor).await
+	}
+
+	/// The keys of everything the file manages, by the section of the file.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn by_section(executor: impl PgExecutor<'_>) -> Result<Vec<(&'static str, Vec<String>)>, sqlx::Error> {
+		let rows: Vec<(String, Vec<String>)> = sqlx::query_as("SELECT kind, array_agg(key ORDER BY key) FROM config_file_entries GROUP BY kind")
+			.fetch_all(executor)
+			.await?;
+		let mut keys: HashMap<String, Vec<String>> = rows.into_iter().collect();
+		let paths: Vec<&str> = keys.get("setting").into_iter().flatten().map(|key| setting_path(key)).collect();
+		let of_section = |section: &'static str| {
+			let mut keys: Vec<String> = paths.iter().filter_map(|path| path.strip_prefix(section)?.strip_prefix('.')).map(str::to_owned).collect();
+			keys.sort_unstable();
+			(!keys.is_empty()).then_some((section, keys))
+		};
+		let mut sections: Vec<(&'static str, Vec<String>)> = ["settings", "knowledge"].into_iter().filter_map(of_section).collect();
+		sections.extend(EntityKind::ALL.iter().filter_map(|kind| Some((kind.section(), keys.remove(kind.as_str())?))));
+		Ok(sections)
 	}
 
 	/// What the file manages of this kind, by its key in the file.

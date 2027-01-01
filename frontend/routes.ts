@@ -25,6 +25,7 @@ export const routes = [
 	{path: '/settings/arenas/:id', file: 'settings/arenas/[id]', load: () => import('./pages/settings/arenas/[id]')},
 	{path: '/settings/arenas', file: 'settings/arenas/index', load: () => import('./pages/settings/arenas/index')},
 	{path: '/settings/budgets', file: 'settings/budgets', load: () => import('./pages/settings/budgets')},
+	{path: '/settings/config-file', file: 'settings/config-file', load: () => import('./pages/settings/config-file')},
 	{path: '/settings/guardrails/:id', file: 'settings/guardrails/[id]', load: () => import('./pages/settings/guardrails/[id]')},
 	{path: '/settings/guardrails', file: 'settings/guardrails/index', load: () => import('./pages/settings/guardrails/index')},
 	{path: '/settings/knowledge-setup', file: 'settings/knowledge-setup', load: () => import('./pages/settings/knowledge-setup')},

@@ -1,5 +1,6 @@
 use super::entries::{ConfigFileEntries, EntityKind};
 use super::presets::{ALL_TOOLS, BUILTIN_TOOLS, WantedPreset};
+use super::tools::HTTP_PREFIX;
 use crate::types::PresetReferences;
 use sqlx::PgConnection;
 use sqlx::types::Json;
@@ -132,7 +133,7 @@ fn tools_named(tools: &[NamedTool], name: &str) -> Vec<Uuid> {
 		return tools.iter().filter(|known| is_server(known) && is_tool(known)).map(|known| known.id).collect();
 	}
 	let builtin = BUILTIN_TOOLS.iter().find(|(key, _)| *key == name).map(|(_, tool)| tool.id());
-	let http_key = format!("http.{name}");
+	let http_key = format!("{HTTP_PREFIX}{name}");
 	let own_tools = || tools.iter().filter(|known| known.server_tool.is_none());
 	let found = own_tools()
 		.find(|known| builtin.is_some() && known.builtin_id.as_deref() == builtin)

@@ -3,14 +3,19 @@
 //! Admin endpoints for managing instance-wide settings like default theme.
 
 use crate::config::Config;
-use crate::types::config_file::{ConfigFileEntries, ConfigFileResponse};
+use crate::types::config_file::{CheckConfigFileRequest, ConfigFileEntries, ConfigFileExport, ConfigFileExportQuery, ConfigFileResponse, ConfigFileStatus};
 use crate::types::consts::{ADMIN_CONFIG_EDIT, ADMIN_CONFIG_VIEW};
+use crate::types::permissions::FULL_ADMIN;
 use crate::utils::response::ErrorCode;
 use crate::types::{
 	AppError, AuthUser, GlobalConfigResponse, ImagesPageAccess, InteractiveUiSettings, JobState, MAX_INSTANCE_NAME_CHARS, ReplaceAssignmentsRequest, UpdateGlobalConfigRequest, is_safe_stored_image, json_ok,
 	normalize_starters,
 };
-use axum::{Json, extract::State, response::Response};
+use axum::{
+	Json,
+	extract::{Query, State},
+	response::Response,
+};
 use std::sync::Arc;
 
 /// GET /api/v1/config
@@ -77,6 +82,35 @@ pub async fn get_config_file(State(state): State<Arc<JobState>>, auth: AuthUser)
 	json_ok(ConfigFileResponse {
 		settings: ConfigFileEntries::settings(&state.db).await?,
 	})
+}
+
+/// GET /api/v1/admin/config/file/status
+///
+/// Shows which configuration file the server uses, what it sets and what is wrong with it.
+pub async fn get_config_file_status(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
+	auth.require_any(&state.db, &[ADMIN_CONFIG_VIEW, ADMIN_CONFIG_EDIT]).await?;
+	json_ok(ConfigFileStatus::load(&state.db, state.config_file.as_ref()).await?)
+}
+
+/// POST /api/v1/admin/config/file/check
+///
+/// Lists what is wrong with a configuration file before the server uses it. Nothing is stored.
+pub async fn check_config_file(State(state): State<Arc<JobState>>, auth: AuthUser, Json(req): Json<CheckConfigFileRequest>) -> Result<Response, AppError> {
+	auth.require_any(&state.db, &[ADMIN_CONFIG_VIEW, ADMIN_CONFIG_EDIT]).await?;
+	let result = tokio::task::spawn_blocking(move || req.check()).await.map_err(|error| {
+		tracing::error!(%error, "failed to check a configuration file");
+		ErrorCode::InternalError
+	})?;
+	json_ok(result.ok_or(ErrorCode::ValidationFailed)?)
+}
+
+/// GET /api/v1/admin/config/file/export
+///
+/// Describes the settings of the installation as a configuration file without secrets. It contains settings of every
+/// area, so only full administrators may have it.
+pub async fn export_config_file(State(state): State<Arc<JobState>>, auth: AuthUser, Query(query): Query<ConfigFileExportQuery>) -> Result<Response, AppError> {
+	auth.require(&state.db, FULL_ADMIN).await?;
+	json_ok(ConfigFileExport::create(&state.db, &query).await?)
 }
 
 /// GET /api/v1/admin/config/interactive-ui/assignments

@@ -19,7 +19,7 @@ mod tests {
 	}
 
 	async fn release(pool: &PgPool) -> TestResult {
-		Ok(load(pool, None, &config_variable).await?)
+		Ok(load(pool, None, &config_variable).await.map(|_| ())?)
 	}
 
 	mod sign_in {

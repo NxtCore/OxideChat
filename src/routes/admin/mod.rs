@@ -56,6 +56,9 @@ fn config_routes() -> Router<Arc<JobState>> {
 	Router::new()
 		.route("/api/v1/admin/config", patch(config::update_global_config))
 		.route("/api/v1/admin/config/file", get(config::get_config_file))
+		.route("/api/v1/admin/config/file/status", get(config::get_config_file_status))
+		.route("/api/v1/admin/config/file/check", post(config::check_config_file))
+		.route("/api/v1/admin/config/file/export", get(config::export_config_file))
 		.route(
 			"/api/v1/admin/config/interactive-ui/assignments",
 			get(config::get_interactive_ui_assignments).put(config::replace_interactive_ui_assignments),

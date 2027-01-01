@@ -56,6 +56,7 @@ pub mod support {
 			client_tool_pending: crate::types::state::ClientToolPending::new(),
 			rag_ingest_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
 			running_turns: crate::types::RunningTurns::default(),
+			config_file: None,
 		})
 	}
 

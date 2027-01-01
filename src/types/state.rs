@@ -1,5 +1,6 @@
 //! Shared application state.
 
+use crate::types::config_file::LoadedConfigFile;
 use crate::types::{BudgetLedger, GatewayCache, GatewayLimiter};
 use crate::utils::login_limit::LoginRateLimiter;
 use crate::utils::tools::McpConnectionPool;
@@ -208,4 +209,6 @@ pub struct JobState {
 	pub rag_ingest_notify: Arc<tokio::sync::Notify>,
 	/// Chat turns streaming right now, so they can be stopped and their subagents shown as running.
 	pub running_turns: RunningTurns,
+	/// The configuration file the server started with.
+	pub config_file: Option<LoadedConfigFile>,
 }

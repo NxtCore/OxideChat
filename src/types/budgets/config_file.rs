@@ -2,7 +2,7 @@ use super::repository::AssignmentTargetScope;
 use super::{Budget, BudgetChangeError};
 use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use rust_decimal::Decimal;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgExecutor, Postgres, Transaction};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -25,6 +25,19 @@ impl Budget {
 	/// # Errors
 	/// Returns a database error when the query fails.
 	pub async fn lock_all(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<Self>, sqlx::Error> {
+		sqlx::query(
+			"SELECT 1 FROM budgets WHERE NOT EXISTS (SELECT 1 FROM budget_assignments ba WHERE ba.budget_id = budgets.id AND ba.api_key_id IS NOT NULL) FOR UPDATE",
+		)
+		.execute(&mut **tx)
+		.await?;
+		Self::list_shared(&mut **tx).await
+	}
+
+	/// Every budget of the settings pages. Budgets of API keys are left out.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn list_shared(executor: impl PgExecutor<'_>) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>(
 			r#"
 			SELECT id, name, description, amount, kind::text AS kind, interval::text AS interval,
@@ -32,10 +45,9 @@ impl Budget {
 			FROM budgets
 			WHERE NOT EXISTS (SELECT 1 FROM budget_assignments ba WHERE ba.budget_id = budgets.id AND ba.api_key_id IS NOT NULL)
 			ORDER BY created_at, id
-			FOR UPDATE
 			"#,
 		)
-		.fetch_all(&mut **tx)
+		.fetch_all(executor)
 		.await
 	}
 

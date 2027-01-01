@@ -7,6 +7,7 @@ use sqlx::types::Json;
 use uuid::Uuid;
 
 mod config_file;
+pub use config_file::StoredModelSettings;
 mod patch;
 mod pricing;
 mod repository;

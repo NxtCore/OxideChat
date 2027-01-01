@@ -8,6 +8,7 @@ mod command;
 mod costs;
 mod document;
 mod entries;
+mod export;
 mod gateway;
 mod guardrails;
 mod knowledge;
@@ -19,9 +20,11 @@ mod presets;
 mod problem;
 mod provider;
 mod reference;
+mod responses;
 mod schema;
 mod settings;
 mod startup;
+mod status;
 mod target_entries;
 mod tools;
 mod translations;
@@ -31,16 +34,25 @@ pub use check::check;
 pub use command::{SUBCOMMAND, command};
 pub use costs::{ModelField, ModelParameters, ModelSection};
 pub use entries::{ConfigFileEntries, ConfigFileResponse, EntityKind};
+pub use export::{ConfigFileExport, ConfigFileExportQuery};
 pub use knowledge_entries::KnowledgePart;
 pub use reference::ConfigText;
-pub use startup::{PATH_VARIABLE, load};
+pub use responses::CheckConfigFileRequest;
+pub use startup::{LoadedConfigFile, PATH_VARIABLE, load};
+pub use status::ConfigFileStatus;
 
+#[cfg(test)]
+pub use export::{LeftOut, LeftOutReason};
 #[cfg(test)]
 pub use problem::{Problem, Severity};
 #[cfg(test)]
 pub use reference::References;
 #[cfg(test)]
+pub use responses::ConfigFileCheckResponse;
+#[cfg(test)]
 pub use schema::json_schema;
+#[cfg(test)]
+pub use status::{ConfigFileState, UnknownName};
 
 use access::{RoleSection, SignInSection, TeamSection};
 use costs::BudgetSection;
