@@ -1,5 +1,6 @@
 use super::costs::{ModelField, ModelSection};
 use super::gateway::WantedTarget;
+use super::guardrails::{WantedGuardrail, WantedTargets};
 use super::presets::WantedPreset;
 use crate::types::{ImagesPageAccess, SaveGatewayModelTarget};
 use serde::{Deserialize, Serialize};
@@ -41,10 +42,12 @@ pub enum EntityKind {
 	McpServer,
 	Preset,
 	Arena,
+	Guardrail,
+	Notice,
 }
 
 impl EntityKind {
-	const fn as_str(self) -> &'static str {
+	pub(super) const fn as_str(self) -> &'static str {
 		match self {
 			Self::Provider => "provider",
 			Self::SignIn => "sign_in",
@@ -58,6 +61,8 @@ impl EntityKind {
 			Self::McpServer => "mcp_server",
 			Self::Preset => "preset",
 			Self::Arena => "arena",
+			Self::Guardrail => "guardrail",
+			Self::Notice => "notice",
 		}
 	}
 
@@ -77,6 +82,8 @@ impl EntityKind {
 			Self::McpServer => "MCP servers",
 			Self::Preset => "presets",
 			Self::Arena => "arenas",
+			Self::Guardrail => "guardrails",
+			Self::Notice => "notices",
 		}
 	}
 
@@ -102,6 +109,8 @@ impl EntityKind {
 			Self::McpServer => "mcp_servers",
 			Self::Preset => "presets",
 			Self::Arena => "arenas",
+			Self::Guardrail => "guardrails",
+			Self::Notice => "notices",
 		}
 	}
 }
@@ -123,6 +132,8 @@ pub struct TeamAccess {
 pub enum Wanted {
 	Targets(Vec<WantedTarget>),
 	Preset(WantedPreset),
+	Guardrail(WantedGuardrail),
+	Notice(WantedTargets),
 }
 
 /// An entry of the file and what it manages. Models and their aliases are apart, since the models may not exist yet.
@@ -135,7 +146,7 @@ pub struct ManagedEntity {
 	pub access: Option<TeamAccess>,
 	/// Names of the teams of a budget, or the model of the image tool.
 	pub refs: Option<Vec<String>>,
-	/// Only for gateway models, presets and arenas.
+	/// Only for gateway models, presets, arenas, guardrails and notices.
 	pub wanted: Option<Wanted>,
 }
 
@@ -557,7 +568,7 @@ impl ConfigFileEntries {
 
 	/// The providers with these names. A provider is meant by its key in the file, or by its name when the file does not
 	/// have it.
-	async fn find_providers(connection: &mut PgConnection, names: &[&String]) -> Result<HashMap<String, Uuid>, sqlx::Error> {
+	pub(super) async fn find_providers(connection: &mut PgConnection, names: &[&String]) -> Result<HashMap<String, Uuid>, sqlx::Error> {
 		let rows: Vec<(String, Uuid)> = sqlx::query_as(
 			r#"
 			SELECT DISTINCT named.ref, provider.id
@@ -579,7 +590,7 @@ impl ConfigFileEntries {
 	}
 
 	/// The teams with these names, meant by their key in the file or by their name like providers.
-	async fn find_teams(connection: &mut PgConnection, names: &[&String]) -> Result<HashMap<String, Uuid>, sqlx::Error> {
+	pub(super) async fn find_teams(connection: &mut PgConnection, names: &[&String]) -> Result<HashMap<String, Uuid>, sqlx::Error> {
 		let rows: Vec<(String, Uuid)> = sqlx::query_as(
 			r#"
 			SELECT DISTINCT named.ref, team.id

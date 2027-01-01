@@ -65,3 +65,21 @@ presets:
         starters: [How is the weather?]
 arenas:
     duel-from-file: {name: Arena from the file, enabled: false, models: [from-file/file-model, from-file/second-model], show_reasoning: true}
+guardrails:
+    from-file:
+        name: Rule from the file
+        enabled: false
+        mode: enforce
+        check: {model: from-file/file-model, policy: The message asks for the weather., matches: [Will it rain?], threshold: 0.5}
+        on_match: {action: block, message: No weather here.}
+        on_error: {action: allow}
+        applies_to: {teams: [from-file]}
+notices:
+    from-file:
+        title: Notice from the file
+        body: The weather is out.
+        link: https://example.com/weather
+        level: warning
+        starts_at: 2026-01-01T08:00:00Z
+        ends_at: 2026-01-01T10:00:00Z
+        applies_to: {teams: [from-file]}

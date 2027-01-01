@@ -20,6 +20,17 @@ pub struct GuardRuleStats {
 	pub cost: f64,
 }
 
+/// A rule on its own page.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct GuardRuleResponse {
+	#[serde(flatten)]
+	#[cfg_attr(test, ts(flatten))]
+	pub rule: GuardRule,
+	/// Whether the configuration file sets it, so it cannot be changed here.
+	pub managed_by_config_file: bool,
+}
+
 /// A rule in the list, with what it did over the last 7 days.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -30,6 +41,8 @@ pub struct GuardRuleListItem {
 	pub stats: GuardRuleStats,
 	/// Who the rule applies to.
 	pub targets: Vec<AssignmentTarget>,
+	/// Whether the configuration file sets it, so it cannot be changed here.
+	pub managed_by_config_file: bool,
 }
 
 /// One rule checked on one request, as the events table shows it; never the prompt.

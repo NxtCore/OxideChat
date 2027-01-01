@@ -3,6 +3,7 @@ import {each} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {HtmlForm, WideScroll} from '../../../ui/html';
 import SettingsGuardScoreBar from './ScoreBar';
+import ConfigFileBadge from '../ConfigFileBadge';
 import {
 	ShadLabel,
 	ShadSelect,
@@ -29,6 +30,7 @@ import type {GuardEvent} from '../../../../legacy/types/generated/GuardEvent';
 import type {Page} from '../../../../legacy/types/generated/Page';
 import {computed, reactive, ref, watch, onMounted} from '../../../lib/vue';
 import {useNuxtApp} from '../../../lib/nuxt';
+import {useConfigFile} from '../../../composables/useConfigFile';
 import {errorMessage, formatDateTime, formatCost} from '../../../utils/format';
 import type {ComponentProps} from '../../../lib/vue';
 
@@ -49,7 +51,9 @@ export default function SettingsGuardEventsTable(props: {ruleId?: string} & Comp
 	const events = ref<GuardEvent[]>([]);
 	const hasMore = ref(false);
 	const loading = ref(false);
-	const canEdit = computed(() => store.hasPermission(ADMIN_GUARD_EDIT));
+	const configFile = useConfigFile();
+	const retentionManaged = computed(() => configFile.manages('guard_event_retention_days'));
+	const canEdit = computed(() => store.hasPermission(ADMIN_GUARD_EDIT) && !retentionManaged.value);
 	const settings = ref<GuardSettings | null>(null);
 	const retentionDays = ref(0);
 	const savingRetention = ref(false);
@@ -100,7 +104,10 @@ export default function SettingsGuardEventsTable(props: {ruleId?: string} & Comp
 	onMounted(() => {
 		if (canViewRules.value) guardStore.ensureRules().catch(() => {});
 		load(false);
-		if (!props.ruleId) loadSettings().catch(() => {});
+		if (!props.ruleId) {
+			configFile.load();
+			loadSettings().catch(() => {});
+		}
 	});
 
 	return (
@@ -207,9 +214,14 @@ export default function SettingsGuardEventsTable(props: {ruleId?: string} & Comp
 					onSubmit={saveRetention}
 				>
 					<View class='block min-w-0 flex-1 basis-60'>
-						<ShadLabel for='guard-retention-days'>
-							<Text class='shrink min-w-auto'>{t('retention')}</Text>
-						</ShadLabel>
+						<View class='flex flex-wrap items-center gap-2'>
+							<ShadLabel for='guard-retention-days'>
+								<Text class='shrink min-w-auto'>{t('retention')}</Text>
+							</ShadLabel>
+							<If when={retentionManaged.value}>
+								<ConfigFileBadge />
+							</If>
+						</View>
 						<Text class='mt-0.5 text-xs text-muted-foreground' web={{element: 'p'}}>
 							{t('retention_hint')}
 						</Text>

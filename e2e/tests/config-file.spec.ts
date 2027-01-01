@@ -397,4 +397,72 @@ test.describe('configuration file', () => {
 		await page.getByTestId('preset-tab-results').click();
 		await expect(page.getByTestId('settings-save-bar')).toBeHidden();
 	});
+
+	test('a guardrail of the file can be read and tested but not changed', async ({page, api, seed, t}) => {
+		const rules: {id: string; name: string; managed_by_config_file: boolean}[] = await api.get('/api/v1/admin/guard/rules');
+		const listed = rules.find(rule => rule.name === 'Rule from the file')!;
+		expect(listed).toMatchObject({managed_by_config_file: true, enabled: false, mode: 'enforce', targets: [{kind: 'team', label: 'Team from the file'}]});
+
+		await page.goto('/settings/guardrails');
+		const card = page.locator('[data-testid="guard-rule-card"][data-rule-name="Rule from the file"]');
+		await expect(card.getByTestId('config-file-badge')).toBeVisible();
+		await expect(card.getByTestId('guard-rule-enabled')).toBeDisabled();
+		await card.getByRole('link').first().click();
+
+		await expect(page.getByTestId('guard-config-file')).toContainText(t('settings.config_file.guardrail_hint'));
+		await expect(page.getByTestId('guard-rule-name')).toHaveValue('Rule from the file');
+		await expect(page.getByTestId('guard-rule-name')).toBeDisabled();
+		await expect(page.getByTestId('guard-editor-delete')).toHaveCount(0);
+		await page.getByTestId('flow-edit-source').click();
+		await expect(page.getByTestId('guard-source-web_chat')).toBeDisabled();
+		await expect(page.getByTestId('guard-priority')).toBeDisabled();
+		await expect(page.getByTestId('guard-rule-enabled-switch')).toBeDisabled();
+		await expect(page.getByTestId('guard-panel-source')).toContainText('Team from the file');
+		await page.getByTestId('flow-edit-match').click();
+		await expect(page.getByTestId('guard-action-block')).toBeDisabled();
+		await expect(page.getByTestId('guard-block-message')).toHaveValue('No weather here.');
+		await expect(page.getByTestId('guard-block-message')).toBeDisabled();
+		await page.getByTestId('guard-test-toggle').click();
+		await expect(page.getByTestId('guard-test-prompt')).toBeEnabled();
+		await expect(page.getByTestId('settings-save-bar')).toBeHidden();
+
+		const refused = /409.*managed_by_config_file/s;
+		const path = `/api/v1/admin/guard/rules/${listed.id}`;
+		const {name, description, enabled, mode, priority, flow, applies_to} = await api.get(path);
+		flow.nodes[0].model_id = seed.model.id;
+		await expect(api.put(path, {name, description, enabled: !enabled, mode, priority, flow, applies_to})).rejects.toThrow(refused);
+		await expect(api.put(`${path}/assignments`, {targets: [{kind: 'everyone'}]})).rejects.toThrow(refused);
+		await expect(api.delete(path)).rejects.toThrow(refused);
+	});
+
+	test('a notice of the file can be read but not changed', async ({page, api, t}) => {
+		await page.goto('/settings/notices');
+		const row = page.getByTestId('admin-notice').filter({hasText: 'Notice from the file'});
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row).toContainText(t('notices.admin.expired'));
+		await expect(row.getByTestId('notice-edit')).toHaveCount(0);
+		await expect(row.getByTestId('notice-delete')).toHaveCount(0);
+		await row.getByTestId('notice-view').click();
+
+		const dialog = page.getByRole('dialog', {name: t('notices.admin.view_notice')});
+		await expect(dialog.getByTestId('notice-config-file')).toContainText(t('settings.config_file.notice_hint'));
+		await expect(dialog.locator('#notice-title')).toHaveValue('Notice from the file');
+		for (const field of ['title', 'level', 'dismissible', 'body', 'link', 'start', 'end']) await expect(dialog.locator(`#notice-${field}`)).toBeDisabled();
+		await expect(dialog.getByTestId('notice-targets')).toContainText('Team from the file');
+		await expect(dialog.getByTestId('notice-save')).toHaveCount(0);
+		await dialog
+			.getByRole('button', {name: t('common.close')})
+			.first()
+			.click();
+		await expect(dialog).toHaveCount(0);
+
+		const {items} = await api.get('/api/v1/admin/notices?source=manual&state=expired&size=100');
+		const {notice} = items.find((item: {notice: {title: string}}) => item.notice.title === 'Notice from the file');
+		const refused = /409.*managed_by_config_file/s;
+		const path = `/api/v1/admin/notices/${notice.id}`;
+		const targets = [{kind: 'everyone'}];
+		await expect(api.put(path, {title: 'Changed', level: 'info', dismissible: true, assignments: {targets}})).rejects.toThrow(refused);
+		await expect(api.put(`${path}/assignments`, {targets})).rejects.toThrow(refused);
+		await expect(api.delete(path)).rejects.toThrow(refused);
+	});
 });

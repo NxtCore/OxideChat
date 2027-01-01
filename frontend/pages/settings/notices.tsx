@@ -3,6 +3,7 @@ import {each, Dynamic} from '../../lib/vue';
 import {cx} from '../../lib/utils';
 import {HtmlA} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
+import SettingsConfigFileBadge from '../../components/settings/ConfigFileBadge';
 import SettingsNoticeEditor from '../../components/settings/NoticeEditor';
 import {
 	ShadButton,
@@ -22,7 +23,7 @@ import {
 	ShadDialogDescription,
 	ShadDialogFooter,
 } from '../../ui';
-import {Bell, BellOff, ExternalLink, Info, OctagonAlert, Pencil, Plus, RefreshCw, Trash2, TriangleAlert} from '../../lib/icons';
+import {Bell, BellOff, ExternalLink, Eye, Info, OctagonAlert, Pencil, Plus, RefreshCw, Trash2, TriangleAlert} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import type {AdminNotice} from '../../../legacy/types/generated/AdminNotice';
 import type {NoticeProvider} from '../../../legacy/types/generated/NoticeProvider';
@@ -317,9 +318,14 @@ export default function PagesSettingsNotices(props: ComponentProps) {
 														testID='admin-notice'
 													>
 														<View class={cx('shrink block w-full min-w-0 space-y-1 wrap-anywhere')}>
-															<Text class='font-medium' web={{element: 'p'}}>
-																{row().notice.title}
-															</Text>
+															<View class='flex flex-wrap items-center gap-2'>
+																<Text class='shrink min-w-auto font-medium' web={{element: 'p'}}>
+																	{row().notice.title}
+																</Text>
+																<If when={row().managed_by_config_file}>
+																	<SettingsConfigFileBadge />
+																</If>
+															</View>
 															<If when={row().notice.body}>
 																<Text class={cx('whitespace-pre-line text-muted-foreground')} web={{element: 'p'}}>
 																	{row().notice.body}
@@ -368,7 +374,7 @@ export default function PagesSettingsNotices(props: ComponentProps) {
 															{t(row().provider_muted && row().state === 'muted' ? 'provider_muted' : row().state)}
 														</Text>
 														<If
-															when={canEdit.value && row().source === 'manual'}
+															when={row().source === 'manual' && (canEdit.value || row().managed_by_config_file)}
 															else={
 																<If when={canEdit.value && !row().resolved_at}>
 																	<View class='shrink min-w-auto block ml-auto'>
@@ -394,28 +400,30 @@ export default function PagesSettingsNotices(props: ComponentProps) {
 																<ShadButton
 																	size='sm'
 																	variant='outline'
-																	testID='notice-edit'
+																	testID={row().managed_by_config_file ? 'notice-view' : 'notice-edit'}
 																	disabled={busy.value}
 																	onClick={() => {
 																		editor.value = row();
 																	}}
 																>
-																	<Pencil class='size-4' />
-																	<Text class='shrink min-w-auto'>{t('edit')}</Text>
+																	<Dynamic class='size-4' is={row().managed_by_config_file ? Eye : Pencil} />
+																	<Text class='shrink min-w-auto'>{t(row().managed_by_config_file ? 'view' : 'edit')}</Text>
 																</ShadButton>
-																<ShadButton
-																	class='size-8 hover:text-destructive'
-																	size='icon'
-																	variant='ghost'
-																	testID='notice-delete'
-																	disabled={busy.value}
-																	accessibilityLabel={t('delete')}
-																	onClick={() => {
-																		removing.value = row();
-																	}}
-																>
-																	<Trash2 class='size-4' />
-																</ShadButton>
+																<If when={!row().managed_by_config_file}>
+																	<ShadButton
+																		class='size-8 hover:text-destructive'
+																		size='icon'
+																		variant='ghost'
+																		testID='notice-delete'
+																		disabled={busy.value}
+																		accessibilityLabel={t('delete')}
+																		onClick={() => {
+																			removing.value = row();
+																		}}
+																	>
+																		<Trash2 class='size-4' />
+																	</ShadButton>
+																</If>
 															</View>
 														</If>
 													</View>

@@ -54,6 +54,21 @@ impl ReplaceAssignmentsRequest {
 	}
 }
 
+// Internal Types
+
+/// What the configuration file applies something to, as far as it exists. The IDs are sorted.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ManagedTargets {
+	/// Whether the file names no team.
+	pub everyone: bool,
+	/// Whether the file names a provider, model or preset, even when none of them exists.
+	pub is_scoped: bool,
+	pub team_ids: Vec<Uuid>,
+	pub provider_ids: Vec<Uuid>,
+	pub model_ids: Vec<Uuid>,
+	pub preset_ids: Vec<Uuid>,
+}
+
 // Response Types
 
 /// What an assigned target may do with the thing, for features that tell viewers and editors apart.

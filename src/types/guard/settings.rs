@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 /// How many days events are kept when an admin never set it.
 pub const DEFAULT_GUARD_RETENTION_DAYS: u16 = 90;
 /// At least a week, since rule statistics cover the last seven days.
-const MIN_GUARD_RETENTION_DAYS: u16 = 7;
-const MAX_GUARD_RETENTION_DAYS: u16 = 3650;
+pub const MIN_GUARD_RETENTION_DAYS: u16 = 7;
+pub const MAX_GUARD_RETENTION_DAYS: u16 = 3650;
 
 /// Body and response of `/api/v1/admin/guard/settings`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

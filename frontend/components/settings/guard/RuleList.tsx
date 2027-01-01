@@ -4,6 +4,7 @@ import {each, css} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {ShadSkeleton, ShadButton, ShadSwitch} from '../../../ui';
 import {NuxtLink} from '../../../lib/nuxt';
+import ConfigFileBadge from '../ConfigFileBadge';
 import {Plus, ShieldAlert} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {useGuardStore} from '../../../stores/guardStore';
@@ -102,6 +103,9 @@ export default function SettingsGuardRuleList(props: ComponentProps) {
 															{t('disabled')}
 														</Text>
 													</If>
+													<If when={rule().managed_by_config_file}>
+														<ConfigFileBadge />
+													</If>
 												</View>
 												<Text class='mt-1.5 text-sm text-muted-foreground' testID='guard-rule-sentence' web={{element: 'p'}}>
 													<Each of={each(sentence(rule()))} key={(part, index) => index}>
@@ -163,6 +167,7 @@ export default function SettingsGuardRuleList(props: ComponentProps) {
 												<ShadSwitch
 													testID='guard-rule-enabled'
 													modelValue={rule().enabled}
+													disabled={rule().managed_by_config_file}
 													accessibilityLabel={t('enabled')}
 													onUpdateModelValue={value => setEnabled(rule(), Boolean(value))}
 												/>

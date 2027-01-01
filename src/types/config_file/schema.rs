@@ -81,11 +81,13 @@ fn remove_incomplete(document: &mut Document, validator: &Validator) {
 }
 
 /// Whether the type behind the schema can be read without this required field, so its neighbours are still checked:
-/// the fields of the file itself and those of a provider, sign-in provider, role, budget, MCP server or HTTP tool.
+/// the fields of the file itself and those of a provider, sign-in provider, role, budget, MCP server, guardrail, notice or HTTP tool.
 fn is_optional_when_read(path: &FieldPath) -> bool {
 	match path.0.as_slice() {
 		[Segment::Key(_)] => true,
-		[Segment::Key(section), Segment::Key(_), Segment::Key(_)] => matches!(section.as_str(), "providers" | "sign_in" | "roles" | "budgets" | "mcp_servers"),
+		[Segment::Key(section), Segment::Key(_), Segment::Key(_)] => {
+			matches!(section.as_str(), "providers" | "sign_in" | "roles" | "budgets" | "mcp_servers" | "guardrails" | "notices")
+		}
 		[Segment::Key(tools), Segment::Key(http), Segment::Key(_), Segment::Key(_)] => tools == "tools" && http == "http",
 		_ => false,
 	}

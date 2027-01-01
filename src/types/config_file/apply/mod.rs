@@ -1,7 +1,9 @@
 mod budgets;
 mod gateway;
+mod guardrails;
 mod mcp_servers;
 mod models;
+mod notices;
 mod presets;
 mod providers;
 mod roles;
@@ -158,6 +160,8 @@ impl ResolvedConfig {
 		entities.extend(self.apply_mcp_servers(tx, applied).await?);
 		let presets = self.apply_presets(tx, &entities, applied).await?;
 		entities.extend(presets);
+		entities.extend(self.apply_guardrails(tx, applied).await?);
+		entities.extend(self.apply_notices(tx, applied).await?);
 		self.note_removed_models(tx, applied).await?;
 		Ok(entities)
 	}
@@ -194,7 +198,7 @@ impl ResolvedConfig {
 	}
 
 	/// Stores what the entries of the file name: the models of teams, gateway models, aliases and tools, the teams of
-	/// budgets, the models themselves and the models and tools of presets.
+	/// budgets, the models themselves, the models and tools of presets and what guardrails and notices apply to.
 	async fn apply_references(&self, tx: &mut Transaction<'_, Postgres>, applied: &mut Applied) -> Result<(), sqlx::Error> {
 		let access = teams::store_access(tx).await?;
 		let budgets = budgets::store_teams(tx).await?;
@@ -215,7 +219,7 @@ impl ResolvedConfig {
 		applied.unknown.extend(unknown.into_iter().flatten());
 		applied.notes.extend([targets.notes, aliases.notes, tools.notes].into_iter().flatten());
 		applied.unpriced = models.unpriced;
-		for (kind, references) in presets::store_references(tx).await? {
+		for (kind, references) in store_named(tx).await? {
 			applied.note_updated(kind, references.changed);
 			applied.unknown.extend(references.unknown);
 			applied.notes.extend(references.notes);
@@ -281,8 +285,16 @@ async fn refresh_entries(tx: &mut Transaction<'_, Postgres>) -> Result<(BTreeMap
 		.filter(|(_, updated)| !updated.is_empty())
 		.map(|(kind, updated)| (kind, Changes { updated, ..Changes::default() }));
 	let mut changes: BTreeMap<EntityKind, Changes> = changes.collect();
-	changes.extend(presets::updated(presets::store_references(tx).await?));
+	changes.extend(presets::updated(store_named(tx).await?));
 	Ok((changes, models))
+}
+
+/// Stores what the presets, arenas, guardrails and notices of the file name, as far as it exists.
+async fn store_named(tx: &mut Transaction<'_, Postgres>) -> Result<BTreeMap<EntityKind, ReferenceChanges>, sqlx::Error> {
+	let mut references = presets::store_references(tx).await?;
+	references.insert(EntityKind::Guardrail, guardrails::store_references(tx).await?);
+	references.insert(EntityKind::Notice, notices::store_targets(tx).await?);
+	Ok(references)
 }
 
 fn invalidate_caches(changes: &BTreeMap<EntityKind, Changes>) {
@@ -294,6 +306,9 @@ fn invalidate_caches(changes: &BTreeMap<EntityKind, Changes>) {
 	}
 	if changes.contains_key(&EntityKind::GatewayModel) || changes.contains_key(&EntityKind::GatewayAlias) {
 		crate::types::gateway::cache::invalidate_models();
+	}
+	if changes.contains_key(&EntityKind::Guardrail) {
+		crate::types::gateway::cache::invalidate_guards();
 	}
 }
 

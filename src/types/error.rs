@@ -146,6 +146,7 @@ impl AppError {
 			Self::ImageRun(ImageRunError::NotFound) => ErrorCode::NotFound,
 			Self::ImageRun(ImageRunError::Database(_)) => ErrorCode::InternalError,
 			Self::ImageRun(_) => ErrorCode::ValidationFailed,
+			Self::Guard(GuardError::ManagedByConfigFile) => ErrorCode::ManagedByConfigFile,
 			Self::Guard(GuardError::NotFound) => ErrorCode::NotFound,
 			Self::Guard(GuardError::Conflict) => ErrorCode::GuardRuleChanged,
 			Self::Guard(GuardError::RateLimited) => ErrorCode::TooManyRequests,

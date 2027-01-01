@@ -1,8 +1,9 @@
 use super::entries::{ConfigFileEntries, EntityKind};
+use crate::types::notices::StoredNotice;
 use crate::types::oauth::OAuthProvider;
 use crate::types::providers::Provider;
 use crate::types::tools::StoredTool;
-use crate::types::{AdminGatewayModelResponse, Budget, McpServer, RoleResponse, StoredPreset, Team};
+use crate::types::{AdminGatewayModelResponse, Budget, GuardRule, McpServer, RoleResponse, StoredPreset, Team};
 use sqlx::PgConnection;
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
@@ -101,6 +102,26 @@ impl Stored for StoredPreset {
 
 	fn known_as(&self) -> &str {
 		&self.preset.slug
+	}
+}
+
+impl Stored for GuardRule {
+	fn id(&self) -> Uuid {
+		self.id
+	}
+
+	fn known_as(&self) -> &str {
+		&self.name
+	}
+}
+
+impl Stored for StoredNotice {
+	fn id(&self) -> Uuid {
+		self.id
+	}
+
+	fn known_as(&self) -> &str {
+		&self.title
 	}
 }
 

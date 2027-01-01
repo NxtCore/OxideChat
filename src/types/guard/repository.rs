@@ -1,7 +1,8 @@
 use super::rows::{GuardEventRow, GuardRuleRow, StatsRow, TargetRow};
 use super::{EVENT_GUARD_RULE_CREATED, EVENT_GUARD_RULE_DELETED, AUDIT_GUARD_RULE_TARGET};
-use super::{GuardEvent, GuardEventQuery, GuardMode, GuardRule, GuardRuleInput, GuardRuleListItem, GuardRuleStats, GuardSource, GuardStage, GuardSubject};
+use super::{GuardError, GuardEvent, GuardEventQuery, GuardMode, GuardRule, GuardRuleInput, GuardRuleListItem, GuardRuleResponse, GuardRuleStats, GuardSource, GuardStage, GuardSubject};
 use crate::logging::AuditLog;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::{AssignmentKind, AssignmentTarget, AssignmentsResponse, AuditEntry, BaseType, Page, PageQuery};
 use chrono::{Duration, Utc};
 use serde_json::json;
@@ -127,6 +128,18 @@ impl GuardRule {
 		Ok(rows.into_iter().map(Into::into).collect())
 	}
 
+	/// The rule as the settings pages show it.
+	///
+	/// # Errors
+	///
+	/// Returns the database error when the query fails.
+	pub async fn into_response(self, pool: &PgPool) -> Result<GuardRuleResponse, sqlx::Error> {
+		Ok(GuardRuleResponse {
+			managed_by_config_file: ConfigFileEntries::manages(pool, EntityKind::Guardrail, &[self.id]).await?,
+			rule: self,
+		})
+	}
+
 	pub(super) async fn audit(tx: &mut Transaction<'_, Postgres>, event: &str, actor_id: &Uuid, rule_id: &Uuid, metadata: serde_json::Value) -> Result<(), sqlx::Error> {
 		let entry = AuditEntry {
 			event,
@@ -173,10 +186,12 @@ impl GuardRule {
 	///
 	/// # Errors
 	///
-	/// Returns the database error; nothing is changed then.
-	pub async fn delete(&self, pool: &PgPool, actor_id: &Uuid) -> Result<(), sqlx::Error> {
+	/// Returns `ManagedByConfigFile` when the configuration file sets the rule, or the database error; nothing is changed
+	/// then.
+	pub async fn delete(&self, pool: &PgPool, actor_id: &Uuid) -> Result<(), GuardError> {
 		let mut tx = pool.begin().await?;
 		sqlx::query!("DELETE FROM guard_rules WHERE id = $1", self.id).execute(&mut *tx).await?;
+		Self::check_not_in_file(&mut tx, &self.id).await?;
 		Self::audit(&mut tx, EVENT_GUARD_RULE_DELETED, actor_id, &self.id, json!({ "before": self })).await?;
 		tx.commit().await?;
 		crate::types::gateway::cache::invalidate_guards();
@@ -269,11 +284,13 @@ impl GuardRule {
 		let mut stats: HashMap<Uuid, GuardRuleStats> = rows.into_iter().map(|row| (row.rule_id, row.into())).collect();
 		let ids: Vec<Uuid> = rules.iter().map(|rule| rule.id).collect();
 		let mut targets = Self::targets_of(pool, &ids).await?;
+		let managed = ConfigFileEntries::ids(pool, EntityKind::Guardrail).await?;
 		Ok(rules
 			.into_iter()
 			.map(|rule| GuardRuleListItem {
 				stats: stats.remove(&rule.id).unwrap_or_default(),
 				targets: targets.remove(&rule.id).unwrap_or_default(),
+				managed_by_config_file: managed.contains(&rule.id),
 				rule,
 			})
 			.collect())

@@ -30,6 +30,7 @@ struct ConfigRow {
 }
 
 /// Setting whose change also moves the expiry of existing chats.
+const GUARD_RETENTION: &str = "guard_event_retention_days";
 const TEMPORARY_CHAT_RETENTION: &str = "temporary_chat_retention_hours";
 
 /// What a setting was stored as and is stored as now; `None` is the default.
@@ -414,10 +415,15 @@ impl Config {
 	/// Stores the guard settings and reloads config.
 	///
 	/// # Errors
-	/// Returns an error if the database write fails.
-	pub async fn set_guard(&self, pool: &PgPool, settings: GuardSettings) -> Result<(), sqlx::Error> {
-		Self::upsert_config(pool, "guard_event_retention_days", &settings.retention_days.to_string()).await?;
-		self.reload(pool).await
+	/// Returns `ManagedByConfigFile` when the configuration file sets them, and an error if the database write fails.
+	pub async fn set_guard(&self, pool: &PgPool, settings: GuardSettings) -> Result<(), AppError> {
+		let mut tx = pool.begin().await?;
+		Self::upsert_config(&mut *tx, GUARD_RETENTION, &settings.retention_days.to_string()).await?;
+		if ConfigFileEntries::manages_settings(&mut *tx, &[GUARD_RETENTION]).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
+		tx.commit().await?;
+		Ok(self.reload(pool).await?)
 	}
 
 	/// Store the given settings and an audit row with what changed in one transaction and reload config.
@@ -644,7 +650,7 @@ impl Config {
 					}
 				}
 				"storage_quota_mb" => values.storage.quota_mb = row.value.parse().ok(),
-				"guard_event_retention_days" => values.guard.retention_days = row.value.parse().unwrap_or(values.guard.retention_days),
+				GUARD_RETENTION => values.guard.retention_days = row.value.parse().unwrap_or(values.guard.retention_days),
 				"subagents_max_concurrent" => values.subagents.max_concurrent = row.value.parse().unwrap_or(values.subagents.max_concurrent),
 				"subagents_max_per_turn" => values.subagents.max_per_turn = row.value.parse().unwrap_or(values.subagents.max_per_turn),
 				"subagents_generate_titles" => values.subagents.generate_titles = row.value == "true",

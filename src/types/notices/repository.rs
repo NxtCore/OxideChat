@@ -1,5 +1,6 @@
 use super::rows::{NoticePreset, NoticeRow, ProviderRow};
 use super::{AdminNotice, Notice, NoticeLevel, NoticeProvider, NoticeQuery, NoticeSource, NoticeState};
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::models::{Model, ModelViewer};
 use crate::types::providers::{ProviderKind, ProviderPaths};
 use crate::types::{BaseType, Page, PageQuery, Pagination};
@@ -105,9 +106,14 @@ impl Notice {
 		let mut rows = Self::rows(pool, None, filters, Some(&page)).await?;
 		let has_more = rows.len() > page.page_size;
 		rows.truncate(page.page_size);
+		let managed = ConfigFileEntries::ids(pool, EntityKind::Notice).await?;
+		let items = rows.into_iter().map(|row| AdminNotice {
+			managed_by_config_file: managed.contains(&row.id),
+			..AdminNotice::from(row)
+		});
 		Ok(Page {
 			has_more,
-			items: rows.into_iter().map(AdminNotice::from).collect(),
+			items: items.collect(),
 		})
 	}
 

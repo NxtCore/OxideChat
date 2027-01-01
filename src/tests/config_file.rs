@@ -858,6 +858,95 @@ providers:
 		}
 	}
 
+	mod guardrails_and_notices {
+		use super::*;
+
+		const PROVIDER: &str = "providers: { main: { kind: OPENAI_COMPAT, base_url: 'https://llm.example.com/v1', models: [{ id: a }, { id: b }] } }\n";
+
+		fn codes(text: &str) -> Vec<(&'static str, String)> {
+			problems(&format!("version: 1\n{PROVIDER}{text}")).into_iter().map(|problem| (problem.code, problem.path.to_string())).collect()
+		}
+
+		fn is(code: &'static str, path: &str) -> (&'static str, String) {
+			(code, path.to_owned())
+		}
+
+		#[test]
+		fn a_guardrail_needs_a_usable_check() {
+			let text = "guardrails:\n  ok: { check: { model: main/a, policy: Keys } }\n  none: { priority: high }\n  half: { check: { policy: Keys }, sources: [] }\n  twice: { name: OK, check: { model: main/a, policy: Keys } }\n  bad: { mode: enforced, check: { model: main/c, policy: ' ', categories: [x, None], threshold: 2, timeout_ms: 5, context_messages: 11 } }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("missing_field", "guardrails.none.check"),
+					is("wrong_type", "guardrails.none.priority"),
+					is("missing_field", "guardrails.half.check.model"),
+					is("too_few_items", "guardrails.half.sources"),
+					is("invalid_value", "guardrails.twice.name"),
+					is("not_allowed", "guardrails.bad.mode"),
+					is("unknown_model", "guardrails.bad.check.model"),
+					is("invalid_value", "guardrails.bad.check.policy"),
+					is("invalid_value", "guardrails.bad.check.categories[1]"),
+					is("out_of_range", "guardrails.bad.check.threshold"),
+					is("out_of_range", "guardrails.bad.check.timeout_ms"),
+					is("out_of_range", "guardrails.bad.check.context_messages"),
+				]
+			);
+		}
+
+		#[test]
+		fn an_action_takes_only_its_own_fields() {
+			let text = "guardrails:\n  a: { check: { model: main/a, policy: x }, on_match: { action: reroute, message: x }, on_error: { action: reroute, model: main/b } }\n  b: { check: { model: main/a, policy: x }, on_match: { model: main/b }, on_error: { action: allow, message: x } }\n  c: { check: { model: main/a, policy: x }, on_match: { action: reroute, model: 5 }, on_error: { action: log } }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("invalid_value", "guardrails.a.on_match"),
+					is("ignored", "guardrails.a.on_match.message"),
+					is("ignored", "guardrails.b.on_match.model"),
+					is("ignored", "guardrails.b.on_error.message"),
+					is("wrong_type", "guardrails.c.on_match.model"),
+					is("not_allowed", "guardrails.c.on_error.action"),
+				]
+			);
+		}
+
+		#[test]
+		fn what_they_apply_to_is_checked() {
+			let text = "teams: { dev: {} }\npresets: { helper: { model: main/a } }\narenas: { duel: { models: [main/a, main/b] } }\nguardrails:\n  ok: { check: { model: main/a, policy: x }, applies_to: { teams: [dev], models: [main/a], presets: [helper] } }\n  none: { check: { model: main/a, policy: x }, applies_to: {} }\n  empty: { check: { model: main/a, policy: x }, applies_to: { teams: [] } }\n  off: { check: { model: main/a, policy: x }, applies_to: { teams: [dve], models: [a], presets: [helpr, duel], users: [x] } }\nnotices:\n  ok: { title: x, applies_to: { teams: [dev], providers: [main], models: [main/a], presets: [helper, duel] } }\n  off: { title: x, applies_to: { providers: [mian], presets: [dule] } }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("invalid_value", "guardrails.none.applies_to"),
+					is("too_few_items", "guardrails.empty.applies_to.teams"),
+					is("unknown_team", "guardrails.off.applies_to.teams[0]"),
+					is("invalid_value", "guardrails.off.applies_to.models[0]"),
+					is("unknown_preset", "guardrails.off.applies_to.presets[0]"),
+					is("invalid_value", "guardrails.off.applies_to.presets[1]"),
+					is("unknown_field", "guardrails.off.applies_to.users"),
+					is("unknown_provider", "notices.off.applies_to.providers[0]"),
+					is("unknown_preset", "notices.off.applies_to.presets[0]"),
+				]
+			);
+		}
+
+		#[test]
+		fn a_notice_has_a_title_and_possible_times() {
+			let text = "notices:\n  ok: { title: x, link: 'https://example.com/a', starts_at: 2027-01-31T08:00:00Z, ends_at: '2027-01-31T10:00:00+01:00' }\n  none: { level: high }\n  blank: { title: ' ', link: 'javascript:alert(1)' }\n  times: { title: x, starts_at: 2027-01-31, ends_at: tomorrow }\n  order: { title: x, starts_at: 2027-01-31T08:00:00Z, ends_at: '2027-01-31T09:00:00+01:00' }\n  critical: { title: x, level: critical, dismissible: true }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("missing_field", "notices.none.title"),
+					is("not_allowed", "notices.none.level"),
+					is("invalid_value", "notices.blank.title"),
+					is("invalid_value", "notices.blank.link"),
+					is("invalid_value", "notices.times.starts_at"),
+					is("invalid_value", "notices.times.ends_at"),
+					is("invalid_value", "notices.order.ends_at"),
+					is("ignored", "notices.critical.dismissible"),
+				]
+			);
+		}
+	}
+
 	mod schema {
 		use super::*;
 

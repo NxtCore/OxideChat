@@ -4,6 +4,7 @@
 //! refuses blocked ones with `guard_blocked`; the admin test endpoint runs the same evaluation without acting on it.
 
 pub(crate) mod classifier;
+mod config_file;
 pub(crate) mod evaluate;
 mod events;
 pub(crate) mod gateway;
@@ -20,6 +21,7 @@ mod testing;
 
 pub use classifier::Billing as GuardBilling;
 pub(crate) use classifier::budget_subject;
+pub use config_file::*;
 pub use evaluate::*;
 pub use gateway::{GuardVerdict, evaluate_gateway};
 pub use middleware::{GuardMiddleware, prompt_message, subject_of, with_guard_action};
@@ -57,6 +59,8 @@ pub enum GuardError {
 	RetentionRange,
 	#[error("a reroute target must be an enabled chat model")]
 	RouteModelUnavailable,
+	#[error("the configuration file sets this")]
+	ManagedByConfigFile,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }
@@ -65,7 +69,7 @@ impl GuardError {
 	/// Whether the error response carries `reason()` for the client to translate.
 	#[must_use]
 	pub const fn has_reason(&self) -> bool {
-		!matches!(self, Self::NotFound | Self::RateLimited | Self::Database(_))
+		!matches!(self, Self::NotFound | Self::RateLimited | Self::ManagedByConfigFile | Self::Database(_))
 	}
 
 	#[must_use]
@@ -80,6 +84,7 @@ impl GuardError {
 			Self::RateLimited => "rate_limited",
 			Self::RetentionRange => "retention_range",
 			Self::RouteModelUnavailable => "route_model_unavailable",
+			Self::ManagedByConfigFile => "managed_by_config_file",
 			Self::Database(_) => "database",
 		}
 	}

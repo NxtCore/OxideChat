@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use sqlx::types::Json;
 use uuid::Uuid;
 
+#[derive(sqlx::FromRow)]
 pub(super) struct GuardRuleRow {
 	pub id: Uuid,
 	pub name: String,

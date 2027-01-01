@@ -40,7 +40,7 @@ What must survive an update:
 
 ## Configuration file
 
-Providers, sign-in providers, roles, teams, budgets, models, the names of the API, tools, MCP servers, presets, arenas, the general settings and the first administrator can come from a file instead of the settings pages:
+Providers, sign-in providers, roles, teams, budgets, models, the names of the API, tools, MCP servers, presets, arenas, guardrails, notices, the general settings and the first administrator can come from a file instead of the settings pages:
 
 ```yaml
 version: 1
@@ -92,15 +92,23 @@ presets:
   support: { name: Support, model: openai/gpt-5, system_prompt: Be brief., tools: [web_search, docs/*], teams: [engineering] }
 arenas:
   duel: { models: [openai/gpt-5, openai/gpt-5-mini] }
+guardrails:
+  secrets:
+    mode: enforce
+    check: { model: openai/gpt-5-mini, policy: The message contains a password or an access key. }
+    on_match: { action: block, message: Remove the password first. }
+notices:
+  maintenance: { title: Maintenance on Sunday, level: warning, ends_at: 2027-02-01T00:00:00Z }
 ```
 
 Save it as `config.yaml`, mount it into the container (there is a commented line in `docker-compose.yml`), set `OXIDECHAT_CONFIG=/app/config.yaml` in `.env` and restart. The file is applied at every start:
 
 - What the file sets is read-only in the settings pages. Everything else stays editable there, also the parts of a model the file leaves out and the API limits of a team without `gateway`.
 - Write secrets as `{ env: NAME }` or `{ file: /run/secrets/name }`. If one is missing, the server does not start.
-- A provider, sign-in provider, budget, gateway model, tool, MCP server, preset or arena you remove from the file is disabled, not deleted, and can be edited in the settings pages again. Roles, teams, models, aliases and settings keep their values and become editable.
+- A provider, sign-in provider, budget, gateway model, tool, MCP server, preset, arena or guardrail you remove from the file is disabled, not deleted, and can be edited in the settings pages again. A notice you remove ends. Roles, teams, models, aliases and settings keep their values and become editable.
 - Members are added to teams in the settings pages or through SCIM, also for teams of the file. Budgets are assigned to single users in the settings pages.
 - The tools of an MCP server are added within minutes after it answers. If users sign in to it with their own accounts, connect yours and discover its tools in the settings pages.
+- A guardrail or notice without `applies_to` is for everyone. A guardrail only records what matches until you set `mode: enforce`.
 - Everyone can use a preset or arena without `teams`. The file cannot set the knowledge bases of a preset yet; a preset it takes over keeps the ones it has.
 - A file with an error stops the start before anything changes. Check it first with `docker compose run --rm --no-deps oxidechat ./oxidechat config validate /app/config.yaml`; `config schema` prints a JSON Schema for your editor.
 

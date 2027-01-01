@@ -176,7 +176,7 @@ pub async fn refresh_presets(pool: &PgPool) -> Result<(), sqlx::Error> {
 	tx.commit().await
 }
 
-/// The presets and arenas that [`store_references`] changed.
+/// The entries whose references changed.
 pub(super) fn updated(references: BTreeMap<EntityKind, ReferenceChanges>) -> BTreeMap<EntityKind, Changes> {
 	let changed = references.into_iter().filter(|(_, references)| !references.changed.is_empty());
 	let changes = changed.map(|(kind, references)| {
