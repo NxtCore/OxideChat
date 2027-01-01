@@ -24,8 +24,7 @@ async fn resolve(req: &SaveOAuthProviderRequest) -> Result<ResolvedEndpoints, Er
 /// GET /api/v1/admin/oauth-providers
 pub async fn list_oauth_providers(State(state): State<Arc<JobState>>, auth: AuthUser) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_CONFIG_VIEW).await?;
-	let providers = OAuthProvider::list(&state.db).await?;
-	json_ok(providers.iter().map(OAuthProvider::to_response).collect::<Vec<_>>())
+	json_ok(OAuthProvider::list_responses(&state.db).await?)
 }
 
 /// GET /api/v1/admin/oauth-providers/presets
@@ -45,7 +44,7 @@ pub async fn create_oauth_provider(State(state): State<Arc<JobState>>, auth: Aut
 		.await
 		.map_err(|e| AppError::unique_or(e, ErrorCode::AlreadyExists))?;
 	AuditLog::log(&state.db, LogEvent::OAuthProviderCreated, Some(auth.id), None, Some(provider.id));
-	json_ok(provider.to_response())
+	json_ok(provider.to_response(false))
 }
 
 /// PUT /api/v1/admin/oauth-providers/{id}
@@ -68,7 +67,7 @@ pub async fn update_oauth_provider(
 	}
 	let provider = OAuthProvider::update(&state.db, id, &req, &endpoints).await?.ok_or(ErrorCode::NotFound)?;
 	AuditLog::log(&state.db, LogEvent::OAuthProviderUpdated, Some(auth.id), None, Some(provider.id));
-	json_ok(provider.to_response())
+	json_ok(provider.to_response(false))
 }
 
 /// DELETE /api/v1/admin/oauth-providers/{id}

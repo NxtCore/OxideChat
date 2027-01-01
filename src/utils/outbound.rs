@@ -23,10 +23,13 @@ pub enum OutboundError {
 	Client(#[from] reqwest::Error),
 }
 
+/// Environment variable that lets admin-entered addresses point at private networks and use plain `http`.
+pub const PRIVATE_HOSTS_VARIABLE: &str = "OIDC_ALLOW_PRIVATE_HOSTS";
+
 /// Whether admin-entered addresses may point at private networks and use plain `http` (`OIDC_ALLOW_PRIVATE_HOSTS=true`).
 #[must_use]
 pub fn private_hosts_allowed() -> bool {
-	std::env::var("OIDC_ALLOW_PRIVATE_HOSTS").is_ok_and(|value| value == "true")
+	std::env::var(PRIVATE_HOSTS_VARIABLE).is_ok_and(|value| value == "true")
 }
 
 fn is_private_v4(ip: Ipv4Addr) -> bool {

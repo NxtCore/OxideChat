@@ -1,5 +1,5 @@
 use crate::types::consts::{ADMIN_DEVELOPER_MODELS_EDIT, ADMIN_GUARD_VIEW, ADMIN_PROVIDERS_EDIT, ADMIN_PROVIDERS_VIEW, ADMIN_TEAMS_EDIT, ADMIN_TEAMS_VIEW};
-use crate::types::{AppError, AssignmentKind, AuthUser, JobState, PageQuery, ReplaceAssignmentsRequest, json_ok};
+use crate::types::{AppError, AssignmentKind, AuthUser, JobState, PageQuery, ReplaceAssignmentsRequest, TeamError, json_ok};
 use crate::types::models::{AdminModelPatchBody, Model, ModelListParams, ModelPricing, ModelPricingOverrideRequest};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::extract::Query;
@@ -102,6 +102,9 @@ pub async fn replace_model_assignments(State(state): State<Arc<JobState>>, auth:
 	Model::find_by_id(&state.db, &id).await?.ok_or(ErrorCode::NotFound)?;
 	Model::replace_assignments(&state.db, &auth.id, &id, &req.ids(AssignmentKind::Team))
 		.await
-		.map_err(|error| AppError::foreign_key_or(error, ErrorCode::ValidationFailed))?;
+		.map_err(|error| match error {
+			TeamError::Database(error) => AppError::foreign_key_or(error, ErrorCode::ValidationFailed),
+			error => error.into(),
+		})?;
 	json_ok(Model::assignments(&state.db, &id).await?)
 }

@@ -2,7 +2,9 @@ import {cx} from '../../lib/utils';
 import {window} from '../../lib/browser';
 import {View, Text} from 'nsh';
 import {each} from '../../lib/vue';
-import {HtmlDetails, HtmlSummary} from '../../ui/html';
+import {DisabledArea, HtmlDetails, HtmlSummary} from '../../ui/html';
+import ConfigFileBadge from './ConfigFileBadge';
+import ConfigFileNotice from './ConfigFileNotice';
 import SettingsRow from './Row';
 import {
 	ShadButton,
@@ -62,6 +64,7 @@ export default function SettingsOAuthProvidersCard(props: ComponentProps) {
 		enabled: true,
 	});
 
+	const managed = computed(() => editing.value?.managed_by_config_file ?? false);
 	const hasEndpoints = computed(
 		() => form.issuer_url.trim() !== '' || (form.authorization_url.trim() !== '' && form.token_url.trim() !== '' && form.userinfo_url.trim() !== '')
 	);
@@ -203,6 +206,9 @@ export default function SettingsOAuthProvidersCard(props: ComponentProps) {
 							label={item().name}
 							hint={item().enabled ? item().slug : `${item().slug} · ${store.getTranslation('settings.admin_config.oauth.disabled')}`}
 						>
+							<If when={item().managed_by_config_file}>
+								<ConfigFileBadge />
+							</If>
 							<ShadButton
 								variant='outline'
 								size='sm'
@@ -232,242 +238,247 @@ export default function SettingsOAuthProvidersCard(props: ComponentProps) {
 								<Text>{store.getTranslation('settings.admin_config.oauth.description')}</Text>
 							</ShadDialogDescription>
 						</ShadDialogHeader>
-						<View class='block space-y-4 py-2'>
-							<If when={!editing.value}>
-								<View class='block space-y-2'>
-									<ShadLabel>
-										<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.start_from')}</Text>
-									</ShadLabel>
-									<View class='flex flex-wrap gap-2'>
-										<ShadButton
-											variant='outline'
-											size='sm'
-											type='button'
-											testID='oauth-preset-custom'
-											onClick={() => {
-												applyPreset(null);
+						<If when={managed.value}>
+							<ConfigFileNotice hint='sign_in' testID='oauth-config-file' />
+						</If>
+						<DisabledArea disabled={managed.value}>
+							<View class='block space-y-4 py-2'>
+								<If when={!editing.value}>
+									<View class='block space-y-2'>
+										<ShadLabel>
+											<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.start_from')}</Text>
+										</ShadLabel>
+										<View class='flex flex-wrap gap-2'>
+											<ShadButton
+												variant='outline'
+												size='sm'
+												type='button'
+												testID='oauth-preset-custom'
+												onClick={() => {
+													applyPreset(null);
+												}}
+											>
+												<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.custom')}</Text>
+											</ShadButton>
+											<Each of={each(presets.value)} key={preset => preset.slug}>
+												{preset => (
+													<ShadButton
+														variant='outline'
+														size='sm'
+														type='button'
+														testID={`oauth-preset-${preset().slug}`}
+														onClick={() => {
+															applyPreset(preset());
+														}}
+													>
+														<Text class='shrink min-w-auto'>{preset().name}</Text>
+													</ShadButton>
+												)}
+											</Each>
+										</View>
+									</View>
+								</If>
+								<View class='grid gap-4 sm:grid-cols-2'>
+									<View class='shrink block space-y-2'>
+										<ShadLabel for='oauth-name'>
+											<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.name')}</Text>
+										</ShadLabel>
+										<ShadInput
+											id='oauth-name'
+											modelValue={form.name}
+											onUpdateModelValue={($value: any) => {
+												form.name = $value;
 											}}
-										>
-											<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.custom')}</Text>
-										</ShadButton>
-										<Each of={each(presets.value)} key={preset => preset.slug}>
-											{preset => (
-												<ShadButton
-													variant='outline'
-													size='sm'
-													type='button'
-													testID={`oauth-preset-${preset().slug}`}
-													onClick={() => {
-														applyPreset(preset());
-													}}
-												>
-													<Text class='shrink min-w-auto'>{preset().name}</Text>
-												</ShadButton>
-											)}
-										</Each>
+											testID='oauth-name'
+											autocomplete='off'
+										/>
+									</View>
+									<View class='shrink block space-y-2'>
+										<ShadLabel for='oauth-slug'>
+											<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.slug')}</Text>
+										</ShadLabel>
+										<ShadInput
+											id='oauth-slug'
+											modelValue={form.slug}
+											onUpdateModelValue={($value: any) => {
+												form.slug = $value;
+											}}
+											disabled={Boolean(editing.value)}
+											testID='oauth-slug'
+											autocomplete='off'
+										/>
 									</View>
 								</View>
-							</If>
-							<View class='grid gap-4 sm:grid-cols-2'>
-								<View class='shrink block space-y-2'>
-									<ShadLabel for='oauth-name'>
-										<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.name')}</Text>
+								<If when={!editing.value}>
+									<Text class='-mt-2 text-xs text-muted-foreground' web={{element: 'p'}}>
+										{store.getTranslation('settings.admin_config.oauth.slug_hint')}
+									</Text>
+								</If>
+								<View class='block space-y-2'>
+									<ShadLabel for='oauth-issuer'>
+										<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.issuer_url')}</Text>
 									</ShadLabel>
 									<ShadInput
-										id='oauth-name'
-										modelValue={form.name}
+										id='oauth-issuer'
+										modelValue={form.issuer_url}
 										onUpdateModelValue={($value: any) => {
-											form.name = $value;
+											form.issuer_url = $value;
 										}}
-										testID='oauth-name'
+										testID='oauth-issuer'
+										placeholder='https://id.example.com/realms/main'
 										autocomplete='off'
 									/>
-								</View>
-								<View class='shrink block space-y-2'>
-									<ShadLabel for='oauth-slug'>
-										<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.slug')}</Text>
-									</ShadLabel>
-									<ShadInput
-										id='oauth-slug'
-										modelValue={form.slug}
-										onUpdateModelValue={($value: any) => {
-											form.slug = $value;
-										}}
-										disabled={Boolean(editing.value)}
-										testID='oauth-slug'
-										autocomplete='off'
-									/>
-								</View>
-							</View>
-							<If when={!editing.value}>
-								<Text class='-mt-2 text-xs text-muted-foreground' web={{element: 'p'}}>
-									{store.getTranslation('settings.admin_config.oauth.slug_hint')}
-								</Text>
-							</If>
-							<View class='block space-y-2'>
-								<ShadLabel for='oauth-issuer'>
-									<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.issuer_url')}</Text>
-								</ShadLabel>
-								<ShadInput
-									id='oauth-issuer'
-									modelValue={form.issuer_url}
-									onUpdateModelValue={($value: any) => {
-										form.issuer_url = $value;
-									}}
-									testID='oauth-issuer'
-									placeholder='https://id.example.com/realms/main'
-									autocomplete='off'
-								/>
-								<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-									{store.getTranslation('settings.admin_config.oauth.issuer_hint')}
-								</Text>
-							</View>
-							<View class='grid gap-4 sm:grid-cols-2'>
-								<View class='shrink block space-y-2'>
-									<ShadLabel for='oauth-client-id'>
-										<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.client_id')}</Text>
-									</ShadLabel>
-									<ShadInput
-										id='oauth-client-id'
-										modelValue={form.client_id}
-										onUpdateModelValue={($value: any) => {
-											form.client_id = $value;
-										}}
-										testID='oauth-client-id'
-										autocomplete='off'
-									/>
-								</View>
-								<View class='shrink block space-y-2'>
-									<ShadLabel for='oauth-client-secret'>
-										<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.client_secret')}</Text>
-									</ShadLabel>
-									<ShadInput
-										id='oauth-client-secret'
-										modelValue={form.client_secret}
-										onUpdateModelValue={($value: any) => {
-											form.client_secret = $value;
-										}}
-										type='password'
-										testID='oauth-client-secret'
-										autocomplete='new-password'
-										placeholder={editing.value ? '••••••••' : ''}
-									/>
-								</View>
-							</View>
-							<Text class='-mt-2 text-xs text-muted-foreground' web={{element: 'p'}}>
-								{store.getTranslation('settings.admin_config.oauth.secret_hint')}
-							</Text>
-							<If when={callbackUrl.value}>
-								<View class='block space-y-1'>
 									<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-										{store.getTranslation('settings.admin_config.oauth.callback_hint')}
-									</Text>
-									<Text class={cx('font-mono block break-all rounded-md bg-muted p-2 text-xs')} testID='oauth-callback-url'>
-										{callbackUrl.value}
+										{store.getTranslation('settings.admin_config.oauth.issuer_hint')}
 									</Text>
 								</View>
-							</If>
-							<View class='block space-y-2'>
-								<ShadLabel for='oauth-scopes'>
-									<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.scopes')}</Text>
-								</ShadLabel>
-								<ShadInput
-									id='oauth-scopes'
-									modelValue={form.scopes}
-									onUpdateModelValue={($value: any) => {
-										form.scopes = $value;
-									}}
-									testID='oauth-scopes'
-									autocomplete='off'
-								/>
-								<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-									{store.getTranslation('settings.admin_config.oauth.scopes_hint')}
+								<View class='grid gap-4 sm:grid-cols-2'>
+									<View class='shrink block space-y-2'>
+										<ShadLabel for='oauth-client-id'>
+											<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.client_id')}</Text>
+										</ShadLabel>
+										<ShadInput
+											id='oauth-client-id'
+											modelValue={form.client_id}
+											onUpdateModelValue={($value: any) => {
+												form.client_id = $value;
+											}}
+											testID='oauth-client-id'
+											autocomplete='off'
+										/>
+									</View>
+									<View class='shrink block space-y-2'>
+										<ShadLabel for='oauth-client-secret'>
+											<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.client_secret')}</Text>
+										</ShadLabel>
+										<ShadInput
+											id='oauth-client-secret'
+											modelValue={form.client_secret}
+											onUpdateModelValue={($value: any) => {
+												form.client_secret = $value;
+											}}
+											type='password'
+											testID='oauth-client-secret'
+											autocomplete='new-password'
+											placeholder={editing.value ? '••••••••' : ''}
+										/>
+									</View>
+								</View>
+								<Text class='-mt-2 text-xs text-muted-foreground' web={{element: 'p'}}>
+									{store.getTranslation('settings.admin_config.oauth.secret_hint')}
 								</Text>
-							</View>
-							<HtmlDetails class='rounded-md border border-border p-3' testID='oauth-advanced'>
-								<HtmlSummary class='cursor-pointer text-sm font-medium'>
-									<Text>{store.getTranslation('settings.admin_config.oauth.advanced')}</Text>
-								</HtmlSummary>
-								<View class='block mt-3 space-y-3'>
-									<Each of={each(endpointFields)} key={field => field}>
-										{field => (
-											<View class='block space-y-1'>
-												<ShadLabel for={`oauth-${field()}`}>
-													<Text class='shrink min-w-auto'>{store.getTranslation(`settings.admin_config.oauth.${field()}`)}</Text>
-												</ShadLabel>
-												<ShadInput
-													id={`oauth-${field()}`}
-													modelValue={form[field()]}
-													onUpdateModelValue={($value: any) => {
-														form[field()] = $value;
-													}}
-													testID={`oauth-${field()}`}
-													autocomplete='off'
-												/>
-											</View>
-										)}
-									</Each>
-									<Text class='pt-2 text-xs text-muted-foreground' web={{element: 'p'}}>
-										{store.getTranslation('settings.admin_config.oauth.claims_hint')}
+								<If when={callbackUrl.value}>
+									<View class='block space-y-1'>
+										<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+											{store.getTranslation('settings.admin_config.oauth.callback_hint')}
+										</Text>
+										<Text class={cx('font-mono block break-all rounded-md bg-muted p-2 text-xs')} testID='oauth-callback-url'>
+											{callbackUrl.value}
+										</Text>
+									</View>
+								</If>
+								<View class='block space-y-2'>
+									<ShadLabel for='oauth-scopes'>
+										<Text class='shrink min-w-auto'>{store.getTranslation('settings.admin_config.oauth.scopes')}</Text>
+									</ShadLabel>
+									<ShadInput
+										id='oauth-scopes'
+										modelValue={form.scopes}
+										onUpdateModelValue={($value: any) => {
+											form.scopes = $value;
+										}}
+										testID='oauth-scopes'
+										autocomplete='off'
+									/>
+									<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+										{store.getTranslation('settings.admin_config.oauth.scopes_hint')}
 									</Text>
-									<View class='grid gap-3 sm:grid-cols-2'>
-										<Each of={each(claimFields)} key={field => field}>
+								</View>
+								<HtmlDetails class='rounded-md border border-border p-3' testID='oauth-advanced'>
+									<HtmlSummary class='cursor-pointer text-sm font-medium'>
+										<Text>{store.getTranslation('settings.admin_config.oauth.advanced')}</Text>
+									</HtmlSummary>
+									<View class='block mt-3 space-y-3'>
+										<Each of={each(endpointFields)} key={field => field}>
 											{field => (
-												<View class='shrink block space-y-1'>
-													<ShadLabel for={`oauth-claim-${field()}`}>
-														<Text class='shrink min-w-auto'>{store.getTranslation(`settings.admin_config.oauth.claim_${field()}`)}</Text>
+												<View class='block space-y-1'>
+													<ShadLabel for={`oauth-${field()}`}>
+														<Text class='shrink min-w-auto'>{store.getTranslation(`settings.admin_config.oauth.${field()}`)}</Text>
 													</ShadLabel>
 													<ShadInput
-														id={`oauth-claim-${field()}`}
-														modelValue={form.claims[field()]}
+														id={`oauth-${field()}`}
+														modelValue={form[field()]}
 														onUpdateModelValue={($value: any) => {
-															form.claims[field()] = $value;
+															form[field()] = $value;
 														}}
-														testID={`oauth-claim-${field()}`}
+														testID={`oauth-${field()}`}
 														autocomplete='off'
 													/>
 												</View>
 											)}
 										</Each>
+										<Text class='pt-2 text-xs text-muted-foreground' web={{element: 'p'}}>
+											{store.getTranslation('settings.admin_config.oauth.claims_hint')}
+										</Text>
+										<View class='grid gap-3 sm:grid-cols-2'>
+											<Each of={each(claimFields)} key={field => field}>
+												{field => (
+													<View class='shrink block space-y-1'>
+														<ShadLabel for={`oauth-claim-${field()}`}>
+															<Text class='shrink min-w-auto'>{store.getTranslation(`settings.admin_config.oauth.claim_${field()}`)}</Text>
+														</ShadLabel>
+														<ShadInput
+															id={`oauth-claim-${field()}`}
+															modelValue={form.claims[field()]}
+															onUpdateModelValue={($value: any) => {
+																form.claims[field()] = $value;
+															}}
+															testID={`oauth-claim-${field()}`}
+															autocomplete='off'
+														/>
+													</View>
+												)}
+											</Each>
+										</View>
 									</View>
-								</View>
-							</HtmlDetails>
-							<SettingsRow label={store.getTranslation('settings.admin_config.oauth.enabled')}>
-								<ShadSwitch
-									modelValue={form.enabled}
-									onUpdateModelValue={($value: any) => {
-										form.enabled = $value;
-									}}
-									testID='oauth-enabled'
-								/>
-							</SettingsRow>
-							<SettingsRow
-								label={store.getTranslation('settings.admin_config.oauth.allow_registration')}
-								hint={store.getTranslation('settings.admin_config.oauth.allow_registration_hint')}
-							>
-								<ShadSwitch
-									modelValue={form.allow_registration}
-									onUpdateModelValue={($value: any) => {
-										form.allow_registration = $value;
-									}}
-									testID='oauth-allow-registration'
-								/>
-							</SettingsRow>
-							<SettingsRow
-								label={store.getTranslation('settings.admin_config.oauth.trust_email')}
-								hint={store.getTranslation('settings.admin_config.oauth.trust_email_hint')}
-							>
-								<ShadSwitch
-									modelValue={form.trust_email}
-									onUpdateModelValue={($value: any) => {
-										form.trust_email = $value;
-									}}
-									testID='oauth-trust-email'
-								/>
-							</SettingsRow>
-						</View>
+								</HtmlDetails>
+								<SettingsRow label={store.getTranslation('settings.admin_config.oauth.enabled')}>
+									<ShadSwitch
+										modelValue={form.enabled}
+										onUpdateModelValue={($value: any) => {
+											form.enabled = $value;
+										}}
+										testID='oauth-enabled'
+									/>
+								</SettingsRow>
+								<SettingsRow
+									label={store.getTranslation('settings.admin_config.oauth.allow_registration')}
+									hint={store.getTranslation('settings.admin_config.oauth.allow_registration_hint')}
+								>
+									<ShadSwitch
+										modelValue={form.allow_registration}
+										onUpdateModelValue={($value: any) => {
+											form.allow_registration = $value;
+										}}
+										testID='oauth-allow-registration'
+									/>
+								</SettingsRow>
+								<SettingsRow
+									label={store.getTranslation('settings.admin_config.oauth.trust_email')}
+									hint={store.getTranslation('settings.admin_config.oauth.trust_email_hint')}
+								>
+									<ShadSwitch
+										modelValue={form.trust_email}
+										onUpdateModelValue={($value: any) => {
+											form.trust_email = $value;
+										}}
+										testID='oauth-trust-email'
+									/>
+								</SettingsRow>
+							</View>
+						</DisabledArea>
 						<ShadDialogFooter class='gap-2 sm:gap-0'>
-							<If when={editing.value}>
+							<If when={editing.value && !managed.value}>
 								<ShadButton class='mr-auto' variant='destructive' disabled={saving.value} testID='oauth-remove' onClick={remove}>
 									<Text class='shrink min-w-auto'>{store.getTranslation('common.delete')}</Text>
 								</ShadButton>
@@ -479,11 +490,13 @@ export default function SettingsOAuthProvidersCard(props: ComponentProps) {
 										dialogOpen.value = false;
 									}}
 								>
-									<Text class='shrink min-w-auto'>{store.getTranslation('common.cancel')}</Text>
+									<Text class='shrink min-w-auto'>{store.getTranslation(managed.value ? 'common.close' : 'common.cancel')}</Text>
 								</ShadButton>
-								<ShadButton disabled={!canSave.value || saving.value} testID='oauth-save' onClick={save}>
-									<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
-								</ShadButton>
+								<If when={!managed.value}>
+									<ShadButton disabled={!canSave.value || saving.value} testID='oauth-save' onClick={save}>
+										<Text class='shrink min-w-auto'>{store.getTranslation('common.save')}</Text>
+									</ShadButton>
+								</If>
 							</View>
 						</ShadDialogFooter>
 					</ShadDialogContent>

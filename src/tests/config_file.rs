@@ -23,7 +23,7 @@ settings:
   title_generation: { enabled: true, model: bedrock/glm-5 }
   subagents: { max_concurrent: 2, max_per_turn: 4, default_model: null, generate_titles: true }
   interactive_ui: { all_models: false, providers: [openai], models: [bedrock/glm-5] }
-  images: { enabled: false }
+  images: { enabled: false, allowed_teams: [support] }
   provider_routing:
     selector_enabled: true
     allowed_providers: { OPENROUTER: [deepinfra] }
@@ -48,6 +48,30 @@ providers:
     aws: { region: eu-central-1, access_key_id: { env: AWS_KEY }, secret_access_key: { env: AWS_SECRET } }
     models:
       - { id: zai.glm-5, alias: glm-5, capabilities: [TOOLS], input_modalities: [TEXT] }
+sign_in:
+  google: { client_id: { env: AWS_KEY }, client_secret: { env: AWS_SECRET } }
+  company-sso:
+    name: Company
+    icon: discord
+    endpoints: { issuer_url: https://login.example.com/ }
+    client_id: chat
+    client_secret: { env: AWS_SECRET }
+    scopes: [openid, email]
+    claim_mapping: { groups: roles.names }
+    trust_email: true
+    allow_registration: false
+    enabled: false
+roles:
+  helpdesk: { name: Help desk, permissions: [admin.users.view, settings.*] }
+teams:
+  support:
+    name: Support
+    description: Answers customers
+    providers: [openai]
+    models: [bedrock/glm-5]
+    default_model: openai/gpt-5
+    provider_routing: { selector_enabled: false, allowed_providers: { OPENROUTER: [deepinfra] } }
+  everyone: { name: General, all_models: true }
 "#;
 
 	fn variable(name: &str) -> Option<String> {
@@ -438,6 +462,89 @@ providers:
 					found("invalid_value", "first_admin.password", 5)
 				]
 			);
+		}
+	}
+
+	mod access {
+		use super::*;
+
+		fn codes(text: &str) -> Vec<(&'static str, String)> {
+			problems(&format!("version: 1\n{text}")).into_iter().map(|problem| (problem.code, problem.path.to_string())).collect()
+		}
+
+		fn is(code: &'static str, path: &str) -> (&'static str, String) {
+			(code, path.to_owned())
+		}
+
+		#[test]
+		fn sign_in_providers_need_credentials_and_addresses() {
+			let key = "client_id: a, client_secret: { env: AWS_SECRET }";
+			let text = format!(
+				"sign_in:\n  google: {{ client_id: a }}\n  plain: {{ client_id: a, client_secret: b }}\n  half: {{ endpoints: {{ token_url: 'https://a.example' }}, {key} }}\n  Big_Key: {{ endpoints: {{ issuer_url: nowhere }}, {key} }}\n  unset: {{ endpoints: {{ issuer_url: {{ env: MISSING }} }}, {key} }}\n"
+			);
+			assert_eq!(
+				codes(&text),
+				[
+					is("missing_field", "sign_in.google.client_secret"),
+					is("missing_field", "sign_in.plain.endpoints"),
+					is("plain_secret", "sign_in.plain.client_secret"),
+					is("invalid_value", "sign_in.half.endpoints"),
+					is("invalid_value", "sign_in.Big_Key"),
+					is("invalid_value", "sign_in.Big_Key.endpoints.issuer_url"),
+					is("env_not_set", "sign_in.unset.endpoints.issuer_url"),
+				]
+			);
+		}
+
+		#[test]
+		fn private_sign_in_addresses_are_a_warning_unless_allowed() {
+			let text = "version: 1\nsign_in: { a: { endpoints: { issuer_url: 'https://10.0.0.5' }, client_id: a, client_secret: { env: AWS_SECRET } } }\n";
+			assert_eq!(problems(text).iter().map(|problem| (problem.code, problem.severity)).collect::<Vec<_>>(), [("private_address", Severity::Warning)]);
+			let allowed = |name: &str| if name == "OIDC_ALLOW_PRIVATE_HOSTS" { Some("true".to_owned()) } else { variable(name) };
+			assert_eq!(check(text, &References::required(&allowed)), []);
+		}
+
+		#[test]
+		fn permissions_must_exist() {
+			let text = "roles:\n  a: { permissions: [admin.user.view, admin.*, nonsense] }\n  b: { name: A, permissions: [] }\n  c: {}\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("not_allowed", "roles.a.permissions[0]"),
+					is("not_allowed", "roles.a.permissions[2]"),
+					is("invalid_value", "roles.b.name"),
+					is("missing_field", "roles.c.permissions"),
+				]
+			);
+			assert!(problems("version: 1\nroles: { a: { permissions: [admin.user.view] } }\n")[0].fix.contains("admin.users.view"));
+		}
+
+		#[test]
+		fn teams_name_models_and_providers() {
+			let text = "settings: { images: { allowed_teams: [suport, elsewhere] } }\nteams:\n  support: { all_models: true, providers: [openai], models: [nothing], default_model: openai/a }\n  other: { provider_routing: { allowed_providers: { OPENAI: [a] } } }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("unknown_team", "settings.images.allowed_teams[0]"),
+					is("unknown_team", "settings.images.allowed_teams[1]"),
+					is("ignored", "teams.support.providers"),
+					is("unknown_provider", "teams.support.providers[0]"),
+					is("ignored", "teams.support.models"),
+					is("invalid_value", "teams.support.models[0]"),
+					is("unknown_provider", "teams.support.default_model"),
+					is("invalid_value", "teams.other.provider_routing.allowed_providers.OPENAI"),
+				]
+			);
+		}
+
+		#[sqlx::test]
+		async fn every_permission_of_the_database_is_known(pool: sqlx::PgPool) -> Result<(), sqlx::Error> {
+			let mut known = crate::types::permissions::NAMES.to_vec();
+			known.sort_unstable();
+			let mut stored: Vec<String> = sqlx::query_scalar("SELECT name FROM permissions").fetch_all(&pool).await?;
+			stored.sort_unstable();
+			assert_eq!(known, stored);
+			Ok(())
 		}
 	}
 

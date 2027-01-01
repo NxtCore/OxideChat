@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use super::{Provider, ProviderBillingConnection, ProviderBillingMetric, ProviderBillingMetricKind, ProviderBillingMetricResponse, ProviderBillingOverviewResponse, ProviderBillingOverviewRow, ProviderBillingStatus, ProviderKind, ProviderLocalSpendResponse};
 use uuid::Uuid;
 use crate::types::UsageEvent;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::utils::encryption::{encrypt_api_key, encrypt_object_values};
 
 fn should_show_billing_overview(status: &ProviderBillingStatus) -> bool {
@@ -117,7 +118,7 @@ impl Provider {
 		.bind(id)
 		.execute(&mut *tx)
 		.await?;
-		if crate::types::config_file::ConfigFileEntries::manages_provider(&mut *tx, id).await? {
+		if ConfigFileEntries::manages(&mut *tx, EntityKind::Provider, &[*id]).await? {
 			return Err(crate::utils::response::ErrorCode::ManagedByConfigFile.into());
 		}
 		tx.commit().await?;

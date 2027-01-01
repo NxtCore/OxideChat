@@ -148,7 +148,8 @@ impl Role {
 	/// Renames a role and replaces its permissions, audited in the same transaction. Built-in roles keep their name.
 	///
 	/// # Errors
-	/// Returns [`RoleError::Protected`] when a built-in role would be renamed, [`RoleError::LockOut`] when no role could
+	/// Returns [`RoleError::ManagedByConfigFile`] when the configuration file sets the role, [`RoleError::Protected`] when a
+	/// built-in role would be renamed, [`RoleError::LockOut`] when no role could
 	/// manage roles afterwards, [`RoleError::NotFound`] when it does not exist, and the errors of [`Role::create`] for a
 	/// bad request.
 	pub async fn update(pool: &PgPool, actor: &RoleActor<'_>, id: &Uuid, request: &SaveRoleRequest) -> Result<RoleResponse, RoleError> {
@@ -184,7 +185,7 @@ impl Role {
 	/// Deletes a role; its users lose it. Audited in the same transaction.
 	///
 	/// # Errors
-	/// Returns [`RoleError::Protected`] for a built-in role, [`RoleError::LockOut`] when no role could manage roles
+	/// Returns [`RoleError::Protected`] for a built-in role, [`RoleError::ManagedByConfigFile`] when the configuration file sets it, [`RoleError::LockOut`] when no role could manage roles
 	/// afterwards, [`RoleError::PermissionNotHeld`] when the actor does not hold all of its permissions, and
 	/// [`RoleError::NotFound`] when it does not exist.
 	pub async fn delete(pool: &PgPool, actor: &RoleActor<'_>, id: &Uuid) -> Result<(), RoleError> {
@@ -213,6 +214,31 @@ impl Role {
 		}
 		let role = Self::find_detailed(&mut **tx, id).await?.ok_or(RoleError::NotFound)?;
 		check_held(actor, &role.permissions)?;
+		if role.managed_by_config_file {
+			return Err(RoleError::ManagedByConfigFile);
+		}
 		Ok(role)
+	}
+
+	/// Stores a role as the configuration file describes it and returns its ID; without `id` it is created. The caller holds
+	/// [`Role::lock_managers`] and checks [`Role::check_managers_kept`] afterwards.
+	///
+	/// # Errors
+	/// Returns [`RoleError::NameTaken`], [`RoleError::UnknownPermission`], and [`RoleError::Protected`] when a built-in role
+	/// would be renamed.
+	pub async fn store_managed(tx: &mut Transaction<'_, Postgres>, id: Option<&Uuid>, name: &str, permissions: &[String]) -> Result<Uuid, RoleError> {
+		check_known(tx, permissions).await?;
+		let stored: Option<Uuid> = sqlx::query_scalar(
+			"INSERT INTO roles (id, name) VALUES (COALESCE($1, gen_random_uuid()), $2) \
+			 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name WHERE NOT roles.is_builtin OR roles.name = EXCLUDED.name RETURNING id",
+		)
+		.bind(id)
+		.bind(name)
+		.fetch_optional(&mut **tx)
+		.await
+		.map_err(map_write_error)?;
+		let id = stored.ok_or(RoleError::Protected)?;
+		replace_permissions(tx, &id, permissions).await?;
+		Ok(id)
 	}
 }

@@ -3,6 +3,7 @@ use crate::types::{AppError, AssignmentKind, AssignmentTarget, AssignmentsRespon
 use crate::utils::response::ErrorCode;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 /// Who may use the Images page while it is on; everyone unless an admin chose.
@@ -35,6 +36,13 @@ impl From<&ReplaceAssignmentsRequest> for ImagesPageAccess {
 
 impl ImagesPageAccess {
 	pub const ASSIGNMENT_KINDS: [AssignmentKind; 3] = [AssignmentKind::Everyone, AssignmentKind::Team, AssignmentKind::User];
+
+	/// Whether both choose the same teams and users, in any order.
+	#[must_use]
+	pub fn is_same(&self, other: &Self) -> bool {
+		let set = |ids: &[Uuid]| ids.iter().copied().collect::<HashSet<Uuid>>();
+		self.everyone == other.everyone && set(&self.team_ids) == set(&other.team_ids) && set(&self.user_ids) == set(&other.user_ids)
+	}
 
 	/// Whether the user is among those chosen here, directly or through a team.
 	///

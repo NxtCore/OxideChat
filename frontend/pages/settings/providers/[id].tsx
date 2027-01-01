@@ -1,7 +1,7 @@
 import {View, Text} from 'nsh';
 import {unref, each} from '../../../lib/vue';
 import SettingsPage from '../../../components/settings/SettingsPage';
-import ConfigFileBadge from '../../../components/settings/ConfigFileBadge';
+import ConfigFileNotice from '../../../components/settings/ConfigFileNotice';
 import ModelIcon from '../../../components/ModelIcon';
 import SettingsDetailSkeleton from '../../../components/settings/DetailSkeleton';
 import SettingsProvidersConnection from '../../../components/settings/providers/Connection';
@@ -230,13 +230,8 @@ export default function PagesSettingsProvidersId(props: ComponentProps) {
 											</ShadTabsList>
 										</ShadTabs>
 										<If when={managed.value}>
-											<View
-												class='mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 p-4'
-												role='status'
-												testID='provider-config-file'
-											>
-												<ConfigFileBadge />
-												<Text class='shrink text-sm text-muted-foreground'>{store.getTranslation('settings.config_file.provider_hint')}</Text>
+											<View class='block mb-5'>
+												<ConfigFileNotice hint='provider' testID='provider-config-file' />
 											</View>
 										</If>
 										<DisabledArea disabled={managed.value}>

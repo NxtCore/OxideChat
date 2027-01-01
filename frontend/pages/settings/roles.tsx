@@ -5,6 +5,7 @@ import {each} from '../../lib/vue';
 import {HtmlLabel} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
 import SettingsListSkeleton from '../../components/settings/ListSkeleton';
+import ConfigFileBadge from '../../components/settings/ConfigFileBadge';
 import {
 	ShadButton,
 	ShadDialog,
@@ -49,6 +50,7 @@ export default function PagesSettingsRoles(props: ComponentProps) {
 	const canEdit = computed(() => store.hasPermission(ADMIN_ROLES_EDIT));
 	const editorReadonly = computed(() => !!editing.value && !isEditable(editing.value));
 	const editorHint = computed(() => {
+		if (editing.value?.managed_by_config_file) return store.getTranslation('settings.config_file.role_hint');
 		if (editing.value?.is_builtin) return t('builtin_hint');
 		return t('not_held_hint');
 	});
@@ -56,7 +58,7 @@ export default function PagesSettingsRoles(props: ComponentProps) {
 	const groups = computed(() => groupPermissions(permissions.value).map(group => ({id: group.id, permissions: group.permissions.map(permission => permission.name)})));
 
 	function isEditable(role: RoleResponse): boolean {
-		return canEdit.value && role.permissions.every(permission => store.hasPermission(permission));
+		return canEdit.value && !role.managed_by_config_file && role.permissions.every(permission => store.hasPermission(permission));
 	}
 
 	function covers(wildcard: string, permission: string): boolean {
@@ -179,6 +181,9 @@ export default function PagesSettingsRoles(props: ComponentProps) {
 													<Text class='shrink min-w-auto font-medium text-foreground'>{role().name}</Text>
 													<If when={role().is_builtin}>
 														<Text class='shrink min-w-auto rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground'>{t('builtin')}</Text>
+													</If>
+													<If when={role().managed_by_config_file}>
+														<ConfigFileBadge />
 													</If>
 												</View>
 												<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>

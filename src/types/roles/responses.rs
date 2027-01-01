@@ -9,6 +9,8 @@ pub struct RoleResponse {
 	pub is_builtin: bool,
 	pub permissions: Vec<String>,
 	pub user_count: i64,
+	/// The configuration file of the server sets the role, so it cannot be changed here.
+	pub managed_by_config_file: bool,
 }
 
 #[derive(Debug, Serialize)]

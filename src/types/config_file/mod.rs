@@ -1,11 +1,13 @@
 //! The configuration file: its shape, a check that reports every problem with its place and a fix, and the start of the
 //! server, which applies the file and records what it manages.
 
+mod access;
 mod apply;
 mod check;
 mod command;
 mod document;
 mod entries;
+mod matcher;
 mod problem;
 mod provider;
 mod reference;
@@ -16,7 +18,7 @@ mod startup;
 pub use apply::refresh_references;
 pub use check::check;
 pub use command::{SUBCOMMAND, command};
-pub use entries::{ConfigFileEntries, ConfigFileResponse};
+pub use entries::{ConfigFileEntries, ConfigFileResponse, EntityKind};
 pub use reference::ConfigText;
 pub use startup::{PATH_VARIABLE, load};
 
@@ -27,6 +29,7 @@ pub use reference::References;
 #[cfg(test)]
 pub use schema::json_schema;
 
+use access::{RoleSection, SignInSection, TeamSection};
 use provider::ProviderSection;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -51,6 +54,16 @@ pub struct ConfigFile {
 	/// AI providers. The key names the provider in this file and must stay the same: changing it makes a new provider.
 	#[serde(default)]
 	pub providers: BTreeMap<String, ProviderSection>,
+	/// Ways to sign in besides email and password. The key is part of the address to register at the provider:
+	/// `<BASE_URL>/api/v1/auth/oauth/<key>/callback`.
+	#[serde(default)]
+	pub sign_in: BTreeMap<String, SignInSection>,
+	/// Roles and their permissions. The key names the role in this file and must stay the same.
+	#[serde(default)]
+	pub roles: BTreeMap<String, RoleSection>,
+	/// Teams and the models they may use. The key names the team in this file and must stay the same.
+	#[serde(default)]
+	pub teams: BTreeMap<String, TeamSection>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

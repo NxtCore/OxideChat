@@ -70,22 +70,30 @@ fn concerns_first_admin(problem: &Problem) -> bool {
 
 fn report(path: &str, applied: &Applied) {
 	println!("[CONFIG] Applied {path}");
-	let changes = &applied.providers;
-	let lines = [
-		("Changed settings", &applied.settings),
-		("Created providers", &changes.created),
-		("Taken over from the settings pages", &changes.adopted),
-		("Updated providers", &changes.updated),
-		("Disabled, because they are no longer in the file", &changes.disabled),
-	];
-	for (label, names) in lines.iter().filter(|(_, names)| !names.is_empty()) {
-		println!("[CONFIG] {label}: {}", names.join(", "));
+	if !applied.settings.is_empty() {
+		println!("[CONFIG] Changed settings: {}", applied.settings.join(", "));
+	}
+	for (kind, changes) in &applied.changes {
+		let label = kind.label();
+		let removed = if kind.is_disabled_when_removed() { "No longer in the file and disabled" } else { "No longer in the file" };
+		let lines = [
+			("Created", &changes.created),
+			("Taken over from the settings pages", &changes.adopted),
+			("Updated", &changes.updated),
+			(removed, &changes.removed),
+		];
+		for (action, names) in lines.iter().filter(|(_, names)| !names.is_empty()) {
+			println!("[CONFIG] {action} ({label}): {}", names.join(", "));
+		}
 	}
 	for name in &applied.duplicates {
 		eprintln!("[CONFIG] Another provider outside the file is also named `{name}`. Rename or delete it in the settings pages.");
 	}
 	for (setting, name) in &applied.unknown {
-		eprintln!("[CONFIG] `{name}` ({setting}) is not known yet. It is used once a model sync finds it.");
+		eprintln!("[CONFIG] `{name}` ({setting}) is not known yet. It is looked up again after every model sync.");
+	}
+	for (slug, error) in &applied.unreachable {
+		eprintln!("[CONFIG] `sign_in.{slug}` was not changed, because its issuer could not be asked for its addresses ({error}). It is tried again at the next start.");
 	}
 }
 

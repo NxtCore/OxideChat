@@ -1,15 +1,21 @@
+mod access;
+
+pub use access::ResolvedTeam;
+
 use super::document::Document;
 use super::problem::{FieldPath, Finding, Problem, Severity, closest};
 use super::provider::{AwsSection, ProviderSection};
 use super::reference::{ConfigText, IconImage, References};
 use super::schema::check_shape;
 use super::settings::{SettingsSection, StoredSettings};
+use super::access::TeamSection;
 use super::{ConfigFile, FirstAdmin};
+use crate::types::oauth::SaveOAuthProviderRequest;
 use crate::types::providers::{
 	AUTH_HEADERS, AwsRequest, CreateProviderRequest, FixedModel, MAX_PATHS, Protocol, Provider, ProviderKind, ProviderReportedCost, ReportedCostUnit, aws_region_fits,
 	google_auth_allowed, pricing_regions, valid_model_id, valid_path, valid_region, valid_source, valid_vendor,
 };
-use crate::types::{MAX_ALLOWED_PROVIDERS, is_reserved_model_id, is_reserved_provider_name, valid_slug};
+use crate::types::{MAX_ALLOWED_PROVIDERS, SaveRoleRequest, is_reserved_model_id, is_reserved_provider_name, valid_slug};
 use crate::utils::auth::{validate_email, validate_password, validate_username};
 use crate::utils::encryption::keeps_stored_secret;
 use crate::utils::outbound::is_allowed_ip;
@@ -40,6 +46,9 @@ pub struct ResolvedConfig {
 	pub icon: Option<Option<IconImage>>,
 	/// By their key in the file.
 	pub providers: BTreeMap<String, CreateProviderRequest>,
+	pub sign_in: BTreeMap<String, SaveOAuthProviderRequest>,
+	pub roles: BTreeMap<String, SaveRoleRequest>,
+	pub teams: BTreeMap<String, ResolvedTeam>,
 }
 
 pub struct ResolvedAdmin {
@@ -137,7 +146,7 @@ impl Checker<'_> {
 		let root = FieldPath::default();
 		let first_admin = file.first_admin.as_ref().and_then(|admin| self.first_admin(&root.join("first_admin"), admin));
 		let providers = root.join("providers");
-		self.provider_names(&providers, &file.providers);
+		self.names(&providers, "provider", MAX_NAME_LEN, file.providers.iter().map(|(key, provider)| (key.as_str(), provider.name.as_deref())));
 		let resolved_providers = file
 			.providers
 			.iter()
@@ -145,12 +154,16 @@ impl Checker<'_> {
 			.collect();
 		let settings_path = root.join("settings");
 		self.settings(&settings_path, &file.settings, &file.providers);
+		self.image_access(&settings_path.join("images").join("allowed_teams"), &file.settings, &file.teams);
 		let icon = file.settings.instance.as_ref().and_then(|instance| instance.icon.as_ref());
 		ResolvedConfig {
 			first_admin,
 			settings: self.stored_settings(&settings_path, &file.settings),
 			icon: icon.and_then(|icon| self.icon(&settings_path.join("instance").join("icon"), icon.as_deref())),
 			providers: resolved_providers,
+			sign_in: self.sign_in_providers(&root.join("sign_in"), &file.sign_in),
+			roles: self.roles(&root.join("roles"), &file.roles),
+			teams: self.teams(&root.join("teams"), &file.teams, &file.providers),
 		}
 	}
 
@@ -220,6 +233,14 @@ impl Checker<'_> {
 		}
 		if let Some(allowed) = settings.provider_routing.as_ref().and_then(|routing| routing.allowed_providers.as_ref()) {
 			self.allowed_providers(&path.join("provider_routing").join("allowed_providers"), allowed);
+		}
+	}
+
+	/// Only teams are possible, since users have no name in the file.
+	fn image_access(&mut self, path: &FieldPath, settings: &SettingsSection, teams: &BTreeMap<String, TeamSection>) {
+		let allowed = settings.images.as_ref().and_then(|images| images.allowed_teams.as_ref()).and_then(Option::as_ref);
+		for (index, team) in allowed.into_iter().flatten().enumerate() {
+			self.team_reference(&path.join(index), team, teams);
 		}
 	}
 
@@ -297,29 +318,31 @@ impl Checker<'_> {
 		);
 	}
 
-	fn provider_names(&mut self, path: &FieldPath, providers: &BTreeMap<String, ProviderSection>) {
-		let mut names: HashMap<String, &str> = HashMap::with_capacity(providers.len());
-		for (key, provider) in providers {
-			let name = provider.name.as_deref().unwrap_or(key).trim();
-			let own_path = path.join(key.as_str());
-			let place = if provider.name.is_some() { own_path.join("name") } else { own_path };
+	/// Checks the names of a section's entries, each given with its key, which stands in for a name that is left out.
+	fn names<'n>(&mut self, path: &FieldPath, kind: &str, max_len: usize, entries: impl Iterator<Item = (&'n str, Option<&'n str>)>) {
+		let mut names: HashMap<String, &str> = HashMap::new();
+		for (key, own_name) in entries {
+			let name = own_name.unwrap_or(key).trim();
+			let own_path = path.join(key);
+			let place = if own_name.is_some() { own_path.join("name") } else { own_path };
 			if let Some(other) = names.insert(name.to_lowercase(), key) {
-				self.error(&place, format!("The provider `{other}` has the same name."), "Give each provider its own `name`.");
+				self.error(&place, format!("The {kind} `{other}` has the same name."), format!("Give each {kind} its own `name`."));
 			}
-			if name.is_empty() || name.chars().count() > MAX_NAME_LEN || is_reserved_provider_name(name) {
-				self.error(&place, "The name is not allowed.", format!("Use 1 to {MAX_NAME_LEN} characters and not `presets`."));
+			if name.is_empty() || name.chars().count() > max_len {
+				self.error(&place, "The name is not allowed.", format!("Use 1 to {max_len} characters."));
+			} else if kind == "provider" && is_reserved_provider_name(name) {
+				self.error(&place, "The name is not allowed.", "Use another name than `presets`.");
 			}
 		}
 	}
 
+	/// Whether there is an error at `path` or below it.
+	fn is_broken(&self, path: &FieldPath) -> bool {
+		self.problems.iter().any(|problem| problem.severity == Severity::Error && problem.path.0.starts_with(&path.0))
+	}
+
 	fn provider(&mut self, path: &FieldPath, key: &str, provider: &ProviderSection) -> Option<CreateProviderRequest> {
-		if !valid_key(key) {
-			self.error(
-				path,
-				"The key is not allowed.",
-				format!("Use up to {MAX_KEY_LEN} lowercase letters, digits, `-` or `_`, and start with a letter or digit."),
-			);
-		}
+		self.key(path, key);
 		let base_url = self.base_url(&path.join("base_url"), provider.base_url.as_ref());
 		let api_key = self.secret(&path.join("api_key"), provider.api_key.as_ref());
 		let headers = self.headers(&path.join("extra_headers"), &provider.extra_headers);
@@ -329,11 +352,7 @@ impl Checker<'_> {
 		self.pricing(path, provider, base_url.as_deref());
 		self.models(&path.join("models"), provider.models.as_deref().unwrap_or_default());
 
-		let has_errors = self
-			.problems
-			.iter()
-			.any(|problem| problem.severity == Severity::Error && problem.path.0.starts_with(&path.0));
-		if has_errors {
+		if self.is_broken(path) {
 			return None;
 		}
 		let request = CreateProviderRequest {
@@ -365,10 +384,15 @@ impl Checker<'_> {
 	}
 
 	fn base_url(&mut self, path: &FieldPath, base_url: Option<&ConfigText>) -> Option<String> {
-		let base_url = self.text(path, base_url)?.trim_end_matches('/').to_owned();
-		let url = reqwest::Url::parse(&base_url).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
-		let Some(host) = url.as_ref().and_then(reqwest::Url::host_str).filter(|_| base_url.len() <= MAX_URL_LEN) else {
-			self.error(path, "This is not a web address.", "Enter an address such as `https://api.openai.com/v1`.");
+		self.web_address(path, base_url).map(|url| url.trim_end_matches('/').to_owned())
+	}
+
+	/// An address the server may send requests to.
+	fn web_address(&mut self, path: &FieldPath, address: Option<&ConfigText>) -> Option<String> {
+		let address = self.text(path, address)?.trim().to_owned();
+		let url = reqwest::Url::parse(&address).ok().filter(|url| matches!(url.scheme(), "http" | "https"));
+		let Some(host) = url.as_ref().and_then(reqwest::Url::host_str).filter(|_| address.len() <= MAX_URL_LEN) else {
+			self.error(path, "This is not a web address.", "Enter an address such as `https://api.example.com/v1`.");
 			return None;
 		};
 		if host.trim_matches(['[', ']']).parse().is_ok_and(|ip| !is_allowed_ip(ip, true)) {
@@ -379,7 +403,7 @@ impl Checker<'_> {
 			);
 			return None;
 		}
-		Some(base_url)
+		Some(address)
 	}
 
 	fn headers(&mut self, path: &FieldPath, headers: &BTreeMap<String, ConfigText>) -> Map<String, Value> {

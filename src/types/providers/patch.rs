@@ -1,7 +1,7 @@
 use super::rows::ProviderCredentials;
 use super::{Provider, ProviderKind, ProviderReportedCost};
 use crate::types::AppError;
-use crate::types::config_file::ConfigFileEntries;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::provider_status::sources::source_for;
 use crate::utils::encryption::{encrypt_object_values, keeps_stored_secret};
 use crate::utils::outbound::same_origin;
@@ -94,7 +94,7 @@ impl Provider {
 	pub async fn patch_system(pool: &sqlx::PgPool, id: &Uuid, patch: &ProviderPatch<'_>) -> Result<Option<Self>, AppError> {
 		let mut tx = pool.begin().await?;
 		let updated = Self::patch_in(&mut tx, id, patch).await?;
-		if ConfigFileEntries::manages_provider(&mut *tx, id).await? {
+		if ConfigFileEntries::manages(&mut *tx, EntityKind::Provider, &[*id]).await? {
 			return Err(ErrorCode::ManagedByConfigFile.into());
 		}
 		tx.commit().await?;

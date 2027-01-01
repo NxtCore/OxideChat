@@ -4,6 +4,7 @@ import {dom, IntersectionObserver} from '../../lib/dom';
 import {cx} from '../../lib/utils';
 import {HtmlButton, HtmlLabel, HtmlImg, Markup} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
+import ConfigFileNotice from '../../components/settings/ConfigFileNotice';
 import {
 	ShadButton,
 	ShadInput,
@@ -81,6 +82,8 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 
 	const canEdit = computed(() => store.hasPermission(ADMIN_TEAMS_EDIT));
 	const manager = computed(() => selectedTeam.value?.managed_by ?? null);
+	const inConfigFile = computed(() => selectedTeam.value?.managed_by_config_file ?? false);
+	const locked = computed(() => !canEdit.value || inConfigFile.value);
 
 	const settingsForm = useSettingsForm({
 		value: () => form,
@@ -332,7 +335,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 			form={unref(settingsForm)}
 			actionsSlot={() => (
 				<>
-					<If when={canEdit.value && selectedTeam.value && !selectedTeam.value.is_default}>
+					<If when={!locked.value && selectedTeam.value && !selectedTeam.value.is_default}>
 						<ShadButton
 							class='gap-2 text-destructive hover:text-destructive'
 							variant='outline'
@@ -452,6 +455,9 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 					}
 				>
 					<View class='shrink block space-y-4'>
+						<If when={inConfigFile.value}>
+							<ConfigFileNotice hint='team' testID='team-config-file' />
+						</If>
 						<If when={manager.value}>
 							<View class='flex items-start gap-3 rounded-lg border border-border bg-muted/30 p-4' testID='team-managed-note'>
 								<Link2 class='mt-0.5 h-4 w-4 shrink-0 text-muted-foreground' />
@@ -476,7 +482,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 										onUpdateModelValue={($value: any) => {
 											form.name = $value;
 										}}
-										disabled={!canEdit.value || selectedTeam.value.is_default || manager.value !== null}
+										disabled={locked.value || selectedTeam.value.is_default || manager.value !== null}
 										testID='team-name'
 									/>
 								</View>
@@ -489,7 +495,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 										onUpdateModelValue={($value: any) => {
 											form.description = $value;
 										}}
-										disabled={!canEdit.value}
+										disabled={locked.value}
 										rows='1'
 									/>
 								</View>
@@ -587,7 +593,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 										onUpdateModelValue={($value: any) => {
 											form.default_model_id = $value;
 										}}
-										disabled={!canEdit.value}
+										disabled={locked.value}
 										endpoint={adminModelsPath}
 										selectedModelEndpoint={adminModelsPath}
 										valueMode='uuid'
@@ -602,7 +608,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 											onUpdateModelValue={($value: any) => {
 												form.allow_all_models = $value;
 											}}
-											disabled={!canEdit.value}
+											disabled={locked.value}
 										/>
 										<View class='shrink min-w-auto block space-y-0.5'>
 											<ShadLabel class='cursor-pointer'>
@@ -644,7 +650,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 														<HtmlLabel class='flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-accent/40'>
 															<ShadCheckbox
 																modelValue={form.provider_ids.includes(provider().id)}
-																disabled={!canEdit.value}
+																disabled={locked.value}
 																onUpdateModelValue={checked => toggleId(form.provider_ids, provider().id, Boolean(checked))}
 															/>
 															<Text class='shrink truncate text-sm text-foreground'>{provider().name}</Text>
@@ -680,7 +686,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 																>
 																	<ShadCheckbox
 																		modelValue={form.model_ids.includes(model().id) || isProviderGranted(model().provider.id)}
-																		disabled={!canEdit.value || isProviderGranted(model().provider.id)}
+																		disabled={locked.value || isProviderGranted(model().provider.id)}
 																		onUpdateModelValue={checked => toggleId(form.model_ids, model().id, Boolean(checked))}
 																	/>
 																	<View class='flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted overflow-hidden'>
@@ -753,7 +759,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 										onUpdateModelValue={($value: any) => {
 											selectorMode.value = $value;
 										}}
-										disabled={!canEdit.value}
+										disabled={locked.value}
 									>
 										<ShadSelectTrigger class='w-64' testID='team-provider-selector'>
 											<ShadSelectValue />
@@ -784,7 +790,7 @@ export default function PagesSettingsTeams(props: ComponentProps) {
 											form.provider_routing.allowed_providers = $value;
 										}}
 										within={store.base?.provider_routing.allowed_providers ?? null}
-										disabled={!canEdit.value}
+										disabled={locked.value}
 										canSync={store.hasPermission(ADMIN_CONFIG_EDIT)}
 										testId='team-allowed-providers'
 									/>

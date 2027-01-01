@@ -121,9 +121,6 @@ pub async fn replace_image_assignments(State(state): State<Arc<JobState>>, auth:
 		return Err(ErrorCode::ValidationFailed.into());
 	}
 	let access = ImagesPageAccess::from(&req);
-	Config::get()
-		.replace_image_access(&state.db, &auth.id, &access)
-		.await
-		.map_err(|error| error.map_or_else(|| ErrorCode::ValidationFailed.into(), AppError::from))?;
+	Config::get().replace_image_access(&state.db, &auth.id, &access).await?;
 	json_ok(access.assignments(&state.db).await?)
 }

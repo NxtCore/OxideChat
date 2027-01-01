@@ -11,3 +11,14 @@ providers:
         extra_headers: {X-Team: chat}
         enabled: false
         models: [{id: file-model}]
+sign_in:
+    from-file:
+        name: Login from the file
+        endpoints: {authorization_url: http://127.0.0.1:9/a, token_url: http://127.0.0.1:9/t, userinfo_url: http://127.0.0.1:9/u}
+        client_id: chat
+        client_secret: {env: E2E_CONFIG_FILE_KEY}
+        enabled: false
+roles:
+    from-file: {name: Role from the file, permissions: [admin.analytics.view]}
+teams:
+    from-file: {name: Team from the file, description: Set by the server, providers: [from-file]}

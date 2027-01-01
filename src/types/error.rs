@@ -121,6 +121,7 @@ impl AppError {
 			Self::Preset(error) => preset_error_code(error),
 			Self::Role(error) => role_error_code(error),
 			Self::Team(TeamError::Managed) => ErrorCode::TeamManagedByScim,
+			Self::Team(TeamError::ManagedByConfigFile) => ErrorCode::ManagedByConfigFile,
 			Self::Team(TeamError::Database(_)) => ErrorCode::DatabaseError,
 			Self::Arena(ArenaError::NotFound) => ErrorCode::NotFound,
 			Self::Arena(ArenaError::Decided) => ErrorCode::ArenaRoundDecided,
@@ -280,6 +281,7 @@ fn role_error_code(error: &RoleError) -> ErrorCode {
 		RoleError::LockOut => ErrorCode::RoleLockOut,
 		RoleError::NotFound => ErrorCode::NotFound,
 		RoleError::TeamManaged => ErrorCode::TeamManagedByScim,
+		RoleError::ManagedByConfigFile => ErrorCode::ManagedByConfigFile,
 		RoleError::Database(_) => ErrorCode::InternalError,
 	}
 }

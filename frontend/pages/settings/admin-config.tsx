@@ -729,6 +729,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 					<If when={form.images.enabled}>
 						<SettingsRow
 							label={store.getTranslation('settings.admin_config.images_access')}
+							managed={configFile.manages('image_access')}
 							hint={store.getTranslation('settings.admin_config.images_access_hint')}
 							stacked
 						>
@@ -737,7 +738,7 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 									context='images'
 									kinds={unref(imageAssignments).data.value.kinds}
 									modelValue={unref(imageAssignments).targets.value}
-									disabled={!canEdit.value || unref(settingsForm).saving}
+									disabled={locked('image_access')}
 									describe={() => store.getTranslation('settings.admin_config.images_access_describe')}
 									emptyHint={store.getTranslation('settings.admin_config.images_access_empty')}
 									testId='config-images-targets'
