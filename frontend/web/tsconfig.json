@@ -13,5 +13,5 @@
 		"noEmit": true
 	},
 	"include": ["*.ts", "*.tsx", "replaced", "office"],
-	"exclude": ["main.ts", "office/pane.ts", "*.test.ts"]
+	"exclude": ["main.ts", "office/pane.ts", "**/*.test.ts"]
 }

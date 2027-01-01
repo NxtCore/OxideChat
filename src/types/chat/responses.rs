@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::i18n::Language;
 use crate::types::ProviderRoutingSettings;
 use crate::types::models::Model;
+use crate::types::office::OfficeApp;
 use super::{ChatSampling, ChatStyle, EasterEgg, CostDetails, Message, ReasoningDetails, RequestSettings, ShareVisibility, ThemeCssVars, ToolExecutionResponse, UsageDetails, UserPreferences};
 
 #[derive(Debug, Serialize)]
@@ -372,15 +373,19 @@ pub enum StreamData {
 		tool_function: Option<Uuid>,
 		tool_name: Option<String>,
 	},
-	/// Emitted when the AI calls a user-owned MCP tool that must run client-side.
-	/// The browser executes the tool against the local MCP server and POSTs the
+	/// Emitted when the AI calls a tool that must run client-side: a user-owned MCP tool, which the browser executes
+	/// against the local MCP server, or a tool of the Office app whose pane shows the chat. The client POSTs the
 	/// result back via the tool-result endpoint before the stream can continue.
 	ClientToolCall {
 		id: String,
 		name: String,
 		args: serde_json::Value,
-		mcp_server_id: Uuid,
-		mcp_tool_name: String,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		mcp_server_id: Option<Uuid>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		mcp_tool_name: Option<String>,
+		#[serde(skip_serializing_if = "Option::is_none")]
+		office_app: Option<OfficeApp>,
 	},
 	Tokens {
 		input: u32,

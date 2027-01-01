@@ -15,6 +15,14 @@ const standIn = () => {
 		messageParent: (message: string, {targetOrigin}: {targetOrigin: string}) => window.opener.postMessage(message, targetOrigin),
 	};
 	Object.assign(window, {
+		wordSelection: '',
+		Word: {
+			run: (batch: (context: unknown) => Promise<unknown>) =>
+				batch({
+					document: {getSelection: () => ({getReviewedText: () => ({value: (window as unknown as {wordSelection: string}).wordSelection})})},
+					sync: async () => {},
+				}),
+		},
 		Office: {
 			AsyncResultStatus: {Succeeded: 'succeeded'},
 			EventType: {DialogMessageReceived: 'message', DialogEventReceived: 'event'},

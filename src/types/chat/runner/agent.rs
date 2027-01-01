@@ -2,6 +2,7 @@ use super::prepare::{PreparedTurn, TurnRole};
 use super::subagents::{AgentEvent, AgentResult, Subagents, TurnOutcome, agent_result_message, is_agent_tool};
 use super::title::{TitleJob, first_user_text, generate_title};
 use super::tools::{execute_tool_by_name, get_client_tool_info};
+use crate::types::office::OfficeApp;
 use crate::types::rag::{KNOWLEDGE_TOOL, KnowledgeBase, RagError, run_knowledge_tool};
 use crate::ai;
 use crate::types::{
@@ -84,6 +85,7 @@ pub(crate) struct AgentRun {
 	active: bool,
 	arena_round_id: Option<Uuid>,
 	knowledge_base_ids: Vec<Uuid>,
+	office_app: Option<OfficeApp>,
 	start_time: Instant,
 	base_ir: ChatRequestIR,
 	allowed_tool_names: HashSet<String>,
@@ -191,6 +193,7 @@ impl AgentRun {
 			active: turn.active,
 			arena_round_id: turn.arena_round_id,
 			knowledge_base_ids: turn.knowledge_base_ids,
+			office_app: turn.office_app,
 			start_time,
 			base_ir,
 			allowed_tool_names,
@@ -421,23 +424,31 @@ impl AgentRun {
 		call.name == KNOWLEDGE_TOOL && !self.knowledge_base_ids.is_empty()
 	}
 
-	async fn client_tool(&self, call: &ToolCall) -> Option<(StreamData, Uuid, PendingCall)> {
+	pub(crate) async fn client_tool(&self, call: &ToolCall) -> Option<(StreamData, Option<Uuid>, PendingCall)> {
 		if !self.is_offered_tool(&call.name) || self.is_knowledge_call(call) || self.role == TurnRole::Background {
 			return None;
 		}
-		let (mcp_server_id, mcp_tool_name, tool_id) = get_client_tool_info(&self.state.db, &call.name, self.user_id).await?;
+		let office_app = self.office_app.filter(|app| app.has_tool(&call.name));
+		let (mcp_server_id, mcp_tool_name, tool_id) = match office_app {
+			Some(_) => (None, None, None),
+			None => {
+				let (server_id, tool_name, tool_id) = get_client_tool_info(&self.state.db, &call.name, self.user_id).await?;
+				(Some(server_id), Some(tool_name), Some(tool_id))
+			}
+		};
 		let event = StreamData::ClientToolCall {
 			id: call.id.clone(),
 			name: call.name.clone(),
 			args: call.args.clone(),
 			mcp_server_id,
 			mcp_tool_name,
+			office_app,
 		};
 		let pending = self.state.client_tool_pending.register(call.id.clone(), self.user_id).await;
 		Some((event, tool_id, pending))
 	}
 
-	async fn await_client_result(&self, call_id: &str, tool_id: Uuid, mut pending: PendingCall) -> ToolOutput {
+	async fn await_client_result(&self, call_id: &str, tool_id: Option<Uuid>, mut pending: PendingCall) -> ToolOutput {
 		let output = tokio::select! {
 			result = pending.wait(std::time::Duration::from_secs(120)) => result.unwrap_or_else(|| {
 				tracing::warn!(call_id, "client tool call timed out or failed");
@@ -448,7 +459,7 @@ impl AgentRun {
 		ToolOutput {
 			output,
 			error: None,
-			tool_id: Some(tool_id),
+			tool_id,
 			function_id: None,
 		}
 	}

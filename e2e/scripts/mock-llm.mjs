@@ -128,6 +128,7 @@ function replyFor(body) {
 		return INTERACTIVE_DEMO_REPLY;
 	}
 	if (last?.role === 'tool' && String(last.content).includes('agent_id')) return 'Mock: started the subagents.';
+	if (last?.role === 'tool' && String(last.content).includes('total_characters')) return `Mock selection: ${JSON.parse(last.content).text}`;
 	if (last?.role === 'tool') {
 		let source;
 		try {
@@ -144,6 +145,12 @@ function replyFor(body) {
 function wantsKnowledge(body) {
 	const offered = (body.tools ?? []).some(tool => tool.function?.name === 'knowledge_search');
 	return offered && (body.messages ?? []).at(-1)?.role === 'user';
+}
+
+// Reads the selection in Word when asked for it and the tool is offered.
+function wantsSelection(body) {
+	const offered = (body.tools ?? []).some(tool => tool.function?.name === 'word_read_selection');
+	return offered && (body.messages ?? []).at(-1)?.role === 'user' && lastUserText(body).includes('READ_SELECTION');
 }
 
 // When the agent tools are offered, searches for mock-slow, then starts two subagents: one on the chat's own model
@@ -565,8 +572,10 @@ async function streamCompletion(req, res, body, model) {
 		res.write('data: [DONE]\n\n');
 		return res.end();
 	}
-	if (wantsKnowledge(body)) {
-		const call = {index: 0, id: 'call_knowledge', type: 'function', function: {name: 'knowledge_search', arguments: JSON.stringify({query: lastUserText(body)})}};
+	if (wantsSelection(body) || wantsKnowledge(body)) {
+		const call = wantsSelection(body)
+			? {index: 0, id: `call_selection_${created}`, type: 'function', function: {name: 'word_read_selection', arguments: '{}'}}
+			: {index: 0, id: 'call_knowledge', type: 'function', function: {name: 'knowledge_search', arguments: JSON.stringify({query: lastUserText(body)})}};
 		send(chunk({tool_calls: [call]}));
 		send(chunk({}, 'tool_calls'));
 		send({id, object: 'chat.completion.chunk', created, model, choices: [], usage: usage()});

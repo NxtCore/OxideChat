@@ -5,6 +5,7 @@ use uuid::Uuid;
 use super::ShareVisibility;
 use crate::types::{AttachmentSettings, ChatStyle, EasterEgg, StorageSettings, ProviderRoutingSettings, Registration, TemporaryChatSettings, ThemeCssVars, TitleGeneration};
 use crate::i18n::Language;
+use crate::types::office::OfficeApp;
 use crate::utils::response::ErrorCode;
 
 /// Distinguishes an absent field (`None`) from an explicit JSON `null` (`Some(None)`),
@@ -315,6 +316,9 @@ pub struct StreamRequest {
 	/// The user's MCP accounts this chat may not use from this turn on; `None` keeps the chat's current choice.
 	#[serde(default)]
 	pub excluded_mcp_connection_ids: Option<Vec<Uuid>>,
+	/// The Office app whose task pane sends the request and runs the app's tools; `None` everywhere else.
+	#[serde(default)]
+	pub office_app: Option<OfficeApp>,
 }
 
 const MAX_CUSTOM_SAMPLING_FIELDS: usize = 32;

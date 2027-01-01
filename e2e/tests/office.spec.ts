@@ -1,5 +1,5 @@
 import type {Page} from '@playwright/test';
-import {ADMIN} from './support/constants';
+import {ADMIN, LLM} from './support/constants';
 import {pickModel} from './support/chat';
 import {test, expect} from './support/fixtures';
 import {serveOfficeJs} from './support/office';
@@ -50,6 +50,21 @@ test('a signed-in browser signs the pane in, which then chats and stays signed i
 	await page.reload();
 	await expect(page.locator('textarea').first()).toBeVisible();
 	await expect(page.getByTestId('office-sign-in')).toHaveCount(0);
+});
+
+test('the model reads the text selected in the document', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await page.evaluate(() => Object.assign(window, {wordSelection: 'The notice period is ninety days.\r'}));
+	const result = page.waitForRequest(request => request.url().endsWith('/stream/tool-result'));
+	const composer = page.locator('textarea').first();
+	await composer.fill('READ_SELECTION What does this say?');
+	await composer.press('Enter');
+	expect((await result).postDataJSON().result).toEqual({text: 'The notice period is ninety days.', total_characters: 33});
+	const reply = page.locator('[data-testid="message"][data-role="assistant"]');
+	await expect(reply.getByText('Mock selection: The notice period is ninety days.')).toBeVisible();
 });
 
 test('ending the session in the settings signs the pane out', async ({page, api}) => {

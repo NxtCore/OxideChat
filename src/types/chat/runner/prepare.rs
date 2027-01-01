@@ -18,6 +18,7 @@ use axum::response::{
 	sse::{Event, KeepAlive, Sse},
 };
 use crate::types::rag::{KNOWLEDGE_BUILTIN, KnowledgeBase, ModelAccess, ModelTargets, RoutedModel, add_knowledge_tool, turn_knowledge_bases};
+use crate::types::office::OfficeApp;
 use crate::types::provider_routing::{narrow, not_allowed_key};
 use crate::types::tools::McpConnection;
 use omniference::types::{ChatRequestIR, ProviderRouting};
@@ -85,6 +86,8 @@ pub struct PreparedTurn {
 	pub(crate) arena_round_id: Option<Uuid>,
 	/// Knowledge bases the knowledge tool may search in this turn; checked again when it runs.
 	pub(crate) knowledge_base_ids: Vec<Uuid>,
+	/// The Office app whose tools the turn offers.
+	pub(crate) office_app: Option<OfficeApp>,
 	/// Stops the turn: the Stop button, a cancelled subagent or a stopped main turn.
 	pub(crate) cancel: CancellationToken,
 	/// The turn's registration in `JobState::running_turns`, removed when the turn ends.
@@ -519,6 +522,7 @@ pub(super) async fn prepare_subagent_turn(
 		provider_routing_mode: None,
 		knowledge_base_ids: None,
 		excluded_mcp_connection_ids: None,
+		office_app: None,
 	};
 	let (mut turn, _) = prepare_single(state, user, child, &req, (&model, preset)).await?;
 	turn.role = TurnRole::Background;
@@ -608,6 +612,7 @@ async fn prepare_single(
 	)?;
 	let capabilities = system_config.as_ref().and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
 	offer_knowledge(&mut ir, &mut knowledge, tool_enabled, capabilities);
+	let office_app = offer_office_tools(&mut ir, req.office_app, capabilities);
 
 	let turn = PreparedTurn {
 		chat_id,
@@ -626,6 +631,7 @@ async fn prepare_single(
 		active: true,
 		arena_round_id: None,
 		knowledge_base_ids: knowledge.iter().map(|base| base.id).collect(),
+		office_app,
 		cancel: CancellationToken::new(),
 		running: None,
 		agents: None,
@@ -642,16 +648,28 @@ fn requested_tools(req: &StreamRequest, preset: Option<&Preset>) -> Vec<String> 
 	}
 }
 
+/// Whether a model with `capabilities` calls tools; one without any listed is taken to.
+fn calls_tools(capabilities: &[String]) -> bool {
+	capabilities.is_empty() || capabilities.iter().any(|capability| capability == "TOOLS")
+}
+
 /// Offers the knowledge tool for `knowledge` while its tool row is on and the model calls tools; otherwise no base is searched.
 fn offer_knowledge(ir: &mut ChatRequestIR, knowledge: &mut Vec<KnowledgeBase>, tool_enabled: bool, capabilities: &[String]) {
 	if !tool_enabled {
 		knowledge.clear();
 		return;
 	}
-	if !capabilities.is_empty() && !capabilities.iter().any(|capability| capability == "TOOLS") {
+	if !calls_tools(capabilities) {
 		knowledge.clear();
 	}
 	add_knowledge_tool(ir, knowledge);
+}
+
+/// Offers the tools of the Office app that sent the turn when the model calls tools; returns the app whose tools it offered.
+pub(crate) fn offer_office_tools(ir: &mut ChatRequestIR, app: Option<OfficeApp>, capabilities: &[String]) -> Option<OfficeApp> {
+	let app = app.filter(|_| calls_tools(capabilities))?;
+	app.offer_tools(ir);
+	Some(app)
 }
 
 /// Whether the knowledge tool row is among the tools this turn may call.
