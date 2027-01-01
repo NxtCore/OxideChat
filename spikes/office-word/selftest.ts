@@ -120,9 +120,11 @@ async function drive(browserType: BrowserType, port: number): Promise<void> {
 
 		await frame.locator('#run-edits').click();
 		await expect(frame.locator('#result-leave-one-change')).toHaveClass('pass');
+		await expect(frame.locator('#results .skip')).toHaveCount(0);
+		await expect(frame.locator('#result-tracked-edit-long')).toContainText('"lastRangeHasMark":true');
 		await frame.locator('#run-edits').click();
 		await expect(frame.locator('#result-edit-document')).toHaveClass('skip');
-		await expect(frame.locator('#result-search-length')).toContainText('"256":"SearchStringInvalidOrTooLong"');
+		await expect(frame.locator('#result-search-length')).toContainText('"300":"SearchStringInvalidOrTooLong"');
 		await expect(frame.locator('#results .fail')).toHaveCount(0);
 
 		await frame.locator('#save').click();
@@ -131,7 +133,7 @@ async function drive(browserType: BrowserType, port: number): Promise<void> {
 		await open(`http://localhost:${port}/office/word.html`);
 		await expect(frame.locator('#result-still-signed-in')).toHaveClass('pass');
 		await frame.locator('#run-environment').click();
-		await expect(frame.locator('#result-cookie-in-pane')).toContainText('does not work');
+		await expect(frame.locator('#result-cookie-in-pane')).toContainText('Signed in, but');
 		await expect(frame.locator('#result-csp-violations')).toHaveClass('pass');
 		console.log(`[${name}] pass`);
 	} catch (error) {

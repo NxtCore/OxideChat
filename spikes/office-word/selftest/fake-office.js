@@ -2,6 +2,7 @@
 	history.pushState = null;
 	history.replaceState = null;
 
+	const MARK = '\r';
 	const text = runs => runs.map(run => run.text).join('');
 	const visible = (paragraph, version) => text(paragraph.runs.filter(run => run.change !== (version === 'Original' ? 'Added' : 'Deleted')));
 	const doc = {mode: 'Off', nextId: 1, paragraphs: []};
@@ -29,7 +30,7 @@
 		return {
 			start,
 			end,
-			text: text(paragraph.runs).slice(start, end),
+			text: (text(paragraph.runs) + MARK).slice(start, end),
 			font: {
 				get bold() {
 					const from = split(paragraph, start);
@@ -40,9 +41,11 @@
 					for (const run of paragraph.runs.slice(from, split(paragraph, end))) run.bold = value;
 				},
 			},
+			getRange: location => (location === 'Start' ? range(paragraph, start, start) : range(paragraph, start, end)),
 			expandTo: other => range(paragraph, Math.min(start, other.start), Math.max(end, other.end)),
 			insertText(value, where) {
 				if (where !== 'Replace') throw new Error(`The stand-in does not support ${where}`);
+				if (end > text(paragraph.runs).length || value.includes(MARK)) throw new Error('This would replace the paragraph mark');
 				const from = split(paragraph, start);
 				const removed = paragraph.runs.slice(from, split(paragraph, end));
 				const added = {text: value, bold: removed[0]?.bold ?? false, change: doc.mode === 'TrackAll' ? 'Added' : undefined};
@@ -50,7 +53,13 @@
 				paragraph.runs.splice(from, removed.length, ...kept, added);
 			},
 			getTrackedChanges: () => changes([paragraph]),
+			getTextRanges: () => words(paragraph),
 		};
+	}
+
+	function words(paragraph) {
+		let offset = 0;
+		return collection((text(paragraph.runs) + MARK).split(/(?<= )/).map(word => range(paragraph, offset, (offset += word.length))));
 	}
 
 	function changes(paragraphs) {
@@ -63,7 +72,7 @@
 		};
 	}
 
-	function proxy(paragraph) {
+	function proxy(paragraph, isCurrent = () => true) {
 		return {
 			load() {},
 			get text() {
@@ -73,17 +82,18 @@
 				return paragraph.id;
 			},
 			getText: () => result(visible(paragraph, 'Current')),
-			getReviewedText: version => result(visible(paragraph, version)),
-			getRange: () => range(paragraph, 0, text(paragraph.runs).length),
+			getReviewedText: version => result(visible(paragraph, version) + MARK),
+			getRange(location) {
+				const length = text(paragraph.runs).length;
+				return range(paragraph, location === 'End' ? length : 0, location === 'Start' ? 0 : length + (location === 'Content' || location === 'End' ? 0 : 1));
+			},
 			get font() {
 				return range(paragraph, 0, text(paragraph.runs).length).font;
 			},
-			getTextRanges() {
-				let offset = 0;
-				return collection(text(paragraph.runs).split(/(?<= )/).map(word => range(paragraph, offset, (offset += word.length))));
-			},
+			getTextRanges: () => words(paragraph),
 			search(query) {
-				if (query.length > 255) throw Object.assign(new Error('The search string is too long.'), {code: 'SearchStringInvalidOrTooLong'});
+				if (!isCurrent()) throw Object.assign(new Error('GeneralException'), {code: 'GeneralException', debugInfo: {errorLocation: 'Document._GetObjectByReferenceId'}});
+				if (query.length > 256) throw Object.assign(new Error('The search string is too long.'), {code: 'SearchStringInvalidOrTooLong'});
 				const at = text(paragraph.runs).indexOf(query);
 				return collection(at < 0 ? [] : [range(paragraph, at, at + query.length)]);
 			},
@@ -100,13 +110,15 @@
 		};
 	}
 
+	let loads = 0;
 	const body = {
 		load() {},
 		get text() {
 			return doc.paragraphs.map(paragraph => visible(paragraph, 'Current')).join('\n');
 		},
 		get paragraphs() {
-			return {...collection(doc.paragraphs.map(proxy)), getFirst: () => proxy(doc.paragraphs[0])};
+			const load = ++loads;
+			return {...collection(doc.paragraphs.map(paragraph => proxy(paragraph, () => load === loads))), getFirst: () => proxy(doc.paragraphs[0])};
 		},
 		insertParagraph(value) {
 			const added = create(value);

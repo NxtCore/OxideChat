@@ -39,6 +39,8 @@ async function checkToken(id: string): Promise<void> {
 	await test(id, async () => {
 		const me = await api('/api/v1/users/@me');
 		if (!me.ok) throw new Error(`The token was refused (${me.status})`);
+		const cookie = await fetch('/api/v1/users/@me', {credentials: 'include'});
+		record('cookie-in-pane', 'info', cookie.ok ? 'The normal session cookie works in the pane' : `Signed in, but the normal session cookie does not work in the pane (${cookie.status})`);
 		await loadModels(select);
 		return 'The token works in the pane';
 	});

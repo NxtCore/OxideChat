@@ -48,12 +48,6 @@ export async function environment(): Promise<void> {
 		return {partitionKey: Office.context.partitionKey === undefined ? 'undefined' : 'set'};
 	});
 
-	await test('cookie-sign-in', async () => {
-		const response = await fetch('/api/v1/users/@me', {credentials: 'include'});
-		record('cookie-in-pane', 'info', response.ok ? 'The normal session cookie works in the pane' : `The normal session cookie does not work in the pane (${response.status})`);
-		return 'Checked';
-	});
-
 	await test('app-refuses-framing', async () => {
 		const response = await fetch('/', {credentials: 'omit'});
 		const frameOptions = response.headers.get('x-frame-options');

@@ -14,8 +14,9 @@ It is a small server in front of an existing OxideChat. It adds `/office/*` and 
 | Does sign-in through the Office dialog work, and does it last? | `dialog`, `token`, `still-signed-in`, `cookie-in-pane` |
 | Does an answer stream? | `stream` |
 | How long may a search text be? | `search-length` |
-| Does a tracked edit in a long paragraph touch only the changed words? | `tracked-edit-long`, `only-the-change-is-tracked`, `neighbours-unchanged` |
+| Does a tracked edit in the middle and at the end of a paragraph touch only the changed words? | `tracked-edit-middle`, `tracked-edit-long`, `only-the-change-is-tracked`, `neighbours-unchanged` |
 | Which way of reading a paragraph is right after an edit? | `read-back`, `read-back-variants` |
+| Can a paragraph still be used after the list of paragraphs is loaded again? | `held-paragraph-after-reload` |
 | Do paragraph IDs survive inserts and edits? | `paragraph-id`, `paragraph-id-after-edit` |
 
 ## Start it
