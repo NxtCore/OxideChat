@@ -38,6 +38,8 @@ export default function SettingsAssignmentPicker(
 		single?: boolean;
 		confirm?: boolean;
 		disabled?: boolean;
+		/** A kind that is only shown, because the targets of it are set elsewhere. */
+		lockedKind?: AssignmentKind;
 		description?: string;
 		describe?: (target: AssignmentOption) => string;
 		inheritedHint?: string | ((target: AssignmentTarget) => string | undefined);
@@ -103,6 +105,7 @@ export default function SettingsAssignmentPicker(
 	const matches = (option: AssignmentOption) => labelOf(option).toLowerCase().includes(search.value.trim().toLowerCase());
 
 	const isFixed = (target?: AssignmentTarget) => !!target && (target.inherited || target.owner);
+	const isLocked = (target: AssignmentOption) => target.kind === props.lockedKind;
 	const canAdd = computed(() => !props.single && !props.disabled);
 	const selected = computed(() => new Map(props.modelValue.map(target => [keyOf(target), target])));
 
@@ -320,7 +323,7 @@ export default function SettingsAssignmentPicker(
 														<HtmlButton
 															class='flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none disabled:pointer-events-none disabled:opacity-60'
 															type='button'
-															disabled={isFixed(selected.value.get(keyOf(option())))}
+															disabled={isLocked(option()) || isFixed(selected.value.get(keyOf(option())))}
 															testID={`${props.testId}-option-${keyOf(option())}`}
 															onClick={() => {
 																toggle(option());
@@ -508,7 +511,7 @@ export default function SettingsAssignmentPicker(
 																	</ShadSelectContent>
 																</ShadSelect>
 															</If>
-															<If when={!props.disabled && !isFixed(target())}>
+															<If when={!props.disabled && !isLocked(target()) && !isFixed(target())}>
 																<ShadButton
 																	class='h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive'
 																	variant='ghost'

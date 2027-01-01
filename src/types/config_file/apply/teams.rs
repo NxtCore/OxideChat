@@ -1,4 +1,4 @@
-use super::{Applied, ApplyError, Changes};
+use super::{Applied, ApplyError, Changes, ReferenceChanges};
 use crate::types::config_file::check::ResolvedConfig;
 use crate::types::config_file::entries::{ConfigFileEntries, EntityKind, ManagedEntity};
 use crate::types::config_file::matcher::Matcher;
@@ -43,18 +43,9 @@ impl ResolvedConfig {
 	}
 }
 
-/// What a lookup of the providers and models that teams of the file may use did.
-#[derive(Debug, Default)]
-pub struct TeamAccessChanges {
-	/// Keys of the teams that gained or lost something.
-	pub changed: Vec<String>,
-	/// Names nothing is known for, by the team.
-	pub unknown: Vec<(String, String)>,
-}
-
 /// Grants the teams of the file the providers and models they name, as far as these exist.
-pub async fn store_access(tx: &mut Transaction<'_, Postgres>) -> Result<TeamAccessChanges, sqlx::Error> {
-	let mut result = TeamAccessChanges::default();
+pub(super) async fn store_access(tx: &mut Transaction<'_, Postgres>) -> Result<ReferenceChanges, sqlx::Error> {
+	let mut result = ReferenceChanges::default();
 	for team in ConfigFileEntries::resolve_teams(tx).await? {
 		if Team::store_managed_access(tx, &team.team_id, &team.provider_ids, &team.model_ids, team.default_model_id).await? {
 			result.changed.push(team.key.clone());

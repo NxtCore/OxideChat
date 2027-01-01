@@ -185,6 +185,7 @@ impl From<ModelDetailedRow> for ModelDetailed {
 			is_favorite: row.is_favorite,
 			category: row.category,
 			tags: row.tags.0,
+			managed_by_config_file: Vec::new(),
 		}
 	}
 }

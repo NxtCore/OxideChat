@@ -548,6 +548,96 @@ providers:
 		}
 	}
 
+	mod costs {
+		use super::*;
+
+		fn codes(text: &str) -> Vec<(&'static str, String)> {
+			problems(&format!("version: 1\n{text}")).into_iter().map(|problem| (problem.code, problem.path.to_string())).collect()
+		}
+
+		fn is(code: &'static str, path: &str) -> (&'static str, String) {
+			(code, path.to_owned())
+		}
+
+		#[test]
+		fn budgets_need_an_amount_and_known_words() {
+			let text = "budgets:\n  a: { amount: 0, kind: shared }\n  b: { interval: monthy }\n  c: { name: A, amount: 1.5 }\n  d: { amount: '5' }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("out_of_range", "budgets.a.amount"),
+					is("not_allowed", "budgets.a.kind"),
+					is("missing_field", "budgets.b.amount"),
+					is("not_allowed", "budgets.b.interval"),
+					is("invalid_value", "budgets.c.name"),
+					is("wrong_type", "budgets.d.amount"),
+				]
+			);
+			assert!(problems("version: 1\nbudgets: { b: { amount: 1, interval: monthy } }\n")[0].fix.contains("monthly"));
+		}
+
+		#[test]
+		fn a_team_has_one_budget_of_each_kind() {
+			let text = "teams: { dev: { name: Developers } }\nbudgets:\n  a: { amount: 1, teams: [dev, elsewhere] }\n  b: { amount: 1, teams: [developers, Elsewhere] }\n  c: { amount: 1, kind: per_user, teams: [dev] }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("unknown_team", "budgets.a.teams[1]"),
+					is("unknown_team", "budgets.b.teams[0]"),
+					is("invalid_value", "budgets.b.teams[0]"),
+					is("unknown_team", "budgets.b.teams[1]"),
+					is("invalid_value", "budgets.b.teams[1]"),
+				]
+			);
+		}
+
+		#[test]
+		fn models_belong_to_a_provider_and_have_valid_prices() {
+			let provider = "providers: { main: { kind: OPENAI, base_url: 'https://api.openai.com/v1', models: [{ id: gpt-5.1 }] } }\n";
+			let text = format!(
+				"{provider}models:\n  main/gpt-5.1: {{ price: {{ input: -1 }}, parameters: {{ temperature: 3, reasoning_effort: extreme }} }}\n  main/gpt-5: {{ name: ' ' }}\n  nothing: {{ enable: false }}\n"
+			);
+			assert_eq!(
+				codes(&text),
+				[
+					is("invalid_value", "models.\"main/gpt-5.1\".price"),
+					is("out_of_range", "models.\"main/gpt-5.1\".parameters.temperature"),
+					is("not_allowed", "models.\"main/gpt-5.1\".parameters.reasoning_effort"),
+					is("unknown_model", "models.\"main/gpt-5\""),
+					is("invalid_value", "models.\"main/gpt-5\".name"),
+					is("invalid_value", "models.nothing"),
+					is("unknown_field", "models.nothing.enable"),
+				]
+			);
+		}
+
+		#[test]
+		fn misspelled_rates_are_found_at_every_level() {
+			let price = "{ input: 1, inptu: 1, tiers: [{ min_context_tokens: 0, output: 2 }], service_tiers: { flex: { outpt: 1 } }, windows: [{ start: '00:00', end: '08:00', multiplier: 0.5, day: mon }], video_rates: [] }";
+			let found = codes(&format!("models: {{ a/b: {{ price: {price} }} }}\n"));
+			let unknown: Vec<&str> = found.iter().filter(|(code, _)| *code == "unknown_field").map(|(_, path)| path.as_str()).collect();
+			assert_eq!(
+				unknown,
+				[
+					"models.\"a/b\".price.inptu",
+					"models.\"a/b\".price.service_tiers.flex.outpt",
+					"models.\"a/b\".price.windows[0].day",
+					"models.\"a/b\".price.video_rates",
+				]
+			);
+			assert!(found.contains(&is("invalid_value", "models.\"a/b\".price")), "a threshold of 0 is refused");
+			assert!(problems("version: 1\nmodels: { a/b: { price: { inptu: 1 } } }\n").iter().any(|problem| problem.fix.contains("`input`")));
+		}
+
+		#[test]
+		fn a_partial_or_empty_price_is_fine() {
+			let provider = "providers: { a: { kind: OPENAI, base_url: 'https://api.openai.com/v1' } }\n";
+			for price in ["{}", "{ output: 3 }", "{ windows: [{ start: '00:00', end: '00:00', multiplier: 0.5 }] }", "{ tiers: [] }"] {
+				assert_eq!(codes(&format!("{provider}models: {{ a/b: {{ price: {price} }} }}\n")), [], "{price}");
+			}
+		}
+	}
+
 	mod schema {
 		use super::*;
 

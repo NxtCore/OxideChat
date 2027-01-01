@@ -1,7 +1,8 @@
 import {View, Text} from 'nsh';
 import {unref, each} from '../../../lib/vue';
-import {HtmlImg, Markup} from '../../../ui/html';
+import {DisabledArea, HtmlImg, Markup} from '../../../ui/html';
 import SettingsPage from '../../../components/settings/SettingsPage';
+import ConfigFileNotice from '../../../components/settings/ConfigFileNotice';
 import SettingsDetailSkeleton from '../../../components/settings/DetailSkeleton';
 import SettingsModelsGeneralTab from '../../../components/settings/models/GeneralTab';
 import SettingsModelsPromptTab from '../../../components/settings/models/PromptTab';
@@ -14,6 +15,7 @@ import {useMainStore} from '../../../stores';
 import {useIconsStore} from '../../../stores/icons';
 import {sanitizeSvg} from '../../../utils/sanitizeSvg';
 import {ADMIN_TEAMS_VIEW} from '../../../../legacy/types/generated/permissions';
+import type {ModelField} from '../../../../legacy/types/generated/ModelField';
 import type {ModelPricing} from '../../../../legacy/types/generated/ModelPricing';
 import {useRoute, useRouter} from '../../../lib/nuxt';
 import {ref, computed, reactive, onMounted} from '../../../lib/vue';
@@ -24,6 +26,15 @@ import {errorMessage} from '../../../utils/format';
 import type {ComponentProps} from '../../../lib/vue';
 
 export const meta: any = {titleKey: 'settings.tabs.models', titleFallback: 'Model Settings'};
+
+const FIELD_LABELS: Record<ModelField, string> = {
+	enabled: 'settings.models.active',
+	name: 'settings.models.editor.display_name',
+	description: 'settings.models.editor.description',
+	system_prompt: 'settings.models.editor.system_prompt',
+	parameters: 'settings.models.editor.parameters',
+	price: 'settings.models.editor.pricing',
+};
 
 export default function PagesSettingsModelsId(props: ComponentProps) {
 	const store = useMainStore();
@@ -81,6 +92,8 @@ export default function PagesSettingsModelsId(props: ComponentProps) {
 		save: saveModel,
 	});
 
+	const managedFields = computed<ModelField[]>(() => model.value?.managed_by_config_file ?? []);
+	const managedLabels = computed(() => managedFields.value.map(field => store.getTranslation(FIELD_LABELS[field])).join(', '));
 	const modelCapabilities = computed<string[]>(() => model.value?.capabilities ?? []);
 
 	const providerIcon = computed(() => {
@@ -255,6 +268,11 @@ export default function PagesSettingsModelsId(props: ComponentProps) {
 						when={!model.value}
 						else={
 							<>
+								<If when={managedFields.value.length > 0}>
+									<View class='mb-5 block'>
+										<ConfigFileNotice hint='model' args={{fields: managedLabels.value}} testID='model-config-file' />
+									</View>
+								</If>
 								<ShadTabs
 									class='mb-5 w-full'
 									modelValue={currentTab.value}
@@ -273,17 +291,22 @@ export default function PagesSettingsModelsId(props: ComponentProps) {
 									</ShadTabsList>
 								</ShadTabs>
 								<SettingsModelsGeneralTab form={formData} model={model.value} classList={{hidden: !(currentTab.value === 'general')}} />
-								<SettingsModelsPromptTab form={formData} classList={{hidden: !(currentTab.value === 'prompt')}} />
-								<SettingsModelsParametersTab
-									form={formData}
-									capabilities={modelCapabilities.value}
-									classList={{hidden: !(currentTab.value === 'parameters')}}
-								/>
+								<DisabledArea disabled={managedFields.value.includes('system_prompt')}>
+									<SettingsModelsPromptTab form={formData} classList={{hidden: !(currentTab.value === 'prompt')}} />
+								</DisabledArea>
+								<DisabledArea disabled={managedFields.value.includes('parameters')}>
+									<SettingsModelsParametersTab
+										form={formData}
+										capabilities={modelCapabilities.value}
+										classList={{hidden: !(currentTab.value === 'parameters')}}
+									/>
+								</DisabledArea>
 								<SettingsModelsProvidersTab
 									modelId={unref(modelId)}
 									active={currentTab.value === 'providers'}
 									form={formData}
 									pricing={pricing.value}
+									isPriceManaged={managedFields.value.includes('price')}
 									onRemoveOverride={removePricingOverride}
 									classList={{hidden: !(currentTab.value === 'providers')}}
 								/>

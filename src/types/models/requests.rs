@@ -1,3 +1,4 @@
+use crate::types::config_file::ModelField;
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -41,6 +42,23 @@ pub struct AdminModelPatchBody {
 	pub reasoning_effort: Option<Option<String>>,
 	pub reasoning_budget_tokens: Option<Option<u32>>,
 	pub pricing: Option<super::PriceSheet>,
+}
+
+impl AdminModelPatchBody {
+	/// The parts of the model the patch changes that the configuration file may set.
+	#[must_use]
+	pub fn fields(&self) -> Vec<ModelField> {
+		let has_parameters = self.sampling.is_some() || self.extra_settings.is_some() || self.reasoning_effort.is_some() || self.reasoning_budget_tokens.is_some();
+		let fields = [
+			(ModelField::Enabled, self.is_enabled.is_some()),
+			(ModelField::Name, self.display_name.is_some()),
+			(ModelField::Description, self.description.is_some()),
+			(ModelField::SystemPrompt, self.system_prompt.is_some()),
+			(ModelField::Parameters, has_parameters),
+			(ModelField::Price, self.pricing.is_some()),
+		];
+		fields.into_iter().filter(|(_, is_sent)| *is_sent).map(|(field, _)| field).collect()
+	}
 }
 
 #[derive(Debug, Deserialize)]

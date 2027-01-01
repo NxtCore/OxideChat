@@ -1,3 +1,4 @@
+use super::costs::{ModelField, ModelSection};
 use crate::types::ImagesPageAccess;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -29,6 +30,8 @@ pub enum EntityKind {
 	SignIn,
 	Role,
 	Team,
+	Budget,
+	Model,
 }
 
 impl EntityKind {
@@ -38,6 +41,8 @@ impl EntityKind {
 			Self::SignIn => "sign_in",
 			Self::Role => "role",
 			Self::Team => "team",
+			Self::Budget => "budget",
+			Self::Model => "model",
 		}
 	}
 
@@ -49,13 +54,15 @@ impl EntityKind {
 			Self::SignIn => "sign-in providers",
 			Self::Role => "roles",
 			Self::Team => "teams",
+			Self::Budget => "budgets",
+			Self::Model => "models",
 		}
 	}
 
 	/// Whether an entry that leaves the file is turned off.
 	#[must_use]
 	pub const fn is_disabled_when_removed(self) -> bool {
-		matches!(self, Self::Provider | Self::SignIn)
+		matches!(self, Self::Provider | Self::SignIn | Self::Budget)
 	}
 
 	/// The section of the file that lists them.
@@ -66,6 +73,8 @@ impl EntityKind {
 			Self::SignIn => "sign_in",
 			Self::Role => "roles",
 			Self::Team => "teams",
+			Self::Budget => "budgets",
+			Self::Model => "models",
 		}
 	}
 }
@@ -78,7 +87,7 @@ pub struct TeamAccess {
 	pub default_model: Option<String>,
 }
 
-/// An entry of the file and what it manages.
+/// An entry of the file and what it manages. Models are apart, since they may not exist yet.
 #[derive(Debug)]
 pub struct ManagedEntity {
 	pub kind: EntityKind,
@@ -86,6 +95,8 @@ pub struct ManagedEntity {
 	pub id: Uuid,
 	/// Only for teams.
 	pub access: Option<TeamAccess>,
+	/// Names of the teams of a budget.
+	pub teams: Option<Vec<String>>,
 }
 
 impl ManagedEntity {
@@ -96,6 +107,7 @@ impl ManagedEntity {
 			key: key.to_owned(),
 			id,
 			access: None,
+			teams: None,
 		}
 	}
 }
@@ -120,6 +132,25 @@ pub struct ResolvedAccess {
 	pub default_model_id: Option<Uuid>,
 	/// The names nothing is known for.
 	pub unknown: Vec<String>,
+}
+
+/// The teams of a budget that are known now.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ResolvedBudget {
+	pub key: String,
+	pub budget_id: Uuid,
+	pub team_ids: Vec<Uuid>,
+	/// The names nothing is known for.
+	pub unknown: Vec<String>,
+}
+
+/// A model of the file and what it sets.
+#[derive(Debug)]
+pub struct ResolvedModel {
+	pub key: String,
+	/// `None` while no sync added the model.
+	pub model_id: Option<Uuid>,
+	pub section: ModelSection,
 }
 
 impl ConfigFileEntries {
@@ -174,12 +205,17 @@ impl ConfigFileEntries {
 			.await
 	}
 
-	/// Records what the file manages from now on: its settings, each with the providers or models it names, and its other
-	/// entries.
+	/// Records what the file manages from now on: its settings, each with the providers or models it names, its other entries
+	/// and its models.
 	///
 	/// # Errors
 	/// Returns a database error when a write fails.
-	pub async fn replace(connection: &mut PgConnection, settings: &BTreeMap<&str, Option<Vec<String>>>, entities: &[ManagedEntity]) -> Result<(), sqlx::Error> {
+	pub async fn replace(
+		connection: &mut PgConnection,
+		settings: &BTreeMap<&str, Option<Vec<String>>>,
+		entities: &[ManagedEntity],
+		models: &BTreeMap<String, ModelSection>,
+	) -> Result<(), sqlx::Error> {
 		Self::release_all(&mut *connection).await?;
 		for (key, refs) in settings {
 			sqlx::query("INSERT INTO config_file_entries (kind, key, refs) VALUES ('setting', $1, $2)")
@@ -197,6 +233,21 @@ impl ConfigFileEntries {
 			.bind(keys)
 			.bind(ids)
 			.bind(access)
+			.execute(&mut *connection)
+			.await?;
+		for budget in entities.iter().filter(|entity| entity.teams.is_some()) {
+			sqlx::query("UPDATE config_file_entries SET refs = $3 WHERE kind = $1 AND key = $2")
+				.bind(budget.kind.as_str())
+				.bind(&budget.key)
+				.bind(&budget.teams)
+				.execute(&mut *connection)
+				.await?;
+		}
+		let keys: Vec<&String> = models.keys().collect();
+		let sections: Vec<Json<&ModelSection>> = models.values().map(Json).collect();
+		sqlx::query("INSERT INTO config_file_entries (kind, key, model) SELECT 'model', * FROM UNNEST($1::text[], $2::jsonb[])")
+			.bind(keys)
+			.bind(sections)
 			.execute(connection)
 			.await?;
 		Ok(())
@@ -266,6 +317,70 @@ impl ConfigFileEntries {
 			}
 		});
 		Ok(teams.collect())
+	}
+
+	/// Looks up the teams that budgets of the file apply to. A budget that was deleted meanwhile is left out.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn resolve_budgets(connection: &mut PgConnection) -> Result<Vec<ResolvedBudget>, sqlx::Error> {
+		let rows: Vec<(String, Uuid, Vec<String>)> = sqlx::query_as(
+			"SELECT entry.key, entry.entity_id, COALESCE(entry.refs, '{}') FROM config_file_entries entry JOIN budgets b ON b.id = entry.entity_id WHERE entry.kind = 'budget' ORDER BY entry.key",
+		)
+		.fetch_all(&mut *connection)
+		.await?;
+		let names: Vec<&String> = rows.iter().flat_map(|(_, _, names)| names).collect();
+		let teams = Self::find_teams(connection, &names).await?;
+		let budgets = rows.into_iter().map(|(key, budget_id, names)| {
+			let (team_ids, unknown) = known(&names, &teams);
+			ResolvedBudget {
+				key,
+				budget_id,
+				team_ids,
+				unknown,
+			}
+		});
+		Ok(budgets.collect())
+	}
+
+	/// The keys of the models the file sets something of.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn model_keys(executor: impl PgExecutor<'_>) -> Result<Vec<String>, sqlx::Error> {
+		sqlx::query_scalar("SELECT key FROM config_file_entries WHERE kind = 'model' ORDER BY key").fetch_all(executor).await
+	}
+
+	/// Looks up the models the file sets something of.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn resolve_models(connection: &mut PgConnection) -> Result<Vec<ResolvedModel>, sqlx::Error> {
+		let rows: Vec<(String, Json<ModelSection>)> = sqlx::query_as("SELECT key, model FROM config_file_entries WHERE kind = 'model' ORDER BY key")
+			.fetch_all(&mut *connection)
+			.await?;
+		if rows.is_empty() {
+			return Ok(Vec::new());
+		}
+		let ids = Self::find_models(connection, &rows.iter().map(|(key, _)| key).collect::<Vec<_>>()).await?;
+		let models = rows.into_iter().map(|(key, Json(section))| ResolvedModel {
+			model_id: ids.get(&key).copied(),
+			key,
+			section,
+		});
+		Ok(models.collect())
+	}
+
+	/// What the file sets of this model.
+	///
+	/// # Errors
+	/// Returns a database error when the lookup fails.
+	pub async fn model_fields(connection: &mut PgConnection, id: &Uuid) -> Result<Vec<ModelField>, sqlx::Error> {
+		let models = Self::resolve_models(connection).await?;
+		let mut fields: Vec<ModelField> = models.iter().filter(|model| model.model_id == Some(*id)).flat_map(|model| model.section.fields()).collect();
+		fields.sort_unstable();
+		fields.dedup();
+		Ok(fields)
 	}
 
 	/// The providers with these names. A provider is meant by its key in the file, or by its name when the file does not

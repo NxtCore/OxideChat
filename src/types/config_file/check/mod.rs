@@ -1,6 +1,8 @@
 mod access;
+mod costs;
 
 pub use access::ResolvedTeam;
+pub use costs::ResolvedBudget;
 
 use super::document::Document;
 use super::problem::{FieldPath, Finding, Problem, Severity, closest};
@@ -9,6 +11,7 @@ use super::reference::{ConfigText, IconImage, References};
 use super::schema::check_shape;
 use super::settings::{SettingsSection, StoredSettings};
 use super::access::TeamSection;
+use super::costs::ModelSection;
 use super::{ConfigFile, FirstAdmin};
 use crate::types::oauth::SaveOAuthProviderRequest;
 use crate::types::providers::{
@@ -49,6 +52,9 @@ pub struct ResolvedConfig {
 	pub sign_in: BTreeMap<String, SaveOAuthProviderRequest>,
 	pub roles: BTreeMap<String, SaveRoleRequest>,
 	pub teams: BTreeMap<String, ResolvedTeam>,
+	pub budgets: BTreeMap<String, ResolvedBudget>,
+	/// By `<provider>/<model>`.
+	pub models: BTreeMap<String, ModelSection>,
 }
 
 pub struct ResolvedAdmin {
@@ -164,6 +170,8 @@ impl Checker<'_> {
 			sign_in: self.sign_in_providers(&root.join("sign_in"), &file.sign_in),
 			roles: self.roles(&root.join("roles"), &file.roles),
 			teams: self.teams(&root.join("teams"), &file.teams, &file.providers),
+			budgets: self.budgets(&root.join("budgets"), &file.budgets, &file.teams),
+			models: self.model_sections(&root.join("models"), &file.models, &file.providers),
 		}
 	}
 

@@ -120,4 +120,68 @@ test.describe('configuration file', () => {
 		await api.put(`/api/v1/admin/teams/${team.id}/members`, {user_ids: []});
 		await expect(api.put(`/api/v1/admin/teams/${team.id}/models`, {provider_ids: [], model_ids: []})).rejects.toThrow(/409.*managed_by_config_file/s);
 	});
+
+	test('only the users of a budget of the file can change', async ({page, api, t}) => {
+		const budgets: {items: {id: string; name: string; managed_by_config_file: boolean}[]} = await api.get('/api/v1/admin/budgets?size=100');
+		const budget = budgets.items.find(budget => budget.managed_by_config_file)!;
+		expect(budget.name).toBe('Budget from the file');
+		const path = `/api/v1/admin/budgets/${budget.id}`;
+		const targets = async () => (await api.get(`${path}/assignments`)).targets.map(({kind, label}: {kind: string; label: string}) => ({kind, label}));
+		expect(await targets()).toEqual([{kind: 'team', label: 'Team from the file'}]);
+
+		await page.goto(`/settings/budgets?budget=${budget.id}`);
+		await page.getByRole('tab', {name: t('settings.budgets.tab_budgets')}).click();
+		await expect(page.getByTestId(`budget-item-${budget.id}`).getByTestId('config-file-badge')).toBeVisible();
+		await expect(page.getByTestId('budget-config-file')).toContainText(t('settings.config_file.budget_hint'));
+		await expect(page.getByTestId('budget-name')).toHaveValue('Budget from the file');
+		await expect(page.getByTestId('budget-name')).toBeDisabled();
+		await expect(page.getByTestId('budget-delete')).toHaveCount(0);
+		await expect(page.getByTestId('budget-assignments-row')).toHaveCount(1);
+		await expect(page.getByTestId('budget-assignments-remove')).toHaveCount(0);
+
+		const {id, username} = await api.get('/api/v1/users/@me');
+		await page.getByTestId('budget-assignments-add').click();
+		await page.getByTestId('budget-assignments-search').fill('from the file');
+		await expect(page.getByTestId(/^budget-assignments-option-team:/)).toBeDisabled();
+		await page.getByTestId('budget-assignments-search').fill(username);
+		await page.getByTestId(`budget-assignments-option-user:${id}`).click();
+		await page.keyboard.press('Escape');
+		await saveSettings(page);
+		expect(await targets()).toContainEqual({kind: 'user', label: username});
+		await page.getByTestId('budget-assignments-remove').click();
+		await saveSettings(page);
+		expect(await targets()).toHaveLength(1);
+
+		await expect(api.patch(path, {amount: '1'})).rejects.toThrow(/409.*managed_by_config_file/s);
+		await expect(api.put(`${path}/assignments`, {targets: []})).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
+
+	test('a model keeps what the file sets and the rest can change', async ({page, api, t}) => {
+		const provider = await fileProvider(api);
+		await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
+		const [model]: {id: string}[] = await api.get(`/api/v1/admin/providers/${provider.id}/models`);
+		const path = `/api/v1/admin/models/${model.id}`;
+		expect(await api.get(path)).toMatchObject({display_name: 'Model from the file', managed_by_config_file: ['name', 'price']});
+		expect((await api.get(`${path}/pricing`)).override_pricing).toEqual({input: 1.5, output: 3});
+
+		await page.goto(`/settings/models/${model.id}`);
+		const fields = [t('settings.models.editor.display_name'), t('settings.models.editor.pricing')].join(', ');
+		await expect(page.getByTestId('model-config-file')).toContainText(t('settings.config_file.model_hint', {fields}));
+		await expect(page.locator('#display-name')).toHaveValue('Model from the file');
+		await expect(page.locator('#display-name')).toBeDisabled();
+		await expect(page.getByTestId('model-enabled')).toBeEnabled();
+		await page.getByRole('tab', {name: t('settings.models.editor.providers')}).click();
+		await expect(page.getByTestId('pricing-input')).toHaveValue('1.5');
+		await expect(page.getByTestId('pricing-input')).toBeDisabled();
+		await expect(page.getByTestId('pricing-remove-override')).toBeDisabled();
+
+		await page.getByRole('tab', {name: t('settings.models.editor.core_prompt')}).click();
+		await page.getByTestId('system-prompt').fill('Answer briefly.');
+		await saveSettings(page);
+		expect(await api.get(path)).toMatchObject({display_name: 'Model from the file', system_prompt: 'Answer briefly.'});
+		await api.patch(path, {system_prompt: null});
+
+		await expect(api.patch(path, {display_name: 'Mine'})).rejects.toThrow(/409.*managed_by_config_file/s);
+		await expect(api.delete(`${path}/pricing`)).rejects.toThrow(/409.*managed_by_config_file/s);
+	});
 });

@@ -22,3 +22,7 @@ roles:
     from-file: {name: Role from the file, permissions: [admin.analytics.view]}
 teams:
     from-file: {name: Team from the file, description: Set by the server, providers: [from-file]}
+budgets:
+    from-file: {name: Budget from the file, amount: 12.5, interval: weekly, teams: [from-file]}
+models:
+    from-file/file-model: {name: Model from the file, price: {input: 1.5, output: 3}}

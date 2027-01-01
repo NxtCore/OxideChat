@@ -12,6 +12,7 @@ pub mod chats;
 pub mod config;
 pub mod config_file;
 pub mod config_file_access;
+mod config_file_costs;
 pub mod config_file_startup;
 pub mod conversation;
 pub mod developer_keys;

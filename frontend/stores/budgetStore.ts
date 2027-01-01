@@ -12,7 +12,7 @@ import type {
 	AnalyticsDayModelRow,
 	AnalyticsRow,
 	ApiKeyAnalyticsRow,
-	Budget,
+	ManagedBudget,
 	BudgetPayload,
 	BudgetResetEvent,
 	BudgetResetPayload,
@@ -77,7 +77,7 @@ export const useBudgetStore = defineStore('budget', {
 		myStatus: null as UserBudgetStatus | null,
 		myStatusStale: false,
 		pinned: loadBudgetPinned(),
-		budgets: [] as Budget[],
+		budgets: [] as ManagedBudget[],
 		analytics: {
 			byModel: [] as AnalyticsRow[],
 			byUser: [] as AnalyticsRow[],
@@ -163,19 +163,19 @@ export const useBudgetStore = defineStore('budget', {
 		},
 		async fetchBudgets() {
 			const {$customFetch} = useNuxtApp();
-			const response = await $customFetch<PaginatedResponse<Budget>>('/api/v1/admin/budgets?size=100');
+			const response = await $customFetch<PaginatedResponse<ManagedBudget>>('/api/v1/admin/budgets?size=100');
 			this.budgets = response?.items ?? [];
 			return this.budgets;
 		},
 		async createBudget(payload: BudgetPayload) {
 			const {$customFetch} = useNuxtApp();
-			const budget = await $customFetch<Budget>('/api/v1/admin/budgets', {method: 'POST', body: payload});
+			const budget = await $customFetch<ManagedBudget>('/api/v1/admin/budgets', {method: 'POST', body: payload});
 			await this.fetchBudgets();
 			return budget;
 		},
 		async updateBudget(id: string, payload: Partial<BudgetPayload>) {
 			const {$customFetch} = useNuxtApp();
-			const budget = await $customFetch<Budget>(`/api/v1/admin/budgets/${id}`, {method: 'PATCH', body: payload});
+			const budget = await $customFetch<ManagedBudget>(`/api/v1/admin/budgets/${id}`, {method: 'PATCH', body: payload});
 			await this.fetchBudgets();
 			return budget;
 		},

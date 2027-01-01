@@ -81,11 +81,11 @@ fn remove_incomplete(document: &mut Document, validator: &Validator) {
 }
 
 /// Whether the type behind the schema can be read without this required field, so its neighbours are still checked:
-/// the fields of the file itself and those of a provider, sign-in provider or role.
+/// the fields of the file itself and those of a provider, sign-in provider, role or budget.
 fn is_optional_when_read(path: &FieldPath) -> bool {
 	match path.0.as_slice() {
 		[Segment::Key(_)] => true,
-		[Segment::Key(section), Segment::Key(_), Segment::Key(_)] => matches!(section.as_str(), "providers" | "sign_in" | "roles"),
+		[Segment::Key(section), Segment::Key(_), Segment::Key(_)] => matches!(section.as_str(), "providers" | "sign_in" | "roles" | "budgets"),
 		_ => false,
 	}
 }
@@ -101,7 +101,7 @@ fn instance_path(error: &ValidationError<'_>) -> FieldPath {
 fn findings(error: &ValidationError<'_>, schema: &Value, path: FieldPath) -> Vec<(FieldPath, Finding)> {
 	let instance: &Value = error.instance();
 	let finding = match error.kind() {
-		ValidationErrorKind::AdditionalProperties { unexpected } => {
+		ValidationErrorKind::AdditionalProperties { unexpected } | ValidationErrorKind::UnevaluatedProperties { unexpected } => {
 			let known = known_fields(error, schema);
 			return unexpected.iter().map(|field| (path.join(field.as_str()), unknown_field(field, &known))).collect();
 		}

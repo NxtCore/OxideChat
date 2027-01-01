@@ -4,15 +4,26 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod config_file;
 mod ledger;
 mod repository;
 mod requests;
 mod responses;
 mod rows;
 
+pub use config_file::ManagedBudget;
 pub use ledger::*;
 pub use requests::*;
 pub use responses::*;
+
+/// Why a budget change was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum BudgetChangeError {
+	#[error("the configuration file of the server sets this")]
+	ManagedByConfigFile,
+	#[error(transparent)]
+	Database(#[from] sqlx::Error),
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Budget {

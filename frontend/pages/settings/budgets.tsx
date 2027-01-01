@@ -4,6 +4,8 @@ import {cx} from '../../lib/utils';
 import {WideScroll, HtmlButton, WrapRow} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
 import SettingsAssignmentPicker from '../../components/settings/AssignmentPicker';
+import ConfigFileBadge from '../../components/settings/ConfigFileBadge';
+import ConfigFileNotice from '../../components/settings/ConfigFileNotice';
 import {
 	ShadButton,
 	ShadTabs,
@@ -39,7 +41,7 @@ import {ADMIN_BUDGETS_EDIT} from '../../../legacy/types/generated/permissions';
 import {ChevronDown, Loader2, Plus, RefreshCcw, RotateCcw, Trash2, Wallet} from '../../lib/icons';
 import {useMainStore} from '../../stores';
 import {useBudgetStore} from '../../stores/budgetStore';
-import type {Budget, BudgetPayload, BudgetResetEvent, BudgetResetPayload, EffectiveBudget, UserBudgetOverview} from '../../../legacy/types/budgets';
+import type {Budget, BudgetPayload, BudgetResetEvent, BudgetResetPayload, EffectiveBudget, ManagedBudget, UserBudgetOverview} from '../../../legacy/types/budgets';
 import type {AssignmentOption} from '../../../legacy/types/assignments';
 import {useRoute} from '../../lib/nuxt';
 import {reactive, ref, computed, watch, onScopeDispose, onMounted} from '../../lib/vue';
@@ -66,7 +68,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 	const staleTabs = new Set<BudgetsTab>(['users', 'teams', 'budgets', 'history']);
 	const tabLoads = new Map<BudgetsTab, Promise<void>>();
 	const activeTab = ref<BudgetsTab>('users');
-	const selected = ref<Budget | null>(null);
+	const selected = ref<ManagedBudget | null>(null);
 	const expandedUsers = ref(new Set<string>());
 
 	const {
@@ -100,11 +102,13 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 	});
 
 	const canEdit = computed(() => store.hasPermission(ADMIN_BUDGETS_EDIT));
+	const isManaged = computed(() => selected.value?.managed_by_config_file ?? false);
+	const canEditSettings = computed(() => canEdit.value && !isManaged.value);
 
 	const settingsForm = useSettingsForm({
 		value: () => form,
 		restore: saved => Object.assign(form, saved),
-		canEdit: () => canEdit.value && selected.value !== null,
+		canEdit: () => canEditSettings.value && selected.value !== null,
 		savedKey: 'settings.budgets.save_success',
 		errorKey: 'settings.budgets.save_error',
 		save: saveBudget,
@@ -146,12 +150,12 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 		form.is_enabled = budget.is_enabled;
 	}
 
-	async function selectBudget(budget: Budget) {
+	async function selectBudget(budget: ManagedBudget) {
 		if (budget.id === selected.value?.id || !(await settingsForm.confirmDiscard())) return;
 		await loadBudget(budget);
 	}
 
-	async function loadBudget(budget: Budget) {
+	async function loadBudget(budget: ManagedBudget) {
 		selected.value = budget;
 		fillForm(budget);
 		settingsForm.markSaved();
@@ -761,7 +765,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 					<If
 						when={tabReady.budgets && budgetStore.budgets.length === 0}
 						else={
-							<View class='grid gap-4 lg:grid-cols-[19rem_1fr]'>
+							<View class='grid grid-cols-1 gap-4 lg:grid-cols-[19rem_1fr]'>
 								<View class='shrink block space-y-3'>
 									<If
 										when={!tabReady.budgets}
@@ -777,6 +781,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 																	: 'border-border bg-card hover:border-primary/40 hover:bg-accent/10'
 															)}
 															type='button'
+															testID={`budget-item-${budget().id}`}
 															onClick={() => {
 																selectBudget(budget());
 															}}
@@ -792,7 +797,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 																	{budget().on_exceed}
 																</Text>
 															</View>
-															<View class='mt-1 flex items-center gap-2 text-xs text-muted-foreground'>
+															<View class='mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground'>
 																<Text class='shrink min-w-auto font-medium text-foreground whitespace-nowrap'>
 																	{formatMoney(budget().amount)}
 																</Text>
@@ -800,6 +805,11 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 																<Text class='shrink min-w-auto'>{budget().kind}</Text>
 																<Text class='shrink min-w-auto'>{'·'}</Text>
 																<Text class='shrink min-w-auto'>{budget().interval}</Text>
+																<If when={budget().managed_by_config_file}>
+																	<View class='ml-auto'>
+																		<ConfigFileBadge />
+																	</View>
+																</If>
 															</View>
 														</HtmlButton>
 													)}
@@ -816,18 +826,22 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 								</View>
 								<If when={selected.value}>
 									<View class='shrink block space-y-4'>
+										<If when={isManaged.value}>
+											<ConfigFileNotice hint='budget' testID='budget-config-file' />
+										</If>
 										<View class='block rounded-lg border border-border bg-card p-4'>
 											<View class='mb-4 flex items-center justify-between gap-2'>
 												<Text class='shrink min-w-auto text-sm font-semibold text-foreground' role='header' accessibilityLevel={3}>
 													{store.getTranslation('settings.budgets.settings')}
 												</Text>
-												<If when={canEdit.value}>
+												<If when={canEditSettings.value}>
 													<View class='shrink min-w-auto flex items-center gap-2'>
 														<ShadButton
 															class='text-destructive hover:text-destructive'
 															variant='outline'
 															size='sm'
 															accessibilityLabel={store.getTranslation('common.delete')}
+															testID='budget-delete'
 															onClick={deleteBudget}
 														>
 															<Trash2 class='h-4 w-4' accessibilityElementsHidden />
@@ -845,7 +859,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 														onUpdateModelValue={($value: any) => {
 															form.name = $value;
 														}}
-														disabled={!canEdit.value}
+														disabled={!canEditSettings.value}
 														testID='budget-name'
 													/>
 												</ShadFormField>
@@ -858,7 +872,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 														onUpdateModelValue={($value: any) => {
 															form.amount = $value;
 														}}
-														disabled={!canEdit.value}
+														disabled={!canEditSettings.value}
 														type='number'
 														step='0.0001'
 													/>
@@ -869,7 +883,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 													</ShadLabel>
 													<ShadTextarea
 														modelValue={form.description ?? ''}
-														disabled={!canEdit.value}
+														disabled={!canEditSettings.value}
 														rows='2'
 														onUpdateModelValue={($event: any) => {
 															form.description = $event || null;
@@ -885,7 +899,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 														onUpdateModelValue={($value: any) => {
 															form.kind = $value;
 														}}
-														disabled={!canEdit.value}
+														disabled={!canEditSettings.value}
 													>
 														<ShadSelectTrigger class='w-full'>
 															<ShadSelectValue />
@@ -909,7 +923,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 														onUpdateModelValue={($value: any) => {
 															form.interval = $value;
 														}}
-														disabled={!canEdit.value}
+														disabled={!canEditSettings.value}
 													>
 														<ShadSelectTrigger class='w-full'>
 															<ShadSelectValue />
@@ -939,7 +953,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 														onUpdateModelValue={($value: any) => {
 															form.reset_strategy = $value;
 														}}
-														disabled={!canEdit.value}
+														disabled={!canEditSettings.value}
 													>
 														<ShadSelectTrigger class='w-full'>
 															<ShadSelectValue />
@@ -966,7 +980,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 														onUpdateModelValue={($value: any) => {
 															form.on_exceed = $value;
 														}}
-														disabled={!canEdit.value}
+														disabled={!canEditSettings.value}
 													>
 														<ShadSelectTrigger class='w-full'>
 															<ShadSelectValue />
@@ -988,7 +1002,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 											<ShadFormField class='mt-4 flex items-center gap-2 space-y-0 border-t border-border pt-4'>
 												<ShadCheckbox
 													modelValue={form.is_enabled}
-													disabled={!canEdit.value}
+													disabled={!canEditSettings.value}
 													onUpdateModelValue={checked => (form.is_enabled = Boolean(checked))}
 												/>
 												<ShadLabel>
@@ -1013,6 +1027,7 @@ export default function PagesSettingsBudgets(props: ComponentProps) {
 													modelValue={unref(assignmentTargets)}
 													context='budgets'
 													disabled={!canEdit.value}
+													lockedKind={isManaged.value ? 'team' : undefined}
 													description={store.getTranslation(`settings.budgets.assign.description_${selected.value.kind}`)}
 													describe={describeAssignment}
 													emptyTitle={store.getTranslation('settings.budgets.assign.empty_title')}

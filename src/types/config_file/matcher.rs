@@ -1,7 +1,7 @@
 use super::entries::{ConfigFileEntries, EntityKind};
 use crate::types::oauth::OAuthProvider;
 use crate::types::providers::Provider;
-use crate::types::{RoleResponse, Team};
+use crate::types::{Budget, RoleResponse, Team};
 use sqlx::PgConnection;
 use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
@@ -44,6 +44,16 @@ impl Stored for RoleResponse {
 }
 
 impl Stored for Team {
+	fn id(&self) -> Uuid {
+		self.id
+	}
+
+	fn known_as(&self) -> &str {
+		&self.name
+	}
+}
+
+impl Stored for Budget {
 	fn id(&self) -> Uuid {
 		self.id
 	}

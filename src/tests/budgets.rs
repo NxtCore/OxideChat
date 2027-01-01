@@ -731,7 +731,7 @@ mod team_budget_audit {
 		let (admin, _) = admin_and_team(&pool).await?;
 		let missing = Uuid::new_v4();
 		let result = Budget::replace_team_budget_from_legacy(&pool, &admin, &missing, None).await;
-		assert!(matches!(result, Err(sqlx::Error::RowNotFound)));
+		assert!(matches!(result, Err(crate::types::BudgetChangeError::Database(sqlx::Error::RowNotFound))));
 		assert!(team_events(&pool, missing).await?.is_empty());
 		Ok(())
 	}

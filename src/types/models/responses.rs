@@ -1,3 +1,4 @@
+use crate::types::config_file::ModelField;
 use crate::types::providers::ProviderSlim;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -55,6 +56,8 @@ pub struct ModelDetailed {
 	pub is_favorite: bool,
 	pub category: Option<String>,
 	pub tags: Vec<String>,
+	/// What the configuration file sets of the model.
+	pub managed_by_config_file: Vec<ModelField>,
 }
 
 #[derive(Debug, Serialize)]

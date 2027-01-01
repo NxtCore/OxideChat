@@ -1,5 +1,5 @@
 use crate::types::consts::{ADMIN_BUDGETS_EDIT, ADMIN_BUDGETS_VIEW};
-use crate::types::{AppError, AssignmentKind, AuthUser, Budget, BudgetResetRequest, CreateBudgetRequest, JobState, ListBudgetsQuery, PageQuery, ReplaceAssignmentsRequest, UpdateBudgetRequest, json_ok};
+use crate::types::{AppError, AssignmentKind, AuthUser, Budget, BudgetChangeError, BudgetResetRequest, CreateBudgetRequest, JobState, ListBudgetsQuery, ManagedBudgetResponse, PageQuery, ReplaceAssignmentsRequest, UpdateBudgetRequest, json_ok};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
 	Json,
@@ -35,7 +35,7 @@ pub async fn create_budget(State(state): State<Arc<JobState>>, auth: AuthUser, J
 	let budget = Budget::create(&state.db, &auth.id, &req)
 		.await
 		.map_err(AppError::database)?;
-	Ok(ResponseBuilder::new(ResponseBody::Json(crate::types::BudgetResponse::from(budget))).status(StatusCode::CREATED).build())
+	Ok(ResponseBuilder::new(ResponseBody::Json(ManagedBudgetResponse::new(budget, false))).status(StatusCode::CREATED).build())
 }
 
 pub async fn update_budget(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>, Json(req): Json<UpdateBudgetRequest>) -> Result<Response, AppError> {
@@ -54,9 +54,8 @@ pub async fn update_budget(State(state): State<Arc<JobState>>, auth: AuthUser, P
 		.ok_or(ErrorCode::NotFound)?;
 	let updated = budget
 		.update(&state.db, &auth.id, &req)
-		.await
-		.map_err(AppError::database)?;
-	json_ok(crate::types::BudgetResponse::from(updated))
+		.await?;
+	json_ok(ManagedBudgetResponse::new(updated, false))
 }
 
 pub async fn delete_budget(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
@@ -68,8 +67,7 @@ pub async fn delete_budget(State(state): State<Arc<JobState>>, auth: AuthUser, P
 		.ok_or(ErrorCode::NotFound)?;
 	budget
 		.delete(&state.db, &auth.id)
-		.await
-		.map_err(AppError::database)?;
+		.await?;
 	Ok((StatusCode::NO_CONTENT, "").into_response())
 }
 
@@ -89,7 +87,10 @@ pub async fn replace_budget_assignments(State(state): State<Arc<JobState>>, auth
 	budget
 		.replace_assignments(&state.db, &auth.id, &req.ids(AssignmentKind::Team), &req.ids(AssignmentKind::User))
 		.await
-		.map_err(|error| AppError::foreign_key_or(error, ErrorCode::ValidationFailed))?;
+		.map_err(|error| match error {
+			BudgetChangeError::Database(error) => AppError::foreign_key_or(error, ErrorCode::ValidationFailed),
+			error => error.into(),
+		})?;
 	json_ok(Budget::assignments(&state.db, &id).await?)
 }
 

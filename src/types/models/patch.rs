@@ -279,11 +279,13 @@ impl Model {
 	///
 	/// # Errors
 	///
-	/// Returns `NotFound` for an unknown model, `ValidationFailed` for an unsafe icon and database errors otherwise.
+	/// Returns `NotFound` for an unknown model, `ValidationFailed` for an unsafe icon, `ManagedByConfigFile` for a part the
+	/// configuration file sets and database errors otherwise.
 	pub async fn apply_admin_patch(pool: &sqlx::PgPool, id: &Uuid, req: AdminModelPatchBody, actor: &Uuid) -> Result<(), AppError> {
 		let icon = checked_icon(pool, &req.icon).await?;
 
 		let mut tx = pool.begin().await?;
+		Self::check_not_in_file(&mut tx, id, &req.fields()).await?;
 
 		if req.display_name.is_some() || req.is_enabled.is_some() {
 			Self::patch(&mut tx, id, req.display_name.as_deref(), req.is_enabled).await?.ok_or(ErrorCode::NotFound)?;
