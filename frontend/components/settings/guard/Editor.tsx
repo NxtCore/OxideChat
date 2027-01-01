@@ -3,7 +3,7 @@ import {View, Text, Scroll, windowSize} from 'nsh';
 import {barsPadding} from '../../../lib/screen';
 import {each, css, onKeys, allKeys, unref} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
-import {HtmlDiv, HtmlLabel} from '../../../ui/html';
+import {DisabledArea, HtmlDiv, HtmlLabel} from '../../../ui/html';
 import SettingsGuardRuleFlow from './RuleFlow';
 import SettingsGuardChoiceCard from './ChoiceCard';
 import SettingsAssignmentPicker from '../AssignmentPicker';
@@ -11,6 +11,7 @@ import SettingsGuardExampleList from './ExampleList';
 import SettingsGuardTestPanel from './TestPanel';
 import SettingsGuardEventsTable from './EventsTable';
 import SettingsSaveBar from '../SaveBar';
+import SettingsConfigFileNotice from '../ConfigFileNotice';
 import {
 	ShadButton,
 	ShadInput,
@@ -38,7 +39,7 @@ import {useGuardStore} from '../../../stores/guardStore';
 import {ADMIN_GUARD_EDIT, ADMIN_GUARD_EVENTS_VIEW, ADMIN_GUARD_TEST} from '../../../../legacy/types/generated/permissions';
 import type {AssignmentOption} from '../../../../legacy/types/assignments';
 import type {FlowOutcome} from '../../../../legacy/types/generated/FlowOutcome';
-import type {GuardRule} from '../../../../legacy/types/generated/GuardRule';
+import type {GuardRuleResponse} from '../../../../legacy/types/generated/GuardRuleResponse';
 import type {GuardRuleInput} from '../../../../legacy/types/generated/GuardRuleInput';
 import type {GuardSource} from '../../../../legacy/types/generated/GuardSource';
 import type {GuardTestResponse} from '../../../../legacy/types/generated/GuardTestResponse';
@@ -81,7 +82,8 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 
 	const ruleId = route.params.id as string;
 	const isNew = ruleId === 'new';
-	const canEdit = computed(() => store.hasPermission(ADMIN_GUARD_EDIT));
+	const managed = ref(false);
+	const canEdit = computed(() => store.hasPermission(ADMIN_GUARD_EDIT) && !managed.value);
 	const canTest = computed(() => store.hasPermission(ADMIN_GUARD_TEST));
 	const tabs = computed(() => (!isNew && store.hasPermission(ADMIN_GUARD_EVENTS_VIEW) ? ['rule', 'events'] : ['rule']));
 	const currentTab = ref('rule');
@@ -245,7 +247,9 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 			return;
 		}
 		try {
-			Object.assign(form, guardRuleToInput(await useNuxtApp().$customFetch<GuardRule>(`/api/v1/admin/guard/rules/${ruleId}`)));
+			const rule = await useNuxtApp().$customFetch<GuardRuleResponse>(`/api/v1/admin/guard/rules/${ruleId}`);
+			managed.value = rule.managed_by_config_file;
+			Object.assign(form, guardRuleToInput(rule));
 			settingsForm.markSaved();
 			if (!guardCheck(form)) notFound.value = true;
 		} catch {
@@ -343,6 +347,11 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 					</If>
 				</View>
 			</View>
+			<If when={managed.value}>
+				<View class='block shrink-0 border-b border-border p-3'>
+					<SettingsConfigFileNotice hint='guardrail' testID='guard-config-file' />
+				</View>
+			</If>
 			<If
 				when={loading.value}
 				else={
@@ -362,7 +371,7 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 											}}
 										/>
 									</View>
-									<If when={!selected.value}>
+									<If when={!selected.value && canEdit.value}>
 										<Text class='pointer-events-none absolute inset-x-0 top-3 text-center text-xs text-muted-foreground' web={{element: 'p'}}>
 											{store.getTranslation('guard.settings.flow.hint')}
 										</Text>
@@ -414,177 +423,206 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 													class={cx('shrink min-h-0', unref(settingsForm).isDirty && 'scroll-pad-save-bar')}
 													contentClass='block'
 												>
-													<View class='block min-w-0 space-y-5 p-4' disabled={!canEdit.value}>
-														<If
-															when={selected.value === 'source'}
-															else={
-																<If
-																	when={selected.value === 'check'}
-																	else={
-																		<If
-																			when={selected.value === 'match'}
-																			else={
-																				<If when={selected.value === 'error'}>
-																					<Text class='text-sm text-muted-foreground' web={{element: 'p'}}>
-																						{t('on_error_hint')}
-																					</Text>
-																					<View class='grid gap-2'>
-																						<SettingsGuardChoiceCard
-																							title={t('on_error_block')}
-																							hint={t('on_error_block_hint')}
-																							selected={errorBlocks.value}
-																							testID='guard-on-error-block'
-																							onClick={() => {
-																								setGuardNode(form, 'error', 'block');
-																							}}
-																						/>
-																						<SettingsGuardChoiceCard
-																							title={t('on_error_allow')}
-																							hint={t('on_error_allow_hint')}
-																							selected={errorType.value === 'pass'}
-																							testID='guard-on-error-allow'
-																							onClick={() => {
-																								setGuardNode(form, 'error', 'pass');
-																							}}
-																						/>
-																						<If when={matchNode.value?.type === 'route'}>
+													<DisabledArea disabled={!canEdit.value}>
+														<View class='block min-w-0 space-y-5 p-4' disabled={!canEdit.value}>
+															<If
+																when={selected.value === 'source'}
+																else={
+																	<If
+																		when={selected.value === 'check'}
+																		else={
+																			<If
+																				when={selected.value === 'match'}
+																				else={
+																					<If when={selected.value === 'error'}>
+																						<Text class='text-sm text-muted-foreground' web={{element: 'p'}}>
+																							{t('on_error_hint')}
+																						</Text>
+																						<View class='grid gap-2'>
 																							<SettingsGuardChoiceCard
-																								title={t('on_error_reroute')}
-																								hint={t('on_error_reroute_hint')}
-																								selected={errorType.value === 'route'}
-																								testID='guard-on-error-reroute'
+																								title={t('on_error_block')}
+																								hint={t('on_error_block_hint')}
+																								selected={errorBlocks.value}
+																								testID='guard-on-error-block'
 																								onClick={() => {
-																									setGuardNode(form, 'error', 'route', matchNode.value.model_id);
+																									setGuardNode(form, 'error', 'block');
 																								}}
 																							/>
-																						</If>
+																							<SettingsGuardChoiceCard
+																								title={t('on_error_allow')}
+																								hint={t('on_error_allow_hint')}
+																								selected={errorType.value === 'pass'}
+																								testID='guard-on-error-allow'
+																								onClick={() => {
+																									setGuardNode(form, 'error', 'pass');
+																								}}
+																							/>
+																							<If when={matchNode.value?.type === 'route'}>
+																								<SettingsGuardChoiceCard
+																									title={t('on_error_reroute')}
+																									hint={t('on_error_reroute_hint')}
+																									selected={errorType.value === 'route'}
+																									testID='guard-on-error-reroute'
+																									onClick={() => {
+																										setGuardNode(form, 'error', 'route', matchNode.value.model_id);
+																									}}
+																								/>
+																							</If>
+																						</View>
+																						<ShadFormField>
+																							<ShadLabel>
+																								<Text class='shrink min-w-auto'>{t('timeout')}</Text>
+																							</ShadLabel>
+																							<ShadInput
+																								class='w-32'
+																								modelValue={check.value.timeout_ms}
+																								onUpdateModelValue={($value: any) => {
+																									check.value.timeout_ms = $value === '' ? '' : Number($value);
+																								}}
+																								type='number'
+																								min='100'
+																								max='30000'
+																								step='100'
+																								testID='guard-timeout'
+																							/>
+																							<ShadFormFieldDescription>
+																								<Text>{t('timeout_hint')}</Text>
+																							</ShadFormFieldDescription>
+																						</ShadFormField>
+																					</If>
+																				}
+																			>
+																				<View class='grid gap-2'>
+																					<Each of={each(ACTIONS)} key={action => action}>
+																						{action => (
+																							<SettingsGuardChoiceCard
+																								title={t(`action_${action()}`)}
+																								hint={t(`action_${action()}_hint`)}
+																								selected={actionType.value === action()}
+																								testID={`guard-action-${action()}`}
+																								onClick={() => {
+																									chooseAction(action());
+																								}}
+																							/>
+																						)}
+																					</Each>
+																				</View>
+																				<If when={matchNode.value?.type === 'route'}>
+																					<View class='block space-y-1.5' testID='guard-route-model'>
+																						<ShadLabel>
+																							<Text class='shrink min-w-auto'>{t('route_model')}</Text>
+																						</ShadLabel>
+																						<DefaultModelPicker
+																							modelValue={matchNode.value.model_id}
+																							onUpdateModelValue={($value: any) => {
+																								matchNode.value.model_id = $value;
+																							}}
+																							disabled={!canEdit.value}
+																							endpoint={adminModelsPath}
+																							selectedModelEndpoint={adminModelsPath}
+																							valueMode='uuid'
+																							placeholder={t('route_model_none')}
+																							params={{type: 'chat'}}
+																						/>
+																						<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+																							{t('route_model_hint')}
+																						</Text>
 																					</View>
+																				</If>
+																				<If when={actionType.value === 'block'}>
 																					<ShadFormField>
 																						<ShadLabel>
-																							<Text class='shrink min-w-auto'>{t('timeout')}</Text>
+																							<Text class='shrink min-w-auto'>{t('block_message')}</Text>
 																						</ShadLabel>
 																						<ShadInput
-																							class='w-32'
-																							modelValue={check.value.timeout_ms}
+																							modelValue={blockMessage.value}
 																							onUpdateModelValue={($value: any) => {
-																								check.value.timeout_ms = $value === '' ? '' : Number($value);
+																								blockMessage.value = $value;
 																							}}
-																							type='number'
-																							min='100'
-																							max='30000'
-																							step='100'
-																							testID='guard-timeout'
+																							placeholder={store.getTranslation('guard.blocked')}
+																							testID='guard-block-message'
 																						/>
 																						<ShadFormFieldDescription>
-																							<Text>{t('timeout_hint')}</Text>
+																							<Text>{t('block_message_hint')}</Text>
 																						</ShadFormFieldDescription>
 																					</ShadFormField>
-																				</If>
-																			}
-																		>
-																			<View class='grid gap-2'>
-																				<Each of={each(ACTIONS)} key={action => action}>
-																					{action => (
-																						<SettingsGuardChoiceCard
-																							title={t(`action_${action()}`)}
-																							hint={t(`action_${action()}_hint`)}
-																							selected={actionType.value === action()}
-																							testID={`guard-action-${action()}`}
-																							onClick={() => {
-																								chooseAction(action());
+																					<HtmlLabel class='flex items-center justify-between gap-3 text-sm'>
+																						<View class='shrink min-w-auto block'>
+																							<Text class='font-medium text-foreground'>{t('show_reason')}</Text>
+																							<Text class='block text-xs text-muted-foreground'>
+																								{t('show_reason_hint')}
+																							</Text>
+																						</View>
+																						<ShadSwitch
+																							modelValue={showReason.value}
+																							onUpdateModelValue={($value: any) => {
+																								showReason.value = $value;
 																							}}
+																							testID='guard-show-reason'
 																						/>
-																					)}
-																				</Each>
-																			</View>
-																			<If when={matchNode.value?.type === 'route'}>
-																				<View class='block space-y-1.5' testID='guard-route-model'>
-																					<ShadLabel>
-																						<Text class='shrink min-w-auto'>{t('route_model')}</Text>
-																					</ShadLabel>
-																					<DefaultModelPicker
-																						modelValue={matchNode.value.model_id}
-																						onUpdateModelValue={($value: any) => {
-																							matchNode.value.model_id = $value;
-																						}}
-																						disabled={!canEdit.value}
-																						endpoint={adminModelsPath}
-																						selectedModelEndpoint={adminModelsPath}
-																						valueMode='uuid'
-																						placeholder={t('route_model_none')}
-																						params={{type: 'chat'}}
-																					/>
-																					<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-																						{t('route_model_hint')}
-																					</Text>
-																				</View>
-																			</If>
-																			<If when={actionType.value === 'block'}>
-																				<ShadFormField>
-																					<ShadLabel>
-																						<Text class='shrink min-w-auto'>{t('block_message')}</Text>
-																					</ShadLabel>
-																					<ShadInput
-																						modelValue={blockMessage.value}
-																						onUpdateModelValue={($value: any) => {
-																							blockMessage.value = $value;
-																						}}
-																						placeholder={store.getTranslation('guard.blocked')}
-																						testID='guard-block-message'
-																					/>
-																					<ShadFormFieldDescription>
-																						<Text>{t('block_message_hint')}</Text>
-																					</ShadFormFieldDescription>
-																				</ShadFormField>
-																				<HtmlLabel class='flex items-center justify-between gap-3 text-sm'>
-																					<View class='shrink min-w-auto block'>
-																						<Text class='font-medium text-foreground'>{t('show_reason')}</Text>
-																						<Text class='block text-xs text-muted-foreground'>{t('show_reason_hint')}</Text>
+																					</HtmlLabel>
+																					<View class='block space-y-1.5'>
+																						<ShadLabel>
+																							<Text class='shrink min-w-auto'>{t('preview')}</Text>
+																						</ShadLabel>
+																						<View
+																							class='block space-y-0.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive'
+																							testID='guard-block-preview'
+																						>
+																							<Text class='font-medium' web={{element: 'p'}}>
+																								{store.getTranslation('chat.guard_blocked_title')}
+																							</Text>
+																							<Text web={{element: 'p'}}>
+																								{blockMessage.value || store.getTranslation('guard.blocked')}
+																							</Text>
+																							<If when={showReason.value}>
+																								<Text class='text-xs opacity-80' web={{element: 'p'}}>
+																									{t('preview_reason')}
+																								</Text>
+																							</If>
+																						</View>
 																					</View>
-																					<ShadSwitch
-																						modelValue={showReason.value}
-																						onUpdateModelValue={($value: any) => {
-																							showReason.value = $value;
-																						}}
-																						testID='guard-show-reason'
-																					/>
-																				</HtmlLabel>
+																				</If>
 																				<View class='block space-y-1.5'>
 																					<ShadLabel>
-																						<Text class='shrink min-w-auto'>{t('preview')}</Text>
+																						<Text class='shrink min-w-auto'>{t('mode')}</Text>
 																					</ShadLabel>
-																					<View
-																						class='block space-y-0.5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive'
-																						testID='guard-block-preview'
-																					>
-																						<Text class='font-medium' web={{element: 'p'}}>
-																							{store.getTranslation('chat.guard_blocked_title')}
-																						</Text>
-																						<Text web={{element: 'p'}}>
-																							{blockMessage.value || store.getTranslation('guard.blocked')}
-																						</Text>
-																						<If when={showReason.value}>
-																							<Text class='text-xs opacity-80' web={{element: 'p'}}>
-																								{t('preview_reason')}
-																							</Text>
-																						</If>
+																					<View class='grid gap-2'>
+																						<Each of={each(MODES)} key={mode => mode}>
+																							{mode => (
+																								<SettingsGuardChoiceCard
+																									title={store.getTranslation(`guard.settings.mode.${mode()}`)}
+																									hint={t(
+																										mode() === 'enforce' ? 'enforce_on_hint' : 'enforce_off_hint'
+																									)}
+																									selected={form.mode === mode()}
+																									testID={`guard-mode-${mode()}`}
+																									onClick={() => {
+																										form.mode = mode();
+																									}}
+																								/>
+																							)}
+																						</Each>
 																					</View>
 																				</View>
 																			</If>
+																		}
+																	>
+																		<If when={isNew}>
 																			<View class='block space-y-1.5'>
 																				<ShadLabel>
-																					<Text class='shrink min-w-auto'>{t('mode')}</Text>
+																					<Text class='shrink min-w-auto'>{t('templates_title')}</Text>
 																				</ShadLabel>
 																				<View class='grid gap-2'>
-																					<Each of={each(MODES)} key={mode => mode}>
-																						{mode => (
+																					<Each of={each(TEMPLATE_CHOICES)} key={template => template}>
+																						{template => (
 																							<SettingsGuardChoiceCard
-																								title={store.getTranslation(`guard.settings.mode.${mode()}`)}
-																								hint={t(mode() === 'enforce' ? 'enforce_on_hint' : 'enforce_off_hint')}
-																								selected={form.mode === mode()}
-																								testID={`guard-mode-${mode()}`}
+																								title={templateText(template(), 'name')}
+																								hint={templateText(template(), 'summary')}
+																								selected={appliedTemplate.value === template()}
+																								testID={`guard-template-${template()}`}
 																								onClick={() => {
-																									form.mode = mode();
+																									applyTemplate(template());
 																								}}
 																							/>
 																						)}
@@ -592,274 +630,251 @@ export default function SettingsGuardEditor(props: ComponentProps) {
 																				</View>
 																			</View>
 																		</If>
-																	}
-																>
-																	<If when={isNew}>
-																		<View class='block space-y-1.5'>
-																			<ShadLabel>
-																				<Text class='shrink min-w-auto'>{t('templates_title')}</Text>
-																			</ShadLabel>
-																			<View class='grid gap-2'>
-																				<Each of={each(TEMPLATE_CHOICES)} key={template => template}>
-																					{template => (
-																						<SettingsGuardChoiceCard
-																							title={templateText(template(), 'name')}
-																							hint={templateText(template(), 'summary')}
-																							selected={appliedTemplate.value === template()}
-																							testID={`guard-template-${template()}`}
+																		<If when={appliedTemplate.value || !isNew}>
+																			<ShadFormField>
+																				<View class='flex items-center justify-between gap-2'>
+																					<ShadLabel>
+																						<Text class='shrink min-w-auto'>{t('policy')}</Text>
+																					</ShadLabel>
+																					<If when={!showPolicy.value}>
+																						<ShadButton
+																							type='button'
+																							variant='ghost'
+																							size='sm'
+																							testID='guard-policy-edit'
 																							onClick={() => {
-																								applyTemplate(template());
+																								showPolicy.value = true;
 																							}}
-																						/>
-																					)}
-																				</Each>
-																			</View>
-																		</View>
-																	</If>
-																	<If when={appliedTemplate.value || !isNew}>
-																		<ShadFormField>
-																			<View class='flex items-center justify-between gap-2'>
-																				<ShadLabel>
-																					<Text class='shrink min-w-auto'>{t('policy')}</Text>
-																				</ShadLabel>
-																				<If when={!showPolicy.value}>
-																					<ShadButton
-																						type='button'
-																						variant='ghost'
-																						size='sm'
-																						testID='guard-policy-edit'
-																						onClick={() => {
-																							showPolicy.value = true;
+																						>
+																							<Text class='shrink min-w-auto'>{t('policy_edit')}</Text>
+																						</ShadButton>
+																					</If>
+																				</View>
+																				<If
+																					when={showPolicy.value}
+																					else={
+																						<Text
+																							class='rounded-lg bg-muted/50 px-3 py-2 text-sm text-muted-foreground'
+																							web={{element: 'p'}}
+																						>
+																							{check.value.policy.description}
+																						</Text>
+																					}
+																				>
+																					<ShadTextarea
+																						modelValue={check.value.policy.description}
+																						onUpdateModelValue={($value: any) => {
+																							check.value.policy.description = $value;
 																						}}
-																					>
-																						<Text class='shrink min-w-auto'>{t('policy_edit')}</Text>
-																					</ShadButton>
+																						rows='3'
+																						placeholder={t('policy_placeholder')}
+																						testID='guard-policy'
+																					/>
 																				</If>
-																			</View>
-																			<If
-																				when={showPolicy.value}
-																				else={
-																					<Text
-																						class='rounded-lg bg-muted/50 px-3 py-2 text-sm text-muted-foreground'
-																						web={{element: 'p'}}
-																					>
-																						{check.value.policy.description}
-																					</Text>
-																				}
-																			>
-																				<ShadTextarea
-																					modelValue={check.value.policy.description}
+																				<If when={showPolicy.value}>
+																					<ShadFormFieldDescription>
+																						<Text>{t('policy_hint')}</Text>
+																					</ShadFormFieldDescription>
+																				</If>
+																			</ShadFormField>
+																			<View class='block space-y-1.5'>
+																				<ShadLabel>
+																					<Text class='shrink min-w-auto'>{t('positive_examples')}</Text>
+																				</ShadLabel>
+																				<SettingsGuardExampleList
+																					modelValue={check.value.policy.positive_examples}
 																					onUpdateModelValue={($value: any) => {
-																						check.value.policy.description = $value;
+																						check.value.policy.positive_examples = $value;
 																					}}
-																					rows='3'
-																					placeholder={t('policy_placeholder')}
-																					testID='guard-policy'
+																					tone='match'
+																					placeholder={t('example_placeholder')}
+																					empty={t('examples_empty')}
+																					testId='guard-positive-examples'
 																				/>
-																			</If>
-																			<If when={showPolicy.value}>
+																			</View>
+																			<View class='block space-y-1.5'>
+																				<ShadLabel>
+																					<Text class='shrink min-w-auto'>{t('negative_examples')}</Text>
+																				</ShadLabel>
+																				<SettingsGuardExampleList
+																					modelValue={check.value.policy.negative_examples}
+																					onUpdateModelValue={($value: any) => {
+																						check.value.policy.negative_examples = $value;
+																					}}
+																					tone='pass'
+																					placeholder={t('example_placeholder')}
+																					empty={t('examples_empty')}
+																					testId='guard-negative-examples'
+																				/>
+																			</View>
+																			<View class='block space-y-1.5'>
+																				<ShadLabel>
+																					<Text class='shrink min-w-auto'>{t('sensitivity')}</Text>
+																				</ShadLabel>
+																				<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+																					{t('sensitivity_hint')}
+																				</Text>
+																				<View class='grid gap-2'>
+																					<Each of={each(unref(SENSITIVITY_LEVELS))} key={level => level}>
+																						{level => (
+																							<SettingsGuardChoiceCard
+																								title={t(`sensitivity_${level()}`)}
+																								hint={store.getTranslation(
+																									`guard.settings.editor.sensitivity_${level()}_hint`,
+																									{
+																										threshold: GUARD_SENSITIVITY[level()].toFixed(2),
+																									}
+																								)}
+																								selected={sensitivityOf(check.value.threshold) === level()}
+																								testID={`guard-sensitivity-${level()}`}
+																								onClick={() => {
+																									check.value.threshold = GUARD_SENSITIVITY[level()];
+																								}}
+																							/>
+																						)}
+																					</Each>
+																				</View>
+																			</View>
+																			<ShadFormField>
+																				<ShadLabel>
+																					<Text class='shrink min-w-auto'>{t('context_messages')}</Text>
+																				</ShadLabel>
+																				<ShadInput
+																					class='w-32'
+																					modelValue={check.value.context_messages}
+																					onUpdateModelValue={($value: any) => {
+																						check.value.context_messages = $value === '' ? '' : Number($value);
+																					}}
+																					type='number'
+																					min='0'
+																					max='10'
+																					testID='guard-context-messages'
+																				/>
 																				<ShadFormFieldDescription>
-																					<Text>{t('policy_hint')}</Text>
+																					<Text>{t('context_messages_hint')}</Text>
 																				</ShadFormFieldDescription>
-																			</If>
-																		</ShadFormField>
-																		<View class='block space-y-1.5'>
-																			<ShadLabel>
-																				<Text class='shrink min-w-auto'>{t('positive_examples')}</Text>
-																			</ShadLabel>
-																			<SettingsGuardExampleList
-																				modelValue={check.value.policy.positive_examples}
-																				onUpdateModelValue={($value: any) => {
-																					check.value.policy.positive_examples = $value;
-																				}}
-																				tone='match'
-																				placeholder={t('example_placeholder')}
-																				empty={t('examples_empty')}
-																				testId='guard-positive-examples'
-																			/>
-																		</View>
-																		<View class='block space-y-1.5'>
-																			<ShadLabel>
-																				<Text class='shrink min-w-auto'>{t('negative_examples')}</Text>
-																			</ShadLabel>
-																			<SettingsGuardExampleList
-																				modelValue={check.value.policy.negative_examples}
-																				onUpdateModelValue={($value: any) => {
-																					check.value.policy.negative_examples = $value;
-																				}}
-																				tone='pass'
-																				placeholder={t('example_placeholder')}
-																				empty={t('examples_empty')}
-																				testId='guard-negative-examples'
-																			/>
-																		</View>
-																		<View class='block space-y-1.5'>
-																			<ShadLabel>
-																				<Text class='shrink min-w-auto'>{t('sensitivity')}</Text>
-																			</ShadLabel>
-																			<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-																				{t('sensitivity_hint')}
-																			</Text>
-																			<View class='grid gap-2'>
-																				<Each of={each(unref(SENSITIVITY_LEVELS))} key={level => level}>
-																					{level => (
-																						<SettingsGuardChoiceCard
-																							title={t(`sensitivity_${level()}`)}
-																							hint={store.getTranslation(
-																								`guard.settings.editor.sensitivity_${level()}_hint`,
-																								{
-																									threshold: GUARD_SENSITIVITY[level()].toFixed(2),
-																								}
-																							)}
-																							selected={sensitivityOf(check.value.threshold) === level()}
-																							testID={`guard-sensitivity-${level()}`}
-																							onClick={() => {
-																								check.value.threshold = GUARD_SENSITIVITY[level()];
-																							}}
-																						/>
-																					)}
-																				</Each>
+																			</ShadFormField>
+																			<View class='block space-y-1.5'>
+																				<ShadLabel>
+																					<Text class='shrink min-w-auto'>{t('check_model')}</Text>
+																				</ShadLabel>
+																				<View class='block' testID='guard-check-model'>
+																					<DefaultModelPicker
+																						modelValue={check.value.model_id}
+																						onUpdateModelValue={($value: any) => {
+																							check.value.model_id = $value;
+																						}}
+																						disabled={!canEdit.value}
+																						endpoint={adminModelsPath}
+																						selectedModelEndpoint={adminModelsPath}
+																						valueMode='uuid'
+																						placeholder={t('check_model_none')}
+																						params={{type: 'guard'}}
+																					/>
+																				</View>
+																				<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+																					{t('check_model_hint')}
+																				</Text>
 																			</View>
-																		</View>
-																		<ShadFormField>
-																			<ShadLabel>
-																				<Text class='shrink min-w-auto'>{t('context_messages')}</Text>
-																			</ShadLabel>
-																			<ShadInput
-																				class='w-32'
-																				modelValue={check.value.context_messages}
-																				onUpdateModelValue={($value: any) => {
-																					check.value.context_messages = $value === '' ? '' : Number($value);
-																				}}
-																				type='number'
-																				min='0'
-																				max='10'
-																				testID='guard-context-messages'
-																			/>
-																			<ShadFormFieldDescription>
-																				<Text>{t('context_messages_hint')}</Text>
-																			</ShadFormFieldDescription>
-																		</ShadFormField>
-																		<View class='block space-y-1.5'>
-																			<ShadLabel>
-																				<Text class='shrink min-w-auto'>{t('check_model')}</Text>
-																			</ShadLabel>
-																			<View class='block' testID='guard-check-model'>
-																				<DefaultModelPicker
-																					modelValue={check.value.model_id}
+																			<View class='block space-y-1.5'>
+																				<ShadLabel>
+																					<Text class='shrink min-w-auto'>{t('categories')}</Text>
+																				</ShadLabel>
+																				<SettingsGuardExampleList
+																					modelValue={check.value.policy.categories}
 																					onUpdateModelValue={($value: any) => {
-																						check.value.model_id = $value;
+																						check.value.policy.categories = $value;
 																					}}
-																					disabled={!canEdit.value}
-																					endpoint={adminModelsPath}
-																					selectedModelEndpoint={adminModelsPath}
-																					valueMode='uuid'
-																					placeholder={t('check_model_none')}
-																					params={{type: 'guard'}}
+																					placeholder={t('category_placeholder')}
+																					empty={t('categories_empty')}
+																					testId='guard-categories'
 																				/>
+																				<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+																					{t('categories_hint')}
+																				</Text>
 																			</View>
-																			<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-																				{t('check_model_hint')}
-																			</Text>
-																		</View>
-																		<View class='block space-y-1.5'>
-																			<ShadLabel>
-																				<Text class='shrink min-w-auto'>{t('categories')}</Text>
-																			</ShadLabel>
-																			<SettingsGuardExampleList
-																				modelValue={check.value.policy.categories}
-																				onUpdateModelValue={($value: any) => {
-																					check.value.policy.categories = $value;
-																				}}
-																				placeholder={t('category_placeholder')}
-																				empty={t('categories_empty')}
-																				testId='guard-categories'
-																			/>
-																			<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
-																				{t('categories_hint')}
-																			</Text>
-																		</View>
+																		</If>
 																	</If>
-																</If>
-															}
-														>
-															<View class='block space-y-1.5'>
-																<ShadLabel>
-																	<Text class='shrink min-w-auto'>{t('sources')}</Text>
-																</ShadLabel>
-																<View class='grid gap-2'>
-																	<Each of={each(GUARD_SOURCES)} key={source => source}>
-																		{source => (
-																			<SettingsGuardChoiceCard
-																				title={store.getTranslation(`guard.settings.source.${source()}`)}
-																				hint={t(`source_hint.${source()}`)}
-																				selected={form.applies_to.includes(source())}
-																				testID={`guard-source-${source()}`}
-																				onClick={() => {
-																					toggleSource(source());
-																				}}
-																			/>
-																		)}
-																	</Each>
+																}
+															>
+																<View class='block space-y-1.5'>
+																	<ShadLabel>
+																		<Text class='shrink min-w-auto'>{t('sources')}</Text>
+																	</ShadLabel>
+																	<View class='grid gap-2'>
+																		<Each of={each(GUARD_SOURCES)} key={source => source}>
+																			{source => (
+																				<SettingsGuardChoiceCard
+																					title={store.getTranslation(`guard.settings.source.${source()}`)}
+																					hint={t(`source_hint.${source()}`)}
+																					selected={form.applies_to.includes(source())}
+																					testID={`guard-source-${source()}`}
+																					onClick={() => {
+																						toggleSource(source());
+																					}}
+																				/>
+																			)}
+																		</Each>
+																	</View>
 																</View>
-															</View>
-															<View class='block space-y-2'>
-																<ShadLabel>
-																	<Text class='shrink min-w-auto'>{t('targets_title')}</Text>
-																</ShadLabel>
-																<If
-																	when={isNew}
-																	else={
-																		<SettingsAssignmentPicker
-																			modelValue={unref(assignmentTargets)}
-																			context='guardrails'
-																			disabled={!canEdit.value || !unref(assignments)}
-																			description={t('targets_description')}
-																			describe={describeTarget}
-																			emptyHint={t('targets_empty')}
-																			testId='guard-targets'
-																			onUpdateModelValue={unref(stageAssignments)}
-																		/>
-																	}
-																>
-																	<Text
-																		class='rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground'
-																		testID='guard-targets-save-first'
-																		web={{element: 'p'}}
+																<View class='block space-y-2'>
+																	<ShadLabel>
+																		<Text class='shrink min-w-auto'>{t('targets_title')}</Text>
+																	</ShadLabel>
+																	<If
+																		when={isNew}
+																		else={
+																			<SettingsAssignmentPicker
+																				modelValue={unref(assignmentTargets)}
+																				context='guardrails'
+																				disabled={!canEdit.value || !unref(assignments)}
+																				description={t('targets_description')}
+																				describe={describeTarget}
+																				emptyHint={t('targets_empty')}
+																				testId='guard-targets'
+																				onUpdateModelValue={unref(stageAssignments)}
+																			/>
+																		}
 																	>
-																		{t('targets_save_first')}
-																	</Text>
-																</If>
-															</View>
-															<HtmlLabel class='flex items-center justify-between gap-3 text-sm'>
-																<Text class='shrink min-w-auto font-medium text-foreground'>{t('enabled')}</Text>
-																<ShadSwitch
-																	modelValue={form.enabled}
-																	onUpdateModelValue={($value: any) => {
-																		form.enabled = $value;
-																	}}
-																	testID='guard-rule-enabled-switch'
-																/>
-															</HtmlLabel>
-															<ShadFormField>
-																<ShadLabel>
-																	<Text class='shrink min-w-auto'>{t('priority')}</Text>
-																</ShadLabel>
-																<ShadInput
-																	class='w-32'
-																	modelValue={form.priority}
-																	onUpdateModelValue={($value: any) => {
-																		form.priority = $value === '' ? '' : Number($value);
-																	}}
-																	type='number'
-																	testID='guard-priority'
-																/>
-																<ShadFormFieldDescription>
-																	<Text>{t('priority_hint')}</Text>
-																</ShadFormFieldDescription>
-															</ShadFormField>
-														</If>
-													</View>
+																		<Text
+																			class='rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground'
+																			testID='guard-targets-save-first'
+																			web={{element: 'p'}}
+																		>
+																			{t('targets_save_first')}
+																		</Text>
+																	</If>
+																</View>
+																<HtmlLabel class='flex items-center justify-between gap-3 text-sm'>
+																	<Text class='shrink min-w-auto font-medium text-foreground'>{t('enabled')}</Text>
+																	<ShadSwitch
+																		modelValue={form.enabled}
+																		onUpdateModelValue={($value: any) => {
+																			form.enabled = $value;
+																		}}
+																		testID='guard-rule-enabled-switch'
+																	/>
+																</HtmlLabel>
+																<ShadFormField>
+																	<ShadLabel>
+																		<Text class='shrink min-w-auto'>{t('priority')}</Text>
+																	</ShadLabel>
+																	<ShadInput
+																		class='w-32'
+																		modelValue={form.priority}
+																		onUpdateModelValue={($value: any) => {
+																			form.priority = $value === '' ? '' : Number($value);
+																		}}
+																		type='number'
+																		testID='guard-priority'
+																	/>
+																	<ShadFormFieldDescription>
+																		<Text>{t('priority_hint')}</Text>
+																	</ShadFormFieldDescription>
+																</ShadFormField>
+															</If>
+														</View>
+													</DisabledArea>
 												</Scroll>
 											</View>
 										</View>

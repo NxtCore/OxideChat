@@ -15,7 +15,7 @@ pub(super) const EVENT_GUARD_RULE_DELETED: &str = "guard.rule.deleted";
 pub(super) const EVENT_GUARD_RULE_ASSIGNMENTS_UPDATED: &str = "guard.rule.assignments_updated";
 
 /// Enforce acts on a hit; monitor only records it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
@@ -35,7 +35,7 @@ pub enum GuardOnError {
 }
 
 /// Where a request came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type, schemars::JsonSchema)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]

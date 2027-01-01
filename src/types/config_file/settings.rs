@@ -1,3 +1,4 @@
+use super::guardrails::GuardrailSettingsSection;
 use crate::i18n::Language;
 use crate::types::providers::ProviderKind;
 use crate::types::{
@@ -45,6 +46,8 @@ pub struct SettingsSection {
 	pub images: Option<ImagesSection>,
 	#[schemars(with = "ProviderRoutingSection")]
 	pub provider_routing: Option<ProviderRoutingSection>,
+	#[schemars(with = "GuardrailSettingsSection")]
+	pub guardrails: Option<GuardrailSettingsSection>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -210,6 +213,7 @@ impl SettingsSection {
 		if let Some(storage) = &self.storage {
 			nullable(stored, "storage_quota_mb", storage.quota_mb.as_ref());
 		}
+		text(stored, "guard_event_retention_days", self.guardrails.as_ref().and_then(|guardrails| guardrails.event_retention_days));
 		if let Some(images) = &self.images {
 			text(stored, "images_enabled", images.enabled);
 			if let Some(teams) = &images.allowed_teams {

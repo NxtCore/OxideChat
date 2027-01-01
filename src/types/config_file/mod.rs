@@ -9,7 +9,9 @@ mod costs;
 mod document;
 mod entries;
 mod gateway;
+mod guardrails;
 mod matcher;
+mod notices;
 mod preset_entries;
 mod presets;
 mod problem;
@@ -18,6 +20,7 @@ mod reference;
 mod schema;
 mod settings;
 mod startup;
+mod target_entries;
 mod tools;
 
 pub use apply::{refresh_presets, refresh_references};
@@ -38,6 +41,8 @@ pub use schema::json_schema;
 use access::{RoleSection, SignInSection, TeamSection};
 use costs::BudgetSection;
 use gateway::GatewaySection;
+use guardrails::GuardrailSection;
+use notices::NoticeSection;
 use presets::{ArenaSection, PresetSection};
 use provider::ProviderSection;
 use schemars::JsonSchema;
@@ -95,6 +100,12 @@ pub struct ConfigFile {
 	/// Arenas, which let models compete. The key names the arena in this file and must stay the same.
 	#[serde(default)]
 	pub arenas: BTreeMap<String, ArenaSection>,
+	/// Checks of prompts before a model gets them. The key names the guardrail in this file and must stay the same.
+	#[serde(default)]
+	pub guardrails: BTreeMap<String, GuardrailSection>,
+	/// Messages above the message box of the chat. The key names the notice in this file and must stay the same.
+	#[serde(default)]
+	pub notices: BTreeMap<String, NoticeSection>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

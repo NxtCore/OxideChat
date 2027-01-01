@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, serde::Deserialize, Serialize, PartialEq, Eq, sqlx::Type)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, Serialize, PartialEq, Eq, sqlx::Type, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[sqlx(type_name = "text", rename_all = "snake_case")]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -68,6 +68,8 @@ pub struct AdminNotice {
 	pub provider_muted: bool,
 	pub created_at: DateTime<Utc>,
 	pub resolved_at: Option<DateTime<Utc>>,
+	/// Whether the configuration file sets it, so it cannot be changed here.
+	pub managed_by_config_file: bool,
 }
 
 #[derive(Debug, Serialize)]

@@ -46,7 +46,7 @@ mod tests {
 			AnalyticsRow,
 			ApiKeyAnalyticsRow,
 			AssignmentKind,
-			AssignmentRef, FlowGraph, GuardEvent, GuardRule, GuardRuleInput, GuardRuleListItem, GuardSettings, GuardTestRequest, GuardTestResponse,
+			AssignmentRef, FlowGraph, GuardEvent, GuardRule, GuardRuleInput, GuardRuleListItem, GuardRuleResponse, GuardSettings, GuardTestRequest, GuardTestResponse,
 			AssignmentRole,
 			AssignmentTarget, AssignmentContext, AssignmentOptionsPage,
 			AssignmentsResponse,

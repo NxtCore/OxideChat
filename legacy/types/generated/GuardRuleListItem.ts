@@ -13,7 +13,11 @@ export type GuardRuleListItem = { stats: GuardRuleStats,
 /**
  * Who the rule applies to.
  */
-targets: Array<AssignmentTarget>, id: string, name: string, description: string | null, enabled: boolean, mode: GuardMode, priority: number, 
+targets: Array<AssignmentTarget>, 
+/**
+ * Whether the configuration file sets it, so it cannot be changed here.
+ */
+managed_by_config_file: boolean, id: string, name: string, description: string | null, enabled: boolean, mode: GuardMode, priority: number, 
 /**
  * A stored flow that cannot be read comes back as an empty one, so the rule counts as failed instead of failing
  * every request it applies to.

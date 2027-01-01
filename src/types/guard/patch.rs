@@ -18,7 +18,7 @@ impl GuardRule {
 	///
 	/// # Errors
 	///
-	/// `NotFound`, `Conflict` when `input.version` is not the stored one, or the database error; nothing is changed then.
+	/// `NotFound`, `ManagedByConfigFile` when the configuration file sets the rule, `Conflict` when `input.version` is not the stored one, or the database error; nothing is changed then.
 	pub async fn update(pool: &PgPool, id: &Uuid, actor_id: &Uuid, input: &GuardRuleInput) -> Result<Self, GuardError> {
 		let mut tx = pool.begin().await?;
 		let before: Self = sqlx::query_as!(
@@ -30,6 +30,7 @@ impl GuardRule {
 		.await?
 		.ok_or(GuardError::NotFound)?
 		.into();
+		Self::check_not_in_file(&mut tx, id).await?;
 		if input.version.is_some_and(|version| version != before.version) {
 			return Err(GuardError::Conflict);
 		}
@@ -66,8 +67,8 @@ impl GuardRule {
 	///
 	/// # Errors
 	///
-	/// Returns the database error (a foreign key violation for a target that does not exist); nothing is changed then.
-	pub async fn replace_assignments(&self, pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<(), sqlx::Error> {
+	/// Returns `ManagedByConfigFile` when the configuration file sets the rule, or the database error (a foreign key violation for a target that does not exist); nothing is changed then.
+	pub async fn replace_assignments(&self, pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<(), GuardError> {
 		let everyone = includes_everyone(req);
 		let (teams, users, keys) = (req.ids(AssignmentKind::Team), req.ids(AssignmentKind::User), req.ids(AssignmentKind::Key));
 		let (models, presets) = (req.ids(AssignmentKind::Model), req.ids(AssignmentKind::Preset));
@@ -75,6 +76,7 @@ impl GuardRule {
 		sqlx::query!("DELETE FROM guard_rule_assignments WHERE rule_id = (SELECT id FROM guard_rules WHERE id = $1 FOR UPDATE)", self.id)
 			.execute(&mut *tx)
 			.await?;
+		Self::check_not_in_file(&mut tx, &self.id).await?;
 		sqlx::query!(
 			r#"
 			INSERT INTO guard_rule_assignments (rule_id, team_id, user_id, api_key_id, model_id, preset_id)

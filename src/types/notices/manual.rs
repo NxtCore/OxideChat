@@ -19,16 +19,21 @@ impl ManualNoticeInput {
 		{
 			return Err(ErrorCode::ValidationFailed.into());
 		}
-		if let Some(link) = nonempty(&self.link) {
-			let url = reqwest::Url::parse(link).map_err(|_| ErrorCode::ValidationFailed)?;
-			if link.len() > 2048 || !matches!(url.scheme(), "http" | "https") || !url.has_host() || !url.username().is_empty() || url.password().is_some() {
-				return Err(ErrorCode::ValidationFailed.into());
-			}
+		if nonempty(&self.link).is_some_and(|link| !Self::is_valid_link(link)) {
+			return Err(ErrorCode::ValidationFailed.into());
 		}
 		Ok(())
 	}
 
-	async fn update(&self, tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(), AppError> {
+	/// Whether users may be sent to this address.
+	#[must_use]
+	pub fn is_valid_link(link: &str) -> bool {
+		reqwest::Url::parse(link).is_ok_and(|url| {
+			link.len() <= 2048 && matches!(url.scheme(), "http" | "https") && url.has_host() && url.username().is_empty() && url.password().is_none()
+		})
+	}
+
+	pub(super) async fn update(&self, tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<(), AppError> {
 		let updated = sqlx::query!(
 			"UPDATE notices SET title=$2,level=$3,body=$4,link=$5,dismissible=$6,starts_at=$7,ends_at=$8,provider_id=NULL,
 				updated_at=CASE WHEN (title,level,body,link,dismissible,starts_at,ends_at) IS DISTINCT FROM ($2,$3,$4,$5,$6,$7,$8)
@@ -51,7 +56,7 @@ impl ManualNoticeInput {
 		Ok(())
 	}
 
-	async fn insert(&self, tx: &mut Transaction<'_, Postgres>) -> Result<Uuid, sqlx::Error> {
+	pub(super) async fn insert(&self, tx: &mut Transaction<'_, Postgres>) -> Result<Uuid, sqlx::Error> {
 		sqlx::query_scalar!(
 			"INSERT INTO notices(source,title,level,body,link,dismissible,starts_at,ends_at)
 				VALUES ('manual',$1,$2,$3,$4,$5,$6,$7) RETURNING id",
@@ -88,6 +93,7 @@ impl Notice {
 		let mut tx = pool.begin().await?;
 		let (id, event) = if let Some(id) = id {
 			input.update(&mut tx, id).await?;
+			Self::check_not_in_file(&mut tx, &id).await?;
 			(id, "notice_updated")
 		} else {
 			(input.insert(&mut tx).await?, "notice_created")
@@ -101,6 +107,7 @@ impl Notice {
 	pub(crate) async fn replace_assignments(pool: &PgPool, actor: &Uuid, id: &Uuid, targets: &ReplaceAssignmentsRequest) -> Result<(), AppError> {
 		let mut tx = pool.begin().await?;
 		Self::write_targets(&mut tx, id, targets).await?;
+		Self::check_not_in_file(&mut tx, id).await?;
 		audit(&mut tx, actor, id, "notice_assignments_changed", targets.targets.len()).await?;
 		tx.commit().await?;
 		Ok(())
@@ -112,6 +119,7 @@ impl Notice {
 		if deleted.rows_affected() == 0 {
 			return Err(ErrorCode::NotFound.into());
 		}
+		Self::check_not_in_file(&mut tx, id).await?;
 		audit(&mut tx, actor, id, "notice_deleted", 0).await?;
 		tx.commit().await?;
 		Ok(())

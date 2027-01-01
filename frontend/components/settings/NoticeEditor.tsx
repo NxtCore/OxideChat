@@ -1,7 +1,8 @@
 import {View, Text, Scroll} from 'nsh';
 import {useEmit, each, unref} from '../../lib/vue';
-import {HtmlForm} from '../../ui/html';
+import {DisabledArea, HtmlForm} from '../../ui/html';
 import SettingsMarkdownField from './MarkdownField';
+import SettingsConfigFileNotice from './ConfigFileNotice';
 import SettingsAssignmentPicker from './AssignmentPicker';
 import {
 	ShadDialog,
@@ -37,6 +38,7 @@ export default function SettingsNoticeEditor(props: {row: AdminNotice | null} & 
 	const {data, targets, stage, load} = useAssignments({standalone: true});
 	const everyone: AssignmentTarget = {kind: 'everyone', label: '', id: null, inherited: false, owner: false, role: null};
 	const notice = props.row?.notice;
+	const managed = props.row?.managed_by_config_file ?? false;
 	const title = ref(notice?.title ?? '');
 	const body = ref(notice?.body ?? '');
 	const link = ref(notice?.link ?? '');
@@ -109,7 +111,7 @@ export default function SettingsNoticeEditor(props: {row: AdminNotice | null} & 
 	});
 
 	async function save() {
-		if (saving.value || !ready.value || !hasPeople.value || missingScope.value || invalidTime.value || !title.value.trim()) return;
+		if (managed || saving.value || !ready.value || !hasPeople.value || missingScope.value || invalidTime.value || !title.value.trim()) return;
 		const input: ManualNoticeInput = {
 			title: title.value,
 			body: body.value || null,
@@ -136,7 +138,7 @@ export default function SettingsNoticeEditor(props: {row: AdminNotice | null} & 
 			<ShadDialogContent class='max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)] sm:max-w-xl'>
 				<ShadDialogHeader>
 					<ShadDialogTitle>
-						<Text>{t(props.row ? 'edit_notice' : 'create')}</Text>
+						<Text>{t(managed ? 'view_notice' : props.row ? 'edit_notice' : 'create')}</Text>
 					</ShadDialogTitle>
 					<ShadDialogDescription>
 						<Text>{t('editor_hint')}</Text>
@@ -144,183 +146,188 @@ export default function SettingsNoticeEditor(props: {row: AdminNotice | null} & 
 				</ShadDialogHeader>
 				<HtmlForm class='flex min-h-0 min-w-0 flex-col gap-4' onSubmit={save}>
 					<Scroll keyboardShouldPersistTaps='handled' class='shrink -mx-1' contentClass='block space-y-4 p-1'>
-						<View class='grid gap-3 sm:grid-cols-[1fr_9rem]'>
-							<View class='shrink block space-y-1.5'>
-								<ShadLabel for='notice-title'>
-									<Text class='shrink min-w-auto'>{t('headline')}</Text>
-								</ShadLabel>
-								<ShadInput
-									id='notice-title'
-									modelValue={title.value}
-									onUpdateModelValue={($value: any) => {
-										title.value = $value;
+						<If when={managed}>
+							<SettingsConfigFileNotice hint='notice' testID='notice-config-file' />
+						</If>
+						<DisabledArea disabled={managed}>
+							<View class='grid gap-3 sm:grid-cols-[1fr_9rem]'>
+								<View class='shrink block space-y-1.5'>
+									<ShadLabel for='notice-title'>
+										<Text class='shrink min-w-auto'>{t('headline')}</Text>
+									</ShadLabel>
+									<ShadInput
+										id='notice-title'
+										modelValue={title.value}
+										onUpdateModelValue={($value: any) => {
+											title.value = $value;
+										}}
+										required
+										maxlength='160'
+									/>
+								</View>
+								<View class='shrink block space-y-1.5'>
+									<ShadLabel for='notice-level'>
+										<Text class='shrink min-w-auto'>{t('level')}</Text>
+									</ShadLabel>
+									<ShadSelect
+										modelValue={level.value}
+										onUpdateModelValue={($value: any) => {
+											level.value = $value;
+										}}
+									>
+										<ShadSelectTrigger class='w-full' id='notice-level'>
+											<ShadSelectValue />
+										</ShadSelectTrigger>
+										<ShadSelectContent>
+											<Each of={each(['info', 'warning', 'critical'])} key={value => value}>
+												{value => (
+													<ShadSelectItem value={value()}>
+														<Text>{t(value())}</Text>
+													</ShadSelectItem>
+												)}
+											</Each>
+										</ShadSelectContent>
+									</ShadSelect>
+								</View>
+							</View>
+							<View class='flex items-center gap-2'>
+								<ShadSwitch
+									id='notice-dismissible'
+									modelValue={level.value !== 'critical' && dismissible.value}
+									disabled={level.value === 'critical'}
+									onUpdateModelValue={($event: any) => {
+										dismissible.value = $event;
 									}}
-									required
-									maxlength='160'
+								/>
+								<ShadLabel for='notice-dismissible'>
+									<Text class='shrink min-w-auto'>{t(level.value === 'critical' ? 'critical_hint' : 'dismissible')}</Text>
+								</ShadLabel>
+							</View>
+							<View class='block space-y-1.5'>
+								<ShadLabel for='notice-body'>
+									<Text class='shrink min-w-auto'>{t('body')}</Text>
+								</ShadLabel>
+								<SettingsMarkdownField
+									id='notice-body'
+									modelValue={body.value}
+									onUpdateModelValue={($value: any) => {
+										body.value = $value;
+									}}
+									maxlength={4000}
 								/>
 							</View>
-							<View class='shrink block space-y-1.5'>
-								<ShadLabel for='notice-level'>
-									<Text class='shrink min-w-auto'>{t('level')}</Text>
+							<View class='block space-y-1.5'>
+								<ShadLabel for='notice-link'>
+									<Text class='shrink min-w-auto'>{t('link')}</Text>
 								</ShadLabel>
-								<ShadSelect
-									modelValue={level.value}
+								<ShadInput
+									id='notice-link'
+									modelValue={link.value}
 									onUpdateModelValue={($value: any) => {
-										level.value = $value;
+										link.value = $value;
 									}}
-								>
-									<ShadSelectTrigger class='w-full' id='notice-level'>
-										<ShadSelectValue />
-									</ShadSelectTrigger>
-									<ShadSelectContent>
-										<Each of={each(['info', 'warning', 'critical'])} key={value => value}>
-											{value => (
-												<ShadSelectItem value={value()}>
-													<Text>{t(value())}</Text>
-												</ShadSelectItem>
-											)}
-										</Each>
-									</ShadSelectContent>
-								</ShadSelect>
+									type='url'
+									pattern='https?://.+'
+									maxlength='2048'
+									placeholder='https://'
+								/>
 							</View>
-						</View>
-						<View class='flex items-center gap-2'>
-							<ShadSwitch
-								id='notice-dismissible'
-								modelValue={level.value !== 'critical' && dismissible.value}
-								disabled={level.value === 'critical'}
-								onUpdateModelValue={($event: any) => {
-									dismissible.value = $event;
-								}}
-							/>
-							<ShadLabel for='notice-dismissible'>
-								<Text class='shrink min-w-auto'>{t(level.value === 'critical' ? 'critical_hint' : 'dismissible')}</Text>
-							</ShadLabel>
-						</View>
-						<View class='block space-y-1.5'>
-							<ShadLabel for='notice-body'>
-								<Text class='shrink min-w-auto'>{t('body')}</Text>
-							</ShadLabel>
-							<SettingsMarkdownField
-								id='notice-body'
-								modelValue={body.value}
-								onUpdateModelValue={($value: any) => {
-									body.value = $value;
-								}}
-								maxlength={4000}
-							/>
-						</View>
-						<View class='block space-y-1.5'>
-							<ShadLabel for='notice-link'>
-								<Text class='shrink min-w-auto'>{t('link')}</Text>
-							</ShadLabel>
-							<ShadInput
-								id='notice-link'
-								modelValue={link.value}
-								onUpdateModelValue={($value: any) => {
-									link.value = $value;
-								}}
-								type='url'
-								pattern='https?://.+'
-								maxlength='2048'
-								placeholder='https://'
-							/>
-						</View>
-						<View class='block'>
-							<View class='grid gap-3 sm:grid-cols-2'>
-								<Each of={each([unref(start), unref(end)])} key={field => field.id}>
-									{field => (
-										<View class='shrink block min-w-0 space-y-1.5'>
-											<ShadLabel for={field().id}>
-												<Text class='shrink min-w-auto'>{t(field().label)}</Text>
-											</ShadLabel>
-											<ShadInput
-												id={field().id}
-												modelValue={field().local}
-												onUpdateModelValue={($value: any) => {
-													field().local = $value;
-												}}
-												type='datetime-local'
-												step='1'
-											/>
-											<If when={field().choices.length > 1}>
-												<ShadSelect
-													modelValue={field().offset}
+							<View class='block'>
+								<View class='grid gap-3 sm:grid-cols-2'>
+									<Each of={each([unref(start), unref(end)])} key={field => field.id}>
+										{field => (
+											<View class='shrink block min-w-0 space-y-1.5'>
+												<ShadLabel for={field().id}>
+													<Text class='shrink min-w-auto'>{t(field().label)}</Text>
+												</ShadLabel>
+												<ShadInput
+													id={field().id}
+													modelValue={field().local}
 													onUpdateModelValue={($value: any) => {
-														field().offset = $value;
+														field().local = $value;
 													}}
-												>
-													<ShadSelectTrigger accessibilityLabel={t('offset', {field: t(field().label)})} testID={field().id + '-offset'}>
-														<ShadSelectValue />
-													</ShadSelectTrigger>
-													<ShadSelectContent>
-														<Each of={each(field().choices)} key={choice => choice.offset}>
-															{choice => (
-																<ShadSelectItem value={choice().offset}>
-																	<Text>{choice().offset}</Text>
-																</ShadSelectItem>
-															)}
-														</Each>
-													</ShadSelectContent>
-												</ShadSelect>
-											</If>
-										</View>
-									)}
-								</Each>
-							</View>
-							<Text class='mt-1 text-xs text-muted-foreground' web={{element: 'p'}}>
-								{t('time_hint')}
-								{' · '}
-								{unref(timezone)}
-							</Text>
-							<If when={invalidTime.value}>
-								<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
-									{t(invalidTime.value)}
-								</Text>
-							</If>
-						</View>
-						<If when={ready.value}>
-							<SettingsAssignmentPicker
-								modelValue={unref(targets)}
-								context='notices'
-								description={t('audience')}
-								disabled={saving.value}
-								testId='notice-targets'
-								onUpdateModelValue={changeTargets}
-							/>
-						</If>
-						<If
-							when={failed.value}
-							else={
-								<If
-									when={!ready.value}
-									else={
-										<If
-											when={!hasPeople.value}
-											else={
-												<If when={missingScope.value}>
-													<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
-														{t('missing_scope')}
-													</Text>
+													type='datetime-local'
+													step='1'
+												/>
+												<If when={field().choices.length > 1}>
+													<ShadSelect
+														modelValue={field().offset}
+														onUpdateModelValue={($value: any) => {
+															field().offset = $value;
+														}}
+													>
+														<ShadSelectTrigger accessibilityLabel={t('offset', {field: t(field().label)})} testID={field().id + '-offset'}>
+															<ShadSelectValue />
+														</ShadSelectTrigger>
+														<ShadSelectContent>
+															<Each of={each(field().choices)} key={choice => choice.offset}>
+																{choice => (
+																	<ShadSelectItem value={choice().offset}>
+																		<Text>{choice().offset}</Text>
+																	</ShadSelectItem>
+																)}
+															</Each>
+														</ShadSelectContent>
+													</ShadSelect>
 												</If>
-											}
-										>
-											<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
-												{t('choose_people')}
-											</Text>
-										</If>
-									}
-								>
-									<Text class='text-sm text-muted-foreground' role='status' web={{element: 'p'}}>
-										{t('loading')}
+											</View>
+										)}
+									</Each>
+								</View>
+								<Text class='mt-1 text-xs text-muted-foreground' web={{element: 'p'}}>
+									{t('time_hint')}
+									{' · '}
+									{unref(timezone)}
+								</Text>
+								<If when={invalidTime.value}>
+									<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
+										{t(invalidTime.value)}
 									</Text>
 								</If>
-							}
-						>
-							<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
-								{t('load_error')}
-							</Text>
-						</If>
+							</View>
+							<If when={ready.value}>
+								<SettingsAssignmentPicker
+									modelValue={unref(targets)}
+									context='notices'
+									description={t('audience')}
+									disabled={managed || saving.value}
+									testId='notice-targets'
+									onUpdateModelValue={changeTargets}
+								/>
+							</If>
+							<If
+								when={failed.value}
+								else={
+									<If
+										when={!ready.value}
+										else={
+											<If
+												when={!hasPeople.value}
+												else={
+													<If when={missingScope.value}>
+														<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
+															{t('missing_scope')}
+														</Text>
+													</If>
+												}
+											>
+												<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
+													{t('choose_people')}
+												</Text>
+											</If>
+										}
+									>
+										<Text class='text-sm text-muted-foreground' role='status' web={{element: 'p'}}>
+											{t('loading')}
+										</Text>
+									</If>
+								}
+							>
+								<Text class='text-sm text-destructive' role='alert' web={{element: 'p'}}>
+									{t('load_error')}
+								</Text>
+							</If>
+						</DisabledArea>
 					</Scroll>
 					<ShadDialogFooter class='shrink-0'>
 						<ShadButton
@@ -331,15 +338,17 @@ export default function SettingsNoticeEditor(props: {row: AdminNotice | null} & 
 								emit('close');
 							}}
 						>
-							<Text class='shrink min-w-auto'>{t('cancel')}</Text>
+							<Text class='shrink min-w-auto'>{managed ? store.getTranslation('common.close') : t('cancel')}</Text>
 						</ShadButton>
-						<ShadButton
-							type='submit'
-							testID='notice-save'
-							disabled={saving.value || !title.value.trim() || !!invalidTime.value || !ready.value || !hasPeople.value || missingScope.value}
-						>
-							<Text class='shrink min-w-auto'>{t(props.row ? 'save' : 'create')}</Text>
-						</ShadButton>
+						<If when={!managed}>
+							<ShadButton
+								type='submit'
+								testID='notice-save'
+								disabled={saving.value || !title.value.trim() || !!invalidTime.value || !ready.value || !hasPeople.value || missingScope.value}
+							>
+								<Text class='shrink min-w-auto'>{t(props.row ? 'save' : 'create')}</Text>
+							</ShadButton>
+						</If>
 					</ShadDialogFooter>
 				</HtmlForm>
 			</ShadDialogContent>

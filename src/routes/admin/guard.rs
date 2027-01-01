@@ -24,7 +24,7 @@ pub async fn list_rules(State(state): State<Arc<JobState>>, auth: AuthUser) -> R
 
 pub async fn get_rule(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_GUARD_VIEW).await?;
-	json_ok(find(&state, &id).await?)
+	json_ok(find(&state, &id).await?.into_response(&state.db).await?)
 }
 
 pub async fn create_rule(State(state): State<Arc<JobState>>, auth: AuthUser, Json(input): Json<GuardRuleInput>) -> Result<Response, AppError> {
@@ -65,7 +65,10 @@ pub async fn replace_assignments(
 	let rule = find(&state, &id).await?;
 	rule.replace_assignments(&state.db, &auth.id, &req)
 		.await
-		.map_err(|error| AppError::foreign_key_or(error, ErrorCode::ValidationFailed))?;
+		.map_err(|error| match error {
+			GuardError::Database(error) => AppError::foreign_key_or(error, ErrorCode::ValidationFailed),
+			error => error.into(),
+		})?;
 	json_ok(GuardRule::assignments(&state.db, &id).await?)
 }
 

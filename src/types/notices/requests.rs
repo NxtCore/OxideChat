@@ -12,7 +12,7 @@ pub struct MuteNotice {
 	pub muted: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ManualNoticeInput {
 	pub title: String,

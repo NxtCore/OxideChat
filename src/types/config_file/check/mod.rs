@@ -1,12 +1,16 @@
 mod access;
 mod costs;
 mod gateway;
+mod guardrails;
+mod notices;
 mod presets;
 mod tools;
 
 pub use access::ResolvedTeam;
 pub use costs::ResolvedBudget;
 pub use gateway::ResolvedGateway;
+pub use guardrails::ResolvedGuardrail;
+pub use notices::ResolvedNotice;
 pub use presets::ResolvedPreset;
 pub use tools::ResolvedTools;
 
@@ -67,6 +71,8 @@ pub struct ResolvedConfig {
 	pub mcp_servers: BTreeMap<String, ManagedMcpServer>,
 	pub presets: BTreeMap<String, ResolvedPreset>,
 	pub arenas: BTreeMap<String, ResolvedPreset>,
+	pub guardrails: BTreeMap<String, ResolvedGuardrail>,
+	pub notices: BTreeMap<String, ResolvedNotice>,
 }
 
 pub struct ResolvedAdmin {
@@ -190,6 +196,8 @@ impl Checker<'_> {
 			mcp_servers: self.mcp_servers(&root.join("mcp_servers"), &file.mcp_servers),
 			presets: self.presets(&root.join("presets"), file, &mut slugs),
 			arenas: self.arenas(&root.join("arenas"), file, &mut slugs),
+			guardrails: self.guardrails(&root.join("guardrails"), file),
+			notices: self.notices(&root.join("notices"), file),
 		}
 	}
 

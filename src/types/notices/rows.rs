@@ -65,6 +65,7 @@ impl From<NoticeRow> for AdminNotice {
 			provider_muted: row.provider_muted,
 			created_at: row.created_at,
 			resolved_at: row.resolved_at,
+			managed_by_config_file: false,
 		}
 	}
 }
