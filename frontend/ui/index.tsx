@@ -34,7 +34,7 @@ import {
 	useSection,
 	WideScroll,
 } from './html';
-import {IconContext, PlainText, TriggerContext, useTrigger, type Trigger} from './trigger';
+import {IconContext, PlainText, TriggerContext, useDisabled, useTrigger, type Trigger} from './trigger';
 
 export {ShadToaster} from '../lib/toast';
 export {ShadRangeCalendar} from './calendar';
@@ -91,6 +91,7 @@ export function ShadButton(props: Props): JSX.Element {
 		);
 	}
 	const trigger = useTrigger();
+	const disabled = useDisabled(props);
 	const form = useForm(props);
 	const press = (event: any) => {
 		props.onClick?.(domEvent(event));
@@ -101,8 +102,8 @@ export function ShadButton(props: Props): JSX.Element {
 		<View
 			{...hostProps(props)}
 			role={props.role ?? 'button'}
-			focusable={!props.disabled}
-			disabled={!!props.disabled}
+			focusable={!disabled()}
+			disabled={disabled()}
 			class={cn(classes(), props.class, trigger?.class?.())}
 			onPress={press}
 		>
@@ -231,8 +232,9 @@ export const ShadTextarea = field(
 
 export function ShadSwitch(props: Props): JSX.Element {
 	const own = FieldContext();
+	const disabled = useDisabled(props);
 	const model = useModel(props, 'modelValue', {default: untracked(() => props.defaultValue) ?? false});
-	const api = {focus: () => {}, toggle: () => !props.disabled && (model.value = !model.value)};
+	const api = {focus: () => {}, toggle: () => !disabled() && (model.value = !model.value)};
 	control(untracked(() => props.id) ?? own?.id, api);
 	const label = useLabel();
 	if (label) label.control = api;
@@ -240,7 +242,7 @@ export function ShadSwitch(props: Props): JSX.Element {
 		<Switch
 			nativeID={props.id ?? own?.id}
 			checked={!!model.value}
-			disabled={!!props.disabled}
+			disabled={disabled()}
 			testID={props.testID}
 			accessibilityLabel={controlName(props, props.id ?? own?.id, label)}
 			onChange={({checked}) => (model.value = checked)}
@@ -259,8 +261,9 @@ export function ShadSwitch(props: Props): JSX.Element {
 
 export function ShadCheckbox(props: Props): JSX.Element {
 	const own = FieldContext();
+	const disabled = useDisabled(props);
 	const model = useModel(props, 'modelValue', {default: untracked(() => props.defaultValue) ?? false});
-	const api = {focus: () => {}, toggle: () => !props.disabled && (model.value = !model.value)};
+	const api = {focus: () => {}, toggle: () => !disabled() && (model.value = !model.value)};
 	control(untracked(() => props.id) ?? own?.id, api);
 	const label = useLabel();
 	if (label) label.control = api;
@@ -269,7 +272,7 @@ export function ShadCheckbox(props: Props): JSX.Element {
 			nativeID={props.id ?? own?.id}
 			checked={model.value === true}
 			indeterminate={model.value === 'indeterminate'}
-			disabled={!!props.disabled}
+			disabled={disabled()}
 			testID={props.testID}
 			accessibilityLabel={controlName(props, props.id ?? own?.id, label)}
 			onChange={({checked}) => (model.value = checked)}
@@ -807,7 +810,8 @@ export function ShadSelectTrigger(props: Props): JSX.Element {
 	const own = FieldContext();
 	const width = signal(0);
 	const content = () => select?.content();
-	const disabled = () => !!(props.disabled || select?.disabled());
+	const off = useDisabled(props);
+	const disabled = () => off() || !!select?.disabled();
 	control(untracked(() => props.id) ?? own?.id, {focus: () => select?.set(true)});
 	return (
 		<Menu

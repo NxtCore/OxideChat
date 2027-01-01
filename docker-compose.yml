@@ -15,6 +15,8 @@ services:
     volumes:
       - oxidechat-data:/app/data
       - oxidechat-uploads:/app/uploads
+      # The configuration file, if you use one (OXIDECHAT_CONFIG=/app/config.yaml in .env).
+      # - ./config.yaml:/app/config.yaml:ro
 
   postgres:
     image: pgvector/pgvector:pg16

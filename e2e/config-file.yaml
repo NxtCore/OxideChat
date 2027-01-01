@@ -1,0 +1,13 @@
+# The configuration file the tested server starts with, see tests/config-file.spec.ts. It sets only what no other spec changes.
+version: 1
+settings:
+    subagents: {max_per_turn: 8}
+providers:
+    from-file:
+        kind: OPENAI_COMPAT
+        name: From the file
+        base_url: http://127.0.0.1:9/v1
+        api_key: {env: E2E_CONFIG_FILE_KEY}
+        extra_headers: {X-Team: chat}
+        enabled: false
+        models: [{id: file-model}]

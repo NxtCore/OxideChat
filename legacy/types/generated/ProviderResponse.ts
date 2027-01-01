@@ -37,4 +37,8 @@ region: string | null,
 /**
  * The AWS region when the provider signs requests with stored AWS credentials.
  */
-aws: AwsResponse | null, created_at: string, updated_at: string, };
+aws: AwsResponse | null, 
+/**
+ * Whether the configuration file sets this provider, so it cannot be changed here.
+ */
+managed_by_config_file: boolean, created_at: string, updated_at: string, };

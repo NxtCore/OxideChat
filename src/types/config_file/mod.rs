@@ -1,17 +1,24 @@
-//! The configuration file: its shape, and a check that reports every problem with its place and a fix.
+//! The configuration file: its shape, a check that reports every problem with its place and a fix, and the start of the
+//! server, which applies the file and records what it manages.
 
+mod apply;
 mod check;
 mod command;
 mod document;
+mod entries;
 mod problem;
 mod provider;
 mod reference;
 mod schema;
 mod settings;
+mod startup;
 
+pub use apply::refresh_references;
 pub use check::check;
 pub use command::{SUBCOMMAND, command};
+pub use entries::{ConfigFileEntries, ConfigFileResponse};
 pub use reference::ConfigText;
+pub use startup::{PATH_VARIABLE, load};
 
 #[cfg(test)]
 pub use problem::{Problem, Severity};

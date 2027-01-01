@@ -1,4 +1,6 @@
 use super::problem::Finding;
+use crate::utils::extract::MAX_UPLOAD_BYTES;
+use crate::utils::images::detect_image_mime;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -76,6 +78,24 @@ impl<'a> References<'a> {
 		Self { variable, required: false }
 	}
 
+	/// For the server that uses the file: what is missing makes the file unusable.
+	#[must_use]
+	pub fn required(variable: &'a dyn Fn(&str) -> Option<String>) -> Self {
+		Self { variable, required: true }
+	}
+
+	/// The image in `file`.
+	///
+	/// # Errors
+	///
+	/// Returns what is wrong when the file is missing or not an image browsers show.
+	pub fn icon(&self, file: &str) -> Result<IconImage, Finding> {
+		let data = read_bytes(file, MAX_UPLOAD_BYTES as u64).ok_or_else(|| self.not_readable(file))?;
+		let mime_type = detect_image_mime(&data)
+			.ok_or_else(|| Finding::error("invalid_value", format!("The file `{file}` is not an image."), "Use a PNG, JPEG, GIF or WebP file."))?;
+		Ok(IconImage { data, mime_type })
+	}
+
 	/// The text itself, read from where it refers to. A variable or file without content counts as missing.
 	///
 	/// # Errors
@@ -91,14 +111,16 @@ impl<'a> References<'a> {
 					format!("Add `{env}` to the environment of the server, for example in `.env`."),
 				)
 			}),
-			ConfigText::File(FileReference { file }) => read_file(file).ok_or_else(|| {
-				self.missing(
-					"file_not_readable",
-					format!("The file `{file}` is missing, empty, too large or not text."),
-					"Check the path and that the file is mounted into the container and readable by the server.".to_owned(),
-				)
-			}),
+			ConfigText::File(FileReference { file }) => read_text(file).ok_or_else(|| self.not_readable(file)),
 		}
+	}
+
+	fn not_readable(&self, file: &str) -> Finding {
+		self.missing(
+			"file_not_readable",
+			format!("The file `{file}` is missing, empty, too large or not readable."),
+			"Check the path and that the file is mounted into the container and readable by the server.".to_owned(),
+		)
 	}
 
 	fn missing(&self, code: &'static str, message: String, fix: String) -> Finding {
@@ -110,13 +132,25 @@ impl<'a> References<'a> {
 	}
 }
 
-fn read_file(path: &str) -> Option<String> {
-	let metadata = std::fs::metadata(path).ok()?;
-	if !metadata.is_file() || metadata.len() > MAX_SECRET_FILE_BYTES {
-		return None;
-	}
-	let mut content = String::new();
-	std::fs::File::open(path).ok()?.take(MAX_SECRET_FILE_BYTES).read_to_string(&mut content).ok()?;
+/// An image and the type its bytes show.
+pub struct IconImage {
+	pub data: Vec<u8>,
+	pub mime_type: &'static str,
+}
+
+fn read_text(path: &str) -> Option<String> {
+	let content = String::from_utf8(read_bytes(path, MAX_SECRET_FILE_BYTES)?).ok()?;
 	let trimmed = content.trim_end_matches(['\r', '\n']);
 	(!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// The content of a file that is not empty and has at most `limit` bytes.
+fn read_bytes(path: &str, limit: u64) -> Option<Vec<u8>> {
+	let metadata = std::fs::metadata(path).ok()?;
+	if !metadata.is_file() || metadata.len() > limit {
+		return None;
+	}
+	let mut content = Vec::new();
+	std::fs::File::open(path).ok()?.take(limit).read_to_end(&mut content).ok()?;
+	(!content.is_empty()).then_some(content)
 }

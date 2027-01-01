@@ -4,6 +4,7 @@ import {each, css} from '../../../lib/vue';
 import {cx} from '../../../lib/utils';
 import {HtmlDiv} from '../../../ui/html';
 import SettingsPage from '../../../components/settings/SettingsPage';
+import ConfigFileBadge from '../../../components/settings/ConfigFileBadge';
 import SettingsListSkeleton from '../../../components/settings/ListSkeleton';
 import ModelIcon from '../../../components/ModelIcon';
 import {ShadButton, ShadInput, ShadTabs, ShadTabsList, ShadTabsTrigger, ShadSwitch} from '../../../ui';
@@ -193,6 +194,11 @@ export default function PagesSettingsProvidersIndex(props: ComponentProps) {
 													<Text class='truncate font-mono text-xs text-muted-foreground' web={{element: 'p'}}>
 														{providerHost(provider().base_url)}
 													</Text>
+													<If when={provider().managed_by_config_file}>
+														<View class='mt-1 flex'>
+															<ConfigFileBadge />
+														</View>
+													</If>
 												</View>
 											</View>
 											<View class={cx('shrink hidden min-w-0 md:block', provider().is_enabled ? '' : 'opacity-60')}>
@@ -243,6 +249,7 @@ export default function PagesSettingsProvidersIndex(props: ComponentProps) {
 											<HtmlDiv class='shrink flex items-center justify-end gap-2' onClick={() => {}}>
 												<ShadSwitch
 													modelValue={provider().is_enabled}
+													disabled={provider().managed_by_config_file}
 													accessibilityLabel={t('list.enabled')}
 													testID={`provider-enabled-${provider().id}`}
 													onUpdateModelValue={(value: boolean) => toggle(provider(), value)}

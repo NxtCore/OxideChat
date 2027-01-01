@@ -292,6 +292,33 @@ providers:
 		}
 
 		#[test]
+		fn missing_references_are_errors_on_the_server() {
+			let text = provider("    api_key: { env: UNSET }\n");
+			let found = check(&text, &References::required(&variable));
+			assert_eq!(found.iter().map(|problem| (problem.code, problem.severity)).collect::<Vec<_>>(), [("env_not_set", Severity::Error)]);
+		}
+
+		#[test]
+		fn a_masked_or_encrypted_value_is_no_secret() {
+			let text = provider("    api_key: '***'\n    extra_headers: { X-Team: '***' }\n");
+			let paths: Vec<String> = problems(&text).into_iter().filter(|problem| problem.severity == Severity::Error).map(|problem| problem.path.to_string()).collect();
+			assert_eq!(paths, ["providers.p.api_key", "providers.p.extra_headers.X-Team"]);
+		}
+
+		#[test]
+		fn the_app_icon_must_be_an_image() -> std::io::Result<()> {
+			let path = std::env::temp_dir().join(format!("oxidechat-icon-{}", uuid::Uuid::new_v4()));
+			std::fs::write(&path, "<svg/>")?;
+			let text = |icon: &str| format!("version: 1\nsettings: {{ instance: {{ icon: {icon} }} }}\n");
+			let not_an_image = summary(&text(&path.display().to_string()));
+			std::fs::remove_file(&path)?;
+			assert_eq!(not_an_image, [found("invalid_value", "settings.instance.icon", 2)]);
+			assert_eq!(summary(&text("/does/not/exist.png")), [found("file_not_readable", "settings.instance.icon", 2)]);
+			assert_eq!(problems(&text("null")), []);
+			Ok(())
+		}
+
+		#[test]
 		fn plain_secrets_are_a_warning_and_never_repeated() {
 			let text = provider("    api_key: sk-very-secret\n    extra_headers: { Authorization: Bearer very-secret }\n");
 			let found_problems = problems(&text);
@@ -361,7 +388,7 @@ providers:
 
 		#[test]
 		fn keys_and_names_are_unique_and_plain() {
-			let text = "version: 1\nproviders:\n  a: { kind: OPENAI, base_url: 'https://a.example' }\n  b: { kind: OPENAI, base_url: 'https://b.example', name: a }\n  C: { kind: OPENAI, base_url: 'https://c.example' }\n";
+			let text = "version: 1\nproviders:\n  a: { kind: OPENAI, base_url: 'https://a.example' }\n  b: { kind: OPENAI, base_url: 'https://b.example', name: A }\n  C: { kind: OPENAI, base_url: 'https://c.example' }\n";
 			assert_eq!(
 				summary(text),
 				[found("invalid_value", "providers.b.name", 4), found("invalid_value", "providers.C", 5)]

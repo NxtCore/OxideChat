@@ -3,6 +3,7 @@ mod tests {
 	use crate::types::permissions::ALL;
 	use crate::types::models::{ModelListAdmin, ModelListPublic, ModelPricing, PriceSheet, PriceSummary, ProviderTab};
 	use crate::types::catalog::ModelProviderOptions;
+	use crate::types::config_file::ConfigFileResponse;
 	use crate::types::oauth::{OAuthPresetResponse, OAuthProviderResponse, PublicOAuthProvider, SaveOAuthProviderRequest};
 	use crate::types::providers::{ProviderBillingOverviewResponse, ProviderResponse, TestProviderResponse, UpdateProviderBillingRequest};
 	use crate::types::teams::TeamRole;
@@ -39,6 +40,7 @@ mod tests {
 			SaveOAuthProviderRequest,
 			PublicOAuthProvider,
 			GlobalConfigResponse,
+			ConfigFileResponse,
 			ModelProviderOptions,
 			ProviderResponse,
 			AnalyticsRow,

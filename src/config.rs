@@ -7,8 +7,10 @@
 
 use crate::i18n::Language;
 use crate::logging::AuditLog;
+use crate::types::config_file::ConfigFileEntries;
+use crate::utils::response::ErrorCode;
 use crate::types::{
-	AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, Chat, GuardSettings, ImageSettings, ImagesPageAccess, ImagesStatus, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
+	AppError, AssignmentKind, AssignmentTarget, AssignmentsResponse, AttachmentSettings, Chat, GuardSettings, ImageSettings, ImagesPageAccess, ImagesStatus, InteractiveUiSettings, ProviderRoutingSettings, Registration, ReplaceAssignmentsRequest,
 	StorageSettings, SubagentSettings, TemporaryChatSettings, ThemeCssVars, TitleGeneration, UpdateGlobalConfigRequest,
 };
 use arc_swap::ArcSwap;
@@ -25,6 +27,16 @@ static CONFIG: OnceLock<Config> = OnceLock::new();
 struct ConfigRow {
 	key: String,
 	value: String,
+}
+
+/// Setting whose change also moves the expiry of existing chats.
+const TEMPORARY_CHAT_RETENTION: &str = "temporary_chat_retention_hours";
+
+/// What a setting was stored as and is stored as now; `None` is the default.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SettingChange {
+	pub before: Option<String>,
+	pub after: Option<String>,
 }
 
 /// Configuration values loaded from database
@@ -269,24 +281,24 @@ impl Config {
 	/// Replaces the providers and models enabled for interactive UI in one transaction and reloads config when initialized.
 	///
 	/// # Errors
-	/// Returns `Err(None)` if any target ID does not exist, or `Err(Some(sqlx::Error))` on database failure.
-	pub async fn replace_interactive_ui_assignments(pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<InteractiveUiSettings, Option<sqlx::Error>> {
-		let provider_ids = req.ids(AssignmentKind::Provider);
-		let model_ids = req.ids(AssignmentKind::Model);
-		let mut tx = pool.begin().await.map_err(Some)?;
+	/// Returns `ValidationFailed` if any target ID does not exist, `ManagedByConfigFile` when the list that changes comes
+	/// from the configuration file, or a database error.
+	pub async fn replace_interactive_ui_assignments(pool: &PgPool, actor_id: &Uuid, req: &ReplaceAssignmentsRequest) -> Result<InteractiveUiSettings, AppError> {
+		let (mut provider_ids, mut model_ids) = (req.ids(AssignmentKind::Provider), req.ids(AssignmentKind::Model));
+		provider_ids.sort_unstable();
+		model_ids.sort_unstable();
+		let mut tx = pool.begin().await?;
 		let before: Vec<(String, String)> =
 			sqlx::query_as("SELECT key, value FROM app_config WHERE key IN ('interactive_ui_providers', 'interactive_ui_models') FOR UPDATE")
 				.fetch_all(&mut *tx)
-				.await
-				.map_err(Some)?;
+				.await?;
 		if !provider_ids.is_empty() {
 			let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM providers WHERE owner_id IS NULL AND id = ANY($1)")
 				.bind(&provider_ids)
 				.fetch_one(&mut *tx)
-				.await
-				.map_err(Some)?;
+				.await?;
 			if count != provider_ids.len() as i64 {
-				return Err(None);
+				return Err(ErrorCode::ValidationFailed.into());
 			}
 		}
 		if !model_ids.is_empty() {
@@ -301,25 +313,29 @@ impl Config {
 			)
 			.bind(&model_ids)
 			.fetch_one(&mut *tx)
-			.await
-			.map_err(Some)?;
+			.await?;
 			if count != model_ids.len() as i64 {
-				return Err(None);
+				return Err(ErrorCode::ValidationFailed.into());
 			}
 		}
-		let providers_json = serde_json::to_string(&provider_ids).map_err(|e| Some(sqlx::Error::Protocol(e.to_string())))?;
-		let models_json = serde_json::to_string(&model_ids).map_err(|e| Some(sqlx::Error::Protocol(e.to_string())))?;
-		Self::upsert_config(&mut *tx, "interactive_ui_providers", &providers_json).await.map_err(Some)?;
-		Self::upsert_config(&mut *tx, "interactive_ui_models", &models_json).await.map_err(Some)?;
-		let stored = |key: &str| before.iter().find(|(k, _)| k == key).and_then(|(_, v)| serde_json::from_str::<Vec<Uuid>>(v).ok()).unwrap_or_default();
+		let stored = |key: &str| -> Vec<Uuid> { before.iter().find(|(k, _)| k == key).and_then(|(_, v)| serde_json::from_str(v).ok()).unwrap_or_default() };
+		let lists = [("interactive_ui_providers", &provider_ids), ("interactive_ui_models", &model_ids)];
+		let changed: Vec<&str> = lists.iter().filter(|(key, ids)| !same_ids(stored(key), ids)).map(|(key, _)| *key).collect();
+		if ConfigFileEntries::manages_settings(&mut *tx, &changed).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
+		let providers_json = serde_json::to_string(&provider_ids).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+		let models_json = serde_json::to_string(&model_ids).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+		Self::upsert_config(&mut *tx, "interactive_ui_providers", &providers_json).await?;
+		Self::upsert_config(&mut *tx, "interactive_ui_models", &models_json).await?;
 		let metadata = serde_json::json!({
 			"setting": "interactive_ui",
 			"before": {"provider_ids": stored("interactive_ui_providers"), "model_ids": stored("interactive_ui_models")},
 			"after": {"provider_ids": provider_ids, "model_ids": model_ids},
 		});
-		AuditLog::write_config(&mut tx, actor_id, &metadata).await.map_err(Some)?;
-		tx.commit().await.map_err(Some)?;
-		let values = Self::load_from_db(pool).await.map_err(Some)?;
+		AuditLog::write_config(&mut tx, Some(actor_id), &metadata).await?;
+		tx.commit().await?;
+		let values = Self::load_from_db(pool).await?;
 		if let Some(config) = CONFIG.get() {
 			config.values.store(Arc::new(values.clone()));
 		}
@@ -380,7 +396,7 @@ impl Config {
 		let json = serde_json::to_string(access).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
 		Self::upsert_config(&mut *tx, "image_access", &json).await?;
 		let metadata = serde_json::json!({"setting": "image_access", "before": before, "after": access});
-		AuditLog::write_config(&mut tx, actor_id, &metadata).await?;
+		AuditLog::write_config(&mut tx, Some(actor_id), &metadata).await?;
 		tx.commit().await?;
 		Ok(self.reload(pool).await?)
 	}
@@ -403,24 +419,73 @@ impl Config {
 	/// Store the given settings and an audit row with what changed in one transaction and reload config.
 	///
 	/// # Errors
-	/// Returns an error if serialization or a database write fails; nothing is changed then.
-	pub async fn apply_update(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
+	/// Returns `ManagedByConfigFile` when a setting would change that the configuration file sets, and an error if
+	/// serialization or a database write fails; nothing is changed then.
+	pub async fn apply_update(&self, pool: &PgPool, actor_id: &Uuid, req: &UpdateGlobalConfigRequest) -> Result<(), AppError> {
 		let mut tx = pool.begin().await?;
 		let before = Self::lock_stored(&mut tx).await?;
-		Self::store_settings(&mut tx, req).await?;
-		Self::store_chat_settings(&mut tx, req).await?;
-		Self::store_registration(&mut tx, req.registration).await?;
+		Self::store_update(&mut tx, req).await?;
+		let after = Self::lock_stored(&mut tx).await?;
+		let (old, new) = (Self::differing(&before, &after), Self::differing(&after, &before));
+		let changed: Vec<&str> = old.keys().chain(new.keys()).map(|key| key.as_str()).collect();
+		if ConfigFileEntries::manages_settings(&mut *tx, &changed).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
+		let metadata = serde_json::json!({"before": old, "after": new});
+		AuditLog::write_config(&mut tx, Some(actor_id), &metadata).await?;
+		tx.commit().await?;
+		Ok(self.reload(pool).await?)
+	}
+
+	async fn store_update(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, req: &UpdateGlobalConfigRequest) -> Result<(), sqlx::Error> {
+		Self::store_settings(tx, req).await?;
+		Self::store_chat_settings(tx, req).await?;
+		Self::store_registration(tx, req.registration).await?;
 		if let Some(images) = req.images {
-			Self::upsert_config(&mut *tx, "images_enabled", if images.enabled { "true" } else { "false" }).await?;
+			Self::upsert_config(&mut **tx, "images_enabled", if images.enabled { "true" } else { "false" }).await?;
 		}
 		if let Some(storage) = req.storage {
-			Self::set_or_clear(&mut tx, "storage_quota_mb", Some(&storage.quota_mb.map(|mb| mb.to_string()))).await?;
+			Self::set_or_clear(tx, "storage_quota_mb", Some(&storage.quota_mb.map(|mb| mb.to_string()))).await?;
 		}
-		let after = Self::lock_stored(&mut tx).await?;
-		let metadata = serde_json::json!({"before": Self::differing(&before, &after), "after": Self::differing(&after, &before)});
-		AuditLog::write_config(&mut tx, actor_id, &metadata).await?;
-		tx.commit().await?;
-		self.reload(pool).await
+		Ok(())
+	}
+
+	/// Stores settings the configuration file sets, by their key, where `None` clears one, and returns the settings that
+	/// changed with their old and new value.
+	///
+	/// # Errors
+	/// Returns a database error when a read or write fails.
+	pub async fn store_managed(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, settings: &BTreeMap<String, Option<String>>) -> Result<BTreeMap<String, SettingChange>, sqlx::Error> {
+		let before = Self::lock_stored(tx).await?;
+		let mut changes = BTreeMap::new();
+		for (key, value) in settings {
+			if before.get(key) == value.as_ref() {
+				continue;
+			}
+			Self::set_or_clear(tx, key, Some(value)).await?;
+			if key == TEMPORARY_CHAT_RETENTION
+				&& let Some(retention_hours) = value.as_ref().and_then(|value| value.parse().ok())
+			{
+				Chat::shorten_temporary(&mut **tx, TemporaryChatSettings { retention_hours }).await?;
+			}
+			changes.insert(
+				key.clone(),
+				SettingChange {
+					before: before.get(key).cloned(),
+					after: value.clone(),
+				},
+			);
+		}
+		Ok(changes)
+	}
+
+	/// The image ID of the app icon as stored, read before the configuration is loaded.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn stored_icon(pool: &PgPool) -> Result<Option<Uuid>, sqlx::Error> {
+		let id: Option<String> = sqlx::query_scalar("SELECT value FROM app_config WHERE key = 'instance_icon_id'").fetch_optional(pool).await?;
+		Ok(id.and_then(|id| Uuid::parse_str(&id).ok()))
 	}
 
 	/// The entries of `settings` that `other` lacks or stores with another value.
@@ -443,7 +508,7 @@ impl Config {
 			Self::upsert_config(&mut **tx, "attachments_native_pdf", if attachments.native_pdf { "true" } else { "false" }).await?;
 		}
 		if let Some(temporary) = req.temporary_chats {
-			Self::upsert_config(&mut **tx, "temporary_chat_retention_hours", &temporary.retention_hours.to_string()).await?;
+			Self::upsert_config(&mut **tx, TEMPORARY_CHAT_RETENTION, &temporary.retention_hours.to_string()).await?;
 			Chat::shorten_temporary(&mut **tx, temporary).await?;
 		}
 		if let Some(interactive_ui) = req.interactive_ui {
@@ -555,7 +620,7 @@ impl Config {
 				"title_generation_enabled" => values.title_generation.enabled = row.value == "true",
 				"registration_enabled" => values.registration.enabled = row.value == "true",
 				"attachments_native_pdf" => values.attachments.native_pdf = row.value == "true",
-				"temporary_chat_retention_hours" => values.temporary_chats.retention_hours = row.value.parse().unwrap_or(values.temporary_chats.retention_hours),
+				TEMPORARY_CHAT_RETENTION => values.temporary_chats.retention_hours = row.value.parse().unwrap_or(values.temporary_chats.retention_hours),
 				"images_enabled" => values.images.enabled = row.value == "true",
 				"image_access" => values.image_access = serde_json::from_str(&row.value).map_err(|e| sqlx::Error::Decode(Box::new(e)))?,
 				"interactive_ui_all_models" => values.interactive_ui.all_models = row.value == "true",
@@ -587,4 +652,10 @@ impl Config {
 
 		Ok(values)
 	}
+}
+
+/// Whether `stored` holds the IDs of `sorted` in any order.
+fn same_ids(mut stored: Vec<Uuid>, sorted: &[Uuid]) -> bool {
+	stored.sort_unstable();
+	stored == sorted
 }

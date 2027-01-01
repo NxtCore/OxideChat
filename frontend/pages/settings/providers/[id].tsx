@@ -1,6 +1,7 @@
 import {View, Text} from 'nsh';
 import {unref, each} from '../../../lib/vue';
 import SettingsPage from '../../../components/settings/SettingsPage';
+import ConfigFileBadge from '../../../components/settings/ConfigFileBadge';
 import ModelIcon from '../../../components/ModelIcon';
 import SettingsDetailSkeleton from '../../../components/settings/DetailSkeleton';
 import SettingsProvidersConnection from '../../../components/settings/providers/Connection';
@@ -23,6 +24,7 @@ import {
 	ShadDialogDescription,
 	ShadDialogFooter,
 } from '../../../ui';
+import {DisabledArea} from '../../../ui/html';
 import {ArrowLeft, Loader2, PlugZap, RotateCw, Trash2} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {providerHost} from '../../../../legacy/utils/providerTemplates';
@@ -52,6 +54,7 @@ export default function PagesSettingsProvidersId(props: ComponentProps) {
 	const deleteOpen = ref(false);
 	const deleting = ref(false);
 	const tab = ref('connection');
+	const managed = computed(() => !!setup.existing?.managed_by_config_file);
 	const tabs = computed(() => ['connection', 'endpoints', 'models', 'costs', 'billing', ...(setup.existing?.kind === 'OPENROUTER' ? ['catalog'] : [])]);
 
 	const settingsForm = useSettingsForm({
@@ -62,6 +65,7 @@ export default function PagesSettingsProvidersId(props: ComponentProps) {
 			setup.load(saved);
 		},
 		validate: () => setup.problem(),
+		canEdit: () => !managed.value,
 		savedKey: 'settings.providers.save_success',
 		errorKey: 'settings.providers.save_error',
 	});
@@ -153,6 +157,7 @@ export default function PagesSettingsProvidersId(props: ComponentProps) {
 									</ShadLabel>
 									<ShadSwitch
 										id='provider-enabled'
+										disabled={managed.value}
 										modelValue={unref(setup).form.isEnabled}
 										onUpdateModelValue={($value: any) => {
 											unref(setup).form.isEnabled = $value;
@@ -179,17 +184,19 @@ export default function PagesSettingsProvidersId(props: ComponentProps) {
 									</If>
 									<Text class='shrink min-w-auto'>{t('setup.sync')}</Text>
 								</ShadButton>
-								<ShadButton
-									class='text-destructive'
-									variant='outline'
-									testID='provider-delete'
-									onClick={() => {
-										deleteOpen.value = true;
-									}}
-								>
-									<Trash2 class='h-4 w-4' />
-									<Text class='shrink min-w-auto'>{store.getTranslation('common.delete')}</Text>
-								</ShadButton>
+								<If when={!managed.value}>
+									<ShadButton
+										class='text-destructive'
+										variant='outline'
+										testID='provider-delete'
+										onClick={() => {
+											deleteOpen.value = true;
+										}}
+									>
+										<Trash2 class='h-4 w-4' />
+										<Text class='shrink min-w-auto'>{store.getTranslation('common.delete')}</Text>
+									</ShadButton>
+								</If>
 							</>
 						)
 					: undefined
@@ -222,10 +229,22 @@ export default function PagesSettingsProvidersId(props: ComponentProps) {
 												</Each>
 											</ShadTabsList>
 										</ShadTabs>
-										<SettingsProvidersConnection setup={unref(setup)} classList={{hidden: !(tab.value === 'connection')}} />
-										<SettingsProvidersEndpoints setup={unref(setup)} classList={{hidden: !(tab.value === 'endpoints')}} />
-										<SettingsProvidersModels setup={unref(setup)} classList={{hidden: !(tab.value === 'models')}} />
-										<SettingsProvidersCosts setup={unref(setup)} classList={{hidden: !(tab.value === 'costs')}} />
+										<If when={managed.value}>
+											<View
+												class='mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-muted/40 p-4'
+												role='status'
+												testID='provider-config-file'
+											>
+												<ConfigFileBadge />
+												<Text class='shrink text-sm text-muted-foreground'>{store.getTranslation('settings.config_file.provider_hint')}</Text>
+											</View>
+										</If>
+										<DisabledArea disabled={managed.value}>
+											<SettingsProvidersConnection setup={unref(setup)} classList={{hidden: !(tab.value === 'connection')}} />
+											<SettingsProvidersEndpoints setup={unref(setup)} classList={{hidden: !(tab.value === 'endpoints')}} />
+											<SettingsProvidersModels setup={unref(setup)} classList={{hidden: !(tab.value === 'models')}} />
+											<SettingsProvidersCosts setup={unref(setup)} classList={{hidden: !(tab.value === 'costs')}} />
+										</DisabledArea>
 										<SettingsProvidersBilling
 											providerId={unref(setup).existing.id}
 											kind={unref(setup).existing.kind}

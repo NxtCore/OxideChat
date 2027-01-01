@@ -11,7 +11,7 @@ import {attributes, fileInput, realPage} from '../lib/page-parts';
 import {css} from '../lib/vue';
 import theme from '../theme.json';
 import {cx, themed} from '../lib/utils';
-import {IconContext, PlainText, TriggerContext, useTrigger} from './trigger';
+import {DisabledContext, IconContext, PlainText, TriggerContext, useDisabled, useTrigger} from './trigger';
 
 export const noop = () => {};
 
@@ -227,6 +227,12 @@ export function HtmlForm(props: any): JSX.Element {
 	);
 }
 
+/** Turns off every control inside while `disabled`; text stays readable and links keep working. */
+export const DisabledArea = (props: {disabled: boolean; children?: any}): JSX.Element => {
+	const area = DisabledContext();
+	return <DisabledContext.Provider value={() => props.disabled || area()}>{props.children}</DisabledContext.Provider>;
+};
+
 export function HtmlDiv(props: any): JSX.Element {
 	const trigger = useTrigger();
 	return (
@@ -242,6 +248,7 @@ export function HtmlDiv(props: any): JSX.Element {
 
 export function HtmlButton(props: any): JSX.Element {
 	const trigger = useTrigger();
+	const disabled = useDisabled(props);
 	const form = useForm(props);
 	const press = (event: any) => {
 		props.onClick?.(domEvent(event));
@@ -253,8 +260,8 @@ export function HtmlButton(props: any): JSX.Element {
 		<View
 			{...hostProps(props)}
 			role={props.role ?? 'button'}
-			focusable={!props.disabled}
-			disabled={!!props.disabled}
+			focusable={!disabled()}
+			disabled={disabled()}
 			class={cx('shrink min-w-auto text-center border-border', layout(), props.class, trigger?.class?.())}
 			onPress={press}
 		>
@@ -352,6 +359,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 		const value = props.modelValue ?? props.value;
 		return value === undefined || value === null ? '' : String(value);
 	};
+	const disabled = useDisabled(props);
 	let node: any;
 	let current = text();
 	const target: any = {
@@ -385,7 +393,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 	const form = FormContext();
 	const valid = () => {
 		if (node?.reportValidity) return node.reportValidity();
-		if (props.required === undefined || props.required === false || props.disabled || text()) return true;
+		if (props.required === undefined || props.required === false || disabled() || text()) return true;
 		node?.focus();
 		return false;
 	};
@@ -406,7 +414,7 @@ export function fieldProps(props: any, multiline: boolean, fieldId?: string) {
 				return props.placeholder;
 			},
 			get disabled() {
-				return !!props.disabled;
+				return disabled();
 			},
 			get readonly() {
 				return props.readonly !== undefined && props.readonly !== false;

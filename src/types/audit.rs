@@ -220,11 +220,12 @@ impl AuditLog {
 }
 
 impl AuditLog {
-	/// Writes a `config_updated` row for an installation setting, which has no target, in the caller's transaction.
+	/// Writes a `config_updated` row for an installation setting, which has no target, in the caller's transaction. The
+	/// configuration file changes settings without an actor.
 	///
 	/// # Errors
 	/// Returns the database error when the insert fails.
-	pub async fn write_config(tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, metadata: &Value) -> Result<(), sqlx::Error> {
+	pub async fn write_config(tx: &mut Transaction<'_, Postgres>, actor_id: Option<&Uuid>, metadata: &Value) -> Result<(), sqlx::Error> {
 		sqlx::query("INSERT INTO audit_logs (event, actor_id, target_type, metadata) VALUES ($1, $2, 'config', $3)")
 			.bind(LogEvent::ConfigUpdated.as_str())
 			.bind(actor_id)
