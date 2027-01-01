@@ -3,6 +3,7 @@ use crate::types::config_file::check::ResolvedConfig;
 use crate::types::config_file::entries::{ConfigFileEntries, EntityKind, ManagedEntity};
 use crate::types::config_file::matcher::Matcher;
 use crate::types::config_file::settings::StoredSetting;
+use crate::types::config_file::tools::HTTP_PREFIX;
 use crate::types::tools::{ManagedTool, StoredTool, Tool, ToolSourceKind};
 use serde_json::json;
 use sqlx::{Postgres, Transaction};
@@ -15,7 +16,7 @@ impl ResolvedConfig {
 	/// [`store_models`], once its entry exists.
 	pub(super) async fn apply_tools(&self, tx: &mut Transaction<'_, Postgres>, applied: &mut Applied) -> Result<Vec<ManagedEntity>, ApplyError> {
 		let (builtin, http) = Tool::lock_system(tx).await?.into_iter().partition::<Vec<_>, _>(|stored| stored.tool.source_kind == ToolSourceKind::Builtin);
-		let http_tools = self.tools.http.iter().map(|(key, tool)| (format!("http.{key}"), tool.clone())).collect();
+		let http_tools = self.tools.http.iter().map(|(key, tool)| (format!("{HTTP_PREFIX}{key}"), tool.clone())).collect();
 		let mut changes = Changes::default();
 		let builtin_tools = self.builtin_tools(tx).await?;
 		let mut entities = store(tx, &builtin, &builtin_tools, &mut changes).await?;

@@ -14,7 +14,7 @@ test.describe('admin configuration', () => {
 
 		try {
 			expect((await api.get('/api/v1/base')).language).toBe('de');
-			await expect(page.getByRole('link', {name: 'Konfiguration'})).toBeVisible();
+			await expect(page.getByRole('link', {name: 'Konfiguration', exact: true})).toBeVisible();
 		} finally {
 			await api.patch('/api/v1/admin/config', {language: 'en'});
 		}

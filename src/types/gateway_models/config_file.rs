@@ -2,7 +2,7 @@ use super::rows::ModelTypeRow;
 use super::{AdminGatewayModelResponse, GatewayModel, GatewayModelError, SaveGatewayModelTarget};
 use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::model_type;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -40,7 +40,15 @@ impl GatewayModel {
 	/// Returns a database error when the lock or a query fails.
 	pub async fn lock_all(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<AdminGatewayModelResponse>, sqlx::Error> {
 		sqlx::query("LOCK TABLE gateway_models IN SHARE ROW EXCLUSIVE MODE").execute(&mut **tx).await?;
-		Self::load(tx, None).await
+		Self::load_all(tx).await
+	}
+
+	/// Every gateway model with its targets.
+	///
+	/// # Errors
+	/// Returns a database error when a query fails.
+	pub async fn load_all(connection: &mut PgConnection) -> Result<Vec<AdminGatewayModelResponse>, sqlx::Error> {
+		Self::load(connection, None).await
 	}
 
 	/// Gives up the names of gateway models that get another one, so they can swap them.

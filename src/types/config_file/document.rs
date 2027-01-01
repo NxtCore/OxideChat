@@ -309,7 +309,7 @@ fn count_values(value: &Value) -> usize {
 }
 
 /// An unquoted scalar by the rules of the YAML 1.2 core schema: `yes` and `on` are text.
-fn plain_scalar(text: &str) -> Value {
+pub(super) fn plain_scalar(text: &str) -> Value {
 	match text {
 		"" | "~" | "null" | "Null" | "NULL" => Value::Null,
 		"true" | "True" | "TRUE" => Value::Bool(true),

@@ -27,9 +27,9 @@ pub struct PresetReferences {
 pub struct StoredPreset {
 	pub preset: Preset,
 	/// Teams that can use it, sorted.
-	viewers: Vec<Uuid>,
+	pub viewers: Vec<Uuid>,
 	/// Whether it is also shared in a way the configuration file cannot.
-	has_other_shares: bool,
+	pub has_other_shares: bool,
 }
 
 impl SavePresetRequest {
@@ -85,25 +85,36 @@ impl Preset {
 	/// # Errors
 	/// Returns a database error when a query fails.
 	pub async fn lock_shared(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<StoredPreset>, sqlx::Error> {
+		sqlx::query("SELECT 1 FROM model_presets WHERE deleted_at IS NULL AND scope <> 'personal' FOR UPDATE")
+			.execute(&mut **tx)
+			.await?;
+		Self::list_shared(tx).await
+	}
+
+	/// The presets and arenas of teams and the installation.
+	///
+	/// # Errors
+	/// Returns a database error when a query fails.
+	pub async fn list_shared(connection: &mut PgConnection) -> Result<Vec<StoredPreset>, sqlx::Error> {
 		let presets: Vec<Self> = sqlx::query_as(concat!(
 			"SELECT ",
 			preset_columns!(),
-			" FROM model_presets WHERE deleted_at IS NULL AND scope <> 'personal' ORDER BY created_at, id FOR UPDATE"
+			" FROM model_presets WHERE deleted_at IS NULL AND scope <> 'personal' ORDER BY created_at, id"
 		))
-		.fetch_all(&mut **tx)
+		.fetch_all(&mut *connection)
 		.await?;
 		let ids: Vec<Uuid> = presets.iter().map(|preset| preset.id).collect();
 		let viewers: Vec<(Uuid, Uuid)> =
 			sqlx::query_as("SELECT preset_id, team_id FROM model_preset_shares WHERE preset_id = ANY($1) AND team_id IS NOT NULL AND role = 'viewer' ORDER BY team_id")
 				.bind(&ids)
-				.fetch_all(&mut **tx)
+				.fetch_all(&mut *connection)
 				.await?;
 		let others: Vec<Uuid> = sqlx::query_scalar(
 			"SELECT id FROM model_presets p WHERE id = ANY($1) \
 			 AND (shared_with_everyone OR EXISTS (SELECT 1 FROM model_preset_shares s WHERE s.preset_id = p.id AND (s.user_id IS NOT NULL OR s.role <> 'viewer')))",
 		)
 		.bind(&ids)
-		.fetch_all(&mut **tx)
+		.fetch_all(&mut *connection)
 		.await?;
 		let others: HashSet<Uuid> = others.into_iter().collect();
 		let stored = presets.into_iter().map(|preset| StoredPreset {

@@ -251,6 +251,42 @@ impl SettingsSection {
 	}
 }
 
+/// Where the file has the setting that is stored by this key.
+#[must_use]
+pub fn setting_path(key: &str) -> &str {
+	match key {
+		"instance_name" => "settings.instance.name",
+		"instance_icon_id" => "settings.instance.icon",
+		"language" => "settings.language",
+		"default_theme" => "settings.default_theme",
+		"default_model_id" => "settings.default_model",
+		"default_starters" => "settings.default_starters",
+		"registration_enabled" => "settings.registration.enabled",
+		"storage_quota_mb" => "settings.storage.quota_mb",
+		"attachments_native_pdf" => "settings.attachments.native_pdf",
+		"temporary_chat_retention_hours" => "settings.temporary_chats.retention_hours",
+		"title_generation_enabled" => "settings.title_generation.enabled",
+		"title_model_id" => "settings.title_generation.model",
+		"subagents_max_concurrent" => "settings.subagents.max_concurrent",
+		"subagents_max_per_turn" => "settings.subagents.max_per_turn",
+		"subagents_default_model_id" => "settings.subagents.default_model",
+		"subagents_generate_titles" => "settings.subagents.generate_titles",
+		"interactive_ui_all_models" => "settings.interactive_ui.all_models",
+		"interactive_ui_providers" => "settings.interactive_ui.providers",
+		"interactive_ui_models" => "settings.interactive_ui.models",
+		"images_enabled" => "settings.images.enabled",
+		"image_access" => "settings.images.allowed_teams",
+		"enable_provider_selector" => "settings.provider_routing.selector_enabled",
+		"allowed_upstream_providers" => "settings.provider_routing.allowed_providers",
+		"guard_event_retention_days" => "settings.guardrails.event_retention_days",
+		"knowledge_storage" => "knowledge.storage",
+		"knowledge_chunking" => "knowledge.chunking",
+		"knowledge_reranker" => "knowledge.reranker",
+		"knowledge_document_reading" => "knowledge.document_reading",
+		_ => key,
+	}
+}
+
 /// Adds a setting unless the file leaves it out.
 fn text(stored: &mut StoredSettings, key: &'static str, value: Option<impl ToString>) {
 	if let Some(value) = value {

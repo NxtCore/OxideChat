@@ -142,7 +142,7 @@ impl Checker<'_> {
 	/// The text a value stands for; what is missing is reported.
 	fn text(&mut self, path: &FieldPath, text: Option<&ConfigText>) -> Option<String> {
 		match self.references.resolve(text?) {
-			Ok(text) => Some(text),
+			Ok(text) => text,
 			Err(finding) => {
 				self.add(path, finding);
 				None
@@ -224,7 +224,7 @@ impl Checker<'_> {
 			return Some(None);
 		};
 		match self.references.icon(file) {
-			Ok(icon) => Some(Some(icon)),
+			Ok(icon) => icon.map(Some),
 			Err(finding) => {
 				self.add(path, finding);
 				None

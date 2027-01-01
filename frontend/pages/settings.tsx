@@ -40,6 +40,7 @@ import {
 	Network,
 	CreditCard,
 	BarChart3,
+	FileText,
 	SlidersHorizontal,
 	Languages,
 	MonitorSmartphone,
@@ -116,6 +117,7 @@ export default function PagesSettings(props: ComponentProps) {
 				{id: 'analytics', label: 'settings.tabs.analytics', icon: BarChart3, permission: ADMIN_ANALYTICS_VIEW},
 				{id: 'translations', label: 'settings.tabs.translations', icon: Languages, permission: ADMIN_I18N_VIEW},
 				{id: 'admin-config', label: 'settings.tabs.admin_config', icon: SlidersHorizontal, permission: ADMIN_CONFIG_VIEW},
+				{id: 'config-file', label: 'settings.tabs.config_file', icon: FileText, permission: ADMIN_CONFIG_VIEW},
 			],
 		},
 	];

@@ -5,7 +5,7 @@ use crate::types::config_file::{ConfigFileEntries, EntityKind, KnowledgePart};
 use crate::utils::encryption::decrypt_api_key;
 use sqlx::types::Json;
 use sqlx::{FromRow, PgConnection, PgExecutor, Postgres, Transaction};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use uuid::Uuid;
 
 /// The knowledge settings of the configuration file; those it leaves out are `None`.
@@ -33,9 +33,9 @@ pub struct ManagedKnowledgeBase {
 pub struct StoredKnowledgeBase {
 	pub id: Uuid,
 	pub name: String,
-	description: Option<String>,
+	pub description: Option<String>,
 	pub connection_id: Uuid,
-	search_language: String,
+	pub search_language: String,
 	pub view: Option<Json<ExternalView>>,
 }
 
@@ -62,6 +62,26 @@ pub enum StoredEmbedding {
 	Changed,
 	/// These knowledge bases do not allow the model, so the stored one stays.
 	Refused(Vec<String>),
+}
+
+impl KnowledgeShare {
+	/// Who can use each knowledge base besides its owner.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn by_base(executor: impl PgExecutor<'_>) -> Result<HashMap<Uuid, Vec<Self>>, sqlx::Error> {
+		let rows: Vec<(Uuid, String, Uuid, bool)> = sqlx::query_as(
+			"SELECT knowledge_base_id, CASE WHEN team_id IS NOT NULL THEN 'team' WHEN role_id IS NOT NULL THEN 'role' ELSE 'user' END, \
+			 COALESCE(team_id, role_id, user_id), role = 'editor' FROM knowledge_base_shares",
+		)
+		.fetch_all(executor)
+		.await?;
+		let mut shares: HashMap<Uuid, Vec<Self>> = HashMap::new();
+		for (base, kind, id, is_editor) in rows {
+			shares.entry(base).or_default().push(Self { kind, id, is_editor });
+		}
+		Ok(shares)
+	}
 }
 
 impl StoredKnowledgeBase {
@@ -149,11 +169,20 @@ impl RagConfig {
 	}
 
 	pub(in crate::types) async fn lock(tx: &mut Transaction<'_, Postgres>) -> Result<Self, sqlx::Error> {
+		sqlx::query("SELECT 1 FROM rag_config FOR UPDATE").execute(&mut **tx).await?;
+		Self::read(&mut **tx).await
+	}
+
+	/// The settings as stored.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn read(executor: impl PgExecutor<'_>) -> Result<Self, sqlx::Error> {
 		sqlx::query_as(
 			"SELECT reranker_model_id, reranker_top_n, reranker_min_score, default_connection_id, chunk_size, chunk_overlap_percent, ocr_mode, ocr_model_id, \
-			 ocr_system_prompt FROM rag_config FOR UPDATE",
+			 ocr_system_prompt FROM rag_config",
 		)
-		.fetch_one(&mut **tx)
+		.fetch_one(executor)
 		.await
 	}
 }
@@ -247,11 +276,22 @@ impl KnowledgeBase {
 	/// # Errors
 	/// Returns a database error when the query fails.
 	pub async fn lock_shared(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<StoredKnowledgeBase>, sqlx::Error> {
+		sqlx::query("SELECT 1 FROM knowledge_bases WHERE scope = 'installation' AND deleted_at IS NULL FOR UPDATE")
+			.execute(&mut **tx)
+			.await?;
+		Self::list_stored(&mut **tx).await
+	}
+
+	/// The knowledge bases that belong to no user or team.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn list_stored(executor: impl PgExecutor<'_>) -> Result<Vec<StoredKnowledgeBase>, sqlx::Error> {
 		sqlx::query_as(
 			"SELECT id, name, description, connection_id, search_language, view FROM knowledge_bases \
-			 WHERE scope = 'installation' AND deleted_at IS NULL ORDER BY created_at, id FOR UPDATE",
+			 WHERE scope = 'installation' AND deleted_at IS NULL ORDER BY created_at, id",
 		)
-		.fetch_all(&mut **tx)
+		.fetch_all(executor)
 		.await
 	}
 

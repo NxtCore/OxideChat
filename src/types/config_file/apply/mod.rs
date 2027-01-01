@@ -19,7 +19,7 @@ pub use presets::refresh_presets;
 use super::check::ResolvedConfig;
 use super::entries::{ConfigFileEntries, EntityKind, ManagedEntity};
 use super::reference::IconImage;
-use super::settings::StoredSetting;
+use super::settings::{StoredSetting, setting_path};
 use crate::config::{Config, SettingChange};
 use crate::logging::AuditLog;
 use crate::types::models::ModelPricing;
@@ -210,7 +210,8 @@ impl ResolvedConfig {
 		ConfigFileEntries::replace(tx, &names, entities, &self.models, &self.gateway.aliases).await?;
 		ConfigFileEntries::add_knowledge_settings(tx, &self.knowledge.settings).await?;
 		for resolved in ConfigFileEntries::resolve_settings(tx).await? {
-			applied.unknown.extend(resolved.unknown.into_iter().map(|name| (resolved.key.clone(), name)));
+			let place = setting_path(&resolved.key);
+			applied.unknown.extend(resolved.unknown.into_iter().map(|name| (place.to_owned(), name)));
 			values.insert(resolved.key, resolved.value);
 		}
 		Ok(values)

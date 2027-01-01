@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+/// What the keys of HTTP tools start with in `config_file_entries`, where built-in tools have theirs too.
+pub const HTTP_PREFIX: &str = "http.";
+
 const fn yes() -> bool {
 	true
 }

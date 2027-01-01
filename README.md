@@ -125,7 +125,8 @@ Save it as `config.yaml`, mount it into the container (there is a commented line
 - A guardrail or notice without `applies_to` is for everyone. A guardrail only records what matches until you set `mode: enforce`.
 - Everyone can use a preset or arena without `teams`. A preset only searches the knowledge bases in `knowledge`, and needs the tool `knowledge_search` for that.
 - Documents are uploaded in the settings pages. Without `shared_with` or `allowed_models`, you also set there who can use a knowledge base and which models may read it. Another embedding `model` or `vector_size` in a connection indexes every stored document again, which costs money.
-- A file with an error stops the start before anything changes. Check it first with `docker compose run --rm --no-deps oxidechat ./oxidechat config validate /app/config.yaml`; `config schema` prints a JSON Schema for your editor.
+- A file with an error stops the start before anything changes. Check it first with `docker compose run --rm --no-deps oxidechat ./oxidechat config validate /app/config.yaml`; `config schema` prints a JSON Schema for your editor. Settings → Configuration file checks a file as well and shows what the running server took from it.
+- Already set up? Settings → Configuration file writes your current settings to a file, with an environment variable in place of every secret.
 
 ## Updating
 

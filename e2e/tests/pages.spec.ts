@@ -21,6 +21,7 @@ const ADMIN_PAGES = [
 	'/settings/teams',
 	'/settings/budgets',
 	'/settings/scim',
+	'/settings/config-file',
 	'/developer/gateway-admin',
 	'/settings/analytics',
 	'/settings/users',

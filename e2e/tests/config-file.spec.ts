@@ -29,6 +29,61 @@ test.describe('configuration file', () => {
 		await expect(api.patch('/api/v1/admin/config', {subagents: {...subagents, max_per_turn: 9}})).rejects.toThrow(/409.*managed_by_config_file/s);
 	});
 
+	test('the page shows the file in use and what it sets', async ({page, api, t}) => {
+		const status = await api.get('/api/v1/admin/config/file/status');
+		expect(status.file.state).toBe('current');
+		expect(status.file.problems.filter((problem: {severity: string}) => problem.severity === 'error')).toEqual([]);
+
+		await page.goto('/settings/config-file');
+		await expect(page.getByTestId('config-file-path')).toContainText('config-file.yaml');
+		await expect(page.getByTestId('config-file-state')).toHaveText(t('settings.config_file.state.current'));
+		await expect(page.getByTestId('config-file-managed')).toContainText('subagents.max_per_turn');
+		await expect(page.getByTestId('config-file-managed')).toContainText('model-from-file');
+	});
+
+	test('a file can be checked before the server uses it', async ({page, t}) => {
+		await page.goto('/settings/config-file');
+		await expect(page.getByTestId('config-file-check')).toBeDisabled();
+		await page.getByTestId('config-file-content').fill('version: 1\nsettings:\n  langage: de\n');
+		await page.getByTestId('config-file-check').click();
+		const problems = page.getByTestId('config-file-check-problems');
+		await expect(problems.getByRole('listitem')).toHaveCount(1);
+		await expect(problems).toContainText('settings.langage');
+		await expect(problems).toContainText(t('settings.config_file.problem_line', {line: '3'}));
+
+		await page.getByTestId('config-file-content').fill('version: 1\nsettings:\n  language: de\n');
+		await expect(problems).toBeHidden();
+		await page.getByTestId('config-file-check').click();
+		await expect(page.getByTestId('config-file-valid')).toBeVisible();
+
+		await page.getByTestId('config-file-input').setInputFiles({name: 'chat.json', mimeType: 'application/json', buffer: Buffer.from('{"version": 1, "teams": []}')});
+		await expect(page.getByTestId('config-file-content')).toHaveValue('{"version": 1, "teams": []}');
+		await expect(problems).toContainText('teams');
+	});
+
+	test('the exported settings are a valid file without secrets', async ({page, api, t}) => {
+		await page.goto('/settings/config-file');
+		await page.getByTestId('config-file-export').click();
+		const yaml = page.getByTestId('config-file-yaml');
+		await expect(yaml).toContainText('name: From the file');
+		await expect(yaml).toContainText('api_key: { env: FROM_FILE_API_KEY }');
+		await expect(page.getByTestId('config-file-variables')).toContainText('FROM_FILE_API_KEY');
+		await expect(page.getByTestId('config-file-left-out')).toContainText(t('settings.config_file.left_out.scim_token'));
+		await expect(page.getByTestId('config-file-left-out')).toContainText(t('settings.config_file.left_out.unknown_names'));
+
+		const download = page.waitForEvent('download');
+		await page.getByTestId('config-file-download').click();
+		expect((await download).suggestedFilename()).toBe('oxidechat.yaml');
+
+		await page.getByTestId('config-file-only-new').click();
+		await expect(yaml).toBeHidden();
+		await page.getByTestId('config-file-export').click();
+		await expect(yaml).toBeVisible();
+		await expect(yaml).not.toContainText('From the file');
+		const {problems} = await api.post('/api/v1/admin/config/file/check', {content: await yaml.textContent()});
+		expect(problems.filter((problem: {severity: string}) => problem.severity === 'error')).toEqual([]);
+	});
+
 	test('a provider of the file can be tested but not changed', async ({page, api, t}) => {
 		const provider = await fileProvider(api);
 

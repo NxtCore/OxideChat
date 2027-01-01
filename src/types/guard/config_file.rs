@@ -6,7 +6,7 @@ use crate::types::ManagedTargets;
 use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::flow::{DecisionPolicy, FLOW_VERSION, FlowEdge, FlowGraph, FlowNode, FlowOutcome};
 use sqlx::types::Json;
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
 const CHECK: &str = "check";
@@ -131,7 +131,16 @@ impl GuardRule {
 	/// # Errors
 	/// Returns a database error when the query fails.
 	pub async fn lock_all(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<Self>, sqlx::Error> {
-		let rows: Vec<GuardRuleRow> = sqlx::query_as("SELECT * FROM guard_rules ORDER BY created_at, id FOR UPDATE").fetch_all(&mut **tx).await?;
+		sqlx::query("SELECT 1 FROM guard_rules FOR UPDATE").execute(&mut **tx).await?;
+		Self::load_all(&mut **tx).await
+	}
+
+	/// Every rule.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn load_all(executor: impl PgExecutor<'_>) -> Result<Vec<Self>, sqlx::Error> {
+		let rows: Vec<GuardRuleRow> = sqlx::query_as("SELECT * FROM guard_rules ORDER BY created_at, id").fetch_all(executor).await?;
 		Ok(rows.into_iter().map(Into::into).collect())
 	}
 

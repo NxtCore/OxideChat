@@ -34,9 +34,9 @@ pub struct ManagedTool {
 #[derive(Debug)]
 pub struct StoredTool {
 	pub tool: Tool,
-	functions: Vec<ToolFunction>,
+	pub functions: Vec<ToolFunction>,
 	/// As stored, with encrypted secrets.
-	settings: Option<Value>,
+	pub settings: Option<Value>,
 }
 
 impl StoredTool {
@@ -81,17 +81,28 @@ impl Tool {
 	/// # Errors
 	/// Returns a database error when a query fails.
 	pub async fn lock_system(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<StoredTool>, sqlx::Error> {
-		let tools: Vec<Self> = sqlx::query_as("SELECT * FROM tools WHERE owner_id IS NULL AND source_kind IN ('BUILTIN', 'HTTP') ORDER BY created_at FOR UPDATE")
-			.fetch_all(&mut **tx)
+		sqlx::query("SELECT 1 FROM tools WHERE owner_id IS NULL AND source_kind IN ('BUILTIN', 'HTTP') FOR UPDATE")
+			.execute(&mut **tx)
+			.await?;
+		Self::list_stored(tx).await
+	}
+
+	/// The built-in and HTTP tools of the installation.
+	///
+	/// # Errors
+	/// Returns a database error when a query fails.
+	pub async fn list_stored(connection: &mut PgConnection) -> Result<Vec<StoredTool>, sqlx::Error> {
+		let tools: Vec<Self> = sqlx::query_as("SELECT * FROM tools WHERE owner_id IS NULL AND source_kind IN ('BUILTIN', 'HTTP') ORDER BY created_at, id")
+			.fetch_all(&mut *connection)
 			.await?;
 		let ids: Vec<Uuid> = tools.iter().map(|tool| tool.id).collect();
 		let mut functions: HashMap<Uuid, Vec<ToolFunction>> = HashMap::new();
-		for function in ToolFunction::list_by_tool_ids(&mut **tx, &ids).await? {
+		for function in ToolFunction::list_by_tool_ids(&mut *connection, &ids).await? {
 			functions.entry(function.tool_id).or_default().push(function);
 		}
 		let settings: Vec<(Uuid, Json<Value>)> = sqlx::query_as("SELECT tool_id, settings FROM user_tool_settings WHERE user_id IS NULL AND tool_id = ANY($1)")
 			.bind(&ids)
-			.fetch_all(&mut **tx)
+			.fetch_all(connection)
 			.await?;
 		let mut settings: HashMap<Uuid, Json<Value>> = settings.into_iter().collect();
 		let stored = tools.into_iter().map(|tool| StoredTool {

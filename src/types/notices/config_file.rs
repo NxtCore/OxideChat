@@ -5,7 +5,7 @@ use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use crate::types::{AppError, ManagedTargets};
 use crate::utils::response::ErrorCode;
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
 /// A notice of an administrator with what the configuration file can set.
@@ -13,15 +13,28 @@ use uuid::Uuid;
 pub struct StoredNotice {
 	pub id: Uuid,
 	pub title: String,
-	level: NoticeLevel,
-	body: Option<String>,
-	link: Option<String>,
-	dismissible: bool,
-	starts_at: Option<DateTime<Utc>>,
-	ends_at: Option<DateTime<Utc>>,
+	pub level: NoticeLevel,
+	pub body: Option<String>,
+	pub link: Option<String>,
+	pub dismissible: bool,
+	pub starts_at: Option<DateTime<Utc>>,
+	pub ends_at: Option<DateTime<Utc>>,
 }
 
 impl StoredNotice {
+	/// The notices that administrators wrote. Those that did not end yet come first.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn list(executor: impl PgExecutor<'_>) -> Result<Vec<Self>, sqlx::Error> {
+		sqlx::query_as(
+			"SELECT id, title, level, body, link, dismissible, starts_at, ends_at FROM notices WHERE source = 'manual' \
+			 ORDER BY ends_at <= NOW() NULLS FIRST, created_at DESC, id",
+		)
+		.fetch_all(executor)
+		.await
+	}
+
 	/// Whether the notice already is what the file describes.
 	#[must_use]
 	pub fn matches(&self, wanted: &ManualNoticeInput) -> bool {
@@ -41,12 +54,8 @@ impl Notice {
 	/// # Errors
 	/// Returns a database error when the query fails.
 	pub async fn lock_manual(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<StoredNotice>, sqlx::Error> {
-		sqlx::query_as(
-			"SELECT id, title, level, body, link, dismissible, starts_at, ends_at FROM notices WHERE source = 'manual' \
-			 ORDER BY ends_at <= NOW() NULLS FIRST, created_at DESC, id FOR UPDATE",
-		)
-		.fetch_all(&mut **tx)
-		.await
+		sqlx::query("SELECT 1 FROM notices WHERE source = 'manual' FOR UPDATE").execute(&mut **tx).await?;
+		StoredNotice::list(&mut **tx).await
 	}
 
 	/// Creates the notice, or makes the one with `id` what `wanted` describes. Who sees it follows in

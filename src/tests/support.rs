@@ -18,12 +18,18 @@ pub fn config_variable(name: &str) -> Option<String> {
 
 /// Applies a configuration file with this content after its version, as the server does when it starts.
 pub async fn start_with_file(pool: &PgPool, content: &str) -> TestResult {
+	start_with(pool, &format!("version: 1\n{content}"), &config_variable).await
+}
+
+/// Applies a whole configuration file, as the server does when it starts in this environment.
+pub async fn start_with(pool: &PgPool, content: &str, variable: &(dyn Fn(&str) -> Option<String> + Sync)) -> TestResult {
 	crate::utils::encryption::init_for_test([0x42; 32])?;
 	let path = std::env::temp_dir().join(format!("oxidechat-startup-{}.yaml", Uuid::new_v4()));
-	std::fs::write(&path, format!("version: 1\n{content}"))?;
-	let result = crate::types::config_file::load(pool, path.to_str(), &config_variable).await;
+	std::fs::write(&path, content)?;
+	let result = crate::types::config_file::load(pool, path.to_str(), variable).await;
 	std::fs::remove_file(&path)?;
-	Ok(result?)
+	result?;
+	Ok(())
 }
 
 pub async fn insert_user(pool: &PgPool, name: &str) -> Result<Uuid, sqlx::Error> {

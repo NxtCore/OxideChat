@@ -12,6 +12,9 @@ macro_rules! permissions {
 	};
 }
 
+/// Every admin permission at once.
+pub const FULL_ADMIN: &str = "admin.*";
+
 permissions! {
 	ADMIN_USERS_VIEW = "admin.users.view",
 	ADMIN_USERS_EDIT = "admin.users.edit",

@@ -2,8 +2,8 @@ use super::{Model, ModelPricing, PriceSheet, PriceSheetError};
 use crate::types::config_file::{ConfigFileEntries, ModelField, ModelParameters, ModelSection};
 use crate::types::models_configs::{ModelConfig, ModelConfigPatchField};
 use serde_json::{Map, Value, json};
-use sqlx::PgConnection;
 use sqlx::types::Json;
+use sqlx::{PgConnection, PgExecutor};
 use uuid::Uuid;
 
 /// Keys of `extra_settings`; the other parameters are kept in `sampling`.
@@ -19,18 +19,36 @@ pub struct StoredModel {
 	pub provider_name: String,
 }
 
+/// What someone set of a model, which the configuration file can set as well.
 #[derive(sqlx::FromRow)]
-struct ManagedRow {
+pub struct StoredModelSettings {
+	pub id: Uuid,
 	model_id: String,
 	display_name: String,
 	display_name_edited: bool,
-	disabled_by_admin: bool,
+	pub disabled_by_admin: bool,
 	provider_name: String,
-	description: Option<String>,
-	system_prompt: Option<String>,
+	pub description: Option<String>,
+	pub system_prompt: Option<String>,
 	sampling: Option<Json<Map<String, Value>>>,
 	extra_settings: Option<Json<Map<String, Value>>>,
 	pricing: Option<Json<Value>>,
+}
+
+macro_rules! stored_settings_query {
+	($rest:literal) => {
+		concat!(
+			r"
+			SELECT m.id, m.model_id, m.display_name, m.display_name_edited, m.disabled_by_admin, p.name AS provider_name,
+			       c.description, c.system_prompt, c.sampling, c.extra_settings, price.pricing
+			FROM models m
+			JOIN providers p ON p.id = m.provider_id
+			LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
+			LEFT JOIN model_pricing_overrides price ON price.model_id = m.id
+			",
+			$rest
+		)
+	};
 }
 
 impl Model {
@@ -39,7 +57,7 @@ impl Model {
 	/// # Errors
 	/// Returns a database error when a read or write fails.
 	pub async fn store_managed(connection: &mut PgConnection, id: &Uuid, section: &ModelSection) -> Result<StoredModel, sqlx::Error> {
-		let row = ManagedRow::lock(connection, id).await?;
+		let row = StoredModelSettings::lock(connection, id).await?;
 		let name = section.name.as_deref().map(str::trim).filter(|name| row.display_name != *name || !row.display_name_edited);
 		let is_enabled = section.enabled.filter(|is_enabled| row.disabled_by_admin == *is_enabled);
 		if name.is_some() || is_enabled.is_some() {
@@ -67,23 +85,38 @@ impl Model {
 	}
 }
 
-impl ManagedRow {
+impl StoredModelSettings {
+	/// The models of the installation.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn list(executor: impl PgExecutor<'_>) -> Result<Vec<Self>, sqlx::Error> {
+		sqlx::query_as(stored_settings_query!("WHERE p.owner_id IS NULL")).fetch_all(executor).await
+	}
+
+	/// The name someone gave the model.
+	#[must_use]
+	pub fn own_name(&self) -> Option<&str> {
+		self.display_name_edited.then_some(self.display_name.as_str())
+	}
+
+	/// The sampling and reasoning parameters, named as in the configuration file.
+	#[must_use]
+	pub fn parameters(&self) -> Option<Value> {
+		let sampling = self.sampling.iter().flat_map(|sampling| sampling.iter());
+		let reasoning = self.extra_settings.iter().flat_map(|settings| settings.iter()).filter(|(key, _)| REASONING_KEYS.contains(&key.as_str()));
+		let parameters: Map<String, Value> = sampling.chain(reasoning).filter(|(_, value)| !value.is_null()).map(|(key, value)| (key.clone(), value.clone())).collect();
+		(!parameters.is_empty()).then_some(Value::Object(parameters))
+	}
+
+	/// The price someone set.
+	#[must_use]
+	pub fn price(&self) -> Option<PriceSheet> {
+		ModelPricing::override_sheet(self.pricing.as_deref())
+	}
+
 	async fn lock(connection: &mut PgConnection, id: &Uuid) -> Result<Self, sqlx::Error> {
-		sqlx::query_as(
-			r#"
-			SELECT m.model_id, m.display_name, m.display_name_edited, m.disabled_by_admin, p.name AS provider_name,
-			       c.description, c.system_prompt, c.sampling, c.extra_settings, price.pricing
-			FROM models m
-			JOIN providers p ON p.id = m.provider_id
-			LEFT JOIN model_configs c ON c.model_id = m.id AND c.owner_id IS NULL
-			LEFT JOIN model_pricing_overrides price ON price.model_id = m.id
-			WHERE m.id = $1
-			FOR UPDATE OF m
-			"#,
-		)
-		.bind(id)
-		.fetch_one(connection)
-		.await
+		sqlx::query_as(stored_settings_query!("WHERE m.id = $1 FOR UPDATE OF m")).bind(id).fetch_one(connection).await
 	}
 
 	/// Stores the texts and parameters that differ and returns whether there were any.
