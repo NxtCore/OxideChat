@@ -43,6 +43,8 @@ interface Head {
 	itemCount: number;
 	collapsible: boolean;
 	selectedCount: number;
+	/** The server adds these tools on its own, so they show whether the model has them and cannot be changed. */
+	locked?: boolean;
 }
 
 export default function ChatToolSelector(
@@ -126,14 +128,32 @@ export default function ChatToolSelector(
 		);
 	});
 
-	const officeTools = computed(() => {
+	const officeHeads = computed<Head[]>(() => {
+		const app = office()?.app;
 		const query = search.value.toLowerCase();
-		return preferencesStore.officeTools.filter(tool => `${tool.display_name}\n${tool.description}`.toLowerCase().includes(query));
+		const tools = preferencesStore.officeTools.filter(tool => `${tool.name}\n${tool.display_name}\n${tool.description}`.toLowerCase().includes(query));
+		if (!app || !tools.length) return [];
+		return [
+			{
+				id: `office:${app}`,
+				label: store.getTranslation(`chat.tool_selector.office.${app}`),
+				description: hasToolSupport.value ? store.getTranslation('chat.tool_selector.office.always_on') : undefined,
+				sourceKind: 'OFFICE',
+				items: tools.map(tool => ({id: tool.name, name: tool.display_name, description: tool.description})),
+				itemCount: tools.length,
+				collapsible: true,
+				selectedCount: hasToolSupport.value ? tools.length : 0,
+				locked: true,
+			},
+		];
 	});
+
+	const activeCount = computed(() => modelStore.enabledTools.length + (hasToolSupport.value ? preferencesStore.officeTools.length : 0));
 
 	const allToolIds = computed(() => availableTools.value.map(t => t.id));
 
 	const sourceMeta: Record<string, {label: string; icon: any}> = {
+		OFFICE: {label: 'Microsoft 365', icon: FileText},
 		BUILTIN: {
 			get label() {
 				return store.getTranslation('settings.tools.source_builtin');
@@ -205,14 +225,14 @@ export default function ChatToolSelector(
 	}
 
 	const groupedHeads = computed(() => {
-		const heads = buildHeads(filteredTools.value);
+		const heads = [...officeHeads.value, ...buildHeads(filteredTools.value)];
 		const groups = new Map<string, Head[]>();
 		for (const head of heads) {
 			const kind = head.sourceKind || 'HTTP';
 			if (!groups.has(kind)) groups.set(kind, []);
 			groups.get(kind)!.push(head);
 		}
-		const order = ['BUILTIN', 'MCP', 'HTTP', 'WASM'];
+		const order = ['OFFICE', 'BUILTIN', 'MCP', 'HTTP', 'WASM'];
 		return order
 			.filter(kind => groups.has(kind))
 			.map(kind => {
@@ -229,6 +249,10 @@ export default function ChatToolSelector(
 
 	function isSelected(toolId: string): boolean {
 		return modelStore.enabledTools.includes(toolId);
+	}
+
+	function isItemSelected(head: Head, item: SubItem): boolean {
+		return head.locked ? head.selectedCount > 0 : isSelected(item.id);
 	}
 
 	function toggleTool(toolId: string) {
@@ -293,7 +317,7 @@ export default function ChatToolSelector(
 					class={cx(
 						cn(
 							'inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors hover:bg-muted',
-							modelStore.enabledTools.length > 0 ? 'text-primary' : 'text-muted-foreground',
+							activeCount.value > 0 ? 'text-primary' : 'text-muted-foreground',
 							props.class
 						)
 					)}
@@ -302,8 +326,8 @@ export default function ChatToolSelector(
 					accessibilityLabel={store.getTranslation('chat.tool_selector.title')}
 				>
 					<Wrench class='h-4 w-4' />
-					<If when={modelStore.enabledTools.length > 0}>
-						<Text class='shrink min-w-auto'>{modelStore.enabledTools.length}</Text>
+					<If when={activeCount.value > 0}>
+						<Text class='shrink min-w-auto'>{activeCount.value}</Text>
 					</If>
 				</HtmlButton>
 			</ShadPopoverTrigger>
@@ -317,9 +341,9 @@ export default function ChatToolSelector(
 									<View class='shrink block border-b border-border p-2'>
 										<View class='flex items-center justify-between px-1 pb-1.5'>
 											<Text class='shrink min-w-auto font-semibold text-foreground'>{store.getTranslation('chat.tool_selector.title')}</Text>
-											<If when={modelStore.enabledTools.length > 0}>
+											<If when={activeCount.value > 0}>
 												<Text class='shrink min-w-auto text-xs tabular-nums text-muted-foreground'>
-													{store.getTranslation('chat.tool_selector.count', {count: modelStore.enabledTools.length})}
+													{store.getTranslation('chat.tool_selector.count', {count: activeCount.value})}
 												</Text>
 											</If>
 										</View>
@@ -355,61 +379,18 @@ export default function ChatToolSelector(
 										</If>
 									</View>
 									<Scroll keyboardShouldPersistTaps='handled' class='shrink max-h-72' contentClass='block p-1'>
-										<If when={officeTools.value.length > 0}>
-											<View class='flex items-center gap-1.5 px-2 py-1.5'>
-												<FileText class='size-3 text-muted-foreground' />
-												<Text class='shrink min-w-auto text-[10px] font-semibold tracking-wide text-muted-foreground uppercase'>
-													{store.getTranslation(`chat.tool_selector.office.${office()?.app}`)}
-												</Text>
-												<If when={hasToolSupport.value}>
-													<Text class='shrink min-w-auto ml-auto text-[10px] text-muted-foreground'>
-														{store.getTranslation('chat.tool_selector.office.always_on')}
-													</Text>
-												</If>
-											</View>
-											<Each of={each(officeTools.value)} key={tool => tool.name}>
-												{tool => (
-													<View
-														class='flex w-full items-start gap-2 px-2 py-1.5 opacity-70'
-														role='checkbox'
-														testID={`office-tool-${tool().name}`}
-														accessibilityLabel={tool().display_name}
-														accessibilityState={{checked: hasToolSupport.value, disabled: true}}
-													>
-														<View
-															class={cx(
-																'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border',
-																hasToolSupport.value ? 'border-primary bg-primary text-primary-foreground' : 'border-input bg-background'
-															)}
-														>
-															<If when={hasToolSupport.value}>
-																<Check class='h-3 w-3' />
-															</If>
-														</View>
-														<View class='block min-w-0 flex-1'>
-															<Text class='shrink truncate font-medium text-foreground'>{tool().display_name}</Text>
-															<Text class='truncate text-[11px] text-muted-foreground' web={{element: 'p'}}>
-																{tool().description}
-															</Text>
-														</View>
-													</View>
-												)}
-											</Each>
-										</If>
 										<If
 											when={groupedHeads.value.length > 0}
 											else={
-												<If when={officeTools.value.length === 0}>
-													<View class='flex flex-col items-center gap-1 px-3 py-6 text-center'>
-														<Wrench class='h-6 w-6 text-muted-foreground/40' />
-														<Text class='shrink font-medium text-foreground' web={{element: 'p'}}>
-															{store.getTranslation('chat.tool_selector.no_tools')}
-														</Text>
-														<Text class='shrink text-xs text-muted-foreground' web={{element: 'p'}}>
-															{store.getTranslation('chat.tool_selector.no_tools_hint')}
-														</Text>
-													</View>
-												</If>
+												<View class='flex flex-col items-center gap-1 px-3 py-6 text-center'>
+													<Wrench class='h-6 w-6 text-muted-foreground/40' />
+													<Text class='shrink font-medium text-foreground' web={{element: 'p'}}>
+														{store.getTranslation('chat.tool_selector.no_tools')}
+													</Text>
+													<Text class='shrink text-xs text-muted-foreground' web={{element: 'p'}}>
+														{store.getTranslation('chat.tool_selector.no_tools_hint')}
+													</Text>
+												</View>
 											}
 										>
 											<Each of={each(groupedHeads.value)} key={group => group.kind}>
@@ -435,10 +416,15 @@ export default function ChatToolSelector(
 																			<HtmlDiv class='rounded-md transition-colors hover:bg-muted/50'>
 																				<View class='flex items-center gap-2 px-2 py-1.5'>
 																					<HtmlButton
+																						disabled={head().locked}
 																						class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 																						type='button'
 																						role='checkbox'
-																						accessibilityLabel={`${store.getTranslation('chat.tool_selector.select_all')} ${head().label}`}
+																						accessibilityLabel={
+																							head().locked
+																								? head().label
+																								: `${store.getTranslation('chat.tool_selector.select_all')} ${head().label}`
+																						}
 																						onClick={() => {
 																							toggleHead(head());
 																						}}
@@ -454,7 +440,8 @@ export default function ChatToolSelector(
 																								'border-border shrink flex h-4 w-4 items-center justify-center rounded border transition-colors',
 																								headSelectionState(head()) === 'unchecked'
 																									? 'border-input bg-background'
-																									: 'border-primary bg-primary text-primary-foreground'
+																									: 'border-primary bg-primary text-primary-foreground',
+																								head().locked ? 'opacity-50' : ''
 																							)}
 																						>
 																							<If
@@ -473,6 +460,7 @@ export default function ChatToolSelector(
 																						<HtmlButton
 																							class='flex min-w-0 flex-1 items-center gap-1.5 text-left'
 																							type='button'
+																							testID={`tool-head-${head().id}`}
 																						>
 																							<ChevronRight
 																								class={cx(
@@ -505,23 +493,32 @@ export default function ChatToolSelector(
 																						<Each of={each(head().items)} key={item => item.id}>
 																							{item => (
 																								<HtmlButton
-																									class='group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+																									class={cx(
+																										'group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+																										head().locked ? '' : 'hover:bg-muted'
+																									)}
 																									type='button'
 																									role='checkbox'
+																									testID={`tool-item-${item().id}`}
+																									disabled={head().locked}
 																									onClick={() => {
 																										toggleTool(item().id);
 																									}}
-																									accessibilityState={{checked: isSelected(item().id)}}
+																									accessibilityState={{
+																										checked: isItemSelected(head(), item()),
+																										disabled: head().locked,
+																									}}
 																								>
 																									<View
 																										class={cx(
 																											'border-border mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-																											isSelected(item().id)
+																											isItemSelected(head(), item())
 																												? 'border-primary bg-primary text-primary-foreground'
-																												: 'border-input bg-background'
+																												: 'border-input bg-background',
+																											head().locked ? 'opacity-50' : ''
 																										)}
 																									>
-																										<If when={isSelected(item().id)}>
+																										<If when={isItemSelected(head(), item())}>
 																											<Check class='h-3 w-3' />
 																										</If>
 																									</View>

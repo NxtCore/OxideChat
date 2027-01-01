@@ -119,13 +119,17 @@ test('the tool selector lists the tools of Word, and the other tools start off',
 	await pickModel(page, t, seed.model.displayName);
 	await page.getByTestId('tool-selector').click();
 	const picker = page.getByTestId('tool-picker');
+	const word = picker.getByTestId('tool-head-office:word');
+	await expect(word).toContainText('4/4');
+	await expect(word).toContainText(t('chat.tool_selector.office.always_on'));
+	await expect(picker).toContainText(t('chat.tool_selector.count', {count: 4}));
+	await word.click();
 	for (const name of ['word_read_selection', 'word_read_outline', 'word_read_document', 'word_search']) {
-		const row = picker.getByTestId(`office-tool-${name}`);
+		const row = picker.getByTestId(`tool-item-${name}`);
 		await expect(row).toContainText(t(`office.tools.${name}.name`));
 		await expect(row).toHaveAttribute('aria-checked', 'true');
-		await expect(row).toHaveAttribute('aria-disabled', 'true');
+		await expect(row).toBeDisabled();
 	}
-	await expect(picker).toContainText(t('chat.tool_selector.office.always_on'));
 	await expect(picker.getByText(t('chat.tool_selector.save_as_defaults'))).toHaveCount(0);
 	const other = picker.getByRole('checkbox').filter({hasText: tool.display_name});
 	await expect(other).toHaveAttribute('aria-checked', 'false');
@@ -146,7 +150,7 @@ test('the tool selector says when the model cannot read the document', async ({p
 	await page.getByTestId('tool-selector').click();
 	const picker = page.getByTestId('tool-picker');
 	await expect(picker).toContainText(t('chat.tool_selector.office.no_tool_support'));
-	await expect(picker.getByTestId('office-tool-word_search')).toHaveAttribute('aria-checked', 'false');
+	await expect(picker.getByTestId('tool-head-office:word')).toContainText('0/4');
 });
 
 test('a guard rule refuses document text once documents are checked', async ({page, t, api, seed}) => {
