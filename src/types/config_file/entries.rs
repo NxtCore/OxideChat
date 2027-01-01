@@ -1,5 +1,6 @@
 use super::costs::{ModelField, ModelSection};
 use super::gateway::WantedTarget;
+use super::presets::WantedPreset;
 use crate::types::{ImagesPageAccess, SaveGatewayModelTarget};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -38,6 +39,8 @@ pub enum EntityKind {
 	GatewayAlias,
 	Tool,
 	McpServer,
+	Preset,
+	Arena,
 }
 
 impl EntityKind {
@@ -53,6 +56,8 @@ impl EntityKind {
 			Self::GatewayAlias => "gateway_alias",
 			Self::Tool => "tool",
 			Self::McpServer => "mcp_server",
+			Self::Preset => "preset",
+			Self::Arena => "arena",
 		}
 	}
 
@@ -70,13 +75,15 @@ impl EntityKind {
 			Self::GatewayAlias => "gateway aliases",
 			Self::Tool => "tools",
 			Self::McpServer => "MCP servers",
+			Self::Preset => "presets",
+			Self::Arena => "arenas",
 		}
 	}
 
 	/// Whether an entry that leaves the file is turned off.
 	#[must_use]
 	pub const fn is_disabled_when_removed(self) -> bool {
-		matches!(self, Self::Provider | Self::SignIn | Self::Budget | Self::GatewayModel | Self::Tool | Self::McpServer)
+		!matches!(self, Self::Role | Self::Team | Self::Model | Self::GatewayAlias)
 	}
 
 	/// The section of the file that lists them.
@@ -93,6 +100,8 @@ impl EntityKind {
 			Self::GatewayAlias => "gateway.aliases",
 			Self::Tool => "tools",
 			Self::McpServer => "mcp_servers",
+			Self::Preset => "presets",
+			Self::Arena => "arenas",
 		}
 	}
 }
@@ -108,6 +117,14 @@ pub struct TeamAccess {
 	pub gateway: bool,
 }
 
+/// What an entry names by its name in the file, because it may only exist later.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Wanted {
+	Targets(Vec<WantedTarget>),
+	Preset(WantedPreset),
+}
+
 /// An entry of the file and what it manages. Models and their aliases are apart, since the models may not exist yet.
 #[derive(Debug)]
 pub struct ManagedEntity {
@@ -118,8 +135,8 @@ pub struct ManagedEntity {
 	pub access: Option<TeamAccess>,
 	/// Names of the teams of a budget, or the model of the image tool.
 	pub refs: Option<Vec<String>>,
-	/// Only for gateway models.
-	pub targets: Option<Vec<WantedTarget>>,
+	/// Only for gateway models, presets and arenas.
+	pub wanted: Option<Wanted>,
 }
 
 impl ManagedEntity {
@@ -131,7 +148,7 @@ impl ManagedEntity {
 			id,
 			access: None,
 			refs: None,
-			targets: None,
+			wanted: None,
 		}
 	}
 }
@@ -284,7 +301,7 @@ impl ConfigFileEntries {
 		let keys: Vec<&str> = entities.iter().map(|entity| entity.key.as_str()).collect();
 		let ids: Vec<Uuid> = entities.iter().map(|entity| entity.id).collect();
 		let access: Vec<Option<Json<&TeamAccess>>> = entities.iter().map(|entity| entity.access.as_ref().map(Json)).collect();
-		let targets: Vec<Option<Json<&Vec<WantedTarget>>>> = entities.iter().map(|entity| entity.targets.as_ref().map(Json)).collect();
+		let wanted: Vec<Option<Json<&Wanted>>> = entities.iter().map(|entity| entity.wanted.as_ref().map(Json)).collect();
 		sqlx::query(
 			"INSERT INTO config_file_entries (kind, key, entity_id, access, wanted) SELECT * FROM UNNEST($1::text[], $2::text[], $3::uuid[], $4::jsonb[], $5::jsonb[])",
 		)
@@ -292,7 +309,7 @@ impl ConfigFileEntries {
 		.bind(keys)
 		.bind(ids)
 		.bind(access)
-		.bind(targets)
+		.bind(wanted)
 		.execute(&mut *connection)
 		.await?;
 		for entity in entities.iter().filter(|entity| entity.refs.is_some()) {
@@ -584,7 +601,7 @@ impl ConfigFileEntries {
 	}
 
 	/// The models written as `<provider>/<model>`.
-	async fn find_models(connection: &mut PgConnection, names: &[&String]) -> Result<HashMap<String, Uuid>, sqlx::Error> {
+	pub(super) async fn find_models(connection: &mut PgConnection, names: &[&String]) -> Result<HashMap<String, Uuid>, sqlx::Error> {
 		let owners: Vec<String> = names.iter().filter_map(|name| name.split_once('/')).map(|(provider, _)| provider.to_owned()).collect();
 		let owners: HashMap<String, Uuid> = Self::find_providers(&mut *connection, &owners.iter().collect::<Vec<_>>()).await?;
 		let (mut full, mut models, mut provider_ids) = (Vec::new(), Vec::new(), Vec::new());

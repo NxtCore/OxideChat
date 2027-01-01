@@ -281,18 +281,22 @@ impl McpServer {
 	}
 
 	/// Asks the server for its tools and records whether it answers. The tools of a server that the configuration file sets
-	/// are stored when it answers for the first time or again, since no administrator adds them.
+	/// are stored when it answers for the first time or again, since no administrator adds them. Returns whether they were
+	/// stored.
 	///
 	/// # Errors
 	/// Returns a database error when a write fails.
-	pub async fn check_health(&self, pool: &sqlx::PgPool, in_file: &HashSet<Uuid>) -> Result<(), sqlx::Error> {
+	pub async fn check_health(&self, pool: &sqlx::PgPool, in_file: &HashSet<Uuid>) -> Result<bool, sqlx::Error> {
 		let Ok(tools) = self.discover(None).await else {
-			return Self::set_health(pool, &self.id, "unhealthy").await;
+			Self::set_health(pool, &self.id, "unhealthy").await?;
+			return Ok(false);
 		};
-		if in_file.contains(&self.id) && self.health_status.as_deref() != Some("healthy") {
+		let is_back = in_file.contains(&self.id) && self.health_status.as_deref() != Some("healthy");
+		if is_back {
 			self.sync_tools(pool, None, &tools).await?;
 		}
-		Self::set_health(pool, &self.id, "healthy").await
+		Self::set_health(pool, &self.id, "healthy").await?;
+		Ok(is_back)
 	}
 
 	/// Refuses a change while the configuration file sets the server.

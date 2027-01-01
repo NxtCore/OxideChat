@@ -775,6 +775,89 @@ providers:
 		}
 	}
 
+	mod presets {
+		use super::*;
+
+		const PROVIDER: &str = "providers: { main: { kind: OPENAI_COMPAT, base_url: 'https://llm.example.com/v1', models: [{ id: a }, { id: b }] } }\n";
+
+		fn codes(text: &str) -> Vec<(&'static str, String)> {
+			problems(&format!("version: 1\n{PROVIDER}{text}")).into_iter().map(|problem| (problem.code, problem.path.to_string())).collect()
+		}
+
+		fn is(code: &'static str, path: &str) -> (&'static str, String) {
+			(code, path.to_owned())
+		}
+
+		#[test]
+		fn ids_are_valid_and_used_once() {
+			let text = "presets:\n  ok: { model: main/a }\n  with_underscore: { model: main/a }\n  named: { slug: Not Ok, name: ' ', model: main/a }\n  twice: { slug: duel, model: main/a }\narenas:\n  duel: { models: [main/a, main/b] }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("invalid_value", "presets.with_underscore"),
+					is("invalid_value", "presets.named.slug"),
+					is("invalid_value", "presets.named.name"),
+					is("invalid_value", "arenas.duel"),
+				]
+			);
+		}
+
+		#[test]
+		fn a_preset_has_one_model_or_levels() {
+			let text = "presets:\n  none: {}\n  both: { model: main/a, levels: [{ key: low, model: main/a }, { key: high, model: main/b }], default_level: hgh }\n  one: { levels: [{ key: low, model: main/a }] }\n  keys: { levels: [{ key: Low, model: main/a }, { key: x, model: main/c }, { key: x, model: main/b, reasoning_effort: huge }] }\n  flat: { model: main/a, default_level: low }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("invalid_value", "presets.none"),
+					is("invalid_value", "presets.both.model"),
+					is("invalid_value", "presets.both.default_level"),
+					is("too_few_items", "presets.one.levels"),
+					is("invalid_value", "presets.keys.levels[0].key"),
+					is("unknown_model", "presets.keys.levels[1].model"),
+					is("invalid_value", "presets.keys.levels[2].key"),
+					is("not_allowed", "presets.keys.levels[2].reasoning_effort"),
+					is("invalid_value", "presets.flat.default_level"),
+				]
+			);
+		}
+
+		#[test]
+		fn an_arena_compares_different_models() {
+			let text = "arenas:\n  none: {}\n  one: { models: [main/a] }\n  twice: { models: [main/a, main/a], tools: [x] }\n";
+			assert_eq!(
+				codes(text),
+				[
+					is("missing_field", "arenas.none.models"),
+					is("too_few_items", "arenas.one.models"),
+					is("invalid_value", "arenas.twice.models[1]"),
+					is("unknown_field", "arenas.twice.tools"),
+				]
+			);
+		}
+
+		#[test]
+		fn teams_tools_and_parameters_are_checked() {
+			let text = "teams: { dev: {} }\ntools: { subagents: {}, http: { weather: { url: 'https://a.example', functions: [{}] } } }\nmcp_servers: { docs: { url: 'https://docs.example/mcp' } }\npresets:\n  ok: { model: main/a, teams: [dev], tools: [subagents, weather, docs/*, docs/a/b] }\n  off:\n    model: main/a\n    teams: [dvv]\n    parameters: { stop: [a, b, c, d, e] }\n    tools: [web_search, wether, docs, dosc/x, /x, docs/]\n  empty: { model: main/a, teams: [] }\n";
+			let tool = |code: &'static str, index: usize| is(code, &format!("presets.off.tools[{index}]"));
+			assert_eq!(
+				codes(text),
+				[
+					is("unknown_team", "presets.off.teams[0]"),
+					is("invalid_value", "presets.off.parameters"),
+					tool("unknown_tool", 0),
+					tool("unknown_tool", 1),
+					tool("unknown_tool", 2),
+					tool("unknown_mcp_server", 3),
+					tool("invalid_value", 4),
+					tool("invalid_value", 5),
+					is("too_few_items", "presets.empty.teams"),
+				]
+			);
+			let fixes: Vec<String> = problems(&format!("version: 1\n{PROVIDER}{text}")).into_iter().filter(|problem| problem.code == "unknown_tool").map(|problem| problem.fix).collect();
+			assert!(fixes[0].contains("Add it under `tools`") && fixes[1].contains("`weather`") && fixes[2].contains("`docs/*`"), "{fixes:?}");
+		}
+	}
+
 	mod schema {
 		use super::*;
 

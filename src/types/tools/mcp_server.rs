@@ -1,6 +1,6 @@
 use super::{McpAuthError, McpConnection, McpDiscoveryResponse, McpHttpConfig, McpServer, McpServerResponse, Tool};
 use crate::types::AppError;
-use crate::types::config_file::{ConfigFileEntries, EntityKind};
+use crate::types::config_file::{ConfigFileEntries, EntityKind, refresh_presets};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use crate::utils::encryption::{decrypt_object_values, encrypt_object_values};
 use crate::utils::tools::mcp::{McpToolInfo, is_browser_mcp_url};
@@ -342,6 +342,9 @@ impl McpServer {
 		};
 
 		self.sync_tools(pool, owner_id, &discovered).await?;
+		if owner_id.is_none() {
+			refresh_presets(pool).await?;
+		}
 		let _ = Self::set_health(pool, &self.id, "healthy").await;
 		Ok(ResponseBuilder::new(ResponseBody::Json(McpDiscoveryResponse::new(self.name.clone(), discovered))).build())
 	}

@@ -273,6 +273,7 @@ fn preset_error_code(error: &PresetError) -> ErrorCode {
 		PresetError::ArenaInvalid => ErrorCode::PresetArenaInvalid,
 		PresetError::NotFound => ErrorCode::NotFound,
 		PresetError::Forbidden => ErrorCode::InsufficientPermissions,
+		PresetError::ManagedByConfigFile => ErrorCode::ManagedByConfigFile,
 		PresetError::Database(_) => ErrorCode::InternalError,
 	}
 }

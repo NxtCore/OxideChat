@@ -46,6 +46,8 @@ pub enum PresetError {
 	NotFound,
 	#[error("the preset may not be managed by this user")]
 	Forbidden,
+	#[error("the preset is set by the configuration file")]
+	ManagedByConfigFile,
 	#[error(transparent)]
 	Database(#[from] sqlx::Error),
 }

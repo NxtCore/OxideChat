@@ -22,6 +22,7 @@ struct AdminPresetRow {
 	owner_username: Option<String>,
 	base_model_name: Option<String>,
 	is_enabled: bool,
+	managed_by_config_file: bool,
 	updated_at: DateTime<Utc>,
 }
 
@@ -38,6 +39,7 @@ impl From<AdminPresetRow> for AdminPresetResponse {
 			owner: row.owner_id.zip(row.owner_username).map(|(id, username)| PresetOwner { id, username }),
 			base_model_name: row.base_model_name,
 			is_enabled: row.is_enabled,
+			managed_by_config_file: row.managed_by_config_file,
 			updated_at: row.updated_at,
 		}
 	}
@@ -64,7 +66,8 @@ impl Preset {
 	async fn admin_rows(pool: &PgPool, query: &AdminPresetQuery, ids: Option<&[Uuid]>) -> Result<Vec<AdminPresetResponse>, sqlx::Error> {
 		let rows = sqlx::query_as::<_, AdminPresetRow>(
 			"SELECT p.id, p.slug, p.scope, p.name, p.icon, p.team_id, t.name AS team_name, p.owner_id, u.username AS owner_username, \
-			        m.display_name AS base_model_name, p.is_enabled, p.updated_at \
+			        m.display_name AS base_model_name, p.is_enabled, p.updated_at, \
+			        EXISTS (SELECT 1 FROM config_file_entries entry WHERE entry.kind IN ('preset', 'arena') AND entry.entity_id = p.id) AS managed_by_config_file \
 			 FROM model_presets p \
 			 LEFT JOIN teams t ON t.id = p.team_id \
 			 LEFT JOIN users u ON u.id = p.owner_id \
@@ -86,14 +89,15 @@ impl Preset {
 	/// A preset an admin turned off stays off until an installation admin turns it on again.
 	///
 	/// # Errors
-	/// Returns [`PresetError::InvalidSlug`] or [`PresetError::SlugTaken`] for a bad slug and [`PresetError::NotFound`]
-	/// when the preset does not exist.
+	/// Returns [`PresetError::InvalidSlug`] or [`PresetError::SlugTaken`] for a bad slug, [`PresetError::NotFound`] when
+	/// the preset does not exist and [`PresetError::ManagedByConfigFile`] when the configuration file sets it.
 	pub async fn admin_update(pool: &PgPool, actor_id: &Uuid, id: &Uuid, request: AdminUpdatePresetRequest) -> Result<AdminPresetResponse, PresetError> {
 		let slug = request.slug.map(|slug| slug.trim().to_string());
 		if slug.as_deref().is_some_and(|slug| !is_valid_preset_slug(slug)) {
 			return Err(PresetError::InvalidSlug);
 		}
 		let mut tx = pool.begin().await?;
+		Self::check_not_in_file(&mut tx, id).await?;
 		let preset = sqlx::query_as::<_, Self>(concat!(
 			"UPDATE model_presets SET slug = COALESCE($2, slug), is_enabled = COALESCE($3, is_enabled), \
 			 disabled_by_admin = COALESCE(NOT $3, disabled_by_admin), updated_at = NOW() \

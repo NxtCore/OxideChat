@@ -250,7 +250,7 @@ impl Checker<'_> {
 }
 
 /// A text that is not empty.
-fn given(text: Option<&String>) -> Option<String> {
+pub(super) fn given(text: Option<&String>) -> Option<String> {
 	text.map(|text| text.trim()).filter(|text| !text.is_empty()).map(str::to_owned)
 }
 

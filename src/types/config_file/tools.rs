@@ -28,6 +28,20 @@ pub struct ToolsSection {
 	pub http: BTreeMap<String, HttpToolSection>,
 }
 
+impl ToolsSection {
+	/// Whether the section has a tool with this key, built in or in its `http` part.
+	#[must_use]
+	pub fn has(&self, key: &str) -> bool {
+		match key {
+			"web_search" => self.web_search.is_some(),
+			"image_generation" => self.image_generation.is_some(),
+			"subagents" => self.subagents.is_some(),
+			"knowledge_search" => self.knowledge_search.is_some(),
+			_ => self.http.contains_key(key),
+		}
+	}
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum WebSearchProvider {

@@ -79,9 +79,9 @@ pub(super) async fn audit(tx: &mut Transaction<'_, Postgres>, event: &str, actor
 	AuditLog::write(tx, entry).await
 }
 
-type PresetQuery<'q> = QueryAs<'q, Postgres, Preset, PgArguments>;
+pub(super) type PresetQuery<'q> = QueryAs<'q, Postgres, Preset, PgArguments>;
 
-fn bind_fields<'q>(query: PresetQuery<'q>, request: &'q SavePresetRequest) -> PresetQuery<'q> {
+pub(super) fn bind_fields<'q>(query: PresetQuery<'q>, request: &'q SavePresetRequest) -> PresetQuery<'q> {
 	query
 		.bind(&request.slug)
 		.bind(&request.name)
@@ -313,7 +313,8 @@ impl Preset {
 	/// change the rest; a preset never grants model access.
 	///
 	/// # Errors
-	/// Returns [`PresetError::NotFound`] when the actor may not edit the preset, [`PresetError::Forbidden`] when someone
+	/// Returns [`PresetError::NotFound`] when the actor may not edit the preset, [`PresetError::ManagedByConfigFile`] when the
+	/// configuration file sets it, [`PresetError::Forbidden`] when someone
 	/// other than an installation admin turns on a preset an admin turned off, and the errors of [`Preset::create`] otherwise.
 	pub async fn update(pool: &PgPool, actor: &PresetActor, id: &Uuid, request: SavePresetRequest) -> Result<Self, PresetError> {
 		let current = Self::find_editable(pool, actor, id).await?;
@@ -332,6 +333,7 @@ impl Preset {
 		}
 		Self::check_tools(pool, actor, shared, &request.tool_ids).await?;
 		let mut tx = pool.begin().await?;
+		Self::check_not_in_file(&mut tx, id).await?;
 		let query = sqlx::query_as::<_, Self>(concat!(
 			"UPDATE model_presets SET slug = $2, name = $3, description = $4, icon = $5, base_model_id = $6, system_prompt = $7, \
 			 sampling = $8, reasoning = $9, levels = $10, default_level = $11, tool_ids = $12, tools_locked = $13, starters = $14, \
@@ -356,7 +358,8 @@ impl Preset {
 
 	/// Who can use the preset, in the shared assignment shape: its owner first, then everyone, the teams and the users it is shared with.
 	///
-	/// `kinds` lists what the actor may share it with, which is nothing unless they manage the preset; teams and users
+	/// `kinds` lists what the actor may share it with, which is nothing unless they manage the preset and the configuration
+	/// file does not set it; teams and users
 	/// carry their role, and everyone can only ever use it.
 	///
 	/// # Errors
@@ -370,7 +373,9 @@ impl Preset {
 			PresetScope::Team => (AssignmentKind::Team, self.team_id, self.team_name.clone().unwrap_or_default()),
 			PresetScope::Installation => (AssignmentKind::Everyone, None, String::new()),
 		};
-		let shares = Shares::load(&mut *pool.acquire().await?, &self.id).await?;
+		let mut connection = pool.acquire().await?;
+		let shares = Shares::load(&mut connection, &self.id).await?;
+		let in_file = Self::ids_in_file(&mut connection).await?.contains(&self.id);
 		let everyone = shares.everyone.then(|| AssignmentTarget {
 			kind: AssignmentKind::Everyone,
 			id: None,
@@ -405,7 +410,7 @@ impl Preset {
 				.filter(|target| manages || actor.is_share_target(target)),
 		);
 		let kinds = Self::ASSIGNMENT_KINDS.into_iter().filter(|kind| match kind {
-			_ if !manages => false,
+			_ if !manages || in_file => false,
 			AssignmentKind::Team => actor.installation_admin || !actor.admin_teams.is_empty(),
 			kind => actor.can_share_with(*kind, None),
 		});
@@ -424,7 +429,8 @@ impl Preset {
 	/// editor role may change the preset but neither delete nor share it; everyone can only be given the viewer role.
 	///
 	/// # Errors
-	/// Returns [`PresetError::NotFound`] when the actor may not manage the preset, [`PresetError::Forbidden`] when they may not
+	/// Returns [`PresetError::NotFound`] when the actor may not manage the preset, [`PresetError::ManagedByConfigFile`] when the
+	/// configuration file sets it, [`PresetError::Forbidden`] when they may not
 	/// share with a new target, [`PresetError::ToolsNotAllowed`] when a shared preset would bundle a personal tool and
 	/// [`PresetError::Invalid`] for any other kind of target or an unknown user or team.
 	pub async fn replace_assignments(pool: &PgPool, actor: &PresetActor, id: &Uuid, request: &ReplaceAssignmentsRequest) -> Result<Self, PresetError> {
@@ -450,6 +456,7 @@ impl Preset {
 
 		let mut tx = pool.begin().await?;
 		sqlx::query("SELECT id FROM model_presets WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+		Self::check_not_in_file(&mut tx, id).await?;
 		let shares = Shares::load(&mut tx, id).await?;
 		let mut new_teams = teams.iter().filter(|(team, role)| !shares.covers(AssignmentKind::Team, team, **role)).map(|(team, _)| team);
 		let new_user = users.iter().any(|(user, role)| !shares.covers(AssignmentKind::User, user, *role));
@@ -503,10 +510,12 @@ impl Preset {
 	/// Soft-deletes a preset the actor manages; old messages keep pointing at it.
 	///
 	/// # Errors
-	/// Returns [`PresetError::NotFound`] when the actor may not manage the preset.
+	/// Returns [`PresetError::NotFound`] when the actor may not manage the preset and [`PresetError::ManagedByConfigFile`]
+	/// when the configuration file sets it.
 	pub async fn delete(pool: &PgPool, actor: &PresetActor, id: &Uuid) -> Result<(), PresetError> {
 		Self::find_managed(pool, actor, id).await?;
 		let mut tx = pool.begin().await?;
+		Self::check_not_in_file(&mut tx, id).await?;
 		let preset = sqlx::query_as::<_, Self>(concat!(
 			"UPDATE model_presets SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING ",
 			preset_columns!()
@@ -541,6 +550,7 @@ impl Preset {
 				.await?
 				.into_iter()
 				.collect();
+		let in_file = Self::ids_in_file(&mut *pool.acquire().await?).await?;
 		let mut knowledge: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
 		let rows: Vec<(Uuid, Uuid)> = sqlx::query_as("SELECT preset_id, knowledge_base_id FROM preset_knowledge_bases WHERE preset_id = ANY($1) ORDER BY knowledge_base_id")
 			.bind(&preset_ids)
@@ -557,11 +567,13 @@ impl Preset {
 				let levels = preset.levels.iter().map(|level| lookup(&level.model_id)).collect();
 				let has_gateway_usage = used.contains(&preset.id);
 				let knowledge_base_ids = knowledge.remove(&preset.id).unwrap_or_default();
-				PresetResponse {
+				let in_file = in_file.contains(&preset.id);
+				let response = PresetResponse {
 					has_gateway_usage,
 					knowledge_base_ids,
 					..PresetResponse::build(preset, base, levels, actor)
-				}
+				};
+				if in_file { response.managed_by_config_file() } else { response }
 			})
 			.collect())
 	}

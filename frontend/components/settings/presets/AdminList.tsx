@@ -2,6 +2,7 @@ import {View, Text} from 'nsh';
 import {attributes} from '../../../lib/page-parts';
 import {each} from '../../../lib/vue';
 import {HtmlImg, HtmlInput} from '../../../ui/html';
+import ConfigFileBadge from '../ConfigFileBadge';
 import SettingsListSkeleton from '../ListSkeleton';
 import {
 	ShadInput,
@@ -23,7 +24,7 @@ import {
 	ShadDialogDescription,
 	ShadDialogFooter,
 } from '../../../ui';
-import {MoreHorizontal, Pencil, Search, TextCursorInput, Wand2} from '../../../lib/icons';
+import {Eye, MoreHorizontal, Pencil, Search, TextCursorInput, Wand2} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {ADMIN_PRESETS_EDIT} from '../../../../legacy/types/generated/permissions';
 import type {AdminPresetResponse, AdminUpdatePresetRequest, PresetScope, PresetTeam} from '../../../../legacy/types/presets';
@@ -196,6 +197,9 @@ export default function SettingsPresetsAdminList(props: ComponentProps) {
 												<View class='flex flex-wrap items-center gap-2'>
 													<Text class='shrink min-w-auto font-medium text-foreground'>{preset().name}</Text>
 													<Text class='shrink min-w-auto rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary'>{ownerLabel(preset())}</Text>
+													<If when={preset().managed_by_config_file}>
+														<ConfigFileBadge />
+													</If>
 												</View>
 												<Text class='truncate font-mono text-xs text-muted-foreground' web={{element: 'p'}}>
 													{preset().key}
@@ -209,6 +213,7 @@ export default function SettingsPresetsAdminList(props: ComponentProps) {
 												<ShadSwitch
 													testID='admin-preset-enabled'
 													modelValue={preset().is_enabled}
+													disabled={preset().managed_by_config_file}
 													accessibilityLabel={store.getTranslation('presets.settings.enabled')}
 													onUpdateModelValue={value => save(preset(), {is_enabled: Boolean(value)})}
 												/>
@@ -234,20 +239,28 @@ export default function SettingsPresetsAdminList(props: ComponentProps) {
 																	router.push(`/settings/presets/${preset().id}`);
 																}}
 															>
-																<Pencil class='mr-2 h-4 w-4' />
-																<Text class='shrink min-w-auto'>{store.getTranslation('presets.settings.edit')}</Text>
+																<If when={preset().managed_by_config_file} else={<Pencil class='mr-2 h-4 w-4' />}>
+																	<Eye class='mr-2 h-4 w-4' />
+																</If>
+																<Text class='shrink min-w-auto'>
+																	{store.getTranslation(
+																		preset().managed_by_config_file ? 'presets.settings.view' : 'presets.settings.edit'
+																	)}
+																</Text>
 															</ShadDropdownMenuItem>
 														</If>
-														<ShadDropdownMenuItem
-															class='text-popover-foreground focus:bg-accent'
-															testID='admin-preset-rename'
-															onClick={() => {
-																openRename(preset());
-															}}
-														>
-															<TextCursorInput class='mr-2 h-4 w-4' />
-															<Text class='shrink min-w-auto'>{t('rename')}</Text>
-														</ShadDropdownMenuItem>
+														<If when={!preset().managed_by_config_file}>
+															<ShadDropdownMenuItem
+																class='text-popover-foreground focus:bg-accent'
+																testID='admin-preset-rename'
+																onClick={() => {
+																	openRename(preset());
+																}}
+															>
+																<TextCursorInput class='mr-2 h-4 w-4' />
+																<Text class='shrink min-w-auto'>{t('rename')}</Text>
+															</ShadDropdownMenuItem>
+														</If>
 													</ShadDropdownMenuContent>
 												</ShadDropdownMenu>
 											</If>

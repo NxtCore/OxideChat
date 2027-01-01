@@ -3,7 +3,7 @@ use super::{Team, TeamError};
 use crate::types::TeamProviderRouting;
 use crate::types::config_file::{ConfigFileEntries, EntityKind};
 use sqlx::types::Json;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgExecutor, Postgres, Transaction};
 use uuid::Uuid;
 
 /// A team as the configuration file describes it, without the models it may use.
@@ -22,6 +22,17 @@ impl Team {
 	/// Returns a database error when the query fails.
 	pub async fn lock_all(tx: &mut Transaction<'_, Postgres>) -> Result<Vec<Self>, sqlx::Error> {
 		sqlx::query_as::<_, Self>("SELECT * FROM teams ORDER BY created_at, id FOR UPDATE").fetch_all(&mut **tx).await
+	}
+
+	/// The team with this name, in upper or lower case.
+	///
+	/// # Errors
+	/// Returns a database error when the query fails.
+	pub async fn id_by_name(executor: impl PgExecutor<'_>, name: &str) -> Result<Option<Uuid>, sqlx::Error> {
+		sqlx::query_scalar("SELECT id FROM teams WHERE lower(name) = lower($1) ORDER BY created_at LIMIT 1")
+			.bind(name)
+			.fetch_optional(executor)
+			.await
 	}
 
 	/// Stores a team as the configuration file describes it, but with `name`, and returns its ID; without `id` it is created.
