@@ -119,7 +119,7 @@ pub enum ProviderRoutingError {
 	NoneAllowed,
 }
 
-fn valid_slug(slug: &str) -> bool {
+pub(crate) fn valid_slug(slug: &str) -> bool {
 	!slug.is_empty() && slug.chars().count() <= MAX_PROVIDER_SLUG_CHARS && slug.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
 }
 

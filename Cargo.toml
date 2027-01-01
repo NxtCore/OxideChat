@@ -64,6 +64,10 @@ pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-
 html2text = "0.17"
 libc = "0.2"
 mimalloc = "0.1.52"
+saphyr-parser = "0.5"
+schemars = "1.2"
+jsonschema = { version = "0.68", default-features = false }
+strsim = "0.11"
 
 [lints.clippy]
 correctness = { level = "deny", priority = -1 }

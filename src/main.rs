@@ -32,9 +32,13 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
 	let mut args = std::env::args().skip(1);
-	if args.next().as_deref() == Some(utils::extract::SUBCOMMAND) {
-		let kind = args.next();
-		std::process::exit(utils::extract::child_main(kind.as_deref(), args.next().as_deref()));
+	match args.next().as_deref() {
+		Some(utils::extract::SUBCOMMAND) => {
+			let kind = args.next();
+			std::process::exit(utils::extract::child_main(kind.as_deref(), args.next().as_deref()));
+		}
+		Some(types::config_file::SUBCOMMAND) => std::process::exit(types::config_file::command(&args.collect::<Vec<_>>())),
+		_ => {}
 	}
 	match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
 		Ok(runtime) => runtime.block_on(serve()),

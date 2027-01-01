@@ -10,6 +10,7 @@ pub mod chat_import;
 pub mod chat_search;
 pub mod chats;
 pub mod config;
+pub mod config_file;
 pub mod conversation;
 pub mod developer_keys;
 pub mod encryption;
