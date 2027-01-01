@@ -241,7 +241,7 @@ export default function SettingsKnowledgeConnectionsCard(props: {setup: RagSetup
 			</If>
 			<Each of={each(props.setup.connections)} key={item => item.id}>
 				{item => (
-					<SettingsRow label={item().name} hint={summary(item())} testID={`knowledge-connection-${item().name}`}>
+					<SettingsRow label={item().name} hint={summary(item())} managed={item().managed_by_config_file} testID={`knowledge-connection-${item().name}`}>
 						<View class='flex flex-col items-end gap-1'>
 							<View class='shrink flex gap-2'>
 								<ShadButton
@@ -255,17 +255,19 @@ export default function SettingsKnowledgeConnectionsCard(props: {setup: RagSetup
 								>
 									<Text class='shrink min-w-auto'>{t('test')}</Text>
 								</ShadButton>
-								<ShadButton
-									variant='outline'
-									size='sm'
-									disabled={!props.canEdit}
-									testID={`knowledge-connection-configure-${item().name}`}
-									onClick={() => {
-										openEdit(item());
-									}}
-								>
-									<Text class='shrink min-w-auto'>{t('configure')}</Text>
-								</ShadButton>
+								<If when={!item().managed_by_config_file}>
+									<ShadButton
+										variant='outline'
+										size='sm'
+										disabled={!props.canEdit}
+										testID={`knowledge-connection-configure-${item().name}`}
+										onClick={() => {
+											openEdit(item());
+										}}
+									>
+										<Text class='shrink min-w-auto'>{t('configure')}</Text>
+									</ShadButton>
+								</If>
 							</View>
 							<If when={results[item().id]}>
 								<Text

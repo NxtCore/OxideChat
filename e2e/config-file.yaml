@@ -52,6 +52,18 @@ tools:
                 - {name: forecast, entrypoint: /forecast}
 mcp_servers:
     from-file: {name: Server from the file, enabled: false, url: https://mcp.example.com/mcp, headers: {X-Key: {env: E2E_CONFIG_FILE_KEY}}, oauth: {client_id: chat}}
+knowledge:
+    chunking: {size: 420}
+    connections:
+        from-file: {name: Store from the file, kind: qdrant, mode: read_only, url: http://127.0.0.1:9}
+    bases:
+        from-file:
+            name: Handbook from the file
+            description: Rules for everyone
+            source: &source {connection: from-file, collection: handbook, embedding: {model: from-file/file-model}, fields: {text: content}}
+            shared_with: {teams: [from-file]}
+            allowed_models: {models: [from-file/file-model]}
+        open-from-file: {name: Notes from the file, source: *source}
 presets:
     from-file:
         name: Preset from the file
@@ -63,6 +75,7 @@ presets:
         prompt_visible: false
         parameters: {temperature: 0.4}
         tools: [tool-from-file]
+        knowledge: [from-file]
         starters: [How is the weather?]
 arenas:
     duel-from-file: {name: Arena from the file, enabled: false, models: [from-file/file-model, from-file/second-model], show_reasoning: true}

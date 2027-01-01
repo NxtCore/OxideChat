@@ -4,6 +4,7 @@ use super::repository::{bind_fields, map_write_error};
 use super::rows::preset_columns;
 use super::{Preset, PresetError, PresetLevel, PresetScope, SavePresetRequest};
 use crate::types::config_file::{ConfigFileEntries, EntityKind};
+use crate::types::rag::KnowledgeBase;
 use sqlx::types::Json;
 use sqlx::{PgConnection, Postgres, Transaction};
 use std::collections::{BTreeMap, HashSet};
@@ -17,6 +18,8 @@ pub struct PresetReferences {
 	pub levels: BTreeMap<String, Uuid>,
 	/// Sorted.
 	pub tool_ids: Vec<Uuid>,
+	/// Sorted.
+	pub knowledge_base_ids: Vec<Uuid>,
 }
 
 /// A preset with everyone it is shared with on top of its own scope.
@@ -121,7 +124,6 @@ impl Preset {
 	}
 
 	/// Creates the preset, or makes the one with `id` what `wanted` describes, and lets the teams `viewers` use it too.
-	/// Its knowledge bases stay as they are.
 	///
 	/// # Errors
 	/// Returns [`PresetError::SlugTaken`] when a preset outside the file has its ID, and a database error when a write
@@ -178,7 +180,11 @@ impl Preset {
 			None => known.model_id,
 		};
 		let base_model_id = base_model_id.or(preset.base_model_id);
-		if preset.levels.0 == levels && preset.base_model_id == base_model_id && preset.tool_ids == known.tool_ids {
+		let has_new_knowledge = KnowledgeBase::preset_ids(&mut **tx, id).await? != known.knowledge_base_ids;
+		if has_new_knowledge {
+			KnowledgeBase::attach_to_preset(tx, id, &known.knowledge_base_ids).await?;
+		}
+		if preset.levels.0 == levels && preset.base_model_id == base_model_id && preset.tool_ids == known.tool_ids && !has_new_knowledge {
 			return Ok(false);
 		}
 		sqlx::query("UPDATE model_presets SET levels = $2, base_model_id = $3, tool_ids = $4, updated_at = NOW() WHERE id = $1")

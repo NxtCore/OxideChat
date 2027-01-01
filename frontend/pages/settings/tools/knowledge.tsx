@@ -15,6 +15,7 @@ import DefaultModelPicker from '../../../components/settings/DefaultModelPicker'
 import type {OcrMode} from '../../../../legacy/types/generated/OcrMode';
 import type {RagSetupResponse} from '../../../../legacy/types/generated/RagSetupResponse';
 import {useSettingsForm} from '../../../composables/useSettingsForm';
+import {useConfigFile} from '../../../composables/useConfigFile';
 import {saveRagSetup, ragErrorMessage, ragSetup} from '../../../composables/api/rag';
 import {navigateTo} from '../../../lib/nuxt';
 import {adminModelsPath} from '../../../composables/api/models';
@@ -31,6 +32,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 	const canEdit = computed(() => store.hasPermission(ADMIN_RAG_EDIT));
 	const setup = ref<RagSetupResponse | null>(null);
 	const loading = ref(true);
+	const configFile = useConfigFile();
 
 	const form = reactive({
 		reranker: {model_id: null as string | null, top_n: 6, min_score: null as number | null},
@@ -38,6 +40,9 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 		chunking: {chunk_size: 400, overlap_percent: 15},
 		ocr: {mode: 'off' as OcrMode, model_id: null as string | null, system_prompt: null as string | null},
 	});
+
+	const fromFile = (part: 'storage' | 'reranker' | 'chunking' | 'document_reading') => configFile.manages(`knowledge_${part}`);
+	const canChange = (part: Parameters<typeof fromFile>[0]) => canEdit.value && !settingsForm.saving && !fromFile(part);
 
 	const ocrPrompt = computed({
 		get: () => form.ocr.system_prompt ?? setup.value?.ocr.default_system_prompt ?? '',
@@ -95,12 +100,12 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 			if (!Number.isInteger(form.chunking.chunk_size) || form.chunking.chunk_size < 100 || form.chunking.chunk_size > 2000) return 'rag.error.invalid_chunking';
 			if (!Number.isInteger(form.chunking.overlap_percent) || form.chunking.overlap_percent < 0 || form.chunking.overlap_percent > 50)
 				return 'rag.error.invalid_chunking';
-			if (form.ocr.mode !== 'off' && !form.ocr.model_id) return 'rag.error.ocr_model_required';
+			if (form.ocr.mode !== 'off' && !form.ocr.model_id && !fromFile('document_reading')) return 'rag.error.ocr_model_required';
 			return null;
 		},
 		save: async () => {
 			try {
-				const saved = await saveRagSetup(form);
+				const saved = await saveRagSetup({...form, ocr: fromFile('document_reading') ? undefined : form.ocr});
 				setup.value = saved;
 				fill(saved);
 			} catch (error: any) {
@@ -136,7 +141,8 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 
 	onMounted(async () => {
 		try {
-			apply(await ragSetup());
+			const [loaded] = await Promise.all([ragSetup(), configFile.load()]);
+			apply(loaded);
 		} catch (error: any) {
 			store.toast(store.getTranslation('settings.knowledge_setup.load_error'), {type: 'error', description: ragErrorMessage(error, '')});
 		} finally {
@@ -181,6 +187,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 					<SettingsRow
 						label={store.getTranslation('settings.knowledge_setup.default_connection')}
 						hint={store.getTranslation('settings.knowledge_setup.default_connection_hint')}
+						managed={fromFile('storage')}
 						stacked
 					>
 						<ShadSelect
@@ -188,7 +195,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								defaultConnection.value = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={!canChange('storage')}
 						>
 							<ShadSelectTrigger testID='knowledge-default-connection'>
 								<ShadSelectValue />
@@ -210,6 +217,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 					<SettingsRow
 						label={store.getTranslation('settings.knowledge_setup.reranker')}
 						hint={store.getTranslation('settings.knowledge_setup.reranker_hint')}
+						managed={fromFile('reranker')}
 						stacked
 					>
 						<DefaultModelPicker
@@ -217,7 +225,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.reranker.model_id = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={!canChange('reranker')}
 							endpoint={adminModelsPath}
 							selectedModelEndpoint={adminModelsPath}
 							valueMode='uuid'
@@ -236,7 +244,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 								type='number'
 								min='1'
 								max='50'
-								disabled={!canEdit.value || unref(settingsForm).saving}
+								disabled={!canChange('reranker')}
 								testID='knowledge-top-n'
 							/>
 						</SettingsRow>
@@ -254,7 +262,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 								}}
 								type='number'
 								step='0.05'
-								disabled={!canEdit.value || unref(settingsForm).saving}
+								disabled={!canChange('reranker')}
 								testID='knowledge-min-score'
 							/>
 						</SettingsRow>
@@ -267,6 +275,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 					<SettingsRow
 						label={store.getTranslation('settings.knowledge_setup.chunk_size')}
 						hint={store.getTranslation('settings.knowledge_setup.chunk_size_hint')}
+						managed={fromFile('chunking')}
 					>
 						<ShadInput
 							class='w-28'
@@ -277,13 +286,14 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 							type='number'
 							min='100'
 							max='2000'
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={!canChange('chunking')}
 							testID='knowledge-chunk-size'
 						/>
 					</SettingsRow>
 					<SettingsRow
 						label={store.getTranslation('settings.knowledge_setup.chunk_overlap')}
 						hint={store.getTranslation('settings.knowledge_setup.chunk_overlap_hint')}
+						managed={fromFile('chunking')}
 					>
 						<ShadInput
 							class='w-28'
@@ -294,7 +304,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 							type='number'
 							min='0'
 							max='50'
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={!canChange('chunking')}
 							testID='knowledge-chunk-overlap'
 						/>
 					</SettingsRow>
@@ -309,6 +319,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 					<SettingsRow
 						label={store.getTranslation('settings.knowledge_setup.ocr_mode')}
 						hint={store.getTranslation(`settings.knowledge_setup.ocr_mode_hint.${form.ocr.mode}`)}
+						managed={fromFile('document_reading')}
 						stacked
 					>
 						<ShadSelect
@@ -316,7 +327,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 							onUpdateModelValue={($value: any) => {
 								form.ocr.mode = $value;
 							}}
-							disabled={!canEdit.value || unref(settingsForm).saving}
+							disabled={!canChange('document_reading')}
 						>
 							<ShadSelectTrigger testID='knowledge-ocr-mode'>
 								<ShadSelectValue />
@@ -343,7 +354,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 								onUpdateModelValue={($value: any) => {
 									form.ocr.model_id = $value;
 								}}
-								disabled={!canEdit.value || unref(settingsForm).saving}
+								disabled={!canChange('document_reading')}
 								endpoint={adminModelsPath}
 								selectedModelEndpoint={adminModelsPath}
 								valueMode='uuid'
@@ -363,7 +374,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 									ocrPrompt.value = $value;
 								}}
 								rows='7'
-								disabled={!canEdit.value || unref(settingsForm).saving}
+								disabled={!canChange('document_reading')}
 								testID='knowledge-ocr-prompt'
 							/>
 							<If when={form.ocr.system_prompt !== null}>
@@ -371,7 +382,7 @@ export default function PagesSettingsToolsKnowledge(props: ComponentProps) {
 									class='mt-1 h-auto px-0'
 									variant='link'
 									size='sm'
-									disabled={!canEdit.value || unref(settingsForm).saving}
+									disabled={!canChange('document_reading')}
 									testID='knowledge-ocr-prompt-reset'
 									onClick={() => {
 										form.ocr.system_prompt = null;

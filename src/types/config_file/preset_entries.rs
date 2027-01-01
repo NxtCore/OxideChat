@@ -55,6 +55,8 @@ impl ConfigFileEntries {
 		}
 		let names: Vec<&String> = rows.iter().flat_map(|(_, _, _, _, wanted)| wanted.levels.values().chain(&wanted.model)).collect();
 		let models = Self::find_models(&mut *connection, &names).await?;
+		let names: Vec<&String> = rows.iter().flat_map(|(_, _, _, _, wanted)| &wanted.knowledge).collect();
+		let bases = Self::find_knowledge_bases(&mut *connection, &names).await?;
 		let tools = Self::named_tools(connection).await?;
 		let presets = rows.into_iter().map(|(is_arena, key, id, name, Json(wanted))| {
 			let mut unknown: Vec<String> = wanted.model.iter().chain(wanted.levels.values()).filter(|model| !models.contains_key(*model)).cloned().collect();
@@ -70,6 +72,10 @@ impl ConfigFileEntries {
 			}
 			tool_ids.sort_unstable();
 			tool_ids.dedup();
+			unknown.extend(wanted.knowledge.iter().filter(|name| !bases.contains_key(*name)).cloned());
+			let mut knowledge_base_ids: Vec<Uuid> = wanted.knowledge.iter().filter_map(|name| bases.get(name)).copied().collect();
+			knowledge_base_ids.sort_unstable();
+			knowledge_base_ids.dedup();
 			let levels: BTreeMap<String, Uuid> = wanted.levels.iter().filter_map(|(key, model)| Some((key.clone(), *models.get(model)?))).collect();
 			ResolvedReferences {
 				kind: if is_arena { EntityKind::Arena } else { EntityKind::Preset },
@@ -80,6 +86,7 @@ impl ConfigFileEntries {
 					model_id: wanted.model.as_ref().and_then(|model| models.get(model)).copied(),
 					levels,
 					tool_ids,
+					knowledge_base_ids,
 				},
 				unknown,
 				unknown_server_tools,

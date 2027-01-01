@@ -11,7 +11,7 @@ async function fileProvider(api: Api) {
 
 test.describe('configuration file', () => {
 	test('a setting of the file is read-only and its neighbours are not', async ({page, api, t}) => {
-		expect(await api.get('/api/v1/admin/config/file')).toEqual({settings: ['subagents_max_per_turn']});
+		expect(await api.get('/api/v1/admin/config/file')).toEqual({settings: ['knowledge_chunking', 'subagents_max_per_turn']});
 		const {subagents} = await api.get('/api/v1/base');
 		expect(subagents.max_per_turn).toBe(8);
 
@@ -464,6 +464,82 @@ test.describe('configuration file', () => {
 		await expect(api.put(path, {title: 'Changed', level: 'info', dismissible: true, assignments: {targets}})).rejects.toThrow(refused);
 		await expect(api.put(`${path}/assignments`, {targets})).rejects.toThrow(refused);
 		await expect(api.delete(path)).rejects.toThrow(refused);
+	});
+
+	test('knowledge settings and connections of the file are read-only', async ({page, api, t}) => {
+		await page.goto('/settings/tools/knowledge');
+		for (const field of ['size', 'overlap']) await expect(page.getByTestId(`knowledge-chunk-${field}`)).toBeDisabled();
+		await expect(page.getByTestId('knowledge-chunk-size')).toHaveValue('420');
+		await expect(page.getByTestId('knowledge-default-connection')).toBeEnabled();
+		const row = page.getByTestId('knowledge-connection-Store from the file');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await expect(row).toContainText(t('settings.config_file.setting_hint'));
+		await expect(page.getByTestId('knowledge-connection-test-Store from the file')).toBeEnabled();
+		await expect(page.getByTestId('knowledge-connection-configure-Store from the file')).toHaveCount(0);
+
+		const {connections, reranker, defaults} = await api.get('/api/v1/admin/rag');
+		const connection = connections.find((item: {managed_by_config_file: boolean}) => item.managed_by_config_file);
+		const refused = /409.*managed_by_config_file/s;
+		const path = `/api/v1/admin/rag/connections/${connection.id}`;
+		await expect(api.put('/api/v1/admin/rag', {reranker, defaults, chunking: {chunk_size: 300, overlap_percent: 15}})).rejects.toThrow(refused);
+		await expect(api.put(path, {name: 'Changed', kind: 'qdrant', mode: 'read_only', url: 'http://127.0.0.1:9', secret: null, embedding: null})).rejects.toThrow(
+			refused
+		);
+		await expect(api.delete(path)).rejects.toThrow(refused);
+	});
+
+	test('a knowledge base of the file is read-only', async ({page, api, t}) => {
+		const provider = await fileProvider(api);
+		await api.post(`/api/v1/admin/providers/${provider.id}/sync`);
+		await page.goto('/settings/knowledge');
+		const row = page.getByTestId('knowledge-row-Handbook from the file');
+		await expect(row.getByTestId('config-file-badge')).toBeVisible();
+		await row.click();
+
+		const notice = page.getByTestId('knowledge-config-file');
+		await expect(notice).toContainText(t('settings.config_file.knowledge_base_hint'));
+		await expect(page.getByTestId('knowledge-name')).toHaveValue('Handbook from the file');
+		await expect(page.getByTestId('knowledge-name')).not.toBeEditable();
+		await expect(page.getByTestId('knowledge-delete')).toHaveCount(0);
+		await page.getByTestId('knowledge-tab-source').click();
+		await expect(page.getByTestId('knowledge-source-readonly')).toContainText('handbook');
+		await page.getByTestId('knowledge-tab-sharing').click();
+		await expect(notice).toContainText(t('settings.config_file.knowledge_sharing_hint'));
+		await expect(page.getByTestId('knowledge-sharing')).toContainText('Team from the file');
+		await page.getByTestId('knowledge-tab-models').click();
+		await expect(notice).toContainText(t('settings.config_file.knowledge_models_hint'));
+		const model = page.getByTestId('knowledge-models-model-Model from the file').getByRole('checkbox');
+		await expect(model).toBeChecked();
+		await expect(model).toBeDisabled();
+		await expect(page.getByTestId('knowledge-models-admins-only')).toHaveCount(0);
+		await page.getByTestId('knowledge-tab-access').click();
+		await expect(notice).toHaveCount(0);
+
+		const bases: {id: string; name: string; view: unknown}[] = await api.get('/api/v1/knowledge-bases');
+		const base = bases.find(item => item.name === 'Handbook from the file')!;
+		const refused = /409.*managed_by_config_file/s;
+		const path = `/api/v1/knowledge-bases/${base.id}`;
+		await expect(api.put(`${path}/assignments`, {targets: [{kind: 'everyone'}]})).rejects.toThrow(refused);
+		await expect(api.put(`${path}/model-access`, {providers: [], upstream_providers: [], models: []})).rejects.toThrow(refused);
+		await expect(api.delete(path)).rejects.toThrow(refused);
+	});
+
+	test('what the file leaves out of a knowledge base can be changed', async ({page, api, t}) => {
+		const bases: {id: string; name: string; managed_by_config_file: string[]}[] = await api.get('/api/v1/knowledge-bases');
+		const base = bases.find(item => item.name === 'Notes from the file')!;
+		expect(base.managed_by_config_file).toEqual(['settings']);
+		await page.goto(`/settings/knowledge/${base.id}?tab=models`);
+		await expect(page.getByTestId('knowledge-models-unrestricted')).toBeVisible();
+		await expect(page.getByTestId('knowledge-config-file')).toHaveCount(0);
+		await page.getByTestId('knowledge-models-provider-From the file').click();
+		await page.getByTestId('knowledge-tab-sharing').click();
+		await expect(page.getByTestId('knowledge-sharing')).toContainText(t('knowledge.sharing.empty'));
+		await saveSettings(page);
+
+		const path = `/api/v1/knowledge-bases/${base.id}/model-access`;
+		const {targets, providers} = await api.get(path);
+		expect(targets.providers).toEqual([providers.find((provider: {name: string}) => provider.name === 'From the file').id]);
+		await api.put(path, {providers: [], upstream_providers: [], models: []});
 	});
 
 	test('the SCIM token of the file works and cannot be revoked', async ({page, api, baseURL}) => {

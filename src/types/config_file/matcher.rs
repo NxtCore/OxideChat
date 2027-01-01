@@ -2,6 +2,7 @@ use super::entries::{ConfigFileEntries, EntityKind};
 use crate::types::notices::StoredNotice;
 use crate::types::oauth::OAuthProvider;
 use crate::types::providers::Provider;
+use crate::types::rag::{RagConnection, StoredKnowledgeBase};
 use crate::types::tools::StoredTool;
 use crate::types::{AdminGatewayModelResponse, Budget, GuardRule, McpServer, RoleResponse, StoredPreset, Team};
 use sqlx::PgConnection;
@@ -106,6 +107,26 @@ impl Stored for StoredPreset {
 }
 
 impl Stored for GuardRule {
+	fn id(&self) -> Uuid {
+		self.id
+	}
+
+	fn known_as(&self) -> &str {
+		&self.name
+	}
+}
+
+impl Stored for RagConnection {
+	fn id(&self) -> Uuid {
+		self.id
+	}
+
+	fn known_as(&self) -> &str {
+		&self.name
+	}
+}
+
+impl Stored for StoredKnowledgeBase {
 	fn id(&self) -> Uuid {
 		self.id
 	}

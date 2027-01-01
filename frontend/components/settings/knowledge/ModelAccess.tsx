@@ -9,7 +9,7 @@ import type {ModelTargets} from '../../../../legacy/types/generated/ModelTargets
 import {ref, computed} from '../../../lib/vue';
 import type {ComponentProps} from '../../../lib/vue';
 
-export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessResponse | null; form: {models: ModelTargets}} & ComponentProps) {
+export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessResponse | null; form: {models: ModelTargets}; fromFile: boolean} & ComponentProps) {
 	const emit = useEmit(props);
 	const store = useMainStore();
 	const t = (key: string) => store.getTranslation(`knowledge.models.${key}`);
@@ -52,7 +52,7 @@ export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessRe
 				when={!props.data}
 				else={
 					<View class='block space-y-5'>
-						<If when={!props.data.can_edit}>
+						<If when={!props.data.can_edit && !props.fromFile}>
 							<Text class='text-sm text-muted-foreground' testID='knowledge-models-admins-only' web={{element: 'p'}}>
 								{t('admins_only')}
 							</Text>
@@ -75,7 +75,7 @@ export default function SettingsKnowledgeModelAccess(props: {data: ModelAccessRe
 								class='block space-y-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive'
 								testID='knowledge-models-removed'
 							>
-								<Text web={{element: 'p'}}>{t('removed_targets')}</Text>
+								<Text web={{element: 'p'}}>{t(props.fromFile ? 'not_known' : 'removed_targets')}</Text>
 								<Text>
 									<If when={props.data.can_edit}>
 										<ShadButton

@@ -1,6 +1,7 @@
 use super::{
 	ChunkingSettings, ConnectionKind, ConnectionMode, Distance, DocumentStatus, ExternalView, KnowledgeHit, KnowledgeScope, OcrSettings, RagDefaults, RerankerSettings, StoreError,
 };
+use crate::types::config_file::KnowledgePart;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
@@ -62,6 +63,7 @@ pub struct ConnectionResponse {
 	/// Whether documents in this managed connection are still re-indexing to the current generation.
 	pub reindexing: bool,
 	pub reindex_progress: Option<ReindexProgress>,
+	pub managed_by_config_file: bool,
 }
 
 /// The embedding model of a managed connection and the vector size its test embedding returned.
@@ -146,6 +148,8 @@ pub struct KnowledgeBaseResponse {
 	/// Enabled models that may see the content; `None` without a restriction.
 	#[cfg_attr(test, ts(type = "string[] | null"))]
 	pub allowed_model_ids: Option<Vec<Uuid>>,
+	/// The parts that the configuration file sets, for whoever could edit them otherwise.
+	pub managed_by_config_file: Vec<KnowledgePart>,
 }
 
 /// Team where the user may create a team-scoped managed knowledge base.

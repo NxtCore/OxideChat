@@ -19,4 +19,4 @@ url_from_env: boolean, embedding: ConnectionEmbedding | null,
 /**
  * Whether documents in this managed connection are still re-indexing to the current generation.
  */
-reindexing: boolean, reindex_progress: ReindexProgress | null, };
+reindexing: boolean, reindex_progress: ReindexProgress | null, managed_by_config_file: boolean, };

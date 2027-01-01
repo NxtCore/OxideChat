@@ -1,6 +1,7 @@
 mod budgets;
 mod gateway;
 mod guardrails;
+mod knowledge;
 mod mcp_servers;
 mod models;
 mod notices;
@@ -46,6 +47,10 @@ pub enum ApplyError {
 	GatewayName(String),
 	#[error("`{section}.{key}` could not be saved: another preset or arena already has the ID `{slug}`. Rename or delete that one in the settings pages first, or give this one its own `slug`")]
 	PresetSlug { section: &'static str, key: String, slug: String },
+	#[error("`knowledge.connections.{0}` could not be saved: `kind` and `mode` of a connection cannot change. Use another key and another `name` for the new one")]
+	ConnectionKind(String),
+	#[error("`knowledge.bases.{0}` could not be saved: a knowledge base with uploaded documents cannot get a `source`, or lose it. Use another key and another `name` for the new one")]
+	KnowledgeSource(String),
 	#[error("the roles could not be saved: {0}")]
 	Roles(#[from] RoleError),
 	#[error("a secret could not be encrypted: {0}")]
@@ -150,7 +155,7 @@ impl ResolvedConfig {
 		Ok(applied)
 	}
 
-	/// Stores the entries of the file besides models, each after those it names.
+	/// Stores the entries of the file besides models.
 	async fn apply_entities(&self, tx: &mut Transaction<'_, Postgres>, endpoints: sign_in::Endpoints, applied: &mut Applied) -> Result<Vec<ManagedEntity>, ApplyError> {
 		let mut entities = self.apply_translations(tx, applied).await?;
 		entities.extend(self.apply_providers(tx, applied).await?);
@@ -160,14 +165,22 @@ impl ResolvedConfig {
 		let sign_in = self.apply_sign_in(tx, endpoints, applied).await?;
 		entities.extend(self.apply_scim(tx, &sign_in, applied).await?);
 		entities.extend(sign_in);
-		entities.extend(self.apply_gateway_models(tx, applied).await?);
+		let features = self.apply_features(tx, &entities, applied).await?;
+		entities.extend(features);
+		self.note_removed_models(tx, applied).await?;
+		Ok(entities)
+	}
+
+	/// Stores the entries that people and models work with, each after those it names. `stored` are the ones they belong
+	/// to, such as teams.
+	async fn apply_features(&self, tx: &mut Transaction<'_, Postgres>, stored: &[ManagedEntity], applied: &mut Applied) -> Result<Vec<ManagedEntity>, ApplyError> {
+		let mut entities = self.apply_gateway_models(tx, applied).await?;
 		entities.extend(self.apply_tools(tx, applied).await?);
 		entities.extend(self.apply_mcp_servers(tx, applied).await?);
-		let presets = self.apply_presets(tx, &entities, applied).await?;
-		entities.extend(presets);
+		entities.extend(self.apply_knowledge(tx, applied).await?);
+		entities.extend(self.apply_presets(tx, stored, applied).await?);
 		entities.extend(self.apply_guardrails(tx, applied).await?);
 		entities.extend(self.apply_notices(tx, applied).await?);
-		self.note_removed_models(tx, applied).await?;
 		Ok(entities)
 	}
 
@@ -195,6 +208,7 @@ impl ResolvedConfig {
 			names.insert(key, references);
 		}
 		ConfigFileEntries::replace(tx, &names, entities, &self.models, &self.gateway.aliases).await?;
+		ConfigFileEntries::add_knowledge_settings(tx, &self.knowledge.settings).await?;
 		for resolved in ConfigFileEntries::resolve_settings(tx).await? {
 			applied.unknown.extend(resolved.unknown.into_iter().map(|name| (resolved.key.clone(), name)));
 			values.insert(resolved.key, resolved.value);
@@ -294,9 +308,11 @@ async fn refresh_entries(tx: &mut Transaction<'_, Postgres>) -> Result<(BTreeMap
 	Ok((changes, models))
 }
 
-/// Stores what the presets, arenas, guardrails and notices of the file name, as far as it exists.
+/// Stores what the knowledge settings, knowledge bases, presets, arenas, guardrails and notices of the file name, as far
+/// as it exists.
 async fn store_named(tx: &mut Transaction<'_, Postgres>) -> Result<BTreeMap<EntityKind, ReferenceChanges>, sqlx::Error> {
 	let mut references = presets::store_references(tx).await?;
+	references.extend(knowledge::store_references(tx).await?);
 	references.insert(EntityKind::Guardrail, guardrails::store_references(tx).await?);
 	references.insert(EntityKind::Notice, notices::store_targets(tx).await?);
 	Ok(references)

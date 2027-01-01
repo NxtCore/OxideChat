@@ -10,6 +10,8 @@ mod document;
 mod entries;
 mod gateway;
 mod guardrails;
+mod knowledge;
+mod knowledge_entries;
 mod matcher;
 mod notices;
 mod preset_entries;
@@ -29,6 +31,7 @@ pub use check::check;
 pub use command::{SUBCOMMAND, command};
 pub use costs::{ModelField, ModelParameters, ModelSection};
 pub use entries::{ConfigFileEntries, ConfigFileResponse, EntityKind};
+pub use knowledge_entries::KnowledgePart;
 pub use reference::ConfigText;
 pub use startup::{PATH_VARIABLE, load};
 
@@ -43,6 +46,7 @@ use access::{RoleSection, SignInSection, TeamSection};
 use costs::BudgetSection;
 use gateway::GatewaySection;
 use guardrails::GuardrailSection;
+use knowledge::KnowledgeSection;
 use notices::NoticeSection;
 use presets::{ArenaSection, PresetSection};
 use provider::ProviderSection;
@@ -96,6 +100,8 @@ pub struct ConfigFile {
 	/// Servers whose tools models can call. The key names the server in this file and must stay the same.
 	#[serde(default)]
 	pub mcp_servers: BTreeMap<String, McpServerSection>,
+	#[serde(default)]
+	pub knowledge: KnowledgeSection,
 	/// Presets, which users pick like a model. The key names the preset in this file and must stay the same.
 	#[serde(default)]
 	pub presets: BTreeMap<String, PresetSection>,

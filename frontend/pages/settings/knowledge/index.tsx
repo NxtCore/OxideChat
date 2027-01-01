@@ -4,6 +4,7 @@ import SettingsPage from '../../../components/settings/SettingsPage';
 import SettingsListSkeleton from '../../../components/settings/ListSkeleton';
 import {ShadButton, ShadTabs, ShadTabsList, ShadTabsTrigger} from '../../../ui';
 import {NuxtLink} from '../../../lib/nuxt';
+import SettingsConfigFileBadge from '../../../components/settings/ConfigFileBadge';
 import {BookOpen, Plus} from '../../../lib/icons';
 import {useMainStore} from '../../../stores';
 import {ADMIN_RAG_EDIT, ADMIN_RAG_VIEW} from '../../../../legacy/types/generated/permissions';
@@ -136,6 +137,9 @@ export default function PagesSettingsKnowledgeIndex(props: ComponentProps) {
 														<Text class='shrink min-w-auto rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground'>
 															{base().team_name || t(`scope_${base().scope}`)}
 														</Text>
+													</If>
+													<If when={base().managed_by_config_file.includes('settings')}>
+														<SettingsConfigFileBadge />
 													</If>
 												</View>
 												<Text class='truncate text-sm text-muted-foreground' web={{element: 'p'}}>

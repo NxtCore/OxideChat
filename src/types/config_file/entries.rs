@@ -1,6 +1,7 @@
 use super::costs::{ModelField, ModelSection};
 use super::gateway::WantedTarget;
 use super::guardrails::{WantedGuardrail, WantedTargets};
+use super::knowledge::{StorageEmbeddingSection, WantedKnowledgeBase};
 use super::presets::WantedPreset;
 use crate::types::{ImagesPageAccess, SaveGatewayModelTarget};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,8 @@ pub enum EntityKind {
 	Arena,
 	Guardrail,
 	Notice,
+	KnowledgeConnection,
+	KnowledgeBase,
 	/// The SCIM token of a sign-in provider, by the key of that one.
 	ScimToken,
 	/// A text by its language and key, such as `en.chat.welcome.title`.
@@ -67,6 +70,8 @@ impl EntityKind {
 			Self::Arena => "arena",
 			Self::Guardrail => "guardrail",
 			Self::Notice => "notice",
+			Self::KnowledgeConnection => "knowledge_connection",
+			Self::KnowledgeBase => "knowledge_base",
 			Self::ScimToken => "scim_token",
 			Self::Translation => "translation",
 		}
@@ -90,6 +95,8 @@ impl EntityKind {
 			Self::Arena => "arenas",
 			Self::Guardrail => "guardrails",
 			Self::Notice => "notices",
+			Self::KnowledgeConnection => "knowledge connections",
+			Self::KnowledgeBase => "knowledge bases",
 			Self::ScimToken => "SCIM tokens",
 			Self::Translation => "translations",
 		}
@@ -98,7 +105,7 @@ impl EntityKind {
 	/// Whether an entry that leaves the file is turned off.
 	#[must_use]
 	pub const fn is_disabled_when_removed(self) -> bool {
-		!matches!(self, Self::Role | Self::Team | Self::Model | Self::GatewayAlias | Self::Translation)
+		!matches!(self, Self::Role | Self::Team | Self::Model | Self::GatewayAlias | Self::KnowledgeConnection | Self::KnowledgeBase | Self::Translation)
 	}
 
 	/// The section of the file that lists them.
@@ -119,6 +126,8 @@ impl EntityKind {
 			Self::Arena => "arenas",
 			Self::Guardrail => "guardrails",
 			Self::Notice => "notices",
+			Self::KnowledgeConnection => "knowledge.connections",
+			Self::KnowledgeBase => "knowledge.bases",
 			Self::ScimToken => "sign_in.scim",
 			Self::Translation => "translations",
 		}
@@ -144,6 +153,8 @@ pub enum Wanted {
 	Preset(WantedPreset),
 	Guardrail(WantedGuardrail),
 	Notice(WantedTargets),
+	StorageEmbedding(StorageEmbeddingSection),
+	KnowledgeBase(WantedKnowledgeBase),
 }
 
 /// An entry of the file and what it manages. Models and their aliases are apart, since the models may not exist yet.
@@ -156,7 +167,7 @@ pub struct ManagedEntity {
 	pub access: Option<TeamAccess>,
 	/// Names of the teams of a budget, or the model of the image tool.
 	pub refs: Option<Vec<String>>,
-	/// Only for gateway models, presets, arenas, guardrails and notices.
+	/// Only for gateway models, presets, arenas, guardrails, notices, and knowledge bases and their connections.
 	pub wanted: Option<Wanted>,
 }
 
@@ -613,6 +624,28 @@ impl ConfigFileEntries {
 				ORDER BY entry.key = named.ref DESC NULLS LAST, t.created_at
 				LIMIT 1
 			) team ON true
+			"#,
+		)
+		.bind(names)
+		.fetch_all(connection)
+		.await?;
+		Ok(rows.into_iter().collect())
+	}
+
+	/// The roles with these names, meant by their key in the file or by their name like providers.
+	pub(super) async fn find_roles(connection: &mut PgConnection, names: &[&String]) -> Result<HashMap<String, Uuid>, sqlx::Error> {
+		let rows: Vec<(String, Uuid)> = sqlx::query_as(
+			r#"
+			SELECT DISTINCT named.ref, role.id
+			FROM UNNEST($1::text[]) AS named(ref)
+			JOIN LATERAL (
+				SELECT r.id
+				FROM roles r
+				LEFT JOIN config_file_entries entry ON entry.kind = 'role' AND entry.entity_id = r.id
+				WHERE entry.key = named.ref OR lower(r.name) = lower(named.ref)
+				ORDER BY entry.key = named.ref DESC NULLS LAST, r.created_at
+				LIMIT 1
+			) role ON true
 			"#,
 		)
 		.bind(names)

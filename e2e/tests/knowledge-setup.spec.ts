@@ -21,10 +21,10 @@ async function fillConnection(page: Page, fields: {name?: string; kind?: string;
 }
 
 async function reset(api: Api) {
-	for (const base of await api.get('/api/v1/knowledge-bases')) await api.delete(`/api/v1/knowledge-bases/${base.id}`);
+	for (const base of await api.get('/api/v1/knowledge-bases')) if (!base.managed_by_config_file.length) await api.delete(`/api/v1/knowledge-bases/${base.id}`);
 	const setup = await api.get('/api/v1/admin/rag');
 	await api.put('/api/v1/admin/rag', {reranker: {model_id: null, top_n: 6}, defaults: {connection_id: null}});
-	for (const connection of setup.connections) await api.delete(`/api/v1/admin/rag/connections/${connection.id}`);
+	for (const connection of setup.connections) if (!connection.managed_by_config_file) await api.delete(`/api/v1/admin/rag/connections/${connection.id}`);
 }
 
 test.describe.configure({mode: 'serial'});
@@ -35,7 +35,8 @@ test.describe('knowledge setup', () => {
 		await page.goto('/settings/knowledge/new');
 		await expect(page.getByTestId('knowledge-managed-unavailable')).toBeVisible();
 		await page.goto('/settings/tools/knowledge');
-		await expect(page.getByTestId('knowledge-connections-empty')).toBeVisible();
+		await expect(page.getByTestId('knowledge-connections')).toBeVisible();
+		await expect(page.getByTestId(`knowledge-connection-${MANAGED}`)).toHaveCount(0);
 
 		await page.getByTestId('knowledge-connection-add').click();
 		await expect(page.getByTestId('knowledge-connection-url')).toBeHidden();

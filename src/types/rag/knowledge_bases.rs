@@ -7,6 +7,7 @@ use super::{
 	retrieval::{CANDIDATES, Candidate, per_document, rerank_candidates},
 };
 use crate::logging::AuditLog;
+use crate::types::config_file::KnowledgePart;
 use crate::types::consts::{ADMIN_RAG_EDIT, ADMIN_RAG_VIEW, SETTINGS_KNOWLEDGE_EDIT};
 use crate::types::{AssignmentKind, AssignmentRole, AssignmentTarget, AssignmentsResponse, AuditEntry, JobState, ReplaceAssignmentsRequest, User};
 use sqlx::types::Json;
@@ -748,6 +749,7 @@ impl KnowledgeBase {
 		.fetch_optional(&mut *tx)
 		.await?;
 		let (stored_view, stored_lang, conn_embedding) = stored.ok_or(RagError::NotFound)?;
+		Self::check_not_in_file(&mut tx, &self.id, KnowledgePart::Settings).await?;
 
 		let ctx = UpdateContext {
 			actor,
@@ -790,11 +792,7 @@ impl KnowledgeBase {
 			.execute(&mut **tx)
 			.await?;
 		if language != stored_lang {
-			sqlx::query("UPDATE rag_chunks SET search = to_tsvector($2::regconfig, content) WHERE knowledge_base_id = $1")
-				.bind(self.id)
-				.bind(language)
-				.execute(&mut **tx)
-				.await?;
+			Self::index_words(tx, &self.id, language).await?;
 		}
 		audit(
 			tx,
@@ -804,6 +802,16 @@ impl KnowledgeBase {
 			serde_json::json!({ "name": ctx.request.name.trim(), "mode": "managed", "search_language": language }),
 		)
 		.await?;
+		Ok(())
+	}
+
+	/// Prepares the documents for the search by words in another language.
+	pub(super) async fn index_words(tx: &mut Transaction<'_, Postgres>, id: &Uuid, language: &str) -> Result<(), sqlx::Error> {
+		sqlx::query("UPDATE rag_chunks SET search = to_tsvector($2::regconfig, content) WHERE knowledge_base_id = $1")
+			.bind(id)
+			.bind(language)
+			.execute(&mut **tx)
+			.await?;
 		Ok(())
 	}
 
@@ -845,6 +853,7 @@ impl KnowledgeBase {
 			return Err(RagError::Forbidden);
 		}
 		let mut tx = pool.begin().await?;
+		Self::check_not_in_file(&mut tx, &self.id, KnowledgePart::Settings).await?;
 		let has_docs: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rag_documents WHERE knowledge_base_id = $1)")
 			.bind(self.id)
 			.fetch_one(&mut *tx)
@@ -935,7 +944,8 @@ impl KnowledgeBase {
 		Ok(marked.rows_affected() > 0)
 	}
 
-	/// Who may use the knowledge base, in the shared assignment shape.
+	/// Who may use the knowledge base, in the shared assignment shape. Nobody can share it while the configuration file
+	/// sets that.
 	///
 	/// # Errors
 	///
@@ -974,8 +984,9 @@ impl KnowledgeBase {
 				role: Some(AssignmentRole::from_stored(&role)),
 			}
 		});
+		let in_file = Self::is_in_file(pool, &self.id, KnowledgePart::Sharing).await?;
 		Ok(AssignmentsResponse {
-			kinds: actor.share_kinds(self),
+			kinds: if in_file { Vec::new() } else { actor.share_kinds(self) },
 			single: false,
 			roles: vec![AssignmentRole::Viewer, AssignmentRole::Editor],
 			targets: owner.into_iter().chain(everyone).chain(shares).collect(),
@@ -1025,6 +1036,7 @@ impl KnowledgeBase {
 		else {
 			return Err(RagError::NotFound);
 		};
+		Self::check_not_in_file(&mut tx, &self.id, KnowledgePart::Sharing).await?;
 		let kept = self.shares_beyond(&mut *tx, actor).await?;
 		let filtered: Vec<_> = request
 			.targets
@@ -1243,6 +1255,7 @@ impl KnowledgeBase {
 			}),
 			view: actor.view_all.then(|| self.external_view().cloned()).flatten(),
 			allowed_model_ids: None,
+			managed_by_config_file: Vec::new(),
 		}
 	}
 }

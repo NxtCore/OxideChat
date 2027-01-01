@@ -2,6 +2,7 @@
 
 use super::{KnowledgeActor, KnowledgeBase, RagError};
 use crate::logging::AuditLog;
+use crate::types::config_file::KnowledgePart;
 use crate::types::provider_routing::intersect;
 use crate::types::providers::ProviderKind;
 use crate::types::{AuditEntry, normalize_allowed_providers};
@@ -128,6 +129,36 @@ impl ModelTargets {
 			models,
 			removed: false,
 		})
+	}
+
+	/// Makes these the only targets of a knowledge base. Without any, a removed one stays a restriction.
+	///
+	/// # Errors
+	///
+	/// Returns `InvalidModelAccess` for unknown targets or a database error.
+	pub(super) async fn write(&self, tx: &mut Transaction<'_, Postgres>, id: &Uuid) -> Result<(), RagError> {
+		sqlx::query("DELETE FROM knowledge_base_model_targets WHERE knowledge_base_id = $1").bind(id).execute(&mut **tx).await?;
+		sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id, provider_id) SELECT $1, unnest($2::uuid[])")
+			.bind(id)
+			.bind(&self.providers)
+			.execute(&mut **tx)
+			.await
+			.map_err(|error| RagError::foreign_key_or(error, RagError::InvalidModelAccess))?;
+		sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id, model_id) SELECT $1, unnest($2::uuid[])")
+			.bind(id)
+			.bind(&self.models)
+			.execute(&mut **tx)
+			.await
+			.map_err(|error| RagError::foreign_key_or(error, RagError::InvalidModelAccess))?;
+		sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id, upstream_provider) SELECT $1, unnest($2::text[])")
+			.bind(id)
+			.bind(&self.upstream_providers)
+			.execute(&mut **tx)
+			.await?;
+		if self.removed {
+			sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id) VALUES ($1)").bind(id).execute(&mut **tx).await?;
+		}
+		Ok(())
 	}
 
 	/// The targets of each knowledge base among `ids`; bases without any are left out.
@@ -285,7 +316,7 @@ impl KnowledgeBase {
 			targets.upstream_providers.clone()
 		};
 		Ok(ModelAccessResponse {
-			can_edit: actor.manage,
+			can_edit: actor.manage && !Self::is_in_file(pool, &self.id, KnowledgePart::Models).await?,
 			removed_targets: targets.removed,
 			targets,
 			providers,
@@ -317,6 +348,7 @@ impl KnowledgeBase {
 		.fetch_optional(&mut *tx)
 		.await?;
 		let embedding_model_id = embedding_model_id.ok_or(RagError::NotFound)?;
+		Self::check_not_in_file(&mut tx, &self.id, KnowledgePart::Models).await?;
 		if let Some(model_id) = embedding_model_id {
 			check_embedding_allowed(&mut *tx, &targets, &model_id).await?;
 		}
@@ -331,27 +363,7 @@ impl KnowledgeBase {
 	///
 	/// Returns `InvalidModelAccess` for unknown targets or a database error.
 	pub(super) async fn store_model_access(&self, tx: &mut Transaction<'_, Postgres>, actor_id: &Uuid, targets: &ModelTargets) -> Result<(), RagError> {
-		sqlx::query("DELETE FROM knowledge_base_model_targets WHERE knowledge_base_id = $1")
-			.bind(self.id)
-			.execute(&mut **tx)
-			.await?;
-		sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id, provider_id) SELECT $1, unnest($2::uuid[])")
-			.bind(self.id)
-			.bind(&targets.providers)
-			.execute(&mut **tx)
-			.await
-			.map_err(|error| RagError::foreign_key_or(error, RagError::InvalidModelAccess))?;
-		sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id, model_id) SELECT $1, unnest($2::uuid[])")
-			.bind(self.id)
-			.bind(&targets.models)
-			.execute(&mut **tx)
-			.await
-			.map_err(|error| RagError::foreign_key_or(error, RagError::InvalidModelAccess))?;
-		sqlx::query("INSERT INTO knowledge_base_model_targets (knowledge_base_id, upstream_provider) SELECT $1, unnest($2::text[])")
-			.bind(self.id)
-			.bind(&targets.upstream_providers)
-			.execute(&mut **tx)
-			.await?;
+		targets.write(tx, &self.id).await?;
 		AuditLog::write(
 			tx,
 			AuditEntry {
