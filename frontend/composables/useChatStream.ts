@@ -29,10 +29,11 @@ async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferenc
 	return {result: text};
 }
 
-function runOfficeTool(data: any): Promise<unknown> {
+function runOfficeTool(data: any, turnedOff: string[], isRunning: () => boolean): Promise<unknown> {
 	const pane = office();
 	if (pane?.app !== data.office_app) throw new Error(`No ${data.office_app} document is open next to this chat`);
-	return pane!.runTool(data.name, data.args);
+	if (turnedOff.includes(data.name)) throw new Error('The user has turned this tool off');
+	return pane!.runTool(data.name, data.args, isRunning);
 }
 
 function makePlaceholderId(prefix: string): string {
@@ -362,11 +363,13 @@ export function useChatStream() {
 		const apiBase = useRuntimeConfig().public.apiBase || '';
 		const myEpoch = sessionEpoch();
 		const abort = sessionAbortController();
+		const stream = chatStore.activeStreams[chatId];
+		const isRunning = () => !!stream && chatStore.activeStreams[chatId] === stream;
 		try {
 			let result: any;
 			let hasError = false;
 			try {
-				result = data.office_app ? await runOfficeTool(data) : await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args, abort.signal);
+				result = data.office_app ? await runOfficeTool(data, preferencesStore.officeToolsOff, isRunning) : await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args, abort.signal);
 			} catch (e: any) {
 				result = {error: e?.message ?? 'Client tool failed'};
 				hasError = true;
@@ -487,7 +490,7 @@ export function useChatStream() {
 				method: 'POST',
 				headers: {'Content-Type': 'application/json'},
 				credentials: 'include',
-				body: JSON.stringify({...body, office_app: office()?.app}),
+				body: JSON.stringify({...body, office_app: office()?.app, office_tools_off: preferencesStore.officeToolsOff}),
 				signal: abort.signal,
 			});
 

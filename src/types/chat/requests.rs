@@ -319,6 +319,9 @@ pub struct StreamRequest {
 	/// The Office app whose task pane sends the request and runs the app's tools; `None` everywhere else.
 	#[serde(default)]
 	pub office_app: Option<OfficeApp>,
+	/// The app's tools the user turned off in the pane, by name.
+	#[serde(default)]
+	pub office_tools_off: Vec<String>,
 }
 
 const MAX_CUSTOM_SAMPLING_FIELDS: usize = 32;

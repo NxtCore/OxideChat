@@ -3,7 +3,7 @@ import {uniqueName} from './support/gateway';
 import {ADMIN, LLM} from './support/constants';
 import {pickModel} from './support/chat';
 import {test, expect} from './support/fixtures';
-import {openDocument, serveOfficeJs} from './support/office';
+import {openDocument, readDocument, serveOfficeJs} from './support/office';
 
 const PANE = '/office/pane.html';
 const WORD = 'https://word-edit.officeapps.live.com/';
@@ -69,10 +69,10 @@ test('the model reads the text selected in the document', async ({page, t, seed}
 	await page.goto(PANE);
 	await signIn(page);
 	await pickModel(page, t, seed.model.displayName);
-	await page.evaluate(() => Object.assign(window, {wordSelection: 'The notice period is ninety days.\r'}));
-	expect(await callTool(page, 'word_read_selection')).toEqual({text: 'The notice period is ninety days.', total_characters: 33});
+	await openDocument(page, ['Term', 'The notice period is ninety days.'], 'The notice period is ninety days.');
+	expect(await callTool(page, 'word_read_selection')).toEqual({text: 'The notice period is ninety days.', total_characters: 33, paragraph_ids: ['00000002']});
 	const reply = page.locator('[data-testid="message"][data-role="assistant"]');
-	await expect(reply.getByText('Mock document: The notice period is ninety days.')).toBeVisible();
+	await expect(reply.getByText(/^Mock document: .*The notice period is ninety days\./)).toBeVisible();
 });
 
 test('the model reads the outline, a section and a search of the document', async ({page, t, seed}) => {
@@ -80,14 +80,7 @@ test('the model reads the outline, a section and a search of the document', asyn
 	await page.goto(PANE);
 	await signIn(page);
 	await pickModel(page, t, seed.model.displayName);
-	await openDocument(page, [
-		{text: 'Contract', style: 'Heading1'},
-		{text: 'Between two parties.'},
-		{text: 'Term', style: 'Heading2'},
-		{text: 'The notice period is ninety thirty days.', current: 'The notice period is thirty days.'},
-		{text: 'Rent', style: 'Heading2'},
-		{text: 'The rent is due monthly.'},
-	]);
+	await openDocument(page, ['# Contract', 'Between two parties.', '## Term', 'The notice period is [-ninety -]thirty days.', '## Rent', 'The rent is due monthly.']);
 
 	const outline = await callTool(page, 'word_read_outline');
 	expect(outline).toMatchObject({paragraphs: 6, headings: [{text: 'Contract', level: 1}, {text: 'Term', level: 2}, {text: 'Rent', level: 2}]});
@@ -104,13 +97,52 @@ test('the model reads the outline, a section and a search of the document', asyn
 	});
 	expect((await callTool(page, 'word_read_document', {section: 'ffffffff'})).error).toContain('no paragraph');
 
-	await openDocument(page, [{text: '', sample: 'Objective', style: 'Heading1'}, {text: 'My own words.'}]);
+	await openDocument(page, ['# <<Objective>>', 'My own words.']);
 	expect(await callTool(page, 'word_read_document')).toEqual({
 		paragraphs: [
 			{id: '00000001', level: 1, placeholder: true, text: 'Objective'},
 			{id: '00000002', text: 'My own words.'},
 		],
 	});
+});
+
+test('the model edits the document with tracked changes until the user turns editing off', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await openDocument(page, ['# Payment', 'Invoices are due within *30 days* of receipt.', 'Name: <<Your name>>']);
+	const edits = [
+		{id: '00000002', old_text: 'within 30 days', new_text: 'within 14 days'},
+		{id: '00000003', old_text: 'Your name', new_text: 'Ada'},
+		{id: '00000002', old_text: 'in three weeks', new_text: 'in two weeks'},
+	];
+	const answer = await callTool(page, 'word_edit', {edits});
+	expect(answer.edits).toEqual([
+		{id: '00000002', text: 'Invoices are due within 14 days of receipt.'},
+		{id: '00000003', text: 'Name: Ada'},
+		{id: '00000002', error: expect.stringContaining('The paragraph reads: Invoices are due within 14 days')},
+	]);
+	const edited = ['# Payment', 'Invoices are due within *[-30-]{+14+} days* of receipt.', 'Name: {+Ada+}'];
+	expect(await readDocument(page)).toEqual(edited);
+
+	await page.getByTestId('tool-selector').click();
+	const word = page.getByTestId('tool-picker').getByTestId('tool-head-office:word');
+	await word.click();
+	await page.getByTestId('tool-item-word_edit').click();
+	await expect(word).toContainText('4/5');
+	await page.keyboard.press('Escape');
+	const sent = page.waitForRequest(request => request.url().endsWith('/stream'));
+	const composer = page.locator('textarea').first();
+	await composer.fill(`CALL word_edit ${JSON.stringify({edits: [{...edits[0], old_text: '14', new_text: '7'}]})}`);
+	await composer.press('Enter');
+	expect((await sent).postDataJSON().office_tools_off).toEqual(['word_edit']);
+	await expect(page.locator('[data-testid="message"][data-role="assistant"]').last()).toContainText('Mock reply: CALL word_edit');
+	expect(await readDocument(page)).toEqual(edited);
+
+	await page.reload();
+	await page.getByTestId('tool-selector').click();
+	await expect(word).toContainText('4/5');
 });
 
 test('the tool selector lists the tools of Word, and the other tools start off', async ({page, t, seed}) => {
@@ -128,9 +160,9 @@ test('the tool selector lists the tools of Word, and the other tools start off',
 	await page.getByTestId('tool-selector').click();
 	const picker = page.getByTestId('tool-picker');
 	const word = picker.getByTestId('tool-head-office:word');
-	await expect(word).toContainText('4/4');
-	await expect(word).toContainText(t('chat.tool_selector.office.always_on'));
-	await expect(picker).toContainText(t('chat.tool_selector.count', {count: 4}));
+	await expect(word).toContainText('5/5');
+	await expect(word).toContainText(t('chat.tool_selector.office.reading_always_on'));
+	await expect(picker).toContainText(t('chat.tool_selector.count', {count: 5}));
 	await word.click();
 	for (const name of ['word_read_selection', 'word_read_outline', 'word_read_document', 'word_search']) {
 		const row = picker.getByTestId(`tool-item-${name}`);
@@ -138,6 +170,13 @@ test('the tool selector lists the tools of Word, and the other tools start off',
 		await expect(row).toHaveAttribute('aria-checked', 'true');
 		await expect(row).toBeDisabled();
 	}
+	const edit = picker.getByTestId('tool-item-word_edit');
+	await expect(edit).toContainText(t('office.tools.word_edit.name'));
+	await expect(edit).toHaveAttribute('aria-checked', 'true');
+	await edit.click();
+	await expect(edit).toHaveAttribute('aria-checked', 'false');
+	await word.locator('xpath=preceding-sibling::button').click();
+	await expect(word).toContainText('5/5');
 	await expect(picker.getByText(t('chat.tool_selector.save_as_defaults'))).toHaveCount(0);
 	const other = picker.getByRole('checkbox').filter({hasText: tool.display_name});
 	await expect(other).toHaveAttribute('aria-checked', 'false');
@@ -158,7 +197,7 @@ test('the tool selector says when the model cannot read the document', async ({p
 	await page.getByTestId('tool-selector').click();
 	const picker = page.getByTestId('tool-picker');
 	await expect(picker).toContainText(t('chat.tool_selector.office.no_tool_support'));
-	await expect(picker.getByTestId('tool-head-office:word')).toContainText('0/4');
+	await expect(picker.getByTestId('tool-head-office:word')).toContainText('0/5');
 });
 
 test('a guard rule refuses document text once documents are checked', async ({page, t, api, seed}) => {
@@ -197,7 +236,7 @@ test('a guard rule refuses document text once documents are checked', async ({pa
 		await page.goto(PANE);
 		await signIn(page);
 		await pickModel(page, t, seed.model.displayName);
-		await openDocument(page, [{text: 'The secret is BLOCKME.'}]);
+		await openDocument(page, ['The secret is BLOCKME.']);
 		const reply = page.locator('[data-testid="message"][data-role="assistant"]');
 		await callTool(page, 'word_read_document');
 		await expect(reply.last()).toContainText('The secret is BLOCKME.');

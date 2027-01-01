@@ -5,7 +5,7 @@ mod turns {
 	use crate::types::chat::runner::prepare::{PreparedTurn, TurnRole, offer_office_tools};
 	use crate::types::office::{OfficeApp, document_text};
 	use crate::types::*;
-	use omniference::types::{ChatRequestIR, ToolChoice, ToolSpec};
+	use omniference::types::{ChatRequestIR, ContentPart, Message as OmniMessage, Role, ToolChoice, ToolSpec};
 	use serde_json::json;
 	use sqlx::PgPool;
 	use std::sync::Arc;
@@ -26,7 +26,7 @@ mod turns {
 		let (_, model_id) = create_provider_model(&state.db, &Uuid::new_v4().to_string(), &Uuid::new_v4().to_string()).await?;
 		let chat = Chat::create(&state.db, &user_id, None, Some("Office")).await?;
 		let mut ir = ChatRequestIR::default();
-		let office_app = offer_office_tools(&mut ir, app, &[]);
+		let office_app = offer_office_tools(&mut ir, app, &[], &[]);
 		let turn = PreparedTurn {
 			chat_id: chat.id,
 			model_id,
@@ -80,15 +80,64 @@ mod turns {
 			tool_choice: ToolChoice::None,
 			..ChatRequestIR::default()
 		};
-		assert_eq!(offer_office_tools(&mut ir, None, &capabilities("TOOLS")), None);
-		assert_eq!(offer_office_tools(&mut ir, Some(OfficeApp::Word), &capabilities("VISION")), None);
+		assert_eq!(offer_office_tools(&mut ir, None, &[], &capabilities("TOOLS")), None);
+		assert_eq!(offer_office_tools(&mut ir, Some(OfficeApp::Word), &[], &capabilities("VISION")), None);
 		assert!(matches!(ir.tool_choice, ToolChoice::None));
 
-		assert_eq!(offer_office_tools(&mut ir, Some(OfficeApp::Word), &capabilities("TOOLS")), Some(OfficeApp::Word));
+		assert_eq!(offer_office_tools(&mut ir, Some(OfficeApp::Word), &[], &capabilities("TOOLS")), Some(OfficeApp::Word));
 		assert!(matches!(ir.tool_choice, ToolChoice::Auto));
-		assert_eq!(ir.tools.len(), 4);
+		assert_eq!(ir.tools.len(), 5);
 		assert!(ir.tools.iter().all(|ToolSpec::JsonSchema { description, .. }| description.as_deref().is_some_and(|text| text.contains("Word document"))));
 		assert!(offered_tool_names(&ir.tools).contains(TOOL));
+	}
+
+	#[test]
+	fn a_user_turns_editing_off_but_not_reading() -> TestResult {
+		let request: StreamRequest = serde_json::from_value(json!({
+			"content": "hello",
+			"model_key": "m",
+			"office_app": "word",
+			"office_tools_off": ["word_edit", "word_search", "unknown"]
+		}))?;
+		let mut ir = ChatRequestIR::default();
+		offer_office_tools(&mut ir, request.office_app, &request.office_tools_off, &[]);
+		let offered = offered_tool_names(&ir.tools);
+		assert_eq!(offered.len(), 4);
+		assert!(!offered.contains("word_edit") && offered.contains("word_search"));
+		Ok(())
+	}
+
+	fn system_prompt(ir: &ChatRequestIR) -> &str {
+		match ir.messages.first() {
+			Some(OmniMessage { role: Role::System, parts, .. }) => match parts.as_slice() {
+				[ContentPart::Text(text)] => text,
+				_ => "",
+			},
+			_ => "",
+		}
+	}
+
+	#[test]
+	fn the_model_learns_that_a_document_is_open_and_whether_it_may_edit() {
+		let mut ir = ChatRequestIR::default();
+		offer_office_tools(&mut ir, Some(OfficeApp::Word), &[], &[]);
+		assert!(system_prompt(&ir).contains("Microsoft Word") && system_prompt(&ir).contains("word_edit"));
+
+		let mut ir = ChatRequestIR::default();
+		offer_office_tools(&mut ir, None, &[], &[]);
+		assert_eq!(system_prompt(&ir), "");
+
+		ir.messages.push(OmniMessage {
+			role: Role::System,
+			parts: vec![ContentPart::Text(format!("Be kind.\n\n{INTERACTIVE_UI_PROMPT}"))],
+			name: None,
+			is_error: None,
+		});
+		offer_office_tools(&mut ir, Some(OfficeApp::Word), &["word_edit".to_string()], &[]);
+		assert_eq!(ir.messages.len(), 1);
+		assert!(!system_prompt(&ir).contains("word_edit") && system_prompt(&ir).contains("turned off editing"));
+		drop_interactive_ui_prompt(&mut ir);
+		assert!(system_prompt(&ir).ends_with("Be kind."));
 	}
 
 	#[test]
@@ -102,7 +151,8 @@ mod turns {
 	async fn users_see_every_tool_of_word_in_their_language(pool: PgPool) -> TestResult {
 		crate::i18n::I18n::init(&pool).await;
 		let tools = OfficeApp::Word.tool_list();
-		assert_eq!(tools.len(), 4);
+		assert_eq!(tools.len(), 5);
+		assert_eq!(tools.iter().filter(|tool| tool.optional).map(|tool| tool.name.as_str()).collect::<Vec<_>>(), ["word_edit"]);
 		for tool in tools {
 			assert!(OfficeApp::Word.has_tool(&tool.name));
 			assert!(!tool.display_name.contains("office.tools") && !tool.description.contains("office.tools"), "{} has no text", tool.name);

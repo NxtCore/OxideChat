@@ -8,6 +8,17 @@ import type {McpServer, UserPreferences, UpdatePreferencesRequest, StreamingAnim
 import type {OfficeToolResponse} from '../../legacy/types/generated/OfficeToolResponse';
 import type {Tool} from '../../legacy/types/tools';
 
+const OFFICE_TOOLS_OFF_KEY = 'oxide-office-tools-off';
+
+function storedToolsOff(): string[] {
+	try {
+		const names = JSON.parse(localStorage.getItem(OFFICE_TOOLS_OFF_KEY) ?? '[]');
+		return Array.isArray(names) ? names : [];
+	} catch {
+		return [];
+	}
+}
+
 export const usePreferencesStore = defineStore('preferences', {
 	state: () => ({
 		mcpManagerOpen: false,
@@ -15,6 +26,8 @@ export const usePreferencesStore = defineStore('preferences', {
 		userTools: [] as Tool[],
 		/** The document tools every chat in an Office pane has; empty outside of one. */
 		officeTools: [] as OfficeToolResponse[],
+		/** The document tools turned off on this device, for every chat. */
+		officeToolsOff: storedToolsOff(),
 		toolsLoaded: false,
 		toolsRevision: 0,
 	}),
@@ -23,6 +36,13 @@ export const usePreferencesStore = defineStore('preferences', {
 		invalidateTools() {
 			this.toolsLoaded = false;
 			this.toolsRevision++;
+		},
+
+		toggleOfficeTool(name: string) {
+			this.officeToolsOff = this.officeToolsOff.includes(name) ? this.officeToolsOff.filter(other => other !== name) : [...this.officeToolsOff, name];
+			try {
+				localStorage.setItem(OFFICE_TOOLS_OFF_KEY, JSON.stringify(this.officeToolsOff));
+			} catch {}
 		},
 
 		async ensureTools() {

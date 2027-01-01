@@ -30,6 +30,8 @@ interface SubItem {
 	id: string;
 	name: string;
 	description?: string;
+	/** The server adds this tool on its own, so it shows whether the model has it and cannot be changed. */
+	locked?: boolean;
 }
 
 type SelectionState = 'checked' | 'unchecked' | 'indeterminate';
@@ -43,8 +45,6 @@ interface Head {
 	itemCount: number;
 	collapsible: boolean;
 	selectedCount: number;
-	/** The server adds these tools on its own, so they show whether the model has them and cannot be changed. */
-	locked?: boolean;
 }
 
 export default function ChatToolSelector(
@@ -128,6 +128,10 @@ export default function ChatToolSelector(
 		);
 	});
 
+	function isOfficeToolOn(name: string) {
+		return hasToolSupport.value && !preferencesStore.officeToolsOff.includes(name);
+	}
+
 	const officeHeads = computed<Head[]>(() => {
 		const app = office()?.app;
 		const query = search.value.toLowerCase();
@@ -137,18 +141,17 @@ export default function ChatToolSelector(
 			{
 				id: `office:${app}`,
 				label: store.getTranslation(`chat.tool_selector.office.${app}`),
-				description: hasToolSupport.value ? store.getTranslation('chat.tool_selector.office.always_on') : undefined,
+				description: hasToolSupport.value ? store.getTranslation('chat.tool_selector.office.reading_always_on') : undefined,
 				sourceKind: 'OFFICE',
-				items: tools.map(tool => ({id: tool.name, name: tool.display_name, description: tool.description})),
+				items: tools.map(tool => ({id: tool.name, name: tool.display_name, description: tool.description, locked: !tool.optional || !hasToolSupport.value})),
 				itemCount: tools.length,
 				collapsible: true,
-				selectedCount: hasToolSupport.value ? tools.length : 0,
-				locked: true,
+				selectedCount: tools.filter(tool => isOfficeToolOn(tool.name)).length,
 			},
 		];
 	});
 
-	const activeCount = computed(() => modelStore.enabledTools.length + (hasToolSupport.value ? preferencesStore.officeTools.length : 0));
+	const activeCount = computed(() => modelStore.enabledTools.length + preferencesStore.officeTools.filter(tool => isOfficeToolOn(tool.name)).length);
 
 	const allToolIds = computed(() => availableTools.value.map(t => t.id));
 
@@ -252,19 +255,26 @@ export default function ChatToolSelector(
 	}
 
 	function isItemSelected(head: Head, item: SubItem): boolean {
-		return head.locked ? head.selectedCount > 0 : isSelected(item.id);
+		return head.sourceKind === 'OFFICE' ? isOfficeToolOn(item.id) : isSelected(item.id);
+	}
+
+	function isHeadLocked(head: Head): boolean {
+		return head.items.every(item => item.locked);
 	}
 
 	function toggleTool(toolId: string) {
 		modelStore.toggleTool(toolId);
 	}
 
+	function toggleItem(head: Head, item: SubItem) {
+		if (head.sourceKind === 'OFFICE') preferencesStore.toggleOfficeTool(item.id);
+		else toggleTool(item.id);
+	}
+
 	function toggleHead(head: Head) {
 		const allSelected = head.selectedCount === head.items.length;
 		for (const item of head.items) {
-			const selected = isSelected(item.id);
-			if (allSelected && selected) modelStore.toggleTool(item.id);
-			else if (!allSelected && !selected) modelStore.toggleTool(item.id);
+			if (!item.locked && isItemSelected(head, item) === allSelected) toggleItem(head, item);
 		}
 	}
 
@@ -416,12 +426,12 @@ export default function ChatToolSelector(
 																			<HtmlDiv class='rounded-md transition-colors hover:bg-muted/50'>
 																				<View class='flex items-center gap-2 px-2 py-1.5'>
 																					<HtmlButton
-																						disabled={head().locked}
+																						disabled={isHeadLocked(head())}
 																						class='inline-flex size-6 min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 																						type='button'
 																						role='checkbox'
 																						accessibilityLabel={
-																							head().locked
+																							isHeadLocked(head())
 																								? head().label
 																								: `${store.getTranslation('chat.tool_selector.select_all')} ${head().label}`
 																						}
@@ -441,7 +451,7 @@ export default function ChatToolSelector(
 																								headSelectionState(head()) === 'unchecked'
 																									? 'border-input bg-background'
 																									: 'border-primary bg-primary text-primary-foreground',
-																								head().locked ? 'opacity-50' : ''
+																								isHeadLocked(head()) ? 'opacity-50' : ''
 																							)}
 																						>
 																							<If
@@ -495,18 +505,18 @@ export default function ChatToolSelector(
 																								<HtmlButton
 																									class={cx(
 																										'group flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-																										head().locked ? '' : 'hover:bg-muted'
+																										item().locked ? '' : 'hover:bg-muted'
 																									)}
 																									type='button'
 																									role='checkbox'
 																									testID={`tool-item-${item().id}`}
-																									disabled={head().locked}
+																									disabled={item().locked}
 																									onClick={() => {
-																										toggleTool(item().id);
+																										toggleItem(head(), item());
 																									}}
 																									accessibilityState={{
 																										checked: isItemSelected(head(), item()),
-																										disabled: head().locked,
+																										disabled: item().locked,
 																									}}
 																								>
 																									<View
@@ -515,7 +525,7 @@ export default function ChatToolSelector(
 																											isItemSelected(head(), item())
 																												? 'border-primary bg-primary text-primary-foreground'
 																												: 'border-input bg-background',
-																											head().locked ? 'opacity-50' : ''
+																											isHeadLocked(head()) ? 'opacity-50' : ''
 																										)}
 																									>
 																										<If when={isItemSelected(head(), item())}>

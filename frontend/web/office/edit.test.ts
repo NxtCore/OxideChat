@@ -1,0 +1,180 @@
+import {beforeAll, beforeEach, expect, test} from 'bun:test';
+import {DOMParser} from 'linkedom';
+import {fakeWord} from './fakeWord';
+import {runWordTool} from './word';
+
+const scope = globalThis as any;
+let isRunning = true;
+
+beforeAll(() => {
+	fakeWord(scope);
+	Object.assign(scope, {DOMParser, Office: {context: {requirements: {isSetSupported: () => false}}}});
+});
+
+beforeEach(() => {
+	isRunning = true;
+	scope.wordDocument.document.changeTrackingMode = 'Off';
+});
+
+const id = (number: number) => String(number).padStart(8, '0');
+const open = (...texts: string[]) => scope.wordDocument.open(texts);
+const edit = async (...edits: [number | string, string, string][]) => {
+	const list = edits.map(([paragraph, old_text, new_text]) => ({id: typeof paragraph === 'number' ? id(paragraph) : paragraph, old_text, new_text}));
+	return ((await runWordTool('word_edit', {edits: list}, () => isRunning)) as any).edits;
+};
+const written = () => scope.wordDocument.read();
+
+test('an edit tracks only the changed words and returns the new text', async () => {
+	open('First.', 'Payment is due in *30 days* of receipt.', 'Last.');
+	expect(await edit([2, 'due in 30 days', 'due in 14 days'])).toEqual([{id: id(2), text: 'Payment is due in 14 days of receipt.'}]);
+	expect(written()).toEqual(['First.', 'Payment is due in *[-30-]{+14+} days* of receipt.', 'Last.']);
+	expect(scope.wordDocument.document.changeTrackingMode).toBe('Off');
+});
+
+test('a paragraph with tracked changes can be edited again', async () => {
+	open('Payment is due in [-30-]{+14+} days, 30 at most.');
+	expect(await edit([1, '14 days', '10 days'], [1, '30 at most', '20 at most'])).toMatchObject([
+		{text: 'Payment is due in 10 days, 30 at most.'},
+		{text: 'Payment is due in 10 days, 20 at most.'},
+	]);
+	expect(written()).toEqual(['Payment is due in [-30-]{+10+} days, [-30-]{+20+} at most.']);
+});
+
+test('the right one of several equal words changes', async () => {
+	open('The fee is 5 euros and the fine is 5 euros.');
+	await edit([1, 'fine is 5 euros', 'fine is 9 euros']);
+	expect(written()).toEqual(['The fee is 5 euros and the fine is [-5-]{+9+} euros.']);
+});
+
+test('a word with a deleted letter in it changes as a whole', async () => {
+	open('Due in 3[-0-]5 days, not 35.');
+	expect(await edit([1, '35 days', '40 days'])).toEqual([{id: id(1), text: 'Due in 40 days, not 35.'}]);
+	expect(written()).toEqual(['Due in [-305 -]{+40 +}days, not 35.']);
+});
+
+test('words are added and taken out', async () => {
+	open('The goods arrive very late.', 'goods');
+	await edit([1, 'The goods', 'The ordered goods'], [1, ' very late', ''], [2, 'goods', 'The goods']);
+	expect(written()).toEqual(['The{+ ordered+} goods arrive[- very late-].', '{+The +}goods']);
+});
+
+test('a passage too long for a search is replaced, up to the end of the paragraph', async () => {
+	const long = `Start here. ${'The old words of this clause are long. '.repeat(9)}Done.`;
+	open(long);
+	expect(await edit([1, long, 'A short clause.'])).toEqual([{id: id(1), text: 'A short clause.'}]);
+	expect(written()).toEqual([`[-${long}-]{+A short clause.+}`]);
+});
+
+test('an edit that does not fit is refused and changes nothing', async () => {
+	const texts = ['The fee is 5 euros, the fine is 5 euros.', 'Second.'];
+	open(...texts);
+	const results = await edit([1, 'The price', 'The cost'], [1, '5 euros', '6 euros'], ['ffffffff', 'Second', 'Third'], [2, 'Second.', 'Second.'], [2, '', 'x']);
+	expect(results.map(({error}: {error: string}) => error)).toEqual([
+		expect.stringContaining('does not contain this old_text. Copy it exactly from the current text. The paragraph reads: The fee is 5 euros'),
+		expect.stringContaining('appears 2 times'),
+		expect.stringContaining('no paragraph ffffffff'),
+		expect.stringContaining('Nothing to change'),
+		expect.stringContaining('old_text'),
+	]);
+	expect(written()).toEqual(texts);
+});
+
+test('a refused edit does not keep the others from being made', async () => {
+	open('One.', 'Two.');
+	expect(await edit([1, 'Zero', 'x'], [2, 'Two', 'Second'])).toMatchObject([{error: expect.any(String)}, {text: 'Second.'}]);
+});
+
+test('an edit that drops the sentence next to the one it changes is refused', async () => {
+	const delivery = 'Delivery is in week 14. The work takes two days.';
+	open(delivery, 'One is long. Two is very long. Three is short.');
+	expect(await edit([1, delivery, 'Delivery is not possible before week 18.'])).toMatchObject([
+		{error: expect.stringContaining('delete the sentence: The work takes two days. Nothing was changed')},
+	]);
+	expect(written()[0]).toBe(delivery);
+	expect(await edit([1, ' The work takes two days.', ''], [2, 'One is long. Two is very long. Three is short.', 'All differ.'])).toMatchObject([
+		{text: 'Delivery is in week 14.'},
+		{text: 'All differ.'},
+	]);
+});
+
+test('a sentence that stands next to the passage anyway is not written twice', async () => {
+	open('We deliver. Delivery is in week 14. The work takes two days.');
+	expect(await edit([1, 'Delivery is in week 14.', 'We deliver. Delivery is in week 18. The work takes two days.'])).toMatchObject([
+		{text: 'We deliver. Delivery is in week 18. The work takes two days.'},
+	]);
+	expect(written()).toEqual(['We deliver. Delivery is in week [-14-]{+18+}. The work takes two days.']);
+	open('Two days. Two days. Done.');
+	expect(await edit([1, 'Two days. Two days.', 'Two days.'])).toMatchObject([{text: 'Two days. Done.'}]);
+});
+
+test('asterisks for bold text do not end up in the document', async () => {
+	open('It costs 5 euros.');
+	expect(await edit([1, '5 euros', '**6 euros**'])).toMatchObject([{text: 'It costs 6 euros.'}]);
+});
+
+test('new lines become paragraphs after or before the edited one', async () => {
+	open('# Terms', 'We deliver.', 'We bill.');
+	expect(await edit([2, 'We deliver.', 'We deliver fast.\n\nWe also collect.\nFor free.'])).toEqual([
+		{
+			id: id(2),
+			text: 'We deliver fast.',
+			added: [
+				{id: expect.any(String), text: 'We also collect.'},
+				{id: expect.any(String), text: 'For free.'},
+			],
+		},
+	]);
+	await edit([3, 'We bill.', 'We sign.\nWe bill.'], [1, 'Terms', 'Terms\nIntroduction.']);
+	expect(written()).toEqual(['# Terms', '+ {+Introduction.+}', 'We deliver{+ fast+}.', '+ {+We also collect.+}', '+ {+For free.+}', '+ {+We sign.+}', 'We bill.']);
+	expect(await edit([3, 'We', 'We\nand they'])).toMatchObject([{error: expect.stringContaining('several lines')}]);
+});
+
+test('an emptied paragraph is removed', async () => {
+	open('Keep.', 'Remove this.');
+	expect(await edit([2, 'Remove this.', ''])).toEqual([{id: id(2), text: ''}]);
+	expect(written()).toEqual(['Keep.', '- [-Remove this.-]']);
+});
+
+test('empty form fields are filled, and the text around them stays', async () => {
+	open('<<Your name>> | <<Your city>>', 'Dear <<Recipient>>,');
+	expect(await edit([1, 'Your name | Your city', 'Ada Lovelace | London'], [2, 'Recipient', 'Mr Babbage'])).toEqual([
+		{id: id(1), text: 'Ada Lovelace | London'},
+		{id: id(2), text: 'Dear Mr Babbage,'},
+	]);
+	expect(written()).toEqual(['{+Ada Lovelace+} | {+London+}', 'Dear {+Mr Babbage+},']);
+
+	open('<<Your name>> | <<Your city>>');
+	expect(await edit([1, 'Your city', 'London'])).toMatchObject([{text: 'Your name | London'}]);
+	expect(await edit([1, 'Your name | London', 'London'])).toMatchObject([{error: expect.stringContaining('"Your name"')}]);
+	expect(written()).toEqual(['<<Your name>> | {+London+}']);
+});
+
+test('tracking stays on when the user had it on', async () => {
+	open('One.');
+	scope.wordDocument.document.changeTrackingMode = 'TrackMineOnly';
+	await edit([1, 'One', 'Two']);
+	expect(scope.wordDocument.document.changeTrackingMode).toBe('TrackMineOnly');
+});
+
+test('no edit is made after the user stopped the reply', async () => {
+	open('One.');
+	isRunning = false;
+	expect(await edit([1, 'One', 'Two'])).toMatchObject([{error: expect.stringContaining('stopped')}]);
+	expect(written()).toEqual(['One.']);
+});
+
+test('a single edit without a list around it works, as small models send it', async () => {
+	open('One.');
+	const single = {id: id(1), old_text: 'One', new_text: 'Two'};
+	await runWordTool('word_edit', single, () => true);
+	await runWordTool('word_edit', {edits: JSON.stringify([{...single, old_text: 'Two', new_text: 'Three'}])}, () => true);
+	expect(written()).toEqual(['[-One-]{+Three+}.']);
+	expect(runWordTool('word_edit', {}, () => true)).rejects.toThrow('at least one edit');
+});
+
+test('the selection names the paragraphs to edit', async () => {
+	scope.wordDocument.open(['Free returns.', 'Free returns.', 'Other.'], 'Other');
+	expect(await runWordTool('word_read_selection', {}, () => true)).toEqual({text: 'Other', total_characters: 5, paragraph_ids: [id(3)]});
+	open('Nothing selected.');
+	expect(await runWordTool('word_read_selection', {}, () => true)).toEqual({text: '', total_characters: 0, note: expect.stringContaining('Nothing is selected')});
+});
