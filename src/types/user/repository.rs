@@ -1,6 +1,6 @@
 use crate::types::user::rows::{CountRow, PermissionNameRow, RoleNameRow, SessionUserRow, UserRoleRow};
 use crate::types::user::{User, UserListResponse, UserResponse};
-use crate::types::{BaseType, Page, PageQuery, PreferencesResponse, Team, UserPreferences};
+use crate::types::{BaseType, CurrentSession, Page, PageQuery, PreferencesResponse, Team, UserPreferences};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
@@ -29,20 +29,20 @@ impl User {
 		.await
 	}
 
-	/// Loads the session user together with their preferred UI language in one query.
+	/// Loads the user of a client's session together with their preferred UI language in one query.
 	///
 	/// # Errors
 	/// Returns an error when the session query fails.
-	pub async fn find_by_session_with_language(pool: &PgPool, session_id: &Uuid) -> Result<Option<(Self, Option<crate::i18n::Language>)>, sqlx::Error> {
-		let row = sqlx::query_as!(
-			SessionUserRow,
-			r#"SELECT u.id, u.email, u.username, u.password_hash, u.auth_method, u.disabled_at, u.created_at, up.language AS "preferred_language?"
+	pub async fn find_by_session_with_language(pool: &PgPool, session: &CurrentSession) -> Result<Option<(Self, Option<crate::i18n::Language>)>, sqlx::Error> {
+		let row: Option<SessionUserRow> = sqlx::query_as(
+			"SELECT u.id, u.email, u.username, u.password_hash, u.auth_method, u.disabled_at, u.created_at, up.language AS preferred_language
 			 FROM users u
 			 INNER JOIN sessions s ON u.id = s.user_id
 			 LEFT JOIN user_preferences up ON up.user_id = u.id
-			 WHERE s.id = $1 AND s.expires_at > NOW() AND u.disabled_at IS NULL"#,
-			session_id
+			 WHERE s.id = $1 AND s.client = $2 AND s.expires_at > NOW() AND u.disabled_at IS NULL",
 		)
+		.bind(session.id)
+		.bind(session.client)
 		.fetch_optional(pool)
 		.await?;
 		Ok(row.map(|row| {

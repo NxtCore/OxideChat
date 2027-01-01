@@ -1,9 +1,9 @@
 use crate::types::{JobState, RequestContext};
-use crate::utils::auth::get_current_user_with_language;
+use crate::utils::auth::find_session;
 use crate::utils::rate_limit;
 use crate::utils::response::{ErrorBuilder, ErrorCode};
 use axum::{
-	extract::{ConnectInfo, Request, State},
+	extract::{ConnectInfo, MatchedPath, Request, State},
 	http::{HeaderMap, HeaderName, HeaderValue, Method, header},
 	middleware::Next,
 	response::Response,
@@ -147,18 +147,25 @@ static PROXY_TRUST: LazyLock<ProxyTrust> = LazyLock::new(|| {
 	ProxyTrust::from_config(trust_proxy, &trusted_proxies)
 });
 
-/// Loads the session user once, makes it available to downstream handlers and runs them in the user's language.
+/// Loads the session and its user once, makes them available to downstream handlers and runs them in the user's language.
+/// Refuses routes the session's client may not use.
 pub async fn load_current_user(
 	State(state): State<Arc<JobState>>,
 	cookies: Cookies,
 	mut request: Request,
 	next: Next,
 ) -> Response {
-	let (user, language) = match get_current_user_with_language(&state.db, &cookies).await {
-		Some((user, language)) => (Some(user), language),
-		None => (None, None),
+	let (session, user, language) = match find_session(&state.db, request.headers(), &cookies).await {
+		Some((session, user, language)) => (Some(session), Some(user), language),
+		None => (None, None, None),
 	};
-	request.extensions_mut().insert(RequestContext { user });
+	if let Some(session) = &session {
+		let route = request.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
+		if !session.client.may_call(request.method(), route) {
+			return ErrorBuilder::new(ErrorCode::InsufficientPermissions).build();
+		}
+	}
+	request.extensions_mut().insert(RequestContext { user, session });
 	match language {
 		Some(language) => language.scope(next.run(request)).await,
 		None => next.run(request).await,

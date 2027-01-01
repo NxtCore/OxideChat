@@ -17,6 +17,7 @@ const checks = [
 	{name: 'NSH main', config: 'tsconfig.nsh-main.json', entry: 'main.tsx'},
 	{name: 'NSH shell', config: 'tsconfig.nsh-shell.json', entry: 'shell.tsx'},
 	{name: 'Solid main', config: 'tsconfig.solid.json', entry: 'web/main.ts'},
+	{name: 'Office pane', config: 'tsconfig.solid.json', entry: 'web/office/pane.ts'},
 ];
 const formatHost = {
 	getCurrentDirectory: () => frontendDir,

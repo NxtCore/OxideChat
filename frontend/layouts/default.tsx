@@ -3,6 +3,7 @@ import {View, Text} from 'nsh';
 import {renderSlot, unref} from '../lib/vue';
 import SkipLink from '../components/SkipLink';
 import BootScreen from '../components/BootScreen';
+import OfficeSignIn from '../components/OfficeSignIn';
 import AppSidebar from '../components/AppSidebar';
 import ChatShortcutsHelpDialog from '../components/chat/ShortcutsHelpDialog';
 import ChatSearchModal from '../components/chat/ChatSearchModal';
@@ -16,6 +17,7 @@ import {useChatShortcuts} from '../composables/useChatShortcuts';
 import {watch, onMounted} from '../lib/vue';
 import type {ComponentProps} from '../lib/vue';
 import {screenHeight} from '../lib/screen';
+import {office} from '../lib/office';
 
 export default function LayoutsDefault(props: ComponentProps) {
 	const store = useMainStore();
@@ -47,7 +49,7 @@ export default function LayoutsDefault(props: ComponentProps) {
 		<>
 			<SkipLink />
 			<If
-				when={store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated ? !chatStore.initialized : !route.path.startsWith('/auth/'))}
+				when={store.bootState !== 'online' || !store.i18nReady || store.auth.loading || (store.auth.isAuthenticated ? !chatStore.initialized : !office() && !route.path.startsWith('/auth/'))}
 				else={
 					<If
 						when={!store.auth.isAuthenticated}
@@ -82,7 +84,9 @@ export default function LayoutsDefault(props: ComponentProps) {
 						}
 					>
 						<View class='block' web={{element: 'main'}}>
-							{renderSlot(props.children)}
+							<If when={office()} else={renderSlot(props.children)}>
+								<OfficeSignIn />
+							</If>
 						</View>
 					</If>
 				}

@@ -13,7 +13,7 @@
 			"web-runtime": ["./web/runtime.ts"]
 		}
 	},
-	"files": ["./web/builtins.d.ts", "./web/main.ts"],
+	"files": ["./web/builtins.d.ts", "./web/main.ts", "./web/office/pane.ts"],
 	"include": [],
 	"exclude": []
 }

@@ -46,9 +46,16 @@ const policy = (name: string) => new RegExp(`set \\$${name} "(.+)";`).exec(readF
 
 const isCodePreview = (url = '') => url.split('?')[0] === '/code-preview.html';
 
+function builtPolicy(url = ''): string {
+	if (isCodePreview(url)) return policy('preview_csp');
+	if (url.startsWith('/office/pane.html')) return `${policy('office_csp')}; frame-ancestors ${policy('office_ancestors')}`;
+	if (url.startsWith('/office/')) return `${policy('office_csp')}; frame-ancestors 'none'`;
+	return policy('web_csp');
+}
+
 /** A built app gets the policies of the Docker image, so that the e2e tests notice what they block. */
 const builtHeaders: Connect.NextHandleFunction = (request, response, next) => {
-	response.setHeader('Content-Security-Policy', policy(isCodePreview(request.url) ? 'preview_csp' : 'web_csp'));
+	response.setHeader('Content-Security-Policy', builtPolicy(request.url));
 	next();
 };
 
@@ -63,6 +70,11 @@ const codePreview: Plugin = {
 		}),
 	configurePreviewServer: server => void server.middlewares.use(builtHeaders),
 	closeBundle: () => copyFileSync(at('code-preview.html'), resolve(outDir, 'code-preview.html')),
+};
+
+const officeIcons: Plugin = {
+	name: 'office-icons',
+	closeBundle: () => cpSync(at('office/icons'), resolve(outDir, 'office/icons'), {recursive: true}),
 };
 
 /** Packages whose files reach the app through CSS or as copies, which the module graph does not show. */
@@ -93,7 +105,12 @@ export default defineConfig({
 	tsconfig: at('../tsconfig.solid.json'),
 	publicDir: at('../../legacy/public'),
 	define: {'import.meta.env.E2E_WEB': JSON.stringify(process.env.E2E_WEB ?? '')},
-	build: {target: 'es2024', outDir: at('../.output/web'), emptyOutDir: true},
+	build: {
+		target: 'es2024',
+		outDir: at('../.output/web'),
+		emptyOutDir: true,
+		rolldownOptions: {input: [at('index.html'), at('office/pane.html'), at('office/sign-in.html')]},
+	},
 	server: {
 		port,
 		strictPort: true,
@@ -118,7 +135,7 @@ export default defineConfig({
 		},
 	},
 	preview: {host: process.env.HOST, port, strictPort: true, allowedHosts: ['.local'], proxy},
-	plugins: [replaceFiles, providerIcons, codePreview, licenses, tailwind(), solid({solid: {moduleName: 'web-runtime', builtIns: ['If', 'Each']} as any})],
+	plugins: [replaceFiles, providerIcons, codePreview, officeIcons, licenses, tailwind(), solid({solid: {moduleName: 'web-runtime', builtIns: ['If', 'Each']} as any})],
 	resolve: {
 		alias: [
 			{find: /^nsh$/, replacement: at('nsh.tsx')},

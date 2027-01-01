@@ -45,6 +45,7 @@ pub enum LogEvent {
 	UserLogin,
 	UserLoginFailed,
 	UserLogout,
+	OfficeSessionCreated,
 
 	// User Management
 	UserUpdated,
@@ -79,6 +80,7 @@ impl LogEvent {
 			Self::UserLogin => "user_login",
 			Self::UserLoginFailed => "user_login_failed",
 			Self::UserLogout => "user_logout",
+			Self::OfficeSessionCreated => "office_session_created",
 			Self::UserUpdated => "user_updated",
 			Self::UserDeleted => "user_deleted",
 			Self::AdminSetup => "admin_setup",

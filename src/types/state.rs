@@ -18,6 +18,14 @@ use uuid::Uuid;
 #[derive(Clone, Debug)]
 pub struct RequestContext {
 	pub user: Option<crate::types::User>,
+	pub session: Option<CurrentSession>,
+}
+
+/// The session a request is signed in with.
+#[derive(Clone, Copy, Debug)]
+pub struct CurrentSession {
+	pub id: Uuid,
+	pub client: crate::types::SessionClient,
 }
 
 type PendingKey = (Uuid, String);

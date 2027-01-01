@@ -169,6 +169,8 @@ export default function SettingsUsersProfileTab(props: {overview: UserOverviewRe
 										{t(session().is_current ? 'session_yours' : 'session')}
 									</Text>
 									<Text class='text-xs text-muted-foreground' web={{element: 'p'}}>
+										{store.getTranslation(`settings.sessions.client.${session().client}`)}
+										{' · '}
 										{store.getTranslation('settings.sessions.created')}
 										{': '}
 										{store.formatDate(session().created_at, 'L LT')}

@@ -57,6 +57,9 @@ export default function PagesSettingsSessions(props: ComponentProps) {
 												{store.getTranslation(session().is_current ? 'settings.sessions.current' : 'settings.sessions.other')}
 											</Text>
 										</View>
+										<Text class='mt-0.5 text-xs text-muted-foreground' web={{element: 'p'}} testID='session-client'>
+											{store.getTranslation(`settings.sessions.client.${session().client}`)}
+										</Text>
 										<Text class='mt-0.5 text-xs text-muted-foreground' web={{element: 'p'}}>
 											{store.getTranslation('settings.sessions.created')}
 											{': '}

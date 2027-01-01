@@ -1,4 +1,4 @@
-use super::{SessionResponse, User};
+use super::{SessionClient, SessionResponse, User};
 use crate::utils::encryption::hex_encode;
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[derive(FromRow)]
 struct SessionRow {
 	id: Uuid,
+	client: SessionClient,
 	created_at: DateTime<Utc>,
 	expires_at: DateTime<Utc>,
 }
@@ -29,7 +30,7 @@ impl User {
 	}
 
 	async fn active_sessions(pool: &PgPool, user_id: &Uuid) -> Result<Vec<SessionRow>, sqlx::Error> {
-		sqlx::query_as("SELECT id, created_at, expires_at FROM sessions WHERE user_id = $1 AND expires_at > NOW() ORDER BY created_at DESC")
+		sqlx::query_as("SELECT id, client, created_at, expires_at FROM sessions WHERE user_id = $1 AND expires_at > NOW() ORDER BY created_at DESC")
 			.bind(user_id)
 			.fetch_all(pool)
 			.await
@@ -46,6 +47,7 @@ impl User {
 			.iter()
 			.map(|row| SessionResponse {
 				id: Self::session_public_id(&row.id),
+				client: row.client,
 				created_at: row.created_at,
 				expires_at: row.expires_at,
 				is_current: current == Some(&row.id),

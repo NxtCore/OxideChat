@@ -168,6 +168,7 @@ pub enum ErrorCode {
 	InternalError,
 	DatabaseError,
 	ServiceUnavailable,
+	BaseUrlMissing,
 }
 
 impl ErrorCode {
@@ -224,7 +225,7 @@ impl ErrorCode {
 			Self::EmailTaken | Self::UsernameTaken | Self::EmailOrUsernameTaken | Self::AlreadyExists | Self::ApiKeyRevoked | Self::ApiKeyRuleDuplicate | Self::ApiKeyAdminDisabled | Self::PresetSlugTaken | Self::ArenaRoundDecided | Self::ArenaRoundPending | Self::SubagentRunning | Self::SubagentReadOnly | Self::GuardRuleChanged | Self::RoleNameTaken | Self::RoleLockOut | Self::TeamManagedByScim => StatusCode::CONFLICT,
 			Self::RateLimited | Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
 			Self::InternalError | Self::DatabaseError => StatusCode::INTERNAL_SERVER_ERROR,
-			Self::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+			Self::ServiceUnavailable | Self::BaseUrlMissing => StatusCode::SERVICE_UNAVAILABLE,
 		}
 	}
 
@@ -312,6 +313,7 @@ impl ErrorCode {
 
 			Self::InternalError | Self::DatabaseError => "auth.errors.internal_error",
 			Self::ServiceUnavailable => "errors.service_unavailable",
+			Self::BaseUrlMissing => "errors.base_url_missing",
 		}
 	}
 
@@ -400,6 +402,7 @@ impl ErrorCode {
 			Self::InternalError => "internal_error",
 			Self::DatabaseError => "database_error",
 			Self::ServiceUnavailable => "service_unavailable",
+			Self::BaseUrlMissing => "base_url_missing",
 		}
 	}
 

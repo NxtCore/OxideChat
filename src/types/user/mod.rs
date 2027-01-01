@@ -1,5 +1,6 @@
 mod accounts;
 mod assignments;
+pub(crate) mod office;
 mod overview;
 mod patch;
 mod repository;
@@ -8,6 +9,7 @@ mod responses;
 mod rows;
 mod sessions;
 
+pub use office::office_token;
 pub use requests::*;
 pub use responses::*;
 

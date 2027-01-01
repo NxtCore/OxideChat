@@ -1,11 +1,11 @@
 use crate::config::Config;
 use crate::logging::{AuditLog, EntityType, LogEvent};
 use crate::types::providers::ProviderKind;
-use crate::types::{AppError, AuthResponse, ChatProviderSelectorResponse, EffectiveProviderRouting, JobState, LoginRequest, RegisterRequest, SetupRequest, User, is_unique_violation, json_ok};
+use crate::types::{AppError, AuthResponse, ChatProviderSelectorResponse, EffectiveProviderRouting, JobState, LoginRequest, RegisterRequest, RequestContext, SetupRequest, User, is_unique_violation, json_ok, office_token};
 use crate::utils::auth::{SESSION_COOKIE_NAME, create_session, hash_password_async, validate_email, validate_password, validate_username, verify_login_password_async};
 use crate::utils::response::{ErrorCode, ResponseBody, ResponseBuilder};
 use axum::{
-	Json,
+	Extension, Json,
 	extract::{ConnectInfo, State},
 	http::{HeaderMap, StatusCode},
 	response::Response,
@@ -143,21 +143,28 @@ pub async fn login(
 }
 
 /// POST /api/v1/auth/logout
-pub async fn logout(State(state): State<Arc<JobState>>, cookies: Cookies) -> Result<Response, AppError> {
+pub async fn logout(
+	State(state): State<Arc<JobState>>,
+	Extension(RequestContext { session, .. }): Extension<RequestContext>,
+	headers: HeaderMap,
+	cookies: Cookies,
+) -> Result<Response, AppError> {
+	let from_office = office_token(&headers).is_some();
+	let session_id = if from_office {
+		Some(session.ok_or(ErrorCode::NotAuthenticated)?.id)
+	} else {
+		cookies.get(SESSION_COOKIE_NAME).and_then(|cookie| Uuid::parse_str(cookie.value()).ok())
+	};
 	let mut user_id: Option<Uuid> = None;
-	let mut session_id_to_log: Option<Uuid> = None;
-
-	if let Some(session_cookie) = cookies.get(SESSION_COOKIE_NAME)
-		&& let Ok(session_id) = Uuid::parse_str(session_cookie.value())
-	{
-		session_id_to_log = Some(session_id);
-		user_id = User::session_owner(&state.db, &session_id).await.map_err(AppError::database)?;
-		User::delete_session(&state.db, &session_id).await.map_err(AppError::database)?;
+	if let Some(session_id) = &session_id {
+		user_id = User::session_owner(&state.db, session_id).await.map_err(AppError::database)?;
+		User::delete_session(&state.db, session_id).await.map_err(AppError::database)?;
+	}
+	if !from_office {
+		cookies.remove(Cookie::build(SESSION_COOKIE_NAME).path("/").into());
 	}
 
-	cookies.remove(Cookie::build(SESSION_COOKIE_NAME).path("/").into());
-
-	AuditLog::log(&state.db, LogEvent::UserLogout, user_id, Some(EntityType::Session), session_id_to_log);
+	AuditLog::log(&state.db, LogEvent::UserLogout, user_id, Some(EntityType::Session), session_id);
 
 	Ok(ResponseBuilder::new(ResponseBody::Json(serde_json::json!({
 		"message": crate::i18n::I18n::get().translate("auth.messages.logout_success", &None)

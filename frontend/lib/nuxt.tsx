@@ -4,6 +4,7 @@ import {Link} from 'nsh/base';
 import {routes} from '../routes';
 import {BackHandler} from 'nsh/mobile';
 import {document, native, window} from './browser';
+import {office} from './office';
 import {attributes} from './page-parts';
 import {toast} from './toast';
 import {computed, reactive, ref, shallowRef, toValue, type Ref} from './vue';
@@ -73,6 +74,10 @@ const matched = signal<Matched[]>([]);
 const shownLayout = signal<{name: string; layout: any}[]>([]);
 /** The pages behind the one shown, where no browser keeps them. */
 const visited: string[] = [];
+/** Office.js removes the browser's history, and the native apps have none. */
+const inMemory = () => native || Boolean(office());
+/** The pages the Office pane shows itself. */
+const IN_OFFICE = new Set(['index', 'chats/[id]']);
 const guards = new Set<(to: Location, from: Location) => any>();
 let navigation = 0;
 export const routeLoadFailed = signal(false);
@@ -107,9 +112,23 @@ function pageKey(key: Matched['meta']['key'], location: Location, file: string, 
 	return key ?? (leaf ? `${file}:${JSON.stringify(location.params)}` : file);
 }
 
+/** Opens a page that is not part of the app here: the Office pages have an entry of their own, and the Office pane leaves all but the chat to the browser. It has its own sign-in, too. */
+function openElsewhere({path, fullPath, name}: Location): boolean {
+	const pane = office();
+	if (pane) {
+		if (IN_OFFICE.has(name)) return false;
+		if (!path.startsWith('/auth/')) pane.openPage(origin() + fullPath);
+		return true;
+	}
+	if (native || !path.startsWith('/office/')) return false;
+	window.location.assign(fullPath);
+	return true;
+}
+
 async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): Promise<void> {
-	const id = ++navigation;
 	const next = resolve(to);
+	if (openElsewhere(next.location)) return;
+	const id = ++navigation;
 	const current = untracked(matched).at(-1);
 	const samePage = current && route.name === next.location.name && current.key === pageKey(current.meta.key, next.location, next.location.name, true);
 	if (!samePage) {
@@ -117,7 +136,7 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 			const allowed = await guard(next.location, route);
 			if (id !== navigation) return;
 			if (allowed === false) {
-				if (history === 'none' && !native) UrlScheme.setUrl(origin() + route.fullPath, {history: 'push'});
+				if (history === 'none' && !inMemory()) UrlScheme.setUrl(origin() + route.fullPath, {history: 'push'});
 				return;
 			}
 		}
@@ -127,7 +146,7 @@ async function go(to: RouteLocationRaw, history: 'push' | 'replace' | 'none'): P
 	const {modules, name, layout} = loaded;
 	if (next.location.meta.redirect) return go(next.location.meta.redirect, 'replace');
 	if (history !== 'none' && route.fullPath !== next.location.fullPath) {
-		if (!native) UrlScheme.setUrl(origin() + next.location.fullPath, {history});
+		if (!inMemory()) UrlScheme.setUrl(origin() + next.location.fullPath, {history});
 		else if (history === 'push') visited.push(route.fullPath);
 	}
 	batch(() => {
@@ -166,7 +185,7 @@ UrlScheme.on('open', ({url}) => {
 const router = {
 	push: (to: RouteLocationRaw) => go(to, 'push'),
 	replace: (to: RouteLocationRaw) => go(to, 'replace'),
-	back: () => (native ? goBack() : window.history.back()),
+	back: () => (inMemory() ? goBack() : window.history.back()),
 	resolve(to: RouteLocationRaw) {
 		const {location} = resolve(to);
 		return {...location, href: location.fullPath};
@@ -176,7 +195,7 @@ const router = {
 	},
 };
 
-export const startRouter = () => go(native ? '/' : (UrlScheme.url() ?? '/'), 'replace');
+export const startRouter = () => go(inMemory() ? '/' : (UrlScheme.url() ?? '/'), 'replace');
 export const useRoute = (): any => route;
 export const useRouter = (): any => router;
 

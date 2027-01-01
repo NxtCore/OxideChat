@@ -2,6 +2,7 @@ use argon2::{
 	Algorithm, Argon2, Params, Version,
 	password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
+use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{Duration, Utc};
@@ -11,7 +12,10 @@ use sqlx::postgres::PgPool;
 use tower_cookies::{Cookie, Cookies, cookie::SameSite};
 use uuid::Uuid;
 
-use crate::{types::User, utils::response::ErrorCode};
+use crate::{
+	types::{CurrentSession, SessionClient, User, office_token},
+	utils::response::ErrorCode,
+};
 
 pub const SESSION_COOKIE_NAME: &str = "oxidechat_session";
 pub const SESSION_DURATION_DAYS: i64 = 7;
@@ -248,9 +252,19 @@ pub fn validate_password(password: &str) -> Result<(), ErrorCode> {
 	Ok(())
 }
 
-/// Get the current user and their preferred language from the session cookie in a single query.
-pub async fn get_current_user_with_language(pool: &PgPool, cookies: &Cookies) -> Option<(User, Option<crate::i18n::Language>)> {
-	let session_cookie = cookies.get(SESSION_COOKIE_NAME)?;
-	let session_id = Uuid::parse_str(session_cookie.value()).ok()?;
-	User::find_by_session_with_language(pool, &session_id).await.ok()?
+/// The session a request names: an Office token before the login cookie, which a desktop add-in may send as well.
+async fn named_session(pool: &PgPool, headers: &HeaderMap, cookies: &Cookies) -> Option<CurrentSession> {
+	if let Some(token) = office_token(headers) {
+		let id = User::office_session_id(pool, token).await.ok()??;
+		return Some(CurrentSession { id, client: SessionClient::Office });
+	}
+	let id = Uuid::parse_str(cookies.get(SESSION_COOKIE_NAME)?.value()).ok()?;
+	Some(CurrentSession { id, client: SessionClient::Browser })
+}
+
+/// Finds the session of a request with its user and their preferred language.
+pub async fn find_session(pool: &PgPool, headers: &HeaderMap, cookies: &Cookies) -> Option<(CurrentSession, User, Option<crate::i18n::Language>)> {
+	let session = named_session(pool, headers, cookies).await?;
+	let (user, language) = User::find_by_session_with_language(pool, &session).await.ok()??;
+	Some((session, user, language))
 }
