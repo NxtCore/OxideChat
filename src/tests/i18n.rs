@@ -83,6 +83,7 @@ mod tests {
 				key_path: String::from("test.key"),
 				value: String::from("Hello"),
 				is_override: false,
+				managed_by_config_file: false,
 				created_at: chrono::Utc::now(),
 				updated_at: chrono::Utc::now(),
 			};

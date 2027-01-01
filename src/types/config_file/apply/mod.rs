@@ -7,9 +7,11 @@ mod notices;
 mod presets;
 mod providers;
 mod roles;
+mod scim;
 mod sign_in;
 mod teams;
 mod tools;
+mod translations;
 
 pub use presets::refresh_presets;
 
@@ -150,11 +152,14 @@ impl ResolvedConfig {
 
 	/// Stores the entries of the file besides models, each after those it names.
 	async fn apply_entities(&self, tx: &mut Transaction<'_, Postgres>, endpoints: sign_in::Endpoints, applied: &mut Applied) -> Result<Vec<ManagedEntity>, ApplyError> {
-		let mut entities = self.apply_providers(tx, applied).await?;
+		let mut entities = self.apply_translations(tx, applied).await?;
+		entities.extend(self.apply_providers(tx, applied).await?);
 		entities.extend(self.apply_roles(tx, applied).await?);
 		entities.extend(self.apply_teams(tx, applied).await?);
 		entities.extend(self.apply_budgets(tx, applied).await?);
-		entities.extend(self.apply_sign_in(tx, endpoints, applied).await?);
+		let sign_in = self.apply_sign_in(tx, endpoints, applied).await?;
+		entities.extend(self.apply_scim(tx, &sign_in, applied).await?);
+		entities.extend(sign_in);
 		entities.extend(self.apply_gateway_models(tx, applied).await?);
 		entities.extend(self.apply_tools(tx, applied).await?);
 		entities.extend(self.apply_mcp_servers(tx, applied).await?);

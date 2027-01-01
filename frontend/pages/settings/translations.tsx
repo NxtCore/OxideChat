@@ -5,6 +5,7 @@ import {each} from '../../lib/vue';
 import {HtmlLabel, HtmlButton} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
 import SettingsListSkeleton from '../../components/settings/ListSkeleton';
+import SettingsConfigFileBadge from '../../components/settings/ConfigFileBadge';
 import {
 	ShadInput,
 	ShadSelect,
@@ -166,7 +167,7 @@ export default function PagesSettingsTranslations(props: ComponentProps) {
 										<HtmlButton
 											class='border-b border-border last:border-b-0 block w-full px-4 py-3 text-left transition-colors hover:bg-accent/50 disabled:cursor-default disabled:hover:bg-transparent'
 											type='button'
-											disabled={!canEdit.value}
+											disabled={!canEdit.value || row().managed_by_config_file}
 											testID={`translation-${row().key_path}`}
 											onClick={() => {
 												openEditor(row());
@@ -180,6 +181,9 @@ export default function PagesSettingsTranslations(props: ComponentProps) {
 													<ShadBadge class='shrink-0 text-xs' variant='secondary'>
 														<Text class='shrink min-w-auto'>{store.getTranslation('settings.translations.edited')}</Text>
 													</ShadBadge>
+												</If>
+												<If when={row().managed_by_config_file}>
+													<SettingsConfigFileBadge />
 												</If>
 											</View>
 											<Text class='mt-1 text-sm text-foreground' {...attributes({'data-allow-key': ''})} web={{element: 'p'}}>

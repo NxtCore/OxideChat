@@ -29,20 +29,30 @@ pub(super) struct TokenRow {
 	pub revoked_at: Option<DateTime<Utc>>,
 }
 
-impl From<TokenRow> for ScimTokenResponse {
-	fn from(row: TokenRow) -> Self {
-		Self {
-			id: row.id,
-			name: row.name,
+/// A token that authenticated a request.
+#[derive(sqlx::FromRow)]
+pub(super) struct ActiveTokenRow {
+	pub id: Uuid,
+	pub name: String,
+	pub last_used_at: Option<DateTime<Utc>>,
+	pub provider: String,
+}
+
+impl TokenRow {
+	pub(super) fn into_response(self, managed_by_config_file: bool) -> ScimTokenResponse {
+		ScimTokenResponse {
+			id: self.id,
+			name: self.name,
 			provider: ScimProviderSummary {
-				id: row.provider_id,
-				name: row.provider_name,
-				slug: row.provider_slug,
+				id: self.provider_id,
+				name: self.provider_name,
+				slug: self.provider_slug,
 			},
-			last_four: row.last_four,
-			created_at: row.created_at,
-			last_used_at: row.last_used_at,
-			revoked_at: row.revoked_at,
+			last_four: self.last_four,
+			created_at: self.created_at,
+			last_used_at: self.last_used_at,
+			revoked_at: self.revoked_at,
+			managed_by_config_file,
 		}
 	}
 }

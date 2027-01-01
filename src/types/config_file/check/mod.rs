@@ -4,7 +4,9 @@ mod gateway;
 mod guardrails;
 mod notices;
 mod presets;
+mod scim;
 mod tools;
+mod translations;
 
 pub use access::ResolvedTeam;
 pub use costs::ResolvedBudget;
@@ -29,7 +31,7 @@ use crate::types::providers::{
 	AUTH_HEADERS, AwsRequest, CreateProviderRequest, FixedModel, MAX_PATHS, Protocol, Provider, ProviderKind, ProviderReportedCost, ReportedCostUnit, aws_region_fits,
 	google_auth_allowed, pricing_regions, valid_model_id, valid_path, valid_region, valid_source, valid_vendor,
 };
-use crate::types::{MAX_ALLOWED_PROVIDERS, SaveRoleRequest, is_reserved_model_id, is_reserved_provider_name, valid_slug};
+use crate::types::{MAX_ALLOWED_PROVIDERS, ManagedTranslation, SaveRoleRequest, is_reserved_model_id, is_reserved_provider_name, valid_slug};
 use crate::utils::auth::{validate_email, validate_password, validate_username};
 use crate::utils::encryption::keeps_stored_secret;
 use crate::utils::outbound::is_allowed_ip;
@@ -73,6 +75,9 @@ pub struct ResolvedConfig {
 	pub arenas: BTreeMap<String, ResolvedPreset>,
 	pub guardrails: BTreeMap<String, ResolvedGuardrail>,
 	pub notices: BTreeMap<String, ResolvedNotice>,
+	/// By the key of their sign-in provider.
+	pub scim_tokens: BTreeMap<String, String>,
+	pub translations: Vec<ManagedTranslation>,
 }
 
 pub struct ResolvedAdmin {
@@ -198,6 +203,8 @@ impl Checker<'_> {
 			arenas: self.arenas(&root.join("arenas"), file, &mut slugs),
 			guardrails: self.guardrails(&root.join("guardrails"), file),
 			notices: self.notices(&root.join("notices"), file),
+			scim_tokens: self.scim_tokens(&root.join("sign_in"), &file.sign_in),
+			translations: self.translations(&root.join("translations"), &file.translations),
 		}
 	}
 

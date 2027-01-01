@@ -68,9 +68,10 @@ test('an identity provider provisions, signs in and disables a user through SCIM
 			await expect(visitor).toHaveURL(/\/auth\/error\?code=account_disabled/);
 		});
 
-		await page.getByTestId('scim-token-revoke').click();
+		const row = page.getByTestId('scim-token-row').filter({hasText: 'Entra'});
+		await row.getByTestId('scim-token-revoke').click();
 		await page.getByTestId('scim-token-revoke-confirm').click();
-		await expect(page.getByTestId('scim-token-row')).toHaveCount(0);
+		await expect(row).toHaveCount(0);
 		expect((await scim('/Users')).status).toBe(401);
 	} finally {
 		await api.delete(`/api/v1/admin/oauth-providers/${provider.id}`);

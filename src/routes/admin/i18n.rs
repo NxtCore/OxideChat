@@ -31,9 +31,7 @@ pub async fn list_translations(State(state): State<Arc<JobState>>, auth: AuthUse
 pub async fn upsert_translation(State(state): State<Arc<JobState>>, auth: AuthUser, Json(payload): Json<UpsertTranslationRequest>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_I18N_EDIT).await?;
 
-	let id = Translation::upsert(&state.db, &payload.language, &payload.key_path, &payload.value, payload.is_override)
-		.await
-		.map_err(AppError::database)?;
+	let id = Translation::upsert(&state.db, &payload.language, &payload.key_path, &payload.value, payload.is_override).await?;
 	I18n::get().reload(&state.db).await;
 	AuditLog::log(&state.db, LogEvent::TranslationUpdated, Some(auth.id), Some(EntityType::Translation), Some(id));
 	json_ok(serde_json::json!({ "id": id, "success": true }))
@@ -45,9 +43,7 @@ pub async fn upsert_translation(State(state): State<Arc<JobState>>, auth: AuthUs
 pub async fn delete_translation(State(state): State<Arc<JobState>>, auth: AuthUser, Path(id): Path<Uuid>) -> Result<Response, AppError> {
 	auth.require(&state.db, ADMIN_I18N_EDIT).await?;
 
-	let deleted = Translation::delete(&state.db, &id)
-		.await
-		.map_err(AppError::database)?;
+	let deleted = Translation::delete(&state.db, &id).await?;
 	if !deleted {
 		return Err(ErrorCode::TranslationNotFound.into());
 	}

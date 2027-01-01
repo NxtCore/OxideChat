@@ -59,6 +59,7 @@ const child = spawn(binary, [], {
 		OIDC_ALLOW_PRIVATE_HOSTS: 'true',
 		OXIDECHAT_CONFIG: path.join(root, 'e2e', 'config-file.yaml'),
 		E2E_CONFIG_FILE_KEY: 'key-from-the-environment',
+		E2E_CONFIG_FILE_SCIM_TOKEN: 'scim-token-from-the-environment-0123',
 		RUST_LOG: process.env.RUST_LOG ?? 'warn',
 	},
 });

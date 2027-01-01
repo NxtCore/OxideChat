@@ -1,6 +1,7 @@
 //! SCIM 2.0 provisioning: identity providers create, update and disable users, and push groups that become
 //! teams, with an admin-made token.
 
+mod config_file;
 mod discovery;
 mod error;
 mod group_resource;

@@ -1,8 +1,10 @@
-use super::rows::TokenRow;
+use super::rows::{ActiveTokenRow, TokenRow};
 use super::{CreateScimTokenRequest, CreatedScimTokenResponse, ScimContext, ScimProviderSummary, ScimTokenResponse, ScimTokensResponse};
 use crate::logging::AuditLog;
-use crate::types::AuditEntry;
+use crate::types::config_file::{ConfigFileEntries, EntityKind};
+use crate::types::{AppError, AuditEntry};
 use crate::utils::auth::hash_api_secret;
+use crate::utils::response::ErrorCode;
 use chrono::Utc;
 use rand::{RngExt, distr::Alphanumeric};
 use serde_json::json;
@@ -12,8 +14,11 @@ use uuid::Uuid;
 const TOKEN_PREFIX: &str = "oxs_";
 const SECRET_LENGTH: usize = 48;
 const MAX_NAME_LENGTH: usize = 100;
+/// Characters at the end of a secret that stay readable, so an administrator can tell tokens apart.
+pub(super) const SECRET_TAIL: usize = 4;
 
-/// Admin-made bearer tokens an identity provider uses for SCIM; stored as SHA-256 like gateway keys.
+/// Bearer tokens an identity provider uses for SCIM, made by an admin or chosen in the configuration file; stored as SHA-256
+/// like gateway keys.
 pub struct ScimToken;
 
 impl ScimToken {
@@ -31,8 +36,13 @@ impl ScimToken {
 		.fetch_all(pool)
 		.await?;
 		let providers = sqlx::query_as!(ScimProviderSummary, "SELECT id, name, slug FROM oauth_providers ORDER BY name").fetch_all(pool).await?;
+		let managed = ConfigFileEntries::ids(pool, EntityKind::ScimToken).await?;
+		let tokens = tokens.into_iter().map(|token| {
+			let is_managed = managed.contains(&token.id);
+			token.into_response(is_managed)
+		});
 		Ok(ScimTokensResponse {
-			tokens: tokens.into_iter().map(ScimTokenResponse::from).collect(),
+			tokens: tokens.collect(),
 			providers,
 		})
 	}
@@ -48,7 +58,7 @@ impl ScimToken {
 		}
 		let id = Uuid::new_v4();
 		let secret: String = rand::rng().sample_iter(Alphanumeric).take(SECRET_LENGTH).map(char::from).collect();
-		let last_four = &secret[SECRET_LENGTH - 4..];
+		let last_four = &secret[SECRET_LENGTH - SECRET_TAIL..];
 		let mut tx = pool.begin().await?;
 		sqlx::query!(
 			"INSERT INTO scim_tokens (id, name, oauth_provider_id, secret_hash, last_four, created_by) VALUES ($1, $2, $3, $4, $5, $6)",
@@ -87,19 +97,22 @@ impl ScimToken {
 		)
 		.fetch_optional(executor)
 		.await?;
-		Ok(row.map(ScimTokenResponse::from))
+		Ok(row.map(|token| token.into_response(false)))
 	}
 
 	/// Revokes a token for good. Returns whether a token that was still active was revoked.
 	///
 	/// # Errors
-	/// Returns the database error when a write fails.
-	pub async fn revoke(pool: &PgPool, actor_id: &Uuid, id: &Uuid) -> Result<bool, sqlx::Error> {
+	/// `ManagedByConfigFile` when the configuration file sets the token, or the database error when a write fails.
+	pub async fn revoke(pool: &PgPool, actor_id: &Uuid, id: &Uuid) -> Result<bool, AppError> {
 		let mut tx = pool.begin().await?;
 		let revoked = sqlx::query!("UPDATE scim_tokens SET revoked_at = NOW(), revoked_by = $2 WHERE id = $1 AND revoked_at IS NULL", id, actor_id)
 			.execute(&mut *tx)
 			.await?
 			.rows_affected() > 0;
+		if ConfigFileEntries::manages(&mut *tx, EntityKind::ScimToken, &[*id]).await? {
+			return Err(ErrorCode::ManagedByConfigFile.into());
+		}
 		if revoked {
 			let entry = AuditEntry {
 				event: "scim_token_revoked",
@@ -119,30 +132,34 @@ impl ScimToken {
 	/// # Errors
 	/// Returns the database error when the lookup fails.
 	pub async fn authenticate(pool: &PgPool, token: &str) -> Result<Option<ScimContext>, sqlx::Error> {
-		let Some((id, secret)) = token.strip_prefix(TOKEN_PREFIX).and_then(|rest| rest.split_once('_')) else {
-			return Ok(None);
-		};
-		let Ok(id) = Uuid::parse_str(id) else {
-			return Ok(None);
-		};
-		let row = sqlx::query!(
-			r#"SELECT t.name, t.secret_hash, t.last_used_at, p.slug AS provider
+		let (id, secret_hash) = split_token(token).map(|(id, secret)| (id, hash_api_secret(secret))).unzip();
+		let row: Option<ActiveTokenRow> = sqlx::query_as(
+			"SELECT t.id, t.name, t.last_used_at, p.slug AS provider
 			 FROM scim_tokens t JOIN oauth_providers p ON p.id = t.oauth_provider_id
-			 WHERE t.id = $1 AND t.revoked_at IS NULL"#,
-			id
+			 WHERE t.revoked_at IS NULL AND ((t.id = $1 AND t.secret_hash = $2) OR t.secret_hash = $3)
+			 LIMIT 1",
 		)
+		.bind(id)
+		.bind(secret_hash)
+		.bind(hash_api_secret(token))
 		.fetch_optional(pool)
 		.await?;
-		let Some(row) = row.filter(|row| row.secret_hash == hash_api_secret(secret)) else {
+		let Some(row) = row else {
 			return Ok(None);
 		};
 		if row.last_used_at.is_none_or(|at| at < Utc::now() - chrono::Duration::minutes(1)) {
-			sqlx::query!("UPDATE scim_tokens SET last_used_at = NOW() WHERE id = $1", id).execute(pool).await?;
+			sqlx::query!("UPDATE scim_tokens SET last_used_at = NOW() WHERE id = $1", row.id).execute(pool).await?;
 		}
 		Ok(Some(ScimContext {
-			token_id: id,
+			token_id: row.id,
 			token_name: row.name,
 			provider: row.provider,
 		}))
 	}
+}
+
+/// The ID and secret in a token made in the settings pages; one from the configuration file has neither prefix nor ID.
+pub(super) fn split_token(token: &str) -> Option<(Uuid, &str)> {
+	let (id, secret) = token.strip_prefix(TOKEN_PREFIX)?.split_once('_')?;
+	Some((Uuid::parse_str(id).ok()?, secret))
 }
