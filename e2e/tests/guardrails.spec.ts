@@ -90,6 +90,22 @@ test.describe('guardrails', () => {
 		}
 	});
 
+	test('admins let the rules check documents in Word, which keeps the retention', async ({page, api}) => {
+		const before = await api.get('/api/v1/admin/guard/settings');
+		try {
+			await page.goto('/settings/guardrails');
+			const toggle = page.getByTestId('guard-check-documents');
+			await expect(toggle).toHaveAttribute('aria-checked', 'false');
+			await toggle.click();
+			await expect(toggle).toHaveAttribute('aria-checked', 'true');
+			expect(await api.get('/api/v1/admin/guard/settings')).toEqual({...before, check_documents: true});
+			await page.reload();
+			await expect(toggle).toHaveAttribute('aria-checked', 'true');
+		} finally {
+			await api.put('/api/v1/admin/guard/settings', {check_documents: false});
+		}
+	});
+
 	test('the gateway checks every message once, tool results included, and blocks with a header and a logged reason', async ({request, api, seed}) => {
 		const key = await createKeyViaApi(api, seed.teamId, uniqueName('guard-key'));
 		const decision = {

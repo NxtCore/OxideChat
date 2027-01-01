@@ -5,6 +5,10 @@ use crate::utils::response::ErrorCode;
 use quick_xml::escape::escape;
 use sha2::{Digest, Sha256};
 
+pub mod tools;
+
+pub use tools::{OfficeApp, OfficeToolsQuery, document_text};
+
 const DEFAULT_NAME: &str = "OxideChat";
 
 /// The add-in's ID. Microsoft 365 treats a manifest with the same ID as an update, so it only depends on the address.

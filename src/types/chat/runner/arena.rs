@@ -136,6 +136,7 @@ pub(super) async fn prepare_arena_turn(state: &Arc<JobState>, user: &User, chat:
 			active: false,
 			arena_round_id: Some(round_id),
 			knowledge_base_ids: Vec::new(),
+			office_app: None,
 			cancel: cancel.child_token(), running: None,
 			agents: None, role: TurnRole::Main,
 		});

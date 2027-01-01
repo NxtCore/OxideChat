@@ -89,6 +89,7 @@ mod agent {
 			active: true,
 			arena_round_id: None,
 			knowledge_base_ids: Vec::new(),
+			office_app: None,
 			cancel: tokio_util::sync::CancellationToken::new(),
 			running: None,
 			agents: None,

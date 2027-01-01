@@ -131,6 +131,7 @@ pub(crate) mod support {
 				active: false,
 				arena_round_id: Some(round_id),
 				knowledge_base_ids: Vec::new(),
+				office_app: None,
 				cancel: tokio_util::sync::CancellationToken::new(),
 				running: None,
 				agents: None,

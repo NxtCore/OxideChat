@@ -29,7 +29,7 @@ mod tests {
 		export!(
 			crate::types::exchange_rates::ExchangeRate, crate::types::notices::Notice, crate::types::notices::AdminNotice, crate::types::notices::ManualNoticeInput, crate::types::notices::NoticeProvider,
 			ChatSampling, FileResponse, SubagentSummary, ParentChat, UpdateSubagentModelRequest, ShareVisibility, SharedMessageSnapshot, ChatShareSnapshot, CreateChatShareRequest, UpdateChatShareRequest, ChatShareResponse, SharedChatResponse,
-			SessionResponse, OfficeSessionResponse, AuthResponse,
+			SessionResponse, OfficeSessionResponse, crate::types::office::tools::OfficeToolResponse, AuthResponse,
 			TestProviderResponse,
 			TranslationsResponse,
 			AnalyticsDayModelRow,
@@ -44,7 +44,7 @@ mod tests {
 			AnalyticsRow,
 			ApiKeyAnalyticsRow,
 			AssignmentKind,
-			AssignmentRef, FlowGraph, GuardEvent, GuardRule, GuardRuleInput, GuardRuleListItem, GuardSettings, GuardTestRequest, GuardTestResponse,
+			AssignmentRef, FlowGraph, GuardEvent, GuardRule, GuardRuleInput, GuardRuleListItem, GuardSettings, UpdateGuardSettings, GuardTestRequest, GuardTestResponse,
 			AssignmentRole,
 			AssignmentTarget, AssignmentContext, AssignmentOptionsPage,
 			AssignmentsResponse,

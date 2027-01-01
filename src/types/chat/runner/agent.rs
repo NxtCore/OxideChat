@@ -2,6 +2,9 @@ use super::prepare::{PreparedTurn, TurnRole};
 use super::subagents::{AgentEvent, AgentResult, Subagents, TurnOutcome, agent_result_message, is_agent_tool};
 use super::title::{TitleJob, first_user_text, generate_title};
 use super::tools::{execute_tool_by_name, get_client_tool_info};
+use crate::config::Config;
+use crate::types::guard::GuardMiddleware;
+use crate::types::office::{OfficeApp, document_text};
 use crate::types::rag::{KNOWLEDGE_TOOL, KnowledgeBase, RagError, run_knowledge_tool};
 use crate::ai;
 use crate::types::{
@@ -84,6 +87,7 @@ pub(crate) struct AgentRun {
 	active: bool,
 	arena_round_id: Option<Uuid>,
 	knowledge_base_ids: Vec<Uuid>,
+	office_app: Option<OfficeApp>,
 	start_time: Instant,
 	base_ir: ChatRequestIR,
 	allowed_tool_names: HashSet<String>,
@@ -191,6 +195,7 @@ impl AgentRun {
 			active: turn.active,
 			arena_round_id: turn.arena_round_id,
 			knowledge_base_ids: turn.knowledge_base_ids,
+			office_app: turn.office_app,
 			start_time,
 			base_ir,
 			allowed_tool_names,
@@ -421,23 +426,31 @@ impl AgentRun {
 		call.name == KNOWLEDGE_TOOL && !self.knowledge_base_ids.is_empty()
 	}
 
-	async fn client_tool(&self, call: &ToolCall) -> Option<(StreamData, Uuid, PendingCall)> {
+	pub(crate) async fn client_tool(&self, call: &ToolCall) -> Option<(StreamData, Option<Uuid>, PendingCall)> {
 		if !self.is_offered_tool(&call.name) || self.is_knowledge_call(call) || self.role == TurnRole::Background {
 			return None;
 		}
-		let (mcp_server_id, mcp_tool_name, tool_id) = get_client_tool_info(&self.state.db, &call.name, self.user_id).await?;
+		let office_app = self.office_app.filter(|app| app.has_tool(&call.name));
+		let (mcp_server_id, mcp_tool_name, tool_id) = match office_app {
+			Some(_) => (None, None, None),
+			None => {
+				let (server_id, tool_name, tool_id) = get_client_tool_info(&self.state.db, &call.name, self.user_id).await?;
+				(Some(server_id), Some(tool_name), Some(tool_id))
+			}
+		};
 		let event = StreamData::ClientToolCall {
 			id: call.id.clone(),
 			name: call.name.clone(),
 			args: call.args.clone(),
 			mcp_server_id,
 			mcp_tool_name,
+			office_app,
 		};
 		let pending = self.state.client_tool_pending.register(call.id.clone(), self.user_id).await;
 		Some((event, tool_id, pending))
 	}
 
-	async fn await_client_result(&self, call_id: &str, tool_id: Uuid, mut pending: PendingCall) -> ToolOutput {
+	async fn await_client_result(&self, call_id: &str, tool_id: Option<Uuid>, mut pending: PendingCall) -> ToolOutput {
 		let output = tokio::select! {
 			result = pending.wait(std::time::Duration::from_secs(120)) => result.unwrap_or_else(|| {
 				tracing::warn!(call_id, "client tool call timed out or failed");
@@ -448,7 +461,30 @@ impl AgentRun {
 		ToolOutput {
 			output,
 			error: None,
-			tool_id: Some(tool_id),
+			tool_id,
+			function_id: None,
+		}
+	}
+
+	/// What the Office pane read from the document, or the refusal of a guard rule in its place, so that no step or later
+	/// turn sends refused text to a model. Other results, and every result while the setting is off, stay as they are.
+	pub(crate) async fn checked_document(&self, call: &ToolCall, result: ToolOutput) -> ToolOutput {
+		if !self.office_app.is_some_and(|app| app.has_tool(&call.name)) || !Config::get().guard().check_documents {
+			return result;
+		}
+		let text = document_text(&result.output);
+		let guard = GuardMiddleware::new(Arc::clone(&self.state));
+		let refusal = tokio::select! {
+			checked = guard.check_document(&text, &self.base_ir.metadata) => match checked {
+				Ok(()) => return result,
+				Err(refusal) => refusal,
+			},
+			() = self.cancel.cancelled() => "Stopped by the user".to_string(),
+		};
+		ToolOutput {
+			output: serde_json::json!({"error": refusal}),
+			error: Some(refusal),
+			tool_id: None,
 			function_id: None,
 		}
 	}
@@ -916,7 +952,8 @@ impl TurnLoop {
 						None => match self.run.client_tool(&call).await {
 							Some((event, tool_id, pending)) => {
 								yield event;
-								self.run.await_client_result(&call.id, tool_id, pending).await
+								let result = self.run.await_client_result(&call.id, tool_id, pending).await;
+								self.run.checked_document(&call, result).await
 							}
 							None => self.server_tool(&call).await,
 						},

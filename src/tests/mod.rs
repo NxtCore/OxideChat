@@ -33,6 +33,7 @@ pub mod models;
 pub mod oauth;
 pub mod office_manifest;
 pub mod office_sessions;
+pub mod office_tools;
 pub mod presets;
 pub mod arena;
 pub mod provider_objects;

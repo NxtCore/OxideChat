@@ -1,8 +1,9 @@
 import type {Page} from '@playwright/test';
-import {ADMIN} from './support/constants';
+import {uniqueName} from './support/gateway';
+import {ADMIN, LLM} from './support/constants';
 import {pickModel} from './support/chat';
 import {test, expect} from './support/fixtures';
-import {serveOfficeJs} from './support/office';
+import {openDocument, serveOfficeJs} from './support/office';
 
 const PANE = '/office/pane.html';
 const WORD = 'https://word-edit.officeapps.live.com/';
@@ -19,6 +20,17 @@ async function signIn(page: Page) {
 	const opened = page.waitForEvent('popup');
 	await page.getByTestId('office-sign-in-button').click();
 	return opened;
+}
+
+/** Sends a message that makes the stand-in model call a tool of Word, and returns what the pane answered. */
+async function callTool(page: Page, name: string, args: object = {}) {
+	const result = page.waitForRequest(request => request.url().endsWith('/stream/tool-result'));
+	const composer = page.locator('textarea').first();
+	await composer.fill(`CALL ${name} ${JSON.stringify(args)}`);
+	await composer.press('Enter');
+	const answer = (await result).postDataJSON().result;
+	await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+	return answer;
 }
 
 test('a signed-in browser signs the pane in, which then chats and stays signed in', async ({page, t, seed}) => {
@@ -50,6 +62,154 @@ test('a signed-in browser signs the pane in, which then chats and stays signed i
 	await page.reload();
 	await expect(page.locator('textarea').first()).toBeVisible();
 	await expect(page.getByTestId('office-sign-in')).toHaveCount(0);
+});
+
+test('the model reads the text selected in the document', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await page.evaluate(() => Object.assign(window, {wordSelection: 'The notice period is ninety days.\r'}));
+	expect(await callTool(page, 'word_read_selection')).toEqual({text: 'The notice period is ninety days.', total_characters: 33});
+	const reply = page.locator('[data-testid="message"][data-role="assistant"]');
+	await expect(reply.getByText('Mock document: The notice period is ninety days.')).toBeVisible();
+});
+
+test('the model reads the outline, a section and a search of the document', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await openDocument(page, [
+		{text: 'Contract', style: 'Heading1'},
+		{text: 'Between two parties.'},
+		{text: 'Term', style: 'Heading2'},
+		{text: 'The notice period is ninety thirty days.', current: 'The notice period is thirty days.'},
+		{text: 'Rent', style: 'Heading2'},
+		{text: 'The rent is due monthly.'},
+	]);
+
+	const outline = await callTool(page, 'word_read_outline');
+	expect(outline).toMatchObject({paragraphs: 6, headings: [{text: 'Contract', level: 1}, {text: 'Term', level: 2}, {text: 'Rent', level: 2}]});
+	const section = outline.headings[1].id;
+	expect(await callTool(page, 'word_read_document', {section})).toEqual({
+		paragraphs: [
+			{id: section, level: 2, text: 'Term'},
+			{id: '00000004', text: 'The notice period is thirty days.'},
+		],
+	});
+	expect(await callTool(page, 'word_search', {query: 'NOTICE period'})).toEqual({
+		total: 1,
+		matches: [{id: '00000004', text: 'The notice period is thirty days.', section: {id: section, text: 'Term'}}],
+	});
+	expect((await callTool(page, 'word_read_document', {section: 'ffffffff'})).error).toContain('no paragraph');
+
+	await openDocument(page, [{text: '', sample: 'Objective', style: 'Heading1'}, {text: 'My own words.'}]);
+	expect(await callTool(page, 'word_read_document')).toEqual({
+		paragraphs: [
+			{id: '00000001', level: 1, placeholder: true, text: 'Objective'},
+			{id: '00000002', text: 'My own words.'},
+		],
+	});
+});
+
+test('the tool selector lists the tools of Word, and the other tools start off', async ({page, t, seed}) => {
+	const tool = {id: '7b1f2c52-6f0e-4b0e-9d5c-0d3f5a3c9e11', name: 'lookup', display_name: 'Lookup', description: 'Not part of Word', source_kind: 'HTTP'};
+	await page.route('**/api/v1/tools', route => route.fulfill({json: [tool]}));
+	await page.route('**/api/v1/users/@me', async route => {
+		if (!route.request().headers().authorization) return route.continue();
+		const response = await route.fetch();
+		const user = await response.json();
+		await route.fulfill({response, json: {...user, preferences: {...user.preferences, default_tools: [tool.id]}}});
+	});
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await page.getByTestId('tool-selector').click();
+	const picker = page.getByTestId('tool-picker');
+	const word = picker.getByTestId('tool-head-office:word');
+	await expect(word).toContainText('4/4');
+	await expect(word).toContainText(t('chat.tool_selector.office.always_on'));
+	await expect(picker).toContainText(t('chat.tool_selector.count', {count: 4}));
+	await word.click();
+	for (const name of ['word_read_selection', 'word_read_outline', 'word_read_document', 'word_search']) {
+		const row = picker.getByTestId(`tool-item-${name}`);
+		await expect(row).toContainText(t(`office.tools.${name}.name`));
+		await expect(row).toHaveAttribute('aria-checked', 'true');
+		await expect(row).toBeDisabled();
+	}
+	await expect(picker.getByText(t('chat.tool_selector.save_as_defaults'))).toHaveCount(0);
+	const other = picker.getByRole('checkbox').filter({hasText: tool.display_name});
+	await expect(other).toHaveAttribute('aria-checked', 'false');
+	await other.click();
+	await expect(other).toHaveAttribute('aria-checked', 'true');
+});
+
+test('the tool selector says when the model cannot read the document', async ({page, t, seed}) => {
+	await page.route('**/api/v1/models?*', async route => {
+		const response = await route.fetch();
+		const body = await response.json();
+		for (const model of body.items ?? []) model.capabilities = ['VISION'];
+		await route.fulfill({response, json: body});
+	});
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await page.getByTestId('tool-selector').click();
+	const picker = page.getByTestId('tool-picker');
+	await expect(picker).toContainText(t('chat.tool_selector.office.no_tool_support'));
+	await expect(picker.getByTestId('tool-head-office:word')).toContainText('0/4');
+});
+
+test('a guard rule refuses document text once documents are checked', async ({page, t, api, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	const rule = await api.post('/api/v1/admin/guard/rules', {
+		name: uniqueName('Document rule'),
+		enabled: true,
+		mode: 'enforce',
+		priority: 0,
+		applies_to: ['web_chat'],
+		flow: {
+			v: 1,
+			nodes: [
+				{
+					type: 'decision',
+					id: 'check',
+					model_id: seed.model.id,
+					policy: {description: 'it contains the exact word BLOCKME.', positive_examples: [], negative_examples: [], categories: []},
+					threshold: 0.5,
+					timeout_ms: 30000,
+					context_messages: 0,
+				},
+				{type: 'block', id: 'match', message: null, show_reason: false},
+				{type: 'pass', id: 'no_match'},
+				{type: 'block', id: 'error', message: null, show_reason: false},
+			],
+			edges: [
+				{from: 'check', to: 'match', on: 'match'},
+				{from: 'check', to: 'no_match', on: 'no_match'},
+				{from: 'check', to: 'error', on: 'error'},
+			],
+		},
+	});
+	try {
+		await api.put(`/api/v1/admin/guard/rules/${rule.id}/assignments`, {targets: [{kind: 'user', id: seed.adminId}]});
+		await page.goto(PANE);
+		await signIn(page);
+		await pickModel(page, t, seed.model.displayName);
+		await openDocument(page, [{text: 'The secret is BLOCKME.'}]);
+		const reply = page.locator('[data-testid="message"][data-role="assistant"]');
+		await callTool(page, 'word_read_document');
+		await expect(reply.last()).toContainText('The secret is BLOCKME.');
+
+		await api.put('/api/v1/admin/guard/settings', {check_documents: true});
+		await callTool(page, 'word_read_document');
+		await expect(reply.last()).toContainText(t('guard.blocked'));
+		await expect(reply.last().getByText('Mock document: The secret')).toHaveCount(0);
+	} finally {
+		await api.put('/api/v1/admin/guard/settings', {check_documents: false});
+		await api.delete(`/api/v1/admin/guard/rules/${rule.id}`);
+	}
 });
 
 test('ending the session in the settings signs the pane out', async ({page, api}) => {
@@ -113,12 +273,24 @@ test.describe('in a frame', () => {
 		return page.frameLocator('iframe');
 	}
 
-	test('Word on the web shows the pane, where a login cookie does not arrive', async ({page, baseURL}) => {
+	test('Word on the web shows the pane, where neither a login cookie nor the clipboard is available', async ({page, baseURL, t}) => {
 		const pane = await frame(page, WORD, baseURL + PANE);
 		const opened = page.waitForEvent('popup');
 		await pane.getByTestId('office-sign-in-button').click();
 		await opened;
-		await expect(pane.locator('textarea').first()).toBeVisible();
+		const composer = pane.locator('textarea').first();
+		await expect(composer).toBeVisible();
+
+		const prompt = `Say hi. Ref ${Date.now()}`;
+		await composer.fill(prompt);
+		await composer.press('Enter');
+		await expect(pane.getByTestId('composer-stop')).toHaveCount(0);
+		const message = pane.locator('[data-testid="message"][data-role="user"]');
+		await message.hover();
+		await message.getByRole('button', {name: t('chat.message_item.copy_message')}).click();
+		await composer.click();
+		await composer.press('ControlOrMeta+v');
+		await expect(composer).toHaveValue(prompt);
 	});
 
 	for (const [host, path] of [['https://attacker.example/', PANE], [WORD, '/office/sign-in.html'], [WORD, '/']] as const) {

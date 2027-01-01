@@ -1,4 +1,3 @@
-import {navigator} from '../../lib/browser';
 import {View, Text, Scroll} from 'nsh';
 import {useEmit} from '../../lib/vue';
 import {canRenderSandboxedHtml, HtmlIframe, WideScroll} from '../../ui/html';
@@ -16,6 +15,7 @@ import {
 } from '../../ui';
 import {Copy, Check, X} from '../../lib/icons';
 import {generatePreviewHtml} from '../../composables/useMarkdown';
+import {copyFromChat} from '../../utils/copy';
 import {openCodePreview} from '../../utils/codePreview';
 import {useMainStore} from '../../stores';
 import {ref, computed} from '../../lib/vue';
@@ -46,8 +46,8 @@ export default function ChatCodePreview(
 		}
 	}
 
-	function copyCode() {
-		navigator.clipboard.writeText(props.code);
+	async function copyCode() {
+		if (!(await copyFromChat(props.code))) return;
 		copied.value = true;
 		setTimeout(() => {
 			copied.value = false;

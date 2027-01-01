@@ -2,6 +2,7 @@ import {streamRecovery} from '../../legacy/utils/composerDraft';
 import {arenaMessage, arenaLabel} from '../../legacy/utils/arena';
 import {sessionAbortController, sessionEpoch} from '../../legacy/utils/inflight';
 import {useRuntimeConfig} from '../lib/nuxt';
+import {office} from '../lib/office';
 import {useChatStore} from '../stores/chatStore';
 import {useModelStore} from '../stores/modelStore';
 import {usePreferencesStore} from '../stores/preferencesStore';
@@ -26,6 +27,12 @@ async function callLocalMcpTool(preferencesStore: ReturnType<typeof usePreferenc
 		.join('\n');
 	if (result?.isError) throw new Error(text || 'MCP tool error');
 	return {result: text};
+}
+
+function runOfficeTool(data: any): Promise<unknown> {
+	const pane = office();
+	if (pane?.app !== data.office_app) throw new Error(`No ${data.office_app} document is open next to this chat`);
+	return pane!.runTool(data.name, data.args);
 }
 
 function makePlaceholderId(prefix: string): string {
@@ -359,9 +366,9 @@ export function useChatStream() {
 			let result: any;
 			let hasError = false;
 			try {
-				result = await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args, abort.signal);
+				result = data.office_app ? await runOfficeTool(data) : await callLocalMcpTool(preferencesStore, data.mcp_server_id, data.mcp_tool_name, data.args, abort.signal);
 			} catch (e: any) {
-				result = {error: e?.message ?? 'Client MCP tool failed'};
+				result = {error: e?.message ?? 'Client tool failed'};
 				hasError = true;
 			}
 			if (myEpoch !== sessionEpoch()) return;
@@ -480,7 +487,7 @@ export function useChatStream() {
 				method: 'POST',
 				headers: {'Content-Type': 'application/json'},
 				credentials: 'include',
-				body: JSON.stringify(body),
+				body: JSON.stringify({...body, office_app: office()?.app}),
 				signal: abort.signal,
 			});
 

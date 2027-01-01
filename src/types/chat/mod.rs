@@ -71,6 +71,9 @@ pub struct ReasoningDetails {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RequestSettings {
+	/// The Office app whose pane sent the turn; its tools were chosen there, next to the document.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub office_app: Option<crate::types::office::OfficeApp>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub interactive_ui_provider_id: Option<Uuid>,
 	#[serde(skip_serializing_if = "Option::is_none")]

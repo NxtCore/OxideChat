@@ -1,9 +1,11 @@
 import {inflight, sessionEpoch} from '../../legacy/utils/inflight';
 import {userTools} from '../composables/api/tools';
 import {useNuxtApp} from '../lib/nuxt';
+import {office} from '../lib/office';
 import {defineStore} from '../lib/pinia';
 import {useMainStore} from './';
 import type {McpServer, UserPreferences, UpdatePreferencesRequest, StreamingAnimation} from '../../legacy/types/chat';
+import type {OfficeToolResponse} from '../../legacy/types/generated/OfficeToolResponse';
 import type {Tool} from '../../legacy/types/tools';
 
 export const usePreferencesStore = defineStore('preferences', {
@@ -11,6 +13,8 @@ export const usePreferencesStore = defineStore('preferences', {
 		mcpManagerOpen: false,
 		userMcpServers: [] as McpServer[],
 		userTools: [] as Tool[],
+		/** The document tools every chat in an Office pane has; empty outside of one. */
+		officeTools: [] as OfficeToolResponse[],
 		toolsLoaded: false,
 		toolsRevision: 0,
 	}),
@@ -28,10 +32,16 @@ export const usePreferencesStore = defineStore('preferences', {
 				const epoch = sessionEpoch();
 				try {
 					const {$customFetch} = useNuxtApp();
-					const [tools, servers] = await Promise.all([userTools(), $customFetch<McpServer[]>('/api/v1/mcp-servers')]);
+					const app = office()?.app;
+					const [tools, servers, documentTools] = await Promise.all([
+						userTools(),
+						$customFetch<McpServer[]>('/api/v1/mcp-servers'),
+						app ? $customFetch<OfficeToolResponse[]>(`/api/v1/office/tools?app=${app}`) : [],
+					]);
 					if (epoch !== sessionEpoch() || revision !== this.toolsRevision) return;
 					this.userTools = Array.isArray(tools) ? (tools as Tool[]) : [];
 					this.userMcpServers = servers ?? [];
+					this.officeTools = documentTools;
 					this.toolsLoaded = true;
 				} catch (e) {
 					if (epoch !== sessionEpoch() || revision !== this.toolsRevision) return;

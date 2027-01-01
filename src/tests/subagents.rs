@@ -193,6 +193,7 @@ mod database {
 			active: true,
 			arena_round_id: None,
 			knowledge_base_ids: Vec::new(),
+			office_app: None,
 			cancel: CancellationToken::new(),
 			running: None,
 			agents: None,

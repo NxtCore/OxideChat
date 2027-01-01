@@ -119,6 +119,34 @@ impl GuardMiddleware {
 		}
 	}
 
+	/// Checks text the Office add-in read from the open document, before it joins the chat. A reroute rule pins the chat to
+	/// its model, which then gets the text with the next step.
+	///
+	/// # Errors
+	///
+	/// Returns the refusal to give the chat's model instead of the text, also when the check could not run.
+	pub async fn check_document(&self, text: &str, metadata: &BTreeMap<String, String>) -> Result<(), String> {
+		let Some(message) = prompt_message(text) else {
+			return Ok(());
+		};
+		match self.check(&[message], metadata).await {
+			Ok(Outcome::Pass | Outcome::Reroute { pin: None, .. }) => Ok(()),
+			Ok(Outcome::Block(AdapterError::Forbidden { message, .. })) => Err(message),
+			Ok(Outcome::Reroute {
+				model_id: Some(model_id),
+				pin: Some((chat_id, rule_id)),
+			}) => self
+				.pin(&chat_id, &model_id, &rule_id)
+				.await
+				.map_err(|_| I18n::get().translate("guard.reroute_unavailable", &None)),
+			Ok(Outcome::Block(_) | Outcome::Reroute { .. }) => Err(I18n::get().translate("guard.document_unchecked", &None)),
+			Err(error) => {
+				tracing::error!(%error, "guard check of a document failed");
+				Err(I18n::get().translate("guard.document_unchecked", &None))
+			}
+		}
+	}
+
 	/// Checks messages that reach a provider without passing the middleware chain, such as a token count. A rule that
 	/// would block or reroute them refuses the request: a caller has no other model to send them to.
 	///
