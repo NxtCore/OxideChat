@@ -41,6 +41,7 @@ import type {ComponentProps} from '../lib/vue';
 import {native} from '../lib/browser';
 import {changeServer} from '../lib/change-server';
 import {appText} from '../lib/app-text';
+import {office} from '../lib/office';
 
 export default function AppSidebar(props: ComponentProps) {
 	const emit = useEmit(props);
@@ -190,16 +191,18 @@ export default function AppSidebar(props: ComponentProps) {
 											</ShadDropdownMenuItem>
 										)}
 									</Each>
-									<ShadDropdownMenuSeparator class='bg-border' />
-									<ShadDropdownMenuItem
-										class='text-popover-foreground focus:bg-accent'
-										onClick={() => {
-											showWorkspaceManager.value = true;
-										}}
-									>
-										<Settings2 class='mr-2 h-4 w-4' />
-										<Text class='shrink min-w-auto'>{store.getTranslation('sidebar.manage_workspaces')}</Text>
-									</ShadDropdownMenuItem>
+									<If when={!office()}>
+										<ShadDropdownMenuSeparator class='bg-border' />
+										<ShadDropdownMenuItem
+											class='text-popover-foreground focus:bg-accent'
+											onClick={() => {
+												showWorkspaceManager.value = true;
+											}}
+										>
+											<Settings2 class='mr-2 h-4 w-4' />
+											<Text class='shrink min-w-auto'>{store.getTranslation('sidebar.manage_workspaces')}</Text>
+										</ShadDropdownMenuItem>
+									</If>
 								</ShadDropdownMenuSubContent>
 							</ShadDropdownMenuSub>
 							<If when={budgetStore.myStatus?.budgets.length && !budgetStore.pinned}>
@@ -217,16 +220,18 @@ export default function AppSidebar(props: ComponentProps) {
 								<Archive class='mr-2 h-4 w-4' />
 								<Text class='shrink min-w-auto'>{store.getTranslation('sidebar.archived_chats')}</Text>
 							</ShadDropdownMenuItem>
-							<ShadDropdownMenuItem
-								class='text-popover-foreground focus:bg-accent focus:text-accent-foreground'
-								testID='sidebar-import-chats'
-								onClick={() => {
-									showImportChats.value = true;
-								}}
-							>
-								<Upload class='mr-2 h-4 w-4' />
-								<Text class='shrink min-w-auto'>{store.getTranslation('sidebar.import_chats')}</Text>
-							</ShadDropdownMenuItem>
+							<If when={!office()}>
+								<ShadDropdownMenuItem
+									class='text-popover-foreground focus:bg-accent focus:text-accent-foreground'
+									testID='sidebar-import-chats'
+									onClick={() => {
+										showImportChats.value = true;
+									}}
+								>
+									<Upload class='mr-2 h-4 w-4' />
+									<Text class='shrink min-w-auto'>{store.getTranslation('sidebar.import_chats')}</Text>
+								</ShadDropdownMenuItem>
+							</If>
 							<ShadDropdownMenuSeparator class='bg-border' />
 							<ShadDropdownMenuItem
 								class='text-popover-foreground focus:bg-accent focus:text-accent-foreground'

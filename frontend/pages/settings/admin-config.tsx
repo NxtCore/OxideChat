@@ -1,6 +1,6 @@
 import {View, Text} from 'nsh';
 import {unref, each} from '../../lib/vue';
-import {HtmlImg} from '../../ui/html';
+import {HtmlA, HtmlImg} from '../../ui/html';
 import SettingsPage from '../../components/settings/SettingsPage';
 import SettingsRow from '../../components/settings/Row';
 import ImagePicker from '../../components/ImagePicker';
@@ -43,6 +43,7 @@ export const meta: any = {titleKey: 'settings.tabs.admin_config', titleFallback:
 
 export default function PagesSettingsAdminConfig(props: ComponentProps) {
 	const TABS = ['general', 'chat', 'images', 'providers', 'sign_in'];
+	const OFFICE_MANIFEST = '/api/v1/office/manifest.xml';
 	const NO_THEME = 'none';
 	const CUSTOM_THEME = 'custom';
 	const MAX_TEMPORARY_HOURS = 720;
@@ -389,6 +390,15 @@ export default function PagesSettingsAdminConfig(props: ComponentProps) {
 							disabled={!canEdit.value || unref(settingsForm).saving}
 							testID='config-storage-quota'
 						/>
+					</SettingsRow>
+				</View>
+				<View class='block rounded-lg border border-border bg-card p-6'>
+					<SettingsRow label={store.getTranslation('settings.admin_config.office')} hint={store.getTranslation('settings.admin_config.office_hint')}>
+						<ShadButton variant='outline' size='sm' asChild>
+							<HtmlA href={OFFICE_MANIFEST} target='_blank' testID='config-office-manifest'>
+								<Text>{store.getTranslation('settings.admin_config.office_download')}</Text>
+							</HtmlA>
+						</ShadButton>
 					</SettingsRow>
 				</View>
 			</View>

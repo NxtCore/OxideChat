@@ -45,6 +45,11 @@ case "$web" in
         curl -fsS -D "$work/preview" "$base/code-preview.html" -o /dev/null
         grep -qi '^content-security-policy: sandbox allow-scripts' "$work/preview"
         test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/assets/missing.js")" = 404
+        curl -fsS -D "$work/pane" "$base/office/pane.html" -o /dev/null
+        grep -qi '^content-security-policy:.*frame-ancestors https://\*\.officeapps\.live\.com' "$work/pane"
+        if grep -qi '^x-frame-options:' "$work/pane"; then exit 1; fi
+        curl -fsS "$base/api/v1/office/manifest.xml" -o "$work/manifest"
+        grep -q 'https://chat.example.com/office/pane.html' "$work/manifest"
         ;;
     nuxt) grep -q '/_nuxt/' "$work/page" ;;
     *) exit 2 ;;

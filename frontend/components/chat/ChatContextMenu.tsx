@@ -31,6 +31,7 @@ import {useMainStore} from '../../stores';
 import {messageMarkdown} from '../../../legacy/utils/interactiveUi';
 import {downloadFile} from '../../utils/developer';
 import {formatChatAsJson, formatChatAsMarkdown, sanitizeFilename} from '../../utils/chatExport';
+import {office} from '../../lib/office';
 import {ref, computed} from '../../lib/vue';
 import type {ComponentProps} from '../../lib/vue';
 
@@ -163,7 +164,7 @@ export default function ChatContextMenu(
 						</Text>
 					</ShadDropdownMenuItem>
 					<ShadDropdownMenuSeparator />
-					<If when={!props.chat.is_temporary && !props.chat.subagent}>
+					<If when={!props.chat.is_temporary && !props.chat.subagent && !office()}>
 						<ShadDropdownMenuItem testID='chat-menu-share' onSelect={openShareDialog}>
 							<Share2 class='h-4 w-4' accessibilityElementsHidden />
 							<Text class='shrink min-w-auto'>{store.getTranslation('chat.context_menu.share')}</Text>

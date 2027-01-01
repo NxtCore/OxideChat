@@ -5,6 +5,7 @@ import {document, native, registerInput, window} from '../lib/browser';
 import {imageBlob} from '../lib/image-cache';
 import {imageSrcAllowed} from '../lib/image-src';
 import {dismissMobileKeyboard, trackField} from '../lib/screen';
+import {office} from '../lib/office';
 import {labelText, nameControl, readLabel} from '../lib/labels';
 import {svgUrl, useIconClass} from '../lib/icon';
 import {attributes, fileInput, realPage} from '../lib/page-parts';
@@ -639,7 +640,7 @@ export function imageNeedsFetch(src: string | undefined, origin: string): boolea
 	}
 }
 
-/** A native image loads through the host's fetch, which attaches the session's cookie; the interface itself has no network access. */
+/** An image loads through `fetch` where the browser would ask for it without the session: in the native apps the host attaches the cookie, and the Office pane its token. */
 function withSession(address: Accessor<string | undefined>): Accessor<string | undefined> {
 	const url = signal<string | undefined>(undefined);
 	const ours = (src?: string) => imageNeedsFetch(src, window.location.origin);
@@ -681,14 +682,14 @@ export function HtmlImg(props: any): JSX.Element {
 		const src = props.src;
 		if (!src) return src;
 		if (!imageSrcAllowed(src, window.location.origin, native)) return undefined;
-		if (realPage) return src;
+		if (realPage && !office()) return src;
 		try {
 			return /^(data|blob|https?):/.test(src) ? src : new URL(src, window.location.origin).href;
 		} catch {
 			return undefined;
 		}
 	});
-	const source = native ? withSession(address) : address;
+	const source = native || office() ? withSession(address) : address;
 	const size = () => {
 		const at = natural();
 		return realPage || !at ? undefined : imageSize(cx(props.class), at, props.fit);

@@ -47,6 +47,7 @@ pub mod models;
 pub mod models_configs;
 pub mod notices;
 pub mod oauth;
+pub mod office;
 pub mod page;
 pub mod permissions;
 pub mod policy;

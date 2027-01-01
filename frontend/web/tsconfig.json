@@ -12,6 +12,6 @@
 		"skipLibCheck": true,
 		"noEmit": true
 	},
-	"include": ["*.ts", "*.tsx", "replaced"],
-	"exclude": ["main.ts", "*.test.ts"]
+	"include": ["*.ts", "*.tsx", "replaced", "office"],
+	"exclude": ["main.ts", "office/pane.ts", "*.test.ts"]
 }

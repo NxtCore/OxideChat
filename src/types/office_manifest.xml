@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0" xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="TaskPaneApp">
+	<Id>{id}</Id>
+	<Version>1.0.0.0</Version>
+	<ProviderName>{name}</ProviderName>
+	<DefaultLocale>{locale}</DefaultLocale>
+	<DisplayName DefaultValue="{name}"/>
+	<Description DefaultValue="{description}"/>
+	<IconUrl DefaultValue="{address}/office/icons/32.png"/>
+	<HighResolutionIconUrl DefaultValue="{address}/office/icons/64.png"/>
+	<SupportUrl DefaultValue="{address}/"/>
+	<AppDomains>
+		<AppDomain>{address}</AppDomain>
+	</AppDomains>
+	<Hosts>
+		<Host Name="Document"/>
+	</Hosts>
+	<Requirements>
+		<Sets DefaultMinVersion="1.6">
+			<Set Name="WordApi" MinVersion="1.6"/>
+		</Sets>
+	</Requirements>
+	<DefaultSettings>
+		<SourceLocation DefaultValue="{address}/office/pane.html"/>
+	</DefaultSettings>
+	<Permissions>ReadWriteDocument</Permissions>
+	<VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+		<Hosts>
+			<Host xsi:type="Document">
+				<DesktopFormFactor>
+					<GetStarted>
+						<Title resid="Name"/>
+						<Description resid="Description"/>
+						<LearnMoreUrl resid="Pane"/>
+					</GetStarted>
+					<ExtensionPoint xsi:type="PrimaryCommandSurface">
+						<OfficeTab id="TabHome">
+							<Group id="Chat.Group">
+								<Label resid="Name"/>
+								<Icon>
+									<bt:Image size="16" resid="Icon16"/>
+									<bt:Image size="32" resid="Icon32"/>
+									<bt:Image size="80" resid="Icon80"/>
+								</Icon>
+								<Control xsi:type="Button" id="Chat.Open">
+									<Label resid="Name"/>
+									<Supertip>
+										<Title resid="Name"/>
+										<Description resid="Description"/>
+									</Supertip>
+									<Icon>
+										<bt:Image size="16" resid="Icon16"/>
+										<bt:Image size="32" resid="Icon32"/>
+										<bt:Image size="80" resid="Icon80"/>
+									</Icon>
+									<Action xsi:type="ShowTaskpane">
+										<TaskpaneId>Chat</TaskpaneId>
+										<SourceLocation resid="Pane"/>
+									</Action>
+								</Control>
+							</Group>
+						</OfficeTab>
+					</ExtensionPoint>
+				</DesktopFormFactor>
+			</Host>
+		</Hosts>
+		<Resources>
+			<bt:Images>
+				<bt:Image id="Icon16" DefaultValue="{address}/office/icons/16.png"/>
+				<bt:Image id="Icon32" DefaultValue="{address}/office/icons/32.png"/>
+				<bt:Image id="Icon80" DefaultValue="{address}/office/icons/80.png"/>
+			</bt:Images>
+			<bt:Urls>
+				<bt:Url id="Pane" DefaultValue="{address}/office/pane.html"/>
+			</bt:Urls>
+			<bt:ShortStrings>
+				<bt:String id="Name" DefaultValue="{name}"/>
+			</bt:ShortStrings>
+			<bt:LongStrings>
+				<bt:String id="Description" DefaultValue="{description}"/>
+			</bt:LongStrings>
+		</Resources>
+	</VersionOverrides>
+</OfficeApp>

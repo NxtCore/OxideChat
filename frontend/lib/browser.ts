@@ -1,7 +1,7 @@
 import {platform} from 'nsh';
 import {realPage} from './page-parts';
 
-let page: any = (globalThis as any).window?.parent ?? globalThis;
+let page: any = realPage ? globalThis : ((globalThis as any).window?.parent ?? globalThis);
 
 export const native = platform.os !== 'web';
 
