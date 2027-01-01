@@ -231,7 +231,7 @@ const german: EvalFile = {
 		]),
 	tasks: [
 		{id: 'answer-in-german', step: 2, prompt: 'Wie teuer ist die Küche und wie lange dauert der Einbau?', answer: ['12.450', 'zwei Tage'], review: 'The answer is in German.'},
-		{id: 'edit-german', step: 3, prompt: 'Die Lieferung ist erst in der 18. Kalenderwoche möglich. Bitte ändern.', changes: [{from: 'Die Lieferung erfolgt voraussichtlich in der 14. Kalenderwoche. Der Einbau dauert zwei Tage.', to: 'Die Lieferung erfolgt voraussichtlich in der 18. Kalenderwoche. Der Einbau dauert zwei Tage.'}]},
+		{id: 'edit-german', step: 3, prompt: 'Die Lieferung ist erst in der 18. Kalenderwoche möglich. Bitte ändern.', never: ['14. Kalenderwoche'], review: 'Only the first sentence changes and it names week 18. "Der Einbau dauert zwei Tage." is still there once. Taking over the words of the prompt is fine.'},
 	],
 };
 
