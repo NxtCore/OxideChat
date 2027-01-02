@@ -12,10 +12,13 @@ export function fieldTypes() {
 export const isEmpty = ({text, placeholderText}: Word.ContentControl) => !text.trim() || text === placeholderText;
 
 /** The form fields nobody has filled in yet, each with the paragraphs it is in. */
-export async function emptyFields(context: Word.RequestContext) {
-	const all = context.document.body.getContentControls(fieldTypes()).load('items/text,items/placeholderText');
+export async function emptyFields(context: Word.RequestContext, bodies: Word.Body[]) {
+	const all = bodies.map(body => body.getContentControls(fieldTypes()).load('items/text,items/placeholderText'));
 	await context.sync();
-	const found = all.items.filter(isEmpty).map(field => ({field, paragraphs: field.getRange('Whole').paragraphs.load('items/uniqueLocalId')}));
+	const found = all
+		.flatMap(({items}) => items)
+		.filter(isEmpty)
+		.map(field => ({field, paragraphs: field.getRange('Whole').paragraphs.load('items/uniqueLocalId')}));
 	if (found.length) await context.sync();
 	return found.map(({field, paragraphs}) => ({field, paragraphs: paragraphs.items}));
 }

@@ -1,6 +1,6 @@
 # Word evaluation files
 
-Twelve made-up Word documents with 26 tasks for the Word add-in (HEN-149). No text comes from a customer.
+Twelve made-up Word documents with 29 tasks for the Word add-in (HEN-149). No text comes from a customer.
 
 - `files/`: the documents
 - `tasks.json`: the tasks and what a correct result looks like

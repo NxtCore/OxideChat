@@ -13,54 +13,134 @@ export interface WordParagraph {
 	outlineLevel: number;
 	tableNestingLevel: number;
 	placeholder?: boolean;
+	/** The header, footer, note or text box it is in. */
+	part?: string;
+	/** The number of the table it is in, and its place there unless that is a table within a table. */
+	table?: number;
+	cell?: {row: number; cell: number};
+	/** The number or bullet Word shows in front of it. */
+	list?: {text: string; level: number};
 }
 
+/** A paragraph as the model sees it, or a table row, whose text has a `|` between the cells. */
 export interface Paragraph {
 	id: string;
 	uniqueId: string;
 	text: string;
 	/** The heading level; text below headings has none. */
 	level?: number;
-	table?: true;
+	/** The number or bullet in front of it, and how deep it is in its list. */
+	list?: string;
+	list_level?: number;
+	table?: number;
 	/** It shows sample text of form fields that are still empty. */
 	placeholder?: true;
+	/** The header, footer, note or text box it is in. */
+	in?: string;
 }
 
-/** The text as the reader sees it: Word ends paragraphs with a carriage return and breaks lines with a vertical tab. */
-export const plainText = (text: string) => text.replace(/\r\n?|\v/g, '\n').replace(/\n+$/, '');
+/** The text as the reader sees it: Word ends paragraphs with a carriage return, breaks lines with a vertical tab, and has characters of its own for notes, comments and the end of a cell. */
+export const plainText = (text: string) =>
+	text
+		.replace(/[\u0002\u0005\u0007]/g, '')
+		.replace(/\r\n?|\v/g, '\n')
+		.replace(/\n+$/, '');
 
 /** The server refuses a text that starts or ends in the middle of an emoji. */
 export const wholeCharacter = (text: string, index: number) => (/[\uDC00-\uDFFF]/.test(text[index] ?? '') ? index - 1 : index);
 
 export const shortId = (uniqueId: string) => uniqueId.slice(0, 8).toLowerCase();
 
+/** Word for Mac may still run a browser without `Map.groupBy`. */
+export function groupBy<K, T>(items: T[], keyOf: (item: T) => K) {
+	const groups = new Map<K, T[]>();
+	for (const item of items) {
+		const group = groups.get(keyOf(item));
+		if (group) group.push(item);
+		else groups.set(keyOf(item), [item]);
+	}
+	return groups;
+}
+
+/** Notes belong to the main text, in which they stand behind the paragraph that refers to them. */
+const isNote = (part?: string) => !!part && /^(foot|end)note/.test(part);
+/** The text a paragraph is in; sections and headings never reach into another one. */
+export const textOf = (part?: string) => (isNote(part) ? undefined : part);
+
 /** The paragraphs with text. Their IDs are shortened, since a model reads and repeats them, unless two start the same. */
 export function paragraphsOf(all: WordParagraph[]): Paragraph[] {
 	const used = new Map<string, number>();
 	const short = ({uniqueLocalId}: WordParagraph) => shortId(uniqueLocalId);
 	for (const paragraph of all) used.set(short(paragraph), (used.get(short(paragraph)) ?? 0) + 1);
-	const outlined = new Set(all.map(({outlineLevel}) => outlineLevel)).size > 1;
+	const levels = headingLevels(all);
+	const rows = plainRows(all);
+	const written = new Set<WordParagraph[]>();
 
-	return all.flatMap(paragraph => {
-		const text = plainText(paragraph.text);
+	return all.flatMap((paragraph, index) => {
+		const cells = rows.get(paragraph);
+		if (cells && written.has(cells)) return [];
+		if (cells) written.add(cells);
+		const shown = cells?.[0] ?? paragraph;
+		const text = cells ? rowText(cells) : isNote(paragraph.part) ? plainText(paragraph.text).trimStart() : plainText(paragraph.text);
 		if (!text.trim()) return [];
-		const uniqueId = paragraph.uniqueLocalId.toLowerCase();
-		const level = headingLevel(paragraph, outlined);
+		const uniqueId = shown.uniqueLocalId.toLowerCase();
+		const level = cells ? undefined : levels[index];
+		const list = cells ? undefined : paragraph.list;
 		return [
 			{
-				id: used.get(short(paragraph)) === 1 ? short(paragraph) : uniqueId,
+				id: used.get(short(shown)) === 1 ? short(shown) : uniqueId,
 				uniqueId,
 				text,
 				...(level ? {level} : {}),
-				...(paragraph.tableNestingLevel > 0 ? {table: true as const} : {}),
-				...(paragraph.placeholder ? {placeholder: true as const} : {}),
+				...(list ? {list: marker(list.text)} : {}),
+				...(list?.level ? {list_level: list.level + 1} : {}),
+				...(paragraph.table ? {table: paragraph.table} : {}),
+				...((cells ?? [paragraph]).some(({placeholder}) => placeholder) ? {placeholder: true as const} : {}),
+				...(paragraph.part ? {in: paragraph.part} : {}),
 			},
 		];
 	});
 }
 
+/**
+ * The table rows that can be shown as one line, for each of their paragraphs: those with at most one filled paragraph in every cell.
+ * Others, as in a table that only arranges the page, are shown paragraph by paragraph.
+ */
+export function plainRows(all: WordParagraph[]): Map<WordParagraph, WordParagraph[]> {
+	const levels = new Map(headingLevels(all).map((level, index) => [all[index]!, level]));
+	const rows = groupBy(
+		all.filter(({cell}) => cell),
+		({table, cell}) => `${table}/${cell!.row}`
+	);
+	return new Map(
+		[...rows.values()].flatMap(row => {
+			const filled = (cell: WordParagraph[]) => cell.filter(({text}) => plainText(text).trim());
+			const cells = [...groupBy(row, ({cell}) => cell!.cell).values()];
+			const isPlain = cells.every(
+				cell => filled(cell).length < 2 && filled(cell).every(paragraph => !levels.get(paragraph) && !/[|\n]/.test(plainText(paragraph.text)))
+			);
+			if (cells.length < 2 || !isPlain) return [];
+			const shown = cells.map(cell => filled(cell)[0] ?? cell[0]!);
+			return row.map(paragraph => [paragraph, shown] as const);
+		})
+	);
+}
+
+export const rowText = (cells: WordParagraph[]) => cells.map(({text}) => plainText(text).trim()).join(' | ');
+
+/** Word gives bullets as characters of a symbol font. */
+export const marker = (text: string) => (/[\p{L}\p{N}]/u.test(text) ? text.trim() : '•');
+
+/** The heading level of each paragraph, which only the main text and text boxes have. */
+export function headingLevels(all: WordParagraph[]) {
+	const outlined = isOutlined(all);
+	return all.map(paragraph => (!paragraph.part || paragraph.part.startsWith('text box') ? headingLevel(paragraph, outlined) : undefined));
+}
+
 /** Text has an outline level as well, so levels only mean something when they differ within the document. */
-function headingLevel({styleBuiltIn, outlineLevel}: WordParagraph, outlined: boolean) {
+export const isOutlined = (all: Pick<WordParagraph, 'outlineLevel'>[]) => new Set(all.map(({outlineLevel}) => outlineLevel)).size > 1;
+
+export function headingLevel({styleBuiltIn, outlineLevel}: Pick<WordParagraph, 'styleBuiltIn' | 'outlineLevel'>, outlined: boolean) {
 	const style = styleBuiltIn.match(/^Heading([1-9])$/)?.[1];
 	if (style) return Number(style);
 	return outlined && outlineLevel >= 1 && outlineLevel <= 9 ? outlineLevel : undefined;
@@ -98,14 +178,16 @@ export function outline(paragraphs: Paragraph[], {from}: {from?: string}) {
 	};
 }
 
+/** Reads on from a paragraph, or to the end of a section. A paragraph that is no heading stands for the rest of its section, as models often name one. */
 export function read(paragraphs: Paragraph[], {section, from}: {section?: string; from?: string}) {
 	let start = 0;
 	let end = paragraphs.length;
 	if (section) {
 		start = indexOf(paragraphs, section);
-		const {level} = paragraphs[start]!;
-		if (!level) throw new Error(`Paragraph ${section} is not a heading. Give it as from to read on from there.`);
-		const next = paragraphs.findIndex((paragraph, index) => index > start && paragraph.level && paragraph.level <= level);
+		const {level, in: part} = paragraphs[start]!;
+		const next = paragraphs.findIndex(
+			(paragraph, index) => index > start && (textOf(paragraph.in) !== textOf(part) || (paragraph.level && paragraph.level <= (level ?? paragraph.level)))
+		);
 		if (next > 0) end = next;
 	}
 	if (from) {
@@ -128,30 +210,35 @@ export function wordPattern(word: string) {
 	return characters.join('\u00AD?');
 }
 
-function excerpt(text: string, match: RegExpMatchArray) {
+/** Whether these are the words for a list item by its number, such as 2.1 for "2.1." */
+const isNumber = (list: string, words: string) => list !== '•' && list.replace(/[().]+$/, '') === words.replace(/[().,:]+$/, '');
+
+function excerpt(text: string, match = text.match(/^/)!) {
 	const start = wholeCharacter(text, Math.max(0, match.index! - EXCERPT_CHARACTERS));
 	const end = wholeCharacter(text, Math.min(text.length, match.index! + match[0].length + EXCERPT_CHARACTERS));
 	return `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`;
 }
 
 export function search(paragraphs: Paragraph[], {query}: {query?: string}) {
-	const words = (query ?? '').replaceAll('\u00AD', '').split(/\s+/).filter(Boolean).map(wordPattern);
+	const typed = (query ?? '').replaceAll('\u00AD', '').split(/\s+/).filter(Boolean);
+	const words = typed.map(wordPattern);
 	if (!words.length) throw new Error('Give the words to search for as query.');
-	const find = (patterns: string[]) => {
+	const find = (patterns: string[], sources: string[]) => {
 		const expressions = patterns.map(pattern => new RegExp(pattern, 'iu'));
 		return paragraphs.flatMap((paragraph, index) => {
 			const matches = expressions.map(expression => paragraph.text.match(expression));
-			return matches.every(Boolean) ? [{paragraph, index, match: matches[0]!}] : [];
+			const isFound = matches.every((match, word) => match || (paragraph.list && isNumber(paragraph.list, sources[word]!)));
+			return isFound ? [{paragraph, index, match: matches.find(Boolean)}] : [];
 		});
 	};
-	const phrase = find([words.join('\\s+')]);
-	const found = phrase.length ? phrase : find(words);
+	const phrase = find([words.join('\\s+')], [typed.join(' ')]);
+	const found = phrase.length ? phrase : find(words, typed);
 	return {
 		total: found.length,
 		matches: found.slice(0, MAX_MATCHES).map(({paragraph, index, match}) => {
 			const {uniqueId: _, text, ...rest} = paragraph;
-			const heading = paragraphs.slice(0, index + 1).findLast(({level}) => level);
-			return {...rest, text: excerpt(text, match), ...(heading ? {section: {id: heading.id, text: heading.text}} : {})};
+			const heading = paragraphs.slice(0, index + 1).findLast(({level, in: part}) => level && part === textOf(paragraph.in));
+			return {...rest, text: excerpt(text, match ?? undefined), ...(heading ? {section: {id: heading.id, text: heading.text}} : {})};
 		}),
 	};
 }

@@ -322,6 +322,7 @@ impl AgentRun {
 			StreamEvent::ToolCallStart { id, name, args_json } => {
 				self.mark_first_token();
 				self.step.saw_tool_call = true;
+				let name = self.offered_tool_name(name);
 				self.step.pending_tool_calls.insert(id.clone(), (name.clone(), args_json.to_string()));
 				Some(StreamData::ToolCallStart { id, name })
 			}
@@ -408,6 +409,14 @@ impl AgentRun {
 	#[must_use]
 	pub(crate) fn is_offered_tool(&self, name: &str) -> bool {
 		self.allowed_tool_names.contains(name)
+	}
+
+	/// The name of the offered tool a model means. Small models put the arguments behind it, as in `word_search{}`.
+	fn offered_tool_name(&self, name: String) -> String {
+		match name.split_once('{') {
+			Some((base, _)) if !self.is_offered_tool(&name) && self.is_offered_tool(base.trim()) => base.trim().to_string(),
+			_ => name,
+		}
 	}
 
 	pub(crate) fn refused_unoffered_tool(name: &str) -> ToolOutput {
