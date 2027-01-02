@@ -23,7 +23,8 @@ export function fakeWord(scope: any) {
 	let selection: {line: Line; characters: Character[]} | undefined;
 	let queue: (() => void)[] = [];
 	let count = 0;
-	let textBox = '';
+	/** Each text box with its lines, and whether it is in a group. */
+	let boxes: {lines: Line[]; isGrouped: boolean; anchor: number}[] = [];
 	const document: any = {changeTrackingMode: 'Off'};
 
 	const parse = (text: string): Character[] => {
@@ -108,13 +109,16 @@ export function fakeWord(scope: any) {
 			delete: () => write(isTracked => change(isTracked, line, characters, '', end())),
 		};
 	};
-	const ooxml = ({characters}: Line) => {
-		const runs = characters.map(({text, state}) => {
-			const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-			return state === 'deleted' ? `<w:del><w:r><w:delText>${escaped}</w:delText></w:r></w:del>` : `<w:r><w:t>${escaped}</w:t></w:r>`;
-		});
-		return `<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${runs.join('')}</w:p></w:body></pkg:package>`;
-	};
+	const runsOf = ({characters}: Line) =>
+		characters
+			.map(({text, state}) => {
+				const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+				return state === 'deleted' ? `<w:del><w:r><w:delText>${escaped}</w:delText></w:r></w:del>` : `<w:r><w:t>${escaped}</w:t></w:r>`;
+			})
+			.join('');
+	const packaged = (content: string) =>
+		`<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${content}</w:p></w:body></pkg:package>`;
+	const ooxml = (line: Line) => packaged(runsOf(line));
 	const controls = (among: Line[]) =>
 		among.flatMap(line =>
 			line.characters
@@ -133,10 +137,12 @@ export function fakeWord(scope: any) {
 		characters,
 		isInserted,
 	});
+	const textOf = (line: Line) => [lines, ...boxes.map(box => box.lines)].find(text => text.includes(line))!;
 	const neighbour = (line: Line, step: number) => {
 		let found: Line | undefined;
 		queue.push(() => {
-			found = lines[lines.indexOf(line) + step];
+			const text = textOf(line);
+			found = text[text.indexOf(line) + step];
 			if (!found) throw new Error('ItemNotFound');
 		});
 		const result: any = {
@@ -170,6 +176,8 @@ export function fakeWord(scope: any) {
 			getOoxml: () => later(result => (result.value = ooxml(line))),
 			getRange: (place: string) => {
 				if (place === 'End') return rangeOf(line, [], () => line.characters.length);
+				if (place === 'Whole')
+					return {line, expandTo: (other: {line: Line}) => ({getOoxml: () => later(result => (result.value = packaged(ooxmlOfBoxes(line, other.line))))})};
 				return {
 					getTextRanges: () =>
 						collection(() => {
@@ -198,7 +206,8 @@ export function fakeWord(scope: any) {
 			insertParagraph: (text: string, place: string) => {
 				const next = newLine(parse(''), line.style, document.changeTrackingMode !== 'Off');
 				write(isTracked => {
-					lines.splice(lines.indexOf(line) + (place === 'After' ? 1 : 0), 0, next);
+					const around = textOf(line);
+					around.splice(around.indexOf(line) + (place === 'After' ? 1 : 0), 0, next);
 					change(isTracked, next, [], text, 0);
 					if (isTracked && place === 'After') [line.id, next.id] = [next.id, line.id];
 				});
@@ -210,11 +219,43 @@ export function fakeWord(scope: any) {
 				write(isTracked => {
 					change(isTracked, line, line.characters, '', line.characters.length);
 					if (isTracked) line.isDeleted = true;
-					else lines = lines.filter(other => other !== line);
+					else textOf(line).splice(textOf(line).indexOf(line), 1);
 				}),
 		};
 		return paragraph;
 	};
+
+	const ooxmlOfBoxes = (first = lines[0]!, last = lines.at(-1)!) =>
+		boxes
+			.filter(({anchor}) => anchor >= lines.indexOf(first) && anchor <= lines.indexOf(last))
+			.map(box => `<w:txbxContent>${box.lines.map(line => `<w:p>${runsOf(line)}</w:p>`).join('')}</w:txbxContent>`)
+			.join('');
+	const bodyOf = (text: () => Line[]): any => ({
+		getContentControls: () => collection(() => controls(text())),
+		get paragraphs() {
+			return collection(() => text().map(paragraphOf));
+		},
+		getReviewedText: (version: string) =>
+			later(
+				result =>
+					(result.value = text()
+						.map(line => reviewed(line.characters, version))
+						.join('\r'))
+			),
+		getOoxml: () => later(result => (result.value = packaged(ooxmlOfBoxes()))),
+		shapes: {getByTypes: () => collection(() => [...boxes.filter(box => !box.isGrouped).map(shapeOf), ...boxes.filter(box => box.isGrouped).map(groupOf)])},
+	});
+	const shapeOf = (box: {lines: Line[]}) => {
+		const textFrame: any = {hasText: box.lines.length > 0, load: () => textFrame};
+		return {type: 'TextBox', textFrame, body: bodyOf(() => box.lines)};
+	};
+	const groupOf = (box: {lines: Line[]}) => ({type: 'Group', shapeGroup: {shapes: {getByTypes: () => collection(() => [shapeOf(box)])}}});
+	const lineOf = (text: string) => {
+		const [, marks, rest] = text.match(/^(#*) ?(.*)$/s)!;
+		return newLine(parse(rest!), marks ? `Heading${marks.length}` : 'Normal');
+	};
+	const show = (line: Line) =>
+		`${line.isInserted ? '+ ' : ''}${line.isDeleted ? '- ' : ''}${/^Heading/.test(line.style) ? `${'#'.repeat(Number(line.style.at(-1)))} ` : ''}${serialize(line)}`;
 
 	Object.assign(document, {
 		load: () => document,
@@ -227,18 +268,7 @@ export function fakeWord(scope: any) {
 				});
 			return paragraphOf(line ?? newLine([], 'Normal'));
 		},
-		body: {
-			getOoxml: () =>
-				later(
-					result =>
-						(result.value = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${textBox && `<w:txbxContent><w:p><w:r><w:t>${textBox}</w:t></w:r></w:p></w:txbxContent>`}</w:p></w:body></w:document>`)
-				),
-			getContentControls: () => collection(() => controls(lines)),
-			get paragraphs() {
-				return collection(() => lines.map(paragraphOf));
-			},
-			getReviewedText: (version: string) => later(result => (result.value = lines.map(line => reviewed(line.characters, version)).join('\r'))),
-		},
+		body: bodyOf(() => lines),
 	});
 	const sync = async () => {
 		const steps = queue;
@@ -251,22 +281,16 @@ export function fakeWord(scope: any) {
 		/** Opens a document; a heading is given as `# Title`. `selected` is the text the user has selected in it. */
 		open(texts: string[], selected?: string) {
 			count = 0;
-			textBox = '';
-			lines = texts.map(text => {
-				const [, marks, rest] = text.match(/^(#*) ?(.*)$/s)!;
-				return newLine(parse(rest!), marks ? `Heading${marks.length}` : 'Normal');
-			});
+			boxes = [];
+			lines = texts.map(lineOf);
 			const line = lines.find(other => selected && reviewed(other.characters, 'Current').includes(selected));
 			const from = line ? reviewed(line.characters, 'Current').indexOf(selected!) : 0;
 			selection = line && {line, characters: line.characters.slice(from, from + selected!.length)};
 		},
-		/** Puts a text box on the page, which Word does not list with the paragraphs. */
-		addTextBox: (text: string) => (textBox = text),
+		/** Puts a text box on the page, whose lines Word does not list with those of the document. It is attached to the line with the index `anchor`. */
+		addTextBox: (texts: string[], {isGrouped = false, anchor = 0} = {}) => boxes.push({lines: texts.map(lineOf), isGrouped, anchor}),
 		/** The document in the same notation; `+` and `-` in front mark whole paragraphs as inserted and deleted. */
-		read: () =>
-			lines.map(
-				line =>
-					`${line.isInserted ? '+ ' : ''}${line.isDeleted ? '- ' : ''}${/^Heading/.test(line.style) ? `${'#'.repeat(Number(line.style.at(-1)))} ` : ''}${serialize(line)}`
-			),
+		read: () => lines.map(show),
+		readTextBoxes: () => boxes.map(box => box.lines.map(show)),
 	};
 }

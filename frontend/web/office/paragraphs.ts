@@ -13,6 +13,7 @@ export interface WordParagraph {
 	outlineLevel: number;
 	tableNestingLevel: number;
 	placeholder?: boolean;
+	textBox?: number;
 }
 
 export interface Paragraph {
@@ -24,6 +25,8 @@ export interface Paragraph {
 	table?: true;
 	/** It shows sample text of form fields that are still empty. */
 	placeholder?: true;
+	/** The number of the text box it is in. */
+	text_box?: number;
 }
 
 /** The text as the reader sees it: Word ends paragraphs with a carriage return and breaks lines with a vertical tab. */
@@ -39,7 +42,7 @@ export function paragraphsOf(all: WordParagraph[]): Paragraph[] {
 	const used = new Map<string, number>();
 	const short = ({uniqueLocalId}: WordParagraph) => shortId(uniqueLocalId);
 	for (const paragraph of all) used.set(short(paragraph), (used.get(short(paragraph)) ?? 0) + 1);
-	const outlined = new Set(all.map(({outlineLevel}) => outlineLevel)).size > 1;
+	const outlined = isOutlined(all);
 
 	return all.flatMap(paragraph => {
 		const text = plainText(paragraph.text);
@@ -54,13 +57,16 @@ export function paragraphsOf(all: WordParagraph[]): Paragraph[] {
 				...(level ? {level} : {}),
 				...(paragraph.tableNestingLevel > 0 ? {table: true as const} : {}),
 				...(paragraph.placeholder ? {placeholder: true as const} : {}),
+				...(paragraph.textBox ? {text_box: paragraph.textBox} : {}),
 			},
 		];
 	});
 }
 
 /** Text has an outline level as well, so levels only mean something when they differ within the document. */
-function headingLevel({styleBuiltIn, outlineLevel}: WordParagraph, outlined: boolean) {
+export const isOutlined = (all: Pick<WordParagraph, 'outlineLevel'>[]) => new Set(all.map(({outlineLevel}) => outlineLevel)).size > 1;
+
+export function headingLevel({styleBuiltIn, outlineLevel}: Pick<WordParagraph, 'styleBuiltIn' | 'outlineLevel'>, outlined: boolean) {
 	const style = styleBuiltIn.match(/^Heading([1-9])$/)?.[1];
 	if (style) return Number(style);
 	return outlined && outlineLevel >= 1 && outlineLevel <= 9 ? outlineLevel : undefined;
@@ -103,9 +109,9 @@ export function read(paragraphs: Paragraph[], {section, from}: {section?: string
 	let end = paragraphs.length;
 	if (section) {
 		start = indexOf(paragraphs, section);
-		const {level} = paragraphs[start]!;
+		const {level, text_box} = paragraphs[start]!;
 		if (!level) throw new Error(`Paragraph ${section} is not a heading. Give it as from to read on from there.`);
-		const next = paragraphs.findIndex((paragraph, index) => index > start && paragraph.level && paragraph.level <= level);
+		const next = paragraphs.findIndex((paragraph, index) => index > start && (paragraph.text_box !== text_box || (paragraph.level && paragraph.level <= level)));
 		if (next > 0) end = next;
 	}
 	if (from) {
@@ -150,7 +156,7 @@ export function search(paragraphs: Paragraph[], {query}: {query?: string}) {
 		total: found.length,
 		matches: found.slice(0, MAX_MATCHES).map(({paragraph, index, match}) => {
 			const {uniqueId: _, text, ...rest} = paragraph;
-			const heading = paragraphs.slice(0, index + 1).findLast(({level}) => level);
+			const heading = paragraphs.slice(0, index + 1).findLast(({level, text_box}) => level && text_box === paragraph.text_box);
 			return {...rest, text: excerpt(text, match), ...(heading ? {section: {id: heading.id, text: heading.text}} : {})};
 		}),
 	};

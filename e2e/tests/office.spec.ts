@@ -3,7 +3,7 @@ import {uniqueName} from './support/gateway';
 import {ADMIN, LLM} from './support/constants';
 import {pickModel} from './support/chat';
 import {test, expect} from './support/fixtures';
-import {openDocument, readDocument, serveOfficeJs} from './support/office';
+import {addTextBox, openDocument, readDocument, readTextBoxes, serveOfficeJs} from './support/office';
 
 const PANE = '/office/pane.html';
 const WORD = 'https://word-edit.officeapps.live.com/';
@@ -145,6 +145,24 @@ test('the model edits the document with tracked changes until the user turns edi
 	await page.reload();
 	await page.getByTestId('tool-selector').click();
 	await expect(word).toContainText('4/5');
+});
+
+test('the model removes a section in a text box', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await openDocument(page, ['# Peyton Davis', 'Sales manager']);
+	await addTextBox(page, ['# Skills', 'Teamwork']);
+	await addTextBox(page, ['# Education', '', 'Degree', 'College']);
+	const found = await callTool(page, 'word_search', {query: 'education'});
+	expect(found.matches).toMatchObject([{text: 'Education', text_box: 2}]);
+	await callTool(page, 'word_edit', {edits: [{id: found.matches[0].id, old_text: 'Education', new_text: ''}]});
+	expect(await readTextBoxes(page)).toEqual([
+		['# Skills', 'Teamwork'],
+		['- # [-Education-]', '- ', '- [-Degree-]', '- [-College-]'],
+	]);
+	expect(await readDocument(page)).toEqual(['# Peyton Davis', 'Sales manager']);
 });
 
 test('the tool selector lists the tools of Word, and the other tools start off', async ({page, t, seed}) => {

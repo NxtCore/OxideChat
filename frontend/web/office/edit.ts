@@ -1,9 +1,11 @@
 /// <reference types="office-js" />
-import {applyChanges, changes, droppedSentence, findText, indexesOf, maskFields, place, withoutRepeated} from './changes';
+import {applyChanges, changes, droppedSentence, findText, indexesOf, maskFields, place as placed, withoutRepeated} from './changes';
 import type {Placed} from './changes';
 import {emptyFields} from './fields';
-import {isBlank, shownText} from './ooxml';
-import {MAX_CHARACTERS, noParagraph, plainText, shortId, wholeCharacter} from './paragraphs';
+import {isBlank, shownText, textBoxText} from './ooxml';
+import {headingLevel, isOutlined, MAX_CHARACTERS, noParagraph, plainText, shortId, wholeCharacter} from './paragraphs';
+import {findParagraphs, textBoxes} from './textBoxes';
+import type {Place} from './textBoxes';
 
 /** Word refuses to search for longer texts. */
 const MAX_SEARCH = 255;
@@ -118,13 +120,16 @@ async function tracked(context: Word.RequestContext, writeAll: () => void) {
 	}
 }
 
-async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
+async function applyEdit(place: Place, {old_text, new_text}: Edit) {
+	const {uniqueId} = place;
 	return Word.run(async context => {
-		const {document} = context;
-		document.load('changeTrackingMode');
-		const paragraph = document.getParagraphByUniqueLocalId(uniqueId).load('styleBuiltIn');
+		context.document.load('changeTrackingMode');
+		const [found] = await findParagraphs(context, [place]);
+		const paragraph = found!.paragraph.load('styleBuiltIn');
 		const reviewed = paragraph.getReviewedText('Current');
-		const fields = (await emptyFields(context)).filter(({paragraphs}) => paragraphs.some(({uniqueLocalId}) => uniqueLocalId === uniqueId)).map(({field}) => field);
+		const fields = (await emptyFields(context, [found!.body]))
+			.filter(({paragraphs}) => paragraphs.some(({uniqueLocalId}) => uniqueLocalId === uniqueId))
+			.map(({field}) => field);
 		const ooxml = fields.length ? paragraph.getOoxml() : undefined;
 		if (ooxml) await context.sync();
 		const text = ooxml ? shownText(ooxml.value) : plainText(reviewed.value);
@@ -164,7 +169,7 @@ async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
 				`This changes an empty form field together with the text around it. Nothing was changed. Use one edit for each field, with its whole sample text as old_text: ${samples}`
 			);
 		}
-		const places = all.filter(change => !inFields.includes(change)).map(change => place(masked.text, change));
+		const places = all.filter(change => !inFields.includes(change)).map(change => placed(masked.text, change));
 		if (!isRemoved && places.some(target => !target || target.text.includes('\n'))) throw new Error(NOT_FOUND);
 		const targets = isRemoved || !places.length ? [] : await findTargets(context, paragraph, masked.text, places as Placed[]);
 
@@ -189,7 +194,8 @@ async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
 		});
 		if (isRemoved) return {uniqueId, text: ''};
 
-		const edited = (after[0]?.getPrevious() ?? before.at(-1)?.getNext() ?? document.getParagraphByUniqueLocalId(uniqueId)).load('uniqueLocalId');
+		const edited = after[0]?.getPrevious() ?? before.at(-1)?.getNext() ?? (await findParagraphs(context, [place]))[0]!.paragraph;
+		edited.load('uniqueLocalId');
 		const current = fields.length ? edited.getOoxml() : edited.getReviewedText('Current');
 		const news = [...before, ...after].map(next => ({next: next.load('uniqueLocalId'), text: next.getReviewedText('Current')}));
 		await context.sync();
@@ -203,18 +209,32 @@ async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
 	});
 }
 
-interface Line {
-	uniqueId: string;
+interface Line extends Place {
 	/** Has no text and stands outside of tables. It may still hold a picture or an empty form field. */
 	isEmpty: boolean;
+	isInTable: boolean;
+	level?: number;
 }
 
 async function readLines(): Promise<Line[]> {
-	return Word.run(async context => {
-		const paragraphs = context.document.body.paragraphs.load('items/uniqueLocalId,items/text,items/tableNestingLevel');
+	const linesOf = async (context: Word.RequestContext, boxes: Word.Body[]) => {
+		const all = [context.document.body, ...boxes].map(body =>
+			body.paragraphs.load('items/uniqueLocalId,items/text,items/styleBuiltIn,items/outlineLevel,items/tableNestingLevel')
+		);
 		await context.sync();
-		return paragraphs.items.map(({uniqueLocalId, text, tableNestingLevel}) => ({uniqueId: uniqueLocalId, isEmpty: !text.trim() && !tableNestingLevel}));
-	});
+		const outlined = isOutlined(all.flatMap(({items}) => items));
+		return all.flatMap(({items}, textBox) =>
+			items.map(paragraph => ({
+				uniqueId: paragraph.uniqueLocalId,
+				textBox,
+				isEmpty: !paragraph.text.trim() && !paragraph.tableNestingLevel,
+				isInTable: paragraph.tableNestingLevel > 0,
+				level: headingLevel(paragraph, outlined),
+			}))
+		);
+	};
+	const all = await Word.run(async context => linesOf(context, (await textBoxes(context)) ?? [])).catch(error => console.warn('Text boxes could not be read', error));
+	return all ?? Word.run(context => linesOf(context, []));
 }
 
 /** The empty lines that removed paragraphs leave behind: those between them, and those below them when there is one above as well. */
@@ -236,24 +256,66 @@ export function leftoverLines(lines: Line[], removed: Set<string>) {
 
 /** Removes the empty lines around removed paragraphs, which the model does not see and so cannot remove. One with a picture, a form field or a page break in it stays. */
 async function removeLeftoverLines(lines: Line[], removed: Set<string>) {
-	const possible = leftoverLines(lines, removed);
+	const texts = [...new Set(lines.map(({textBox}) => textBox))].map(number => lines.filter(({textBox}) => textBox === number));
+	const possible = texts.flatMap(text => leftoverLines(text, removed));
 	if (!possible.length) return;
 	await Word.run(async context => {
-		const {document} = context;
-		document.load('changeTrackingMode');
-		const found = new Map(
-			possible.map(uniqueId => {
-				const paragraph = document.getParagraphByUniqueLocalId(uniqueId);
-				return [uniqueId, {paragraph, ooxml: paragraph.getOoxml()}];
-			})
-		);
+		context.document.load('changeTrackingMode');
+		const places = lines.filter(({uniqueId}) => possible.includes(uniqueId));
+		const paragraphs = await findParagraphs(context, places);
+		const found = new Map(paragraphs.map(({paragraph}, index) => [places[index]!.uniqueId, {paragraph, ooxml: paragraph.getOoxml()}]));
 		await context.sync();
 		const isFilled = (uniqueId: string) => found.has(uniqueId) && !isBlank(found.get(uniqueId)!.ooxml.value);
-		const blank = leftoverLines(
-			lines.map(line => ({...line, isEmpty: line.isEmpty && !isFilled(line.uniqueId)})),
-			removed
+		const blank = texts.flatMap(text =>
+			leftoverLines(
+				text.map(line => ({...line, isEmpty: line.isEmpty && !isFilled(line.uniqueId)})),
+				removed
+			)
 		);
 		if (blank.length) await tracked(context, () => blank.forEach(uniqueId => found.get(uniqueId)?.paragraph.delete()));
+	});
+}
+
+const isNamed = ({uniqueId}: Line, id: string) => [uniqueId.toLowerCase(), shortId(uniqueId)].includes(id.trim().toLowerCase());
+
+/** Whether a heading is the title of the whole text: the only one of its level, with all others below it. */
+function isTitle(lines: Line[], heading: Line) {
+	const others = lines.filter(line => line !== heading && line.textBox === heading.textBox && line.level);
+	return others.length > 0 && others.every(({level}) => level! > heading.level!) && lines.indexOf(heading) < lines.indexOf(others[0]!);
+}
+
+/** What an edit removes together with a heading: the paragraphs up to the next heading of its level, unless another edit changes one of them. */
+function sectionOf(lines: Line[], heading: Line, {new_text}: Edit, edits: Edit[]) {
+	if (!heading.level || new_text?.trim() || isTitle(lines, heading)) return [];
+	const below = lines.slice(lines.indexOf(heading) + 1);
+	const end = below.findIndex(({level, textBox}) => textBox !== heading.textBox || (level && level <= heading.level!));
+	const section = end < 0 ? below : below.slice(0, end);
+	const isChanged = edits.some(({id, new_text: text}) => text?.trim() && section.some(line => isNamed(line, String(id))));
+	return isChanged ? [] : section.slice(0, section.findLastIndex(({isEmpty}) => !isEmpty) + 1);
+}
+
+/** A text box goes with the paragraph it is attached to, wherever on the page it stands. */
+async function checkSection(section: Line[]) {
+	if (section.some(({isInTable}) => isInTable)) {
+		throw new Error(
+			'There is a table in the section below this heading, which cannot be removed yet. Nothing was changed. Tell the user to remove the section by hand.'
+		);
+	}
+	const text = await Word.run(async context => {
+		const [first, last] = await findParagraphs(context, [section[0]!, section.at(-1)!]);
+		const ooxml = first!.paragraph.getRange('Whole').expandTo(last!.paragraph.getRange('Whole')).getOoxml();
+		await context.sync();
+		return textBoxText(ooxml.value);
+	});
+	if (text) throw new Error('Text boxes are attached to this section and would be removed with it. Nothing was changed. Tell the user to remove the section by hand.');
+}
+
+async function removeSection(section: Line[]) {
+	await Word.run(async context => {
+		context.document.load('changeTrackingMode');
+		const found = await findParagraphs(context, section);
+		await context.sync();
+		await tracked(context, () => found.forEach(({paragraph}) => paragraph.delete()));
 	});
 }
 
@@ -268,17 +330,34 @@ export async function editDocument(args: any, isRunning: () => boolean) {
 	const results: {id: string; [field: string]: unknown}[] = [];
 	for (const edit of edits) {
 		const id = String(edit.id ?? '').trim();
-		const wanted = id.toLowerCase();
-		const found = lines.filter(({uniqueId}) => uniqueId.toLowerCase() === wanted || shortId(uniqueId) === wanted);
+		const found = lines.filter(line => isNamed(line, id));
 		try {
 			if (!isRunning()) throw new Error('The user stopped the reply before this edit. Nothing was changed.');
 			if (Date.now() > end) throw new Error('Word took too long, so this edit was not made. Send it again in a new call.');
 			if (found.length !== 1) throw new Error(noParagraph(id));
-			const before = found[0]!.uniqueId;
-			const {uniqueId, ...result} = await applyEdit(moved.get(before) ?? before, edit);
+			const line = found[0]!;
+			const before = line.uniqueId;
+			if (removed.has(before) && !edit.new_text?.trim()) {
+				results.push({id, text: ''});
+				continue;
+			}
+			const section = sectionOf(lines, line, edit, edits).filter(({uniqueId}) => !removed.has(uniqueId));
+			if (section.length) await checkSection(section);
+			const {uniqueId, ...result} = await applyEdit({...line, uniqueId: moved.get(before) ?? before}, edit);
 			moved.set(before, uniqueId);
-			if (!result.text && !('problem' in result)) removed.add(before);
-			results.push({id: uniqueId === before ? id : shortId(uniqueId), ...result});
+			if (!result.text && !('problem' in result)) {
+				removed.add(before);
+				if (section.length) await removeSection(section);
+				for (const {uniqueId: below} of section) removed.add(below);
+			}
+			const isWhole = section.length > 0 && removed.has(before);
+			results.push({
+				id: uniqueId === before ? id : shortId(uniqueId),
+				...result,
+				...(isWhole
+					? {note: 'The section below this heading was removed with it. If the user wants to keep that text, tell them to reject these changes in Word.'}
+					: {}),
+			});
 		} catch (error) {
 			results.push({id, error: (error as Error).message});
 		}

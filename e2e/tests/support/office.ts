@@ -23,7 +23,7 @@ const standIn = () => {
 			AsyncResultStatus: {Succeeded: 'succeeded'},
 			EventType: {DialogMessageReceived: 'message', DialogEventReceived: 'event'},
 			onReady: async () => ({host: 'Word'}),
-			context: {partitionKey: 'e2e-', requirements: {isSetSupported: () => false}, ui},
+			context: {partitionKey: 'e2e-', requirements: {isSetSupported: (name: string, version: string) => `${name} ${version}` === 'WordApiDesktop 1.2'}, ui},
 		},
 	});
 };
@@ -40,3 +40,9 @@ export async function openDocument(page: Page, paragraphs: string[], selected?: 
 }
 
 export const readDocument = (page: Page): Promise<string[]> => page.evaluate(() => (window as any).wordDocument.read());
+
+export async function addTextBox(page: Page, paragraphs: string[]) {
+	await page.evaluate(texts => void (window as any).wordDocument.addTextBox(texts), paragraphs);
+}
+
+export const readTextBoxes = (page: Page): Promise<string[][]> => page.evaluate(() => (window as any).wordDocument.readTextBoxes());

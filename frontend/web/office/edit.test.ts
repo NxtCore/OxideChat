@@ -6,14 +6,16 @@ import {runWordTool} from './word';
 
 const scope = globalThis as any;
 let isRunning = true;
+let supported: string[] = [];
 
 beforeAll(() => {
 	fakeWord(scope);
-	Object.assign(scope, {DOMParser, Office: {context: {requirements: {isSetSupported: () => false}}}});
+	Object.assign(scope, {DOMParser, Office: {context: {requirements: {isSetSupported: (name: string, version: string) => supported.includes(`${name} ${version}`)}}}});
 });
 
 beforeEach(() => {
 	isRunning = true;
+	supported = [];
 	scope.wordDocument.document.changeTrackingMode = 'Off';
 });
 
@@ -212,15 +214,80 @@ test('the selection names the paragraphs to edit', async () => {
 	expect(await runWordTool('word_read_selection', {}, () => true)).toEqual({text: '', total_characters: 0, note: expect.stringContaining('Nothing is selected')});
 });
 
-test('the model reads text boxes, which Word does not list with the paragraphs', async () => {
+test('the model reads text boxes where Word cannot list them', async () => {
 	const call = (name: string, args = {}) => runWordTool(name, args, () => true) as Promise<any>;
 	open('Peyton Davis', 'Sales manager');
 	expect(await call('word_search', {query: 'education'})).toEqual({total: 0, matches: []});
-	scope.wordDocument.addTextBox('EDUCATION');
+	scope.wordDocument.addTextBox(['EDUCATION']);
 	const boxes = {text_boxes: 'EDUCATION', note: expect.stringContaining('by hand')};
 	expect(await call('word_read_outline')).toMatchObject({paragraphs: 2, ...boxes});
 	expect(await call('word_read_document')).toMatchObject(boxes);
 	expect(await call('word_search', {query: 'education'})).toMatchObject({total: 0, ...boxes});
 	expect(await call('word_search', {query: 'sales'})).not.toHaveProperty('text_boxes');
 	expect(await call('word_read_document', {from: id(2)})).not.toHaveProperty('text_boxes');
+});
+
+test('text boxes are read and edited like the rest of the document', async () => {
+	supported = ['WordApiDesktop 1.2'];
+	const call = (name: string, args = {}) => runWordTool(name, args, () => true) as Promise<any>;
+	open('# Peyton Davis', 'Sales manager');
+	scope.wordDocument.addTextBox(['# Skills', 'Teamwork', '', 'Leadership']);
+	scope.wordDocument.addTextBox(['# Education', '', 'Degree', '', 'College']);
+	scope.wordDocument.addTextBox(['Call <<Phone>>'], {isGrouped: true});
+
+	const {paragraphs, ...rest} = await call('word_read_document');
+	expect(rest).toEqual({});
+	expect(paragraphs).toHaveLength(9);
+	expect(paragraphs.slice(1, 4)).toEqual([
+		{id: id(2), text: 'Sales manager'},
+		{id: id(3), text: 'Skills', level: 1, text_box: 1},
+		{id: id(4), text: 'Teamwork', text_box: 1},
+	]);
+	expect(paragraphs.at(-1)).toEqual({id: id(12), text: 'Call Phone', placeholder: true, text_box: 3});
+	expect((await call('word_read_document', {section: id(1)})).paragraphs).toHaveLength(2);
+	expect((await call('word_search', {query: 'phone'})).matches[0]).not.toHaveProperty('section');
+
+	expect(
+		await edit([4, 'Teamwork', 'Teamwork\nSales'], [4, 'Teamwork', 'Team work'], [12, 'Phone', '555'], [7, 'Education', ''], [9, 'Degree', ''], [11, 'College', ''])
+	).toMatchObject([{text: 'Teamwork', added: [{id: id(4), text: 'Sales'}]}, {text: 'Team work'}, {text: 'Call 555'}, {text: ''}, {text: ''}, {text: ''}]);
+	expect(scope.wordDocument.readTextBoxes()).toEqual([
+		['# Skills', '[-Teamwork-]{+Team work+}', '+ {+Sales+}', '', 'Leadership'],
+		['- # [-Education-]', '- ', '- [-Degree-]', '- ', '- [-College-]'],
+		['Call {+555+}'],
+	]);
+	expect(written()).toEqual(['# Peyton Davis', 'Sales manager']);
+});
+
+test('a heading is removed with its section, unless another edit changes that', async () => {
+	const document = ['# Skills', 'Teamwork', '', '# Education', '## School', '<<Degree>>', '', 'College', '', '# Hobbies'];
+	const without = ['# Skills', 'Teamwork', '', '- # [-Education-]', '- ## [-School-]', '- ', '- ', '- [-College-]', '- ', '# Hobbies'];
+	const note = expect.stringContaining('removed with it');
+
+	open(...document);
+	expect(await edit([4, 'Education', ''], [8, 'College', ''])).toEqual([
+		{id: id(4), text: '', note},
+		{id: id(8), text: ''},
+	]);
+	expect(written()).toEqual(without);
+
+	open(...document);
+	expect(await edit([8, 'College', ''], [4, 'Education', ''])).toEqual([
+		{id: id(8), text: ''},
+		{id: id(4), text: '', note},
+	]);
+	expect(written()).toEqual(without);
+
+	open(...document);
+	await edit([4, 'Education', ''], [8, 'College', 'University']);
+	expect(written()).toEqual([...document.slice(0, 3), '- # [-Education-]', ...document.slice(4, 7), '[-College-]{+University+}', ...document.slice(8)]);
+
+	open('# Contract', 'Between us.', '## Fees', 'Five euros.', '## Term');
+	await edit([1, 'Contract', '']);
+	expect(written()).toEqual(['- # [-Contract-]', 'Between us.', '## Fees', 'Five euros.', '## Term']);
+
+	open(...document);
+	scope.wordDocument.addTextBox(['Contact'], {anchor: 6});
+	expect(await edit([4, 'Education', ''])).toMatchObject([{error: expect.stringContaining('Text boxes are attached')}]);
+	expect(written()).toEqual(document);
+	expect(await edit([4, 'Education', 'Training'])).toEqual([{id: id(4), text: 'Training'}]);
 });
