@@ -46,3 +46,16 @@ export async function addTextBox(page: Page, paragraphs: string[]) {
 }
 
 export const readTextBoxes = (page: Page): Promise<string[][]> => page.evaluate(() => (window as any).wordDocument.readTextBoxes());
+
+export async function addHeader(page: Page, paragraphs: string[]) {
+	await page.evaluate(texts => void (window as any).wordDocument.addHeader(texts), paragraphs);
+}
+
+export const readHeaders = (page: Page): Promise<string[][]> => page.evaluate(() => (window as any).wordDocument.readHeaders());
+
+/** Adds another person's comment on these words of the document. */
+export async function addComment(page: Page, words: string, text: string) {
+	await page.evaluate(([about, comment]) => (window as any).wordDocument.addComment(about, comment), [words, text] as const);
+}
+
+export const readComments = (page: Page): Promise<object[]> => page.evaluate(() => (window as any).wordDocument.readComments());

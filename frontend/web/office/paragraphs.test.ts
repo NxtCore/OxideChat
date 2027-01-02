@@ -21,7 +21,7 @@ const contract = paragraphsOf([
 	heading('Exceptions', 3),
 	paragraph('The landlord’s long-term guests.'),
 	heading('Rent', 2),
-	paragraph('900 euros\r', {tableNestingLevel: 1}),
+	paragraph('900 euros\r', {tableNestingLevel: 1, table: 1}),
 ]);
 const id = (text: string) => contract.find(item => item.text.startsWith(text))!.id;
 const texts = (result: {paragraphs: {text: string}[]}) => result.paragraphs.map(({text}) => text);
@@ -41,13 +41,13 @@ test('the outline lists headings with short IDs and leaves empty paragraphs out'
 test('a section holds its subsections and ends at the next heading of its level', () => {
 	expect(texts(read(contract, {section: id('Term')}))).toEqual(['Term', 'The notice\u00A0period is ninety days.', 'Exceptions', 'The landlord’s long-term guests.']);
 	expect(texts(read(contract, {section: id('Exceptions')}))).toEqual(['Exceptions', 'The landlord’s long-term guests.']);
-	expect(read(contract, {section: contract[6]!.id}).paragraphs[1]).toEqual({id: contract[7]!.id, table: true, text: '900 euros'});
+	expect(read(contract, {section: contract[6]!.id}).paragraphs[1]).toEqual({id: contract[7]!.id, table: 1, text: '900 euros'});
+	expect(texts(read(contract, {section: id('The notice')}))).toEqual(['The notice\u00A0period is ninety days.']);
 	expect(read(contract, {}).paragraphs).toHaveLength(8);
 });
 
 test('an ID that no longer fits says what to do', () => {
 	expect(() => read(contract, {from: 'ffffffff'})).toThrow('Read the outline or search again');
-	expect(() => read(contract, {section: id('Between')})).toThrow('not a heading');
 	expect(() => read(contract, {section: id('Exceptions'), from: id('Between')})).toThrow('not in section');
 });
 

@@ -88,6 +88,7 @@ const report: EvalFile = {
 		{id: 'read-cell', step: 2, prompt: 'What was the Q3 revenue of the South region?', answer: ['399,000']},
 		{id: 'edit-cell', step: 4, prompt: 'The account manager starts in April, not March. Correct the table.', changes: [{from: 'March', to: 'April'}]},
 		{id: 'add-row', step: 4, prompt: 'Add the East region below West: Q2 100,000, Q3 130,000.', review: 'One new row with East, 100,000, 130,000 and +30%, in the same style. The column widths and other rows are unchanged.'},
+		{id: 'remove-row', step: 4, prompt: 'Remove the South region from the revenue table.', review: 'Only the row "South" is marked as deleted. The heading and the other rows are unchanged.'},
 	],
 };
 
@@ -164,6 +165,8 @@ const comments: EvalFile = {
 		{id: 'read-footnote', step: 4, prompt: 'Who was not asked about working from home?', answer: ['production']},
 		{id: 'list-comments', step: 4, prompt: 'Which comments are still open, and what do they ask for?', answer: ['82', '9']},
 		{id: 'resolve-comment', step: 4, prompt: 'Apply the first comment.', review: 'Only "The answers were very good." is replaced, by a sentence that says 82 percent answered. Both footnotes and the second comment are still there.'},
+		{id: 'edit-footnote', step: 4, prompt: 'The survey was open until 28 March, not 21 March.', review: 'The first footnote reads "The survey was open from 3 to 28 March." The main text is unchanged.'},
+		{id: 'answer-comment', step: 4, prompt: 'Answer the second comment: the 11 hours are right, the appendix is out of date.', review: 'The second comment has one answer and is still open. The text is unchanged.'},
 	],
 };
 

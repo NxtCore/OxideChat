@@ -3,7 +3,7 @@ import {uniqueName} from './support/gateway';
 import {ADMIN, LLM} from './support/constants';
 import {pickModel} from './support/chat';
 import {test, expect} from './support/fixtures';
-import {addTextBox, openDocument, readDocument, readTextBoxes, serveOfficeJs} from './support/office';
+import {addComment, addHeader, addTextBox, openDocument, readComments, readDocument, readHeaders, readTextBoxes, serveOfficeJs} from './support/office';
 
 const PANE = '/office/pane.html';
 const WORD = 'https://word-edit.officeapps.live.com/';
@@ -132,7 +132,7 @@ test('the model edits the document with tracked changes until the user turns edi
 	const word = page.getByTestId('tool-picker').getByTestId('tool-head-office:word');
 	await word.click();
 	await page.getByTestId('tool-item-word_edit').click();
-	await expect(word).toContainText('4/5');
+	await expect(word).toContainText('6/7');
 	await page.keyboard.press('Escape');
 	const sent = page.waitForRequest(request => request.url().endsWith('/stream'));
 	const composer = page.locator('textarea').first();
@@ -144,7 +144,7 @@ test('the model edits the document with tracked changes until the user turns edi
 
 	await page.reload();
 	await page.getByTestId('tool-selector').click();
-	await expect(word).toContainText('4/5');
+	await expect(word).toContainText('6/7');
 });
 
 test('the model removes a section in a text box', async ({page, t, seed}) => {
@@ -156,13 +156,58 @@ test('the model removes a section in a text box', async ({page, t, seed}) => {
 	await addTextBox(page, ['# Skills', 'Teamwork']);
 	await addTextBox(page, ['# Education', '', 'Degree', 'College']);
 	const found = await callTool(page, 'word_search', {query: 'education'});
-	expect(found.matches).toMatchObject([{text: 'Education', text_box: 2}]);
+	expect(found.matches).toMatchObject([{text: 'Education', in: 'text box 2'}]);
 	await callTool(page, 'word_edit', {edits: [{id: found.matches[0].id, old_text: 'Education', new_text: ''}]});
 	expect(await readTextBoxes(page)).toEqual([
 		['# Skills', 'Teamwork'],
 		['- # [-Education-]', '- ', '- [-Degree-]', '- [-College-]'],
 	]);
 	expect(await readDocument(page)).toEqual(['# Peyton Davis', 'Sales manager']);
+});
+
+test('the model edits a table, a list and the header, and answers a comment', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await openDocument(page, ['| *Region* | *Q3* |', '| West | [-250-]{+275+} |', '1. Visitors', '  1. Visitors sign in.']);
+	await addHeader(page, ['Project Lark']);
+	await addComment(page, 'sign in', 'Where?');
+	const {paragraphs} = await callTool(page, 'word_read_document');
+	expect(paragraphs.map(({text}: {text: string}) => text)).toEqual(['Project Lark', 'Region | Q3', 'West | 275', 'Visitors', 'Visitors sign in.']);
+	const [header, , row, , item] = paragraphs.map(({id}: {id: string}) => id);
+	const edits = [
+		{id: header, old_text: 'Lark', new_text: 'Heron'},
+		{id: row, old_text: 'West | 275', new_text: 'West | 275\nEast | 130'},
+		{id: item, old_text: 'Visitors sign in.', new_text: 'Visitors sign in.\nVisitors wear a badge.'},
+	];
+	const answer = await callTool(page, 'word_edit', {edits});
+	expect(answer.edits).toMatchObject([{text: 'Project Heron'}, {added: [{text: 'East | 130'}]}, {added: [{text: 'Visitors wear a badge.'}]}]);
+	expect(await readHeaders(page)).toEqual([['Project [-Lark-]{+Heron+}']]);
+	expect(await readDocument(page)).toEqual([
+		'| *Region* | *Q3* |',
+		'| West | [-250-]{+275+} |',
+		'+ | {+East+} | {+130+} |',
+		'1. Visitors',
+		'  1.1. Visitors sign in.',
+		'+   1.2. {+Visitors wear a badge.+}',
+	]);
+
+	const review = await callTool(page, 'word_read_comments_and_changes');
+	expect(review.comments).toMatchObject([{text: 'Where?', about: 'sign in', resolved: false}]);
+	await callTool(page, 'word_comment', {id: review.comments[0].id, text: 'At the front desk.', resolve: true});
+	expect(await readComments(page)).toMatchObject([{text: 'Where?', isResolved: true, replies: ['At the front desk.']}]);
+});
+
+test('the model writes into an empty document', async ({page, t, seed}) => {
+	test.skip(!LLM.isMock, 'requires the mock LLM stand-in');
+	await page.goto(PANE);
+	await signIn(page);
+	await pickModel(page, t, seed.model.displayName);
+	await openDocument(page, ['']);
+	const {empty_paragraph: id} = await callTool(page, 'word_read_document');
+	await callTool(page, 'word_edit', {edits: [{id, old_text: '', new_text: '# Agenda\n- Budget\nSee you there.'}]});
+	expect(await readDocument(page)).toEqual(['# {+Agenda+}', '+ - {+Budget+}', '+ {+See you there.+}']);
 });
 
 test('the tool selector lists the tools of Word, and the other tools start off', async ({page, t, seed}) => {
@@ -180,11 +225,11 @@ test('the tool selector lists the tools of Word, and the other tools start off',
 	await page.getByTestId('tool-selector').click();
 	const picker = page.getByTestId('tool-picker');
 	const word = picker.getByTestId('tool-head-office:word');
-	await expect(word).toContainText('5/5');
+	await expect(word).toContainText('7/7');
 	await expect(word).toContainText(t('chat.tool_selector.office.reading_always_on'));
-	await expect(picker).toContainText(t('chat.tool_selector.count', {count: 5}));
+	await expect(picker).toContainText(t('chat.tool_selector.count', {count: 7}));
 	await word.click();
-	for (const name of ['word_read_selection', 'word_read_outline', 'word_read_document', 'word_search']) {
+	for (const name of ['word_read_selection', 'word_read_outline', 'word_read_document', 'word_search', 'word_read_comments_and_changes']) {
 		const row = picker.getByTestId(`tool-item-${name}`);
 		await expect(row).toContainText(t(`office.tools.${name}.name`));
 		await expect(row).toHaveAttribute('aria-checked', 'true');
@@ -196,7 +241,7 @@ test('the tool selector lists the tools of Word, and the other tools start off',
 	await edit.click();
 	await expect(edit).toHaveAttribute('aria-checked', 'false');
 	await word.locator('xpath=preceding-sibling::button').click();
-	await expect(word).toContainText('5/5');
+	await expect(word).toContainText('7/7');
 	await expect(picker.getByText(t('chat.tool_selector.save_as_defaults'))).toHaveCount(0);
 	const other = picker.getByRole('checkbox').filter({hasText: tool.display_name});
 	await expect(other).toHaveAttribute('aria-checked', 'false');
@@ -217,7 +262,7 @@ test('the tool selector says when the model cannot read the document', async ({p
 	await page.getByTestId('tool-selector').click();
 	const picker = page.getByTestId('tool-picker');
 	await expect(picker).toContainText(t('chat.tool_selector.office.no_tool_support'));
-	await expect(picker.getByTestId('tool-head-office:word')).toContainText('0/5');
+	await expect(picker.getByTestId('tool-head-office:word')).toContainText('0/7');
 });
 
 test('a guard rule refuses document text once documents are checked', async ({page, t, api, seed}) => {

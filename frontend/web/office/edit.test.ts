@@ -211,7 +211,11 @@ test('the selection names the paragraphs to edit', async () => {
 	scope.wordDocument.open(['Free returns.', 'Free returns.', 'Other.'], 'Other');
 	expect(await runWordTool('word_read_selection', {}, () => true)).toEqual({text: 'Other', total_characters: 5, paragraph_ids: [id(3)]});
 	open('Nothing selected.');
-	expect(await runWordTool('word_read_selection', {}, () => true)).toEqual({text: '', total_characters: 0, note: expect.stringContaining('Nothing is selected')});
+	expect(await runWordTool('word_read_selection', {}, () => true)).toEqual({
+		text: '',
+		total_characters: 0,
+		note: expect.stringContaining('Nothing is selected'),
+	});
 });
 
 test('the model reads text boxes where Word cannot list them', async () => {
@@ -240,10 +244,10 @@ test('text boxes are read and edited like the rest of the document', async () =>
 	expect(paragraphs).toHaveLength(9);
 	expect(paragraphs.slice(1, 4)).toEqual([
 		{id: id(2), text: 'Sales manager'},
-		{id: id(3), text: 'Skills', level: 1, text_box: 1},
-		{id: id(4), text: 'Teamwork', text_box: 1},
+		{id: id(3), text: 'Skills', level: 1, in: 'text box 1'},
+		{id: id(4), text: 'Teamwork', in: 'text box 1'},
 	]);
-	expect(paragraphs.at(-1)).toEqual({id: id(12), text: 'Call Phone', placeholder: true, text_box: 3});
+	expect(paragraphs.at(-1)).toEqual({id: id(12), text: 'Call Phone', placeholder: true, in: 'text box 3'});
 	expect((await call('word_read_document', {section: id(1)})).paragraphs).toHaveLength(2);
 	expect((await call('word_search', {query: 'phone'})).matches[0]).not.toHaveProperty('section');
 
