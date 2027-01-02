@@ -1,7 +1,7 @@
 /// <reference types="office-js" />
 import {editDocument} from './edit';
 import {emptyFields, fieldTypes, isEmpty} from './fields';
-import {shownText} from './ooxml';
+import {shownText, textBoxText} from './ooxml';
 import {MAX_CHARACTERS, outline, paragraphsOf, plainText, read, search, shortId, wholeCharacter} from './paragraphs';
 import type {Paragraph} from './paragraphs';
 
@@ -86,11 +86,40 @@ async function readParagraphs(): Promise<Paragraph[]> {
 	});
 }
 
+const TEXT_BOX_NOTE =
+	'text_boxes is text in text boxes on the page. It is part of the document, but word_edit cannot change it. If the user wants something changed or removed there, tell them that it is in a text box, which you cannot change yet, and that they have to do it by hand.';
+
+/**
+ * Adds the text of text boxes, or the model says that the document does not contain what the user sees on the page.
+ * A long document is not checked: Word would have to return all of it, and its text is hardly ever in text boxes.
+ */
+async function withTextBoxes<T extends object>(paragraphs: Paragraph[], result: T): Promise<T & {text_boxes?: string; note?: string}> {
+	const space = MAX_CHARACTERS - paragraphs.reduce((total, {text}) => total + text.length, 0);
+	if (space <= 0) return result;
+	const text = await Word.run(async context => {
+		const ooxml = context.document.body.getOoxml();
+		await context.sync();
+		return textBoxText(ooxml.value);
+	}).catch(() => '');
+	return text ? {...result, text_boxes: text.slice(0, wholeCharacter(text, space)), note: TEXT_BOX_NOTE} : result;
+}
+
 const TOOLS: Record<string, (args: any, isRunning: () => boolean) => Promise<unknown>> = {
 	word_read_selection: readSelection,
-	word_read_outline: async args => outline(await readParagraphs(), args),
-	word_read_document: async args => read(await readParagraphs(), args),
-	word_search: async args => search(await readParagraphs(), args),
+	word_read_outline: async args => {
+		const paragraphs = await readParagraphs();
+		return withTextBoxes(paragraphs, outline(paragraphs, args));
+	},
+	word_read_document: async args => {
+		const paragraphs = await readParagraphs();
+		const result = read(paragraphs, args);
+		return args.section || args.from ? result : withTextBoxes(paragraphs, result);
+	},
+	word_search: async args => {
+		const paragraphs = await readParagraphs();
+		const result = search(paragraphs, args);
+		return result.total ? result : withTextBoxes(paragraphs, result);
+	},
 	word_edit: editDocument,
 };
 

@@ -211,3 +211,16 @@ test('the selection names the paragraphs to edit', async () => {
 	open('Nothing selected.');
 	expect(await runWordTool('word_read_selection', {}, () => true)).toEqual({text: '', total_characters: 0, note: expect.stringContaining('Nothing is selected')});
 });
+
+test('the model reads text boxes, which Word does not list with the paragraphs', async () => {
+	const call = (name: string, args = {}) => runWordTool(name, args, () => true) as Promise<any>;
+	open('Peyton Davis', 'Sales manager');
+	expect(await call('word_search', {query: 'education'})).toEqual({total: 0, matches: []});
+	scope.wordDocument.addTextBox('EDUCATION');
+	const boxes = {text_boxes: 'EDUCATION', note: expect.stringContaining('by hand')};
+	expect(await call('word_read_outline')).toMatchObject({paragraphs: 2, ...boxes});
+	expect(await call('word_read_document')).toMatchObject(boxes);
+	expect(await call('word_search', {query: 'education'})).toMatchObject({total: 0, ...boxes});
+	expect(await call('word_search', {query: 'sales'})).not.toHaveProperty('text_boxes');
+	expect(await call('word_read_document', {from: id(2)})).not.toHaveProperty('text_boxes');
+});

@@ -1,6 +1,6 @@
 import {beforeAll, expect, test} from 'bun:test';
 import {DOMParser} from 'linkedom';
-import {isBlank, shownText} from './ooxml';
+import {isBlank, shownText, textBoxText} from './ooxml';
 
 beforeAll(() => {
 	Object.assign(globalThis, {DOMParser});
@@ -36,4 +36,11 @@ test('only a line without any content is blank', () => {
 	for (const content of [run('Text'), field('Sample'), '<w:r><w:drawing/></w:r>', '<w:r><w:br w:type="page"/></w:r>', '<w:pPr><w:sectPr/></w:pPr>'])
 		expect(isBlank(result(`<w:p>${content}</w:p>`))).toBe(false);
 	expect(isBlank('no xml')).toBe(false);
+});
+
+test('each text box counts once, without the copy for old versions of Word', () => {
+	const box = `<w:txbxContent><w:p>${run('Education')}</w:p><w:p>${field('20XX')}</w:p></w:txbxContent>`;
+	const both = `<w:r><mc:AlternateContent><mc:Choice><w:drawing>${box}</w:drawing></mc:Choice><mc:Fallback><w:pict>${box}</w:pict></mc:Fallback></mc:AlternateContent></w:r>`;
+	expect(textBoxText(result(`<w:p>${run('Name')}${both}${both}</w:p>`))).toBe('Education\n20XX\n\nEducation\n20XX');
+	expect(textBoxText(result(`<w:p>${run('Name')}</w:p>`))).toBe('');
 });

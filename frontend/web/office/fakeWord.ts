@@ -23,6 +23,7 @@ export function fakeWord(scope: any) {
 	let selection: {line: Line; characters: Character[]} | undefined;
 	let queue: (() => void)[] = [];
 	let count = 0;
+	let textBox = '';
 	const document: any = {changeTrackingMode: 'Off'};
 
 	const parse = (text: string): Character[] => {
@@ -227,6 +228,11 @@ export function fakeWord(scope: any) {
 			return paragraphOf(line ?? newLine([], 'Normal'));
 		},
 		body: {
+			getOoxml: () =>
+				later(
+					result =>
+						(result.value = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${textBox && `<w:txbxContent><w:p><w:r><w:t>${textBox}</w:t></w:r></w:p></w:txbxContent>`}</w:p></w:body></w:document>`)
+				),
 			getContentControls: () => collection(() => controls(lines)),
 			get paragraphs() {
 				return collection(() => lines.map(paragraphOf));
@@ -245,6 +251,7 @@ export function fakeWord(scope: any) {
 		/** Opens a document; a heading is given as `# Title`. `selected` is the text the user has selected in it. */
 		open(texts: string[], selected?: string) {
 			count = 0;
+			textBox = '';
 			lines = texts.map(text => {
 				const [, marks, rest] = text.match(/^(#*) ?(.*)$/s)!;
 				return newLine(parse(rest!), marks ? `Heading${marks.length}` : 'Normal');
@@ -253,6 +260,8 @@ export function fakeWord(scope: any) {
 			const from = line ? reviewed(line.characters, 'Current').indexOf(selected!) : 0;
 			selection = line && {line, characters: line.characters.slice(from, from + selected!.length)};
 		},
+		/** Puts a text box on the page, which Word does not list with the paragraphs. */
+		addTextBox: (text: string) => (textBox = text),
 		/** The document in the same notation; `+` and `-` in front mark whole paragraphs as inserted and deleted. */
 		read: () =>
 			lines.map(
