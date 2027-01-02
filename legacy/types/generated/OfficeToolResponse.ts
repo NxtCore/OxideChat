@@ -3,4 +3,8 @@
 /**
  * A tool every chat in the pane of an Office app has, as users see it.
  */
-export type OfficeToolResponse = { name: string, display_name: string, description: string, };
+export type OfficeToolResponse = { name: string, display_name: string, description: string, 
+/**
+ * Whether users can turn it off; the others are always on.
+ */
+optional: boolean, };

@@ -1,0 +1,19 @@
+{
+	"name": "office-word-evals",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "bun build.ts",
+		"check": "bun check.ts",
+		"test": "bun test",
+		"types": "tsc --noEmit"
+	},
+	"dependencies": {
+		"docx": "^9.23.0",
+		"linkedom": "^0.18.15"
+	},
+	"devDependencies": {
+		"@types/bun": "^1.3.0",
+		"typescript": "~6.0.3"
+	}
+}

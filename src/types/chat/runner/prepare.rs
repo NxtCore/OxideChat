@@ -523,6 +523,7 @@ pub(super) async fn prepare_subagent_turn(
 		knowledge_base_ids: None,
 		excluded_mcp_connection_ids: None,
 		office_app: None,
+		office_tools_off: Vec::new(),
 	};
 	let (mut turn, _) = prepare_single(state, user, child, &req, (&model, preset)).await?;
 	turn.role = TurnRole::Background;
@@ -613,7 +614,7 @@ async fn prepare_single(
 	)?;
 	let capabilities = system_config.as_ref().and_then(|config| config.capabilities.as_ref()).unwrap_or(&model.capabilities).0.as_slice();
 	offer_knowledge(&mut ir, &mut knowledge, tool_enabled, capabilities);
-	let office_app = offer_office_tools(&mut ir, req.office_app, capabilities);
+	let office_app = offer_office_tools(&mut ir, req.office_app, &req.office_tools_off, capabilities);
 
 	let turn = PreparedTurn {
 		chat_id,
@@ -666,10 +667,10 @@ fn offer_knowledge(ir: &mut ChatRequestIR, knowledge: &mut Vec<KnowledgeBase>, t
 	add_knowledge_tool(ir, knowledge);
 }
 
-/// Offers the tools of the Office app that sent the turn when the model calls tools; returns the app whose tools it offered.
-pub(crate) fn offer_office_tools(ir: &mut ChatRequestIR, app: Option<OfficeApp>, capabilities: &[String]) -> Option<OfficeApp> {
+/// Offers the tools of the Office app that sent the turn, without those turned off, when the model calls tools; returns the app whose tools it offered.
+pub(crate) fn offer_office_tools(ir: &mut ChatRequestIR, app: Option<OfficeApp>, turned_off: &[String], capabilities: &[String]) -> Option<OfficeApp> {
 	let app = app.filter(|_| calls_tools(capabilities))?;
-	app.offer_tools(ir);
+	app.offer_tools(ir, turned_off);
 	Some(app)
 }
 

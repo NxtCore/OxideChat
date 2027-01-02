@@ -32,10 +32,12 @@ export const plainText = (text: string) => text.replace(/\r\n?|\v/g, '\n').repla
 /** The server refuses a text that starts or ends in the middle of an emoji. */
 export const wholeCharacter = (text: string, index: number) => (/[\uDC00-\uDFFF]/.test(text[index] ?? '') ? index - 1 : index);
 
+export const shortId = (uniqueId: string) => uniqueId.slice(0, 8).toLowerCase();
+
 /** The paragraphs with text. Their IDs are shortened, since a model reads and repeats them, unless two start the same. */
 export function paragraphsOf(all: WordParagraph[]): Paragraph[] {
 	const used = new Map<string, number>();
-	const short = ({uniqueLocalId}: WordParagraph) => uniqueLocalId.slice(0, 8).toLowerCase();
+	const short = ({uniqueLocalId}: WordParagraph) => shortId(uniqueLocalId);
 	for (const paragraph of all) used.set(short(paragraph), (used.get(short(paragraph)) ?? 0) + 1);
 	const outlined = new Set(all.map(({outlineLevel}) => outlineLevel)).size > 1;
 
@@ -64,10 +66,12 @@ function headingLevel({styleBuiltIn, outlineLevel}: WordParagraph, outlined: boo
 	return outlined && outlineLevel >= 1 && outlineLevel <= 9 ? outlineLevel : undefined;
 }
 
+export const noParagraph = (id: string) => `The document has no paragraph ${id} any more. Read the outline or search again for current IDs.`;
+
 function indexOf(paragraphs: Paragraph[], id: string) {
 	const wanted = id.trim().toLowerCase();
 	const index = paragraphs.findIndex(paragraph => paragraph.id === wanted || paragraph.uniqueId === wanted);
-	if (index < 0) throw new Error(`The document has no paragraph ${id} any more. Read the outline or search again for current IDs.`);
+	if (index < 0) throw new Error(noParagraph(id));
 	return index;
 }
 
@@ -114,7 +118,7 @@ export function read(paragraphs: Paragraph[], {section, from}: {section?: string
 }
 
 /** Matches a word however Word typed it: with curly quotes, other dashes or soft hyphens. */
-function wordPattern(word: string) {
+export function wordPattern(word: string) {
 	const characters = [...word].map(character => {
 		if (/['‘’‚‛]/.test(character)) return "['‘’‚‛]";
 		if (/["“”„‟«»]/.test(character)) return '["“”„‟«»]';
