@@ -102,6 +102,35 @@ mod agent {
 	}
 
 	#[sqlx::test(migrations = "./migrations")]
+	async fn a_tool_name_with_arguments_behind_it_means_the_offered_tool(pool: PgPool) -> TestResult {
+		let fixture = fixture(&pool).await?;
+		let mut turn = turn(&fixture);
+		turn.ir.tools = vec![omniference::types::ToolSpec::JsonSchema {
+			name: "word_search".to_string(),
+			description: None,
+			schema: serde_json::json!({"type": "object"}),
+			strict: None,
+			defer_loading: false,
+		}];
+		let mut run = AgentRun::new(Arc::clone(&fixture.state), turn, Instant::now());
+		for (given, expected) in [
+			("word_search{\"query\": \"fee\"}", "word_search"),
+			("word_search", "word_search"),
+			("other{}", "other{}"),
+		] {
+			let started = run.apply(StreamEvent::ToolCallStart {
+				id: given.to_string(),
+				name: given.to_string(),
+				args_json: serde_json::json!("{}"),
+			});
+			assert!(matches!(started, Some(StreamData::ToolCallStart { name, .. }) if name == expected));
+			let call = run.take_pending_call(given.to_string(), serde_json::json!({})).ok_or("missing call")?;
+			assert_eq!(call.name, expected);
+		}
+		Ok(())
+	}
+
+	#[sqlx::test(migrations = "./migrations")]
 	async fn a_block_marks_an_edited_message_but_no_answered_one(pool: PgPool) -> TestResult {
 		let fixture = fixture(&pool).await?;
 		let prompt = Uuid::new_v4();
