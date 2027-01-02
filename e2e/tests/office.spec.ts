@@ -111,19 +111,21 @@ test('the model edits the document with tracked changes until the user turns edi
 	await page.goto(PANE);
 	await signIn(page);
 	await pickModel(page, t, seed.model.displayName);
-	await openDocument(page, ['# Payment', 'Invoices are due within *30 days* of receipt.', 'Name: <<Your name>>']);
+	await openDocument(page, ['# Payment', 'Invoices are due within *30 days* of receipt.', 'Name: <<Your name>>', '', 'Old clause.', '']);
 	const edits = [
 		{id: '00000002', old_text: 'within 30 days', new_text: 'within 14 days'},
 		{id: '00000003', old_text: 'Your name', new_text: 'Ada'},
 		{id: '00000002', old_text: 'in three weeks', new_text: 'in two weeks'},
+		{id: '00000005', old_text: 'Old clause.', new_text: ''},
 	];
 	const answer = await callTool(page, 'word_edit', {edits});
 	expect(answer.edits).toEqual([
 		{id: '00000002', text: 'Invoices are due within 14 days of receipt.'},
 		{id: '00000003', text: 'Name: Ada'},
 		{id: '00000002', error: expect.stringContaining('The paragraph reads: Invoices are due within 14 days')},
+		{id: '00000005', text: ''},
 	]);
-	const edited = ['# Payment', 'Invoices are due within *[-30-]{+14+} days* of receipt.', 'Name: {+Ada+}'];
+	const edited = ['# Payment', 'Invoices are due within *[-30-]{+14+} days* of receipt.', 'Name: {+Ada+}', '', '- [-Old clause.-]', '- '];
 	expect(await readDocument(page)).toEqual(edited);
 
 	await page.getByTestId('tool-selector').click();

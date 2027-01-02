@@ -1,5 +1,6 @@
 import {beforeAll, beforeEach, expect, test} from 'bun:test';
 import {DOMParser} from 'linkedom';
+import {leftoverLines} from './edit';
 import {fakeWord} from './fakeWord';
 import {runWordTool} from './word';
 
@@ -116,7 +117,7 @@ test('new lines become paragraphs after or before the edited one', async () => {
 	open('# Terms', 'We deliver.', 'We bill.');
 	expect(await edit([2, 'We deliver.', 'We deliver fast.\n\nWe also collect.\nFor free.'])).toEqual([
 		{
-			id: id(2),
+			id: id(4),
 			text: 'We deliver fast.',
 			added: [
 				{id: expect.any(String), text: 'We also collect.'},
@@ -127,6 +128,38 @@ test('new lines become paragraphs after or before the edited one', async () => {
 	await edit([3, 'We bill.', 'We sign.\nWe bill.'], [1, 'Terms', 'Terms\nIntroduction.']);
 	expect(written()).toEqual(['# Terms', '+ {+Introduction.+}', 'We deliver{+ fast+}.', '+ {+We also collect.+}', '+ {+For free.+}', '+ {+We sign.+}', 'We bill.']);
 	expect(await edit([3, 'We', 'We\nand they'])).toMatchObject([{error: expect.stringContaining('several lines')}]);
+});
+
+test('an edited paragraph is still found when its ID went to the paragraph added behind it', async () => {
+	open('# <<Philadelphia, PA>> | <<andree@example.com>> ', '', '# Objective');
+	const contact = 'Philadelphia, PA | andree@example.com';
+	const [first, second] = await edit([1, contact, `${contact}\nA data scientist.`], [1, 'Philadelphia, PA', 'Boston, MA']);
+	expect(first).toEqual({id: id(4), text: contact, added: [{id: id(1), text: 'A data scientist.'}]});
+	expect(second).toEqual({id: id(4), text: 'Boston, MA | andree@example.com'});
+	expect(written()).toEqual(['# {+Boston, MA+} | <<andree@example.com>> ', '+ {+A data scientist.+}', '', '# Objective']);
+});
+
+test('a removed section takes its empty lines along', async () => {
+	open('Experience.', '', '# Education', '', 'Jasper University', '', 'Bellows College', '', '# Skills');
+	await edit([3, 'Education', ''], [5, 'Jasper University', ''], [7, 'Bellows College', '']);
+	expect(written()).toEqual(['Experience.', '', '- # [-Education-]', '- ', '- [-Jasper University-]', '- ', '- [-Bellows College-]', '- ', '# Skills']);
+
+	open('One.', '', 'Two.', '<<Sample>>', 'Three.', '', 'Four.');
+	await edit([3, 'Two.', ''], [5, 'Three.', '']);
+	expect(written()).toEqual(['One.', '', '- [-Two.-]', '<<Sample>>', '- [-Three.-]', '', 'Four.']);
+});
+
+test('empty lines are left over between removed paragraphs, or below them when there is one above', () => {
+	const leftover = (text: string) => {
+		const lines = [...text].map((kind, index) => ({uniqueId: String(index), isEmpty: kind === '_'}));
+		return leftoverLines(lines, new Set(lines.filter((_, index) => text[index] === 'x').map(({uniqueId}) => uniqueId))).join('');
+	};
+	expect(leftover('a_x_x_b')).toBe('35');
+	expect(leftover('ax__xb')).toBe('23');
+	expect(leftover('ax_b')).toBe('');
+	expect(leftover('a_xb_c')).toBe('');
+	expect(leftover('x_b')).toBe('1');
+	expect(leftover('a_b_c')).toBe('');
 });
 
 test('an emptied paragraph is removed', async () => {

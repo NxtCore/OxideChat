@@ -1,6 +1,6 @@
 import {beforeAll, expect, test} from 'bun:test';
 import {DOMParser} from 'linkedom';
-import {shownText} from './ooxml';
+import {isBlank, shownText} from './ooxml';
 
 beforeAll(() => {
 	Object.assign(globalThis, {DOMParser});
@@ -28,4 +28,12 @@ test('paragraphs, tabs and breaks stay apart, also in tables and block fields', 
 test('deleted words and text boxes are left out', () => {
 	const box = `<mc:AlternateContent><mc:Choice><w:p>${run('Box')}</w:p></mc:Choice></mc:AlternateContent>`;
 	expect(shownText(result(`<w:p><w:del><w:r><w:delText>old</w:delText></w:r></w:del><w:ins>${run('new')}</w:ins><w:r>${box}</w:r></w:p>`))).toBe('new');
+});
+
+test('only a line without any content is blank', () => {
+	expect(isBlank(result('<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr><w:bookmarkStart/><w:r><w:rPr><w:b/></w:rPr></w:r></w:p>'))).toBe(true);
+	expect(isBlank(result('<w:p/>'))).toBe(true);
+	for (const content of [run('Text'), field('Sample'), '<w:r><w:drawing/></w:r>', '<w:r><w:br w:type="page"/></w:r>', '<w:pPr><w:sectPr/></w:pPr>'])
+		expect(isBlank(result(`<w:p>${content}</w:p>`))).toBe(false);
+	expect(isBlank('no xml')).toBe(false);
 });

@@ -2,7 +2,8 @@
  * A stand-in for the parts of Word the pane uses, for unit tests and for Playwright, which sends this function to the
  * browser as text, so it may not use anything from outside. Paragraphs are written as text in which `[-old-]` is
  * deleted, `{+new+}` inserted, `*bold*` bold and `<<sample>>` an empty form field. Like Word, it fills in values only
- * on `sync`, finds deleted words as well, and refuses long searches.
+ * on `sync`, finds deleted words as well, and refuses long searches. A tracked paragraph added behind another one takes
+ * over its ID, as the Enter key does in Word: the worst case, so nothing may rely on the ID there.
  */
 export function fakeWord(scope: any) {
 	interface Character {
@@ -107,7 +108,10 @@ export function fakeWord(scope: any) {
 		};
 	};
 	const ooxml = ({characters}: Line) => {
-		const runs = characters.filter(({state}) => state !== 'deleted').map(({text}) => `<w:r><w:t>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</w:t></w:r>`);
+		const runs = characters.map(({text, state}) => {
+			const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+			return state === 'deleted' ? `<w:del><w:r><w:delText>${escaped}</w:delText></w:r></w:del>` : `<w:r><w:t>${escaped}</w:t></w:r>`;
+		});
 		return `<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${runs.join('')}</w:p></w:body></pkg:package>`;
 	};
 	const controls = (among: Line[]) =>
@@ -128,6 +132,22 @@ export function fakeWord(scope: any) {
 		characters,
 		isInserted,
 	});
+	const neighbour = (line: Line, step: number) => {
+		let found: Line | undefined;
+		queue.push(() => {
+			found = lines[lines.indexOf(line) + step];
+			if (!found) throw new Error('ItemNotFound');
+		});
+		const result: any = {
+			load: () => result,
+			get uniqueLocalId() {
+				return found?.id;
+			},
+			getReviewedText: (version: string) => later(value => (value.value = `${reviewed(found!.characters, version)}\r`)),
+			getOoxml: () => later(value => (value.value = ooxml(found!))),
+		};
+		return result;
+	};
 	const paragraphOf = (line: Line): any => {
 		const paragraph: any = {
 			get uniqueLocalId() {
@@ -179,9 +199,12 @@ export function fakeWord(scope: any) {
 				write(isTracked => {
 					lines.splice(lines.indexOf(line) + (place === 'After' ? 1 : 0), 0, next);
 					change(isTracked, next, [], text, 0);
+					if (isTracked && place === 'After') [line.id, next.id] = [next.id, line.id];
 				});
 				return paragraphOf(next);
 			},
+			getPrevious: () => neighbour(line, -1),
+			getNext: () => neighbour(line, 1),
 			delete: () =>
 				write(isTracked => {
 					change(isTracked, line, line.characters, '', line.characters.length);

@@ -2,7 +2,7 @@
 import {applyChanges, changes, droppedSentence, findText, indexesOf, maskFields, place, withoutRepeated} from './changes';
 import type {Placed} from './changes';
 import {emptyFields} from './fields';
-import {shownText} from './ooxml';
+import {isBlank, shownText} from './ooxml';
 import {MAX_CHARACTERS, noParagraph, plainText, shortId, wholeCharacter} from './paragraphs';
 
 /** Word refuses to search for longer texts. */
@@ -145,7 +145,7 @@ async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
 				`This would also delete the sentence: ${dropped} Nothing was changed. Send the edit again with only this as old_text: ${changed} If the user wants the other sentence gone, delete it with an edit of its own that has an empty new_text.`
 			);
 		}
-		const added = splitParagraphs(text.slice(old.start, old.end), typed, old.start === 0, old.end === text.length);
+		const added = splitParagraphs(text.slice(old.start, old.end), typed, old.start === 0, !text.slice(old.end).trim());
 		const wanted = text.slice(0, old.start) + added.text + text.slice(old.end);
 		const isRemoved = !wanted.trim() && !added.after.length;
 
@@ -168,7 +168,9 @@ async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
 		if (!isRemoved && places.some(target => !target || target.text.includes('\n'))) throw new Error(NOT_FOUND);
 		const targets = isRemoved || !places.length ? [] : await findTargets(context, paragraph, masked.text, places as Placed[]);
 
-		const inserted: Word.Paragraph[] = [];
+		const before: Word.Paragraph[] = [];
+		const after: Word.Paragraph[] = [];
+		const isHeading = /^(Heading|Title|Subtitle)/.test(paragraph.styleBuiltIn);
 		await tracked(context, () => {
 			if (isRemoved) return paragraph.delete();
 			targets.forEach((_, index) => {
@@ -181,18 +183,19 @@ async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
 				if (value) field.insertText(value, 'Replace');
 				else field.delete(false);
 			}
-			for (const line of added.before) inserted.push(paragraph.insertParagraph(line, 'Before'));
-			for (const line of added.after.toReversed()) inserted.unshift(paragraph.insertParagraph(line, 'After'));
-			if (/^(Heading|Title|Subtitle)/.test(paragraph.styleBuiltIn)) for (const next of inserted) next.styleBuiltIn = 'Normal';
+			for (const line of added.before) before.push(paragraph.insertParagraph(line, 'Before'));
+			for (const line of added.after) after.push((after.at(-1) ?? paragraph).insertParagraph(line, 'After'));
+			if (isHeading) for (const next of [...before, ...after]) next.styleBuiltIn = 'Normal';
 		});
-		if (isRemoved) return {text: ''};
+		if (isRemoved) return {uniqueId, text: ''};
 
-		const again = document.getParagraphByUniqueLocalId(uniqueId);
-		const current = fields.length ? again.getOoxml() : again.getReviewedText('Current');
-		const news = inserted.map(next => ({next: next.load('uniqueLocalId'), text: next.getReviewedText('Current')}));
+		const edited = (after[0]?.getPrevious() ?? before.at(-1)?.getNext() ?? document.getParagraphByUniqueLocalId(uniqueId)).load('uniqueLocalId');
+		const current = fields.length ? edited.getOoxml() : edited.getReviewedText('Current');
+		const news = [...before, ...after].map(next => ({next: next.load('uniqueLocalId'), text: next.getReviewedText('Current')}));
 		await context.sync();
 		const now = fields.length ? shownText(current.value) : plainText(current.value);
 		return {
+			uniqueId: edited.uniqueLocalId,
 			text: shown(now),
 			...(news.length ? {added: news.map(({next, text: {value}}) => ({id: shortId(next.uniqueLocalId), text: plainText(value)}))} : {}),
 			...(sameWords(now, result) ? {} : {problem: `Word changed the text in another way than asked. Expected: ${shown(result)}`}),
@@ -200,28 +203,86 @@ async function applyEdit(uniqueId: string, {old_text, new_text}: Edit) {
 	});
 }
 
+interface Line {
+	uniqueId: string;
+	/** Has no text and stands outside of tables. It may still hold a picture or an empty form field. */
+	isEmpty: boolean;
+}
+
+async function readLines(): Promise<Line[]> {
+	return Word.run(async context => {
+		const paragraphs = context.document.body.paragraphs.load('items/uniqueLocalId,items/text,items/tableNestingLevel');
+		await context.sync();
+		return paragraphs.items.map(({uniqueLocalId, text, tableNestingLevel}) => ({uniqueId: uniqueLocalId, isEmpty: !text.trim() && !tableNestingLevel}));
+	});
+}
+
+/** The empty lines that removed paragraphs leave behind: those between them, and those below them when there is one above as well. */
+export function leftoverLines(lines: Line[], removed: Set<string>) {
+	const isRemoved = (index: number) => !!lines[index] && removed.has(lines[index].uniqueId);
+	const leftover: string[] = [];
+	let isSpaceAbove = true;
+	for (let start = 0; start < lines.length; start++) {
+		if (isRemoved(start)) continue;
+		let end = start;
+		while (lines[end]?.isEmpty && !isRemoved(end)) end++;
+		const isBelow = isRemoved(start - 1);
+		if (end > start && isBelow && (isSpaceAbove || isRemoved(end))) leftover.push(...lines.slice(start, end).map(({uniqueId}) => uniqueId));
+		else isSpaceAbove = end > start;
+		start = Math.max(start, end - 1);
+	}
+	return leftover;
+}
+
+/** Removes the empty lines around removed paragraphs, which the model does not see and so cannot remove. One with a picture, a form field or a page break in it stays. */
+async function removeLeftoverLines(lines: Line[], removed: Set<string>) {
+	const possible = leftoverLines(lines, removed);
+	if (!possible.length) return;
+	await Word.run(async context => {
+		const {document} = context;
+		document.load('changeTrackingMode');
+		const found = new Map(
+			possible.map(uniqueId => {
+				const paragraph = document.getParagraphByUniqueLocalId(uniqueId);
+				return [uniqueId, {paragraph, ooxml: paragraph.getOoxml()}];
+			})
+		);
+		await context.sync();
+		const isFilled = (uniqueId: string) => found.has(uniqueId) && !isBlank(found.get(uniqueId)!.ooxml.value);
+		const blank = leftoverLines(
+			lines.map(line => ({...line, isEmpty: line.isEmpty && !isFilled(line.uniqueId)})),
+			removed
+		);
+		if (blank.length) await tracked(context, () => blank.forEach(uniqueId => found.get(uniqueId)?.paragraph.delete()));
+	});
+}
+
 /** Makes the edits one after the other, each from the text as it then is, and returns the text or the error of each. */
 export async function editDocument(args: any, isRunning: () => boolean) {
 	const edits = editsOf(args);
-	const uniqueIds = await Word.run(async context => {
-		const paragraphs = context.document.body.paragraphs.load('items/uniqueLocalId');
-		await context.sync();
-		return paragraphs.items.map(({uniqueLocalId}) => uniqueLocalId);
-	});
+	const lines = await readLines();
+	/** The edited paragraphs whose ID went to a paragraph added behind them. */
+	const moved = new Map<string, string>();
+	const removed = new Set<string>();
 	const end = Date.now() + TIME_LIMIT;
 	const results: {id: string; [field: string]: unknown}[] = [];
 	for (const edit of edits) {
 		const id = String(edit.id ?? '').trim();
 		const wanted = id.toLowerCase();
-		const found = uniqueIds.filter(uniqueId => uniqueId.toLowerCase() === wanted || shortId(uniqueId) === wanted);
+		const found = lines.filter(({uniqueId}) => uniqueId.toLowerCase() === wanted || shortId(uniqueId) === wanted);
 		try {
 			if (!isRunning()) throw new Error('The user stopped the reply before this edit. Nothing was changed.');
 			if (Date.now() > end) throw new Error('Word took too long, so this edit was not made. Send it again in a new call.');
 			if (found.length !== 1) throw new Error(noParagraph(id));
-			results.push({id, ...(await applyEdit(found[0]!, edit))});
+			const before = found[0]!.uniqueId;
+			const {uniqueId, ...result} = await applyEdit(moved.get(before) ?? before, edit);
+			moved.set(before, uniqueId);
+			if (!result.text && !('problem' in result)) removed.add(before);
+			results.push({id: uniqueId === before ? id : shortId(uniqueId), ...result});
 		} catch (error) {
 			results.push({id, error: (error as Error).message});
 		}
 	}
+	if (isRunning() && Date.now() < end) await removeLeftoverLines(lines, removed).catch(error => console.warn('Empty lines could not be removed', error));
 	return {edits: results};
 }
